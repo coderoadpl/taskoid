@@ -87,8 +87,9 @@ export interface SignInCookieProbe {
  * A raw sign-in used only by the smoke gate to assert the session cookie's
  * hardening (HttpOnly + SameSite=Lax + Secure-on-https). It lives here because
  * spelling a Better Auth HTTP route is only sanctioned inside the auth adapters
- * (`server/adapters/auth`, `packages/auth-client`); the port deliberately hides cookies, so this returns the raw `Set-Cookie`
- * strings the assertion parses (see architecture §Security baseline).
+ * (`server/adapters/auth`, `packages/auth-client`); the port deliberately hides
+ * cookies, so this returns the raw `Set-Cookie` strings the assertion parses
+ * (see architecture §Security baseline).
  */
 export const probeSignInCookies = async (
   baseUrl: string,
