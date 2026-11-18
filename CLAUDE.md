@@ -159,7 +159,11 @@ not the compiler, is what guarantees they are done.
   The server warns at boot when `dist/web` is missing or older than the
   web/contract sources; on that warning run `pnpm run build:web` or switch to
   `dev:web`.
-- Ports: API 46317, Vite dev 46381, Postgres 46354 (never 3000/8080/5432).
+- Ports: API 46317, internal domain-check 46318, Vite dev 46381, Postgres 46354,
+  Mailpit SMTP 46325 / HTTP 46380 (never 3000/8080/8000/5000/4200/5173/3001/5432).
+- `pnpm run db:up` / `db:down` drive Docker Compose when a daemon answers and a
+  native per-user Postgres + Mailpit otherwise (`TASKOID_DEV_STACK` forces one;
+  see `docs/development.md` §Native dev stack).
 - Tenants live on subdomains: `acme.localhost:46317`. Browsers reject
   `Domain=.localhost` cookies → per-subdomain login in dev only.
 - Better Auth CSRF requires an `Origin` header on auth POSTs (CLI sends its API URL).

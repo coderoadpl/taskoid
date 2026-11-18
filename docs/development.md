@@ -17,14 +17,16 @@ adds a real resource end-to-end in 30 minutes.
 ```bash
 corepack enable && corepack prepare --activate
 pnpm install --frozen-lockfile
-pnpm run db:up        # Postgres 16 in Docker on port 46354
+pnpm run db:up        # Postgres 16 on 46354 + Mailpit (SMTP 46325, UI 46380)
 pnpm run db:migrate
 pnpm run db:seed      # demo user + two tenants + todos
 pnpm run dev:web      # frontend: Vite + hot reload on 46381 — the canonical dev path
 ```
 
-`dev:web` is where **all frontend work** happens. For a prod-like page (the
-server serving a built bundle instead of the Vite dev server):
+`pnpm run db:down` stops the stack again. `dev:web` is where **all frontend
+work** happens; Vite proxies `/api` to the API on 46317, so run `dev:server`
+beside it. For a prod-like page (the server serving a built bundle instead of
+the Vite dev server):
 
 ```bash
 pnpm run build:web
@@ -37,15 +39,86 @@ shows its own isolated todos (and its own accent color). On `localhost` browsers
 reject cross-subdomain cookies, so you sign in per tenant domain; on a real base
 domain one session spans all tenant subdomains. `dev:server` serves whatever
 `dist/web` holds (a gitignored build) — after a contract change an old bundle
-fails every page, so rebuild or use `dev:web`.
+fails every page, so rebuild or use `dev:web`. Magic links and reset mails land
+in Mailpit at `http://localhost:46380`; there is no in-app dev email route.
 
-The health endpoint reports the release identity of the running build:
+### The seed
+
+`pnpm run quickstart:probe` holds this table and the CLI hello below true:
+
+| Seeded | Value |
+|---|---|
+| Account | `demo@taskoid.test` / `demo-taskoid-1234` |
+| Tenant 1 | `acme` — *Acme Sp. z o.o.*, demo user is **owner**, domain `acme.localhost` |
+| Tenant 2 | `globex` — *Globex Corp*, demo user is **admin**, domain `globex.localhost` |
+| Members | `alice@example.com` (acme, tagged `vip`, `early-adopter`), `mag@example.com` (acme, no account yet), `bob@example.com` (globex) |
+| Todos | two in `acme`, one in `globex` |
+
+With `pnpm run dev:server` running, the CLI hello is:
+
+```bash
+pnpm --silent run cli --json health
+pnpm --silent run cli login --email demo@taskoid.test --password demo-taskoid-1234
+pnpm --silent run cli whoami
+pnpm --silent run cli tenant switch acme
+pnpm --silent run cli whoami
+pnpm --silent run cli todo list
+```
 
 <!--release-version-->
 ```json
-{ "ok": true, "data": { "status": "ok", "version": "0.1.0" } }
+{
+  "ok": true,
+  "data": {
+    "version": "0.1.0",
+    "sha": "unknown",
+    "status": "ok",
+    "database": "up"
+  }
+}
 ```
 <!--/release-version-->
+
+```text
+signed in as demo@taskoid.test
+demo@taskoid.test (no tenant selected)
+active tenant: Acme Sp. z o.o. (acme)
+demo@taskoid.test @ Acme Sp. z o.o. (acme, staff: owner)
+- Wdrożyć walking skeleton na produkcję  (todo-wal)
+- Sprawdzić izolację danych między tenantami  (todo-ten)
+```
+
+### Native dev stack
+
+`db:up` and `db:down` use Docker Compose (`docker-compose.dev.yml`, project
+`taskoid-dev`) whenever a Docker daemon answers, and a native per-user stack
+otherwise; `TASKOID_DEV_STACK=docker|native` forces one. The native stack:
+
+- **Postgres 16** from `TASKOID_PG_DIR` (default `~/.local/share/taskoid-pg`):
+  binaries in `pkg/package/native/bin`, data in `data/`, log `postgres.log`,
+  socket dir `run/`. `db:up` starts it with `pg_ctl -w` when it is down and
+  creates the `DATABASE_URL` database (default `taskoid`) when it is missing; it
+  never runs `initdb`.
+- **Mailpit** from `TASKOID_MAILPIT_BIN` (default
+  `~/.local/share/taskoid-mailpit/bin/mailpit`), detached on `127.0.0.1` with
+  SMTP 46325 and HTTP 46380; pid file and log in `TASKOID_STATE_DIR` (default
+  `$XDG_STATE_HOME/taskoid`, else `~/.local/state/taskoid`).
+
+`DB_PORT`, `MAILPIT_SMTP_PORT` and `MAILPIT_API_PORT` move the ports in both
+modes. The instance is created once, without root, from the
+`@embedded-postgres/linux-x64@16.15.0-beta.19` npm package:
+
+```bash
+base=~/.local/share/taskoid-pg
+mkdir -p "$base/pkg" "$base/run" && cd "$base/pkg"
+npm pack @embedded-postgres/linux-x64@16.15.0-beta.19
+tar -xzf embedded-postgres-linux-x64-16.15.0-beta.19.tgz
+node -e "const fs=require('fs'),p=require('path');for(const l of require('./package/native/pg-symlinks.json'))fs.symlinkSync(p.basename(l.source),p.join('package',l.target))"
+printf taskoid > "$base/pwfile"
+package/native/bin/initdb -D "$base/data" -U taskoid --auth=scram-sha-256 --pwfile="$base/pwfile"
+rm "$base/pwfile"
+printf "port = 46354\nlisten_addresses = 'localhost'\nunix_socket_directories = '%s'\n" "$base/run" >> "$base/data/postgresql.conf"
+```
 
 ## CLI — the agent feedback loop
 
@@ -86,7 +159,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   dependency-cruiser, `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
-  **<!--count:test-files-->107<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->108<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate.
 - **`smoke`** recreates an isolated `taskoid_smoke` database, boots the
   real server (`entry.node.ts`) and drives health → sign-in → todos →
