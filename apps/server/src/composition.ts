@@ -142,7 +142,7 @@ export const selectEmailPort = (env: Env): EmailPort => {
 /**
  * Tenant subdomains and verified custom domains are trusted over https alone.
  * `localhost` is the exception the dev flow needs: browsers reject `Secure`
- * cookies there anyway, so `acme.localhost:47100` and the caddy-fronted
+ * cookies there anyway, so `acme.localhost:46317` and the caddy-fronted
  * plain-http demo are served without TLS and their Origin must still pass the
  * provider's CSRF check.
  */

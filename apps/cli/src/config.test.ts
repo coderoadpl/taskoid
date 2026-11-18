@@ -260,7 +260,7 @@ describe('precedence', () => {
     'https://stored.example': { token: 'stored-token', tenant: 'stored-tenant' },
     'https://env.example': { token: 'env-token', tenant: 'env-tenant' },
     'https://flag.example': { token: 'flag-token', tenant: 'flag-tenant' },
-    [config?.DEFAULT_DEV_API_URL ?? 'http://localhost:47100']: {
+    [config?.DEFAULT_DEV_API_URL ?? 'http://localhost:46317']: {
       token: 'dev-token',
       tenant: 'dev-tenant',
     },

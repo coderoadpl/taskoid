@@ -23,7 +23,7 @@ export interface GoogleSettings {
 
 export interface AuthSettings {
   secret: string;
-  /** Public URL of the API, e.g. http://localhost:47100 */
+  /** Public URL of the API, e.g. http://localhost:46317 */
   baseUrl: string;
   /** Cookie domain root so sessions survive tenant subdomains, e.g. "localhost". */
   baseDomain: string;

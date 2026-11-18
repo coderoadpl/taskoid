@@ -10,7 +10,7 @@ import { fetchPasswordResetLink } from '../scripts/mailpit.js';
 // inbox, and the new password is what signs the account back in. The account is
 // registered in this run so no shared credential (the seeded demo login) is ever
 // mutated by the gate.
-const MAILPIT_API_URL = 'http://localhost:47980';
+const MAILPIT_API_URL = 'http://localhost:46380';
 const OLD_PASSWORD = 'old-password-1';
 const NEW_PASSWORD = 'new-password-1';
 

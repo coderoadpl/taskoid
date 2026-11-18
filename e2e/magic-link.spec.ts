@@ -8,7 +8,7 @@ import { fetchMagicLink } from '../scripts/mailpit.js';
 // Mailpit (no dev route); the test reads the captured message back over Mailpit's
 // HTTP API, follows the link, and lands authenticated with the member bound.
 const PROVISIONED_MEMBER = 'mag@example.com';
-const MAILPIT_API_URL = 'http://localhost:47980';
+const MAILPIT_API_URL = 'http://localhost:46380';
 
 test('magic link signs in a provisioned member and binds them to the tenant', async ({ page }) => {
   await page.goto('/login');

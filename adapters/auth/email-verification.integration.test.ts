@@ -9,14 +9,14 @@ import { decide } from '#core/domain/index.js';
 
 const ITEST_DB = 'taskoid_verification_itest';
 const baseDatabaseUrl =
-  process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:47542/taskoid';
+  process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
 const itestUrl = (() => {
   const url = new URL(baseDatabaseUrl);
   url.pathname = `/${ITEST_DB}`;
   return url.toString();
 })();
 
-const BASE_URL = 'http://localhost:47100';
+const BASE_URL = 'http://localhost:46317';
 let auth: Auth;
 let authPool: pg.Pool;
 const captured: { subject: string; link: string | null }[] = [];

@@ -20,7 +20,7 @@ const PROBE_DB = 'taskoid_quickstart';
 const COMPOSE_PROJECT = 'taskoid-dev';
 const baseDatabaseUrl =
   process.env['DATABASE_URL'] ??
-  'postgresql://taskoid:taskoid@localhost:47542/taskoid';
+  'postgresql://taskoid:taskoid@localhost:46354/taskoid';
 const probeUrlObject = new URL(baseDatabaseUrl);
 probeUrlObject.pathname = `/${PROBE_DB}`;
 const probeDatabaseUrl = probeUrlObject.toString();

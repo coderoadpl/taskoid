@@ -27,9 +27,9 @@ const db = createDb(driver, connectionString);
 
 const auth = createAuth(db, {
   secret: BETTER_AUTH_SECRET,
-  baseUrl: 'http://localhost:47100',
+  baseUrl: 'http://localhost:46317',
   baseDomain: 'localhost',
-  trustedOrigins: () => ['http://localhost:47100'],
+  trustedOrigins: () => ['http://localhost:46317'],
   secureCookies: false,
   rateLimitEnabled: false,
   trustedProxies: [],
@@ -169,5 +169,5 @@ await db.insert(todos).values(
 
 console.log('Seed applied:');
 console.log(`  user     ${DEMO_EMAIL} / demo-taskoid-1234`);
-console.log('  tenants  http://acme.localhost:47100  http://globex.localhost:47100');
+console.log('  tenants  http://acme.localhost:46317  http://globex.localhost:46317');
 process.exit(0);

@@ -15,7 +15,7 @@ import { TENANT_CREATION_MODES } from '#core/domain/index.js';
  */
 
 export const DEFAULT_DATABASE_URL =
-  'postgresql://taskoid:taskoid@localhost:47542/taskoid';
+  'postgresql://taskoid:taskoid@localhost:46354/taskoid';
 
 /** The placeholder secret that ships in `.env.example`; refused on any deploy. */
 export const DEV_ONLY_SECRET = 'dev-only-secret-do-not-use-in-prod';
@@ -92,11 +92,11 @@ export const serverEnvSchema = z.object({
   // SMTP auth is optional so an open local Mailpit needs no user/pass.
   EMAIL_TRANSPORT: z.enum(['smtp', 'ses']).default('smtp'),
   EMAIL_FROM: z.string().default('Taskoid <no-reply@localhost>'),
-  // Defaults point at the dev Mailpit (docker-compose.dev.yml, SMTP on 47925), so
+  // Defaults point at the dev Mailpit (docker-compose.dev.yml, SMTP on 46325), so
   // a plain local boot captures magic links with no extra config; a real deploy
   // overrides host/port/creds explicitly.
   SMTP_HOST: z.string().default('localhost'),
-  SMTP_PORT: z.coerce.number().int().positive().default(47925),
+  SMTP_PORT: z.coerce.number().int().positive().default(46325),
   SMTP_SECURE: z
     .enum(['true', 'false'])
     .default('false')

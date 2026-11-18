@@ -13,7 +13,7 @@ import { buildInternalApp } from './internal-app.js';
 const ITEST_DB = 'taskoid_domaincheck_itest';
 const baseDatabaseUrl =
   process.env['DATABASE_URL'] ??
-  'postgresql://taskoid:taskoid@localhost:47542/taskoid';
+  'postgresql://taskoid:taskoid@localhost:46354/taskoid';
 
 const itestUrl = (() => {
   const url = new URL(baseDatabaseUrl);

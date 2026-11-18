@@ -158,8 +158,8 @@ Start and verify the application. The entrypoint runs migrations on startup and 
 ```bash
 cd ../..
 docker compose -f docker-compose.prod.yml up -d app
-curl --fail --silent --show-error http://127.0.0.1:47100/api/health/live
-curl --fail --silent --show-error http://127.0.0.1:47100/api/health/ready
+curl --fail --silent --show-error http://127.0.0.1:46317/api/health/live
+curl --fail --silent --show-error http://127.0.0.1:46317/api/health/ready
 docker compose -f docker-compose.prod.yml logs --tail=100 app
 ```
 

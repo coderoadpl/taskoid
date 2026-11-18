@@ -35,7 +35,7 @@ import * as schema from './schema.js';
 const ITEST_DB = 'taskoid_itest';
 const baseDatabaseUrl =
   process.env['DATABASE_URL'] ??
-  'postgresql://taskoid:taskoid@localhost:47542/taskoid';
+  'postgresql://taskoid:taskoid@localhost:46354/taskoid';
 
 const itestUrl = (() => {
   const url = new URL(baseDatabaseUrl);
@@ -212,7 +212,7 @@ describe('HealthPort', () => {
 
   it('reports false when the database is unreachable', async () => {
     const brokenPool = new pg.Pool({
-      connectionString: 'postgresql://nobody:nobody@localhost:47542/taskoid_does_not_exist',
+      connectionString: 'postgresql://nobody:nobody@localhost:46354/taskoid_does_not_exist',
     });
     brokenPool.on('error', () => {});
     try {

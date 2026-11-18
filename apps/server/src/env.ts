@@ -49,6 +49,6 @@ export const loadEnv = (): Env => {
   // no per-branch vars needed) → local dev.
   const APP_BASE_URL =
     parsed.data.APP_BASE_URL ??
-    (parsed.data.VERCEL_URL ? `https://${parsed.data.VERCEL_URL}` : 'http://localhost:47100');
+    (parsed.data.VERCEL_URL ? `https://${parsed.data.VERCEL_URL}` : 'http://localhost:46317');
   return { ...parsed.data, APP_BASE_URL };
 };

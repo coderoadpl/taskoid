@@ -15,13 +15,13 @@ export default defineConfig({
     emptyOutDir: true,
   },
   server: {
-    port: 47180,
-    // Tenant subdomains must reach the dev server too: acme.localhost:47180
+    port: 46381,
+    // Tenant subdomains must reach the dev server too: acme.localhost:46381
     allowedHosts: ['.localhost'],
     proxy: {
       // changeOrigin stays false so the API sees the original Host header —
       // tenant resolution depends on it.
-      '/api': { target: 'http://localhost:47100', changeOrigin: false },
+      '/api': { target: 'http://localhost:46317', changeOrigin: false },
     },
   },
 });

@@ -15,7 +15,7 @@ import type { Env } from './env.js';
 // check runner has no database (CI-only unhandled rejection, 2026-07-21).
 const env = (over: Partial<Env>): Env => ({
   ...serverEnvSchema.parse({}),
-  APP_BASE_URL: 'http://localhost:47100',
+  APP_BASE_URL: 'http://localhost:46317',
   ...over,
 });
 

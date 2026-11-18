@@ -119,7 +119,7 @@ Per-layer one-screen summaries live beside the code — [`core/CLAUDE.md`](core/
 
 ```bash
 pnpm run db:up && pnpm run db:migrate && pnpm run db:seed
-pnpm run dev:server &          # port 47100
+pnpm run dev:server &          # port 46317
 pnpm --silent run cli --json health
 pnpm --silent run cli login --email demo@taskoid.test --password demo-taskoid-1234
 pnpm --silent run cli --tenant acme todo list
@@ -152,15 +152,15 @@ not the compiler, is what guarantees they are done.
 
 ## Dev notes
 
-- **Frontend work goes through `pnpm run dev:web`** (Vite on 47180, hot reload) —
+- **Frontend work goes through `pnpm run dev:web`** (Vite on 46381, hot reload) —
   that is the canonical dev path. `pnpm run dev:server` serves whatever `dist/web`
   holds, which is a gitignored build: after a contract change an old bundle fails
   every page with "response does not match the contract" (incident 2026-07-12).
   The server warns at boot when `dist/web` is missing or older than the
   web/contract sources; on that warning run `pnpm run build:web` or switch to
   `dev:web`.
-- Ports: API 47100, Vite dev 47180, Postgres 47542 (never 3000/8080/5432).
-- Tenants live on subdomains: `acme.localhost:47100`. Browsers reject
+- Ports: API 46317, Vite dev 46381, Postgres 46354 (never 3000/8080/5432).
+- Tenants live on subdomains: `acme.localhost:46317`. Browsers reject
   `Domain=.localhost` cookies → per-subdomain login in dev only.
 - Better Auth CSRF requires an `Origin` header on auth POSTs (CLI sends its API URL).
 - Seed is convergent (it re-states the demo password on every run) and never

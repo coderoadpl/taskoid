@@ -4,7 +4,7 @@ import { fetchEmailVerificationLink } from '../scripts/mailpit.js';
 
 const DEMO_EMAIL = 'demo@taskoid.test';
 const DEMO_PASSWORD = 'demo-taskoid-1234';
-const MAILPIT_API_URL = 'http://localhost:47980';
+const MAILPIT_API_URL = 'http://localhost:46380';
 
 const signInDemo = async (page: Page): Promise<void> => {
   await page.goto('/login');

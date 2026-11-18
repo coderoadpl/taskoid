@@ -16,9 +16,9 @@ const auth = createAuth(
   createDb('node-postgres', 'postgresql://probe:probe@localhost:1/probe'),
   {
     secret: 'auth-policy-probe-secret-32-characters',
-    baseUrl: 'http://localhost:47100',
+    baseUrl: 'http://localhost:46317',
     baseDomain: 'localhost',
-    trustedOrigins: ['http://localhost:47100'],
+    trustedOrigins: ['http://localhost:46317'],
     secureCookies: false,
     rateLimitEnabled: false,
     trustedProxies: [],

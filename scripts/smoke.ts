@@ -12,7 +12,7 @@ import { clearMailpit, waitForMailpit } from './mailpit.js';
 const SMOKE_DB = 'taskoid_smoke';
 const baseDatabaseUrl =
   process.env['DATABASE_URL'] ??
-  'postgresql://taskoid:taskoid@localhost:47542/taskoid';
+  'postgresql://taskoid:taskoid@localhost:46354/taskoid';
 const smokeUrlObject = new URL(baseDatabaseUrl);
 smokeUrlObject.pathname = `/${SMOKE_DB}`;
 const smokeDatabaseUrl = smokeUrlObject.toString();

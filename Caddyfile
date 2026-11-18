@@ -5,16 +5,16 @@
 #
 # On-demand TLS is gated: before issuing a certificate for a hostname, Caddy asks
 # the app's INTERNAL control-plane endpoint whether that domain is a verified
-# tenant domain. The endpoint runs on the app's INTERNAL_PORT (47101), which is
+# tenant domain. The endpoint runs on the app's INTERNAL_PORT (46318), which is
 # reachable only on the compose container network and is never published to the
-# host — network-internal isolation, not path-secrecy: the public app on :47100
+# host — network-internal isolation, not path-secrecy: the public app on :46317
 # does not serve /internal/* at all.
 {
 	on_demand_tls {
 		# Caddy GETs this with ?domain=<sni> appended; a 2xx = "issue a cert",
 		# anything else = "refuse". The app answers 200 only for a domain that
 		# exists and is verified in tenant_domains (apps/server internal-app.ts).
-		ask http://app:47101/internal/domain-check
+		ask http://app:46318/internal/domain-check
 	}
 	# Local play: no ACME email set, so Caddy uses its internal CA and issues a
 	# locally-trusted cert for localhost. For a real deploy add an operator email
@@ -28,7 +28,7 @@ https:// {
 	tls {
 		on_demand
 	}
-	reverse_proxy app:47100 {
+	reverse_proxy app:46317 {
 		header_up X-Forwarded-For {http.request.remote.host}
 	}
 }
@@ -37,7 +37,7 @@ https:// {
 # app directly, no on-demand gate. Caddy still auto-redirects real hostnames to
 # HTTPS; localhost stays reachable over http for a quick local smoke.
 http:// {
-	reverse_proxy app:47100 {
+	reverse_proxy app:46317 {
 		header_up X-Forwarded-For {http.request.remote.host}
 	}
 }

@@ -43,23 +43,23 @@ describe('probeSignInCookies', () => {
     const setCookie = ['better-auth.session_token=abc; Path=/; HttpOnly; SameSite=Lax'];
     const call = mockFetch({ ok: true, status: 200, setCookie });
 
-    const probe = await probeSignInCookies('http://localhost:47100', {
+    const probe = await probeSignInCookies('http://localhost:46317', {
       email: 'demo@taskoid.test',
       password: 'demo-taskoid-1234',
     });
 
     expect(probe).toEqual({ ok: true, status: 200, body: '', setCookie });
     expect(call()).toEqual({
-      url: 'http://localhost:47100/api/auth/sign-in/email',
+      url: 'http://localhost:46317/api/auth/sign-in/email',
       method: 'POST',
-      origin: 'http://localhost:47100',
+      origin: 'http://localhost:46317',
     });
   });
 
   it('surfaces the response body on a failed sign-in', async () => {
     mockFetch({ ok: false, status: 401, text: 'Invalid credentials', setCookie: [] });
 
-    const probe = await probeSignInCookies('http://localhost:47100', {
+    const probe = await probeSignInCookies('http://localhost:46317', {
       email: 'demo@taskoid.test',
       password: 'wrong',
     });
@@ -107,22 +107,22 @@ const mockJsonFetch = (
 describe('createCliAuthAdapter.requestMagicLink', () => {
   it('POSTs the email to the magic-link route with the CSRF Origin header', async () => {
     const call = mockJsonFetch(() => ({ ok: true, status: 200, json: {} }));
-    const adapter = createCliAuthAdapter('http://localhost:47100', () => {});
+    const adapter = createCliAuthAdapter('http://localhost:46317', () => {});
 
-    const result = await adapter.requestMagicLink({ email: 'mag@example.com', callbackURL: 'http://localhost:47100' });
+    const result = await adapter.requestMagicLink({ email: 'mag@example.com', callbackURL: 'http://localhost:46317' });
 
     expect(result).toEqual({ ok: true, value: undefined });
     expect(call()).toMatchObject({
-      url: 'http://localhost:47100/api/auth/sign-in/magic-link',
+      url: 'http://localhost:46317/api/auth/sign-in/magic-link',
       method: 'POST',
-      origin: 'http://localhost:47100',
-      body: { email: 'mag@example.com', callbackURL: 'http://localhost:47100' },
+      origin: 'http://localhost:46317',
+      body: { email: 'mag@example.com', callbackURL: 'http://localhost:46317' },
     });
   });
 
   it('maps a provider error status to the taxonomy code', async () => {
     mockJsonFetch(() => ({ ok: false, status: 401, json: { message: 'nope' } }));
-    const adapter = createCliAuthAdapter('http://localhost:47100', () => {});
+    const adapter = createCliAuthAdapter('http://localhost:46317', () => {});
     const result = await adapter.requestMagicLink({ email: 'mag@example.com' });
     expect(result).toMatchObject({ ok: false, error: { code: 'unauthorized' } });
   });
@@ -131,22 +131,22 @@ describe('createCliAuthAdapter.requestMagicLink', () => {
 describe('createCliAuthAdapter social + 2FA', () => {
   it('signInSocial returns the provider authorization URL', async () => {
     const call = mockJsonFetch(() => ({ ok: true, status: 200, json: { url: 'https://accounts.google/auth', redirect: true } }));
-    const adapter = createCliAuthAdapter('http://localhost:47100', () => {});
-    const result = await adapter.signInSocial({ provider: 'google', callbackURL: 'http://localhost:47100/app' });
+    const adapter = createCliAuthAdapter('http://localhost:46317', () => {});
+    const result = await adapter.signInSocial({ provider: 'google', callbackURL: 'http://localhost:46317/app' });
     expect(result).toEqual({ ok: true, value: { url: 'https://accounts.google/auth' } });
-    expect(call()).toMatchObject({ url: 'http://localhost:47100/api/auth/sign-in/social', body: { provider: 'google', callbackURL: 'http://localhost:47100/app' } });
+    expect(call()).toMatchObject({ url: 'http://localhost:46317/api/auth/sign-in/social', body: { provider: 'google', callbackURL: 'http://localhost:46317/app' } });
   });
 
   it('signInSocial surfaces a provider-not-found error', async () => {
     mockJsonFetch(() => ({ ok: false, status: 400, json: { code: 'PROVIDER_NOT_FOUND' } }));
-    const adapter = createCliAuthAdapter('http://localhost:47100', () => {});
+    const adapter = createCliAuthAdapter('http://localhost:46317', () => {});
     const result = await adapter.signInSocial({ provider: 'google' });
     expect(result).toMatchObject({ ok: false, error: { code: 'validation' } });
   });
 
   it('enableTwoFactor parses the enrolment URI + backup codes and sends the bearer token', async () => {
     const call = mockJsonFetch(() => ({ ok: true, status: 200, json: { totpURI: 'otpauth://totp/x', backupCodes: ['a', 'b'] } }));
-    const adapter = createCliAuthAdapter('http://localhost:47100', () => {}, () => 'tok-1');
+    const adapter = createCliAuthAdapter('http://localhost:46317', () => {}, () => 'tok-1');
     const result = await adapter.enableTwoFactor({ password: 'pw' });
     expect(result).toEqual({ ok: true, value: { totpURI: 'otpauth://totp/x', backupCodes: ['a', 'b'] } });
     expect(call()?.authorization).toBe('Bearer tok-1');
@@ -154,14 +154,14 @@ describe('createCliAuthAdapter social + 2FA', () => {
 
   it('enableTwoFactor rejects an unexpected response shape', async () => {
     mockJsonFetch(() => ({ ok: true, status: 200, json: { nope: true } }));
-    const adapter = createCliAuthAdapter('http://localhost:47100', () => {}, () => 'tok-1');
+    const adapter = createCliAuthAdapter('http://localhost:46317', () => {}, () => 'tok-1');
     const result = await adapter.enableTwoFactor({ password: 'pw' });
     expect(result).toMatchObject({ ok: false, error: { code: 'internal' } });
   });
 
   it('verifyTotp, verifyBackupCode and disableTwoFactor return ok on success', async () => {
     mockJsonFetch(() => ({ ok: true, status: 200, json: {} }));
-    const adapter = createCliAuthAdapter('http://localhost:47100', () => {}, () => 'tok-1');
+    const adapter = createCliAuthAdapter('http://localhost:46317', () => {}, () => 'tok-1');
     expect(await adapter.verifyTotp({ code: '123456' })).toEqual({
       ok: true,
       value: { token: null, twoFactorRedirect: false },
@@ -182,7 +182,7 @@ describe('createCliAuthAdapter social + 2FA', () => {
     }));
     const persisted: string[] = [];
     const adapter = createCliAuthAdapter(
-      'http://localhost:47100',
+      'http://localhost:46317',
       (next) => persisted.push(next),
       () => 'tok-1',
     );
@@ -195,7 +195,7 @@ describe('createCliAuthAdapter social + 2FA', () => {
       }),
     ).toEqual({ ok: true, value: undefined });
     expect(call()).toMatchObject({
-      url: 'http://localhost:47100/api/auth/change-password',
+      url: 'http://localhost:46317/api/auth/change-password',
       authorization: 'Bearer tok-1',
       body: {
         currentPassword: 'old-password',
@@ -210,7 +210,7 @@ describe('createCliAuthAdapter social + 2FA', () => {
     mockJsonFetch(() => ({ ok: true, status: 200, json: { token: null, user: { id: 'u1' } } }));
     const persisted: string[] = [];
     const adapter = createCliAuthAdapter(
-      'http://localhost:47100',
+      'http://localhost:46317',
       (next) => persisted.push(next),
       () => 'tok-1',
     );
@@ -240,27 +240,27 @@ const stubJsonResponse = (payload: unknown, status = 200): void => {
 describe('createBetterAuthClientAdapter (web)', () => {
   it('signInSocial yields the provider authorization URL on success', async () => {
     stubJsonResponse({ url: 'https://accounts.google/auth', redirect: true });
-    const adapter = createBetterAuthClientAdapter('http://localhost:47100');
-    const result = await adapter.signInSocial({ provider: 'google', callbackURL: 'http://localhost:47100/app' });
+    const adapter = createBetterAuthClientAdapter('http://localhost:46317');
+    const result = await adapter.signInSocial({ provider: 'google', callbackURL: 'http://localhost:46317/app' });
     expect(result).toEqual({ ok: true, value: { url: 'https://accounts.google/auth' } });
   });
 
   it('signInSocial maps a provider error to a failed Result', async () => {
     stubJsonResponse({ message: 'Provider not found', code: 'PROVIDER_NOT_FOUND' }, 400);
-    const adapter = createBetterAuthClientAdapter('http://localhost:47100');
+    const adapter = createBetterAuthClientAdapter('http://localhost:46317');
     const result = await adapter.signInSocial({ provider: 'google' });
     expect(result.ok).toBe(false);
   });
 
   it('requestMagicLink resolves ok when the provider accepts the request', async () => {
     stubJsonResponse({ status: true });
-    const adapter = createBetterAuthClientAdapter('http://localhost:47100');
+    const adapter = createBetterAuthClientAdapter('http://localhost:46317');
     expect((await adapter.requestMagicLink({ email: 'mag@example.com' })).ok).toBe(true);
   });
 
   it('preserves the pending two-factor state returned by password sign-in', async () => {
     stubJsonResponse({ twoFactorRedirect: true, twoFactorMethods: ['totp'] });
-    const adapter = createBetterAuthClientAdapter('http://localhost:47100');
+    const adapter = createBetterAuthClientAdapter('http://localhost:46317');
     expect(await adapter.signIn({ email: 'tfa@example.com', password: 'password' })).toEqual({
       ok: true,
       value: { token: null, twoFactorRedirect: true },
@@ -269,14 +269,14 @@ describe('createBetterAuthClientAdapter (web)', () => {
 
   it('enableTwoFactor parses the enrolment payload', async () => {
     stubJsonResponse({ totpURI: 'otpauth://totp/x', backupCodes: ['a'] });
-    const adapter = createBetterAuthClientAdapter('http://localhost:47100');
+    const adapter = createBetterAuthClientAdapter('http://localhost:46317');
     const result = await adapter.enableTwoFactor({ password: 'pw' });
     expect(result).toMatchObject({ ok: true, value: { totpURI: 'otpauth://totp/x' } });
   });
 
   it('verifyTotp, verifyBackupCode and disableTwoFactor resolve ok on success', async () => {
     stubJsonResponse({ status: true });
-    const adapter = createBetterAuthClientAdapter('http://localhost:47100');
+    const adapter = createBetterAuthClientAdapter('http://localhost:46317');
     expect((await adapter.verifyTotp({ code: '123456' })).ok).toBe(true);
     expect((await adapter.verifyBackupCode({ code: 'backup-code' })).ok).toBe(true);
     expect((await adapter.disableTwoFactor({ password: 'pw' })).ok).toBe(true);
@@ -284,7 +284,7 @@ describe('createBetterAuthClientAdapter (web)', () => {
 
   it('changes the password through the browser client', async () => {
     stubJsonResponse({ status: true });
-    const adapter = createBetterAuthClientAdapter('http://localhost:47100');
+    const adapter = createBetterAuthClientAdapter('http://localhost:46317');
 
     expect(
       (
@@ -301,13 +301,13 @@ describe('createBetterAuthClientAdapter (web)', () => {
 describe('followMagicLink', () => {
   it('returns the bearer token the verify route emits', async () => {
     mockJsonFetch(() => ({ ok: true, status: 302, headers: { 'set-auth-token': 'tok-123' } }));
-    const result = await followMagicLink('http://localhost:47100/api/auth/magic-link/verify?token=x');
+    const result = await followMagicLink('http://localhost:46317/api/auth/magic-link/verify?token=x');
     expect(result).toEqual({ ok: true, value: { token: 'tok-123' } });
   });
 
   it('surfaces an expired/invalid link as an error', async () => {
     mockJsonFetch(() => ({ ok: false, status: 400, json: { message: 'expired' } }));
-    const result = await followMagicLink('http://localhost:47100/api/auth/magic-link/verify?token=stale');
+    const result = await followMagicLink('http://localhost:46317/api/auth/magic-link/verify?token=stale');
     expect(result).toMatchObject({ ok: false, error: { code: 'validation' } });
   });
 });

@@ -18,7 +18,7 @@ interface EntryEnv {
 
 const h = vi.hoisted(() => {
   const env: EntryEnv = {
-    PORT: 47100,
+    PORT: 46317,
     INTERNAL_PORT: undefined,
     WEB_DIST_DIR: '/web-dist',
   };
@@ -56,7 +56,7 @@ const importEntry = () => import('./entry.node.js');
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
-  h.env.PORT = 47100;
+  h.env.PORT = 46317;
   h.env.INTERNAL_PORT = undefined;
   h.env.WEB_DIST_DIR = '/web-dist';
 });
@@ -94,7 +94,7 @@ describe('entry.node composition', () => {
 
     expect(h.serve).toHaveBeenCalledTimes(1);
     expect(h.serve).toHaveBeenCalledWith(
-      { fetch: expect.any(Function), port: 47100, hostname: '0.0.0.0' },
+      { fetch: expect.any(Function), port: 46317, hostname: '0.0.0.0' },
       expect.any(Function),
     );
     expect(h.serve.mock.calls[0]?.[0].fetch).not.toBe(h.app.fetch);
@@ -102,7 +102,7 @@ describe('entry.node composition', () => {
   });
 
   it('starts the internal listener when INTERNAL_PORT is configured', async () => {
-    h.env.INTERNAL_PORT = 47101;
+    h.env.INTERNAL_PORT = 46318;
 
     await importEntry();
 
@@ -110,7 +110,7 @@ describe('entry.node composition', () => {
     expect(h.buildInternalApp).toHaveBeenCalledWith({ marker: 'deps' });
     expect(h.serve).toHaveBeenNthCalledWith(
       2,
-      { fetch: h.internalApp.fetch, port: 47101, hostname: '0.0.0.0' },
+      { fetch: h.internalApp.fetch, port: 46318, hostname: '0.0.0.0' },
       expect.any(Function),
     );
   });

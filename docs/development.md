@@ -17,10 +17,10 @@ adds a real resource end-to-end in 30 minutes.
 ```bash
 corepack enable && corepack prepare --activate
 pnpm install --frozen-lockfile
-pnpm run db:up        # Postgres 16 in Docker on port 47542
+pnpm run db:up        # Postgres 16 in Docker on port 46354
 pnpm run db:migrate
 pnpm run db:seed      # demo user + two tenants + todos
-pnpm run dev:web      # frontend: Vite + hot reload on 47180 — the canonical dev path
+pnpm run dev:web      # frontend: Vite + hot reload on 46381 — the canonical dev path
 ```
 
 `dev:web` is where **all frontend work** happens. For a prod-like page (the
@@ -28,10 +28,10 @@ server serving a built bundle instead of the Vite dev server):
 
 ```bash
 pnpm run build:web
-pnpm run dev:server   # API + built SPA on http://acme.localhost:47100
+pnpm run dev:server   # API + built SPA on http://acme.localhost:46317
 ```
 
-Open **http://acme.localhost:47100** and **http://globex.localhost:47100** —
+Open **http://acme.localhost:46317** and **http://globex.localhost:46317** —
 sign in as `demo@taskoid.test` / `demo-taskoid-1234`. Each tenant domain
 shows its own isolated todos (and its own accent color). On `localhost` browsers
 reject cross-subdomain cookies, so you sign in per tenant domain; on a real base
@@ -134,7 +134,7 @@ cp .env.example .env     # set BETTER_AUTH_SECRET; for real TLS also set APP_BAS
                          # (https), APP_BASE_DOMAIN and SECURE_COOKIES=true
 docker compose -f docker-compose.prod.yml up -d --build
 #  -> postgres + app; the entrypoint migrates on startup, then serves API + SPA
-#     on http://localhost:47100. Add SEED_ON_START=true to .env for demo data.
+#     on http://localhost:46317. Add SEED_ON_START=true to .env for demo data.
 docker compose -f docker-compose.prod.yml --profile edge up -d --build   # + Caddy on-demand TLS
 ```
 

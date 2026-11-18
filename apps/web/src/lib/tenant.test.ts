@@ -14,9 +14,9 @@ afterEach(() => {
 
 describe('tenantUrl', () => {
   it('swaps the subdomain and preserves protocol and port', () => {
-    setLocation({ protocol: 'http:', hostname: 'acme.localhost', port: '47100' });
+    setLocation({ protocol: 'http:', hostname: 'acme.localhost', port: '46317' });
 
-    expect(tenantUrl('globex')).toBe('http://globex.localhost:47100');
+    expect(tenantUrl('globex')).toBe('http://globex.localhost:46317');
   });
 
   it('keeps a multi-label base domain and omits an empty port', () => {

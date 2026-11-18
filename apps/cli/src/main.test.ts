@@ -100,9 +100,9 @@ const h = vi.hoisted(
   (): Hoisted => ({
     config: {
       version: 2,
-      currentOrigin: 'http://localhost:47100',
+      currentOrigin: 'http://localhost:46317',
       profiles: {
-        'http://localhost:47100': { token: null, tenant: null },
+        'http://localhost:46317': { token: null, tenant: null },
       },
     },
     loadError: null,
@@ -152,7 +152,7 @@ vi.mock('./config.js', () => ({
         : input.env.TASKOID_API_URL !== undefined
           ? { apiUrl: input.env.TASKOID_API_URL, originSource: 'env' as const }
           : h.repoDetected
-            ? { apiUrl: 'http://localhost:47100', originSource: 'repo' as const }
+            ? { apiUrl: 'http://localhost:46317', originSource: 'repo' as const }
             : { apiUrl: input.config.currentOrigin, originSource: 'stored' as const };
     const origin = new URL(selection.apiUrl).origin;
     const profile = input.config.profiles[origin] ?? { token: null, tenant: null };
@@ -233,7 +233,7 @@ const soleJson = (): unknown => {
 };
 
 beforeEach(() => {
-  h.config = singleProfile('http://localhost:47100', null, null);
+  h.config = singleProfile('http://localhost:46317', null, null);
   h.loadError = null;
   h.repoDetected = false;
   delete process.env['TASKOID_API_URL'];
@@ -758,7 +758,7 @@ describe('auth commands persist the session token', () => {
 
     expect(h.auth.signIn).toHaveBeenCalledExactlyOnceWith({ email: 'demo@x', password: 'pw' });
     expect(h.saved).toEqual([
-      singleProfile('http://localhost:47100', 'sess-tok', null),
+      singleProfile('http://localhost:46317', 'sess-tok', null),
     ]);
     expect(logSpy).toHaveBeenCalledExactlyOnceWith('signed in as demo@x');
     expect(process.exitCode).toBe(0);
@@ -781,7 +781,7 @@ describe('auth commands persist the session token', () => {
 
     expect(h.auth.signUp).toHaveBeenCalledExactlyOnceWith({ name: 'Ada', email: 'ada@x', password: 'pw' });
     expect(h.saved).toEqual([
-      singleProfile('http://localhost:47100', 'reg-tok', null),
+      singleProfile('http://localhost:46317', 'reg-tok', null),
     ]);
   });
 
@@ -835,26 +835,26 @@ describe('auth commands persist the session token', () => {
         currentOrigin: 'https://stored.example',
         profiles: {
           'https://stored.example': { token: 'stored-token', tenant: 'stored' },
-          'http://localhost:47100': { token: 'sess-tok', tenant: null },
+          'http://localhost:46317': { token: 'sess-tok', tenant: null },
         },
       },
     ]);
   });
 
   it('revokes the session server-side then clears the stored token on logout', async () => {
-    h.config = singleProfile('http://localhost:47100', 'existing', 'acme');
+    h.config = singleProfile('http://localhost:46317', 'existing', 'acme');
 
     await run('logout');
 
     expect(h.auth.signOut).toHaveBeenCalledTimes(1);
     expect(h.saved).toEqual([
-      singleProfile('http://localhost:47100', null, 'acme'),
+      singleProfile('http://localhost:46317', null, 'acme'),
     ]);
     expect(logSpy).toHaveBeenCalledExactlyOnceWith('signed out');
   });
 
   it('surfaces a failed server sign-out (and still clears the local token)', async () => {
-    h.config = singleProfile('http://localhost:47100', 'existing', 'acme');
+    h.config = singleProfile('http://localhost:46317', 'existing', 'acme');
     h.auth.signOut.mockResolvedValue(err(appError('internal', 'sign-out failed')));
 
     await run('--json', 'logout');
@@ -862,7 +862,7 @@ describe('auth commands persist the session token', () => {
     expect(h.auth.signOut).toHaveBeenCalledTimes(1);
     expect(soleJson()).toMatchObject({ ok: false, error: { code: 'internal' } });
     expect(h.saved).toEqual([
-      singleProfile('http://localhost:47100', null, 'acme'),
+      singleProfile('http://localhost:46317', null, 'acme'),
     ]);
     expect(process.exitCode).toBe(10);
   });
@@ -975,7 +975,7 @@ describe('tenant switch', () => {
     await run('tenant', 'switch', 'acme');
 
     expect(h.saved).toEqual([
-      singleProfile('http://localhost:47100', null, 'acme'),
+      singleProfile('http://localhost:46317', null, 'acme'),
     ]);
     expect(logSpy).toHaveBeenCalledExactlyOnceWith('active tenant: Acme (acme)');
   });
@@ -1005,9 +1005,9 @@ describe('global options feed the client and auth adapter', () => {
   it('honours --api-url and --tenant overrides and builds request headers', async () => {
     h.config = {
       version: 2,
-      currentOrigin: 'http://localhost:47100',
+      currentOrigin: 'http://localhost:46317',
       profiles: {
-        'http://localhost:47100': { token: 'local-token', tenant: null },
+        'http://localhost:46317': { token: 'local-token', tenant: null },
         'https://override.test': { token: 'override-token', tenant: 'stored-override' },
       },
     };

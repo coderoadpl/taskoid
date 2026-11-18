@@ -47,16 +47,16 @@ services:
       # between the Vercel and Docker targets — node-postgres against the sidecar.
       DB_DRIVER: node-postgres
       DATABASE_URL: postgresql://${POSTGRES_USER:-taskoid}:${POSTGRES_PASSWORD:-taskoid}@postgres:5432/${POSTGRES_DB:-taskoid}
-      PORT: '47100'
+      PORT: '46317'
       # US-021: the domain-check control plane binds here. It is deliberately NOT
       # in `ports:` below, so it is reachable only on this compose network — the
-      # caddy service asks app:47101, the public host never can.
-      INTERNAL_PORT: '47101'
+      # caddy service asks app:46318, the public host never can.
+      INTERNAL_PORT: '46318'
     ports:
       # Published so a bare (caddy-less) stack and the CI smoke can reach the app
       # directly. Behind the `edge` profile Caddy fronts it; you may drop this.
-      # INTERNAL_PORT (47101) is intentionally absent — see above.
-      - '${APP_PORT:-47100}:47100'
+      # INTERNAL_PORT (46318) is intentionally absent — see above.
+      - '${APP_PORT:-46317}:46317'
     networks:
       default:
         ipv4_address: 10.247.0.2

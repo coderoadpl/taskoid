@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 const ITEST_DB = 'taskoid_seed_itest';
 const baseDatabaseUrl =
   process.env['DATABASE_URL'] ??
-  'postgresql://taskoid:taskoid@localhost:47542/taskoid';
+  'postgresql://taskoid:taskoid@localhost:46354/taskoid';
 const seedDatabaseUrl = (() => {
   const url = new URL(baseDatabaseUrl);
   url.pathname = `/${ITEST_DB}`;

@@ -1,14 +1,14 @@
 /**
  * Before the `name: taskoid-dev` rename in docker-compose.dev.yml the
  * Compose project was derived from the directory (usually `demo`), so an
- * existing checkout can still own port 47542 and the old dev volume. Starting
+ * existing checkout can still own port 46354 and the old dev volume. Starting
  * the renamed stack next to it would fail on the port or silently detach the
  * reader from their data — refuse with the migration remedy instead.
  */
 import { spawnSync } from 'node:child_process';
 
 const LEGACY_PROJECT = 'demo';
-const dbPort = process.env['DB_PORT'] ?? '47542';
+const dbPort = process.env['DB_PORT'] ?? '46354';
 
 const probe = spawnSync('docker', [
   'ps',
