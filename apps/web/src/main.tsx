@@ -1,0 +1,177 @@
+import { lazy, StrictMode, Suspense } from 'react';
+import { createRoot } from 'react-dom/client';
+import { CssBaseline } from '@mui/material';
+import { QueryClientProvider } from '@tanstack/react-query';
+import {
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  redirect,
+  RouterProvider,
+} from '@tanstack/react-router';
+
+import { ErrorBoundary } from './components/ui/ErrorBoundary.js';
+import { ThemeSwitcher } from './components/ui/ThemeSwitcher.js';
+import { initWebObservability, reportError } from './observability.js';
+import { queryClient } from './query-client.js';
+import { RefreshSnackbar } from './RefreshSnackbar.js';
+import { renderRootErrorFallback } from './RootErrorFallback.js';
+import { BoardRoute } from './routes/board.js';
+import { ForgotPasswordRoute } from './routes/forgot-password.js';
+import { LoginRoute } from './routes/login.js';
+import { buildBannerLine } from './lib/build-info.js';
+import { MembersRoute } from './routes/members.js';
+import { AppLayout } from './AppLayout.js';
+import { RegisterRoute } from './routes/register.js';
+import { ResetPasswordRoute, resetPasswordSearchSchema } from './routes/reset-password.js';
+import { DomainsRoute } from './routes/settings-domains.js';
+import { StaffSettingsRoute } from './routes/settings-staff.js';
+import { SettingsRoute } from './routes/settings.js';
+import { TeamBoardRoute } from './routes/team-board.js';
+import { TodosRoute } from './routes/todos.js';
+import { ThemeModeProvider } from './theme-mode.js';
+
+/** Dev-only, lazy so the devtools chunk never reaches the production bundle. */
+const ReactQueryDevtools = lazy(() =>
+  import('@tanstack/react-query-devtools').then((module) => ({
+    default: module.ReactQueryDevtools,
+  })),
+);
+
+const rootRoute = createRootRoute({
+  component: () => (
+    <>
+      <ThemeSwitcher />
+      <Outlet />
+    </>
+  ),
+});
+
+// The bare root redirects into the authenticated app; `/app` is the single
+// authenticated home (US-015). Keeping `/` as a redirect means any old bookmark
+// or deep link to the origin still lands somewhere sensible.
+const indexRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/',
+  beforeLoad: () => {
+    throw redirect({ to: '/app' });
+  },
+});
+const loginRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/login',
+  component: LoginRoute,
+});
+const registerRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/register',
+  component: RegisterRoute,
+});
+
+const forgotPasswordRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/forgot-password',
+  component: ForgotPasswordRoute,
+});
+// The provider's reset callback validates the token and redirects here with it
+// (or with `error=INVALID_TOKEN`), so the search is parsed at the route edge.
+const resetPasswordRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/reset-password',
+  component: ResetPasswordRoute,
+  validateSearch: resetPasswordSearchSchema,
+});
+
+// The authenticated layout owns `/app/*`: it guards auth, redirects anonymous
+// visitors to `/login`, and renders the active child through its `Outlet`.
+const appLayoutRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/app',
+  component: AppLayout,
+});
+const appIndexRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: '/',
+  component: TodosRoute,
+});
+const boardRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: 'board',
+  component: BoardRoute,
+});
+const teamBoardRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: 'team-board',
+  component: TeamBoardRoute,
+});
+const membersRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: 'members',
+  component: MembersRoute,
+});
+const settingsRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: 'settings',
+  component: SettingsRoute,
+});
+const settingsStaffRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: 'settings/staff',
+  component: StaffSettingsRoute,
+});
+const settingsDomainsRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: 'settings/domains',
+  component: DomainsRoute,
+});
+
+const router = createRouter({
+  routeTree: rootRoute.addChildren([
+    indexRoute,
+    loginRoute,
+    registerRoute,
+    forgotPasswordRoute,
+    resetPasswordRoute,
+    appLayoutRoute.addChildren([
+      appIndexRoute,
+      boardRoute,
+      teamBoardRoute,
+      membersRoute,
+      settingsRoute,
+      settingsStaffRoute,
+      settingsDomainsRoute,
+    ]),
+  ]),
+});
+
+declare module '@tanstack/react-router' {
+  interface Register {
+    router: typeof router;
+  }
+}
+
+console.info(buildBannerLine());
+initWebObservability();
+
+const container = document.getElementById('root');
+if (!container) throw new Error('Missing #root element');
+
+createRoot(container).render(
+  <StrictMode>
+    <ThemeModeProvider>
+      <CssBaseline />
+      <ErrorBoundary fallback={renderRootErrorFallback} onError={reportError}>
+        <QueryClientProvider client={queryClient}>
+          <RefreshSnackbar />
+          <RouterProvider router={router} />
+          {import.meta.env.DEV ? (
+            <Suspense fallback={null}>
+              <ReactQueryDevtools />
+            </Suspense>
+          ) : null}
+        </QueryClientProvider>
+      </ErrorBoundary>
+    </ThemeModeProvider>
+  </StrictMode>,
+);

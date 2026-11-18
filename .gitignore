@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+.vercel
+.env*
+__aparch_probe_*/
+coverage/
+test-results/
+playwright-report/
+.playwright/
+.docs-audit-*
