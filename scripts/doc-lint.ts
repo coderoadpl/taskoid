@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { basename, join, relative, resolve } from 'node:path';
+import { basename, join, relative } from 'node:path';
 
 import { z } from 'zod';
 
@@ -18,30 +18,28 @@ import { lintMigrations } from './migration-lint.js';
  *     eslint.config.js / .dependency-cruiser.cjs.
  *   config -> docs: every custom rule in eslint-plugin-agentproofarch/rules
  *     must be documented by name.
- *   counts:         hand-maintained numeric claims in the READMEs and on the
- *     published website are replaced with `<!--count:NAME-->N<!--/count-->`
- *     tokens verified against the real sources here, so a stale number fails
- *     the gate instead of misleading. Docusaurus pages compile as MDX, which
- *     rejects HTML comments, so they use the MDX comment spelling instead
- *     (see COUNT_TOKEN_SYNTAXES). REQUIRED_COUNT_TOKENS pins which surface
+ *   counts:         hand-maintained numeric claims in the docs are replaced
+ *     with `<!--count:NAME-->N<!--/count-->` tokens verified against the real
+ *     sources here, so a stale number fails the gate instead of misleading.
+ *     MDX pages reject HTML comments, so they use the MDX comment spelling
+ *     instead (see COUNT_TOKEN_SYNTAXES). REQUIRED_COUNT_TOKENS pins which surface
  *     must carry which counter, so a rewrite cannot drop a checked number
  *     back to unverifiable prose.
  *   versions:       the pages that quote the *current* release identity wrap it
  *     in a `release-version` region (same two comment spellings as the counts),
- *     checked against `demo/package.json`; VERSION_PINNED_FILES additionally
+ *     checked against `package.json`; VERSION_PINNED_FILES additionally
  *     forbids an unwrapped version claim on those pages, so a release bump fails
  *     `check` until the docs follow instead of relying on review to notice.
  *   env schema:     every key the config schema reads is documented in
  *     `.env.example`.
  *   links:          every link in a tracked `.md` resolves to a file — relative
- *     links against the linking file, site-absolute ones against the Docusaurus
- *     static directory (see link-lint.ts).
+ *     links against the linking file; there is no site, so a site-absolute
+ *     link is an error (see link-lint.ts).
  *   delimiters:     no tool/XML delimiter leaks into committed prose.
  */
 
-const demoRoot = join(import.meta.dirname, '..');
-const repoRoot = join(demoRoot, '..');
-const docsRoot = join(demoRoot, '..', 'docs');
+const repoRoot = join(import.meta.dirname, '..');
+const docsRoot = join(repoRoot, 'docs');
 const require = createRequire(import.meta.url);
 
 /**
@@ -50,9 +48,9 @@ const require = createRequire(import.meta.url);
  */
 const LEAKED_DELIMITERS = ['</content>', '</invoke>'];
 
-const eslintConfigPath = join(demoRoot, 'eslint.config.js');
-const depcruiseConfigPath = join(demoRoot, '.dependency-cruiser.cjs');
-const rulesDir = join(demoRoot, 'eslint-plugin-agentproofarch', 'rules');
+const eslintConfigPath = join(repoRoot, 'eslint.config.js');
+const depcruiseConfigPath = join(repoRoot, '.dependency-cruiser.cjs');
+const rulesDir = join(repoRoot, 'eslint-plugin-agentproofarch', 'rules');
 
 type ConfigTarget = 'eslint' | 'depcruise';
 
@@ -110,8 +108,8 @@ const backtickTokens = (text: string): string[] => {
   return tokens;
 };
 
-/** Root/demo READMEs and CLAUDE files count as documentation surfaces too (F6). */
-const extraSurfaceRels = ['README.md', 'demo/README.md', 'CLAUDE.md', 'demo/CLAUDE.md'];
+/** The root README and CLAUDE file count as documentation surfaces too (F6). */
+const extraSurfaceRels = ['README.md', 'CLAUDE.md'];
 const extraSurfaces: DocFile[] = extraSurfaceRels
   .filter((rel) => existsSync(join(repoRoot, rel)))
   .map((rel) => ({ rel, text: readFileSync(join(repoRoot, rel), 'utf8') }));
@@ -209,7 +207,7 @@ const walkTestFiles = (dir: string): string[] => {
 };
 
 const filesIn = (rel: string, suffix: string): string[] => {
-  const dir = join(demoRoot, rel);
+  const dir = join(repoRoot, rel);
   return existsSync(dir)
     ? readdirSync(dir)
         .filter((name) => name.endsWith(suffix))
@@ -222,13 +220,13 @@ const countDecls = (files: readonly string[]): number =>
 
 const defaultRunTestFiles = (): string[] =>
   ['core', 'adapters', 'apps', 'scripts', 'config-regression', 'eslint-plugin-agentproofarch']
-    .flatMap((root) => (existsSync(join(demoRoot, root)) ? walkTestFiles(join(demoRoot, root)) : []))
+    .flatMap((root) => (existsSync(join(repoRoot, root)) ? walkTestFiles(join(repoRoot, root)) : []))
     .filter((file) => !file.endsWith('.integration.test.ts'));
 
 const e2eSpecFiles = (): string[] => filesIn('e2e', '.spec.ts');
 const integrationFiles = (): string[] =>
   ['adapters', 'apps']
-    .flatMap((root) => (existsSync(join(demoRoot, root)) ? walkTestFiles(join(demoRoot, root)) : []))
+    .flatMap((root) => (existsSync(join(repoRoot, root)) ? walkTestFiles(join(repoRoot, root)) : []))
     .filter((file) => file.endsWith('.integration.test.ts'));
 const configRegressionFiles = (): string[] => filesIn('config-regression', '.test.ts');
 
@@ -242,9 +240,9 @@ const COUNTERS: Record<string, () => number> = {
 
 /**
  * Two spellings of the same token. Markdown read as markdown takes the HTML
- * comment; `website/**` is compiled as MDX by Docusaurus, which rejects HTML
- * comments outright ("Unexpected character `!`"), so those pages carry the MDX
- * comment form. Both are invisible in the rendered page.
+ * comment; a page compiled as MDX rejects HTML comments outright ("Unexpected
+ * character `!`"), so it carries the MDX comment form. Both are invisible in the
+ * rendered page.
  */
 const COUNT_TOKEN_SYNTAXES: readonly RegExp[] = [
   /<!--count:([a-z0-9-]+)-->(\d+)<!--\/count-->/g,
@@ -261,20 +259,12 @@ const COUNT_TOKEN_SYNTAXES: readonly RegExp[] = [
  */
 const ALL_COUNTERS = ['test-files', 'integration-tests', 'e2e-tests', 'e2e-specs', 'config-regression'];
 const REQUIRED_COUNT_TOKENS: Readonly<Record<string, readonly string[]>> = {
-  'demo/README.md': ALL_COUNTERS,
-  'website/docs/guides/testing-doctrine.md': ALL_COUNTERS,
-  'website/docs/start/landing.md': ALL_COUNTERS,
+  'docs/development.md': ALL_COUNTERS,
 };
-
-const FROZEN_DOC_ROOTS = ['website/versioned_docs/'];
-const isFrozenDoc = (rel: string): boolean =>
-  FROZEN_DOC_ROOTS.some((root) => rel.startsWith(root));
 
 let countTokensSeen = 0;
 const countersByFile = new Map<string, Set<string>>();
 for (const rel of trackedMarkdown) {
-  // A cut snapshot is frozen by design; its numbers describe that release, not the working tree.
-  if (isFrozenDoc(rel)) continue;
   const text = readFileSync(join(repoRoot, rel), 'utf8');
   const seenHere = new Set<string>();
   countersByFile.set(rel, seenHere);
@@ -319,10 +309,10 @@ for (const [rel, required] of Object.entries(REQUIRED_COUNT_TOKENS)) {
   }
 }
 
-// ── Release version: guarded regions must quote demo/package.json's version. ─
+// ── Release version: guarded regions must quote package.json's version. ─────
 const appVersion = z
   .object({ version: z.string() })
-  .parse(JSON.parse(readFileSync(join(demoRoot, 'package.json'), 'utf8'))).version;
+  .parse(JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'))).version;
 
 const VERSION_REGION_SYNTAXES: readonly RegExp[] = [
   /<!--release-version-->([\s\S]*?)<!--\/release-version-->/g,
@@ -336,15 +326,10 @@ const VERSION_CLAIM = /"version":\s*"(\d+\.\d+\.\d+)"|\bv(\d+\.\d+\.\d+)\b/g;
  * Pages whose version claims describe the release being cut, not history. On
  * these, every claim must sit inside a region — a new unwrapped sample is the
  * drift the token would otherwise miss. Pages that discuss past cuts (ADR-0014,
- * versioning-and-releases, the changelog) are deliberately absent: their `v1.0.0`
- * is a fact about that release and must not be rewritten by a later bump.
+ * the changelog) are deliberately absent: their `v1.0.0` is a fact about that
+ * release and must not be rewritten by a later bump.
  */
-const VERSION_PINNED_FILES: readonly string[] = [
-  'website/docs/start/quickstart.md',
-  'website/docs/operations/health-and-attestation.md',
-  'website/docs/guides/cli-reference.md',
-  'website/docs/guides/cli-walkthrough.md',
-];
+const VERSION_PINNED_FILES: readonly string[] = ['docs/development.md'];
 
 const versionClaimsIn = (text: string): string[] => {
   const claims: string[] = [];
@@ -363,7 +348,6 @@ let versionClaimsSeen = 0;
 const versionRegionsByFile = new Map<string, number>();
 const unguardedVersionsByFile = new Map<string, string[]>();
 for (const rel of trackedMarkdown) {
-  if (isFrozenDoc(rel)) continue;
   const text = readFileSync(join(repoRoot, rel), 'utf8');
   let regions = 0;
   for (const syntax of VERSION_REGION_SYNTAXES) {
@@ -381,7 +365,7 @@ for (const rel of trackedMarkdown) {
       for (const claimed of claims) {
         if (claimed !== appVersion) {
           problems.push(
-            `[version] ${rel}: release-version region claims ${claimed} but demo/package.json ` +
+            `[version] ${rel}: release-version region claims ${claimed} but package.json ` +
               `is ${appVersion} — update the page to ${appVersion}.`,
           );
         }
@@ -418,7 +402,7 @@ for (const rel of VERSION_PINNED_FILES) {
 }
 
 // ── env schema ⊆ .env.example: every key the config schema reads is documented. ─
-const envExample = readFileSync(join(demoRoot, '.env.example'), 'utf8');
+const envExample = readFileSync(join(repoRoot, '.env.example'), 'utf8');
 const declaredEnvKeys = new Set([
   ...Object.keys(serverEnvSchema.shape),
   ...Object.keys(observabilityEnvSchema.shape),
@@ -433,24 +417,10 @@ for (const key of declaredEnvKeys) {
 }
 
 // ── Dead-link check: every tracked `.md`. ──────────────────────────────────
-/**
- * Build-generated docs are legitimate link targets that are absent from a clean
- * checkout, so `existsSync` is the wrong question for them. Each entry must be
- * produced by a `prebuild`/`prestart` hook and gitignored — never a file a human
- * is expected to create — so a genuine typo still fails.
- */
-const GENERATED_DOCS = new Set([resolve(repoRoot, 'website/docs/changelog.md')]);
-problems.push(
-  ...lintLinks({
-    repoRoot,
-    files: trackedMarkdown,
-    site: { docsPrefix: 'website/', staticDir: join('website', 'static') },
-    generated: GENERATED_DOCS,
-  }),
-);
+problems.push(...lintLinks({ repoRoot, files: trackedMarkdown, generated: new Set() }));
 
 // ── Migration sequence: gapless, duplicate-free prefixes matching the journal. ─
-const migrationProblems = lintMigrations(join(demoRoot, 'drizzle'));
+const migrationProblems = lintMigrations(join(repoRoot, 'drizzle'));
 problems.push(...migrationProblems);
 
 if (problems.length > 0) {

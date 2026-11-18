@@ -85,6 +85,16 @@ describe('dead-link gate still rejects violations', () => {
     expect(problems[0]).toContain('resolves against the filesystem root');
   });
 
+  it('rejects every site-absolute link when no site is configured', () => {
+    const root = plant('absolute-no-site', {
+      'docs/a.md': '![banner](/img/banner.png)\n',
+      'website/static/img/banner.png': 'png',
+    });
+    const problems = lintLinks({ repoRoot: root, files: ['docs/a.md'], generated: new Set() });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('with no site configured');
+  });
+
   it('ignores off-tree targets and anything inside code', () => {
     const root = plant('off-tree', {
       'docs/a.md': [

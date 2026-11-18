@@ -226,14 +226,14 @@ prerequisite for running its audit by hand.
   [`audits/performance.md`](audits/performance.md); a pre-1.0 lab tool on a
   shared runner cannot be a hard line while the flake ruling forbids
   rerun-to-green. *Trigger: stable numbers over weeks, plus an owner decision.*
-- **Scorecard follow-ups** — [`SECURITY.md`](../SECURITY.md) landed with the
+- **Scorecard follow-ups** — [`SECURITY.md`](https://github.com/chomamateusz/agentproofarch/blob/19d31b1/SECURITY.md) landed with the
   first run's other mechanical fixes, and `CODEOWNERS` and the advisory SAST job
   (`codeql.yml`, see [`audits/ci-security.md`](audits/ci-security.md)) have
   landed since; a dependency update bot is what remains. A bot must respect the
   three-day `minimumReleaseAge` cooldown before it is an improvement.
   *Trigger: owner decision, per item — never "the score said so".*
 - **GitHub private vulnerability reporting** — off today, so
-  [`SECURITY.md`](../SECURITY.md) points at email and says so. Enabling it
+  [`SECURITY.md`](https://github.com/chomamateusz/agentproofarch/blob/19d31b1/SECURITY.md) points at email and says so. Enabling it
   gives reporters a private channel inside the Security tab and an advisory
   workflow with a CVE request attached. *Trigger: owner decision (a repository
   setting, not a code change).*
@@ -263,4 +263,4 @@ pre-verification `domain check`; post-verification `check` acceptance and
 `remove` stay outside its scope and remain the US-020 verification residual.
 **F1 (AI-reviewer gate) is decided and built** — the
 fail-closed `ai-review` workflow ships with `CLAUDE_CODE_OAUTH_TOKEN_1`; see
-[../demo/README.md](../demo/README.md) §Operating hygiene for agent-driven repos.
+[../demo/README.md](https://github.com/chomamateusz/agentproofarch/blob/19d31b1/demo/README.md) §Operating hygiene for agent-driven repos.

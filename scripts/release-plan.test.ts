@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  needsSnapshot,
   nextSteps,
   nextVersion,
   releaseBumpArgument,
-  snapshotName,
   withReleaseHeading,
   withVersion,
 } from './release-plan.js';
@@ -62,23 +60,8 @@ describe('release plan', () => {
     );
   });
 
-  it('tells a major cut to re-cut the snapshot after any later branch commit', () => {
-    const steps = nextSteps('2.0.0', 'major');
-    expect(steps).toContain('the 2.x snapshot is a copy of website/docs as it stands');
-    expect(steps).toContain('re-cut it before merging');
-    expect(nextSteps('2.0.1', 'patch')).not.toContain('re-cut');
-  });
-
   it('sends every bump to the doc-lint-checked version tokens', () => {
-    expect(nextSteps('2.0.1', 'patch')).toContain('release-version tokens to 2.0.1');
-    expect(nextSteps('2.0.0', 'major')).toContain('pnpm run doc-lint names every page');
-  });
-
-  it('names major snapshots and selects only major bumps', () => {
-    expect(snapshotName('12.3.4')).toBe('12.x');
-    expect(() => snapshotName('12.x')).toThrow(/strict SemVer/);
-    expect(needsSnapshot('major')).toBe(true);
-    expect(needsSnapshot('minor')).toBe(false);
-    expect(needsSnapshot('patch')).toBe(false);
+    expect(nextSteps('2.0.1')).toContain('release-version tokens to 2.0.1');
+    expect(nextSteps('2.0.0')).toContain('pnpm run doc-lint names every page');
   });
 });

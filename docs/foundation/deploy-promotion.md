@@ -85,7 +85,7 @@ PR may be delegated to an agent; **approval and merge are not.**
 6. **Verify the post-deploy SHA attestation.** Confirm production `/api/health`
    now reports the merged commit's `sha`, and that `smoke:remote` ran green for
    it (the `EXPECTED_SHA` equality in
-   [../.github/workflows/post-deploy-smoke.yml](../.github/workflows/post-deploy-smoke.yml)).
+   [../.github/workflows/post-deploy-smoke.yml](https://github.com/chomamateusz/agentproofarch/blob/19d31b1/.github/workflows/post-deploy-smoke.yml)).
    Because a `production` merge is an ordinary branch push, it emits the normal
    `deployment_status` for the `Production` environment, so the workflow fires as
    usual.
@@ -136,7 +136,7 @@ Each is a property of the environment, not a rule an agent is asked to remember.
    of Neon's own retention.
 
 Operating-hygiene context for these lives in
-[../demo/README.md](../demo/README.md) §Operating hygiene for agent-driven repos.
+[../demo/README.md](https://github.com/chomamateusz/agentproofarch/blob/19d31b1/demo/README.md) §Operating hygiene for agent-driven repos.
 
 ## d. What agents may do
 

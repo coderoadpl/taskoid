@@ -4,8 +4,8 @@
 
 Verify the CI/CD pipeline and its secrets cannot be abused to run arbitrary
 code, exfiltrate credentials, or push unreviewed changes past the gates
-described in [`website/docs/operations/ci-gates.md`](../../website/docs/operations/ci-gates.md)
-and [`website/docs/operations/ai-review-gate.md`](../../website/docs/operations/ai-review-gate.md).
+described in [`website/docs/operations/ci-gates.md`](https://github.com/chomamateusz/agentproofarch/blob/19d31b1/website/docs/operations/ci-gates.md)
+and [`website/docs/operations/ai-review-gate.md`](https://github.com/chomamateusz/agentproofarch/blob/19d31b1/website/docs/operations/ai-review-gate.md).
 
 ## Standard reference
 
@@ -49,7 +49,7 @@ plus this repo's own stated doctrine: the flake ruling (owner ruling
 2026-07-20, DECIDE F3 — a red gate is never rerun-to-green), the required-check
 set (`check`/`smoke`/`e2e`/`docker-smoke` + `ai-review` on `main-gates`), and
 the agent-boundary rules in
-[`website/docs/guides/agent-workflow.md`](../../website/docs/guides/agent-workflow.md)
+[`website/docs/guides/agent-workflow.md`](https://github.com/chomamateusz/agentproofarch/blob/19d31b1/website/docs/guides/agent-workflow.md)
 (no platform CLI stays logged in on an agent-driven machine, no production
 DB URL reachable from an agent shell).
 
@@ -98,9 +98,9 @@ deliberately diverges.
 |---|---|---|
 | `Token-Permissions` | Below 10, deliberately | Every workflow's top level is read-only; every write is job-scoped, and each of the eight jobs that hold one cannot do its work without it — `tag-release` and `visual-baselines` (`contents`, to create the tag and to push re-rendered baselines), `approve-visuals` (`actions` + `pull-requests`, to dispatch that run and to answer the comment that asked for it), `ci`'s `visual-report` (`contents` + `pull-requests`, to push the gallery branch and comment it), `ai-review` (`pull-requests`, to post the verdict), `docs-deploy` (`pages` + `id-token`), `scorecard` and `codeql` (`security-events`, to upload their SARIF). Scorecard scores a job-level write as a finding regardless; dropping the capability would break the job, so the score stays where it is |
 | `Pinned-Dependencies` | Should score well | Every action is SHA-pinned, every service container carries a digest, and `demo/Dockerfile`'s base images are pinned by digest beside their tag |
-| `Security-Policy` | 10 | [`SECURITY.md`](../../SECURITY.md) — supported release line, private reporting channel, best-effort response stated without an SLA, and the demo deployment named as out of scope |
+| `Security-Policy` | 10 | [`SECURITY.md`](https://github.com/chomamateusz/agentproofarch/blob/19d31b1/SECURITY.md) — supported release line, private reporting channel, best-effort response stated without an SLA, and the demo deployment named as out of scope |
 | `Dependency-Update-Tool` | Likely to rise on the config file alone — read it as configured, not as running | The check looks for a config, and `renovate.json` is now one; it cannot see that the Renovate GitHub App is still not installed, so a better number here is not evidence a bot opened anything. The config keeps the same three-day cooldown both pnpm roots enforce — see [`dependencies.md`](dependencies.md) |
-| `Code-Review` | Should rise, still only partly read | [`CODEOWNERS`](../../.github/CODEOWNERS) now routes every path to `@chomamateusz`, so `production-protection`'s code-owner review requirement binds on a real owner rather than on nobody; the rulesets' pull-request requirement itself is still only partly detected |
+| `Code-Review` | Should rise, still only partly read | [`CODEOWNERS`](https://github.com/chomamateusz/agentproofarch/blob/19d31b1/.github/CODEOWNERS) now routes every path to `@chomamateusz`, so `production-protection`'s code-owner review requirement binds on a real owner rather than on nobody; the rulesets' pull-request requirement itself is still only partly detected |
 | `SAST` | Advisory | `codeql.yml` scans JavaScript/TypeScript on pull requests to `main` and weekly, uploads findings to the Security tab, and is deliberately outside every required-check list |
 | `Branch-Protection` | Reads poorly | Repository rules read with the default `GITHUB_TOKEN`; the required set is verified by `gh api …/rulesets` in the method above, not by this score |
 | `Fuzzing`, `Packaging`, `Signed-Releases`, `CII-Best-Practices` | Not applicable | Ignore rather than chase |

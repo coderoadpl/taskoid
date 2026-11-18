@@ -27,7 +27,7 @@ export interface SitePaths {
 export interface LinkLintInput {
   readonly repoRoot: string;
   readonly files: readonly string[];
-  readonly site: SitePaths;
+  readonly site?: SitePaths;
   readonly generated: ReadonlySet<string>;
 }
 
@@ -47,10 +47,10 @@ export const lintLinks = ({ repoRoot, files, site, generated }: LinkLintInput): 
       if (!path) continue;
 
       if (path.startsWith('/')) {
-        if (!rel.startsWith(site.docsPrefix)) {
+        if (site === undefined || !rel.startsWith(site.docsPrefix)) {
           problems.push(
             `[link] ${rel}: site-absolute link "${target}" resolves against the filesystem root ` +
-              `outside ${site.docsPrefix} — use a relative path.`,
+              `${site === undefined ? 'with no site configured' : `outside ${site.docsPrefix}`} — use a relative path.`,
           );
           continue;
         }

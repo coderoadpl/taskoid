@@ -7,7 +7,7 @@ The point isn't the notes; it's the *loop*: the scaffolder plants generated
 files, the type checker turns red, and every red error is the next wiring step.
 
 Run everything from `demo/`. If you haven't yet: `pnpm install --frozen-lockfile && pnpm run db:up &&
-pnpm run db:migrate && pnpm run db:seed` (and read [demo/CLAUDE.md](../demo/CLAUDE.md)
+pnpm run db:migrate && pnpm run db:seed` (and read [demo/CLAUDE.md](../../CLAUDE.md)
 for the layer rules — they're enforced, but knowing them makes this faster).
 
 ## 1. Scaffold
@@ -185,7 +185,7 @@ pnpm run e2e                  # browser: Playwright over the real stack
 ```
 
 When all three are green, open a PR. The
-[template](../.github/pull_request_template.md) is the same checklist made
+[template](https://github.com/chomamateusz/agentproofarch/blob/19d31b1/.github/pull_request_template.md) is the same checklist made
 explicit — `check` green, `smoke` green, `e2e` green for a web change,
 architecture docs updated first if you changed a boundary, new deps via
 `pnpm add`, work done in a worktree. CI re-runs `check`, `smoke`
@@ -195,8 +195,8 @@ it runs.
 
 ## Where to go next
 
-- [demo/README.md](../demo/README.md) — the full skeleton tour and CLI reference.
-- [demo/CLAUDE.md](../demo/CLAUDE.md) — the enforced layer rules, in full.
+- [demo/README.md](https://github.com/chomamateusz/agentproofarch/blob/19d31b1/demo/README.md) — the full skeleton tour and CLI reference.
+- [demo/CLAUDE.md](../../CLAUDE.md) — the enforced layer rules, in full.
 - [docs/architecture.md](architecture.md) — why the seams are where they are.
 - [ADR-0004](decisions/0004-no-exceptions-enforcement.md) — how the gates can't
   be bypassed.
