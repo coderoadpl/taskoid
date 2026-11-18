@@ -8,6 +8,7 @@ dist/
 .vercel
 .env*
 __aparch_probe_*/
+__aparch_license_probe_*/
 coverage/
 test-results/
 playwright-report/

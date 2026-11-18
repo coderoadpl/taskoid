@@ -9,14 +9,17 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
  * package under packages/ never imports the AGPL server, whether by relative
  * path or by package name, and both enforcers (ESLint boundaries and
  * dependency-cruiser) must reject it independently. Fixtures are planted inside
- * every Apache package under a per-run token dir and always removed.
+ * every Apache package under a per-run token dir and always removed; the prefix
+ * differs from gates.test.ts's so the two probes, which share packages/domain/src
+ * and run in parallel, never sweep each other's fixtures.
  */
 
 const demoRoot = join(import.meta.dirname, '..');
 const require = createRequire(import.meta.url);
 
 const APACHE_PACKAGES = ['domain', 'contract', 'client', 'auth-client', 'cli'];
-const token = `__aparch_probe_${process.pid}_${Date.now()}__`;
+const PROBE_PREFIX = '__aparch_license_probe_';
+const token = `${PROBE_PREFIX}${process.pid}_${Date.now()}__`;
 const probeDir = (pkg: string) => join('packages', pkg, 'src', token);
 
 interface Fixture {
@@ -45,7 +48,7 @@ const sweep = () => {
   for (const pkg of APACHE_PACKAGES) {
     const src = join(demoRoot, 'packages', pkg, 'src');
     for (const entry of readdirSync(src, { withFileTypes: true })) {
-      if (entry.isDirectory() && entry.name.startsWith('__aparch_probe_')) {
+      if (entry.isDirectory() && entry.name.startsWith(PROBE_PREFIX)) {
         rmSync(join(src, entry.name), { recursive: true, force: true });
       }
     }
