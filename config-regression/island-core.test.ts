@@ -15,10 +15,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const demoRoot = join(import.meta.dirname, '..');
 const token = `__aparch_island_probe_${process.pid}_${Date.now()}__`;
-const featureRoot = join('apps', 'web', 'src', 'features', token);
+const featureRoot = join('web', 'src', 'features', token);
 const coreDir = join(featureRoot, 'core');
 
-const featuresBase = join(demoRoot, 'apps', 'web', 'src', 'features');
+const featuresBase = join(demoRoot, 'web', 'src', 'features');
 
 const sweep = () => {
   for (const entry of readdirSync(featuresBase, { withFileTypes: true })) {
@@ -83,7 +83,7 @@ const fixtures = {
     content: "import { useSelector } from '@xstate/store/react';\nexport const probe = useSelector;\n",
   },
   // Portability: an island core must not import api.ts (the web composition).
-  // `../../../api.js` from features/<token>/core/ resolves to apps/web/src/api.ts.
+  // `../../../api.js` from features/<token>/core/ resolves to web/src/api.ts.
   apiInCore: {
     rel: join(coreDir, 'api-probe.ts'),
     content: "import { actions } from '../../../api.js';\nexport const probe = actions;\n",

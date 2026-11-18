@@ -86,31 +86,39 @@ rejected.)
 
 ## Layer rules (enforced, but know them anyway)
 
-Per-layer one-screen summaries live beside the code — [`core/CLAUDE.md`](core/CLAUDE.md), [`adapters/CLAUDE.md`](adapters/CLAUDE.md), [`apps/CLAUDE.md`](apps/CLAUDE.md) (each with `AGENTS.md` symlink) — read the one for the layer you are editing.
+Taskoid is a pnpm workspace whose package boundary is the license boundary
+(PRD §11.1, §13.1): the Apache-2.0 packages under `packages/` (`domain`,
+`contract`, `client`, `auth-client`, `cli`) and the AGPL-3.0-only `server/` and
+`web/`. Workspace packages import each other by name (`@taskoid/domain`, …);
+inside `server/` the `#core/*` and `#adapters/*` subpath imports stay.
+Per-package one-screen summaries live beside the code — [`packages/CLAUDE.md`](packages/CLAUDE.md), [`server/CLAUDE.md`](server/CLAUDE.md), [`web/CLAUDE.md`](web/CLAUDE.md) (each with `AGENTS.md` symlink) — read the one for the package you are editing.
 
-- `core/**` is pure TypeScript: no hono, react, drizzle, better-auth, pg, commander.
-- `core/domain` depends on zod only. `core/server` = use-cases + ports.
-  `core/contract` = the only bridge between server and clients.
-  `core/client` = the only way any client talks HTTP.
-- `adapters/**` implement ports; only `apps/server/src/composition.ts`
+- The core layers are pure TypeScript: no hono, react, drizzle, better-auth, pg,
+  commander. `packages/domain` (core/domain) depends on zod only;
+  `server/core` (core/server) = use-cases + ports; `packages/contract`
+  (core/contract) = the only bridge between server and clients;
+  `packages/client` (core/client) = the only way any client talks HTTP.
+- `server/adapters/**` implement ports; only `server/app/composition.ts`
   instantiates a *server* adapter. Two deliberate exceptions: the auth *client*
-  adapter is constructed in `apps/web/src/api.ts` (web) and the CLI's `cliCtx`,
-  and `adapters/db/migrate.ts` reads `DB_DRIVER`/`DATABASE_URL`/`VERCEL` itself
-  as a sanctioned composition point outside the server root.
-- `apps/web` and `apps/cli` import `core/client` (+ auth client adapter), never
-  `core/server`, never `adapters/db`.
-- `@vercel/*` / `@neondatabase/*` only inside `adapters/` (and the platform
-  entry `api/index.ts`).
+  adapter (`packages/auth-client`) is constructed in `web/src/api.ts` (web) and
+  the CLI's `cliCtx`, and `server/adapters/db/migrate.ts` reads
+  `DB_DRIVER`/`DATABASE_URL`/`VERCEL` itself as a sanctioned composition point
+  outside the server root.
+- Nothing imports `server/` except `server/` (and its Vercel platform entry
+  `api/index.ts`); an Apache package never imports `server/` or `web/`.
+  `web` and `packages/cli` import `@taskoid/client` (+ `@taskoid/auth-client`).
+- `@vercel/*` / `@neondatabase/*` only inside `server/adapters/` (and the
+  platform entry `api/index.ts`).
 - No `any`. No `as` (except `as const`). Parse with zod at every boundary.
 - Use-cases return `Result<T, AppError>` for domain errors; they do not catch
   infrastructure rejections (a thrown port promise) — those are normalized once
   at the composition edge (`app.onError`).
-  New error kinds go into `ERROR_CODES` in `core/domain/errors.ts` and get an
-  HTTP status + exit code mapping in `core/contract/http-status.ts` (exhaustive).
+  New error kinds go into `ERROR_CODES` in `packages/domain/src/errors.ts` and get an
+  HTTP status + exit code mapping in `packages/contract/src/http-status.ts` (exhaustive).
 - Every tenant-scoped use-case takes `ctx: { identity }` first; every
   tenant-scoped repository method requires `tenantId`.
 - Every tenant-scoped use-case authorizes FIRST — its opening statement is the
-  capability predicate (`authorize` / `authorizeTenant` from `core/server`,
+  capability predicate (`authorize` / `authorizeTenant` from `server/core`,
   default-deny; see `docs/foundation/architecture.md` §Authorization) — before any
   repository access; a self-scoped read that carries no capability (e.g.
   `listMyTenants`) is the only exception and is a reasoned allowlist entry.
@@ -170,4 +178,4 @@ not the compiler, is what guarantees they are done.
 - Seed is convergent (it re-states the demo password on every run) and never
   deletes, so `vercel-build` runs it on every deployment and the published demo
   credentials `demo@taskoid.test` / `demo-taskoid-1234` stay true. Keep it
-  that way: anything destructive in `adapters/db/seed.ts` would now hit live data.
+  that way: anything destructive in `server/adapters/db/seed.ts` would now hit live data.

@@ -15,9 +15,9 @@ const read = (...parts: string[]): string => readFileSync(join(demoRoot, ...part
 const stripComments = (source: string): string =>
   source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 
-const publicApp = read('apps', 'server', 'src', 'public-app.ts');
+const publicApp = read('server', 'app', 'public-app.ts');
 const publicAppCode = stripComments(publicApp);
-const publicUseCase = read('core', 'server', 'usecases', 'public.ts');
+const publicUseCase = read('server', 'core', 'usecases', 'public.ts');
 
 /**
  * The identity-bearing surface a public handler must never reach: every
@@ -70,7 +70,7 @@ describe('CORS is opened on the public group only (§Security baseline)', () => 
   });
 
   it('the authenticated app never imports a CORS middleware', () => {
-    expect(read('apps', 'server', 'src', 'app.ts')).not.toMatch(/hono\/cors/);
+    expect(read('server', 'app', 'app.ts')).not.toMatch(/hono\/cors/);
   });
 });
 
@@ -87,9 +87,9 @@ const walkTs = (dir: string): string[] => {
 
 describe('the public Cache-Control lives in exactly one helper (§HTTP caching)', () => {
   it('no non-test source hand-writes an s-maxage / stale-while-revalidate string', () => {
-    const allowed = join(demoRoot, 'core', 'contract', 'cache.ts');
+    const allowed = join(demoRoot, 'packages', 'contract', 'src', 'cache.ts');
     const offenders: string[] = [];
-    for (const root of ['core', 'adapters', 'apps', 'scripts']) {
+    for (const root of ['packages', 'server', 'web', 'scripts']) {
       for (const file of walkTs(join(demoRoot, root))) {
         if (file === allowed) continue;
         const text = readFileSync(file, 'utf8');

@@ -41,13 +41,13 @@ describe('generateIsland', () => {
     const result = generateIsland({ name: 'personal-board', outDir: sandbox, repoRoot: sandbox });
 
     expect(result.files.map((file) => file.path)).toEqual([
-      'apps/web/src/features/personal-board/core/events.ts',
-      'apps/web/src/features/personal-board/core/selectors.ts',
-      'apps/web/src/features/personal-board/core/index.ts',
-      'apps/web/src/features/personal-board/core/personal-board.test.ts',
-      'apps/web/src/features/personal-board/index.web.ts',
-      'apps/web/src/features/personal-board/PersonalBoardPage.tsx',
-      'apps/web/src/routes/personal-board.tsx',
+      'web/src/features/personal-board/core/events.ts',
+      'web/src/features/personal-board/core/selectors.ts',
+      'web/src/features/personal-board/core/index.ts',
+      'web/src/features/personal-board/core/personal-board.test.ts',
+      'web/src/features/personal-board/index.web.ts',
+      'web/src/features/personal-board/PersonalBoardPage.tsx',
+      'web/src/routes/personal-board.tsx',
     ]);
 
     for (const file of result.files) {
@@ -100,8 +100,8 @@ describe('generateIsland', () => {
       dryRun: true,
     });
     expect(checklist).toContain('pnpm run check` will stay RED');
-    expect(checklist).toContain('apps/web/src/api.ts');
-    expect(checklist).toContain('apps/web/src/main.tsx');
+    expect(checklist).toContain('web/src/api.ts');
+    expect(checklist).toContain('web/src/main.tsx');
     // The generated web composition is named as the one binding site.
     expect(checklist).toContain('index.web.ts');
     expect(checklist).toContain('WEB COMPOSITION');
@@ -121,14 +121,14 @@ describe('generateIsland', () => {
     });
 
     expect(result.files.map((file) => file.path)).toEqual([
-      'apps/web/src/features/kanban-board/core/events.ts',
-      'apps/web/src/features/kanban-board/core/selectors.ts',
-      'apps/web/src/features/kanban-board/core/store.ts',
-      'apps/web/src/features/kanban-board/core/index.ts',
-      'apps/web/src/features/kanban-board/core/kanban-board.test.ts',
-      'apps/web/src/features/kanban-board/index.web.ts',
-      'apps/web/src/features/kanban-board/KanbanBoardPage.tsx',
-      'apps/web/src/routes/kanban-board.tsx',
+      'web/src/features/kanban-board/core/events.ts',
+      'web/src/features/kanban-board/core/selectors.ts',
+      'web/src/features/kanban-board/core/store.ts',
+      'web/src/features/kanban-board/core/index.ts',
+      'web/src/features/kanban-board/core/kanban-board.test.ts',
+      'web/src/features/kanban-board/index.web.ts',
+      'web/src/features/kanban-board/KanbanBoardPage.tsx',
+      'web/src/routes/kanban-board.tsx',
     ]);
 
     for (const file of result.files) {
@@ -204,16 +204,16 @@ describe('generateIsland', () => {
 
     // DEFAULT rules=domain: the table lives in the SHARED core/domain, not the island.
     expect(result.files.map((file) => file.path)).toEqual([
-      'apps/web/src/features/release-flow/core/events.ts',
-      'apps/web/src/features/release-flow/core/selectors.ts',
-      'core/domain/release-flow-rules.ts',
-      'apps/web/src/features/release-flow/core/machine.ts',
-      'apps/web/src/features/release-flow/core/index.ts',
-      'apps/web/src/features/release-flow/core/release-flow.test.ts',
-      'apps/web/src/features/release-flow/core/rules.drift.test.ts',
-      'apps/web/src/features/release-flow/index.web.ts',
-      'apps/web/src/features/release-flow/ReleaseFlowPage.tsx',
-      'apps/web/src/routes/release-flow.tsx',
+      'web/src/features/release-flow/core/events.ts',
+      'web/src/features/release-flow/core/selectors.ts',
+      'packages/domain/src/release-flow-rules.ts',
+      'web/src/features/release-flow/core/machine.ts',
+      'web/src/features/release-flow/core/index.ts',
+      'web/src/features/release-flow/core/release-flow.test.ts',
+      'web/src/features/release-flow/core/rules.drift.test.ts',
+      'web/src/features/release-flow/index.web.ts',
+      'web/src/features/release-flow/ReleaseFlowPage.tsx',
+      'web/src/routes/release-flow.tsx',
     ]);
 
     for (const file of result.files) {
@@ -226,7 +226,7 @@ describe('generateIsland', () => {
     }
 
     // rules = transition-table-as-data with exhaustive Records, in core/domain.
-    const rules = contentsOf(result.files, 'core/domain/release-flow-rules.ts');
+    const rules = contentsOf(result.files, 'packages/domain/src/release-flow-rules.ts');
     expect(rules).toContain('export const guards: Readonly<Record<GuardId, GuardPredicate>>');
     expect(rules).toContain('export const transitionTable: Readonly<Record<Phase, readonly GuardId[]>>');
     expect(rules).toContain('export const canApplyReleaseFlowMove');
@@ -235,13 +235,13 @@ describe('generateIsland', () => {
     expect(rules).toContain('core/server');
     // machine.ts = the derivation generator; imports the SHARED core/domain table.
     const machineFile = contentsOf(result.files, 'core/machine.ts');
-    expect(machineFile).toContain("from '#core/domain/release-flow-rules.js'");
+    expect(machineFile).toContain("from '@taskoid/domain/release-flow-rules.js'");
     expect(machineFile).toContain('const eventCarrier: MachineEvent = moveEventByPhase.draft');
     expect(machineFile).toContain('export const evaluateReleaseFlowMove');
     expect(machineFile).toContain('throw new Error(`machine produced no verdict');
     // drift test = property test incl. the WIP=1 edge, over the shared table.
     const drift = contentsOf(result.files, 'core/rules.drift.test.ts');
-    expect(drift).toContain("from '#core/domain/release-flow-rules.js'");
+    expect(drift).toContain("from '@taskoid/domain/release-flow-rules.js'");
     expect(drift).toContain('evaluateReleaseFlowMove');
     expect(drift).toContain('canApplyReleaseFlowMove');
     expect(drift).toContain('WIP=1');
@@ -257,9 +257,9 @@ describe('generateIsland', () => {
 
     expect(result.checklist).toContain('RUNG 3');
     expect(result.checklist).toContain('drift');
-    // Domain checklist routes the shared-table export through core/domain/index.ts.
+    // Domain checklist routes the shared-table export through packages/domain/src/index.ts.
     expect(result.checklist).toContain('RULES EXPORT');
-    expect(result.checklist).toContain('core/domain/index.ts');
+    expect(result.checklist).toContain('packages/domain/src/index.ts');
     expect(result.checklist).toContain("export * from './release-flow-rules.js';");
   });
 
@@ -274,16 +274,16 @@ describe('generateIsland', () => {
 
     // LOCAL rules: the table stays inside the island (core/rules.ts), not core/domain.
     expect(result.files.map((file) => file.path)).toEqual([
-      'apps/web/src/features/draft-flow/core/events.ts',
-      'apps/web/src/features/draft-flow/core/selectors.ts',
-      'apps/web/src/features/draft-flow/core/rules.ts',
-      'apps/web/src/features/draft-flow/core/machine.ts',
-      'apps/web/src/features/draft-flow/core/index.ts',
-      'apps/web/src/features/draft-flow/core/draft-flow.test.ts',
-      'apps/web/src/features/draft-flow/core/rules.drift.test.ts',
-      'apps/web/src/features/draft-flow/index.web.ts',
-      'apps/web/src/features/draft-flow/DraftFlowPage.tsx',
-      'apps/web/src/routes/draft-flow.tsx',
+      'web/src/features/draft-flow/core/events.ts',
+      'web/src/features/draft-flow/core/selectors.ts',
+      'web/src/features/draft-flow/core/rules.ts',
+      'web/src/features/draft-flow/core/machine.ts',
+      'web/src/features/draft-flow/core/index.ts',
+      'web/src/features/draft-flow/core/draft-flow.test.ts',
+      'web/src/features/draft-flow/core/rules.drift.test.ts',
+      'web/src/features/draft-flow/index.web.ts',
+      'web/src/features/draft-flow/DraftFlowPage.tsx',
+      'web/src/routes/draft-flow.tsx',
     ]);
 
     for (const file of result.files) {
@@ -298,7 +298,7 @@ describe('generateIsland', () => {
     // The machine imports the island-local table, not core/domain.
     const machineFile = contentsOf(result.files, 'core/machine.ts');
     expect(machineFile).toContain("from './rules.js'");
-    expect(machineFile).not.toContain('#core/domain/');
+    expect(machineFile).not.toContain('@taskoid/domain/');
     // The misleading server-check comment is GONE: local rules never feed the server.
     const rules = contentsOf(result.files, 'core/rules.ts');
     expect(rules).toContain('CLIENT-ONLY');
@@ -306,7 +306,7 @@ describe('generateIsland', () => {
     // The checklist is honest about the client-only scope and offers the upgrade.
     expect(result.checklist).toContain('CLIENT-ONLY');
     expect(result.checklist).toContain('--rules=domain');
-    expect(result.checklist).not.toContain('core/domain/index.ts');
+    expect(result.checklist).not.toContain('packages/domain/src/index.ts');
   });
 
   it('defaults to rung 1 (no machine) when --machine is omitted', () => {
@@ -325,15 +325,15 @@ describe('generateIsland', () => {
     });
     const paths = withoutFlag.files.map((file) => file.path);
     expect(paths).toEqual(explicitNone.files.map((file) => file.path));
-    expect(paths).not.toContain('apps/web/src/features/plain-board/core/store.ts');
-    expect(paths).not.toContain('apps/web/src/features/plain-board/core/rules.ts');
+    expect(paths).not.toContain('web/src/features/plain-board/core/store.ts');
+    expect(paths).not.toContain('web/src/features/plain-board/core/rules.ts');
     expect(withoutFlag.checklist).toContain('RESOLVED (ADR-0005)');
   });
 
   it('does not write files in dry-run mode', () => {
     generateIsland({ name: 'sprocket-board', outDir: sandbox, repoRoot: sandbox, dryRun: true });
     expect(() =>
-      readFileSync(join(sandbox, 'apps/web/src/features/sprocket-board/core/index.ts'), 'utf8'),
+      readFileSync(join(sandbox, 'web/src/features/sprocket-board/core/index.ts'), 'utf8'),
     ).toThrow();
   });
 
@@ -354,7 +354,7 @@ describe('generateIsland', () => {
   it('refuses to overwrite an existing file', () => {
     const collidingRoot = mkdtempSync(join(tmpdir(), 'new-island-collide-'));
     try {
-      const indexFile = join(collidingRoot, 'apps/web/src/features/widget-board/core/index.ts');
+      const indexFile = join(collidingRoot, 'web/src/features/widget-board/core/index.ts');
       mkdirSync(dirname(indexFile), { recursive: true });
       writeFileSync(indexFile, 'export const send = () => {};\n');
       expect(() =>

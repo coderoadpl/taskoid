@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { AUTH_POLICY, createAuth } from '#adapters/auth/create-auth.js';
-import { createDb } from '#adapters/db/client.js';
-import { PASSWORD_MIN_LENGTH } from '#core/domain/index.js';
+import { AUTH_POLICY, createAuth } from '../server/adapters/auth/create-auth.js';
+import { createDb } from '../server/adapters/db/client.js';
+import { PASSWORD_MIN_LENGTH } from '@taskoid/domain';
 
 /**
  * Behavioural config-regression probe for the auth policy the owner pinned on

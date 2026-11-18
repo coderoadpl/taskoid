@@ -2,10 +2,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import { getRequestListener } from '@hono/node-server';
 
-import { buildApp } from '../apps/server/src/app.js';
-import { createDeps } from '../apps/server/src/composition.js';
-import { loadEnv } from '../apps/server/src/env.js';
-import { startServerObservability } from '../apps/server/src/observability.js';
+import { buildApp } from '../server/app/app.js';
+import { createDeps } from '../server/app/composition.js';
+import { loadEnv } from '../server/app/env.js';
+import { startServerObservability } from '../server/app/observability.js';
 
 // Contain the vendor name at the platform boundary (architecture §Layers:
 // provider names live only in adapters and this platform entry). The app reads

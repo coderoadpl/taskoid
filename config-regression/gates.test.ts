@@ -17,18 +17,18 @@ const demoRoot = join(import.meta.dirname, '..');
 const require = createRequire(import.meta.url);
 
 const token = `__aparch_probe_${process.pid}_${Date.now()}__`;
-const coreDir = join('core', 'domain', token);
-const featureDir = join('apps', 'web', 'src', 'features', token);
-const webDir = join('apps', 'web', 'src', token);
-const dcDir = join('core', 'domain', `${token}_dc`);
-const featureCoreDir = join('apps', 'web', 'src', 'features', `${token}_core`, 'core');
-const layoutDir = join('apps', 'web', 'src', 'components', 'layout', `${token}_layout`);
+const coreDir = join('packages', 'domain', 'src', token);
+const featureDir = join('web', 'src', 'features', token);
+const webDir = join('web', 'src', token);
+const dcDir = join('packages', 'domain', 'src', `${token}_dc`);
+const featureCoreDir = join('web', 'src', 'features', `${token}_core`, 'core');
+const layoutDir = join('web', 'src', 'components', 'layout', `${token}_layout`);
 
 const SWEEP_BASES = [
-  join(demoRoot, 'core', 'domain'),
-  join(demoRoot, 'apps', 'web', 'src'),
-  join(demoRoot, 'apps', 'web', 'src', 'features'),
-  join(demoRoot, 'apps', 'web', 'src', 'components', 'layout'),
+  join(demoRoot, 'packages', 'domain', 'src'),
+  join(demoRoot, 'web', 'src'),
+  join(demoRoot, 'web', 'src', 'features'),
+  join(demoRoot, 'web', 'src', 'components', 'layout'),
 ];
 
 const sweep = () => {
@@ -48,7 +48,7 @@ const fixtures = {
   },
   coreImportsAdapters: {
     rel: join(coreDir, 'adapters-probe.ts'),
-    content: "import '../../../adapters/db/client.js';\n",
+    content: "import '../../../../server/adapters/db/client.js';\n",
   },
   restrictedImport: {
     rel: join(featureDir, 'axios-probe.ts'),
@@ -160,7 +160,7 @@ afterAll(() => {
   rmSync(join(demoRoot, featureDir), { recursive: true, force: true });
   rmSync(join(demoRoot, webDir), { recursive: true, force: true });
   rmSync(join(demoRoot, dcDir), { recursive: true, force: true });
-  rmSync(join(demoRoot, 'apps', 'web', 'src', 'features', `${token}_core`), {
+  rmSync(join(demoRoot, 'web', 'src', 'features', `${token}_core`), {
     recursive: true,
     force: true,
   });
@@ -175,7 +175,7 @@ describe('ESLint gate still rejects violations', () => {
     expect(message?.message).toContain('Type assertions');
   });
 
-  it('bans restricted HTTP imports (axios) in apps/web/src/features', () => {
+  it('bans restricted HTTP imports (axios) in web/src/features', () => {
     expect(findMessage('restrictedImport', 'no-restricted-imports')).toBeDefined();
   });
 
@@ -262,7 +262,7 @@ describe('custom plugin rules stay registered as errors', () => {
     async () => {
       const eslint = new ESLint({ cwd: demoRoot });
       const config: Linter.Config = await eslint.calculateConfigForFile(
-        join('apps', 'web', 'src', 'features', 'todos', 'TodosPage.tsx'),
+        join('web', 'src', 'features', 'todos', 'TodosPage.tsx'),
       );
       const rules = config.rules ?? {};
       expect(severityOf(rules['agentproofarch/query-descriptors-only'])).toBe(2);
@@ -280,7 +280,7 @@ describe('custom plugin rules stay registered as errors', () => {
 });
 
 describe('bootstrap console exception stays scoped', () => {
-  it('reports no-console outside apps/web/src/main.tsx', () => {
+  it('reports no-console outside web/src/main.tsx', () => {
     expect(findMessage('consoleOutsideBootstrap', 'no-console')).toBeDefined();
   });
 });

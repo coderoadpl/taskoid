@@ -8,6 +8,6 @@
     "sourceMap": false,
     "types": ["node"]
   },
-  "include": ["core", "adapters", "apps/server"],
-  "exclude": ["node_modules", "dist", "**/*.test.ts", "**/*.test.tsx", "apps/web", "apps/cli", "**/test/**"]
+  "include": ["packages/domain/src", "packages/contract/src", "server"],
+  "exclude": ["**/node_modules", "dist", "**/*.test.ts", "**/*.test.tsx", "**/test/**"]
 }

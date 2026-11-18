@@ -90,12 +90,12 @@ describe('generateResource', () => {
     const result = generateResource({ name: 'blog-post', outDir: sandbox, repoRoot: sandbox });
 
     expect(result.files.map((file) => file.path)).toEqual([
-      'core/domain/blog-post.ts',
-      'core/server/usecases/blog-posts.ts',
-      'core/server/usecases/blog-posts.test.ts',
-      'adapters/db/blog-posts-repository.ts',
-      'apps/web/src/features/blog-posts/BlogPostsPage.tsx',
-      'apps/web/src/routes/blog-posts.tsx',
+      'packages/domain/src/blog-post.ts',
+      'server/core/usecases/blog-posts.ts',
+      'server/core/usecases/blog-posts.test.ts',
+      'server/adapters/db/blog-posts-repository.ts',
+      'web/src/features/blog-posts/BlogPostsPage.tsx',
+      'web/src/routes/blog-posts.tsx',
     ]);
 
     for (const file of result.files) {
@@ -188,7 +188,7 @@ describe('generateResource', () => {
 
   it('does not write files in dry-run mode', () => {
     generateResource({ name: 'sprocket', outDir: sandbox, repoRoot: sandbox, dryRun: true });
-    expect(() => readFileSync(join(sandbox, 'core/domain/sprocket.ts'), 'utf8')).toThrow();
+    expect(() => readFileSync(join(sandbox, 'packages/domain/src/sprocket.ts'), 'utf8')).toThrow();
   });
 
   it('refuses reserved names that collide with existing resources', () => {
@@ -200,7 +200,7 @@ describe('generateResource', () => {
   it('refuses to overwrite an existing file', () => {
     const collidingRoot = mkdtempSync(join(tmpdir(), 'new-resource-collide-'));
     try {
-      const domainFile = join(collidingRoot, 'core/domain/widget.ts');
+      const domainFile = join(collidingRoot, 'packages/domain/src/widget.ts');
       mkdirSync(dirname(domainFile), { recursive: true });
       writeFileSync(domainFile, 'export const widgetSchema = 1;\n');
       expect(() =>

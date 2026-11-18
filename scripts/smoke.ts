@@ -118,9 +118,9 @@ const setupDatabase = async (adminUrl: string): Promise<void> => {
 };
 
 const migrateAndSeed = async (databaseUrl: string): Promise<void> => {
-  const migrate = await run(tsxBin, ['adapters/db/migrate.ts'], { DATABASE_URL: databaseUrl });
+  const migrate = await run(tsxBin, ['server/adapters/db/migrate.ts'], { DATABASE_URL: databaseUrl });
   assert(migrate.code === 0, `Migration failed:\n${migrate.stdout}${migrate.stderr}`);
-  const seed = await run(tsxBin, ['adapters/db/seed.ts'], { DATABASE_URL: databaseUrl });
+  const seed = await run(tsxBin, ['server/adapters/db/seed.ts'], { DATABASE_URL: databaseUrl });
   assert(seed.code === 0, `Seed failed:\n${seed.stdout}${seed.stderr}`);
 };
 

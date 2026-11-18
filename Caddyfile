@@ -13,7 +13,7 @@
 	on_demand_tls {
 		# Caddy GETs this with ?domain=<sni> appended; a 2xx = "issue a cert",
 		# anything else = "refuse". The app answers 200 only for a domain that
-		# exists and is verified in tenant_domains (apps/server internal-app.ts).
+		# exists and is verified in tenant_domains (server/app/internal-app.ts).
 		ask http://app:46318/internal/domain-check
 	}
 	# Local play: no ACME email set, so Caddy uses its internal CA and issues a

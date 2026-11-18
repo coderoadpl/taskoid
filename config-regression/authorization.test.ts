@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest';
  * no capability) is a named, reasoned allowlist entry, never a silent omission.
  */
 
-const usecasesDir = join(import.meta.dirname, '..', 'core', 'server', 'usecases');
+const usecasesDir = join(import.meta.dirname, '..', 'server', 'core', 'usecases');
 
 const AUTH_ONLY: Record<string, string> = {
   listMyTenants:

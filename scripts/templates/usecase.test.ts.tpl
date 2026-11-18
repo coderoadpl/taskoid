@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Identity, __SINGULAR_PASCAL__ } from '#core/domain/index.js';
+import type { Identity, __SINGULAR_PASCAL__ } from '@taskoid/domain';
 
 import type { __SINGULAR_PASCAL__Repository } from '../ports.js';
 import { add__SINGULAR_PASCAL__, list__PLURAL_PASCAL__ } from './__PLURAL_KEBAB__.js';

@@ -11,7 +11,7 @@ import { generateResource } from '../scripts/new-resource.js';
  * every file and asserts each PARSES in isolation (ts.transpileModule) — that
  * catches syntax errors and unsubstituted tokens but never a type error, because
  * transpile-per-file does no checking. This probe closes that gap: it renders a
- * resource, drops it into the real tree so relative and `#core/*` imports resolve
+ * resource, drops it into the real tree so relative, `@taskoid/*` and `#core/*` imports resolve
  * against the actual modules, and runs a real `tsc` program over the output.
  *
  * The rendered output is deliberately RED — the scaffolder does NOT wire the
@@ -40,12 +40,12 @@ const UNWIRED_CODES = new Set([
 ]);
 
 const sweepDirs = [
-  join('core', 'domain'),
-  join('core', 'server', 'usecases'),
-  join('adapters', 'db'),
-  join('apps', 'web', 'src', 'routes'),
+  join('packages', 'domain', 'src'),
+  join('server', 'core', 'usecases'),
+  join('server', 'adapters', 'db'),
+  join('web', 'src', 'routes'),
 ];
-const featuresDir = join('apps', 'web', 'src', 'features');
+const featuresDir = join('web', 'src', 'features');
 
 const sweep = () => {
   for (const rel of sweepDirs) {

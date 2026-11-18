@@ -7,7 +7,7 @@ import {
   type New__SINGULAR_PASCAL__,
   type Result,
   type __SINGULAR_PASCAL__,
-} from '#core/domain/index.js';
+} from '@taskoid/domain';
 
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';

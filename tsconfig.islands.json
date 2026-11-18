@@ -4,6 +4,6 @@
     "lib": ["ES2023"],
     "types": ["node"]
   },
-  "include": ["apps/web/src/features/*/core/**/*.ts"],
-  "exclude": ["node_modules", "dist", "apps/web/src/features/*/core/**/*.test.ts"]
+  "include": ["web/src/features/*/core/**/*.ts"],
+  "exclude": ["**/node_modules", "dist", "web/src/features/*/core/**/*.test.ts"]
 }

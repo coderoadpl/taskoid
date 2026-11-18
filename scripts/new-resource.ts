@@ -128,15 +128,15 @@ const planFiles = (names: ResourceNames): GeneratedFile[] => {
     contents: renderTemplateFile(templateFile, names),
   });
   return [
-    fromTemplate('domain.ts.tpl', `core/domain/${names.singularKebab}.ts`),
-    fromTemplate('usecase.ts.tpl', `core/server/usecases/${names.pluralKebab}.ts`),
-    fromTemplate('usecase.test.ts.tpl', `core/server/usecases/${names.pluralKebab}.test.ts`),
-    fromTemplate('repository.ts.tpl', `adapters/db/${names.pluralKebab}-repository.ts`),
+    fromTemplate('domain.ts.tpl', `packages/domain/src/${names.singularKebab}.ts`),
+    fromTemplate('usecase.ts.tpl', `server/core/usecases/${names.pluralKebab}.ts`),
+    fromTemplate('usecase.test.ts.tpl', `server/core/usecases/${names.pluralKebab}.test.ts`),
+    fromTemplate('repository.ts.tpl', `server/adapters/db/${names.pluralKebab}-repository.ts`),
     fromTemplate(
       'page.tsx.tpl',
-      `apps/web/src/features/${names.pluralKebab}/${names.pluralPascal}Page.tsx`,
+      `web/src/features/${names.pluralKebab}/${names.pluralPascal}Page.tsx`,
     ),
-    fromTemplate('route.tsx.tpl', `apps/web/src/routes/${names.pluralKebab}.tsx`),
+    fromTemplate('route.tsx.tpl', `web/src/routes/${names.pluralKebab}.tsx`),
   ];
 };
 
@@ -199,12 +199,12 @@ and the web route registration (12) all typecheck while unwired — so finish
 the whole list; the checklist, not the compiler, guarantees those three.
 Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
 
-1. DOMAIN — core/domain/index.ts
+1. DOMAIN — packages/domain/src/index.ts
    anchor:  export * from './todo.js';
    add:     export * from './${n.singularKebab}.js';
 
-2. CONTRACT — core/contract/routes.ts
-   2a. anchor:  todoSchema,          (the '#core/domain/index.js' import block)
+2. CONTRACT — packages/contract/src/routes.ts
+   2a. anchor:  todoSchema,          (the '@taskoid/domain' import block)
        add:     ${n.singularCamel}Schema,
                 new${n.singularPascal}Schema,
    2b. anchor:  export const todoCreateOutputSchema = z.object({
@@ -222,8 +222,8 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
    2d. anchor:  todos: API_ROUTES.todos.path,      (the API_PATHS block)
        add:     ${n.pluralCamel}: API_ROUTES.${n.pluralCamel}.path,
 
-3. PORT — core/server/ports.ts
-   3a. anchor:  import type { Member, Membership, StaffRole, Tenant, TenantDomain, Todo } from '#core/domain/index.js';
+3. PORT — server/core/ports.ts
+   3a. anchor:  import type { Member, Membership, StaffRole, Tenant, TenantDomain, Todo } from '@taskoid/domain';
        add ${n.singularPascal} to the imported types.
    3b. anchor:  export interface TodoRepository {
        add above/below it:
@@ -232,10 +232,10 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
            create(${n.singularCamel}: ${n.singularPascal}): Promise<void>;
          }
 
-4. USE-CASE INDEX — core/server/index.ts
+4. USE-CASE INDEX — server/core/index.ts
    4a. anchor:  export * from './usecases/todos.js';
        add:     export * from './usecases/${n.pluralKebab}.js';
-   4b. AUTHORIZATION — core/domain/authorization.ts
+   4b. AUTHORIZATION — packages/domain/src/authorization.ts
        The generated use-cases call authorizeTenant(ctx, '${n.singularKebab}:read' |
        '${n.singularKebab}:write'). Those capabilities are not in the Capability
        union yet, so \`check\` stays RED (type-forced) until you name them and
@@ -254,9 +254,9 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
    (The use-case + its test skeleton are already generated. The three authorization
     outcomes — staff allowed, member per policy, tenant-less denied — ship as REAL
     tests (RED until wired); turn the remaining it.todo(...) cases in
-    core/server/usecases/${n.pluralKebab}.test.ts into real tests before wiring the UI.)
+    server/core/usecases/${n.pluralKebab}.test.ts into real tests before wiring the UI.)
 
-5. ADAPTER SCHEMA — adapters/db/app-schema.ts
+5. ADAPTER SCHEMA — server/adapters/db/app-schema.ts
    anchor:  export const todos = pgTable(
    add a sibling table:
      export const ${n.pluralCamel} = pgTable(
@@ -274,24 +274,24 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
      );
    Then generate + apply the migration:
      pnpm run db:generate && pnpm run db:migrate
-   (The generated adapter repository — adapters/db/${n.pluralKebab}-repository.ts —
+   (The generated adapter repository — server/adapters/db/${n.pluralKebab}-repository.ts —
     is already written; it imports this table from ./schema.js.)
 
-6. COMPOSITION — apps/server/src/composition.ts
-   6a. anchor:  createTodoRepository,        (the '#adapters/db/repositories.js' import)
+6. COMPOSITION — server/app/composition.ts
+   6a. anchor:  createTodoRepository,        (the '#server/adapters/db/repositories.js' import)
        Instead import from the new module:
-         import { create${n.singularPascal}Repository } from '#adapters/db/${n.pluralKebab}-repository.js';
-   6b. anchor:  TodoRepository,              (the '#core/server/index.js' type import)
+         import { create${n.singularPascal}Repository } from '#server/adapters/db/${n.pluralKebab}-repository.js';
+   6b. anchor:  TodoRepository,              (the '#core/index.js' type import)
        add:     ${n.singularPascal}Repository,
    6c. anchor:  todos: TodoRepository;       (interface AppDeps)
        add:     ${n.pluralCamel}: ${n.singularPascal}Repository;
    6d. anchor:  todos: createTodoRepository(db),   (the returned deps object)
        add:     ${n.pluralCamel}: create${n.singularPascal}Repository(db),
 
-7. SERVER ROUTES — apps/server/src/app.ts
-   7a. anchor:  todoCreateInputSchema,       (the '#core/contract/index.js' import)
+7. SERVER ROUTES — server/app/app.ts
+   7a. anchor:  todoCreateInputSchema,       (the '@taskoid/contract' import)
        add:     ${n.singularCamel}CreateInputSchema,
-   7b. anchor:  addTodo,                     (the '#core/server/index.js' import)
+   7b. anchor:  addTodo,                     (the '#core/index.js' import)
        add:     add${n.singularPascal},
                 list${n.pluralPascal},
    7c. anchor:  app.post(API_PATHS.todos, async (c) => {   (add after that handler)
@@ -311,11 +311,11 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
            return respond(result.ok ? ok({ ${n.singularCamel}: result.value }) : result);
          });
 
-8. CLIENT — core/client/http.ts
-   8a. anchor:  todoListOutputSchema,        (the '#core/contract/index.js' import)
+8. CLIENT — packages/client/src/http.ts
+   8a. anchor:  todoListOutputSchema,        (the '@taskoid/contract' import)
        add:     ${n.pluralCamel}ListOutputSchema,
                 ${n.singularCamel}CreateOutputSchema,
-   8b. anchor:  import { err, internal, ok, type AppError, type NewTodo, type Result } from '#core/domain/index.js';
+   8b. anchor:  import { err, internal, ok, type AppError, type NewTodo, type Result } from '@taskoid/domain';
        add New${n.singularPascal} to the imported types.
    8c. anchor:  addTodo: (input: NewTodo, signal?: AbortSignal) =>   (inside createApiClient)
        add two methods:
@@ -324,8 +324,8 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
          add${n.singularPascal}: (input: New${n.singularPascal}, signal?: AbortSignal) =>
            request(options, API_ROUTES.${n.pluralCamel}Create.method, API_ROUTES.${n.pluralCamel}Create.path, ${n.singularCamel}CreateOutputSchema, input, signal),
 
-9. CLIENT QUERIES — core/client/queries.ts
-   9a. anchor:  import type { NewTodo } from '#core/domain/index.js';
+9. CLIENT QUERIES — packages/client/src/queries.ts
+   9a. anchor:  import type { NewTodo } from '@taskoid/domain';
        add New${n.singularPascal} to the imported types.
    9b. anchor:  export const todosScopes = {
        add:
@@ -349,8 +349,8 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
 
          export const add${n.singularPascal}Invalidates = () => ({ queryKey: ${n.pluralCamel}Scopes.lists() });
 
-10. CLI — apps/cli/src/main.ts
-    10a. anchor:  todoCreateInputSchema,       (the '#core/contract/index.js' import)
+10. CLI — packages/cli/src/main.ts
+    10a. anchor:  todoCreateInputSchema,       (the '@taskoid/contract' import)
          add:     ${n.singularCamel}CreateInputSchema,
     10b. anchor:  await program.parseAsync(process.argv);   (add the command group above the final parse block)
          add:
@@ -377,8 +377,8 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
                );
              });
 
-11. WEB BINDING — apps/web/src/api.ts
-    11a. anchor:  todosQuery,        (the '#core/client/index.js' import)
+11. WEB BINDING — web/src/api.ts
+    11a. anchor:  todosQuery,        (the '@taskoid/client' import)
          add:     ${n.pluralCamel}Query,
                   add${n.singularPascal}Mutation,
                   add${n.singularPascal}Invalidates,
@@ -386,10 +386,10 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
          add:     ${n.pluralCamel}: ${n.pluralCamel}Query(apiClient),
                   add${n.singularPascal}: add${n.singularPascal}Mutation(apiClient),
                   add${n.singularPascal}Invalidates,
-    (The page — apps/web/src/features/${n.pluralKebab}/${n.pluralPascal}Page.tsx — and its
-     route — apps/web/src/routes/${n.pluralKebab}.tsx — are already generated.)
+    (The page — web/src/features/${n.pluralKebab}/${n.pluralPascal}Page.tsx — and its
+     route — web/src/routes/${n.pluralKebab}.tsx — are already generated.)
 
-12. WEB ROUTE — apps/web/src/main.tsx
+12. WEB ROUTE — web/src/main.tsx
     12a. anchor:  import { TodosRoute } from './routes/todos.js';
          add:     import { ${n.pluralPascal}Route } from './routes/${n.pluralKebab}.js';
     12b. anchor:  const router = createRouter({ routeTree: rootRoute.addChildren([indexRoute, loginRoute]) });
@@ -402,7 +402,7 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
          then extend addChildren([indexRoute, loginRoute, ${n.pluralCamel}Route]).
 
 RUNG-1 CORE — ADR-0005 (the events-in / selectors-out seam is uniform, no opt-outs)
-   The generated page (apps/web/src/features/${n.pluralKebab}/${n.pluralPascal}Page.tsx)
+   The generated page (web/src/features/${n.pluralKebab}/${n.pluralPascal}Page.tsx)
    reads server state DIRECTLY through \`actions\` — a rung-0 starting point, like
    the pre-existing todos page. That is deliberately coreless, NOT an exemption:
    when this feature grows its own client state, give it the island seam with

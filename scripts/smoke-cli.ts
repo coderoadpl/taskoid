@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 
 import { z } from 'zod';
 
-import { EXIT_CODE_BY_ERROR_CODE, publicCacheControl } from '#core/contract/index.js';
-import { probeSignInCookies } from '#adapters/auth/client-adapter.js';
+import { EXIT_CODE_BY_ERROR_CODE, publicCacheControl } from '@taskoid/contract';
+import { probeSignInCookies } from '@taskoid/auth-client';
 
 import { fetchMagicLink, fetchPasswordResetLink } from './mailpit.js';
 
@@ -411,7 +411,7 @@ export const driveCli = async (target: SmokeTarget, homes: string[]): Promise<vo
   const anonHome = mkdtempSync(join(tmpdir(), 'smoke-anon-'));
   homes.push(authedHome, anonHome);
   const cli = (args: string[], home: string): Promise<Run> =>
-    run(tsxBin, ['apps/cli/src/main.ts', ...args], { HOME: home });
+    run(tsxBin, ['packages/cli/src/main.ts', ...args], { HOME: home });
 
   const health = healthSchema.parse(
     expectOk(await cli(['--json', '--api-url', baseUrl, 'health'], authedHome), 'health'),

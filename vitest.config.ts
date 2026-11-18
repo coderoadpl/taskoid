@@ -19,20 +19,21 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text', 'text-summary', 'json-summary'],
       include: [
-        'core/**/*.ts',
-        'core/**/*.tsx',
-        'adapters/**/*.ts',
-        'adapters/**/*.tsx',
-        'apps/**/*.ts',
-        'apps/**/*.tsx',
+        'packages/*/src/**/*.ts',
+        'packages/*/src/**/*.tsx',
+        'server/**/*.ts',
+        'server/**/*.tsx',
+        'web/**/*.ts',
+        'web/**/*.tsx',
         'scripts/**/*.ts',
       ],
       exclude: [
+        '**/node_modules/**',
         '**/*.test.ts',
         '**/*.test.tsx',
-        'apps/web/src/main.tsx',
-        'adapters/db/auth-schema.ts',
-        'drizzle/**',
+        'web/src/main.tsx',
+        'server/adapters/db/auth-schema.ts',
+        'server/drizzle/**',
         'eslint-plugin-agentproofarch/**',
         // e2e-only orchestration (drop/create/migrate/seed a throwaway DB, boot
         // the real server): it has no database-free unit surface and is exercised
@@ -119,20 +120,16 @@ export default defineConfig({
           name: 'node',
           environment: 'node',
           include: [
-            'core/**/*.test.ts',
-            'core/**/*.test.tsx',
-            'adapters/**/*.test.ts',
-            'adapters/**/*.test.tsx',
-            'apps/cli/**/*.test.ts',
-            'apps/cli/**/*.test.tsx',
-            'apps/server/**/*.test.ts',
-            'apps/server/**/*.test.tsx',
+            'packages/*/src/**/*.test.ts',
+            'packages/*/src/**/*.test.tsx',
+            'server/**/*.test.ts',
+            'server/**/*.test.tsx',
             'scripts/**/*.test.ts',
             'eslint-plugin-agentproofarch/**/*.test.js',
             // Island cores are pure TS (architecture.md §Client application
             // state): their unit tests run here, in plain node — no jsdom —
             // so TUI portability is exercised on every `check`.
-            'apps/web/src/features/*/core/**/*.test.ts',
+            'web/src/features/*/core/**/*.test.ts',
           ],
           exclude: [...configDefaults.exclude, '**/*.integration.test.ts'],
         },
@@ -146,9 +143,9 @@ export default defineConfig({
           // pushes render/settle waits past the 5s default; 15s removes the
           // flake without masking a genuinely hung test.
           testTimeout: 15_000,
-          include: ['apps/web/**/*.test.ts', 'apps/web/**/*.test.tsx'],
-          exclude: [...configDefaults.exclude, 'apps/web/src/features/*/core/**/*.test.ts'],
-          setupFiles: ['apps/web/src/test/setup.ts'],
+          include: ['web/**/*.test.ts', 'web/**/*.test.tsx'],
+          exclude: [...configDefaults.exclude, 'web/src/features/*/core/**/*.test.ts'],
+          setupFiles: ['web/src/test/setup.ts'],
         },
       },
       {
@@ -166,7 +163,7 @@ export default defineConfig({
               test: {
                 name: 'integration',
                 environment: 'node',
-                include: ['adapters/**/*.integration.test.ts', 'apps/**/*.integration.test.ts'],
+                include: ['server/**/*.integration.test.ts'],
               },
             },
           ]

@@ -25,7 +25,8 @@ const AS_BAN = {
 
 const AUTH_API_LITERAL_BAN = {
   selector: 'Literal[value=/api\\/auth/], TemplateElement[value.raw=/api\\/auth/]',
-  message: 'Do not call or spell Better Auth HTTP routes outside adapters/auth; use the auth adapter port.',
+  message:
+    'Do not call or spell Better Auth HTTP routes outside the auth adapters (server/adapters/auth, packages/auth-client); use the auth adapter port.',
 };
 
 const REACT_API_BANS = [
@@ -50,7 +51,7 @@ const REACT_API_BANS = [
 const QUERY_HOOK_BANS = [
   {
     selector: 'CallExpression[typeArguments][callee.name=/^(useQuery|useQueries|useMutation)$/]',
-    message: 'No explicit type arguments on useQuery/useQueries/useMutation: types flow from core/client descriptors.',
+    message: 'No explicit type arguments on useQuery/useQueries/useMutation: types flow from @taskoid/client descriptors.',
   },
   {
     selector: 'VariableDeclarator[id.type="ObjectPattern"][init.callee.name="useQueryClient"]',
@@ -58,27 +59,27 @@ const QUERY_HOOK_BANS = [
   },
   {
     selector: 'Property[key.name="defaultOptions"] Property[key.name="queryFn"]',
-    message: 'No global defaultOptions.queries.queryFn: it bypasses the typed core/client.',
+    message: 'No global defaultOptions.queries.queryFn: it bypasses the typed @taskoid/client.',
   },
 ];
 
 const NEW_QUERY_CLIENT_BAN = {
   selector: 'NewExpression[callee.name="QueryClient"]',
-  message: 'new QueryClient() lives only in apps/web/src/query-client.ts and the test harness.',
+  message: 'new QueryClient() lives only in web/src/query-client.ts and the test harness.',
 };
 
 const QUERY_KEY_BAN = {
   selector: 'Property[key.name="queryKey"]',
-  message: 'Inline query definitions are banned in apps/web: keys live in core/client descriptors.',
+  message: 'Inline query definitions are banned in web: keys live in @taskoid/client descriptors.',
 };
 
 const VI_MOCK_BAN = {
   selector:
-    'CallExpression[callee.object.name=/^(vi|jest)$/][callee.property.name="mock"][arguments.0.value=/@tanstack\\/react-query|core\\/client/]',
-  message: 'Mocking @tanstack/react-query or core/client is banned: use a real QueryClient + MSW.',
+    'CallExpression[callee.object.name=/^(vi|jest)$/][callee.property.name="mock"][arguments.0.value=/@tanstack\\/react-query|@taskoid\\/client/]',
+  message: 'Mocking @tanstack/react-query or @taskoid/client is banned: use a real QueryClient + MSW.',
 };
 
-const NO_HTTP = 'No direct HTTP in apps/web: go through core/client descriptors via TanStack Query.';
+const NO_HTTP = 'No direct HTTP in web: go through @taskoid/client descriptors via TanStack Query.';
 const HTTP_GLOBALS = ['fetch', 'XMLHttpRequest', 'EventSource', 'WebSocket'].map((name) => ({
   name,
   message: NO_HTTP,
@@ -95,15 +96,15 @@ const HTTP_IMPORT_BANS = ['axios', 'ky', 'got'].map((name) => ({ name, message: 
 
 const CLIENT_CONSTRUCTION_BANS = [
   {
-    name: '#core/client/index.js',
+    name: '@taskoid/client',
     importNames: ['createApiClient'],
     message:
-      'createApiClient is bound once in apps/web/src/api.ts: import bound actions from api.ts, never construct a client.',
+      'createApiClient is bound once in web/src/api.ts: import bound actions from api.ts, never construct a client.',
   },
   {
-    name: '#adapters/auth/client-adapter.js',
+    name: '@taskoid/auth-client',
     message:
-      'The auth client adapter is instantiated only in apps/web/src/api.ts: import bound actions from api.ts.',
+      'The auth client adapter is instantiated only in web/src/api.ts: import bound actions from api.ts.',
   },
 ];
 
@@ -124,7 +125,7 @@ const STATE_LIB_BANS = ['redux', '@reduxjs/toolkit', 'jotai', 'mobx', 'valtio', 
 // (rung 2, ADR-0005); zustand/vanilla is only an acceptable *substitute* for a
 // team that foresees no graduation to a statechart — like Vercel is the example
 // deploy target, not a mandate. The demo always uses the first choice, so every
-// zustand import is an error across apps/web (island cores included).
+// zustand import is an error across web (island cores included).
 const ZUSTAND_SUBSTITUTE_MESSAGE =
   'zustand is not a demo dependency: @xstate/store is the island-store choice (rung 2). zustand/vanilla is only an acceptable substitute for a team that foresees no graduation to a statechart — see ADR-0005. The demo always uses the first choice; do not import zustand.';
 const ZUSTAND_BANS = ['zustand', 'zustand/vanilla', 'zustand/react'].map((name) => ({
@@ -134,12 +135,12 @@ const ZUSTAND_BANS = ['zustand', 'zustand/vanilla', 'zustand/react'].map((name) 
 
 // @xstate/store (rung 2) and xstate (rung 3 — the machine DERIVED from the
 // core/domain transition table) are confined to island cores: importable ONLY
-// inside apps/web/src/features/*/core/**. Everywhere else in apps/web — views,
+// inside web/src/features/*/core/**. Everywhere else in web — views,
 // routes, api.ts, main.tsx — is an error: the machine lives behind the seam;
 // views consume the core's selectors, never the store library directly. The
 // island-core config block below drops this pattern, which re-permits it there.
 const STORE_LIB_CONFINEMENT_MESSAGE =
-  '@xstate/store and xstate are confined to island cores (apps/web/src/features/*/core/**): the rung-2 store / rung-3 statechart lives behind the seam. Import the feature core selectors here and move machine code into core/**. (ADR-0005)';
+  '@xstate/store and xstate are confined to island cores (web/src/features/*/core/**): the rung-2 store / rung-3 statechart lives behind the seam. Import the feature core selectors here and move machine code into core/**. (ADR-0005)';
 const STORE_LIB_CONFINEMENT_PATTERN = {
   group: ['@xstate/store', '@xstate/store/*', 'xstate', 'xstate/*'],
   message: STORE_LIB_CONFINEMENT_MESSAGE,
@@ -161,7 +162,7 @@ const SET_QUERY_DATA_BAN = {
 // machine behind the seam (rung 2 = @xstate/store, rung 3 = the XState machine
 // derived from the core/domain transition table — ADR-0005, decided) is what
 // lives here. `@xstate/store` and `xstate` are IMPORTABLE in island cores (the
-// STORE_LIB_CONFINEMENT_PATTERN below is scoped to the rest of apps/web); only
+// STORE_LIB_CONFINEMENT_PATTERN below is scoped to the rest of web); only
 // zustand (the substitute, not a dependency) and persist middleware are blocked.
 const ISLAND_CORE_PURITY =
   'Island cores are pure TypeScript: no react, react-dom or @tanstack/react-query — the machine behind the seam (@xstate/store store or derived XState statechart) stays framework-agnostic; consume @tanstack/query-core descriptors, never the React binding.';
@@ -197,19 +198,40 @@ const ISLAND_CORE_STORE_REACT_PATTERN = {
 
 // Island cores are portable, DOM-free modules — they must not reach out of their
 // own core directory. That bans api.ts (the web composition), a sibling feature
-// and any apps/web path outside the core: those imports drag web wiring into a
+// and any web path outside the core: those imports drag web wiring into a
 // module that has to typecheck without DOM (tsconfig.islands.json) and run in
 // plain node. Every parent-relative specifier (`../…`) escapes the core, so the
-// whole class is banned; shared contracts come through the `#core/*` alias, and
+// whole class is banned; shared contracts come through the `@taskoid/*` packages, and
 // the gateway + bound descriptors are INJECTED in features/<name>/index.web.ts.
 // Without this the `web-features`→`web-api` boundary (element-type granularity)
 // would silently re-permit a core importing api.ts (ADR-0005 §Pure-TS cores).
 const ISLAND_CORE_PORTABILITY_MESSAGE =
-  'Island cores are portable and DOM-free: no parent-relative import — not api.ts, a sibling feature, or any apps/web path outside this core. Inject the gateway + bound descriptors in features/<name>/index.web.ts and reach shared contracts via the #core/* alias. (ADR-0005 §Pure-TS cores)';
+  'Island cores are portable and DOM-free: no parent-relative import — not api.ts, a sibling feature, or any web path outside this core. Inject the gateway + bound descriptors in features/<name>/index.web.ts and reach shared contracts via the @taskoid/* packages. (ADR-0005 §Pure-TS cores)';
 const ISLAND_CORE_PORTABILITY_PATTERN = {
   group: ['../*', '../**'],
   message: ISLAND_CORE_PORTABILITY_MESSAGE,
 };
+
+const APACHE_ELEMENTS = [
+  'core-domain',
+  'core-contract',
+  'core-client',
+  'adapter-auth-client',
+  'app-cli',
+];
+const WEB_ELEMENTS = [
+  'web-main',
+  'web-api',
+  'web-shell',
+  'web-routes',
+  'web-features',
+  'web-ui',
+  'web-layout',
+  'web-lib',
+  'web-test',
+  'web-theme',
+  'app-web',
+];
 
 const WEB_RESTRICTED_SYNTAX = [
   AS_BAN,
@@ -227,7 +249,7 @@ const WEB_RESTRICTED_SYNTAX = [
  */
 export default tseslint.config(
   {
-    ignores: ['node_modules/**', 'dist/**', 'drizzle/**'],
+    ignores: ['node_modules/**', 'dist/**', 'server/drizzle/**'],
   },
   {
     // Suppression policy (frontend-lint-plan §Suppression policy): an
@@ -274,37 +296,40 @@ export default tseslint.config(
     },
     settings: {
       'boundaries/elements': [
-        { type: 'core-domain', pattern: 'core/domain/**', mode: 'full' },
-        { type: 'core-contract', pattern: 'core/contract/**', mode: 'full' },
-        { type: 'core-server', pattern: 'core/server/**', mode: 'full' },
-        { type: 'core-client', pattern: 'core/client/**', mode: 'full' },
-        { type: 'adapter-db', pattern: 'adapters/db/**', mode: 'full' },
-        { type: 'adapter-auth', pattern: 'adapters/auth/**', mode: 'full' },
+        { type: 'core-domain', pattern: 'packages/domain/**', mode: 'full' },
+        { type: 'core-contract', pattern: 'packages/contract/**', mode: 'full' },
+        { type: 'core-client', pattern: 'packages/client/**', mode: 'full' },
+        { type: 'adapter-auth-client', pattern: 'packages/auth-client/**', mode: 'full' },
+        { type: 'app-cli', pattern: 'packages/cli/**', mode: 'full' },
+        { type: 'core-server', pattern: 'server/core/**', mode: 'full' },
+        { type: 'adapter-db', pattern: 'server/adapters/db/**', mode: 'full' },
+        { type: 'adapter-auth', pattern: 'server/adapters/auth/**', mode: 'full' },
         // Reserved for US-009 (DomainPort): the directory does not exist yet;
         // the element type is pre-wired so boundaries hold when the adapter lands.
-        { type: 'adapter-domains', pattern: 'adapters/domain-provisioning/**', mode: 'full' },
-        { type: 'app-server', pattern: 'apps/server/**', mode: 'full' },
+        { type: 'adapter-domains', pattern: 'server/adapters/domain-provisioning/**', mode: 'full' },
+        { type: 'adapter-email', pattern: 'server/adapters/email/**', mode: 'full' },
+        { type: 'app-server', pattern: 'server/app/**', mode: 'full' },
+        { type: 'server-other', pattern: 'server/**', mode: 'full' },
         { type: 'platform-entry', pattern: 'api/**', mode: 'full' },
-        { type: 'web-main', pattern: 'apps/web/src/main.tsx', mode: 'full' },
-        { type: 'web-api', pattern: 'apps/web/src/api.ts', mode: 'full' },
+        { type: 'web-main', pattern: 'web/src/main.tsx', mode: 'full' },
+        { type: 'web-api', pattern: 'web/src/api.ts', mode: 'full' },
         // ADR-0011 Decision 4: the shell is split — the chrome skeleton lives in
         // components/layout/AppShell.tsx; this is its thin stateful composition
         // beside main.tsx, a single-file element like web-api above.
-        { type: 'web-shell', pattern: 'apps/web/src/AppLayout?(.test).tsx', mode: 'full' },
-        { type: 'web-routes', pattern: 'apps/web/src/routes/**', mode: 'full' },
+        { type: 'web-shell', pattern: 'web/src/AppLayout?(.test).tsx', mode: 'full' },
+        { type: 'web-routes', pattern: 'web/src/routes/**', mode: 'full' },
         {
           type: 'web-features',
-          pattern: 'apps/web/src/features/(*)/**',
+          pattern: 'web/src/features/(*)/**',
           mode: 'full',
           capture: ['feature'],
         },
-        { type: 'web-ui', pattern: 'apps/web/src/components/ui/**', mode: 'full' },
-        { type: 'web-layout', pattern: 'apps/web/src/components/layout/**', mode: 'full' },
-        { type: 'web-lib', pattern: 'apps/web/src/lib/**', mode: 'full' },
-        { type: 'web-test', pattern: 'apps/web/src/test/**', mode: 'full' },
-        { type: 'web-theme', pattern: 'apps/web/src/theme*', mode: 'full' },
-        { type: 'app-web', pattern: 'apps/web/**', mode: 'full' },
-        { type: 'app-cli', pattern: 'apps/cli/**', mode: 'full' },
+        { type: 'web-ui', pattern: 'web/src/components/ui/**', mode: 'full' },
+        { type: 'web-layout', pattern: 'web/src/components/layout/**', mode: 'full' },
+        { type: 'web-lib', pattern: 'web/src/lib/**', mode: 'full' },
+        { type: 'web-test', pattern: 'web/src/test/**', mode: 'full' },
+        { type: 'web-theme', pattern: 'web/src/theme*', mode: 'full' },
+        { type: 'app-web', pattern: 'web/**', mode: 'full' },
         { type: 'config', pattern: '*.config.ts', mode: 'full' },
       ],
       'import/resolver': {
@@ -336,14 +361,18 @@ export default tseslint.config(
             },
             { from: ['core-client'], allow: ['core-domain', 'core-contract', 'core-client'] },
             {
-              from: ['adapter-db', 'adapter-auth', 'adapter-domains'],
+              from: ['adapter-auth-client'],
+              allow: ['core-domain', 'core-contract', 'core-client', 'adapter-auth-client'],
+            },
+            {
+              from: ['adapter-db', 'adapter-auth', 'adapter-domains', 'adapter-email'],
               allow: [
                 'core-domain',
                 'core-server',
-                'core-client',
                 'adapter-db',
                 'adapter-auth',
                 'adapter-domains',
+                'adapter-email',
               ],
             },
             {
@@ -355,6 +384,7 @@ export default tseslint.config(
                 'adapter-db',
                 'adapter-auth',
                 'adapter-domains',
+                'adapter-email',
                 'app-server',
               ],
             },
@@ -364,7 +394,7 @@ export default tseslint.config(
             },
             {
               from: ['app-web'],
-              allow: ['core-domain', 'core-contract', 'core-client', 'adapter-auth', 'app-web'],
+              allow: ['core-domain', 'core-contract', 'core-client', 'adapter-auth-client', 'app-web'],
             },
             {
               from: ['web-main'],
@@ -382,12 +412,12 @@ export default tseslint.config(
                 'core-domain',
                 'core-contract',
                 'core-client',
-                'adapter-auth',
+                'adapter-auth-client',
               ],
             },
             {
               from: ['web-api'],
-              allow: ['web-api', 'core-domain', 'core-contract', 'core-client', 'adapter-auth'],
+              allow: ['web-api', 'core-domain', 'core-contract', 'core-client', 'adapter-auth-client'],
             },
             {
               from: ['web-shell'],
@@ -445,7 +475,7 @@ export default tseslint.config(
             },
             {
               from: ['app-cli'],
-              allow: ['core-domain', 'core-contract', 'core-client', 'adapter-auth', 'app-cli'],
+              allow: ['core-domain', 'core-contract', 'core-client', 'adapter-auth-client', 'app-cli'],
             },
           ],
         },
@@ -463,7 +493,18 @@ export default tseslint.config(
             {
               from: ['core-client'],
               disallow: ['react', 'react-dom', 'hono', 'drizzle-orm', 'better-auth', 'pg'],
-              message: 'core/client is framework-agnostic (PRD §3.1)',
+              message: '@taskoid/client is framework-agnostic (PRD §3.1)',
+            },
+            {
+              from: APACHE_ELEMENTS,
+              disallow: ['@taskoid/server', '@taskoid/web'],
+              message:
+                'Apache-2.0 packages never import the AGPL server or web: the license boundary is the package boundary (PRD §11.1, §13.1)',
+            },
+            {
+              from: WEB_ELEMENTS,
+              disallow: ['@taskoid/server'],
+              message: 'Nothing imports the server except the server (PRD §11.1)',
             },
             {
               from: ['web-lib'],
@@ -487,13 +528,13 @@ export default tseslint.config(
     },
   },
   {
-    files: ['adapters/auth/**/*.{ts,tsx}'],
+    files: ['server/adapters/auth/**/*.{ts,tsx}', 'packages/auth-client/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-syntax': ['error', AS_BAN],
     },
   },
   {
-    files: ['apps/web/**/*.{ts,tsx}'],
+    files: ['web/**/*.{ts,tsx}'],
     plugins: {
       '@tanstack/query': tanstackQuery,
       agentproofarch,
@@ -540,7 +581,7 @@ export default tseslint.config(
           patterns: [QUERY_CLIENT_SINGLETON_PATTERN, STORE_LIB_CONFINEMENT_PATTERN],
         },
       ],
-      // setQueryData is banned across all of apps/web (server collections
+      // setQueryData is banned across all of web (server collections
       // refresh via invalidation); the sole carve-out is a feature's
       // optimistic.ts, re-permitted in its own override below.
       'no-restricted-syntax': ['error', ...WEB_RESTRICTED_SYNTAX, SET_QUERY_DATA_BAN],
@@ -549,7 +590,7 @@ export default tseslint.config(
   {
     // Island cores (`features/<name>/core/**`) are pure, framework-agnostic TS
     // modules: events in, selectors out, the machine hidden behind the seam.
-    files: ['apps/web/src/features/*/core/**/*.{ts,tsx}'],
+    files: ['web/src/features/*/core/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': [
         'error',
@@ -576,28 +617,28 @@ export default tseslint.config(
   {
     // An island's inbound event contract lives in core/events.ts; every event is
     // named for what happened (intent suffix), never an imperative command.
-    files: ['apps/web/src/features/*/core/events.ts'],
+    files: ['web/src/features/*/core/events.ts'],
     rules: {
       'agentproofarch/event-suffix-taxonomy': 'error',
     },
   },
   {
     // setQueryData is a single-resource optimistic-write escape hatch confined
-    // to a feature's optimistic.ts. The ban is app-wide (general apps/web block);
+    // to a feature's optimistic.ts. The ban is app-wide (general web block);
     // this override drops it for optimistic.ts alone.
-    files: ['apps/web/src/features/**/optimistic.ts'],
+    files: ['web/src/features/**/optimistic.ts'],
     rules: {
       'no-restricted-syntax': ['error', ...WEB_RESTRICTED_SYNTAX],
     },
   },
   {
-    files: ['apps/web/src/theme-mode.tsx'],
+    files: ['web/src/theme-mode.tsx'],
     rules: {
       'no-restricted-globals': ['error', ...HTTP_GLOBALS],
     },
   },
   {
-    files: ['apps/web/src/query-client.ts'],
+    files: ['web/src/query-client.ts'],
     rules: {
       // NEW_QUERY_CLIENT_BAN is dropped here (this is the sanctioned construction
       // site); SET_QUERY_DATA_BAN stays so the app-wide ban has no hole.
@@ -613,7 +654,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['apps/web/src/api.ts'],
+    files: ['web/src/api.ts'],
     rules: {
       'no-restricted-imports': [
         'error',
@@ -625,7 +666,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['apps/web/src/main.tsx'],
+    files: ['web/src/main.tsx'],
     rules: {
       'no-restricted-imports': [
         'error',
@@ -642,7 +683,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['apps/web/src/test/**/*.{ts,tsx}', 'apps/web/**/*.test.{ts,tsx}'],
+    files: ['web/src/test/**/*.{ts,tsx}', 'web/**/*.test.{ts,tsx}'],
     rules: {
       'agentproofarch/query-descriptors-only': 'off',
       'no-restricted-syntax': [
@@ -657,7 +698,7 @@ export default tseslint.config(
   },
   {
     // The wide event is the log: no step-logging in the server request path.
-    files: ['apps/server/**/*.ts'],
+    files: ['server/app/**/*.ts'],
     rules: {
       'no-console': 'error',
     },
@@ -665,14 +706,14 @@ export default tseslint.config(
   {
     // Scoped exception (Observability §Enforcement): composition-root startup/fatal path.
     // Their tests are not that path, so `*.test.ts` keeps the `no-console` error.
-    files: ['apps/server/src/entry.*.ts', 'apps/server/src/env.ts'],
-    ignores: ['apps/server/src/**/*.test.ts'],
+    files: ['server/app/entry.*.ts', 'server/app/env.ts'],
+    ignores: ['server/app/**/*.test.ts'],
     rules: {
       'no-console': 'off',
     },
   },
   {
-    files: ['apps/web/src/main.tsx'],
+    files: ['web/src/main.tsx'],
     rules: {
       'no-console': 'off',
     },

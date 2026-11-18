@@ -1,6 +1,6 @@
 import { asc, eq } from 'drizzle-orm';
 
-import type { __SINGULAR_PASCAL__Repository } from '#core/server/index.js';
+import type { __SINGULAR_PASCAL__Repository } from '#core/index.js';
 
 import type { Db } from './client.js';
 import { __PLURAL_CAMEL__ } from './schema.js';

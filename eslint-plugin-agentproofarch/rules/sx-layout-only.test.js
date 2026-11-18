@@ -15,7 +15,7 @@ const ruleTester = new RuleTester({
   },
 });
 
-const REL = 'apps/web/src/features/Sample.tsx';
+const REL = 'web/src/features/Sample.tsx';
 const filename = path.join(process.cwd(), REL);
 const withBaseline = (count) => [{ baseline: { [REL]: count } }];
 

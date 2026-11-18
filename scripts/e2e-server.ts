@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import pg from 'pg';
 
-import { distFreshnessWarning } from '../apps/server/src/dist-freshness.js';
+import { distFreshnessWarning } from '../server/app/dist-freshness.js';
 
 import { assert, delay, fail, rootDir, run, SmokeFailure, tsxBin } from './smoke-cli.js';
 import { clearMailpit, waitForMailpit } from './mailpit.js';
@@ -43,9 +43,9 @@ const setupDatabase = async (adminUrl: string): Promise<void> => {
 };
 
 const migrateAndSeed = async (databaseUrl: string): Promise<void> => {
-  const migrate = await run(tsxBin, ['adapters/db/migrate.ts'], { DATABASE_URL: databaseUrl });
+  const migrate = await run(tsxBin, ['server/adapters/db/migrate.ts'], { DATABASE_URL: databaseUrl });
   assert(migrate.code === 0, `Migration failed:\n${migrate.stdout}${migrate.stderr}`);
-  const seed = await run(tsxBin, ['adapters/db/seed.ts'], { DATABASE_URL: databaseUrl });
+  const seed = await run(tsxBin, ['server/adapters/db/seed.ts'], { DATABASE_URL: databaseUrl });
   assert(seed.code === 0, `Seed failed:\n${seed.stdout}${seed.stderr}`);
 };
 
@@ -77,7 +77,7 @@ const buildWebIfStale = async (): Promise<void> => {
   const build = await run(join(rootDir, 'node_modules/.bin/vite'), [
     'build',
     '--config',
-    'apps/web/vite.config.ts',
+    'web/vite.config.ts',
   ], {});
   assert(build.code === 0, `build:web failed:\n${build.stdout}${build.stderr}`);
 };
@@ -106,7 +106,7 @@ const ensurePortFree = async (port: number): Promise<void> => {
 };
 
 const bootServer = (): void => {
-  const child = spawn(tsxBin, ['apps/server/src/entry.node.ts'], {
+  const child = spawn(tsxBin, ['server/app/entry.node.ts'], {
     cwd: rootDir,
     stdio: 'inherit',
     env: {

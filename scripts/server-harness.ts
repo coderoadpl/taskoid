@@ -50,7 +50,7 @@ export const bootServer = async ({
   databaseUrl,
   webDistDir,
 }: BootTarget): Promise<ChildProcess> => {
-  const child = spawn(tsxBin, ['apps/server/src/entry.node.ts'], {
+  const child = spawn(tsxBin, ['server/app/entry.node.ts'], {
     cwd: rootDir,
     detached: true,
     env: {

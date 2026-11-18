@@ -1,0 +1,24 @@
+{
+  "name": "@taskoid/web",
+  "description": "Taskoid web SPA",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "dependencies": {
+    "@emotion/react": "^11.14.0",
+    "@emotion/styled": "^11.14.1",
+    "@mui/material": "^9.2.0",
+    "@opentelemetry/api": "^1.9.1",
+    "@sentry/react": "^10.65.0",
+    "@tanstack/react-query": "^5.83.0",
+    "@tanstack/react-router": "^1.130.2",
+    "@taskoid/auth-client": "workspace:*",
+    "@taskoid/client": "workspace:*",
+    "@taskoid/domain": "workspace:*",
+    "@xstate/store": "^4.2.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "xstate": "^5.32.5",
+    "zod": "^4.4.3"
+  }
+}

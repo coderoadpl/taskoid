@@ -6,10 +6,10 @@ const QUERY_HOOKS = new Set(['useQuery', 'useQueries', 'useMutation']);
  * Canonical descriptor sources, matched by the specifier's RESOLVED
  * repo-relative path — never by filename suffix. A hook argument is accepted
  * only when it originates from one of:
- *   - `#core/client/*`                                 — the descriptor factories
- *   - `apps/web/src/api.ts`                            — the web binding site (`actions`)
- *   - `apps/web/src/features/<island>/core/index.ts`   — an island core's public seam
- *   - `apps/web/src/features/<island>/index.web.ts`    — an island's web composition
+ *   - `@taskoid/client`                           — the descriptor factories
+ *   - `web/src/api.ts`                            — the web binding site (`actions`)
+ *   - `web/src/features/<island>/core/index.ts`   — an island core's public seam
+ *   - `web/src/features/<island>/index.web.ts`    — an island's web composition
  * A relative specifier is resolved against the importing file, so a look-alike
  * local module that merely ends in `/api.js` (e.g. `./helpers/api.js`) does not
  * pass; only the one true `api.ts`, an island `core/index.ts` and an island
@@ -18,16 +18,19 @@ const QUERY_HOOKS = new Set(['useQuery', 'useQueries', 'useMutation']);
  * (`useQuery(boardSelectors.list)`) resolves through it, not through `core/` —
  * views never import `core/index.ts` directly.
  */
-const CORE_CLIENT_PREFIX = '#core/client/';
-const WEB_API_BINDING = 'apps/web/src/api';
-const ISLAND_CORE_INDEX = /^apps\/web\/src\/features\/[^/]+\/core\/index$/;
-const ISLAND_WEB_BINDING = /^apps\/web\/src\/features\/[^/]+\/index\.web$/;
+const CORE_CLIENT_PACKAGE = '@taskoid/client';
+const WEB_API_BINDING = 'web/src/api';
+const ISLAND_CORE_INDEX = /^web\/src\/features\/[^/]+\/core\/index$/;
+const ISLAND_WEB_BINDING = /^web\/src\/features\/[^/]+\/index\.web$/;
+
+const isCoreClientSpecifier = (specifier) =>
+  specifier === CORE_CLIENT_PACKAGE || specifier.startsWith(`${CORE_CLIENT_PACKAGE}/`);
 
 const stripExt = (repoRel) => repoRel.replace(/\.[cm]?[jt]sx?$/, '');
 
 const resolveDescriptorSource = (specifier, importerFile, cwd) => {
   if (typeof specifier !== 'string') return null;
-  if (specifier.startsWith(CORE_CLIENT_PREFIX)) return CORE_CLIENT_PREFIX;
+  if (isCoreClientSpecifier(specifier)) return CORE_CLIENT_PACKAGE;
   if (!specifier.startsWith('.')) return null;
   const absolute = path.resolve(path.dirname(importerFile), specifier);
   const repoRel = stripExt(path.relative(cwd, absolute).split(path.sep).join('/'));
@@ -91,7 +94,7 @@ export default {
       notImported:
         'The {{hook}} argument must originate from an imported action descriptor, not `{{name}}`.',
       foreignModule:
-        'The {{hook}} argument must come from a canonical descriptor module (#core/client, the web api.ts binding, an island core/index.ts, or an island index.web.ts), not `{{name}}` imported from "{{module}}".',
+        'The {{hook}} argument must come from a canonical descriptor module (@taskoid/client, the web api.ts binding, an island core/index.ts, or an island index.web.ts), not `{{name}}` imported from "{{module}}".',
     },
   },
   create(context) {

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { authIpAddressSettings } from '#adapters/auth/create-auth.js';
+import { authIpAddressSettings } from '../server/adapters/auth/create-auth.js';
 
-import { AUTH_TRUSTED_PROXIES } from '../apps/server/src/auth-network.js';
+import { AUTH_TRUSTED_PROXIES } from '../server/app/auth-network.js';
 
 describe('auth rate-limit IP configuration', () => {
   it('fails closed when rate limiting is enabled without a trusted proxy', () => {

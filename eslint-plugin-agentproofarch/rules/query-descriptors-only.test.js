@@ -17,10 +17,10 @@ const ruleTester = new RuleTester({
 
 // Origin is decided by RESOLVED repo-relative path, so fixtures carry the
 // importing file: `./api.js` from a web src file resolves to the one canonical
-// `apps/web/src/api.ts`; `./core/index.js` from a feature file resolves to that
+// `web/src/api.ts`; `./core/index.js` from a feature file resolves to that
 // island's `core/index.ts`.
-const webFile = path.join(process.cwd(), 'apps/web/src/App.tsx');
-const boardFile = path.join(process.cwd(), 'apps/web/src/features/board/BoardPage.tsx');
+const webFile = path.join(process.cwd(), 'web/src/App.tsx');
+const boardFile = path.join(process.cwd(), 'web/src/features/board/BoardPage.tsx');
 const at = (file) => (code) => ({ code, filename: file });
 const web = at(webFile);
 const board = at(boardFile);
@@ -30,8 +30,8 @@ it('query-descriptors-only', () => {
     valid: [
       web("import { actions } from './api.js'; useQuery(actions.me);"),
       web("import { actions } from './api.js'; useQuery(actions.todos());"),
-      // Canonical descriptor source: #core/client.
-      web("import { meQuery } from '#core/client/index.js'; useQuery(meQuery);"),
+      // Canonical descriptor source: @taskoid/client.
+      web("import { meQuery } from '@taskoid/client'; useQuery(meQuery);"),
       // Island core public seam re-exports the bound descriptors.
       board("import { boardSelectors } from './core/index.js'; useQuery(boardSelectors.list);"),
       // Island web composition (index.web.ts): where the portable core is bound to

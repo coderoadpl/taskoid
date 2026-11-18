@@ -48,14 +48,14 @@ const setupDatabase = async (): Promise<void> => {
 };
 
 const migrate = async (): Promise<void> => {
-  const result = await run(tsxBin, ['adapters/db/migrate.ts'], { DATABASE_URL: probeDatabaseUrl });
+  const result = await run(tsxBin, ['server/adapters/db/migrate.ts'], { DATABASE_URL: probeDatabaseUrl });
   assert(result.code === 0, `Migration failed:\n${result.stdout}${result.stderr}`);
 };
 
 const seed = async (cwd: string): Promise<void> => {
   const result = await run(
     tsxBin,
-    [join(cwd, 'adapters/db/seed.ts')],
+    [join(cwd, 'server/adapters/db/seed.ts')],
     { DATABASE_URL: probeDatabaseUrl },
     cwd,
   );
@@ -233,7 +233,7 @@ const copyClone = (tempRoot: string): string => {
 };
 
 const cli = async (args: string[], baseUrl: string, home: string): Promise<string> => {
-  const result = await run(tsxBin, ['apps/cli/src/main.ts', '--api-url', baseUrl, ...args], {
+  const result = await run(tsxBin, ['packages/cli/src/main.ts', '--api-url', baseUrl, ...args], {
     HOME: home,
   });
   assert(

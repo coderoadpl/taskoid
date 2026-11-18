@@ -5,7 +5,7 @@ import { basename, join, relative } from 'node:path';
 
 import { z } from 'zod';
 
-import { observabilityEnvSchema, serverEnvSchema } from '#core/server/config.js';
+import { observabilityEnvSchema, serverEnvSchema } from '../server/core/config.js';
 
 import { lintLinks } from './link-lint.js';
 import { lintMigrations } from './migration-lint.js';
@@ -219,13 +219,13 @@ const countDecls = (files: readonly string[]): number =>
   files.reduce((total, file) => total + (readFileSync(file, 'utf8').match(TEST_DECL)?.length ?? 0), 0);
 
 const defaultRunTestFiles = (): string[] =>
-  ['core', 'adapters', 'apps', 'scripts', 'config-regression', 'eslint-plugin-agentproofarch']
+  ['packages', 'server', 'web', 'scripts', 'config-regression', 'eslint-plugin-agentproofarch']
     .flatMap((root) => (existsSync(join(repoRoot, root)) ? walkTestFiles(join(repoRoot, root)) : []))
     .filter((file) => !file.endsWith('.integration.test.ts'));
 
 const e2eSpecFiles = (): string[] => filesIn('e2e', '.spec.ts');
 const integrationFiles = (): string[] =>
-  ['adapters', 'apps']
+  ['server']
     .flatMap((root) => (existsSync(join(repoRoot, root)) ? walkTestFiles(join(repoRoot, root)) : []))
     .filter((file) => file.endsWith('.integration.test.ts'));
 const configRegressionFiles = (): string[] => filesIn('config-regression', '.test.ts');
@@ -420,7 +420,7 @@ for (const key of declaredEnvKeys) {
 problems.push(...lintLinks({ repoRoot, files: trackedMarkdown, generated: new Set() }));
 
 // ── Migration sequence: gapless, duplicate-free prefixes matching the journal. ─
-const migrationProblems = lintMigrations(join(repoRoot, 'drizzle'));
+const migrationProblems = lintMigrations(join(repoRoot, 'server', 'drizzle'));
 problems.push(...migrationProblems);
 
 if (problems.length > 0) {

@@ -62,10 +62,10 @@ const isRulesMode = (value: string): value is RulesMode =>
  * honest "regenerate with --rules=domain" note.
  */
 const rulesTokens = (names: ResourceNames, rules: RulesMode): Record<string, string> => {
-  const domainPath = `core/domain/${names.singularKebab}-rules.ts`;
+  const domainPath = `packages/domain/src/${names.singularKebab}-rules.ts`;
   return rules === 'domain'
     ? {
-        __RULES_MODULE__: `#core/domain/${names.singularKebab}-rules.js`,
+        __RULES_MODULE__: `@taskoid/domain/${names.singularKebab}-rules.js`,
         __RULES_PATH__: domainPath,
         __RULES_SERVER_NOTE__: `This table lives in core/domain, so core/server imports the SAME table — the \`canApply${names.singularPascal}Move\` walk below is that shared reference; client and server can never diverge.`,
         __RULES_SERVER_REF__: `The server check, DERIVED FROM THE SAME TABLE: a direct walk with no XState. It is the reference core/rules.drift.test.ts holds the derived machine to, and — because the table is in core/domain — a core/server use-case runs this exact walk, so client and server enforce one table.`,
@@ -117,7 +117,7 @@ const planIslandFiles = (
   machine: MachineMode,
   rules: RulesMode,
 ): GeneratedFile[] => {
-  const feature = `apps/web/src/features/${names.singularKebab}`;
+  const feature = `web/src/features/${names.singularKebab}`;
   const file = (templateFile: string, path: string): GeneratedFile => ({
     path,
     contents: renderTemplateFile(templateFile, names),
@@ -132,7 +132,7 @@ const planIslandFiles = (
   // Domain rules are a shared core/domain module; local rules stay island-local.
   const rulesPath =
     rules === 'domain'
-      ? `core/domain/${names.singularKebab}-rules.ts`
+      ? `packages/domain/src/${names.singularKebab}-rules.ts`
       : `${feature}/core/rules.ts`;
 
   const files: GeneratedFile[] = [
@@ -163,7 +163,7 @@ const planIslandFiles = (
   // it lives at the feature root, OUTSIDE core/, so the core stays api-free.
   files.push(file(webIndexTemplate(machine), `${feature}/index.web.ts`));
   files.push(file('island-page.tsx.tpl', `${feature}/${names.singularPascal}Page.tsx`));
-  files.push(file('island-route.tsx.tpl', `apps/web/src/routes/${names.singularKebab}.tsx`));
+  files.push(file('island-route.tsx.tpl', `web/src/routes/${names.singularKebab}.tsx`));
 
   return files;
 };
@@ -250,8 +250,8 @@ deliberately absent (see the machine note at the end). Work top to bottom:
    an EXISTING resource query (edit index.web.ts to \`list: actions.todos\`), or
    scaffold a new resource (\`pnpm run new:resource -- <name>\`), wire its checklist,
    and bind it here:
-   apps/web/src/api.ts
-     1a. anchor:  todosQuery,        (the '#core/client/index.js' import)
+   web/src/api.ts
+     1a. anchor:  todosQuery,        (the '@taskoid/client' import)
          add:     ${n.singularCamel}Query,
      1b. anchor:  todos: todosQuery(apiClient),   (the actions object)
          add:     ${n.singularCamel}: ${n.singularCamel}Query(apiClient),
@@ -259,8 +259,8 @@ deliberately absent (see the machine note at the end). Work top to bottom:
    (the WEB COMPOSITION — the one site that binds the core to api.ts) if you
    aliased a different action.
 
-2. WEB ROUTE — apps/web/src/main.tsx
-   (The route component — apps/web/src/routes/${n.singularKebab}.tsx — is already
+2. WEB ROUTE — web/src/main.tsx
+   (The route component — web/src/routes/${n.singularKebab}.tsx — is already
     generated.)
    2a. anchor:  import { TodosRoute } from './routes/todos.js';
        add:     import { ${n.singularPascal}Route } from './routes/${n.singularKebab}.js';
@@ -273,7 +273,7 @@ deliberately absent (see the machine note at the end). Work top to bottom:
          });
        then extend addChildren([indexRoute, loginRoute, ${n.singularCamel}Route]).
 
-3. CORE TEST — apps/web/src/features/${n.singularKebab}/core/${n.singularKebab}.test.ts
+3. CORE TEST — web/src/features/${n.singularKebab}/core/${n.singularKebab}.test.ts
    is generated with a passing rung-1 assertion and TODO homes for the machine's
    unit tests. Write the core's tests before growing the view.
 
@@ -303,14 +303,14 @@ const sharedWiringSteps = (n: ResourceNames): string => `
    EXISTING resource query (edit index.web.ts to \`list: actions.todos\`), or
    scaffold a new resource (\`pnpm run new:resource -- <name>\`), wire its checklist,
    and bind it:
-   apps/web/src/api.ts
-     1a. anchor:  todosQuery,        (the '#core/client/index.js' import)
+   web/src/api.ts
+     1a. anchor:  todosQuery,        (the '@taskoid/client' import)
          add:     ${n.singularCamel}Query,
      1b. anchor:  todos: todosQuery(apiClient),   (the actions object)
          add:     ${n.singularCamel}: ${n.singularCamel}Query(apiClient),
 
-2. WEB ROUTE — apps/web/src/main.tsx
-   (The route component — apps/web/src/routes/${n.singularKebab}.tsx — is already
+2. WEB ROUTE — web/src/main.tsx
+   (The route component — web/src/routes/${n.singularKebab}.tsx — is already
     generated.)
    2a. anchor:  import { TodosRoute } from './routes/todos.js';
        add:     import { ${n.singularPascal}Route } from './routes/${n.singularKebab}.js';
@@ -334,11 +334,11 @@ const buildMachineChecklist = (
   const rung = machine === 'store' ? '2 (island store)' : '3 (statechart)';
 
   const storeSection = `
-3. GATEWAY — apps/web/src/api.ts
+3. GATEWAY — web/src/api.ts
    The store (core/store.ts) is OPTIMISTIC: it applies each edit locally, then
    persists it through an injected gateway (${n.singularPascal}Gateway). The web
    composition (features/${n.singularKebab}/index.web.ts) imports
-   \`${n.singularCamel}Gateway\` from apps/web/src/api.ts and injects it into the core
+   \`${n.singularCamel}Gateway\` from web/src/api.ts and injects it into the core
    — it does not exist yet, so \`pnpm run check\` stays RED until you bind one.
    anchor:  todos: todosQuery(apiClient),   (near the actions object)
    add a gateway that maps each method to a core/client mutation:
@@ -350,7 +350,7 @@ const buildMachineChecklist = (
    (Import ${n.singularPascal}Gateway from the island core; scaffold the mutations
     via \`pnpm run new:resource\` and wire them through core/client.)
 
-4. STORE TEST — apps/web/src/features/${n.singularKebab}/core/${n.singularKebab}.test.ts
+4. STORE TEST — web/src/features/${n.singularKebab}/core/${n.singularKebab}.test.ts
    is generated with the rung-2 store tests (optimistic apply + undo, driven by a
    fake gateway) and an <<EXTENSION POINT>> for the rollback test. The store block
    is green immediately; the seam assertions go green once steps 1 and 3 are wired.
@@ -361,11 +361,11 @@ RUNG 2 — @xstate/store (the owner's first choice; its event map IS the seam).
    calls never change. See docs/architecture.md §Client application state (ADR-0005).`;
 
   const domainRulesStep = `
-3. RULES EXPORT — core/domain/index.ts (\`--rules=domain\`, the default)
-   The transition table is a SHARED core/domain module — core/domain/${n.singularKebab}-rules.ts
+3. RULES EXPORT — packages/domain/src/index.ts (\`--rules=domain\`, the default)
+   The transition table is a SHARED core/domain module — packages/domain/src/${n.singularKebab}-rules.ts
    — so core/server can enforce the SAME table as the client. Export it from the
    barrel so both sides import it:
-   anchor:  export * from './todo.js';   (the core/domain/index.ts re-exports)
+   anchor:  export * from './todo.js';   (the packages/domain/src/index.ts re-exports)
    add:     export * from './${n.singularKebab}-rules.js';
    Then feed the table to a core/server use-case (the \`canApply${n.singularPascal}Move\`
    walk) so client and server can never diverge.`;
@@ -376,7 +376,7 @@ RUNG 2 — @xstate/store (the owner's first choice; its event map IS the seam).
    the server must enforce these same moves, regenerate with \`--rules=domain\` to
    lift the table into core/domain.`;
   const rulesStep = rules === 'domain' ? domainRulesStep : localRulesStep;
-  const rulesPath = rules === 'domain' ? `core/domain/${n.singularKebab}-rules.ts` : 'core/rules.ts';
+  const rulesPath = rules === 'domain' ? `packages/domain/src/${n.singularKebab}-rules.ts` : 'core/rules.ts';
   const serverLine =
     rules === 'domain'
       ? 'The server derives its check from the SAME table (it is in core/domain).'
@@ -384,7 +384,7 @@ RUNG 2 — @xstate/store (the owner's first choice; its event map IS the seam).
 
   const statechartSection = `${rulesStep}
 
-4. CORE TEST — apps/web/src/features/${n.singularKebab}/core/${n.singularKebab}.test.ts
+4. CORE TEST — web/src/features/${n.singularKebab}/core/${n.singularKebab}.test.ts
    holds the rung-1 seam assertions; grow them into your UI-machine tests. The
    domain oracle is proven separately by the drift test (core/rules.drift.test.ts).
 
