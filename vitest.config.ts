@@ -77,6 +77,10 @@ export default defineConfig({
         'scripts/doc-lint.ts',
         // Release orchestration shells out and exits; the pure release plan is tested.
         'scripts/release.ts',
+        // License-check orchestration walks the installed tree and exits; the
+        // pure policy (license-policy.ts) is unit-tested and the CLI is driven
+        // by config-regression/license-allow-list.test.ts as a subprocess.
+        'scripts/license-check.ts',
       ],
       // Ratchet floor, not aspiration: each threshold is the measured coverage
       // of the default (database-free) `vitest run --coverage`, rounded DOWN to

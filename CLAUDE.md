@@ -109,6 +109,8 @@ Per-package one-screen summaries live beside the code — [`packages/CLAUDE.md`]
   `web` and `packages/cli` import `@taskoid/client` (+ `@taskoid/auth-client`).
 - `@vercel/*` / `@neondatabase/*` only inside `server/adapters/` (and the
   platform entry `api/index.ts`).
+- Every Apache package's production dependency closure stays on the license
+  allow-list (`pnpm run license-check`, part of `check`).
 - No `any`. No `as` (except `as const`). Parse with zod at every boundary.
 - Use-cases return `Result<T, AppError>` for domain errors; they do not catch
   infrastructure rejections (a thrown port promise) — those are normalized once

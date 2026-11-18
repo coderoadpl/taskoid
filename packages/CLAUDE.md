@@ -31,6 +31,9 @@ separately licensed package with its own `LICENSE` and `package.json`.
 - Never `server/` or `web/`, by path or by package name: the license boundary
   is the package boundary. Never `hono`, `react`, `drizzle`, `pg`,
   `@vercel/*`, `@neondatabase/*`.
+- A new production dependency must keep the package's whole dependency closure
+  on the license allow-list (`pnpm run license-check`; the list lives in
+  `scripts/license-policy.ts`).
 
 ## What may import it
 
@@ -47,5 +50,5 @@ separately licensed package with its own `LICENSE` and `package.json`.
 ## Verify you didn't break this directory
 
 ```bash
-pnpm run depcruise
+pnpm run depcruise && pnpm run license-check
 ```
