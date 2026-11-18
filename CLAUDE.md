@@ -1,7 +1,7 @@
 # Taskoid — rules for agents
 
 Product contract: [`docs/PRD.md`](docs/PRD.md). Taskoid is a fork of the agentproofarch
-foundation (`FOUNDATION.md` records the fork and the foundation-owned
+foundation ([`FOUNDATION.md`](FOUNDATION.md) records the fork and the foundation-owned
 paths). Architecture spec: `docs/foundation/prd-agentproofarch-foundation.md` (see also
 `docs/foundation/architecture.md`) (§3 is normative); PRD §11.2 lists where Taskoid
 diverges from it.

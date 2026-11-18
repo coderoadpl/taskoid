@@ -15,5 +15,5 @@ shipped in that release.
 ### Added
 
 - Taskoid forked from the agentproofarch foundation `demo/` at `19d31b1`
-  (`FOUNDATION.md`): renamed to Taskoid, moved to the Taskoid dev
+  ([FOUNDATION.md](FOUNDATION.md)): renamed to Taskoid, moved to the Taskoid dev
   ports, and given a native `db:up`/`db:down` path for hosts without Docker.

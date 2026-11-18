@@ -1,7 +1,7 @@
 # Development
 
-This repository is a copy of the agentproofarch `demo/` walking skeleton; the
-architecture it obeys is
+This repository is a copy of the agentproofarch `demo/` walking skeleton (see
+[../FOUNDATION.md](../FOUNDATION.md)); the architecture it obeys is
 [foundation/architecture.md](foundation/architecture.md), distilled from
 [foundation/prd-agentproofarch-foundation.md](foundation/prd-agentproofarch-foundation.md).
 The skeleton ships auth, foundation-owned tenants (flat `owner`/`admin` grants),
