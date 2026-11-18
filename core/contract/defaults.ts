@@ -1,1 +1,1 @@
-export const DEFAULT_DEV_PORT = 47_100;
+export const DEFAULT_DEV_PORT = 46_317;
