@@ -29,7 +29,7 @@ export const BrandSplash = ({ host }: BrandSplashProps) => {
     <Box
       role="status"
       aria-busy="true"
-      aria-label="opening agentproofarch"
+      aria-label="opening taskoid"
       sx={{ minHeight: '100vh', display: 'grid', gridTemplateRows: '1fr auto', p: '1.5rem' }}
     >
       <Stack
@@ -43,7 +43,7 @@ export const BrandSplash = ({ host }: BrandSplashProps) => {
           rowGap: '0.9rem',
         }}
       >
-        <Wordmark variant="h1">agentproofarch</Wordmark>
+        <Wordmark variant="h1">taskoid</Wordmark>
         {host === undefined ? null : (
           <Eyebrow variant="overline" component="p">
             tenant {host}

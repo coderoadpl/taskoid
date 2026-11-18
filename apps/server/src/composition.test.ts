@@ -108,7 +108,7 @@ describe('selectGoogleSettings', () => {
 
 describe('tenantOriginSchemes', () => {
   it('trusts https alone on a deployed base domain', () => {
-    expect(tenantOriginSchemes('agentproofarch.dev')).toEqual(['https']);
+    expect(tenantOriginSchemes('taskoid.dev')).toEqual(['https']);
   });
 
   it('keeps the plain-http dev subdomains trusted on localhost', () => {

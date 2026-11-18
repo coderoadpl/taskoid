@@ -15,7 +15,7 @@ import { TENANT_CREATION_MODES } from '#core/domain/index.js';
  */
 
 export const DEFAULT_DATABASE_URL =
-  'postgresql://agentproofarch:agentproofarch@localhost:47542/agentproofarch';
+  'postgresql://taskoid:taskoid@localhost:47542/taskoid';
 
 /** The placeholder secret that ships in `.env.example`; refused on any deploy. */
 export const DEV_ONLY_SECRET = 'dev-only-secret-do-not-use-in-prod';
@@ -91,7 +91,7 @@ export const serverEnvSchema = z.object({
   // required only when that transport is selected (fail-fast in composition);
   // SMTP auth is optional so an open local Mailpit needs no user/pass.
   EMAIL_TRANSPORT: z.enum(['smtp', 'ses']).default('smtp'),
-  EMAIL_FROM: z.string().default('Agentproofarch <no-reply@localhost>'),
+  EMAIL_FROM: z.string().default('Taskoid <no-reply@localhost>'),
   // Defaults point at the dev Mailpit (docker-compose.dev.yml, SMTP on 47925), so
   // a plain local boot captures magic links with no extra config; a real deploy
   // overrides host/port/creds explicitly.
@@ -146,6 +146,6 @@ export const seedEnvSchema = z.object({
 export const observabilityEnvSchema = z.object({
   OTEL_EXPORTER_OTLP_ENDPOINT: z.string().optional(),
   OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: z.string().optional(),
-  OTEL_SERVICE_NAME: z.string().default('agentproofarch-server'),
+  OTEL_SERVICE_NAME: z.string().default('taskoid-server'),
   SENTRY_DSN: z.string().optional(),
 });

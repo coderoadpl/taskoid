@@ -12,7 +12,7 @@ import { clearMailpit, waitForMailpit } from './mailpit.js';
 // A fixed high port keeps the Playwright baseURL static (single-tenant page,
 // like production). The e2e stack is torn down and rebuilt every run.
 const PORT = 47990;
-const E2E_DB = 'agentproofarch_e2e';
+const E2E_DB = 'taskoid_e2e';
 const WEB_DIST_DIR = join(rootDir, 'dist/web');
 // The dev/CI Mailpit (docker-compose.dev.yml): the real smtp adapter delivers
 // the US-026 magic link here; the magic-link spec reads it back over its HTTP API.
@@ -21,7 +21,7 @@ const MAILPIT_API_URL = 'http://localhost:47980';
 
 const baseDatabaseUrl =
   process.env['DATABASE_URL'] ??
-  'postgresql://agentproofarch:agentproofarch@localhost:47542/agentproofarch';
+  'postgresql://taskoid:taskoid@localhost:47542/taskoid';
 const e2eUrlObject = new URL(baseDatabaseUrl);
 e2eUrlObject.pathname = `/${E2E_DB}`;
 const e2eDatabaseUrl = e2eUrlObject.toString();
@@ -123,7 +123,7 @@ const bootServer = (): void => {
       SMTP_SECURE: 'false',
       // Surfaced by the domains settings page (US-019) as the DNS record tenants
       // create; the noop provisioner still verifies every domain regardless.
-      SELF_HOST_TARGET_CNAME: 'apps.agentproofarch.test',
+      SELF_HOST_TARGET_CNAME: 'apps.taskoid.test',
       // The suite fires many sign-ins from one shared bucket (no client IP
       // behind the harness) — production keeps the limiter on.
       AUTH_RATE_LIMIT: 'off',

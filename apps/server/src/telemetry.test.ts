@@ -17,7 +17,7 @@ const provider = new NodeTracerProvider({ spanProcessors: [new SimpleSpanProcess
 
 const identity: Identity = {
   userId: 'user-1',
-  email: 'demo@agentproofarch.dev',
+  email: 'demo@taskoid.test',
   name: 'Demo',
   emailVerified: true,
   tenantId: 'tenant-1',

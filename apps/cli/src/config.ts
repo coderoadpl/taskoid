@@ -53,8 +53,8 @@ export type CliProfile = z.output<typeof profileSchema>;
 export type CliOriginSource = 'flag' | 'env' | 'repo' | 'stored';
 
 export interface CliEnv {
-  APP_CLI_API_URL?: string | undefined;
-  APP_CLI_TENANT?: string | undefined;
+  TASKOID_API_URL?: string | undefined;
+  TASKOID_TENANT?: string | undefined;
 }
 
 export interface ResolveCliConfigInput {
@@ -73,7 +73,7 @@ export interface ResolvedCliConfig {
   tenant: string | null;
 }
 
-const configFile = join(homedir(), '.config', 'agentproofarch', 'config.json');
+const configFile = join(homedir(), '.config', 'taskoid', 'config.json');
 
 const emptyConfig = (): CliConfig => ({
   version: 2,
@@ -119,7 +119,7 @@ const migrateLegacyConfig = (legacy: z.output<typeof legacyConfigSchema>): CliCo
   });
   atomicWriteConfig(migrated);
   console.error(
-    `agentproofarch: migrated ~/.config/agentproofarch/config.json to per-origin profiles (${origin})`,
+    `taskoid: migrated ~/.config/taskoid/config.json to per-origin profiles (${origin})`,
   );
   return migrated;
 };
@@ -132,7 +132,7 @@ export const loadConfig = (): CliConfig => {
     const parsed = z.object({ code: z.string().optional() }).safeParse(error);
     if (parsed.success && parsed.data.code === 'ENOENT') return emptyConfig();
     throw new Error(
-      `agentproofarch: could not read ~/.config/agentproofarch/config.json: ${String(error)}`,
+      `taskoid: could not read ~/.config/taskoid/config.json: ${String(error)}`,
     );
   }
 
@@ -141,7 +141,7 @@ export const loadConfig = (): CliConfig => {
     raw = JSON.parse(text);
   } catch (error) {
     throw new Error(
-      `agentproofarch: invalid ~/.config/agentproofarch/config.json: malformed JSON (${String(error)})`,
+      `taskoid: invalid ~/.config/taskoid/config.json: malformed JSON (${String(error)})`,
     );
   }
 
@@ -152,7 +152,7 @@ export const loadConfig = (): CliConfig => {
   if (record.success && Object.hasOwn(record.data, 'version')) {
     if (record.data['version'] !== 2) return emptyConfig();
     throw new Error(
-      `agentproofarch: invalid ~/.config/agentproofarch/config.json: ${current.error.issues
+      `taskoid: invalid ~/.config/taskoid/config.json: ${current.error.issues
         .map((issue) => issue.message)
         .join('; ')}`,
     );
@@ -163,7 +163,7 @@ export const loadConfig = (): CliConfig => {
   if (legacy.success) return migrateLegacyConfig(legacy.data);
 
   throw new Error(
-    `agentproofarch: invalid ~/.config/agentproofarch/config.json: ${current.error.issues
+    `taskoid: invalid ~/.config/taskoid/config.json: ${current.error.issues
       .map((issue) => issue.message)
       .join('; ')}`,
   );
@@ -173,14 +173,14 @@ export const saveConfig = (config: CliConfig): void => {
   atomicWriteConfig(cliConfigSchema.parse(config));
 };
 
-export const isAgentproofarchRepo = (cwd: string): boolean => {
+export const isTaskoidRepo = (cwd: string): boolean => {
   let directory = resolve(cwd);
   const root = parse(directory).root;
   while (true) {
     try {
       const marker: unknown = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'));
       const parsed = packageMarkerSchema.safeParse(marker);
-      if (parsed.success && parsed.data.name === 'agentproofarch') return true;
+      if (parsed.success && parsed.data.name === 'taskoid') return true;
     } catch {}
     if (directory === root) return false;
     directory = dirname(directory);
@@ -191,14 +191,14 @@ export const resolveCliConfig = (input: ResolveCliConfigInput): ResolvedCliConfi
   const apiSelection =
     input.apiUrl !== undefined
       ? { apiUrl: input.apiUrl, originSource: 'flag' as const }
-      : input.env.APP_CLI_API_URL !== undefined
-        ? { apiUrl: input.env.APP_CLI_API_URL, originSource: 'env' as const }
-        : isAgentproofarchRepo(input.cwd)
+      : input.env.TASKOID_API_URL !== undefined
+        ? { apiUrl: input.env.TASKOID_API_URL, originSource: 'env' as const }
+        : isTaskoidRepo(input.cwd)
           ? { apiUrl: DEFAULT_DEV_API_URL, originSource: 'repo' as const }
           : { apiUrl: input.config.currentOrigin, originSource: 'stored' as const };
   const origin = apiOrigin(apiSelection.apiUrl);
   const profile = input.config.profiles[origin] ?? { token: null, tenant: null };
-  const tenant = input.tenant ?? input.env.APP_CLI_TENANT ?? profile.tenant;
+  const tenant = input.tenant ?? input.env.TASKOID_TENANT ?? profile.tenant;
   return { ...apiSelection, origin, profile, tenant };
 };
 

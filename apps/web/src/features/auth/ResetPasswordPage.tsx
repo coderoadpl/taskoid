@@ -58,7 +58,7 @@ const Card = ({ children }: { children: ReactNode }) => (
       }}
     >
       <Wordmark variant="h1" sx={{ mb: '0.2rem' }}>
-        agentproofarch
+        taskoid
       </Wordmark>
       {children}
     </Paper>
@@ -157,7 +157,7 @@ export const ResetPasswordPage = () => {
         }}
       >
         <Wordmark variant="h1" sx={{ mb: '0.2rem' }}>
-          agentproofarch
+          taskoid
         </Wordmark>
         <Eyebrow variant="overline" component="p" sx={{ mb: '1.6rem' }}>
           choose a new password · tenant {window.location.hostname}

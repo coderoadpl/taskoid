@@ -103,7 +103,7 @@ export const LoginPage = () => {
         }}
       >
         <Wordmark variant="h1" sx={{ mb: '0.2rem' }}>
-          agentproofarch
+          taskoid
         </Wordmark>
         <Eyebrow variant="overline" component="p" sx={{ mb: '1.6rem' }}>
           sign in · tenant {window.location.hostname}
@@ -237,8 +237,8 @@ export const LoginPage = () => {
         ) : null}
         <Divider sx={{ mt: '1.4rem', mb: '0.9rem' }} />
         <FinePrint variant="caption" component="p" sx={{ mb: '1em' }}>
-          demo account: <DemoValue>demo@agentproofarch.dev</DemoValue> /{' '}
-          <DemoValue>demo-agentproof-1234</DemoValue>
+          demo account: <DemoValue>demo@taskoid.test</DemoValue> /{' '}
+          <DemoValue>demo-taskoid-1234</DemoValue>
         </FinePrint>
         <Box sx={{ display: 'flex', justifyContent: 'center', mt: '1.2rem' }}>
           <BuildStamp />

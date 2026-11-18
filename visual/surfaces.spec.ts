@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
-const DEMO_EMAIL = 'demo@agentproofarch.dev';
-const DEMO_PASSWORD = 'demo-agentproof-1234';
+const DEMO_EMAIL = 'demo@taskoid.test';
+const DEMO_PASSWORD = 'demo-taskoid-1234';
 const EMPTY_ME = {
   ok: true,
   data: {
@@ -24,7 +24,7 @@ const openLogin = async (page: Page): Promise<void> => {
   const config = page.waitForResponse('**/api/config');
   await page.goto('/login');
   await config;
-  await expect(page.getByRole('heading', { name: 'agentproofarch' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'taskoid' })).toBeVisible();
 };
 
 const submitSignIn = async (page: Page): Promise<void> => {

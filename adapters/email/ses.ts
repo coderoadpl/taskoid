@@ -6,7 +6,7 @@ export interface SesSettings {
   region: string;
   accessKeyId: string;
   secretAccessKey: string;
-  /** The verified From identity, e.g. "Agentproofarch <no-reply@example.com>". */
+  /** The verified From identity, e.g. "Taskoid <no-reply@example.com>". */
   from: string;
 }
 

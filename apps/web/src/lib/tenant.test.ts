@@ -32,7 +32,7 @@ describe('tenantUrl', () => {
   });
 
   it('returns null on the shared vercel.app apex — sibling subdomains are strangers', () => {
-    setLocation({ protocol: 'https:', hostname: 'agentproofarch.vercel.app', port: '' });
+    setLocation({ protocol: 'https:', hostname: 'taskoid.vercel.app', port: '' });
 
     expect(tenantUrl('acme')).toBeNull();
     expect(tenantUrl('globex')).toBeNull();

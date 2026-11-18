@@ -19,7 +19,7 @@ const renderLoginPage = async () => {
 };
 
 const fillCredentials = async () => {
-  await userEvent.type(screen.getByLabelText('email'), 'demo@agentproofarch.dev');
+  await userEvent.type(screen.getByLabelText('email'), 'demo@taskoid.test');
   await userEvent.type(screen.getByLabelText('password'), 'wrong-password');
 };
 

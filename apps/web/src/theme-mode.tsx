@@ -3,7 +3,7 @@ import { ThemeProvider } from '@mui/material';
 
 import { createThemeForMode, type ThemeMode } from './theme.js';
 
-const STORAGE_KEY = 'agentproofarch-theme-mode';
+const STORAGE_KEY = 'taskoid-theme-mode';
 
 const ThemeModeContext = createContext<{ mode: ThemeMode; setMode: (mode: ThemeMode) => void }>({
   mode: 'logbook',

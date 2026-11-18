@@ -32,7 +32,7 @@ pnpm run dev:server   # API + built SPA on http://acme.localhost:47100
 ```
 
 Open **http://acme.localhost:47100** and **http://globex.localhost:47100** —
-sign in as `demo@agentproofarch.dev` / `demo-agentproof-1234`. Each tenant domain
+sign in as `demo@taskoid.test` / `demo-taskoid-1234`. Each tenant domain
 shows its own isolated todos (and its own accent color). On `localhost` browsers
 reject cross-subdomain cookies, so you sign in per tenant domain; on a real base
 domain one session spans all tenant subdomains. `dev:server` serves whatever
@@ -43,15 +43,15 @@ The health endpoint reports the release identity of the running build:
 
 <!--release-version-->
 ```json
-{ "ok": true, "data": { "status": "ok", "version": "1.4.0" } }
+{ "ok": true, "data": { "status": "ok", "version": "0.1.0" } }
 ```
 <!--/release-version-->
 
 ## CLI — the agent feedback loop
 
 ```bash
-pnpm --silent run cli register --name Demo --email demo@agentproofarch.dev --password demo-agentproof-1234
-pnpm --silent run cli login --email demo@agentproofarch.dev --password demo-agentproof-1234
+pnpm --silent run cli register --name Demo --email demo@taskoid.test --password demo-taskoid-1234
+pnpm --silent run cli login --email demo@taskoid.test --password demo-taskoid-1234
 pnpm --silent run cli tenant list
 pnpm --silent run cli tenant switch acme
 pnpm --silent run cli todo list
@@ -88,7 +88,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   vitest with coverage across
   **<!--count:test-files-->107<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate.
-- **`smoke`** recreates an isolated `agentproofarch_smoke` database, boots the
+- **`smoke`** recreates an isolated `taskoid_smoke` database, boots the
   real server (`entry.node.ts`) and drives health → sign-in → todos →
   unauthorized through the CLI, asserting taxonomy exit codes. **Done =
   `check` green AND `smoke` green.**

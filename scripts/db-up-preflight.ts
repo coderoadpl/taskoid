@@ -1,5 +1,5 @@
 /**
- * Before the `name: agentproofarch-dev` rename in docker-compose.dev.yml the
+ * Before the `name: taskoid-dev` rename in docker-compose.dev.yml the
  * Compose project was derived from the directory (usually `demo`), so an
  * existing checkout can still own port 47542 and the old dev volume. Starting
  * the renamed stack next to it would fail on the port or silently detach the
@@ -25,7 +25,7 @@ if (probe.status === 0) {
   if (holders !== '') {
     console.error(
       `db:up: the legacy "${LEGACY_PROJECT}" Compose project (${holders}) still holds port ${dbPort}.\n` +
-        `It predates the shared agentproofarch-dev stack; its volume holds disposable dev seed data.\n` +
+        `It predates the shared taskoid-dev stack; its volume holds disposable dev seed data.\n` +
         `Retire it, then start the new stack:\n` +
         `  docker compose -p ${LEGACY_PROJECT} down -v\n` +
         `  pnpm run db:up && pnpm run db:migrate && pnpm run db:seed`,

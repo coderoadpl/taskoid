@@ -40,9 +40,9 @@ export interface AuthSettings {
 
 export const BETTER_AUTH_API_PATH_PATTERN = '/api/auth/*';
 
-const magicLinkSubject = 'Your Agentproofarch sign-in link';
-const passwordResetSubject = 'Reset your Agentproofarch password';
-const emailVerificationSubject = 'Confirm your Agentproofarch email address';
+const magicLinkSubject = 'Your Taskoid sign-in link';
+const passwordResetSubject = 'Reset your Taskoid password';
+const emailVerificationSubject = 'Confirm your Taskoid email address';
 const passwordResetRequestSchema = z.object({ redirectTo: z.url() });
 const PASSKEY_SENSITIVE_COOKIE = 'passkey_sensitive';
 const PASSKEY_SENSITIVE_MAX_AGE_SECONDS = 5 * 60;
@@ -152,7 +152,7 @@ const sensitivePasskeyManagement = () => ({
 });
 
 const passkeyWithSensitiveManagement = (baseDomain: string) => {
-  const plugin = passkey({ rpID: baseDomain, rpName: 'Agentproofarch' });
+  const plugin = passkey({ rpID: baseDomain, rpName: 'Taskoid' });
   plugin.endpoints.generatePasskeyRegistrationOptions.options.use.push(
     sensitiveSessionMiddleware,
     passkeyProofMiddleware,
@@ -237,7 +237,7 @@ export const createAuth = (db: Db, settings: AuthSettings) =>
         await settings.email.sendMail({
           to: user.email,
           subject: emailVerificationSubject,
-          text: `Confirm your Agentproofarch email address:\n\n${url}\n\nYour account already works without this — confirming only unlocks creating your own tenant.`,
+          text: `Confirm your Taskoid email address:\n\n${url}\n\nYour account already works without this — confirming only unlocks creating your own tenant.`,
           link: url,
         });
       },
@@ -256,7 +256,7 @@ export const createAuth = (db: Db, settings: AuthSettings) =>
         await settings.email.sendMail({
           to: user.email,
           subject: passwordResetSubject,
-          text: `Reset your Agentproofarch password:\n\n${url}\n\nThe link opens the reset form and expires in an hour. If you did not ask for it, ignore this email — nothing changes until the form is submitted.`,
+          text: `Reset your Taskoid password:\n\n${url}\n\nThe link opens the reset form and expires in an hour. If you did not ask for it, ignore this email — nothing changes until the form is submitted.`,
           link: url,
         });
       },
@@ -276,7 +276,7 @@ export const createAuth = (db: Db, settings: AuthSettings) =>
           await settings.email.sendMail({
             to: email,
             subject: magicLinkSubject,
-            text: `Sign in to Agentproofarch:\n\n${url}\n\nThis link signs you in and expires shortly.`,
+            text: `Sign in to Taskoid:\n\n${url}\n\nThis link signs you in and expires shortly.`,
             link: url,
           });
         },

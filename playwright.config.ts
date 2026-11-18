@@ -1,7 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
 // The e2e gate drives a real browser over the real stack: an isolated
-// `agentproofarch_e2e` database (drop/create/migrate/seed) with `localhost`
+// `taskoid_e2e` database (drop/create/migrate/seed) with `localhost`
 // registered as a single-tenant custom domain, serving the built web bundle
 // from `entry.node.ts` — the same server production runs. Kept out of
 // `pnpm run check` (needs a browser + Postgres); runs as its own CI job.

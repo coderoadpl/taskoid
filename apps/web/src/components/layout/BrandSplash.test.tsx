@@ -11,9 +11,9 @@ describe('BrandSplash', () => {
   it('renders the wordmark, the tenant host and the version stamp, and no app chrome', () => {
     render(<BrandSplash host="acme.localhost" />);
 
-    const region = screen.getByRole('status', { name: 'opening agentproofarch' });
+    const region = screen.getByRole('status', { name: 'opening taskoid' });
     expect(region).toHaveAttribute('aria-busy', 'true');
-    expect(screen.getByRole('heading', { name: 'agentproofarch' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'taskoid' })).toBeInTheDocument();
     expect(screen.getByText('tenant acme.localhost')).toBeInTheDocument();
     expect(screen.getByTestId('build-stamp')).toBeInTheDocument();
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
@@ -23,7 +23,7 @@ describe('BrandSplash', () => {
   it('omits the tenant line when the host is not known', () => {
     render(<BrandSplash />);
 
-    expect(screen.getByRole('heading', { name: 'agentproofarch' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'taskoid' })).toBeInTheDocument();
     expect(screen.queryByText(/^tenant /)).not.toBeInTheDocument();
   });
 

@@ -51,7 +51,7 @@ describe('the password-reset origin rule on the composed provider', () => {
   // The origin rule rejects before any query runs, so the lazy pool behind this
   // connection string never opens a connection.
   const auth = createAuth(
-    createDb('node-postgres', 'postgresql://user:pass@localhost:5432/agentproofarch_test'),
+    createDb('node-postgres', 'postgresql://user:pass@localhost:5432/taskoid_test'),
     {
       secret: 'test-secret-value-that-is-at-least-32-chars',
       baseUrl: 'https://one.example',

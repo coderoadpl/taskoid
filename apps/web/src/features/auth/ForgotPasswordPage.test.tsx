@@ -77,7 +77,7 @@ describe('ForgotPasswordPage', () => {
     );
 
     const known = await renderForgotPasswordPage();
-    await requestFor('demo@agentproofarch.dev');
+    await requestFor('demo@taskoid.test');
     const knownMessage = (await screen.findByRole('alert')).textContent;
     known.unmount();
 
@@ -98,7 +98,7 @@ describe('ForgotPasswordPage', () => {
     );
 
     await renderForgotPasswordPage();
-    await requestFor('demo@agentproofarch.dev');
+    await requestFor('demo@taskoid.test');
 
     expect(await screen.findByRole('button', { name: 'sending link…' })).toBeDisabled();
   });

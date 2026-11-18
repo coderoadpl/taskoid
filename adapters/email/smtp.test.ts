@@ -13,7 +13,7 @@ const settings = {
   secure: false,
   user: 'AKIA-ses-user',
   pass: 'ses-pass',
-  from: 'Agentproofarch <no-reply@example.com>',
+  from: 'Taskoid <no-reply@example.com>',
 };
 
 describe('createSmtpEmailPort', () => {

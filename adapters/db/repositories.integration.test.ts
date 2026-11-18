@@ -32,10 +32,10 @@ import { createStaffRepository, createUserDirectory } from './staff-repository.j
 import { cards, members, tenantAdmins, tenantDomains, tenants, todos, user } from './schema.js';
 import * as schema from './schema.js';
 
-const ITEST_DB = 'agentproofarch_itest';
+const ITEST_DB = 'taskoid_itest';
 const baseDatabaseUrl =
   process.env['DATABASE_URL'] ??
-  'postgresql://agentproofarch:agentproofarch@localhost:47542/agentproofarch';
+  'postgresql://taskoid:taskoid@localhost:47542/taskoid';
 
 const itestUrl = (() => {
   const url = new URL(baseDatabaseUrl);
@@ -212,7 +212,7 @@ describe('HealthPort', () => {
 
   it('reports false when the database is unreachable', async () => {
     const brokenPool = new pg.Pool({
-      connectionString: 'postgresql://nobody:nobody@localhost:47542/agentproofarch_does_not_exist',
+      connectionString: 'postgresql://nobody:nobody@localhost:47542/taskoid_does_not_exist',
     });
     brokenPool.on('error', () => {});
     try {

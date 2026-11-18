@@ -2,8 +2,8 @@ import { expect, test, type Page } from '@playwright/test';
 
 import { fetchEmailVerificationLink } from '../scripts/mailpit.js';
 
-const DEMO_EMAIL = 'demo@agentproofarch.dev';
-const DEMO_PASSWORD = 'demo-agentproof-1234';
+const DEMO_EMAIL = 'demo@taskoid.test';
+const DEMO_PASSWORD = 'demo-taskoid-1234';
 const MAILPIT_API_URL = 'http://localhost:47980';
 
 const signInDemo = async (page: Page): Promise<void> => {
@@ -30,7 +30,7 @@ test('a new account works unverified, and confirming the address unlocks the fir
   page,
 }) => {
   const stamp = Date.now();
-  const email = `e2e-reg-${stamp}@agentproofarch.dev`;
+  const email = `e2e-reg-${stamp}@taskoid.test`;
   const tenantName = `E2E First ${stamp}`;
 
   await page.goto('/register');
@@ -78,7 +78,7 @@ test('an owner creates a tenant and sees it in the header switcher', async ({ pa
 
 test('an owner grants then revokes admin access, gated by a confirmation dialog', async ({ page, browser }) => {
   const stamp = Date.now();
-  const email = `e2e-staff-${stamp}@agentproofarch.dev`;
+  const email = `e2e-staff-${stamp}@taskoid.test`;
 
   // Register the grant target in an isolated browser context so its session
   // cookie never lands in the context the owner drives below.
@@ -107,7 +107,7 @@ test('an owner adds, checks and removes a custom domain', async ({ page }) => {
   await page.goto('/app/settings/domains');
 
   // The add flow shows the DNS record derived from SELF_HOST_TARGET_CNAME.
-  await expect(page.getByText(/CNAME record pointing your domain at apps\.agentproofarch\.test/)).toBeVisible();
+  await expect(page.getByText(/CNAME record pointing your domain at apps\.taskoid\.test/)).toBeVisible();
 
   await page.getByLabel('New domain').fill(domain);
   await page.getByRole('button', { name: 'add domain' }).click();

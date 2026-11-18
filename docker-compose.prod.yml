@@ -12,20 +12,20 @@
 # ports 80/443, so it is opt-in. Configuration comes from .env (see
 # .env.example, the "Docker self-host (docker-compose.prod.yml)" block).
 
-name: agentproofarch
+name: taskoid
 
 services:
   postgres:
     image: postgres:16
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-agentproofarch}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-agentproofarch}
-      POSTGRES_DB: ${POSTGRES_DB:-agentproofarch}
+      POSTGRES_USER: ${POSTGRES_USER:-taskoid}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-taskoid}
+      POSTGRES_DB: ${POSTGRES_DB:-taskoid}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-agentproofarch}']
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-taskoid}']
       interval: 5s
       timeout: 5s
       retries: 20
@@ -34,7 +34,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: agentproofarch:latest
+    image: taskoid:latest
     restart: unless-stopped
     depends_on:
       postgres:
@@ -46,7 +46,7 @@ services:
       # at a host port for local `pnpm` dev). This is the one line that differs
       # between the Vercel and Docker targets — node-postgres against the sidecar.
       DB_DRIVER: node-postgres
-      DATABASE_URL: postgresql://${POSTGRES_USER:-agentproofarch}:${POSTGRES_PASSWORD:-agentproofarch}@postgres:5432/${POSTGRES_DB:-agentproofarch}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-taskoid}:${POSTGRES_PASSWORD:-taskoid}@postgres:5432/${POSTGRES_DB:-taskoid}
       PORT: '47100'
       # US-021: the domain-check control plane binds here. It is deliberately NOT
       # in `ports:` below, so it is reachable only on this compose network — the

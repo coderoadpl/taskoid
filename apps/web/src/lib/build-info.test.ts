@@ -22,7 +22,7 @@ describe('build info', () => {
     expect(BUILD_VERSION).toBe(pkg.version);
     expect(BUILD_SHA).toBe('unknown');
     expect(buildStampText()).toBe(`v${pkg.version}`);
-    expect(buildBannerLine()).toBe(`agentproofarch v${pkg.version} · docs ${DOCS_URL}`);
+    expect(buildBannerLine()).toBe(`taskoid v${pkg.version} · docs ${DOCS_URL}`);
   });
 
   it('detects a server version mismatch', () => {

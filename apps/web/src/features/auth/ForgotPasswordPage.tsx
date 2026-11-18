@@ -59,7 +59,7 @@ export const ForgotPasswordPage = () => {
         }}
       >
         <Wordmark variant="h1" sx={{ mb: '0.2rem' }}>
-          agentproofarch
+          taskoid
         </Wordmark>
         <Eyebrow variant="overline" component="p" sx={{ mb: '1.6rem' }}>
           reset password · tenant {window.location.hostname}

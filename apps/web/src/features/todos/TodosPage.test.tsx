@@ -10,7 +10,7 @@ import { TodosPage } from './TodosPage.js';
 
 const meWithTenant = {
   userId: 'u1',
-  email: 'demo@agentproofarch.dev',
+  email: 'demo@taskoid.test',
   name: 'Demo',
   emailVerified: true,
   tenant: { id: 't1', slug: 'acme', name: 'Acme', staffRole: 'owner', memberId: null },

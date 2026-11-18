@@ -9,8 +9,8 @@ if (!baseUrl) {
 }
 // `||`, not `??`: CI passes these through from repository secrets, and an unset
 // secret arrives as an empty string rather than an absent variable.
-const email = process.env['SMOKE_EMAIL'] || 'demo@agentproofarch.dev';
-const password = process.env['SMOKE_PASSWORD'] || 'demo-agentproof-1234';
+const email = process.env['SMOKE_EMAIL'] || 'demo@taskoid.test';
+const password = process.env['SMOKE_PASSWORD'] || 'demo-taskoid-1234';
 const tenant = process.env['SMOKE_TENANT'] || 'acme';
 // When CI passes the deployment SHA, assert the live health SHA equals it so a
 // smoke run can never green-light a deployment other than the one that triggered it.

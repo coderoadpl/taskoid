@@ -18,7 +18,7 @@ import { MembersPage } from './features/members/MembersPage.js';
 
 const meAcme = {
   userId: 'u1',
-  email: 'demo@agentproofarch.dev',
+  email: 'demo@taskoid.test',
   name: 'Demo',
   emailVerified: true,
   tenant: { id: 't1', slug: 'acme', name: 'Acme Inc', staffRole: 'owner', memberId: null },
@@ -57,7 +57,7 @@ describe('AppLayout', () => {
 
     await renderApp();
 
-    expect(await screen.findByRole('status', { name: 'opening agentproofarch' })).toBeInTheDocument();
+    expect(await screen.findByRole('status', { name: 'opening taskoid' })).toBeInTheDocument();
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'ledger' })).not.toBeInTheDocument();
     expect(screen.queryByText('ledger content')).not.toBeInTheDocument();

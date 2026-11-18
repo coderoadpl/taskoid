@@ -9,10 +9,10 @@ import { assert, driveCli, fail, rootDir, run, SmokeFailure, tsxBin } from './sm
 import { bootServer, ephemeralPort, killServer, MAILPIT_API_URL } from './server-harness.js';
 import { clearMailpit, waitForMailpit } from './mailpit.js';
 
-const SMOKE_DB = 'agentproofarch_smoke';
+const SMOKE_DB = 'taskoid_smoke';
 const baseDatabaseUrl =
   process.env['DATABASE_URL'] ??
-  'postgresql://agentproofarch:agentproofarch@localhost:47542/agentproofarch';
+  'postgresql://taskoid:taskoid@localhost:47542/taskoid';
 const smokeUrlObject = new URL(baseDatabaseUrl);
 smokeUrlObject.pathname = `/${SMOKE_DB}`;
 const smokeDatabaseUrl = smokeUrlObject.toString();
@@ -144,14 +144,14 @@ try {
   homes.push(webDistDir);
   // Minimal SPA shell so the server serves index.html — smoke asserts its
   // revalidate-always cache header (Vercel parity) without a full web build.
-  writeFileSync(join(webDistDir, 'index.html'), '<!doctype html><title>agentproofarch smoke</title>\n');
+  writeFileSync(join(webDistDir, 'index.html'), '<!doctype html><title>taskoid smoke</title>\n');
   server = await bootServer({ port, databaseUrl: smokeDatabaseUrl, webDistDir });
   console.log('smoke: driving the CLI...');
   await driveCli(
     {
       baseUrl: `http://localhost:${port}`,
-      email: 'demo@agentproofarch.dev',
-      password: 'demo-agentproof-1234',
+      email: 'demo@taskoid.test',
+      password: 'demo-taskoid-1234',
       tenant: 'acme',
       mailpitApiUrl: MAILPIT_API_URL,
     },

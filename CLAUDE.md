@@ -1,6 +1,10 @@
-# agentproofarch — rules for agents
+# Taskoid — rules for agents
 
-Architecture spec: `docs/foundation/prd-agentproofarch-foundation.md` (see also `docs/foundation/architecture.md`) (§3 is normative).
+Product contract: [`docs/PRD.md`](docs/PRD.md). Taskoid is a fork of the agentproofarch
+foundation (`FOUNDATION.md` records the fork and the foundation-owned
+paths). Architecture spec: `docs/foundation/prd-agentproofarch-foundation.md` (see also
+`docs/foundation/architecture.md`) (§3 is normative); PRD §11.2 lists where Taskoid
+diverges from it.
 
 ## The two gates
 
@@ -18,7 +22,7 @@ Architecture spec: `docs/foundation/prd-agentproofarch-foundation.md` (see also 
   `pnpm run check`.
 - `pnpm run smoke` = the **runtime** gate: it verifies the installed dependency
   tree matches `pnpm-lock.yaml`, drops+recreates an isolated
-  `agentproofarch_smoke` database (never touches your dev-seeded data), migrates
+  `taskoid_smoke` database (never touches your dev-seeded data), migrates
   and seeds it, boots the real server (`entry.node.ts`) on an ephemeral port and
   drives health → sign-in → todos through the CLI, asserting taxonomy exit codes
   (including unauthorized = exit 3). Assumes `pnpm run db:up`. Runs in a few
@@ -54,7 +58,7 @@ REVIEW+AI: the PR-template line; a rerun-to-green merge without a filed P1 is
 rejected.)
 
 - `pnpm run e2e` = the **browser** gate: Playwright drives a real Chromium over
-  the real stack (isolated `agentproofarch_e2e` DB, `localhost` registered as a
+  the real stack (isolated `taskoid_e2e` DB, `localhost` registered as a
   single-tenant custom domain, `entry.node.ts` serving the built bundle) across
   three spec files (9 tests): `app.spec.ts` (login → seeded todos → add-todo →
   failed-login → cache headers → liveness/readiness → anonymous redirect to
@@ -117,7 +121,7 @@ Per-layer one-screen summaries live beside the code — [`core/CLAUDE.md`](core/
 pnpm run db:up && pnpm run db:migrate && pnpm run db:seed
 pnpm run dev:server &          # port 47100
 pnpm --silent run cli --json health
-pnpm --silent run cli login --email demo@agentproofarch.dev --password demo-agentproof-1234
+pnpm --silent run cli login --email demo@taskoid.test --password demo-taskoid-1234
 pnpm --silent run cli --tenant acme todo list
 ```
 
@@ -161,5 +165,5 @@ not the compiler, is what guarantees they are done.
 - Better Auth CSRF requires an `Origin` header on auth POSTs (CLI sends its API URL).
 - Seed is convergent (it re-states the demo password on every run) and never
   deletes, so `vercel-build` runs it on every deployment and the published demo
-  credentials `demo@agentproofarch.dev` / `demo-agentproof-1234` stay true. Keep it
+  credentials `demo@taskoid.test` / `demo-taskoid-1234` stay true. Keep it
   that way: anything destructive in `adapters/db/seed.ts` would now hit live data.

@@ -44,8 +44,8 @@ describe('probeSignInCookies', () => {
     const call = mockFetch({ ok: true, status: 200, setCookie });
 
     const probe = await probeSignInCookies('http://localhost:47100', {
-      email: 'demo@agentproofarch.dev',
-      password: 'demo-agentproof-1234',
+      email: 'demo@taskoid.test',
+      password: 'demo-taskoid-1234',
     });
 
     expect(probe).toEqual({ ok: true, status: 200, body: '', setCookie });
@@ -60,7 +60,7 @@ describe('probeSignInCookies', () => {
     mockFetch({ ok: false, status: 401, text: 'Invalid credentials', setCookie: [] });
 
     const probe = await probeSignInCookies('http://localhost:47100', {
-      email: 'demo@agentproofarch.dev',
+      email: 'demo@taskoid.test',
       password: 'wrong',
     });
 

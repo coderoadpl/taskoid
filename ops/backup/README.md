@@ -43,8 +43,8 @@ Generate the symmetric encryption key on an owner-controlled machine:
 
 ```bash
 umask 077
-openssl rand -base64 48 > /root/agentproofarch-backup-passphrase
-chmod 600 /root/agentproofarch-backup-passphrase
+openssl rand -base64 48 > /root/taskoid-backup-passphrase
+chmod 600 /root/taskoid-backup-passphrase
 ```
 
 Store a second copy in the owner's password manager or offline recovery vault. Loss of both copies makes every backup unrecoverable. Rotating this key requires retaining the old key until every backup encrypted with it has expired.
@@ -55,10 +55,10 @@ Run these commands from this directory on the k3s VPS:
 
 ```bash
 kubectl apply -f namespace.yaml
-install -m 600 /dev/null /root/agentproofarch-backup.env
+install -m 600 /dev/null /root/taskoid-backup.env
 ```
 
-Open `/root/agentproofarch-backup.env` in a local editor and enter exactly these keys:
+Open `/root/taskoid-backup.env` in a local editor and enter exactly these keys:
 
 ```dotenv
 DATABASE_URL=postgresql://USER:PASSWORD@NEON_HOST/DATABASE?sslmode=require
@@ -68,7 +68,7 @@ S3_REGION=REGION
 S3_ACCESS_KEY_ID=ACCESS_KEY_ID
 S3_SECRET_ACCESS_KEY=SECRET_ACCESS_KEY
 S3_BUCKET=BUCKET
-S3_PREFIX=agentproofarch/production
+S3_PREFIX=taskoid/production
 ```
 
 Use Neon's direct endpoint rather than its pooled endpoint. Keep Neon at a server version PostgreSQL 16 `pg_dump` can read until this package and the self-host stack are upgraded together. Use the rclone S3 provider name required by the service, such as `AWS`, `Cloudflare`, `Minio`, or `Other`. Keep the prefix free of a leading slash. `secret.template.yaml` is a reference template; never apply it without replacing every placeholder, and never commit a populated copy.
@@ -76,18 +76,18 @@ Use Neon's direct endpoint rather than its pooled endpoint. Keep Neon at a serve
 Append the passphrase to the same env file, create the Secret from that single file without putting values on a command line, and destroy the file. Everything goes through one `--from-env-file` because kubectl refuses to combine `--from-env-file` with `--from-file` in a single `create secret` call:
 
 ```bash
-printf 'backup-passphrase=%s\n' "$(cat /root/agentproofarch-backup-passphrase)" \
-  >> /root/agentproofarch-backup.env
-kubectl create secret generic agentproofarch-backup-secrets \
-  --namespace agentproofarch-backup \
-  --from-env-file=/root/agentproofarch-backup.env \
+printf 'backup-passphrase=%s\n' "$(cat /root/taskoid-backup-passphrase)" \
+  >> /root/taskoid-backup.env
+kubectl create secret generic taskoid-backup-secrets \
+  --namespace taskoid-backup \
+  --from-env-file=/root/taskoid-backup.env \
   --dry-run=client \
   --output yaml |
   kubectl apply -f -
-shred -u /root/agentproofarch-backup.env
+shred -u /root/taskoid-backup.env
 kubectl apply -f pvc.yaml
 kubectl apply -f cronjob.yaml
-kubectl get cronjob,pvc -n agentproofarch-backup
+kubectl get cronjob,pvc -n taskoid-backup
 ```
 
 Keep the root-owned passphrase file off shared or agent-accessible machines. The Secret is the live k3s copy; the independently stored encryption key is part of DR.
@@ -99,27 +99,27 @@ To change the local retention or PVC size, edit the manifest before installation
 Start one job immediately:
 
 ```bash
-job="agentproofarch-backup-manual-$(date -u +%Y%m%d%H%M%S)"
+job="taskoid-backup-manual-$(date -u +%Y%m%d%H%M%S)"
 kubectl create job \
-  --namespace agentproofarch-backup \
-  --from=cronjob/agentproofarch-postgres-backup \
+  --namespace taskoid-backup \
+  --from=cronjob/taskoid-postgres-backup \
   "$job"
 kubectl wait \
-  --namespace agentproofarch-backup \
+  --namespace taskoid-backup \
   --for=condition=complete \
   --timeout=45m \
   "job/$job"
-kubectl logs --namespace agentproofarch-backup "job/$job" --container backup
-kubectl logs --namespace agentproofarch-backup "job/$job" --container upload
+kubectl logs --namespace taskoid-backup "job/$job" --container backup
+kubectl logs --namespace taskoid-backup "job/$job" --container upload
 ```
 
 Both logs must name the same `.dump.gpg` artifact, and the job must complete. Confirm that the artifact and its `.sha256` sidecar exist in the bucket. Confirm the CronJob's next schedule:
 
 ```bash
-kubectl get cronjob agentproofarch-postgres-backup \
-  --namespace agentproofarch-backup
+kubectl get cronjob taskoid-postgres-backup \
+  --namespace taskoid-backup
 kubectl get jobs \
-  --namespace agentproofarch-backup \
+  --namespace taskoid-backup \
   --sort-by=.metadata.creationTimestamp
 ```
 
@@ -146,9 +146,9 @@ docker compose -f docker-compose.prod.yml build app
 Download one `.dump.gpg` object and its `.sha256` sidecar from offsite storage into a root-only directory. Give the sidecar the exact name `<dump>.sha256`. Then run from this directory:
 
 ```bash
-PASSPHRASE_FILE=/root/agentproofarch-backup-passphrase \
-RESTORE_CONFIRM=restore-agentproofarch \
-./restore.sh /root/restore/agentproofarch-YYYYMMDDTHHMMSSZ.dump.gpg
+PASSPHRASE_FILE=/root/taskoid-backup-passphrase \
+RESTORE_CONFIRM=restore-taskoid \
+./restore.sh /root/restore/taskoid-YYYYMMDDTHHMMSSZ.dump.gpg
 ```
 
 The script defaults `COMPOSE_DIR` to the repository's `demo/` directory and `COMPOSE_FILE` to `docker-compose.prod.yml`; override them only for an isolated Compose project. It requires and verifies the sidecar, fully authenticates the encrypted dump into root-only temporary space, checks the dump catalog before destructive work, requires PostgreSQL client major 16, stops the app and Caddy, replaces the Compose database, restores without production ownership or grants, analyzes it, removes the plaintext temporary copy, and leaves public services stopped. Set `TMPDIR` to a root-only filesystem with enough free space for the decrypted dump when `/tmp` is too small.

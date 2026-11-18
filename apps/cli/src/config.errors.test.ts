@@ -4,7 +4,7 @@ interface FsError extends Error {
   code: string;
 }
 
-const configFile = '/test-home/.config/agentproofarch/config.json';
+const configFile = '/test-home/.config/taskoid/config.json';
 const saved = {
   version: 2 as const,
   currentOrigin: 'https://one.example',
@@ -66,7 +66,7 @@ describe('config filesystem failure behavior', () => {
     const config = await loadConfigWith(harness);
 
     expect(() => config.loadConfig()).toThrow(
-      'agentproofarch: could not read ~/.config/agentproofarch/config.json',
+      'taskoid: could not read ~/.config/taskoid/config.json',
     );
     expect(harness.writeFileSync).not.toHaveBeenCalled();
     expect(harness.renameSync).not.toHaveBeenCalled();

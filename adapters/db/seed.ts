@@ -1,7 +1,7 @@
 /**
  * Demo seed: one user who belongs to two tenants, each with its own todos.
- *   email:    demo@agentproofarch.dev
- *   password: demo-agentproof-1234
+ *   email:    demo@taskoid.test
+ *   password: demo-taskoid-1234
  * Tenants: acme.localhost and globex.localhost (subdomains of APP_BASE_DOMAIN).
  * Convergent: running twice leaves the same state, and an already-seeded
  * database is brought back to the credentials documented above. It inserts and
@@ -38,8 +38,8 @@ const auth = createAuth(db, {
   email: { sendMail: async () => {} },
 });
 
-const DEMO_EMAIL = 'demo@agentproofarch.dev';
-const DEMO_PASSWORD = 'demo-agentproof-1234';
+const DEMO_EMAIL = 'demo@taskoid.test';
+const DEMO_PASSWORD = 'demo-taskoid-1234';
 
 const existing = await db.select().from(user).where(eq(user.email, DEMO_EMAIL)).limit(1);
 if (existing.length === 0) {
@@ -168,6 +168,6 @@ await db.insert(todos).values(
 ).onConflictDoNothing();
 
 console.log('Seed applied:');
-console.log(`  user     ${DEMO_EMAIL} / demo-agentproof-1234`);
+console.log(`  user     ${DEMO_EMAIL} / demo-taskoid-1234`);
 console.log('  tenants  http://acme.localhost:47100  http://globex.localhost:47100');
 process.exit(0);

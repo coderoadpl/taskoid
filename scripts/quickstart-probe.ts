@@ -3,7 +3,7 @@
  * counts and specifics (member emails/tags/binding, the demo user's grants,
  * the tenant domains), seeding twice as a no-op, a second clone driving the
  * same named dev stack, and the documented CLI hello printing exactly what
- * `website/docs/start/quickstart.md` shows.
+ * `docs/development.md` shows.
  */
 import { type ChildProcess } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -16,11 +16,11 @@ import { z } from 'zod';
 import { assert, fail, rootDir, run, SmokeFailure, tsxBin } from './smoke-cli.js';
 import { bootServer, ephemeralPort, killServer } from './server-harness.js';
 
-const PROBE_DB = 'agentproofarch_quickstart';
-const COMPOSE_PROJECT = 'agentproofarch-dev';
+const PROBE_DB = 'taskoid_quickstart';
+const COMPOSE_PROJECT = 'taskoid-dev';
 const baseDatabaseUrl =
   process.env['DATABASE_URL'] ??
-  'postgresql://agentproofarch:agentproofarch@localhost:47542/agentproofarch';
+  'postgresql://taskoid:taskoid@localhost:47542/taskoid';
 const probeUrlObject = new URL(baseDatabaseUrl);
 probeUrlObject.pathname = `/${PROBE_DB}`;
 const probeDatabaseUrl = probeUrlObject.toString();
@@ -161,7 +161,7 @@ const assertDocumentedSeedDetails = async (): Promise<void> => {
     const staffRows = staffRowsSchema.parse(
       (
         await client.query(
-          `SELECT t.slug, ta.role FROM tenant_admins ta JOIN tenants t ON t.id = ta.tenant_id JOIN "user" u ON u.id = ta.user_id WHERE u.email = 'demo@agentproofarch.dev' ORDER BY t.slug`,
+          `SELECT t.slug, ta.role FROM tenant_admins ta JOIN tenants t ON t.id = ta.tenant_id JOIN "user" u ON u.id = ta.user_id WHERE u.email = 'demo@taskoid.test' ORDER BY t.slug`,
         )
       ).rows,
     );
@@ -271,13 +271,13 @@ const assertDocumentedCliHello = async (baseUrl: string, home: string): Promise<
   healthSchema.parse(parsed);
 
   assertLine(
-    await cli(['login', '--email', 'demo@agentproofarch.dev', '--password', 'demo-agentproof-1234'], baseUrl, home),
-    'signed in as demo@agentproofarch.dev',
+    await cli(['login', '--email', 'demo@taskoid.test', '--password', 'demo-taskoid-1234'], baseUrl, home),
+    'signed in as demo@taskoid.test',
     'login',
   );
   assertLine(
     await cli(['whoami'], baseUrl, home),
-    'demo@agentproofarch.dev (no tenant selected)',
+    'demo@taskoid.test (no tenant selected)',
     'whoami before tenant switch',
   );
   assertLine(
@@ -287,7 +287,7 @@ const assertDocumentedCliHello = async (baseUrl: string, home: string): Promise<
   );
   assertLine(
     await cli(['whoami'], baseUrl, home),
-    'demo@agentproofarch.dev @ Acme Sp. z o.o. (acme, staff: owner)',
+    'demo@taskoid.test @ Acme Sp. z o.o. (acme, staff: owner)',
     'whoami after tenant switch',
   );
   assertLine(

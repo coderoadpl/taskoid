@@ -15,7 +15,7 @@ const settings = {
   region: 'eu-central-1',
   accessKeyId: 'AKIA-test',
   secretAccessKey: 'secret-test',
-  from: 'Agentproofarch <no-reply@example.com>',
+  from: 'Taskoid <no-reply@example.com>',
 };
 
 describe('createSesEmailPort', () => {

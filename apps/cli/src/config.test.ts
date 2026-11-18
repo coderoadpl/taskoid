@@ -22,7 +22,7 @@ import type {
 interface ConfigModule {
   DEFAULT_DEV_API_URL: string;
   apiOrigin: (apiUrl: string) => string;
-  isAgentproofarchRepo: (cwd: string) => boolean;
+  isTaskoidRepo: (cwd: string) => boolean;
   loadConfig: () => CliConfig;
   resolveCliConfig: (input: ResolveCliConfigInput) => ResolvedCliConfig;
   saveConfig: (config: CliConfig) => void;
@@ -36,7 +36,7 @@ interface ConfigModule {
 
 const originalHome = process.env['HOME'];
 const home = mkdtempSync(join(tmpdir(), 'apa-cli-config-'));
-const configDir = join(home, '.config', 'agentproofarch');
+const configDir = join(home, '.config', 'taskoid');
 const configFile = join(configDir, 'config.json');
 const outsideRepo = join(home, 'outside');
 const repo = join(home, 'renamed-checkout', 'demo');
@@ -61,7 +61,7 @@ beforeEach(() => {
   mkdirSync(outsideRepo, { recursive: true });
   mkdirSync(repoChild, { recursive: true });
   rmSync(configFile, { force: true });
-  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'agentproofarch' }));
+  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'taskoid' }));
 });
 
 const v2 = (
@@ -111,7 +111,7 @@ describe('loadConfig', () => {
       },
     });
     expect(error).toHaveBeenCalledExactlyOnceWith(
-      'agentproofarch: migrated ~/.config/agentproofarch/config.json to per-origin profiles (https://example.com)',
+      'taskoid: migrated ~/.config/taskoid/config.json to per-origin profiles (https://example.com)',
     );
   });
 
@@ -136,7 +136,7 @@ describe('loadConfig', () => {
     writeFileSync(configFile, corrupted);
 
     expect(() => config.loadConfig()).toThrow(
-      'agentproofarch: invalid ~/.config/agentproofarch/config.json: malformed JSON',
+      'taskoid: invalid ~/.config/taskoid/config.json: malformed JSON',
     );
     expect(readFileSync(configFile, 'utf8')).toBe(corrupted);
   });
@@ -146,7 +146,7 @@ describe('loadConfig', () => {
     writeFileSync(configFile, corrupted);
 
     expect(() => config.loadConfig()).toThrow(
-      'agentproofarch: invalid ~/.config/agentproofarch/config.json',
+      'taskoid: invalid ~/.config/taskoid/config.json',
     );
     expect(readFileSync(configFile, 'utf8')).toBe(corrupted);
   });
@@ -162,7 +162,7 @@ describe('loadConfig', () => {
     writeFileSync(configFile, corrupted);
 
     expect(() => config.loadConfig()).toThrow(
-      'agentproofarch: invalid ~/.config/agentproofarch/config.json',
+      'taskoid: invalid ~/.config/taskoid/config.json',
     );
     expect(readFileSync(configFile, 'utf8')).toBe(corrupted);
   });
@@ -239,19 +239,19 @@ describe('saveConfig', () => {
 
 describe('repo detection', () => {
   it('detects the package marker from a renamed checkout child', () => {
-    expect(config.isAgentproofarchRepo(repoChild)).toBe(true);
+    expect(config.isTaskoidRepo(repoChild)).toBe(true);
   });
 
   it('does not misfire outside the checkout or on a different package name', () => {
     writeFileSync(join(outsideRepo, 'package.json'), JSON.stringify({ name: 'another-project' }));
 
-    expect(config.isAgentproofarchRepo(outsideRepo)).toBe(false);
+    expect(config.isTaskoidRepo(outsideRepo)).toBe(false);
   });
 
   it('ignores missing and unparseable package files while walking upward', () => {
     writeFileSync(join(repo, 'apps', 'package.json'), '{ bad json');
 
-    expect(config.isAgentproofarchRepo(repoChild)).toBe(true);
+    expect(config.isTaskoidRepo(repoChild)).toBe(true);
   });
 });
 
@@ -270,7 +270,7 @@ describe('precedence', () => {
     const resolved = config.resolveCliConfig({
       config: stored,
       cwd: repoChild,
-      env: { APP_CLI_API_URL: 'https://env.example/path' },
+      env: { TASKOID_API_URL: 'https://env.example/path' },
       apiUrl: 'https://FLAG.example:443/api',
     });
 
@@ -282,12 +282,12 @@ describe('precedence', () => {
     });
   });
 
-  it('uses APP_CLI_API_URL over repo detection and stored currentOrigin', () => {
+  it('uses TASKOID_API_URL over repo detection and stored currentOrigin', () => {
     expect(
       config.resolveCliConfig({
         config: stored,
         cwd: repoChild,
-        env: { APP_CLI_API_URL: 'https://env.example/path' },
+        env: { TASKOID_API_URL: 'https://env.example/path' },
       }),
     ).toMatchObject({
       apiUrl: 'https://env.example/path',
@@ -319,11 +319,11 @@ describe('precedence', () => {
     });
   });
 
-  it('uses --tenant, then APP_CLI_TENANT, then the selected profile tenant', () => {
+  it('uses --tenant, then TASKOID_TENANT, then the selected profile tenant', () => {
     const base = {
       config: stored,
       cwd: outsideRepo,
-      env: { APP_CLI_API_URL: 'https://env.example' },
+      env: { TASKOID_API_URL: 'https://env.example' },
     };
 
     expect(config.resolveCliConfig({ ...base, tenant: 'flag-tenant' }).tenant).toBe(
@@ -332,7 +332,7 @@ describe('precedence', () => {
     expect(
       config.resolveCliConfig({
         ...base,
-        env: { ...base.env, APP_CLI_TENANT: 'environment-tenant' },
+        env: { ...base.env, TASKOID_TENANT: 'environment-tenant' },
       }).tenant,
     ).toBe('environment-tenant');
     expect(config.resolveCliConfig(base).tenant).toBe('env-tenant');

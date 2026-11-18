@@ -5,6 +5,6 @@ export default defineConfig({
   out: './drizzle',
   dialect: 'postgresql',
   dbCredentials: {
-    url: process.env['DATABASE_URL'] ?? 'postgresql://agentproofarch:agentproofarch@localhost:47542/agentproofarch',
+    url: process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:47542/taskoid',
   },
 });

@@ -38,8 +38,8 @@ describe('loadEnv', () => {
 
   it('prefers an explicit APP_BASE_URL over the deployment URL', () => {
     vi.stubEnv('VERCEL_URL', 'preview-abc.vercel.app');
-    vi.stubEnv('APP_BASE_URL', 'https://agentproofarch.vercel.app');
-    expect(loadEnv().APP_BASE_URL).toBe('https://agentproofarch.vercel.app');
+    vi.stubEnv('APP_BASE_URL', 'https://taskoid.vercel.app');
+    expect(loadEnv().APP_BASE_URL).toBe('https://taskoid.vercel.app');
   });
 
   it('parses SECURE_COOKIES as a boolean flag', () => {
@@ -203,7 +203,7 @@ describe('config subsets', () => {
 
   it('the observability subset defaults the service name and leaves endpoints unset', () => {
     const parsed = observabilityEnvSchema.parse({});
-    expect(parsed.OTEL_SERVICE_NAME).toBe('agentproofarch-server');
+    expect(parsed.OTEL_SERVICE_NAME).toBe('taskoid-server');
     expect(parsed.OTEL_EXPORTER_OTLP_ENDPOINT).toBeUndefined();
     expect(parsed.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT).toBeUndefined();
   });

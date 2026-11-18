@@ -51,7 +51,7 @@ const publicFetch: Parameters<typeof serve>[0]['fetch'] = (request, bindings) =>
 };
 
 serve({ fetch: publicFetch, port: env.PORT, hostname: '0.0.0.0' }, (info) => {
-  console.log(`agentproofarch listening on http://localhost:${info.port}`);
+  console.log(`taskoid listening on http://localhost:${info.port}`);
 });
 
 // Self-host control plane: the domain-check surface Caddy's on-demand TLS asks,
@@ -60,6 +60,6 @@ serve({ fetch: publicFetch, port: env.PORT, hostname: '0.0.0.0' }, (info) => {
 // set it, so this endpoint exists on the self-host target alone.
 if (env.INTERNAL_PORT !== undefined) {
   serve({ fetch: buildInternalApp(deps).fetch, port: env.INTERNAL_PORT, hostname: '0.0.0.0' }, (info) => {
-    console.log(`agentproofarch internal control plane on :${info.port}`);
+    console.log(`taskoid internal control plane on :${info.port}`);
   });
 }

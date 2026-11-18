@@ -33,7 +33,7 @@ export interface ResolveIdentityDeps {
   tenants: TenantRepository;
   members: MemberRepository;
   clock: Clock;
-  /** e.g. "localhost" in dev, "agentproofarch.com" in prod. */
+  /** e.g. "localhost" in dev, "tasks.example.com" in prod. */
   baseDomain: string;
 }
 

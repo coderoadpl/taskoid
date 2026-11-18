@@ -107,7 +107,7 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
       <AppShell
         brand={
           <RouterLink to="/app" style={{ textDecoration: 'none', color: 'inherit' }}>
-            <Wordmark variant="h2">agentproofarch</Wordmark>
+            <Wordmark variant="h2">taskoid</Wordmark>
           </RouterLink>
         }
         context={tenant === null ? null : <TenantSwitcher activeSlug={tenant.slug} />}
@@ -214,7 +214,7 @@ const Onboarding = ({ account }: { account: Account | null }) => {
 
   return (
     <FocusCard
-      header={<Wordmark variant="h1">agentproofarch</Wordmark>}
+      header={<Wordmark variant="h1">taskoid</Wordmark>}
       action={
         <Button
           variant="text"

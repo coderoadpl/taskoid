@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ThemeModeProvider, useThemeMode } from './theme-mode.js';
 
-const STORAGE_KEY = 'agentproofarch-theme-mode';
+const STORAGE_KEY = 'taskoid-theme-mode';
 
 interface FakeStorage {
   getItem: (key: string) => string | null;

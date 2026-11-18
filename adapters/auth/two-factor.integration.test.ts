@@ -8,9 +8,9 @@ import { z } from 'zod';
 import { createAuth, type Auth } from '#adapters/auth/create-auth.js';
 import * as schema from '#adapters/db/schema.js';
 
-const ITEST_DB = 'agentproofarch_twofactor_itest';
+const ITEST_DB = 'taskoid_twofactor_itest';
 const baseDatabaseUrl =
-  process.env['DATABASE_URL'] ?? 'postgresql://agentproofarch:agentproofarch@localhost:47542/agentproofarch';
+  process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:47542/taskoid';
 const itestUrl = (() => {
   const url = new URL(baseDatabaseUrl);
   url.pathname = `/${ITEST_DB}`;

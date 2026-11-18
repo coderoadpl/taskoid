@@ -1,8 +1,8 @@
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: agentproofarch-postgres-backup
-  namespace: agentproofarch-backup
+  name: taskoid-postgres-backup
+  namespace: taskoid-backup
 spec:
   schedule: "7 * * * *"
   timeZone: Etc/UTC
@@ -39,7 +39,7 @@ spec:
                   mkdir -p "$GNUPGHOME"
                   chmod 700 "$GNUPGHOME"
                   timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
-                  artifact="agentproofarch-${timestamp}.dump.gpg"
+                  artifact="taskoid-${timestamp}.dump.gpg"
                   partial="/backups/.${artifact}.partial"
                   final="/backups/${artifact}"
                   verification="/tmp/${timestamp}.dump"
@@ -79,10 +79,10 @@ spec:
                   )
                   find /backups \
                     -type f \
-                    \( -name 'agentproofarch-*.dump.gpg' -o -name 'agentproofarch-*.dump.gpg.sha256' \) \
+                    \( -name 'taskoid-*.dump.gpg' -o -name 'taskoid-*.dump.gpg.sha256' \) \
                     -mmin "+$((RETENTION_DAYS * 1440))" \
                     -delete
-                  find /backups -type f -name '.agentproofarch-*.partial' -mmin +1440 -delete
+                  find /backups -type f -name '.taskoid-*.partial' -mmin +1440 -delete
                   printf '%s\n' "$artifact" >/work/artifact
                   touch /work/ready
                   printf 'Created local encrypted backup %s\n' "$artifact"
@@ -97,7 +97,7 @@ spec:
                 - name: DATABASE_URL
                   valueFrom:
                     secretKeyRef:
-                      name: agentproofarch-backup-secrets
+                      name: taskoid-backup-secrets
                       key: DATABASE_URL
                 - name: RETENTION_DAYS
                   value: "14"
@@ -180,37 +180,37 @@ spec:
                 - name: RCLONE_CONFIG_OFFSITE_PROVIDER
                   valueFrom:
                     secretKeyRef:
-                      name: agentproofarch-backup-secrets
+                      name: taskoid-backup-secrets
                       key: S3_PROVIDER
                 - name: RCLONE_CONFIG_OFFSITE_ENDPOINT
                   valueFrom:
                     secretKeyRef:
-                      name: agentproofarch-backup-secrets
+                      name: taskoid-backup-secrets
                       key: S3_ENDPOINT
                 - name: RCLONE_CONFIG_OFFSITE_REGION
                   valueFrom:
                     secretKeyRef:
-                      name: agentproofarch-backup-secrets
+                      name: taskoid-backup-secrets
                       key: S3_REGION
                 - name: RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID
                   valueFrom:
                     secretKeyRef:
-                      name: agentproofarch-backup-secrets
+                      name: taskoid-backup-secrets
                       key: S3_ACCESS_KEY_ID
                 - name: RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY
                   valueFrom:
                     secretKeyRef:
-                      name: agentproofarch-backup-secrets
+                      name: taskoid-backup-secrets
                       key: S3_SECRET_ACCESS_KEY
                 - name: S3_BUCKET
                   valueFrom:
                     secretKeyRef:
-                      name: agentproofarch-backup-secrets
+                      name: taskoid-backup-secrets
                       key: S3_BUCKET
                 - name: S3_PREFIX
                   valueFrom:
                     secretKeyRef:
-                      name: agentproofarch-backup-secrets
+                      name: taskoid-backup-secrets
                       key: S3_PREFIX
                 - name: HOME
                   value: /tmp
@@ -241,7 +241,7 @@ spec:
           volumes:
             - name: backups
               persistentVolumeClaim:
-                claimName: agentproofarch-backups
+                claimName: taskoid-backups
             - name: work
               emptyDir: {}
             - name: backup-tmp
@@ -250,7 +250,7 @@ spec:
               emptyDir: {}
             - name: secrets
               secret:
-                secretName: agentproofarch-backup-secrets
+                secretName: taskoid-backup-secrets
                 defaultMode: 0440
                 items:
                   - key: backup-passphrase

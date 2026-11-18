@@ -149,8 +149,8 @@ vi.mock('./config.js', () => ({
     const selection =
       input.apiUrl !== undefined
         ? { apiUrl: input.apiUrl, originSource: 'flag' as const }
-        : input.env.APP_CLI_API_URL !== undefined
-          ? { apiUrl: input.env.APP_CLI_API_URL, originSource: 'env' as const }
+        : input.env.TASKOID_API_URL !== undefined
+          ? { apiUrl: input.env.TASKOID_API_URL, originSource: 'env' as const }
           : h.repoDetected
             ? { apiUrl: 'http://localhost:47100', originSource: 'repo' as const }
             : { apiUrl: input.config.currentOrigin, originSource: 'stored' as const };
@@ -160,7 +160,7 @@ vi.mock('./config.js', () => ({
       ...selection,
       origin,
       profile,
-      tenant: input.tenant ?? input.env.APP_CLI_TENANT ?? profile.tenant,
+      tenant: input.tenant ?? input.env.TASKOID_TENANT ?? profile.tenant,
     };
   },
   saveConfig: (config: CliConfig): void => {
@@ -202,8 +202,8 @@ vi.mock('#adapters/auth/client-adapter.js', () => ({
 }));
 
 const originalArgv = process.argv;
-const originalApiUrlEnv = process.env['APP_CLI_API_URL'];
-const originalTenantEnv = process.env['APP_CLI_TENANT'];
+const originalApiUrlEnv = process.env['TASKOID_API_URL'];
+const originalTenantEnv = process.env['TASKOID_TENANT'];
 
 const singleProfile = (
   origin: string,
@@ -221,7 +221,7 @@ let logSpy: MockInstance<typeof console.log>;
 let errorSpy: MockInstance<typeof console.error>;
 
 const run = async (...args: string[]): Promise<void> => {
-  process.argv = ['node', 'agentproofarch', ...args];
+  process.argv = ['node', 'taskoid', ...args];
   vi.resetModules();
   await import('./main.js');
 };
@@ -236,8 +236,8 @@ beforeEach(() => {
   h.config = singleProfile('http://localhost:47100', null, null);
   h.loadError = null;
   h.repoDetected = false;
-  delete process.env['APP_CLI_API_URL'];
-  delete process.env['APP_CLI_TENANT'];
+  delete process.env['TASKOID_API_URL'];
+  delete process.env['TASKOID_TENANT'];
   h.saved = [];
   h.apiOptions = null;
   h.authBaseUrl = null;
@@ -324,10 +324,10 @@ afterEach(() => {
 
 afterAll(() => {
   process.argv = originalArgv;
-  if (originalApiUrlEnv === undefined) delete process.env['APP_CLI_API_URL'];
-  else process.env['APP_CLI_API_URL'] = originalApiUrlEnv;
-  if (originalTenantEnv === undefined) delete process.env['APP_CLI_TENANT'];
-  else process.env['APP_CLI_TENANT'] = originalTenantEnv;
+  if (originalApiUrlEnv === undefined) delete process.env['TASKOID_API_URL'];
+  else process.env['TASKOID_API_URL'] = originalApiUrlEnv;
+  if (originalTenantEnv === undefined) delete process.env['TASKOID_TENANT'];
+  else process.env['TASKOID_TENANT'] = originalTenantEnv;
 });
 
 describe('command wiring', () => {
@@ -336,7 +336,7 @@ describe('command wiring', () => {
 
     expect(soleJson()).toEqual({
       ok: true,
-      data: { name: 'agentproofarch', version: pkg.version },
+      data: { name: 'taskoid', version: pkg.version },
     });
   });
 
@@ -691,7 +691,7 @@ describe('--json envelope', () => {
 describe('fatal config protocol', () => {
   it('emits exactly one internal envelope (exit 10) on stdout for a corrupted config under --json', async () => {
     h.loadError = new Error(
-      'agentproofarch: invalid ~/.config/agentproofarch/config.json: malformed JSON',
+      'taskoid: invalid ~/.config/taskoid/config.json: malformed JSON',
     );
 
     await run('--json', 'health');
@@ -701,7 +701,7 @@ describe('fatal config protocol', () => {
       ok: false,
       error: {
         code: 'internal',
-        message: 'agentproofarch: invalid ~/.config/agentproofarch/config.json: malformed JSON',
+        message: 'taskoid: invalid ~/.config/taskoid/config.json: malformed JSON',
       },
     });
     expect(errorSpy).not.toHaveBeenCalled();
@@ -710,14 +710,14 @@ describe('fatal config protocol', () => {
 
   it('prints one human error line (exit 10) for a corrupted config without --json', async () => {
     h.loadError = new Error(
-      'agentproofarch: invalid ~/.config/agentproofarch/config.json: malformed JSON',
+      'taskoid: invalid ~/.config/taskoid/config.json: malformed JSON',
     );
 
     await run('health');
 
     expect(logSpy).not.toHaveBeenCalled();
     expect(errorSpy).toHaveBeenCalledExactlyOnceWith(
-      'error(internal): agentproofarch: invalid ~/.config/agentproofarch/config.json: malformed JSON',
+      'error(internal): taskoid: invalid ~/.config/taskoid/config.json: malformed JSON',
     );
     expect(process.exitCode).toBe(10);
   });
@@ -875,14 +875,14 @@ describe('account change-password', () => {
       'account',
       'change-password',
       '--current-password',
-      'demo-agentproof-1234',
+      'demo-taskoid-1234',
       '--new-password',
       'changed-pass-1234',
       '--sign-out-other-sessions',
     );
 
     expect(h.auth.changePassword).toHaveBeenCalledExactlyOnceWith({
-      currentPassword: 'demo-agentproof-1234',
+      currentPassword: 'demo-taskoid-1234',
       newPassword: 'changed-pass-1234',
       revokeOtherSessions: true,
     });
@@ -1031,8 +1031,8 @@ describe('global options feed the client and auth adapter', () => {
         'https://env.example': { token: 'env-token', tenant: 'env-stored' },
       },
     };
-    process.env['APP_CLI_API_URL'] = 'https://env.example/api';
-    process.env['APP_CLI_TENANT'] = 'env-tenant';
+    process.env['TASKOID_API_URL'] = 'https://env.example/api';
+    process.env['TASKOID_TENANT'] = 'env-tenant';
 
     await run('health');
 

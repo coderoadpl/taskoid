@@ -42,8 +42,8 @@ import {
 import { emit } from './output.js';
 import { CLI_VERSION } from './version.js';
 
-const program = new Command('agentproofarch')
-  .description('Reference client for the agentproofarch API — the agent feedback loop')
+const program = new Command('taskoid')
+  .description('Reference client for the taskoid API — the agent feedback loop')
   .option('--json', 'machine-readable JSON output', false)
   .option('--api-url <url>', 'API base URL (overrides config)')
   .option('--tenant <slug>', 'tenant slug for this invocation (overrides config)')
@@ -101,8 +101,8 @@ const globalOptionsSchema = z.object({
   tenant: canonicalSlugSchema.optional(),
 });
 const cliEnvSchema = z.object({
-  APP_CLI_API_URL: z.url('APP_CLI_API_URL must be a valid URL').optional(),
-  APP_CLI_TENANT: canonicalSlugSchema.optional(),
+  TASKOID_API_URL: z.url('TASKOID_API_URL must be a valid URL').optional(),
+  TASKOID_TENANT: canonicalSlugSchema.optional(),
 });
 const originUseArgsSchema = z.object({
   url: z.url('origin URL must be a valid URL'),
@@ -179,7 +179,7 @@ const saveActiveProfile = (ctx: CliCtx, patch: Partial<CliProfile>): void => {
 
 program.command('version').description('This CLI build identity').action(() => {
   const ctx = cliCtx();
-  emit(ok({ name: 'agentproofarch', version: CLI_VERSION }), ctx.json, (v) => `${v.name}/${v.version}`);
+  emit(ok({ name: 'taskoid', version: CLI_VERSION }), ctx.json, (v) => `${v.name}/${v.version}`);
 });
 
 program.command('health').description('API and database status').action(async () => {
@@ -799,7 +799,7 @@ try {
     if (error.exitCode !== 0) {
       emit(err(validation(error.message.replace(/^error:\s*/i, ''))), wantsJson, () => '');
     }
-  } else if (error instanceof Error && error.message.startsWith('agentproofarch:')) {
+  } else if (error instanceof Error && error.message.startsWith('taskoid:')) {
     emit(err(internal(error.message)), wantsJson, () => '');
   } else {
     throw error;

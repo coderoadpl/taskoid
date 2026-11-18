@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
-const DEMO_EMAIL = 'demo@agentproofarch.dev';
-const DEMO_PASSWORD = 'demo-agentproof-1234';
+const DEMO_EMAIL = 'demo@taskoid.test';
+const DEMO_PASSWORD = 'demo-taskoid-1234';
 // Seeded for the acme tenant (adapters/db/seed.ts); localhost resolves to acme.
 const SEEDED_TODO = 'Wdrożyć walking skeleton na produkcję';
 
@@ -14,7 +14,7 @@ const signIn = async (page: Page, password: string): Promise<void> => {
 
 test('login lands on the tenant ledger with seeded todos', async ({ page }) => {
   await page.goto('/login');
-  await expect(page.getByRole('heading', { name: 'agentproofarch' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'taskoid' })).toBeVisible();
   await expect(page.getByTestId('build-stamp')).toBeVisible();
   await expect(page.getByTestId('build-stamp')).toHaveText(/^v\d+\.\d+\.\d+/);
 

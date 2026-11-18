@@ -10,7 +10,7 @@ export interface SmtpSettings {
   /** Optional: an open local relay (dev/CI Mailpit) authenticates no one. */
   user?: string;
   pass?: string;
-  /** The envelope + header From, e.g. "Agentproofarch <no-reply@example.com>". */
+  /** The envelope + header From, e.g. "Taskoid <no-reply@example.com>". */
   from: string;
 }
 

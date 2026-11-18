@@ -15,7 +15,7 @@ import type { AppDeps } from './composition.js';
 // A real Better Auth instance satisfies AppDeps.auth without a cast; its lazy pg
 // pool opens no connection and no test here hits an auth route.
 const auth = createAuth(
-  createDb('node-postgres', 'postgresql://user:pass@localhost:5432/agentproofarch_test'),
+  createDb('node-postgres', 'postgresql://user:pass@localhost:5432/taskoid_test'),
   {
     secret: 'test-secret-value-that-is-at-least-32-chars',
     baseUrl: 'http://localhost',

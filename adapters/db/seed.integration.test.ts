@@ -6,10 +6,10 @@ import { migrate as migrateNodePg } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-const ITEST_DB = 'agentproofarch_seed_itest';
+const ITEST_DB = 'taskoid_seed_itest';
 const baseDatabaseUrl =
   process.env['DATABASE_URL'] ??
-  'postgresql://agentproofarch:agentproofarch@localhost:47542/agentproofarch';
+  'postgresql://taskoid:taskoid@localhost:47542/taskoid';
 const seedDatabaseUrl = (() => {
   const url = new URL(baseDatabaseUrl);
   url.pathname = `/${ITEST_DB}`;
@@ -59,7 +59,7 @@ const runSeed = (): void => {
 
 const readDataset = async (client: pg.Client) => {
   const users = await client.query(
-    `SELECT id, email, name FROM "user" WHERE email = 'demo@agentproofarch.dev' ORDER BY email`,
+    `SELECT id, email, name FROM "user" WHERE email = 'demo@taskoid.test' ORDER BY email`,
   );
   const tenants = await client.query(
     'SELECT id, slug, name FROM tenants ORDER BY id',
@@ -136,7 +136,7 @@ describe('seed convergence', () => {
       expect(expected.users).toEqual([
         {
           id: demoUserId,
-          email: 'demo@agentproofarch.dev',
+          email: 'demo@taskoid.test',
           name: 'Demo User',
         },
       ]);

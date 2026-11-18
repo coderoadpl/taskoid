@@ -25,7 +25,7 @@ import { APP_VERSION } from './version.js';
 // It is never exercised here: no test hits the auth handler route, and the
 // lazy pg pool behind it opens no connection.
 const auth = createAuth(
-  createDb('node-postgres', 'postgresql://user:pass@localhost:5432/agentproofarch_test'),
+  createDb('node-postgres', 'postgresql://user:pass@localhost:5432/taskoid_test'),
   {
     secret: 'test-secret-value-that-is-at-least-32-chars',
     baseUrl: 'http://localhost',
@@ -116,7 +116,7 @@ const baseDeps = (): AppDeps => ({
 
 const user: AuthenticatedUser = {
   userId: 'user-1',
-  email: 'demo@agentproofarch.dev',
+  email: 'demo@taskoid.test',
   name: 'Demo',
   emailVerified: true,
 };
@@ -406,7 +406,7 @@ describe('buildApp routes', () => {
         id: 'm-1',
         tenantId: 't-acme',
         userId: 'user-1',
-        email: 'demo@agentproofarch.dev',
+        email: 'demo@taskoid.test',
         displayName: null,
         tags: [],
         marketingConsents: [],
@@ -485,7 +485,7 @@ describe('buildApp routes', () => {
     deps.staff = {
       ...deps.staff,
       listByTenant: async () => [
-        { id: 'g-1', userId: 'user-1', email: 'demo@agentproofarch.dev', name: 'Demo', role: 'owner' },
+        { id: 'g-1', userId: 'user-1', email: 'demo@taskoid.test', name: 'Demo', role: 'owner' },
       ],
     };
     const res = await buildApp(deps).request(API_PATHS.staff, {

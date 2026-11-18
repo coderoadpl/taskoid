@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 
 if [[ $# -ne 1 ]]; then
-  printf 'Usage: PASSPHRASE_FILE=/path/to/key RESTORE_CONFIRM=restore-agentproofarch %s DUMP_FILE\n' "$0" >&2
+  printf 'Usage: PASSPHRASE_FILE=/path/to/key RESTORE_CONFIRM=restore-taskoid %s DUMP_FILE\n' "$0" >&2
   exit 2
 fi
 
@@ -11,8 +11,8 @@ dump_file="$1"
 : "${PASSPHRASE_FILE:?PASSPHRASE_FILE is required}"
 : "${RESTORE_CONFIRM:?RESTORE_CONFIRM is required}"
 
-if [[ "$RESTORE_CONFIRM" != "restore-agentproofarch" ]]; then
-  printf 'RESTORE_CONFIRM must equal restore-agentproofarch\n' >&2
+if [[ "$RESTORE_CONFIRM" != "restore-taskoid" ]]; then
+  printf 'RESTORE_CONFIRM must equal restore-taskoid\n' >&2
   exit 2
 fi
 
@@ -52,7 +52,7 @@ fi
   sha256sum --check "$(basename "$checksum_file")"
 )
 
-restore_tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/agentproofarch-restore.XXXXXX")"
+restore_tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/taskoid-restore.XXXXXX")"
 plain_dump="${restore_tmp_dir}/restore.dump"
 cleanup() {
   rm -rf -- "$restore_tmp_dir"

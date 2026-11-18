@@ -23,7 +23,7 @@ const TRACE_ID = '0af7651916cd43dd8448eb211c80319c';
 
 const identity: Identity = {
   userId: 'user-1',
-  email: 'demo@agentproofarch.dev',
+  email: 'demo@taskoid.test',
   name: 'Demo',
   emailVerified: true,
   tenantId: 'tenant-1',
@@ -95,7 +95,7 @@ describe('captureServerException at the app.onError seam', () => {
     expect(context.tags['trace.id']).toBe(TRACE_ID);
     expect(context.tags['app.tenant.id']).toBe('tenant-1');
     expect(context.tags['app.tenant.slug']).toBe('acme');
-    expect(context.user).toEqual({ id: 'user-1', email: 'demo@agentproofarch.dev' });
+    expect(context.user).toEqual({ id: 'user-1', email: 'demo@taskoid.test' });
   });
 
   it('no-ops when no DSN configured a Sentry client', async () => {

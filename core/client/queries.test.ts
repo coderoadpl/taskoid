@@ -257,18 +257,18 @@ describe('auth mutation descriptors', () => {
       new MutationObserver(client, signUpMutation(auth)).mutate({
         name: 'Demo',
         email: 'demo@example.com',
-        password: 'demo-agentproof-1234',
+        password: 'demo-taskoid-1234',
       }),
     ).resolves.toEqual({ token: 'signed-up', twoFactorRedirect: false });
     await expect(
-      new MutationObserver(client, signInMutation(auth)).mutate({ email: 'demo@example.com', password: 'demo-agentproof-1234' }),
+      new MutationObserver(client, signInMutation(auth)).mutate({ email: 'demo@example.com', password: 'demo-taskoid-1234' }),
     ).resolves.toEqual({ token: 'signed-in', twoFactorRedirect: false });
     await expect(
       new MutationObserver(client, signOutMutation(auth)).mutate(),
     ).resolves.toBeUndefined();
     await expect(
       new MutationObserver(client, changePasswordMutation(auth)).mutate({
-        currentPassword: 'demo-agentproof-1234',
+        currentPassword: 'demo-taskoid-1234',
         newPassword: 'changed-pass-1234',
         revokeOtherSessions: true,
       }),
@@ -282,7 +282,7 @@ describe('auth mutation descriptors', () => {
     await expect(
       new MutationObserver(client, resetPasswordMutation(auth)).mutate({
         token: 'reset-token',
-        newPassword: 'rotated-agentproof-1234',
+        newPassword: 'rotated-taskoid-1234',
       }),
     ).resolves.toBeUndefined();
   });

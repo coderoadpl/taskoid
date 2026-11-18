@@ -7,9 +7,9 @@ import { createAuth, createAuthPort, type Auth } from '#adapters/auth/create-aut
 import * as schema from '#adapters/db/schema.js';
 import { decide } from '#core/domain/index.js';
 
-const ITEST_DB = 'agentproofarch_verification_itest';
+const ITEST_DB = 'taskoid_verification_itest';
 const baseDatabaseUrl =
-  process.env['DATABASE_URL'] ?? 'postgresql://agentproofarch:agentproofarch@localhost:47542/agentproofarch';
+  process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:47542/taskoid';
 const itestUrl = (() => {
   const url = new URL(baseDatabaseUrl);
   url.pathname = `/${ITEST_DB}`;
@@ -115,11 +115,11 @@ afterAll(async () => {
   }
 });
 
-const VERIFICATION_SUBJECT = 'Confirm your Agentproofarch email address';
+const VERIFICATION_SUBJECT = 'Confirm your Taskoid email address';
 
 describe('soft email verification against the real Better Auth stack', () => {
   const email = 'verify@example.com';
-  const password = 'verify-agentproof-1234';
+  const password = 'verify-taskoid-1234';
   let sessionToken = '';
 
   it('signs the account straight in and mails a confirmation link', async () => {
@@ -180,7 +180,7 @@ describe('soft email verification against the real Better Auth stack', () => {
     await post('/api/auth/sign-up/email', {
       name: 'Resend',
       email: pending,
-      password: 'resend-agentproof-1234',
+      password: 'resend-taskoid-1234',
     });
     const before = captured.length;
 
