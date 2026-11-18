@@ -41,7 +41,8 @@ const readAuthError = async (response: Response): Promise<{ message?: string | u
 
 /**
  * One raw POST to a Better Auth route (CLI transport). Spelling a Better Auth
- * HTTP path is only sanctioned inside `adapters/auth`; the CLI has no browser
+ * HTTP path is only sanctioned inside the auth adapters (`server/adapters/auth`,
+ * `packages/auth-client`); the CLI has no browser
  * client, so it talks to the routes directly with the CSRF `Origin` header and
  * an optional bearer token for the authenticated (2FA) endpoints.
  */
@@ -85,8 +86,8 @@ export interface SignInCookieProbe {
 /**
  * A raw sign-in used only by the smoke gate to assert the session cookie's
  * hardening (HttpOnly + SameSite=Lax + Secure-on-https). It lives here because
- * spelling a Better Auth HTTP route is only sanctioned inside `adapters/auth`;
- * the port deliberately hides cookies, so this returns the raw `Set-Cookie`
+ * spelling a Better Auth HTTP route is only sanctioned inside the auth adapters
+ * (`server/adapters/auth`, `packages/auth-client`); the port deliberately hides cookies, so this returns the raw `Set-Cookie`
  * strings the assertion parses (see architecture §Security baseline).
  */
 export const probeSignInCookies = async (
@@ -112,7 +113,7 @@ export const probeSignInCookies = async (
  * the `set-auth-token` the bearer plugin emits on the sign-in the verify route
  * performs. `redirect: 'manual'` keeps the 302→callbackURL from being chased so
  * the token header on the verify response itself is read. Spelling the verify
- * route is sanctioned here inside `adapters/auth`.
+ * route is sanctioned here, inside the auth client adapter.
  */
 export const followMagicLink = async (url: string): Promise<Result<{ token: string | null }, AppError>> => {
   let response: Response;

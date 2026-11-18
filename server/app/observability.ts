@@ -15,7 +15,7 @@ const SENTRY_FLUSH_TIMEOUT_MS = 2000;
 
 /**
  * Composition-root wiring for server observability — the mirror of the browser
- * seam (`apps/web/src/observability.ts`). Both vendor SDKs are contained to this
+ * seam (`web/src/observability.ts`). Both vendor SDKs are contained to this
  * one module per app, wired only when their env var is present, and never
  * wrapped in a port: an exporter/sink is config, not a replaceable domain
  * dependency (port theater).

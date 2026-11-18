@@ -45,7 +45,7 @@ const dropDatabase = async (): Promise<void> => {
 };
 
 const runSeed = (): void => {
-  const result = spawnSync(tsxBin, ['adapters/db/seed.ts'], {
+  const result = spawnSync(tsxBin, ['server/adapters/db/seed.ts'], {
     cwd: process.cwd(),
     encoding: 'utf8',
     env: {

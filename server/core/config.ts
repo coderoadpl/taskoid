@@ -10,7 +10,7 @@ import { TENANT_CREATION_MODES } from '@taskoid/domain';
  * so no two entry points can drift on a default or on the driver rule.
  *
  * The schemas are the shared field definitions; command-specific refinements
- * (e.g. the production hardening in `apps/server/src/env.ts`) layer on at the
+ * (e.g. the production hardening in `server/app/env.ts`) layer on at the
  * consuming edge.
  */
 
