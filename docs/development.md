@@ -12,6 +12,16 @@ The agent rules are in [../CLAUDE.md](../CLAUDE.md).
 New here? Read [foundation/first-feature.md](foundation/first-feature.md) — it
 adds a real resource end-to-end in 30 minutes.
 
+The repository is a pnpm workspace whose package boundary is the license
+boundary (PRD §11.1): the Apache-2.0 packages `packages/domain`,
+`packages/contract`, `packages/client`, `packages/auth-client` and
+`packages/cli` (the `taskoid` binary), and the AGPL-3.0-only `server/` (use-cases,
+ports, adapters, the Hono app and `server/drizzle` migrations) and `web/` (the
+SPA). Every script runs from the repository root. The foundation docs still
+say `core/domain`, `apps/web` and so on;
+[../FOUNDATION.md](../FOUNDATION.md) §Path mapping translates each to its
+Taskoid path.
+
 ## Quickstart
 
 ```bash

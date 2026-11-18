@@ -17,7 +17,18 @@ plus this file. Taskoid owns everything it copied; the paths listed under
 
 | Upstream | Taskoid |
 |---|---|
-| `demo/<path>` | `<path>` (repository root) |
+| `demo/core/domain/<path>` | `packages/domain/src/<path>` (`@taskoid/domain`) |
+| `demo/core/contract/<path>` | `packages/contract/src/<path>` (`@taskoid/contract`) |
+| `demo/core/client/<path>` | `packages/client/src/<path>` (`@taskoid/client`) |
+| `demo/adapters/auth/client-adapter.ts` (+ test) | `packages/auth-client/src/index.ts` (+ `index.test.ts`, `@taskoid/auth-client`) |
+| `demo/apps/cli/<path>` | `packages/cli/<path>` (`@taskoid/cli`, `taskoid` bin) |
+| `demo/core/server/<path>` | `server/core/<path>` (`@taskoid/server`) |
+| `demo/adapters/<path>` (the rest) | `server/adapters/<path>` |
+| `demo/apps/server/src/<path>` | `server/app/<path>` |
+| `demo/drizzle/<path>` | `server/drizzle/<path>` |
+| `demo/apps/web/<path>` | `web/<path>` (`@taskoid/web`) |
+| `demo/core/CLAUDE.md`, `demo/adapters/CLAUDE.md`, `demo/apps/CLAUDE.md` | `packages/CLAUDE.md`, `server/CLAUDE.md`, `web/CLAUDE.md` (rewritten per package) |
+| `demo/<path>` (everything else) | `<path>` (repository root) |
 | `demo/README.md` | not copied; its developer content lives in [docs/development.md](docs/development.md) |
 | `docs/<path>` (except `docs/assets/`) | `docs/foundation/<path>` |
 | `.gitignore` | `.gitignore` |
@@ -37,25 +48,30 @@ divergence (PRD §11.2, Taskoid ADRs), and say which in the commit.
 - `eslint.config.js` and `eslint-plugin-agentproofarch/`
 - `.dependency-cruiser.cjs`
 - `tsconfig.json` strictness and `tsconfig.islands.json`
+- `knip.jsonc`, `vitest.config.ts` coverage floors and projects
 - `scripts/doc-lint.ts`, `scripts/link-lint.ts`, `scripts/migration-lint.ts`
 - `scripts/smoke.ts`, `scripts/smoke-cli.ts`, `scripts/smoke-remote.ts`, `scripts/server-harness.ts`
 - the `check`, `smoke` and `lock-lint` scripts in `package.json`, and the
   supply-chain policy in `pnpm-workspace.yaml` (`onlyBuiltDependencies`, `minimumReleaseAge`)
+- `scripts/license-check.ts` and `scripts/license-policy.ts` (Taskoid's own,
+  kept beside the foundation gates because `check` runs them)
 - `config-regression/`
 - `docs/foundation/` (read-only copies of the upstream docs)
 - the CI workflows, once US-005 copies them into `.github/workflows/`
 
-Everything else — `core/`, `adapters/`, `apps/`, `drizzle/`, `e2e/`, `visual/`,
+Everything else — `packages/*/src`, `packages/cli`, `server/`, `web/`, `e2e/`, `visual/`,
 the remaining `scripts/`, themes, routes, CLI commands, per-app thresholds — is
 Taskoid's to change freely. Leaving the foundation (a client importing
 `core/server`, a framework inside `core/**`, dissolving `core/contract`,
-throwing across a boundary instead of `Result`, re-enabling `any`/`as`) is not
+throwing across a boundary instead of `Result`, re-enabling `any`/`as`, an
+Apache package under `packages/` importing `server/` or `web/`) is not
 a divergence but a fork of the architecture; it needs an owner decision.
 
 ## Changed on purpose at the fork
 
 - **Rename rule.** Names that identify the product became Taskoid: package
-  `taskoid` at `0.1.0` with a `taskoid` bin (`apps/cli/bin/taskoid.js`), CLI
+  `taskoid` at `0.1.0` with a `taskoid` bin (then `apps/cli/bin/taskoid.js`,
+  now `packages/cli/bin/taskoid.js` in `@taskoid/cli`), CLI
   program name, config dir `~/.config/taskoid`, CLI overrides
   `TASKOID_API_URL`/`TASKOID_TENANT` (were `APP_CLI_API_URL`/`APP_CLI_TENANT`),
   databases and users (`taskoid`, `taskoid_smoke`, `taskoid_e2e`, credentials
@@ -97,13 +113,65 @@ a divergence but a fork of the architecture; it needs an owner decision.
   regenerated through the `visual-baselines` workflow once US-005 lands, not on a
   dev host.
 
+- **License-split workspace (PRD §11.2 D10, US-002).** The single package
+  became a pnpm workspace (`pnpm-workspace.yaml` `packages:`) whose package
+  boundary is the license boundary: Apache-2.0 `packages/{domain,contract,client,auth-client,cli}`,
+  AGPL-3.0-only `server/` and `web/` (and `ops/` and the root), CC-BY-4.0
+  `docs/`, each with its own `LICENSE`. The rest of this entry is what moved
+  in the foundation-owned paths:
+  - Imports: the root `#core/*` / `#adapters/*` map is gone. Workspace
+    packages import each other by name (`#core/domain/index.js` →
+    `@taskoid/domain`, `#core/client/index.js` → `@taskoid/client`,
+    `#adapters/auth/client-adapter.js` → `@taskoid/auth-client`); inside
+    `server/` its own `package.json` keeps `#core/*` (→ `server/core`) and
+    `#adapters/*`, so `#core/server/index.js` became `#core/index.js`. Package
+    `exports` carry a `types` condition (the `.ts` source, for TypeScript and
+    dependency-cruiser) and a `default` `./src/*.js` target (tsx, Vite and the
+    compiled Docker image).
+  - The Better Auth client adapter left `adapters/auth` for the Apache
+    `packages/auth-client`, so the CLI and the web never import `server/`.
+  - `eslint.config.js`: every boundaries element moved to its new path; new
+    elements `adapter-auth-client`, `adapter-email` (previously unclassified)
+    and a `server-other` catch-all so no server file is ever unclassified;
+    server adapters may no longer import `core-client` (they never did after
+    the move); a `boundaries/external` ban on `@taskoid/server` / `@taskoid/web`
+    for Apache and web elements; `CLIENT_CONSTRUCTION_BANS`, `VI_MOCK_BAN` and
+    the `AUTH_API_LITERAL_BAN` carve-out follow the new names.
+  - `eslint-plugin-agentproofarch/rules/query-descriptors-only.js` accepts
+    `@taskoid/client` (was `#core/client/`) and the `web/src/...` paths.
+  - `.dependency-cruiser.cjs`: rules ported path for path, with trailing `/`
+    anchors (`^packages/cli` would otherwise match `packages/client`); new
+    `apache-packages-never-import-agpl`, `auth-client-never-imports-apps` and
+    `not-to-unresolvable`; `enhancedResolveOptions` now resolves package
+    `exports` (upstream disables them), which made `better-auth/api` in
+    `server/app/auth-network.test.ts` visible to
+    `auth-provider-sdk-only-in-adapters-auth` — that one test file is a named
+    exemption. Vendor bans also match the bare name of a package the importer
+    does not declare, because pnpm's strict layout leaves it unresolved.
+  - `tsconfig.json` includes `packages`, `server`, `web` and excludes
+    `**/node_modules`; `tsconfig.docker.json` compiles `packages/domain/src`,
+    `packages/contract/src` and `server`; `knip.jsonc` uses workspaces;
+    `vitest.config.ts` globs follow the move (floors unchanged) and exclude
+    `**/node_modules/**`; `scripts/doc-lint.ts` counts tests under the new roots.
+  - `check` runs the new `license-check` after `depcruise`.
+  - `config-regression/`: every probe path follows the move; new
+    `license-boundary.test.ts` and `license-allow-list.test.ts`.
+  - Dockerfile/entrypoint: manifests of every workspace package are copied
+    before `pnpm install`, the prod stage installs `--filter "@taskoid/server..."`,
+    the runtime overlays the compiled tree on the installed workspace, and
+    migrations live in `server/drizzle`.
+  - Kept at the root on purpose: `api/index.ts` (Vercel only builds functions
+    from the project root's `api/`), `drizzle.config.ts` and the compose files.
+
 ## Pulling upstream fixes
 
 1. Fetch upstream and pick the target commit `<upstream>`.
 2. List what changed in the foundation-owned paths:
    `git -C <agentproofarch> diff --stat 19d31b1..<upstream> -- demo/eslint.config.js demo/eslint-plugin-agentproofarch demo/.dependency-cruiser.cjs demo/tsconfig.json demo/tsconfig.islands.json demo/scripts demo/config-regression demo/package.json demo/pnpm-workspace.yaml docs .github/workflows`
 3. Apply each hunk at its Taskoid location (table above), re-applying the
-   rename rule and the ports; skip hunks for paths Taskoid retired and note them.
+   rename rule, the ports and the workspace import names (`#core/domain/…` →
+   `@taskoid/domain`, `#core/server/…` → `#core/…` inside `server/`); skip
+   hunks for paths Taskoid retired and note them.
 4. Run `pnpm run check` and `pnpm run smoke` (plus `pnpm run test:integration`
    and `pnpm run e2e` when the hunks touch them).
 5. Replace the forked commit in this file with `<upstream>` and the date, and
