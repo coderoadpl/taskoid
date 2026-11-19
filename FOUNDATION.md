@@ -33,7 +33,7 @@ plus this file. Taskoid owns everything it copied; the paths listed under
 | `docs/<path>` (except `docs/assets/`) | `docs/foundation/<path>` |
 | `.gitignore` | `.gitignore` |
 | `LICENSE` | `docs/foundation/LICENSE` |
-| `.github/workflows/` | not copied yet; US-005 brings them to `.github/workflows/` |
+| `.github/workflows/{ci,selfhost}.yml` | `.github/workflows/{ci,selfhost}.yml` (US-005; baseline jobs only) |
 | `website/`, `README.md`, `CHANGELOG.md`, `SECURITY.md`, `.coderabbit.yaml`, `renovate.json` | not copied; Taskoid has its own `README.md` and `CHANGELOG.md` |
 
 `docs/decisions/` is Taskoid's own ADR series; the foundation's ADR-0001..0014
@@ -57,7 +57,7 @@ divergence (PRD §11.2, [Taskoid ADRs](docs/decisions/README.md)), and say which
   kept beside the foundation gates because `check` runs them)
 - `config-regression/`
 - `docs/foundation/` (read-only copies of the upstream docs)
-- the CI workflows, once US-005 copies them into `.github/workflows/`
+- `.github/workflows/ci.yml` and `.github/workflows/selfhost.yml`
 
 Everything else — `packages/*/src`, `packages/cli`, `server/`, `web/`, `e2e/`, `visual/`,
 the remaining `scripts/`, themes, routes, CLI commands, per-app thresholds — is
@@ -106,12 +106,34 @@ a divergence but a fork of the architecture; it needs an owner decision.
   site-absolute links (with no site every site-absolute link is now an error,
   proven by a `link-lint` probe), the major-release docs snapshot in
   `scripts/release.ts`, and `config-regression/visual-approval.test.ts`, which
-  reads `.github/workflows/approve-visuals.yml` and `ci.yml` and returns with
-  them in US-005.
+  reads the deferred `approve-visuals` workflow and `visual-report` job and returns
+  when the visual review loop is adopted.
 - **Visual baselines.** `visual/__screenshots__/` still shows the agentproofarch
   brand; per ADR-0008 only the linux CI runner renders baselines, so they are
-  regenerated through the `visual-baselines` workflow once US-005 lands, not on a
-  dev host.
+  regenerated through the deferred `visual-baselines` workflow when the visual
+  review loop is adopted, not on a dev host.
+- **CI baseline (US-005).** `ci.yml` keeps `check`, `smoke` (integration tests,
+  runtime smoke and the quickstart probe) and `e2e`; `selfhost.yml` keeps
+  `docker-smoke`. Both run from the repository root, guard on
+  `coderoadpl/taskoid`, retain upstream action SHAs and image digests, and use the
+  Taskoid credentials and ports. The owner must require the exact check names
+  `check`, `smoke`, `e2e`, `docker-smoke` in an enforced PR ruleset with no bypass,
+  then prove that a PR with a failing unit test cannot merge. Workflow files alone
+  do not enforce that acceptance criterion; private-repository ruleset enforcement
+  also depends on the GitHub plan.
+  - Deferred: `visual` and `visual-report` jobs, `approve-visuals.yml` and
+    `visual-baselines.yml` until the Taskoid visual baseline and owner-approval
+    loop are adopted (the reporter also needs write scopes and an optional model
+    secret).
+  - Deferred: `ai-review.yml` until review credentials and its required-check
+    ruleset are configured; `codeql.yml` and `scorecard.yml` until the private
+    repository's security features, permissions and policy are configured.
+  - Deferred: `docs-ci.yml`, `docs-deploy.yml` and `lhci.yml` because Taskoid has
+    no documentation website.
+  - Deferred: `dr-acceptance.yml` with the M1 backup/restore work;
+    `post-deploy-smoke.yml` until a deployment target and its credentials exist;
+    `tag-release.yml` until the release branch, ruleset and tag-write policy are
+    adopted.
 
 - **License-split workspace (PRD §11.2 D10, US-002).** The single package
   became a pnpm workspace (`pnpm-workspace.yaml` `packages:`) whose package
