@@ -62,6 +62,14 @@ module.exports = {
         dependencyTypesNot: ['core'],
       },
     },
+    {
+      name: 'apache-packages-declare-their-dependencies',
+      severity: 'error',
+      comment:
+        'Node resolution walks up to the root node_modules, so an Apache package could import an npm module only the AGPL root declares, outside the manifest closure license-check walks. Production source under packages/ imports only what its own package.json lists in dependencies, optionalDependencies or peerDependencies. Test files are exempt: they run on the root dev toolchain (vitest, msw, Testing Library) and never enter the published closure; the path ban still keeps them off AGPL files.',
+      from: { path: '^packages/', pathNot: '\\.(test|spec)\\.[jt]sx?$' },
+      to: { dependencyTypes: ['npm-no-pkg', 'npm-unknown', 'npm-dev'] },
+    },
     // `adapters/domain-provisioning` below is reserved for US-009 (DomainPort);
     // the directory does not exist yet — the ban is pre-wired so it holds from
     // the day the adapter lands.

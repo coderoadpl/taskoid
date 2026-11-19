@@ -165,7 +165,9 @@ a divergence but a fork of the architecture; it needs an owner decision.
   - `.dependency-cruiser.cjs`: rules ported path for path, with trailing `/`
     anchors (`^packages/cli` would otherwise match `packages/client`); new
     `apache-packages-never-import-agpl` (an Apache package imports no local
-    path outside `packages/`), `auth-client-never-imports-apps` and
+    path outside `packages/`), `apache-packages-declare-their-dependencies`
+    (non-test source imports only modules its own manifest declares),
+    `auth-client-never-imports-apps` and
     `not-to-unresolvable`; `enhancedResolveOptions` now resolves package
     `exports` (upstream disables them), which made `better-auth/api` in
     `server/app/auth-network.test.ts` visible to
@@ -179,7 +181,8 @@ a divergence but a fork of the architecture; it needs an owner decision.
     `**/node_modules/**`; `scripts/doc-lint.ts` counts tests under the new roots.
   - `check` runs the new `license-check` after `depcruise`.
   - `config-regression/`: every probe path follows the move; new
-    `license-boundary.test.ts` and `license-allow-list.test.ts`.
+    `license-boundary.test.ts`, `package-dependencies.test.ts` and
+    `license-allow-list.test.ts`.
   - Dockerfile/entrypoint: manifests of every workspace package are copied
     before `pnpm install`, the prod stage installs `--filter "@taskoid/server..."`,
     the runtime overlays the compiled tree on the installed workspace, and

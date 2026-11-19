@@ -33,6 +33,10 @@ separately licensed package with its own `LICENSE` and `package.json`.
   `package.json`) are AGPL, so they are banned by path and by package name —
   the license boundary is the package boundary. Never `hono`, `react`, `drizzle`, `pg`,
   `@vercel/*`, `@neondatabase/*`.
+- Production source imports only npm modules its own `package.json` declares
+  in `dependencies` (or optional/peer), never one that only the root declares
+  (`apache-packages-declare-their-dependencies`); tests may use the root dev
+  toolchain (vitest, msw, Testing Library).
 - A new production dependency must keep the package's whole dependency closure
   on the license allow-list (`pnpm run license-check`; the list lives in
   `scripts/license-policy.ts`).

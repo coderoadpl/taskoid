@@ -92,6 +92,11 @@ const DOC_PROMISED_ENFORCERS: readonly Enforcer[] = [
     doc: 'docs/decisions/0010-license-split-workspace.md §Enforcement',
   },
   {
+    id: 'apache-packages-declare-their-dependencies',
+    config: 'depcruise',
+    doc: 'docs/decisions/0010-license-split-workspace.md §Enforcement',
+  },
+  {
     id: 'boundaries/no-unknown',
     config: 'eslint',
     doc: 'docs/decisions/0010-license-split-workspace.md §Enforcement',
