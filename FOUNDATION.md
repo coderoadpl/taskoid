@@ -163,6 +163,19 @@ a divergence but a fork of the architecture; it needs an owner decision.
   - Kept at the root on purpose: `api/index.ts` (Vercel only builds functions
     from the project root's `api/`), `drizzle.config.ts` and the compose files.
 
+- **Resource scaffolder workspace compatibility (D10).** The checklist uses
+  `#adapters/db` imports, the required `Ctx.tenantCreationMode` and the existing
+  authenticated `/app/` route layout; generated use-case tests supply the same
+  context. Self-tests cover these wiring conventions. The root depends on the
+  workspace CLI for its `taskoid` executable, and `pnpm run cli` uses that same
+  installed binary. `db:generate` runs the
+  stable `drizzle-kit@0.31.8` compatible with `drizzle-orm@0.45.2` through `tsx`,
+  which resolves the workspace's `.js` imports to TypeScript sources. The copied
+  kit 1.0 release candidate required ORM internals absent from 0.45.2; running the
+  stable kit without `tsx` could not resolve `schema.ts`'s `.js` re-exports.
+  `scripts/db-generate.test.ts` proves the command generates the workspace schema
+  into an isolated directory. No lint, coverage or migration gate is relaxed.
+
 ## Pulling upstream fixes
 
 1. Fetch upstream and pick the target commit `<upstream>`.

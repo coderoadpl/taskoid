@@ -11,6 +11,22 @@ const jsonResponse = (body: unknown, status = 200): Response =>
   });
 
 describe('createApiClient', () => {
+  it('sends task creates and lists through the shared contract', async () => {
+    const task = { id: 'task-1', tenantId: 't1', title: 'First task', createdBy: 'u1', createdAt: '2026-07-03T00:00:00.000Z' };
+    const signal = new AbortController().signal;
+    const client = createApiClient({ baseUrl: '', fetchImpl: async (url, init) => {
+      expect(url).toBe('/api/tasks');
+      expect(init?.signal).toBe(signal);
+      if (init?.method === 'POST') {
+        expect(JSON.parse(String(init.body))).toEqual({ title: 'First task' });
+        return jsonResponse({ ok: true, data: { task } });
+      }
+      expect(init?.method).toBe('GET');
+      return jsonResponse({ ok: true, data: { tasks: [task] } });
+    } });
+    expect(await client.addTask({ title: 'First task' }, signal)).toEqual({ ok: true, value: { task } });
+    expect(await client.listTasks(signal)).toEqual({ ok: true, value: { tasks: [task] } });
+  });
   it('parses a successful envelope through the route output schema', async () => {
     const fetchImpl: typeof fetch = async (input, init) => {
       expect(input).toBe('https://api.example.test/api/health');

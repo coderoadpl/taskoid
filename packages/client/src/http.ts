@@ -32,6 +32,8 @@ import {
   tenantListOutputSchema,
   todoCreateOutputSchema,
   todoListOutputSchema,
+  tasksListOutputSchema,
+  taskCreateOutputSchema,
   type DomainAddInput,
   type DomainCheckInput,
   type DomainRemoveInput,
@@ -54,6 +56,7 @@ import {
   type CardMove,
   type NewCard,
   type NewTodo,
+  type NewTask,
   type Result,
 } from '@taskoid/domain';
 
@@ -158,6 +161,10 @@ export const createApiClient = (options: ApiClientOptions) => ({
     request(options, API_ROUTES.todos.method, API_ROUTES.todos.path, todoListOutputSchema, undefined, signal),
   addTodo: (input: NewTodo, signal?: AbortSignal) =>
     request(options, API_ROUTES.todosCreate.method, API_ROUTES.todosCreate.path, todoCreateOutputSchema, input, signal),
+  listTasks: (signal?: AbortSignal) =>
+    request(options, API_ROUTES.tasks.method, API_ROUTES.tasks.path, tasksListOutputSchema, undefined, signal),
+  addTask: (input: NewTask, signal?: AbortSignal) =>
+    request(options, API_ROUTES.tasksCreate.method, API_ROUTES.tasksCreate.path, taskCreateOutputSchema, input, signal),
   listCards: (board: BoardId = 'personal', signal?: AbortSignal) =>
     request(
       options,

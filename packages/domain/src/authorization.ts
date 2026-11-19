@@ -8,6 +8,8 @@ import type { Identity } from './identity.js';
  */
 export const CAPABILITIES = [
   'todo:read',
+  'task:read',
+  'task:write',
   'todo:write',
   'card:read',
   'card:write',
@@ -104,6 +106,8 @@ export const grantsFor = (
   tenantCreationMode: TenantCreationMode,
 ): Record<Capability, readonly Principal[]> => ({
   'todo:read': ['owner', 'admin', 'member'],
+  'task:read': ['owner', 'admin', 'member'],
+  'task:write': ['owner', 'admin', 'member'],
   'todo:write': ['owner', 'admin', 'member'],
   'card:read': ['owner', 'admin', 'member'],
   'card:write': ['owner', 'admin', 'member'],

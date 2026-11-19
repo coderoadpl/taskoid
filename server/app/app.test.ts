@@ -16,6 +16,7 @@ import {
   tenantListOutputSchema,
 } from '@taskoid/contract';
 import type { AuthenticatedUser } from '#core/index.js';
+import type { Task } from '@taskoid/domain';
 
 import { buildApp } from './app.js';
 import type { AppDeps } from './composition.js';
@@ -43,6 +44,7 @@ const baseDeps = (): AppDeps => ({
   authPort: { getAuthenticatedUser: async () => null },
   email: { sendMail: async () => {} },
   googleEnabled: false,
+  tasks: { listByTenant: async () => [], create: async () => {} },
   todos: {
     listByTenant: async () => [],
     create: async () => {},
@@ -366,6 +368,49 @@ describe('buildApp routes', () => {
     };
     return deps;
   };
+
+  it('creates and lists tasks through the registered tenant routes', async () => {
+    const deps = asStaff();
+    const rows: Task[] = [];
+    deps.tasks = {
+      create: async (task) => { rows.push(task); },
+      listByTenant: async (tenantId) => rows.filter((task) => task.tenantId === tenantId),
+    };
+    const app = buildApp(deps);
+    const created = await app.request(API_PATHS.tasks, {
+      method: 'POST',
+      headers: { [TENANT_HEADER]: 'acme', 'content-type': 'application/json' },
+      body: JSON.stringify({ title: '  First task  ' }),
+    });
+    expect(created.status).toBe(200);
+    expect(await created.json()).toEqual({ ok: true, data: { task: {
+      id: 'test-id', tenantId: 't-acme', title: 'First task', createdBy: user.userId,
+      createdAt: '2026-07-15T00:00:00.000Z',
+    } } });
+    const listed = await app.request(API_PATHS.tasks, { headers: { [TENANT_HEADER]: 'acme' } });
+    expect(listed.status).toBe(200);
+    expect(await listed.json()).toEqual({ ok: true, data: { tasks: rows } });
+    expect(listed.headers.get('cache-control')).toBe('no-store');
+  });
+
+  it.each(['not-json', JSON.stringify({ title: '' })])('rejects invalid task payloads', async (body) => {
+    const response = await buildApp(asStaff()).request(API_PATHS.tasks, {
+      method: 'POST', headers: { [TENANT_HEADER]: 'acme', 'content-type': 'application/json' }, body,
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ ok: false, error: { code: 'validation' } });
+  });
+
+  it.each(['GET', 'POST'])('denies tenant-less task %s requests', async (method) => {
+    const deps = baseDeps();
+    deps.authPort = { getAuthenticatedUser: async () => user };
+    const response = await buildApp(deps).request(API_PATHS.tasks, {
+      method,
+      ...(method === 'POST' ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Denied' }) } : {}),
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+  });
 
   it('serves the members list to resolved staff (member:read)', async () => {
     const deps = asStaff();

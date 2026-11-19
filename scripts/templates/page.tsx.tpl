@@ -23,7 +23,7 @@ import { actions } from '../../api.js';
  * `pnpm run new:island -- __SINGULAR_KEBAB__`, point that island's
  * `__SINGULAR_CAMEL__Selectors.list` at this resource's `actions.__PLURAL_CAMEL__`,
  * and read through the core here instead of importing api.ts — the generated
- * island page shows the shape. See docs/decisions/0005-client-application-state.md.
+ * island page shows the shape. See docs/foundation/decisions/0005-client-application-state.md.
  */
 export const __PLURAL_PASCAL__Page = () => {
   const queryClient = useQueryClient();

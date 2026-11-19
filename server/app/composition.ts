@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { createDb } from '#adapters/db/client.js';
+import { createTaskRepository } from '#adapters/db/tasks-repository.js';
 import { createCardRepository } from '#adapters/db/cards-repository.js';
 import { createMemberRepository } from '#adapters/db/members-repository.js';
 import { createStaffRepository, createUserDirectory } from '#adapters/db/staff-repository.js';
@@ -33,6 +34,7 @@ import type {
   TenantDomainRepository,
   TenantRepository,
   TodoRepository,
+  TaskRepository,
   UserDirectory,
 } from '#core/index.js';
 
@@ -43,6 +45,7 @@ export interface AppDeps {
   auth: Auth;
   authPort: AuthPort;
   todos: TodoRepository;
+  tasks: TaskRepository;
   cards: CardRepository;
   members: MemberRepository;
   staff: StaffRepository;
@@ -198,6 +201,7 @@ export const createDeps = (env: Env): AppDeps => {
     auth,
     authPort: createAuthPort(auth),
     todos: createTodoRepository(db),
+    tasks: createTaskRepository(db),
     cards: createCardRepository(db),
     members: createMemberRepository(db),
     staff: createStaffRepository(db),

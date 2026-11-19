@@ -34,6 +34,10 @@ import {
   tenantsScopes,
   todosQuery,
   todosScopes,
+  tasksScopes,
+  tasksQuery,
+  addTaskMutation,
+  addTaskInvalidates,
 } from './queries.js';
 
 const todo = {
@@ -79,6 +83,8 @@ const happyApi: ApiClient = {
   listTenants: async () => ok({ tenants: [{ tenant, staffRole: 'owner' }], canCreateTenant: true }),
   createTenant: async (input) => ok({ tenant: { id: 't-new', slug: input.slug, name: input.name } }),
   listTodos: async () => ok({ todos: [todo] }),
+  listTasks: async () => ok({ tasks: [{ ...todo, id: 'task-1' }] }),
+  addTask: async (input) => ok({ task: { ...todo, id: 'task-1', title: input.title } }),
   addTodo: async (input) => ok({ todo: { ...todo, title: input.title } }),
   listCards: async () => ok({ cards: [card] }),
   addCard: async (input) => ok({ card: { ...card, title: input.title, column: input.column } }),
@@ -117,6 +123,8 @@ const sadApi: ApiClient = {
   createTenant: async () => err({ code: 'conflict', message: 'Already exists' }),
   config: async () => err(internal('boom')),
   listTodos: async () => err(internal('boom')),
+  listTasks: async () => err(internal('boom')),
+  addTask: async () => err(internal('boom')),
   addTodo: async () => err(internal('boom')),
   listCards: async () => err(internal('boom')),
   addCard: async () => err(internal('boom')),
@@ -138,6 +146,24 @@ const sadApi: ApiClient = {
 };
 
 const newClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+describe('task descriptors', () => {
+  it('uses task-only cache keys and invalidation', () => {
+    expect(tasksScopes.all()).toEqual(['tasks']);
+    expect(tasksQuery(happyApi).queryKey).toEqual(['tasks', 'list']);
+    expect(addTaskMutation(happyApi).mutationKey).toEqual(['tasks', 'create']);
+    expect(addTaskInvalidates()).toEqual({ queryKey: ['tasks', 'list'] });
+  });
+
+  it('unwraps task reads and writes, and propagates errors', async () => {
+    const client = newClient();
+    expect(await client.fetchQuery(tasksQuery(happyApi))).toEqual({ tasks: [{ ...todo, id: 'task-1' }] });
+    expect(await new MutationObserver(client, addTaskMutation(happyApi)).mutate({ title: 'New task' })).toEqual({ task: { ...todo, id: 'task-1', title: 'New task' } });
+    await expect(client.fetchQuery(tasksQuery(sadApi))).rejects.toBeInstanceOf(ApiError);
+    await expect(new MutationObserver(client, addTaskMutation(sadApi)).mutate({ title: 'Denied' })).rejects.toBeInstanceOf(ApiError);
+    client.clear();
+  });
+});
 
 describe('query descriptors', () => {
   it('carry the resource scope as their query key', () => {

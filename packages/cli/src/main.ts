@@ -15,6 +15,7 @@ import {
   staffRevokeInputSchema,
   tenantCreateInputSchema,
   todoCreateInputSchema,
+  taskCreateInputSchema,
 } from '@taskoid/contract';
 import {
   boardIdSchema,
@@ -450,6 +451,29 @@ todo
     if (input === undefined) return;
     emit(await ctx.api.addTodo(input), ctx.json, (data) =>
       `added: ${data.todo.title} (${data.todo.id.slice(0, 8)})`,
+    );
+  });
+
+const task = program.command('task').description('Tasks in the active tenant');
+
+task.command('list').description('List tasks').action(async () => {
+  const ctx = cliCtx();
+  emit(await ctx.api.listTasks(), ctx.json, (data) =>
+    data.tasks.length === 0
+      ? 'no tasks'
+      : data.tasks.map((t) => `- ${t.title}  (${t.id.slice(0, 8)})`).join('\n'),
+  );
+});
+
+task
+  .command('add <title...>')
+  .description('Add a task')
+  .action(async (titleWords: string[]) => {
+    const ctx = cliCtx();
+    const input = parseArgs(taskCreateInputSchema, { title: titleWords.join(' ') }, ctx.json);
+    if (input === undefined) return;
+    emit(await ctx.api.addTask(input), ctx.json, (data) =>
+      `added: ${data.task.title} (${data.task.id.slice(0, 8)})`,
     );
   });
 

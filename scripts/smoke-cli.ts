@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { z } from 'zod';
 
-import { EXIT_CODE_BY_ERROR_CODE, publicCacheControl } from '@taskoid/contract';
+import { taskCreateOutputSchema, tasksListOutputSchema, EXIT_CODE_BY_ERROR_CODE, publicCacheControl } from '@taskoid/contract';
 import { probeSignInCookies } from '@taskoid/auth-client';
 
 import { fetchMagicLink, fetchPasswordResetLink } from './mailpit.js';
@@ -435,6 +435,35 @@ export const driveCli = async (target: SmokeTarget, homes: string[]): Promise<vo
       authedHome,
     ),
     'login',
+  );
+
+  const tasksBefore = tasksListOutputSchema.parse(
+    expectOk(
+      await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'task', 'list'], authedHome),
+      'task list (before)',
+    ),
+  );
+  const taskTitle = 'smoke task ' + randomUUID();
+  const createdTask = taskCreateOutputSchema.parse(
+    expectOk(
+      await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'task', 'add', taskTitle], authedHome),
+      'task add',
+    ),
+  );
+  assert(createdTask.task.title === taskTitle, 'task add echoed the wrong title');
+  const tasksAfter = tasksListOutputSchema.parse(
+    expectOk(
+      await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'task', 'list'], authedHome),
+      'task list (after)',
+    ),
+  );
+  assert(tasksAfter.tasks.some((task) => task.id === createdTask.task.id), 'the added task did not persist');
+  assert(tasksAfter.tasks.length === tasksBefore.tasks.length + 1, 'task add must create exactly one row');
+  expectError(
+    await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'task', 'list'], anonHome),
+    'anonymous task list',
+    EXIT_CODE_BY_ERROR_CODE.unauthorized,
+    'unauthorized',
   );
 
   const before = todosSchema.parse(

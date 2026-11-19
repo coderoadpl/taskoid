@@ -62,6 +62,8 @@ interface FakeApi {
   me: Mock<Async<Me>>;
   listTenants: Mock<Async<TenantList>>;
   createTenant: Mock<AsyncIn<{ slug: string; name: string }, TenantCreate>>;
+  listTasks: Mock<Async<{ tasks: { id: string; title: string }[] }>>;
+  addTask: Mock<AsyncIn<{ title: string }, { task: { id: string; title: string } }>>;
   listTodos: Mock<Async<TodoList>>;
   addTodo: Mock<AsyncIn<{ title: string }, TodoCreate>>;
   listCards: Mock<Async<CardList>>;
@@ -116,6 +118,8 @@ const h = vi.hoisted(
       me: vi.fn<Async<Me>>(),
       listTenants: vi.fn<Async<TenantList>>(),
       createTenant: vi.fn<AsyncIn<{ slug: string; name: string }, TenantCreate>>(),
+      listTasks: vi.fn<Async<{ tasks: { id: string; title: string }[] }>>(),
+      addTask: vi.fn<AsyncIn<{ title: string }, { task: { id: string; title: string } }>>(),
       listTodos: vi.fn<Async<TodoList>>(),
       addTodo: vi.fn<AsyncIn<{ title: string }, TodoCreate>>(),
       listCards: vi.fn<Async<CardList>>(),
@@ -248,6 +252,8 @@ beforeEach(() => {
     h.api.me,
     h.api.listTenants,
     h.api.createTenant,
+    h.api.listTasks,
+    h.api.addTask,
     h.api.listTodos,
     h.api.addTodo,
     h.api.listCards,
@@ -269,6 +275,8 @@ beforeEach(() => {
   h.api.me.mockResolvedValue(ok({ email: 'demo@x', tenant: null }));
   h.api.listTenants.mockResolvedValue(ok({ tenants: [], canCreateTenant: true }));
   h.api.createTenant.mockResolvedValue(ok({ tenant: { name: 'Acme Corp', slug: 'acme-corp' } }));
+  h.api.listTasks.mockResolvedValue(ok({ tasks: [] }));
+  h.api.addTask.mockResolvedValue(ok({ task: { id: 'task-1234abcd', title: 'Pierwsze zadanie' } }));
   h.api.listTodos.mockResolvedValue(ok({ todos: [] }));
   h.api.addTodo.mockResolvedValue(ok({ todo: { id: 'todo-1234abcd', title: 'buy milk' } }));
   h.api.listCards.mockResolvedValue(ok({ cards: [] }));
@@ -436,6 +444,64 @@ describe('command wiring', () => {
   it('uses the explicit --slug override for `tenant create`', async () => {
     await run('tenant', 'create', '--slug', 'custom-slug', 'Acme', 'Corp');
     expect(h.api.createTenant).toHaveBeenCalledExactlyOnceWith({ slug: 'custom-slug', name: 'Acme Corp' });
+  });
+});
+
+describe('task commands', () => {
+  it('prints the exact task add JSON success envelope and exits zero', async () => {
+    const task = {
+      id: 'task-1234abcd',
+      tenantId: 't-acme',
+      title: 'Pierwsze zadanie',
+      createdBy: 'u1',
+      createdAt: '2026-07-03T00:00:00.000Z',
+    };
+    h.api.addTask.mockResolvedValue(ok({ task }));
+
+    await run('task', 'add', 'Pierwsze zadanie', '--json');
+
+    expect(h.api.addTask).toHaveBeenCalledExactlyOnceWith({ title: 'Pierwsze zadanie' });
+    expect(logSpy).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ ok: true, data: { task } }, null, 2));
+    expect(soleJson()).toEqual({ ok: true, data: { task } });
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('prints the exact task error envelope and its taxonomy exit code', async () => {
+    h.api.addTask.mockResolvedValue(err(appError('forbidden', 'Task access denied')));
+
+    await run('task', 'add', 'Denied', '--json');
+
+    expect(soleJson()).toEqual({ ok: false, error: { code: 'forbidden', message: 'Task access denied' } });
+    expect(process.exitCode).toBe(4);
+  });
+
+  it('rejects a blank task without calling the API', async () => {
+    await run('task', 'add', '   ', '--json');
+    expect(soleJson()).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(h.api.addTask).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(2);
+  });
+
+  it('emits task list as one JSON envelope', async () => {
+    h.api.listTasks.mockResolvedValue(ok({ tasks: [{ id: 'task-1', title: 'First task' }] }));
+    await run('task', 'list', '--json');
+    expect(soleJson()).toEqual({ ok: true, data: { tasks: [{ id: 'task-1', title: 'First task' }] } });
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('prints the task empty state', async () => {
+    await run('task', 'list');
+    expect(logSpy).toHaveBeenCalledExactlyOnceWith('no tasks');
+  });
+
+  it('formats task list and add for humans', async () => {
+    h.api.listTasks.mockResolvedValue(ok({ tasks: [{ id: 'task-1234abcd', title: 'Pierwsze zadanie' }] }));
+    await run('task', 'list');
+    expect(logSpy).toHaveBeenLastCalledWith('- Pierwsze zadanie  (task-123)');
+    logSpy.mockClear();
+    await run('task', 'add', 'Pierwsze', 'zadanie');
+    expect(logSpy).toHaveBeenCalledExactlyOnceWith('added: Pierwsze zadanie (task-123)');
   });
 });
 

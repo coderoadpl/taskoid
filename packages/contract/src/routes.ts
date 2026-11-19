@@ -24,6 +24,8 @@ import {
   tenantDomainSchema,
   tenantSchema,
   todoSchema,
+  taskSchema,
+  newTaskSchema,
 } from '@taskoid/domain';
 
 /**
@@ -115,6 +117,16 @@ export type TenantCreateInput = z.input<typeof tenantCreateInputSchema>;
 
 export const tenantCreateOutputSchema = z.object({
   tenant: tenantSchema,
+});
+
+export const tasksListOutputSchema = z.object({
+  tasks: z.array(taskSchema),
+});
+
+export const taskCreateInputSchema = newTaskSchema;
+
+export const taskCreateOutputSchema = z.object({
+  task: taskSchema,
 });
 
 export const todoCreateInputSchema = newTodoSchema;
@@ -303,6 +315,8 @@ export const API_ROUTES = {
   tenantsCreate: { method: 'POST', path: '/api/tenants' },
   todos: { method: 'GET', path: '/api/todos' },
   todosCreate: { method: 'POST', path: '/api/todos' },
+  tasks: { method: 'GET', path: '/api/tasks' },
+  tasksCreate: { method: 'POST', path: '/api/tasks' },
   cards: { method: 'GET', path: '/api/cards' },
   cardsCreate: { method: 'POST', path: '/api/cards' },
   cardsMove: { method: 'POST', path: '/api/cards/move' },
@@ -332,6 +346,7 @@ export const API_PATHS = {
   me: API_ROUTES.me.path,
   tenants: API_ROUTES.tenants.path,
   todos: API_ROUTES.todos.path,
+  tasks: API_ROUTES.tasks.path,
   cards: API_ROUTES.cards.path,
   cardsMove: API_ROUTES.cardsMove.path,
   members: API_ROUTES.members.path,

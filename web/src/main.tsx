@@ -30,6 +30,7 @@ import { StaffSettingsRoute } from './routes/settings-staff.js';
 import { SettingsRoute } from './routes/settings.js';
 import { TeamBoardRoute } from './routes/team-board.js';
 import { TodosRoute } from './routes/todos.js';
+import { TasksRoute } from './routes/tasks.js';
 import { ThemeModeProvider } from './theme-mode.js';
 
 /** Dev-only, lazy so the devtools chunk never reaches the production bundle. */
@@ -126,6 +127,12 @@ const settingsDomainsRoute = createRoute({
   component: DomainsRoute,
 });
 
+const tasksRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: 'tasks',
+  component: TasksRoute,
+});
+
 const router = createRouter({
   routeTree: rootRoute.addChildren([
     indexRoute,
@@ -135,6 +142,7 @@ const router = createRouter({
     resetPasswordRoute,
     appLayoutRoute.addChildren([
       appIndexRoute,
+      tasksRoute,
       boardRoute,
       teamBoardRoute,
       membersRoute,

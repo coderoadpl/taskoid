@@ -223,7 +223,7 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
        add:     ${n.pluralCamel}: API_ROUTES.${n.pluralCamel}.path,
 
 3. PORT — server/core/ports.ts
-   3a. anchor:  import type { Member, Membership, StaffRole, Tenant, TenantDomain, Todo } from '@taskoid/domain';
+   3a. anchor:  from '@taskoid/domain';      (the existing type import)
        add ${n.singularPascal} to the imported types.
    3b. anchor:  export interface TodoRepository {
        add above/below it:
@@ -278,9 +278,9 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
     is already written; it imports this table from ./schema.js.)
 
 6. COMPOSITION — server/app/composition.ts
-   6a. anchor:  createTodoRepository,        (the '#server/adapters/db/repositories.js' import)
+   6a. anchor:  createTodoRepository,        (the '#adapters/db/repositories.js' import)
        Instead import from the new module:
-         import { create${n.singularPascal}Repository } from '#server/adapters/db/${n.pluralKebab}-repository.js';
+         import { create${n.singularPascal}Repository } from '#adapters/db/${n.pluralKebab}-repository.js';
    6b. anchor:  TodoRepository,              (the '#core/index.js' type import)
        add:     ${n.singularPascal}Repository,
    6c. anchor:  todos: TodoRepository;       (interface AppDeps)
@@ -297,7 +297,7 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
    7c. anchor:  app.post(API_PATHS.todos, async (c) => {   (add after that handler)
        add:
          app.get(API_PATHS.${n.pluralCamel}, async (c) => {
-           const result = await list${n.pluralPascal}({ identity: c.get('identity') }, deps);
+           const result = await list${n.pluralPascal}(ctxOf(c.get('identity')), deps);
            return respond(result.ok ? ok({ ${n.pluralCamel}: result.value }) : result);
          });
 
@@ -307,7 +307,7 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
            if (!parsed.success) {
              return respond(err(validation('Invalid ${n.singularKebab} payload', parsed.error.flatten())));
            }
-           const result = await add${n.singularPascal}({ identity: c.get('identity') }, parsed.data, deps);
+           const result = await add${n.singularPascal}(ctxOf(c.get('identity')), parsed.data, deps);
            return respond(result.ok ? ok({ ${n.singularCamel}: result.value }) : result);
          });
 
@@ -315,7 +315,7 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
    8a. anchor:  todoListOutputSchema,        (the '@taskoid/contract' import)
        add:     ${n.pluralCamel}ListOutputSchema,
                 ${n.singularCamel}CreateOutputSchema,
-   8b. anchor:  import { err, internal, ok, type AppError, type NewTodo, type Result } from '@taskoid/domain';
+   8b. anchor:  type NewTodo,        (the '@taskoid/domain' import block)
        add New${n.singularPascal} to the imported types.
    8c. anchor:  addTodo: (input: NewTodo, signal?: AbortSignal) =>   (inside createApiClient)
        add two methods:
@@ -325,7 +325,7 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
            request(options, API_ROUTES.${n.pluralCamel}Create.method, API_ROUTES.${n.pluralCamel}Create.path, ${n.singularCamel}CreateOutputSchema, input, signal),
 
 9. CLIENT QUERIES — packages/client/src/queries.ts
-   9a. anchor:  import type { NewTodo } from '@taskoid/domain';
+   9a. anchor:  from '@taskoid/domain';      (the existing type import)
        add New${n.singularPascal} to the imported types.
    9b. anchor:  export const todosScopes = {
        add:
@@ -392,14 +392,15 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
 12. WEB ROUTE — web/src/main.tsx
     12a. anchor:  import { TodosRoute } from './routes/todos.js';
          add:     import { ${n.pluralPascal}Route } from './routes/${n.pluralKebab}.js';
-    12b. anchor:  const router = createRouter({ routeTree: rootRoute.addChildren([indexRoute, loginRoute]) });
-         add a route above it and register it:
+    12b. anchor:  const router = createRouter({
+         add a route above it:
            const ${n.pluralCamel}Route = createRoute({
-             getParentRoute: () => rootRoute,
-             path: '/${n.pluralKebab}',
+             getParentRoute: () => appLayoutRoute,
+             path: '${n.pluralKebab}',
              component: ${n.pluralPascal}Route,
            });
-         then extend addChildren([indexRoute, loginRoute, ${n.pluralCamel}Route]).
+         register ${n.pluralCamel}Route inside appLayoutRoute.addChildren([
+         beside appIndexRoute, so /app/${n.pluralKebab} inherits the authenticated layout.
 
 RUNG-1 CORE — ADR-0005 (the events-in / selectors-out seam is uniform, no opt-outs)
    The generated page (web/src/features/${n.pluralKebab}/${n.pluralPascal}Page.tsx)
@@ -410,7 +411,7 @@ RUNG-1 CORE — ADR-0005 (the events-in / selectors-out seam is uniform, no opt-
    \`${n.singularCamel}Selectors.list\` at this resource's \`actions.${n.pluralCamel}\`,
    and read through the core instead of api.ts. new:resource owns the server/data
    slice; new:island owns the client feature and its rung-1 seam. See
-   docs/decisions/0005-client-application-state.md.
+   docs/foundation/decisions/0005-client-application-state.md.
 
 Verify (write core tests before wiring the UI):
   pnpm run check && pnpm run smoke

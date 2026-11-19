@@ -19,6 +19,7 @@ import {
 } from '#core/index.js';
 
 import type { Db } from './client.js';
+import { createTaskRepository } from './tasks-repository.js';
 import { createCardRepository } from './cards-repository.js';
 import { createMemberRepository } from './members-repository.js';
 import {
@@ -267,6 +268,29 @@ describe('TenantRepository', () => {
       tenant: { id: fresh.id, slug: fresh.slug, name: fresh.name },
       staffRole: 'owner',
     });
+  });
+});
+
+describe('TaskRepository', () => {
+  it('round-trips task fields, orders by creation time and isolates tenants', async () => {
+    const repo = createTaskRepository(db);
+    const first = { ...todoA1, id: 'itest-task-a1', title: 'Alpha task first' };
+    const second = { ...todoA2, id: 'itest-task-a2', title: 'Alpha task second' };
+    const other = { ...todoB1, id: 'itest-task-b1', title: 'Beta task' };
+    await repo.create(second);
+    await repo.create(other);
+    await repo.create(first);
+    expect(await repo.listByTenant(tenantA.id)).toEqual([first, second]);
+    expect(await repo.listByTenant(tenantB.id)).toEqual([other]);
+    expect(await repo.listByTenant('absent-tenant')).toEqual([]);
+  });
+
+  it('rejects creation without a parent tenant', async () => {
+    await expect(createTaskRepository(db).create({
+      ...todoA1,
+      id: 'itest-task-orphan',
+      tenantId: 'absent-tenant',
+    })).rejects.toThrow();
   });
 });
 

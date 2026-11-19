@@ -16,6 +16,7 @@ import {
   staffRevokeInputSchema,
   tenantCreateInputSchema,
   todoCreateInputSchema,
+  taskCreateInputSchema,
 } from '@taskoid/contract';
 import {
   domainAddInputSchema,
@@ -34,6 +35,8 @@ import {
   addCard,
   addDomain,
   addTodo,
+  addTask,
+  listTasks,
   checkDomain,
   createTenant,
   ensureMember,
@@ -259,6 +262,21 @@ export const buildApp = (deps: AppDeps) => {
     }
     const result = await addTodo(ctxOf(c.get('identity')), parsed.data, deps);
     return respond(result.ok ? ok({ todo: result.value }) : result);
+  });
+
+  app.get(API_PATHS.tasks, async (c) => {
+    const result = await listTasks(ctxOf(c.get('identity')), deps);
+    return respond(result.ok ? ok({ tasks: result.value }) : result);
+  });
+
+  app.post(API_PATHS.tasks, async (c) => {
+    const body: unknown = await c.req.json().catch(() => null);
+    const parsed = taskCreateInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return respond(err(validation('Invalid task payload', parsed.error.flatten())));
+    }
+    const result = await addTask(ctxOf(c.get('identity')), parsed.data, deps);
+    return respond(result.ok ? ok({ task: result.value }) : result);
   });
 
   app.get(API_PATHS.cards, async (c) => {

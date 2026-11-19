@@ -82,6 +82,20 @@ export const members = pgTable(
   ],
 );
 
+export const tasks = pgTable(
+  'tasks',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [index('tasks_tenantId_idx').on(table.tenantId)],
+);
+
 export const todos = pgTable(
   'todos',
   {

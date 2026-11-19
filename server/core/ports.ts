@@ -1,9 +1,14 @@
-import type { BoardId, Card, Member, Membership, StaffMember, StaffRole, Tenant, TenantDomain, Todo } from '@taskoid/domain';
+import type { BoardId, Card, Member, Membership, StaffMember, StaffRole, Tenant, TenantDomain, Task, Todo } from '@taskoid/domain';
 
 /**
  * Ports: interfaces the core depends on, implemented in `adapters/`.
  * The core never knows which database, auth provider or platform sits behind them.
  */
+
+export interface TaskRepository {
+  listByTenant(tenantId: string): Promise<Task[]>;
+  create(task: Task): Promise<void>;
+}
 
 export interface TodoRepository {
   listByTenant(tenantId: string): Promise<Todo[]>;

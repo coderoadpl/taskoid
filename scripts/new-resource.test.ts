@@ -120,6 +120,7 @@ describe('generateResource', () => {
     const page = result.files.find((file) => file.path.endsWith('BlogPostsPage.tsx'))?.contents ?? '';
     expect(page).toContain('ADR-0005');
     expect(page).toContain('pnpm run new:island -- blog-post');
+    expect(page).toContain('docs/foundation/decisions/0005-client-application-state.md');
   });
 
   it('reconciles the two scaffolders: the checklist routes the rung-1 core through new:island', () => {
@@ -149,7 +150,7 @@ describe('generateResource', () => {
     expect(usecaseTest).toContain('scopes listing to the tenant');
     expect(usecaseTest).toContain('denies a tenant-less caller with forbidden');
     expect(usecaseTest).toContain('allows a tenant member to read and write');
-    expect(usecaseTest).toContain('member }, deps(repo)');
+    expect(usecaseTest).toContain("{ tenantCreationMode: 'open', identity: member }, deps(repo)");
     expect(usecaseTest).not.toContain('decide the member policy');
     expect(usecaseTest).toContain('it.todo(');
     expect(usecaseTest).toContain("rejects blank/oversized input with 'validation'");
@@ -184,6 +185,26 @@ describe('generateResource', () => {
     expect(checklist).toContain('AUTHORIZATION');
     expect(checklist).toContain("'gadget:read'");
     expect(checklist).toContain("'gadget:write'");
+  });
+
+  it('uses workspace adapter imports and the authenticated web layout', () => {
+    const { checklist } = generateResource({
+      name: 'workspace-note',
+      outDir: sandbox,
+      repoRoot: sandbox,
+      dryRun: true,
+    });
+    expect(checklist).toContain("from '#adapters/db/workspace-notes-repository.js'");
+    expect(checklist).toContain("listWorkspaceNotes(ctxOf(c.get('identity')), deps)");
+    expect(checklist).toContain("addWorkspaceNote(ctxOf(c.get('identity')), parsed.data, deps)");
+    expect(checklist).not.toContain('#server/');
+    expect(checklist).toContain('getParentRoute: () => appLayoutRoute');
+    expect(checklist).toContain('appLayoutRoute.addChildren([');
+    expect(checklist).toContain('/app/workspace-notes');
+    expect(checklist).toContain('docs/foundation/decisions/0005-client-application-state.md');
+    const webMain = readFileSync(join(demoRoot, 'web/src/main.tsx'), 'utf8');
+    expect(webMain).toContain('const router = createRouter({');
+    expect(webMain).toContain('appLayoutRoute.addChildren([');
   });
 
   it('does not write files in dry-run mode', () => {

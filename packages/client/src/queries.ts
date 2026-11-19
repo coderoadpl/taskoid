@@ -18,7 +18,7 @@ import type {
   StaffRevokeInput,
   TenantCreateInput,
 } from '@taskoid/contract';
-import type { BoardId, CardMove, NewCard, NewTodo } from '@taskoid/domain';
+import type { BoardId, CardMove, NewCard, NewTodo, NewTask } from '@taskoid/domain';
 
 import type {
   AuthClientPort,
@@ -102,6 +102,11 @@ export const tenantsScopes = {
 /** Invalidation filters (constructed here, never inline in apps/web). */
 export const tenantsInvalidates = () => ({ queryKey: tenantsScopes.all() });
 export const meInvalidates = () => ({ queryKey: meScopes.all() });
+
+export const tasksScopes = {
+  all: () => ['tasks'] as const,
+  lists: () => ['tasks', 'list'] as const,
+};
 
 export const todosScopes = {
   all: () => ['todos'] as const,
@@ -199,6 +204,20 @@ export const addTodoMutation = (api: ApiClient) =>
 
 /** The invalidation filter `addTodoMutation` applies after it settles. */
 export const addTodoInvalidates = () => ({ queryKey: todosScopes.lists() });
+
+export const tasksQuery = (api: ApiClient) =>
+  defineQuery({
+    queryKey: tasksScopes.lists(),
+    call: ({ signal }) => api.listTasks(signal),
+  });
+
+export const addTaskMutation = (api: ApiClient) =>
+  defineMutation({
+    mutationKey: [...tasksScopes.all(), 'create'],
+    call: (input: NewTask) => api.addTask(input),
+  });
+
+export const addTaskInvalidates = () => ({ queryKey: tasksScopes.lists() });
 
 export const cardsQuery = (api: ApiClient, board: BoardId = 'personal') =>
   defineQuery({
