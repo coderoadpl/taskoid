@@ -4,7 +4,8 @@ Product contract: [`docs/PRD.md`](docs/PRD.md). Taskoid is a fork of the agentpr
 foundation ([`FOUNDATION.md`](FOUNDATION.md) records the fork and the foundation-owned
 paths). Architecture spec: `docs/foundation/prd-agentproofarch-foundation.md` (see also
 `docs/foundation/architecture.md`) (§3 is normative); PRD §11.2 lists where Taskoid
-diverges from it.
+diverges from it, and [`docs/decisions/`](docs/decisions/README.md) holds one ADR per
+divergence, naming the foundation rule it amends.
 
 ## The two gates
 

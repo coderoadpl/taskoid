@@ -43,7 +43,7 @@ live in `docs/foundation/decisions/`.
 
 The portable artifact (research 09 "How a new APP graduates"), at its Taskoid
 location. Change these only to apply an upstream fix or a recorded Taskoid
-divergence (PRD §11.2, Taskoid ADRs), and say which in the commit.
+divergence (PRD §11.2, [Taskoid ADRs](docs/decisions/README.md)), and say which in the commit.
 
 - `eslint.config.js` and `eslint-plugin-agentproofarch/`
 - `.dependency-cruiser.cjs`
