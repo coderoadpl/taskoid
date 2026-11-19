@@ -4,15 +4,8 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-/**
- * Behavioral probe for the license boundary (PRD §11.1, US-002): an Apache-2.0
- * package under packages/ never imports the AGPL server, whether by relative
- * path or by package name, and both enforcers (ESLint boundaries and
- * dependency-cruiser) must reject it independently. Fixtures are planted inside
- * every Apache package under a per-run token dir and always removed; the prefix
- * differs from gates.test.ts's so the two probes, which share packages/domain/src
- * and run in parallel, never sweep each other's fixtures.
- */
+// The fixture prefix differs from gates.test.ts's: both probes plant into
+// packages/domain/src in parallel and would otherwise sweep each other's files.
 
 const demoRoot = join(import.meta.dirname, '..');
 const require = createRequire(import.meta.url);

@@ -14,13 +14,8 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-/**
- * Behavioral probe for US-002's license gate: `pnpm run license-check` must go
- * red when an Apache-2.0 package gains a copyleft dependency, directly or
- * transitively. Each run copies the real packages/client manifest and links its
- * real installed closure into a scratch workspace, then plants the offending
- * packages there, so the real tree and lockfile are never touched.
- */
+// Plants into a scratch workspace linked to the real installed closure, so the
+// real tree and lockfile are never touched.
 
 const demoRoot = join(import.meta.dirname, '..');
 const realClient = join(demoRoot, 'packages', 'client');
