@@ -4,6 +4,8 @@ import {
   nextSteps,
   nextVersion,
   releaseBumpArgument,
+  VERSIONED_MANIFESTS,
+  versionDrift,
   withReleaseHeading,
   withVersion,
 } from './release-plan.js';
@@ -63,5 +65,29 @@ describe('release plan', () => {
   it('sends every bump to the doc-lint-checked version tokens', () => {
     expect(nextSteps('2.0.1')).toContain('release-version tokens to 2.0.1');
     expect(nextSteps('2.0.0')).toContain('pnpm run doc-lint names every page');
+  });
+
+  it('versions the root and the CLI manifest together', () => {
+    expect(VERSIONED_MANIFESTS).toEqual(['package.json', 'packages/cli/package.json']);
+  });
+
+  it('accepts manifests that all declare the release version', () => {
+    expect(
+      versionDrift('1.2.3', [
+        { path: 'package.json', version: '1.2.3' },
+        { path: 'packages/cli/package.json', version: '1.2.3' },
+      ]),
+    ).toEqual([]);
+  });
+
+  it('names every manifest that drifted from or omits the release version', () => {
+    const problems = versionDrift('1.2.3', [
+      { path: 'package.json', version: '1.2.3' },
+      { path: 'packages/cli/package.json', version: '1.2.2' },
+      { path: 'packages/other/package.json', version: undefined },
+    ]);
+    expect(problems).toHaveLength(2);
+    expect(problems[0]).toMatch(/packages\/cli\/package\.json declares 1\.2\.2 but the release is 1\.2\.3/);
+    expect(problems[1]).toMatch(/packages\/other\/package\.json declares no version/);
   });
 });

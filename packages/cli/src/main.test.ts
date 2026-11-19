@@ -13,7 +13,7 @@ import {
 import type { ApiClientOptions } from '@taskoid/client';
 import { appError, err, ok, type AppError, type Result } from '@taskoid/domain';
 
-import pkg from '../../../package.json' with { type: 'json' };
+import pkg from '../package.json' with { type: 'json' };
 
 import type {
   CliConfig,

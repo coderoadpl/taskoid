@@ -10,6 +10,7 @@ import { observabilityEnvSchema, serverEnvSchema } from '../server/core/config.j
 import { lintAdrs } from './adr-lint.js';
 import { lintLinks } from './link-lint.js';
 import { lintMigrations } from './migration-lint.js';
+import { VERSIONED_MANIFESTS, versionDrift } from './release-plan.js';
 
 /**
  * Doc-lint: keeps docs and enforcer configuration honest in both directions
@@ -325,6 +326,18 @@ const appVersion = z
   .object({ version: z.string() })
   .parse(JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'))).version;
 
+const versionedManifestSchema = z.object({ version: z.string().optional() });
+problems.push(
+  ...versionDrift(
+    appVersion,
+    VERSIONED_MANIFESTS.map((path) => ({
+      path,
+      version: versionedManifestSchema.parse(JSON.parse(readFileSync(join(repoRoot, path), 'utf8')))
+        .version,
+    })),
+  ),
+);
+
 const VERSION_REGION_SYNTAXES: readonly RegExp[] = [
   /<!--release-version-->([\s\S]*?)<!--\/release-version-->/g,
   /\{\/\*release-version\*\/\}([\s\S]*?)\{\/\*\/release-version\*\/\}/g,
@@ -451,7 +464,7 @@ if (problems.length > 0) {
 const summary =
   `doc-lint: OK — ${DOC_PROMISED_ENFORCERS.length} promised enforcer(s) present, ` +
   `${ruleFiles.length} custom rule(s) documented, ${countTokensSeen} count token(s) verified, ` +
-  `${versionClaimsSeen} release-version claim(s) at ${appVersion}, ` +
+  `${versionClaimsSeen} release-version claim(s) and ${VERSIONED_MANIFESTS.length} manifest(s) at ${appVersion}, ` +
   `${declaredEnvKeys.size} env key(s) in .env.example, ` +
   `${trackedMarkdown.length} tracked .md file(s) clean of dead links and leaked delimiters, ` +
   `Taskoid ADRs state Status and Amends, migration sequence + journal consistent.`;

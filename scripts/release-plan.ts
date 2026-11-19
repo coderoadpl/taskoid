@@ -25,6 +25,21 @@ export const withVersion = (manifestText: string, next: string): string => {
   return manifestText.replace(pattern, `$1${next}$3`);
 };
 
+export const VERSIONED_MANIFESTS: readonly string[] = ['package.json', 'packages/cli/package.json'];
+
+export const versionDrift = (
+  releaseVersion: string,
+  manifests: ReadonlyArray<{ readonly path: string; readonly version: string | undefined }>,
+): string[] =>
+  manifests.flatMap(({ path, version }) =>
+    version === releaseVersion
+      ? []
+      : [
+          `[version] ${path} declares ${version ?? 'no version'} but the release is ${releaseVersion} — ` +
+            `set it to ${releaseVersion} (pnpm run release bumps every versioned manifest).`,
+        ],
+  );
+
 export const withReleaseHeading = (
   changelogText: string,
   version: string,

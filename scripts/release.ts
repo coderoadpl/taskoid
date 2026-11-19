@@ -7,6 +7,7 @@ import {
   nextSteps,
   nextVersion,
   releaseBumpArgument,
+  VERSIONED_MANIFESTS,
   withReleaseHeading,
   withVersion,
 } from './release-plan.js';
@@ -31,7 +32,10 @@ const manifestText = readFileSync(manifestPath, 'utf8');
 const manifest = z.object({ version: z.string() }).parse(JSON.parse(manifestText));
 const next = nextVersion(manifest.version, parsed.data);
 
-writeFileSync(manifestPath, withVersion(manifestText, next));
+for (const rel of VERSIONED_MANIFESTS) {
+  const path = resolve(repoDir, rel);
+  writeFileSync(path, withVersion(readFileSync(path, 'utf8'), next));
+}
 
 const changelogText = readFileSync(changelogPath, 'utf8');
 const isoDate = new Date().toISOString().slice(0, 10);

@@ -155,8 +155,10 @@ taxonomy (`validation`=2, `unauthorized`=3, `forbidden`=4, `not_found`=5,
 `conflict`=6, `tenant_not_found`=7, `internal`=10).
 
 Release preparation runs `pnpm run release -- <major|minor|patch>` on a
-`release/vX.Y.Z` branch; it bumps the manifest and inserts the changelog marker
-without committing, tagging or pushing.
+`release/vX.Y.Z` branch; it bumps the root and `packages/cli` manifests together
+and inserts the changelog marker without committing, tagging or pushing. The
+CLI reports its own manifest's version, and `doc-lint` fails when the two
+manifests disagree.
 
 ## The two gates
 
@@ -169,7 +171,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   dependency-cruiser, `license-check` (every Apache package under `packages/`
   declares Apache-2.0, carries its text, and pulls in only allow-listed licenses
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
-  counts, release-version regions, env schema ↔ `.env.example`, dead links) and
+  counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
   **<!--count:test-files-->115<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate.

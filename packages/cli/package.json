@@ -1,5 +1,6 @@
 {
   "name": "@taskoid/cli",
+  "version": "0.1.0",
   "description": "The taskoid command-line client",
   "private": true,
   "license": "Apache-2.0",
