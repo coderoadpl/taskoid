@@ -28,7 +28,7 @@ normative). This file is the one-screen distillation for anyone editing
 ## What may import it
 
 - Only `server/` itself and the Vercel platform entry `../api/index.ts`. The
-  Apache packages and `web/` never import it (`apache-packages-never-import-agpl`,
+  Apache packages and `web/` never import it (`apache-packages-never-import-agpl`, which bans every local path outside `packages/`,
   `web-never-server-side`).
 - `app/composition.ts` is the only place a server adapter is instantiated;
   `adapters/db/migrate.ts` and `adapters/db/seed.ts` read

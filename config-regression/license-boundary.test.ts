@@ -17,7 +17,7 @@ const probeDir = (pkg: string) => join('packages', pkg, 'src', token);
 
 interface Fixture {
   readonly pkg: string;
-  readonly via: 'path' | 'name';
+  readonly target: string;
   readonly rel: string;
   readonly content: string;
 }
@@ -25,15 +25,28 @@ interface Fixture {
 const fixtures: Fixture[] = APACHE_PACKAGES.flatMap((pkg) => [
   {
     pkg,
-    via: 'path',
+    target: 'server/ by path',
     rel: join(probeDir(pkg), 'server-path-probe.ts'),
     content: "import '../../../../server/core/ports.js';\n",
   },
   {
     pkg,
-    via: 'name',
+    target: 'server/ by name',
     rel: join(probeDir(pkg), 'server-name-probe.ts'),
     content: "import '@taskoid/server/core/ports.js';\n",
+  },
+  {
+    pkg,
+    target: 'the AGPL scripts/',
+    rel: join(probeDir(pkg), 'scripts-path-probe.ts'),
+    content: "import '../../../../scripts/license-policy.js';\n",
+  },
+  {
+    pkg,
+    target: 'the AGPL root package.json',
+    rel: join(probeDir(pkg), 'root-manifest-probe.ts'),
+    content:
+      "import manifest from '../../../../package.json' with { type: 'json' };\n\nexport const version = manifest.version;\n",
   },
 ]);
 
@@ -97,9 +110,9 @@ afterAll(() => {
   sweep();
 });
 
-const BOUNDARY_RULES = ['boundaries/element-types', 'boundaries/external'];
+const BOUNDARY_RULES = ['boundaries/element-types', 'boundaries/external', 'boundaries/no-unknown'];
 
-describe.each(fixtures)('packages/$pkg importing server/ by $via', (fixture) => {
+describe.each(fixtures)('packages/$pkg importing $target', (fixture) => {
   it('ESLint rejects it with a boundaries error', () => {
     const rules = eslintRules.get(join(demoRoot, fixture.rel)) ?? [];
     expect(rules.some((rule) => BOUNDARY_RULES.includes(rule))).toBe(true);
@@ -121,4 +134,13 @@ describe('the license-boundary rules stay configured as errors', () => {
     expect(byName.get('apache-packages-never-import-agpl')).toBe('error');
     expect(byName.get('not-to-unresolvable')).toBe('error');
   });
+});
+
+describe('AGPL paths outside server/ and web/', () => {
+  it.each(fixtures.filter((fixture) => !fixture.target.startsWith('server/')))(
+    'ESLint rejects packages/$pkg importing $target as an unknown element',
+    (fixture) => {
+      expect(eslintRules.get(join(demoRoot, fixture.rel))).toContain('boundaries/no-unknown');
+    },
+  );
 });

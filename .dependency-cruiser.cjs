@@ -54,9 +54,13 @@ module.exports = {
       name: 'apache-packages-never-import-agpl',
       severity: 'error',
       comment:
-        'The license boundary is the package boundary (PRD §11.1, §13.1): an Apache-2.0 package under packages/ never imports the AGPL server or web, by path or by package name.',
+        'The license boundary is the package boundary (PRD §11.1, §13.1): an Apache-2.0 package under packages/ imports only packages/ and installed npm modules. Every other local path is AGPL (server/, web/, the root and its scripts, configs and manifest), so it is banned by path, and an unresolved bare name (an undeclared @taskoid/server or @taskoid/web) fails closed.',
       from: { path: '^packages/' },
-      to: { path: '^(server|web)/|^@taskoid/(server|web)(/|$)' },
+      to: {
+        path: '^(?!packages/)',
+        pathNot: '(^|/)node_modules/',
+        dependencyTypesNot: ['core'],
+      },
     },
     // `adapters/domain-provisioning` below is reserved for US-009 (DomainPort);
     // the directory does not exist yet — the ban is pre-wired so it holds from

@@ -28,8 +28,10 @@ separately licensed package with its own `LICENSE` and `package.json`.
 - `auth-client` → `client` + `contract` + `domain`, plus the Better Auth client
   SDK (the only package here that may name it).
 - `cli` → `client` + `contract` + `domain` + `auth-client`.
-- Never `server/` or `web/`, by path or by package name: the license boundary
-  is the package boundary. Never `hono`, `react`, `drizzle`, `pg`,
+- Nothing outside `packages/` except installed npm modules: `server/`, `web/`
+  and every root path (`scripts/`, `e2e/`, `ops/`, root configs, the root
+  `package.json`) are AGPL, so they are banned by path and by package name —
+  the license boundary is the package boundary. Never `hono`, `react`, `drizzle`, `pg`,
   `@vercel/*`, `@neondatabase/*`.
 - A new production dependency must keep the package's whole dependency closure
   on the license allow-list (`pnpm run license-check`; the list lives in

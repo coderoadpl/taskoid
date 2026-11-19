@@ -91,6 +91,11 @@ const DOC_PROMISED_ENFORCERS: readonly Enforcer[] = [
     config: 'depcruise',
     doc: 'docs/decisions/0010-license-split-workspace.md §Enforcement',
   },
+  {
+    id: 'boundaries/no-unknown',
+    config: 'eslint',
+    doc: 'docs/decisions/0010-license-split-workspace.md §Enforcement',
+  },
 ];
 
 interface DocFile {

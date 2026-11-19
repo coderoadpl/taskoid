@@ -106,7 +106,8 @@ Per-package one-screen summaries live beside the code — [`packages/CLAUDE.md`]
   `DB_DRIVER`/`DATABASE_URL`/`VERCEL` itself as a sanctioned composition point
   outside the server root.
 - Nothing imports `server/` except `server/` (and its Vercel platform entry
-  `api/index.ts`); an Apache package never imports `server/` or `web/`.
+  `api/index.ts`); an Apache package imports nothing outside `packages/` but
+  npm modules (`server/`, `web/` and every root path are AGPL).
   `web` and `packages/cli` import `@taskoid/client` (+ `@taskoid/auth-client`).
 - `@vercel/*` / `@neondatabase/*` only inside `server/adapters/` (and the
   platform entry `api/index.ts`).

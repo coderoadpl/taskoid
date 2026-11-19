@@ -157,13 +157,15 @@ a divergence but a fork of the architecture; it needs an owner decision.
     and a `server-other` catch-all so no server file is ever unclassified;
     server adapters may no longer import `core-client` (they never did after
     the move); a `boundaries/external` ban on `@taskoid/server` / `@taskoid/web`
-    for Apache and web elements; `CLIENT_CONSTRUCTION_BANS`, `VI_MOCK_BAN` and
+    for Apache and web elements; `boundaries/no-unknown` for `packages/**`, so
+    an import of an unclassified AGPL root file is an error; `CLIENT_CONSTRUCTION_BANS`, `VI_MOCK_BAN` and
     the `AUTH_API_LITERAL_BAN` carve-out follow the new names.
   - `eslint-plugin-agentproofarch/rules/query-descriptors-only.js` accepts
     `@taskoid/client` (was `#core/client/`) and the `web/src/...` paths.
   - `.dependency-cruiser.cjs`: rules ported path for path, with trailing `/`
     anchors (`^packages/cli` would otherwise match `packages/client`); new
-    `apache-packages-never-import-agpl`, `auth-client-never-imports-apps` and
+    `apache-packages-never-import-agpl` (an Apache package imports no local
+    path outside `packages/`), `auth-client-never-imports-apps` and
     `not-to-unresolvable`; `enhancedResolveOptions` now resolves package
     `exports` (upstream disables them), which made `better-auth/api` in
     `server/app/auth-network.test.ts` visible to

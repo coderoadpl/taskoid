@@ -528,6 +528,15 @@ export default tseslint.config(
     },
   },
   {
+    // An Apache package may import only other packages/ elements and npm
+    // modules; every unclassified local file (scripts/, e2e/, the root
+    // manifest) is AGPL, so an import of it is a license-boundary breach.
+    files: ['packages/**/*.{ts,tsx}'],
+    rules: {
+      'boundaries/no-unknown': 'error',
+    },
+  },
+  {
     files: ['server/adapters/auth/**/*.{ts,tsx}', 'packages/auth-client/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-syntax': ['error', AS_BAN],
