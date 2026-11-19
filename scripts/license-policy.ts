@@ -12,11 +12,17 @@ export const ALLOWED_LICENSES: ReadonlySet<string> = new Set([
   'Zlib',
 ]);
 
+export const ALLOWED_LICENSE_EXCEPTIONS: ReadonlySet<string> = new Set(['LLVM-exception']);
+
 const tokenize = (expression: string): string[] => expression.match(/\(|\)|[^\s()]+/g) ?? [];
 
 const OPERATORS = new Set(['AND', 'OR', 'WITH', '(', ')']);
 
-const evaluate = (tokens: readonly string[], allowed: ReadonlySet<string>): boolean | null => {
+const evaluate = (
+  tokens: readonly string[],
+  allowed: ReadonlySet<string>,
+  allowedExceptions: ReadonlySet<string>,
+): boolean | null => {
   let position = 0;
   const peek = (): string | undefined => tokens[position];
 
@@ -36,6 +42,7 @@ const evaluate = (tokens: readonly string[], allowed: ReadonlySet<string>): bool
       const exception = peek();
       if (exception === undefined || OPERATORS.has(exception.toUpperCase())) return null;
       position += 1;
+      return allowed.has(token) && allowedExceptions.has(exception);
     }
     return allowed.has(token);
   };
@@ -67,10 +74,11 @@ const evaluate = (tokens: readonly string[], allowed: ReadonlySet<string>): bool
 export const isLicenseAllowed = (
   expression: string,
   allowed: ReadonlySet<string> = ALLOWED_LICENSES,
+  allowedExceptions: ReadonlySet<string> = ALLOWED_LICENSE_EXCEPTIONS,
 ): boolean => {
   const tokens = tokenize(expression);
   if (tokens.length === 0) return false;
-  return evaluate(tokens, allowed) === true;
+  return evaluate(tokens, allowed, allowedExceptions) === true;
 };
 
 export interface PackageManifest {

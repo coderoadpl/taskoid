@@ -36,7 +36,9 @@ The license boundary must be mechanical, not a review habit: dependencies flow
    its own `package.json` keeps the `#core/*` and `#adapters/*` subpath imports.
 3. The Better Auth client adapter moved into the Apache `packages/auth-client`,
    so neither the CLI nor the web app imports `server/`.
-4. An Apache package's whole dependency closure must be on a license allow-list.
+4. An Apache package's whole dependency closure must be on a license allow-list;
+   an SPDX `WITH` exception passes only when both the license and the exception
+   are allow-listed (fail-closed).
 5. Contributions use DCO, not a CLA (Q15 ★A): hosted runs the same AGPL code, so
    relicensing rights are not needed.
 6. `packages/mcp`, `packages/fixtures`, `apple/` and `relay/` join the workspace

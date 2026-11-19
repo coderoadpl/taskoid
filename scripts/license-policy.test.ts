@@ -38,9 +38,26 @@ describe('isLicenseAllowed', () => {
     expect(isLicenseAllowed('(MIT OR GPL-3.0-only) AND LGPL-3.0-only')).toBe(false);
   });
 
-  it('judges a license with an exception by the license itself', () => {
+  it('allows an allowed license with an allow-listed exception', () => {
     expect(isLicenseAllowed('Apache-2.0 WITH LLVM-exception')).toBe(true);
-    expect(isLicenseAllowed('GPL-2.0-only WITH Classpath-exception-2.0')).toBe(false);
+    expect(isLicenseAllowed('(Apache-2.0 WITH LLVM-exception) OR GPL-3.0-only')).toBe(true);
+  });
+
+  it.each([
+    'MIT WITH Commons-Clause',
+    'Apache-2.0 WITH Commons-Clause-1.0',
+    'MIT WITH anything-at-all',
+    'Apache-2.0 WITH llvm-exception',
+    'Apache-2.0 WITH LLVM-exception AND MIT WITH Commons-Clause',
+    'GPL-2.0-only WITH Classpath-exception-2.0',
+    'GPL-2.0-only WITH LLVM-exception',
+  ])('fails closed on the exception expression %s', (license) => {
+    expect(isLicenseAllowed(license)).toBe(false);
+  });
+
+  it('judges exceptions against the allow-list it is given', () => {
+    expect(isLicenseAllowed('MIT WITH Custom-exception', new Set(['MIT']), new Set(['Custom-exception']))).toBe(true);
+    expect(isLicenseAllowed('MIT WITH LLVM-exception', new Set(['MIT']), new Set())).toBe(false);
   });
 
   it.each(['(MIT', 'MIT)', 'MIT OR', 'AND MIT', 'MIT WITH', 'MIT WITH OR', '()'])(
