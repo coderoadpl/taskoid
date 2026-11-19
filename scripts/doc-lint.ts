@@ -7,6 +7,7 @@ import { z } from 'zod';
 
 import { observabilityEnvSchema, serverEnvSchema } from '../server/core/config.js';
 
+import { lintAdrs } from './adr-lint.js';
 import { lintLinks } from './link-lint.js';
 import { lintMigrations } from './migration-lint.js';
 
@@ -78,6 +79,16 @@ const DOC_PROMISED_ENFORCERS: readonly Enforcer[] = [
     id: 'web-layouts-are-structure-only',
     config: 'depcruise',
     doc: 'architecture.md §Frontend',
+  },
+  {
+    id: 'apache-packages-never-import-agpl',
+    config: 'depcruise',
+    doc: 'docs/decisions/0010-license-split-workspace.md §Enforcement',
+  },
+  {
+    id: 'auth-client-never-imports-apps',
+    config: 'depcruise',
+    doc: 'docs/decisions/0010-license-split-workspace.md §Enforcement',
   },
 ];
 
@@ -419,6 +430,14 @@ for (const key of declaredEnvKeys) {
 // ── Dead-link check: every tracked `.md`. ──────────────────────────────────
 problems.push(...lintLinks({ repoRoot, files: trackedMarkdown, generated: new Set() }));
 
+problems.push(
+  ...lintAdrs({
+    repoRoot,
+    decisionsDir: join('docs', 'decisions'),
+    foundationDir: join('docs', 'foundation'),
+  }),
+);
+
 // ── Migration sequence: gapless, duplicate-free prefixes matching the journal. ─
 const migrationProblems = lintMigrations(join(repoRoot, 'server', 'drizzle'));
 problems.push(...migrationProblems);
@@ -435,5 +454,5 @@ const summary =
   `${versionClaimsSeen} release-version claim(s) at ${appVersion}, ` +
   `${declaredEnvKeys.size} env key(s) in .env.example, ` +
   `${trackedMarkdown.length} tracked .md file(s) clean of dead links and leaked delimiters, ` +
-  `migration sequence + journal consistent.`;
+  `Taskoid ADRs state Status and Amends, migration sequence + journal consistent.`;
 process.stdout.write(`${summary}\n`);

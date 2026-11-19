@@ -171,7 +171,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
-  **<!--count:test-files-->111<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->112<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate.
 - **`smoke`** recreates an isolated `taskoid_smoke` database, boots the
   real server (`entry.node.ts`) and drives health → sign-in → todos →
@@ -188,7 +188,7 @@ pnpm run test:integration   # repositories, against a real Postgres
 pnpm run e2e                # real Chromium over the real stack
 ```
 
-<!--count:config-regression-->63<!--/count--> config-regression probes guard the
+<!--count:config-regression-->78<!--/count--> config-regression probes guard the
 boundary (the license boundary between `packages/` and `server/` included), license allow-list, island-core and migration rules — most feed a violating fixture and
 assert the gate still goes red
 ([ADR-0004](foundation/decisions/0004-no-exceptions-enforcement.md)).

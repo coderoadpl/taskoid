@@ -1,0 +1,28 @@
+# Taskoid decisions
+
+Taskoid's own ADR series. Each ADR records one divergence from the agentproofarch
+foundation listed in [PRD §11.2](../PRD.md), names the foundation rule it amends
+with a link into [docs/foundation/](../foundation/architecture.md), and says which
+enforcer changes in which milestone. The foundation's ADR-0001..0014 are a
+separate series in [docs/foundation/decisions/](../foundation/decisions/0004-no-exceptions-enforcement.md).
+
+`pnpm run doc-lint` requires every file here to carry a `Status:` line, an
+`Amends:` line whose links resolve into `docs/foundation/`, and an entry in
+this index.
+
+| Divergence | ADR | Amends | Enforcement lands |
+|---|---|---|---|
+| D1 | [0001 OpenAPI 3.1 generated from the contract registry](0001-openapi-generated-contract.md) | contract = TS registry only | M1 |
+| D2 | [0002 One sanctioned Server-Sent Events stream](0002-sse-live-updates.md) | no realtime; `EventSource` banned | M2 |
+| D3 | [0003 Offline outboxes for native apps and hooks](0003-offline-outboxes.md) | client state dies on reload | M3, M6 |
+| D4 | [0004 Domain-owned scoped personal access tokens](0004-scoped-api-tokens.md) | session token only; no env token (ADR-0012) | M4 |
+| D5 | [0005 Soft delete and an append-only audit log](0005-soft-delete-and-audit-log.md) | hard delete default; no audit trail | M1 |
+| D6 | [0006 Idempotency-Key on every write](0006-idempotency-keys.md) | natural-key idempotency only | M1 |
+| D7 | [0007 Fractional rank keys](0007-fractional-rank-ordering.md) | contiguous integer positions | M1 |
+| D8 | [0008 Polish and English UI and parsing](0008-polish-and-english-i18n.md) | no i18n; slug drops diacritics | M1, M2 |
+| D9 | [0009 REST verbs with intent sub-resources](0009-rest-verbs-and-intent-sub-resources.md) | `POST` verb subpaths; unprefixed `/api` | M1 |
+| D10 | [0010 License-split pnpm workspace](0010-license-split-workspace.md) | single package; no workspaces | M0 (enforced now) |
+| D11 | [0011 StoragePort and JobsPort built, Docker-first](0011-storage-and-jobs-ports.md) | both ports deferred | M1, M3 |
+| D12 | [0012 Docker primary; Vercel only for the demo](0012-docker-primary-target.md) | Vercel default, Docker escape hatch | M0 (US-005), M2 |
+| D13 | [0013 RFC 9457 problem details](0013-rfc-9457-problem-details.md) | `{ok:false,error}` envelope | M1 |
+| D14 | [0014 Better Auth + oidc-provider + Taskoid PATs](0014-oauth-authorization-server-and-pats.md) | Better Auth is the only auth component | M4 |

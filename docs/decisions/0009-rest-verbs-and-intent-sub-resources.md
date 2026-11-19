@@ -1,0 +1,58 @@
+# ADR-0009: REST verbs with intent sub-resources under `/api/v1` (D9)
+
+Status: Accepted 2026-11-18, M0
+
+Amends: the foundation's route shape — reads are `GET`, writes are `POST` to
+verb-ish subpaths (`/api/cards/move`, `/api/members/update`) under an
+unprefixed `/api/*` — as described by the CQRS partition in
+[server-state.md §Descriptors](../foundation/server-state.md#descriptors) and
+the "unprefixed `/api/*` is v1" rule in
+[architecture.md §API versioning and contract evolution](../foundation/architecture.md#api-versioning-and-contract-evolution).
+
+Divergence: D9 of [PRD §11.2](../PRD.md)
+
+## Context and why
+
+The foundation's `POST /api/<resource>/<verb>` style works for consumers
+compiled from the same registry. Taskoid publishes an OpenAPI document
+(ADR-0001) for consumers that are not: the generated Swift client, third-party
+agents and MCP clients. For them, resource paths with HTTP verbs carry meaning
+the document can describe: `PATCH` merges fields, `DELETE` soft-deletes
+(ADR-0005), `If-Match` and `Idempotency-Key` (ADR-0006) apply per verb.
+
+Some operations are not field edits. Completion is one transition (P4), and
+approving a Plan is a decision with its own authorization. Those stay explicit
+intents rather than hidden `PATCH` side effects.
+
+Native and third-party clients are external consumers from day one, which is the
+foundation's own trigger for URL versioning (ADR-0014 of the foundation; PRD
+§8.1 rule 1).
+
+## Decision
+
+1. The base path is `/api/v1`. v1 is additive-only; a breaking change ships as
+   `/api/v2` alongside v1 with at least 12 months of overlap and `Deprecation`/
+   `Sunset` headers (NFR-31).
+2. Resources are plural nouns with `camelCase` JSON; the methods are `GET`,
+   `POST`, `PATCH`, `PUT` and `DELETE`.
+3. A non-CRUD intent is a `POST` to a sub-resource from a closed list
+   (`/tasks/{id}/complete`, `/reopen`, `/cancel`, `/restore`,
+   `/projects/{id}/archive`, `/plans/{id}/decide`, …), as listed in PRD §8.2.
+4. The CQRS partition stays: `GET` is a query; every other method is a command.
+   The read/write brand the foundation derives from the HTTP method keeps
+   working, because `PATCH`, `PUT` and `DELETE` are all writes.
+
+## Consequences
+
+- The demo routes (`/api/todos`, `/api/cards/move`, …) stay unprefixed in the
+  foundation style until the demo aggregates are removed; new Taskoid routes
+  exist only under `/api/v1`.
+- The CLI keeps verb-shaped commands (`taskoid task complete`); only the HTTP
+  surface changes.
+
+## Enforcement
+
+| Milestone | Enforcer |
+|---|---|
+| M0 | Nothing changes: no `/api/v1` route exists yet. |
+| M1 (US-006, US-011) | A contract-registry test: every v1 path matches `/api/v1/<plural>[/{id}[/<sub-resource>]]`, uses one of the five methods, and a `POST` to a sub-resource names an intent from the closed list. The client read/write tags must match the methods. The OpenAPI drift check (ADR-0001) makes every shape change visible. |

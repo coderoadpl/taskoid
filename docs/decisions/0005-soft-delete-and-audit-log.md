@@ -1,0 +1,65 @@
+# ADR-0005: Soft delete for listed aggregates and an append-only audit log (D5)
+
+Status: Accepted 2026-11-18, M0
+
+Amends: the foundation rules "Hard delete is the default" and "OUT OF SCOPE —
+audit trail" —
+[architecture.md §Data lifecycle](../foundation/architecture.md#data-lifecycle).
+
+Divergence: D5 of [PRD §11.2](../PRD.md) · Relies on: Q12 ★A
+
+## Context and why
+
+The foundation keeps the soft-deleting surface tiny because every query must
+remember `deleted_at IS NULL`, and it defers an audit trail until a compliance
+or contractual requirement appears. Taskoid's requirement is the product
+itself. "Agent-proof" (PRD §1.3) means a misbehaving agent cannot cause damage
+the human cannot see and undo:
+
+- pain 14 in [R00](../research/00-owner-pain-points.md): changes and deletions
+  by agents with no trace of who did them;
+- P2: every write is attributed to an actor, and for agents to a token, host and
+  session;
+- the UI offers Undo for 10 s, the audit log offers revert for 7 days, and
+  approved Plans offer "Undo all" (Q12 ★A routes destructive agent operations
+  through Plans).
+
+architecture.md itself says that a real audit need is "a new aggregate with its
+own retention, not a telemetry setting", and that soft delete is legitimate for
+an aggregate with a real trash requirement. Taskoid takes both doors the
+foundation leaves open; what differs is the size of the surface.
+
+## Decision
+
+1. Six aggregates are soft-deleted: tasks, projects, comments, attachments,
+   views and labels. Everything else is hard-deleted as the foundation
+   prescribes.
+2. Every query of a soft-deleted aggregate filters `deleted_at IS NULL`, and a
+   partial unique index covers every natural key, exactly as the foundation
+   requires. The trash keeps items 30 days, then a purge job (ADR-0011) removes
+   them and their storage objects.
+3. `AuditEvent` (PRD §6.16) is an append-only aggregate with a `seq` that is
+   monotonic per workspace and doubles as the change-feed cursor (PRD §10.3).
+   The audit row is written in the same atomic statement as the domain change,
+   using the foundation's MUST-ATOMIC idiom, so no write exists without its
+   event.
+4. `POST /api/v1/audit/{id}/revert` restores `before` values within 7 days if
+   the entity has not changed since; otherwise it returns 409 `conflict` with
+   `reason: "stale_revert"`.
+
+## Consequences
+
+- Six aggregates is no longer "tiny", so review alone cannot carry the filter
+  rule; Taskoid adds a probe (below) where the foundation relies on review.
+- Audit volume grows with agent activity; retention and export follow PRD §14.4.
+- Tenant offboarding stays one cascading delete: audit rows FK-chain to the
+  workspace like every tenant-scoped table.
+
+## Enforcement
+
+| Milestone | Enforcer |
+|---|---|
+| M0 | Nothing changes: the demo `todos` and `cards` stay hard-deleted. |
+| M1 (US-019) | A config-regression structural probe: every read method of the six soft-deleted repositories applies the live-row filter, and each partial unique index exists in the migrations. |
+| M1 (US-018) | Integration tests: the audit table rejects `UPDATE` and `DELETE`; every write in the e2e corpus yields an audit row with actor, token, host and session (P2, NFR-20); revert succeeds within 7 days and returns `stale_revert` afterwards. |
+| M4 | Audit reads are filtered by project access (PRD §9.4), covered by the NFR-32 suite. |
