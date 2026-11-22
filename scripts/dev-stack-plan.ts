@@ -33,6 +33,8 @@ export interface PostgresPlan {
 export interface DatabasePlan {
   readonly maintenanceUrl: string;
   readonly name: string;
+  readonly host: string;
+  readonly port: number;
 }
 
 export interface MailpitPlan {
@@ -73,12 +75,58 @@ const portFrom = (value: string | undefined, fallback: number, name: string): nu
   return port;
 };
 
+const POSTGRES_DEFAULT_PORT = 5432;
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+export const redactUrl = (raw: string): string => {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return '<unparseable URL>';
+  }
+  if (url.password !== '') url.password = '***';
+  return url.toString();
+};
+
 const databasePlan = (databaseUrl: string): DatabasePlan => {
-  const url = new URL(databaseUrl);
+  let url: URL;
+  try {
+    url = new URL(databaseUrl);
+  } catch {
+    throw new Error('DATABASE_URL is not a valid URL');
+  }
   const name = decodeURIComponent(url.pathname.replace(/^\//, ''));
-  if (name === '') throw new Error(`DATABASE_URL names no database: ${databaseUrl}`);
+  if (name === '') throw new Error(`DATABASE_URL names no database: ${redactUrl(databaseUrl)}`);
+  const host = url.hostname;
+  const port = url.port === '' ? POSTGRES_DEFAULT_PORT : Number(url.port);
   url.pathname = '/postgres';
-  return { maintenanceUrl: url.toString(), name };
+  return { maintenanceUrl: url.toString(), name, host, port };
+};
+
+export const nativeDatabaseMismatch = (database: DatabasePlan, postgres: PostgresPlan): string | undefined => {
+  if (LOOPBACK_HOSTS.has(database.host) && database.port === postgres.port) return undefined;
+  return [
+    `db:up: DATABASE_URL points at ${database.host}:${String(database.port)}, but the native dev stack runs Postgres on localhost:${String(postgres.port)}.`,
+    `Point DATABASE_URL at localhost:${String(postgres.port)}, set DB_PORT to the port it names,`,
+    'or run Docker and use the compose stack (TASKOID_DEV_STACK=docker).',
+  ].join('\n');
+};
+
+export type MailpitPidState =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'ours'; readonly pid: number }
+  | { readonly kind: 'stale'; readonly pid: number };
+
+export const classifyMailpitPid = (
+  pid: number | undefined,
+  alive: boolean,
+  cmdline: string | undefined,
+  bin: string,
+): MailpitPidState => {
+  if (pid === undefined) return { kind: 'absent' };
+  const argv0 = cmdline?.split('\0')[0];
+  return alive && argv0 === bin ? { kind: 'ours', pid } : { kind: 'stale', pid };
 };
 
 export const nativeStackPlan = (env: StackEnv, home: string): NativeStackPlan => {

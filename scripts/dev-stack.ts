@@ -7,12 +7,15 @@ import { dirname, join } from 'node:path';
 import pg from 'pg';
 
 import {
+  classifyMailpitPid,
   composeArgs,
   type DatabasePlan,
+  type MailpitPidState,
   type MailpitPlan,
   mailpitArgs,
   missingMailpitRemedy,
   missingPostgresRemedy,
+  nativeDatabaseMismatch,
   nativeStackPlan,
   parseStackCommand,
   pgCtlStartArgs,
@@ -118,17 +121,32 @@ const portInUse = (port: number): Promise<boolean> =>
     socket.once('error', () => resolve(false));
   });
 
-const runningMailpitPid = (mailpit: MailpitPlan): number | undefined => {
+const readCmdline = (pid: number): string | undefined => {
+  try {
+    return readFileSync(`/proc/${String(pid)}/cmdline`, 'utf8');
+  } catch {
+    return undefined;
+  }
+};
+
+const mailpitPidState = (mailpit: MailpitPlan): MailpitPidState => {
   const pid = readPid(mailpit.pidFile);
-  return pid !== undefined && processAlive(pid) ? pid : undefined;
+  if (pid === undefined) return classifyMailpitPid(undefined, false, undefined, mailpit.bin);
+  return classifyMailpitPid(pid, processAlive(pid), readCmdline(pid), mailpit.bin);
+};
+
+const dropStalePidFile = (mailpit: MailpitPlan, pid: number, step: StackCommand): void => {
+  rmSync(mailpit.pidFile, { force: true });
+  say(`db:${step}: removed a stale Mailpit pid file (pid ${String(pid)} is not ${mailpit.bin})`);
 };
 
 const startMailpit = async (mailpit: MailpitPlan): Promise<void> => {
-  const running = runningMailpitPid(mailpit);
-  if (running !== undefined) {
-    say(`db:up: Mailpit already running (pid ${String(running)}, UI ${mailpit.apiUrl})`);
+  const state = mailpitPidState(mailpit);
+  if (state.kind === 'ours') {
+    say(`db:up: Mailpit already running (pid ${String(state.pid)}, UI ${mailpit.apiUrl})`);
     return;
   }
+  if (state.kind === 'stale') dropStalePidFile(mailpit, state.pid, 'up');
   if (!existsSync(mailpit.bin)) fail(missingMailpitRemedy(mailpit));
   for (const port of [mailpit.smtpPort, mailpit.apiPort]) {
     if (await portInUse(port)) {
@@ -148,12 +166,14 @@ const startMailpit = async (mailpit: MailpitPlan): Promise<void> => {
 };
 
 const stopMailpit = async (mailpit: MailpitPlan): Promise<void> => {
-  const pid = runningMailpitPid(mailpit);
-  rmSync(mailpit.pidFile, { force: true });
-  if (pid === undefined) {
+  const state = mailpitPidState(mailpit);
+  if (state.kind === 'stale') dropStalePidFile(mailpit, state.pid, 'down');
+  if (state.kind !== 'ours') {
     say('db:down: Mailpit not running');
     return;
   }
+  rmSync(mailpit.pidFile, { force: true });
+  const { pid } = state;
   process.kill(pid, 'SIGTERM');
   const deadline = Date.now() + 5000;
   while (processAlive(pid) && Date.now() < deadline) {
@@ -166,6 +186,8 @@ const stopMailpit = async (mailpit: MailpitPlan): Promise<void> => {
 const runNative = async (command: StackCommand): Promise<void> => {
   const plan = nativeStackPlan(process.env, homedir());
   if (command === 'up') {
+    const mismatch = nativeDatabaseMismatch(plan.database, plan.postgres);
+    if (mismatch !== undefined) fail(mismatch);
     startPostgres(plan.postgres);
     await ensureDatabase(plan.database);
     await startMailpit(plan.mailpit);

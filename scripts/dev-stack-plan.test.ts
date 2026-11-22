@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  classifyMailpitPid,
   composeArgs,
   mailpitArgs,
   missingMailpitRemedy,
   missingPostgresRemedy,
+  nativeDatabaseMismatch,
   nativeStackPlan,
   parseStackCommand,
   pgCtlStartArgs,
   pgCtlStatusArgs,
   pgCtlStopArgs,
+  redactUrl,
   selectStackMode,
 } from './dev-stack-plan.js';
 
@@ -62,6 +65,8 @@ describe('native stack plan', () => {
     expect(plan.database).toEqual({
       maintenanceUrl: 'postgresql://taskoid:taskoid@localhost:46354/postgres',
       name: 'taskoid',
+      host: 'localhost',
+      port: 46354,
     });
     expect(plan.mailpit).toEqual({
       bin: '/home/dev/.local/share/taskoid-mailpit/bin/mailpit',
@@ -82,15 +87,17 @@ describe('native stack plan', () => {
         DB_PORT: '45000',
         MAILPIT_SMTP_PORT: '45001',
         MAILPIT_API_PORT: '45002',
-        DATABASE_URL: 'postgresql://u:p@db.local:45000/my%20db?sslmode=disable',
+        DATABASE_URL: 'postgresql://u:p@127.0.0.1:45000/my%20db?sslmode=disable',
       },
       home,
     );
     expect(plan.postgres.pgCtl).toBe('/srv/pg/pkg/package/native/bin/pg_ctl');
     expect(plan.postgres.port).toBe(45000);
     expect(plan.database).toEqual({
-      maintenanceUrl: 'postgresql://u:p@db.local:45000/postgres?sslmode=disable',
+      maintenanceUrl: 'postgresql://u:p@127.0.0.1:45000/postgres?sslmode=disable',
       name: 'my db',
+      host: '127.0.0.1',
+      port: 45000,
     });
     expect(plan.mailpit.bin).toBe('/opt/mailpit');
     expect(plan.mailpit.pidFile).toBe('/run/taskoid/mailpit.pid');
@@ -108,10 +115,73 @@ describe('native stack plan', () => {
     expect(() => nativeStackPlan({ MAILPIT_API_PORT: 'x' }, home)).toThrow(/MAILPIT_API_PORT/);
   });
 
-  it('rejects a DATABASE_URL without a database', () => {
-    expect(() => nativeStackPlan({ DATABASE_URL: 'postgresql://u:p@localhost:1/' }, home)).toThrow(
-      /names no database/,
+  it('rejects a DATABASE_URL without a database, never echoing its password', () => {
+    expect(() => nativeStackPlan({ DATABASE_URL: 'postgresql://u:hunter2@localhost:1/' }, home)).toThrow(
+      'DATABASE_URL names no database: postgresql://u:***@localhost:1/',
     );
+  });
+
+  it('rejects an unparseable DATABASE_URL without echoing it', () => {
+    let message = '';
+    try {
+      nativeStackPlan({ DATABASE_URL: 'postgres//u:hunter2@nowhere' }, home);
+    } catch (cause) {
+      message = cause instanceof Error ? cause.message : String(cause);
+    }
+    expect(message).toBe('DATABASE_URL is not a valid URL');
+  });
+});
+
+describe('redactUrl', () => {
+  it('masks the password and keeps everything else', () => {
+    expect(redactUrl('postgresql://u:hunter2@db:5432/app?ssl=1')).toBe('postgresql://u:***@db:5432/app?ssl=1');
+    expect(redactUrl('postgresql://db/app')).toBe('postgresql://db/app');
+    expect(redactUrl('not a url hunter2')).toBe('<unparseable URL>');
+  });
+});
+
+describe('native database target', () => {
+  it('accepts a loopback DATABASE_URL on the native Postgres port', () => {
+    for (const host of ['localhost', '127.0.0.1', '[::1]']) {
+      const plan = nativeStackPlan({ DATABASE_URL: `postgresql://u:p@${host}:46354/taskoid` }, home);
+      expect(nativeDatabaseMismatch(plan.database, plan.postgres)).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ['another host', 'postgresql://u:hunter2@db.example.test:46354/taskoid', 'db.example.test:46354'],
+    ['another port', 'postgresql://u:hunter2@localhost:5433/taskoid', 'localhost:5433'],
+    ['the default port', 'postgresql://u:hunter2@localhost/taskoid', 'localhost:5432'],
+  ])('fails with a remedy when DATABASE_URL names %s', (_label, databaseUrl, target) => {
+    const plan = nativeStackPlan({ DATABASE_URL: databaseUrl }, home);
+    const message = nativeDatabaseMismatch(plan.database, plan.postgres);
+    expect(message).toContain(`DATABASE_URL points at ${target}`);
+    expect(message).toContain('localhost:46354');
+    expect(message).toContain('DB_PORT');
+    expect(message).toContain('TASKOID_DEV_STACK=docker');
+    expect(message).not.toContain('hunter2');
+  });
+});
+
+describe('Mailpit pid file', () => {
+  const bin = '/home/dev/.local/share/taskoid-mailpit/bin/mailpit';
+  const cmdline = `${bin}\u0000--smtp\u0000127.0.0.1:46325\u0000`;
+
+  it('is absent when there is no readable pid', () => {
+    expect(classifyMailpitPid(undefined, false, undefined, bin)).toEqual({ kind: 'absent' });
+  });
+
+  it('trusts a live pid only when its executable is the configured Mailpit binary', () => {
+    expect(classifyMailpitPid(42, true, cmdline, bin)).toEqual({ kind: 'ours', pid: 42 });
+  });
+
+  it.each([
+    ['a dead pid', false, cmdline],
+    ['a pid reused by another program', true, '/usr/bin/vim\u0000notes.txt\u0000'],
+    ['a program that only mentions Mailpit', true, `/bin/sh\u0000-c\u0000${bin}\u0000`],
+    ['a pid whose cmdline cannot be read', true, undefined],
+  ])('treats %s as stale', (_label, alive, line) => {
+    expect(classifyMailpitPid(42, alive, line, bin)).toEqual({ kind: 'stale', pid: 42 });
   });
 });
 
