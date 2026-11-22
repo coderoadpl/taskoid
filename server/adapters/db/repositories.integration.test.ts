@@ -274,9 +274,9 @@ describe('TenantRepository', () => {
 describe('TaskRepository', () => {
   it('round-trips task fields, orders by creation time and isolates tenants', async () => {
     const repo = createTaskRepository(db);
-    const first = { ...todoA1, id: 'itest-task-a1', title: 'Alpha task first' };
-    const second = { ...todoA2, id: 'itest-task-a2', title: 'Alpha task second' };
-    const other = { ...todoB1, id: 'itest-task-b1', title: 'Beta task' };
+    const first = { ...todoA1, id: '00000000-0000-4000-8000-0000000000a1', title: 'Alpha task first' };
+    const second = { ...todoA2, id: '00000000-0000-4000-8000-0000000000a2', title: 'Alpha task second' };
+    const other = { ...todoB1, id: '00000000-0000-4000-8000-0000000000b1', title: 'Beta task' };
     await repo.create(second);
     await repo.create(other);
     await repo.create(first);
@@ -288,9 +288,24 @@ describe('TaskRepository', () => {
   it('rejects creation without a parent tenant', async () => {
     await expect(createTaskRepository(db).create({
       ...todoA1,
-      id: 'itest-task-orphan',
+      id: '00000000-0000-4000-8000-00000000000f',
       tenantId: 'absent-tenant',
     })).rejects.toThrow();
+  });
+
+  it('stores ids as native uuid and timestamps as timestamptz', async () => {
+    await expect(createTaskRepository(db).create({ ...todoA1, id: 'not-a-uuid' })).rejects.toThrow();
+    const client = new pg.Client({ connectionString: itestUrl });
+    await client.connect();
+    const columns = await client
+      .query(
+        "SELECT column_name, data_type FROM information_schema.columns WHERE table_name = 'tasks' AND column_name IN ('id', 'created_at') ORDER BY column_name",
+      )
+      .finally(() => client.end());
+    expect(columns.rows).toEqual([
+      { column_name: 'created_at', data_type: 'timestamp with time zone' },
+      { column_name: 'id', data_type: 'uuid' },
+    ]);
   });
 });
 

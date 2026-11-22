@@ -1,5 +1,5 @@
 {
-  "id": "f96dd81e-49e8-4fb4-b17e-f07d7a04cf6f",
+  "id": "7c52e9f9-33a6-42ec-b58c-6aec66a978d2",
   "prevId": "407bd1e6-0e46-4d47-9774-c87963d16d91",
   "version": "7",
   "dialect": "postgresql",
@@ -988,7 +988,7 @@
       "columns": {
         "id": {
           "name": "id",
-          "type": "text",
+          "type": "uuid",
           "primaryKey": true,
           "notNull": true
         },
@@ -1012,17 +1012,29 @@
         },
         "created_at": {
           "name": "created_at",
-          "type": "text",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         }
       },
       "indexes": {
-        "tasks_tenantId_idx": {
-          "name": "tasks_tenantId_idx",
+        "tasks_tenantId_createdAt_id_idx": {
+          "name": "tasks_tenantId_createdAt_id_idx",
           "columns": [
             {
               "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

@@ -38,12 +38,12 @@ const fakeRepo = (initial: Task[] = []) => {
 
 const deps = (repo: TaskRepository) => ({
   tasks: repo,
-  ids: { nextId: () => 'task-1' },
+  ids: { nextId: () => '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01' },
   clock: { nowIso: () => '2026-07-03T00:00:00.000Z' },
 });
 
 const task: Task = {
-  id: 'task-1',
+  id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01',
   tenantId: 't-acme',
   title: 'First entry',
   createdBy: 'u1',
@@ -95,7 +95,7 @@ describe('tasks use-cases', () => {
   });
 
   it('never lists another tenant’s rows', async () => {
-    const { repo } = fakeRepo([task, { ...task, id: 'other-task', tenantId: 't-other' }]);
+    const { repo } = fakeRepo([task, { ...task, id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a02', tenantId: 't-other' }]);
     expect(await listTasks(ctx(staff('t-acme')), deps(repo))).toEqual({ ok: true, value: [task] });
   });
 

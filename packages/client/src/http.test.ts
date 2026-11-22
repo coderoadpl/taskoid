@@ -12,7 +12,7 @@ const jsonResponse = (body: unknown, status = 200): Response =>
 
 describe('createApiClient', () => {
   it('sends task creates and lists through the shared contract', async () => {
-    const task = { id: 'task-1', tenantId: 't1', title: 'First task', createdBy: 'u1', createdAt: '2026-07-03T00:00:00.000Z' };
+    const task = { id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', tenantId: 't1', title: 'First task', createdBy: 'u1', createdAt: '2026-07-03T00:00:00.000Z' };
     const signal = new AbortController().signal;
     const client = createApiClient({ baseUrl: '', fetchImpl: async (url, init) => {
       expect(url).toBe('/api/tasks');
