@@ -138,6 +138,24 @@ describe('redactUrl', () => {
     expect(redactUrl('postgresql://db/app')).toBe('postgresql://db/app');
     expect(redactUrl('not a url hunter2')).toBe('<unparseable URL>');
   });
+
+  it('masks credentials passed as query parameters', () => {
+    const redacted = redactUrl('postgresql://localhost:46354/?user=dev&password=hunter2&sslpassword=hunter3');
+    expect(redacted).not.toContain('hunter2');
+    expect(redacted).not.toContain('hunter3');
+    expect(redacted).toContain('user=dev');
+  });
+
+  it('never echoes a query-parameter password when DATABASE_URL names no database', () => {
+    let message = '';
+    try {
+      nativeStackPlan({ DATABASE_URL: 'postgresql://localhost:46354/?user=dev&password=hunter2' }, home);
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toContain('DATABASE_URL names no database');
+    expect(message).not.toContain('hunter2');
+  });
 });
 
 describe('native database target', () => {
@@ -152,6 +170,12 @@ describe('native database target', () => {
     ['another host', 'postgresql://u:hunter2@db.example.test:46354/taskoid', 'db.example.test:46354'],
     ['another port', 'postgresql://u:hunter2@localhost:5433/taskoid', 'localhost:5433'],
     ['the default port', 'postgresql://u:hunter2@localhost/taskoid', 'localhost:5432'],
+    [
+      'another target through query parameters',
+      'postgresql://u:hunter2@localhost:46354/taskoid?host=elsewhere.test&port=5432',
+      'elsewhere.test:5432',
+    ],
+    ['another port through a query parameter', 'postgresql://u:hunter2@localhost:46354/taskoid?port=5433', 'localhost:5433'],
   ])('fails with a remedy when DATABASE_URL names %s', (_label, databaseUrl, target) => {
     const plan = nativeStackPlan({ DATABASE_URL: databaseUrl }, home);
     const message = nativeDatabaseMismatch(plan.database, plan.postgres);

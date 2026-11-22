@@ -76,7 +76,8 @@ const portFrom = (value: string | undefined, fallback: number, name: string): nu
 };
 
 const POSTGRES_DEFAULT_PORT = 5432;
-const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+const CREDENTIAL_PARAMS = ['password', 'sslpassword'];
 
 export const redactUrl = (raw: string): string => {
   let url: URL;
@@ -86,6 +87,9 @@ export const redactUrl = (raw: string): string => {
     return '<unparseable URL>';
   }
   if (url.password !== '') url.password = '***';
+  for (const param of CREDENTIAL_PARAMS) {
+    if (url.searchParams.has(param)) url.searchParams.set(param, '***');
+  }
   return url.toString();
 };
 
@@ -98,8 +102,11 @@ const databasePlan = (databaseUrl: string): DatabasePlan => {
   }
   const name = decodeURIComponent(url.pathname.replace(/^\//, ''));
   if (name === '') throw new Error(`DATABASE_URL names no database: ${redactUrl(databaseUrl)}`);
-  const host = url.hostname;
-  const port = url.port === '' ? POSTGRES_DEFAULT_PORT : Number(url.port);
+  // pg lets ?host= and ?port= override the authority, so the target check must
+  // see what pg will actually connect to.
+  const host = url.searchParams.get('host') ?? url.hostname;
+  const rawPort = url.searchParams.get('port') ?? url.port;
+  const port = rawPort === '' ? POSTGRES_DEFAULT_PORT : Number(rawPort);
   url.pathname = '/postgres';
   return { maintenanceUrl: url.toString(), name, host, port };
 };
