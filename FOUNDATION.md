@@ -33,7 +33,7 @@ plus this file. Taskoid owns everything it copied; the paths listed under
 | `docs/<path>` (except `docs/assets/`) | `docs/foundation/<path>` |
 | `.gitignore` | `.gitignore` |
 | `LICENSE` | `docs/foundation/LICENSE` |
-| `.github/workflows/{ci,selfhost}.yml` | `.github/workflows/{ci,selfhost}.yml` (US-005; baseline jobs only) |
+| `.github/workflows/{ci,selfhost}.yml` | `.github/workflows-staged/{ci,selfhost}.yml`, active once moved to `.github/workflows/` (US-005; baseline jobs only) |
 | `website/`, `README.md`, `CHANGELOG.md`, `SECURITY.md`, `.coderabbit.yaml`, `renovate.json` | not copied; Taskoid has its own `README.md` and `CHANGELOG.md` |
 
 `docs/decisions/` is Taskoid's own ADR series; the foundation's ADR-0001..0014
@@ -57,7 +57,8 @@ divergence (PRD §11.2, [Taskoid ADRs](docs/decisions/README.md)), and say which
   kept beside the foundation gates because `check` runs them)
 - `config-regression/`
 - `docs/foundation/` (read-only copies of the upstream docs)
-- `.github/workflows/ci.yml` and `.github/workflows/selfhost.yml`
+- `ci.yml` and `selfhost.yml`, staged at `.github/workflows-staged/` and active
+  once moved to `.github/workflows/`
 
 Everything else — `packages/*/src`, `packages/cli`, `server/`, `web/`, `e2e/`, `visual/`,
 the remaining `scripts/`, themes, routes, CLI commands, per-app thresholds — is
@@ -118,7 +119,10 @@ a divergence but a fork of the architecture; it needs an owner decision.
   brand; per ADR-0008 only the linux CI runner renders baselines, so they are
   regenerated through the deferred `visual-baselines` workflow when the visual
   review loop is adopted, not on a dev host.
-- **CI baseline (US-005).** `ci.yml` keeps `check`, `smoke` (integration tests,
+- **CI baseline (US-005).** The workflow files are staged at
+  `.github/workflows-staged/` because the agent token cannot write
+  `.github/workflows/`; they become active once the owner moves them there.
+  `ci.yml` keeps `check`, `smoke` (integration tests,
   runtime smoke and the quickstart probe) and `e2e`; `selfhost.yml` keeps
   `docker-smoke`. Both run from the repository root, guard on
   `coderoadpl/taskoid`, retain upstream action SHAs and image digests, and use the
