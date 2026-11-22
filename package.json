@@ -6,6 +6,7 @@
   "type": "module",
   "description": "Agent-native, open-source task manager built on the agentproofarch foundation",
   "scripts": {
+    "dev": "tsx scripts/dev.ts",
     "dev:server": "tsx watch server/app/entry.node.ts",
     "dev:web": "vite --config web/vite.config.ts",
     "build": "pnpm run build:web && pnpm run typecheck",

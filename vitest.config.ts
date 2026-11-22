@@ -53,9 +53,11 @@ export default defineConfig({
         // Gate-adjacent orchestration too: it shells out to `docker ps` and
         // process.exit()s, so it has no database-free unit surface either.
         'scripts/db-up-preflight.ts',
-        // Same for the dev-stack runner: it shells out to docker/pg_ctl and spawns
-        // Mailpit; its pure plan (dev-stack-plan.ts) is unit-tested.
+        // Same for the dev-stack and dev runners: they shell out to docker/pg_ctl
+        // and spawn Mailpit or the dev servers; their pure plans
+        // (dev-stack-plan.ts, dev-plan.ts) are unit-tested.
         'scripts/dev-stack.ts',
+        'scripts/dev.ts',
         // Mailpit HTTP-API client used by the smoke/e2e harness (recover the
         // captured magic link): a network helper with no database-free unit
         // surface, exercised by the smoke + e2e CI jobs — excluded for the same

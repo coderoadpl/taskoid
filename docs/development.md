@@ -33,6 +33,10 @@ pnpm run db:seed      # demo user + two tenants + todos
 pnpm run dev:web      # frontend: Vite + hot reload on 46381 — the canonical dev path
 ```
 
+After the first migrate and seed, `pnpm dev` starts everything in one terminal:
+it runs `db:up`, then `dev:server` and `dev:web` side by side. Ctrl-C stops
+both, and when either one exits the other is stopped too.
+
 `pnpm run db:down` stops the stack again. `dev:web` is where **all frontend
 work** happens; Vite proxies `/api` to the API on 46317, so run `dev:server`
 beside it. For a prod-like page (the server serving a built bundle instead of
@@ -173,7 +177,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
-  **<!--count:test-files-->118<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->119<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate.
 - **`smoke`** recreates an isolated `taskoid_smoke` database, boots the
   real server (`entry.node.ts`) and drives health → sign-in → todos →
