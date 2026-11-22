@@ -63,12 +63,31 @@ describe('TasksPage', () => {
     expect(input).toHaveValue('   ');
   });
 
-  it('says when more tasks exist beyond the first page', async () => {
+  it('pages forward and back through the task list', async () => {
+    server.use(http.get('/api/v1/tasks', ({ request }) => {
+      const cursor = new URL(request.url).searchParams.get('cursor');
+      return HttpResponse.json(cursor === 'page-2'
+        ? { ok: true, data: { items: [makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a02', 'Task on page two')], nextCursor: null } }
+        : { ok: true, data: { items: [makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', 'Task on page one')], nextCursor: 'page-2' } });
+    }));
+    renderWithProviders(<TasksPage />);
+    expect(await screen.findByText('Task on page one')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'previous page' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'next page' }));
+    expect(await screen.findByText('Task on page two')).toBeInTheDocument();
+    expect(screen.queryByText('Task on page one')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'next page' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'previous page' }));
+    expect(await screen.findByText('Task on page one')).toBeInTheDocument();
+  });
+
+  it('shows no pager when everything fits on one page', async () => {
     server.use(http.get('/api/v1/tasks', () => HttpResponse.json({
       ok: true,
-      data: { items: [makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', 'First task')], nextCursor: 'next' },
+      data: { items: [makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', 'Only task')], nextCursor: null },
     })));
     renderWithProviders(<TasksPage />);
-    expect(await screen.findByText('Showing the first 1 tasks.')).toBeInTheDocument();
+    expect(await screen.findByText('Only task')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'next page' })).not.toBeInTheDocument();
   });
 });

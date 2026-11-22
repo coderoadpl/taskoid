@@ -80,7 +80,7 @@ export const actions = {
   tenantsInvalidates,
   createTenant: createTenantMutation(apiClient),
   todos: todosQuery(apiClient),
-  tasks: tasksQuery(apiClient),
+  tasks: (cursor?: string) => tasksQuery(apiClient, cursor),
   addTask: addTaskMutation(apiClient),
   addTaskInvalidates,
   addTodo: addTodoMutation(apiClient),

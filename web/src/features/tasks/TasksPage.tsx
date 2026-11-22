@@ -8,6 +8,7 @@ import {
   ListItem,
   ListItemText,
   Paper,
+  Stack,
   Typography,
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -16,8 +17,10 @@ import { actions } from '../../api.js';
 
 export const TasksPage = () => {
   const queryClient = useQueryClient();
-  const tasks = useQuery(actions.tasks);
+  const [cursors, setCursors] = useState<readonly string[]>([]);
+  const tasks = useQuery(actions.tasks(cursors.at(-1)));
   const [title, setTitle] = useState('');
+  const nextCursor = tasks.data?.nextCursor;
 
   const addTask = useMutation({
     ...actions.addTask,
@@ -41,10 +44,20 @@ export const TasksPage = () => {
           ))}
         </List>
       ) : null}
-      {tasks.data?.nextCursor ? (
-        <Typography variant="body2" sx={{ mt: '0.75rem' }}>
-          Showing the first {tasks.data.items.length} tasks.
-        </Typography>
+      {cursors.length > 0 || nextCursor ? (
+        <Stack direction="row" spacing={1} sx={{ mt: '0.75rem' }}>
+          <Button disabled={cursors.length === 0} onClick={() => setCursors(cursors.slice(0, -1))}>
+            previous page
+          </Button>
+          <Button
+            disabled={!nextCursor}
+            onClick={() => {
+              if (nextCursor) setCursors([...cursors, nextCursor]);
+            }}
+          >
+            next page
+          </Button>
+        </Stack>
       ) : null}
       <Paper
         component="form"

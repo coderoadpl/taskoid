@@ -106,6 +106,7 @@ export const meInvalidates = () => ({ queryKey: meScopes.all() });
 export const tasksScopes = {
   all: () => ['tasks'] as const,
   lists: () => ['tasks', 'list'] as const,
+  page: (cursor?: string) => ['tasks', 'list', cursor ?? null] as const,
 };
 
 export const todosScopes = {
@@ -205,10 +206,10 @@ export const addTodoMutation = (api: ApiClient) =>
 /** The invalidation filter `addTodoMutation` applies after it settles. */
 export const addTodoInvalidates = () => ({ queryKey: todosScopes.lists() });
 
-export const tasksQuery = (api: ApiClient) =>
+export const tasksQuery = (api: ApiClient, cursor?: string) =>
   defineQuery({
-    queryKey: tasksScopes.lists(),
-    call: ({ signal }) => api.listTasks({}, signal),
+    queryKey: tasksScopes.page(cursor),
+    call: ({ signal }) => api.listTasks(cursor === undefined ? {} : { cursor }, signal),
   });
 
 export const addTaskMutation = (api: ApiClient) =>

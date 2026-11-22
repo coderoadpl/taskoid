@@ -150,7 +150,8 @@ const newClient = () => new QueryClient({ defaultOptions: { queries: { retry: fa
 describe('task descriptors', () => {
   it('uses task-only cache keys and invalidation', () => {
     expect(tasksScopes.all()).toEqual(['tasks']);
-    expect(tasksQuery(happyApi).queryKey).toEqual(['tasks', 'list']);
+    expect(tasksQuery(happyApi).queryKey).toEqual(['tasks', 'list', null]);
+    expect(tasksQuery(happyApi, 'c1').queryKey).toEqual(['tasks', 'list', 'c1']);
     expect(addTaskMutation(happyApi).mutationKey).toEqual(['tasks', 'create']);
     expect(addTaskInvalidates()).toEqual({ queryKey: ['tasks', 'list'] });
   });
@@ -160,6 +161,17 @@ describe('task descriptors', () => {
     expect(await client.fetchQuery(tasksQuery(happyApi))).toEqual({ items: [{ ...todo, id: 'task-1' }], nextCursor: null });
     expect(await new MutationObserver(client, addTaskMutation(happyApi)).mutate({ title: 'New task' })).toEqual({ task: { ...todo, id: 'task-1', title: 'New task' } });
     await expect(client.fetchQuery(tasksQuery(sadApi))).rejects.toBeInstanceOf(ApiError);
+    const seen: unknown[] = [];
+    const spyApi: ApiClient = {
+      ...happyApi,
+      listTasks: (query, signal) => {
+        seen.push(query);
+        return happyApi.listTasks(query, signal);
+      },
+    };
+    await client.fetchQuery(tasksQuery(spyApi));
+    await client.fetchQuery(tasksQuery(spyApi, 'c1'));
+    expect(seen).toEqual([{}, { cursor: 'c1' }]);
     await expect(new MutationObserver(client, addTaskMutation(sadApi)).mutate({ title: 'Denied' })).rejects.toBeInstanceOf(ApiError);
     client.clear();
   });
