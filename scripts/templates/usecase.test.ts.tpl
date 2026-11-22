@@ -42,7 +42,7 @@ const fakeRepo = (initial: __SINGULAR_PASCAL__[] = []) => {
 
 const deps = (repo: __SINGULAR_PASCAL__Repository) => ({
   __PLURAL_CAMEL__: repo,
-  ids: { nextId: () => '__SINGULAR_KEBAB__-1' },
+  ids: { nextId: () => '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01' },
   clock: { nowIso: () => '2026-07-03T00:00:00.000Z' },
 });
 
@@ -76,10 +76,10 @@ describe('__PLURAL_KEBAB__ use-cases', () => {
 
   it('allows a tenant member to read and write (baseline collaborative policy — flip both expectations to a forbidden denial if you made this aggregate staff-only in authorization.ts)', async () => {
     const { repo, store } = fakeRepo([
-      { id: '1', tenantId: 't-acme', title: 'seed', createdBy: 'u1', createdAt: 'x' },
+      { id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a00', tenantId: 't-acme', title: 'seed', createdBy: 'u1', createdAt: '2026-07-02T00:00:00.000Z' },
     ]);
     const listed = await list__PLURAL_PASCAL__({ tenantCreationMode: 'open', identity: member }, deps(repo));
-    expect(listed.ok && listed.value.map((row) => row.id)).toEqual(['1']);
+    expect(listed.ok && listed.value.map((row) => row.id)).toEqual(['3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a00']);
 
     const added = await add__SINGULAR_PASCAL__({ tenantCreationMode: 'open', identity: member }, { title: 'from member' }, deps(repo));
     expect(added).toMatchObject({ ok: true, value: { tenantId: 't-acme', title: 'from member' } });

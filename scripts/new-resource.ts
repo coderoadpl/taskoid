@@ -262,16 +262,21 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
      export const ${n.pluralCamel} = pgTable(
        '${n.pluralSnake}',
        {
-         id: text('id').primaryKey(),
+         id: uuid('id').primaryKey(),
          tenantId: text('tenant_id')
            .notNull()
            .references(() => tenants.id, { onDelete: 'cascade' }),
          title: text('title').notNull(),
          createdBy: text('created_by').notNull(),
-         createdAt: text('created_at').notNull(),
+         createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
        },
-       (table) => [index('${n.pluralSnake}_tenantId_idx').on(table.tenantId)],
+       (table) => [
+         index('${n.pluralSnake}_tenantId_createdAt_id_idx').on(table.tenantId, table.createdAt, table.id),
+       ],
      );
+   New tables take a uuid primary key and timestamptz columns
+   (docs/foundation/architecture.md); tenant_id stays text because tenants is
+   grandfathered.
    Then generate + apply the migration:
      pnpm run db:generate && pnpm run db:migrate
    (The generated adapter repository — server/adapters/db/${n.pluralKebab}-repository.ts —

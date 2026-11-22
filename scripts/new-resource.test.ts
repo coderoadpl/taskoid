@@ -187,6 +187,22 @@ describe('generateResource', () => {
     expect(checklist).toContain("'gadget:write'");
   });
 
+  it('tells authors to give the new table a uuid key and timestamptz columns', () => {
+    const { checklist, files } = generateResource({
+      name: 'gadget',
+      outDir: sandbox,
+      repoRoot: sandbox,
+      dryRun: true,
+    });
+    expect(checklist).toContain("id: uuid('id').primaryKey(),");
+    expect(checklist).toContain("createdAt: timestamp('created_at', { withTimezone: true }).notNull(),");
+    expect(checklist).not.toMatch(/text\('(id|created_at)'\)/);
+    const domain = files.find((file) => file.path === 'packages/domain/src/gadget.ts')?.contents ?? '';
+    expect(domain).toContain('id: z.uuid(),');
+    const repository = files.find((file) => file.path === 'server/adapters/db/gadgets-repository.ts')?.contents ?? '';
+    expect(repository).toContain('createdAt: row.createdAt.toISOString()');
+  });
+
   it('uses workspace adapter imports and the authenticated web layout', () => {
     const { checklist } = generateResource({
       name: 'workspace-note',

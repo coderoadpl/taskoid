@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const __SINGULAR_CAMEL__Schema = z.object({
-  id: z.string(),
+  id: z.uuid(),
   tenantId: z.string(),
   title: z.string().min(1).max(500),
   createdBy: z.string(),
