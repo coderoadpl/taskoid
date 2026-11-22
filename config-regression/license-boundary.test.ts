@@ -48,6 +48,19 @@ const fixtures: Fixture[] = APACHE_PACKAGES.flatMap((pkg) => [
     content:
       "import manifest from '../../../../package.json' with { type: 'json' };\n\nexport const version = manifest.version;\n",
   },
+  {
+    pkg,
+    target: 'the AGPL scripts/ from a JavaScript file',
+    rel: join(probeDir(pkg), 'scripts-path-probe.js'),
+    content: "import '../../../../scripts/license-policy.js';\n",
+  },
+  {
+    pkg,
+    target: 'the AGPL root package.json from a JavaScript file',
+    rel: join(probeDir(pkg), 'root-manifest-probe.js'),
+    content:
+      "import manifest from '../../../../package.json' with { type: 'json' };\n\nexport const version = manifest.version;\n",
+  },
 ]);
 
 const sweep = () => {

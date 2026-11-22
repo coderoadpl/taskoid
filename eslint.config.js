@@ -242,6 +242,230 @@ const WEB_RESTRICTED_SYNTAX = [
   QUERY_KEY_BAN,
 ];
 
+const BOUNDARY_SETTINGS = {
+  'boundaries/elements': [
+    { type: 'core-domain', pattern: 'packages/domain/**', mode: 'full' },
+    { type: 'core-contract', pattern: 'packages/contract/**', mode: 'full' },
+    { type: 'core-client', pattern: 'packages/client/**', mode: 'full' },
+    { type: 'adapter-auth-client', pattern: 'packages/auth-client/**', mode: 'full' },
+    { type: 'app-cli', pattern: 'packages/cli/**', mode: 'full' },
+    { type: 'core-server', pattern: 'server/core/**', mode: 'full' },
+    { type: 'adapter-db', pattern: 'server/adapters/db/**', mode: 'full' },
+    { type: 'adapter-auth', pattern: 'server/adapters/auth/**', mode: 'full' },
+    // Reserved for US-009 (DomainPort): the directory does not exist yet;
+    // the element type is pre-wired so boundaries hold when the adapter lands.
+    { type: 'adapter-domains', pattern: 'server/adapters/domain-provisioning/**', mode: 'full' },
+    { type: 'adapter-email', pattern: 'server/adapters/email/**', mode: 'full' },
+    { type: 'app-server', pattern: 'server/app/**', mode: 'full' },
+    { type: 'server-other', pattern: 'server/**', mode: 'full' },
+    { type: 'platform-entry', pattern: 'api/**', mode: 'full' },
+    { type: 'web-main', pattern: 'web/src/main.tsx', mode: 'full' },
+    { type: 'web-api', pattern: 'web/src/api.ts', mode: 'full' },
+    // ADR-0011 Decision 4: the shell is split — the chrome skeleton lives in
+    // components/layout/AppShell.tsx; this is its thin stateful composition
+    // beside main.tsx, a single-file element like web-api above.
+    { type: 'web-shell', pattern: 'web/src/AppLayout?(.test).tsx', mode: 'full' },
+    { type: 'web-routes', pattern: 'web/src/routes/**', mode: 'full' },
+    {
+      type: 'web-features',
+      pattern: 'web/src/features/(*)/**',
+      mode: 'full',
+      capture: ['feature'],
+    },
+    { type: 'web-ui', pattern: 'web/src/components/ui/**', mode: 'full' },
+    { type: 'web-layout', pattern: 'web/src/components/layout/**', mode: 'full' },
+    { type: 'web-lib', pattern: 'web/src/lib/**', mode: 'full' },
+    { type: 'web-test', pattern: 'web/src/test/**', mode: 'full' },
+    { type: 'web-theme', pattern: 'web/src/theme*', mode: 'full' },
+    { type: 'app-web', pattern: 'web/**', mode: 'full' },
+    { type: 'config', pattern: '*.config.ts', mode: 'full' },
+  ],
+  'import/resolver': {
+    typescript: { project: './tsconfig.json' },
+  },
+};
+
+const BOUNDARY_RULES = {
+  'boundaries/element-types': [
+    'error',
+    {
+      default: 'disallow',
+      message: '${file.type} is not allowed to import ${dependency.type} (see PRD §3.2)',
+      rules: [
+        { from: ['core-domain'], allow: ['core-domain'] },
+        { from: ['core-contract'], allow: ['core-domain', 'core-contract'] },
+        {
+          from: ['core-server'],
+          allow: ['core-domain', 'core-contract', 'core-server'],
+        },
+        { from: ['core-client'], allow: ['core-domain', 'core-contract', 'core-client'] },
+        {
+          from: ['adapter-auth-client'],
+          allow: ['core-domain', 'core-contract', 'core-client', 'adapter-auth-client'],
+        },
+        {
+          from: ['adapter-db', 'adapter-auth', 'adapter-domains', 'adapter-email'],
+          allow: [
+            'core-domain',
+            'core-server',
+            'adapter-db',
+            'adapter-auth',
+            'adapter-domains',
+            'adapter-email',
+          ],
+        },
+        {
+          from: ['app-server'],
+          allow: [
+            'core-domain',
+            'core-contract',
+            'core-server',
+            'adapter-db',
+            'adapter-auth',
+            'adapter-domains',
+            'adapter-email',
+            'app-server',
+          ],
+        },
+        {
+          from: ['platform-entry'],
+          allow: ['app-server'],
+        },
+        {
+          from: ['app-web'],
+          allow: ['core-domain', 'core-contract', 'core-client', 'adapter-auth-client', 'app-web'],
+        },
+        {
+          from: ['web-main'],
+          allow: [
+            'web-main',
+            'web-api',
+            'web-shell',
+            'web-routes',
+            'web-features',
+            'web-ui',
+            'web-layout',
+            'web-lib',
+            'web-theme',
+            'app-web',
+            'core-domain',
+            'core-contract',
+            'core-client',
+            'adapter-auth-client',
+          ],
+        },
+        {
+          from: ['web-api'],
+          allow: ['web-api', 'core-domain', 'core-contract', 'core-client', 'adapter-auth-client'],
+        },
+        {
+          from: ['web-shell'],
+          allow: [
+            'web-shell',
+            'web-api',
+            'web-features',
+            'web-layout',
+            'web-lib',
+            'web-theme',
+            'web-test',
+            'core-domain',
+            'core-contract',
+            'core-client',
+          ],
+        },
+        {
+          from: ['web-routes'],
+          allow: ['web-routes', 'web-features', 'web-ui', 'web-lib'],
+        },
+        {
+          from: ['web-features'],
+          allow: [
+            ['web-features', { feature: '${from.feature}' }],
+            'web-api',
+            'web-ui',
+            'web-layout',
+            'web-lib',
+            'web-theme',
+            'web-test',
+            'core-domain',
+            'core-contract',
+            'core-client',
+          ],
+        },
+        {
+          from: ['web-test'],
+          allow: ['web-test'],
+        },
+        {
+          from: ['web-ui'],
+          allow: ['web-ui', 'web-lib', 'web-theme'],
+        },
+        {
+          from: ['web-layout'],
+          allow: ['web-layout', 'web-ui', 'web-lib', 'web-theme'],
+        },
+        {
+          from: ['web-lib'],
+          allow: ['web-lib'],
+        },
+        {
+          from: ['web-theme'],
+          allow: ['web-theme'],
+        },
+        {
+          from: ['app-cli'],
+          allow: ['core-domain', 'core-contract', 'core-client', 'adapter-auth-client', 'app-cli'],
+        },
+      ],
+    },
+  ],
+  'boundaries/external': [
+    'error',
+    {
+      default: 'allow',
+      rules: [
+        {
+          from: ['core-domain', 'core-contract', 'core-server'],
+          disallow: ['react', 'react-dom', 'hono', 'drizzle-orm', 'better-auth', 'pg', 'commander'],
+          message: 'Core stays pure TypeScript: no frameworks, servers or drivers (PRD §3.1)',
+        },
+        {
+          from: ['core-client'],
+          disallow: ['react', 'react-dom', 'hono', 'drizzle-orm', 'better-auth', 'pg'],
+          message: '@taskoid/client is framework-agnostic (PRD §3.1)',
+        },
+        {
+          from: APACHE_ELEMENTS,
+          disallow: ['@taskoid/server', '@taskoid/web'],
+          message:
+            'Apache-2.0 packages never import the AGPL server or web: the license boundary is the package boundary (PRD §11.1, §13.1)',
+        },
+        {
+          from: WEB_ELEMENTS,
+          disallow: ['@taskoid/server'],
+          message: 'Nothing imports the server except the server (PRD §11.1)',
+        },
+        {
+          from: ['web-lib'],
+          disallow: ['react', 'react-dom'],
+          message: 'web-lib is pure TypeScript: no react (frontend-lint-plan Phase 2)',
+        },
+        {
+          from: ['web-ui'],
+          disallow: ['@tanstack/react-query', '@tanstack/react-router'],
+          message:
+            'components/ui is presentational: no TanStack Query/Router (frontend-lint-plan Phase 2)',
+        },
+        {
+          from: ['web-layout'],
+          disallow: ['@tanstack/react-query', '@tanstack/react-router'],
+          message: 'components/layout is structure-only: no TanStack Query/Router (ADR-0011)',
+        },
+      ],
+    },
+  ],
+};
+
 /**
  * Layer boundaries (PRD §3.2). `boundaries/element-types` denies everything by
  * default; each rule below is an explicit permission. dependency-cruiser
@@ -294,48 +518,7 @@ export default tseslint.config(
         tsconfigRootDir: import.meta.dirname,
       },
     },
-    settings: {
-      'boundaries/elements': [
-        { type: 'core-domain', pattern: 'packages/domain/**', mode: 'full' },
-        { type: 'core-contract', pattern: 'packages/contract/**', mode: 'full' },
-        { type: 'core-client', pattern: 'packages/client/**', mode: 'full' },
-        { type: 'adapter-auth-client', pattern: 'packages/auth-client/**', mode: 'full' },
-        { type: 'app-cli', pattern: 'packages/cli/**', mode: 'full' },
-        { type: 'core-server', pattern: 'server/core/**', mode: 'full' },
-        { type: 'adapter-db', pattern: 'server/adapters/db/**', mode: 'full' },
-        { type: 'adapter-auth', pattern: 'server/adapters/auth/**', mode: 'full' },
-        // Reserved for US-009 (DomainPort): the directory does not exist yet;
-        // the element type is pre-wired so boundaries hold when the adapter lands.
-        { type: 'adapter-domains', pattern: 'server/adapters/domain-provisioning/**', mode: 'full' },
-        { type: 'adapter-email', pattern: 'server/adapters/email/**', mode: 'full' },
-        { type: 'app-server', pattern: 'server/app/**', mode: 'full' },
-        { type: 'server-other', pattern: 'server/**', mode: 'full' },
-        { type: 'platform-entry', pattern: 'api/**', mode: 'full' },
-        { type: 'web-main', pattern: 'web/src/main.tsx', mode: 'full' },
-        { type: 'web-api', pattern: 'web/src/api.ts', mode: 'full' },
-        // ADR-0011 Decision 4: the shell is split — the chrome skeleton lives in
-        // components/layout/AppShell.tsx; this is its thin stateful composition
-        // beside main.tsx, a single-file element like web-api above.
-        { type: 'web-shell', pattern: 'web/src/AppLayout?(.test).tsx', mode: 'full' },
-        { type: 'web-routes', pattern: 'web/src/routes/**', mode: 'full' },
-        {
-          type: 'web-features',
-          pattern: 'web/src/features/(*)/**',
-          mode: 'full',
-          capture: ['feature'],
-        },
-        { type: 'web-ui', pattern: 'web/src/components/ui/**', mode: 'full' },
-        { type: 'web-layout', pattern: 'web/src/components/layout/**', mode: 'full' },
-        { type: 'web-lib', pattern: 'web/src/lib/**', mode: 'full' },
-        { type: 'web-test', pattern: 'web/src/test/**', mode: 'full' },
-        { type: 'web-theme', pattern: 'web/src/theme*', mode: 'full' },
-        { type: 'app-web', pattern: 'web/**', mode: 'full' },
-        { type: 'config', pattern: '*.config.ts', mode: 'full' },
-      ],
-      'import/resolver': {
-        typescript: { project: './tsconfig.json' },
-      },
-    },
+    settings: BOUNDARY_SETTINGS,
     rules: {
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/no-non-null-assertion': 'error',
@@ -347,191 +530,20 @@ export default tseslint.config(
       '@typescript-eslint/no-misused-promises': 'error',
       '@typescript-eslint/switch-exhaustiveness-check': 'error',
       'no-restricted-syntax': ['error', AS_BAN, AUTH_API_LITERAL_BAN],
-      'boundaries/element-types': [
-        'error',
-        {
-          default: 'disallow',
-          message: '${file.type} is not allowed to import ${dependency.type} (see PRD §3.2)',
-          rules: [
-            { from: ['core-domain'], allow: ['core-domain'] },
-            { from: ['core-contract'], allow: ['core-domain', 'core-contract'] },
-            {
-              from: ['core-server'],
-              allow: ['core-domain', 'core-contract', 'core-server'],
-            },
-            { from: ['core-client'], allow: ['core-domain', 'core-contract', 'core-client'] },
-            {
-              from: ['adapter-auth-client'],
-              allow: ['core-domain', 'core-contract', 'core-client', 'adapter-auth-client'],
-            },
-            {
-              from: ['adapter-db', 'adapter-auth', 'adapter-domains', 'adapter-email'],
-              allow: [
-                'core-domain',
-                'core-server',
-                'adapter-db',
-                'adapter-auth',
-                'adapter-domains',
-                'adapter-email',
-              ],
-            },
-            {
-              from: ['app-server'],
-              allow: [
-                'core-domain',
-                'core-contract',
-                'core-server',
-                'adapter-db',
-                'adapter-auth',
-                'adapter-domains',
-                'adapter-email',
-                'app-server',
-              ],
-            },
-            {
-              from: ['platform-entry'],
-              allow: ['app-server'],
-            },
-            {
-              from: ['app-web'],
-              allow: ['core-domain', 'core-contract', 'core-client', 'adapter-auth-client', 'app-web'],
-            },
-            {
-              from: ['web-main'],
-              allow: [
-                'web-main',
-                'web-api',
-                'web-shell',
-                'web-routes',
-                'web-features',
-                'web-ui',
-                'web-layout',
-                'web-lib',
-                'web-theme',
-                'app-web',
-                'core-domain',
-                'core-contract',
-                'core-client',
-                'adapter-auth-client',
-              ],
-            },
-            {
-              from: ['web-api'],
-              allow: ['web-api', 'core-domain', 'core-contract', 'core-client', 'adapter-auth-client'],
-            },
-            {
-              from: ['web-shell'],
-              allow: [
-                'web-shell',
-                'web-api',
-                'web-features',
-                'web-layout',
-                'web-lib',
-                'web-theme',
-                'web-test',
-                'core-domain',
-                'core-contract',
-                'core-client',
-              ],
-            },
-            {
-              from: ['web-routes'],
-              allow: ['web-routes', 'web-features', 'web-ui', 'web-lib'],
-            },
-            {
-              from: ['web-features'],
-              allow: [
-                ['web-features', { feature: '${from.feature}' }],
-                'web-api',
-                'web-ui',
-                'web-layout',
-                'web-lib',
-                'web-theme',
-                'web-test',
-                'core-domain',
-                'core-contract',
-                'core-client',
-              ],
-            },
-            {
-              from: ['web-test'],
-              allow: ['web-test'],
-            },
-            {
-              from: ['web-ui'],
-              allow: ['web-ui', 'web-lib', 'web-theme'],
-            },
-            {
-              from: ['web-layout'],
-              allow: ['web-layout', 'web-ui', 'web-lib', 'web-theme'],
-            },
-            {
-              from: ['web-lib'],
-              allow: ['web-lib'],
-            },
-            {
-              from: ['web-theme'],
-              allow: ['web-theme'],
-            },
-            {
-              from: ['app-cli'],
-              allow: ['core-domain', 'core-contract', 'core-client', 'adapter-auth-client', 'app-cli'],
-            },
-          ],
-        },
-      ],
-      'boundaries/external': [
-        'error',
-        {
-          default: 'allow',
-          rules: [
-            {
-              from: ['core-domain', 'core-contract', 'core-server'],
-              disallow: ['react', 'react-dom', 'hono', 'drizzle-orm', 'better-auth', 'pg', 'commander'],
-              message: 'Core stays pure TypeScript: no frameworks, servers or drivers (PRD §3.1)',
-            },
-            {
-              from: ['core-client'],
-              disallow: ['react', 'react-dom', 'hono', 'drizzle-orm', 'better-auth', 'pg'],
-              message: '@taskoid/client is framework-agnostic (PRD §3.1)',
-            },
-            {
-              from: APACHE_ELEMENTS,
-              disallow: ['@taskoid/server', '@taskoid/web'],
-              message:
-                'Apache-2.0 packages never import the AGPL server or web: the license boundary is the package boundary (PRD §11.1, §13.1)',
-            },
-            {
-              from: WEB_ELEMENTS,
-              disallow: ['@taskoid/server'],
-              message: 'Nothing imports the server except the server (PRD §11.1)',
-            },
-            {
-              from: ['web-lib'],
-              disallow: ['react', 'react-dom'],
-              message: 'web-lib is pure TypeScript: no react (frontend-lint-plan Phase 2)',
-            },
-            {
-              from: ['web-ui'],
-              disallow: ['@tanstack/react-query', '@tanstack/react-router'],
-              message:
-                'components/ui is presentational: no TanStack Query/Router (frontend-lint-plan Phase 2)',
-            },
-            {
-              from: ['web-layout'],
-              disallow: ['@tanstack/react-query', '@tanstack/react-router'],
-              message: 'components/layout is structure-only: no TanStack Query/Router (ADR-0011)',
-            },
-          ],
-        },
-      ],
+      ...BOUNDARY_RULES,
     },
+  },
+  {
+    files: ['packages/**/*.{js,mjs,cjs}'],
+    plugins: { boundaries },
+    settings: BOUNDARY_SETTINGS,
+    rules: BOUNDARY_RULES,
   },
   {
     // An Apache package may import only other packages/ elements and npm
     // modules; every unclassified local file (scripts/, e2e/, the root
     // manifest) is AGPL, so an import of it is a license-boundary breach.
-    files: ['packages/**/*.{ts,tsx}'],
+    files: ['packages/**/*.{ts,tsx,js,mjs,cjs}'],
     rules: {
       'boundaries/no-unknown': 'error',
     },
