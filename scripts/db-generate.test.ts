@@ -21,7 +21,9 @@ it('generates the workspace schema through the pinned migration tool and TypeScr
     const sql = readFileSync(join(output, migration), 'utf8');
     expect(sql).toContain('CREATE TABLE "tasks"');
     expect(sql).toContain('"tasks_tenant_id_tenants_id_fk"');
-    expect(sql).toContain('CREATE INDEX "tasks_tenantId_idx"');
+    expect(sql).toContain('"id" uuid PRIMARY KEY NOT NULL');
+    expect(sql).toContain('"created_at" timestamp with time zone NOT NULL');
+    expect(sql).toContain('CREATE INDEX "tasks_tenantId_createdAt_id_idx" ON "tasks" USING btree ("tenant_id","created_at","id")');
   } finally {
     rmSync(output, { recursive: true, force: true });
   }
