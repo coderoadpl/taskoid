@@ -112,11 +112,14 @@ otherwise; `TASKOID_DEV_STACK=docker|native` forces one. The native stack:
   binaries in `pkg/package/native/bin`, data in `data/`, log `postgres.log`,
   socket dir `run/`. `db:up` starts it with `pg_ctl -w` when it is down and
   creates the `DATABASE_URL` database (default `taskoid`) when it is missing; it
-  never runs `initdb`.
+  never runs `initdb`, and it refuses a `DATABASE_URL` that does not point at
+  `localhost` on `DB_PORT`.
 - **Mailpit** from `TASKOID_MAILPIT_BIN` (default
   `~/.local/share/taskoid-mailpit/bin/mailpit`), detached on `127.0.0.1` with
   SMTP 46325 and HTTP 46380; pid file and log in `TASKOID_STATE_DIR` (default
-  `$XDG_STATE_HOME/taskoid`, else `~/.local/state/taskoid`).
+  `$XDG_STATE_HOME/taskoid`, else `~/.local/state/taskoid`). A pid is trusted
+  (reported as running, or stopped by `db:down`) only while that process is
+  the configured Mailpit binary; any other pid file is removed as stale.
 
 `DB_PORT`, `MAILPIT_SMTP_PORT` and `MAILPIT_API_PORT` move the ports in both
 modes. The instance is created once, without root, from the
