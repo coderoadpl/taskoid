@@ -85,7 +85,8 @@ a divergence but a fork of the architecture; it needs an owner decision.
   are unchanged.
 - **Ports.** API 46317, internal domain-check 46318, Vite 46381, Postgres 46354,
   Mailpit SMTP 46325 and HTTP 46380 replace 47100, 47101, 47180, 47542, 47925
-  and 47980. The e2e harness port 47990 and the ephemeral smoke ports are
+  and 47980, and the e2e harness moves from 47990 to 46390 so Taskoid and
+  foundation e2e runs can share a host. The ephemeral smoke ports are
   unchanged.
 - **Native `db:up`.** `scripts/dev-stack.ts` keeps the Docker Compose path
   (preflight included) when a daemon answers and otherwise starts a per-user

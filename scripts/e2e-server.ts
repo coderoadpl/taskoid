@@ -11,7 +11,7 @@ import { clearMailpit, waitForMailpit } from './mailpit.js';
 
 // A fixed high port keeps the Playwright baseURL static (single-tenant page,
 // like production). The e2e stack is torn down and rebuilt every run.
-const PORT = 47990;
+const PORT = 46390;
 const E2E_DB = 'taskoid_e2e';
 const WEB_DIST_DIR = join(rootDir, 'dist/web');
 // The dev/CI Mailpit (docker-compose.dev.yml): the real smtp adapter delivers
