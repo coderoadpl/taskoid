@@ -14,17 +14,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { actions } from '../../api.js';
 
-/**
- * Tasks page — a plain-CRUD view that reads server state DIRECTLY
- * through `actions` (the rung-0 starting point, like the pre-existing todos page).
- *
- * RUNG-1 CORE (ADR-0005 — the events-in / selectors-out seam is uniform, no
- * opt-outs): when this feature gains its own client state, give it the seam with
- * `pnpm run new:island -- task`, point that island's
- * `taskSelectors.list` at this resource's `actions.tasks`,
- * and read through the core here instead of importing api.ts — the generated
- * island page shows the shape. See docs/foundation/decisions/0005-client-application-state.md.
- */
 export const TasksPage = () => {
   const queryClient = useQueryClient();
   const tasks = useQuery(actions.tasks);

@@ -92,6 +92,11 @@ a divergence but a fork of the architecture; it needs an owner decision.
   (preflight included) when a daemon answers and otherwise starts a per-user
   Postgres and Mailpit; `db:down` is new. See
   [docs/development.md](docs/development.md) §Native dev stack.
+- **No header comment on scaffolded pages.** Taskoid allows a code comment
+  only for a non-obvious why (PRD §19), so the `new:resource` page template
+  and `web/src/features/tasks/TasksPage.tsx` drop the rung-0/rung-1 note that
+  foundation ADR-0005 places on the generated page. The `new:resource`
+  checklist still names the `new:island` graduation path.
 - **Docs move.** `scripts/doc-lint.ts`, the must-atomic probe and the
   `CLAUDE.md` links read `docs/foundation/`; links from the foundation copies to
   files Taskoid does not carry point at the upstream tree at `19d31b1`. The

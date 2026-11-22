@@ -115,12 +115,11 @@ describe('generateResource', () => {
     expect(result.files[1]?.contents).toContain("authorizeTenant(ctx, 'blog-post:write')");
     expect(result.files[3]?.contents).toContain('createBlogPostRepository');
 
-    // ADR-0005 no-opt-outs reconciliation: the generated page is honest about
-    // being a coreless rung-0 start and names the new:island graduation path.
     const page = result.files.find((file) => file.path.endsWith('BlogPostsPage.tsx'))?.contents ?? '';
-    expect(page).toContain('ADR-0005');
-    expect(page).toContain('pnpm run new:island -- blog-post');
-    expect(page).toContain('docs/foundation/decisions/0005-client-application-state.md');
+    expect(page).toContain('export const BlogPostsPage');
+    expect(page).not.toMatch(/\/\*|\/\//);
+    expect(result.checklist).toContain('pnpm run new:island -- blog-post');
+    expect(result.checklist).toContain('docs/foundation/decisions/0005-client-application-state.md');
   });
 
   it('reconciles the two scaffolders: the checklist routes the rung-1 core through new:island', () => {
