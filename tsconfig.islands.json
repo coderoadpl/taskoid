@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": ["node"]
+  },
+  "include": ["web/src/features/*/core/**/*.ts"],
+  "exclude": ["**/node_modules", "dist", "web/src/features/*/core/**/*.test.ts"]
+}

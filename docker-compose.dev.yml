@@ -1,0 +1,33 @@
+name: taskoid-dev
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: taskoid
+      POSTGRES_PASSWORD: taskoid
+      POSTGRES_DB: taskoid
+    ports:
+      - '${DB_PORT:-46354}:5432'
+    volumes:
+      - taskoid-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U taskoid']
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  # Local SMTP sink that captures real sends (like a self-hosted MailTrap) — the
+  # dev/CI email transport. The app's smtp adapter delivers to :1025; magic-link
+  # smoke/e2e read messages back over the HTTP API on :8025 (no in-app dev route).
+  mailpit:
+    image: axllent/mailpit:v1.21
+    ports:
+      - '${MAILPIT_SMTP_PORT:-46325}:1025'
+      - '${MAILPIT_API_PORT:-46380}:8025'
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: 'true'
+      MP_SMTP_AUTH_ALLOW_INSECURE: 'true'
+
+volumes:
+  taskoid-pgdata:

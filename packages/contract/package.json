@@ -1,0 +1,17 @@
+{
+  "name": "@taskoid/contract",
+  "description": "Taskoid wire contract: route registry, schemas and error maps",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.js"
+    }
+  },
+  "dependencies": {
+    "@taskoid/domain": "workspace:*",
+    "zod": "^4.4.3"
+  }
+}

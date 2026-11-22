@@ -1,0 +1,19 @@
+{
+  "name": "@taskoid/client",
+  "description": "Typed Taskoid HTTP client and query descriptors",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.js"
+    }
+  },
+  "dependencies": {
+    "@tanstack/query-core": "^5.83.0",
+    "@taskoid/contract": "workspace:*",
+    "@taskoid/domain": "workspace:*",
+    "zod": "^4.4.3"
+  }
+}

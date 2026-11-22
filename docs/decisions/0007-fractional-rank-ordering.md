@@ -1,0 +1,55 @@
+# ADR-0007: Fractional rank keys instead of contiguous integer positions (D7)
+
+Status: Accepted 2026-11-18, M0
+
+Amends: the foundation's ordering model — a contiguous, 0-based integer
+`position` per column, rewritten on every move, under last-write-wins —
+[architecture.md §Data conventions](../foundation/architecture.md#data-conventions)
+(the `cards` row shape in the invariant placement matrix and the concurrency
+rule) and the index-clamping requirement in
+[ADR-0005 §Decision](../foundation/decisions/0005-client-application-state.md#decision).
+
+Divergence: D7 of [PRD §11.2](../PRD.md)
+
+## Context and why
+
+The foundation's boards order cards with integer positions and rewrite the
+column on every move. That is fine at the demo's scale, with one human dragging
+cards. Taskoid has several agents and a human reordering the same lists at once:
+
+- a move rewrites every row after the insertion point, so two concurrent moves
+  conflict on rows neither of them meant to touch, and last-write-wins loses one
+  of them;
+- every rewritten row is an audit event (ADR-0005) and a change-feed entry
+  (ADR-0002), so one drag would flood the feed;
+- a client index (`toIndex`) is only meaningful against the list the client saw,
+  which is why ADR-0005 had to require clamping.
+
+R07 recommends fractional keys with anchor-based moves
+[R07 Recommendation C](../research/07-views-methodologies-and-filters.md).
+
+## Decision
+
+1. Order lives in `task_orders(orderingScopeId, taskId, rank)`, with `rank` as
+   text under byte-order collation (`COLLATE "C"`) and unique per scope.
+   Sections use the same key scheme.
+2. Clients send anchors, never indices: `{before?: tsk_…, after?: tsk_…}`. The
+   server computes the key with `generateKeyBetween` semantics.
+3. The grouping change (status, section, project) and the new rank are written
+   in one statement; a unique-key collision is retried with a fresh key.
+4. A move touches one row, so it produces one audit event and one change.
+5. Ranks are opaque to clients; no client does arithmetic on them.
+
+## Consequences
+
+- The demo `cards` aggregate keeps integer positions until the exemplar boards
+  are retired; new Taskoid aggregates use ranks only.
+- Keys grow when many inserts land in one gap; a rebalance job is a named
+  follow-up if measured key length warrants it.
+
+## Enforcement
+
+| Milestone | Enforcer |
+|---|---|
+| M0 | Nothing changes: no Taskoid ordering exists yet, and the demo boards keep their position checks. |
+| M1 (US-013) | Domain property tests: a generated key sorts strictly between its anchors and is never equal to either. DB invariant per the foundation's placement matrix: a unique `(orderingScopeId, rank)` index and a `CHECK` on the rank alphabet. An integration test runs two concurrent moves into one gap and expects two distinct ranks. A contract test asserts that no move input accepts a numeric position or index. |

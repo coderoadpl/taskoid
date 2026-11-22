@@ -1,0 +1,235 @@
+# Development
+
+This repository is a copy of the agentproofarch `demo/` walking skeleton (see
+[../FOUNDATION.md](../FOUNDATION.md)); the architecture it obeys is
+[foundation/architecture.md](foundation/architecture.md), distilled from
+[foundation/prd-agentproofarch-foundation.md](foundation/prd-agentproofarch-foundation.md).
+The skeleton ships auth, foundation-owned tenants (flat `owner`/`admin` grants),
+tenant resolution by domain, one tasks subdomain — todos plus the two exemplar
+boards (personal + team) — flowing through every layer, a full CLI and a web SPA.
+The agent rules are in [../CLAUDE.md](../CLAUDE.md).
+
+New here? Read [foundation/first-feature.md](foundation/first-feature.md) — it
+adds a real resource end-to-end in 30 minutes.
+
+The repository is a pnpm workspace whose package boundary is the license
+boundary (PRD §11.1): the Apache-2.0 packages `packages/domain`,
+`packages/contract`, `packages/client`, `packages/auth-client` and
+`packages/cli` (the `taskoid` binary), and the AGPL-3.0-only `server/` (use-cases,
+ports, adapters, the Hono app and `server/drizzle` migrations) and `web/` (the
+SPA). Every script runs from the repository root. The foundation docs still
+say `core/domain`, `apps/web` and so on;
+[../FOUNDATION.md](../FOUNDATION.md) §Path mapping translates each to its
+Taskoid path.
+
+## Quickstart
+
+```bash
+corepack enable && corepack prepare --activate
+pnpm install --frozen-lockfile
+pnpm run db:up        # Postgres 16 on 46354 + Mailpit (SMTP 46325, UI 46380)
+pnpm run db:migrate
+pnpm run db:seed      # demo user + two tenants + todos
+pnpm run dev:web      # frontend: Vite + hot reload on 46381 — the canonical dev path
+```
+
+After the first migrate and seed, `pnpm dev` starts everything in one terminal:
+it runs `db:up`, then `dev:server` and `dev:web` side by side. Ctrl-C stops
+both, and when either one exits the other is stopped too.
+
+`pnpm run db:down` stops the stack again. `dev:web` is where **all frontend
+work** happens; Vite proxies `/api` to the API on 46317, so run `dev:server`
+beside it. For a prod-like page (the server serving a built bundle instead of
+the Vite dev server):
+
+```bash
+pnpm run build:web
+pnpm run dev:server   # API + built SPA on http://acme.localhost:46317
+```
+
+Open **http://acme.localhost:46317** and **http://globex.localhost:46317** —
+sign in as `demo@taskoid.test` / `demo-taskoid-1234`. Each tenant domain
+shows its own isolated todos (and its own accent color). On `localhost` browsers
+reject cross-subdomain cookies, so you sign in per tenant domain; on a real base
+domain one session spans all tenant subdomains. `dev:server` serves whatever
+`dist/web` holds (a gitignored build) — after a contract change an old bundle
+fails every page, so rebuild or use `dev:web`. Magic links and reset mails land
+in Mailpit at `http://localhost:46380`; there is no in-app dev email route.
+
+### The seed
+
+`pnpm run quickstart:probe` holds this table and the CLI hello below true:
+
+| Seeded | Value |
+|---|---|
+| Account | `demo@taskoid.test` / `demo-taskoid-1234` |
+| Tenant 1 | `acme` — *Acme Sp. z o.o.*, demo user is **owner**, domain `acme.localhost` |
+| Tenant 2 | `globex` — *Globex Corp*, demo user is **admin**, domain `globex.localhost` |
+| Members | `alice@example.com` (acme, tagged `vip`, `early-adopter`), `mag@example.com` (acme, no account yet), `bob@example.com` (globex) |
+| Todos | two in `acme`, one in `globex` |
+
+With `pnpm run dev:server` running, the CLI hello is:
+
+```bash
+pnpm --silent run cli --json health
+pnpm --silent run cli login --email demo@taskoid.test --password demo-taskoid-1234
+pnpm --silent run cli whoami
+pnpm --silent run cli tenant switch acme
+pnpm --silent run cli whoami
+pnpm --silent run cli todo list
+```
+
+<!--release-version-->
+```json
+{
+  "ok": true,
+  "data": {
+    "version": "0.1.0",
+    "sha": "unknown",
+    "status": "ok",
+    "database": "up"
+  }
+}
+```
+<!--/release-version-->
+
+```text
+signed in as demo@taskoid.test
+demo@taskoid.test (no tenant selected)
+active tenant: Acme Sp. z o.o. (acme)
+demo@taskoid.test @ Acme Sp. z o.o. (acme, staff: owner)
+- Wdrożyć walking skeleton na produkcję  (todo-wal)
+- Sprawdzić izolację danych między tenantami  (todo-ten)
+```
+
+### Native dev stack
+
+`db:up` and `db:down` use Docker Compose (`docker-compose.dev.yml`, project
+`taskoid-dev`) whenever a Docker daemon answers, and a native per-user stack
+otherwise; `TASKOID_DEV_STACK=docker|native` forces one. The native stack:
+
+- **Postgres 16** from `TASKOID_PG_DIR` (default `~/.local/share/taskoid-pg`):
+  binaries in `pkg/package/native/bin`, data in `data/`, log `postgres.log`,
+  socket dir `run/`. `db:up` starts it with `pg_ctl -w` when it is down and
+  creates the `DATABASE_URL` database (default `taskoid`) when it is missing; it
+  never runs `initdb`, and it refuses a `DATABASE_URL` that does not point at
+  `localhost` on `DB_PORT`.
+- **Mailpit** from `TASKOID_MAILPIT_BIN` (default
+  `~/.local/share/taskoid-mailpit/bin/mailpit`), detached on `127.0.0.1` with
+  SMTP 46325 and HTTP 46380; pid file and log in `TASKOID_STATE_DIR` (default
+  `$XDG_STATE_HOME/taskoid`, else `~/.local/state/taskoid`). A pid is trusted
+  (reported as running, or stopped by `db:down`) only while that process is
+  the configured Mailpit binary; any other pid file is removed as stale.
+
+`DB_PORT`, `MAILPIT_SMTP_PORT` and `MAILPIT_API_PORT` move the ports in both
+modes. The instance is created once, without root, from the
+`@embedded-postgres/linux-x64@16.15.0-beta.19` npm package:
+
+```bash
+base=~/.local/share/taskoid-pg
+mkdir -p "$base/pkg" "$base/run" && cd "$base/pkg"
+npm pack @embedded-postgres/linux-x64@16.15.0-beta.19
+tar -xzf embedded-postgres-linux-x64-16.15.0-beta.19.tgz
+node -e "const fs=require('fs'),p=require('path');for(const l of require('./package/native/pg-symlinks.json'))fs.symlinkSync(p.basename(l.source),p.join('package',l.target))"
+printf taskoid > "$base/pwfile"
+package/native/bin/initdb -D "$base/data" -U taskoid --auth=scram-sha-256 --pwfile="$base/pwfile"
+rm "$base/pwfile"
+printf "port = 46354\nlisten_addresses = 'localhost'\nunix_socket_directories = '%s'\n" "$base/run" >> "$base/data/postgresql.conf"
+```
+
+## CLI — the agent feedback loop
+
+```bash
+pnpm --silent run cli register --name Demo --email demo@taskoid.test --password demo-taskoid-1234
+pnpm --silent run cli login --email demo@taskoid.test --password demo-taskoid-1234
+pnpm --silent run cli tenant list
+pnpm --silent run cli tenant switch acme
+pnpm --silent run cli todo list
+pnpm --silent run cli --tenant globex todo add Something for Globex
+pnpm --silent run cli card list --board team
+pnpm --silent run cli card add Ship it --board team --column todo
+pnpm --silent run cli card move <id> --board team --to in-dev
+pnpm --silent run cli --json whoami
+pnpm --silent run cli logout
+```
+
+Full command set: `health`, `register`, `login`, `account change-password`,
+`logout`, `whoami`, `tenant list|create|switch`, `todo list|add`,
+`card list|add|move`.
+
+Every command supports `--json` and exits with a code mapped from the error
+taxonomy (`validation`=2, `unauthorized`=3, `forbidden`=4, `not_found`=5,
+`conflict`=6, `tenant_not_found`=7, `internal`=10).
+
+Release preparation runs `pnpm run release -- <major|minor|patch>` on a
+`release/vX.Y.Z` branch; it bumps the root and `packages/cli` manifests together
+and inserts the changelog marker without committing, tagging or pushing. The
+CLI reports its own manifest's version, and `doc-lint` fails when the two
+manifests disagree.
+
+## The two gates
+
+```bash
+pnpm run check   # static gate: typecheck + lint + lock-lint + depcruise + license-check + knip + doc-lint + coverage
+pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
+```
+
+- **`check`** runs typecheck, ESLint (layer boundaries), `lock-lint`,
+  dependency-cruiser, `license-check` (every Apache package under `packages/`
+  declares Apache-2.0, carries its text, and pulls in only allow-listed licenses
+  across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
+  counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links) and
+  vitest with coverage across
+  **<!--count:test-files-->119<!--/count--> test files**; coverage thresholds are
+  a ratchet floor, so a regression fails the gate.
+- **`smoke`** recreates an isolated `taskoid_smoke` database, boots the
+  real server (`entry.node.ts`) and drives health → sign-in → todos →
+  unauthorized through the CLI, asserting taxonomy exit codes. **Done =
+  `check` green AND `smoke` green.**
+
+Two more levels run outside `check` (browser + Postgres) —
+<!--count:integration-tests-->63<!--/count--> integration tests against a real
+Postgres and <!--count:e2e-tests-->17<!--/count--> Playwright tests across
+<!--count:e2e-specs-->7<!--/count--> spec files:
+
+```bash
+pnpm run test:integration   # repositories, against a real Postgres
+pnpm run e2e                # real Chromium over the real stack
+```
+
+<!--count:config-regression-->82<!--/count--> config-regression probes guard the
+boundary (the license boundary between `packages/` and `server/` included), license allow-list, island-core and migration rules — most feed a violating fixture and
+assert the gate still goes red
+([ADR-0004](foundation/decisions/0004-no-exceptions-enforcement.md)).
+
+## Adding a resource
+
+```bash
+pnpm run new:resource -- <singular-name>    # e.g. note, blog-post
+pnpm run new:island -- <name>               # e.g. personal-board
+```
+
+The resource scaffolder generates the files a resource owns and prints an
+ordered checklist for the shared files you wire by hand; the island scaffolder
+creates a rung-1 island core
+([ADR-0005](foundation/decisions/0005-client-application-state.md)). Full
+walkthrough: [foundation/first-feature.md](foundation/first-feature.md).
+
+## Tenant resolution
+
+Per request: (1) exact custom-domain match in `tenant_domains`, (2) subdomain of
+`APP_BASE_DOMAIN` (subdomain = tenant slug), (3) `X-Tenant` header (CLI).
+Membership is verified in every case.
+
+## Self-host with Docker
+
+```bash
+cp .env.example .env     # set BETTER_AUTH_SECRET; for real TLS also set APP_BASE_URL
+                         # (https), APP_BASE_DOMAIN and SECURE_COOKIES=true
+docker compose -f docker-compose.prod.yml up -d --build
+#  -> postgres + app; the entrypoint migrates on startup, then serves API + SPA
+#     on http://localhost:46317. Add SEED_ON_START=true to .env for demo data.
+docker compose -f docker-compose.prod.yml --profile edge up -d --build   # + Caddy on-demand TLS
+```
+
+Backup and restore for this target live in [`ops/backup/`](../ops/backup/README.md).

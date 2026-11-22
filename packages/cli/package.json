@@ -1,0 +1,20 @@
+{
+  "name": "@taskoid/cli",
+  "version": "0.1.0",
+  "description": "The taskoid command-line client",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "taskoid": "bin/taskoid.js"
+  },
+  "dependencies": {
+    "@taskoid/auth-client": "workspace:*",
+    "@taskoid/client": "workspace:*",
+    "@taskoid/contract": "workspace:*",
+    "@taskoid/domain": "workspace:*",
+    "commander": "^14.0.0",
+    "tsx": "^4.20.3",
+    "zod": "^4.4.3"
+  }
+}
