@@ -17,6 +17,8 @@ import {
   tenantCreateInputSchema,
   todoCreateInputSchema,
   taskCreateInputSchema,
+  tasksListQuerySchema,
+  encodeCursor,
 } from '@taskoid/contract';
 import {
   domainAddInputSchema,
@@ -265,8 +267,16 @@ export const buildApp = (deps: AppDeps) => {
   });
 
   app.get(API_PATHS.tasks, async (c) => {
-    const result = await listTasks(ctxOf(c.get('identity')), deps);
-    return respond(result.ok ? ok({ tasks: result.value }) : result);
+    const page = tasksListQuerySchema.safeParse({ cursor: c.req.query('cursor'), limit: c.req.query('limit') });
+    if (!page.success) {
+      return respond(err(validation('Invalid page query', page.error.flatten())));
+    }
+    const result = await listTasks(ctxOf(c.get('identity')), page.data, deps);
+    return respond(
+      result.ok
+        ? ok({ items: result.value.items, nextCursor: result.value.next === null ? null : encodeCursor(result.value.next) })
+        : result,
+    );
   });
 
   app.post(API_PATHS.tasks, async (c) => {

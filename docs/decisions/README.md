@@ -20,7 +20,7 @@ this index.
 | D6 | [0006 Idempotency-Key on every write](0006-idempotency-keys.md) | natural-key idempotency only | M1 |
 | D7 | [0007 Fractional rank keys](0007-fractional-rank-ordering.md) | contiguous integer positions | M1 |
 | D8 | [0008 Polish and English UI and parsing](0008-polish-and-english-i18n.md) | no i18n; slug drops diacritics | M1, M2 |
-| D9 | [0009 REST verbs with intent sub-resources](0009-rest-verbs-and-intent-sub-resources.md) | `POST` verb subpaths; unprefixed `/api` | M1 |
+| D9 | [0009 REST verbs with intent sub-resources](0009-rest-verbs-and-intent-sub-resources.md) | `POST` verb subpaths; unprefixed `/api` | M0, M1 |
 | D10 | [0010 License-split pnpm workspace](0010-license-split-workspace.md) | single package; no workspaces | M0 (enforced now) |
 | D11 | [0011 StoragePort and JobsPort built, Docker-first](0011-storage-and-jobs-ports.md) | both ports deferred | M1, M3 |
 | D12 | [0012 Docker primary; Vercel only for the demo](0012-docker-primary-target.md) | Vercel default, Docker escape hatch | M0 (US-005), M2 |

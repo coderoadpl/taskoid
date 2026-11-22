@@ -208,7 +208,7 @@ export const addTodoInvalidates = () => ({ queryKey: todosScopes.lists() });
 export const tasksQuery = (api: ApiClient) =>
   defineQuery({
     queryKey: tasksScopes.lists(),
-    call: ({ signal }) => api.listTasks(signal),
+    call: ({ signal }) => api.listTasks({}, signal),
   });
 
 export const addTaskMutation = (api: ApiClient) =>

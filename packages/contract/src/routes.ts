@@ -28,6 +28,8 @@ import {
   newTaskSchema,
 } from '@taskoid/domain';
 
+import { pageQuerySchema, pageSchema } from './pagination.js';
+
 /**
  * Single source of truth for the HTTP API shared by server and all clients.
  * Every route is described by its method, path and zod schemas; the server
@@ -119,9 +121,9 @@ export const tenantCreateOutputSchema = z.object({
   tenant: tenantSchema,
 });
 
-export const tasksListOutputSchema = z.object({
-  tasks: z.array(taskSchema),
-});
+export const tasksListQuerySchema = pageQuerySchema;
+
+export const tasksListOutputSchema = pageSchema(taskSchema);
 
 export const taskCreateInputSchema = newTaskSchema;
 
@@ -315,8 +317,8 @@ export const API_ROUTES = {
   tenantsCreate: { method: 'POST', path: '/api/tenants' },
   todos: { method: 'GET', path: '/api/todos' },
   todosCreate: { method: 'POST', path: '/api/todos' },
-  tasks: { method: 'GET', path: '/api/tasks' },
-  tasksCreate: { method: 'POST', path: '/api/tasks' },
+  tasks: { method: 'GET', path: '/api/v1/tasks' },
+  tasksCreate: { method: 'POST', path: '/api/v1/tasks' },
   cards: { method: 'GET', path: '/api/cards' },
   cardsCreate: { method: 'POST', path: '/api/cards' },
   cardsMove: { method: 'POST', path: '/api/cards/move' },

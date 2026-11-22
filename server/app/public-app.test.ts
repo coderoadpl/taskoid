@@ -36,7 +36,7 @@ const depsWith = (findBySlug: AppDeps['tenants']['findBySlug']): AppDeps => ({
   authPort: { getAuthenticatedUser: async () => null },
   email: { sendMail: async () => {} },
   googleEnabled: false,
-  tasks: { listByTenant: async () => [], create: async () => {} },
+  tasks: { listPageByTenant: async () => ({ items: [], next: null }), create: async () => {} },
   todos: { listByTenant: async () => [], create: async () => {} },
   cards: { listByTenant: async () => [], create: async () => {}, updatePositions: async () => {} },
   members: {

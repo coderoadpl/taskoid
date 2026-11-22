@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import type { Identity, Task } from '@taskoid/domain';
+import type { Identity, PageRequest, Task } from '@taskoid/domain';
 
 import type { Ctx } from '../context.js';
 import type { TaskRepository } from '../ports.js';
@@ -30,7 +30,10 @@ const ctx = (identity: Identity): Ctx => ({ identity, tenantCreationMode: 'open'
 const fakeRepo = (initial: Task[] = []) => {
   const store = [...initial];
   const repo: TaskRepository = {
-    listByTenant: vi.fn(async (tenantId: string) => store.filter((row) => row.tenantId === tenantId)),
+    listPageByTenant: vi.fn(async (tenantId: string) => ({
+      items: store.filter((row) => row.tenantId === tenantId),
+      next: null,
+    })),
     create: vi.fn(async (row: Task) => { store.push(row); }),
   };
   return { repo, store };
@@ -41,6 +44,8 @@ const deps = (repo: TaskRepository) => ({
   ids: { nextId: () => '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01' },
   clock: { nowIso: () => '2026-07-03T00:00:00.000Z' },
 });
+
+const firstPage: PageRequest = { after: null, limit: 50 };
 
 const task: Task = {
   id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01',
@@ -56,30 +61,30 @@ describe('tasks use-cases', () => {
     const identity = { ...staff('t-acme'), staffRole: role };
     expect(await addTask(ctx(identity), { title: '  First entry  ' }, deps(repo))).toEqual({ ok: true, value: task });
     expect(store).toEqual([task]);
-    expect(await listTasks(ctx(identity), deps(repo))).toEqual({ ok: true, value: [task] });
-    expect(repo.listByTenant).toHaveBeenCalledExactlyOnceWith('t-acme');
+    expect(await listTasks(ctx(identity), firstPage, deps(repo))).toEqual({ ok: true, value: { items: [task], next: null } });
+    expect(repo.listPageByTenant).toHaveBeenCalledExactlyOnceWith('t-acme', firstPage);
   });
 
   it('denies a tenant-less caller before any repository access or validation', async () => {
     const { repo } = fakeRepo();
-    expect(await listTasks(ctx(staff(null)), deps(repo))).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(await listTasks(ctx(staff(null)), firstPage, deps(repo))).toMatchObject({ ok: false, error: { code: 'forbidden' } });
     expect(await addTask(ctx(staff(null)), { title: '' }, deps(repo))).toMatchObject({ ok: false, error: { code: 'forbidden' } });
-    expect(repo.listByTenant).not.toHaveBeenCalled();
+    expect(repo.listPageByTenant).not.toHaveBeenCalled();
     expect(repo.create).not.toHaveBeenCalled();
   });
 
   it('denies an ungranted tenant visitor before repository access', async () => {
     const { repo } = fakeRepo();
     const visitor = ctx({ ...staff('t-acme'), staffRole: null });
-    expect(await listTasks(visitor, deps(repo))).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(await listTasks(visitor, firstPage, deps(repo))).toMatchObject({ ok: false, error: { code: 'forbidden' } });
     expect(await addTask(visitor, { title: 'Denied' }, deps(repo))).toMatchObject({ ok: false, error: { code: 'forbidden' } });
-    expect(repo.listByTenant).not.toHaveBeenCalled();
+    expect(repo.listPageByTenant).not.toHaveBeenCalled();
     expect(repo.create).not.toHaveBeenCalled();
   });
 
   it('allows a tenant member to read and write under the collaborative policy', async () => {
     const { repo, store } = fakeRepo([task]);
-    expect(await listTasks(ctx(member), deps(repo))).toEqual({ ok: true, value: [task] });
+    expect(await listTasks(ctx(member), firstPage, deps(repo))).toEqual({ ok: true, value: { items: [task], next: null } });
     expect(await addTask(ctx(member), { title: 'From member' }, deps(repo))).toEqual({
       ok: true,
       value: { ...task, title: 'From member', createdBy: 'u2' },
@@ -96,16 +101,16 @@ describe('tasks use-cases', () => {
 
   it('never lists another tenant’s rows', async () => {
     const { repo } = fakeRepo([task, { ...task, id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a02', tenantId: 't-other' }]);
-    expect(await listTasks(ctx(staff('t-acme')), deps(repo))).toEqual({ ok: true, value: [task] });
+    expect(await listTasks(ctx(staff('t-acme')), firstPage, deps(repo))).toEqual({ ok: true, value: { items: [task], next: null } });
   });
 
   it('leaves infrastructure failures to the composition edge', async () => {
     const failure = new Error('database down');
     const repo: TaskRepository = {
-      listByTenant: async () => { throw failure; },
+      listPageByTenant: async () => { throw failure; },
       create: async () => { throw failure; },
     };
-    await expect(listTasks(ctx(staff('t-acme')), deps(repo))).rejects.toBe(failure);
+    await expect(listTasks(ctx(staff('t-acme')), firstPage, deps(repo))).rejects.toBe(failure);
     await expect(addTask(ctx(staff('t-acme')), { title: 'Valid' }, deps(repo))).rejects.toBe(failure);
   });
 });

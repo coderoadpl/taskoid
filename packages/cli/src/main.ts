@@ -3,8 +3,10 @@ import { z } from 'zod';
 
 import { createCliAuthAdapter, followMagicLink } from '@taskoid/auth-client';
 import type { AuthClientPort } from '@taskoid/client';
-import { createApiClient, type ApiClient } from '@taskoid/client';
+import { collectPages, createApiClient, type ApiClient } from '@taskoid/client';
 import {
+  PAGE_LIMIT_DEFAULT,
+  PAGE_LIMIT_MAX,
   TENANT_HEADER,
   cardCreateInputSchema,
   cardMoveInputSchema,
@@ -16,6 +18,7 @@ import {
   tenantCreateInputSchema,
   todoCreateInputSchema,
   taskCreateInputSchema,
+  pageQueryInputSchema,
 } from '@taskoid/contract';
 import {
   boardIdSchema,
@@ -456,14 +459,29 @@ todo
 
 const task = program.command('task').description('Tasks in the active tenant');
 
-task.command('list').description('List tasks').action(async () => {
-  const ctx = cliCtx();
-  emit(await ctx.api.listTasks(), ctx.json, (data) =>
-    data.tasks.length === 0
-      ? 'no tasks'
-      : data.tasks.map((t) => `- ${t.title}  (${t.id.slice(0, 8)})`).join('\n'),
-  );
-});
+const taskListArgsSchema = pageQueryInputSchema.extend({ all: z.boolean() });
+
+task
+  .command('list')
+  .description('List tasks, one page at a time')
+  .option('--cursor <cursor>', 'continue from the nextCursor of a previous page')
+  .option('--limit <n>', `page size (1-${PAGE_LIMIT_MAX}, default ${PAGE_LIMIT_DEFAULT})`)
+  .option('--all', 'follow nextCursor and list every page', false)
+  .action(async (options: { cursor?: string; limit?: string; all: boolean }) => {
+    const ctx = cliCtx();
+    const input = parseArgs(taskListArgsSchema, options, ctx.json);
+    if (input === undefined) return;
+    const { all, ...query } = input;
+    const result = all
+      ? await collectPages((cursor) => ctx.api.listTasks({ ...query, ...(cursor === undefined ? {} : { cursor }) }))
+      : await ctx.api.listTasks(query);
+    emit(result, ctx.json, (data) =>
+      [
+        ...(data.items.length === 0 ? ['no tasks'] : data.items.map((t) => `- ${t.title}  (${t.id.slice(0, 8)})`)),
+        ...(data.nextCursor === null ? [] : [`more: taskoid task list --cursor ${data.nextCursor}`]),
+      ].join('\n'),
+    );
+  });
 
 task
   .command('add <title...>')

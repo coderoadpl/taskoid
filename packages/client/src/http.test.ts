@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { AppError, Result } from '@taskoid/domain';
 
 import { ApiError, createApiClient, unwrap } from './http.js';
+import { collectPages } from './pages.js';
 
 const jsonResponse = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -14,19 +15,42 @@ describe('createApiClient', () => {
   it('sends task creates and lists through the shared contract', async () => {
     const task = { id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', tenantId: 't1', title: 'First task', createdBy: 'u1', createdAt: '2026-07-03T00:00:00.000Z' };
     const signal = new AbortController().signal;
+    const urls: string[] = [];
     const client = createApiClient({ baseUrl: '', fetchImpl: async (url, init) => {
-      expect(url).toBe('/api/tasks');
+      urls.push(String(url));
       expect(init?.signal).toBe(signal);
       if (init?.method === 'POST') {
         expect(JSON.parse(String(init.body))).toEqual({ title: 'First task' });
         return jsonResponse({ ok: true, data: { task } });
       }
       expect(init?.method).toBe('GET');
-      return jsonResponse({ ok: true, data: { tasks: [task] } });
+      return jsonResponse({ ok: true, data: { items: [task], nextCursor: null } });
     } });
     expect(await client.addTask({ title: 'First task' }, signal)).toEqual({ ok: true, value: { task } });
-    expect(await client.listTasks(signal)).toEqual({ ok: true, value: { tasks: [task] } });
+    expect(await client.listTasks({}, signal)).toEqual({ ok: true, value: { items: [task], nextCursor: null } });
+    expect(await client.listTasks({ cursor: 'abc', limit: 2 }, signal)).toMatchObject({ ok: true });
+    expect(urls).toEqual(['/api/v1/tasks', '/api/v1/tasks', '/api/v1/tasks?cursor=abc&limit=2']);
   });
+
+  it('iterates every task page through collectPages', async () => {
+    const make = (n: number) => ({
+      id: `3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a0${n}`,
+      tenantId: 't1',
+      title: `Task ${n}`,
+      createdBy: 'u1',
+      createdAt: '2026-07-03T00:00:00.000Z',
+    });
+    const pages: Record<string, { items: ReturnType<typeof make>[]; nextCursor: string | null }> = {
+      '/api/v1/tasks?limit=2': { items: [make(1), make(2)], nextCursor: 'p2' },
+      '/api/v1/tasks?cursor=p2&limit=2': { items: [make(3)], nextCursor: null },
+    };
+    const client = createApiClient({ baseUrl: '', fetchImpl: async (url) => jsonResponse({ ok: true, data: pages[String(url)] }) });
+    expect(await collectPages((cursor) => client.listTasks({ ...(cursor === undefined ? {} : { cursor }), limit: 2 }))).toEqual({
+      ok: true,
+      value: { items: [make(1), make(2), make(3)], nextCursor: null },
+    });
+  });
+
   it('parses a successful envelope through the route output schema', async () => {
     const fetchImpl: typeof fetch = async (input, init) => {
       expect(input).toBe('https://api.example.test/api/health');

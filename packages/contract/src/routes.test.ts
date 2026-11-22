@@ -57,6 +57,14 @@ describe('API_ROUTES', () => {
   });
 });
 
+describe('Taskoid v1 routes (ADR-0009)', () => {
+  it('serve the task resource only under /api/v1 with plain resource verbs', () => {
+    expect(API_ROUTES.tasks).toEqual({ method: 'GET', path: '/api/v1/tasks' });
+    expect(API_ROUTES.tasksCreate).toEqual({ method: 'POST', path: '/api/v1/tasks' });
+    expect(API_PATHS.tasks).toBe('/api/v1/tasks');
+  });
+});
+
 describe('API_PATHS', () => {
   it('mirrors the GET route paths', () => {
     expect(API_PATHS.health).toBe(API_ROUTES.health.path);

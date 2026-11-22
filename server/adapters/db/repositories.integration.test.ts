@@ -280,9 +280,34 @@ describe('TaskRepository', () => {
     await repo.create(second);
     await repo.create(other);
     await repo.create(first);
-    expect(await repo.listByTenant(tenantA.id)).toEqual([first, second]);
-    expect(await repo.listByTenant(tenantB.id)).toEqual([other]);
-    expect(await repo.listByTenant('absent-tenant')).toEqual([]);
+    const page = { after: null, limit: 50 };
+    expect(await repo.listPageByTenant(tenantA.id, page)).toEqual({ items: [first, second], next: null });
+    expect(await repo.listPageByTenant(tenantB.id, page)).toEqual({ items: [other], next: null });
+    expect(await repo.listPageByTenant('absent-tenant', page)).toEqual({ items: [], next: null });
+  });
+
+  it('pages by (created_at, id) and ends with a null next key', async () => {
+    const repo = createTaskRepository(db);
+    const tenantId = 'itest-tenant-pages';
+    await db.insert(tenants).values({ id: tenantId, slug: 'pages', name: 'Pages', createdAt: '2026-01-01T00:00:00.000Z' });
+    const row = (suffix: string, createdAt: string) => ({
+      id: `00000000-0000-4000-8000-0000000000${suffix}`,
+      tenantId,
+      title: `Page task ${suffix}`,
+      createdBy: staffA,
+      createdAt,
+    });
+    const tied = '2026-03-01T00:00:00.000Z';
+    const [early, a, b, c] = [row('dd', '2026-02-28T00:00:00.000Z'), row('aa', tied), row('bb', tied), row('cc', tied)];
+    for (const task of [c, a, early, b]) await repo.create(task);
+    const keyOf = (task: { createdAt: string; id: string }) => ({ createdAt: task.createdAt, id: task.id });
+
+    const first = await repo.listPageByTenant(tenantId, { after: null, limit: 2 });
+    expect(first).toEqual({ items: [early, a], next: keyOf(a) });
+    expect(await repo.listPageByTenant(tenantId, { after: first.next, limit: 2 })).toEqual({ items: [b, c], next: null });
+    expect(await repo.listPageByTenant(tenantId, { after: keyOf(b), limit: 2 })).toEqual({ items: [c], next: null });
+    expect(await repo.listPageByTenant(tenantId, { after: null, limit: 4 })).toEqual({ items: [early, a, b, c], next: null });
+    expect(await repo.listPageByTenant(tenantId, { after: keyOf(c), limit: 2 })).toEqual({ items: [], next: null });
   });
 
   it('rejects creation without a parent tenant', async () => {

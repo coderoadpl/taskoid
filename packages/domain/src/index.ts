@@ -11,3 +11,4 @@ export * from './team-board.js';
 export * from './tenant.js';
 export * from './member.js';
 export * from './staff.js';
+export * from './page.js';

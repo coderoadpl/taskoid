@@ -12,11 +12,13 @@ import {
   memberListOutputSchema,
   staffGrantOutputSchema,
   staffListOutputSchema,
+  PAGE_LIMIT_DEFAULT,
   TENANT_HEADER,
+  tasksListOutputSchema,
   tenantListOutputSchema,
 } from '@taskoid/contract';
 import type { AuthenticatedUser } from '#core/index.js';
-import type { Task } from '@taskoid/domain';
+import type { PageRequest, Task } from '@taskoid/domain';
 
 import { buildApp } from './app.js';
 import type { AppDeps } from './composition.js';
@@ -44,7 +46,7 @@ const baseDeps = (): AppDeps => ({
   authPort: { getAuthenticatedUser: async () => null },
   email: { sendMail: async () => {} },
   googleEnabled: false,
-  tasks: { listByTenant: async () => [], create: async () => {} },
+  tasks: { listPageByTenant: async () => ({ items: [], next: null }), create: async () => {} },
   todos: {
     listByTenant: async () => [],
     create: async () => {},
@@ -372,9 +374,13 @@ describe('buildApp routes', () => {
   it('creates and lists tasks through the registered tenant routes', async () => {
     const deps = asStaff();
     const rows: Task[] = [];
+    const pages: PageRequest[] = [];
     deps.tasks = {
       create: async (task) => { rows.push(task); },
-      listByTenant: async (tenantId) => rows.filter((task) => task.tenantId === tenantId),
+      listPageByTenant: async (tenantId, page) => {
+        pages.push(page);
+        return { items: rows.filter((task) => task.tenantId === tenantId), next: null };
+      },
     };
     const app = buildApp(deps);
     const created = await app.request(API_PATHS.tasks, {
@@ -389,8 +395,42 @@ describe('buildApp routes', () => {
     } } });
     const listed = await app.request(API_PATHS.tasks, { headers: { [TENANT_HEADER]: 'acme' } });
     expect(listed.status).toBe(200);
-    expect(await listed.json()).toEqual({ ok: true, data: { tasks: rows } });
+    expect(await listed.json()).toEqual({ ok: true, data: { items: rows, nextCursor: null } });
     expect(listed.headers.get('cache-control')).toBe('no-store');
+    expect(pages).toEqual([{ after: null, limit: PAGE_LIMIT_DEFAULT }]);
+  });
+
+  it('serves /api/v1/tasks with a cursor that round-trips the next key', async () => {
+    const deps = asStaff();
+    const key = { createdAt: '2026-07-15T00:00:00.000Z', id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01' };
+    const pages: PageRequest[] = [];
+    deps.tasks = {
+      create: async () => {},
+      listPageByTenant: async (_tenantId, page) => {
+        pages.push(page);
+        return { items: [], next: page.after === null ? key : null };
+      },
+    };
+    const app = buildApp(deps);
+    expect(API_PATHS.tasks).toBe('/api/v1/tasks');
+    const first = await app.request(`${API_PATHS.tasks}?limit=1`, { headers: { [TENANT_HEADER]: 'acme' } });
+    const firstBody = envelopeSchema(tasksListOutputSchema).parse(await first.json());
+    const nextCursor = firstBody.ok ? firstBody.data.nextCursor : null;
+    expect(nextCursor).toEqual(expect.any(String));
+    expect(nextCursor).not.toContain(key.id);
+    const second = await app.request(`${API_PATHS.tasks}?limit=1&cursor=${nextCursor ?? ''}`, {
+      headers: { [TENANT_HEADER]: 'acme' },
+    });
+    expect(await second.json()).toEqual({ ok: true, data: { items: [], nextCursor: null } });
+    expect(pages).toEqual([{ after: null, limit: 1 }, { after: key, limit: 1 }]);
+  });
+
+  it.each(['limit=0', 'limit=201', 'limit=two', 'cursor=not-a-cursor'])('rejects the task page query %s', async (query) => {
+    const response = await buildApp(asStaff()).request(`${API_PATHS.tasks}?${query}`, {
+      headers: { [TENANT_HEADER]: 'acme' },
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ ok: false, error: { code: 'validation' } });
   });
 
   it.each(['not-json', JSON.stringify({ title: '' })])('rejects invalid task payloads', async (body) => {

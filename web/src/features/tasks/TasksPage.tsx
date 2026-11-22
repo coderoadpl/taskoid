@@ -45,12 +45,17 @@ export const TasksPage = () => {
       {tasks.isError ? <Alert>{tasks.error.message}</Alert> : null}
       {tasks.data ? (
         <List disablePadding>
-          {tasks.data.tasks.map((row) => (
+          {tasks.data.items.map((row) => (
             <ListItem key={row.id} disableGutters>
               <ListItemText primary={row.title} />
             </ListItem>
           ))}
         </List>
+      ) : null}
+      {tasks.data?.nextCursor ? (
+        <Typography variant="body2" sx={{ mt: '0.75rem' }}>
+          Showing the first {tasks.data.items.length} tasks.
+        </Typography>
       ) : null}
       <Paper
         component="form"

@@ -10,6 +10,7 @@ import {
   type MockInstance,
 } from 'vitest';
 
+import type * as ClientModule from '@taskoid/client';
 import type { ApiClientOptions } from '@taskoid/client';
 import { appError, err, ok, type AppError, type Result } from '@taskoid/domain';
 
@@ -30,6 +31,7 @@ type Membership = { tenant: { slug: string; name: string }; staffRole: string };
 type TenantList = { tenants: Membership[] };
 type TenantCreate = { tenant: { name: string; slug: string } };
 type TodoList = { todos: { id: string; title: string }[] };
+type TaskPage = { items: { id: string; title: string }[]; nextCursor: string | null };
 type TodoCreate = { todo: { id: string; title: string } };
 type CardItem = { id: string; title: string; column: string; position: number };
 type CardList = { cards: CardItem[] };
@@ -62,7 +64,7 @@ interface FakeApi {
   me: Mock<Async<Me>>;
   listTenants: Mock<Async<TenantList>>;
   createTenant: Mock<AsyncIn<{ slug: string; name: string }, TenantCreate>>;
-  listTasks: Mock<Async<{ tasks: { id: string; title: string }[] }>>;
+  listTasks: Mock<AsyncIn<{ cursor?: string; limit?: number }, TaskPage>>;
   addTask: Mock<AsyncIn<{ title: string }, { task: { id: string; title: string } }>>;
   listTodos: Mock<Async<TodoList>>;
   addTodo: Mock<AsyncIn<{ title: string }, TodoCreate>>;
@@ -118,7 +120,7 @@ const h = vi.hoisted(
       me: vi.fn<Async<Me>>(),
       listTenants: vi.fn<Async<TenantList>>(),
       createTenant: vi.fn<AsyncIn<{ slug: string; name: string }, TenantCreate>>(),
-      listTasks: vi.fn<Async<{ tasks: { id: string; title: string }[] }>>(),
+      listTasks: vi.fn<AsyncIn<{ cursor?: string; limit?: number }, TaskPage>>(),
       addTask: vi.fn<AsyncIn<{ title: string }, { task: { id: string; title: string } }>>(),
       listTodos: vi.fn<Async<TodoList>>(),
       addTodo: vi.fn<AsyncIn<{ title: string }, TodoCreate>>(),
@@ -188,7 +190,8 @@ vi.mock('./config.js', () => ({
   }),
 }));
 
-vi.mock('@taskoid/client', () => ({
+vi.mock('@taskoid/client', async (importOriginal) => ({
+  collectPages: (await importOriginal<typeof ClientModule>()).collectPages,
   // Capture the FIRST client built (the primary authed one); cliCtx also builds a
   // second, header-less client for the public surface.
   createApiClient: (options: ApiClientOptions): FakeApi => {
@@ -275,7 +278,7 @@ beforeEach(() => {
   h.api.me.mockResolvedValue(ok({ email: 'demo@x', tenant: null }));
   h.api.listTenants.mockResolvedValue(ok({ tenants: [], canCreateTenant: true }));
   h.api.createTenant.mockResolvedValue(ok({ tenant: { name: 'Acme Corp', slug: 'acme-corp' } }));
-  h.api.listTasks.mockResolvedValue(ok({ tasks: [] }));
+  h.api.listTasks.mockResolvedValue(ok({ items: [], nextCursor: null }));
   h.api.addTask.mockResolvedValue(ok({ task: { id: 'task-1234abcd', title: 'Pierwsze zadanie' } }));
   h.api.listTodos.mockResolvedValue(ok({ todos: [] }));
   h.api.addTodo.mockResolvedValue(ok({ todo: { id: 'todo-1234abcd', title: 'buy milk' } }));
@@ -483,11 +486,41 @@ describe('task commands', () => {
     expect(process.exitCode).toBe(2);
   });
 
-  it('emits task list as one JSON envelope', async () => {
-    h.api.listTasks.mockResolvedValue(ok({ tasks: [{ id: 'task-1', title: 'First task' }] }));
+  it('emits one task page as one JSON envelope', async () => {
+    const page = { items: [{ id: 'task-1', title: 'First task' }], nextCursor: 'c1' };
+    h.api.listTasks.mockResolvedValue(ok(page));
     await run('task', 'list', '--json');
-    expect(soleJson()).toEqual({ ok: true, data: { tasks: [{ id: 'task-1', title: 'First task' }] } });
+    expect(h.api.listTasks).toHaveBeenCalledExactlyOnceWith({});
+    expect(soleJson()).toEqual({ ok: true, data: page });
     expect(process.exitCode).toBe(0);
+  });
+
+  it('passes --cursor and --limit through to the API', async () => {
+    await run('task', 'list', '--cursor', 'c1', '--limit', '2', '--json');
+    expect(h.api.listTasks).toHaveBeenCalledExactlyOnceWith({ cursor: 'c1', limit: 2 });
+  });
+
+  it.each(['0', '201', 'two'])('rejects --limit %s without calling the API', async (limit) => {
+    await run('task', 'list', '--limit', limit, '--json');
+    expect(soleJson()).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(h.api.listTasks).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(2);
+  });
+
+  it('follows every page with --all', async () => {
+    h.api.listTasks
+      .mockResolvedValueOnce(ok({ items: [{ id: 'task-1', title: 'One' }], nextCursor: 'c1' }))
+      .mockResolvedValueOnce(ok({ items: [{ id: 'task-2', title: 'Two' }], nextCursor: 'c2' }))
+      .mockResolvedValueOnce(ok({ items: [{ id: 'task-3', title: 'Three' }], nextCursor: null }));
+    await run('task', 'list', '--all', '--limit', '1', '--json');
+    expect(h.api.listTasks.mock.calls).toEqual([[{ limit: 1 }], [{ limit: 1, cursor: 'c1' }], [{ limit: 1, cursor: 'c2' }]]);
+    expect(soleJson()).toEqual({
+      ok: true,
+      data: {
+        items: [{ id: 'task-1', title: 'One' }, { id: 'task-2', title: 'Two' }, { id: 'task-3', title: 'Three' }],
+        nextCursor: null,
+      },
+    });
   });
 
   it('prints the task empty state', async () => {
@@ -496,9 +529,13 @@ describe('task commands', () => {
   });
 
   it('formats task list and add for humans', async () => {
-    h.api.listTasks.mockResolvedValue(ok({ tasks: [{ id: 'task-1234abcd', title: 'Pierwsze zadanie' }] }));
+    h.api.listTasks.mockResolvedValue(ok({ items: [{ id: 'task-1234abcd', title: 'Pierwsze zadanie' }], nextCursor: null }));
     await run('task', 'list');
     expect(logSpy).toHaveBeenLastCalledWith('- Pierwsze zadanie  (task-123)');
+    logSpy.mockClear();
+    h.api.listTasks.mockResolvedValue(ok({ items: [{ id: 'task-1234abcd', title: 'Pierwsze zadanie' }], nextCursor: 'c1' }));
+    await run('task', 'list');
+    expect(logSpy).toHaveBeenLastCalledWith('- Pierwsze zadanie  (task-123)\nmore: taskoid task list --cursor c1');
     logSpy.mockClear();
     await run('task', 'add', 'Pierwsze', 'zadanie');
     expect(logSpy).toHaveBeenCalledExactlyOnceWith('added: Pierwsze zadanie (task-123)');

@@ -5,6 +5,8 @@ import {
   validation,
   type AppError,
   type NewTask,
+  type Page,
+  type PageRequest,
   type Result,
   type Task,
 } from '@taskoid/domain';
@@ -21,11 +23,12 @@ export interface TaskDeps {
 
 export const listTasks = async (
   ctx: Ctx,
+  page: PageRequest,
   deps: TaskDeps,
-): Promise<Result<Task[], AppError>> => {
+): Promise<Result<Page<Task>, AppError>> => {
   const scope = authorizeTenant(ctx, 'task:read');
   if (!scope.ok) return scope;
-  return ok(await deps.tasks.listByTenant(scope.value));
+  return ok(await deps.tasks.listPageByTenant(scope.value, page));
 };
 
 export const addTask = async (

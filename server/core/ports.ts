@@ -1,4 +1,4 @@
-import type { BoardId, Card, Member, Membership, StaffMember, StaffRole, Tenant, TenantDomain, Task, Todo } from '@taskoid/domain';
+import type { BoardId, Card, Member, Membership, Page, PageRequest, StaffMember, StaffRole, Tenant, TenantDomain, Task, Todo } from '@taskoid/domain';
 
 /**
  * Ports: interfaces the core depends on, implemented in `adapters/`.
@@ -6,7 +6,7 @@ import type { BoardId, Card, Member, Membership, StaffMember, StaffRole, Tenant,
  */
 
 export interface TaskRepository {
-  listByTenant(tenantId: string): Promise<Task[]>;
+  listPageByTenant(tenantId: string, page: PageRequest): Promise<Page<Task>>;
   create(task: Task): Promise<void>;
 }
 

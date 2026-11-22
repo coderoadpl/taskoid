@@ -437,28 +437,31 @@ export const driveCli = async (target: SmokeTarget, homes: string[]): Promise<vo
     'login',
   );
 
-  const tasksBefore = tasksListOutputSchema.parse(
-    expectOk(
-      await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'task', 'list'], authedHome),
-      'task list (before)',
-    ),
-  );
+  const listTasks = async (label: string, ...args: string[]) =>
+    tasksListOutputSchema.parse(
+      expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'task', 'list', ...args], authedHome), label),
+    );
+  const addTask = async (title: string) =>
+    taskCreateOutputSchema.parse(
+      expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'task', 'add', title], authedHome), 'task add'),
+    );
+
+  const tasksBefore = await listTasks('task list (before)', '--all');
   const taskTitle = 'smoke task ' + randomUUID();
-  const createdTask = taskCreateOutputSchema.parse(
-    expectOk(
-      await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'task', 'add', taskTitle], authedHome),
-      'task add',
-    ),
-  );
+  const createdTask = await addTask(taskTitle);
   assert(createdTask.task.title === taskTitle, 'task add echoed the wrong title');
-  const tasksAfter = tasksListOutputSchema.parse(
-    expectOk(
-      await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'task', 'list'], authedHome),
-      'task list (after)',
-    ),
+  await addTask('smoke task ' + randomUUID());
+  const tasksAfter = await listTasks('task list (after)', '--all');
+  assert(tasksAfter.nextCursor === null, 'task list --all must end on a null nextCursor');
+  assert(tasksAfter.items.some((task) => task.id === createdTask.task.id), 'the added task did not persist');
+  assert(tasksAfter.items.length === tasksBefore.items.length + 2, 'each task add must create exactly one row');
+  const firstPage = await listTasks('task list (page 1)', '--limit', '1');
+  assert(firstPage.items.length === 1 && firstPage.nextCursor !== null, 'a one-row page must carry a nextCursor');
+  const secondPage = await listTasks('task list (page 2)', '--limit', '1', '--cursor', firstPage.nextCursor);
+  assert(
+    secondPage.items.length === 1 && secondPage.items[0]?.id === tasksAfter.items[1]?.id,
+    'the cursor must continue right after the first page',
   );
-  assert(tasksAfter.tasks.some((task) => task.id === createdTask.task.id), 'the added task did not persist');
-  assert(tasksAfter.tasks.length === tasksBefore.tasks.length + 1, 'task add must create exactly one row');
   expectError(
     await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'task', 'list'], anonHome),
     'anonymous task list',

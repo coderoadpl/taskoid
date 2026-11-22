@@ -34,6 +34,7 @@ import {
   todoListOutputSchema,
   tasksListOutputSchema,
   taskCreateOutputSchema,
+  pageQueryString,
   type DomainAddInput,
   type DomainCheckInput,
   type DomainRemoveInput,
@@ -41,6 +42,7 @@ import {
   type MemberEnsureInput,
   type MemberRemoveInput,
   type MemberUpdateInput,
+  type PageQuery,
   type ReadMethod,
   type StaffGrantInput,
   type StaffRevokeInput,
@@ -161,8 +163,15 @@ export const createApiClient = (options: ApiClientOptions) => ({
     request(options, API_ROUTES.todos.method, API_ROUTES.todos.path, todoListOutputSchema, undefined, signal),
   addTodo: (input: NewTodo, signal?: AbortSignal) =>
     request(options, API_ROUTES.todosCreate.method, API_ROUTES.todosCreate.path, todoCreateOutputSchema, input, signal),
-  listTasks: (signal?: AbortSignal) =>
-    request(options, API_ROUTES.tasks.method, API_ROUTES.tasks.path, tasksListOutputSchema, undefined, signal),
+  listTasks: (query: PageQuery = {}, signal?: AbortSignal) =>
+    request(
+      options,
+      API_ROUTES.tasks.method,
+      `${API_ROUTES.tasks.path}${pageQueryString(query)}`,
+      tasksListOutputSchema,
+      undefined,
+      signal,
+    ),
   addTask: (input: NewTask, signal?: AbortSignal) =>
     request(options, API_ROUTES.tasksCreate.method, API_ROUTES.tasksCreate.path, taskCreateOutputSchema, input, signal),
   listCards: (board: BoardId = 'personal', signal?: AbortSignal) =>
