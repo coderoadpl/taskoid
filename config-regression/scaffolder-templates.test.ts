@@ -106,7 +106,7 @@ beforeAll(async () => {
   }).parse(JSON.parse(run.stdout));
   checkedFileCount = report.checkedFileCount;
   diagnosticsOfGenerated = report.diagnostics;
-});
+}, 120_000);
 
 afterAll(() => {
   sweep();

@@ -14,7 +14,7 @@ it('generates the workspace schema through the pinned migration tool and TypeScr
       '--schema', './server/adapters/db/schema.ts',
       '--dialect', 'postgresql',
       '--out', output,
-    ], { cwd: join(import.meta.dirname, '..'), encoding: 'utf8', timeout: 55_000 });
+    ], { cwd: join(import.meta.dirname, '..'), encoding: 'utf8', timeout: 30_000 });
     expect(result.status, result.stdout + result.stderr).toBe(0);
     const migration = readdirSync(output).find((name) => name.endsWith('.sql'));
     expect(migration).toBeDefined();
@@ -28,4 +28,4 @@ it('generates the workspace schema through the pinned migration tool and TypeScr
   } finally {
     rmSync(output, { recursive: true, force: true });
   }
-});
+}, 35_000);

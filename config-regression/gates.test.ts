@@ -143,9 +143,7 @@ beforeAll(async () => {
       }
     }
   }
-});
 
-beforeAll(async () => {
   const depBin = join(demoRoot, 'node_modules', '.bin', 'depcruise');
   const depRun = await runProbe(depBin, ['--output-type', 'json', dcDir, featureCoreDir, layoutDir], {
     cwd: demoRoot,
@@ -156,7 +154,7 @@ beforeAll(async () => {
     depRun.stdout,
   );
   for (const violation of depReport.summary.violations) depcruiseRules.add(violation.rule.name);
-});
+}, 60_000);
 
 afterAll(() => {
   rmSync(join(demoRoot, coreDir), { recursive: true, force: true });
@@ -272,6 +270,7 @@ describe('custom plugin rules stay registered as errors', () => {
       expect(severityOf(rules['agentproofarch/query-descriptors-only'])).toBe(2);
       expect(severityOf(rules['agentproofarch/sx-layout-only'])).toBe(2);
     },
+    15_000,
   );
 
   it('sx-layout-baseline.json is empty (no tolerated debt to weaken behind)', () => {

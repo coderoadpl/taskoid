@@ -148,7 +148,7 @@ beforeAll(async () => {
       }
     }
   }
-});
+}, 60_000);
 
 afterAll(() => {
   rmSync(join(demoRoot, featureRoot), { recursive: true, force: true });

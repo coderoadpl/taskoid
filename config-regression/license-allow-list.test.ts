@@ -90,7 +90,7 @@ beforeAll(async () => {
       },
     ]),
   );
-});
+}, 60_000);
 
 afterAll(() => {
   rmSync(base, { recursive: true, force: true });

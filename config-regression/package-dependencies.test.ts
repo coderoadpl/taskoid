@@ -88,7 +88,7 @@ beforeAll(async () => {
       violation.rule.name,
     ]);
   }
-});
+}, 120_000);
 
 afterAll(() => {
   for (const pkg of APACHE_PACKAGES) rmSync(join(demoRoot, probeDir(pkg)), { recursive: true, force: true });

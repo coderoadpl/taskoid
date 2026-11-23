@@ -181,8 +181,6 @@ export default defineConfig({
           pool: 'forks',
           poolOptions: { forks: { singleFork: true } },
           include: compilerProbes,
-          hookTimeout: 120_000,
-          testTimeout: 60_000,
         },
       },
       ...(integrationEnabled
