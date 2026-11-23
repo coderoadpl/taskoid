@@ -302,11 +302,6 @@ export const publicTenantDiscoveryPath = (slug: string): string =>
 export const publicTenantProfilePath = (slug: string, version: string): string =>
   fillPath(PUBLIC_API_ROUTES.tenantProfile.path, { slug, version });
 
-/**
- * Every route carries its HTTP method so clients can discriminate reads from
- * writes at the type level (CQRS partition). Safe GETs are queries; unsafe
- * verbs are commands. `core/client` brands its call surface from these methods.
- */
 export const API_INTENTS = Object.freeze([
   'complete', 'reopen', 'cancel', 'restore', 'archive', 'unarchive',
   'decide', 'apply', 'revert', 'test', 'rotate', 'revoke', 'route', 'events',
@@ -315,6 +310,11 @@ export const API_INTENTS = Object.freeze([
   'skip', 'pause', 'resume', 'stop',
 ] as const);
 
+/**
+ * Every route carries its HTTP method so clients can discriminate reads from
+ * writes at the type level (CQRS partition). Safe GETs are queries; unsafe
+ * verbs are commands. `core/client` brands its call surface from these methods.
+ */
 export const API_ROUTES = {
   health: { method: 'GET', path: '/api/health' },
   healthLive: { method: 'GET', path: '/api/health/live' },
