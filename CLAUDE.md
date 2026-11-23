@@ -5,7 +5,9 @@ foundation ([`FOUNDATION.md`](FOUNDATION.md) records the fork and the foundation
 paths). Architecture spec: `docs/foundation/prd-agentproofarch-foundation.md` (see also
 `docs/foundation/architecture.md`) (§3 is normative); PRD §11.2 lists where Taskoid
 diverges from it, and [`docs/decisions/`](docs/decisions/README.md) holds one ADR per
-divergence, naming the foundation rule it amends.
+divergence, naming the foundation rule it amends. Divergences decided after the PRD
+register (from D15, [ADR-0015](docs/decisions/0015-etag-if-match-concurrency.md):
+`ETag`/`If-Match` as a concurrency token) live only in that index.
 
 ## The two gates
 
