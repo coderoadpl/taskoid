@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { API_INTENTS, API_ROUTES, PUBLIC_API_ROUTES } from './routes.js';
+import { API_COLLECTION_INTENTS, API_ITEM_INTENTS, API_ROUTES, PUBLIC_API_ROUTES } from './routes.js';
 
 const LEGACY_ROUTES: readonly string[] = Object.freeze([
   'health GET /api/health',
@@ -32,21 +32,25 @@ const LEGACY_ROUTES: readonly string[] = Object.freeze([
 ]);
 
 const METHODS = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'];
-const intents: readonly string[] = API_INTENTS;
+const intents: readonly string[] = API_ITEM_INTENTS;
 const RESOURCE_PATH = /^\/api\/v1\/[a-z][a-z0-9]*(?:-[a-z0-9]+)*s(?:\/(?:\{id\}|:id)(?:\/[a-z][a-z-]*)?)?$/;
-const COLLECTION_INTENT_PATH = /^\/api\/v1\/[a-z][a-z0-9]*(?:-[a-z0-9]+)*s\/([a-z][a-z-]*)$/;
+const COLLECTION_INTENT_PATH = /^\/api\/v1\/([a-z][a-z0-9]*(?:-[a-z0-9]+)*s)\/([a-z][a-z-]*)$/;
 
 const violations = (name: string, method: string, path: string): string[] => {
   if (LEGACY_ROUTES.includes(`${name} ${method} ${path}`)) return [];
   const errors: string[] = [];
   if (!METHODS.includes(method)) errors.push('method');
-  const collectionIntent = COLLECTION_INTENT_PATH.exec(path)?.[1];
-  if (!RESOURCE_PATH.test(path) && !(method === 'POST' && collectionIntent && intents.includes(collectionIntent))) {
+  const collectionIntent = COLLECTION_INTENT_PATH.exec(path);
+  const allowedCollectionIntent = method === 'POST' && Object.entries(API_COLLECTION_INTENTS).some(
+    ([resource, allowed]) => resource === collectionIntent?.[1] && allowed.some((intent) => intent === collectionIntent[2]),
+  );
+  if (!RESOURCE_PATH.test(path) && !allowedCollectionIntent) {
     errors.push('path');
   }
   const segments = path.split('/');
   const subResource = segments.at(-1) ?? '';
-  if (method === 'POST' && segments.length > 4 && subResource !== ':id' && subResource !== '{id}' && !intents.includes(subResource)) {
+  if (method === 'POST' && segments.length > 4 && subResource !== ':id' && subResource !== '{id}' &&
+      (segments.length === 5 ? !allowedCollectionIntent : !intents.includes(subResource))) {
     errors.push('intent');
   }
   return errors;
@@ -78,12 +82,20 @@ describe('ADR-0009 registry-wide route policy', () => {
       expect(violations('note', method, '/api/v1/notes/{id}')).toEqual([]);
       expect(violations('note', method, '/api/v1/notes/:id')).toEqual([]);
     }
-    for (const intent of API_INTENTS) {
+    for (const intent of API_ITEM_INTENTS) {
       expect(violations('intent', 'POST', `/api/v1/tasks/{id}/${intent}`)).toEqual([]);
-      expect(violations('intent', 'POST', `/api/v1/tasks/${intent}`)).toEqual([]);
+      expect(violations('intent', 'POST', `/api/v1/tasks/${intent}`)).toContain('path');
     }
-    expect(Object.isFrozen(API_INTENTS)).toBe(true);
-    expect(new Set(API_INTENTS).size).toBe(API_INTENTS.length);
+    for (const [resource, allowed] of Object.entries(API_COLLECTION_INTENTS)) {
+      for (const intent of allowed) {
+        expect(violations('intent', 'POST', `/api/v1/${resource}/${intent}`)).toEqual([]);
+        expect(violations('intent', 'GET', `/api/v1/${resource}/${intent}`)).toContain('path');
+        expect(violations('intent', 'POST', `/api/v1/${resource}/{id}/${intent}`)).toContain('intent');
+        expect(violations('intent', 'POST', `/api/v1/notes/${intent}`)).toContain('path');
+      }
+    }
+    expect(violations('intent', 'POST', '/api/v1/tasks/self-issue')).toContain('path');
+    expect(new Set(API_ITEM_INTENTS).size).toBe(API_ITEM_INTENTS.length);
   });
 
   it('rejects singular resources, noncanonical shapes, unsupported methods and open-ended intents', () => {
