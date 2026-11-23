@@ -1,4 +1,32 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type APIResponse, type Page } from '@playwright/test';
+import { z } from 'zod';
+
+import type { API_ROUTES } from '@taskoid/contract';
+import type { Card, CardMove, NewCard, TeamColumn } from '@taskoid/domain';
+
+// Type-only on purpose: the workspace packages export `src/index.js`, which
+// Playwright's loader cannot map back to `.ts` the way tsx and Vite do, so the
+// spec pins the contract at compile time and parses the wire shape itself.
+const ROUTES: Pick<typeof API_ROUTES, 'cards' | 'cardsCreate' | 'cardsMove'> = {
+  cards: { method: 'GET', path: '/api/cards' },
+  cardsCreate: { method: 'POST', path: '/api/cards' },
+  cardsMove: { method: 'POST', path: '/api/cards/move' },
+};
+const ENTRY_COLUMN: TeamColumn = 'todo';
+const IN_DEV_LIMIT = 3;
+
+const wireCardSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  column: z.string(),
+}) satisfies z.ZodType<Pick<Card, 'id' | 'title' | 'column'>>;
+type WireCard = z.output<typeof wireCardSchema>;
+
+const envelopeOf = <T extends z.ZodType>(data: T) =>
+  z.discriminatedUnion('ok', [
+    z.object({ ok: z.literal(true), data }),
+    z.object({ ok: z.literal(false), error: z.object({ code: z.string(), message: z.string() }) }),
+  ]);
 
 const signIn = async (page: Page): Promise<void> => {
   await page.goto('/login');
@@ -7,6 +35,36 @@ const signIn = async (page: Page): Promise<void> => {
   await page.getByLabel('password').fill('demo-taskoid-1234');
   await page.getByRole('button', { name: 'sign in' }).click();
   await expect(page.getByRole('button', { name: 'Switch tenant' })).toContainText('Acme');
+};
+
+const cardsEnvelopeSchema = envelopeOf(z.object({ cards: z.array(wireCardSchema) }));
+const cardEnvelopeSchema = envelopeOf(z.object({ card: wireCardSchema }));
+
+const failOn = (response: APIResponse, error: { code: string; message: string }): never => {
+  throw new Error(`${response.url()}: ${error.code} ${error.message}`);
+};
+
+// Setup and cleanup cards go through the real API with the browser's session:
+// driving them through the UI as well pushed the scenario past its 30 s budget
+// on a loaded runner, while the UI path under test is the walker's.
+const teamApi = (page: Page) => {
+  const sendCard = async (route: 'cardsCreate' | 'cardsMove', data: NewCard | CardMove): Promise<WireCard> => {
+    const response = await page.request.fetch(ROUTES[route].path, { method: ROUTES[route].method, data });
+    const envelope = cardEnvelopeSchema.parse(await response.json());
+    return envelope.ok ? envelope.data.card : failOn(response, envelope.error);
+  };
+  return {
+    list: async (): Promise<WireCard[]> => {
+      const response = await page.request.fetch(`${ROUTES.cards.path}?board=team`, {
+        method: ROUTES.cards.method,
+      });
+      const envelope = cardsEnvelopeSchema.parse(await response.json());
+      return envelope.ok ? envelope.data.cards : failOn(response, envelope.error);
+    },
+    create: (title: string) => sendCard('cardsCreate', { title, board: 'team', column: ENTRY_COLUMN }),
+    move: (cardId: string, toColumn: TeamColumn) =>
+      sendCard('cardsMove', { cardId, board: 'team', toColumn, toIndex: 0 }),
+  };
 };
 
 const column = (page: Page, name: string) => page.locator(`section[aria-label="${name}"]`);
@@ -48,8 +106,21 @@ test('team board: entry column only, WIP guard blocks visibly and releases, lega
 }) => {
   const stamp = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
   const walker = `e2e team walker ${stamp}`;
+  const api = teamApi(page);
 
   await signIn(page);
+
+  const fillers: string[] = [];
+  let occupancy = (await api.list()).filter((card) => card.column === 'in-dev').length;
+  while (occupancy < IN_DEV_LIMIT) {
+    const filler = `e2e team filler ${fillers.length} ${stamp}`;
+    fillers.push(filler);
+    const created = await api.create(filler);
+    expect(created.column).toBe(ENTRY_COLUMN);
+    expect((await api.move(created.id, 'in-dev')).column).toBe('in-dev');
+    occupancy += 1;
+  }
+
   await page.goto('/app/team-board');
   await expect(page.getByRole('heading', { name: 'Team board' })).toBeVisible();
   await settled(page);
@@ -60,17 +131,8 @@ test('team board: entry column only, WIP guard blocks visibly and releases, lega
   await expect(page.getByLabel('New card in done')).toHaveCount(0);
   await expect(page.getByLabel('New card in review')).toHaveCount(0);
 
-  // Fill in-dev to its limit (3), counting whatever is already there.
-  const fillers: string[] = [];
-  let occupancy = await inDevOccupancy(page);
-  while (occupancy < 3) {
-    const filler = `e2e team filler ${fillers.length} ${stamp}`;
-    fillers.push(filler);
-    await addCard(page, filler);
-    await moveTo(page, filler, 'in-dev');
-    await expect.poll(() => inDevOccupancy(page)).toBeGreaterThan(occupancy);
-    occupancy += 1;
-  }
+  await expect.poll(() => inDevOccupancy(page)).toBe(IN_DEV_LIMIT);
+  await expect.poll(() => titlesIn(page, 'in-dev', fillers)).toEqual(expect.arrayContaining(fillers));
   await addCard(page, walker);
   await settled(page);
 
@@ -94,20 +156,23 @@ test('team board: entry column only, WIP guard blocks visibly and releases, lega
   await settled(page);
 
   // The legal chain: todo -> in-dev -> review -> done, each step an enabled
-  // button (the oracle allows it). Drain our cards into the unbounded done
-  // column so retries never inherit saturated WIP columns from us.
+  // button (the oracle allows it).
   await moveTo(page, walker, 'in-dev');
   await expect.poll(() => titlesIn(page, 'in-dev', [walker])).toContain(walker);
   await moveTo(page, walker, 'review');
   await moveTo(page, walker, 'done');
   await expect.poll(() => titlesIn(page, 'done', [walker])).toContain(walker);
-  for (const filler of fillers.filter((title) => title !== toRelease)) {
-    await moveTo(page, filler, 'review');
-    await expect.poll(() => titlesIn(page, 'review', [filler])).toContain(filler);
-    await moveTo(page, filler, 'done');
-    await expect.poll(() => titlesIn(page, 'done', [filler])).toContain(filler);
-  }
   await settled(page);
+
+  // Drain our cards into the unbounded done column so retries never inherit
+  // saturated WIP columns from us.
+  const drained = fillers.filter((title) => title !== toRelease);
+  const ours = (await api.list()).filter((card) => drained.includes(card.title));
+  expect(ours.map((card) => card.title)).toEqual(expect.arrayContaining(drained));
+  for (const card of ours) {
+    expect((await api.move(card.id, 'review')).column).toBe('review');
+    expect((await api.move(card.id, 'done')).column).toBe('done');
+  }
 
   // Reload: the island store dies, the server truth does not — positions AND
   // the verdicts survive, because `visited` history is recorded server-side.
@@ -115,5 +180,6 @@ test('team board: entry column only, WIP guard blocks visibly and releases, lega
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Team board' })).toBeVisible();
   await expect.poll(() => titlesIn(page, 'done', [walker])).toContain(walker);
+  await expect.poll(() => titlesIn(page, 'done', drained)).toEqual(expect.arrayContaining(drained));
   await expect(page.getByRole('button', { name: `Move ${walker} to review` })).toBeEnabled();
 });
