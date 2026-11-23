@@ -25,9 +25,6 @@ export default defineConfig({
     __APP_COMMIT_SHA__: JSON.stringify('unknown'),
   },
   test: {
-    // Probes launch their own compilers; cap the pool to avoid nested CPU/RAM oversubscription.
-    maxWorkers: 1,
-    minWorkers: 1,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'text-summary', 'json-summary'],
@@ -182,8 +179,8 @@ export default defineConfig({
           name: 'probes',
           environment: 'node',
           pool: 'forks',
+          poolOptions: { forks: { singleFork: true } },
           include: compilerProbes,
-          // External compilers share the host CPU; RPC stays responsive while they run.
           hookTimeout: 120_000,
           testTimeout: 60_000,
         },
