@@ -282,6 +282,7 @@ const COUNT_TOKEN_SYNTAXES: readonly RegExp[] = [
 const ALL_COUNTERS = ['test-files', 'integration-tests', 'e2e-tests', 'e2e-specs', 'config-regression'];
 const REQUIRED_COUNT_TOKENS: Readonly<Record<string, readonly string[]>> = {
   'docs/development.md': ALL_COUNTERS,
+  'CLAUDE.md': ['e2e-tests', 'e2e-specs'],
 };
 
 let countTokensSeen = 0;
