@@ -98,7 +98,7 @@ beforeAll(async () => {
 
   const run = await runProbe(join(demoRoot, 'node_modules', '.bin', 'tsx'), [
     join(demoRoot, 'config-regression', 'typecheck-probe.ts'), ...written,
-  ], { cwd: demoRoot, encoding: 'utf8' });
+  ], { cwd: demoRoot, encoding: 'utf8', timeout: 115_000 });
   expect(run.status, run.stderr).toBe(0);
   const report = z.object({
     checkedFileCount: z.number(),

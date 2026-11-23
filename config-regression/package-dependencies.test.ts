@@ -76,7 +76,7 @@ beforeAll(async () => {
   const run = await runProbe(
     join(demoRoot, 'node_modules', '.bin', 'depcruise'),
     ['--output-type', 'json', ...APACHE_PACKAGES.map(probeDir)],
-    { cwd: demoRoot, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
+    { cwd: demoRoot, encoding: 'utf8', timeout: 115_000, maxBuffer: 32 * 1024 * 1024 },
   );
   const report: {
     summary: { violations: Array<{ from: string; rule: { name: string; severity: string } }> };

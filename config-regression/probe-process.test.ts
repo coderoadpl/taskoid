@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 
 import { runProbe } from './probe-process.js';
 
-const options = { cwd: import.meta.dirname, encoding: 'utf8' } as const;
+const options = { cwd: import.meta.dirname, encoding: 'utf8', timeout: 4_000 } as const;
 
 it('keeps the worker event loop responsive while a probe runs', async () => {
   let ticks = 0;
@@ -25,6 +25,10 @@ it('rejects a missing executable rather than treating it as an expected gate fai
   await expect(runProbe('/taskoid-missing-probe', [], options)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
-it('rejects a timed-out probe', async () => {
-  await expect(runProbe(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { ...options, timeout: 50 })).rejects.toMatchObject({ killed: true });
+it('kills a timed-out probe even when it ignores SIGTERM', async () => {
+  await expect(runProbe(process.execPath, ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)'], { ...options, timeout: 500 })).rejects.toMatchObject({ killed: true, signal: 'SIGKILL' });
+});
+
+it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])('rejects an unbounded timeout %s', async (timeout) => {
+  await expect(runProbe(process.execPath, [], { ...options, timeout })).rejects.toThrow(RangeError);
 });

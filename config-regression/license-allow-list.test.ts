@@ -65,7 +65,7 @@ const scratchWorkspace = (base: string, planted: readonly Planted[]): string => 
 };
 
 const runCheck = async (root: string) => {
-  const result = await runProbe(tsxBin, [checkScript, '--root', root], { cwd: demoRoot, encoding: 'utf8' });
+  const result = await runProbe(tsxBin, [checkScript, '--root', root], { cwd: demoRoot, encoding: 'utf8', timeout: 18_000 });
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 };
 

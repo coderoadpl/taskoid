@@ -133,7 +133,7 @@ beforeAll(async () => {
   const eslintRun = await runProbe(eslintBin, ['--format', 'json', ...eslintTargets], {
     cwd: demoRoot,
     encoding: 'utf8',
-    maxBuffer: 32 * 1024 * 1024,
+    timeout: 25_000, maxBuffer: 32 * 1024 * 1024,
   });
   const eslintResults: EslintResult[] = JSON.parse(eslintRun.stdout);
   for (const result of eslintResults) {
@@ -148,7 +148,7 @@ beforeAll(async () => {
   const depRun = await runProbe(depBin, ['--output-type', 'json', dcDir, featureCoreDir, layoutDir], {
     cwd: demoRoot,
     encoding: 'utf8',
-    maxBuffer: 32 * 1024 * 1024,
+    timeout: 25_000, maxBuffer: 32 * 1024 * 1024,
   });
   const depReport: { summary: { violations: Array<{ rule: { name: string } }> } } = JSON.parse(
     depRun.stdout,
@@ -263,7 +263,7 @@ describe('custom plugin rules stay registered as errors', () => {
     async () => {
       const run = await runProbe(join(demoRoot, 'node_modules', '.bin', 'eslint'), [
         '--print-config', join('web', 'src', 'features', 'todos', 'TodosPage.tsx'),
-      ], { cwd: demoRoot, encoding: 'utf8' });
+      ], { cwd: demoRoot, encoding: 'utf8', timeout: 14_000 });
       expect(run.status, run.stderr).toBe(0);
       const config: Linter.Config = JSON.parse(run.stdout);
       const rules = config.rules ?? {};

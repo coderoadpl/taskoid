@@ -138,7 +138,7 @@ beforeAll(async () => {
   const run = await runProbe(eslintBin, ['--format', 'json', ...targets], {
     cwd: demoRoot,
     encoding: 'utf8',
-    maxBuffer: 32 * 1024 * 1024,
+    timeout: 55_000, maxBuffer: 32 * 1024 * 1024,
   });
   const results: EslintResult[] = JSON.parse(run.stdout);
   for (const result of results) {

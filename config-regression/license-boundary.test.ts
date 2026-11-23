@@ -94,7 +94,7 @@ beforeAll(async () => {
   const eslintRun = await runProbe(
     join(demoRoot, 'node_modules', '.bin', 'eslint'),
     ['--format', 'json', ...fixtures.map((fixture) => join(demoRoot, fixture.rel))],
-    { cwd: demoRoot, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
+    { cwd: demoRoot, encoding: 'utf8', timeout: 55_000, maxBuffer: 32 * 1024 * 1024 },
   );
   const eslintResults: EslintResult[] = JSON.parse(eslintRun.stdout);
   for (const result of eslintResults) {
@@ -108,7 +108,7 @@ beforeAll(async () => {
   const depRun = await runProbe(
     join(demoRoot, 'node_modules', '.bin', 'depcruise'),
     ['--output-type', 'json', ...APACHE_PACKAGES.map(probeDir)],
-    { cwd: demoRoot, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
+    { cwd: demoRoot, encoding: 'utf8', timeout: 55_000, maxBuffer: 32 * 1024 * 1024 },
   );
   const depReport: {
     summary: { violations: Array<{ from: string; rule: { name: string; severity: string } }> };
