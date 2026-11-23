@@ -1,6 +1,6 @@
 import { and, asc, eq, gt, or } from 'drizzle-orm';
 
-import { __SINGULAR_CAMEL__Schema, type PageKey } from '@__SINGULAR_CAMEL__oid/domain';
+import { __SINGULAR_CAMEL__Schema, type PageKey } from '@taskoid/domain';
 import type { __SINGULAR_PASCAL__Repository } from '#core/index.js';
 
 import type { Db } from './client.js';

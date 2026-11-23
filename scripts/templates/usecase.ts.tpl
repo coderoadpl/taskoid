@@ -9,7 +9,7 @@ import {
   type PageRequest,
   type Result,
   type __SINGULAR_PASCAL__,
-} from '@__SINGULAR_CAMEL__oid/domain';
+} from '@taskoid/domain';
 
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';

@@ -106,6 +106,14 @@ describe('generateResource', () => {
         (diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error,
       );
       expect(diagnostics, `${file.path} should parse without syntax errors`).toEqual([]);
+      const source = ts.createSourceFile(file.path, written, ts.ScriptTarget.Latest);
+      for (const statement of source.statements) {
+        if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
+        const specifier = statement.moduleSpecifier.text;
+        if (/^@.*\/(?:domain|contract|client)$/.test(specifier)) {
+          expect(specifier, file.path).toMatch(/^@taskoid\//);
+        }
+      }
     }
 
     expect(result.files[0]?.contents).toContain('export const blogPostSchema');
