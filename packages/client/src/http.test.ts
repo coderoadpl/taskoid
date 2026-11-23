@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { encodePublicId, type AppError, type Result } from '@taskoid/domain';
 
-import { toProblem } from '@taskoid/contract';
+import { problemSchema, toProblem } from '@taskoid/contract';
 
 import { ApiError, createApiClient, unwrap } from './http.js';
 import { collectPages } from './pages.js';
@@ -13,7 +13,27 @@ const jsonResponse = (body: unknown, status = 200, contentType = 'application/js
     headers: { 'content-type': contentType },
   });
 
+afterEach(() => vi.unstubAllGlobals());
+
 describe('createApiClient', () => {
+  it.each(['network', 'non-json', 'invalid-envelope'])('returns an internal problem for %s failures without crypto.randomUUID', async (failure) => {
+    vi.stubGlobal('crypto', { randomUUID: undefined });
+    const fetchImpl: typeof fetch = async () => {
+      if (failure === 'network') throw new TypeError('connection refused');
+      if (failure === 'non-json') return new Response('upstream unavailable', { status: 502 });
+      return jsonResponse({ unexpected: true });
+    };
+    const result = await createApiClient({ baseUrl: '', fetchImpl }).health();
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(problemSchema.parse(result.error)).toMatchObject({
+        code: 'internal', status: 500, instance: '/api/health',
+        requestId: expect.stringMatching(/^local-[a-z0-9]+-[a-z0-9]+$/),
+      });
+      expect(result.error.message).toBe(result.error.detail);
+    }
+  });
+
   it('sends task creates and lists through the shared contract', async () => {
     const task = { id: encodePublicId('tsk', '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01'), tenantId: 't1', title: 'First task', createdBy: 'u1', createdAt: '2026-07-03T00:00:00.000Z' };
     const signal = new AbortController().signal;

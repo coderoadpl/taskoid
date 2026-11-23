@@ -101,7 +101,7 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
   signal?: AbortSignal,
 ): Promise<Branded<Result<z.output<S>, ClientError>, M>> => {
   const localError = (message: string): ClientError => ({
-    ...toProblem(internal(message), { instance: path, requestId: crypto.randomUUID() }),
+    ...toProblem(internal(message), { instance: path, requestId: `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` }),
     message,
   });
   const fetchImpl = options.fetchImpl ?? fetch;
