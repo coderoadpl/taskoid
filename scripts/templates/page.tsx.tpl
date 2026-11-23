@@ -34,7 +34,7 @@ export const __PLURAL_PASCAL__Page = () => {
       {__PLURAL_CAMEL__.isError ? <Alert>{__PLURAL_CAMEL__.error.message}</Alert> : null}
       {__PLURAL_CAMEL__.data ? (
         <List disablePadding>
-          {__PLURAL_CAMEL__.data.__PLURAL_CAMEL__.map((row) => (
+          {__PLURAL_CAMEL__.data.items.map((row) => (
             <ListItem key={row.id} disableGutters>
               <ListItemText primary={row.title} />
             </ListItem>

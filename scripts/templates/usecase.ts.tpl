@@ -5,9 +5,11 @@ import {
   validation,
   type AppError,
   type New__SINGULAR_PASCAL__,
+  type Page,
+  type PageRequest,
   type Result,
   type __SINGULAR_PASCAL__,
-} from '@taskoid/domain';
+} from '@__SINGULAR_CAMEL__oid/domain';
 
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
@@ -21,11 +23,12 @@ export interface __SINGULAR_PASCAL__Deps {
 
 export const list__PLURAL_PASCAL__ = async (
   ctx: Ctx,
+  page: PageRequest,
   deps: __SINGULAR_PASCAL__Deps,
-): Promise<Result<__SINGULAR_PASCAL__[], AppError>> => {
+): Promise<Result<Page<__SINGULAR_PASCAL__>, AppError>> => {
   const scope = authorizeTenant(ctx, '__SINGULAR_KEBAB__:read');
   if (!scope.ok) return scope;
-  return ok(await deps.__PLURAL_CAMEL__.listByTenant(scope.value));
+  return ok(await deps.__PLURAL_CAMEL__.listPageByTenant(scope.value, page));
 };
 
 export const add__SINGULAR_PASCAL__ = async (
