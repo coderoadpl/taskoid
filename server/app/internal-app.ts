@@ -2,7 +2,9 @@ import { Hono } from 'hono';
 
 import { err, internal, notFound, validation } from '@taskoid/domain';
 
-import { requestContext, respond } from './respond.js';
+import { captureServerException } from './observability.js';
+import { requestContext, requestIdMiddleware, respond } from './respond.js';
+import { recordException, telemetryMiddleware } from './telemetry.js';
 
 import { runBackfillBatch, type BackfillPort, type TenantDomainRepository } from '#core/index.js';
 
@@ -28,10 +30,8 @@ export const buildInternalApp = (deps: {
 }) => {
   const app = new Hono();
 
-  app.use('*', async (c, next) => {
-    c.header('X-Request-Id', requestContext(c.req.raw).requestId);
-    await next();
-  });
+  app.use('*', telemetryMiddleware);
+  app.use('*', requestIdMiddleware);
 
   app.get('/internal/domain-check', async (c) => {
     const domain = c.req.query('domain')?.trim().toLowerCase();
@@ -48,7 +48,12 @@ export const buildInternalApp = (deps: {
     return respond(c.req.raw, result);
   });
 
-  app.onError((_error, c) => respond(c.req.raw, err(internal())));
+  app.onError((error, c) => {
+    const appError = internal();
+    recordException(error);
+    captureServerException(error, { appError, identity: undefined, requestId: requestContext(c.req.raw).requestId });
+    return respond(c.req.raw, err(appError));
+  });
   app.notFound((c) => respond(c.req.raw, err(notFound())));
 
   return app;

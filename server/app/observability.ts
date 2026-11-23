@@ -76,14 +76,15 @@ export const startServerObservability = (): (() => Promise<void>) | undefined =>
  */
 export const captureServerException = (
   error: unknown,
-  context: { readonly appError: AppError; readonly identity: Identity | undefined },
+  context: { readonly appError: AppError; readonly identity: Identity | undefined; readonly requestId: string },
 ): void => {
   if (!Sentry.getClient()) return;
-  const { appError, identity } = context;
+  const { appError, identity, requestId } = context;
   const traceId = trace.getActiveSpan()?.spanContext().traceId;
   Sentry.captureException(error, {
     tags: {
       'app.error.code': appError.code,
+      'request.id': requestId,
       ...(traceId ? { 'trace.id': traceId } : {}),
       ...(identity?.tenantId ? { 'app.tenant.id': identity.tenantId } : {}),
       ...(identity?.tenantSlug ? { 'app.tenant.slug': identity.tenantSlug } : {}),

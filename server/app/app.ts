@@ -68,7 +68,7 @@ import type { AppDeps } from './composition.js';
 import { parseLimit } from './internal-app.js';
 import { captureServerException } from './observability.js';
 import { registerPublicRoutes } from './public-app.js';
-import { requestContext, respond } from './respond.js';
+import { requestContext, requestIdMiddleware, respond } from './respond.js';
 import { recordException, telemetryMiddleware } from './telemetry.js';
 import { APP_VERSION } from './version.js';
 
@@ -105,6 +105,9 @@ export const buildApp = (deps: AppDeps) => {
       referrerPolicy: 'strict-origin-when-cross-origin',
     }),
   );
+  app.use('*', telemetryMiddleware);
+  app.use('*', requestIdMiddleware);
+
   // JSON payloads are small; a 100KB cap is a cheap DoS floor under Vercel's
   // 4.5MB platform backstop. The over-limit response stays an envelope so
   // clients never see a non-JSON body from the API.
@@ -116,13 +119,6 @@ export const buildApp = (deps: AppDeps) => {
     }),
   );
 
-  app.use('*', async (c, next) => {
-    c.header('X-Request-Id', requestContext(c.req.raw).requestId);
-    await next();
-  });
-
-  app.use('*', telemetryMiddleware);
-
   // The one server error seam: an unhandled throw (an infra rejection a
   // use-case never catches) is normalized to `internal` exactly here. Both
   // observers attach to that single error — the OTel span and the Sentry sink —
@@ -130,7 +126,7 @@ export const buildApp = (deps: AppDeps) => {
   app.onError((error, c) => {
     const appError = internal();
     recordException(error);
-    captureServerException(error, { appError, identity: c.get('identity') });
+    captureServerException(error, { appError, identity: c.get('identity'), requestId: requestContext(c.req.raw).requestId });
     return respond(c.req.raw, err(appError));
   });
 

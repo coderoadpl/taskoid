@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createAuth } from '#adapters/auth/create-auth.js';
 import { createDb } from '#adapters/db/client.js';
@@ -27,6 +27,9 @@ import type { PageRequest, Task } from '@taskoid/domain';
 import { buildApp } from './app.js';
 import type { AppDeps } from './composition.js';
 import { APP_VERSION } from './version.js';
+import * as observability from './observability.js';
+
+afterEach(() => vi.restoreAllMocks());
 
 // A real Better Auth instance satisfies the AppDeps.auth field without a cast.
 // It is never exercised here: no test hits the auth handler route, and the
@@ -194,11 +197,13 @@ describe('buildApp routes', () => {
     if (!body.ok) expect(body.code).toBe('workspace_not_found');
   });
 
-  it('surfaces a thrown dependency as an internal envelope through onError', async () => {
+  it('reports a thrown dependency with the internal problem request id through onError', async () => {
+    const capture = vi.spyOn(observability, 'captureServerException');
+    const failure = new Error('database connection exploded');
     const deps = baseDeps();
     deps.health = {
       pingDatabase: async () => {
-        throw new Error('database connection exploded');
+        throw failure;
       },
     };
     const res = await buildApp(deps).request(API_PATHS.health);
@@ -206,7 +211,15 @@ describe('buildApp routes', () => {
     expect(res.status).toBe(500);
     const body = looseEnvelopeSchema.parse(await res.json());
     expect(body.ok).toBe(false);
-    if (!body.ok) expect(body.code).toBe('internal');
+    if (!body.ok) {
+      expect(body.code).toBe('internal');
+      expect(body.requestId).toBe(res.headers.get('x-request-id'));
+      expect(capture).toHaveBeenCalledExactlyOnceWith(failure, {
+        appError: { code: 'internal', message: body.detail },
+        identity: undefined,
+        requestId: body.requestId,
+      });
+    }
   });
 
   it('sets the security baseline headers on API responses', async () => {

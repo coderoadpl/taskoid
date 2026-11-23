@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
 vi.mock('@sentry/node', () => h.sentry);
 
 import { captureServerException, startServerObservability } from './observability.js';
+import { requestContext, requestIdMiddleware, respond } from './respond.js';
 import { recordException, telemetryMiddleware } from './telemetry.js';
 
 const TRACE_ID = '0af7651916cd43dd8448eb211c80319c';
@@ -40,11 +41,12 @@ type Vars = { Variables: { identity?: Identity } };
 const buildProbeApp = () => {
   const app = new Hono<Vars>();
   app.use('*', telemetryMiddleware);
+  app.use('*', requestIdMiddleware);
   app.onError((error, c) => {
     const appError = internal();
     recordException(error);
-    captureServerException(error, { appError, identity: c.get('identity') });
-    return new Response(JSON.stringify(err(appError)), { status: 500 });
+    captureServerException(error, { appError, identity: c.get('identity'), requestId: requestContext(c.req.raw).requestId });
+    return respond(c.req.raw, err(appError));
   });
   app.get('/api/boom', (c) => {
     c.set('identity', identity);
@@ -93,6 +95,8 @@ describe('captureServerException at the app.onError seam', () => {
     const context = call?.[1];
     expect(context.tags['app.error.code']).toBe('internal');
     expect(context.tags['trace.id']).toBe(TRACE_ID);
+    expect(response.headers.get('x-request-id')).toBeTruthy();
+    expect(context.tags['request.id']).toBe(response.headers.get('x-request-id'));
     expect(context.tags['app.tenant.id']).toBe('tenant-1');
     expect(context.tags['app.tenant.slug']).toBe('acme');
     expect(context.user).toEqual({ id: 'user-1', email: 'demo@taskoid.test' });

@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
 
+import { trace } from '@opentelemetry/api';
+import type { Context, Next } from 'hono';
+
 import { toEnvelope, type ProblemContext } from '@taskoid/contract';
 import type { AppError, Result } from '@taskoid/domain';
 
@@ -13,6 +16,13 @@ export const requestContext = (request: Request): ProblemContext => {
   const context = { requestId: randomUUID(), instance: new URL(request.url).pathname };
   requests.set(request, context);
   return context;
+};
+
+export const requestIdMiddleware = async (c: Context, next: Next): Promise<void> => {
+  const { requestId } = requestContext(c.req.raw);
+  c.header('X-Request-Id', requestId);
+  trace.getActiveSpan()?.setAttribute('app.request.id', requestId);
+  await next();
 };
 
 export const respond = <T>(request: Request, result: Result<T, AppError>, cacheControl = 'no-store'): Response => {
