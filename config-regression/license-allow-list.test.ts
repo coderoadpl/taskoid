@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import {
   copyFileSync,
   mkdirSync,
@@ -13,6 +12,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
+
+import { runProbe } from './probe-process.js';
 
 // Plants into a scratch workspace linked to the real installed closure, so the
 // real tree and lockfile are never touched.
@@ -63,23 +64,23 @@ const scratchWorkspace = (base: string, planted: readonly Planted[]): string => 
   return root;
 };
 
-const runCheck = (root: string) => {
-  const result = spawnSync(tsxBin, [checkScript, '--root', root], { cwd: demoRoot, encoding: 'utf8' });
+const runCheck = async (root: string) => {
+  const result = await runProbe(tsxBin, [checkScript, '--root', root], { cwd: demoRoot, encoding: 'utf8' });
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 };
 
 let base = '';
-let clean: ReturnType<typeof runCheck>;
-let directGpl: ReturnType<typeof runCheck>;
-let transitiveSspl: ReturnType<typeof runCheck>;
+let clean: Awaited<ReturnType<typeof runCheck>>;
+let directGpl: Awaited<ReturnType<typeof runCheck>>;
+let transitiveSspl: Awaited<ReturnType<typeof runCheck>>;
 
-beforeAll(() => {
+beforeAll(async () => {
   base = mkdtempSync(join(tmpdir(), 'license-allow-list-probe-'));
-  clean = runCheck(scratchWorkspace(base, []));
-  directGpl = runCheck(
+  clean = await runCheck(scratchWorkspace(base, []));
+  directGpl = await runCheck(
     scratchWorkspace(base, [{ name: 'aparch-probe-gpl', license: 'GPL-3.0-only' }]),
   );
-  transitiveSspl = runCheck(
+  transitiveSspl = await runCheck(
     scratchWorkspace(base, [
       {
         name: 'aparch-probe-permissive',
@@ -89,7 +90,7 @@ beforeAll(() => {
       },
     ]),
   );
-}, 60_000);
+});
 
 afterAll(() => {
   rmSync(base, { recursive: true, force: true });

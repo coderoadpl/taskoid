@@ -1,9 +1,10 @@
-import { spawnSync } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { ESLint, type Linter } from 'eslint';
+import type { Linter } from 'eslint';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { runProbe } from './probe-process.js';
 
 /**
  * Behavioral config-regression probes: they prove the lint/depcruise gates still
@@ -121,7 +122,7 @@ const write = (rel: string, content: string) => {
 const findMessage = (fixtureKey: keyof typeof fixtures, ruleId: string): EslintMessage | undefined =>
   (messagesByFixture.get(fixtures[fixtureKey].rel) ?? []).find((m) => m.ruleId === ruleId);
 
-beforeAll(() => {
+beforeAll(async () => {
   sweep();
 
   const allFixtures = Object.values(fixtures);
@@ -129,7 +130,7 @@ beforeAll(() => {
   for (const fixture of dcFixtures) write(fixture.rel, fixture.content);
 
   const eslintBin = join(demoRoot, 'node_modules', '.bin', 'eslint');
-  const eslintRun = spawnSync(eslintBin, ['--format', 'json', ...eslintTargets], {
+  const eslintRun = await runProbe(eslintBin, ['--format', 'json', ...eslintTargets], {
     cwd: demoRoot,
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024,
@@ -142,9 +143,11 @@ beforeAll(() => {
       }
     }
   }
+});
 
+beforeAll(async () => {
   const depBin = join(demoRoot, 'node_modules', '.bin', 'depcruise');
-  const depRun = spawnSync(depBin, ['--output-type', 'json', dcDir, featureCoreDir, layoutDir], {
+  const depRun = await runProbe(depBin, ['--output-type', 'json', dcDir, featureCoreDir, layoutDir], {
     cwd: demoRoot,
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024,
@@ -153,7 +156,7 @@ beforeAll(() => {
     depRun.stdout,
   );
   for (const violation of depReport.summary.violations) depcruiseRules.add(violation.rule.name);
-}, 60_000);
+});
 
 afterAll(() => {
   rmSync(join(demoRoot, coreDir), { recursive: true, force: true });
@@ -260,15 +263,15 @@ describe('custom plugin rules stay registered as errors', () => {
   it(
     'query-descriptors-only and sx-layout-only are errors on feature files',
     async () => {
-      const eslint = new ESLint({ cwd: demoRoot });
-      const config: Linter.Config = await eslint.calculateConfigForFile(
-        join('web', 'src', 'features', 'todos', 'TodosPage.tsx'),
-      );
+      const run = await runProbe(join(demoRoot, 'node_modules', '.bin', 'eslint'), [
+        '--print-config', join('web', 'src', 'features', 'todos', 'TodosPage.tsx'),
+      ], { cwd: demoRoot, encoding: 'utf8' });
+      expect(run.status, run.stderr).toBe(0);
+      const config: Linter.Config = JSON.parse(run.stdout);
       const rules = config.rules ?? {};
       expect(severityOf(rules['agentproofarch/query-descriptors-only'])).toBe(2);
       expect(severityOf(rules['agentproofarch/sx-layout-only'])).toBe(2);
     },
-    15_000,
   );
 
   it('sx-layout-baseline.json is empty (no tolerated debt to weaken behind)', () => {

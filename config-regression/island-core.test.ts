@@ -1,7 +1,8 @@
-import { spawnSync } from 'node:child_process';
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { runProbe } from './probe-process.js';
 
 /**
  * Behavioral config-regression probes for the machine-agnostic island-core
@@ -128,13 +129,13 @@ const messagesOf = (fixtureKey: keyof typeof fixtures): EslintMessage[] =>
 const has = (fixtureKey: keyof typeof fixtures, ruleId: string, needle: string): boolean =>
   messagesOf(fixtureKey).some((m) => m.ruleId === ruleId && m.message.includes(needle));
 
-beforeAll(() => {
+beforeAll(async () => {
   sweep();
   const allFixtures = Object.values(fixtures);
   const targets = allFixtures.map((fixture) => write(fixture.rel, fixture.content));
 
   const eslintBin = join(demoRoot, 'node_modules', '.bin', 'eslint');
-  const run = spawnSync(eslintBin, ['--format', 'json', ...targets], {
+  const run = await runProbe(eslintBin, ['--format', 'json', ...targets], {
     cwd: demoRoot,
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024,
@@ -147,7 +148,7 @@ beforeAll(() => {
       }
     }
   }
-}, 60_000);
+});
 
 afterAll(() => {
   rmSync(join(demoRoot, featureRoot), { recursive: true, force: true });

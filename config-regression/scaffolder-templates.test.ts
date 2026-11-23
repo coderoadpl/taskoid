@@ -1,10 +1,12 @@
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import * as ts from 'typescript';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import { generateResource } from '../scripts/new-resource.js';
+
+import { runProbe } from './probe-process.js';
 
 /**
  * Compile-gate for the new:resource templates. `new-resource.test.ts` renders
@@ -64,18 +66,14 @@ const sweep = () => {
   }
 };
 
-const diagnosticsOfGenerated: ts.Diagnostic[] = [];
+const diagnosticSchema = z.object({ code: z.number(), file: z.string(), message: z.string() });
+let diagnosticsOfGenerated: z.infer<typeof diagnosticSchema>[] = [];
 let checkedFileCount = 0;
 
-const format = (diagnostic: ts.Diagnostic): string => {
-  const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ');
-  const where = diagnostic.file
-    ? `${join('.', diagnostic.file.fileName.slice(demoRoot.length + 1))}`
-    : '(no file)';
-  return `TS${diagnostic.code} ${where}: ${message}`;
-};
+const format = (diagnostic: z.infer<typeof diagnosticSchema>): string =>
+  `TS${diagnostic.code} ${diagnostic.file}: ${diagnostic.message}`;
 
-beforeAll(() => {
+beforeAll(async () => {
   sweep();
 
   // The generated *.test.ts is written under a non-test suffix so the running
@@ -98,23 +96,17 @@ beforeAll(() => {
     written.push(abs);
   }
 
-  const configFile = ts.readConfigFile(join(demoRoot, 'tsconfig.json'), ts.sys.readFile);
-  const parsed = ts.parseJsonConfigFileContent(configFile.config, ts.sys, demoRoot);
-  const program = ts.createProgram({
-    rootNames: written,
-    options: { ...parsed.options, noEmit: true },
-  });
-
-  for (const abs of written) {
-    const sourceFile = program.getSourceFile(abs);
-    if (!sourceFile) continue;
-    checkedFileCount += 1;
-    diagnosticsOfGenerated.push(
-      ...program.getSyntacticDiagnostics(sourceFile),
-      ...program.getSemanticDiagnostics(sourceFile),
-    );
-  }
-}, 120_000);
+  const run = await runProbe(join(demoRoot, 'node_modules', '.bin', 'tsx'), [
+    join(demoRoot, 'config-regression', 'typecheck-probe.ts'), ...written,
+  ], { cwd: demoRoot, encoding: 'utf8' });
+  expect(run.status, run.stderr).toBe(0);
+  const report = z.object({
+    checkedFileCount: z.number(),
+    diagnostics: z.array(diagnosticSchema),
+  }).parse(JSON.parse(run.stdout));
+  checkedFileCount = report.checkedFileCount;
+  diagnosticsOfGenerated = report.diagnostics;
+});
 
 afterAll(() => {
   sweep();
@@ -142,9 +134,7 @@ describe('new:resource template compile-gate', () => {
     const capabilityRejected = diagnosticsOfGenerated.some(
       (diagnostic) =>
         diagnostic.code === 2345 &&
-        ts
-          .flattenDiagnosticMessageText(diagnostic.messageText, ' ')
-          .includes(`${resourceName}:read`),
+        diagnostic.message.includes(`${resourceName}:read`),
     );
     expect(capabilityRejected).toBe(true);
   });

@@ -9,12 +9,25 @@ import pkg from './package.json' with { type: 'json' };
 // default run (they still match the `**/*.test.ts` glob).
 const integrationEnabled = process.env['VITEST_INTEGRATION'] === '1';
 
+const compilerProbes = [
+  'config-regression/gates.test.ts',
+  'config-regression/island-core.test.ts',
+  'config-regression/license-boundary.test.ts',
+  'config-regression/package-dependencies.test.ts',
+  'config-regression/license-allow-list.test.ts',
+  'config-regression/scaffolder-templates.test.ts',
+  'scripts/db-generate.test.ts',
+];
+
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
     __APP_COMMIT_SHA__: JSON.stringify('unknown'),
   },
   test: {
+    // Probes launch their own compilers; cap the pool to avoid nested CPU/RAM oversubscription.
+    maxWorkers: 1,
+    minWorkers: 1,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'text-summary', 'json-summary'],
@@ -137,7 +150,7 @@ export default defineConfig({
             // so TUI portability is exercised on every `check`.
             'web/src/features/*/core/**/*.test.ts',
           ],
-          exclude: [...configDefaults.exclude, '**/*.integration.test.ts'],
+          exclude: [...configDefaults.exclude, '**/*.integration.test.ts', ...compilerProbes],
         },
       },
       {
@@ -160,6 +173,20 @@ export default defineConfig({
           name: 'config',
           environment: 'node',
           include: ['config-regression/**/*.test.ts'],
+          exclude: [...configDefaults.exclude, ...compilerProbes],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'probes',
+          environment: 'node',
+          pool: 'forks',
+          fileParallelism: false,
+          include: compilerProbes,
+          // External compilers share the host CPU; RPC stays responsive while they run.
+          hookTimeout: 120_000,
+          testTimeout: 60_000,
         },
       },
       ...(integrationEnabled

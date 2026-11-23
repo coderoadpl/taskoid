@@ -1,8 +1,9 @@
-import { spawnSync } from 'node:child_process';
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { runProbe } from './probe-process.js';
 
 // The fixture prefix differs from gates.test.ts's: both probes plant into
 // packages/domain/src in parallel and would otherwise sweep each other's files.
@@ -82,7 +83,7 @@ interface EslintResult {
 const eslintRules = new Map<string, string[]>();
 const depcruiseRules = new Map<string, string[]>();
 
-beforeAll(() => {
+beforeAll(async () => {
   sweep();
   for (const fixture of fixtures) {
     const abs = join(demoRoot, fixture.rel);
@@ -90,7 +91,7 @@ beforeAll(() => {
     writeFileSync(abs, fixture.content, 'utf8');
   }
 
-  const eslintRun = spawnSync(
+  const eslintRun = await runProbe(
     join(demoRoot, 'node_modules', '.bin', 'eslint'),
     ['--format', 'json', ...fixtures.map((fixture) => join(demoRoot, fixture.rel))],
     { cwd: demoRoot, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
@@ -104,7 +105,7 @@ beforeAll(() => {
     );
   }
 
-  const depRun = spawnSync(
+  const depRun = await runProbe(
     join(demoRoot, 'node_modules', '.bin', 'depcruise'),
     ['--output-type', 'json', ...APACHE_PACKAGES.map(probeDir)],
     { cwd: demoRoot, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
@@ -116,7 +117,7 @@ beforeAll(() => {
     if (violation.rule.severity !== 'error') continue;
     depcruiseRules.set(violation.from, [...(depcruiseRules.get(violation.from) ?? []), violation.rule.name]);
   }
-}, 120_000);
+});
 
 afterAll(() => {
   for (const pkg of APACHE_PACKAGES) rmSync(join(demoRoot, probeDir(pkg)), { recursive: true, force: true });
