@@ -12,17 +12,23 @@ afterEach(() => {
 });
 
 describe('internal errors without telemetry sinks', () => {
-  it('writes the exception and response request id to stderr without leaking internals to the client', async () => {
+  it('logs the response request id without leaking query parameters embedded in exception fields', async () => {
     vi.stubEnv('SENTRY_DSN', '');
     vi.stubEnv('OTEL_EXPORTER_OTLP_ENDPOINT', '');
     vi.stubEnv('OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', '');
     expect(startServerObservability()).toBeUndefined();
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
-    const failure = new Error('domain database unavailable');
+    const domain = 'shop.acme.com';
+    const failure = new Error(`Failed query: select * from tenant_domains where domain = $1\nparams: ${domain}`, {
+      cause: new Error('private-driver-context'),
+    });
+    failure.name = `DatabaseError: ${domain}`;
+    expect(failure.stack).toContain(domain);
     let recording = true;
     const app = buildInternalApp({
       tenantDomains: {
-        findByDomain: async () => {
+        findByDomain: async (requestedDomain) => {
+          expect(requestedDomain).toBe(domain);
           recording = trace.getActiveSpan()?.isRecording() ?? false;
           throw failure;
         },
@@ -40,7 +46,7 @@ describe('internal errors without telemetry sinks', () => {
         normalizeMemberEmails: async () => ({ processed: 0, nextCursor: null, done: true }),
       },
     });
-    const response = await app.request('/internal/domain-check?domain=shop.acme.com', {
+    const response = await app.request(`/internal/domain-check?domain=${domain}`, {
       headers: { authorization: 'Bearer private-test-token' },
     });
     expect(recording).toBe(false);
@@ -55,7 +61,6 @@ describe('internal errors without telemetry sinks', () => {
       level: 'error',
       code: 'internal',
       requestId: problem.requestId,
-      error: { name: failure.name, message: failure.message, stack: failure.stack },
     })}\n`);
     expect(JSON.stringify(stderr.mock.calls)).not.toContain('private-test-token');
     expect(JSON.stringify(stderr.mock.calls)).not.toContain('shop.acme.com');

@@ -69,10 +69,14 @@ The shared `problemSchema` and `toProblem` live in
 `X-Request-Id` echoes the problem's `requestId`, including body-limit errors.
 Correlation uses the stable Hono request wrapper, so buffering a streamed body
 cannot split the response id from the OTel span or Sentry event. Unhandled
-exceptions in either app fall back to a structured stderr record containing the
-request id and exception when neither Sentry nor a recording OTel span is
-available. The record omits request headers, bodies, query parameters and
-identity; the client still receives only the generic `internal` problem.
+exceptions in either app fall back to a structured stderr record containing only
+`level`, the app error `code` and `requestId` when neither Sentry nor a recording
+OTel span is available. Exception values and their properties (including name,
+message, stack and cause) are never serialized into this fallback: database
+errors can embed request data in SQL parameters and repeat it in the stack.
+The record omits request headers, bodies, query parameters and identity; the
+client still receives only the generic `internal` problem. The sinkless app
+and observability tests pin this allowlist and request-id correlation.
 `scripts/errors-doc.test.ts` checks the [error catalogue](../errors.md) against
 every code, HTTP status, CLI exit and retryability mapping. The catalogue's
 GitHub URL is the problem-type base until a product domain is selected (Q1 ★A).

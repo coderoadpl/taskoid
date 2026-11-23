@@ -114,15 +114,20 @@ describe('captureServerException at the app.onError seam', () => {
     expect(stderr).not.toHaveBeenCalled();
   });
 
-  it('logs non-Error exceptions when neither sink can capture them', () => {
+  it.each([
+    ['Error', Object.assign(new Error('Failed query: insert into tasks; params: private-task-body', {
+      cause: new Error('private-driver-context'),
+    }), { name: 'private-error-name' })],
+    ['string', 'dependency rejected private-task-body'],
+    ['object', { toString: () => { throw new Error('Exception coercion is unsafe'); } }],
+  ])('logs only safe correlation metadata for a thrown %s without telemetry sinks', (_kind, error) => {
     h.sentry.getClient.mockReturnValue(undefined);
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
-    captureServerException('dependency rejected', {
-      appError: internal(), identity: undefined, requestId: 'request-without-span',
+    captureServerException(error, {
+      appError: internal(), identity, requestId: 'request-without-span',
     });
     expect(stderr).toHaveBeenCalledExactlyOnceWith(`${JSON.stringify({
       level: 'error', code: 'internal', requestId: 'request-without-span',
-      error: { message: 'dependency rejected' },
     })}\n`);
     expect(h.sentry.captureException).not.toHaveBeenCalled();
   });

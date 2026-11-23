@@ -78,9 +78,6 @@ export const captureServerException = (
         level: 'error',
         code: appError.code,
         requestId,
-        error: error instanceof Error
-          ? { name: error.name, message: error.message, stack: error.stack }
-          : { message: String(error) },
       })}\n`);
     }
     return;
