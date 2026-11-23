@@ -1,5 +1,6 @@
 import { configDefaults, defineConfig } from 'vitest/config';
 
+import { compilerProbes } from './config-regression/compiler-probes.js';
 import pkg from './package.json' with { type: 'json' };
 
 // Integration tests hit a real Postgres and are opt-in: the default `vitest run`
@@ -8,16 +9,6 @@ import pkg from './package.json' with { type: 'json' };
 // project always excludes *.integration.test.ts so they never leak into a
 // default run (they still match the `**/*.test.ts` glob).
 const integrationEnabled = process.env['VITEST_INTEGRATION'] === '1';
-
-const compilerProbes = [
-  'config-regression/gates.test.ts',
-  'config-regression/island-core.test.ts',
-  'config-regression/license-boundary.test.ts',
-  'config-regression/package-dependencies.test.ts',
-  'config-regression/license-allow-list.test.ts',
-  'config-regression/scaffolder-templates.test.ts',
-  'scripts/db-generate.test.ts',
-];
 
 export default defineConfig({
   define: {
