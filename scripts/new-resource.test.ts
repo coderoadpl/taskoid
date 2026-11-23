@@ -215,14 +215,24 @@ describe('generateResource', () => {
     expect(usecase).toContain('listPageByTenant(scope.value, page)');
     const page = files.find((file) => file.path.endsWith('InvoicesPage.tsx'))?.contents ?? '';
     expect(checklist).toContain('invoices: (cursor?: string) => invoicesQuery(apiClient, cursor)');
-    expect(page).toContain('invoices.data.items.map');
+    expect(page).toContain('listQuery.data.items.map');
     expect(page).toContain('useState<readonly string[]>([])');
-    expect(page).toContain('useQuery(actions.invoices(cursors.at(-1)))');
-    expect(page).toContain('invoices.data?.nextCursor');
+    expect(page).toContain('useQuery(actions.invoices(pageCursors.at(-1)))');
+    expect(page).toContain('listQuery.data?.nextCursor');
     expect(page).toContain('disabled={!nextCursor}');
-    expect(page).toContain('setCursors([...cursors, nextCursor])');
-    expect(page).toContain('setCursors(cursors.slice(0, -1))');
-    expect(page).not.toContain('invoices.data.invoices');
+    expect(page).toContain('setPageCursors([...pageCursors, nextCursor])');
+    expect(page).toContain('setPageCursors(pageCursors.slice(0, -1))');
+    expect(page).not.toContain('listQuery.data.invoices');
+  });
+
+  it.each(['cursor', 'title', 'page-cursor'])('keeps the page locals free of collisions for the resource name %s', (name) => {
+    const { files } = generateResource({ name, outDir: sandbox, repoRoot: sandbox, dryRun: true });
+    const page = files.find((file) => file.path.endsWith('Page.tsx'))?.contents ?? '';
+    const declared = [...page.matchAll(/const (?:\[\s*(\w+),\s*(\w+)\s*\]|(\w+))\s*=/g)].flatMap((match) =>
+      match.slice(1).filter((binding): binding is string => binding !== undefined),
+    );
+    expect(declared.length).toBeGreaterThan(0);
+    expect(new Set(declared).size).toBe(declared.length);
   });
 
   it('emits a checklist that ends with the verification ritual and stays RED', () => {
