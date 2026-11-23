@@ -13,7 +13,9 @@ it('serializes every probe consumer and no unrelated test files', () => {
     cwd: root,
     exclude: ['**/node_modules/**', '**/.git/**', '**/dist/**', '**/coverage/**'],
   }).filter((file) => {
-    const source = ts.createSourceFile(file, readFileSync(join(root, file), 'utf8'), ts.ScriptTarget.Latest);
+    const text = readFileSync(join(root, file), 'utf8');
+    if (!/(?:probe-process|typecheck-probe)/.test(text)) return false;
+    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
     return source.statements.some((statement) =>
       ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) &&
       /\/(?:probe-process|typecheck-probe)\.[cm]?[jt]s$/.test(statement.moduleSpecifier.text),
