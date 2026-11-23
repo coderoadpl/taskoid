@@ -336,6 +336,11 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
          add${n.singularPascal}: (input: New${n.singularPascal}, signal?: AbortSignal) =>
            request(options, API_ROUTES.${n.pluralCamel}Create.method, API_ROUTES.${n.pluralCamel}Create.path, ${n.singularCamel}CreateOutputSchema, input, signal),
 
+   8d. TYPE-FORCED — packages/client/src/route-tags.test.ts
+       anchor:  tasksCreate: 'addTask',     (the clientMethods registry)
+       add:     ${n.pluralCamel}: 'list${n.pluralPascal}',
+                ${n.pluralCamel}Create: 'add${n.singularPascal}',
+
 9. CLIENT QUERIES — packages/client/src/queries.ts
    9a. anchor:  from '@taskoid/domain';      (the existing type import)
        add New${n.singularPascal} to the imported types.

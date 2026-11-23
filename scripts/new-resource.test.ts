@@ -189,6 +189,10 @@ describe('generateResource', () => {
     expect(checklist).toContain("invoicesListQuerySchema.safeParse({ cursor: c.req.query('cursor'), limit: c.req.query('limit') })");
     expect(checklist).toContain("listInvoices(ctxOf(c.get('identity')), page.data, deps)");
     expect(checklist).toContain('items: result.value.items, nextCursor: result.value.next === null ? null : encodeCursor(result.value.next)');
+    expect(checklist).toContain('8d. TYPE-FORCED — packages/client/src/route-tags.test.ts');
+    expect(checklist).toContain("tasksCreate: 'addTask',");
+    expect(checklist).toContain("invoices: 'listInvoices',");
+    expect(checklist).toContain("invoicesCreate: 'addInvoice',");
     expect(checklist).toContain('listInvoices: (query: PageQuery = {}, signal?: AbortSignal)');
     expect(checklist).toContain('API_ROUTES.invoices.path + pageQueryString(query)');
     expect(checklist).toContain('queryKey: invoicesScopes.page(cursor)');
