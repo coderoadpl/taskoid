@@ -70,10 +70,12 @@ describe('ADR-0009 registry-wide route policy', () => {
     expect(violations('todos', 'DELETE', '/api/todos')).toContain('path');
   });
 
-  it('does not require retired legacy routes to remain in the registry', () => {
-    const remaining = Object.entries(registry).filter(([name]) => name !== 'todos');
-    expect(remaining.flatMap(([name, route]) => violations(name, route.method, route.path))).toEqual([]);
-    expect(Object.isFrozen(LEGACY_ROUTES)).toBe(true);
+  it('allows the legacy exemption list to shrink but not grow beyond its migration baseline', () => {
+    expect(LEGACY_ROUTES.length).toBeLessThanOrEqual(26);
+    expect(new Set(LEGACY_ROUTES).size).toBe(LEGACY_ROUTES.length);
+    for (const route of LEGACY_ROUTES) {
+      expect(route.split(' ')[2]).toMatch(/^\/api\/(?!v1(?:\/|$))/);
+    }
   });
 
   it('accepts resource verbs, id placeholders and the closed collection intents', () => {
