@@ -529,17 +529,25 @@ describe('task commands', () => {
     expect(logSpy).toHaveBeenCalledExactlyOnceWith('no tasks');
   });
 
-  it('formats task list and add for humans', async () => {
-    h.api.listTasks.mockResolvedValue(ok({ items: [{ id: 'task-1234abcd', title: 'Pierwsze zadanie' }], nextCursor: null }));
+  it('prints full public ids for tasks created in the same millisecond', async () => {
+    const first = { id: 'tsk_01jgfjjz00e008000000000001', title: 'Pierwsze zadanie' };
+    const second = { id: 'tsk_01jgfjjz00e008000000000002', title: 'Drugie zadanie' };
+    const lines = [first, second].map((task) => `- ${task.title}  (${task.id})`).join('\n');
+    h.api.listTasks.mockResolvedValue(ok({ items: [first, second], nextCursor: null }));
     await run('task', 'list');
-    expect(logSpy).toHaveBeenLastCalledWith('- Pierwsze zadanie  (task-123)');
+    expect(logSpy).toHaveBeenCalledExactlyOnceWith(lines);
     logSpy.mockClear();
-    h.api.listTasks.mockResolvedValue(ok({ items: [{ id: 'task-1234abcd', title: 'Pierwsze zadanie' }], nextCursor: 'c1' }));
+    h.api.listTasks.mockResolvedValue(ok({ items: [first, second], nextCursor: 'c1' }));
     await run('task', 'list');
-    expect(logSpy).toHaveBeenLastCalledWith('- Pierwsze zadanie  (task-123)\nmore: taskoid task list --cursor c1');
+    expect(logSpy).toHaveBeenCalledExactlyOnceWith(`${lines}\nmore: taskoid task list --cursor c1`);
     logSpy.mockClear();
+    h.api.addTask.mockResolvedValue(ok({ task: first }));
     await run('task', 'add', 'Pierwsze', 'zadanie');
-    expect(logSpy).toHaveBeenCalledExactlyOnceWith('added: Pierwsze zadanie (task-123)');
+    expect(logSpy).toHaveBeenCalledExactlyOnceWith(`added: ${first.title} (${first.id})`);
+    logSpy.mockClear();
+    h.api.addTask.mockResolvedValue(ok({ task: second }));
+    await run('task', 'add', 'Drugie', 'zadanie');
+    expect(logSpy).toHaveBeenCalledExactlyOnceWith(`added: ${second.title} (${second.id})`);
   });
 });
 
