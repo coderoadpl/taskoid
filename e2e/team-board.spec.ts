@@ -160,6 +160,7 @@ test('team board: entry column only, WIP guard blocks visibly and releases, lega
   await moveTo(page, walker, 'in-dev');
   await expect.poll(() => titlesIn(page, 'in-dev', [walker])).toContain(walker);
   await moveTo(page, walker, 'review');
+  await expect.poll(() => titlesIn(page, 'review', [walker])).toContain(walker);
   await moveTo(page, walker, 'done');
   await expect.poll(() => titlesIn(page, 'done', [walker])).toContain(walker);
   await settled(page);
