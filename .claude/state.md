@@ -15,12 +15,29 @@ Repo bootstrapped 2026-11-10 from the PRD topic (claude-tmp/taskoid-prd). Servic
   - Still open from M0: owner ruleset with required checks check, smoke, e2e, docker-smoke — not possible today: the rulesets API answers 403 "Upgrade to GitHub Pro or make this repository public" (checked 2026-11-22), and the agent token has no admin rights. It needs GitHub Pro/Team or a public repo (owner decision); until then the four checks are a convention, not an enforced gate.
   - Deferred with reasons in FOUNDATION.md: visual/visual-report jobs + `config-regression/visual-approval.test.ts` (baselines still show the old brand; re-render via CI), ai-review, approve-visuals, visual-baselines, dr-acceptance (M1), codeql, scorecard, docs-*, lhci, post-deploy-smoke, tag-release; `packages/mcp` and `packages/fixtures` (no code until M1/M3); compose files into `ops/`.
   - Found for M1: PRD §8.1 rule 6 (ETag/If-Match) contradicts the foundation's "no ETag on the JSON API" and has no D-number — needs ADR-0015 before US-017. Upstream drizzle-kit 1.0.0-rc.4 did not work with drizzle-orm 0.45.2; pinned drizzle-kit 0.31.8. The `taskoid` bin loads tsx at runtime (dev only until the M1 single-file binary). PRD US-003/§20.2 text still names the old ports and Docker (owner text, not edited). The scaffolder still generates unprefixed `/api/<plural>` routes and unpaginated lists (contradicts ADR-0009; the M1 registry-wide v1 test will catch it). A `pnpm run check` run under host load ~25 failed on 3 vitest worker RPC timeouts with all tests passing (flake, filed as P1 https://github.com/coderoadpl/taskoid/issues/2). CLAUDE.md's "three spec files (9 tests)" e2e text is stale (17 tests run).
-- [ ] M1 Core domain, API, CLI, migrations, backups (US-006–023)
+- [ ] M1 Core domain, API, CLI, migrations, backups (US-006–023) — started 2026-11-23 ("zacznij M1"), T3 thread `mcp:launch:8d5f95cc92eb92394b4cc164bf126baad418e9332381ee8308bd9d630fee45fc`, Claude session f47d7c73-6d05-4e1d-8fd2-c09cfa1d1de4, worktree `~/.t3/worktrees/taskoid/feat-m1-core-7bd1f024983358f1`. Plan: one story-sized PR to `main` per row, each green on its own, merged with a merge commit after review (Opus + gpt-6.2-sol finders; gpt-6.2-astra added for security/concurrency rows), then branch cleanup.
+  - [ ] PR m1-01 `feat/m1-01-hygiene`: P1 flake #2 (async probes), scaffolder emits `/api/v1/<plural>` + cursor-paginated lists, registry-wide v1 path test (ADR-0009 M1), CLAUDE.md e2e count, ADR-0015 ETag/If-Match on the JSON API.
+  - [ ] PR m1-02 US-006: public id codec (UUIDv7 + `<prefix>_<crockford32>`), error taxonomy of PRD §8.1, RFC 9457 problem details at the response seam, client/CLI parse it, smoke asserts the unauthorized problem with exit 3.
+  - [ ] PR m1-03 US-020: OpenAPI 3.1 builder in `packages/contract`, committed `openapi.json`, drift check in `check` + config-regression probe, served at `/api/v1/openapi.json`, contract tests over the registry.
+  - [ ] PR m1-04 write pipeline (US-016, US-018, dry-run core of US-023): ChangeSet plan/apply, `audit_events` with per-workspace `seq` (append-only), `idempotency_keys` + receipts, `?dryRun=true`, `POST /api/v1/audit/{id}/revert`; first adopter = task create. Security/concurrency review adds gpt-6.2-astra.
+  - [ ] PR m1-05 US-007: workspace settings (timezone, weekStart, locale), actors, personal workspace + Inbox + human actor on sign-up, `GET /api/v1/me`, transliterated slugs (ADR-0008 M1).
+  - [ ] PR m1-06 US-008/009/010: projects (key, depth ≤ 3, archive, soft delete, agent → `proposal_required`), statuses with categories + default set, sections.
+  - [ ] PR m1-07 US-011/015: full task model (refs `KEY-n`, DateSpec, priority, labels), labels CRUD.
+  - [ ] PR m1-08 US-012/013/014/017: single-call PATCH, transition table + complete/reopen/cancel, fractional ordering (`task_orders`), subtasks + `open_subtasks`/cascade, ETag/If-Match. Concurrency review adds gpt-6.2-astra.
+  - [ ] PR m1-09 US-019/023: trash + restore + purge job on `JobsPort` (ADR-0011 M1), soft-delete probe (ADR-0005 M1), `POST /api/v1/tasks/bulk` (atomic / partial / dryRun).
+  - [ ] PR m1-10 US-021: CLI core command golden tests (exit codes 0, 2, 3, 4, 5, 6), single-file binary measured (NFR-6).
+  - [ ] PR m1-11 US-022 + M1 demo: encrypted backup + verified restore, `dr-acceptance` (staged CI), timed drill < 30 min, demo script (create, move, complete, revert via CLI; restore into a fresh stack). Security review adds gpt-6.2-astra.
+  - Decided for the owner (M1): implementation units of design-bearing PRs run on gpt-6-astra @high instead of Opus because the Claude weekly bar read 77 % used on 2026-11-23 (reset 2026-11-29) while GPT read 10 %; Opus stays the Claude-side review finder ("cofnij Astra jako implementer M1"). New Taskoid tables keep the foundation's `tenants` table and a `tenant_id` column; the API and UI say workspace / `workspaceId` (PRD §6: renamed in the UI only) ("cofnij tenant_id w schemacie").
 - [ ] M2 Web shell, list, board, task detail, live updates, Overview (US-024–031, US-083)
 - [ ] M3 WorkLog, hooks, `.taskoid.json`, MCP stdio + remote, Claude Code/Codex/T3, importer, attachments
 - [ ] M4 Tokens, scopes, device login, Plans, guardrails, sweep, sensitive, rate limits, webhooks
 - [ ] M5 TQL, saved views, table, custom fields, calendar, sprints, recurrence, templates, export
 - [ ] M6 macOS app (needs a Mac: mac-pro-m1) · M7 iOS app · M8 hosted beta
+
+## Owner facts
+- 2026-11-22: the agent token never gets the GitHub `workflow` scope, so nothing under `.github/workflows/` is pushed by an agent. Proposed CI goes to `.github/workflows-staged/`; the owner moves it into place on their machine from a fresh clone of the branch.
+- 2026-11-22: the owner gave the agent full control to merge M1 PRs when the agent judges them OK (green CI + passed review, merge commit, then cleanup).
+- A `main` ruleset is impossible on a private free-plan repo (rulesets API 403); the four checks check, smoke, e2e, docker-smoke are a convention the agent honors.
 
 ## Owner decisions (PRD §23)
 Unanswered as of 2026-11-10; work proceeds on the ★ recommendations. Every ★ assumption used in code is listed here with its question number when it first matters.
@@ -37,3 +54,24 @@ Unanswered as of 2026-11-10; work proceeds on the ★ recommendations. Every ★
 - Apple builds: mac-pro-m1.
 - Owner decision 2026-11-18: build and test the whole web product (M0–M5) on elitedesk-800-g5 first; the macOS and iOS apps start on mac-pro-m1 only after that.
 - elitedesk-800-g5 (checked 2026-11-18): Node 24.22, pnpm 10.34, gh as chomamateusz-agent; no Docker and no passwordless sudo, so local Postgres runs rootless in user space and CI proves the Docker Compose path.
+
+## survive-limits run
+thread: mcp:launch:8d5f95cc92eb92394b4cc164bf126baad418e9332381ee8308bd9d630fee45fc (only a turn of this thread acts for the run)
+stop boundary: 1 (before any launch, resume or pending step: survive-limits Stop check)
+paused: no
+orchestrator family: claude
+tasks active:
+- claude | reset 2026-11-23T18:59:59Z | task scheduled-task:aac4b5a5-84bb-4f1b-9f75-9646a63951a5 | fires 2026-11-23T19:04:59Z
+- claude | reset 2026-11-23T18:59:59Z | task scheduled-task:906be6c0-2fcd-409c-ab8a-7d376cee091c | fires 2026-11-23T19:34:59Z
+- claude | reset 2026-11-23T18:59:59Z | task scheduled-task:c99df0f5-8add-4630-8170-e6466ca5f85d | fires 2026-11-23T21:34:59Z
+- claude | reset 2026-11-27T11:00:00Z | task scheduled-task:e65aca4f-8fe5-4320-bf3c-94ed01ad3f30 | fires 2026-11-27T11:05:00Z
+- claude | reset 2026-11-27T11:00:00Z | task scheduled-task:958ce5b4-2eea-4cff-a705-f4900ebc89b5 | fires 2026-11-27T11:35:00Z
+- claude | reset 2026-11-27T11:00:00Z | task scheduled-task:6d7bb7b3-789e-4b5b-8a9f-364e3a5bf841 | fires 2026-11-27T13:35:00Z
+- claude | reset 2026-11-27T15:59:59Z | task scheduled-task:c14aff64-d526-468c-b836-382718f5e096 | fires 2026-11-27T16:04:59Z
+- claude | reset 2026-11-27T15:59:59Z | task scheduled-task:2cebd91c-f506-40cd-bf34-7d682baf16d2 | fires 2026-11-27T16:34:59Z
+- claude | reset 2026-11-27T15:59:59Z | task scheduled-task:b70fdebe-62f9-48b8-927c-af7b8fb2ff91 | fires 2026-11-27T18:34:59Z
+tasks deleted:
+stopped:
+re-arm pending: no
+pending step: launch PR m1-01 implementation workflow
+units:
