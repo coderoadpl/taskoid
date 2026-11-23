@@ -397,7 +397,7 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
                   add${n.singularPascal}Mutation,
                   add${n.singularPascal}Invalidates,
     11b. anchor:  todos: todosQuery(apiClient),   (the actions object)
-         add:     ${n.pluralCamel}: ${n.pluralCamel}Query(apiClient),
+         add:     ${n.pluralCamel}: (cursor?: string) => ${n.pluralCamel}Query(apiClient, cursor),
                   add${n.singularPascal}: add${n.singularPascal}Mutation(apiClient),
                   add${n.singularPascal}Invalidates,
     (The page — web/src/features/${n.pluralKebab}/${n.pluralPascal}Page.tsx — and its

@@ -210,7 +210,14 @@ describe('generateResource', () => {
     expect(usecase).toContain('Promise<Result<Page<Invoice>, AppError>>');
     expect(usecase).toContain('listPageByTenant(scope.value, page)');
     const page = files.find((file) => file.path.endsWith('InvoicesPage.tsx'))?.contents ?? '';
+    expect(checklist).toContain('invoices: (cursor?: string) => invoicesQuery(apiClient, cursor)');
     expect(page).toContain('invoices.data.items.map');
+    expect(page).toContain('useState<readonly string[]>([])');
+    expect(page).toContain('useQuery(actions.invoices(cursors.at(-1)))');
+    expect(page).toContain('invoices.data?.nextCursor');
+    expect(page).toContain('disabled={!nextCursor}');
+    expect(page).toContain('setCursors([...cursors, nextCursor])');
+    expect(page).toContain('setCursors(cursors.slice(0, -1))');
     expect(page).not.toContain('invoices.data.invoices');
   });
 

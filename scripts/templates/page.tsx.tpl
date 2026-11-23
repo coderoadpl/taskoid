@@ -8,6 +8,7 @@ import {
   ListItem,
   ListItemText,
   Paper,
+  Stack,
   Typography,
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -16,8 +17,10 @@ import { actions } from '../../api.js';
 
 export const __PLURAL_PASCAL__Page = () => {
   const queryClient = useQueryClient();
-  const __PLURAL_CAMEL__ = useQuery(actions.__PLURAL_CAMEL__);
+  const [cursors, setCursors] = useState<readonly string[]>([]);
+  const __PLURAL_CAMEL__ = useQuery(actions.__PLURAL_CAMEL__(cursors.at(-1)));
   const [title, setTitle] = useState('');
+  const nextCursor = __PLURAL_CAMEL__.data?.nextCursor;
 
   const add__SINGULAR_PASCAL__ = useMutation({
     ...actions.add__SINGULAR_PASCAL__,
@@ -40,6 +43,21 @@ export const __PLURAL_PASCAL__Page = () => {
             </ListItem>
           ))}
         </List>
+      ) : null}
+      {cursors.length > 0 || nextCursor ? (
+        <Stack direction="row" spacing={1} sx={{ mt: '0.75rem' }}>
+          <Button disabled={cursors.length === 0} onClick={() => setCursors(cursors.slice(0, -1))}>
+            previous page
+          </Button>
+          <Button
+            disabled={!nextCursor}
+            onClick={() => {
+              if (nextCursor) setCursors([...cursors, nextCursor]);
+            }}
+          >
+            next page
+          </Button>
+        </Stack>
       ) : null}
       <Paper
         component="form"
