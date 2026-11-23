@@ -58,20 +58,12 @@ Unanswered as of 2026-11-10; work proceeds on the ★ recommendations. Every ★
 ## survive-limits run
 thread: mcp:launch:8d5f95cc92eb92394b4cc164bf126baad418e9332381ee8308bd9d630fee45fc (only a turn of this thread acts for the run)
 stop boundary: 1 (before any launch, resume or pending step: survive-limits Stop check)
-paused: no
+paused: yes
 orchestrator family: claude
 tasks active:
-- claude | reset 2026-11-23T18:59:59Z | task scheduled-task:aac4b5a5-84bb-4f1b-9f75-9646a63951a5 | fires 2026-11-23T19:04:59Z
-- claude | reset 2026-11-23T18:59:59Z | task scheduled-task:906be6c0-2fcd-409c-ab8a-7d376cee091c | fires 2026-11-23T19:34:59Z
-- claude | reset 2026-11-23T18:59:59Z | task scheduled-task:c99df0f5-8add-4630-8170-e6466ca5f85d | fires 2026-11-23T21:34:59Z
-- claude | reset 2026-11-27T11:00:00Z | task scheduled-task:e65aca4f-8fe5-4320-bf3c-94ed01ad3f30 | fires 2026-11-27T11:05:00Z
-- claude | reset 2026-11-27T11:00:00Z | task scheduled-task:958ce5b4-2eea-4cff-a705-f4900ebc89b5 | fires 2026-11-27T11:35:00Z
-- claude | reset 2026-11-27T11:00:00Z | task scheduled-task:6d7bb7b3-789e-4b5b-8a9f-364e3a5bf841 | fires 2026-11-27T13:35:00Z
-- claude | reset 2026-11-27T15:59:59Z | task scheduled-task:c14aff64-d526-468c-b836-382718f5e096 | fires 2026-11-27T16:04:59Z
-- claude | reset 2026-11-27T15:59:59Z | task scheduled-task:2cebd91c-f506-40cd-bf34-7d682baf16d2 | fires 2026-11-27T16:34:59Z
-- claude | reset 2026-11-27T15:59:59Z | task scheduled-task:b70fdebe-62f9-48b8-927c-af7b8fb2ff91 | fires 2026-11-27T18:34:59Z
-tasks deleted:
+tasks deleted: scheduled-task:aac4b5a5-84bb-4f1b-9f75-9646a63951a5, scheduled-task:906be6c0-2fcd-409c-ab8a-7d376cee091c, scheduled-task:c99df0f5-8add-4630-8170-e6466ca5f85d, scheduled-task:e65aca4f-8fe5-4320-bf3c-94ed01ad3f30, scheduled-task:958ce5b4-2eea-4cff-a705-f4900ebc89b5, scheduled-task:6d7bb7b3-789e-4b5b-8a9f-364e3a5bf841, scheduled-task:c14aff64-d526-468c-b836-382718f5e096, scheduled-task:2cebd91c-f506-40cd-bf34-7d682baf16d2, scheduled-task:b70fdebe-62f9-48b8-927c-af7b8fb2ff91 (deleted 2026-11-23 on the owner's reboot notice: resume only when the owner or the launching thread says so)
 stopped:
 re-arm pending: no
-pending step: launch PR m1-01 implementation workflow
+pending step: [waiting for the owner] after the elitedesk-800-g5 reboot, on the owner's or launching thread's go: re-arm survive-limits (section 8), `pnpm run db:up`, then resume PR m1-01 with Workflow({scriptPath: <m1-01 script below>, resumeFromRunId: 'wf_7897e7cb-555', args: <same m1-01 args>}) — the implement unit had not finished and left no commits, so the resume reruns it from the start; then verify, push, open PR, CI, merge, and continue with m1-02
 units:
+- m1-01 | held (stopped on purpose for the host reboot, 2026-11-23) | model gpt-6-astra (impl) + opus/gpt-6.2-sol (review) | wf wf_7897e7cb-555 | script /home/chomamateusz-agent--dev/.claude/projects/-home-chomamateusz-agent--dev--t3-worktrees-taskoid-feat-m1-core-7bd1f024983358f1/f47d7c73-6d05-4e1d-8fd2-c09cfa1d1de4/workflows/scripts/taskoid-m1-story-pr-wf_7897e7cb-555.js | subagent node:provider:claudeAgent:native-item:task%3Awe8yyl3cg | position 58
