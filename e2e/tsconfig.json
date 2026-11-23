@@ -1,0 +1,9 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@taskoid/contract": ["../packages/contract/src/index.ts"],
+      "@taskoid/domain": ["../packages/domain/src/index.ts"]
+    }
+  }
+}

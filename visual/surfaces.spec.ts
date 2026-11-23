@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
+import type { Problem } from '@taskoid/contract';
+
 const DEMO_EMAIL = 'demo@taskoid.test';
 const DEMO_PASSWORD = 'demo-taskoid-1234';
 const EMPTY_ME = {
@@ -119,11 +121,18 @@ test('StatusView error inside AppShell', async ({ page }) => {
   await page.route('**/api/me', async (route) => {
     await route.fulfill({
       status: 500,
-      contentType: 'application/json',
+      contentType: 'application/problem+json',
       body: JSON.stringify({
+        type: 'https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#internal',
+        title: 'internal',
+        status: 500,
+        detail: 'visual status error',
+        instance: '/api/me',
         ok: false,
-        error: { code: 'internal', message: 'visual status error' },
-      }),
+        code: 'internal',
+        requestId: 'visual-request',
+        retryable: false,
+      } satisfies Problem),
     });
   });
   await submitSignIn(page);
