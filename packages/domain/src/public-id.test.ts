@@ -19,6 +19,14 @@ const samples = (): string[] => {
 };
 
 describe('public id codec', () => {
+  it('pins the closed PRD 6.1 prefix list', () => {
+    expect(PUBLIC_ID_PREFIXES).toEqual([
+      'wsp', 'prj', 'sts', 'sec', 'tsk', 'lbl', 'fld', 'cmt', 'att', 'act', 'wl', 'rem',
+      'rec', 'tpl', 'viw', 'spr', 'opt', 'pln', 'tok', 'aud', 'whk', 'usr', 'ins', 'grt',
+    ]);
+    expect(decodePublicId('foo', `foo_${'0'.repeat(26)}`)).toBeNull();
+  });
+
   it.each(PUBLIC_ID_PREFIXES)('round-trips the closed %s prefix', (prefix: PublicIdPrefix) => {
     const id = encodePublicId(prefix, uuid);
     expect(id).toMatch(new RegExp(`^${prefix}_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$`));
@@ -45,12 +53,12 @@ describe('public id codec', () => {
     null, undefined, 123, {}, '', 'tsk_', `tsk_${'0'.repeat(25)}`, `tsk_${'0'.repeat(27)}`,
     `tsk_8${'0'.repeat(25)}`, `tsk_${'Z'.repeat(26)}`, `TSK_${'0'.repeat(26)}`,
     ...['i', 'l', 'o', 'u', '-', ' ', '\n'].map((char) => `tsk_0${char}${'0'.repeat(24)}`),
-    `wsp_${'0'.repeat(26)}`, `tsk_${'0'.repeat(26)}\n`,
+    `foo_${'0'.repeat(26)}`, `wsp_${'0'.repeat(26)}`, `tsk_${'0'.repeat(26)}\n`,
   ])('rejects invalid public input %j without throwing', (input) => {
     expect(decodePublicId('tsk', input)).toBeNull();
   });
 
-  it.each([null, undefined, 123, {}, '', 'task', 'TSK'])('rejects invalid prefix %j in both directions', (prefix) => {
+  it.each([null, undefined, 123, {}, '', 'task', 'TSK', 'foo'])('rejects invalid prefix %j in both directions', (prefix) => {
     expect(encodePublicId(prefix, uuid)).toBeNull();
     expect(decodePublicId(prefix, `tsk_${'0'.repeat(26)}`)).toBeNull();
   });
