@@ -182,7 +182,6 @@ export default defineConfig({
           name: 'probes',
           environment: 'node',
           pool: 'forks',
-          fileParallelism: false,
           include: compilerProbes,
           // External compilers share the host CPU; RPC stays responsive while they run.
           hookTimeout: 120_000,
