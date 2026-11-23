@@ -3,7 +3,7 @@ import {
   err,
   forbidden,
   ok,
-  tenantNotFound,
+  workspaceNotFound,
   type AppError,
   type Capability,
   type Result,
@@ -29,12 +29,12 @@ export const authorize = (ctx: Ctx, capability: Capability): AppError | null => 
  * principal (including the tenant-less visitor, denied every tenant-scoped
  * capability) returns `forbidden`; an allowed-but-tenant-less identity — a role
  * carried without a resolved tenant, which real resolution never produces — is
- * refused with `tenant_not_found` rather than queried against a null tenant.
+ * refused with `workspace_not_found` rather than queried against a null tenant.
  */
 export const authorizeTenant = (ctx: Ctx, capability: Capability): Result<string, AppError> => {
   const denial = authorize(ctx, capability);
   if (denial) return err(denial);
   return ctx.identity.tenantId === null
-    ? err(tenantNotFound('Select a tenant'))
+    ? err(workspaceNotFound('Select a tenant'))
     : ok(ctx.identity.tenantId);
 };

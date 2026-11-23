@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 
 import { z } from 'zod';
 
-import { taskCreateOutputSchema, tasksListOutputSchema, EXIT_CODE_BY_ERROR_CODE, publicCacheControl } from '@taskoid/contract';
+import { problemSchema, type Problem, taskCreateOutputSchema, tasksListOutputSchema, EXIT_CODE_BY_ERROR_CODE, publicCacheControl } from '@taskoid/contract';
+import { decodePublicId } from '@taskoid/domain';
 import { probeSignInCookies } from '@taskoid/auth-client';
 
 import { fetchMagicLink, fetchPasswordResetLink } from './mailpit.js';
@@ -51,10 +52,7 @@ export const run = (
   });
 
 const okEnvelope = z.object({ ok: z.literal(true), data: z.unknown() });
-const errEnvelope = z.object({
-  ok: z.literal(false),
-  error: z.object({ code: z.string(), message: z.string() }),
-});
+const errEnvelope = problemSchema;
 const envelope = z.discriminatedUnion('ok', [okEnvelope, errEnvelope]);
 
 const healthSchema = z.object({
@@ -135,7 +133,7 @@ const expectError = (
   label: string,
   exitCode: number,
   errorCode: string,
-): { code: string; message: string } => {
+): Problem => {
   assert(
     result.code === exitCode,
     `${label}: expected exit ${exitCode}, got ${result.code}.\nstdout: ${result.stdout}\nstderr: ${result.stderr}`,
@@ -143,10 +141,10 @@ const expectError = (
   const parsed = envelope.parse(readEnvelope(result, label));
   assert(!parsed.ok, `${label}: expected an error envelope, got ok.`);
   assert(
-    parsed.error.code === errorCode,
-    `${label}: expected error code "${errorCode}", got "${parsed.error.code}".`,
+    parsed.code === errorCode,
+    `${label}: expected error code "${errorCode}", got "${parsed.code}".`,
   );
-  return parsed.error;
+  return parsed;
 };
 
 export interface SmokeTarget {
@@ -171,6 +169,13 @@ export interface SmokeTarget {
  * any cache, and the security headers must survive every deploy target.
  */
 const assertResponseHeaders = async (baseUrl: string): Promise<void> => {
+  const unauthorized = await fetch(`${baseUrl}/api/todos`);
+  assert(unauthorized.status === 401, 'unauthenticated todos must return HTTP 401');
+  assert(unauthorized.headers.get('content-type') === 'application/problem+json', 'unauthorized must be problem+json');
+  const problem = problemSchema.parse(await unauthorized.json());
+  assert(problem.code === 'unauthorized' && problem.status === 401, 'unauthorized problem must carry its code and HTTP status');
+  assert(problem.requestId === unauthorized.headers.get('x-request-id'), 'problem request id must match its header');
+  assert(unauthorized.headers.get('cache-control') === 'no-store', 'problems must never be cached');
   const response = await fetch(`${baseUrl}/api/health`);
   const cacheControl = response.headers.get('cache-control') ?? '(missing)';
   assert(
@@ -364,8 +369,8 @@ const assertPublicSurface = async (baseUrl: string, tenant: string): Promise<voi
   const unknownBody = envelope.parse(await unknownRes.json());
   assert(!unknownBody.ok, 'unknown public tenant must return an error envelope.');
   assert(
-    unknownBody.error.code === 'not_found',
-    `unknown public tenant must be not_found, got "${unknownBody.error.code}"`,
+    unknownBody.code === 'not_found',
+    `unknown public tenant must be not_found, got "${unknownBody.code}"`,
   );
 
   // The separation proof: the SAME foreign Origin against the authenticated
@@ -450,6 +455,8 @@ export const driveCli = async (target: SmokeTarget, homes: string[]): Promise<vo
   const taskTitle = 'smoke task ' + randomUUID();
   const createdTask = await addTask(taskTitle);
   assert(createdTask.task.title === taskTitle, 'task add echoed the wrong title');
+  const taskUuid = decodePublicId('tsk', createdTask.task.id);
+  assert(taskUuid !== null && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab]/.test(taskUuid), 'task add must generate a UUIDv7 behind its public tsk id');
   await addTask('smoke task ' + randomUUID());
   const tasksAfter = await listTasks('task list (after)', '--all');
   assert(tasksAfter.nextCursor === null, 'task list --all must end on a null nextCursor');
@@ -627,8 +634,8 @@ export const driveCli = async (target: SmokeTarget, homes: string[]): Promise<vo
     'validation',
   );
   assert(
-    rejected.message.includes('rule'),
-    `illegal team move did not name the broken rule: ${rejected.message}`,
+    rejected.detail.includes('rule'),
+    `illegal team move did not name the broken rule: ${rejected.detail}`,
   );
 
   // Legal: walk the full ordered chain todo -> in-dev -> review -> done (exit 0
@@ -892,14 +899,11 @@ export const driveCli = async (target: SmokeTarget, homes: string[]): Promise<vo
   );
   assert(revoked.revoked === 1, `staff revoke did not remove exactly one grant: ${JSON.stringify(revoked)}`);
 
-  // After revocation the user is neither staff nor a member, so tenant resolution
-  // denies the request before any use-case runs (tenant_not_found, exit 7) — the
-  // membership check is upstream of authorization.
   expectError(
     await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'todo', 'list'], adminHome),
     'revoked admin loses tenant access',
-    EXIT_CODE_BY_ERROR_CODE.tenant_not_found,
-    'tenant_not_found',
+    EXIT_CODE_BY_ERROR_CODE.workspace_not_found,
+    'workspace_not_found',
   );
 
   // --- account change-password: the CLI keeps the session it changed from ---

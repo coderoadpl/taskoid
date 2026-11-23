@@ -1,25 +1,40 @@
-import { HTTP_STATUS_BY_ERROR_CODE, toEnvelope } from '@taskoid/contract';
+import { randomUUID } from 'node:crypto';
+
+import { trace } from '@opentelemetry/api';
+import type { Context, HonoRequest, Next } from 'hono';
+
+import { toEnvelope, type ProblemContext } from '@taskoid/contract';
 import type { AppError, Result } from '@taskoid/domain';
 
 import { recordAppError } from './telemetry.js';
 
-/**
- * The one seam every envelope passes through (the authenticated app and the
- * public group both build responses here). `cacheControl` defaults to `no-store`
- * — tenant-scoped JSON must never be stored by any cache (architecture §HTTP
- * caching); a public 2xx opts into a cacheable value via `publicCacheControl`.
- * Errors are pinned to `no-store` REGARDLESS of the argument, so a transient
- * failure on a public route can never be cached at the edge.
- */
-export const respond = <T>(result: Result<T, AppError>, cacheControl = 'no-store'): Response => {
-  const envelope = toEnvelope(result);
-  if (!envelope.ok) recordAppError(envelope.error);
-  const status = envelope.ok ? 200 : HTTP_STATUS_BY_ERROR_CODE[envelope.error.code];
+const requests = new WeakMap<Request | HonoRequest, ProblemContext>();
+
+export const requestContext = (request: Request | HonoRequest): ProblemContext => {
+  const existing = requests.get(request);
+  if (existing) return existing;
+  const context = { requestId: randomUUID(), instance: new URL(request.url).pathname };
+  requests.set(request, context);
+  return context;
+};
+
+export const requestIdMiddleware = async (c: Context, next: Next): Promise<void> => {
+  const { requestId } = requestContext(c.req);
+  c.header('X-Request-Id', requestId);
+  trace.getActiveSpan()?.setAttribute('app.request.id', requestId);
+  await next();
+};
+
+export const respond = <T>(request: Request | HonoRequest, result: Result<T, AppError>, cacheControl = 'no-store'): Response => {
+  const context = requestContext(request);
+  const envelope = toEnvelope(result, context);
+  if (!result.ok) recordAppError(result.error);
   return new Response(JSON.stringify(envelope), {
-    status,
+    status: envelope.ok ? 200 : envelope.status,
     headers: {
-      'content-type': 'application/json',
+      'content-type': envelope.ok ? 'application/json' : 'application/problem+json',
       'cache-control': envelope.ok ? cacheControl : 'no-store',
+      'x-request-id': context.requestId,
     },
   });
 };

@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
 vi.mock('@sentry/node', () => h.sentry);
 
 import { captureServerException, startServerObservability } from './observability.js';
+import { requestContext, requestIdMiddleware, respond } from './respond.js';
 import { recordException, telemetryMiddleware } from './telemetry.js';
 
 const TRACE_ID = '0af7651916cd43dd8448eb211c80319c';
@@ -40,11 +41,12 @@ type Vars = { Variables: { identity?: Identity } };
 const buildProbeApp = () => {
   const app = new Hono<Vars>();
   app.use('*', telemetryMiddleware);
+  app.use('*', requestIdMiddleware);
   app.onError((error, c) => {
     const appError = internal();
     recordException(error);
-    captureServerException(error, { appError, identity: c.get('identity') });
-    return new Response(JSON.stringify(err(appError)), { status: 500 });
+    captureServerException(error, { appError, identity: c.get('identity'), requestId: requestContext(c.req).requestId });
+    return respond(c.req, err(appError));
   });
   app.get('/api/boom', (c) => {
     c.set('identity', identity);
@@ -68,6 +70,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 afterAll(async () => {
@@ -93,17 +96,39 @@ describe('captureServerException at the app.onError seam', () => {
     const context = call?.[1];
     expect(context.tags['app.error.code']).toBe('internal');
     expect(context.tags['trace.id']).toBe(TRACE_ID);
+    expect(response.headers.get('x-request-id')).toBeTruthy();
+    expect(context.tags['request.id']).toBe(response.headers.get('x-request-id'));
     expect(context.tags['app.tenant.id']).toBe('tenant-1');
     expect(context.tags['app.tenant.slug']).toBe('acme');
     expect(context.user).toEqual({ id: 'user-1', email: 'demo@taskoid.test' });
   });
 
-  it('no-ops when no DSN configured a Sentry client', async () => {
+  it('does not duplicate a recorded OTel exception on stderr when no Sentry client is configured', async () => {
     h.sentry.getClient.mockReturnValue(undefined);
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
 
     const response = await boom();
     expect(response.status).toBe(500);
 
+    expect(h.sentry.captureException).not.toHaveBeenCalled();
+    expect(stderr).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['Error', Object.assign(new Error('Failed query: insert into tasks; params: private-task-body', {
+      cause: new Error('private-driver-context'),
+    }), { name: 'private-error-name' })],
+    ['string', 'dependency rejected private-task-body'],
+    ['object', { toString: () => { throw new Error('Exception coercion is unsafe'); } }],
+  ])('logs only safe correlation metadata for a thrown %s without telemetry sinks', (_kind, error) => {
+    h.sentry.getClient.mockReturnValue(undefined);
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    captureServerException(error, {
+      appError: internal(), identity, requestId: 'request-without-span',
+    });
+    expect(stderr).toHaveBeenCalledExactlyOnceWith(`${JSON.stringify({
+      level: 'error', code: 'internal', requestId: 'request-without-span',
+    })}\n`);
     expect(h.sentry.captureException).not.toHaveBeenCalled();
   });
 });

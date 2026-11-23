@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createUuidV7Generator } from '#adapters/db/uuid-v7.js';
 
 import { createDb } from '#adapters/db/client.js';
 import { createTaskRepository } from '#adapters/db/tasks-repository.js';
@@ -219,7 +219,7 @@ export const createDeps = (env: Env): AppDeps => {
     health: createHealthPort(db),
     backfills: createBackfillRepository(db),
     backfillSecret: env.INTERNAL_BACKFILL_SECRET ?? null,
-    ids: { nextId: () => randomUUID() },
+    ids: createUuidV7Generator(),
     clock: { nowIso: () => new Date().toISOString() },
     baseDomain: env.APP_BASE_DOMAIN,
     tenantCreationMode: env.TENANT_CREATION,

@@ -13,7 +13,7 @@ export interface Account {
 
 const errorText = (error: unknown): string =>
   error instanceof ApiError
-    ? error.appError.message
+    ? error.detail
     : error instanceof Error
       ? error.message
       : 'Could not send the link';

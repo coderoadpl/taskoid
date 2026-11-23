@@ -53,11 +53,11 @@ describe('authorizeTenant', () => {
     });
   });
 
-  it('refuses a role carried without a resolved tenant (defensive tenant_not_found)', () => {
+  it('refuses a role carried without a resolved tenant (defensive workspace_not_found)', () => {
     const rootlessStaff: Identity = { ...staff, tenantId: null };
     expect(authorizeTenant({ identity: rootlessStaff, tenantCreationMode: 'open' }, 'todo:read')).toMatchObject({
       ok: false,
-      error: { code: 'tenant_not_found' },
+      error: { code: 'workspace_not_found' },
     });
   });
 });

@@ -66,24 +66,27 @@ export const startServerObservability = (): (() => Promise<void>) | undefined =>
   };
 };
 
-/**
- * The single server error seam's Sentry capture. Called only from `app.onError`
- * — the one place a thrown/normalized error is handled — so exactly one
- * `captureException` exists in the tree. A no-op until a DSN configured a client.
- * Tags the event with the resolved taxonomy code and, read cheaply off the
- * active OTel span and request identity, the trace id and tenant, so a Sentry
- * error joins the wide event on the same trace.
- */
 export const captureServerException = (
   error: unknown,
-  context: { readonly appError: AppError; readonly identity: Identity | undefined },
+  context: { readonly appError: AppError; readonly identity: Identity | undefined; readonly requestId: string },
 ): void => {
-  if (!Sentry.getClient()) return;
-  const { appError, identity } = context;
-  const traceId = trace.getActiveSpan()?.spanContext().traceId;
+  const { appError, identity, requestId } = context;
+  const span = trace.getActiveSpan();
+  if (!Sentry.getClient()) {
+    if (!span?.isRecording()) {
+      process.stderr.write(`${JSON.stringify({
+        level: 'error',
+        code: appError.code,
+        requestId,
+      })}\n`);
+    }
+    return;
+  }
+  const traceId = span?.spanContext().traceId;
   Sentry.captureException(error, {
     tags: {
       'app.error.code': appError.code,
+      'request.id': requestId,
       ...(traceId ? { 'trace.id': traceId } : {}),
       ...(identity?.tenantId ? { 'app.tenant.id': identity.tenantId } : {}),
       ...(identity?.tenantSlug ? { 'app.tenant.slug': identity.tenantSlug } : {}),

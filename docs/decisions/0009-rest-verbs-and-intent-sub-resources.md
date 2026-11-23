@@ -56,3 +56,8 @@ foundation's own trigger for URL versioning (ADR-0014 of the foundation; PRD
 |---|---|
 | M0 | The first v1 routes, `GET` and `POST /api/v1/tasks`, ship with the `task` resource; the list follows the cursor grammar of [architecture.md §Data conventions](../foundation/architecture.md#data-conventions) (`?cursor=&limit=`, default 50, max 200, `{items, nextCursor}`). Contract tests pin both paths (`packages/contract/src/routes.test.ts`) and the shared page schema (`pagination.test.ts`); the registry-wide v1 path test is M1. |
 | M1 (US-006, US-011) | A contract-registry test: every v1 path matches `/api/v1/<plural>[/{id}[/<sub-resource>]]`, uses one of the five methods, and a `POST` to a sub-resource names an intent from the closed list. The client read/write tags must match the methods. The OpenAPI drift check (ADR-0001) makes every shape change visible. |
+
+US-006 uses the existing registry-wide policy tests in
+`packages/contract/src/route-policy.test.ts`. The v1 task id is converted by
+`packages/contract/src/task.ts`, while both the v1 and grandfathered routes
+share the [ADR-0013 error contract](0013-rfc-9457-problem-details.md).

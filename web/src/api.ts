@@ -129,7 +129,7 @@ export const actions = {
 const toGatewayResult = (
   result: Awaited<ReturnType<typeof apiClient.addCard>>,
 ): { ok: true } | { ok: false; error: string } =>
-  result.ok ? { ok: true } : { ok: false, error: result.error.message };
+  result.ok ? { ok: true } : { ok: false, error: result.error.detail };
 
 export const boardGateway = {
   addCard: (input: { title: string; column: string }) =>

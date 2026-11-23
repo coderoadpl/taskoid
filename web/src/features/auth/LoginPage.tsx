@@ -215,23 +215,23 @@ export const LoginPage = () => {
         )}
         {signIn.isError ? (
           <Alert sx={{ mt: '0.6rem' }}>
-            {signIn.error instanceof ApiError ? signIn.error.appError.message : signIn.error.message}
+            {signIn.error instanceof ApiError ? signIn.error.detail : signIn.error.message}
           </Alert>
         ) : null}
         {passkey.isError ? (
           <Alert sx={{ mt: '0.6rem' }}>
-            {passkey.error instanceof ApiError ? passkey.error.appError.message : passkey.error.message}
+            {passkey.error instanceof ApiError ? passkey.error.detail : passkey.error.message}
           </Alert>
         ) : null}
         {verifyTotp.isError ? (
           <Alert sx={{ mt: '0.6rem' }}>
-            {verifyTotp.error instanceof ApiError ? verifyTotp.error.appError.message : verifyTotp.error.message}
+            {verifyTotp.error instanceof ApiError ? verifyTotp.error.detail : verifyTotp.error.message}
           </Alert>
         ) : null}
         {verifyBackupCode.isError ? (
           <Alert sx={{ mt: '0.6rem' }}>
             {verifyBackupCode.error instanceof ApiError
-              ? verifyBackupCode.error.appError.message
+              ? verifyBackupCode.error.detail
               : verifyBackupCode.error.message}
           </Alert>
         ) : null}

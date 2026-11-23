@@ -83,7 +83,7 @@ export const RegisterPage = () => {
   const fieldErrors: FieldErrors = { ...serverFieldErrors(signUp.error), ...clientErrors };
   const formError = signUp.isError
     ? signUp.error instanceof ApiError
-      ? signUp.error.appError.message
+      ? signUp.error.detail
       : signUp.error.message
     : null;
 

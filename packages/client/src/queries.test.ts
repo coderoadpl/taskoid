@@ -1,7 +1,8 @@
 import { MutationObserver, QueryClient } from '@tanstack/query-core';
 import { describe, expect, it } from 'vitest';
 
-import { err, internal, ok } from '@taskoid/domain';
+import { err, internal, ok, type AppError } from '@taskoid/domain';
+import { toProblem } from '@taskoid/contract';
 
 import type { AuthClientPort } from './auth-port.js';
 import { ApiError, type ApiClient } from './http.js';
@@ -114,35 +115,37 @@ const happyApi: ApiClient = {
   publicTenantProfile: async (slug) => ok({ slug, displayName: 'Acme Inc', contentVersion: 'v1' }),
 };
 
+const clientError = (error: AppError) => err({ ...error, ...toProblem(error, { instance: '/api/test', requestId: 'test-request' }) });
+
 const sadApi: ApiClient = {
-  health: async () => err(internal('boom')),
-  healthLive: async () => err(internal('boom')),
-  healthReady: async () => err({ code: 'unavailable', message: 'db down' }),
-  me: async () => err({ code: 'unauthorized', message: 'Login required' }),
-  listTenants: async () => err(internal('boom')),
-  createTenant: async () => err({ code: 'conflict', message: 'Already exists' }),
-  config: async () => err(internal('boom')),
-  listTodos: async () => err(internal('boom')),
-  listTasks: async () => err(internal('boom')),
-  addTask: async () => err(internal('boom')),
-  addTodo: async () => err(internal('boom')),
-  listCards: async () => err(internal('boom')),
-  addCard: async () => err(internal('boom')),
-  moveCard: async () => err(internal('boom')),
-  listMembers: async () => err(internal('boom')),
-  ensureMember: async () => err(internal('boom')),
-  updateMember: async () => err(internal('boom')),
-  removeMember: async () => err(internal('boom')),
-  exportMember: async () => err(internal('boom')),
-  listStaff: async () => err(internal('boom')),
-  grantStaff: async () => err(internal('boom')),
-  revokeStaff: async () => err(internal('boom')),
-  listDomains: async () => err(internal('boom')),
-  addDomain: async () => err(internal('boom')),
-  checkDomain: async () => err(internal('boom')),
-  removeDomain: async () => err(internal('boom')),
-  publicTenantDiscovery: async () => err(internal('boom')),
-  publicTenantProfile: async () => err(internal('boom')),
+  health: async () => clientError(internal('boom')),
+  healthLive: async () => clientError(internal('boom')),
+  healthReady: async () => clientError({ code: 'unavailable', message: 'db down' }),
+  me: async () => clientError({ code: 'unauthorized', message: 'Login required' }),
+  listTenants: async () => clientError(internal('boom')),
+  createTenant: async () => clientError({ code: 'conflict', message: 'Already exists' }),
+  config: async () => clientError(internal('boom')),
+  listTodos: async () => clientError(internal('boom')),
+  listTasks: async () => clientError(internal('boom')),
+  addTask: async () => clientError(internal('boom')),
+  addTodo: async () => clientError(internal('boom')),
+  listCards: async () => clientError(internal('boom')),
+  addCard: async () => clientError(internal('boom')),
+  moveCard: async () => clientError(internal('boom')),
+  listMembers: async () => clientError(internal('boom')),
+  ensureMember: async () => clientError(internal('boom')),
+  updateMember: async () => clientError(internal('boom')),
+  removeMember: async () => clientError(internal('boom')),
+  exportMember: async () => clientError(internal('boom')),
+  listStaff: async () => clientError(internal('boom')),
+  grantStaff: async () => clientError(internal('boom')),
+  revokeStaff: async () => clientError(internal('boom')),
+  listDomains: async () => clientError(internal('boom')),
+  addDomain: async () => clientError(internal('boom')),
+  checkDomain: async () => clientError(internal('boom')),
+  removeDomain: async () => clientError(internal('boom')),
+  publicTenantDiscovery: async () => clientError(internal('boom')),
+  publicTenantProfile: async () => clientError(internal('boom')),
 };
 
 const newClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });

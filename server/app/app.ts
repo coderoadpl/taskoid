@@ -16,11 +16,13 @@ import {
   staffRevokeInputSchema,
   tenantCreateInputSchema,
   todoCreateInputSchema,
+  taskToWire,
   taskCreateInputSchema,
   tasksListQuerySchema,
   encodeCursor,
 } from '@taskoid/contract';
 import {
+  appError,
   domainAddInputSchema,
   domainCheckInputSchema,
   domainRemoveInputSchema,
@@ -66,7 +68,7 @@ import type { AppDeps } from './composition.js';
 import { parseLimit } from './internal-app.js';
 import { captureServerException } from './observability.js';
 import { registerPublicRoutes } from './public-app.js';
-import { respond } from './respond.js';
+import { requestContext, requestIdMiddleware, respond } from './respond.js';
 import { recordException, telemetryMiddleware } from './telemetry.js';
 import { APP_VERSION } from './version.js';
 
@@ -103,6 +105,9 @@ export const buildApp = (deps: AppDeps) => {
       referrerPolicy: 'strict-origin-when-cross-origin',
     }),
   );
+  app.use('*', telemetryMiddleware);
+  app.use('*', requestIdMiddleware);
+
   // JSON payloads are small; a 100KB cap is a cheap DoS floor under Vercel's
   // 4.5MB platform backstop. The over-limit response stays an envelope so
   // clients never see a non-JSON body from the API.
@@ -110,11 +115,9 @@ export const buildApp = (deps: AppDeps) => {
     '/api/*',
     bodyLimit({
       maxSize: 100 * 1024,
-      onError: () => respond(err(validation('Request body exceeds the 100KB limit'))),
+      onError: (c) => respond(c.req, err(appError('payload_too_large', 'Request body exceeds the 100KB limit'))),
     }),
   );
-
-  app.use('*', telemetryMiddleware);
 
   // The one server error seam: an unhandled throw (an infra rejection a
   // use-case never catches) is normalized to `internal` exactly here. Both
@@ -123,8 +126,8 @@ export const buildApp = (deps: AppDeps) => {
   app.onError((error, c) => {
     const appError = internal();
     recordException(error);
-    captureServerException(error, { appError, identity: c.get('identity') });
-    return respond(err(appError));
+    captureServerException(error, { appError, identity: c.get('identity'), requestId: requestContext(c.req).requestId });
+    return respond(c.req, err(appError));
   });
 
   // Health surface (public, before tenant resolution): liveness never touches
@@ -132,18 +135,18 @@ export const buildApp = (deps: AppDeps) => {
   // reports the database inline at 200. All three carry the deploy attestation.
   const attestation = { version: APP_VERSION, sha: deps.commitSha };
 
-  app.get(API_PATHS.healthLive, () => respond(ok({ status: 'ok' as const, ...attestation })));
+  app.get(API_PATHS.healthLive, (c) => respond(c.req, ok({ status: 'ok' as const, ...attestation })));
 
-  app.get(API_PATHS.healthReady, async () =>
-    respond(
+  app.get(API_PATHS.healthReady, async (c) =>
+    respond(c.req,
       (await deps.health.pingDatabase())
         ? ok({ status: 'ok' as const, ...attestation, database: 'up' as const })
         : err(unavailable('Database is not reachable')),
     ),
   );
 
-  app.get(API_PATHS.health, async () =>
-    respond(
+  app.get(API_PATHS.health, async (c) =>
+    respond(c.req,
       ok({
         status: 'ok' as const,
         ...attestation,
@@ -157,7 +160,7 @@ export const buildApp = (deps: AppDeps) => {
   // Unauthenticated client config (which optional auth methods are wired), read
   // by the pre-auth login/register pages. Flags only, never a secret. Mounted
   // above the `/api/*` tenant middleware so it answers without a session.
-  app.get(API_PATHS.config, () => respond(ok({ googleEnabled: deps.googleEnabled })));
+  app.get(API_PATHS.config, (c) => respond(c.req, ok({ googleEnabled: deps.googleEnabled })));
 
   // C4 backfill batch endpoint for the Vercel target (§Backfills). Vercel has no
   // private INTERNAL_PORT, so the same executor runs on the public app behind a
@@ -170,11 +173,11 @@ export const buildApp = (deps: AppDeps) => {
   if (deps.backfillSecret) {
     const secret = deps.backfillSecret;
     app.post('/api/internal/backfills/:name', async (c) => {
-      if (c.req.header('x-internal-secret') !== secret) return respond(err(unauthorized()));
+      if (c.req.header('x-internal-secret') !== secret) return respond(c.req, err(unauthorized()));
       const result = await runBackfillBatch(c.req.param('name'), parseLimit(c.req.query('limit')), {
         backfills: deps.backfills,
       });
-      return respond(result.ok ? ok(result.value) : result);
+      return respond(c.req, result.ok ? ok(result.value) : result);
     });
   }
 
@@ -191,23 +194,23 @@ export const buildApp = (deps: AppDeps) => {
   // middleware below would 403).
   app.get(API_PATHS.tenants, async (c) => {
     const user = await deps.authPort.getAuthenticatedUser(c.req.raw.headers);
-    if (!user) return respond(err(unauthorized()));
+    if (!user) return respond(c.req, err(unauthorized()));
     const ctx = await tenantCreationContext(user, deps.tenantCreationMode, deps);
     const result = await listMyTenants(ctx, deps);
-    return respond(result.ok ? ok(result.value) : result);
+    return respond(c.req, result.ok ? ok(result.value) : result);
   });
 
   app.post(API_PATHS.tenants, async (c) => {
     const user = await deps.authPort.getAuthenticatedUser(c.req.raw.headers);
-    if (!user) return respond(err(unauthorized()));
+    if (!user) return respond(c.req, err(unauthorized()));
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = tenantCreateInputSchema.safeParse(body);
     if (!parsed.success) {
-      return respond(err(validation('Invalid tenant payload', parsed.error.flatten())));
+      return respond(c.req, err(validation('Invalid tenant payload', parsed.error.flatten())));
     }
     const ctx = await tenantCreationContext(user, deps.tenantCreationMode, deps);
     const result = await createTenant(ctx, parsed.data, deps);
-    return respond(result.ok ? ok({ tenant: result.value }) : result);
+    return respond(c.req, result.ok ? ok({ tenant: result.value }) : result);
   });
 
   // Everything below is tenant-aware: authenticate, resolve tenant, inject identity.
@@ -221,14 +224,14 @@ export const buildApp = (deps: AppDeps) => {
       },
       deps,
     );
-    if (!identity.ok) return respond(identity);
+    if (!identity.ok) return respond(c.req, identity);
     c.set('identity', identity.value);
     await next();
   });
 
   app.get(API_PATHS.me, (c) => {
     const identity = c.get('identity');
-    return respond(
+    return respond(c.req,
       ok({
         userId: identity.userId,
         email: identity.email,
@@ -253,28 +256,28 @@ export const buildApp = (deps: AppDeps) => {
 
   app.get(API_PATHS.todos, async (c) => {
     const result = await listTodos(ctxOf(c.get('identity')), deps);
-    return respond(result.ok ? ok({ todos: result.value }) : result);
+    return respond(c.req, result.ok ? ok({ todos: result.value }) : result);
   });
 
   app.post(API_PATHS.todos, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = todoCreateInputSchema.safeParse(body);
     if (!parsed.success) {
-      return respond(err(validation('Invalid todo payload', parsed.error.flatten())));
+      return respond(c.req, err(validation('Invalid todo payload', parsed.error.flatten())));
     }
     const result = await addTodo(ctxOf(c.get('identity')), parsed.data, deps);
-    return respond(result.ok ? ok({ todo: result.value }) : result);
+    return respond(c.req, result.ok ? ok({ todo: result.value }) : result);
   });
 
   app.get(API_PATHS.tasks, async (c) => {
     const page = tasksListQuerySchema.safeParse({ cursor: c.req.query('cursor'), limit: c.req.query('limit') });
     if (!page.success) {
-      return respond(err(validation('Invalid page query', page.error.flatten())));
+      return respond(c.req, err(validation('Invalid page query', page.error.flatten())));
     }
     const result = await listTasks(ctxOf(c.get('identity')), page.data, deps);
-    return respond(
+    return respond(c.req,
       result.ok
-        ? ok({ items: result.value.items, nextCursor: result.value.next === null ? null : encodeCursor(result.value.next) })
+        ? ok({ items: result.value.items.map(taskToWire), nextCursor: result.value.next === null ? null : encodeCursor(result.value.next) })
         : result,
     );
   });
@@ -283,143 +286,143 @@ export const buildApp = (deps: AppDeps) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = taskCreateInputSchema.safeParse(body);
     if (!parsed.success) {
-      return respond(err(validation('Invalid task payload', parsed.error.flatten())));
+      return respond(c.req, err(validation('Invalid task payload', parsed.error.flatten())));
     }
     const result = await addTask(ctxOf(c.get('identity')), parsed.data, deps);
-    return respond(result.ok ? ok({ task: result.value }) : result);
+    return respond(c.req, result.ok ? ok({ task: taskToWire(result.value) }) : result);
   });
 
   app.get(API_PATHS.cards, async (c) => {
     const parsed = cardsListQuerySchema.safeParse({ board: c.req.query('board') });
     if (!parsed.success) {
-      return respond(err(validation('Invalid board', parsed.error.flatten())));
+      return respond(c.req, err(validation('Invalid board', parsed.error.flatten())));
     }
     const result = await listCards(ctxOf(c.get('identity')), parsed.data, deps);
-    return respond(result.ok ? ok({ cards: result.value }) : result);
+    return respond(c.req, result.ok ? ok({ cards: result.value }) : result);
   });
 
   app.post(API_PATHS.cards, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = cardCreateInputSchema.safeParse(body);
     if (!parsed.success) {
-      return respond(err(validation('Invalid card payload', parsed.error.flatten())));
+      return respond(c.req, err(validation('Invalid card payload', parsed.error.flatten())));
     }
     const result = await addCard(ctxOf(c.get('identity')), parsed.data, deps);
-    return respond(result.ok ? ok({ card: result.value }) : result);
+    return respond(c.req, result.ok ? ok({ card: result.value }) : result);
   });
 
   app.post(API_PATHS.cardsMove, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = cardMoveInputSchema.safeParse(body);
     if (!parsed.success) {
-      return respond(err(validation('Invalid card move payload', parsed.error.flatten())));
+      return respond(c.req, err(validation('Invalid card move payload', parsed.error.flatten())));
     }
     const result = await moveCard(ctxOf(c.get('identity')), parsed.data, deps);
-    return respond(result.ok ? ok({ card: result.value }) : result);
+    return respond(c.req, result.ok ? ok({ card: result.value }) : result);
   });
 
   app.get(API_PATHS.members, async (c) => {
     const result = await listMembers(ctxOf(c.get('identity')), deps);
-    return respond(result.ok ? ok({ members: result.value }) : result);
+    return respond(c.req, result.ok ? ok({ members: result.value }) : result);
   });
 
   app.post(API_PATHS.members, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = memberEnsureInputSchema.safeParse(body);
     if (!parsed.success) {
-      return respond(err(validation('Invalid member payload', parsed.error.flatten())));
+      return respond(c.req, err(validation('Invalid member payload', parsed.error.flatten())));
     }
     const result = await ensureMember(ctxOf(c.get('identity')), parsed.data, deps);
-    return respond(result.ok ? ok(result.value) : result);
+    return respond(c.req, result.ok ? ok(result.value) : result);
   });
 
   app.post(API_PATHS.membersUpdate, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = memberUpdateInputSchema.safeParse(body);
     if (!parsed.success) {
-      return respond(err(validation('Invalid member update payload', parsed.error.flatten())));
+      return respond(c.req, err(validation('Invalid member update payload', parsed.error.flatten())));
     }
     const result = await updateMember(ctxOf(c.get('identity')), parsed.data, deps);
-    return respond(result.ok ? ok({ member: result.value }) : result);
+    return respond(c.req, result.ok ? ok({ member: result.value }) : result);
   });
 
   app.post(API_PATHS.membersRemove, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = memberRemoveInputSchema.safeParse(body);
     if (!parsed.success) {
-      return respond(err(validation('Invalid member reference', parsed.error.flatten())));
+      return respond(c.req, err(validation('Invalid member reference', parsed.error.flatten())));
     }
     const result = await removeMember(ctxOf(c.get('identity')), parsed.data, deps);
-    return respond(result.ok ? ok(result.value) : result);
+    return respond(c.req, result.ok ? ok(result.value) : result);
   });
 
   app.get(API_PATHS.membersExport, async (c) => {
     const parsed = memberExportQuerySchema.safeParse({ id: c.req.query('id') });
     if (!parsed.success) {
-      return respond(err(validation('Invalid member reference', parsed.error.flatten())));
+      return respond(c.req, err(validation('Invalid member reference', parsed.error.flatten())));
     }
     const result = await exportMember(ctxOf(c.get('identity')), parsed.data, deps);
-    return respond(result.ok ? ok(result.value) : result);
+    return respond(c.req, result.ok ? ok(result.value) : result);
   });
 
   app.get(API_PATHS.staff, async (c) => {
     const result = await listStaff(ctxOf(c.get('identity')), deps);
-    return respond(result.ok ? ok({ staff: result.value }) : result);
+    return respond(c.req, result.ok ? ok({ staff: result.value }) : result);
   });
 
   app.post(API_PATHS.staff, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = staffGrantInputSchema.safeParse(body);
     if (!parsed.success) {
-      return respond(err(validation('Invalid admin grant payload', parsed.error.flatten())));
+      return respond(c.req, err(validation('Invalid admin grant payload', parsed.error.flatten())));
     }
     const result = await grantAdmin(ctxOf(c.get('identity')), parsed.data, deps);
-    return respond(result.ok ? ok(result.value) : result);
+    return respond(c.req, result.ok ? ok(result.value) : result);
   });
 
   app.post(API_PATHS.staffRevoke, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = staffRevokeInputSchema.safeParse(body);
     if (!parsed.success) {
-      return respond(err(validation('Invalid staff reference', parsed.error.flatten())));
+      return respond(c.req, err(validation('Invalid staff reference', parsed.error.flatten())));
     }
     const result = await revokeAdmin(ctxOf(c.get('identity')), parsed.data, deps);
-    return respond(result.ok ? ok(result.value) : result);
+    return respond(c.req, result.ok ? ok(result.value) : result);
   });
 
   app.get(API_PATHS.domains, async (c) => {
     const result = await listDomains(ctxOf(c.get('identity')), deps);
-    return respond(result.ok ? ok({ domains: result.value, target: deps.domainTarget }) : result);
+    return respond(c.req, result.ok ? ok({ domains: result.value, target: deps.domainTarget }) : result);
   });
 
   app.post(API_PATHS.domains, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = domainAddInputSchema.safeParse(body);
     if (!parsed.success) {
-      return respond(err(validation('Invalid domain payload', parsed.error.flatten())));
+      return respond(c.req, err(validation('Invalid domain payload', parsed.error.flatten())));
     }
     const result = await addDomain(ctxOf(c.get('identity')), parsed.data, deps);
-    return respond(result.ok ? ok(result.value) : result);
+    return respond(c.req, result.ok ? ok(result.value) : result);
   });
 
   app.post(API_PATHS.domainsCheck, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = domainCheckInputSchema.safeParse(body);
     if (!parsed.success) {
-      return respond(err(validation('Invalid domain payload', parsed.error.flatten())));
+      return respond(c.req, err(validation('Invalid domain payload', parsed.error.flatten())));
     }
     const result = await checkDomain(ctxOf(c.get('identity')), parsed.data, deps);
-    return respond(result.ok ? ok(result.value) : result);
+    return respond(c.req, result.ok ? ok(result.value) : result);
   });
 
   app.post(API_PATHS.domainsRemove, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = domainRemoveInputSchema.safeParse(body);
     if (!parsed.success) {
-      return respond(err(validation('Invalid domain payload', parsed.error.flatten())));
+      return respond(c.req, err(validation('Invalid domain payload', parsed.error.flatten())));
     }
     const result = await removeDomain(ctxOf(c.get('identity')), parsed.data, deps);
-    return respond(result.ok ? ok(result.value) : result);
+    return respond(c.req, result.ok ? ok(result.value) : result);
   });
 
   // Total the API surface: any /api/* request that reached here matched no route
@@ -432,8 +435,10 @@ export const buildApp = (deps: AppDeps) => {
   app.all('/api/*', (c) =>
     c.req.path.startsWith(BETTER_AUTH_PATH_PREFIX)
       ? deps.auth.handler(c.req.raw)
-      : respond(err(notFound(`No API route for ${c.req.method} ${new URL(c.req.url).pathname}`))),
+      : respond(c.req, err(notFound(`No API route for ${c.req.method} ${new URL(c.req.url).pathname}`))),
   );
+
+  app.notFound((c) => respond(c.req, err(notFound())));
 
   return app;
 };

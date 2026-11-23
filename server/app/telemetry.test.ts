@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { err, internal, type Identity } from '@taskoid/domain';
 
+import { requestIdMiddleware, respond } from './respond.js';
 import { recordException, telemetryMiddleware } from './telemetry.js';
 
 const exporter = new InMemorySpanExporter();
@@ -32,9 +33,10 @@ type Vars = { Variables: { identity?: Identity } };
 const buildProbeApp = () => {
   const app = new Hono<Vars>();
   app.use('*', telemetryMiddleware);
-  app.onError((error) => {
+  app.use('*', requestIdMiddleware);
+  app.onError((error, c) => {
     recordException(error);
-    return new Response(JSON.stringify(err(internal())), { status: 500 });
+    return respond(c.req, err(internal()));
   });
   app.get('/api/todos', (c) => {
     c.set('identity', identity);
@@ -74,6 +76,8 @@ describe('telemetryMiddleware', () => {
 
     const span = await soleSpan();
     expect(span.name).toBe('GET /api/todos');
+    expect(response.headers.get('x-request-id')).toBeTruthy();
+    expect(span.attributes['app.request.id']).toBe(response.headers.get('x-request-id'));
     expect(span.attributes['http.request.method']).toBe('GET');
     expect(span.attributes['url.path']).toBe('/api/todos');
     expect(span.attributes['http.response.status_code']).toBe(200);
@@ -99,6 +103,7 @@ describe('telemetryMiddleware', () => {
 
     const span = await soleSpan();
     expect(span.attributes['http.response.status_code']).toBe(500);
+    expect(span.attributes['app.request.id']).toBe(response.headers.get('x-request-id'));
     expect(span.status.code).toBe(SpanStatusCode.ERROR);
     expect(span.events.some((event) => event.name === 'exception')).toBe(true);
   });

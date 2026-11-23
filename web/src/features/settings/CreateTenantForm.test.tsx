@@ -1,3 +1,4 @@
+import { toProblem } from '@taskoid/contract';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -43,7 +44,7 @@ describe('CreateTenantForm', () => {
   it('surfaces a conflict error from the server', async () => {
     server.use(
       http.post('/api/tenants', () =>
-        HttpResponse.json({ ok: false, error: { code: 'conflict', message: 'Tenant "globex" already exists' } }, { status: 409 }),
+        HttpResponse.json(toProblem({ code: 'conflict', message: 'Tenant "globex" already exists' }, { instance: '/api/test', requestId: 'test-request' }), { ...{ status: 409 }, headers: { 'content-type': 'application/problem+json' } }),
       ),
     );
 

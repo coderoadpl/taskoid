@@ -1,9 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
+import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createAuth } from '#adapters/auth/create-auth.js';
 import { createDb } from '#adapters/db/client.js';
 import {
   API_PATHS,
+  API_ROUTES,
+  PUBLIC_API_ROUTES,
+  problemSchema,
   envelopeSchema,
   healthLiveOutputSchema,
   healthOutputSchema,
@@ -15,6 +20,7 @@ import {
   PAGE_LIMIT_DEFAULT,
   TENANT_HEADER,
   tasksListOutputSchema,
+  taskToWire,
   tenantListOutputSchema,
 } from '@taskoid/contract';
 import type { AuthenticatedUser } from '#core/index.js';
@@ -23,6 +29,9 @@ import type { PageRequest, Task } from '@taskoid/domain';
 import { buildApp } from './app.js';
 import type { AppDeps } from './composition.js';
 import { APP_VERSION } from './version.js';
+import * as observability from './observability.js';
+
+afterEach(() => vi.restoreAllMocks());
 
 // A real Better Auth instance satisfies the AppDeps.auth field without a cast.
 // It is never exercised here: no test hits the auth handler route, and the
@@ -126,7 +135,7 @@ const user: AuthenticatedUser = {
 };
 
 describe('buildApp routes', () => {
-  it('answers an over-100KB POST with a validation envelope, never a bare 413', async () => {
+  it('answers an over-100KB POST with a payload_too_large problem', async () => {
     const oversized = JSON.stringify({ slug: 'a', name: 'x'.repeat(200 * 1024) });
     const res = await buildApp(baseDeps()).request(API_PATHS.tenants, {
       method: 'POST',
@@ -134,12 +143,11 @@ describe('buildApp routes', () => {
       body: oversized,
     });
 
-    expect(res.status).toBe(400);
-    expect(res.status).not.toBe(413);
-    expect(res.headers.get('content-type')).toContain('application/json');
+    expect(res.status).toBe(413);
+    expect(res.headers.get('content-type')).toContain('application/problem+json');
     const body = looseEnvelopeSchema.parse(await res.json());
     expect(body.ok).toBe(false);
-    if (!body.ok) expect(body.error.code).toBe('validation');
+    if (!body.ok) expect(body.code).toBe('payload_too_large');
   });
 
   it('answers a malformed JSON body with a validation envelope', async () => {
@@ -154,7 +162,7 @@ describe('buildApp routes', () => {
     expect(res.status).toBe(400);
     const body = looseEnvelopeSchema.parse(await res.json());
     expect(body.ok).toBe(false);
-    if (!body.ok) expect(body.error.code).toBe('validation');
+    if (!body.ok) expect(body.code).toBe('validation');
   });
 
   it.each([
@@ -178,7 +186,7 @@ describe('buildApp routes', () => {
     expect(body).toMatchObject({ ok: true, data: { canCreateTenant: allowed } });
   });
 
-  it('resolves an unknown tenant header to a tenant_not_found error', async () => {
+  it('resolves an unknown tenant header to a workspace_not_found error', async () => {
     const deps = baseDeps();
     deps.authPort = { getAuthenticatedUser: async () => user };
     const res = await buildApp(deps).request(API_PATHS.todos, {
@@ -188,14 +196,16 @@ describe('buildApp routes', () => {
     expect(res.status).toBe(404);
     const body = looseEnvelopeSchema.parse(await res.json());
     expect(body.ok).toBe(false);
-    if (!body.ok) expect(body.error.code).toBe('tenant_not_found');
+    if (!body.ok) expect(body.code).toBe('workspace_not_found');
   });
 
-  it('surfaces a thrown dependency as an internal envelope through onError', async () => {
+  it('reports a thrown dependency with the internal problem request id through onError', async () => {
+    const capture = vi.spyOn(observability, 'captureServerException');
+    const failure = new Error('database connection exploded');
     const deps = baseDeps();
     deps.health = {
       pingDatabase: async () => {
-        throw new Error('database connection exploded');
+        throw failure;
       },
     };
     const res = await buildApp(deps).request(API_PATHS.health);
@@ -203,7 +213,15 @@ describe('buildApp routes', () => {
     expect(res.status).toBe(500);
     const body = looseEnvelopeSchema.parse(await res.json());
     expect(body.ok).toBe(false);
-    if (!body.ok) expect(body.error.code).toBe('internal');
+    if (!body.ok) {
+      expect(body.code).toBe('internal');
+      expect(body.requestId).toBe(res.headers.get('x-request-id'));
+      expect(capture).toHaveBeenCalledExactlyOnceWith(failure, {
+        appError: { code: 'internal', message: body.detail },
+        identity: undefined,
+        requestId: body.requestId,
+      });
+    }
   });
 
   it('sets the security baseline headers on API responses', async () => {
@@ -232,11 +250,11 @@ describe('buildApp routes', () => {
     const res = await buildApp(deps).request('/api/does-not-exist');
 
     expect(res.status).toBe(404);
-    expect(res.headers.get('content-type')).toContain('application/json');
+    expect(res.headers.get('content-type')).toContain('application/problem+json');
     expect(res.headers.get('cache-control')).toBe('no-store');
     const body = looseEnvelopeSchema.parse(await res.json());
     expect(body.ok).toBe(false);
-    if (!body.ok) expect(body.error.code).toBe('not_found');
+    if (!body.ok) expect(body.code).toBe('not_found');
   });
 
   it('exposes the unauthenticated config flags (googleEnabled) without a session', async () => {
@@ -285,7 +303,7 @@ describe('buildApp routes', () => {
     });
     expect(unknown.status).toBe(404);
     const unknownBody = looseEnvelopeSchema.parse(await unknown.json());
-    if (!unknownBody.ok) expect(unknownBody.error.code).toBe('not_found');
+    if (!unknownBody.ok) expect(unknownBody.code).toBe('not_found');
   });
 
   it('answers a wrong method on a known route (POST /api/me) with a not_found envelope', async () => {
@@ -297,7 +315,7 @@ describe('buildApp routes', () => {
     expect(res.headers.get('cache-control')).toBe('no-store');
     const body = looseEnvelopeSchema.parse(await res.json());
     expect(body.ok).toBe(false);
-    if (!body.ok) expect(body.error.code).toBe('not_found');
+    if (!body.ok) expect(body.code).toBe('not_found');
   });
 
   it('reports the database as down when the health ping fails', async () => {
@@ -356,7 +374,7 @@ describe('buildApp routes', () => {
     expect(res.headers.get('cache-control')).toBe('no-store');
     const body = looseEnvelopeSchema.parse(await res.json());
     expect(body.ok).toBe(false);
-    if (!body.ok) expect(body.error.code).toBe('unavailable');
+    if (!body.ok) expect(body.code).toBe('unavailable');
   });
 
   const acme = { id: 't-acme', slug: 'acme', name: 'Acme Inc' };
@@ -373,6 +391,7 @@ describe('buildApp routes', () => {
 
   it('creates and lists tasks through the registered tenant routes', async () => {
     const deps = asStaff();
+    deps.ids = { nextId: () => '018f1234-5678-7000-8000-000000000001' };
     const rows: Task[] = [];
     const pages: PageRequest[] = [];
     deps.tasks = {
@@ -389,13 +408,14 @@ describe('buildApp routes', () => {
       body: JSON.stringify({ title: '  First task  ' }),
     });
     expect(created.status).toBe(200);
+    expect(rows[0]?.id).toBe('018f1234-5678-7000-8000-000000000001');
     expect(await created.json()).toEqual({ ok: true, data: { task: {
-      id: 'test-id', tenantId: 't-acme', title: 'First task', createdBy: user.userId,
+      id: 'tsk_01hw938nkre008000000000001', tenantId: 't-acme', title: 'First task', createdBy: user.userId,
       createdAt: '2026-07-15T00:00:00.000Z',
     } } });
     const listed = await app.request(API_PATHS.tasks, { headers: { [TENANT_HEADER]: 'acme' } });
     expect(listed.status).toBe(200);
-    expect(await listed.json()).toEqual({ ok: true, data: { items: rows, nextCursor: null } });
+    expect(await listed.json()).toEqual({ ok: true, data: { items: rows.map(taskToWire), nextCursor: null } });
     expect(listed.headers.get('cache-control')).toBe('no-store');
     expect(pages).toEqual([{ after: null, limit: PAGE_LIMIT_DEFAULT }]);
   });
@@ -430,7 +450,7 @@ describe('buildApp routes', () => {
       headers: { [TENANT_HEADER]: 'acme' },
     });
     expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await response.json()).toMatchObject({ ok: false, code: 'validation' });
   });
 
   it.each(['not-json', JSON.stringify({ title: '' })])('rejects invalid task payloads', async (body) => {
@@ -438,7 +458,7 @@ describe('buildApp routes', () => {
       method: 'POST', headers: { [TENANT_HEADER]: 'acme', 'content-type': 'application/json' }, body,
     });
     expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await response.json()).toMatchObject({ ok: false, code: 'validation' });
   });
 
   it.each(['GET', 'POST'])('denies tenant-less task %s requests', async (method) => {
@@ -449,7 +469,7 @@ describe('buildApp routes', () => {
       ...(method === 'POST' ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Denied' }) } : {}),
     });
     expect(response.status).toBe(403);
-    expect(await response.json()).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(await response.json()).toMatchObject({ ok: false, code: 'forbidden' });
   });
 
   it('serves the members list to resolved staff (member:read)', async () => {
@@ -507,7 +527,7 @@ describe('buildApp routes', () => {
     expect(res.status).toBe(403);
     const body = looseEnvelopeSchema.parse(await res.json());
     expect(body.ok).toBe(false);
-    if (!body.ok) expect(body.error.code).toBe('forbidden');
+    if (!body.ok) expect(body.code).toBe('forbidden');
   });
 
   const asAdmin = (): AppDeps => {
@@ -548,7 +568,7 @@ describe('buildApp routes', () => {
 
     expect(res.status).toBe(404);
     const body = looseEnvelopeSchema.parse(await res.json());
-    if (!body.ok) expect(body.error.code).toBe('not_found');
+    if (!body.ok) expect(body.code).toBe('not_found');
   });
 
   it('forbids an admin from granting staff access (owner-only)', async () => {
@@ -562,7 +582,7 @@ describe('buildApp routes', () => {
 
     expect(res.status).toBe(403);
     const body = looseEnvelopeSchema.parse(await res.json());
-    if (!body.ok) expect(body.error.code).toBe('forbidden');
+    if (!body.ok) expect(body.code).toBe('forbidden');
   });
 
   it('serves the staff roster to a resolved admin (staff:read is shared)', async () => {
@@ -597,6 +617,86 @@ describe('buildApp routes', () => {
 
     expect(res.status).toBe(400);
     const body = looseEnvelopeSchema.parse(await res.json());
-    if (!body.ok) expect(body.error.code).toBe('validation');
+    if (!body.ok) expect(body.code).toBe('validation');
+  });
+});
+
+
+describe('request correlation across body limiting', () => {
+  const exporter = new InMemorySpanExporter();
+  const provider = new NodeTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
+
+  beforeAll(() => provider.register());
+  afterEach(() => exporter.reset());
+  afterAll(async () => provider.shutdown());
+
+  it.each([
+    { name: 'no Content-Length', headers: {}, body: '{}', status: 401 },
+    { name: 'chunked body', headers: { 'transfer-encoding': 'chunked' }, body: '{}', status: 401 },
+    { name: 'known Content-Length', headers: { 'content-length': '2' }, body: '{}', status: 401 },
+    { name: 'oversized stream', headers: {}, body: 'x'.repeat(102401), status: 413 },
+  ])('keeps the problem, header and span correlated for $name', async ({ headers, body, status }) => {
+    const response = await buildApp(baseDeps()).request(API_PATHS.cards, { method: 'POST', headers, body });
+    expect(response.status).toBe(status);
+    const problem = problemSchema.parse(await response.json());
+    expect(problem.requestId).toBe(response.headers.get('x-request-id'));
+    await provider.forceFlush();
+    const spans = exporter.getFinishedSpans();
+    expect(spans).toHaveLength(1);
+    expect(spans[0]?.attributes['app.request.id']).toBe(problem.requestId);
+  });
+
+  it('correlates a thrown dependency after body replacement with Sentry and the span', async () => {
+    const failure = new Error('authentication dependency failed');
+    const capture = vi.spyOn(observability, 'captureServerException');
+    const deps = baseDeps();
+    deps.authPort = { getAuthenticatedUser: async () => { throw failure; } };
+    const response = await buildApp(deps).request(API_PATHS.cards, { method: 'POST', body: '{}' });
+    expect(response.status).toBe(500);
+    const problem = problemSchema.parse(await response.json());
+    expect(problem.requestId).toBe(response.headers.get('x-request-id'));
+    expect(capture).toHaveBeenCalledExactlyOnceWith(failure, {
+      appError: { code: 'internal', message: problem.detail }, identity: undefined, requestId: problem.requestId,
+    });
+    await provider.forceFlush();
+    const spans = exporter.getFinishedSpans();
+    expect(spans).toHaveLength(1);
+    expect(spans[0]?.attributes['app.request.id']).toBe(problem.requestId);
+  });
+});
+
+describe('registry-wide RFC 9457 errors', () => {
+  it.each(Object.entries({ ...API_ROUTES, ...PUBLIC_API_ROUTES }))('%s exposes only problem+json on its error path', async (name, route) => {
+    const deps = baseDeps();
+    deps.health = { pingDatabase: async () => { throw new Error('dependency failed'); } };
+    const path = route.path.replace(':slug', 'INVALID').replace(':version', 'invalid');
+    const method = name === 'healthLive' || name === 'config' ? 'POST' : route.method;
+    const response = await buildApp(deps).request(path, {
+      method,
+      ...(method === 'GET' ? {} : { headers: { 'content-type': 'application/json' }, body: '{}' }),
+    });
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(response.headers.get('content-type')).toBe('application/problem+json');
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    const problem = problemSchema.parse(await response.json());
+    expect(problem.status).toBe(response.status);
+    expect(problem.requestId).toBe(response.headers.get('x-request-id'));
+    expect(problem.instance).toBe(path);
+  });
+
+  it('keeps distinct request ids across concurrent malformed and oversized requests', async () => {
+    const deps = baseDeps();
+    deps.authPort = { getAuthenticatedUser: async () => user };
+    const app = buildApp(deps);
+    const responses = await Promise.all(['{', 'x'.repeat(102401), '{'].map((body) => app.request(API_PATHS.tenants, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body,
+    })));
+    const ids = [];
+    for (const response of responses) {
+      const problem = problemSchema.parse(await response.json());
+      expect(problem.requestId).toBe(response.headers.get('x-request-id'));
+      ids.push(problem.requestId);
+    }
+    expect(new Set(ids).size).toBe(responses.length);
   });
 });

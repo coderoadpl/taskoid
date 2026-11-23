@@ -20,7 +20,7 @@ import { ApiError } from '@taskoid/client';
 import { actions } from '../../api.js';
 
 const errorText = (error: unknown): string =>
-  error instanceof ApiError ? error.appError.message : error instanceof Error ? error.message : 'Something went wrong';
+  error instanceof ApiError ? error.detail : error instanceof Error ? error.message : 'Something went wrong';
 
 /**
  * US-028a passkeys settings (web). Register a passkey under a display name (the

@@ -1,3 +1,4 @@
+import { toProblem } from '@taskoid/contract';
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -113,8 +114,8 @@ describe('StaffSettingsPage', () => {
       http.get('/api/staff', () => HttpResponse.json({ ok: true, data: roster })),
       http.post('/api/staff', () =>
         HttpResponse.json(
-          { ok: false, error: { code: 'not_found', message: 'No account for "ghost@acme.dev" — the user must register first' } },
-          { status: 404 },
+          toProblem({ code: 'not_found', message: 'No account for "ghost@acme.dev" — the user must register first' }, { instance: '/api/test', requestId: 'test-request' }),
+          { ...{ status: 404 }, headers: { 'content-type': 'application/problem+json' } },
         ),
       ),
     );

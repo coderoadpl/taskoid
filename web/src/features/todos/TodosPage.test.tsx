@@ -1,3 +1,4 @@
+import { toProblem } from '@taskoid/contract';
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -46,8 +47,8 @@ describe('TodosPage', () => {
       http.get('/api/tenants', () => HttpResponse.json({ ok: true, data: tenantsBody })),
       http.get('/api/todos', () =>
         HttpResponse.json(
-          { ok: false, error: { code: 'unauthorized', message: 'Please sign in again' } },
-          { status: 401 },
+          toProblem({ code: 'unauthorized', message: 'Please sign in again' }, { instance: '/api/test', requestId: 'test-request' }),
+          { ...{ status: 401 }, headers: { 'content-type': 'application/problem+json' } },
         ),
       ),
     );

@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 
-import { ERROR_CODES } from '@taskoid/domain';
+import { ERROR_CODES, type ErrorCode } from '@taskoid/domain';
 
 import { EXIT_CODE_BY_ERROR_CODE, HTTP_STATUS_BY_ERROR_CODE } from './http-status.js';
 
@@ -32,8 +32,10 @@ describe('EXIT_CODE_BY_ERROR_CODE', () => {
     expect(Object.keys(EXIT_CODE_BY_ERROR_CODE).sort()).toEqual([...ERROR_CODES].sort());
   });
 
-  it('assigns a distinct exit code per error code', () => {
-    const exits = ERROR_CODES.map((code) => EXIT_CODE_BY_ERROR_CODE[code]);
-    expect(new Set(exits).size).toBe(exits.length);
+  it('rejects missing HTTP and exit mappings at the type level', () => {
+    expectTypeOf<Omit<typeof HTTP_STATUS_BY_ERROR_CODE, 'internal'>>().not.toExtend<Record<ErrorCode, number>>();
+    expectTypeOf<Omit<typeof EXIT_CODE_BY_ERROR_CODE, 'internal'>>().not.toExtend<Record<ErrorCode, number>>();
+    expectTypeOf<typeof HTTP_STATUS_BY_ERROR_CODE>().toEqualTypeOf<Record<ErrorCode, number>>();
+    expectTypeOf<typeof EXIT_CODE_BY_ERROR_CODE>().toEqualTypeOf<Record<ErrorCode, number>>();
   });
 });

@@ -1,3 +1,4 @@
+import { toProblem } from '@taskoid/contract';
 import {
   createMemoryHistory,
   createRootRoute,
@@ -110,7 +111,7 @@ describe('AppLayout', () => {
   it('treats a forbidden tenant host as onboarding, not an error', async () => {
     server.use(
       http.get('/api/me', () =>
-        HttpResponse.json({ ok: false, error: { code: 'forbidden', message: 'no access' } }, { status: 403 }),
+        HttpResponse.json(toProblem({ code: 'forbidden', message: 'no access' }, { instance: '/api/test', requestId: 'test-request' }), { ...{ status: 403 }, headers: { 'content-type': 'application/problem+json' } }),
       ),
       http.get('/api/tenants', () =>
         HttpResponse.json({ ok: true, data: { tenants: [acme], canCreateTenant: true } }),
@@ -138,7 +139,7 @@ describe('AppLayout', () => {
   it('surfaces an unexpected error rather than onboarding when me fails internally', async () => {
     server.use(
       http.get('/api/me', () =>
-        HttpResponse.json({ ok: false, error: { code: 'internal', message: 'boom' } }, { status: 500 }),
+        HttpResponse.json(toProblem({ code: 'internal', message: 'boom' }, { instance: '/api/test', requestId: 'test-request' }), { ...{ status: 500 }, headers: { 'content-type': 'application/problem+json' } }),
       ),
     );
 
@@ -151,7 +152,7 @@ describe('AppLayout', () => {
   it('redirects an anonymous visitor to /login', async () => {
     server.use(
       http.get('/api/me', () =>
-        HttpResponse.json({ ok: false, error: { code: 'unauthorized', message: 'login' } }, { status: 401 }),
+        HttpResponse.json(toProblem({ code: 'unauthorized', message: 'login' }, { instance: '/api/test', requestId: 'test-request' }), { ...{ status: 401 }, headers: { 'content-type': 'application/problem+json' } }),
       ),
     );
 
@@ -208,8 +209,8 @@ describe('MembersPage states and mutations', () => {
     server.use(
       http.get('/api/members', () =>
         HttpResponse.json(
-          { ok: false, error: { code: 'internal', message: 'Roster unavailable' } },
-          { status: 500 },
+          toProblem({ code: 'internal', message: 'Roster unavailable' }, { instance: '/api/test', requestId: 'test-request' }),
+          { ...{ status: 500 }, headers: { 'content-type': 'application/problem+json' } },
         ),
       ),
     );
@@ -284,8 +285,8 @@ describe('MembersPage states and mutations', () => {
       }),
       http.post('/api/members', () =>
         HttpResponse.json(
-          { ok: false, error: { code: 'validation', message: 'Email is rejected' } },
-          { status: 400 },
+          toProblem({ code: 'validation', message: 'Email is rejected' }, { instance: '/api/test', requestId: 'test-request' }),
+          { ...{ status: 400 }, headers: { 'content-type': 'application/problem+json' } },
         ),
       ),
     );

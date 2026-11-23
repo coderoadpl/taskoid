@@ -1,17 +1,9 @@
 import { expect, test, type APIResponse, type Page } from '@playwright/test';
 import { z } from 'zod';
 
-import type { API_ROUTES } from '@taskoid/contract';
+import { API_ROUTES, envelopeSchema, type Problem } from '@taskoid/contract';
 import type { Card, CardMove, NewCard, TeamColumn } from '@taskoid/domain';
 
-// Type-only on purpose: the workspace packages export `src/index.js`, which
-// Playwright's loader cannot map back to `.ts` the way tsx and Vite do, so the
-// spec pins the contract at compile time and parses the wire shape itself.
-const ROUTES: Pick<typeof API_ROUTES, 'cards' | 'cardsCreate' | 'cardsMove'> = {
-  cards: { method: 'GET', path: '/api/cards' },
-  cardsCreate: { method: 'POST', path: '/api/cards' },
-  cardsMove: { method: 'POST', path: '/api/cards/move' },
-};
 const ENTRY_COLUMN: TeamColumn = 'todo';
 const IN_DEV_LIMIT = 3;
 
@@ -22,12 +14,6 @@ const wireCardSchema = z.object({
 }) satisfies z.ZodType<Pick<Card, 'id' | 'title' | 'column'>>;
 type WireCard = z.output<typeof wireCardSchema>;
 
-const envelopeOf = <T extends z.ZodType>(data: T) =>
-  z.discriminatedUnion('ok', [
-    z.object({ ok: z.literal(true), data }),
-    z.object({ ok: z.literal(false), error: z.object({ code: z.string(), message: z.string() }) }),
-  ]);
-
 const signIn = async (page: Page): Promise<void> => {
   await page.goto('/login');
   await expect(page.getByRole('heading', { name: 'taskoid' })).toBeVisible();
@@ -37,11 +23,11 @@ const signIn = async (page: Page): Promise<void> => {
   await expect(page.getByRole('button', { name: 'Switch tenant' })).toContainText('Acme');
 };
 
-const cardsEnvelopeSchema = envelopeOf(z.object({ cards: z.array(wireCardSchema) }));
-const cardEnvelopeSchema = envelopeOf(z.object({ card: wireCardSchema }));
+const cardsEnvelopeSchema = envelopeSchema(z.object({ cards: z.array(wireCardSchema) }));
+const cardEnvelopeSchema = envelopeSchema(z.object({ card: wireCardSchema }));
 
-const failOn = (response: APIResponse, error: { code: string; message: string }): never => {
-  throw new Error(`${response.url()}: ${error.code} ${error.message}`);
+const failOn = (response: APIResponse, problem: Problem): never => {
+  throw new Error(`${response.url()}: ${problem.code} ${problem.detail} (${problem.requestId})`);
 };
 
 // Setup and cleanup cards go through the real API with the browser's session:
@@ -49,17 +35,17 @@ const failOn = (response: APIResponse, error: { code: string; message: string })
 // on a loaded runner, while the UI path under test is the walker's.
 const teamApi = (page: Page) => {
   const sendCard = async (route: 'cardsCreate' | 'cardsMove', data: NewCard | CardMove): Promise<WireCard> => {
-    const response = await page.request.fetch(ROUTES[route].path, { method: ROUTES[route].method, data });
+    const response = await page.request.fetch(API_ROUTES[route].path, { method: API_ROUTES[route].method, data });
     const envelope = cardEnvelopeSchema.parse(await response.json());
-    return envelope.ok ? envelope.data.card : failOn(response, envelope.error);
+    return envelope.ok ? envelope.data.card : failOn(response, envelope);
   };
   return {
     list: async (): Promise<WireCard[]> => {
-      const response = await page.request.fetch(`${ROUTES.cards.path}?board=team`, {
-        method: ROUTES.cards.method,
+      const response = await page.request.fetch(`${API_ROUTES.cards.path}?board=team`, {
+        method: API_ROUTES.cards.method,
       });
       const envelope = cardsEnvelopeSchema.parse(await response.json());
-      return envelope.ok ? envelope.data.cards : failOn(response, envelope.error);
+      return envelope.ok ? envelope.data.cards : failOn(response, envelope);
     },
     create: (title: string) => sendCard('cardsCreate', { title, board: 'team', column: ENTRY_COLUMN }),
     move: (cardId: string, toColumn: TeamColumn) =>
@@ -107,6 +93,9 @@ test('team board: entry column only, WIP guard blocks visibly and releases, lega
   const stamp = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
   const walker = `e2e team walker ${stamp}`;
   const api = teamApi(page);
+
+  await expect(api.list()).rejects.toThrow(/unauthorized .+ [(][a-z0-9-]+[)]/);
+  await expect(api.create('unauthenticated card')).rejects.toThrow(/unauthorized .+ [(][a-z0-9-]+[)]/);
 
   await signIn(page);
 

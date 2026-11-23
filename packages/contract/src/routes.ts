@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { taskWireSchema } from './task.js';
+
 import {
   cardListQuerySchema,
   cardMoveSchema,
@@ -24,7 +26,6 @@ import {
   tenantDomainSchema,
   tenantSchema,
   todoSchema,
-  taskSchema,
   newTaskSchema,
 } from '@taskoid/domain';
 
@@ -123,12 +124,12 @@ export const tenantCreateOutputSchema = z.object({
 
 export const tasksListQuerySchema = pageQuerySchema;
 
-export const tasksListOutputSchema = pageSchema(taskSchema);
+export const tasksListOutputSchema = pageSchema(taskWireSchema);
 
 export const taskCreateInputSchema = newTaskSchema;
 
 export const taskCreateOutputSchema = z.object({
-  task: taskSchema,
+  task: taskWireSchema,
 });
 
 export const todoCreateInputSchema = newTodoSchema;

@@ -477,7 +477,7 @@ task
       : await ctx.api.listTasks(query);
     emit(result, ctx.json, (data) =>
       [
-        ...(data.items.length === 0 ? ['no tasks'] : data.items.map((t) => `- ${t.title}  (${t.id.slice(0, 8)})`)),
+        ...(data.items.length === 0 ? ['no tasks'] : data.items.map((t) => `- ${t.title}  (${t.id})`)),
         ...(data.nextCursor === null ? [] : [`more: taskoid task list --cursor ${data.nextCursor}`]),
       ].join('\n'),
     );
@@ -491,7 +491,7 @@ task
     const input = parseArgs(taskCreateInputSchema, { title: titleWords.join(' ') }, ctx.json);
     if (input === undefined) return;
     emit(await ctx.api.addTask(input), ctx.json, (data) =>
-      `added: ${data.task.title} (${data.task.id.slice(0, 8)})`,
+      `added: ${data.task.title} (${data.task.id})`,
     );
   });
 

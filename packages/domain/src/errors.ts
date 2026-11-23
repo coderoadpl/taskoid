@@ -1,10 +1,21 @@
 export const ERROR_CODES = [
-  'unauthorized',
-  'forbidden',
-  'not_found',
   'validation',
+  'unauthorized',
+  'auth_required',
+  'forbidden',
+  'insufficient_scope',
+  'proposal_required',
+  'not_found',
+  'workspace_not_found',
   'conflict',
-  'tenant_not_found',
+  'idempotency_in_progress',
+  'precondition_failed',
+  'cursor_expired',
+  'payload_too_large',
+  'idempotency_key_reused',
+  'sensitive_content_rejected',
+  'quota_exceeded',
+  'rate_limited',
   'unavailable',
   'internal',
 ] as const;
@@ -30,8 +41,8 @@ export const notFound = (message = 'Not found'): AppError => appError('not_found
 export const validation = (message: string, details?: unknown): AppError =>
   appError('validation', message, details);
 
-export const tenantNotFound = (message = 'Unknown tenant'): AppError =>
-  appError('tenant_not_found', message);
+export const workspaceNotFound = (message = 'Unknown workspace'): AppError =>
+  appError('workspace_not_found', message);
 
 export const unavailable = (message = 'Service unavailable'): AppError =>
   appError('unavailable', message);

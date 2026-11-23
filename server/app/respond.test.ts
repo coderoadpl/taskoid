@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest';
+
+import { HTTP_STATUS_BY_ERROR_CODE, problemSchema, RETRYABLE_BY_ERROR_CODE } from '@taskoid/contract';
+import { appError, ERROR_CODES, err, ok } from '@taskoid/domain';
+
+import { requestContext, respond } from './respond.js';
+
+describe('problem response seam', () => {
+  it.each(ERROR_CODES)('serializes %s once with no-store, request id and the mapped status', async (code) => {
+    const request = new Request('https://app.example.test/api/v1/tasks?cursor=private');
+    const response = respond(request, err(appError(code, 'Useful detail', { fields: ['title'] })), 'public, max-age=3600');
+    expect(response.status).toBe(HTTP_STATUS_BY_ERROR_CODE[code]);
+    expect(response.headers.get('content-type')).toBe('application/problem+json');
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    const problem = problemSchema.parse(await response.json());
+    expect(problem).toMatchObject({
+      code, detail: 'Useful detail', status: response.status, instance: '/api/v1/tasks',
+      requestId: response.headers.get('x-request-id'), retryable: RETRYABLE_BY_ERROR_CODE[code],
+      details: { fields: ['title'] },
+    });
+    expect(problem).not.toHaveProperty('message');
+    expect(problem).not.toHaveProperty('error');
+  });
+
+  it('keeps successes unchanged and retains explicit public cache policy', async () => {
+    const response = respond(new Request('https://app.example.test/api/public/profile'), ok({ value: 1 }), 'public, max-age=60');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('application/json');
+    expect(response.headers.get('cache-control')).toBe('public, max-age=60');
+    expect(await response.json()).toEqual({ ok: true, data: { value: 1 } });
+  });
+
+  it('reuses context for the same request without trusting a caller-supplied id', () => {
+    const request = new Request('https://app.example.test/api/me', { headers: { 'x-request-id': 'untrusted' } });
+    const context = requestContext(request);
+    expect(context.requestId).not.toBe('untrusted');
+    expect(requestContext(request)).toBe(context);
+    expect(requestContext(new Request(request)).requestId).not.toBe(context.requestId);
+  });
+});

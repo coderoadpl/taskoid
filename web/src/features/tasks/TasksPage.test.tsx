@@ -1,3 +1,5 @@
+import { encodePublicId } from '@taskoid/domain';
+import { toProblem } from '@taskoid/contract';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -8,7 +10,7 @@ import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
 
 const makeTask = (id: string, title: string) => ({
-  id,
+  id: encodePublicId('tsk', id),
   tenantId: 't1',
   title,
   createdBy: 'u1',
@@ -17,10 +19,7 @@ const makeTask = (id: string, title: string) => ({
 
 describe('TasksPage', () => {
   it('surfaces a failed task read', async () => {
-    server.use(http.get('/api/v1/tasks', () => HttpResponse.json({
-      ok: false,
-      error: { code: 'forbidden', message: 'Task access denied' },
-    }, { status: 403 })));
+    server.use(http.get('/api/v1/tasks', () => HttpResponse.json(toProblem({ code: 'forbidden', message: 'Task access denied' }, { instance: '/api/test', requestId: 'test-request' }), { ...{ status: 403 }, headers: { 'content-type': 'application/problem+json' } })));
     renderWithProviders(<TasksPage />);
     expect(await screen.findByText('Task access denied')).toBeInTheDocument();
   });

@@ -1,3 +1,5 @@
+import type { ErrorCode } from '@taskoid/domain';
+import { toProblem } from '@taskoid/contract';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -128,9 +130,9 @@ describe('BoardPage', () => {
   });
 });
 
-const errorBackend = (code: string, status: number) =>
+const errorBackend = (code: ErrorCode, status: number) =>
   http.get('/api/cards', () =>
-    HttpResponse.json({ ok: false, error: { code, message: 'nope' } }, { status }),
+    HttpResponse.json(toProblem({ code, message: 'nope' }, { instance: '/api/test', requestId: 'test-request' }), { ...{ status }, headers: { 'content-type': 'application/problem+json' } }),
   );
 
 const renderBoardWithRoutes = async (initial: string) => {
@@ -159,7 +161,7 @@ describe('BoardPage guards', () => {
   });
 
   it('redirects a tenantless session to the ledger for tenant selection', async () => {
-    server.use(errorBackend('tenant_not_found', 404));
+    server.use(errorBackend('workspace_not_found', 404));
 
     await renderBoardWithRoutes('/board');
 
