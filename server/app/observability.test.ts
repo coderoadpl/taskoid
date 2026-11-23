@@ -70,6 +70,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 afterAll(async () => {
@@ -102,12 +103,27 @@ describe('captureServerException at the app.onError seam', () => {
     expect(context.user).toEqual({ id: 'user-1', email: 'demo@taskoid.test' });
   });
 
-  it('no-ops when no DSN configured a Sentry client', async () => {
+  it('does not duplicate a recorded OTel exception on stderr when no Sentry client is configured', async () => {
     h.sentry.getClient.mockReturnValue(undefined);
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
 
     const response = await boom();
     expect(response.status).toBe(500);
 
+    expect(h.sentry.captureException).not.toHaveBeenCalled();
+    expect(stderr).not.toHaveBeenCalled();
+  });
+
+  it('logs non-Error exceptions when neither sink can capture them', () => {
+    h.sentry.getClient.mockReturnValue(undefined);
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    captureServerException('dependency rejected', {
+      appError: internal(), identity: undefined, requestId: 'request-without-span',
+    });
+    expect(stderr).toHaveBeenCalledExactlyOnceWith(`${JSON.stringify({
+      level: 'error', code: 'internal', requestId: 'request-without-span',
+      error: { message: 'dependency rejected' },
+    })}\n`);
     expect(h.sentry.captureException).not.toHaveBeenCalled();
   });
 });
