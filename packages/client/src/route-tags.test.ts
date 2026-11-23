@@ -7,6 +7,7 @@ import type { ApiClient, ReadResult, WriteResult } from './http.js';
 const registry = { ...API_ROUTES, ...PUBLIC_API_ROUTES };
 
 const clientMethods = {
+  openapi: 'openapi',
   health: 'health',
   healthLive: 'healthLive',
   healthReady: 'healthReady',

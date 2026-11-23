@@ -23,6 +23,7 @@ register (from D15, [ADR-0015](docs/decisions/0015-etag-if-match-concurrency.md)
   **static** gate; coverage thresholds are a ratchet floor (measured minimum
   rounded down, per-metric) enforced here, so a coverage regression fails
   `pnpm run check`.
+- `check` includes the OpenAPI drift check; regenerate with `pnpm run openapi:generate`.
 - `pnpm run smoke` = the **runtime** gate: it verifies the installed dependency
   tree matches `pnpm-lock.yaml`, drops+recreates an isolated
   `taskoid_smoke` database (never touches your dev-seeded data), migrates

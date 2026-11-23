@@ -67,11 +67,32 @@ truth and adds a published artifact that other toolchains can read.
 | Milestone | Enforcer |
 |---|---|
 | M0 | Nothing changes: no `/api/v1` route exists yet. The depcruise rule `core-contract-only-domain` and the domain allow-list stay as they are. |
-| M1 (US-020) | `check` regenerates the document and fails when it differs from the committed `openapi.json`, with a config-regression probe that plants a stale document; contract tests run every registry route against the document (FR-50, NFR-14). |
+| M1 (US-020), landed | `openapi:check` is part of `check`; `OpenAPI drift gate` checks the committed bytes and its `fails the real check on a stale temporary document and regenerates deterministically` probe invokes the actual checker. `OpenAPI 3.1 builder` validates offline structure, refs, parameters, operation ids and deterministic generation. `OpenAPI validates real success and error responses for %s` in `server/app/app.test.ts` validates every v1 route against generated JSON Schema with test-only Ajv 2020 (FR-50, NFR-14). |
 | M3 | `/llms.txt` and `taskoid schema <command>` read the same document (US-091). |
 | M6 (US-064) | The Swift package `TaskoidAPI` is generated from the committed file in the Apple build. |
 
+Only registry routes under `/api/v1/` belong to the published document. The
+frozen legacy foundation routes are deliberately excluded. Every new v1 entry
+must carry input/output/error metadata; omission fails the builder rather than
+silently disappearing from the document. Errors include middleware failures and
+reuse `components/schemas/Problem`.
+
+`GET /api/v1/openapi.json` is the sole raw-document success exception to the
+`{ok:true,data}` envelope, so standard OpenAPI consumers can read it directly;
+its failures still use RFC 9457. The typed client's `openapi` method is GET/read
+branded. The route is public, open-CORS and mounted before identity resolution.
+The fixed URL discovers the current release (`info.version` from the root
+manifest), not an immutable version URL: it uses the existing short `discovery`
+cache profile, never the long version-keyed profile. Errors remain `no-store`;
+there are no ETag, Last-Modified or 304 responses. The app test
+`publishes the committed OpenAPI object without auth, with open CORS and bounded public caching`
+pins these rules and the served object to the committed file.
+
+Decisions taken for the owner: use short discovery caching and a raw-document
+success for this endpoint; revert with “cofnij krótkie cache OpenAPI” or
+“cofnij surową odpowiedź OpenAPI”.
+
 US-006 supplies the shared `problemSchema` and the exhaustive HTTP, CLI and
 retryability maps in `packages/contract`. The M1 registry error sweep already
-checks real app responses against that schema; generating and publishing
-OpenAPI remains US-020, not part of the error-shape migration.
+checks real app responses against that schema; US-020 now generates and
+publishes the v1 document on top of that error-shape migration.

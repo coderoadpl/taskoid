@@ -31,6 +31,8 @@ const LEGACY_ROUTES: readonly string[] = Object.freeze([
   'tenantProfile GET /api/public/tenants/:slug/v/:version',
 ]);
 
+const NON_COLLECTION_V1_PATHS: readonly string[] = ['/api/v1/openapi.json'];
+
 const METHODS = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'];
 const intents: readonly string[] = API_ITEM_INTENTS;
 const RESOURCE_PATH = /^\/api\/v1\/[a-z][a-z0-9]*(?:-[a-z0-9]+)*s(?:\/(?:\{id\}|:id)(?:\/[a-z][a-z-]*)?)?$/;
@@ -44,7 +46,7 @@ const violations = (name: string, method: string, path: string): string[] => {
   const allowedCollectionIntent = method === 'POST' && Object.entries(API_COLLECTION_INTENTS).some(
     ([resource, allowed]) => resource === collectionIntent?.[1] && allowed.some((intent) => intent === collectionIntent[2]),
   );
-  if (!RESOURCE_PATH.test(path) && !allowedCollectionIntent) {
+  if (!RESOURCE_PATH.test(path) && !allowedCollectionIntent && !(method === 'GET' && NON_COLLECTION_V1_PATHS.includes(path))) {
     errors.push('path');
   }
   const segments = path.split('/');
@@ -61,6 +63,13 @@ const registry = { ...API_ROUTES, ...PUBLIC_API_ROUTES };
 describe('ADR-0009 registry-wide route policy', () => {
   it.each(Object.entries(registry))('%s is v1 or an exact grandfathered route', (name, route) => {
     expect(violations(name, route.method, route.path)).toEqual([]);
+  });
+
+  it('allows only the closed GET singleton paths', () => {
+    expect(NON_COLLECTION_V1_PATHS).toEqual(['/api/v1/openapi.json']);
+    expect(violations('openapi', 'GET', '/api/v1/openapi.json')).toEqual([]);
+    expect(violations('openapi', 'POST', '/api/v1/openapi.json')).toContain('path');
+    expect(violations('me', 'GET', '/api/v1/me')).toContain('path');
   });
 
   it('rejects new unversioned routes, including new names reusing a legacy path', () => {

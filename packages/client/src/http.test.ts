@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { encodePublicId, type AppError, type Result } from '@taskoid/domain';
 
-import { problemSchema, toProblem } from '@taskoid/contract';
+import { buildOpenApiDocument, problemSchema, toProblem } from '@taskoid/contract';
 
 import { ApiError, createApiClient, unwrap } from './http.js';
 import { collectPages } from './pages.js';
@@ -16,6 +16,27 @@ const jsonResponse = (body: unknown, status = 200, contentType = 'application/js
 afterEach(() => vi.unstubAllGlobals());
 
 describe('createApiClient', () => {
+  it('reads the raw OpenAPI document with a read tag and forwards cancellation', async () => {
+    const document = buildOpenApiDocument('1.2.3');
+    const signal = new AbortController().signal;
+    const client = createApiClient({ baseUrl: '', fetchImpl: async (url, init) => {
+      expect(url).toBe('/api/v1/openapi.json');
+      expect(init?.method).toBe('GET');
+      expect(init?.signal).toBe(signal);
+      return jsonResponse(document);
+    } });
+    expect(await client.openapi(signal)).toEqual({ ok: true, value: document });
+  });
+
+  it.each(['invalid', 'http-error', 'problem'])('rejects %s OpenAPI responses', async (kind) => {
+    const problem = toProblem({ code: 'internal', message: 'Unavailable' }, { instance: '/api/v1/openapi.json', requestId: 'req-1' });
+    const client = createApiClient({ baseUrl: '', fetchImpl: async () => kind === 'problem'
+      ? jsonResponse(problem, 500, 'application/problem+json')
+      : jsonResponse(kind === 'invalid' ? { ok: true, data: {} } : buildOpenApiDocument('1.2.3'), kind === 'http-error' ? 500 : 200),
+    });
+    expect(await client.openapi()).toMatchObject({ ok: false, error: { code: 'internal' } });
+  });
+
   it.each(['network', 'non-json', 'invalid-envelope'])('returns an internal problem for %s failures without crypto.randomUUID', async (failure) => {
     vi.stubGlobal('crypto', { randomUUID: undefined });
     const fetchImpl: typeof fetch = async () => {

@@ -2,6 +2,8 @@ import type { Context, Env, Hono } from 'hono';
 import { cors } from 'hono/cors';
 
 import {
+  API_ROUTES,
+  buildOpenApiDocument,
   PUBLIC_API_PREFIX,
   PUBLIC_API_ROUTES,
   publicCacheControl,
@@ -12,6 +14,7 @@ import { getPublicTenantProfile } from '#core/index.js';
 
 import type { AppDeps } from './composition.js';
 import { respond } from './respond.js';
+import { APP_VERSION } from './version.js';
 
 /**
  * The public, unauthenticated contract group (US-028, FR-23, §Public surface).
@@ -31,6 +34,12 @@ export const registerPublicRoutes = <E extends Env>(
   app: Hono<E>,
   deps: Pick<AppDeps, 'tenants'>,
 ): void => {
+  const document = buildOpenApiDocument(APP_VERSION);
+  app.use(API_ROUTES.openapi.path, cors({ origin: '*', allowMethods: ['GET'] }));
+  app.get(API_ROUTES.openapi.path, (c) => c.json(document, 200, {
+    'Cache-Control': publicCacheControl('discovery'),
+  }));
+
   app.use(`${PUBLIC_API_PREFIX}/*`, cors({ origin: '*', allowMethods: ['GET'] }));
 
   app.get(PUBLIC_API_ROUTES.tenantDiscovery.path, async (c: Context) => {

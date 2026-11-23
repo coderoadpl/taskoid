@@ -219,6 +219,13 @@ a divergence but a fork of the architecture; it needs an owner decision.
   `workspace_not_found`. No gate, coverage floor or probe is relaxed;
   `docs/foundation/` stays unchanged.
 
+- **Generated OpenAPI drift gate (D1, US-020).** The foundation-owned
+  `check` script in `package.json` adds `openapi:check`; the new
+  `config-regression/openapi-drift.test.ts` probes the real checker against a
+  stale temporary copy and verifies regeneration. No existing gate, lint rule,
+  coverage floor or probe is relaxed. Root dev-only Ajv and ajv-formats validate
+  schemas in tests; the contract runtime dependency boundary is unchanged.
+
 ## Pulling upstream fixes
 
 1. Fetch upstream and pick the target commit `<upstream>`.
