@@ -1,0 +1,59 @@
+import { expect, expectTypeOf, it } from 'vitest';
+
+import { API_ROUTES, PUBLIC_API_ROUTES } from '@taskoid/contract';
+
+import type { ApiClient, ReadResult, WriteResult } from './http.js';
+
+const registry = { ...API_ROUTES, ...PUBLIC_API_ROUTES };
+
+const clientMethods = {
+  health: 'health',
+  healthLive: 'healthLive',
+  healthReady: 'healthReady',
+  config: 'config',
+  me: 'me',
+  tenants: 'listTenants',
+  tenantsCreate: 'createTenant',
+  todos: 'listTodos',
+  todosCreate: 'addTodo',
+  tasks: 'listTasks',
+  tasksCreate: 'addTask',
+  cards: 'listCards',
+  cardsCreate: 'addCard',
+  cardsMove: 'moveCard',
+  members: 'listMembers',
+  membersEnsure: 'ensureMember',
+  membersUpdate: 'updateMember',
+  membersRemove: 'removeMember',
+  membersExport: 'exportMember',
+  staff: 'listStaff',
+  staffGrant: 'grantStaff',
+  staffRevoke: 'revokeStaff',
+  domains: 'listDomains',
+  domainsAdd: 'addDomain',
+  domainsCheck: 'checkDomain',
+  domainsRemove: 'removeDomain',
+  tenantDiscovery: 'publicTenantDiscovery',
+  tenantProfile: 'publicTenantProfile',
+} as const satisfies Record<keyof typeof registry, keyof ApiClient>;
+
+type RouteTags = {
+  [K in keyof typeof registry]: Awaited<ReturnType<ApiClient[(typeof clientMethods)[K]]>>;
+};
+
+type MismatchedTags = {
+  [K in keyof typeof registry]: (typeof registry)[K]['method'] extends 'GET'
+    ? RouteTags[K] extends ReadResult<unknown>
+      ? RouteTags[K] extends WriteResult<unknown> ? K : never
+      : K
+    : RouteTags[K] extends WriteResult<unknown>
+      ? RouteTags[K] extends ReadResult<unknown> ? K : never
+      : K;
+}[keyof typeof registry];
+
+it('brands every registry route as a read only for GET and a write otherwise', () => {
+  expect(Object.keys(clientMethods).sort()).toEqual(Object.keys(registry).sort());
+  expectTypeOf<MismatchedTags>().toEqualTypeOf<never>();
+  expectTypeOf<ReadResult<unknown>>().not.toMatchTypeOf<WriteResult<unknown>>();
+  expectTypeOf<WriteResult<unknown>>().not.toMatchTypeOf<ReadResult<unknown>>();
+});

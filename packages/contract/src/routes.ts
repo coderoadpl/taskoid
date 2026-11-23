@@ -307,6 +307,14 @@ export const publicTenantProfilePath = (slug: string, version: string): string =
  * writes at the type level (CQRS partition). Safe GETs are queries; unsafe
  * verbs are commands. `core/client` brands its call surface from these methods.
  */
+export const API_INTENTS = Object.freeze([
+  'complete', 'reopen', 'cancel', 'restore', 'archive', 'unarchive',
+  'decide', 'apply', 'revert', 'test', 'rotate', 'revoke', 'route', 'events',
+  'start', 'close', 'bulk', 'quick', 'self-issue', 'uploads', 'tickets',
+  'comments', 'attachments', 'statuses', 'sections', 'reminders',
+  'skip', 'pause', 'resume', 'stop',
+] as const);
+
 export const API_ROUTES = {
   health: { method: 'GET', path: '/api/health' },
   healthLive: { method: 'GET', path: '/api/health/live' },
