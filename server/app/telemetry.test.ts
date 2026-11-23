@@ -36,7 +36,7 @@ const buildProbeApp = () => {
   app.use('*', requestIdMiddleware);
   app.onError((error, c) => {
     recordException(error);
-    return respond(c.req.raw, err(internal()));
+    return respond(c.req, err(internal()));
   });
   app.get('/api/todos', (c) => {
     c.set('identity', identity);

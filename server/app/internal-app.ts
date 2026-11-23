@@ -35,9 +35,9 @@ export const buildInternalApp = (deps: {
 
   app.get('/internal/domain-check', async (c) => {
     const domain = c.req.query('domain')?.trim().toLowerCase();
-    if (!domain) return respond(c.req.raw, err(validation('Missing domain')));
+    if (!domain) return respond(c.req, err(validation('Missing domain')));
     const match = await deps.tenantDomains.findByDomain(domain);
-    return match ? c.text('ok', 200) : respond(c.req.raw, err(notFound('Unknown domain')));
+    return match ? c.text('ok', 200) : respond(c.req, err(notFound('Unknown domain')));
   });
 
   app.post('/internal/backfills/:name', async (c) => {
@@ -45,16 +45,16 @@ export const buildInternalApp = (deps: {
       backfills: deps.backfills,
     });
     if (result.ok) return c.json(result.value, 200);
-    return respond(c.req.raw, result);
+    return respond(c.req, result);
   });
 
   app.onError((error, c) => {
     const appError = internal();
     recordException(error);
-    captureServerException(error, { appError, identity: undefined, requestId: requestContext(c.req.raw).requestId });
-    return respond(c.req.raw, err(appError));
+    captureServerException(error, { appError, identity: undefined, requestId: requestContext(c.req).requestId });
+    return respond(c.req, err(appError));
   });
-  app.notFound((c) => respond(c.req.raw, err(notFound())));
+  app.notFound((c) => respond(c.req, err(notFound())));
 
   return app;
 };

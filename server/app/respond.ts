@@ -1,16 +1,16 @@
 import { randomUUID } from 'node:crypto';
 
 import { trace } from '@opentelemetry/api';
-import type { Context, Next } from 'hono';
+import type { Context, HonoRequest, Next } from 'hono';
 
 import { toEnvelope, type ProblemContext } from '@taskoid/contract';
 import type { AppError, Result } from '@taskoid/domain';
 
 import { recordAppError } from './telemetry.js';
 
-const requests = new WeakMap<Request, ProblemContext>();
+const requests = new WeakMap<Request | HonoRequest, ProblemContext>();
 
-export const requestContext = (request: Request): ProblemContext => {
+export const requestContext = (request: Request | HonoRequest): ProblemContext => {
   const existing = requests.get(request);
   if (existing) return existing;
   const context = { requestId: randomUUID(), instance: new URL(request.url).pathname };
@@ -19,13 +19,13 @@ export const requestContext = (request: Request): ProblemContext => {
 };
 
 export const requestIdMiddleware = async (c: Context, next: Next): Promise<void> => {
-  const { requestId } = requestContext(c.req.raw);
+  const { requestId } = requestContext(c.req);
   c.header('X-Request-Id', requestId);
   trace.getActiveSpan()?.setAttribute('app.request.id', requestId);
   await next();
 };
 
-export const respond = <T>(request: Request, result: Result<T, AppError>, cacheControl = 'no-store'): Response => {
+export const respond = <T>(request: Request | HonoRequest, result: Result<T, AppError>, cacheControl = 'no-store'): Response => {
   const context = requestContext(request);
   const envelope = toEnvelope(result, context);
   if (!result.ok) recordAppError(result.error);

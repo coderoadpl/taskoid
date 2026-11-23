@@ -45,8 +45,8 @@ const buildProbeApp = () => {
   app.onError((error, c) => {
     const appError = internal();
     recordException(error);
-    captureServerException(error, { appError, identity: c.get('identity'), requestId: requestContext(c.req.raw).requestId });
-    return respond(c.req.raw, err(appError));
+    captureServerException(error, { appError, identity: c.get('identity'), requestId: requestContext(c.req).requestId });
+    return respond(c.req, err(appError));
   });
   app.get('/api/boom', (c) => {
     c.set('identity', identity);

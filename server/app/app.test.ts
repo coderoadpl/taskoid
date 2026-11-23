@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
+import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createAuth } from '#adapters/auth/create-auth.js';
 import { createDb } from '#adapters/db/client.js';
@@ -619,6 +621,49 @@ describe('buildApp routes', () => {
   });
 });
 
+
+describe('request correlation across body limiting', () => {
+  const exporter = new InMemorySpanExporter();
+  const provider = new NodeTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
+
+  beforeAll(() => provider.register());
+  afterEach(() => exporter.reset());
+  afterAll(async () => provider.shutdown());
+
+  it.each([
+    { name: 'no Content-Length', headers: {}, body: '{}', status: 401 },
+    { name: 'chunked body', headers: { 'transfer-encoding': 'chunked' }, body: '{}', status: 401 },
+    { name: 'known Content-Length', headers: { 'content-length': '2' }, body: '{}', status: 401 },
+    { name: 'oversized stream', headers: {}, body: 'x'.repeat(102401), status: 413 },
+  ])('keeps the problem, header and span correlated for $name', async ({ headers, body, status }) => {
+    const response = await buildApp(baseDeps()).request(API_PATHS.cards, { method: 'POST', headers, body });
+    expect(response.status).toBe(status);
+    const problem = problemSchema.parse(await response.json());
+    expect(problem.requestId).toBe(response.headers.get('x-request-id'));
+    await provider.forceFlush();
+    const spans = exporter.getFinishedSpans();
+    expect(spans).toHaveLength(1);
+    expect(spans[0]?.attributes['app.request.id']).toBe(problem.requestId);
+  });
+
+  it('correlates a thrown dependency after body replacement with Sentry and the span', async () => {
+    const failure = new Error('authentication dependency failed');
+    const capture = vi.spyOn(observability, 'captureServerException');
+    const deps = baseDeps();
+    deps.authPort = { getAuthenticatedUser: async () => { throw failure; } };
+    const response = await buildApp(deps).request(API_PATHS.cards, { method: 'POST', body: '{}' });
+    expect(response.status).toBe(500);
+    const problem = problemSchema.parse(await response.json());
+    expect(problem.requestId).toBe(response.headers.get('x-request-id'));
+    expect(capture).toHaveBeenCalledExactlyOnceWith(failure, {
+      appError: { code: 'internal', message: problem.detail }, identity: undefined, requestId: problem.requestId,
+    });
+    await provider.forceFlush();
+    const spans = exporter.getFinishedSpans();
+    expect(spans).toHaveLength(1);
+    expect(spans[0]?.attributes['app.request.id']).toBe(problem.requestId);
+  });
+});
 
 describe('registry-wide RFC 9457 errors', () => {
   it.each(Object.entries({ ...API_ROUTES, ...PUBLIC_API_ROUTES }))('%s exposes only problem+json on its error path', async (name, route) => {
