@@ -1,7 +1,7 @@
 # Taskoid decisions
 
 Taskoid's own ADR series. Each ADR records one divergence from the agentproofarch
-foundation listed in [PRD §11.2](../PRD.md), names the foundation rule it amends
+foundation (D1–D14 in [PRD §11.2](../PRD.md), D15 added here), names the foundation rule it amends
 with a link into [docs/foundation/](../foundation/architecture.md), and says which
 enforcer changes in which milestone. The foundation's ADR-0001..0014 are a
 separate series in [docs/foundation/decisions/](../foundation/decisions/0004-no-exceptions-enforcement.md).
@@ -26,3 +26,4 @@ this index.
 | D12 | [0012 Docker primary; Vercel only for the demo](0012-docker-primary-target.md) | Vercel default, Docker escape hatch | M0 (US-005), M2 |
 | D13 | [0013 RFC 9457 problem details](0013-rfc-9457-problem-details.md) | `{ok:false,error}` envelope | M1 |
 | D14 | [0014 Better Auth + oidc-provider + Taskoid PATs](0014-oauth-authorization-server-and-pats.md) | Better Auth is the only auth component | M4 |
+| D15 | [0015 ETag and If-Match optimistic concurrency](0015-etag-if-match-concurrency.md) | no ETag on JSON; no-store and no 304 stay | M1 (US-017) |

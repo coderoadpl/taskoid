@@ -10,6 +10,7 @@ const baseURL = `http://localhost:${PORT}`;
 
 export default defineConfig({
   testDir: 'e2e',
+  testMatch: `${import.meta.dirname}/e2e/*.spec.ts`,
   fullyParallel: true,
   forbidOnly: !!process.env['CI'],
   retries: 1,

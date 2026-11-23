@@ -208,27 +208,27 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
        add:     ${n.singularCamel}Schema,
                 new${n.singularPascal}Schema,
    2b. anchor:  export const todoCreateOutputSchema = z.object({
-       add (near the todo schemas):
-         export const ${n.pluralCamel}ListOutputSchema = z.object({
-           ${n.pluralCamel}: z.array(${n.singularCamel}Schema),
-         });
+       Reuse pageQuerySchema/pageSchema from ./pagination.js (default 50, max 200).
+       add (near the task schemas):
+         export const ${n.pluralCamel}ListQuerySchema = pageQuerySchema;
+         export const ${n.pluralCamel}ListOutputSchema = pageSchema(${n.singularCamel}Schema);
          export const ${n.singularCamel}CreateInputSchema = new${n.singularPascal}Schema;
          export const ${n.singularCamel}CreateOutputSchema = z.object({
            ${n.singularCamel}: ${n.singularCamel}Schema,
          });
    2c. anchor:  todosCreate: { method: 'POST', path: '/api/todos' },
-       add:     ${n.pluralCamel}: { method: 'GET', path: '/api/${n.pluralKebab}' },
-                ${n.pluralCamel}Create: { method: 'POST', path: '/api/${n.pluralKebab}' },
+       add:     ${n.pluralCamel}: { method: 'GET', path: '/api/v1/${n.pluralKebab}' },
+                ${n.pluralCamel}Create: { method: 'POST', path: '/api/v1/${n.pluralKebab}' },
    2d. anchor:  todos: API_ROUTES.todos.path,      (the API_PATHS block)
        add:     ${n.pluralCamel}: API_ROUTES.${n.pluralCamel}.path,
 
 3. PORT — server/core/ports.ts
    3a. anchor:  from '@taskoid/domain';      (the existing type import)
-       add ${n.singularPascal} to the imported types.
+       add ${n.singularPascal} to the imported types (Page and PageRequest are already imported).
    3b. anchor:  export interface TodoRepository {
        add above/below it:
          export interface ${n.singularPascal}Repository {
-           listByTenant(tenantId: string): Promise<${n.singularPascal}[]>;
+           listPageByTenant(tenantId: string, page: PageRequest): Promise<Page<${n.singularPascal}>>;
            create(${n.singularCamel}: ${n.singularPascal}): Promise<void>;
          }
 
@@ -296,14 +296,20 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
 7. SERVER ROUTES — server/app/app.ts
    7a. anchor:  todoCreateInputSchema,       (the '@taskoid/contract' import)
        add:     ${n.singularCamel}CreateInputSchema,
+                ${n.pluralCamel}ListQuerySchema,
+       Reuse the existing encodeCursor import.
    7b. anchor:  addTodo,                     (the '#core/index.js' import)
        add:     add${n.singularPascal},
                 list${n.pluralPascal},
    7c. anchor:  app.post(API_PATHS.todos, async (c) => {   (add after that handler)
        add:
          app.get(API_PATHS.${n.pluralCamel}, async (c) => {
-           const result = await list${n.pluralPascal}(ctxOf(c.get('identity')), deps);
-           return respond(result.ok ? ok({ ${n.pluralCamel}: result.value }) : result);
+           const page = ${n.pluralCamel}ListQuerySchema.safeParse({ cursor: c.req.query('cursor'), limit: c.req.query('limit') });
+           if (!page.success) return respond(err(validation('Invalid page query', page.error.flatten())));
+           const result = await list${n.pluralPascal}(ctxOf(c.get('identity')), page.data, deps);
+           return respond(result.ok
+             ? ok({ items: result.value.items, nextCursor: result.value.next === null ? null : encodeCursor(result.value.next) })
+             : result);
          });
 
          app.post(API_PATHS.${n.pluralCamel}, async (c) => {
@@ -322,12 +328,18 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
                 ${n.singularCamel}CreateOutputSchema,
    8b. anchor:  type NewTodo,        (the '@taskoid/domain' import block)
        add New${n.singularPascal} to the imported types.
+       Reuse the existing PageQuery and pageQueryString imports from @taskoid/contract.
    8c. anchor:  addTodo: (input: NewTodo, signal?: AbortSignal) =>   (inside createApiClient)
        add two methods:
-         list${n.pluralPascal}: (signal?: AbortSignal) =>
-           request(options, API_ROUTES.${n.pluralCamel}.method, API_ROUTES.${n.pluralCamel}.path, ${n.pluralCamel}ListOutputSchema, undefined, signal),
+         list${n.pluralPascal}: (query: PageQuery = {}, signal?: AbortSignal) =>
+           request(options, API_ROUTES.${n.pluralCamel}.method, API_ROUTES.${n.pluralCamel}.path + pageQueryString(query), ${n.pluralCamel}ListOutputSchema, undefined, signal),
          add${n.singularPascal}: (input: New${n.singularPascal}, signal?: AbortSignal) =>
            request(options, API_ROUTES.${n.pluralCamel}Create.method, API_ROUTES.${n.pluralCamel}Create.path, ${n.singularCamel}CreateOutputSchema, input, signal),
+
+   8d. TYPE-FORCED — packages/client/src/route-tags.test.ts
+       anchor:  tasksCreate: 'addTask',     (the clientMethods registry)
+       add:     ${n.pluralCamel}: 'list${n.pluralPascal}',
+                ${n.pluralCamel}Create: 'add${n.singularPascal}',
 
 9. CLIENT QUERIES — packages/client/src/queries.ts
    9a. anchor:  from '@taskoid/domain';      (the existing type import)
@@ -337,13 +349,14 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
          export const ${n.pluralCamel}Scopes = {
            all: () => ['${n.pluralKebab}'] as const,
            lists: () => ['${n.pluralKebab}', 'list'] as const,
+           page: (cursor?: string) => ['${n.pluralKebab}', 'list', cursor ?? null] as const,
          };
    9c. anchor:  export const addTodoInvalidates = () => ({ queryKey: todosScopes.lists() });
        add:
-         export const ${n.pluralCamel}Query = (api: ApiClient) =>
+         export const ${n.pluralCamel}Query = (api: ApiClient, cursor?: string) =>
            defineQuery({
-             queryKey: ${n.pluralCamel}Scopes.lists(),
-             call: ({ signal }) => api.list${n.pluralPascal}(signal),
+             queryKey: ${n.pluralCamel}Scopes.page(cursor),
+             call: ({ signal }) => api.list${n.pluralPascal}(cursor === undefined ? {} : { cursor }, signal),
            });
 
          export const add${n.singularPascal}Mutation = (api: ApiClient) =>
@@ -357,16 +370,17 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
 10. CLI — packages/cli/src/main.ts
     10a. anchor:  todoCreateInputSchema,       (the '@taskoid/contract' import)
          add:     ${n.singularCamel}CreateInputSchema,
+         Reuse the existing collectPages import from @taskoid/client.
     10b. anchor:  await program.parseAsync(process.argv);   (add the command group above the final parse block)
          add:
            const ${n.singularCamel} = program.command('${n.singularKebab}').description('${n.pluralPascal} in the active tenant');
 
            ${n.singularCamel}.command('list').description('List ${n.pluralKebab}').action(async () => {
              const ctx = cliCtx();
-             emit(await ctx.api.list${n.pluralPascal}(), ctx.json, (data) =>
-               data.${n.pluralCamel}.length === 0
+             emit(await collectPages((cursor) => ctx.api.list${n.pluralPascal}(cursor === undefined ? {} : { cursor })), ctx.json, (data) =>
+               data.items.length === 0
                  ? 'no ${n.pluralKebab}'
-                 : data.${n.pluralCamel}.map((row) => \`- \${row.title}  (\${row.id.slice(0, 8)})\`).join('\\n'),
+                 : data.items.map((row) => \`- \${row.title}  (\${row.id.slice(0, 8)})\`).join('\\n'),
              );
            });
 
@@ -388,7 +402,7 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
                   add${n.singularPascal}Mutation,
                   add${n.singularPascal}Invalidates,
     11b. anchor:  todos: todosQuery(apiClient),   (the actions object)
-         add:     ${n.pluralCamel}: ${n.pluralCamel}Query(apiClient),
+         add:     ${n.pluralCamel}: (cursor?: string) => ${n.pluralCamel}Query(apiClient, cursor),
                   add${n.singularPascal}: add${n.singularPascal}Mutation(apiClient),
                   add${n.singularPascal}Invalidates,
     (The page — web/src/features/${n.pluralKebab}/${n.pluralPascal}Page.tsx — and its

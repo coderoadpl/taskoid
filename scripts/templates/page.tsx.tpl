@@ -8,6 +8,7 @@ import {
   ListItem,
   ListItemText,
   Paper,
+  Stack,
   Typography,
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -16,8 +17,10 @@ import { actions } from '../../api.js';
 
 export const __PLURAL_PASCAL__Page = () => {
   const queryClient = useQueryClient();
-  const __PLURAL_CAMEL__ = useQuery(actions.__PLURAL_CAMEL__);
+  const [pageCursors, setPageCursors] = useState<readonly string[]>([]);
+  const listQuery = useQuery(actions.__PLURAL_CAMEL__(pageCursors.at(-1)));
   const [title, setTitle] = useState('');
+  const nextCursor = listQuery.data?.nextCursor;
 
   const add__SINGULAR_PASCAL__ = useMutation({
     ...actions.add__SINGULAR_PASCAL__,
@@ -30,16 +33,31 @@ export const __PLURAL_PASCAL__Page = () => {
       <Typography variant="h1" sx={{ mb: '1.5rem' }}>
         __PLURAL_PASCAL__
       </Typography>
-      {__PLURAL_CAMEL__.isPending ? <Typography>loading…</Typography> : null}
-      {__PLURAL_CAMEL__.isError ? <Alert>{__PLURAL_CAMEL__.error.message}</Alert> : null}
-      {__PLURAL_CAMEL__.data ? (
+      {listQuery.isPending ? <Typography>loading…</Typography> : null}
+      {listQuery.isError ? <Alert>{listQuery.error.message}</Alert> : null}
+      {listQuery.data ? (
         <List disablePadding>
-          {__PLURAL_CAMEL__.data.__PLURAL_CAMEL__.map((row) => (
+          {listQuery.data.items.map((row) => (
             <ListItem key={row.id} disableGutters>
               <ListItemText primary={row.title} />
             </ListItem>
           ))}
         </List>
+      ) : null}
+      {pageCursors.length > 0 || nextCursor ? (
+        <Stack direction="row" spacing={1} sx={{ mt: '0.75rem' }}>
+          <Button disabled={pageCursors.length === 0} onClick={() => setPageCursors(pageCursors.slice(0, -1))}>
+            previous page
+          </Button>
+          <Button
+            disabled={!nextCursor}
+            onClick={() => {
+              if (nextCursor) setPageCursors([...pageCursors, nextCursor]);
+            }}
+          >
+            next page
+          </Button>
+        </Stack>
       ) : null}
       <Paper
         component="form"

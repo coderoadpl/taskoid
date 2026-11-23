@@ -5,7 +5,9 @@ foundation ([`FOUNDATION.md`](FOUNDATION.md) records the fork and the foundation
 paths). Architecture spec: `docs/foundation/prd-agentproofarch-foundation.md` (see also
 `docs/foundation/architecture.md`) (§3 is normative); PRD §11.2 lists where Taskoid
 diverges from it, and [`docs/decisions/`](docs/decisions/README.md) holds one ADR per
-divergence, naming the foundation rule it amends.
+divergence, naming the foundation rule it amends. Divergences decided after the PRD
+register (from D15, [ADR-0015](docs/decisions/0015-etag-if-match-concurrency.md):
+`ETag`/`If-Match` as a concurrency token) live only in that index.
 
 ## The two gates
 
@@ -61,12 +63,14 @@ rejected.)
 - `pnpm run e2e` = the **browser** gate: Playwright drives a real Chromium over
   the real stack (isolated `taskoid_e2e` DB, `localhost` registered as a
   single-tenant custom domain, `entry.node.ts` serving the built bundle) across
-  three spec files (9 tests): `app.spec.ts` (login → seeded todos → add-todo →
+  <!--count:e2e-specs-->7<!--/count--> spec files (<!--count:e2e-tests-->17<!--/count--> tests): `app.spec.ts` (login → seeded todos → add-todo →
   failed-login → cache headers → liveness/readiness → anonymous redirect to
   login), `board.spec.ts` (the personal board: add,
   reorder, persist across reload, move across columns, undo) and
   `team-board.spec.ts` (the team board: entry-column-only, the WIP guard
-  blocking and releasing, and a legal chain persisting). The harness boots the
+  blocking and releasing, and a legal chain persisting), `magic-link.spec.ts`, `passkey.spec.ts`,
+  `password-reset.spec.ts` and `settings.spec.ts` (auth recovery and tenant
+  administration). The harness boots the
   server with `AUTH_RATE_LIMIT: 'off'` (`scripts/e2e-server.ts`) — the baseline
   is on (including dev), but the specs replay many logins that would otherwise
   trip the limiter and flake the run. It needs a browser and Postgres, so it is

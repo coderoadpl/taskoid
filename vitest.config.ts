@@ -1,5 +1,6 @@
 import { configDefaults, defineConfig } from 'vitest/config';
 
+import { compilerProbes } from './config-regression/compiler-probes.js';
 import pkg from './package.json' with { type: 'json' };
 
 // Integration tests hit a real Postgres and are opt-in: the default `vitest run`
@@ -137,7 +138,7 @@ export default defineConfig({
             // so TUI portability is exercised on every `check`.
             'web/src/features/*/core/**/*.test.ts',
           ],
-          exclude: [...configDefaults.exclude, '**/*.integration.test.ts'],
+          exclude: [...configDefaults.exclude, '**/*.integration.test.ts', ...compilerProbes],
         },
       },
       {
@@ -160,6 +161,17 @@ export default defineConfig({
           name: 'config',
           environment: 'node',
           include: ['config-regression/**/*.test.ts'],
+          exclude: [...configDefaults.exclude, ...compilerProbes],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'probes',
+          environment: 'node',
+          pool: 'forks',
+          poolOptions: { forks: { singleFork: true } },
+          include: compilerProbes,
         },
       },
       ...(integrationEnabled

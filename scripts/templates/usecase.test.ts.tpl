@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import type { Identity, __SINGULAR_PASCAL__ } from '@taskoid/domain';
+import type { Identity, PageRequest, __SINGULAR_PASCAL__ } from '@taskoid/domain';
 
 import type { __SINGULAR_PASCAL__Repository } from '../ports.js';
 import { add__SINGULAR_PASCAL__, list__PLURAL_PASCAL__ } from './__PLURAL_KEBAB__.js';
@@ -32,7 +32,7 @@ const member: Identity = {
 const fakeRepo = (initial: __SINGULAR_PASCAL__[] = []) => {
   const store = [...initial];
   const repo: __SINGULAR_PASCAL__Repository = {
-    listByTenant: async (tenantId) => store.filter((row) => row.tenantId === tenantId),
+    listPageByTenant: vi.fn(async (tenantId: string) => ({ items: store.filter((row) => row.tenantId === tenantId), next: null })),
     create: async (row) => {
       store.push(row);
     },
@@ -45,6 +45,8 @@ const deps = (repo: __SINGULAR_PASCAL__Repository) => ({
   ids: { nextId: () => '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01' },
   clock: { nowIso: () => '2026-07-03T00:00:00.000Z' },
 });
+
+const firstPage: PageRequest = { after: null, limit: 50 };
 
 describe('__PLURAL_KEBAB__ use-cases', () => {
   it('stamps tenant + author on create and scopes listing to the tenant', async () => {
@@ -60,14 +62,16 @@ describe('__PLURAL_KEBAB__ use-cases', () => {
     });
     expect(store).toHaveLength(1);
 
-    const listed = await list__PLURAL_PASCAL__({ tenantCreationMode: 'open', identity: staff('t-acme') }, deps(repo));
-    expect(listed.ok && listed.value.map((row) => row.title)).toEqual(['First entry']);
+    const listed = await list__PLURAL_PASCAL__({ tenantCreationMode: 'open', identity: staff('t-acme') }, firstPage, deps(repo));
+    expect(listed.ok && listed.value.items.map((row) => row.title)).toEqual(['First entry']);
+    expect(repo.listPageByTenant).toHaveBeenCalledWith('t-acme', firstPage);
   });
 
   it('denies a tenant-less caller with forbidden before any repository access', async () => {
     const { repo, store } = fakeRepo();
-    const listed = await list__PLURAL_PASCAL__({ tenantCreationMode: 'open', identity: staff(null) }, deps(repo));
+    const listed = await list__PLURAL_PASCAL__({ tenantCreationMode: 'open', identity: staff(null) }, firstPage, deps(repo));
     expect(listed).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(repo.listPageByTenant).not.toHaveBeenCalled();
 
     const added = await add__SINGULAR_PASCAL__({ tenantCreationMode: 'open', identity: staff(null) }, { title: 'x' }, deps(repo));
     expect(added).toMatchObject({ ok: false, error: { code: 'forbidden' } });
@@ -78,8 +82,8 @@ describe('__PLURAL_KEBAB__ use-cases', () => {
     const { repo, store } = fakeRepo([
       { id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a00', tenantId: 't-acme', title: 'seed', createdBy: 'u1', createdAt: '2026-07-02T00:00:00.000Z' },
     ]);
-    const listed = await list__PLURAL_PASCAL__({ tenantCreationMode: 'open', identity: member }, deps(repo));
-    expect(listed.ok && listed.value.map((row) => row.id)).toEqual(['3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a00']);
+    const listed = await list__PLURAL_PASCAL__({ tenantCreationMode: 'open', identity: member }, firstPage, deps(repo));
+    expect(listed.ok && listed.value.items.map((row) => row.id)).toEqual(['3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a00']);
 
     const added = await add__SINGULAR_PASCAL__({ tenantCreationMode: 'open', identity: member }, { title: 'from member' }, deps(repo));
     expect(added).toMatchObject({ ok: true, value: { tenantId: 't-acme', title: 'from member' } });

@@ -48,10 +48,9 @@ replay cache [R03 Recommendation](../research/03-agent-native-integration.md).
   the general write path; inbound webhooks keep their own table.
 - Offline-created ids survive replay because the replayed response carries the
   original ids (PRD §10.2).
-- Not decided here: `ETag`/`If-Match` (PRD §8.1 rule 6, US-017) conflicts with
-  architecture.md §HTTP caching ("No `ETag`/`Last-Modified`/304 on the JSON
-  API") and is not in the divergence register. It needs its own ADR before
-  US-017 starts.
+- Optimistic concurrency is decided in [ADR-0015](0015-etag-if-match-concurrency.md):
+  `ETag`/`If-Match` guard versioned writes, not HTTP cache revalidation.
+  Tenant JSON stays `no-store`, without `Last-Modified` or 304 responses.
 
 ## Enforcement
 

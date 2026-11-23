@@ -106,6 +106,14 @@ describe('generateResource', () => {
         (diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error,
       );
       expect(diagnostics, `${file.path} should parse without syntax errors`).toEqual([]);
+      const source = ts.createSourceFile(file.path, written, ts.ScriptTarget.Latest);
+      for (const statement of source.statements) {
+        if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
+        const specifier = statement.moduleSpecifier.text;
+        if (/^@.*\/(?:domain|contract|client)$/.test(specifier)) {
+          expect(specifier, file.path).toMatch(/^@taskoid\//);
+        }
+      }
     }
 
     expect(result.files[0]?.contents).toContain('export const blogPostSchema');
@@ -149,7 +157,7 @@ describe('generateResource', () => {
     expect(usecaseTest).toContain('scopes listing to the tenant');
     expect(usecaseTest).toContain('denies a tenant-less caller with forbidden');
     expect(usecaseTest).toContain('allows a tenant member to read and write');
-    expect(usecaseTest).toContain("{ tenantCreationMode: 'open', identity: member }, deps(repo)");
+    expect(usecaseTest).toContain("{ tenantCreationMode: 'open', identity: member }, firstPage, deps(repo)");
     expect(usecaseTest).not.toContain('decide the member policy');
     expect(usecaseTest).toContain('it.todo(');
     expect(usecaseTest).toContain("rejects blank/oversized input with 'validation'");
@@ -169,6 +177,64 @@ describe('generateResource', () => {
     expect(checklist).toContain('add:     gadgetCreateInputSchema,');
   });
 
+  it('generates the v1 cursor contract through every list consumer', () => {
+    const { checklist, files } = generateResource({ name: 'invoice', outDir: sandbox, repoRoot: sandbox, dryRun: true });
+    expect(checklist).toContain("invoices: { method: 'GET', path: '/api/v1/invoices' }");
+    expect(checklist).toContain("invoicesCreate: { method: 'POST', path: '/api/v1/invoices' }");
+    expect(checklist).not.toContain("path: '/api/invoices'");
+    expect(checklist).toContain('invoicesListQuerySchema = pageQuerySchema');
+    expect(checklist).toContain('invoicesListOutputSchema = pageSchema(invoiceSchema)');
+    expect(checklist).toContain('default 50, max 200');
+    expect(checklist).toContain('listPageByTenant(tenantId: string, page: PageRequest): Promise<Page<Invoice>>');
+    expect(checklist).toContain("invoicesListQuerySchema.safeParse({ cursor: c.req.query('cursor'), limit: c.req.query('limit') })");
+    expect(checklist).toContain("listInvoices(ctxOf(c.get('identity')), page.data, deps)");
+    expect(checklist).toContain('items: result.value.items, nextCursor: result.value.next === null ? null : encodeCursor(result.value.next)');
+    expect(checklist).toContain('8d. TYPE-FORCED — packages/client/src/route-tags.test.ts');
+    expect(checklist).toContain("tasksCreate: 'addTask',");
+    expect(checklist).toContain("invoices: 'listInvoices',");
+    expect(checklist).toContain("invoicesCreate: 'addInvoice',");
+    expect(checklist).toContain('listInvoices: (query: PageQuery = {}, signal?: AbortSignal)');
+    expect(checklist).toContain('API_ROUTES.invoices.path + pageQueryString(query)');
+    expect(checklist).toContain('queryKey: invoicesScopes.page(cursor)');
+    expect(checklist).toContain('api.listInvoices(cursor === undefined ? {} : { cursor }, signal)');
+    expect(checklist).toContain('collectPages((cursor) => ctx.api.listInvoices(cursor === undefined ? {} : { cursor }))');
+    expect(checklist).toContain('data.items.map');
+    expect(checklist).not.toContain('Promise<Invoice[]>');
+    const repository = files.find((file) => file.path.endsWith('invoices-repository.ts'))?.contents ?? '';
+    expect(repository).toContain('listPageByTenant: async (tenantId, page)');
+    expect(repository).toContain('or(gt(invoices.createdAt, createdAt), and(eq(invoices.createdAt, createdAt), gt(invoices.id, key.id)))');
+    expect(repository).toContain('and(eq(invoices.tenantId, tenantId), after(page.after))');
+    expect(repository).toContain('.orderBy(asc(invoices.createdAt), asc(invoices.id))');
+    expect(repository).toContain('.limit(page.limit + 1)');
+    expect(repository).toContain('.slice(0, page.limit)');
+    expect(repository).toContain('next: rows.length > page.limit && last !== undefined ? { createdAt: last.createdAt, id: last.id } : null');
+    expect(repository).not.toContain('.offset(');
+    const usecase = files.find((file) => file.path.endsWith('usecases/invoices.ts'))?.contents ?? '';
+    expect(usecase).toContain('page: PageRequest');
+    expect(usecase).toContain('Promise<Result<Page<Invoice>, AppError>>');
+    expect(usecase).toContain('listPageByTenant(scope.value, page)');
+    const page = files.find((file) => file.path.endsWith('InvoicesPage.tsx'))?.contents ?? '';
+    expect(checklist).toContain('invoices: (cursor?: string) => invoicesQuery(apiClient, cursor)');
+    expect(page).toContain('listQuery.data.items.map');
+    expect(page).toContain('useState<readonly string[]>([])');
+    expect(page).toContain('useQuery(actions.invoices(pageCursors.at(-1)))');
+    expect(page).toContain('listQuery.data?.nextCursor');
+    expect(page).toContain('disabled={!nextCursor}');
+    expect(page).toContain('setPageCursors([...pageCursors, nextCursor])');
+    expect(page).toContain('setPageCursors(pageCursors.slice(0, -1))');
+    expect(page).not.toContain('listQuery.data.invoices');
+  });
+
+  it.each(['cursor', 'title', 'page-cursor'])('keeps the page locals free of collisions for the resource name %s', (name) => {
+    const { files } = generateResource({ name, outDir: sandbox, repoRoot: sandbox, dryRun: true });
+    const page = files.find((file) => file.path.endsWith('Page.tsx'))?.contents ?? '';
+    const declared = [...page.matchAll(/const (?:\[\s*(\w+),\s*(\w+)\s*\]|(\w+))\s*=/g)].flatMap((match) =>
+      match.slice(1).filter((binding): binding is string => binding !== undefined),
+    );
+    expect(declared.length).toBeGreaterThan(0);
+    expect(new Set(declared).size).toBe(declared.length);
+  });
+
   it('emits a checklist that ends with the verification ritual and stays RED', () => {
     const { checklist } = generateResource({
       name: 'gadget',
@@ -179,7 +245,7 @@ describe('generateResource', () => {
     expect(checklist).toContain('pnpm run check` will stay RED');
     expect(checklist).toContain('write core tests before wiring the UI');
     expect(checklist).toContain('pnpm run check && pnpm run smoke');
-    expect(checklist).toContain("path: '/api/gadgets'");
+    expect(checklist).toContain("path: '/api/v1/gadgets'");
     // The authorization step is part of the type-forced RED chain.
     expect(checklist).toContain('AUTHORIZATION');
     expect(checklist).toContain("'gadget:read'");
@@ -210,7 +276,7 @@ describe('generateResource', () => {
       dryRun: true,
     });
     expect(checklist).toContain("from '#adapters/db/workspace-notes-repository.js'");
-    expect(checklist).toContain("listWorkspaceNotes(ctxOf(c.get('identity')), deps)");
+    expect(checklist).toContain("listWorkspaceNotes(ctxOf(c.get('identity')), page.data, deps)");
     expect(checklist).toContain("addWorkspaceNote(ctxOf(c.get('identity')), parsed.data, deps)");
     expect(checklist).not.toContain('#server/');
     expect(checklist).toContain('getParentRoute: () => appLayoutRoute');

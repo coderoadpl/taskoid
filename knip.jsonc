@@ -7,6 +7,7 @@
         "eslint-plugin-agentproofarch/index.js", // loaded by eslint.config.js
         "eslint-plugin-agentproofarch/rules/*.test.js", // rule unit tests (vitest node project)
         "scripts/*.{ts,mjs}", // each script runs via a package script or by hand
+        "config-regression/typecheck-probe.ts",
         "e2e/*.spec.ts", // Playwright specs
         "visual/*.spec.ts", // Playwright visual-regression specs (ADR-0008)
         "**/*.test.{ts,tsx}" // vitest suites (the config uses nested projects the plugin can't fully infer)

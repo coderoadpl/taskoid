@@ -302,6 +302,21 @@ export const publicTenantDiscoveryPath = (slug: string): string =>
 export const publicTenantProfilePath = (slug: string, version: string): string =>
   fillPath(PUBLIC_API_ROUTES.tenantProfile.path, { slug, version });
 
+export const API_ITEM_INTENTS = Object.freeze([
+  'complete', 'reopen', 'cancel', 'restore', 'archive', 'unarchive',
+  'decide', 'apply', 'revert', 'test', 'rotate', 'revoke', 'route', 'events',
+  'start', 'close',
+  'comments', 'attachments', 'statuses', 'sections', 'reminders',
+  'skip', 'pause', 'resume', 'stop',
+] as const);
+
+export const API_COLLECTION_INTENTS = {
+  tasks: ['bulk', 'quick'],
+  attachments: ['uploads'],
+  events: ['tickets'],
+  tokens: ['self-issue'],
+} as const;
+
 /**
  * Every route carries its HTTP method so clients can discriminate reads from
  * writes at the type level (CQRS partition). Safe GETs are queries; unsafe
