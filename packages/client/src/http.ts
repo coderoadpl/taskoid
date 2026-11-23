@@ -11,6 +11,9 @@ import {
   domainListOutputSchema,
   domainRemoveOutputSchema,
   looseEnvelopeSchema,
+  problemSchema,
+  toProblem,
+  type Problem,
   healthLiveOutputSchema,
   healthOutputSchema,
   healthReadyOutputSchema,
@@ -96,7 +99,11 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
   outputSchema: S,
   body?: unknown,
   signal?: AbortSignal,
-): Promise<Branded<Result<z.output<S>, AppError>, M>> => {
+): Promise<Branded<Result<z.output<S>, ClientError>, M>> => {
+  const localError = (message: string): ClientError => ({
+    ...toProblem(internal(message), { instance: path, requestId: crypto.randomUUID() }),
+    message,
+  });
   const fetchImpl = options.fetchImpl ?? fetch;
   const traceparent = options.traceparent?.();
   let response: Response;
@@ -113,25 +120,35 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
       signal: signal ?? null,
     });
   } catch (cause) {
-    return err(internal(`Network error calling ${path}: ${String(cause)}`));
+    return err(localError(`Network error calling ${path}: ${String(cause)}`));
   }
 
   let payload: unknown;
   try {
     payload = await response.json();
   } catch {
-    return err(internal(`Non-JSON response from ${path} (HTTP ${response.status})`));
+    return err(localError(`Non-JSON response from ${path} (HTTP ${response.status})`));
+  }
+
+  if (response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'application/problem+json') {
+    const problem = problemSchema.safeParse(payload);
+    if (!problem.success || response.ok || problem.data.status !== response.status) {
+      return err(localError(`Invalid problem response from ${path}`));
+    }
+    return err({ ...problem.data, message: problem.data.detail });
   }
 
   const envelope = looseEnvelopeSchema.safeParse(payload);
   if (!envelope.success) {
-    return err(internal(`Response from ${path} does not match the contract envelope`));
+    return err(localError(`Response from ${path} does not match the contract envelope`));
   }
-  if (!envelope.data.ok) return err(envelope.data.error);
+  if (!response.ok || !envelope.data.ok) {
+    return err(localError(`Response from ${path} is not application/problem+json`));
+  }
 
   const data = outputSchema.safeParse(envelope.data.data);
   if (!data.success) {
-    return err(internal(`Response data from ${path} does not match the contract`));
+    return err(localError(`Response data from ${path} does not match the contract`));
   }
   return ok(data.data);
 };
@@ -246,11 +263,23 @@ export const unwrap = <T>(result: Result<T, AppError>): T => {
   return result.value;
 };
 
+export type ClientError = AppError & Problem;
+
 export class ApiError extends Error {
   readonly appError: AppError;
+  readonly code: AppError['code'];
+  readonly detail: string;
+  readonly requestId: string | undefined;
+  readonly details: unknown;
 
   constructor(appError: AppError) {
-    super(appError.message);
+    const problem = problemSchema.safeParse(appError);
+    const detail = problem.success ? problem.data.detail : appError.message;
+    super(detail);
+    this.code = appError.code;
+    this.detail = detail;
+    this.requestId = problem.success ? problem.data.requestId : undefined;
+    this.details = appError.details;
     this.name = 'ApiError';
     this.appError = appError;
   }

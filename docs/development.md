@@ -159,7 +159,7 @@ Full command set: `health`, `register`, `login`, `account change-password`,
 
 Every command supports `--json` and exits with a code mapped from the error
 taxonomy (`validation`=2, `unauthorized`=3, `forbidden`=4, `not_found`=5,
-`conflict`=6, `tenant_not_found`=7, `internal`=10).
+`conflict`=6, `workspace_not_found`=7, `internal`=10).
 
 Release preparation runs `pnpm run release -- <major|minor|patch>` on a
 `release/vX.Y.Z` branch; it bumps the root and `packages/cli` manifests together
@@ -180,7 +180,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
-  **<!--count:test-files-->123<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->128<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate.
 - **`smoke`** recreates an isolated `taskoid_smoke` database, boots the
   real server (`entry.node.ts`) and drives health → sign-in → todos →
@@ -233,3 +233,13 @@ docker compose -f docker-compose.prod.yml --profile edge up -d --build   # + Cad
 ```
 
 Backup and restore for this target live in [`ops/backup/`](../ops/backup/README.md).
+
+## Taskoid error contract
+
+Taskoid replaces the foundation error envelope with [RFC 9457 problems](errors.md)
+on v1 and legacy app routes; Better Auth's own responses are excluded.
+CLI `--json` prints the same problem, while successes stay `{ok: true, data}`.
+The client exposes `code`, `detail`, `requestId` and optional `details`.
+New Taskoid ids use UUIDv7 in storage; task responses expose lowercase
+`tsk_<26-character Crockford base32>` ids. The contract converts ids, while
+cursors remain opaque and repositories continue to use UUIDs.

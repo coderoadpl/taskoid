@@ -212,6 +212,13 @@ a divergence but a fork of the architecture; it needs an owner decision.
   `scripts/db-generate.test.ts` proves the command generates the workspace schema
   into an isolated directory. No lint, coverage or migration gate is relaxed.
 
+- **Taskoid error contract (D13, US-006).** `scripts/smoke-cli.ts` now parses
+  the shared RFC 9457 problem schema instead of the foundation's nested error
+  envelope, checks unauthorized HTTP status/content type/request id/no-store,
+  and retains every CLI exit-code assertion. The unknown-workspace code is
+  `workspace_not_found`. No gate, coverage floor or probe is relaxed;
+  `docs/foundation/` stays unchanged.
+
 ## Pulling upstream fixes
 
 1. Fetch upstream and pick the target commit `<upstream>`.

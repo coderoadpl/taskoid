@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
+import { envelopeSchema, taskCreateOutputSchema } from '@taskoid/contract';
+
 const DEMO_EMAIL = 'demo@taskoid.test';
 const DEMO_PASSWORD = 'demo-taskoid-1234';
 // Seeded for the acme tenant (adapters/db/seed.ts); localhost resolves to acme.
@@ -30,7 +32,7 @@ test('login lands on the tenant ledger with seeded todos', async ({ page }) => {
   await expect(page.getByTestId('build-stamp')).toHaveText(/^v\d+\.\d+\.\d+/);
 });
 
-test('adding a todo shows it in the list without a reload', async ({ page }) => {
+test('adding a todo and a public-id task persists both in the UI', async ({ page }) => {
   await signIn(page, DEMO_PASSWORD);
   await expect(page.getByText(SEEDED_TODO)).toBeVisible();
 
@@ -39,6 +41,21 @@ test('adding a todo shows it in the list without a reload', async ({ page }) => 
   await page.getByRole('button', { name: /add/i }).click();
 
   await expect(page.getByText(title)).toBeVisible();
+
+  await page.goto('/app/tasks');
+  await expect(page.getByRole('heading', { name: 'Tasks', exact: true })).toBeVisible();
+  const taskTitle = `public-id task ${Date.now()}`;
+  await page.getByLabel('New task title').fill(taskTitle);
+  const created = page.waitForResponse((response) => response.url().endsWith('/api/v1/tasks') && response.request().method() === 'POST');
+  await page.getByRole('button', { name: 'add', exact: true }).click();
+  const response = await created;
+  expect(response.status()).toBe(200);
+  const body = envelopeSchema(taskCreateOutputSchema).parse(await response.json());
+  expect(body.ok).toBe(true);
+  if (body.ok) expect(body.data.task.id).toMatch(/^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/);
+  await expect(page.getByText(taskTitle, { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(taskTitle, { exact: true })).toBeVisible();
 });
 
 test('a wrong password surfaces an error', async ({ page }) => {

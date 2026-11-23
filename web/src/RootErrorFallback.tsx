@@ -7,27 +7,41 @@ import { activeTraceId } from './observability.js';
 const headingFor = (error: unknown): string => {
   if (!(error instanceof ApiError)) return 'Something went wrong';
   switch (error.appError.code) {
+    case 'auth_required':
     case 'unauthorized':
       return 'Your session has ended';
+    case 'insufficient_scope':
     case 'forbidden':
       return 'You do not have access';
     case 'not_found':
       return 'Nothing here';
-    case 'tenant_not_found':
-      return 'Unknown tenant';
+    case 'workspace_not_found':
+      return 'Unknown workspace';
+    case 'payload_too_large':
+    case 'idempotency_key_reused':
     case 'validation':
       return 'That request was invalid';
+    case 'idempotency_in_progress':
+    case 'precondition_failed':
+    case 'cursor_expired':
     case 'conflict':
       return 'A conflicting change happened';
+    case 'rate_limited':
     case 'unavailable':
       return 'The service is temporarily unavailable';
+    case 'proposal_required':
+      return 'A proposal is required';
+    case 'sensitive_content_rejected':
+      return 'Sensitive content was rejected';
+    case 'quota_exceeded':
+      return 'The workspace quota was exceeded';
     case 'internal':
       return 'Something went wrong';
   }
 };
 
 const detailFor = (error: unknown): string =>
-  error instanceof ApiError ? error.appError.message : 'An unexpected error interrupted the page.';
+  error instanceof ApiError ? error.detail : 'An unexpected error interrupted the page.';
 
 interface RootErrorFallbackProps {
   error: unknown;

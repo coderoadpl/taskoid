@@ -611,7 +611,7 @@ One use-case layer serves REST, CLI and MCP; plugins and hooks are thin adapters
 | `insufficient_scope` | 403 | 4 | Token lacks a scope; `details.required` |
 | `proposal_required` | 403 | 11 | Agent must submit a Plan; `details.hint` |
 | `not_found` | 404 | 5 | Also used for resources outside the token's allow-list |
-| `workspace_not_found` | 404 | 7 | Foundation's `tenant_not_found` renamed |
+| `workspace_not_found` | 404 | 7 | Unknown workspace (renamed foundation code) |
 | `conflict` | 409 | 6 | Natural-key or state conflict (`details.reason`, e.g. `open_subtasks`) |
 | `idempotency_in_progress` | 409 | 6 | Retry later |
 | `precondition_failed` | 412 | 6 | Stale `If-Match` |

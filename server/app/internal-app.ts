@@ -1,5 +1,9 @@
 import { Hono } from 'hono';
 
+import { err, internal, notFound, validation } from '@taskoid/domain';
+
+import { requestContext, respond } from './respond.js';
+
 import { runBackfillBatch, type BackfillPort, type TenantDomainRepository } from '#core/index.js';
 
 /**
@@ -24,11 +28,16 @@ export const buildInternalApp = (deps: {
 }) => {
   const app = new Hono();
 
+  app.use('*', async (c, next) => {
+    c.header('X-Request-Id', requestContext(c.req.raw).requestId);
+    await next();
+  });
+
   app.get('/internal/domain-check', async (c) => {
     const domain = c.req.query('domain')?.trim().toLowerCase();
-    if (!domain) return c.text('missing domain', 400);
+    if (!domain) return respond(c.req.raw, err(validation('Missing domain')));
     const match = await deps.tenantDomains.findByDomain(domain);
-    return match ? c.text('ok', 200) : c.text('unknown domain', 404);
+    return match ? c.text('ok', 200) : respond(c.req.raw, err(notFound('Unknown domain')));
   });
 
   app.post('/internal/backfills/:name', async (c) => {
@@ -36,11 +45,11 @@ export const buildInternalApp = (deps: {
       backfills: deps.backfills,
     });
     if (result.ok) return c.json(result.value, 200);
-    return c.json(
-      { error: result.error.code, message: result.error.message },
-      result.error.code === 'not_found' ? 404 : 500,
-    );
+    return respond(c.req.raw, result);
   });
+
+  app.onError((_error, c) => respond(c.req.raw, err(internal())));
+  app.notFound((c) => respond(c.req.raw, err(notFound())));
 
   return app;
 };

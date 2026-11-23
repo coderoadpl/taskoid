@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { EXIT_CODE_BY_ERROR_CODE } from '@taskoid/contract';
+import { EXIT_CODE_BY_ERROR_CODE, toProblem } from '@taskoid/contract';
 import { ERROR_CODES, appError, err, ok } from '@taskoid/domain';
 
 import { emit } from './output.js';
@@ -40,10 +40,7 @@ describe('emit', () => {
       expect(log).toHaveBeenCalledTimes(1);
       expect(error).not.toHaveBeenCalled();
       const [line] = log.mock.calls[0] ?? [];
-      expect(JSON.parse(String(line))).toEqual({
-        ok: false,
-        error: { code: 'not_found', message: 'nope' },
-      });
+      expect(JSON.parse(String(line))).toEqual(toProblem(appError('not_found', 'nope'), { instance: 'urn:taskoid:cli', requestId: expect.any(String) }));
     });
 
     it('does not call the human formatter in JSON mode', () => {

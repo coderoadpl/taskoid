@@ -86,10 +86,12 @@ The 12-step chain (checklist order): domain -> contract (`core/contract/routes.t
 
 ### Errors, exit codes
 
-- `ERROR_CODES` (closed union, `core/domain/errors.ts`): `unauthorized`, `forbidden`, `not_found`, `validation`, `conflict`, `tenant_not_found`, `unavailable`, `internal`. Envelope `{ok:true,data}|{ok:false,error:{code,message,details?}}`.
-- HTTP status (`HTTP_STATUS_BY_ERROR_CODE`, exhaustive `Record`): unauthorized 401, forbidden 403, not_found 404, validation 400, conflict 409, tenant_not_found 404, unavailable 503, internal 500.
-- CLI exit codes (`EXIT_CODE_BY_ERROR_CODE`): validation 2, unauthorized 3, forbidden 4, not_found 5, conflict 6, tenant_not_found 7, unavailable 8, internal 10 (0 success). Adding an error code requires both maps (compile-forced) and, per versioning rules, teaching clients before the server emits it. Note: the older docs line in `docs/architecture.md` section Errors and `demo/README.md` omit `unavailable`=8 (health readiness down = 503/exit 8, shown in the Health section); the code is authoritative.
-- Revoked staff and strangers both get `tenant_not_found` (deliberate existence-hiding, backlog residual). `AppError.message` is user-facing, `details` drives field errors. Expected domain errors are not captured by Sentry; only the unhandled/`internal` path is.
+- `ERROR_CODES` (closed union, `core/domain/errors.ts`): `unauthorized`, `forbidden`, `not_found`, `validation`, `conflict`, the unknown-tenant code, `unavailable`, `internal`. Envelope `{ok:true,data}|{ok:false,error:{code,message,details?}}`.
+- HTTP status (`HTTP_STATUS_BY_ERROR_CODE`, exhaustive `Record`): unauthorized 401, forbidden 403, not_found 404, validation 400, conflict 409, unknown-tenant 404, unavailable 503, internal 500.
+- CLI exit codes (`EXIT_CODE_BY_ERROR_CODE`): validation 2, unauthorized 3, forbidden 4, not_found 5, conflict 6, unknown-tenant 7, unavailable 8, internal 10 (0 success). Adding an error code requires both maps (compile-forced) and, per versioning rules, teaching clients before the server emits it. Note: the older docs line in `docs/architecture.md` section Errors and `demo/README.md` omit `unavailable`=8 (health readiness down = 503/exit 8, shown in the Health section); the code is authoritative.
+- Revoked staff and strangers both get the unknown-tenant code (deliberate existence-hiding, backlog residual). `AppError.message` is user-facing, `details` drives field errors. Expected domain errors are not captured by Sentry; only the unhandled/`internal` path is.
+
+Taskoid M1 supersedes this upstream snapshot with [ADR-0013](../decisions/0013-rfc-9457-problem-details.md): the unknown-tenant code is now `workspace_not_found`, the closed taxonomy has 19 codes, and the wire error is an RFC 9457 problem. See the [Taskoid error catalogue](../errors.md).
 
 ### Pagination, idempotency, concurrency
 

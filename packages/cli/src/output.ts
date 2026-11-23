@@ -1,4 +1,4 @@
-import { EXIT_CODE_BY_ERROR_CODE } from '@taskoid/contract';
+import { EXIT_CODE_BY_ERROR_CODE, problemSchema, toProblem } from '@taskoid/contract';
 import type { AppError, Result } from '@taskoid/domain';
 
 /**
@@ -13,9 +13,12 @@ export const emit = <T>(
   human: (value: T) => string,
 ): void => {
   if (json) {
+    const problem = result.ok ? undefined : problemSchema.safeParse(result.error);
     const envelope = result.ok
       ? { ok: true, data: result.value }
-      : { ok: false, error: result.error };
+      : problem?.success
+        ? problem.data
+        : toProblem(result.error, { instance: 'urn:taskoid:cli', requestId: crypto.randomUUID() });
     console.log(JSON.stringify(envelope, null, 2));
   } else if (result.ok) {
     console.log(human(result.value));

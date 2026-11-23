@@ -136,7 +136,7 @@ export const ResetPasswordPage = () => {
 
   const formError = resetPassword.isError
     ? resetPassword.error instanceof ApiError
-      ? resetPassword.error.appError.message
+      ? resetPassword.error.detail
       : resetPassword.error.message
     : null;
 

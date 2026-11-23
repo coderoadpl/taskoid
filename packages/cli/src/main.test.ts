@@ -1,3 +1,4 @@
+import { toProblem } from '@taskoid/contract';
 import {
   afterAll,
   afterEach,
@@ -475,13 +476,13 @@ describe('task commands', () => {
 
     await run('task', 'add', 'Denied', '--json');
 
-    expect(soleJson()).toEqual({ ok: false, error: { code: 'forbidden', message: 'Task access denied' } });
+    expect(soleJson()).toEqual(toProblem({ code: 'forbidden', message: 'Task access denied' }, { instance: 'urn:taskoid:cli', requestId: expect.any(String) }));
     expect(process.exitCode).toBe(4);
   });
 
   it('rejects a blank task without calling the API', async () => {
     await run('task', 'add', '   ', '--json');
-    expect(soleJson()).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
     expect(h.api.addTask).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(2);
   });
@@ -502,7 +503,7 @@ describe('task commands', () => {
 
   it.each(['0', '201', 'two'])('rejects --limit %s without calling the API', async (limit) => {
     await run('task', 'list', '--limit', limit, '--json');
-    expect(soleJson()).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
     expect(h.api.listTasks).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(2);
   });
@@ -611,10 +612,7 @@ describe('card commands', () => {
       toColumn: 'done',
       toIndex: Number.MAX_SAFE_INTEGER,
     });
-    expect(soleJson()).toMatchObject({
-      ok: false,
-      error: { code: 'validation', details: { rule: 'done-only-from-review' } },
-    });
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', details: { rule: 'done-only-from-review' } });
     expect(process.exitCode).toBe(2);
   });
 
@@ -639,7 +637,7 @@ describe('card commands', () => {
   it('rejects an unknown --board locally (validation, exit 2) without calling the API', async () => {
     await run('--json', 'card', 'add', '--board', 'nope', 'ship', 'it');
     expect(h.api.addCard).not.toHaveBeenCalled();
-    expect(soleJson()).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
     expect(process.exitCode).toBe(2);
   });
 
@@ -682,7 +680,7 @@ describe('card commands', () => {
     await run('--json', 'card', 'move', 'card-1234abcd', '--to', 'doing', '--index', 'abc');
 
     expect(h.api.moveCard).not.toHaveBeenCalled();
-    expect(soleJson()).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
     expect(process.exitCode).toBe(2);
   });
 
@@ -691,7 +689,7 @@ describe('card commands', () => {
 
     await run('--json', 'card', 'list');
 
-    expect(soleJson()).toMatchObject({ ok: false, error: { code: 'unauthorized' } });
+    expect(soleJson()).toMatchObject({ ok: false, code: 'unauthorized' });
     expect(process.exitCode).toBe(3);
   });
 });
@@ -784,10 +782,7 @@ describe('--json envelope', () => {
 
     await run('--json', 'whoami');
 
-    expect(soleJson()).toEqual({
-      ok: false,
-      error: { code: 'unauthorized', message: 'Login required' },
-    });
+    expect(soleJson()).toEqual(toProblem({ code: 'unauthorized', message: 'Login required' }, { instance: 'urn:taskoid:cli', requestId: expect.any(String) }));
   });
 });
 
@@ -800,13 +795,8 @@ describe('fatal config protocol', () => {
     await run('--json', 'health');
 
     expect(h.api.health).not.toHaveBeenCalled();
-    expect(soleJson()).toMatchObject({
-      ok: false,
-      error: {
-        code: 'internal',
-        message: 'taskoid: invalid ~/.config/taskoid/config.json: malformed JSON',
-      },
-    });
+    expect(soleJson()).toMatchObject({ ok: false, code: 'internal',
+        detail: 'taskoid: invalid ~/.config/taskoid/config.json: malformed JSON', });
     expect(errorSpy).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(10);
   });
@@ -872,7 +862,7 @@ describe('auth commands persist the session token', () => {
 
     await run('--json', 'login', '--email', 'demo@x', '--password', 'pw');
 
-    expect(soleJson()).toMatchObject({ ok: false, error: { code: 'internal' } });
+    expect(soleJson()).toMatchObject({ ok: false, code: 'internal' });
     expect(h.saved).toHaveLength(0);
     expect(process.exitCode).toBe(10);
   });
@@ -963,7 +953,7 @@ describe('auth commands persist the session token', () => {
     await run('--json', 'logout');
 
     expect(h.auth.signOut).toHaveBeenCalledTimes(1);
-    expect(soleJson()).toMatchObject({ ok: false, error: { code: 'internal' } });
+    expect(soleJson()).toMatchObject({ ok: false, code: 'internal' });
     expect(h.saved).toEqual([
       singleProfile('http://localhost:46317', null, 'acme'),
     ]);
@@ -1009,7 +999,7 @@ describe('account change-password', () => {
       'changed-pass-1234',
     );
 
-    expect(soleJson()).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
     expect(process.exitCode).toBe(2);
   });
 });
@@ -1019,7 +1009,7 @@ describe('CLI boundary validation', () => {
     await run('--json', 'login', '--email', '', '--password', 'pw');
 
     expect(h.auth.signIn).not.toHaveBeenCalled();
-    expect(soleJson()).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
     expect(process.exitCode).toBe(2);
   });
 });
@@ -1029,14 +1019,14 @@ describe('Commander parse-failure protocol', () => {
     await run('--json', 'login');
 
     expect(h.auth.signIn).not.toHaveBeenCalled();
-    expect(soleJson()).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
     expect(process.exitCode).toBe(2);
   });
 
   it('emits one validation envelope (exit 2) for an unknown subcommand in --json mode', async () => {
     await run('--json', 'bogus-command');
 
-    expect(soleJson()).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
     expect(process.exitCode).toBe(2);
   });
 
@@ -1056,7 +1046,7 @@ describe('global option validation', () => {
     await run('--json', '--api-url', 'not a url', 'health');
 
     expect(h.api.health).not.toHaveBeenCalled();
-    expect(soleJson()).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
     expect(process.exitCode).toBe(2);
   });
 
@@ -1064,7 +1054,7 @@ describe('global option validation', () => {
     await run('--json', '--tenant', 'Not A Slug', 'health');
 
     expect(h.api.health).not.toHaveBeenCalled();
-    expect(soleJson()).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
     expect(process.exitCode).toBe(2);
   });
 });
@@ -1088,7 +1078,7 @@ describe('tenant switch', () => {
 
     await run('--json', 'tenant', 'switch', 'ghost');
 
-    expect(soleJson()).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(soleJson()).toMatchObject({ ok: false, code: 'not_found' });
     expect(h.saved).toHaveLength(0);
     expect(process.exitCode).toBe(5);
   });
@@ -1098,7 +1088,7 @@ describe('tenant switch', () => {
 
     await run('--json', 'tenant', 'switch', 'acme');
 
-    expect(soleJson()).toMatchObject({ ok: false, error: { code: 'unauthorized' } });
+    expect(soleJson()).toMatchObject({ ok: false, code: 'unauthorized' });
     expect(h.saved).toHaveLength(0);
     expect(process.exitCode).toBe(3);
   });
@@ -1241,7 +1231,7 @@ describe('public surface (no session)', () => {
     await run('--json', 'public', 'profile', 'Not A Slug');
 
     expect(h.api.publicTenantDiscovery).not.toHaveBeenCalled();
-    expect(soleJson()).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
     expect(process.exitCode).toBe(2);
   });
 
@@ -1251,7 +1241,29 @@ describe('public surface (no session)', () => {
     await run('--json', 'public', 'profile', 'ghost');
 
     expect(h.api.publicTenantProfile).not.toHaveBeenCalled();
-    expect(soleJson()).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(soleJson()).toMatchObject({ ok: false, code: 'not_found' });
     expect(process.exitCode).toBe(5);
+  });
+});
+
+
+describe('CLI problem JSON goldens', () => {
+  it.each([
+    { code: 'validation', status: 400, exit: 2 },
+    { code: 'unauthorized', status: 401, exit: 3 },
+    { code: 'not_found', status: 404, exit: 5 },
+  ] as const)('preserves the $code problem and exits $exit', async ({ code, status, exit }) => {
+    const problem = {
+      type: `https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#${code}`,
+      title: code.replaceAll('_', ' '), status, detail: 'Server detail', instance: '/api/me',
+      ok: false as const, code, requestId: 'server-request-123', retryable: false,
+      details: { fields: ['title'] },
+    };
+    h.api.me.mockResolvedValue(err({ ...problem, message: problem.detail }));
+    await run('--json', 'whoami');
+    expect(logSpy).toHaveBeenCalledExactlyOnceWith(JSON.stringify(problem, null, 2));
+    expect(soleJson()).toEqual(problem);
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(exit);
   });
 });

@@ -2,7 +2,7 @@ import {
   err,
   forbidden,
   ok,
-  tenantNotFound,
+  workspaceNotFound,
   unauthorized,
   type AppError,
   type Identity,
@@ -38,7 +38,7 @@ export interface ResolveIdentityDeps {
 }
 
 const stripPort = (host: string): string => host.split(':')[0] ?? host;
-const tenantNotFoundMessage = (slug: string): string =>
+const workspaceNotFoundMessage = (slug: string): string =>
   `No tenant "${slug}" or you do not have access to it`;
 
 /**
@@ -86,7 +86,7 @@ export const resolveIdentity = async (
   if (!staffGrant && !member) {
     return tenant.value.source === 'custom-domain'
       ? err(forbidden('You do not have access to this tenant'))
-      : err(tenantNotFound(tenantNotFoundMessage(tenant.value.tenant.slug)));
+      : err(workspaceNotFound(workspaceNotFoundMessage(tenant.value.tenant.slug)));
   }
 
   return ok({
@@ -110,14 +110,14 @@ const resolveTenant = async (
   const customDomain = await deps.tenantDomains.findByDomain(host);
   if (customDomain) {
     const tenant = await deps.tenants.findById(customDomain.tenantId);
-    return tenant ? ok({ tenant, source: 'custom-domain' }) : err(tenantNotFound('Tenant domain is not attached'));
+    return tenant ? ok({ tenant, source: 'custom-domain' }) : err(workspaceNotFound('Tenant domain is not attached'));
   }
 
   const slug = subdomainOf(host, deps.baseDomain) ?? request.tenantHeader?.toLowerCase() ?? null;
   if (!slug) return ok(null);
 
   const tenant = await deps.tenants.findBySlug(slug);
-  return tenant ? ok({ tenant, source: 'slug' }) : err(tenantNotFound(tenantNotFoundMessage(slug)));
+  return tenant ? ok({ tenant, source: 'slug' }) : err(workspaceNotFound(workspaceNotFoundMessage(slug)));
 };
 
 const subdomainOf = (host: string, baseDomain: string): string | null => {

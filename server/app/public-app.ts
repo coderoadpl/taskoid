@@ -35,10 +35,10 @@ export const registerPublicRoutes = <E extends Env>(
 
   app.get(PUBLIC_API_ROUTES.tenantDiscovery.path, async (c: Context) => {
     const slug = canonicalSlugSchema.safeParse(c.req.param('slug'));
-    if (!slug.success) return respond(err(validation('Invalid tenant slug', slug.error.flatten())));
+    if (!slug.success) return respond(c.req.raw, err(validation('Invalid tenant slug', slug.error.flatten())));
     const result = await getPublicTenantProfile({ slug: slug.data }, deps);
-    if (!result.ok) return respond(result);
-    return respond(
+    if (!result.ok) return respond(c.req.raw, result);
+    return respond(c.req.raw,
       ok({ slug: result.value.slug, contentVersion: result.value.contentVersion }),
       publicCacheControl('discovery'),
     );
@@ -46,16 +46,16 @@ export const registerPublicRoutes = <E extends Env>(
 
   app.get(PUBLIC_API_ROUTES.tenantProfile.path, async (c: Context) => {
     const slug = canonicalSlugSchema.safeParse(c.req.param('slug'));
-    if (!slug.success) return respond(err(validation('Invalid tenant slug', slug.error.flatten())));
+    if (!slug.success) return respond(c.req.raw, err(validation('Invalid tenant slug', slug.error.flatten())));
     // The path version is a CACHE KEY, not a content selector: the server always
     // returns current content and echoes the current version, so a consumer that
     // requested a stale key sees the bust in the body. Its format is validated
     // only, so a junk key is a 400 (uncached) rather than a cached garbage entry.
     const version = publicVersionSchema.safeParse(c.req.param('version'));
     if (!version.success) {
-      return respond(err(validation('Invalid content version', version.error.flatten())));
+      return respond(c.req.raw, err(validation('Invalid content version', version.error.flatten())));
     }
     const result = await getPublicTenantProfile({ slug: slug.data }, deps);
-    return respond(result, result.ok ? publicCacheControl('profile') : 'no-store');
+    return respond(c.req.raw, result, result.ok ? publicCacheControl('profile') : 'no-store');
   });
 };

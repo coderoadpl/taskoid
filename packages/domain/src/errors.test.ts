@@ -6,7 +6,7 @@ import {
   forbidden,
   internal,
   notFound,
-  tenantNotFound,
+  workspaceNotFound,
   unauthorized,
   unavailable,
   validation,
@@ -59,9 +59,9 @@ describe('error constructors', () => {
     });
   });
 
-  it('tenantNotFound uses default and custom messages', () => {
-    expect(tenantNotFound()).toEqual({ code: 'tenant_not_found', message: 'Unknown tenant' });
-    expect(tenantNotFound('gone')).toEqual({ code: 'tenant_not_found', message: 'gone' });
+  it('workspaceNotFound uses default and custom messages', () => {
+    expect(workspaceNotFound()).toEqual({ code: 'workspace_not_found', message: 'Unknown workspace' });
+    expect(workspaceNotFound('gone')).toEqual({ code: 'workspace_not_found', message: 'gone' });
   });
 
   it('internal uses default and custom messages', () => {
@@ -82,9 +82,20 @@ describe('ERROR_CODES taxonomy', () => {
     not_found: notFound,
     validation: () => validation('x'),
     conflict: () => appError('conflict', 'x'),
-    tenant_not_found: tenantNotFound,
+    workspace_not_found: workspaceNotFound,
     unavailable,
     internal,
+    auth_required: () => appError('auth_required', 'x'),
+    insufficient_scope: () => appError('insufficient_scope', 'x'),
+    proposal_required: () => appError('proposal_required', 'x'),
+    idempotency_in_progress: () => appError('idempotency_in_progress', 'x'),
+    precondition_failed: () => appError('precondition_failed', 'x'),
+    cursor_expired: () => appError('cursor_expired', 'x'),
+    payload_too_large: () => appError('payload_too_large', 'x'),
+    idempotency_key_reused: () => appError('idempotency_key_reused', 'x'),
+    sensitive_content_rejected: () => appError('sensitive_content_rejected', 'x'),
+    quota_exceeded: () => appError('quota_exceeded', 'x'),
+    rate_limited: () => appError('rate_limited', 'x'),
   };
 
   it('has every code covered by a constructor that produces the matching code', () => {

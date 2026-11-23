@@ -95,7 +95,7 @@ export const ForgotPasswordPage = () => {
         {requestReset.isError ? (
           <Alert sx={{ mt: '0.6rem' }}>
             {requestReset.error instanceof ApiError
-              ? requestReset.error.appError.message
+              ? requestReset.error.detail
               : requestReset.error.message}
           </Alert>
         ) : null}

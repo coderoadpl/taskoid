@@ -185,7 +185,7 @@ describe('resolveIdentity', () => {
     expect(result).toMatchObject({
       ok: false,
       error: {
-        code: 'tenant_not_found',
+        code: 'workspace_not_found',
         message: 'No tenant "globex" or you do not have access to it',
       },
     });
@@ -206,7 +206,7 @@ describe('resolveIdentity', () => {
     );
     expect(result).toMatchObject({
       ok: false,
-      error: { code: 'tenant_not_found', message: 'Tenant domain is not attached' },
+      error: { code: 'workspace_not_found', message: 'Tenant domain is not attached' },
     });
   });
 
@@ -219,7 +219,7 @@ describe('resolveIdentity', () => {
     expect(result).toMatchObject({ ok: true, value: { tenantId: null } });
   });
 
-  it('uses the same tenant_not_found message for unknown and inaccessible slug tenants', async () => {
+  it('uses the same workspace_not_found message for unknown and inaccessible slug tenants', async () => {
     const absent = await resolveIdentity(
       user,
       { host: 'acme.localhost', tenantHeader: null },
@@ -234,7 +234,7 @@ describe('resolveIdentity', () => {
     expect(absent).toMatchObject({
       ok: false,
       error: {
-        code: 'tenant_not_found',
+        code: 'workspace_not_found',
         message: 'No tenant "acme" or you do not have access to it',
       },
     });

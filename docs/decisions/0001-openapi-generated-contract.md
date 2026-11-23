@@ -70,3 +70,8 @@ truth and adds a published artifact that other toolchains can read.
 | M1 (US-020) | `check` regenerates the document and fails when it differs from the committed `openapi.json`, with a config-regression probe that plants a stale document; contract tests run every registry route against the document (FR-50, NFR-14). |
 | M3 | `/llms.txt` and `taskoid schema <command>` read the same document (US-091). |
 | M6 (US-064) | The Swift package `TaskoidAPI` is generated from the committed file in the Apple build. |
+
+US-006 supplies the shared `problemSchema` and the exhaustive HTTP, CLI and
+retryability maps in `packages/contract`. The M1 registry error sweep already
+checks real app responses against that schema; generating and publishing
+OpenAPI remains US-020, not part of the error-shape migration.

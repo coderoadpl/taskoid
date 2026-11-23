@@ -46,7 +46,7 @@ export const AppLayout = () => {
   if (me.isPending || unauthorized) return <BrandSplash host={window.location.hostname} />;
 
   const noTenantHere =
-    code === 'forbidden' || code === 'tenant_not_found' || (me.data && !me.data.tenant);
+    code === 'forbidden' || code === 'workspace_not_found' || (me.data && !me.data.tenant);
   if (noTenantHere) return <Onboarding account={me.data ?? null} />;
 
   if (me.isError || !me.data) {

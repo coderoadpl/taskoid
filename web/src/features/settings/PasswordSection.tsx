@@ -21,7 +21,7 @@ import { passwordSchema } from '@taskoid/domain';
 import { actions } from '../../api.js';
 
 const errorText = (error: unknown): string =>
-  error instanceof ApiError ? error.appError.message : error instanceof Error ? error.message : 'Something went wrong';
+  error instanceof ApiError ? error.detail : error instanceof Error ? error.message : 'Something went wrong';
 
 export const PasswordSection = () => {
   const [currentPassword, setCurrentPassword] = useState('');

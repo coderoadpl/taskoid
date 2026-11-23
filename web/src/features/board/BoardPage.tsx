@@ -32,7 +32,7 @@ export const BoardPage = () => {
   const errorCode = cards.error instanceof ApiError ? cards.error.appError.code : null;
   const unauthorized = errorCode === 'unauthorized';
   // No tenant resolved (apex host): the app shell at "/app" owns tenant selection.
-  const tenantless = errorCode === 'tenant_not_found';
+  const tenantless = errorCode === 'workspace_not_found';
 
   useEffect(() => {
     if (unauthorized) void navigate({ to: '/login' });

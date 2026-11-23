@@ -1,3 +1,4 @@
+import { toProblem } from '@taskoid/contract';
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -127,7 +128,7 @@ describe('DomainsPage', () => {
         HttpResponse.json(listBody([{ ...pendingDomain, verified: true }])),
       ),
       http.post('/api/domains', () =>
-        HttpResponse.json({ ok: false, error: { code: 'conflict', message: 'already attached' } }, { status: 409 }),
+        HttpResponse.json(toProblem({ code: 'conflict', message: 'already attached' }, { instance: '/api/test', requestId: 'test-request' }), { ...{ status: 409 }, headers: { 'content-type': 'application/problem+json' } }),
       ),
     );
 

@@ -139,8 +139,8 @@ describe('public tenant profile group', () => {
     const body = looseEnvelopeSchema.parse(await res.json());
     expect(body.ok).toBe(false);
     if (!body.ok) {
-      expect(body.error.code).toBe('not_found');
-      expect(body.error.message).not.toContain('ghost');
+      expect(body.code).toBe('not_found');
+      expect(body.detail).not.toContain('ghost');
     }
   });
 

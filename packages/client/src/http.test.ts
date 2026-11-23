@@ -1,19 +1,21 @@
 import { describe, expect, it } from 'vitest';
 
-import type { AppError, Result } from '@taskoid/domain';
+import { encodePublicId, type AppError, type Result } from '@taskoid/domain';
+
+import { toProblem } from '@taskoid/contract';
 
 import { ApiError, createApiClient, unwrap } from './http.js';
 import { collectPages } from './pages.js';
 
-const jsonResponse = (body: unknown, status = 200): Response =>
+const jsonResponse = (body: unknown, status = 200, contentType = 'application/json'): Response =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': contentType },
   });
 
 describe('createApiClient', () => {
   it('sends task creates and lists through the shared contract', async () => {
-    const task = { id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', tenantId: 't1', title: 'First task', createdBy: 'u1', createdAt: '2026-07-03T00:00:00.000Z' };
+    const task = { id: encodePublicId('tsk', '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01'), tenantId: 't1', title: 'First task', createdBy: 'u1', createdAt: '2026-07-03T00:00:00.000Z' };
     const signal = new AbortController().signal;
     const urls: string[] = [];
     const client = createApiClient({ baseUrl: '', fetchImpl: async (url, init) => {
@@ -34,7 +36,7 @@ describe('createApiClient', () => {
 
   it('iterates every task page through collectPages', async () => {
     const make = (n: number) => ({
-      id: `3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a0${n}`,
+      id: encodePublicId('tsk', `3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a0${n}`),
       tenantId: 't1',
       title: `Task ${n}`,
       createdBy: 'u1',
@@ -71,12 +73,12 @@ describe('createApiClient', () => {
 
   it('returns the contract AppError from a non-2xx envelope', async () => {
     const fetchImpl: typeof fetch = async () =>
-      jsonResponse({ ok: false, error: { code: 'unauthorized', message: 'Login required' } }, 401);
+      jsonResponse(toProblem({ code: 'unauthorized', message: 'Login required' }, { instance: '/api/me', requestId: 'request-1' }), 401, 'application/problem+json');
     const client = createApiClient({ baseUrl: '', fetchImpl });
 
     await expect(client.me()).resolves.toEqual({
       ok: false,
-      error: { code: 'unauthorized', message: 'Login required' },
+      error: { ...toProblem({ code: 'unauthorized', message: 'Login required' }, { instance: '/api/me', requestId: 'request-1' }), message: 'Login required' },
     });
   });
 
@@ -129,7 +131,7 @@ describe('createApiClient', () => {
   it('exportMember reads the member id from the query string', async () => {
     const fetchImpl: typeof fetch = async (input) => {
       expect(input).toBe('/api/members/export?id=m1');
-      return jsonResponse({ ok: false, error: { code: 'not_found', message: 'gone' } }, 404);
+      return jsonResponse(toProblem({ code: 'not_found', message: 'gone' }, { instance: '/api/members/export', requestId: 'request-2' }), 404, 'application/problem+json');
     };
     const client = createApiClient({ baseUrl: '', fetchImpl });
     await expect(client.exportMember('m1')).resolves.toMatchObject({
@@ -301,5 +303,38 @@ describe('unwrap', () => {
 
       throw error;
     }
+  });
+});
+
+
+describe('typed problem transport', () => {
+  const problem = toProblem({ code: 'validation', message: 'Title is invalid', details: { fields: ['title'] } }, {
+    instance: '/api/v1/tasks', requestId: 'server-request-42',
+  });
+
+  it('preserves code, detail, requestId and details in results and query errors', async () => {
+    const client = createApiClient({ baseUrl: '', fetchImpl: async () => jsonResponse(problem, 400, 'Application/Problem+JSON; charset=utf-8') });
+    const result = await client.addTask({ title: 'bad' });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toEqual({ ...problem, message: problem.detail });
+    const error = new ApiError(result.error);
+    expect(error.code).toBe('validation');
+    expect(error.detail).toBe('Title is invalid');
+    expect(error.message).toBe(problem.detail);
+    expect(error.requestId).toBe(problem.requestId);
+    expect(error.details).toEqual(problem.details);
+    expect(() => unwrap(result)).toThrow('Title is invalid');
+  });
+
+  it.each([
+    { payload: { ...problem, code: 'unknown' }, status: 400, type: 'application/problem+json' },
+    { payload: problem, status: 200, type: 'application/problem+json' },
+    { payload: problem, status: 500, type: 'application/problem+json' },
+    { payload: problem, status: 400, type: 'application/json' },
+    { payload: { ok: true, data: {} }, status: 400, type: 'application/json' },
+  ])('rejects a malformed or mislabeled problem %#', async ({ payload, status, type }) => {
+    const client = createApiClient({ baseUrl: '', fetchImpl: async () => jsonResponse(payload, status, type) });
+    expect(await client.me()).toMatchObject({ ok: false, error: { code: 'internal', requestId: expect.any(String) } });
   });
 });
