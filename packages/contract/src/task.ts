@@ -10,7 +10,7 @@ export const taskIdSchema = z.string().regex(/^tsk_[0-7][0-9abcdefghjkmnpqrstvwx
 const actorIdSchema = z.string().regex(/^act_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/);
 export const taskIdInputSchema = taskIdSchema.transform((id) => decodePublicId('tsk', id)).pipe(z.uuid());
 export const taskCreateInputSchema = newTaskSchema.extend({
-  title: newTaskSchema.shape.title.meta({ description: 'Leading and trailing whitespace is trimmed before validating the 1–500 UTF-16 code-unit length required by v1 clients. JSON Schema length constraints describe the normalized value; supplementary characters consume two code units.', pattern: '\\S' }),
+  title: newTaskSchema.shape.title.meta({ description: 'Leading and trailing whitespace is trimmed before validating the 1–500 UTF-16 code-unit length required by v1 clients. JSON Schema length constraints describe the normalized value, not the raw input; supplementary characters consume two code units.', pattern: '\\S' }),
   projectId: projectIdSchema.optional(), statusId: statusIdSchema.optional(), sectionId: sectionIdSchema.nullable().default(null),
   labelIds: z.array(labelIdSchema).max(100).refine((ids) => new Set(ids).size === ids.length, 'Duplicate labels').default([]), assigneeActorId: actorIdSchema.nullable().default(null),
 });

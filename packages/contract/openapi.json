@@ -12102,7 +12102,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 500,
-            "description": "Leading and trailing whitespace is trimmed before validating the 1–500 UTF-16 code-unit length required by v1 clients. JSON Schema length constraints describe the normalized value; supplementary characters consume two code units.",
+            "description": "Leading and trailing whitespace is trimmed before validating the 1–500 UTF-16 code-unit length required by v1 clients. JSON Schema length constraints describe the normalized value, not the raw input; supplementary characters consume two code units.",
             "pattern": "\\S"
           },
           "description": {
