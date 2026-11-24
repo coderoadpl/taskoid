@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { generateKeyBetween, rankSchema } from './rank.js';
 
 it('a generated key sorts strictly between its anchors and is never equal to either', () => {
+  const failures: { seed: number; insertion: number; before: string | null; after: string | null; key: string }[] = [];
   for (let seed = 1; seed <= 24; seed++) {
     let random = seed;
     const keys: string[] = [];
@@ -11,13 +12,13 @@ it('a generated key sorts strictly between its anchors and is never equal to eit
       const before = keys[index - 1] ?? null;
       const after = keys[index] ?? null;
       const key = generateKeyBetween(before, after);
-      expect(rankSchema.safeParse(key).success).toBe(true);
-      if (before !== null) expect(key > before).toBe(true);
-      if (after !== null) expect(key < after).toBe(true);
+      const valid = rankSchema.safeParse(key).success && (before === null || key > before) && (after === null || key < after);
+      if (!valid) failures.push({ seed, insertion, before, after, key });
       keys.splice(index, 0, key);
     }
-    expect(new Set(keys).size).toBe(keys.length);
+    expect(new Set(keys).size, String(seed)).toBe(keys.length);
   }
+  expect(failures).toEqual([]);
 });
 it('supports repeated inserts at either boundary and rejects invalid anchors', () => {
   let lower = generateKeyBetween(null, null);
