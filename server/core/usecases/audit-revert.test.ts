@@ -142,6 +142,24 @@ describe('audit revert', () => {
     expect(await f.revert(inboxCreate)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
   });
 
+  it('refuses to trash a project with live subprojects and to revert sensitivity without a session', async () => {
+    const f = setup();
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'TOP', name: 'Parent' }, f.deps, writeRequest, serializeTestWrite));
+    const parent = f.state.projects.at(-1);
+    if (!parent) throw new Error('Missing project');
+    const [parentCreate] = f.record();
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'SUB', name: 'Child', parentId: f.publicId('prj', parent.id) }, f.deps, writeRequest, serializeTestWrite));
+    const writes = f.writes.length;
+    expect(await f.revert(parentCreate)).toMatchObject({ ok: false, error: { code: 'conflict', details: { reason: 'stale_revert' } } });
+    expect(f.writes).toHaveLength(writes);
+    expect(f.state.projects.find((p) => p.id === parent.id)?.deletedAt).toBeNull();
+    await f.expectOk(writeProject(f.ctx, 'update', f.publicId('prj', parent.id), { sensitivity: 'sensitive' }, f.deps, writeRequest, serializeTestWrite));
+    const [sensitivity] = f.record();
+    expect(await revertAudit(f.ctx, sensitivity ?? '', {}, f.deps, { ...writeRequest, sessionId: null }, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    await f.expectOk(f.revert(sensitivity));
+    expect(f.state.projects.find((p) => p.id === parent.id)?.sensitivity).toBe('normal');
+  });
+
   it('reverts label creation with its task links and refuses a taken name', async () => {
     const f = setup();
     await f.expectOk(writeLabel(f.ctx, 'create', null, { name: 'Tag' }, f.deps, writeRequest, serializeTestWrite));

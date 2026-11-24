@@ -89,10 +89,12 @@ const revertProject = ({ event, entityId, snapshot, at, actorId, human }: Revert
   const current = snapshot.projects.find((p) => p.id === entityId);
   if (!current || current.version !== change.version?.after) return stale('The project changed after this event');
   const lifecycle = change.created || change.restored || change.softDeleted;
-  if (lifecycle && !human) return err(appError('forbidden', 'Deleting or restoring a project requires an active human session'));
+  if ((lifecycle || event.changes.some((c) => c.field === 'sensitivity')) && !human) return err(appError('forbidden', 'Deletion and sensitivity changes require an active human session'));
   if (change.created || change.restored) {
     if (current.isInbox) return stale('Inbox cannot be deleted');
-    return single([{ kind: 'project', value: { ...current, deletedAt: at, updatedAt: at, version: current.version + 1 } }], [{ kind: 'project', value: current }]);
+    const trashed = { ...current, deletedAt: at, updatedAt: at, version: current.version + 1 };
+    if (!validateProjectTree([...snapshot.projects.filter((p) => p.id !== current.id), trashed]).ok) return stale('The project has live subprojects');
+    return single([{ kind: 'project', value: trashed }], [{ kind: 'project', value: current }]);
   }
   const next = projectSchema.safeParse({ ...overlay('project', current, event.changes), deletedAt: change.softDeleted ? null : current.deletedAt, updatedAt: at, version: current.version + 1 });
   if (!next.success) return stale('The project can no longer hold these values');
