@@ -17,11 +17,13 @@ pnpm --silent run demo:m1
 ```
 
 The script talks to `http://localhost:46317` as `demo@taskoid.test` in workspace
-`acme`; `TASKOID_API_URL` (or `BASE_URL`), `TASKOID_TENANT`, `DEMO_EMAIL` and
-`DEMO_PASSWORD` point it elsewhere. It uses nothing but the CLI: every step
-prints the `taskoid --json …` command, its exit code and its JSON envelope
-(`DEMO_ECHO_LINES`, default 40, caps the lines printed per envelope; passwords
-and session tokens are printed as `<redacted>`). Each run creates its own
+`acme`; `TASKOID_API_URL` (or `BASE_URL`) and `TASKOID_TENANT` point it
+elsewhere. It signs in only with the published demo credential, so no real
+password ever reaches a command line (the agent refuses any other value). It
+uses nothing but the CLI: every step prints the `taskoid --json …` command, its
+exit code and its full JSON envelope (`DEMO_ECHO_LINES` optionally caps the
+lines printed per envelope; passwords and session tokens are printed as
+`<redacted>`). Each run creates its own
 project key, labels and task titles, so it can run any number of times against
 the same workspace, and it exits non-zero on the first unexpected exit code or
 envelope.
@@ -39,17 +41,23 @@ The steps:
 6. `task update` introduces a typo, `audit list --all` finds the event,
    `audit revert` restores the title.
 7. A three-operation `task bulk` (create, update, complete): `--dry-run`
-   first, with the project's task count unchanged afterwards, then applied.
+   first, with the project's task count and the updated task's priority and
+   completion unchanged afterwards, then applied, after which the task is at
+   priority 1 and completed.
 8. `task delete`, `trash list --type task`, `task restore`.
 9. The audit trail of every entity the run touched.
 
 ## Transcript excerpt (elitedesk-800-g5, 2026-11-24)
 
-Recorded with `DEMO_ECHO_LINES=12` against a freshly seeded server; this was the
-second run against the same workspace.
+Recorded against a freshly seeded server; this was the second run against the
+same workspace. The run printed 9,803 lines because every envelope is shown
+in full; the excerpt keeps whole envelopes and marks the commands it leaves out
+with `[…]`. The last envelope is the `task get` after the applied bulk: the
+priority and the completion it checks are the two bulk operations a dry run
+must not persist.
 
 ```text
-# Taskoid M1 demo — run 2026-11-24-b079da against http://localhost:44053 (workspace acme)
+# Taskoid M1 demo — run 2026-11-24-dd6ceb against http://localhost:33447 (workspace acme)
 
 ## 1. Health and sign-in
 $ taskoid --json health
@@ -72,89 +80,139 @@ $ taskoid --json login --email demo@taskoid.test --password '<redacted>'
     "twoFactorRedirect": false
   }
 }
+$ taskoid --json me
+# exit 0
+{
+  "ok": true,
+  "data": {
+    "user": {
+      "id": "Brm9u3wSUKkaUojNqqeQgj3ymhtzSnQi"
+    },
+    "email": "demo@taskoid.test",
+    "name": "Demo User",
+    "emailVerified": true,
+    "actor": {
+      "id": "act_01m87gmv7ken5rxqg16m248gbc",
+      "kind": "human",
+      "displayName": "Demo User"
+    },
+    "workspace": {
+      "name": "Acme Sp. z o.o.",
+      "timezone": "UTC",
+      "weekStart": 1,
+      "locale": "en",
+      "id": "wsp_01m87gmv72f6j8c9be3q4w43rh",
+      "slug": "acme"
+    },
+    "inboxProjectId": "prj_01m87gmv74et3836mf1cqbv8z5",
+    "scopes": []
+  }
+}
 
-## 4. Move a task between sections, then into another project
-$ taskoid --json task move tsk_01m87ebzrae2dt8rg9trsxj9n9 --section sec_01m87ebxfxf7rspvkhwgm0pazs
-# exit 0
-…
-$ taskoid --json task move tsk_01m87ebzrae2dt8rg9trsxj9n9 --project prj_01m87eb37yfh1rz8m19nmskpkb --section null
-# exit 0
-…
+[…]
 
 ## 5. Complete a parent: the open_subtasks guard, then the real completion
-$ taskoid --json task complete tsk_01m87ebz6bfzrbd3hkg0c74exp
+$ taskoid --json task complete tsk_01m87gnxfsf1eardxhp604tca5
 # exit 6
 {
   "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#conflict",
   "title": "conflict",
   "status": 409,
   "detail": "Task has open subtasks",
-  "instance": "/api/v1/tasks/tsk_01m87ebz6bfzrbd3hkg0c74exp/complete",
+  "instance": "/api/v1/tasks/tsk_01m87gnxfsf1eardxhp604tca5/complete",
   "ok": false,
   "code": "conflict",
-  "requestId": "c44b7b11-1fe1-467e-91ba-c806013ef4be",
+  "requestId": "f21b0655-a263-4f0a-98da-f29318cfa41d",
   "retryable": false,
   "details": {
     "reason": "open_subtasks"
-  … 2 more lines
-$ taskoid --json task complete tsk_01m87ec0aafw5b1ybk1kzejpxd
-# exit 0
-…
-$ taskoid --json task complete tsk_01m87ebz6bfzrbd3hkg0c74exp
-# exit 0
-…
-
-## 6. Revert a change through the audit log
-$ taskoid --json task update tsk_01m87ebzrae2dt8rg9trsxj9n9 --title 'Chek the migraton'
-# exit 0
-…
-$ taskoid --json audit revert aud_01m87ec463f73spt7fwbbj089y
-# exit 0
-{
-  "ok": true,
-  "data": {
-    "revertedEventId": "aud_01m87ec463f73spt7fwbbj089y",
-    "entityType": "task",
-    "entity": {
-      "title": "Check the migration",
-…
+  }
+}
+[…]
 
 ## 7. A three-operation bulk: dry run first, then apply
-$ taskoid --json --dry-run task bulk --file /tmp/demo-m1-Y18E80/bulk.json
+[…]
+$ taskoid --json --dry-run task bulk --file /tmp/demo-m1-jYNL0N/bulk.json
+[…]
+$ taskoid --json task get tsk_01m87gny3yej0b617e0981ap5d
 # exit 0
 {
   "ok": true,
   "data": {
-    "dryRun": true,
-    "result": {
-      "mode": "atomic",
-…
-$ taskoid --json task bulk --file /tmp/demo-m1-Y18E80/bulk.json
-# exit 0
-…
+    "task": {
+      "title": "Check the migration",
+      "description": "",
+      "parentId": null,
+      "projectId": "prj_01m87gmv74et3836mf1cqbv8z5",
+      "statusId": "sts_01m87gmv76fsnryh8kke8seyj4",
+      "sectionId": null,
+      "priority": 1,
+      "labelIds": [
+        "lbl_01m87gnw7hf9avhm1p3dd55amd"
+      ],
+      "due": null,
+      "deadline": null,
+      "start": null,
+      "durationMinutes": null,
+      "estimate": null,
+      "blocked": false,
+      "blockedReason": null,
+      "assigneeActorId": null,
+      "externalRefs": [],
+      "id": "tsk_01m87gny3yej0b617e0981ap5d",
+      "tenantId": "tenant-acme",
+      "workspaceId": "wsp_01m87gmv72f6j8c9be3q4w43rh",
+      "ref": "INB-2",
+      "statusCategory": "completed",
+      "rank": "V1V",
+      "createdBy": "Brm9u3wSUKkaUojNqqeQgj3ymhtzSnQi",
+      "createdByActorId": "act_01m87gmv7ken5rxqg16m248gbc",
+      "updatedByActorId": "act_01m87gmv7ken5rxqg16m248gbc",
+      "createdAt": "2026-11-24T19:31:46.942Z",
+      "updatedAt": "2026-11-24T19:31:58.292Z",
+      "completedAt": "2026-11-24T19:31:58.292Z",
+      "cancelledAt": null,
+      "version": 7
+    },
+    "labels": [
+      {
+        "name": "m1-agent-2026-11-24-dd6ceb",
+        "color": "gray",
+        "id": "lbl_01m87gnw7hf9avhm1p3dd55amd",
+        "workspaceId": "wsp_01m87gmv72f6j8c9be3q4w43rh",
+        "rank": "V2V",
+        "createdAt": "2026-11-24T19:31:45.015Z",
+        "updatedAt": "2026-11-24T19:31:45.015Z",
+        "version": 1
+      }
+    ]
+  }
+}
+[…]
 
 ## 9. The audit trail of this run
-     26  project.create   prj_01m87ebwcsetvvpe1y2tfsrsnx
-     33  section.create   sec_01m87ebwyffnateq01z46xvr81
-     34  section.create   sec_01m87ebxfxf7rspvkhwgm0pazs
-     35  label.create     lbl_01m87eby23ebkrks75s0z9y1m0
-     36  label.create     lbl_01m87ebym7frpryeczd23e86a6
-     37  task.create      tsk_01m87ebz6bfzrbd3hkg0c74exp
-     38  task.create      tsk_01m87ebzrae2dt8rg9trsxj9n9
-     39  task.create      tsk_01m87ec0aafw5b1ybk1kzejpxd
-     40  task.update      tsk_01m87ebzrae2dt8rg9trsxj9n9
-     41  task.update      tsk_01m87ebzrae2dt8rg9trsxj9n9
-     42  task.completed   tsk_01m87ec0aafw5b1ybk1kzejpxd
-     43  task.completed   tsk_01m87ebz6bfzrbd3hkg0c74exp
-     44  task.update      tsk_01m87ebzrae2dt8rg9trsxj9n9
-     45  task.revert      tsk_01m87ebzrae2dt8rg9trsxj9n9 (reverts aud_01m87ec463f73spt7fwbbj089y)
-     46  task.create      tsk_01m87ec7erf77sh983km3wtz3d
-     47  task.completed   tsk_01m87ebzrae2dt8rg9trsxj9n9
-     48  task.create      tsk_01m87ec8hseta8e5rbqm8e7y9m
-     49  task.delete      tsk_01m87ec8hseta8e5rbqm8e7y9m
-     50  task.restore     tsk_01m87ec8hseta8e5rbqm8e7y9m
+[…]
+     26  project.create   prj_01m87gnt9ef9fs6c1p7adh6qg2
+     33  section.create   sec_01m87gntxdf6hamr11k9hb8qt7
+     34  section.create   sec_01m87gnvkafya9mnekw0dhgfdn
+     35  label.create     lbl_01m87gnw7hf9avhm1p3dd55amd
+     36  label.create     lbl_01m87gnwv7e039yzpx28mgsvss
+     37  task.create      tsk_01m87gnxfsf1eardxhp604tca5
+     38  task.create      tsk_01m87gny3yej0b617e0981ap5d
+     39  task.create      tsk_01m87gnys1eagtnqcck8m57qmz
+     40  task.update      tsk_01m87gny3yej0b617e0981ap5d
+     41  task.update      tsk_01m87gny3yej0b617e0981ap5d
+     42  task.completed   tsk_01m87gnys1eagtnqcck8m57qmz
+     43  task.completed   tsk_01m87gnxfsf1eardxhp604tca5
+     44  task.update      tsk_01m87gny3yej0b617e0981ap5d
+     45  task.revert      tsk_01m87gny3yej0b617e0981ap5d (reverts aud_01m87gp3z4e6j94r4ea82bjj5k)
+     46  task.create      tsk_01m87gp96mf9ta8dnh34ngc8nn
+     47  task.completed   tsk_01m87gny3yej0b617e0981ap5d
+     48  task.create      tsk_01m87gpbjtey29k3svatz2yk58
+     49  task.delete      tsk_01m87gpbjtey29k3svatz2yk58
+     50  task.restore     tsk_01m87gpbjtey29k3svatz2yk58
 
-demo:m1: PASS (run 2026-11-24-b079da, project MONAIH, 19 audit events)
+demo:m1: PASS (run 2026-11-24-dd6ceb, project MLBHKU, 19 audit events)
 ```
 
 The bulk's update and completion of the same task land in one audit event
@@ -170,12 +228,12 @@ from the CLI.
 
 | Phase | Seconds |
 |---|---|
-| Source database (create, migrate, seed, boot) | 5.9 |
-| Workload through the CLI | 12.1 |
-| Backup (pg_dump, encrypt, verify, publish) | 1.4 |
-| Restore (checksum, decrypt, pg_restore into a fresh database) | 0.8 |
-| Verify the restored stack through the CLI | 5.9 |
-| **Drill total** (NFR-9 limit 1800) | **27.2** |
+| Source database (create, migrate, seed, boot) | 7.8 |
+| Workload through the CLI | 15.9 |
+| Backup (pg_dump, encrypt, verify, publish) | 1.5 |
+| Restore (checksum, decrypt, pg_restore into a fresh database) | 0.9 |
+| Verify the restored stack through the CLI | 7.7 |
+| **Drill total** (NFR-9 limit 1800) | **35.0** |
 
 26 tables, 125 rows and 20 audit events were identical after the restore. The
 compose-stack version of the same drill runs in CI as `dr-acceptance`

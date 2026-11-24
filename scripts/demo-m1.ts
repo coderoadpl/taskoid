@@ -22,14 +22,13 @@ import {
   trashPageSchema,
 } from '@taskoid/contract';
 
-import { createCliAgent } from './cli-agent.js';
+import { createCliAgent, DEMO_CREDENTIAL } from './cli-agent.js';
 import { assert, SmokeFailure } from './smoke-cli.js';
 
 const baseUrl = process.env['TASKOID_API_URL'] ?? process.env['BASE_URL'] ?? 'http://localhost:46317';
 const tenant = process.env['TASKOID_TENANT'] ?? 'acme';
-const email = process.env['DEMO_EMAIL'] ?? 'demo@taskoid.test';
-const password = process.env['DEMO_PASSWORD'] ?? 'demo-taskoid-1234';
-const ECHO_LINE_LIMIT = Number(process.env['DEMO_ECHO_LINES'] ?? '40');
+const echoLineCap = process.env['DEMO_ECHO_LINES'];
+const ECHO_LINE_LIMIT = echoLineCap === undefined || echoLineCap === '' ? Number.POSITIVE_INFINITY : Number(echoLineCap);
 
 const echo = (text: string): void => {
   const lines = text.split('\n');
@@ -53,7 +52,7 @@ try {
 
   step('Health and sign-in');
   await agent.ok(['health'], z.object({ status: z.literal('ok') }).loose());
-  await agent.ok(['login', '--email', email, '--password', password], z.unknown());
+  await agent.ok(['login', '--email', DEMO_CREDENTIAL.email, '--password', DEMO_CREDENTIAL.password], z.unknown());
   const me = await agent.ok(['me'], currentMeSchema);
 
   step('Create a project with two sections');
@@ -102,13 +101,20 @@ try {
     { clientItemId: 'finish', op: 'complete', id: migration.id },
   ], null, 2));
   const countTasks = async (): Promise<number> => (await agent.ok(['task', 'list', '--all', '--project', project.id], tasksListOutputSchema)).items.length;
+  const migrationNow = async () => (await agent.ok(['task', 'get', migration.id], taskGetOutputSchema)).task;
   const before = await countTasks();
+  const migrationBefore = await migrationNow();
+  assert(migrationBefore.priority !== 1 && migrationBefore.completedAt === null, 'the bulk target must start open and not at priority 1');
   const preview = await agent.ok(['--dry-run', 'task', 'bulk', '--file', bulkFile], dryRunSchema(taskBulkOutputSchema));
   assert(preview.result.results.every((result) => result.ok), 'every planned bulk op must validate');
-  assert(await countTasks() === before, 'a dry-run bulk must write nothing');
+  assert(await countTasks() === before, 'a dry-run bulk must create nothing');
+  const migrationAfterPreview = await migrationNow();
+  assert(migrationAfterPreview.priority === migrationBefore.priority && migrationAfterPreview.completedAt === null, 'a dry-run bulk must neither update nor complete a task');
   const applied = await agent.ok(['task', 'bulk', '--file', bulkFile], taskBulkOutputSchema);
   assert(applied.results.length === 3 && applied.results.every((result) => result.ok), 'all three bulk ops must apply');
   assert(await countTasks() === before + 1, 'the bulk must create exactly one task in the project');
+  const migrationApplied = await migrationNow();
+  assert(migrationApplied.priority === 1 && migrationApplied.completedAt !== null, 'the applied bulk must set priority 1 and complete the task');
 
   step('Delete a task and restore it from the trash');
   const scratch = (await agent.ok(['task', 'add', 'Scratch note', '--project', project.id], taskCreateOutputSchema)).task;
