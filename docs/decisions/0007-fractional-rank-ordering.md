@@ -63,3 +63,9 @@ niesie rank i identyfikator; projektów — datę utworzenia i identyfikator.
 Rewizja katalogu workspace jest blokowana i porównywana w tej samej instrukcji
 co zapis encji, audyt i receipt. Nieaktualna rewizja lub kolizja ranku powoduje
 ponowne planowanie (najwyżej cztery próby), nie powtórzenie starego zapisu.
+
+Dopisanie na krańcu zwiększa lub zmniejsza część całkowitą o zmiennej długości;
+część ułamkowa służy wstawianiu pomiędzy kotwice. Test wykonuje po 10 000
+wstawień na obu krańcach, także od rang zapisanych przez wcześniejsze migracje.
+Nie ma migracji istniejących rang ani zmiany ich kolejności. Porównania SQL
+kursora projektu obcinają datę do milisekund tak samo jak serializacja daty.

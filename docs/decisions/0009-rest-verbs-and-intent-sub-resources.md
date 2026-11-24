@@ -87,3 +87,9 @@ Usunięcie projektu z żywymi podprojektami zwraca konflikt zamiast kaskady;
 najpierw trzeba je przenieść lub usunąć. To zachowawcza, odwracalna decyzja
 (cofnij blokadę usuwania rodzica). CLI przyjmuje `--parent-id none` oraz
 `--icon none`, aby jawnie wyczyścić pola nullable.
+
+CLI listuje wszystkie strony przez `--all`, zachowując filtry. `status update`
+przyjmuje `--archived` i `--no-archived`; pominięcie obu nie zmienia archiwizacji.
+Status już zapisany w bazie nie może zmienić projektu (trigger migracji 0016).
+Decyzja podjęta za Ciebie: blokada transferu statusów zamiast nieoferowanej
+przez API operacji przeniesienia (cofnij blokadę transferu statusów).
