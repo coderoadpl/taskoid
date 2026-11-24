@@ -57,19 +57,31 @@ const aliasesOf = (command: Command, prefix: string[] = []): string[] =>
     ...aliasesOf(child, [...prefix, child.name()]),
   ]);
 
-describe('CLI golden corpus (NFR-17)', () => {
-  it('every registered command and alias has at least one golden', () => {
-    const covered = new Set(goldens.map((golden) => resolve(golden.argv).path.join(' ')));
-    const missing = leaves(program).map((path) => path.join(' ')).filter((path) => !covered.has(path));
-    expect(missing, 'commands without a golden (add a scenario step, then pnpm run cli:goldens:update)').toEqual([]);
+const coverageGaps = (corpus: readonly (readonly string[])[]): { commands: string[]; aliases: string[] } => {
+  const resolved = corpus.map((argv) => resolve(argv));
+  const covered = new Set(resolved
+    .filter(({ tokens }) => tokens.every((token) => token.used === token.command.name()))
+    .map(({ path }) => path.join(' ')));
+  const usedAliases = new Set(resolved.flatMap(({ tokens }) => tokens.flatMap((token, index) => token.used === token.command.name() ? [] : [
+    [...tokens.slice(0, index).map((previous) => previous.command.name()), `${token.command.name()}|${token.used}`].join(' '),
+  ])));
+  return {
+    commands: leaves(program).map((path) => path.join(' ')).filter((path) => !covered.has(path)),
+    aliases: aliasesOf(program).filter((alias) => !usedAliases.has(alias)),
+  };
+};
 
-    const usedAliases = new Set(goldens.flatMap((golden) => {
-      const { tokens } = resolve(golden.argv);
-      return tokens.flatMap((token, index) => token.used === token.command.name() ? [] : [
-        [...tokens.slice(0, index).map((previous) => previous.command.name()), `${token.command.name()}|${token.used}`].join(' '),
-      ]);
-    }));
-    expect(aliasesOf(program).filter((alias) => !usedAliases.has(alias)), 'aliases without a golden').toEqual([]);
+describe('CLI golden corpus (NFR-17)', () => {
+  it('every registered command has a golden under its canonical name, and every alias one of its own', () => {
+    const gaps = coverageGaps(goldens.map((golden) => golden.argv));
+    expect(gaps.commands, 'commands without a canonical golden (add a scenario step, then pnpm run cli:goldens:update)').toEqual([]);
+    expect(gaps.aliases, 'aliases without a golden').toEqual([]);
+  });
+
+  it('an alias invocation does not cover its canonical command', () => {
+    const withoutCanonical = goldens.filter((golden) => golden.file !== 'label-create.json').map((golden) => golden.argv);
+    expect(withoutCanonical).toContainEqual(expect.arrayContaining(['label', 'add']));
+    expect(coverageGaps(withoutCanonical)).toEqual({ commands: ['label create'], aliases: [] });
   });
 
   it('every golden runs a real command in --json mode', () => {

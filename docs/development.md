@@ -181,9 +181,10 @@ Every command's `--json` output and exit code is pinned by a golden in
 `packages/cli/goldens/` (NFR-17). `pnpm run test:integration` replays the
 scenario in `server/app/cli-goldens.integration.test.ts` with the bundled CLI
 against a freshly seeded server and compares each envelope after the one
-normalizer in `scripts/cli-goldens.ts`; `check` fails while any command or
-alias has no golden. Goldens change only through `pnpm run cli:goldens:update`
-(needs `db:up`).
+normalizer in `scripts/cli-goldens.ts`; `check` fails while any command lacks
+a golden that calls it by its canonical name (an alias invocation does not
+count) or any alias lacks one of its own. Goldens change only through
+`pnpm run cli:goldens:update` (needs `db:up`).
 
 The normalizer rewrites only values that differ between two runs of the same
 scenario against a freshly seeded server; every other byte of the envelope is
