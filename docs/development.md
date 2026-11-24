@@ -167,7 +167,8 @@ alias):
 
 Global flags work before or after the command: `--json` (exactly one envelope
 on stdout), `--origin <url>` (alias `--api-url`), `--workspace <slug>` (alias
-`--tenant`), `--dry-run` (every write that has a preview), `--idempotency-key <key>`
+`--tenant`), `--dry-run` (every write that has a server preview; any other
+command refuses it with `validation`, exit 2, and sends nothing), `--idempotency-key <key>`
 and `--quiet` (no success line in human mode; errors and `--json` still print).
 `TASKOID_ORIGIN` and `TASKOID_WORKSPACE` take precedence over the older
 `TASKOID_API_URL` and `TASKOID_TENANT`.
