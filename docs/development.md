@@ -188,7 +188,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   `check` green AND `smoke` green.**
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->183<!--/count--> integration tests against a real
+<!--count:integration-tests-->184<!--/count--> integration tests against a real
 Postgres and <!--count:e2e-tests-->17<!--/count--> Playwright tests across
 <!--count:e2e-specs-->7<!--/count--> spec files:
 
@@ -264,7 +264,8 @@ i aktorów; nie usuwają danych. Szczegóły: [ADR-0016](decisions/0016-personal
   pokazuje kosz z `deletedAt` i aktorem usunięcia. Projekty i etykiety mają
   `project restore` i `label restore`.
 - `taskoid audit revert <aud_…>` przywraca wartości `before` zdarzenia (do 7 dni,
-  tylko gdy encja nie zmieniła się od tego zdarzenia; inaczej 409 `stale_revert`).
+  tylko gdy encja nie zmieniła się od tego zdarzenia; inaczej 409 `stale_revert`;
+  zdarzenie z bulka, które przeniosło zadanie do innego projektu i je usunęło, daje 409 `revert_unsupported`).
 - `taskoid task bulk --file ops.json [--partial] [--dry-run]` wysyła do 50 operacji
   (`create|update|complete|cancel|reopen|delete|restore`); domyślnie wszystkie albo żadna.
 - Proces wybiera rolę przez `ROLE=web|worker|all` (domyślnie `all`): `web` obsługuje

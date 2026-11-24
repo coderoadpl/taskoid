@@ -29,6 +29,7 @@ interface RevertPlan { rows: CatalogRow[]; before: CatalogRow[]; jobs: JobReques
 type Revert = Result<RevertPlan, AppError>;
 
 const stale = (message: string) => err(appError('conflict', message, { reason: 'stale_revert' }));
+const unsupported = (message: string) => err(appError('conflict', message, { reason: 'revert_unsupported' }));
 
 const decodeField = (kind: RevertKind, field: string, value: FieldChange['before']): unknown => {
   if (value === null) return null;
@@ -106,17 +107,6 @@ const revertTaskFields = ({ event, entityId, snapshot, at, actorId }: RevertInpu
   return single(rows, before);
 };
 
-const towardRevertedPlacement = (snapshot: CatalogSnapshot, current: Task, fields: readonly FieldChange[]): CatalogSnapshot => {
-  const previous = (name: string) => fields.find((change) => change.field === name);
-  const parent = previous('parentId');
-  const project = previous('projectId');
-  const decoded = project ? decodeField('task', 'projectId', project.before) : null;
-  const projectId = typeof decoded === 'string' ? decoded : current.projectId;
-  const group = current.deletionId === null ? new Set<string>() : new Set(taskDescendants(snapshot.tasks.filter((t) => t.deletionId === current.deletionId), current.id).map((t) => t.id));
-  return { ...snapshot, tasks: snapshot.tasks.map((t) => t.id === current.id ? { ...t, projectId, parentId: parent ? null : t.parentId }
-    : group.has(t.id) && t.projectId === current.projectId ? { ...t, projectId } : t) };
-};
-
 const revertTask = (input: RevertInput): Revert => {
   const { ctx, event, entityId, snapshot, at, deletionId } = input;
   const change = lifecycleOf(event);
@@ -126,11 +116,13 @@ const revertTask = (input: RevertInput): Revert => {
   if (change.created || change.restored) return fromTaskPlan(planTaskDelete(ctx, publicId, snapshot, at, undefined, deletionId));
   if (!change.softDeleted) return revertTaskFields(input, current, current.version + 1);
   const reverted = revertedFields(event);
-  const restore = planTaskRestore(ctx, publicId, towardRevertedPlacement(snapshot, current, reverted), at, undefined);
+  if (reverted.some((field) => field.field === 'projectId')) return unsupported('Reverting a move across projects together with a delete is not supported');
+  const reparented = reverted.some((field) => field.field === 'parentId');
+  const detached = reparented ? { ...snapshot, tasks: snapshot.tasks.map((t) => t.id === entityId ? { ...t, parentId: null } : t) } : snapshot;
+  const restore = planTaskRestore(ctx, publicId, detached, at, undefined);
   if (!restore.ok || reverted.length === 0) return fromTaskPlan(restore);
   const target = restore.value.task;
-  const stored = new Map(snapshot.tasks.map((t) => [t.id, t]));
-  const before = restore.value.before.map((row): CatalogRow => row.kind === 'task' ? { kind: 'task', value: stored.get(row.value.id) ?? row.value } : row);
+  const before = restore.value.before.map((row): CatalogRow => row.value.id === entityId ? { kind: 'task', value: current } : row);
   const fields = revertTaskFields({ ...input, snapshot: advanceSnapshot(snapshot, restore.value.rows) }, target, target.version);
   if (!fields.ok) return fields;
   const merged = new Map(restore.value.rows.map((row) => [row.value.id, row]));

@@ -154,9 +154,11 @@ być aktywny, ref zewnętrzny nie może należeć do innego zadania, a zamknięc
 rodzica z otwartymi podzadaniami jest odrzucane. Revert przeniesienia między
 projektami przenosi z powrotem całe poddrzewo (podzadania dostają nowe refy).
 Zdarzenie z bulka, które łączy zmianę pól z usunięciem, przywraca zadanie i
-jego wartości `before`; projekt i rodzic są przy tym sprawdzane w stanie
-końcowym (poprzedni projekt i rodzic), więc usunięcie projektu lub rodzica,
-do którego bulk przeniósł zadanie, nie blokuje revertu. Revert utworzenia projektu odmawia, gdy projekt ma żywe
+jego wartości `before`; rodzic jest przy tym sprawdzany w stanie końcowym
+(poprzedni rodzic), więc usunięcie rodzica, pod którego bulk przeniósł
+zadanie, nie blokuje revertu. Zdarzenie z bulka, które przeniosło zadanie (lub
+jego poddrzewo) do innego projektu i je usunęło, nie jest cofane: odpowiedź to
+409 `conflict` z `reason: "revert_unsupported"`. Revert utworzenia projektu odmawia, gdy projekt ma żywe
 podprojekty; revert zmiany `sensitivity` wymaga sesji człowieka; agent nie
 usunie statusu revertem jego utworzenia (`proposal_required`). Powtórzenie z
 tym samym `Idempotency-Key` odtwarza zapisaną odpowiedź także po upływie
@@ -183,6 +185,11 @@ podprojekty spoza purge.
   dalej wskazuje na nie); `POST /tasks` i bulk `create` z takim refem zwracają
   409 `conflict` z `reason: "external_ref_trashed"` zamiast tworzyć duplikat,
   a purge zwalnia ref razem z wierszem. Cofnięcie: „cofnij rezerwację refów zewnętrznych w koszu”.
+- Revert zdarzenia z bulka łączącego przeniesienie między projektami z
+  usunięciem tego samego zadania lub jego poddrzewa zwraca 409
+  `revert_unsupported` zamiast przywracać zadanie do poprzedniego projektu;
+  zadanie przywraca się z kosza i przenosi osobno. Cofnięcie:
+  „cofnij revert_unsupported dla mieszanych zdarzeń”.
 - Purge blokuje wiersz workspace i podbija `catalog_version` w tej samej
   instrukcji, więc przywrócenie zaplanowane przed purge ponawia się zamiast
   odtwarzać usunięty wiersz. Cofnięcie: „cofnij blokadę workspace w purge”.

@@ -417,4 +417,22 @@ describe('US-023 bulk', () => {
     expect((await data(await request(at(API_ROUTES.taskGet, target.id)), taskCreateOutputSchema)).task).toMatchObject({ title: 'Step one', version: 4 });
     expect((await eventsFor(target.id)).map((event) => event.action)).toEqual(['task.create', 'task.update']);
   });
+
+  it('reverts a bulk edit-and-delete but answers revert_unsupported for a bulk move-across-projects-and-delete', async () => {
+    const away = await data(await request(API_ROUTES.projectCreate.path, 'POST', { key: 'AWY', name: 'Away' }), projectWireSchema);
+    const edited = await task({ title: 'Edited' });
+    const moved = await task({ title: 'Moved' });
+    expect((await bulk({ ops: [
+      { clientItemId: 'edit', op: 'update', id: edited.id, input: { title: 'Changed' } },
+      { clientItemId: 'drop-edit', op: 'delete', id: edited.id },
+      { clientItemId: 'move', op: 'update', id: moved.id, input: { projectId: away.id } },
+      { clientItemId: 'drop-move', op: 'delete', id: moved.id },
+    ] })).status).toBe(200);
+    const unsupported = await revert((await lastEvent(moved.id)).id);
+    expect(unsupported.status).toBe(409);
+    expect(problemSchema.parse(await unsupported.json())).toMatchObject({ code: 'conflict', details: { reason: 'revert_unsupported' } });
+    expect((await trash('?entityType=task')).items.map((item) => item.id)).toContain(moved.id);
+    expect((await revert((await lastEvent(edited.id)).id)).status).toBe(200);
+    expect((await data(await request(at(API_ROUTES.taskGet, edited.id)), taskCreateOutputSchema)).task).toMatchObject({ title: 'Edited' });
+  });
 });
