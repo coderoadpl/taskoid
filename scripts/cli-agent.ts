@@ -19,6 +19,16 @@ export interface CliAgent {
 const shellQuote = (arg: string): string => (/^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`);
 
 const SECRET_FLAGS = new Set(['--password', '--current-password', '--new-password']);
+
+export const DEMO_CREDENTIAL = { email: 'demo@taskoid.test', password: 'demo-taskoid-1234' } as const;
+
+const assertNoSecretInArgv = (args: readonly string[]): void => {
+  args.forEach((arg, index) => {
+    if (index > 0 && SECRET_FLAGS.has(args[index - 1] ?? '') && arg !== DEMO_CREDENTIAL.password) {
+      fail(`refusing to pass ${args[index - 1] ?? ''} on a command line, where the process list shows it; only the published demo password may go there`);
+    }
+  });
+};
 const SECRET_KEYS = new Set(['token', 'accessToken', 'refreshToken', 'password']);
 
 export const displayCommand = (args: readonly string[]): string =>
@@ -40,6 +50,7 @@ const parseJson = (result: Run, label: string): unknown => {
 
 export const createCliAgent = ({ baseUrl, tenant, home, echo }: CliAgentOptions): CliAgent => {
   const invoke = async (args: readonly string[]): Promise<{ result: Run; json: unknown }> => {
+    assertNoSecretInArgv(args);
     const result = await run(tsxBin, ['packages/cli/src/main.ts', '--json', '--api-url', baseUrl, '--tenant', tenant, ...args], { HOME: home });
     const json = parseJson(result, displayCommand(args));
     if (echo) {

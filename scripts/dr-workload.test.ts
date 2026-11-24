@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
-import { displayCommand, redactSecrets } from './cli-agent.js';
+import { createCliAgent, DEMO_CREDENTIAL, displayCommand, redactSecrets } from './cli-agent.js';
 import { assertDrWorkloadPresent, diffDrStates, diffTableCounts, drStateSchema, parseTableCounts } from './dr-workload.js';
 
 const event = (action: string, id = action) => ({ id, action, entityId: 'tsk_x' });
@@ -57,5 +58,16 @@ describe('command echo', () => {
     expect(displayCommand(['login', '--email', 'a@b.test', '--password', 'hunter2'])).toBe(`taskoid --json login --email a@b.test --password '<redacted>'`);
     expect(redactSecrets({ ok: true, data: { token: 'abc', nested: [{ password: 'x', title: 'kept' }], count: 1 } }))
       .toEqual({ ok: true, data: { token: '<redacted>', nested: [{ password: '<redacted>', title: 'kept' }], count: 1 } });
+  });
+});
+
+describe('credentials on the CLI command line', () => {
+  const agent = createCliAgent({ baseUrl: 'http://127.0.0.1:1', tenant: 'acme', home: '/nonexistent' });
+
+  it.each([
+    ['login', '--email', 'ops@example.test', '--password', 'operator-secret'],
+    ['me', 'password', '--current-password', 'operator-secret', '--new-password', DEMO_CREDENTIAL.password],
+  ])('refuses to spawn the CLI with a real password in its argv (%s)', async (...args) => {
+    await expect(agent.ok(args, z.unknown())).rejects.toThrow(/refusing to pass --(current-)?password on a command line/);
   });
 });

@@ -9,8 +9,6 @@ import { SmokeFailure } from './smoke-cli.js';
 const usage = 'Usage: dr:acceptance write <snapshot.json> | verify <snapshot.json> | counts <expected.txt> <actual.txt>';
 const [command, first, second] = process.argv.slice(2).filter((arg) => arg !== '--');
 const baseUrl = process.env['BASE_URL'] ?? 'http://localhost:46317';
-const email = process.env['DR_EMAIL'] ?? 'demo@taskoid.test';
-const password = process.env['DR_PASSWORD'] ?? 'demo-taskoid-1234';
 const tenant = process.env['DR_TENANT'] ?? 'acme';
 
 const home = mkdtempSync(join(tmpdir(), 'dr-acceptance-'));
@@ -21,7 +19,7 @@ try {
     console.log('dr:acceptance: row counts per table are identical');
   } else if ((command === 'write' || command === 'verify') && first) {
     const agent = createCliAgent({ baseUrl, tenant, home });
-    await signIn(agent, email, password);
+    await signIn(agent);
     if (command === 'write') {
       await writeDrWorkload(agent);
       const state = await captureDrState(agent);

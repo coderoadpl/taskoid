@@ -13,7 +13,7 @@ import {
   trashPageSchema,
 } from '@taskoid/contract';
 
-import type { CliAgent } from './cli-agent.js';
+import { DEMO_CREDENTIAL, type CliAgent } from './cli-agent.js';
 import { assert } from './smoke-cli.js';
 
 export const DR_PROJECT_KEY = 'DRILL';
@@ -27,8 +27,8 @@ export const drStateSchema = z.object({
 });
 export type DrState = z.infer<typeof drStateSchema>;
 
-export const signIn = async (agent: CliAgent, email: string, password: string): Promise<void> => {
-  await agent.ok(['login', '--email', email, '--password', password], z.unknown());
+export const signIn = async (agent: CliAgent): Promise<void> => {
+  await agent.ok(['login', '--email', DEMO_CREDENTIAL.email, '--password', DEMO_CREDENTIAL.password], z.unknown());
 };
 
 export const writeDrWorkload = async (agent: CliAgent): Promise<void> => {
