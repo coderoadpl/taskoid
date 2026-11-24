@@ -140,6 +140,39 @@ describe('audit revert', () => {
     expect(f.row(mixed.uuid)).toMatchObject({ title: 'Before bulk', deletedAt: null, version: trashed.version + 1 });
   });
 
+  it('restores a task reparented then trashed in one bulk under its previous live parent', async () => {
+    const f = setup();
+    const a = await f.task({ title: 'A' });
+    const b = await f.task({ title: 'B' });
+    const child = await f.task({ title: 'Child', parentId: a.id });
+    await f.expectOk(bulkTasks(f.ctx, { ops: [
+      { clientItemId: 'move', op: 'update', id: child.id, input: { parentId: b.id } },
+      { clientItemId: 'drop', op: 'delete', id: b.id },
+    ] }, f.deps, writeRequest, serializeTestWrite));
+    const events = f.record();
+    const moved = events[f.writes.at(-1)?.audit.findIndex((e) => e.entityId === child.id) ?? -1];
+    expect(f.row(child.uuid)).toMatchObject({ parentId: b.uuid, deletedAt: expect.any(String) });
+    await f.expectOk(f.revert(moved));
+    expect(f.row(child.uuid)).toMatchObject({ parentId: a.uuid, deletedAt: null });
+    expect(f.row(b.uuid)?.deletedAt).not.toBeNull();
+    expect(f.writes.at(-1)?.audit.find((e) => e.entityId === child.id)?.changes).toEqual(expect.arrayContaining([
+      { field: 'parentId', before: b.id, after: a.id },
+    ]));
+
+    const lost = await f.task({ title: 'Lost' });
+    const orphan = await f.task({ title: 'Orphan', parentId: lost.id });
+    const keep = await f.task({ title: 'Keep' });
+    await f.expectOk(bulkTasks(f.ctx, { ops: [
+      { clientItemId: 'move', op: 'update', id: orphan.id, input: { parentId: keep.id } },
+      { clientItemId: 'drop', op: 'delete', id: keep.id },
+    ] }, f.deps, writeRequest, serializeTestWrite));
+    const later = f.record();
+    const orphanEvent = later[f.writes.at(-1)?.audit.findIndex((e) => e.entityId === orphan.id) ?? -1];
+    await f.expectOk(trashTask(f.ctx, 'delete', lost.id, {}, f.deps, writeRequest, serializeTestWrite));
+    expect(await f.revert(orphanEvent)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+    expect(f.row(orphan.uuid)?.deletedAt).not.toBeNull();
+  });
+
   it('moves a reverted parent back with its subtree and keeps the write-path invariants', async () => {
     const f = setup();
     await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite));

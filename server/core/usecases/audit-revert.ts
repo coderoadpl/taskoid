@@ -114,9 +114,12 @@ const revertTask = (input: RevertInput): Revert => {
   const publicId = encodePublicId('tsk', entityId) ?? '';
   if (change.created || change.restored) return fromTaskPlan(planTaskDelete(ctx, publicId, snapshot, at, undefined, deletionId));
   if (!change.softDeleted) return revertTaskFields(input, current, current.version + 1);
-  const restore = planTaskRestore(ctx, publicId, snapshot, at, undefined);
+  const reparented = revertedFields(event).some((field) => field.field === 'parentId');
+  const detached = reparented ? { ...snapshot, tasks: snapshot.tasks.map((t) => t.id === entityId ? { ...t, parentId: null } : t) } : snapshot;
+  const restore = planTaskRestore(ctx, publicId, detached, at, undefined);
   if (!restore.ok || revertedFields(event).length === 0) return fromTaskPlan(restore);
   const target = restore.value.task;
+  const before = restore.value.before.map((row): CatalogRow => row.value.id === entityId ? { kind: 'task', value: current } : row);
   const fields = revertTaskFields({ ...input, snapshot: advanceSnapshot(snapshot, restore.value.rows) }, target, target.version);
   if (!fields.ok) return fields;
   const merged = new Map(restore.value.rows.map((row) => [row.value.id, row]));
@@ -124,7 +127,7 @@ const revertTask = (input: RevertInput): Revert => {
     const prior = merged.get(row.value.id);
     merged.set(row.value.id, prior?.kind === 'task' ? { kind: 'task', value: { ...prior.value, ...row.value, version: prior.value.version } } : row);
   }
-  return single([...merged.values()], restore.value.before);
+  return single([...merged.values()], before);
 };
 
 const revertProject = ({ event, entityId, snapshot, at, actorId, human }: RevertInput): Revert => {
