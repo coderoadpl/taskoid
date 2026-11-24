@@ -125,6 +125,12 @@ services:
     restart: unless-stopped
     user: '${BACKUP_UID:-0}:${BACKUP_GID:-0}'
     entrypoint: ['/bin/sh', '/opt/taskoid-backup/offsite.sh']
+    # The bucket credentials stay out of .env, which the internet-facing app
+    # loads whole; optional so restore.sh can read the config on hosts without
+    # an offsite copy.
+    env_file:
+      - path: ${BACKUP_S3_ENV_FILE:-./secrets/backup-offsite.env}
+        required: false
     environment:
       BACKUP_DIR: /backups
       BACKUP_PREFIX: ${BACKUP_PREFIX:-taskoid}
@@ -137,8 +143,6 @@ services:
       RCLONE_CONFIG_OFFSITE_PROVIDER: ${BACKUP_S3_PROVIDER:-Other}
       RCLONE_CONFIG_OFFSITE_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
       RCLONE_CONFIG_OFFSITE_REGION: ${BACKUP_S3_REGION:-}
-      RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID: ${BACKUP_S3_ACCESS_KEY_ID:-}
-      RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY: ${BACKUP_S3_SECRET_ACCESS_KEY:-}
       HOME: /tmp
     volumes:
       - ./ops/backup/offsite.sh:/opt/taskoid-backup/offsite.sh:ro
