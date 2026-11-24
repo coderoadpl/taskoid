@@ -15,7 +15,8 @@ import { writeSection } from './sections.js';
 const setup = () => {
   const f = taskCatalogFixture();
   const events = new Map<string, AuditEvent>();
-  const deps = { ...f.deps, audit: { list: async () => [], find: async (_tenantId: string, id: string) => events.get(id) ?? null } };
+  const deps = { ...f.deps, audit: { list: async () => [], find: async (_tenantId: string, id: string) => events.get(id) ?? null,
+    latestFor: async (_tenantId: string, entityId: string) => [...events.values()].filter((e) => e.entityId === entityId).sort((a, b) => Number(a.seq) - Number(b.seq)).at(-1)?.id ?? null } };
   const record = (at = '2026-11-23T00:00:00.000Z') => {
     const write = f.writes.at(-1);
     if (!write) throw new Error('Nothing was written');
@@ -102,6 +103,76 @@ describe('audit revert', () => {
     const fresh = await f.task();
     await f.expectOk(f.revert(fresh.event));
     expect(f.row(fresh.uuid)?.deletedAt).not.toBeNull();
+  });
+
+  it('replays a stored revert even after the event aged past seven days', async () => {
+    const f = setup();
+    const task = await f.task({ title: 'Kept' });
+    await f.expectOk(writeTask(f.ctx, 'update', task.id, { title: 'Edited' }, f.deps, writeRequest, serializeTestWrite));
+    const [update] = f.record();
+    const request = { ...writeRequest, idempotencyKey: 'revert-key' };
+    const first = await revertAudit(f.ctx, update ?? '', {}, f.deps, request, serializeTestWrite);
+    if (!first.ok || 'dryRun' in first.value) throw new Error('Expected an applied revert');
+    const later = { ...f.deps, clock: { nowIso: () => '2026-12-05T00:00:00.000Z' } };
+    expect(await revertAudit(f.ctx, update ?? '', {}, later, request, serializeTestWrite)).toEqual({ ok: true, value: { response: first.value.response, replayed: true } });
+    expect(await revertAudit(f.ctx, update ?? '', {}, later, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+  });
+
+  it('refuses to restore an external ref another task took and restores the before values of a mixed bulk event', async () => {
+    const f = setup();
+    const a = await f.task({ title: 'A', externalRefs: [{ source: 'gh', id: 'X' }] });
+    await f.expectOk(writeTask(f.ctx, 'update', a.id, { externalRefs: [] }, f.deps, writeRequest, serializeTestWrite));
+    const [dropped] = f.record();
+    await f.task({ title: 'B', externalRefs: [{ source: 'gh', id: 'X' }] });
+    expect(await f.revert(dropped)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+    expect(f.row(a.uuid)?.externalRefs).toEqual([]);
+
+    const mixed = await f.task({ title: 'Before bulk' });
+    const row = f.row(mixed.uuid);
+    if (!row) throw new Error('Missing task');
+    const trashed = { ...row, title: 'After bulk', deletedAt: '2026-11-24T00:00:00.000Z', deletionId: '019b0000-0000-7000-8000-0000000ddddd', version: row.version + 1 };
+    f.state.tasks = [...f.state.tasks.filter((t) => t.id !== row.id), trashed];
+    const event = f.plant({ entityId: mixed.id, action: 'task.update', changes: [
+      { field: 'title', before: 'Before bulk', after: 'After bulk' }, { field: 'deletedAt', before: null, after: trashed.deletedAt }, { field: 'version', before: row.version, after: trashed.version },
+    ] });
+    await f.expectOk(f.revert(event));
+    expect(f.row(mixed.uuid)).toMatchObject({ title: 'Before bulk', deletedAt: null, version: trashed.version + 1 });
+  });
+
+  it('moves a reverted parent back with its subtree and keeps the write-path invariants', async () => {
+    const f = setup();
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite));
+    const away = f.publicId('prj', f.state.projects.at(-1)?.id);
+    const parent = await f.task({ title: 'Parent' });
+    const child = await f.task({ title: 'Child', parentId: parent.id });
+    await f.expectOk(writeTask(f.ctx, 'update', parent.id, { projectId: away }, f.deps, writeRequest, serializeTestWrite));
+    const [move] = f.record();
+    expect(f.row(child.uuid)?.ref).toMatch(/^AWAY-/);
+    await f.expectOk(f.revert(move));
+    expect(f.row(parent.uuid)).toMatchObject({ projectId: f.project.id, ref: 'INB-1' });
+    expect(f.row(child.uuid)).toMatchObject({ projectId: f.project.id, parentId: parent.uuid, ref: expect.stringMatching(/^INB-/) });
+    expect(f.writes.at(-1)?.audit.map((e) => e.action)).toEqual(['task.revert', 'task.update']);
+
+    await f.expectOk(writeTask(f.ctx, 'complete', child.id, {}, f.deps, writeRequest, serializeTestWrite));
+    await f.expectOk(writeTask(f.ctx, 'complete', parent.id, {}, f.deps, writeRequest, serializeTestWrite));
+    await f.expectOk(writeTask(f.ctx, 'reopen', parent.id, {}, f.deps, writeRequest, serializeTestWrite));
+    const [reopen] = f.record();
+    await f.expectOk(writeTask(f.ctx, 'reopen', child.id, {}, f.deps, writeRequest, serializeTestWrite));
+    expect(await f.revert(reopen)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+
+    const helper = '019b0000-0000-7000-8000-0000000bbbbb';
+    f.state.actors.push({ id: helper, disabledAt: null });
+    const assigned = await f.task({ title: 'Assigned', assigneeActorId: f.publicId('act', helper) });
+    await f.expectOk(writeTask(f.ctx, 'update', assigned.id, { assigneeActorId: null }, f.deps, writeRequest, serializeTestWrite));
+    const [unassign] = f.record();
+    f.state.actors = f.state.actors.map((a) => a.id === helper ? { ...a, disabledAt: '2026-11-24T00:00:00.000Z' } : a);
+    expect(await f.revert(unassign)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+
+    const moved = await f.task({ title: 'Moved' });
+    await f.expectOk(writeTask(f.ctx, 'update', moved.id, { projectId: away }, f.deps, writeRequest, serializeTestWrite));
+    const [leave] = f.record();
+    f.state.projects = f.state.projects.map((p) => p.id === f.project.id ? { ...p, archivedAt: '2026-11-24T00:00:00.000Z' } : p);
+    expect(await f.revert(leave)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
   });
 
   it('refuses a task field revert whose old references are gone', async () => {
@@ -215,5 +286,31 @@ describe('audit revert', () => {
     await f.expectOk(writeStatus(f.ctx, 'update', f.publicId('sts', todo.id), { isDefault: true }, f.deps, writeRequest, serializeTestWrite));
     const [promote] = f.record();
     expect(await f.revert(promote)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+  });
+
+  it('refuses an old hard-delete revert once a later event touched the row and an agent status-create revert', async () => {
+    const f = setup();
+    const projectId = f.publicId('prj', f.project.id);
+    await f.expectOk(writeSection(f.ctx, 'create', null, { projectId, name: 'First' }, f.deps, writeRequest, serializeTestWrite));
+    const section = f.state.sections.at(-1);
+    if (!section) throw new Error('Missing section');
+    f.record();
+    await f.expectOk(writeSection(f.ctx, 'delete', f.publicId('sec', section.id), {}, f.deps, writeRequest, serializeTestWrite));
+    const [firstDelete] = f.record();
+    await f.expectOk(f.revert(firstDelete));
+    f.record();
+    await f.expectOk(writeSection(f.ctx, 'update', f.publicId('sec', section.id), { name: 'Renamed' }, f.deps, writeRequest, serializeTestWrite));
+    f.record();
+    await f.expectOk(writeSection(f.ctx, 'delete', f.publicId('sec', section.id), {}, f.deps, writeRequest, serializeTestWrite));
+    f.record();
+    expect(await f.revert(firstDelete)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+    expect(f.state.sections.some((s) => s.id === section.id)).toBe(false);
+
+    await f.expectOk(writeStatus(f.ctx, 'create', null, { projectId, name: 'Agent made', category: 'started' }, f.deps, writeRequest, serializeTestWrite));
+    const [statusCreate] = f.record();
+    const actor = f.ctx.identity.actor;
+    if (!actor) throw new Error('Missing actor');
+    const agent = { ...f.ctx, identity: { ...f.ctx.identity, actor: { ...actor, kind: 'agent' as const } } };
+    expect(await f.revert(statusCreate, agent)).toMatchObject({ ok: false, error: { code: 'proposal_required' } });
   });
 });

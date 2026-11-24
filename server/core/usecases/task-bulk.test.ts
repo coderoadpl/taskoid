@@ -69,6 +69,45 @@ describe('task bulk', () => {
       .toMatchObject({ ok: false, error: { code: 'conflict' } });
   });
 
+  it('refuses an update taking another task external ref and a create naming a trashed task ref', async () => {
+    const f = await setup();
+    const owner = await f.add({ externalRefs: [{ source: 'gh', id: '7' }] });
+    const other = await f.add();
+    const writes = f.writes.length;
+    expect(await f.bulk({ ops: [{ clientItemId: 'steal', op: 'update', id: other.id, input: { externalRefs: [{ source: 'gh', id: '7' }] } }] }))
+      .toMatchObject({ ok: false, error: { code: 'conflict', details: { errors: [{ clientItemId: 'steal', problem: { code: 'conflict' } }] } } });
+    expect(await f.bulk({ ops: [
+      { clientItemId: 'drop', op: 'delete', id: owner.id },
+      { clientItemId: 'again', op: 'create', input: { title: 'Duplicate', externalRefs: [{ source: 'gh', id: '7' }] } },
+    ] })).toMatchObject({ ok: false, error: { details: { errors: [{ clientItemId: 'again', problem: { code: 'conflict', details: { reason: 'external_ref_trashed' } } }] } } });
+    expect(f.writes).toHaveLength(writes);
+  });
+
+  it('stores a receipt for a bulk that changed nothing and replays it after the state changed', async () => {
+    const f = await setup();
+    const request = { ...writeRequest, idempotencyKey: 'bulk-key' };
+    const ops = { mode: 'partial', ops: [{ clientItemId: 'late', op: 'complete', id: 'INB-1' }] };
+    const first = await f.bulk(ops, request);
+    if (!first.ok || 'dryRun' in first.value) throw new Error('Expected a response');
+    expect(JSON.parse(first.value.response.body).data.results[0]).toMatchObject({ ok: false, problem: { code: 'not_found' } });
+    await f.add();
+    expect(await f.bulk(ops, request)).toEqual({ ok: true, value: { response: first.value.response, replayed: true } });
+    expect(f.state.tasks[0]?.statusCategory).not.toBe('completed');
+  });
+
+  it('requires a proposal for an agent bulk that moves a task to another project', async () => {
+    const f = await setup();
+    const task = await f.add();
+    const actor = f.ctx.identity.actor;
+    if (!actor) throw new Error('Missing actor');
+    const agent = { ...f.ctx, identity: { ...f.ctx.identity, actor: { ...actor, kind: 'agent' as const } } };
+    const other = f.publicId('prj', '019b0000-0000-7000-8000-0000000aaaaa');
+    expect(await f.bulk({ mode: 'partial', ops: [{ clientItemId: 'move', op: 'update', id: task.id, input: { projectId: other } }] }, writeRequest, agent))
+      .toMatchObject({ ok: false, error: { code: 'proposal_required' } });
+    expect(await f.bulk({ ops: [{ clientItemId: 'stay', op: 'update', id: task.ref, input: { projectId: f.publicId('prj', f.project.id), title: 'Same project' } }] }, writeRequest, agent))
+      .toMatchObject({ ok: true });
+  });
+
   it('previews without writing and validates the envelope and agent limits', async () => {
     const f = await setup();
     const before = structuredClone(f.state);

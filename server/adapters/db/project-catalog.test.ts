@@ -80,7 +80,7 @@ it('maps precisely the live label-name unique constraint to conflict', async () 
 it('uses an empty domain plan for receipt-only writes with a revision fence and resulting ID', async () => {
   const { plan } = await setup();
   const execute = vi.spyOn(db, 'execute').mockResolvedValue(result([{ outcome: 'applied', response: plan.response }]));
-  expect(await repository.recordReceipt('tenant', 3, 'tsk-existing', { ...writeRequest, idempotencyKey: 'receipt' }, plan.response)).toMatchObject({ ok: true, value: { replayed: false } });
+  expect(await repository.recordReceipt('tenant', 3, ['tsk-existing'], { ...writeRequest, idempotencyKey: 'receipt' }, plan.response)).toMatchObject({ ok: true, value: { replayed: false } });
   expect(execute).toHaveBeenCalledTimes(1);
   const statement = execute.mock.calls[0]?.[0];
   if (!statement || typeof statement === 'string') throw new Error('Missing SQL');

@@ -24,7 +24,7 @@ export const catalogFixture = () => {
       .filter((l) => page.after === null || l.createdAt > page.after.createdAt || (l.createdAt === page.after.createdAt && l.id > page.after.id))
       .sort((a, b) => a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1).slice(0, page.limit + 1),
     labelNameExists: async (tenantId, name, exceptId, revision) => revision !== state.revision ? null : state.labels.some((l) => l.tenantId === tenantId && l.deletedAt === null && l.id !== exceptId && l.name.toLowerCase() === name.toLowerCase()),
-    recordReceipt: async (tenantId, revision, _taskId, request, response) => {
+    recordReceipt: async (tenantId, revision, _resultingIds, request, response) => {
       const replay = receipt(tenantId, request);
       if (!replay.ok) return replay;
       if (replay.value) return ok(replay.value);
