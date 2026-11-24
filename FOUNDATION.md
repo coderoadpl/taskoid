@@ -202,9 +202,9 @@ a divergence but a fork of the architecture; it needs an owner decision.
 - **Resource scaffolder workspace compatibility (D10).** The checklist uses
   `#adapters/db` imports, the required `Ctx.tenantCreationMode` and the existing
   authenticated `/app/` route layout; generated use-case tests supply the same
-  context. Self-tests cover these wiring conventions. The root depends on the
-  workspace CLI for its `taskoid` executable, and `pnpm run cli` uses that same
-  installed binary. `db:generate` runs the
+  context. Self-tests cover these wiring conventions. `pnpm run cli` runs the
+  CLI sources through `tsx`; the published `taskoid` bin runs the bundle
+  (m1-10, ADR-0017). `db:generate` runs the
   stable `drizzle-kit@0.31.8` compatible with `drizzle-orm@0.45.2` through `tsx`,
   which resolves the workspace's `.js` imports to TypeScript sources. The copied
   kit 1.0 release candidate required ORM internals absent from 0.45.2; running the
@@ -305,3 +305,16 @@ sześć wierszy i sześć wpisów audytu w ChangeSet.
   statusu oraz stale If-Match z kodem 6. Dotychczasowe asercje pozostają;
   żaden próg ani probe nie został osłabiony. Decyzje scope'u i mapowania
   statusów są w ADR-0007, nagłówki wersji — w ADR-0015.
+
+- **Złote testy CLI i pojedyncza binarka (m1-10, D17, US-021).** Zmienione
+  pliki fundamentu: `scripts/smoke.ts` dostaje jedną fazę na końcu
+  (`assertCliBinary` z nowego `scripts/smoke-binary.ts`: buduje binarkę Node
+  SEA, sprawdza `--version`, `health --json`, zalogowane `task list --json`
+  i medianę z 5 zimnych startów wobec NFR-6 × 3); `scripts/server-harness.ts`
+  przyjmuje opcjonalne `env` dla `bootServer` (złote testy i benchmark
+  wyłączają limiter logowań); `eslint.config.js` ignoruje `packages/*/dist/**`
+  (wygenerowany bundle CLI) tak jak już ignoruje `dist/**`. W `package.json`
+  skrypty `check`, `smoke` i `lock-lint` są bez zmian; `cli` uruchamia źródła
+  przez `tsx`, a nowe `build:cli`, `build:cli-binary`, `cli:bench` i
+  `cli:goldens:update` są Taskoida. Root nie zależy już od `@taskoid/cli`.
+  Żaden próg pokrycia, probe ani reguła lint nie zostały osłabione.

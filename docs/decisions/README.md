@@ -28,3 +28,4 @@ this index.
 | D14 | [0014 Better Auth + oidc-provider + Taskoid PATs](0014-oauth-authorization-server-and-pats.md) | Better Auth is the only auth component | M4 |
 | D15 | [0015 ETag and If-Match optimistic concurrency](0015-etag-if-match-concurrency.md) | no ETag on JSON; no-store and no 304 stay | M1 (US-017) |
 | D16 | [0016 Osobisty workspace przy rejestracji](0016-personal-workspace-provisioning.md) | jawne tworzenie tenanta; tekstowy identyfikator; brak automatycznego Inboxa i aktora | M1 (US-007) |
+| D17 | [0017 CLI jako bundle esbuild i pojedyncza binarka Node SEA](0017-cli-bundle-and-single-file-binary.md) | CLI ze źródeł przez `tsx`; smoke prowadzi CLI ze źródeł | M1 (US-021) |

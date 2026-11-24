@@ -140,26 +140,58 @@ printf "port = 46354\nlisten_addresses = 'localhost'\nunix_socket_directories = 
 ## CLI — the agent feedback loop
 
 ```bash
-pnpm --silent run cli register --name Demo --email demo@taskoid.test --password demo-taskoid-1234
 pnpm --silent run cli login --email demo@taskoid.test --password demo-taskoid-1234
-pnpm --silent run cli tenant list
-pnpm --silent run cli tenant switch acme
-pnpm --silent run cli todo list
-pnpm --silent run cli --tenant globex todo add Something for Globex
-pnpm --silent run cli card list --board team
-pnpm --silent run cli card add Ship it --board team --column todo
-pnpm --silent run cli card move <id> --board team --to in-dev
-pnpm --silent run cli --json whoami
+pnpm --silent run cli --workspace acme project list
+pnpm --silent run cli --workspace acme project create --key WEB --name Website
+pnpm --silent run cli --workspace acme status-set list --project WEB
+pnpm --silent run cli --workspace acme task add Write the homepage copy --project WEB
+pnpm --silent run cli --workspace acme --dry-run task complete WEB-1
+pnpm --silent run cli --workspace acme --json task get WEB-1
 pnpm --silent run cli logout
 ```
 
-Full command set: `health`, `register`, `login`, `account change-password`,
-`logout`, `whoami`, `tenant list|create|switch`, `todo list|add`,
-`card list|add|move`.
+Command tree (PRD §24.6 names for the M1 resources; the older name stays as an
+alias):
+
+| Group | Commands |
+|---|---|
+| projects | `project list\|get\|create\|update\|archive\|unarchive\|delete\|restore` (aliases `show`, `add`) |
+| statuses | `status-set list\|get\|create\|update\|delete --project <KEY\|prj_>` (group alias `status`; `show`, `add`; `--project-id` still accepted) |
+| sections | `section list\|get\|create\|update\|archive\|delete --project <KEY\|prj_>` (aliases `show`, `add`) |
+| tasks | `task list\|get\|add\|update\|move\|complete\|reopen\|cancel\|delete\|restore\|bulk` (alias `show`) |
+| labels | `label list\|create\|update\|delete\|restore`, plus `label rename <id> <name>` (alias `add`) |
+| audit, trash | `audit list\|revert <aud_…>`, `trash list` |
+| identity | `me`, `whoami`, `workspace show\|update`, `version`, `health` |
+| auth, origins | `register`, `login`, `login-link`, `logout`, `account change-password\|request-password-reset`, `origin list\|use` |
+| foundation | `tenant list\|create\|switch`, `todo list\|add`, `card list\|add\|move`, `member …`, `staff …`, `domain …`, `public profile` |
+
+Global flags work before or after the command: `--json` (exactly one envelope
+on stdout), `--origin <url>` (alias `--api-url`), `--workspace <slug>` (alias
+`--tenant`), `--dry-run` (every write that has a preview), `--idempotency-key <key>`
+and `--quiet` (no success line in human mode; errors and `--json` still print).
+`TASKOID_ORIGIN` and `TASKOID_WORKSPACE` take precedence over the older
+`TASKOID_API_URL` and `TASKOID_TENANT`.
 
 Every command supports `--json` and exits with a code mapped from the error
 taxonomy (`validation`=2, `unauthorized`=3, `forbidden`=4, `not_found`=5,
 `conflict`=6, `workspace_not_found`=7, `internal`=10).
+
+Every command's `--json` output and exit code is pinned by a golden in
+`packages/cli/goldens/` (NFR-17). `pnpm run test:integration` replays the
+scenario in `server/app/cli-goldens.integration.test.ts` with the bundled CLI
+against a freshly seeded server and compares each envelope after the one
+normalizer in `scripts/cli-goldens.ts` (ids, instants, the origin, tokens,
+hostnames and cursors); `check` fails while any command or alias has no golden.
+Goldens change only through `pnpm run cli:goldens:update` (needs `db:up`).
+
+The published package runs a bundle, not the sources
+([ADR-0017](decisions/0017-cli-bundle-and-single-file-binary.md)):
+
+```bash
+pnpm run build:cli          # packages/cli/dist/taskoid.cjs (esbuild, CommonJS)
+pnpm run build:cli-binary   # dist/taskoid, a Node SEA single-file executable
+pnpm run cli:bench          # cold-start medians of the tsx, bundle, SEA and bun variants
+```
 
 Release preparation runs `pnpm run release -- <major|minor|patch>` on a
 `release/vX.Y.Z` branch; it bumps the root and `packages/cli` manifests together
@@ -180,15 +212,17 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
-  **<!--count:test-files-->165<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->168<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate.
 - **`smoke`** recreates an isolated `taskoid_smoke` database, boots the
   real server (`entry.node.ts`) and drives health → sign-in → todos →
-  unauthorized through the CLI, asserting taxonomy exit codes. **Done =
+  unauthorized through the CLI, asserting taxonomy exit codes, then builds the
+  single-file binary and checks `--version`, `health --json` and an
+  authenticated `task list --json` within the NFR-6 budget times 3. **Done =
   `check` green AND `smoke` green.**
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->184<!--/count--> integration tests against a real
+<!--count:integration-tests-->185<!--/count--> integration tests against a real
 Postgres and <!--count:e2e-tests-->17<!--/count--> Playwright tests across
 <!--count:e2e-specs-->7<!--/count--> spec files:
 

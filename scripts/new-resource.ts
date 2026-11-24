@@ -391,17 +391,17 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
 
          export const add${n.singularPascal}Invalidates = () => ({ queryKey: ${n.pluralCamel}Scopes.lists() });
 
-10. CLI — packages/cli/src/main.ts
+10. CLI — packages/cli/src/program.ts
     10a. anchor:  todoCreateInputSchema,       (the '@taskoid/contract' import)
          add:     ${n.singularCamel}CreateInputSchema,
          Reuse the existing collectPages import from @taskoid/client.
-    10b. anchor:  await program.parseAsync(process.argv);   (add the command group above the final parse block)
+    10b. anchor:  the end of the file   (append the command group; main.ts only parses)
          add:
            const ${n.singularCamel} = program.command('${n.singularKebab}').description('${n.pluralPascal} in the active tenant');
 
            ${n.singularCamel}.command('list').description('List ${n.pluralKebab}').action(async () => {
              const ctx = cliCtx();
-             emit(await collectPages((cursor) => ctx.api.list${n.pluralPascal}(cursor === undefined ? {} : { cursor })), ctx.json, (data) =>
+             emit(await collectPages((cursor) => ctx.api.list${n.pluralPascal}(cursor === undefined ? {} : { cursor })), ctx.output, (data) =>
                data.items.length === 0
                  ? 'no ${n.pluralKebab}'
                  : data.items.map((row) => \`- \${row.title}  (\${row.id.slice(0, 8)})\`).join('\\n'),
@@ -409,16 +409,21 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
            });
 
            ${n.singularCamel}
-             .command('add <title...>')
-             .description('Add a ${n.singularKebab}')
+             .command('create <title...>')
+             .alias('add')
+             .description('Create a ${n.singularKebab}')
              .action(async (titleWords: string[]) => {
                const ctx = cliCtx();
-               const input = parseArgs(${n.singularCamel}CreateInputSchema, { title: titleWords.join(' ') }, ctx.json);
+               const input = parseArgs(${n.singularCamel}CreateInputSchema, { title: titleWords.join(' ') }, ctx.output);
                if (input === undefined) return;
-               emit(await ctx.api.add${n.singularPascal}(input), ctx.json, (data) =>
+               emit(await ctx.api.add${n.singularPascal}(input), ctx.output, (data) =>
                  \`added: \${data.${n.singularCamel}.title} (\${data.${n.singularCamel}.id.slice(0, 8)})\`,
                );
              });
+    10c. golden:  add one step per command and alias to SCENARIO in
+                  server/app/cli-goldens.integration.test.ts, then run
+                  pnpm run cli:goldens:update (needs db:up); check fails while a
+                  command or alias has no golden (packages/cli/src/goldens.test.ts).
 
 11. WEB BINDING — web/src/api.ts
     11a. anchor:  todosQuery,        (the '@taskoid/client' import)
