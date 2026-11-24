@@ -10,11 +10,10 @@ describe('UUIDv7 IdGenerator', () => {
   it('uses the RFC 9562 48-bit Unix-millisecond timestamp, version 7 and variant 10', () => {
     vi.spyOn(Date, 'now').mockReturnValue(millis);
     const ids = createUuidV7Generator();
-    for (let i = 0; i < 10_000; i++) {
-      const id = ids.nextId();
-      expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-      expect(Number.parseInt(id.replaceAll('-', '').slice(0, 12), 16)).toBe(millis);
-    }
+    const invalid = Array.from({ length: 10_000 }, () => ids.nextId()).filter((id) =>
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)
+      || Number.parseInt(id.replaceAll('-', '').slice(0, 12), 16) !== millis);
+    expect(invalid).toEqual([]);
   });
 
   it('stays strictly ordered and unique within a millisecond and across clock rollback', () => {

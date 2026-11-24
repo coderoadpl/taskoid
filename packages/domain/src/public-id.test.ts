@@ -35,11 +35,8 @@ describe('public id codec', () => {
 
   it('round-trips 10,000 seeded UUIDs and preserves UUID byte order', () => {
     const uuids = samples();
-    const ids = uuids.map((value) => {
-      const encoded = encodePublicId('tsk', value);
-      expect(decodePublicId('tsk', encoded)).toBe(value);
-      return encoded;
-    });
+    const ids = uuids.map((value) => encodePublicId('tsk', value));
+    expect(ids.map((id) => decodePublicId('tsk', id))).toEqual(uuids);
     expect(ids.sort().map((id) => decodePublicId('tsk', id))).toEqual(uuids.sort());
   });
 
