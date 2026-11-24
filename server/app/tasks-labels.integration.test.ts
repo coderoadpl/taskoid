@@ -83,6 +83,14 @@ describe('US-011 and US-015 persistence', () => {
     expect(rows.rows).toEqual(legacyIds.map((id, i) => ({ id, title: `Legacy ${i}`, created_by: 'legacy-user', ref: `INB-${i + 1}`, status_category: 'unstarted', version: 1, is_inbox: true, is_default: true })));
     expect((await pool.query("SELECT next_ref_number FROM projects WHERE tenant_id='task-legacy' AND is_inbox")).rows).toEqual([{ next_ref_number: 4 }]);
   });
+  it('decodes actual POST and GET responses with the frozen previous v1 client schema', async () => {
+    const oldTask = z.object({ id: z.string().regex(/^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/), tenantId: z.string(), title: z.string(), createdBy: z.string(), createdAt: z.iso.datetime() });
+    const post = envelopeSchema(z.object({ task: oldTask })).parse(await (await request('/api/v1/tasks', 'POST', { title: 'Old client' })).json());
+    expect(post).toMatchObject({ ok: true, data: { task: { tenantId, createdBy: 'writer' } } });
+    const get = envelopeSchema(pageSchema(oldTask)).parse(await (await request('/api/v1/tasks')).json());
+    if (!post.ok || !get.ok) throw new Error('Legacy client decode failed');
+    expect(get.data.items).toEqual([post.data.task]);
+  });
   it('title-only create lands in Inbox with default status and ref INB-1', async () => {
     const value = await task({ title: 'Pierwsze zadanie' });
     expect(value).toMatchObject({ ref: 'INB-1', title: 'Pierwsze zadanie', priority: 4, statusCategory: 'unstarted', version: 1 });

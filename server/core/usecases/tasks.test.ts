@@ -146,3 +146,14 @@ describe('tasks plan/apply', () => {
     await expect(create(f)).rejects.toThrow('offline');
   });
 });
+
+it.each(['\u0000', '\ud800'])('rejects invalid URL Unicode before any port for both preview and write: %j', async (text) => {
+  for (const dryRun of [false, true]) {
+    const f = taskCatalogFixture();
+    const snapshot = vi.spyOn(f.deps.catalog, 'snapshot');
+    const apply = vi.spyOn(f.deps.catalog, 'apply');
+    expect(await addTask(f.ctx, { title: 'Invalid URL', externalRefs: [{ source: 'x', id: '1', url: 'https://example.test/' + text }] }, f.deps, { ...writeRequest, dryRun }, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(snapshot).not.toHaveBeenCalled();
+    expect(apply).not.toHaveBeenCalled();
+  }
+});

@@ -1,9 +1,10 @@
+import { z } from 'zod';
 import { describe, expect, it } from 'vitest';
 
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { decodePublicId, type Task } from '@taskoid/domain';
 
-import { taskIdInputSchema, taskToWire, taskWireSchema } from './task.js';
+import { taskCreateInputSchema, taskListItemSchema, taskIdInputSchema, taskToWire, taskWireSchema } from './task.js';
 
 const task: Task = taskFixture({
   id: '018f1234-5678-7000-8000-000000000001', tenantId: 't1', title: 'Task',
@@ -27,4 +28,25 @@ describe('task public wire identifiers', () => {
     expect(taskWireSchema.safeParse({ ...task, id }).success).toBe(false);
     expect(taskIdInputSchema.safeParse(id).success).toBe(false);
   });
+});
+
+const frozenV1Task = z.object({ id: z.string().regex(/^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/), tenantId: z.string(), title: z.string(), createdBy: z.string(), createdAt: z.iso.datetime() });
+it('preserves the frozen v1 task fields beside actor and workspace identifiers', () => {
+  expect(frozenV1Task.parse(taskToWire(task))).toMatchObject({ tenantId: 't1', createdBy: 'u1' });
+});
+it.each(['due', 'deadline', 'start', 'externalRefs'])('rejects new nested %s input fields but tolerates them in detail and list responses', (field) => {
+  const value = field === 'externalRefs' ? [{ source: 'import', id: 'one', future: true }] : { kind: 'date', date: '2026-03-29', future: true };
+  expect(taskCreateInputSchema.safeParse({ title: 'Task', [field]: value }).success).toBe(false);
+  for (const parser of [taskWireSchema, taskListItemSchema]) {
+    const result = parser.parse({ ...taskToWire(task), [field]: value });
+    expect(JSON.stringify(result)).not.toContain('future');
+  }
+});
+it.each(['\u0000', '\ud800'])('rejects PostgreSQL-incompatible URL text %j', (text) => {
+  expect(taskCreateInputSchema.safeParse({ title: 'Task', externalRefs: [{ source: 'import', id: 'one', url: 'https://example.test/' + text }] }).success).toBe(false);
+});
+it.each([['title', 500], ['blockedReason', 280]])('counts %s by Unicode code point', (field, limit) => {
+  if (typeof limit !== 'number') throw new Error('Invalid test limit');
+  expect(taskCreateInputSchema.safeParse({ title: 'Task', [field]: '😀'.repeat(limit) }).success).toBe(true);
+  expect(taskCreateInputSchema.safeParse({ title: 'Task', [field]: '😀'.repeat(limit + 1) }).success).toBe(false);
 });

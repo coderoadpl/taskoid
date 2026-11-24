@@ -10528,7 +10528,6 @@
                   },
                   "externalRefs": {
                     "default": [],
-                    "maxItems": 100,
                     "type": "array",
                     "items": {
                       "type": "object",
@@ -10558,6 +10557,9 @@
                     "type": "string",
                     "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
                   },
+                  "tenantId": {
+                    "type": "string"
+                  },
                   "workspaceId": {
                     "type": "string",
                     "pattern": "^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
@@ -10579,6 +10581,9 @@
                   "rank": {
                     "type": "string",
                     "pattern": "^[0-9A-Za-z]*[1-9A-Za-z]$"
+                  },
+                  "createdBy": {
+                    "type": "string"
                   },
                   "createdByActorId": {
                     "type": "string",
@@ -10646,10 +10651,12 @@
                   "assigneeActorId",
                   "externalRefs",
                   "id",
+                  "tenantId",
                   "workspaceId",
                   "ref",
                   "statusCategory",
                   "rank",
+                  "createdBy",
                   "createdByActorId",
                   "updatedByActorId",
                   "createdAt",
@@ -10989,7 +10996,6 @@
                     },
                     "externalRefs": {
                       "default": [],
-                      "maxItems": 100,
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -11019,6 +11025,9 @@
                       "type": "string",
                       "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
                     },
+                    "tenantId": {
+                      "type": "string"
+                    },
                     "workspaceId": {
                       "type": "string",
                       "pattern": "^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
@@ -11040,6 +11049,9 @@
                     "rank": {
                       "type": "string",
                       "pattern": "^[0-9A-Za-z]*[1-9A-Za-z]$"
+                    },
+                    "createdBy": {
+                      "type": "string"
                     },
                     "createdByActorId": {
                       "type": "string",
@@ -11106,10 +11118,12 @@
                     "assigneeActorId",
                     "externalRefs",
                     "id",
+                    "tenantId",
                     "workspaceId",
                     "ref",
                     "statusCategory",
                     "rank",
+                    "createdBy",
                     "createdByActorId",
                     "updatedByActorId",
                     "createdAt",
@@ -11410,7 +11424,6 @@
                       },
                       "externalRefs": {
                         "default": [],
-                        "maxItems": 100,
                         "type": "array",
                         "items": {
                           "type": "object",
@@ -11440,6 +11453,9 @@
                         "type": "string",
                         "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
                       },
+                      "tenantId": {
+                        "type": "string"
+                      },
                       "workspaceId": {
                         "type": "string",
                         "pattern": "^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
@@ -11461,6 +11477,9 @@
                       "rank": {
                         "type": "string",
                         "pattern": "^[0-9A-Za-z]*[1-9A-Za-z]$"
+                      },
+                      "createdBy": {
+                        "type": "string"
                       },
                       "createdByActorId": {
                         "type": "string",
@@ -11528,10 +11547,12 @@
                       "assigneeActorId",
                       "externalRefs",
                       "id",
+                      "tenantId",
                       "workspaceId",
                       "ref",
                       "statusCategory",
                       "rank",
+                      "createdBy",
                       "createdByActorId",
                       "updatedByActorId",
                       "createdAt",
@@ -11810,7 +11831,6 @@
                           },
                           "externalRefs": {
                             "default": [],
-                            "maxItems": 100,
                             "type": "array",
                             "items": {
                               "type": "object",
@@ -11840,6 +11860,9 @@
                             "type": "string",
                             "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
                           },
+                          "tenantId": {
+                            "type": "string"
+                          },
                           "workspaceId": {
                             "type": "string",
                             "pattern": "^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
@@ -11861,6 +11884,9 @@
                           "rank": {
                             "type": "string",
                             "pattern": "^[0-9A-Za-z]*[1-9A-Za-z]$"
+                          },
+                          "createdBy": {
+                            "type": "string"
                           },
                           "createdByActorId": {
                             "type": "string",
@@ -11928,10 +11954,12 @@
                           "assigneeActorId",
                           "externalRefs",
                           "id",
+                          "tenantId",
                           "workspaceId",
                           "ref",
                           "statusCategory",
                           "rank",
+                          "createdBy",
                           "createdByActorId",
                           "updatedByActorId",
                           "createdAt",
@@ -12345,8 +12373,7 @@
                   "maxLength": 500
                 },
                 "url": {
-                  "type": "string",
-                  "format": "uri"
+                  "type": "string"
                 }
               },
               "required": [
