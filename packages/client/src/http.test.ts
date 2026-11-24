@@ -440,11 +440,23 @@ it('sends task create and workspace update previews to ?dryRun=true and keeps ad
   expect(await client.createTask({ title: 'Preview' }, true)).toEqual({ ok: true, value: taskPreview });
   expect(await client.createTask({ title: 'Real' })).toEqual({ ok: true, value: { task } });
   expect(await client.addTask({ title: 'Real' })).toEqual({ ok: true, value: { task } });
-  expect(await client.updateWorkspace({ locale: 'pl' }, true)).toEqual({ ok: true, value: workspacePreview });
+  expect(await client.updateWorkspace({ locale: 'pl' }, undefined, true)).toEqual({ ok: true, value: workspacePreview });
   expect(requests).toEqual([
     'POST /api/v1/tasks?dryRun=true',
     'POST /api/v1/tasks',
     'POST /api/v1/tasks',
     'PATCH /api/v1/workspaces/current?dryRun=true',
   ]);
+});
+
+it('keeps the AbortSignal as the second updateWorkspace argument and applies the write', async () => {
+  const workspace = { id: encodePublicId('wsp', '019b0000-0000-7000-8000-000000000001'), slug: 'home', name: 'Home', timezone: 'UTC', weekStart: 1, locale: 'pl', createdAt: '2026-11-24T00:00:00.000Z' };
+  const seen: { url: string; signal: AbortSignal | null | undefined }[] = [];
+  const client = createApiClient({ baseUrl: '', fetchImpl: async (url, init) => {
+    seen.push({ url: String(url), signal: init?.signal });
+    return jsonResponse({ ok: true, data: workspace });
+  } });
+  const controller = new AbortController();
+  expect(await client.updateWorkspace({ locale: 'pl' }, controller.signal)).toEqual({ ok: true, value: workspace });
+  expect(seen).toEqual([{ url: '/api/v1/workspaces/current', signal: controller.signal }]);
 });

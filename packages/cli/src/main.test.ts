@@ -1450,7 +1450,7 @@ it('me and workspace show/update use the v1 client and validate CLI settings', a
   expect(soleJson()).toMatchObject({ ok: true, data: workspace });
   await run('workspace', 'show');
   await run('--json', 'workspace', 'update', '--locale', 'pl', '--week-start', '7');
-  expect(h.api.updateWorkspace).toHaveBeenCalledWith({ locale: 'pl', weekStart: 7 }, false);
+  expect(h.api.updateWorkspace).toHaveBeenCalledWith({ locale: 'pl', weekStart: 7 }, undefined, false);
   await run('workspace', 'update', '--name', 'Home');
   h.api.updateWorkspace.mockResolvedValue(ok({ dryRun: true }));
   await run('workspace', 'update', '--name', 'Home');
@@ -1686,6 +1686,7 @@ describe('PRD §24.6 global flags', () => {
     process.env['TASKOID_TENANT'] = 'Not A Slug';
     process.env['TASKOID_ORIGIN'] = 'not a url';
     process.env['TASKOID_WORKSPACE'] = 'Also Bad';
+    const client = () => h.apiOptions;
     try {
       await run('--origin', 'https://origin.test', '--api-url', 'nope', '--workspace', 'acme', '--tenant', 'Bad Slug', 'health');
       expect(h.api.health).toHaveBeenCalledOnce();
@@ -1695,8 +1696,8 @@ describe('PRD §24.6 global flags', () => {
       process.env['TASKOID_ORIGIN'] = 'https://origin-env.test';
       process.env['TASKOID_WORKSPACE'] = 'acme';
       await run('health');
-      expect(h.apiOptions?.baseUrl).toBe('https://origin-env.test');
-      expect(h.apiOptions?.headers?.()).toMatchObject({ 'x-tenant': 'acme' });
+      expect(client()?.baseUrl).toBe('https://origin-env.test');
+      expect(client()?.headers?.()).toMatchObject({ 'x-tenant': 'acme' });
       expect(process.exitCode).not.toBe(2);
     } finally {
       delete process.env['TASKOID_ORIGIN'];
@@ -1717,6 +1718,7 @@ describe('PRD §24.6 global flags', () => {
   });
 
   it('drops a trailing slash from --origin and TASKOID_ORIGIN before building the client', async () => {
+    const client = () => h.apiOptions;
     await run('--origin', 'http://localhost:46317/', 'health');
     expect(h.apiOptions?.baseUrl).toBe('http://localhost:46317');
     expect(h.authBaseUrl).toBe('http://localhost:46317');
@@ -1724,7 +1726,7 @@ describe('PRD §24.6 global flags', () => {
     process.env['TASKOID_ORIGIN'] = 'https://env.example/taskoid//';
     try {
       await run('health');
-      expect(h.apiOptions?.baseUrl).toBe('https://env.example/taskoid');
+      expect(client()?.baseUrl).toBe('https://env.example/taskoid');
     } finally {
       delete process.env['TASKOID_ORIGIN'];
     }
@@ -1758,7 +1760,7 @@ describe('PRD §24.6 global flags', () => {
     expect(logSpy).toHaveBeenCalledWith('dry run: 1 change(s) planned, nothing applied\nwarning: heads up');
     h.api.updateWorkspace.mockResolvedValue(ok({ dryRun: true }));
     await run('--dry-run', 'workspace', 'update', '--locale', 'pl');
-    expect(h.api.updateWorkspace).toHaveBeenCalledWith({ locale: 'pl' }, true);
+    expect(h.api.updateWorkspace).toHaveBeenCalledWith({ locale: 'pl' }, undefined, true);
     await run('--dry-run', 'project', 'create', '--key', 'ONE', '--name', 'One');
     expect(h.api.projectCreate).toHaveBeenCalledWith(expect.objectContaining({ key: 'ONE', name: 'One' }), true);
     await run('project', 'delete', catalogId, '--dry-run');

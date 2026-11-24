@@ -206,7 +206,7 @@ export const createApiClient = (options: ApiClientOptions) => ({
     request(options, API_ROUTES.config.method, API_ROUTES.config.path, authConfigOutputSchema, undefined, signal),
   currentMe: (signal?: AbortSignal) => request(options, API_ROUTES.currentMe.method, API_ROUTES.currentMe.path, currentMeSchema, undefined, signal),
   workspace: (signal?: AbortSignal) => request(options, API_ROUTES.workspace.method, API_ROUTES.workspace.path, workspaceWireSchema, undefined, signal),
-  updateWorkspace: (input: WorkspaceUpdate, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.workspaceUpdate.method, API_ROUTES.workspaceUpdate.path + (dryRun ? '?dryRun=true' : ''), workspaceWriteOutputSchema, input, signal),
+  updateWorkspace: (input: WorkspaceUpdate, signal?: AbortSignal, dryRun = false) => request(options, API_ROUTES.workspaceUpdate.method, API_ROUTES.workspaceUpdate.path + (dryRun ? '?dryRun=true' : ''), workspaceWriteOutputSchema, input, signal),
   me: (signal?: AbortSignal) =>
     request(options, API_ROUTES.me.method, API_ROUTES.me.path, meOutputSchema, undefined, signal),
   listTenants: (signal?: AbortSignal) =>

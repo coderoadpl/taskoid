@@ -433,7 +433,7 @@ workspace.command('update').description('Change workspace settings (owner, human
     const ctx = cliCtx();
     const input = parseArgs(workspaceUpdateSchema, { ...options, ...(options.weekStart === undefined ? {} : { weekStart: Number(options.weekStart) }) }, ctx.output);
     if (!input) return;
-    emit(await ctx.api.updateWorkspace(input, ctx.dryRun), ctx.output, (value) => 'dryRun' in value ? 'preview' : `${value.name} (${value.locale})`);
+    emit(await ctx.api.updateWorkspace(input, undefined, ctx.dryRun), ctx.output, (value) => 'dryRun' in value ? 'preview' : `${value.name} (${value.locale})`);
   });
 
 const tenant = program.command('tenant').description('Tenant staff access');
