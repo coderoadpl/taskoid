@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { cpSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { z } from 'zod';
 import pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -7,9 +10,9 @@ import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { emailAuthRequest } from '#adapters/auth/testing.js';
 import * as schema from '#adapters/db/schema.js';
 import { projectWireSchema, statusWireSchema, sectionWireSchema, envelopeSchema, pageSchema } from '@taskoid/contract';
-import { decodePublicId } from '@taskoid/domain';
+import { decodePublicId, encodePublicId } from '@taskoid/domain';
 import { buildApp } from './app.js';
-import { createDeps } from './composition.js';
+import { createDeps, type AppDeps } from './composition.js';
 import { parseEnv } from './env.js';
 
 const base = process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
@@ -19,6 +22,10 @@ const pool = new pg.Pool({ connectionString: url.toString() });
 let app: ReturnType<typeof buildApp>;
 let headers: Record<string, string>;
 let tenantId: string;
+let catalog: AppDeps['catalog'];
+const queries: { query: string; params: unknown[] }[] = [];
+let legacyInbox: string;
+const legacyProject = randomUUID();
 const request = (path: string, method = 'GET', input?: unknown, key?: string) => app.request(path, {
   method, headers: { ...headers, ...(key ? { 'Idempotency-Key': key } : {}) }, ...(input === undefined ? {} : { body: JSON.stringify(input) }),
 });
@@ -44,15 +51,28 @@ beforeAll(async () => {
   await admin.connect();
   await admin.query('DROP DATABASE IF EXISTS taskoid_catalog_itest WITH (FORCE)');
   await admin.query('CREATE DATABASE taskoid_catalog_itest');
-  const db = drizzle(pool, { schema });
-  await migrate(db, { migrationsFolder: 'server/drizzle' });
+  const db = drizzle(pool, { schema, logger: { logQuery: (query, params) => { queries.push({ query, params }); } } });
+  const folder = mkdtempSync(join(tmpdir(), 'taskoid-catalog-migrations-'));
+  try {
+    cpSync('server/drizzle', folder, { recursive: true });
+    const path = join(folder, 'meta/_journal.json');
+    const journal = z.object({ entries: z.array(z.object({ idx: z.number() }).passthrough()) }).passthrough().parse(JSON.parse(readFileSync(path, 'utf8')));
+    writeFileSync(path, JSON.stringify({ ...journal, entries: journal.entries.filter((entry) => entry.idx <= 12) }));
+    await migrate(db, { migrationsFolder: folder });
+    await pool.query("INSERT INTO tenants(id,slug,name,created_at) VALUES('catalog-legacy','catalog-legacy','Legacy',now())");
+    legacyInbox = z.object({ id: z.uuid() }).parse((await pool.query("SELECT id FROM projects WHERE tenant_id='catalog-legacy' AND is_inbox")).rows[0]).id;
+    await pool.query("INSERT INTO projects(id,tenant_id,key,name) VALUES($1,'catalog-legacy','OLD',$2)", [legacyProject, '😀'.repeat(61)]);
+    await migrate(db, { migrationsFolder: 'server/drizzle' });
+  } finally { rmSync(folder, { recursive: true, force: true }); }
   const parsed = parseEnv({ DATABASE_URL: url.toString(), DB_DRIVER: 'node-postgres', APP_BASE_URL: 'http://localhost:46317', APP_BASE_DOMAIN: 'localhost', BETTER_AUTH_SECRET: 'catalog-integration-secret-at-least-32-characters', AUTH_RATE_LIMIT: 'off' });
   if (!parsed.success) throw new Error(parsed.error.message);
   const deps = createDeps({ ...parsed.data, APP_BASE_URL: 'http://localhost:46317' }, { db, email: { sendMail: async () => {} } });
+  catalog = deps.catalog;
   app = buildApp(deps);
   const response = await app.request(emailAuthRequest('http://localhost:46317', 'signUp', { email: `${randomUUID()}@example.test`, name: 'Catalog', password: 'catalog-test-password' }));
   const account = z.object({ token: z.string(), user: z.object({ id: z.string() }) }).parse(await response.json());
   tenantId = `personal-${account.user.id}`;
+  await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES($1,'catalog-legacy',$2,'owner')", [randomUUID(), account.user.id]);
   const workspace = await deps.workspaces.find(tenantId);
   if (!workspace) throw new Error('No workspace');
   headers = { authorization: 'Bearer ' + account.token, 'x-tenant': workspace.slug, 'content-type': 'application/json' };
@@ -192,4 +212,95 @@ it('status and section deletes remove rows atomically while archives retain rows
     expect(rows.rows).toEqual([]);
     expect((await pool.query('SELECT action FROM audit_events WHERE tenant_id=$1 AND idempotency_key=$2', [tenantId, key])).rows).toEqual([{ action: `${collection === 'statuses' ? 'status' : 'section'}.delete` }]);
   }
+});
+
+it('migration 0013 backfills the original Inbox and ordinary project with six ordered defaults', async () => {
+  for (const id of [legacyInbox, legacyProject]) {
+    const rows = await pool.query('SELECT project_id, name, category, is_default FROM statuses WHERE project_id=$1 ORDER BY rank COLLATE "C"', [id]);
+    expect(rows.rows).toEqual([
+      { project_id: id, name: 'Backlog', category: 'backlog', is_default: false },
+      { project_id: id, name: 'Todo', category: 'unstarted', is_default: true },
+      { project_id: id, name: 'In progress', category: 'started', is_default: false },
+      { project_id: id, name: 'Review', category: 'started', is_default: false },
+      { project_id: id, name: 'Done', category: 'completed', is_default: false },
+      { project_id: id, name: 'Cancelled', category: 'cancelled', is_default: false },
+    ]);
+  }
+  const response = await app.request('/api/v1/projects', { headers: { ...headers, 'x-tenant': 'catalog-legacy' } });
+  expect(response.status).toBe(200);
+  const parsed = envelopeSchema(pageSchema(projectWireSchema)).parse(await response.json());
+  expect(parsed.ok && parsed.data.items.map((p) => [p.id, p.name])).toContainEqual([encodePublicId('prj', legacyProject), '😀'.repeat(61)]);
+});
+
+it('catalog reads use bounded SQL pages and ignore removed projects and unrelated invalid rows', async () => {
+  const p = await project('READ');
+  const review = (await statuses(p.id)).find((s) => s.name === 'Review');
+  if (!review) throw new Error('Missing Review');
+  const s = await section(p.id, 'Read section');
+  const uuid = decodePublicId('prj', p.id);
+  if (!uuid) throw new Error('Invalid fixture id');
+  queries.length = 0;
+  expect(await catalog.findProject(tenantId, uuid)).toMatchObject({ id: uuid });
+  expect(await catalog.findProject('other', uuid)).toBeNull();
+  expect(await catalog.findChild('other', 'status', decodePublicId('sts', review.id) ?? '')).toBeNull();
+  expect(await catalog.listProjects(tenantId, { after: null, limit: 1, includeArchived: false })).toHaveLength(2);
+  expect(await catalog.listChildren(tenantId, 'status', uuid, { after: null, limit: 1, includeArchived: false })).toHaveLength(2);
+  expect(await catalog.listChildren(tenantId, 'section', uuid, { after: null, limit: 1, includeArchived: true })).toHaveLength(1);
+  expect(queries).toHaveLength(6);
+  for (const { query, params } of queries) {
+    expect(query).not.toContain('jsonb_agg');
+    expect(query).toMatch(/"tenant_id" = /);
+    expect(query).toMatch(/"deleted_at" is null/);
+    expect(query).toMatch(/limit \$/);
+    expect([1, 2]).toContain(params.at(-1));
+  }
+  for (const { query } of queries.slice(3)) expect(query).toMatch(/order by/);
+  const page = await request('/api/v1/statuses?projectId=' + p.id + '&limit=1');
+  const parsed = envelopeSchema(pageSchema(statusWireSchema)).parse(await page.json());
+  if (!parsed.ok || !parsed.data.nextCursor) throw new Error('Missing cursor');
+  const next = await request('/api/v1/statuses?projectId=' + p.id + '&limit=1&cursor=' + parsed.data.nextCursor);
+  const second = envelopeSchema(pageSchema(statusWireSchema)).parse(await next.json());
+  expect(second.ok && second.data.items[0]?.name).toBe('Todo');
+  await request('/api/v1/projects/' + p.id, 'DELETE', {});
+  await pool.query("UPDATE projects SET icon='' WHERE id=$1", [uuid]);
+  expect(await catalog.findProject(tenantId, uuid)).toBeNull();
+  expect(await catalog.findChild(tenantId, 'status', decodePublicId('sts', review.id) ?? '')).toBeNull();
+  expect(await catalog.findChild(tenantId, 'section', decodePublicId('sec', s.id) ?? '')).toBeNull();
+  expect(await catalog.listChildren(tenantId, 'status', uuid, { after: null, limit: 1, includeArchived: true })).toEqual([]);
+  expect((await request('/api/v1/projects?limit=1')).status).toBe(200);
+  expect((await project('SAFE')).key).toBe('SAFE');
+});
+
+it('unpersistable catalog text is rejected identically in preview and apply without database effects', async () => {
+  const p = await project('TEXT');
+  const review = (await statuses(p.id)).find((s) => s.name === 'Review');
+  if (!review) throw new Error('Missing Review');
+  const s = await section(p.id, 'Text');
+  const snapshot = async () => (await pool.query('SELECT catalog_version, (SELECT count(*) FROM audit_events) AS events, (SELECT count(*) FROM idempotency_records) AS receipts FROM tenants WHERE id=$1', [tenantId])).rows;
+  const before = await snapshot();
+  for (const text of ['\u0000', '\uD800', '\uDC00']) {
+    for (const dryRun of ['', '?dryRun=true']) {
+      for (const [path, input] of [
+        ['/api/v1/projects/' + p.id, { description: text }], ['/api/v1/projects/' + p.id, { name: text }], ['/api/v1/projects/' + p.id, { icon: text }],
+        ['/api/v1/statuses/' + review.id, { name: text }], ['/api/v1/sections/' + s.id, { name: text }],
+      ] as const) expect((await request(path + dryRun, 'PATCH', input, randomUUID())).status).toBe(400);
+    }
+  }
+  expect(await snapshot()).toEqual(before);
+  expect((await request('/api/v1/projects/' + p.id, 'PATCH', { name: '😀'.repeat(120) })).status).toBe(200);
+  expect((await request('/api/v1/statuses/' + review.id, 'PATCH', { name: '😀'.repeat(40) })).status).toBe(200);
+  expect((await request('/api/v1/sections/' + s.id, 'PATCH', { name: '😀'.repeat(120) })).status).toBe(200);
+});
+
+it('project cursor pagination uses the same millisecond key for migrated rows and SQL comparisons', async () => {
+  await pool.query("UPDATE projects SET created_at='2026-01-01T00:00:00.123456Z' WHERE tenant_id='catalog-legacy'");
+  const first = await catalog.listProjects('catalog-legacy', { after: null, limit: 1, includeArchived: false });
+  const item = first[0];
+  if (!item) throw new Error('Missing first project');
+  const second = await catalog.listProjects('catalog-legacy', { after: { createdAt: item.createdAt, id: item.id }, limit: 1, includeArchived: false });
+  expect(second).toHaveLength(1);
+  expect(second[0]?.id).not.toBe(item.id);
+  const last = second[0];
+  if (!last) throw new Error('Missing second project');
+  expect(await catalog.listProjects('catalog-legacy', { after: { createdAt: last.createdAt, id: last.id }, limit: 1, includeArchived: false })).toEqual([]);
 });

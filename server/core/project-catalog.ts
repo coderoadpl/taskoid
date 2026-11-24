@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   appError, err, fieldChangeSchema, generateKeyBetween, ok, projectSchema, sectionSchema, statusSchema,
-  type AppError, type Result,
+  type AppError, type Result, type Project, type PageRequest,
 } from '@taskoid/domain';
 import { projectToWire, sectionToWire, statusToWire } from '@taskoid/contract';
 import type { Clock, IdGenerator } from './ports.js';
@@ -17,7 +17,13 @@ export const catalogSnapshotSchema = z.object({
   revision: z.number().int().nonnegative(), projects: z.array(projectSchema), statuses: z.array(statusSchema), sections: z.array(sectionSchema),
 });
 export type CatalogSnapshot = z.infer<typeof catalogSnapshotSchema>;
+type CatalogChild = Extract<CatalogRow, { kind: 'status' | 'section' }>;
+interface CatalogChildPage { after: { rank: string; id: string } | null; limit: number; includeArchived: boolean }
 export interface ProjectCatalog {
+  findProject(tenantId: string, id: string): Promise<Project | null>;
+  listProjects(tenantId: string, page: PageRequest & { includeArchived: boolean }): Promise<Project[]>;
+  findChild(tenantId: string, kind: 'status' | 'section', id: string): Promise<CatalogChild | null>;
+  listChildren(tenantId: string, kind: 'status' | 'section', projectId: string, page: CatalogChildPage): Promise<CatalogChild[]>;
   replay(tenantId: string, request: WriteRequest): Promise<Result<AppliedWrite | null, AppError>>;
   snapshot(tenantId: string): Promise<CatalogSnapshot>;
   statusReferences(tenantId: string, statusId: string): Promise<number>;

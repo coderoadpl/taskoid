@@ -1,10 +1,15 @@
-import { sql } from 'drizzle-orm';
+import { and, asc, eq, exists, gt, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { appError, err } from '@taskoid/domain';
+import { appError, err, projectSchema, sectionSchema, statusSchema } from '@taskoid/domain';
 import { catalogSnapshotSchema, type ProjectCatalog } from '#core/index.js';
 import { applyWrite } from './write-pipeline.js';
 import { findWriteReceipt } from './write-receipt.js';
 import type { Db } from './client.js';
+import { projects, sections, statuses } from './schema.js';
+
+const dates = (row: { createdAt: Date; updatedAt: Date; archivedAt: Date | null; deletedAt: Date | null }) => ({
+  ...row, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(), archivedAt: row.archivedAt?.toISOString() ?? null, deletedAt: row.deletedAt?.toISOString() ?? null,
+});
 
 const isRankCollision = (error: unknown): boolean => {
   if (typeof error !== 'object' || error === null) return false;
@@ -12,12 +17,42 @@ const isRankCollision = (error: unknown): boolean => {
   return 'cause' in error && isRankCollision(error.cause);
 };
 export const createProjectCatalog = (db: Db): ProjectCatalog => ({
+  findProject: async (tenantId, id) => {
+    const rows = await db.select().from(projects).where(and(eq(projects.tenantId, tenantId), eq(projects.id, id), isNull(projects.deletedAt))).limit(1);
+    return rows[0] ? projectSchema.parse(dates(rows[0])) : null;
+  },
+  listProjects: async (tenantId, page) => {
+    const after = page.after;
+    const rows = await db.select().from(projects).where(and(
+      eq(projects.tenantId, tenantId), isNull(projects.deletedAt), page.includeArchived ? undefined : isNull(projects.archivedAt),
+      after === null ? undefined : sql`(date_trunc('milliseconds', ${projects.createdAt}), ${projects.id}) > (${after.createdAt}::timestamptz, ${after.id}::uuid)`,
+    )).orderBy(sql`date_trunc('milliseconds', ${projects.createdAt})`, asc(projects.id)).limit(page.limit + 1);
+    return rows.map((row) => projectSchema.parse(dates(row)));
+  },
+  findChild: async (tenantId, kind, id) => {
+    const table = kind === 'status' ? statuses : sections;
+    const rows = await db.select().from(table).where(and(eq(table.tenantId, tenantId), eq(table.id, id), isNull(table.deletedAt),
+      exists(db.select({ id: projects.id }).from(projects).where(and(eq(projects.id, table.projectId), eq(projects.tenantId, tenantId), isNull(projects.deletedAt)))),
+    )).limit(1);
+    const row = rows[0];
+    return row ? kind === 'status' ? { kind, value: statusSchema.parse(dates(row)) } : { kind, value: sectionSchema.parse(dates(row)) } : null;
+  },
+  listChildren: async (tenantId, kind, projectId, page) => {
+    const table = kind === 'status' ? statuses : sections;
+    const after = page.after;
+    const rows = await db.select().from(table).where(and(
+      eq(table.tenantId, tenantId), eq(table.projectId, projectId), isNull(table.deletedAt), page.includeArchived ? undefined : isNull(table.archivedAt),
+      exists(db.select({ id: projects.id }).from(projects).where(and(eq(projects.id, table.projectId), eq(projects.tenantId, tenantId), isNull(projects.deletedAt)))),
+      after === null ? undefined : or(gt(table.rank, after.rank), and(eq(table.rank, after.rank), gt(table.id, after.id))),
+    )).orderBy(asc(table.rank), asc(table.id)).limit(page.limit + 1);
+    return rows.map((row) => kind === 'status' ? { kind, value: statusSchema.parse(dates(row)) } : { kind, value: sectionSchema.parse(dates(row)) });
+  },
   replay: (tenantId, request) => findWriteReceipt(db, tenantId, request),
   snapshot: async (tenantId) => {
     const result = await db.execute(sql`SELECT catalog_version AS revision,
-      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'tenantId', tenant_id, 'name', name, 'archivedAt', to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'deletedAt', to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'createdAt', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedAt', to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'version', version, 'parentId', parent_id, 'key', key, 'description', description, 'color', color, 'icon', icon, 'sensitivity', sensitivity, 'isInbox', is_inbox, 'estimateScheme', estimate_scheme)) FROM projects WHERE tenant_id = ${tenantId}), '[]'::jsonb) AS projects,
-      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'tenantId', tenant_id, 'name', name, 'archivedAt', to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'deletedAt', to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'createdAt', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedAt', to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'version', version, 'projectId', project_id, 'category', category, 'color', color, 'rank', rank, 'isDefault', is_default)) FROM statuses WHERE tenant_id = ${tenantId}), '[]'::jsonb) AS statuses,
-      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'tenantId', tenant_id, 'name', name, 'archivedAt', to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'deletedAt', to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'createdAt', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedAt', to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'version', version, 'projectId', project_id, 'rank', rank)) FROM sections WHERE tenant_id = ${tenantId}), '[]'::jsonb) AS sections
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'tenantId', tenant_id, 'name', name, 'archivedAt', to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'deletedAt', to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'createdAt', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedAt', to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'version', version, 'parentId', parent_id, 'key', key, 'description', description, 'color', color, 'icon', icon, 'sensitivity', sensitivity, 'isInbox', is_inbox, 'estimateScheme', estimate_scheme)) FROM projects WHERE tenant_id = ${tenantId} AND deleted_at IS NULL), '[]'::jsonb) AS projects,
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'tenantId', tenant_id, 'name', name, 'archivedAt', to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'deletedAt', to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'createdAt', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedAt', to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'version', version, 'projectId', project_id, 'category', category, 'color', color, 'rank', rank, 'isDefault', is_default)) FROM statuses WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM projects p WHERE p.id = statuses.project_id AND p.tenant_id = ${tenantId} AND p.deleted_at IS NULL)), '[]'::jsonb) AS statuses,
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'tenantId', tenant_id, 'name', name, 'archivedAt', to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'deletedAt', to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'createdAt', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedAt', to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'version', version, 'projectId', project_id, 'rank', rank)) FROM sections WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM projects p WHERE p.id = sections.project_id AND p.tenant_id = ${tenantId} AND p.deleted_at IS NULL)), '[]'::jsonb) AS sections
       FROM tenants WHERE id = ${tenantId}`);
     const rows = z.object({ rows: z.array(catalogSnapshotSchema) }).parse(result).rows;
     return rows[0] ?? { revision: 0, projects: [], statuses: [], sections: [] };

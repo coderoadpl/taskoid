@@ -18,7 +18,7 @@ const auth = createAuth(
 
 export const baseDeps = (): AppDeps => ({
   auth,
-  catalog: { replay: async () => ({ ok: true, value: null }), snapshot: async () => ({ revision: 0, projects: [], statuses: [], sections: [] }), statusReferences: async () => 0, apply: async (plan) => ({ ok: true, value: { response: plan.response, replayed: false } }) },
+  catalog: { findProject: async () => null, listProjects: async () => [], findChild: async () => null, listChildren: async () => [], replay: async () => ({ ok: true, value: null }), snapshot: async () => ({ revision: 0, projects: [], statuses: [], sections: [] }), statusReferences: async () => 0, apply: async (plan) => ({ ok: true, value: { response: plan.response, replayed: false } }) },
   workspaces: { applyHumanActor: async (plan) => ({ ok: true, value: plan.result }), find: async () => null, findActor: async (tenantId, userId) => ({ id: '018f1234-5678-7000-8000-000000000001', tenantId, userId, displayName: userId, kind: 'human', agentKind: null, hostLabel: null, color: 'gray', disabledAt: null }), findInbox: async () => null, applyUpdate: async (plan) => ({ ok: true, value: { response: plan.response, replayed: false } }), applyProvision: async (plan) => ({ ok: true, value: { response: plan.response, replayed: false } }) },
   authPort: { getAuthenticatedUser: async () => null },
   email: { sendMail: async () => {} },

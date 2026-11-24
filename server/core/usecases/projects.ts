@@ -13,11 +13,7 @@ export const listProjects = async (ctx: Ctx, input: unknown, deps: CatalogDeps) 
   const query = projectsListQuerySchema.safeParse(input);
   const page = pageQuerySchema.safeParse(input);
   if (!query.success || !page.success) return err(validation('Invalid project query'));
-  const snapshot = await deps.catalog.snapshot(scope.value);
-  const after = page.data.after;
-  const rows = snapshot.projects.filter((p) => p.deletedAt === null && (query.data.includeArchived === 'true' || p.archivedAt === null))
-    .filter((p) => after === null || p.createdAt > after.createdAt || (p.createdAt === after.createdAt && p.id > after.id))
-    .sort((a, b) => a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1);
+  const rows = await deps.catalog.listProjects(scope.value, { ...page.data, includeArchived: query.data.includeArchived === 'true' });
   const items = rows.slice(0, page.data.limit);
   const last = items.at(-1);
   return ok({ items: items.map(projectToWire), nextCursor: rows.length > items.length && last ? encodeCursor(last) : null });
@@ -27,7 +23,7 @@ export const getProject = async (ctx: Ctx, id: string, deps: CatalogDeps) => {
   if (!scope.ok) return scope;
   const parsed = projectIdInputSchema.safeParse(id);
   if (!parsed.success) return err(validation('Invalid project id'));
-  const value = (await deps.catalog.snapshot(scope.value)).projects.find((p) => p.id === parsed.data && p.deletedAt === null);
+  const value = await deps.catalog.findProject(scope.value, parsed.data);
   return value ? ok(projectToWire(value)) : err(appError('not_found', 'Project not found'));
 };
 

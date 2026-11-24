@@ -122,3 +122,15 @@ it('default reassignment audits the displaced status as an update, not create or
   expect(f.writes.at(-1)?.audit.map(({ entityId, action }) => [entityId, action])).toEqual([[review, 'status.unarchive'], [ready, 'status.update']]);
   expect(f.writes.at(-1)?.audit[1]?.changes).toContainEqual({ field: 'isDefault', before: true, after: false });
 });
+
+it('child reads use tenant-scoped bounded repository methods rather than write snapshots', async () => {
+  const f = await setup();
+  const snapshot = vi.spyOn(f.deps.catalog, 'snapshot').mockRejectedValue(new Error('Read must not snapshot'));
+  const list = vi.spyOn(f.deps.catalog, 'listChildren');
+  const find = vi.spyOn(f.deps.catalog, 'findChild');
+  expect((await getProjectChild(f.ctx, 'status', f.id('Review'), f.deps)).ok).toBe(true);
+  expect((await listProjectChildren(f.ctx, 'status', { projectId: f.projectId, limit: 1 }, f.deps)).ok).toBe(true);
+  expect(find).toHaveBeenCalledWith('tenant', 'status', expect.any(String));
+  expect(list).toHaveBeenCalledWith('tenant', 'status', f.state.projects[0]?.id, { after: null, limit: 1, includeArchived: false });
+  expect(snapshot).not.toHaveBeenCalled();
+});

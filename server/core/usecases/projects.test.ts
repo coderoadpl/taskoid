@@ -139,3 +139,15 @@ it.each(['create', 'update', 'archive', 'unarchive', 'delete'] as const)('%s rep
   const f = await setup();
   expect(await f.write(command, command === 'create' ? null : f.id, { ...(command === 'create' ? { key: 'NEW', name: 'New' } : {}), surprise: true, secret: 'no' })).toMatchObject({ ok: false, error: { code: 'validation', details: { unknownFields: ['surprise', 'secret'] } } });
 });
+
+it('project reads request bounded repository pages without materializing write snapshots', async () => {
+  const f = await setup();
+  const snapshot = vi.spyOn(f.deps.catalog, 'snapshot').mockRejectedValue(new Error('Read must not snapshot'));
+  const find = vi.spyOn(f.deps.catalog, 'findProject');
+  const list = vi.spyOn(f.deps.catalog, 'listProjects');
+  expect((await getProject(f.ctx, f.id, f.deps)).ok).toBe(true);
+  expect((await listProjects(f.ctx, { limit: 1, includeArchived: 'true' }, f.deps)).ok).toBe(true);
+  expect(find).toHaveBeenCalledWith('tenant', f.state.projects[0]?.id);
+  expect(list).toHaveBeenCalledWith('tenant', { limit: 1, after: null, includeArchived: true });
+  expect(snapshot).not.toHaveBeenCalled();
+});
