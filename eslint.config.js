@@ -476,7 +476,7 @@ const BOUNDARY_RULES = {
  */
 export default tseslint.config(
   {
-    ignores: ['node_modules/**', 'dist/**', 'server/drizzle/**'],
+    ignores: ['node_modules/**', 'dist/**', 'packages/*/dist/**', 'server/drizzle/**'],
   },
   {
     // Suppression policy (frontend-lint-plan §Suppression policy): an
