@@ -69,8 +69,8 @@ export const applyWorkspaceProvision = (db: Db, plan: PlannedProvision) => {
       INSERT INTO tenant_domains (id, tenant_id, domain, kind, verified)
       SELECT ${workspace.id}, id, ${plan.managedDomain}, 'subdomain', true FROM new_workspace WHERE ${plan.managedDomain}::text IS NOT NULL RETURNING id
     ), new_owner AS (
-      INSERT INTO tenant_admins (id, tenant_id, user_id, role)
-      SELECT ${plan.ownerGrantId}, id, ${actor.userId}, 'owner' FROM new_workspace RETURNING id
+      INSERT INTO tenant_admins (id, tenant_id, user_id, role, automatic_personal_owner)
+      SELECT ${plan.ownerGrantId}, id, ${actor.userId}, 'owner', ${plan.personalUserId !== null} FROM new_workspace RETURNING id
     ), new_actor AS (
       INSERT INTO actors (id, tenant_id, kind, display_name, user_id)
       SELECT ${actor.id}::uuid, ${plan.tenantId}, 'human', ${actor.displayName}, ${actor.userId} FROM new_owner RETURNING id

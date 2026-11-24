@@ -38,6 +38,7 @@ CREATE TABLE "projects" (
 );
 --> statement-breakpoint
 ALTER TABLE "tenants" ADD COLUMN "public_id" uuid DEFAULT gen_random_uuid() NOT NULL;--> statement-breakpoint
+ALTER TABLE "tenant_admins" ADD COLUMN "automatic_personal_owner" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE "tenants" ADD COLUMN "personal_user_id" text;--> statement-breakpoint
 ALTER TABLE "tenants" ADD COLUMN "timezone" text DEFAULT 'UTC' NOT NULL;--> statement-breakpoint
 ALTER TABLE "tenants" ADD COLUMN "week_start" integer DEFAULT 1 NOT NULL;--> statement-breakpoint
@@ -110,6 +111,10 @@ BEGIN
   WHERE EXISTS (SELECT 1 FROM tenants WHERE id = NEW.id)
     AND NOT EXISTS (SELECT 1 FROM projects WHERE tenant_id = NEW.id AND is_inbox)
   ON CONFLICT DO NOTHING;
+  IF EXISTS (SELECT 1 FROM tenants WHERE id = NEW.id)
+    AND NOT EXISTS (SELECT 1 FROM projects WHERE tenant_id = NEW.id AND is_inbox AND deleted_at IS NULL) THEN
+    RAISE EXCEPTION 'Workspace must contain an Inbox';
+  END IF;
   RETURN NEW;
 END;
 $$;

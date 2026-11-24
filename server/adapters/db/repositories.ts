@@ -129,7 +129,7 @@ export const createTenantAccessReader = (db: Db): TenantAccessReader => {
 
   return {
     listTenantCreationGrants: async (userId) => {
-      const rows = await baseQuery().where(and(eq(tenantAdmins.userId, userId), sql`${tenants.personalUserId} IS DISTINCT FROM ${userId}`));
+      const rows = await baseQuery().where(and(eq(tenantAdmins.userId, userId), eq(tenantAdmins.automaticPersonalOwner, false)));
       return rows.flatMap((row) => { const membership = toMembership(row); return membership ? [membership] : []; });
     },
     listTenantsForStaff: async (userId) => {

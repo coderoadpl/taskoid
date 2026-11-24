@@ -42,6 +42,7 @@ export const tenantAdmins = pgTable(
       .references(() => tenants.id, { onDelete: 'cascade' }),
     userId: text('user_id').notNull(),
     role: text('role', { enum: ['owner', 'admin'] }).notNull(),
+    automaticPersonalOwner: boolean('automatic_personal_owner').notNull().default(false),
   },
   (table) => [
     index('tenant_admins_tenantId_idx').on(table.tenantId),

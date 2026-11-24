@@ -1094,6 +1094,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "automatic_personal_owner": {
+          "name": "automatic_personal_owner",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {

@@ -3,6 +3,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 
 import {
+  writeHeadersSchema,
   API_PATHS,
   auditQuerySchema, auditToWire, decodeAuditCursor, encodeAuditCursor, PAGE_LIMIT_DEFAULT,
   TENANT_HEADER,
@@ -210,7 +211,10 @@ export const buildApp = (deps: AppDeps) => {
       return respond(c.req, err(validation('Invalid tenant payload', parsed.error.flatten())));
     }
     const ctx = await tenantCreationContext(user, deps.tenantCreationMode, deps);
-    const result = await createTenant(ctx, parsed.data, deps, { requestId: requestContext(c.req).requestId, sessionId: user.sessionId ?? null, source: 'api', host: c.req.header('host') ?? null });
+    const writeHeaders = writeHeadersSchema.safeParse({ 'Taskoid-Source': c.req.header('Taskoid-Source'), 'Taskoid-Host': c.req.header('Taskoid-Host') });
+    if (!writeHeaders.success) return respond(c.req, err(validation('Invalid write metadata')));
+    const result = await createTenant(ctx, parsed.data, deps, { requestId: requestContext(c.req).requestId, sessionId: user.sessionId ?? null,
+      source: writeHeaders.data['Taskoid-Source'] ?? 'api', host: writeHeaders.data['Taskoid-Host'] ?? null });
     return respond(c.req, result.ok ? ok({ tenant: result.value }) : result);
   });
 

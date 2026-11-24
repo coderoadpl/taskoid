@@ -31,7 +31,9 @@ Amends: [foundation architecture — Identity and multi-tenancy](../foundation/a
    e-maila. `TENANT_CREATION` i dotychczasowa weryfikacja e-maila nadal chronią
    tworzenie **kolejnych** workspace'ów. Uprawnienie `staff` ignoruje wyłącznie
    automatyczny grant we własnym osobistym workspace; lista widocznych
-   workspace'ów nadal zawiera ten workspace. Ta ścieżka również korzysta ze wspólnego
+   workspace'ów nadal zawiera ten workspace. Pochodzenie grantu przechowuje
+   `tenant_admins.automatic_personal_owner`; ponowne niezależne nadanie roli
+   w tym samym osobistym workspace nie dziedziczy tego wykluczenia. Ta ścieżka również korzysta ze wspólnego
    planu i atomowego apply, bez zmiany zamrożonego legacy API.
 4. Slug pochodzi z transliterowanego imienia lub części adresu przed `@`,
    z pełnym sufiksem UUID. Ograniczenie długości zostawia zapas na sufiks,
@@ -67,7 +69,8 @@ Amends: [foundation architecture — Identity and multi-tenancy](../foundation/a
    Odczyt starych nazw workspace nie stosuje nowego limitu ani `trim`;
    aktualizacja innego pola zachowuje oryginał także w warunku porównania SQL.
 9. Planowanie dodatkowego workspace'a i aktora należy do core, nie adapterów.
-   Jawne tworzenie zachowuje tożsamość człowieka, identyfikator sesji i źródło API;
+   Jawne tworzenie zachowuje tożsamość człowieka, identyfikator sesji oraz
+   zadeklarowane źródło i host klienta (domyślnie API);
    automatyczny bootstrap pozostaje źródłem systemowym. Audyt na granicy HTTP
    koduje niepusty identyfikator aktora jako `act_…`.
 

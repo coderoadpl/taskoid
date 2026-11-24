@@ -89,7 +89,7 @@ describe('US-007 personal workspace', () => {
   it('staff policy excludes automatic personal ownership but includes an independent grant', async () => {
     const { account, workspace, headers } = await setup();
     await pool.query('UPDATE "user" SET email_verified=true WHERE id=$1', [account.user.id]);
-    const request = () => app.request('/api/tenants', { method: 'POST', headers, body: JSON.stringify({ slug: 'extra-' + randomUUID(), name: 'Additional' }) });
+    const request = () => app.request('/api/tenants', { method: 'POST', headers: { ...headers, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-cli-host' }, body: JSON.stringify({ slug: 'extra-' + randomUUID(), name: 'Additional' }) });
     const listing = await app.request('/api/tenants', { headers });
     expect(await listing.json()).toMatchObject({ ok: true, data: { canCreateTenant: false, tenants: [{ tenant: { id: workspace.tenantId } }] } });
     expect((await request()).status).toBe(403);
@@ -97,12 +97,24 @@ describe('US-007 personal workspace', () => {
     const grant = await app.request('/api/staff', { method: 'POST', headers: independent.headers, body: JSON.stringify({ email: account.user.email }) });
     expect(grant.status).toBe(200);
     expect(await (await app.request('/api/tenants', { headers })).json()).toMatchObject({ ok: true, data: { canCreateTenant: true } });
+    expect((await app.request('/api/tenants', { method: 'POST', headers: { ...headers, 'Taskoid-Source': 'invalid' }, body: '{"slug":"invalid-metadata","name":"Invalid"}' })).status).toBe(400);
     const created = await request();
     expect(created.status).toBe(200);
     const body = z.object({ data: z.object({ tenant: z.object({ id: z.string() }) }) }).parse(await created.json());
-    const events = await pool.query('SELECT source, session_id, actor_user_id FROM audit_events WHERE tenant_id=$1', [body.data.tenant.id]);
+    const events = await pool.query('SELECT source, session_id, actor_user_id, host FROM audit_events WHERE tenant_id=$1', [body.data.tenant.id]);
     expect(events.rows).toHaveLength(3);
-    expect(events.rows.every((event) => event.source === 'api' && event.session_id && event.actor_user_id === account.user.id)).toBe(true);
+    expect(events.rows.every((event) => event.source === 'cli' && event.host === 'test-cli-host' && event.session_id && event.actor_user_id === account.user.id)).toBe(true);
+  });
+
+  it('an independently regranted role in the users own personal workspace counts for staff policy', async () => {
+    const owner = await setup();
+    const otherOwner = await setup();
+    await pool.query('UPDATE "user" SET email_verified=true WHERE id=$1', [owner.account.user.id]);
+    await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES($1,$2,$3,'owner')", [randomUUID(), owner.workspace.tenantId, otherOwner.account.user.id]);
+    await pool.query('DELETE FROM tenant_admins WHERE tenant_id=$1 AND user_id=$2', [owner.workspace.tenantId, owner.account.user.id]);
+    const headers = { ...otherOwner.headers, 'x-tenant': owner.workspace.slug };
+    expect((await app.request('/api/staff', { method: 'POST', headers, body: JSON.stringify({ email: owner.account.user.email }) })).status).toBe(200);
+    expect(await (await app.request('/api/tenants', { headers: owner.headers })).json()).toMatchObject({ ok: true, data: { canCreateTenant: true } });
   });
 
   it('a failed real HTTP signup recovers exactly one complete workspace on authenticated access', async () => {
@@ -190,6 +202,9 @@ describe('US-007 personal workspace', () => {
     const id = randomUUID();
     await pool.query('INSERT INTO tenants(id,slug,name,created_at) VALUES($1,$1,$1,$2)', [id, new Date().toISOString()]);
     expect(await deps.workspaces.findInbox(id)).toMatchObject({ key: 'INB' });
+    const invalidTenant = randomUUID();
+    await expect(pool.query("WITH tenant AS (INSERT INTO tenants(id,slug,name,created_at) VALUES($1,$1,$1,$2) RETURNING id) INSERT INTO projects(id,tenant_id,key,name) SELECT $3,id,'INB','Not an Inbox' FROM tenant", [invalidTenant, new Date().toISOString(), randomUUID()])).rejects.toThrow('Workspace must contain an Inbox');
+    expect(await deps.workspaces.find(invalidTenant)).toBeNull();
     const project = randomUUID();
     await pool.query("INSERT INTO projects(id,tenant_id,key,name) VALUES($1,$2,'OPS','Operations')", [project, id]);
     await expect(pool.query("INSERT INTO projects(id,tenant_id,key,name) VALUES($1,$2,'OPS','Duplicate')", [randomUUID(), id])).rejects.toThrow();
