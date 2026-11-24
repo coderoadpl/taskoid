@@ -1,3 +1,4 @@
+import { hostname } from 'node:os';
 import { toProblem } from '@taskoid/contract';
 import {
   afterAll,
@@ -65,6 +66,7 @@ interface FakeApi {
   me: Mock<Async<Me>>;
   listTenants: Mock<Async<TenantList>>;
   createTenant: Mock<AsyncIn<{ slug: string; name: string }, TenantCreate>>;
+  listAudit: Mock<AsyncIn<{ cursor?: string; limit?: number }, { items: { seq: string; action: string; entityId: string }[]; nextCursor: string | null }>>;
   listTasks: Mock<AsyncIn<{ cursor?: string; limit?: number }, TaskPage>>;
   addTask: Mock<AsyncIn<{ title: string }, { task: { id: string; title: string } }>>;
   listTodos: Mock<Async<TodoList>>;
@@ -121,6 +123,7 @@ const h = vi.hoisted(
       me: vi.fn<Async<Me>>(),
       listTenants: vi.fn<Async<TenantList>>(),
       createTenant: vi.fn<AsyncIn<{ slug: string; name: string }, TenantCreate>>(),
+      listAudit: vi.fn<AsyncIn<{ cursor?: string; limit?: number }, { items: { seq: string; action: string; entityId: string }[]; nextCursor: string | null }>>(),
       listTasks: vi.fn<AsyncIn<{ cursor?: string; limit?: number }, TaskPage>>(),
       addTask: vi.fn<AsyncIn<{ title: string }, { task: { id: string; title: string } }>>(),
       listTodos: vi.fn<Async<TodoList>>(),
@@ -256,6 +259,7 @@ beforeEach(() => {
     h.api.me,
     h.api.listTenants,
     h.api.createTenant,
+    h.api.listAudit,
     h.api.listTasks,
     h.api.addTask,
     h.api.listTodos,
@@ -279,6 +283,7 @@ beforeEach(() => {
   h.api.me.mockResolvedValue(ok({ email: 'demo@x', tenant: null }));
   h.api.listTenants.mockResolvedValue(ok({ tenants: [], canCreateTenant: true }));
   h.api.createTenant.mockResolvedValue(ok({ tenant: { name: 'Acme Corp', slug: 'acme-corp' } }));
+  h.api.listAudit.mockResolvedValue(ok({ items: [], nextCursor: null }));
   h.api.listTasks.mockResolvedValue(ok({ items: [], nextCursor: null }));
   h.api.addTask.mockResolvedValue(ok({ task: { id: 'task-1234abcd', title: 'Pierwsze zadanie' } }));
   h.api.listTodos.mockResolvedValue(ok({ todos: [] }));
@@ -1118,6 +1123,7 @@ describe('global options feed the client and auth adapter', () => {
     expect(h.apiOptions?.baseUrl).toBe('https://override.test');
     expect(h.authBaseUrl).toBe('https://override.test');
     expect(h.apiOptions?.headers?.()).toEqual({
+      'Idempotency-Key': expect.stringMatching(/^[0-9a-f-]{36}$/), 'Taskoid-Source': 'cli', 'Taskoid-Host': hostname(),
       authorization: 'Bearer override-token',
       'x-tenant': 'acme',
     });
@@ -1139,6 +1145,7 @@ describe('global options feed the client and auth adapter', () => {
 
     expect(h.apiOptions?.baseUrl).toBe('https://env.example/api');
     expect(h.apiOptions?.headers?.()).toEqual({
+      'Idempotency-Key': expect.stringMatching(/^[0-9a-f-]{36}$/), 'Taskoid-Source': 'cli', 'Taskoid-Host': hostname(),
       authorization: 'Bearer env-token',
       'x-tenant': 'env-tenant',
     });
@@ -1150,7 +1157,8 @@ describe('global options feed the client and auth adapter', () => {
     await run('health');
 
     expect(h.apiOptions?.baseUrl).toBe('http://cfg-url');
-    expect(h.apiOptions?.headers?.()).toEqual({});
+    expect(h.apiOptions?.headers?.()).toEqual({
+      'Idempotency-Key': expect.stringMatching(/^[0-9a-f-]{36}$/), 'Taskoid-Source': 'cli', 'Taskoid-Host': hostname(),});
   });
 
   it('wires the adapter onToken callback to persist a freshly issued token', async () => {
@@ -1273,5 +1281,59 @@ describe('CLI problem JSON goldens', () => {
     expect(soleJson()).toEqual(problem);
     expect(errorSpy).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(exit);
+  });
+});
+
+describe('v1 CLI write metadata', () => {
+  it('generates a fresh key per invocation and honors an explicit retry key', async () => {
+    const currentHeaders = () => h.apiOptions?.headers?.();
+    await run('task', 'add', 'First');
+    const first = currentHeaders()?.['Idempotency-Key'];
+    h.apiOptions = null;
+    await run('task', 'add', 'Second');
+    const second = currentHeaders()?.['Idempotency-Key'];
+    expect(first).toMatch(/^[0-9a-f-]{36}$/);
+    expect(second).toMatch(/^[0-9a-f-]{36}$/);
+    expect(second).not.toBe(first);
+    h.apiOptions = null;
+    await run('--idempotency-key', 'retry-key', 'task', 'add', 'First');
+    expect(currentHeaders()).toMatchObject({ 'Idempotency-Key': 'retry-key', 'Taskoid-Source': 'cli', 'Taskoid-Host': hostname() });
+  });
+  it('rejects invalid idempotency keys before transport', async () => {
+    await run('--json', '--idempotency-key', 'bad key', 'task', 'add', 'Denied');
+    expect(h.api.addTask).not.toHaveBeenCalled();
+    expect(soleJson()).toMatchObject({ code: 'validation', status: 400 });
+  });
+  it('shows the next audit cursor in human-readable output', async () => {
+    h.api.listAudit.mockResolvedValue(ok({ items: [{ seq: '1', action: 'task.create', entityId: 'tsk-first' }], nextCursor: 'seq_1' }));
+    await run('audit', 'list');
+    expect(logSpy).toHaveBeenCalledExactlyOnceWith('1 task.create tsk-first\nmore: taskoid audit list --cursor seq_1');
+  });
+  it('collects audit events beyond the first 50 and honors the initial cursor', async () => {
+    const items = Array.from({ length: 50 }, (_, index) => ({ seq: String(index + 2), action: 'task.create', entityId: 'tsk-' + index }));
+    h.api.listAudit.mockResolvedValueOnce(ok({ items, nextCursor: 'seq_1f' }))
+      .mockResolvedValueOnce(ok({ items: [{ seq: '52', action: 'task.create', entityId: 'tsk-new' }], nextCursor: null }));
+    await run('--json', 'audit', 'list', '--all', '--cursor', 'seq_1');
+    expect(h.api.listAudit.mock.calls).toEqual([[{ cursor: 'seq_1', limit: 50 }], [{ cursor: 'seq_1f', limit: 50 }]]);
+    expect(soleJson()).toMatchObject({ ok: true, data: { items: [...items, { seq: '52', action: 'task.create', entityId: 'tsk-new' }], nextCursor: null } });
+  });
+  it('does not emit partial audit data when a later page fails', async () => {
+    h.api.listAudit.mockResolvedValueOnce(ok({ items: [], nextCursor: 'seq_1' }))
+      .mockResolvedValueOnce(err(appError('forbidden', 'Denied')));
+    await run('--json', 'audit', 'list', '--all');
+    expect(soleJson()).toMatchObject({ code: 'forbidden' });
+  });
+  it('prints an empty audit log and rejects invalid page arguments before transport', async () => {
+    await run('audit', 'list');
+    expect(logSpy).toHaveBeenCalledWith('no audit events');
+    h.api.listAudit.mockClear();
+    await run('audit', 'list', '--limit', '201');
+    expect(h.api.listAudit).not.toHaveBeenCalled();
+  });
+  it('lists audit events with the supplied cursor and limit', async () => {
+    h.api.listAudit.mockResolvedValue(ok({ items: [{ seq: '42', action: 'task.create', entityId: 'tsk-test' }], nextCursor: null }));
+    await run('audit', 'list', '--cursor', 'seq_15', '--limit', '2');
+    expect(h.api.listAudit).toHaveBeenCalledWith({ cursor: 'seq_15', limit: 2 });
+    expect(logSpy).toHaveBeenCalledExactlyOnceWith('42 task.create tsk-test');
   });
 });

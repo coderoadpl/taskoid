@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -87,10 +88,11 @@ describe('validateResourceName', () => {
 
 describe('generateResource', () => {
   it('renders every generated file with valid, fully-substituted TypeScript', () => {
-    const result = generateResource({ name: 'blog-post', outDir: sandbox, repoRoot: sandbox });
+    const result = generateResource({ publicIdPrefix: 'cmt', name: 'blog-post', outDir: sandbox, repoRoot: sandbox });
 
     expect(result.files.map((file) => file.path)).toEqual([
       'packages/domain/src/blog-post.ts',
+      'packages/contract/src/blog-post.ts',
       'server/core/usecases/blog-posts.ts',
       'server/core/usecases/blog-posts.test.ts',
       'server/adapters/db/blog-posts-repository.ts',
@@ -117,11 +119,11 @@ describe('generateResource', () => {
     }
 
     expect(result.files[0]?.contents).toContain('export const blogPostSchema');
-    expect(result.files[1]?.contents).toContain('export const listBlogPosts');
+    expect(result.files[2]?.contents).toContain('export const listBlogPosts');
     // The use-case names its capability — type-forced against the closed union.
-    expect(result.files[1]?.contents).toContain("authorizeTenant(ctx, 'blog-post:read')");
-    expect(result.files[1]?.contents).toContain("authorizeTenant(ctx, 'blog-post:write')");
-    expect(result.files[3]?.contents).toContain('createBlogPostRepository');
+    expect(result.files[2]?.contents).toContain("authorizeTenant(ctx, 'blog-post:read')");
+    expect(result.files[2]?.contents).toContain("authorizeTenant(ctx, 'blog-post:write')");
+    expect(result.files[4]?.contents).toContain('createBlogPostRepository');
 
     const page = result.files.find((file) => file.path.endsWith('BlogPostsPage.tsx'))?.contents ?? '';
     expect(page).toContain('export const BlogPostsPage');
@@ -131,7 +133,7 @@ describe('generateResource', () => {
   });
 
   it('reconciles the two scaffolders: the checklist routes the rung-1 core through new:island', () => {
-    const { checklist } = generateResource({
+    const { checklist } = generateResource({ publicIdPrefix: 'cmt',
       name: 'diary-entry',
       outDir: sandbox,
       repoRoot: sandbox,
@@ -144,29 +146,33 @@ describe('generateResource', () => {
     expect(checklist).toContain('actions.diaryEntries');
   });
 
-  it('ships the three authorization outcomes as REAL tests and the rest as visible it.todo entries', () => {
-    const { files } = generateResource({
+  it('ships executable authorization, validation, pure-plan and dry-run tests', () => {
+    const { files } = generateResource({ publicIdPrefix: 'cmt',
       name: 'memo',
       outDir: sandbox,
       repoRoot: sandbox,
       dryRun: true,
     });
     const usecaseTest = files.find((file) => file.path.endsWith('memos.test.ts'))?.contents ?? '';
-    // The three default-deny outcomes ship as REAL tests (staff allowed, member
-    // per policy, tenant-less denied), never as it.todo stubs.
-    expect(usecaseTest).toContain('scopes listing to the tenant');
-    expect(usecaseTest).toContain('denies a tenant-less caller with forbidden');
-    expect(usecaseTest).toContain('allows a tenant member to read and write');
-    expect(usecaseTest).toContain("{ tenantCreationMode: 'open', identity: member }, firstPage, deps(repo)");
-    expect(usecaseTest).not.toContain('decide the member policy');
-    expect(usecaseTest).toContain('it.todo(');
-    expect(usecaseTest).toContain("rejects blank/oversized input with 'validation'");
-    expect(usecaseTest).toContain("never returns another tenant's rows");
-    expect(usecaseTest).not.toMatch(/^\s*\/\/ TODO:/m);
+    expect(usecaseTest).toContain("it.each(['owner', 'admin', null] as const)");
+    expect(usecaseTest).toContain('authorizes before validation, planning or repository access');
+    expect(usecaseTest).toContain('rejects invalid input without applying');
+    expect(usecaseTest).toContain('isolates list reads by tenant');
+    expect(usecaseTest).toContain('dry-run returns the plan without applying or consuming a key');
+    expect(usecaseTest).toContain('plans a pure ChangeSet');
+    expect(usecaseTest).not.toContain('it.todo(');
+    const usecase = files.find((file) => file.path.endsWith('/memos.ts'))?.contents ?? '';
+    expect(usecase).toContain('export const planMemo');
+    expect(usecase).toContain('executePlan(plan.value, request,');
+    expect(usecase).toContain('deps.memos.apply');
+    const repository = files.find((file) => file.path.endsWith('memos-repository.ts'))?.contents ?? '';
+    expect(repository).toContain('applyWrite(db, plan, sql');
+    expect(repository).toContain('INSERT INTO memos');
+    expect(repository).toContain('eligible');
   });
 
   it('routes the generated CLI add snippet through the parseArgs + zod funnel', () => {
-    const { checklist } = generateResource({
+    const { checklist } = generateResource({ publicIdPrefix: 'cmt',
       name: 'gadget',
       outDir: sandbox,
       repoRoot: sandbox,
@@ -178,17 +184,17 @@ describe('generateResource', () => {
   });
 
   it('generates the v1 cursor contract through every list consumer', () => {
-    const { checklist, files } = generateResource({ name: 'invoice', outDir: sandbox, repoRoot: sandbox, dryRun: true });
-    expect(checklist).toContain("invoices: { method: 'GET', path: '/api/v1/invoices' }");
-    expect(checklist).toContain("invoicesCreate: { method: 'POST', path: '/api/v1/invoices' }");
+    const { checklist, files } = generateResource({ publicIdPrefix: 'cmt', name: 'invoice', outDir: sandbox, repoRoot: sandbox, dryRun: true });
+    expect(checklist).toContain("invoices: { method: 'GET', path: '/api/v1/invoices',");
+    expect(checklist).toContain("invoicesCreate: { method: 'POST', path: '/api/v1/invoices',");
     expect(checklist).not.toContain("path: '/api/invoices'");
     expect(checklist).toContain('invoicesListQuerySchema = pageQuerySchema');
-    expect(checklist).toContain('invoicesListOutputSchema = pageSchema(invoiceSchema)');
+    expect(checklist).toContain('invoicesListOutputSchema = pageSchema(invoiceWireSchema)');
     expect(checklist).toContain('default 50, max 200');
     expect(checklist).toContain('listPageByTenant(tenantId: string, page: PageRequest): Promise<Page<Invoice>>');
     expect(checklist).toContain("invoicesListQuerySchema.safeParse({ cursor: c.req.query('cursor'), limit: c.req.query('limit') })");
     expect(checklist).toContain("listInvoices(ctxOf(c.get('identity')), page.data, deps)");
-    expect(checklist).toContain('items: result.value.items, nextCursor: result.value.next === null ? null : encodeCursor(result.value.next)');
+    expect(checklist).toContain('items: result.value.items.map(invoiceToWire), nextCursor: result.value.next === null ? null : encodeCursor(result.value.next)');
     expect(checklist).toContain('8d. TYPE-FORCED — packages/client/src/route-tags.test.ts');
     expect(checklist).toContain("tasksCreate: 'addTask',");
     expect(checklist).toContain("invoices: 'listInvoices',");
@@ -226,7 +232,7 @@ describe('generateResource', () => {
   });
 
   it.each(['cursor', 'title', 'page-cursor'])('keeps the page locals free of collisions for the resource name %s', (name) => {
-    const { files } = generateResource({ name, outDir: sandbox, repoRoot: sandbox, dryRun: true });
+    const { files } = generateResource({ publicIdPrefix: 'cmt', name, outDir: sandbox, repoRoot: sandbox, dryRun: true });
     const page = files.find((file) => file.path.endsWith('Page.tsx'))?.contents ?? '';
     const declared = [...page.matchAll(/const (?:\[\s*(\w+),\s*(\w+)\s*\]|(\w+))\s*=/g)].flatMap((match) =>
       match.slice(1).filter((binding): binding is string => binding !== undefined),
@@ -236,7 +242,7 @@ describe('generateResource', () => {
   });
 
   it('emits a checklist that ends with the verification ritual and stays RED', () => {
-    const { checklist } = generateResource({
+    const { checklist } = generateResource({ publicIdPrefix: 'cmt',
       name: 'gadget',
       outDir: sandbox,
       repoRoot: sandbox,
@@ -253,7 +259,7 @@ describe('generateResource', () => {
   });
 
   it('tells authors to give the new table a uuid key and timestamptz columns', () => {
-    const { checklist, files } = generateResource({
+    const { checklist, files } = generateResource({ publicIdPrefix: 'cmt',
       name: 'gadget',
       outDir: sandbox,
       repoRoot: sandbox,
@@ -269,7 +275,7 @@ describe('generateResource', () => {
   });
 
   it('uses workspace adapter imports and the authenticated web layout', () => {
-    const { checklist } = generateResource({
+    const { checklist } = generateResource({ publicIdPrefix: 'cmt',
       name: 'workspace-note',
       outDir: sandbox,
       repoRoot: sandbox,
@@ -277,7 +283,7 @@ describe('generateResource', () => {
     });
     expect(checklist).toContain("from '#adapters/db/workspace-notes-repository.js'");
     expect(checklist).toContain("listWorkspaceNotes(ctxOf(c.get('identity')), page.data, deps)");
-    expect(checklist).toContain("addWorkspaceNote(ctxOf(c.get('identity')), parsed.data, deps)");
+    expect(checklist).toContain("addWorkspaceNote(ctxOf(c.get('identity')), parsed.data, deps, request.value, (data) => storedResponse(c.req, ok(data)))");
     expect(checklist).not.toContain('#server/');
     expect(checklist).toContain('getParentRoute: () => appLayoutRoute');
     expect(checklist).toContain('appLayoutRoute.addChildren([');
@@ -288,13 +294,54 @@ describe('generateResource', () => {
     expect(webMain).toContain('appLayoutRoute.addChildren([');
   });
 
+  it.each(['', 'xyz', 'CMT', 'zz', 'cmtt'])('rejects missing, malformed or unregistered public-id prefix %s', (publicIdPrefix) => {
+    expect(() => generateResource({ name: 'unregistered', publicIdPrefix, outDir: sandbox, repoRoot: sandbox, dryRun: true })).toThrow('registered public-id');
+  });
+  it('generates WorkLog with its registered two-letter public-id prefix', () => {
+    const { files } = generateResource({ name: 'work-log', publicIdPrefix: 'wl', outDir: sandbox, repoRoot: sandbox, dryRun: true });
+    const contract = files.find((file) => file.path === 'packages/contract/src/work-log.ts')?.contents ?? '';
+    expect(contract).toContain("encodePublicId('wl', workLog.id)");
+    expect(contract).toContain('id: z.string().regex(/^wl_');
+    const test = files.find((file) => file.path.endsWith('work-logs.test.ts'))?.contents ?? '';
+    expect(test).toContain('expect.stringMatching(/^wl_/)');
+    expect(test).toContain("decodePublicId('wl', result.value.audit[0]?.entityId)");
+  });
+  it('generates public ids in wire results, audit entries, dry-run diffs and receipt inputs', () => {
+    const { files } = generateResource({ name: 'annotation', publicIdPrefix: 'cmt', outDir: sandbox, repoRoot: sandbox, dryRun: true });
+    const contract = files.find((file) => file.path === 'packages/contract/src/annotation.ts')?.contents ?? '';
+    expect(contract).toContain("encodePublicId('cmt', annotation.id)");
+    expect(contract).toContain('id: z.string().regex(/^cmt_');
+    const usecase = files.find((file) => file.path === 'server/core/usecases/annotations.ts')?.contents ?? '';
+    expect(usecase).toContain('entityId: annotationToWire(annotation).id');
+    expect(usecase).toContain('(annotation) => ({ annotation: annotationToWire(annotation) })');
+    expect(usecase).toContain('auditId: deps.ids.nextId()');
+    expect(usecase).toContain('serialize, deps.annotations.apply');
+    const test = files.find((file) => file.path.endsWith('annotations.test.ts'))?.contents ?? '';
+    expect(test).toContain('expect.stringMatching(/^cmt_/)');
+    expect(test).toContain("decodePublicId('cmt', result.value.audit[0]?.entityId)");
+  });
+  it.each([
+    { name: 'annotation', prefix: 'cmt', separator: [] },
+    { name: 'annotation', prefix: 'cmt', separator: ['--'] },
+    { name: 'work-log', prefix: 'wl', separator: [] },
+    { name: 'work-log', prefix: 'wl', separator: ['--'] },
+  ])('accepts the documented CLI prefix $prefix for $name with separator $separator', ({ name, prefix, separator }) => {
+    const result = spawnSync(process.execPath, ['--import', 'tsx', join(demoRoot, 'scripts/new-resource.ts'), ...separator, name, '--prefix', prefix, '--dry-run'], { cwd: demoRoot, encoding: 'utf8' });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain(`packages/contract/src/${name}.ts`);
+  });
+  it('refuses CLI generation without an explicit public-id prefix', () => {
+    const result = spawnSync(process.execPath, ['--import', 'tsx', join(demoRoot, 'scripts/new-resource.ts'), 'annotation', '--dry-run'], { cwd: demoRoot, encoding: 'utf8' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('--prefix <registered-prefix>');
+  });
   it('does not write files in dry-run mode', () => {
-    generateResource({ name: 'sprocket', outDir: sandbox, repoRoot: sandbox, dryRun: true });
+    generateResource({ publicIdPrefix: 'cmt', name: 'sprocket', outDir: sandbox, repoRoot: sandbox, dryRun: true });
     expect(() => readFileSync(join(sandbox, 'packages/domain/src/sprocket.ts'), 'utf8')).toThrow();
   });
 
   it('refuses reserved names that collide with existing resources', () => {
-    expect(() => generateResource({ name: 'todo', outDir: sandbox, repoRoot: demoRoot })).toThrow(
+    expect(() => generateResource({ publicIdPrefix: 'cmt', name: 'todo', outDir: sandbox, repoRoot: demoRoot })).toThrow(
       ResourceNameError,
     );
   });
@@ -306,7 +353,7 @@ describe('generateResource', () => {
       mkdirSync(dirname(domainFile), { recursive: true });
       writeFileSync(domainFile, 'export const widgetSchema = 1;\n');
       expect(() =>
-        generateResource({ name: 'widget', outDir: collidingRoot, repoRoot: collidingRoot }),
+        generateResource({ publicIdPrefix: 'cmt', name: 'widget', outDir: collidingRoot, repoRoot: collidingRoot }),
       ).toThrow(ResourceNameError);
     } finally {
       rmSync(collidingRoot, { recursive: true, force: true });

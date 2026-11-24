@@ -61,5 +61,28 @@ foundation leaves open; what differs is the size of the surface.
 |---|---|
 | M0 | Nothing changes: the demo `todos` and `cards` stay hard-deleted. |
 | M1 (US-019) | A config-regression structural probe: every read method of the six soft-deleted repositories applies the live-row filter, and each partial unique index exists in the migrations. |
-| M1 (US-018) | Integration tests: the audit table rejects `UPDATE` and `DELETE`; every write in the e2e corpus yields an audit row with actor, token, host and session (P2, NFR-20); revert succeeds within 7 days and returns `stale_revert` afterwards. |
+| M1 (US-018), m1-04 | `write-pipeline.integration.test.ts`: `rejects UPDATE and direct DELETE but allows owning-tenant offboarding cascade`, `allocates gap-free workspace sequences under concurrent unrelated writes`, `rolls back the domain write and receipt when its audit insert fails`, `pages the authorized audit log on seq without leaking other tenants`. `audit.test.ts` proves authorize-first owner/admin reads. Task creation records session user, session, request id, declared source/host and optional key; actor/token/plan ids remain nullable until their milestones. |
+| M1 (US-018), m1-09 | `POST /api/v1/audit/{id}/revert`, seven-day revert and `stale_revert` enforcement land with trash and versions, not in m1-04. |
 | M4 | Audit reads are filtered by project access (PRD §9.4), covered by the NFR-32 suite. |
+
+## m1-04 boundary
+
+`GET /api/v1/audit` requires `audit:read` (owner/admin only), with an opaque
+base-36 sequence cursor and a 200-event cap. Sequence values travel as decimal
+strings, avoiding JavaScript bigint precision loss. `Taskoid-Source` is a closed
+enum (default `api`); `Taskoid-Host` and `Idempotency-Key` are bounded to 255
+visible ASCII characters. These declarations are attribution, not authorization.
+The CLI sends its hostname and `cli`; the web client sends `web`.
+
+The foundation MUST-ATOMIC list is extended in Taskoid by
+`TaskRepository.apply`: a single statement writes domain rows, audit events and
+the idempotency receipt. The probe reads the original foundation list unchanged
+and separately enforces this Taskoid addition.
+
+Audit entry ids are allocated through `IdGenerator` in the pure plan's inputs:
+UUIDv7 in storage, `aud_` public ids on the wire. The audit paging integration
+test decodes these ids and checks their UUID version. Page limits above 200 are
+validation errors. `assigns contiguous sequences to three audit entries in one
+atomic plan` covers multi-entry counter allocation. Append-only enforcement also
+rejects `TRUNCATE` at statement level; the offboarding integration test checks
+that guard alongside UPDATE, DELETE and the allowed tenant cascade.

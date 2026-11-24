@@ -36,8 +36,13 @@ replay cache [R03 Recommendation](../research/03-agent-native-integration.md).
 3. Same key and same body: the original response, with `Idempotent-Replayed:
    true`. Same key and a different body: 422 `idempotency_key_reused`. A
    duplicate still in flight: 409 `idempotency_in_progress`.
-4. Receipts (key, hash, resulting ids) outlive the 24 h cache by 30 days, so a
-   late replay never duplicates.
+4. Receipts (key, hash, resulting ids) outlive the 24 h cache by 30 days (31 days
+   total). A replay after 24 h returns non-retryable 409 `conflict` with
+   `details.reason: "idempotency_receipt_retained"`, never another write.
+   `purge_idempotency_records()` clears cached response fields after 24 h and
+   deletes receipts after 31 days; it is callable by future JobsPort work, with
+   no scheduler in m1-04. Until purge runs, expired receipts remain conservative
+   duplicate guards. Errors never become completed receipts.
 5. Natural keys still work without a header: `POST /tasks` with an `externalRef`
    is an upsert unique on `(workspace_id, source, id)`, which keeps importers
    idempotent.
@@ -57,5 +62,31 @@ replay cache [R03 Recommendation](../research/03-agent-native-integration.md).
 | Milestone | Enforcer |
 |---|---|
 | M0 | Nothing changes: no `/api/v1` write exists yet. |
-| M1 (US-016) | A contract test generated over the route registry replays every write three times with one key and asserts one resource and identical responses (P3); it also covers key reuse with a different body (422) and a concurrent duplicate (409). The must-atomic probe extends to the idempotency record. |
+| M1 (US-016), m1-04 | `write-pipeline.integration.test.ts`: `registry write %s replays three times byte-for-byte and creates one resource and event`, `rejects key reuse with another canonical body with 422`, `two concurrent requests with one key never create two resources`, `returns retryable 409 while an identical principal key is locked in flight`, `retains late-replay receipts for 31 days and purges without a scheduler`. `write-pipeline.test.ts` proves one driver round-trip; `config-regression/must-atomic.test.ts` binds rows, audit and receipt to that port. |
 | M3 (US-033, US-039) | Golden tests: a replayed hook outbox and a re-run Todoist import both produce zero duplicates. |
+
+## Shared write seam (m1-04)
+
+`planTask(ctx, input, reads)` is pure. Its `ChangeSet` carries rows and field-level
+audit entries. `executePlan` either returns a dry-run preview without touching the
+port, or calls `TaskRepository.apply` once with the full plan, request metadata
+and exact serialized response. The SQL CTE commits domain rows, the per-tenant
+audit counter, audit events and the completed receipt together on both drivers.
+The in-flight state is protected by a transaction-scoped try-advisory lock; no
+committed unfinished claim survives a crash. A unique scoped receipt claim also
+guards a statement whose snapshot predates another request’s commit.
+
+The key is scoped to the session user (`user:<id>`); token principals arrive with
+PAT authentication. The request hash covers method, path and canonical JSON
+(sorted object keys, ordered arrays, without trimming input fields).
+`dry-run leaves tasks audit and receipts unchanged and does not consume its key`
+proves the US-023 boundary. Resource templates start on this same seam.
+
+Routes supply the response serializer from `server/app/respond.ts`; core planning
+never chooses HTTP statuses, headers or envelopes. Each `domainWrite` passed to
+`applyWrite` must use `eligible` and `RETURNING` exactly one row per planned row.
+`taskoid_assert_write_count` aborts the entire statement on a mismatch, including
+its receipt and audit counter. The integration test `rolls back all effects when
+domain RETURNING has %i rows instead of one` covers both missing and extra rows.
+Unknown or repeated write-query parameters are validation errors, never ignored
+preview intent. Registry replay fixtures also exercise dry runs before applying.

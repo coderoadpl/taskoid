@@ -155,7 +155,7 @@ with `pnpm run new:island -- <name>`. How a core graduates rungs is read off
 the two living boards in `docs/foundation/island-graduation.md`.
 
 Start every new resource with the scaffolder — it is the canonical entry point:
-`pnpm run new:resource -- <singular-name>` (e.g. `blog-post`). It generates the
+`pnpm run new:resource -- <singular-name> --prefix <registered-prefix>` (e.g. `label --prefix lbl`; the prefix must already be in `packages/domain/src/public-id.ts`). It generates the
 files a resource owns outright (domain type, use-cases + test, repository, web
 page + route) and prints an ordered checklist for the shared files you must wire
 by hand, each with its anchor line and a paste-ready snippet. It deliberately

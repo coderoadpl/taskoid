@@ -307,6 +307,7 @@ export const createAuthPort = (auth: Auth): AuthPort => ({
     const session = await auth.api.getSession({ headers: requestHeaders });
     if (!session) return null;
     return {
+      sessionId: session.session.id,
       userId: session.user.id,
       email: session.user.email,
       name: session.user.name,

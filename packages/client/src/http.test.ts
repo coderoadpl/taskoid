@@ -16,6 +16,21 @@ const jsonResponse = (body: unknown, status = 200, contentType = 'application/js
 afterEach(() => vi.unstubAllGlobals());
 
 describe('createApiClient', () => {
+  it('preserves replay metadata and reads the audit route with a seq cursor', async () => {
+    const task = { id: encodePublicId('tsk', '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01'), tenantId: 't', title: 'Task', createdBy: 'u', createdAt: '2026-07-03T00:00:00.000Z' };
+    const client = createApiClient({ baseUrl: '', fetchImpl: async (url, init) => {
+      if (init?.method === 'POST') {
+        const response = jsonResponse({ ok: true, data: { task } });
+        response.headers.set('Idempotent-Replayed', 'true');
+        return response;
+      }
+      expect(String(url)).toMatch(/^\/api\/v1\/audit(?:\?cursor=seq_z&limit=2)?$/);
+      return jsonResponse({ ok: true, data: { items: [], nextCursor: null } });
+    } });
+    expect(await client.addTask({ title: 'Task' })).toEqual({ ok: true, value: { task }, idempotentReplayed: true });
+    expect(await client.listAudit({ cursor: 'seq_z', limit: 2 })).toEqual({ ok: true, value: { items: [], nextCursor: null } });
+    expect(await client.listAudit()).toMatchObject({ ok: true });
+  });
   it('reads the raw OpenAPI document with a read tag and forwards cancellation', async () => {
     const document = buildOpenApiDocument('1.2.3');
     const signal = new AbortController().signal;

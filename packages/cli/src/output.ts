@@ -8,14 +8,14 @@ import type { AppError, Result } from '@taskoid/domain';
  * Exit code is always mapped from the error taxonomy — never ad hoc.
  */
 export const emit = <T>(
-  result: Result<T, AppError>,
+  result: Result<T, AppError> & { idempotentReplayed?: boolean },
   json: boolean,
   human: (value: T) => string,
 ): void => {
   if (json) {
     const problem = result.ok ? undefined : problemSchema.safeParse(result.error);
     const envelope = result.ok
-      ? { ok: true, data: result.value }
+      ? { ok: true, data: result.value, ...(result.idempotentReplayed ? { idempotentReplayed: true } : {}) }
       : problem?.success
         ? problem.data
         : toProblem(result.error, { instance: 'urn:taskoid:cli', requestId: crypto.randomUUID() });

@@ -43,6 +43,7 @@ const UNWIRED_CODES = new Set([
 
 const sweepDirs = [
   join('packages', 'domain', 'src'),
+  join('packages', 'contract', 'src'),
   join('server', 'core', 'usecases'),
   join('server', 'adapters', 'db'),
   join('web', 'src', 'routes'),
@@ -80,6 +81,7 @@ beforeAll(async () => {
   // vitest never discovers it as a live test file; tsc checks it all the same.
   const { files } = generateResource({
     name: resourceName,
+    publicIdPrefix: 'cmt',
     outDir: demoRoot,
     repoRoot: demoRoot,
     dryRun: true,
@@ -114,7 +116,7 @@ afterAll(() => {
 
 describe('new:resource template compile-gate', () => {
   it('type-checks every rendered file against the real tree', () => {
-    expect(checkedFileCount).toBeGreaterThanOrEqual(6);
+    expect(checkedFileCount).toBeGreaterThanOrEqual(7);
   });
 
   it('renders output whose only tsc errors are the checklist-declared unwired cascade', () => {

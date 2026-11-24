@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { HTTP_STATUS_BY_ERROR_CODE, problemSchema, RETRYABLE_BY_ERROR_CODE } from '@taskoid/contract';
 import { appError, ERROR_CODES, err, ok } from '@taskoid/domain';
 
-import { requestContext, respond } from './respond.js';
+import { requestContext, respond, storedResponse } from './respond.js';
 
 describe('problem response seam', () => {
   it.each(ERROR_CODES)('serializes %s once with no-store, request id and the mapped status', async (code) => {
@@ -30,6 +30,15 @@ describe('problem response seam', () => {
     expect(await response.json()).toEqual({ ok: true, data: { value: 1 } });
   });
 
+  it('uses identical serialization for immediate and stored write responses', async () => {
+    const request = new Request('https://app.example.test/api/v1/tasks');
+    const result = ok({ task: { title: 'Stored' } });
+    const stored = storedResponse(request, result);
+    const response = respond(request, result);
+    expect(stored.status).toBe(response.status);
+    expect(stored.headers).toEqual(Object.fromEntries(response.headers));
+    expect(stored.body).toBe(await response.text());
+  });
   it('reuses context for the same request without trusting a caller-supplied id', () => {
     const request = new Request('https://app.example.test/api/me', { headers: { 'x-request-id': 'untrusted' } });
     const context = requestContext(request);

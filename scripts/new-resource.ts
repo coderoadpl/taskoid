@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { PUBLIC_ID_PREFIXES } from '@taskoid/domain';
 
 /**
  * Resource scaffolder — the mechanical form of the 12-step "adding a resource"
@@ -122,13 +124,14 @@ export interface GeneratedFile {
   contents: string;
 }
 
-const planFiles = (names: ResourceNames): GeneratedFile[] => {
+const planFiles = (names: ResourceNames, publicIdPrefix: string): GeneratedFile[] => {
   const fromTemplate = (templateFile: string, path: string): GeneratedFile => ({
     path,
-    contents: renderTemplateFile(templateFile, names),
+    contents: renderTemplateFile(templateFile, names).replaceAll('__PUBLIC_ID_PREFIX__', publicIdPrefix),
   });
   return [
     fromTemplate('domain.ts.tpl', `packages/domain/src/${names.singularKebab}.ts`),
+    fromTemplate('contract.ts.tpl', `packages/contract/src/${names.singularKebab}.ts`),
     fromTemplate('usecase.ts.tpl', `server/core/usecases/${names.pluralKebab}.ts`),
     fromTemplate('usecase.test.ts.tpl', `server/core/usecases/${names.pluralKebab}.test.ts`),
     fromTemplate('repository.ts.tpl', `server/adapters/db/${names.pluralKebab}-repository.ts`),
@@ -142,6 +145,7 @@ const planFiles = (names: ResourceNames): GeneratedFile[] => {
 
 export interface GenerateOptions {
   name: string;
+  publicIdPrefix: string;
   /** Base directory the generated files are written into. */
   outDir: string;
   /** Directory checked for collisions with an existing resource of this name. */
@@ -163,7 +167,10 @@ export const generateResource = (options: GenerateOptions): GenerateResult => {
     throw new ResourceNameError(`Resource "${names.singularKebab}" is reserved or already exists.`);
   }
 
-  const files = planFiles(names);
+  if (!PUBLIC_ID_PREFIXES.some((prefix) => prefix === options.publicIdPrefix)) {
+    throw new ResourceNameError('A registered public-id prefix is required; add it to packages/domain/src/public-id.ts first.');
+  }
+  const files = planFiles(names, options.publicIdPrefix);
 
   for (const file of files) {
     if (existsSync(join(options.repoRoot, file.path))) {
@@ -202,34 +209,43 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
 1. DOMAIN — packages/domain/src/index.ts
    anchor:  export * from './todo.js';
    add:     export * from './${n.singularKebab}.js';
+   Keep the resource's public-id prefix registered in packages/domain/src/public-id.ts.
 
 2. CONTRACT — packages/contract/src/routes.ts
-   2a. anchor:  todoSchema,          (the '@taskoid/domain' import block)
-       add:     ${n.singularCamel}Schema,
-                new${n.singularPascal}Schema,
+   2a. Export the generated wire mapper from packages/contract/src/index.ts:
+         export * from './${n.singularKebab}.js';
+       In routes.ts import ${n.singularCamel}WireSchema from './${n.singularKebab}.js'
+       and new${n.singularPascal}Schema from '@taskoid/domain'.
    2b. anchor:  export const todoCreateOutputSchema = z.object({
        Reuse pageQuerySchema/pageSchema from ./pagination.js (default 50, max 200).
        add (near the task schemas):
          export const ${n.pluralCamel}ListQuerySchema = pageQuerySchema;
-         export const ${n.pluralCamel}ListOutputSchema = pageSchema(${n.singularCamel}Schema);
+         export const ${n.pluralCamel}ListOutputSchema = pageSchema(${n.singularCamel}WireSchema);
          export const ${n.singularCamel}CreateInputSchema = new${n.singularPascal}Schema;
          export const ${n.singularCamel}CreateOutputSchema = z.object({
-           ${n.singularCamel}: ${n.singularCamel}Schema,
+           ${n.singularCamel}: ${n.singularCamel}WireSchema,
          });
    2c. anchor:  todosCreate: { method: 'POST', path: '/api/todos' },
-       add:     ${n.pluralCamel}: { method: 'GET', path: '/api/v1/${n.pluralKebab}' },
-                ${n.pluralCamel}Create: { method: 'POST', path: '/api/v1/${n.pluralKebab}' },
+       add:     ${n.pluralCamel}: { method: 'GET', path: '/api/v1/${n.pluralKebab}',
+                  contract: { output: ${n.pluralCamel}ListOutputSchema, query: pageQueryInputSchema, response: 'envelope',
+                    errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal'] } },
+                ${n.pluralCamel}Create: { method: 'POST', path: '/api/v1/${n.pluralKebab}',
+                  contract: { input: ${n.singularCamel}CreateInputSchema, output: z.union([${n.singularCamel}CreateOutputSchema, dryRunSchema(${n.singularCamel}CreateOutputSchema)]),
+                    query: writeQuerySchema, response: 'envelope',
+                    errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused', 'conflict'] } },
+       Reuse dryRunSchema/writeQuerySchema and pageQueryInputSchema. Register this write's
+       { input, action, table } fixture in the registry replay/dry-run corpus and run pnpm run openapi:generate.
    2d. anchor:  todos: API_ROUTES.todos.path,      (the API_PATHS block)
        add:     ${n.pluralCamel}: API_ROUTES.${n.pluralCamel}.path,
 
 3. PORT — server/core/ports.ts
    3a. anchor:  from '@taskoid/domain';      (the existing type import)
-       add ${n.singularPascal} to the imported types (Page and PageRequest are already imported).
+       add ${n.singularPascal} to the imported types (Page, PageRequest, AppError and Result are already imported; PlannedWrite and AppliedWrite come from ./write.js).
    3b. anchor:  export interface TodoRepository {
        add above/below it:
          export interface ${n.singularPascal}Repository {
            listPageByTenant(tenantId: string, page: PageRequest): Promise<Page<${n.singularPascal}>>;
-           create(${n.singularCamel}: ${n.singularPascal}): Promise<void>;
+           apply(changeSet: PlannedWrite<${n.singularPascal}>): Promise<Result<AppliedWrite, AppError>>;
          }
 
 4. USE-CASE INDEX — server/core/index.ts
@@ -253,8 +269,9 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
        FR-8; an owner-only aggregate would grant just ['owner'].)
    (The use-case + its test skeleton are already generated. The three authorization
     outcomes — staff allowed, member per policy, tenant-less denied — ship as REAL
-    tests (RED until wired); turn the remaining it.todo(...) cases in
-    server/core/usecases/${n.pluralKebab}.test.ts into real tests before wiring the UI.)
+    tests (RED until wired), alongside pure-plan, dry-run and validation tests in
+    server/core/usecases/${n.pluralKebab}.test.ts. Add resource-specific invariants
+    before wiring the UI.)
 
 5. ADAPTER SCHEMA — server/adapters/db/app-schema.ts
    anchor:  export const todos = pgTable(
@@ -297,7 +314,7 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
    7a. anchor:  todoCreateInputSchema,       (the '@taskoid/contract' import)
        add:     ${n.singularCamel}CreateInputSchema,
                 ${n.pluralCamel}ListQuerySchema,
-       Reuse the existing encodeCursor import.
+       Add ${n.singularCamel}ToWire and reuse encodeCursor and storedResponse.
    7b. anchor:  addTodo,                     (the '#core/index.js' import)
        add:     add${n.singularPascal},
                 list${n.pluralPascal},
@@ -305,10 +322,10 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
        add:
          app.get(API_PATHS.${n.pluralCamel}, async (c) => {
            const page = ${n.pluralCamel}ListQuerySchema.safeParse({ cursor: c.req.query('cursor'), limit: c.req.query('limit') });
-           if (!page.success) return respond(err(validation('Invalid page query', page.error.flatten())));
+           if (!page.success) return respond(c.req, err(validation('Invalid page query', page.error.flatten())));
            const result = await list${n.pluralPascal}(ctxOf(c.get('identity')), page.data, deps);
-           return respond(result.ok
-             ? ok({ items: result.value.items, nextCursor: result.value.next === null ? null : encodeCursor(result.value.next) })
+           return respond(c.req, result.ok
+             ? ok({ items: result.value.items.map(${n.singularCamel}ToWire), nextCursor: result.value.next === null ? null : encodeCursor(result.value.next) })
              : result);
          });
 
@@ -316,10 +333,17 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
            const body: unknown = await c.req.json().catch(() => null);
            const parsed = ${n.singularCamel}CreateInputSchema.safeParse(body);
            if (!parsed.success) {
-             return respond(err(validation('Invalid ${n.singularKebab} payload', parsed.error.flatten())));
+             return respond(c.req, err(validation('Invalid ${n.singularKebab} payload', parsed.error.flatten())));
            }
-           const result = await add${n.singularPascal}(ctxOf(c.get('identity')), parsed.data, deps);
-           return respond(result.ok ? ok({ ${n.singularCamel}: result.value }) : result);
+           const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId') }, requestContext(c.req).requestId);
+           if (!request.ok) return respond(c.req, request);
+           const result = await add${n.singularPascal}(ctxOf(c.get('identity')), parsed.data, deps, request.value, (data) => storedResponse(c.req, ok(data)));
+           if (!result.ok) return respond(c.req, result);
+           if ('dryRun' in result.value) return respond(c.req, ok(result.value));
+           const { response, replayed } = result.value;
+           return new Response(response.body, { status: response.status, headers: {
+             ...response.headers, ...(replayed ? { 'Idempotent-Replayed': 'true' } : {}),
+           } });
          });
 
 8. CLIENT — packages/client/src/http.ts
@@ -439,15 +463,19 @@ Verify (write core tests before wiring the UI):
 
 const runCli = (): void => {
   const args = process.argv.slice(2);
-  const dryRun = args.includes('--dry-run');
-  const name = args.find((arg) => !arg.startsWith('--'));
-  if (name === undefined) {
-    process.stderr.write('Usage: pnpm run new:resource -- <singular-name> [--dry-run]\n');
+  const { values, positionals } = parseArgs({ args: args[0] === '--' ? args.slice(1) : args, allowPositionals: true, options: {
+    prefix: { type: 'string' }, 'dry-run': { type: 'boolean' },
+  } });
+  const name = positionals[0];
+  const publicIdPrefix = values.prefix;
+  const dryRun = values['dry-run'] ?? false;
+  if (name === undefined || publicIdPrefix === undefined) {
+    process.stderr.write('Usage: pnpm run new:resource -- <singular-name> --prefix <registered-prefix> [--dry-run]\n');
     process.exit(1);
   }
   const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
   try {
-    const result = generateResource({ name, outDir: repoRoot, repoRoot, dryRun });
+    const result = generateResource({ name, publicIdPrefix, outDir: repoRoot, repoRoot, dryRun });
     process.stdout.write(result.checklist);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

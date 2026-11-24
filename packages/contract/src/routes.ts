@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { auditPageSchema, auditQuerySchema, dryRunSchema, writeQuerySchema } from './write.js';
 import { taskWireSchema } from './task.js';
 
 import {
@@ -138,6 +139,8 @@ export const taskCreateInputSchema = newTaskSchema.extend({
 export const taskCreateOutputSchema = z.object({
   task: taskWireSchema,
 });
+
+export const taskWriteOutputSchema = z.union([taskCreateOutputSchema, dryRunSchema(taskCreateOutputSchema)]);
 
 export const todoCreateInputSchema = newTodoSchema;
 
@@ -351,11 +354,18 @@ export const API_ROUTES = {
       errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal'],
     },
   },
+  audit: {
+    method: 'GET', path: '/api/v1/audit',
+    contract: {
+      output: auditPageSchema, query: auditQuerySchema, response: 'envelope',
+      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal'],
+    },
+  },
   tasksCreate: {
     method: 'POST', path: '/api/v1/tasks',
     contract: {
-      input: taskCreateInputSchema, output: taskCreateOutputSchema, response: 'envelope',
-      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal'],
+      input: taskCreateInputSchema, output: taskWriteOutputSchema, query: writeQuerySchema, response: 'envelope',
+      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused', 'conflict'],
     },
   },
   cards: { method: 'GET', path: '/api/cards' },
@@ -381,6 +391,7 @@ export type WriteMethod = Exclude<HttpMethod, ReadMethod>;
 
 export const API_PATHS = {
   openapi: API_ROUTES.openapi.path,
+  audit: API_ROUTES.audit.path,
   health: API_ROUTES.health.path,
   healthLive: API_ROUTES.healthLive.path,
   healthReady: API_ROUTES.healthReady.path,

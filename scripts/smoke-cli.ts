@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { z } from 'zod';
 
-import { problemSchema, type Problem, taskCreateOutputSchema, tasksListOutputSchema, EXIT_CODE_BY_ERROR_CODE, publicCacheControl } from '@taskoid/contract';
+import { auditPageSchema, problemSchema, type Problem, taskCreateOutputSchema, tasksListOutputSchema, EXIT_CODE_BY_ERROR_CODE, publicCacheControl } from '@taskoid/contract';
 import { decodePublicId } from '@taskoid/domain';
 import { probeSignInCookies } from '@taskoid/auth-client';
 
@@ -446,18 +446,25 @@ export const driveCli = async (target: SmokeTarget, homes: string[]): Promise<vo
     tasksListOutputSchema.parse(
       expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'task', 'list', ...args], authedHome), label),
     );
-  const addTask = async (title: string) =>
+  const addTask = async (title: string, key = randomUUID()) =>
     taskCreateOutputSchema.parse(
-      expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'task', 'add', title], authedHome), 'task add'),
+      expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, '--idempotency-key', key, 'task', 'add', title], authedHome), 'task add'),
     );
 
   const tasksBefore = await listTasks('task list (before)', '--all');
   const taskTitle = 'smoke task ' + randomUUID();
-  const createdTask = await addTask(taskTitle);
+  const taskKey = randomUUID();
+  const createdTask = await addTask(taskTitle, taskKey);
+  const replay = await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, '--idempotency-key', taskKey, 'task', 'add', taskTitle], authedHome);
+  assert(JSON.stringify(expectOk(replay, 'task replay')) === JSON.stringify(createdTask), 'task replay must return the original task');
+  assert(z.object({ idempotentReplayed: z.literal(true) }).safeParse(JSON.parse(replay.stdout)).success, 'task replay must expose the replay header in JSON');
+  await addTask('smoke task ' + randomUUID());
+  const audit = auditPageSchema.parse(expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'audit', 'list', '--all'], authedHome), 'audit list'));
+  const taskEvents = audit.items.filter((event) => event.entityId === createdTask.task.id);
+  assert(taskEvents.length === 1 && taskEvents[0]?.action === 'task.create' && taskEvents[0].source === 'cli', 'a retried CLI write must have exactly one cli audit event');
   assert(createdTask.task.title === taskTitle, 'task add echoed the wrong title');
   const taskUuid = decodePublicId('tsk', createdTask.task.id);
   assert(taskUuid !== null && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab]/.test(taskUuid), 'task add must generate a UUIDv7 behind its public tsk id');
-  await addTask('smoke task ' + randomUUID());
   const tasksAfter = await listTasks('task list (after)', '--all');
   assert(tasksAfter.nextCursor === null, 'task list --all must end on a null nextCursor');
   assert(tasksAfter.items.some((task) => task.id === createdTask.task.id), 'the added task did not persist');
