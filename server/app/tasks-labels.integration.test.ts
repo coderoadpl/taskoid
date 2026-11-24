@@ -91,11 +91,13 @@ describe('US-011 and US-015 persistence', () => {
   });
   it('decodes actual POST and GET responses with the frozen previous v1 client schema', async () => {
     const oldTask = z.object({ id: z.string().regex(/^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/), tenantId: z.string(), title: z.string().min(1).max(500), createdBy: z.string(), createdAt: z.string().datetime() });
-    const post = envelopeSchema(z.object({ task: oldTask })).parse(await (await request('/api/v1/tasks', 'POST', { title: 'Old client' })).json());
+    const post = envelopeSchema(z.object({ task: oldTask })).parse(await (await request('/api/v1/tasks', 'POST', { title: '😀'.repeat(250) })).json());
     expect(post).toMatchObject({ ok: true, data: { task: { tenantId, createdBy: 'writer' } } });
     const get = envelopeSchema(pageSchema(oldTask)).parse(await (await request('/api/v1/tasks')).json());
     if (!post.ok || !get.ok) throw new Error('Legacy client decode failed');
     expect(get.data.items).toEqual([post.data.task]);
+    expect(post.data.task.title).toBe('😀'.repeat(250));
+    expect((await request('/api/v1/tasks', 'POST', { title: '😀'.repeat(251) })).status).toBe(400);
   });
   it('title-only create lands in Inbox with default status and ref INB-1', async () => {
     const value = await task({ title: 'Pierwsze zadanie' });
@@ -442,3 +444,32 @@ it('cascades across forty thousand maximum-description tasks without aggregating
   expect((await pool.query('SELECT external_refs FROM tasks WHERE id=$1', [decodePublicId('tsk', first.id)])).rows).toEqual([{ external_refs: first.externalRefs }]);
   expect((await pool.query('SELECT task_id FROM task_external_refs WHERE tenant_id=$1', [tenantId])).rows).toEqual([{ task_id: decodePublicId('tsk', first.id) }]);
 }, 120_000);
+
+it('denies disabled owners external-ref receipts without changing tasks audit or idempotency records', async () => {
+  const input = { title: 'Existing', externalRefs: [{ source: 'disabled', id: 'existing' }] };
+  const existing = await task(input);
+  await pool.query('UPDATE actors SET disabled_at=now() WHERE tenant_id=$1 AND user_id=$2', [tenantId, 'writer']);
+  for (const query of ['', '?dryRun=true']) for (const id of ['existing', 'new']) {
+    const response = await app.request('/api/v1/tasks' + query, { method: 'POST', headers: { ...headers, 'Idempotency-Key': 'disabled-upsert' }, body: JSON.stringify({ ...input, externalRefs: [{ source: 'disabled', id }] }) });
+    expect(response.status).toBe(403);
+  }
+  expect((await pool.query('SELECT count(*)::int AS n FROM idempotency_records WHERE tenant_id=$1', [tenantId])).rows).toEqual([{ n: 0 }]);
+  expect((await pool.query('SELECT count(*)::int AS n FROM audit_events WHERE tenant_id=$1', [tenantId])).rows).toEqual([{ n: 1 }]);
+  expect(await (await request('/api/v1/tasks/' + existing.id)).json()).toMatchObject({ data: { task: existing } });
+});
+it.each([true, false])('retries PostgreSQL name checks after a concurrent rename and name reuse for dryRun=%s', async (dryRun) => {
+  const original = await label('Urgent');
+  const check = deps.catalog.labelNameExists;
+  const names = vi.spyOn(deps.catalog, 'labelNameExists').mockImplementationOnce(async (...args) => {
+    expect((await request('/api/v1/labels/' + original.id, 'PATCH', { name: 'Today' })).status).toBe(200);
+    await label('Urgent');
+    return check(...args);
+  });
+  try {
+    const response = await request('/api/v1/labels/' + original.id + (dryRun ? '?dryRun=true' : ''), 'PATCH', { color: 'red' });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ data: dryRun ? { dryRun: true, result: { name: 'Today', color: 'red' } } : { name: 'Today', color: 'red' } });
+    expect(await (await request('/api/v1/labels/' + original.id)).json()).toMatchObject({ data: { name: 'Today', color: dryRun ? 'gray' : 'red' } });
+    expect(names).toHaveBeenCalledTimes(4);
+  } finally { names.mockRestore(); }
+});
