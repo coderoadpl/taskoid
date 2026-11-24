@@ -15,3 +15,7 @@ export * from './staff.js';
 export * from './page.js';
 export * from './public-id.js';
 export * from './workspace.js';
+export * from './project.js';
+export * from './status.js';
+export * from './section.js';
+export * from './rank.js';

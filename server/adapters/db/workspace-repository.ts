@@ -1,5 +1,5 @@
 import { and, eq, sql } from 'drizzle-orm';
-import { actorSchema, inboxSchema, workspaceSchema, ok } from '@taskoid/domain';
+import { statusSchema, actorSchema, inboxSchema, workspaceSchema, ok } from '@taskoid/domain';
 import type { WorkspaceRepository, PlannedProvision } from '#core/index.js';
 import type { Db } from './client.js';
 import { actors, projects, tenants } from './schema.js';
@@ -58,8 +58,9 @@ export const applyWorkspaceProvision = (db: Db, plan: PlannedProvision) => {
   const workspace = workspaceSchema.parse(plan.rows[0]);
   const actor = actorSchema.parse(plan.rows[1]);
   const inbox = inboxSchema.parse(plan.rows[2]);
+  const statuses = plan.rows.slice(3).map((row) => statusSchema.parse(row));
   return applyWrite(db, plan, sql`
-    SELECT id FROM new_workspace UNION ALL SELECT id::text FROM new_actor UNION ALL SELECT id::text FROM new_inbox
+    SELECT id FROM new_workspace UNION ALL SELECT id::text FROM new_actor UNION ALL SELECT id::text FROM new_inbox UNION ALL SELECT id::text FROM new_statuses
   `, sql`
     new_workspace AS (
       INSERT INTO tenants (id, public_id, personal_user_id, slug, name, timezone, week_start, locale, created_at)
@@ -77,6 +78,11 @@ export const applyWorkspaceProvision = (db: Db, plan: PlannedProvision) => {
     ), new_inbox AS (
       INSERT INTO projects (id, tenant_id, key, name, is_inbox)
       SELECT ${inbox.id}::uuid, id, 'INB', 'Inbox', true FROM new_workspace RETURNING id
+    ), new_statuses AS (
+      INSERT INTO statuses (id, tenant_id, project_id, name, category, rank, color, is_default, created_at, updated_at)
+      SELECT r.id::uuid, ${plan.tenantId}, new_inbox.id, r.name, r.category, r.rank, r.color, r."isDefault", r."createdAt"::timestamptz, r."updatedAt"::timestamptz
+      FROM new_inbox, jsonb_to_recordset(${JSON.stringify(statuses)}::jsonb)
+        AS r(id text, name text, category text, rank text, color text, "isDefault" boolean, "createdAt" text, "updatedAt" text) RETURNING id
     ),
   `);
 };

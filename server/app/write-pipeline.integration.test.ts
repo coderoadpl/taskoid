@@ -1,3 +1,5 @@
+import { createProjectCatalog } from '#adapters/db/projects-repository.js';
+import { encodePublicId } from '@taskoid/domain';
 import { createWorkspaceRepository } from '#adapters/db/workspace-repository.js';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
@@ -28,6 +30,7 @@ const deps = baseDeps();
 deps.ids = createUuidV7Generator();
 deps.workspaces = createWorkspaceRepository(db);
 deps.tasks = createTaskRepository(db);
+deps.catalog = createProjectCatalog(db);
 deps.audit = createAuditRepository(db);
 deps.tenants = createTenantRepository(db);
 deps.tenantAccess = createTenantAccessReader(db);
@@ -65,14 +68,36 @@ afterAll(async () => {
 describe('v1 shared write pipeline with real Postgres', () => {
   it.each(Object.entries(API_ROUTES).filter(([, route]) => route.path.startsWith('/api/v1/') && route.method !== 'GET'))(
     'registry write %s replays three times byte-for-byte and creates one resource and event', async (name, route) => {
-      const fixtures: Record<string, { input: unknown; action: string; table: string; added: number }> = {
+      let projectId = '', statusId = '', sectionId = '';
+      if (/^(project|status|section)/.test(name)) {
+        const created = await app.request(API_ROUTES.projectCreate.path, { method: 'POST', headers, body: JSON.stringify({ key: 'BASE', name: 'Base' }) });
+        const value = z.object({ data: z.object({ id: z.string() }) }).parse(await created.json());
+        projectId = value.data.id;
+        const status = z.object({ id: z.string() }).parse((await pool.query("SELECT id FROM statuses WHERE project_id=$1 AND name='Review'", [decodePublicId('prj', projectId)])).rows[0]);
+        statusId = encodePublicId('sts', status.id) ?? '';
+        const section = await app.request(API_ROUTES.sectionCreate.path, { method: 'POST', headers, body: JSON.stringify({ projectId, name: 'Base' }) });
+        sectionId = z.object({ data: z.object({ id: z.string() }) }).parse(await section.json()).data.id;
+      }
+      const fixtures: Record<string, { input: unknown; action: string; table: string; added: number; events?: number }> = {
+        projectCreate: { input: { key: 'NEW', name: 'New' }, action: 'project.create', table: 'projects', added: 1, events: 7 },
+        projectUpdate: { input: { name: 'Updated' }, action: 'project.update', table: 'projects', added: 0 },
+        projectDelete: { input: {}, action: 'project.delete', table: 'projects', added: 0 },
+        projectArchive: { input: {}, action: 'project.archive', table: 'projects', added: 0 },
+        projectUnarchive: { input: {}, action: 'project.unarchive', table: 'projects', added: 0 },
+        statusCreate: { input: { projectId, name: 'New', category: 'started' }, action: 'status.create', table: 'statuses', added: 1 },
+        statusUpdate: { input: { name: 'Updated' }, action: 'status.update', table: 'statuses', added: 0 },
+        statusDelete: { input: {}, action: 'status.delete', table: 'statuses', added: 0 },
+        sectionCreate: { input: { projectId, name: 'New' }, action: 'section.create', table: 'sections', added: 1 },
+        sectionUpdate: { input: { name: 'Updated' }, action: 'section.update', table: 'sections', added: 0 },
+        sectionDelete: { input: {}, action: 'section.delete', table: 'sections', added: 0 },
+        sectionArchive: { input: {}, action: 'section.archive', table: 'sections', added: 0 },
         tasksCreate: { input: { title: 'Registry replay' }, action: 'task.create', table: 'tasks', added: 1 },
         workspaceUpdate: { input: { locale: 'pl' }, action: 'workspace.update', table: 'tenants', added: 0 },
       };
       const fixture = fixtures[name];
       if (!fixture) throw new Error('Add a registry write fixture for ' + name);
       const key = randomUUID();
-      const send = (suffix = '') => app.request(route.path + suffix, { method: route.method, headers: { ...headers, 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(fixture.input) });
+      const send = (suffix = '') => app.request(route.path.replace(':id', name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId) + suffix, { method: route.method, headers: { ...headers, 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(fixture.input) });
       const before = await counts(fixture.table);
       const preview = await send('?dryRun=true');
       expect(preview.status).toBe(200);
@@ -83,7 +108,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
       const body = await first.text();
       const firstCount = await counts(fixture.table);
       const baseline = z.object({ resources: z.number(), audit: z.number(), receipts: z.number() }).parse(before[0]);
-      expect(firstCount).toEqual([{ resources: baseline.resources + fixture.added, audit: baseline.audit + 1, receipts: baseline.receipts + 1 }]);
+      expect(firstCount).toEqual([{ resources: baseline.resources + fixture.added, audit: baseline.audit + (fixture.events ?? 1), receipts: baseline.receipts + 1 }]);
       for (let i = 0; i < 3; i += 1) {
         const replay = await send();
         expect(replay.status).toBe(first.status);
@@ -93,8 +118,9 @@ describe('v1 shared write pipeline with real Postgres', () => {
       }
       expect(await counts(fixture.table)).toEqual(firstCount);
       const events = await pool.query('SELECT * FROM audit_events WHERE idempotency_key=$1', [key]);
-      expect(events.rows).toHaveLength(1);
-      expect(events.rows[0]).toMatchObject({ action: fixture.action, actor_user_id: 'writer', actor_id: '019b0000-0000-7000-8000-000000000001', token_id: null, session_id: 'test-session', host: 'test-host', source: 'cli', request_id: first.headers.get('x-request-id'), plan_id: null });
+      expect(events.rows).toHaveLength(fixture.events ?? 1);
+      expect(new Set(events.rows.map((event) => event.entity_id)).size).toBe(fixture.events ?? 1);
+      expect(events.rows.find((event) => event.action === fixture.action)).toMatchObject({ action: fixture.action, actor_user_id: 'writer', actor_id: '019b0000-0000-7000-8000-000000000001', token_id: null, session_id: 'test-session', host: 'test-host', source: 'cli', request_id: first.headers.get('x-request-id'), plan_id: null });
     },
   );
   it.each(['?dryrun=true', '?dryRun=true&dryRun=false', '?dryRun=true&dryRun=true'])('rejects ambiguous preview query %s without writes', async (suffix) => {

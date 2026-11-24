@@ -1,0 +1,13 @@
+import { z } from 'zod';
+import { decodePublicId, encodePublicId, projectSchema, type Project } from '@taskoid/domain';
+import { dryRunSchema } from './write.js';
+
+export const projectIdSchema = z.string().regex(/^prj_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/);
+export const projectIdInputSchema = projectIdSchema.transform((id) => decodePublicId('prj', id)).pipe(z.uuid());
+export const projectWireSchema = projectSchema.omit({ tenantId: true, deletedAt: true }).extend({
+  id: projectIdSchema, parentId: projectIdSchema.nullable(),
+});
+export const projectToWire = (value: Project) => projectWireSchema.parse({
+  ...value, id: encodePublicId('prj', value.id), parentId: value.parentId === null ? null : encodePublicId('prj', value.parentId),
+});
+export const projectWriteOutputSchema = z.union([projectWireSchema, dryRunSchema(projectWireSchema)]);

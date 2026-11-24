@@ -18,6 +18,7 @@ export const tenants = pgTable(
   'tenants',
   {
     id: text('id').primaryKey(),
+    catalogVersion: integer('catalog_version').notNull().default(0),
     publicId: uuid('public_id').notNull().default(sql`taskoid_uuid_v7()`).unique(),
     personalUserId: text('personal_user_id').unique(),
     timezone: text('timezone').notNull().default('UTC'),

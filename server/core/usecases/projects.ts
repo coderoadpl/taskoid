@@ -1,0 +1,69 @@
+import {
+  appError, decodePublicId, defaultStatuses, err, ok, projectSchema, validateProjectTree, validation,
+} from '@taskoid/domain';
+import { projectCreateInputSchema, projectUpdateInputSchema, projectIdInputSchema, projectToWire, encodeCursor, pageQuerySchema, projectsListQuerySchema } from '@taskoid/contract';
+import { authorizeTenant } from '../authorize.js';
+import type { Ctx } from '../context.js';
+import { applyCatalog, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type catalogWire } from '../project-catalog.js';
+import type { StoredResponse, WriteRequest } from '../write.js';
+
+export const listProjects = async (ctx: Ctx, input: unknown, deps: CatalogDeps) => {
+  const scope = authorizeTenant(ctx, 'project:read');
+  if (!scope.ok) return scope;
+  const query = projectsListQuerySchema.safeParse(input);
+  const page = pageQuerySchema.safeParse(input);
+  if (!query.success || !page.success) return err(validation('Invalid project query'));
+  const snapshot = await deps.catalog.snapshot(scope.value);
+  const after = page.data.after;
+  const rows = snapshot.projects.filter((p) => p.deletedAt === null && (query.data.includeArchived === 'true' || p.archivedAt === null))
+    .filter((p) => after === null || p.createdAt > after.createdAt || (p.createdAt === after.createdAt && p.id > after.id))
+    .sort((a, b) => a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1);
+  const items = rows.slice(0, page.data.limit);
+  const last = items.at(-1);
+  return ok({ items: items.map(projectToWire), nextCursor: rows.length > items.length && last ? encodeCursor(last) : null });
+};
+export const getProject = async (ctx: Ctx, id: string, deps: CatalogDeps) => {
+  const scope = authorizeTenant(ctx, 'project:read');
+  if (!scope.ok) return scope;
+  const parsed = projectIdInputSchema.safeParse(id);
+  if (!parsed.success) return err(validation('Invalid project id'));
+  const value = (await deps.catalog.snapshot(scope.value)).projects.find((p) => p.id === parsed.data && p.deletedAt === null);
+  return value ? ok(projectToWire(value)) : err(appError('not_found', 'Project not found'));
+};
+
+export const writeProject = async (ctx: Ctx, command: 'create' | 'update' | 'delete' | 'archive' | 'unarchive', id: string | null, input: unknown,
+  deps: CatalogDeps, request: WriteRequest, serialize: (data: ReturnType<typeof catalogWire>) => StoredResponse) => {
+  const scope = authorizeTenant(ctx, command === 'create' ? 'project:create' : command === 'delete' ? 'project:delete' : command === 'update' ? 'project:update' : 'project:archive');
+  if (!scope.ok) return scope;
+  if (ctx.identity.actor?.kind === 'agent' && ['create', 'archive'].includes(command)) return err(appError('proposal_required', 'This action requires a human-approved proposal', { hint: 'Ask the workspace owner to create or archive the project; Plans arrive in M4.' }));
+  const parsed = command === 'create' ? projectCreateInputSchema.safeParse(input) : command === 'update' ? projectUpdateInputSchema.safeParse(input) : { success: true as const, data: {} };
+  if (!parsed.success) return err(validation('Invalid project', parsed.error.flatten()));
+  const patch = parsed.data;
+  if ((command === 'delete' || 'sensitivity' in patch) && (ctx.identity.actor?.kind !== 'human' || ctx.identity.actor.disabledAt !== null || !request.sessionId)) return err(appError('forbidden', 'Deletion and sensitivity changes require an active human session'));
+  const uuid = id === null ? deps.ids.nextId() : decodePublicId('prj', id);
+  if (!uuid) return err(validation('Invalid project id'));
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const snapshot = await deps.catalog.snapshot(scope.value);
+    const replay = await deps.catalog.replay(scope.value, request);
+    if (!replay.ok) return replay;
+    if (replay.value) return ok(replay.value);
+    const before = snapshot.projects.find((p) => p.id === uuid && p.deletedAt === null);
+    if (command !== 'create' && !before) return err(appError('not_found', 'Project not found'));
+    if (before?.isInbox && (['archive', 'delete'].includes(command) || ('parentId' in patch && patch.parentId !== null))) return err(appError('conflict', 'Inbox cannot be archived, deleted or re-parented'));
+    if (before?.isInbox && 'key' in patch && patch.key !== before.key) return err(appError('conflict', 'Inbox key is reserved'));
+    const at = deps.clock.nowIso();
+    const value = projectSchema.parse({ ...before, ...patch, id: uuid, tenantId: scope.value,
+      ...('parentId' in patch ? { parentId: patch.parentId === null ? null : decodePublicId('prj', patch.parentId) } : {}),
+      isInbox: before?.isInbox ?? false, createdAt: before?.createdAt ?? at, updatedAt: at, version: (before?.version ?? 0) + 1,
+      archivedAt: command === 'archive' ? at : command === 'unarchive' ? null : before?.archivedAt ?? null, deletedAt: command === 'delete' ? at : null,
+    });
+    const tree = validateProjectTree([...snapshot.projects.filter((p) => p.id !== uuid), value]);
+    if (!tree.ok) return tree;
+    const rows: CatalogRow[] = [{ kind: 'project', value }];
+    if (command === 'create') rows.push(...defaultStatuses(uuid, scope.value, at, () => deps.ids.nextId()).map((status) => ({ kind: 'status' as const, value: status })));
+    const plan = planCatalog(scope.value, rows, before ? [{ kind: 'project', value: before }] : [], command, deps);
+    const result = await applyCatalog(plan, snapshot, deps, request, serialize);
+    if (!isCatalogRetry(result)) return result;
+  }
+  return err(appError('conflict', 'Project catalog is changing; retry the request'));
+};

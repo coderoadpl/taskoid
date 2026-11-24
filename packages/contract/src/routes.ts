@@ -1,3 +1,7 @@
+import { projectCreateInputSchema, projectUpdateInputSchema, projectsListQuerySchema, projectChildrenQuerySchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema, emptyProjectInputSchema } from './project-input.js';
+import { projectWireSchema, projectWriteOutputSchema } from './project.js';
+import { statusWireSchema, statusWriteOutputSchema } from './status.js';
+import { sectionWireSchema, sectionWriteOutputSchema } from './section.js';
 import { z } from 'zod';
 import { workspaceUpdateSchema } from '@taskoid/domain';
 import { workspaceWireSchema, workspaceWriteOutputSchema, currentMeSchema } from './workspace.js';
@@ -336,6 +340,24 @@ export const API_COLLECTION_INTENTS = {
  * verbs are commands. `core/client` brands its call surface from these methods.
  */
 export const API_ROUTES = {
+  projects: { method: 'GET', path: '/api/v1/projects', contract: { output: pageSchema(projectWireSchema), query: projectsListQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  projectGet: { method: 'GET', path: '/api/v1/projects/:id', contract: { output: projectWireSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  projectCreate: { method: 'POST', path: '/api/v1/projects', contract: { input: projectCreateInputSchema, output: projectWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  projectUpdate: { method: 'PATCH', path: '/api/v1/projects/:id', contract: { input: projectUpdateInputSchema, output: projectWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  projectDelete: { method: 'DELETE', path: '/api/v1/projects/:id', contract: { input: emptyProjectInputSchema, output: projectWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  projectArchive: { method: 'POST', path: '/api/v1/projects/:id/archive', contract: { input: emptyProjectInputSchema, output: projectWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  projectUnarchive: { method: 'POST', path: '/api/v1/projects/:id/unarchive', contract: { input: emptyProjectInputSchema, output: projectWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  statuses: { method: 'GET', path: '/api/v1/statuses', contract: { output: pageSchema(statusWireSchema), query: projectChildrenQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  statusGet: { method: 'GET', path: '/api/v1/statuses/:id', contract: { output: statusWireSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  statusCreate: { method: 'POST', path: '/api/v1/statuses', contract: { input: statusCreateInputSchema, output: statusWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  statusUpdate: { method: 'PATCH', path: '/api/v1/statuses/:id', contract: { input: statusUpdateInputSchema, output: statusWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  statusDelete: { method: 'DELETE', path: '/api/v1/statuses/:id', contract: { input: statusDeleteInputSchema, output: statusWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  sections: { method: 'GET', path: '/api/v1/sections', contract: { output: pageSchema(sectionWireSchema), query: projectChildrenQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  sectionGet: { method: 'GET', path: '/api/v1/sections/:id', contract: { output: sectionWireSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  sectionCreate: { method: 'POST', path: '/api/v1/sections', contract: { input: sectionCreateInputSchema, output: sectionWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  sectionUpdate: { method: 'PATCH', path: '/api/v1/sections/:id', contract: { input: sectionUpdateInputSchema, output: sectionWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  sectionDelete: { method: 'DELETE', path: '/api/v1/sections/:id', contract: { input: emptyProjectInputSchema, output: sectionWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  sectionArchive: { method: 'POST', path: '/api/v1/sections/:id/archive', contract: { input: emptyProjectInputSchema, output: sectionWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   currentMe: { method: 'GET', path: '/api/v1/me', contract: {
     output: currentMeSchema, response: 'envelope',
     errors: ['unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'],
@@ -404,6 +426,24 @@ export type ReadMethod = Extract<HttpMethod, 'GET'>;
 export type WriteMethod = Exclude<HttpMethod, ReadMethod>;
 
 export const API_PATHS = {
+  projects: API_ROUTES.projects.path,
+  projectGet: API_ROUTES.projectGet.path,
+  projectCreate: API_ROUTES.projectCreate.path,
+  projectUpdate: API_ROUTES.projectUpdate.path,
+  projectDelete: API_ROUTES.projectDelete.path,
+  projectArchive: API_ROUTES.projectArchive.path,
+  projectUnarchive: API_ROUTES.projectUnarchive.path,
+  statuses: API_ROUTES.statuses.path,
+  statusGet: API_ROUTES.statusGet.path,
+  statusCreate: API_ROUTES.statusCreate.path,
+  statusUpdate: API_ROUTES.statusUpdate.path,
+  statusDelete: API_ROUTES.statusDelete.path,
+  sections: API_ROUTES.sections.path,
+  sectionGet: API_ROUTES.sectionGet.path,
+  sectionCreate: API_ROUTES.sectionCreate.path,
+  sectionUpdate: API_ROUTES.sectionUpdate.path,
+  sectionDelete: API_ROUTES.sectionDelete.path,
+  sectionArchive: API_ROUTES.sectionArchive.path,
   currentMe: API_ROUTES.currentMe.path,
   workspace: API_ROUTES.workspace.path,
   openapi: API_ROUTES.openapi.path,

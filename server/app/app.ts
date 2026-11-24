@@ -1,3 +1,4 @@
+import { registerProjectRoutes } from './project-routes.js';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
@@ -236,6 +237,8 @@ export const buildApp = (deps: AppDeps) => {
     c.set('sessionId', user?.sessionId ?? null);
     await next();
   });
+
+  registerProjectRoutes(app, deps);
 
   app.get(API_PATHS.currentMe, async (c) => respond(c.req, await getCurrentMe(ctxOf(c.get('identity')), deps)));
   app.get(API_PATHS.workspace, async (c) => respond(c.req, await getWorkspace(ctxOf(c.get('identity')), deps)));

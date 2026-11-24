@@ -259,3 +259,29 @@ a divergence but a fork of the architecture; it needs an owner decision.
    and `pnpm run e2e` when the hunks touch them).
 5. Replace the forked commit in this file with `<upstream>` and the date, and
    commit with the upstream range in the message.
+
+## Katalog projektów (m1-06, D5/D6/D7/D9)
+
+`projects` i istniejący Inbox pozostają tymi samymi encjami; statusy i sekcje
+rozszerzają wspólny plan/apply. Domyślne statusy powstają atomowo z projektem,
+także podczas rejestracji; migracja uzupełnia już istniejące projekty.
+Odroczone constraint triggers pilnują jednego aktywnego defaultu oraz obecności
+statusu completed i nieterminalnego. `scripts/smoke-cli.ts` sprawdza projekt,
+sześć statusów, zmianę nazwy, archiwizację i pojedynczy audyt każdej encji.
+Bramki, progi i istniejące próby nie są osłabiane.
+
+Założenia: PRD §23 Q9 ★A (sześć statusów; cofnij domyślne sześć statusów)
+i Q12 ★A (agent proponuje utworzenie/archiwizację; cofnij wymóg propozycji agenta).
+Kontrola użycia statusu jest portem repozytorium; m1-07 dołączy atomowe
+przepięcie zadań i jego audyt, gdy zadanie otrzyma `statusId`. Do tego momentu
+adapter bezpiecznie odrzuca zastąpienie, jeśli faktycznie znajdzie referencje.
+Przenoszenie zadania między sekcjami bez zmiany statusu będzie sprawdzone w
+m1-08 po dodaniu `sectionId`; ta zmiana nie tworzy UI ani semantyki statusu
+w sekcji. Katalog czytany do walidacji drzewa jest spójnym snapshotem workspace;
+publiczne listy zachowują paginację i izolację workspace.
+
+Ścieżka zgodności `INSERT tenants` z m1-05 nadal tworzy Inbox przez odroczony
+trigger. m1-06 uzupełnia także jego statusy (oraz statusy projektów tworzonych
+bezpośrednio przez dotychczasowe narzędzia DB); nie naprawia usuniętego ani
+częściowego zestawu. Zwykłe API nie korzysta z tego fallbacku: dostarcza pełne
+sześć wierszy i sześć wpisów audytu w ChangeSet.

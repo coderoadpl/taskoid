@@ -1,3 +1,5 @@
+import { createProjectCatalog } from '#adapters/db/projects-repository.js';
+import type { ProjectCatalog } from '#core/index.js';
 import { createWorkspaceRepository } from '#adapters/db/workspace-repository.js';
 import { provisionWorkspace, type WorkspaceRepository } from '#core/index.js';
 import { createUuidV7Generator } from '#adapters/db/uuid-v7.js';
@@ -47,6 +49,7 @@ import { AUTH_TRUSTED_PROXIES } from './auth-network.js';
 
 export interface AppDeps {
   auth: Auth;
+  catalog: ProjectCatalog;
   workspaces: WorkspaceRepository;
   authPort: AuthPort;
   todos: TodoRepository;
@@ -212,7 +215,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort } =
   });
 
   return {
-    auth, workspaces,
+    auth, workspaces, catalog: createProjectCatalog(db),
     authPort: createAuthPort(auth, ensureWorkspace),
     todos: createTodoRepository(db),
     tasks: createTaskRepository(db),

@@ -1,0 +1,33 @@
+import { z } from 'zod';
+import { newProjectSchema, projectFieldsSchema, colorTokenSchema, statusCategorySchema } from '@taskoid/domain';
+import { projectIdSchema } from './project.js';
+import { statusIdSchema } from './status.js';
+import { sectionIdSchema } from './section.js';
+import { pageQueryInputSchema } from './pagination.js';
+
+export const projectCreateInputSchema = newProjectSchema.extend({ parentId: projectIdSchema.nullable().default(null) });
+export const projectUpdateInputSchema = projectFieldsSchema.extend({ parentId: projectIdSchema.nullable() }).partial().strict().refine((v) => Object.keys(v).length > 0, 'Supply a field');
+export const projectsListQuerySchema = pageQueryInputSchema.extend({ includeArchived: z.enum(['true', 'false']).optional() }).strict();
+export const projectChildrenQuerySchema = projectsListQuerySchema.extend({ projectId: projectIdSchema });
+export const statusCreateInputSchema = z.object({ projectId: projectIdSchema, name: z.string().trim().min(1).max(40), category: statusCategorySchema, color: colorTokenSchema.default('gray'), isDefault: z.boolean().default(false) }).strict();
+export const statusUpdateInputSchema = z.object({ name: z.string().trim().min(1).max(40).optional(), color: colorTokenSchema.optional(), isDefault: z.boolean().optional(), archived: z.boolean().optional(), before: statusIdSchema.optional(), after: statusIdSchema.optional() }).strict().refine((v) => Object.keys(v).length > 0, 'Supply a field');
+export const statusDeleteInputSchema = z.object({ replacementStatusId: statusIdSchema.optional() }).strict();
+export const sectionCreateInputSchema = z.object({ projectId: projectIdSchema, name: z.string().trim().min(1).max(120) }).strict();
+export const sectionUpdateInputSchema = z.object({ name: z.string().trim().min(1).max(120).optional(), before: sectionIdSchema.optional(), after: sectionIdSchema.optional() }).strict().refine((v) => Object.keys(v).length > 0, 'Supply a field');
+export const emptyProjectInputSchema = z.object({}).strict();
+export type ProjectCreateInput = z.input<typeof projectCreateInputSchema>;
+export type ProjectUpdateInput = z.input<typeof projectUpdateInputSchema>;
+export type StatusCreateInput = z.input<typeof statusCreateInputSchema>;
+export type StatusUpdateInput = z.input<typeof statusUpdateInputSchema>;
+export type StatusDeleteInput = z.input<typeof statusDeleteInputSchema>;
+export type SectionCreateInput = z.input<typeof sectionCreateInputSchema>;
+export type SectionUpdateInput = z.input<typeof sectionUpdateInputSchema>;
+
+const rankCursorSchema = z.tuple([z.string().regex(/^[0-9A-Za-z]*[1-9A-Za-z]$/), z.uuid()]);
+export const encodeRankCursor = (rank: string, id: string) => btoa(JSON.stringify([rank, id])).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+export const decodeRankCursor = (cursor: string) => {
+  try {
+    const parsed = rankCursorSchema.safeParse(JSON.parse(atob(cursor.replaceAll('-', '+').replaceAll('_', '/'))));
+    return parsed.success ? { rank: parsed.data[0], id: parsed.data[1] } : null;
+  } catch { return null; }
+};
