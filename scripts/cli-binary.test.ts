@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -63,12 +63,30 @@ describe('buildCliBundle', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
 
-  it('is what the published bin runs', () => {
-    const pkg = z.object({ bin: z.object({ taskoid: z.string() }), dependencies: z.record(z.string(), z.string()) })
-      .parse(JSON.parse(readFileSync('packages/cli/package.json', 'utf8')));
-    expect(readFileSync(join('packages/cli', pkg.bin.taskoid), 'utf8')).toContain('../dist/taskoid.cjs');
-    expect(CLI_BUNDLE.endsWith(join('packages', 'cli', 'dist', 'taskoid.cjs'))).toBe(true);
-    expect(pkg.dependencies).not.toHaveProperty('tsx');
-  });
+describe('the packed npm artifact', () => {
+  it('packs from a clean bundle step and its bin answers --version with no workspace dependency left', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cli-pack-'));
+    try {
+      const pkg = z.object({ version: z.string() }).parse(JSON.parse(readFileSync('packages/cli/package.json', 'utf8')));
+      rmSync(CLI_BUNDLE, { force: true });
+      spawnChecked('pnpm', ['pack', '--pack-destination', dir], { cwd: 'packages/cli', timeoutMs: 120_000 });
+      const tarball = readdirSync(dir).find((file) => file.endsWith('.tgz'));
+      expect(tarball).toBeDefined();
+      const unpacked = join(dir, 'unpacked');
+      mkdirSync(unpacked);
+      spawnChecked('tar', ['-xzf', join(dir, tarball ?? ''), '-C', unpacked]);
+      const manifest = z.object({ bin: z.object({ taskoid: z.string() }), dependencies: z.record(z.string(), z.string()) })
+        .parse(JSON.parse(readFileSync(join(unpacked, 'package', 'package.json'), 'utf8')));
+      expect(Object.keys(manifest.dependencies).filter((name) => name.startsWith('@taskoid/') || name === 'tsx')).toEqual([]);
+      expect(Object.values(manifest.dependencies).filter((spec) => spec.startsWith('workspace:'))).toEqual([]);
+      const home = join(dir, 'home');
+      mkdirSync(home);
+      const run = spawnChecked(process.execPath, [join(unpacked, 'package', manifest.bin.taskoid), '--version'], { cwd: home, env: { HOME: home } });
+      expect(run.stdout.trim()).toBe(pkg.version);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 180_000);
 });

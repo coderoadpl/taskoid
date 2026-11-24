@@ -39,22 +39,30 @@ for (c), so smoke can enforce timing limits with headroom.
    produce one CommonJS file, `packages/cli/dist/taskoid.cjs`, with minification,
    license comments at the end, and a shebang. `bin/taskoid.js` only loads it.
    `tsx` is no longer a dependency of `@taskoid/cli`, and `files` publishes `bin`
-   and `dist`. Development still runs from source:
+   and `dist`. `prepack` rebuilds the bundle, so `pnpm pack` works from a clean
+   checkout. The workspace packages the bundle inlines are `devDependencies`
+   of the CLI, each with the placeholder version `0.0.0` that pack needs to
+   rewrite `workspace:*`, so the packed manifest names no unpublished package
+   as a runtime dependency. Development still runs from source:
    `pnpm run cli` = `tsx packages/cli/src/main.ts`.
 2. **The single-file executable uses Node SEA (c).** `pnpm run build:cli-binary`
    injects the same bundle into a copy of the current `node` binary (`postject`,
-   MIT; with `codesign` on macOS) and writes `dist/taskoid` (gitignored). Choose
+   MIT; with `codesign` on macOS), checks that the staged file answers
+   `--version` with the CLI version, and only then renames it over
+   `dist/taskoid` (gitignored), so a failed build never replaces a working one. Choose
    (c) over (d): it meets NFR-6 with room to spare, adds no second runtime or
    changes to `.github/workflows/` (CI already uses Node 24 through setup-node),
    and npm and the binary run byte-for-byte the same bundle. Bun is faster but
    would require `setup-bun` in CI and testing a second runtime.
 3. **No top-level await in `main.ts`.** Node 24 SEA only runs a CommonJS script,
    so `main.ts` exports the `done` promise instead of using top-level `await`.
-4. **Smoke checks the binary.** `pnpm run smoke` builds the binary and runs
+4. **Smoke checks the binary.** `pnpm run smoke` builds the binary into its
+   own temporary directory (never `dist/taskoid`) and runs
    `--version`, `health --json`, and authenticated `task list --json`. It asserts
    that the median of five cold starts is within three times the NFR-6 budgets
    (900 ms and 2100 ms); measured times are about one-quarter to one-tenth of
-   those thresholds.
+   those thresholds. Every binary run has a separate hard timeout of 15 s, so a
+   hung binary fails the gate instead of stalling it.
 
 ## Consequences
 

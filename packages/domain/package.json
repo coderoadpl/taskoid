@@ -1,5 +1,6 @@
 {
   "name": "@taskoid/domain",
+  "version": "0.0.0",
   "description": "Taskoid domain model: entities, Result, errors and transition tables",
   "private": true,
   "license": "Apache-2.0",

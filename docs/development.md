@@ -216,6 +216,12 @@ pnpm run build:cli-binary   # dist/taskoid, a Node SEA single-file executable
 pnpm run cli:bench          # cold-start medians of the tsx, bundle, SEA and bun variants
 ```
 
+`pnpm pack` in `packages/cli` rebuilds the bundle in `prepack`, so a clean
+checkout packs a working artifact. The bundle already contains the workspace
+packages, so the CLI lists them as `devDependencies` (each carries the
+placeholder version `0.0.0` that pack needs to rewrite `workspace:*`); only
+real npm modules stay runtime dependencies.
+
 Release preparation runs `pnpm run release -- <major|minor|patch>` on a
 `release/vX.Y.Z` branch; it bumps the root and `packages/cli` manifests together
 and inserts the changelog marker without committing, tagging or pushing. The

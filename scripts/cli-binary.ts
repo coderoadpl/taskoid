@@ -12,7 +12,7 @@ import { z } from 'zod';
 const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 export const CLI_BUNDLE = join(rootDir, 'packages/cli/dist/taskoid.cjs');
-export const CLI_BINARY = join(rootDir, 'dist', process.platform === 'win32' ? 'taskoid.exe' : 'taskoid');
+const CLI_BINARY = join(rootDir, 'dist', process.platform === 'win32' ? 'taskoid.exe' : 'taskoid');
 const SEA_FUSE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';
 // A hung binary must fail the gate instead of stalling it; generous next to the NFR-6 medians.
 export const BINARY_RUN_TIMEOUT_MS = 15_000;
@@ -40,9 +40,9 @@ interface Spawned {
   stderr: string;
 }
 
-export const spawnChecked = (command: string, args: readonly string[], options: { env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}): Spawned => {
+export const spawnChecked = (command: string, args: readonly string[], options: { env?: NodeJS.ProcessEnv; timeoutMs?: number; cwd?: string } = {}): Spawned => {
   const timeoutMs = options.timeoutMs ?? BINARY_RUN_TIMEOUT_MS;
-  const result = spawnSync(command, args, { encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL', env: { ...process.env, ...options.env } });
+  const result = spawnSync(command, args, { encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL', env: { ...process.env, ...options.env }, ...(options.cwd === undefined ? {} : { cwd: options.cwd }) });
   if (result.error !== undefined && 'code' in result.error && result.error.code === 'ETIMEDOUT') {
     throw new Error(`${command} ${args.join(' ')} did not exit within ${String(timeoutMs)} ms:\n${result.stdout}${result.stderr}`);
   }
@@ -53,6 +53,14 @@ export const spawnChecked = (command: string, args: readonly string[], options: 
 };
 
 const cliVersion = (): string => z.object({ version: z.string() }).parse(JSON.parse(readFileSync(join(rootDir, 'packages/cli/package.json'), 'utf8'))).version;
+
+// A plain Node copy answers `--version` with its own `v24.x`, so matching the CLI
+// version proves the blob was injected and runs.
+const verifyCliBinary = (binary: string): void => {
+  const { stdout } = spawnChecked(binary, ['--version']);
+  const expected = cliVersion();
+  if (stdout.trim() !== expected) throw new Error(`${binary} --version printed ${JSON.stringify(stdout.trim())}, expected the CLI version ${expected}`);
+};
 
 export const buildCliBinary = async (outfile: string = CLI_BINARY, bundle?: string): Promise<string> => {
   const work = mkdtempSync(join(tmpdir(), 'taskoid-sea-'));
@@ -81,14 +89,6 @@ export const buildCliBinary = async (outfile: string = CLI_BINARY, bundle?: stri
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
-};
-
-// A plain Node copy answers `--version` with its own `v24.x`, so matching the CLI
-// version proves the blob was injected and runs.
-export const verifyCliBinary = (binary: string): void => {
-  const { stdout } = spawnChecked(binary, ['--version']);
-  const expected = cliVersion();
-  if (stdout.trim() !== expected) throw new Error(`${binary} --version printed ${JSON.stringify(stdout.trim())}, expected the CLI version ${expected}`);
 };
 
 export const median = (samples: readonly number[]): number => {
