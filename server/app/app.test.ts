@@ -18,6 +18,7 @@ import {
   PUBLIC_API_ROUTES,
   problemSchema,
   envelopeSchema,
+  encodeCursor,
   healthLiveOutputSchema,
   healthOutputSchema,
   healthReadyOutputSchema,
@@ -398,7 +399,7 @@ describe('buildApp routes', () => {
   };
 
   it.each(Object.entries({ ...API_ROUTES, ...PUBLIC_API_ROUTES }).filter(([, route]) => route.path.startsWith('/api/v1/')))
-  ('OpenAPI validates real success and error responses for %s', async (name, route) => {
+  ('OpenAPI validates requests and real success and error responses for %s', async (name, route) => {
     const deps = asStaff();
     deps.ids = { nextId: () => '018f1234-5678-7000-8000-000000000001' };
     deps.tasks.listPageByTenant = async () => ({ items: [{
@@ -431,11 +432,36 @@ describe('buildApp routes', () => {
       expect(validate({ unexpected: true })).toBe(false);
       if (status >= 400) expect(response.headers.get('cache-control')).toBe('no-store');
     };
+    const request = (app: ReturnType<typeof buildApp>, path: string, init: { method: string; headers: Record<string, string>; body?: string }, valid = true) => {
+      const checks: boolean[] = [];
+      const inputSchema = operation?.requestBody?.content['application/json'].schema;
+      if (inputSchema) {
+        const validate = validator.compile({ ...inputSchema, components: document.components });
+        const input: unknown = init.body === undefined ? undefined : JSON.parse(init.body);
+        checks.push(validate(input));
+      }
+      const query = new URL(path, 'http://localhost').searchParams;
+      for (const parameter of operation?.parameters ?? []) {
+        if (parameter.in !== 'query') continue;
+        const value = query.get(parameter.name);
+        if (value === null) {
+          checks.push(!parameter.required);
+          continue;
+        }
+        const type = parameter.schema['type'];
+        checks.push(validator.compile(parameter.schema)(type === 'integer' || type === 'number' ? Number(value) : value));
+      }
+      expect(checks.every(Boolean), `${name} request schema validation`).toBe(valid);
+      return app.request(path, init);
+    };
     const init = {
       method: route.method, headers: { [TENANT_HEADER]: 'acme', 'content-type': 'application/json' },
       ...(route.method === 'GET' ? {} : { body: JSON.stringify({ title: 'Task' }) }),
     };
-    await check(await buildApp(deps).request(route.path, init), 200);
+    const path = name === 'tasks'
+      ? `${route.path}?limit=1&cursor=${encodeCursor({ createdAt: '2026-07-15T00:00:00.000Z', id: '018f1234-5678-7000-8000-000000000001' })}`
+      : route.path;
+    await check(await request(buildApp(deps), path, init), 200);
     if (name === 'openapi') {
       const publicApp = buildApp(baseDeps());
       const stringify = JSON.stringify;
@@ -443,12 +469,16 @@ describe('buildApp routes', () => {
         if (typeof value === 'object' && value !== null && 'openapi' in value) throw new Error('serialization failed');
         return stringify(value, replacer, space);
       });
-      await check(await publicApp.request(route.path), 500);
+      await check(await request(publicApp, route.path, init), 500);
     } else {
-      await check(await buildApp(baseDeps()).request(route.path, init), 401);
-      await check(await buildApp(deps).request(route.path + (route.method === 'GET' ? '?limit=0' : ''), {
-        ...init, ...(route.method === 'GET' ? {} : { body: '{' }),
-      }), 400);
+      await check(await request(buildApp(baseDeps()), path, init), 401);
+      await check(await request(buildApp(deps), path, { ...init, headers: { 'content-type': 'application/json' } }), 403);
+      await check(await request(buildApp(deps), route.path + (route.method === 'GET' ? '?limit=0' : ''), {
+        ...init, ...(route.method === 'GET' ? {} : { body: JSON.stringify({ title: '' }) }),
+      }, false), 400);
+      if (name === 'tasksCreate') {
+        await check(await request(buildApp(deps), route.path, { ...init, body: JSON.stringify({ title: ' ' }) }, false), 400);
+      }
     }
   });
 

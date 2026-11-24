@@ -128,7 +128,12 @@ export const tasksListQuerySchema = pageQuerySchema;
 
 export const tasksListOutputSchema = pageSchema(taskWireSchema);
 
-export const taskCreateInputSchema = newTaskSchema;
+export const taskCreateInputSchema = newTaskSchema.extend({
+  title: newTaskSchema.shape.title.meta({
+    description: 'Leading and trailing whitespace is trimmed before validating the 1–500 character length. JSON Schema length constraints describe the normalized value, not the raw input.',
+    pattern: '\\S',
+  }),
+});
 
 export const taskCreateOutputSchema = z.object({
   task: taskWireSchema,

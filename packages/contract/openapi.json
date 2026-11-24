@@ -520,7 +520,9 @@
           "title": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 500
+            "maxLength": 500,
+            "description": "Leading and trailing whitespace is trimmed before validating the 1–500 character length. JSON Schema length constraints describe the normalized value, not the raw input.",
+            "pattern": "\\S"
           }
         },
         "required": [

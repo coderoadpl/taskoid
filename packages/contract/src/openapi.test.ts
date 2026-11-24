@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import { buildOpenApiDocument, serializeOpenApiDocument } from './openapi.js';
 import { openApiDocumentSchema } from './openapi-schema.js';
-import { API_ROUTES, PUBLIC_API_ROUTES } from './routes.js';
+import { API_ROUTES, PUBLIC_API_ROUTES, TENANT_HEADER } from './routes.js';
 
 const record = z.record(z.string(), z.unknown());
 
@@ -94,6 +94,26 @@ describe('OpenAPI 3.1 builder', () => {
     });
     expect(document.components.schemas['tasksCreateRequest']).toMatchObject({ required: ['title'] });
     expect(document.components.schemas['Problem']).toMatchObject({ properties: { ok: { const: false }, status: { minimum: 400, maximum: 599 } } });
+  });
+
+  it('documents title normalization and rejects blank input before dispatch', () => {
+    const document = buildOpenApiDocument('1.2.3');
+    const schema = document.components.schemas['tasksCreateRequest'];
+    expect(schema).toMatchObject({ properties: { title: {
+      pattern: '\\S', description: expect.stringContaining('normalized value, not the raw input'),
+    } } });
+    const validate = new Ajv2020({ strict: true }).compile(schema ?? {});
+    expect(validate({ title: ' ' })).toBe(false);
+    expect(validate({ title: 'Task' })).toBe(true);
+  });
+
+  it('defers security schemes and tenant header parameters to the token milestone', () => {
+    const document = buildOpenApiDocument('1.2.3');
+    expect(document.components).not.toHaveProperty('securitySchemes');
+    for (const operation of Object.values(document.paths).flatMap(Object.values)) {
+      expect(operation).not.toHaveProperty('security');
+      expect(operation.parameters).not.toContainEqual(expect.objectContaining({ in: 'header', name: TENANT_HEADER }));
+    }
   });
 
   it('keeps response objects open for additive v1 fields without changing output defaults', () => {
