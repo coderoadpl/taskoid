@@ -225,7 +225,7 @@ export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, dep
   serialize: (data: AuditRevertOutput) => StoredResponse) => {
   const scope = authorizeTenant(ctx, 'audit:revert');
   if (!scope.ok) return scope;
-  const parsed = emptyProjectInputSchema.safeParse(input ?? {});
+  const parsed = emptyProjectInputSchema.safeParse(input);
   if (!parsed.success) return err(validation('Expected an empty object', validationDetails(parsed.error)));
   const id = decodePublicId('aud', eventId);
   if (!id) return err(validation('Invalid audit event id'));

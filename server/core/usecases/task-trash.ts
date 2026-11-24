@@ -88,7 +88,7 @@ export const trashTask = async (ctx: Ctx, operation: TrashOperation, idOrRef: st
   serialize: (data: { task: ReturnType<typeof taskToWire> }) => StoredResponse) => {
   const scope = authorizeTenant(ctx, 'task:delete');
   if (!scope.ok) return scope;
-  const parsed = emptyProjectInputSchema.safeParse(input ?? {});
+  const parsed = emptyProjectInputSchema.safeParse(input);
   if (!parsed.success) return err(validation('Expected an empty object', validationDetails(parsed.error)));
   const key = taskKey(idOrRef);
   if (!key.ok) return key;

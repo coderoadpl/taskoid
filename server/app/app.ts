@@ -84,6 +84,17 @@ import { APP_VERSION } from './version.js';
 
 type Vars = { Variables: { identity: Identity; sessionId: string | null } };
 
+const readJsonBody = async (req: { text(): Promise<string> }) => {
+  const text = await req.text();
+  if (text === '') return ok({});
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return ok(parsed);
+  } catch {
+    return err(validation('Invalid JSON'));
+  }
+};
+
 // The Better Auth namespace prefix, derived from the one sanctioned pattern so no
 // route string is spelled by hand (lint bans literal auth routes outside adapters).
 const BETTER_AUTH_PATH_PREFIX = BETTER_AUTH_API_PATH_PATTERN.slice(0, -1);
@@ -351,7 +362,9 @@ export const buildApp = (deps: AppDeps) => {
 
   for (const [path, operation] of [[API_PATHS.taskDelete, 'delete'], [API_PATHS.taskRestore, 'restore']] as const) {
     app.on(operation === 'delete' ? 'DELETE' : 'POST', path, async (c) => {
-      const body: unknown = await c.req.json().catch(() => null);
+      const json = await readJsonBody(c.req);
+      if (!json.ok) return respond(c.req, json);
+      const body = json.value;
       const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null }, requestContext(c.req).requestId);
       if (!request.ok) return respond(c.req, request);
       const result = await trashTask(ctxOf(c.get('identity')), operation, c.req.param('id'), body, deps, request.value, (data) => {
@@ -366,7 +379,9 @@ export const buildApp = (deps: AppDeps) => {
     });
   }
   app.post(API_PATHS.tasksBulk, async (c) => {
-    const body: unknown = await c.req.json().catch(() => null);
+    const json = await readJsonBody(c.req);
+    if (!json.ok) return respond(c.req, json);
+    const body = json.value;
     const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await bulkTasks(ctxOf(c.get('identity')), body, deps, request.value, (data) => storedResponse(c.req, ok(data)));
@@ -377,7 +392,9 @@ export const buildApp = (deps: AppDeps) => {
   });
   app.get(API_PATHS.trash, async (c) => respond(c.req, await listTrash(ctxOf(c.get('identity')), c.req.query(), deps)));
   app.post(API_PATHS.auditRevert, async (c) => {
-    const body: unknown = await c.req.json().catch(() => null);
+    const json = await readJsonBody(c.req);
+    if (!json.ok) return respond(c.req, json);
+    const body = json.value;
     const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await revertAudit(ctxOf(c.get('identity')), c.req.param('id'), body, deps, request.value, (data) => storedResponse(c.req, ok(data)));

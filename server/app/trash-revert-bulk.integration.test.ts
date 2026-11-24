@@ -108,6 +108,18 @@ describe('US-019 trash', () => {
     expect(await (await request(at(API_ROUTES.taskRestore, parent.id), 'POST', {})).json()).toMatchObject({ code: 'conflict', details: { reason: 'not_trashed' } });
   });
 
+  it('rejects malformed JSON bodies instead of treating them as empty', async () => {
+    const kept = await task({ title: 'Kept' });
+    const raw = (path: string, method: string) => app.request(path, { method, headers, body: '{' });
+    for (const [path, method] of [[at(API_ROUTES.taskDelete, kept.id), 'DELETE'], [at(API_ROUTES.taskRestore, kept.id), 'POST'], [API_ROUTES.tasksBulk.path, 'POST'], [at(API_ROUTES.auditRevert, (await lastEvent(kept.id)).id), 'POST']] as const) {
+      const response = await raw(path, method);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ code: 'validation', detail: 'Invalid JSON' });
+    }
+    expect(await listIds()).toContain(kept.id);
+    expect((await app.request(at(API_ROUTES.taskDelete, kept.id), { method: 'DELETE', headers: { 'x-tenant': tenantId } })).status).toBe(200);
+  });
+
   it('refuses a child restore while its parent is trashed and gives a taken ref a new number', async () => {
     const project = await data(await request(API_ROUTES.projectCreate.path, 'POST', { key: 'OLD', name: 'Old' }), projectWireSchema);
     const parent = await task({ title: 'Parent', projectId: project.id });
