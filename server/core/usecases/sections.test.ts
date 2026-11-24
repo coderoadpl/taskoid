@@ -26,10 +26,13 @@ describe('sections', () => {
     const all = await listProjectChildren(f.ctx, 'section', { projectId: f.projectId, includeArchived: 'true' }, f.deps);
     expect(all.ok && all.value.items.length).toBe(1);
     const previous = await getProjectChild(f.ctx, 'section', f.id, f.deps);
-    if (!previous.ok) throw new Error('Missing section');
+    const stored = f.state.sections[0];
+    if (!previous.ok || !stored) throw new Error('Missing section');
     await f.write('delete', f.id);
     expect(f.writes.at(-1)?.audit).toEqual([expect.objectContaining({
-      action: 'section.delete', changes: Object.entries({ ...previous.value, deletedAt: null }).map(([field, before]) => ({ field, before, after: null })),
+      action: 'section.delete', changes: Object.entries({
+        ...previous.value, deletedAt: null, createdAt: stored.createdAt, updatedAt: stored.updatedAt, version: stored.version,
+      }).map(([field, before]) => ({ field, before, after: null })),
     })]);
     expect((await getProjectChild(f.ctx, 'section', f.id, f.deps)).ok).toBe(false);
     expect(f.state.statuses).toEqual(statuses);
