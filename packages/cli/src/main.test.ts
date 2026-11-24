@@ -274,6 +274,11 @@ vi.mock('@taskoid/client', async (importOriginal) => ({
   },
 }));
 
+// run() resets the module registry to rebuild the commander singleton; pinning these
+// stateless packages as mocks keeps them out of that reset, so they load once per file.
+vi.mock('@taskoid/contract', (importOriginal) => importOriginal());
+vi.mock('@taskoid/domain', (importOriginal) => importOriginal());
+
 vi.mock('@taskoid/auth-client', () => ({
   createCliAuthAdapter: (baseUrl: string, onToken: (token: string) => void): FakeAuth => {
     h.authBaseUrl = baseUrl;
