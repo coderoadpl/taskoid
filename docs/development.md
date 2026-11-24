@@ -243,8 +243,11 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
-  **<!--count:test-files-->168<!--/count--> test files**; coverage thresholds are
-  a ratchet floor, so a regression fails the gate.
+  **<!--count:test-files-->173<!--/count--> test files**; coverage thresholds are
+  a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
+  `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
+  `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
+  the real tools and stops with a prerequisite error when one is missing.
 - **`smoke`** recreates an isolated `taskoid_smoke` database, boots the
   real server (`entry.node.ts`) and drives health → sign-in → todos →
   unauthorized through the CLI, asserting taxonomy exit codes, then builds the
@@ -297,7 +300,13 @@ docker compose -f docker-compose.prod.yml up -d --build
 docker compose -f docker-compose.prod.yml --profile edge up -d --build   # + Caddy on-demand TLS
 ```
 
-Backup and restore for this target live in [`ops/backup/`](../ops/backup/README.md).
+Backup and restore for this target live in [`ops/backup/`](../ops/backup/README.md):
+create `secrets/backup-passphrase`, then add `--profile backup` (hourly encrypted
+`pg_dump`, verified before it is published) and optionally
+`--profile backup-offsite` (S3-compatible copy). `RESTORE_CONFIRM=<database>
+./ops/backup/restore.sh <artifact>.dump.gpg` restores. `pnpm run dr:drill`
+times the whole backup-and-restore cycle on the dev stack; `pnpm run demo:m1`
+is the M1 agent demo ([demo-m1.md](demo-m1.md)).
 
 ## Taskoid error contract
 

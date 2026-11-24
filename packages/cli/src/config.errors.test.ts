@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 interface FsError extends Error {
   code: string;
@@ -36,6 +36,11 @@ const createHarness = () => {
   });
   return { files, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync };
 };
+
+// loadConfigWith() resets the module registry to swap fs mocks; pinning the stateless
+// contract as a mock keeps it out of that reset, so it loads once, before the tests.
+vi.mock('@taskoid/contract', (importOriginal) => importOriginal());
+beforeAll(() => import('@taskoid/contract'));
 
 const loadConfigWith = async (harness: ReturnType<typeof createHarness>) => {
   vi.doMock('node:fs', () => ({

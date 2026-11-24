@@ -5,6 +5,9 @@
 #     -> postgres + app (app runs migrations on startup, then serves API + SPA)
 #   docker compose -f docker-compose.prod.yml --profile edge up -d --build
 #     -> also starts Caddy (on-demand TLS terminator) in front of the app
+#   docker compose -f docker-compose.prod.yml --profile backup up -d
+#     -> also starts the hourly encrypted backup (ops/backup/README.md); add
+#        --profile backup-offsite for the optional S3-compatible copy
 #
 # Caddy is gated behind the `edge` profile so the default `up` needs no
 # Caddyfile and binds no privileged ports — that is what CI and a bare
@@ -82,10 +85,82 @@ services:
       default:
         ipv4_address: 10.247.0.3
 
+  backup:
+    image: postgres:16
+    profiles: ['backup']
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    user: '${BACKUP_UID:-0}:${BACKUP_GID:-0}'
+    entrypoint: ['/bin/sh', '/opt/taskoid-backup/backup.sh']
+    command: ['loop']
+    environment:
+      PGHOST: postgres
+      PGPORT: '5432'
+      PGUSER: ${POSTGRES_USER:-taskoid}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-taskoid}
+      PGDATABASE: ${POSTGRES_DB:-taskoid}
+      BACKUP_DIR: /backups
+      BACKUP_PASSPHRASE_FILE: /run/secrets/backup_passphrase
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-3600}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      BACKUP_PREFIX: ${BACKUP_PREFIX:-taskoid}
+      BACKUP_TMPDIR: ${BACKUP_TMPDIR:-/tmp}
+      HOME: /tmp
+    secrets:
+      - backup_passphrase
+    volumes:
+      - ./ops/backup/backup.sh:/opt/taskoid-backup/backup.sh:ro
+      - ${BACKUP_HOST_DIR:-./backups}:/backups
+    tmpfs:
+      - /tmp:mode=1777
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+
+  backup-offsite:
+    image: rclone/rclone:1.71.0
+    profiles: ['backup-offsite']
+    restart: unless-stopped
+    user: '${BACKUP_UID:-0}:${BACKUP_GID:-0}'
+    entrypoint: ['/bin/sh', '/opt/taskoid-backup/offsite.sh']
+    # The bucket credentials stay out of .env, which the internet-facing app
+    # loads whole; optional so restore.sh can read the config on hosts without
+    # an offsite copy.
+    env_file:
+      - path: ${BACKUP_S3_ENV_FILE:-./secrets/backup-offsite.env}
+        required: false
+    environment:
+      BACKUP_DIR: /backups
+      BACKUP_PREFIX: ${BACKUP_PREFIX:-taskoid}
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-3600}
+      S3_BUCKET: ${BACKUP_S3_BUCKET:-}
+      S3_PREFIX: ${BACKUP_S3_PREFIX:-taskoid/self-host}
+      RCLONE_CONFIG: /dev/null
+      RCLONE_CONFIG_OFFSITE_TYPE: s3
+      RCLONE_CONFIG_OFFSITE_ACL: private
+      RCLONE_CONFIG_OFFSITE_PROVIDER: ${BACKUP_S3_PROVIDER:-Other}
+      RCLONE_CONFIG_OFFSITE_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
+      RCLONE_CONFIG_OFFSITE_REGION: ${BACKUP_S3_REGION:-}
+      HOME: /tmp
+    volumes:
+      - ./ops/backup/offsite.sh:/opt/taskoid-backup/offsite.sh:ro
+      - ${BACKUP_HOST_DIR:-./backups}:/backups:ro
+    tmpfs:
+      - /tmp:mode=1777
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+
 volumes:
   pgdata:
   caddy_data:
   caddy_config:
+
+secrets:
+  backup_passphrase:
+    file: ${BACKUP_PASSPHRASE_HOST_FILE:-./secrets/backup-passphrase}
 
 # `ip_range` keeps automatic assignment (postgres, and anything added later) in
 # the upper half, so it can never claim an address pinned below it.

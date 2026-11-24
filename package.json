@@ -46,7 +46,10 @@
     "visual:report": "tsx scripts/visual-report.ts",
     "visual:verdict-input": "tsx scripts/visual-verdict-input.ts",
     "smoke:remote": "tsx scripts/smoke-remote.ts",
-    "lock-lint": "pnpm install --frozen-lockfile --lockfile-only"
+    "lock-lint": "pnpm install --frozen-lockfile --lockfile-only",
+    "dr:drill": "tsx scripts/dr-drill.ts",
+    "demo:m1": "tsx scripts/demo-m1.ts",
+    "dr:acceptance": "tsx scripts/dr-acceptance.ts"
   },
   "engines": {
     "node": "24.x",

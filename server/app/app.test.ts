@@ -7,7 +7,7 @@ import { writeRequest, serializeTestWrite } from '#core/testing/write.js';
 import { baseDeps } from './testing.js';
 import { readFileSync } from 'node:fs';
 
-import Ajv2020 from 'ajv/dist/2020.js';
+import Ajv2020, { type ValidateFunction } from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { z } from 'zod';
 
@@ -317,6 +317,20 @@ describe('buildApp routes', () => {
     return deps;
   };
 
+  const openApiDocument = buildOpenApiDocument(APP_VERSION);
+  const openApiValidator = new Ajv2020({ strict: true });
+  addFormats(openApiValidator);
+  openApiValidator.addKeyword('components');
+  const compiledSchemas = new Map<string, ValidateFunction>();
+  const compileSchema = (schema: Record<string, unknown> | undefined, withComponents: boolean): ValidateFunction => {
+    const key = `${String(withComponents)}:${JSON.stringify(schema)}`;
+    const cached = compiledSchemas.get(key);
+    if (cached) return cached;
+    const validate = openApiValidator.compile(withComponents ? { ...schema, components: openApiDocument.components } : schema ?? {});
+    compiledSchemas.set(key, validate);
+    return validate;
+  };
+
   it.each(Object.entries({ ...API_ROUTES, ...PUBLIC_API_ROUTES }).filter(([, route]) => route.path.startsWith('/api/v1/')))
   ('OpenAPI validates requests and real success and error responses for %s', async (name, route) => {
     const deps = asStaff();
@@ -371,12 +385,8 @@ describe('buildApp routes', () => {
       sectionCreate: { projectId, name: 'New' }, sectionUpdate: { name: 'Updated' }, sectionDelete: {}, sectionArchive: {},
     };
     const catalogId = name === 'auditRevert' ? encodePublicId('aud', auditEventId) ?? '' : name.startsWith('task') ? 'INB-1' : name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
-    const document = buildOpenApiDocument(APP_VERSION);
-    const operation = document.paths[route.path.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, '{$1}')]?.[route.method.toLowerCase()];
+    const operation = openApiDocument.paths[route.path.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, '{$1}')]?.[route.method.toLowerCase()];
     expect(operation?.operationId).toBe(name);
-    const validator = new Ajv2020({ strict: true });
-    addFormats(validator);
-    validator.addKeyword('components');
     const singleResource = ['taskGet', 'tasksCreate', 'taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore'].includes(name)
       || /^(label|project|status|section)(Get|Create|Update|Delete|Archive|Unarchive|Restore)$/.test(name);
     const check = async (response: Response, status: number, preview = false) => {
@@ -384,7 +394,7 @@ describe('buildApp routes', () => {
       const mediaType = response.headers.get('content-type')?.split(';')[0] ?? '';
       const schema = operation?.responses[String(status)]?.content[mediaType]?.schema;
       expect(schema).toBeDefined();
-      const validate = validator.compile({ ...schema, components: document.components });
+      const validate = compileSchema(schema, true);
       const body: unknown = await response.json();
       expect(validate(body), JSON.stringify(validate.errors)).toBe(true);
       const object = z.record(z.string(), z.unknown()).parse(body);
@@ -418,7 +428,7 @@ describe('buildApp routes', () => {
       const checks: boolean[] = [];
       const inputSchema = operation?.requestBody?.content['application/json'].schema;
       if (inputSchema) {
-        const validate = validator.compile({ ...inputSchema, components: document.components });
+        const validate = compileSchema(inputSchema, true);
         const input: unknown = init.body === undefined ? undefined : JSON.parse(init.body);
         checks.push(validate(input));
       }
@@ -431,7 +441,7 @@ describe('buildApp routes', () => {
           continue;
         }
         const type = parameter.schema['type'];
-        checks.push(validator.compile(parameter.schema)(type === 'integer' || type === 'number' ? Number(value) : value));
+        checks.push(compileSchema(parameter.schema, false)(type === 'integer' || type === 'number' ? Number(value) : value));
       }
       expect(checks.every(Boolean), `${name} request schema validation`).toBe(valid);
       return app.request(path, init);

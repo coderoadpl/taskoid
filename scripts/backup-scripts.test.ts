@@ -1,0 +1,535 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { drillRestoreEnv } from './dr-drill-guards.js';
+
+const repoRoot = join(import.meta.dirname, '..');
+const backupScript = join(repoRoot, 'ops/backup/backup.sh');
+const restoreScript = join(repoRoot, 'ops/backup/restore.sh');
+const offsiteScript = join(repoRoot, 'ops/backup/offsite.sh');
+const PASSPHRASE = 'correct-horse-battery-staple-0f3a9c';
+const GPG_TESTS = { timeout: 30_000 };
+const which = (name: string): string => spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout.trim();
+const realGpg = which('gpg');
+
+beforeAll(() => {
+  const missing = ['gpg', 'gpgconf', 'sha256sum'].filter((tool) => which(tool) === '');
+  if (missing.length > 0) throw new Error(`${missing.join(', ')} must be on PATH for pnpm run check (GnuPG and coreutils; see docs/development.md)`);
+});
+
+const stub = (dir: string, name: string, body: string): void => {
+  const path = join(dir, name);
+  writeFileSync(path, `#!/bin/sh\nprintf '%s %s\\n' "${name}" "$*" >>"$STUB_LOG"\nenv >>"$STUB_ENV_LOG"\n${body}\n`);
+  chmodSync(path, 0o755);
+};
+
+const versionLine = (tool: string): string => `if [ "$1" = --version ]; then echo "${tool} (PostgreSQL) \${STUB_MAJOR:-16}.9"; exit 0; fi`;
+
+interface Sandbox {
+  root: string;
+  bin: string;
+  backups: string;
+  passphraseFile: string;
+  log: string;
+  envLog: string;
+}
+
+let box: Sandbox;
+
+beforeEach(() => {
+  const root = mkdtempSync(join(tmpdir(), 'backup-scripts-'));
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  const backups = join(root, 'backups');
+  const passphraseFile = join(root, 'passphrase');
+  writeFileSync(passphraseFile, `${PASSPHRASE}\n`, { mode: 0o600 });
+  stub(bin, 'gpg', `exec "${realGpg}" "$@"`);
+  stub(bin, 'pg_dump', `${versionLine('pg_dump')}\nif [ -n "\${STUB_DUMP_FAIL:-}" ]; then exit 3; fi\nprintf 'PGDMP-stub-payload'`);
+  stub(bin, 'pg_restore', [
+    versionLine('pg_restore'),
+    'last=""; for arg in "$@"; do last="$arg"; done',
+    'if [ "$1" = --list ]; then',
+    '  if [ -n "${STUB_LIST_FAIL:-}" ]; then exit 1; fi',
+    '  [ "$(head -c 5 "$last")" = PGDMP ] || exit 1',
+    '  echo "; Archive created by stub"; exit 0',
+    'fi',
+    'printf "restored-payload %s\\n" "$(cat "$last")" >>"$STUB_LOG"',
+  ].join('\n'));
+  for (const tool of ['dropdb', 'createdb', 'vacuumdb']) stub(bin, tool, 'exit 0');
+  box = { root, bin, backups, passphraseFile, log: join(root, 'calls.log'), envLog: join(root, 'env.log') };
+  writeFileSync(box.log, '');
+  writeFileSync(box.envLog, '');
+});
+
+afterEach(() => {
+  rmSync(box.root, { recursive: true, force: true });
+});
+
+const baseEnv = (): NodeJS.ProcessEnv => ({
+  PATH: `${box.bin}:${process.env['PATH'] ?? ''}`,
+  HOME: box.root,
+  TMPDIR: box.root,
+  STUB_LOG: box.log,
+  STUB_ENV_LOG: box.envLog,
+});
+
+const runBackup = (env: NodeJS.ProcessEnv = {}) =>
+  spawnSync('sh', [backupScript, 'once'], {
+    encoding: 'utf8',
+    env: { ...baseEnv(), BACKUP_DIR: box.backups, BACKUP_PASSPHRASE_FILE: box.passphraseFile, ...env },
+  });
+
+const runRestore = (dump: string, env: NodeJS.ProcessEnv = {}) =>
+  spawnSync('sh', [restoreScript, dump], {
+    encoding: 'utf8',
+    env: { ...baseEnv(), PASSPHRASE_FILE: box.passphraseFile, RESTORE_MODE: 'direct', RESTORE_DATABASE: 'taskoid_restore', RESTORE_CONFIRM: 'taskoid_restore', ...env },
+  });
+
+const runBackupInOwnGroup = async (): Promise<{ code: number | null; stderr: string }> => {
+  const child = spawn('sh', [backupScript, 'once'], {
+    detached: true,
+    stdio: ['ignore', 'ignore', 'pipe'],
+    env: { ...baseEnv(), BACKUP_DIR: box.backups, BACKUP_PASSPHRASE_FILE: box.passphraseFile },
+  });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => {
+    stderr += String(chunk);
+  });
+  const [code] = await once(child, 'close');
+  return { code: typeof code === 'number' ? code : null, stderr };
+};
+
+const published = (): string[] => (existsSync(box.backups) ? readdirSync(box.backups).sort() : []);
+
+const stubFailingMv = (failAt: string): NodeJS.ProcessEnv => {
+  stub(box.bin, 'mv', [
+    'n=$(cat "$STUB_MV_COUNT" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" >"$STUB_MV_COUNT"',
+    'case ",$STUB_MV_FAIL," in *",$n,"* | *,all,*) exit 1 ;; esac',
+    `exec "${which('mv')}" "$@"`,
+  ].join('\n'));
+  const counter = join(box.root, 'mv.count');
+  writeFileSync(counter, '0');
+  return { STUB_MV_COUNT: counter, STUB_MV_FAIL: failAt };
+};
+
+const runLoopUntil = async (env: NodeJS.ProcessEnv, done: (stderr: string, calls: string) => boolean): Promise<string> => {
+  const child = spawn('sh', [backupScript, 'loop'], {
+    detached: true,
+    stdio: ['ignore', 'ignore', 'pipe'],
+    env: { ...baseEnv(), BACKUP_DIR: box.backups, BACKUP_PASSPHRASE_FILE: box.passphraseFile, ...env },
+  });
+  const exited = once(child, 'exit');
+  let stderr = '';
+  child.stderr.on('data', (chunk) => {
+    stderr += String(chunk);
+  });
+  try {
+    await vi.waitFor(() => {
+      if (!done(stderr, readFileSync(box.log, 'utf8'))) throw new Error(`still waiting; stderr so far:\n${stderr}`);
+    }, { timeout: 25_000, interval: 50 });
+  } finally {
+    if (child.pid !== undefined) process.kill(-child.pid, 'SIGTERM');
+    await exited;
+  }
+  return stderr;
+};
+
+describe('backup.sh', GPG_TESTS, () => {
+  it('publishes an encrypted, verified artifact with a matching SHA-256 sidecar', () => {
+    const result = runBackup();
+    expect(result.status, result.stderr).toBe(0);
+    const artifact = result.stdout.trim();
+    expect(artifact).toMatch(/\/taskoid-\d{8}T\d{6}Z-[A-Za-z0-9]{6}\.dump\.gpg$/);
+    expect(statSync(artifact).mode & 0o777).toBe(0o600);
+    expect(readFileSync(artifact).subarray(0, 5).toString()).not.toBe('PGDMP');
+    const [digest, name] = readFileSync(`${artifact}.sha256`, 'utf8').trim().split(/\s+/);
+    expect(name).toBe(artifact.split('/').at(-1));
+    expect(spawnSync('sha256sum', [artifact], { encoding: 'utf8' }).stdout.split(' ')[0]).toBe(digest);
+    expect(readFileSync(box.log, 'utf8')).toMatch(/^pg_restore --list \S+\/verify\.dump$/m);
+    expect(published().filter((file) => !file.startsWith('.'))).toHaveLength(2);
+    expect(published().some((file) => file.endsWith('.partial'))).toBe(false);
+  });
+
+  it('gives two runs started in the same second distinct artifacts, so a failing run cannot touch another run\'s files', () => {
+    const first = runBackup();
+    const second = runBackup();
+    expect(first.status, first.stderr).toBe(0);
+    expect(second.status, second.stderr).toBe(0);
+    expect(first.stdout.trim()).not.toBe(second.stdout.trim());
+    expect(published().filter((file) => file.endsWith('.sha256'))).toHaveLength(2);
+  });
+
+  it('never passes the passphrase on a command line, in a child environment or in its output', () => {
+    const result = runBackup();
+    expect(result.status, result.stderr).toBe(0);
+    const gpgCalls = readFileSync(box.log, 'utf8').split('\n').filter((line) => line.startsWith('gpg '));
+    expect(gpgCalls).toHaveLength(2);
+    for (const call of gpgCalls) expect(call).toContain(`--passphrase-file ${box.passphraseFile}`);
+    expect(readFileSync(box.log, 'utf8')).not.toContain(PASSPHRASE);
+    expect(readFileSync(box.envLog, 'utf8')).not.toContain(PASSPHRASE);
+    expect(`${result.stdout}${result.stderr}`).not.toContain(PASSPHRASE);
+  });
+
+  it('refuses to publish an artifact whose catalog verification failed', () => {
+    const result = runBackup({ STUB_LIST_FAIL: '1' });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('verification failed');
+    expect(published().filter((file) => file !== '.last-success')).toEqual([]);
+    expect(published()).not.toContain('.last-success');
+  });
+
+  it('refuses to publish when pg_dump fails mid-stream', () => {
+    const result = runBackup({ STUB_DUMP_FAIL: '1' });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('pg_dump failed');
+    expect(published()).toEqual([]);
+  });
+
+  it('refuses a missing or empty passphrase file and a wrong pg_dump major', () => {
+    writeFileSync(box.passphraseFile, '');
+    expect(runBackup().stderr).toContain('passphrase file is missing, unreadable or empty');
+    writeFileSync(box.passphraseFile, PASSPHRASE);
+    const wrongMajor = runBackup({ STUB_MAJOR: '17' });
+    expect(wrongMajor.status).not.toBe(0);
+    expect(wrongMajor.stderr).toContain('pg_dump major 16 is required');
+    expect(published()).toEqual([]);
+  });
+
+  it('rotates artifacts older than the retention window and keeps the new one', () => {
+    mkdirSync(box.backups);
+    const stale = join(box.backups, 'taskoid-20000101T000000Z.dump.gpg');
+    const unrelated = join(box.backups, 'notes.txt');
+    for (const file of [stale, `${stale}.sha256`, unrelated]) {
+      writeFileSync(file, 'old');
+      utimesSync(file, new Date('2000-01-01'), new Date('2000-01-01'));
+    }
+    const result = runBackup({ BACKUP_RETENTION_DAYS: '2' });
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(stale) || existsSync(`${stale}.sha256`)).toBe(false);
+    expect(existsSync(unrelated)).toBe(true);
+    expect(existsSync(result.stdout.trim())).toBe(true);
+  });
+
+  it('publishes the sidecar before the artifact and leaves no unpaired file when the artifact rename fails', () => {
+    const failed = runBackup(stubFailingMv('2'));
+    expect(failed.status).not.toBe(0);
+    const moves = readFileSync(box.log, 'utf8').split('\n').filter((line) => line.startsWith('mv '));
+    expect(moves[0]).toMatch(/\.sha256\.partial \S+\.dump\.gpg\.sha256$/);
+    expect(moves[1]).toMatch(/\.dump\.gpg\.partial \S+\.dump\.gpg$/);
+    expect(published()).toEqual([]);
+    expect(runBackup(stubFailingMv('1')).status).not.toBe(0);
+    expect(published()).toEqual([]);
+  });
+
+  const expectPairedArtifact = (): void => {
+    const files = published().filter((file) => !file.startsWith('.'));
+    expect(files).toHaveLength(2);
+    const artifact = join(box.backups, files.find((file) => file.endsWith('.dump.gpg')) ?? '');
+    const [digest] = readFileSync(`${artifact}.sha256`, 'utf8').split(/\s+/);
+    expect(spawnSync('sha256sum', [artifact], { encoding: 'utf8' }).stdout.split(' ')[0]).toBe(digest);
+    expect(published().some((file) => file.endsWith('.partial'))).toBe(false);
+  };
+
+  it.each([
+    { step: 'the sidecar rename', target: '*.dump.gpg.sha256' },
+    { step: 'the artifact rename', target: '*.dump.gpg' },
+  ])('keeps the artifact and its checksum paired when a stop signal reaches the whole process group right after $step', async ({ target }) => {
+    stub(box.bin, 'mv', [
+      `"${which('mv')}" "$@"`,
+      'for last in "$@"; do :; done',
+      `case "$last" in ${target}) kill -TERM 0 ;; esac`,
+    ].join('\n'));
+    const result = await runBackupInOwnGroup();
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('stopped after publishing');
+    expectPairedArtifact();
+  });
+
+  it('keeps the pair when the artifact rename committed but mv still reported a failure', () => {
+    stub(box.bin, 'mv', [`"${which('mv')}" "$@"`, 'for last in "$@"; do :; done', 'case "$last" in *.dump.gpg) exit 1 ;; esac'].join('\n'));
+    const result = runBackup();
+    expect(result.status, result.stderr).toBe(0);
+    expectPairedArtifact();
+  });
+
+  it('removes the checksum when the sidecar rename committed but mv still reported a failure', () => {
+    stub(box.bin, 'mv', [`"${which('mv')}" "$@"`, 'for last in "$@"; do :; done', 'case "$last" in *.sha256) exit 1 ;; esac'].join('\n'));
+    const result = runBackup();
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('nothing was published');
+    expect(published()).toEqual([]);
+  });
+
+  it('keeps errexit on in loop mode: a failed publish step logs a failure, never a success', async () => {
+    const stderr = await runLoopUntil(stubFailingMv('all'), (output) => output.includes('backup run failed'));
+    expect(stderr).not.toMatch(/backup: published /);
+    expect(published()).toEqual([]);
+  });
+
+  it.each([
+    { interval: '10', expected: 'sleep 7' },
+    { interval: '2', expected: 'sleep 1' },
+  ])('schedules loop runs from each run start (interval $interval, a 3 s run)', async ({ interval, expected }) => {
+    stub(box.bin, 'date', [
+      'if [ "$1" = +%s ]; then n=$(cat "$STUB_CLOCK" 2>/dev/null || echo 0); echo $((n + 1)) >"$STUB_CLOCK"; echo $((1000 + n * 3)); exit 0; fi',
+      `exec "${which('date')}" "$@"`,
+    ].join('\n'));
+    stub(box.bin, 'sleep', `exec "${which('sleep')}" 60`);
+    await runLoopUntil({ BACKUP_INTERVAL_SECONDS: interval, STUB_CLOCK: join(box.root, 'clock') }, (_stderr, calls) => /^sleep \d+$/m.test(calls));
+    expect(readFileSync(box.log, 'utf8').split('\n').filter((line) => /^sleep \d+$/.test(line))).toEqual([expected]);
+    expect(published()).toContain('.last-success');
+    expect(published().filter((file) => file.endsWith('.dump.gpg'))).toHaveLength(1);
+  });
+
+  it('rejects invalid configuration before touching the database', () => {
+    expect(runBackup({ BACKUP_RETENTION_DAYS: '0' }).status).not.toBe(0);
+    for (const interval of ['08', '0600']) {
+      const loop = spawnSync('sh', [backupScript, 'loop'], {
+        encoding: 'utf8',
+        timeout: 10_000,
+        env: { ...baseEnv(), BACKUP_DIR: box.backups, BACKUP_PASSPHRASE_FILE: box.passphraseFile, BACKUP_INTERVAL_SECONDS: interval },
+      });
+      expect(loop.status, interval).toBe(1);
+      expect(loop.stderr).toContain('BACKUP_INTERVAL_SECONDS must be a whole number of seconds, at least 1, without leading zeros');
+    }
+    expect(runBackup({ BACKUP_RETENTION_DAYS: '07' }).stderr).toContain('BACKUP_RETENTION_DAYS must be a whole number of days, at least 1, without leading zeros');
+    expect(published()).toEqual([]);
+    expect(runBackup({ BACKUP_PREFIX: '../escape' }).status).not.toBe(0);
+    expect(spawnSync('sh', [backupScript, 'sometimes'], { encoding: 'utf8', env: baseEnv() }).status).toBe(2);
+    expect(readFileSync(box.log, 'utf8')).toBe('');
+  });
+});
+
+describe('restore.sh', GPG_TESTS, () => {
+  const backupArtifact = (): string => {
+    const result = runBackup();
+    expect(result.status, result.stderr).toBe(0);
+    writeFileSync(box.log, '');
+    return result.stdout.trim();
+  };
+
+  it('verifies, decrypts and restores into the confirmed target database', () => {
+    const artifact = backupArtifact();
+    const result = runRestore(artifact);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('checksum verified');
+    const calls = readFileSync(box.log, 'utf8');
+    const order = ['dropdb --maintenance-db postgres --force --if-exists taskoid_restore', 'createdb --maintenance-db postgres taskoid_restore', 'pg_restore --dbname taskoid_restore --exit-on-error --no-owner --no-privileges', 'restored-payload PGDMP-stub-payload'];
+    let cursor = 0;
+    for (const step of order) {
+      const at = calls.indexOf(step, cursor);
+      expect(at, `${step} in\n${calls}`).toBeGreaterThanOrEqual(cursor);
+      cursor = at;
+    }
+    expect(`${calls}${readFileSync(box.envLog, 'utf8')}${result.stdout}${result.stderr}`).not.toContain(PASSPHRASE);
+  });
+
+  it('refuses without RESTORE_CONFIRM equal to the target database', () => {
+    const artifact = backupArtifact();
+    for (const confirm of ['', 'restore-taskoid', 'taskoid']) {
+      const result = runRestore(artifact, { RESTORE_CONFIRM: confirm });
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain('RESTORE_CONFIRM');
+    }
+    expect(runRestore(artifact, { RESTORE_DATABASE: 'postgres', RESTORE_CONFIRM: 'postgres' }).stderr).toContain('unsafe target database');
+    const tooLong = `t${'a'.repeat(63)}`;
+    expect(runRestore(artifact, { RESTORE_DATABASE: tooLong, RESTORE_CONFIRM: tooLong }).stderr).toContain('unsafe target database');
+    const longest = `t${'a'.repeat(62)}`;
+    expect(runRestore(artifact, { RESTORE_DATABASE: longest, RESTORE_CONFIRM: longest }).status).toBe(0);
+    writeFileSync(box.log, '');
+    expect(readFileSync(box.log, 'utf8')).not.toContain('dropdb');
+  });
+
+  it('refuses a maintenance database given as a connection string or URI before touching any database', () => {
+    const artifact = backupArtifact();
+    for (const maintenance of ['postgresql://u:p@10.9.9.9:5432/postgres', 'host=10.9.9.9 dbname=postgres']) {
+      const result = runRestore(artifact, { RESTORE_MAINTENANCE_DB: maintenance });
+      expect(result.status, maintenance).toBe(2);
+      expect(result.stderr).toContain('RESTORE_MAINTENANCE_DB must be a plain database name');
+      expect(result.stderr).not.toContain('10.9.9.9');
+    }
+    expect(readFileSync(box.log, 'utf8')).toBe('');
+  });
+
+  it('runs the drill restore against the validated server even with stale libpq overrides in the shell', () => {
+    const artifact = backupArtifact();
+    const drillUrl = 'postgresql://taskoid:taskoid@localhost:46354/taskoid_dr_restore';
+    const stale = { PGHOSTADDR: '10.9.9.9', PGSERVICE: 'prod', RESTORE_MAINTENANCE_DB: 'postgresql://u:p@10.9.9.9:5432/postgres' };
+    const result = runRestore(artifact, { ...stale, ...drillRestoreEnv(drillUrl, box.passphraseFile, box.root) });
+    expect(result.status, result.stderr).toBe(0);
+    const calls = readFileSync(box.log, 'utf8');
+    expect(calls).toContain('dropdb --maintenance-db postgres --force --if-exists taskoid_dr_restore');
+    expect(calls).toContain('createdb --maintenance-db postgres taskoid_dr_restore');
+    const childEnv = readFileSync(box.envLog, 'utf8');
+    expect(childEnv).not.toMatch(/^(PGHOSTADDR|PGSERVICE)=/m);
+    expect(childEnv).toMatch(/^PGHOST=localhost$/m);
+    expect(childEnv).not.toContain('10.9.9.9');
+  });
+
+  it('verifies the checksum before decrypting', () => {
+    const artifact = backupArtifact();
+    writeFileSync(`${artifact}.sha256`, `${'0'.repeat(64)}  ${artifact.split('/').at(-1) ?? ''}\n`);
+    const mismatch = runRestore(artifact);
+    expect(mismatch.status).toBe(2);
+    expect(mismatch.stderr).toContain('checksum mismatch');
+    rmSync(`${artifact}.sha256`);
+    expect(runRestore(artifact).stderr).toContain('checksum sidecar is required');
+    expect(readFileSync(box.log, 'utf8')).toBe('');
+  });
+
+  it('refuses a plain, unencrypted dump even with a valid sidecar', () => {
+    const plain = join(box.root, 'taskoid-plain.dump.gpg');
+    writeFileSync(plain, 'PGDMP-stub-payload');
+    const digest = spawnSync('sha256sum', [plain], { encoding: 'utf8' }).stdout.split(' ')[0] ?? '';
+    writeFileSync(`${plain}.sha256`, `${digest}  taskoid-plain.dump.gpg\n`);
+    const result = runRestore(plain);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('refusing a plain, unencrypted pg_dump file');
+    expect(readFileSync(box.log, 'utf8')).toBe('');
+  });
+
+  it('refuses a file that is not an integrity-protected encrypted artifact', () => {
+    const forged = join(box.root, 'taskoid-forged.dump.gpg');
+    writeFileSync(forged, 'not an OpenPGP message at all');
+    const digest = spawnSync('sha256sum', [forged], { encoding: 'utf8' }).stdout.split(' ')[0] ?? '';
+    writeFileSync(`${forged}.sha256`, `${digest}  taskoid-forged.dump.gpg\n`);
+    const result = runRestore(forged);
+    expect(result.status).not.toBe(0);
+    expect(readFileSync(box.log, 'utf8')).not.toContain('dropdb');
+  });
+
+  it('refuses an OpenPGP message that decrypts without an integrity-protected encrypted packet', () => {
+    const stored = join(box.root, 'taskoid-stored.dump.gpg');
+    const store = spawnSync(realGpg, ['--batch', '--quiet', '--store', '--output', stored], { input: 'PGDMP-stub-payload', env: { ...baseEnv(), GNUPGHOME: mkdtempSync(join(box.root, 'gnupg-')) } });
+    expect(store.status, String(store.stderr)).toBe(0);
+    const digest = spawnSync('sha256sum', [stored], { encoding: 'utf8' }).stdout.split(' ')[0] ?? '';
+    writeFileSync(`${stored}.sha256`, `${digest}  taskoid-stored.dump.gpg\n`);
+    const result = runRestore(stored);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('not an integrity-protected GPG-encrypted artifact');
+    expect(readFileSync(box.log, 'utf8')).not.toContain('dropdb');
+  });
+});
+
+describe('restore.sh in compose mode', GPG_TESTS, () => {
+  const services = ['postgres', 'app', 'caddy', 'backup', 'backup-offsite'];
+  beforeEach(() => {
+    stub(box.bin, 'docker', [
+      'case "$*" in',
+      `  *" config --format json postgres") printf '{\\n  "services": {\\n    "postgres": {\\n      "environment": {\\n        "POSTGRES_DB": "%s",\\n        "POSTGRES_USER": "taskoid"\\n      }\\n    }\\n  }\\n}\\n' "\${STUB_COMPOSE_DB:-taskoid}" ;;`,
+      `  *" config --services") printf '%s\\n' ${services.join(' ')} ;;`,
+      `  *" exec -T postgres sh -eu -c "*POSTGRES_DB*) printf '%s' "\${STUB_RUNNING_DB:-taskoid}" ;;`,
+      `  *" exec -T postgres sh -eu -c "*POSTGRES_USER*) printf taskoid ;;`,
+      '  *" exec -T postgres pg_restore --version") echo "pg_restore (PostgreSQL) 16.9" ;;',
+      '  *" exec -T postgres pg_restore "*) cat >/dev/null ;;',
+      'esac',
+    ].join('\n'));
+  });
+
+  const composeArtifact = (): string => {
+    const result = runBackup();
+    expect(result.status, result.stderr).toBe(0);
+    writeFileSync(box.log, '');
+    return result.stdout.trim();
+  };
+  const runComposeRestore = (dump: string, env: NodeJS.ProcessEnv) => runRestore(dump, { RESTORE_MODE: 'compose', RESTORE_DATABASE: '', ...env });
+  const dockerCalls = (): string[] => readFileSync(box.log, 'utf8').split('\n').filter((line) => line.startsWith('docker '));
+
+  it('confirms the configured database before any state-changing Docker call', () => {
+    const artifact = composeArtifact();
+    const result = runComposeRestore(artifact, { RESTORE_CONFIRM: 'restore-taskoid' });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("RESTORE_CONFIRM must equal the target database name 'taskoid'");
+    expect(dockerCalls()).toHaveLength(1);
+    expect(dockerCalls()[0]).toMatch(/ config --format json postgres$/);
+    const unsafe = runComposeRestore(artifact, { STUB_COMPOSE_DB: 'postgres', RESTORE_CONFIRM: 'postgres' });
+    expect(unsafe.stderr).toContain('unsafe target database');
+    expect(dockerCalls().some((call) => / (up|stop|exec) /.test(call))).toBe(false);
+  });
+
+  it('waits for Postgres over TCP, then stops the services and restores into the confirmed database', () => {
+    const artifact = composeArtifact();
+    const result = runComposeRestore(artifact, { RESTORE_CONFIRM: 'taskoid' });
+    expect(result.status, result.stderr).toBe(0);
+    const calls = dockerCalls();
+    const order = [/ config --format json postgres$/, / up -d postgres$/, / exec -T postgres sh -c pg_isready -h 127\.0\.0\.1 -p 5432 /, / stop app$/, / exec -T postgres dropdb .* taskoid$/, / exec -T postgres createdb /, / exec -T postgres pg_restore --username taskoid --dbname taskoid /];
+    let cursor = 0;
+    for (const step of order) {
+      const at = calls.findIndex((call, index) => index >= cursor && step.test(call));
+      expect(at, `${String(step)} in\n${calls.join('\n')}`).toBeGreaterThanOrEqual(cursor);
+      cursor = at;
+    }
+  });
+
+  it('stops when the running service uses another database than the configured one', () => {
+    const artifact = composeArtifact();
+    const result = runComposeRestore(artifact, { RESTORE_CONFIRM: 'taskoid', STUB_RUNNING_DB: 'other' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("uses database 'other'");
+    expect(dockerCalls().some((call) => / (stop|exec -T postgres dropdb) /.test(call))).toBe(false);
+  });
+});
+
+describe('offsite.sh', () => {
+  const runOffsite = (env: NodeJS.ProcessEnv) =>
+    spawnSync('sh', [offsiteScript], {
+      encoding: 'utf8',
+      timeout: 10_000,
+      env: { ...baseEnv(), BACKUP_DIR: box.backups, S3_BUCKET: 'bucket', RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID: 'id', RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY: 'key', ...env },
+    });
+
+  beforeEach(() => {
+    stub(box.bin, 'rclone', 'exit 0');
+  });
+
+  it('refuses an interval below one second before copying anything', () => {
+    for (const interval of ['0', 'soon', '08', '0600']) {
+      const result = runOffsite({ BACKUP_INTERVAL_SECONDS: interval });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('BACKUP_INTERVAL_SECONDS must be a whole number of seconds, at least 1');
+    }
+    expect(readFileSync(box.log, 'utf8')).toBe('');
+  });
+
+  it('refuses to run without the bucket credentials from its own env file', () => {
+    const result = runOffsite({ RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY: '' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('the S3 credentials are missing');
+    expect(readFileSync(box.log, 'utf8')).toBe('');
+  });
+});
+
+describe('backup secrets stay out of the app and the Docker build context', () => {
+  const read = (rel: string): string => readFileSync(join(repoRoot, rel), 'utf8');
+
+  it('excludes every root-anchored git-ignored directory from the Docker build context', () => {
+    const ignoredDirs = read('.gitignore').split('\n').flatMap((line) => /^\/([\w.-]+)\/$/.exec(line.trim())?.slice(1) ?? []);
+    expect(ignoredDirs).toEqual(expect.arrayContaining(['secrets', 'backups']));
+    const dockerignore = new Set(read('.dockerignore').split('\n').map((line) => line.trim().replace(/^\//, '').replace(/\/$/, '')));
+    for (const dir of ignoredDirs) expect(dockerignore, dir).toContain(dir);
+  });
+
+  it('keeps the offsite bucket credentials out of .env, which the app loads whole', () => {
+    expect(read('.env.example')).not.toMatch(/^#?\s*BACKUP_S3_\w*(ACCESS_KEY_ID|SECRET_ACCESS_KEY)=/m);
+    const compose = read('docker-compose.prod.yml');
+    expect(compose).not.toMatch(/\$\{BACKUP_S3_\w*(ACCESS_KEY_ID|SECRET_ACCESS_KEY)/);
+    expect(compose).toMatch(/path: \$\{BACKUP_S3_ENV_FILE:-\.\/secrets\/backup-offsite\.env\}/);
+  });
+});
+
+describe('backup scripts never put a passphrase on a command line', () => {
+  const sources = ['ops/backup/backup.sh', 'ops/backup/restore.sh', 'ops/backup/cronjob.yaml', 'docker-compose.prod.yml'];
+
+  it.each(sources)('%s reads the passphrase only through --passphrase-file', (rel) => {
+    const source = readFileSync(join(repoRoot, rel), 'utf8');
+    expect(source).not.toMatch(/--passphrase(?!-file)/);
+    expect(source).not.toMatch(/PASSPHRASE\s*[:=]\s*["']?\$\(/);
+    expect(source).not.toMatch(/set\s+-[a-z]*x/);
+    if (/\bgpg\b/.test(source)) expect(source).toContain('--passphrase-file');
+  });
+});

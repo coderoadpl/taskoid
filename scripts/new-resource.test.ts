@@ -1,10 +1,11 @@
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import * as ts from 'typescript';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
   ResourceNameError,
@@ -14,6 +15,35 @@ import {
 } from './new-resource.js';
 
 const demoRoot = join(import.meta.dirname, '..');
+
+vi.mock('@taskoid/domain', (importOriginal) => importOriginal());
+
+class ExitCalled extends Error {
+  constructor(readonly code: string | number | null | undefined) {
+    super('process.exit');
+  }
+}
+
+const runEntry = async (args: string[]): Promise<{ status: string | number | null | undefined; stdout: string; stderr: string }> => {
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const argv = process.argv;
+  vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => stdout.push(String(chunk)) > 0);
+  vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => stderr.push(String(chunk)) > 0);
+  vi.spyOn(process, 'exit').mockImplementation((code) => { throw new ExitCalled(code); });
+  process.argv = [process.execPath, join(demoRoot, 'scripts/new-resource.ts'), ...args];
+  try {
+    vi.resetModules();
+    await import('./new-resource.js');
+    return { status: 0, stdout: stdout.join(''), stderr: stderr.join('') };
+  } catch (error) {
+    if (error instanceof ExitCalled) return { status: error.code, stdout: stdout.join(''), stderr: stderr.join('') };
+    throw error;
+  } finally {
+    process.argv = argv;
+    vi.restoreAllMocks();
+  }
+};
 
 let sandbox: string;
 
@@ -327,16 +357,24 @@ describe('generateResource', () => {
     { name: 'annotation', prefix: 'cmt', separator: ['--'] },
     { name: 'work-log', prefix: 'wl', separator: [] },
     { name: 'work-log', prefix: 'wl', separator: ['--'] },
-  ])('accepts the documented CLI prefix $prefix for $name with separator $separator', ({ name, prefix, separator }) => {
-    const result = spawnSync(process.execPath, ['--import', 'tsx', join(demoRoot, 'scripts/new-resource.ts'), ...separator, name, '--prefix', prefix, '--dry-run'], { cwd: demoRoot, encoding: 'utf8' });
+  ])('accepts the documented CLI prefix $prefix for $name with separator $separator', async ({ name, prefix, separator }) => {
+    const result = await runEntry([...separator, name, '--prefix', prefix, '--dry-run']);
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain(`packages/contract/src/${name}.ts`);
   });
-  it('refuses CLI generation without an explicit public-id prefix', () => {
-    const result = spawnSync(process.execPath, ['--import', 'tsx', join(demoRoot, 'scripts/new-resource.ts'), 'annotation', '--dry-run'], { cwd: demoRoot, encoding: 'utf8' });
+  it('refuses CLI generation without an explicit public-id prefix', async () => {
+    const result = await runEntry(['annotation', '--dry-run']);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('--prefix <registered-prefix>');
   });
+  it('runs as a real tsx process through the package script entry', async () => {
+    const { stdout } = await promisify(execFile)(join(demoRoot, 'node_modules', '.bin', 'tsx'), ['scripts/new-resource.ts', 'annotation', '--prefix', 'cmt', '--dry-run'], {
+      cwd: demoRoot,
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(stdout).toContain('packages/contract/src/annotation.ts');
+  }, 35_000);
   it('does not write files in dry-run mode', () => {
     generateResource({ publicIdPrefix: 'cmt', name: 'sprocket', outDir: sandbox, repoRoot: sandbox, dryRun: true });
     expect(() => readFileSync(join(sandbox, 'packages/domain/src/sprocket.ts'), 'utf8')).toThrow();

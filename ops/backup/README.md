@@ -1,5 +1,113 @@
 # PostgreSQL backup and disaster recovery
 
+Two targets share one backup format — a PostgreSQL 16 custom-format `pg_dump`, encrypted with GPG AES-256 under a symmetric passphrase, published atomically next to a SHA-256 sidecar only after it decrypts again and `pg_restore --list` reads its catalog — and one restore script, `restore.sh`:
+
+- **Docker Compose self-host** (`docker-compose.prod.yml`, PRD §12.6): the `backup` profile runs `backup.sh` hourly beside the stack; the optional `backup-offsite` profile copies the encrypted artifacts to an S3-compatible bucket. See [Docker Compose self-host](#docker-compose-self-host).
+- **Hosted (k3s CronJob)**: the manifests below back up the hosted Neon database from the owner's k3s VPS. See [k3s CronJob for the hosted database](#k3s-cronjob-for-the-hosted-database).
+
+The restore drill is timed against NFR-9 (restore < 30 min) three ways: `pnpm run dr:drill` on a dev host, the `dr-acceptance` workflow on a fresh compose stack in CI, and the quarterly checklist at the end of this file. Only the first has run so far: `dr-acceptance` is staged and has no green run yet (see [CI drill](#ci-drill-dr-acceptance)).
+
+## Docker Compose self-host
+
+### Create and protect the key
+
+Generate the passphrase on the self-host machine, readable only by root, and keep a second copy in the owner's password manager or offline vault. Losing both copies makes every backup unrecoverable; rotating the key means keeping the old one until every backup encrypted with it has expired.
+
+```bash
+umask 077
+mkdir -p secrets
+openssl rand -base64 48 > secrets/backup-passphrase
+chmod 600 secrets/backup-passphrase
+```
+
+`secrets/` and `backups/` are git-ignored and excluded from the Docker build context (`.dockerignore`), so neither the key nor an artifact can land in an image layer. The passphrase reaches the container only as the compose secret `backup_passphrase` (a read-only file at `/run/secrets/backup_passphrase`); `backup.sh` and `restore.sh` hand GPG the file path with `--passphrase-file`, so the value never appears in an environment variable, a command line, `docker inspect` or a log. `scripts/backup-scripts.test.ts` (part of `pnpm run check`) runs both scripts against a real GPG with a recording wrapper and fails if the passphrase shows up in any argv, child environment or output.
+
+### Schedule, retention and offsite copy
+
+```bash
+docker compose -f docker-compose.prod.yml --profile backup up -d
+docker compose -f docker-compose.prod.yml --profile backup logs backup
+```
+
+The `backup` service (the stack's own `postgres:16` image, so `pg_dump` matches the server) takes one backup at start and then starts one every `BACKUP_INTERVAL_SECONDS` (default 3600), measured from the start of the previous run, so snapshots stay an interval apart whatever a dump takes; a run that outlasts the interval is followed by the next one a second later. Snapshots are therefore one interval apart (the RPO ≤ 1 h of NFR-9); the honest worst-case data loss is the interval plus the time one run needs to publish, so lower the interval if that margin matters for a large database. Each run is a separate `backup.sh once` process, so any failing step aborts that run. Each run streams `pg_dump --format=custom` into `gpg --symmetric --cipher-algo AES256`, writes `.taskoid-<UTC>-<random>.dump.gpg.partial`, decrypts it into the container's private tmpfs, reads the catalog with `pg_restore --list`, deletes the plaintext, writes the sidecar and renames it into place first and the artifact last, so a visible `.dump.gpg` always has its `.sha256`; a stop signal that arrives during the two renames, whether it reaches the script alone or its whole process group (a Ctrl-C or a timeout), is held until both are done, then the run exits without rotating. If any step fails the partial file is removed and nothing is published; the loop logs the failure and tries again on the next interval. A successful run also writes `.last-success` (UTC time) for monitoring.
+
+Settings, all from `.env` (compose interpolation) except the bucket credentials:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BACKUP_HOST_DIR` | `./backups` | Host directory for the encrypted artifacts. Keep it outside the compose volumes so `docker compose down -v` cannot take it. |
+| `BACKUP_PASSPHRASE_HOST_FILE` | `./secrets/backup-passphrase` | Host path of the passphrase file. |
+| `BACKUP_INTERVAL_SECONDS` | `3600` | Time between runs, in whole seconds without leading zeros (`0600` is refused, never read as octal). |
+| `BACKUP_RETENTION_DAYS` | `14` | Local artifacts older than this are deleted after each successful run; whole days without leading zeros. |
+| `BACKUP_PREFIX` | `taskoid` | Artifact name prefix (letters, digits, `_`, `-`). |
+| `BACKUP_UID` / `BACKUP_GID` | `0` / `0` | User the backup containers run as; set them to an unprivileged owner of `BACKUP_HOST_DIR` and the passphrase file. |
+| `BACKUP_S3_BUCKET`, `BACKUP_S3_PREFIX`, `BACKUP_S3_PROVIDER`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION` | unset | The optional offsite copy (no secrets). |
+| `BACKUP_S3_ENV_FILE` | `./secrets/backup-offsite.env` | Host path of the mode-600 file holding the bucket credentials (below); only `backup-offsite` reads it. |
+
+The decrypted verification copy lives in the container's tmpfs `/tmp`, so the host needs free RAM for one decrypted dump; when the database outgrows that, mount a private disk-backed volume into the `backup` service and point `BACKUP_TMPDIR` at it.
+
+The offsite copy is optional and never needed for a restore drill. The bucket credentials never go in `.env`: the internet-facing `app` service loads that file whole. Put them in their own file, which only `backup-offsite` reads (Compose 2.24 or newer, for the optional `env_file`), set the non-secret `BACKUP_S3_*` keys in `.env`, then add the profile:
+
+```bash
+umask 077
+install -m 600 /dev/null secrets/backup-offsite.env
+```
+
+Open `secrets/backup-offsite.env` in a local editor and enter exactly these keys:
+
+```dotenv
+RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID=ACCESS_KEY_ID
+RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY=SECRET_ACCESS_KEY
+```
+
+```bash
+docker compose -f docker-compose.prod.yml --profile backup --profile backup-offsite up -d
+```
+
+`offsite.sh` refuses to start without both keys.
+
+`backup-offsite` runs `offsite.sh` in the `rclone/rclone` image: every interval it copies the published `.dump.gpg` files and their sidecars (never a partial file, never plaintext) to `s3://<bucket>/<prefix>/` with `--immutable`. Bucket lifecycle, versioning or object lock and a failure domain independent of the host are the bucket's job.
+
+### Restore
+
+Copy one `.dump.gpg` and its `.sha256` sidecar into a root-only directory, then run from the repository root on the self-host machine (Docker with Compose v2, GPG and `sha256sum` installed):
+
+```bash
+PASSPHRASE_FILE=secrets/backup-passphrase \
+RESTORE_CONFIRM=taskoid \
+./ops/backup/restore.sh /root/restore/taskoid-YYYYMMDDTHHMMSSZ-XXXXXX.dump.gpg
+docker compose -f docker-compose.prod.yml up -d app
+curl --fail --silent --show-error http://127.0.0.1:46317/api/health/ready
+docker compose -f docker-compose.prod.yml --profile edge --profile backup up -d
+```
+
+Scheduled backups and Caddy stay off until the last command runs; add `--profile backup-offsite` to it when the offsite copy is configured.
+
+`RESTORE_CONFIRM` must equal the name of the database that will be replaced (`POSTGRES_DB`, `taskoid` by default). The script reads that name from `docker compose config` and refuses a mismatch before it starts, stops or changes any container; once Postgres is up it checks that the running service uses the same database. It waits for Postgres over TCP, which the image's temporary first-boot init server never listens on, so a fresh volume cannot be restored into mid-initialization. The script refuses a plain unencrypted `pg_dump` file, requires the sidecar and checks the SHA-256 before decrypting, refuses anything GPG does not report as integrity-protected (`DECRYPTION_OKAY`), decrypts into a root-only temporary directory, checks the catalog and the PostgreSQL client major (16), stops the app, Caddy and the backup services, drops and recreates the database, restores without ownership or grants, analyzes it and deletes the plaintext. Public services stay stopped until you start them. `COMPOSE_DIR` and `COMPOSE_FILE` select another compose project; `TMPDIR` moves the decrypted copy.
+
+`RESTORE_MODE=direct` restores with the PostgreSQL 16 client tools on `PATH` into `RESTORE_DATABASE` over the libpq environment (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`) instead of a compose service; `RESTORE_CONFIRM` must then equal `RESTORE_DATABASE`. The local drill uses this mode.
+
+### Local timed drill (`pnpm run dr:drill`)
+
+```bash
+pnpm run db:up
+pnpm run dr:drill
+```
+
+The drill runs on the native dev stack and touches only `taskoid_dr_source` and `taskoid_dr_restore` (never `taskoid`, `taskoid_smoke`, `taskoid_e2e` or `taskoid_demo`). Before the first drop it checks the resolved URLs: the server must be `localhost`, `127.0.0.1` or `::1` on port 46354 unless `DR_DRILL_ALLOW_HOST=<host>:<port>` names another one, and a `DATABASE_URL` carrying `host`, `hostaddr`, `port`, `dbname` or `service` in its query is refused, so node-postgres and the libpq tools cannot reach different servers. The backup, restore and migration steps run under the remaining NFR-9 budget, so a hung `pg_dump` or `pg_restore` fails the drill at 30 minutes. Each of those steps runs in its own process group: a Ctrl-C on the drill is forwarded to the running step, which still gets the 5-second grace period before a SIGKILL, and the drill then stops its servers and deletes its scratch directories; a second Ctrl-C kills the step at once and exits. It creates, migrates and seeds the source database, boots the real server on it and writes a workload through the CLI (a project with sections, two labels, tasks with labels and a subtask, a move between sections, a completion and an `audit revert`), captures projects, labels, tasks, trash and the whole audit log through the CLI, stops the server and counts the rows of every table (`table-counts.sql`). It then runs `backup.sh once` with a throwaway passphrase, restores the artifact with `restore.sh` in direct mode into a freshly dropped and recreated `taskoid_dr_restore`, compares the row counts, runs the startup migrations (a no-op), boots the real server on the restored database and requires the CLI to answer exactly as before. The result lands in `test-results/dr-drill.json`; the drill fails above 30 minutes. One-time provisioning of the client binaries is timed separately and is not part of the drill time.
+
+Measured on elitedesk-800-g5 (2026-11-24, PostgreSQL 16.15 server, 16.16 client): **35.0 s** end to end — source database 7.8 s, CLI workload 15.9 s, backup 1.5 s, restore 0.9 s, restored-stack verification 7.7 s; 26 tables, 125 rows and 20 audit events identical after restore.
+
+**PostgreSQL 16 client binaries on a dev host.** The native dev Postgres package ships only `postgres`, `initdb` and `pg_ctl`, so the drill finds `pg_dump`/`pg_restore` in this order: `TASKOID_PG_CLIENT_BIN` (a directory with a PostgreSQL 16 client), a PostgreSQL 16 `pg_dump` on `PATH`, a previously verified cache, and otherwise a user-space download without root and without touching system packages (`scripts/pg-client.ts`). The download fetches the PostgreSQL Global Development Group signing key and the `noble-pgdg` `InRelease` from `apt.postgresql.org`, verifies the `InRelease` signature with GPG against the pinned key fingerprint `B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8`, checks `Packages.gz` against the SHA-256 in that signed file, checks the newest `postgresql-client-16` and `libpq5` `.deb` files against the SHA-256 in the index, unpacks them with `dpkg-deb -x` into `~/.cache/taskoid-pg-client/<version>/` and records what it verified in `.verified.json`. `TASKOID_PGDG_SUITE` picks another suite (for example `bookworm-pgdg`); `TASKOID_PG_CLIENT_CACHE` moves the cache.
+
+### CI drill (`dr-acceptance`)
+
+**Status: staged, not yet run.** The workflow lives at `.github/workflows-staged/dr-acceptance.yml` until the owner moves it into `.github/workflows/` (see `.github/workflows-staged/README.md`). Until its first green run, the compose backup service and the restore into a fresh stack have no end-to-end evidence; the compose-mode tests of `restore.sh` stub Docker.
+
+The `dr-acceptance` workflow (weekly, on demand, and on pull requests that touch `ops/backup/**`, the compose files, the `Dockerfile` or the drill scripts) builds the compose stack with demo data, writes the same CLI workload (`pnpm run dr:acceptance write`), stops the app, counts rows, runs the `backup` service once, destroys the stack with its volumes, restores into a fresh stack with `restore.sh`, compares the row counts, starts the app, checks the CLI answers (`dr:acceptance verify`), runs `pnpm run smoke:remote` against it and records the time from the destroy to a green smoke in the job summary, failing at 30 minutes.
+
+## k3s CronJob for the hosted database
+
 This package runs on the owner's k3s VPS. It does not run in GitHub Actions and no production credential belongs in GitHub, this repository, a shell command, or shell history.
 
 The CronJob connects directly to the production Neon database once per hour with PostgreSQL 16 `pg_dump`. It streams a custom-format dump into GPG AES-256 symmetric encryption, writes it atomically to a k3s `local-path` PVC, and uploads that same encrypted file and a SHA-256 sidecar to an S3-compatible bucket with rclone. A run is successful only after both the local artifact and the offsite copy succeed.
@@ -8,19 +116,19 @@ Validation is end to end: the artifact is decrypted again and its catalog read w
 
 Local encrypted backups are retained for 14 days (`RETENTION_DAYS` in `cronjob.yaml`). Rotation runs as soon as the local artifact is final, before the run waits on the upload, so a prolonged offsite outage cannot fill the PVC with an unbounded backlog. Offsite lifecycle and retention are owned by the bucket and should keep at least 35 days with object versioning or object lock when the provider supports it. The bucket must be in a failure domain independent of the VPS and Neon.
 
-The cold standby is the repository's Docker self-host stack: Node, PostgreSQL 16, and Caddy — the `docker-compose.prod.yml` target described in [the self-host section of `demo/README.md`](../../README.md). During an incident, restore a dump into its local PostgreSQL service, verify it, start the application, and flip low-TTL DNS to the VPS.
+The cold standby is the repository's Docker self-host stack: Node, PostgreSQL 16, and Caddy — the `docker-compose.prod.yml` target described in [the self-host section of the development guide](../../docs/development.md#self-host-with-docker). During an incident, restore a dump into its local PostgreSQL service, verify it, start the application, and flip low-TTL DNS to the VPS.
 
 The operating target is a roughly one-hour RPO and a 30–60 minute RTO, and both numbers only hold under stated conditions. The RPO is the age of the newest *successful* run, so the honest worst case is one schedule interval plus one dump duration — and everything written after it is lost unless Neon itself survives and Neon PITR can be used instead. The RTO assumes the standby VPS already holds the production commit **and a pre-built application image**; a cold `docker compose build` on an unprepared host adds several minutes and breaks the budget below. Measure both in the quarterly drill rather than trusting the table.
 
-## Files
+### Files
 
 - `namespace.yaml` creates the isolated namespace.
 - `secret.template.yaml` documents required Secret keys and contains placeholders only.
 - `pvc.yaml` requests 20 GiB from k3s `local-path`.
 - `cronjob.yaml` installs the hourly backup.
-- `restore.sh` replaces the cold standby database from an encrypted dump.
+- `restore.sh` replaces the cold standby database from an encrypted dump (shared with the compose target).
 
-## Prerequisites
+### Prerequisites
 
 - A Kubernetes 1.27-or-newer k3s cluster on the owner's VPS and `kubectl` configured for it.
 - The k3s `local-path` StorageClass.
@@ -37,7 +145,7 @@ The default 20 GiB PVC holds 14 days of hourly artifacts only while each encrypt
 
 PostgreSQL extensions used by production must also exist in the cold-standby PostgreSQL image. Test this quarterly rather than discovering an extension mismatch during an incident.
 
-## Create and protect the key
+### Create and protect the key
 
 Generate the symmetric encryption key on an owner-controlled machine:
 
@@ -49,7 +157,7 @@ chmod 600 /root/taskoid-backup-passphrase
 
 Store a second copy in the owner's password manager or offline recovery vault. Loss of both copies makes every backup unrecoverable. Rotating this key requires retaining the old key until every backup encrypted with it has expired.
 
-## Install
+### Install
 
 Run these commands from this directory on the k3s VPS:
 
@@ -94,7 +202,7 @@ Keep the root-owned passphrase file off shared or agent-accessible machines. The
 
 To change the local retention or PVC size, edit the manifest before installation. Reducing an existing PVC is not supported. Ensure the bucket lifecycle is configured independently because the CronJob never deletes offsite objects.
 
-## First-run verification
+### First-run verification
 
 Start one job immediately:
 
@@ -125,17 +233,17 @@ kubectl get jobs \
 
 Finish installation only after downloading the first offsite object to an isolated location and completing the restore drill below. A successful upload alone does not prove recoverability.
 
-## Routine monitoring
+### Routine monitoring
 
 Alert when no successful Job has completed for two hours, when a Job fails, when PVC use exceeds 80%, or when the bucket rejects uploads. Kubernetes retains only a small Job history, so ship Job status and container logs to the owner's monitoring system.
 
 After changing the Neon URL, S3 credentials, endpoint, bucket, or encryption key, update the Secret with the same `kubectl create secret ... --dry-run=client | kubectl apply -f -` flow and run an immediate verification job.
 
-## Restore drill
+### Restore drill
 
 Use an isolated VPS or an isolated Compose project. Check out the exact production commit when possible. Do not point the drill at production DNS.
 
-Prepare the stack first, from the repository's `demo/` directory, following [the self-host section of `demo/README.md`](../../README.md). Building the image up front is what keeps the measured RTO honest — a build during an incident is not part of the budget:
+Prepare the stack first, from the repository root, following [the self-host section of the development guide](../../docs/development.md#self-host-with-docker). Building the image up front is what keeps the measured RTO honest — a build during an incident is not part of the budget:
 
 ```bash
 cp .env.example .env    # fresh BETTER_AUTH_SECRET, local Postgres credentials,
@@ -143,15 +251,15 @@ cp .env.example .env    # fresh BETTER_AUTH_SECRET, local Postgres credentials,
 docker compose -f docker-compose.prod.yml build app
 ```
 
-Download one `.dump.gpg` object and its `.sha256` sidecar from offsite storage into a root-only directory. Give the sidecar the exact name `<dump>.sha256`. Then run from this directory:
+Download one `.dump.gpg` object and its `.sha256` sidecar from offsite storage into a root-only directory. Give the sidecar the exact name `<dump>.sha256`. Then run from this directory, with `RESTORE_CONFIRM` set to the name of the compose database that will be replaced (`POSTGRES_DB`, `taskoid` by default):
 
 ```bash
 PASSPHRASE_FILE=/root/taskoid-backup-passphrase \
-RESTORE_CONFIRM=restore-taskoid \
-./restore.sh /root/restore/taskoid-YYYYMMDDTHHMMSSZ.dump.gpg
+RESTORE_CONFIRM=taskoid \
+./restore.sh /root/restore/taskoid-YYYYMMDDTHHMMSSZ-XXXXXX.dump.gpg
 ```
 
-The script defaults `COMPOSE_DIR` to the repository's `demo/` directory and `COMPOSE_FILE` to `docker-compose.prod.yml`; override them only for an isolated Compose project. It requires and verifies the sidecar, fully authenticates the encrypted dump into root-only temporary space, checks the dump catalog before destructive work, requires PostgreSQL client major 16, stops the app and Caddy, replaces the Compose database, restores without production ownership or grants, analyzes it, removes the plaintext temporary copy, and leaves public services stopped. Set `TMPDIR` to a root-only filesystem with enough free space for the decrypted dump when `/tmp` is too small.
+The script defaults `COMPOSE_DIR` to the repository root and `COMPOSE_FILE` to `docker-compose.prod.yml`; override them only for an isolated Compose project. What it checks before and during the restore is listed under [Restore](#restore) above. Set `TMPDIR` to a root-only filesystem with enough free space for the decrypted dump when `/tmp` is too small.
 
 Start and verify the application. The entrypoint runs migrations on startup and finds the restored schema already at the current revision:
 
@@ -171,7 +279,7 @@ docker compose -f docker-compose.prod.yml --profile edge up -d caddy
 
 Record the selected artifact timestamp, restore start and finish times, application-ready time, dump age, row-count checks, and any manual intervention. Destroy or securely erase drill data after recording non-sensitive results.
 
-## Cold-standby failover
+### Cold-standby failover
 
 Keep the Docker self-host configuration prepared on the owner's VPS, but do not run the app publicly until failover. "Prepared" means the production commit is checked out, `.env` is filled in with standby-only values, and `docker compose -f docker-compose.prod.yml build app` has already produced the image — the RTO budget below assumes all three. Set the production DNS TTL to 300 seconds or lower during normal operations; lowering it after an outage does not expire already cached records.
 
@@ -199,7 +307,7 @@ Suggested RTO budget:
 
 Do not overwrite or delete the incident dump, source sidecar, old DNS values, or Neon recovery points until the owner explicitly closes the incident. Failback is a separate migration: quiesce writes, take a fresh backup from the active VPS database, restore into a new managed target, verify, then flip DNS under another change window.
 
-## Quarterly failover-test checklist
+### Quarterly failover-test checklist
 
 - [ ] Name an owner, test window, rollback decision-maker, and communications channel.
 - [ ] Confirm production DNS TTL is 300 seconds or lower at least one old-TTL interval before the test.

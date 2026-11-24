@@ -55,6 +55,7 @@ same image.
 | Milestone | Enforcer |
 |---|---|
 | M0 (now) | `Dockerfile`, `docker-compose.prod.yml` and `docker-entrypoint.sh` are the reference packaging (the workspace-aware build is recorded in FOUNDATION.md); `scripts/dev-stack.ts` keeps the compose path next to the native one. US-005, later in this milestone, brings `docker-smoke` (build the image, boot compose, run the smoke CLI against the container) as a required pull-request check next to `check`, `smoke` and `e2e`. |
+| M1 (US-022) | The compose file carries the `backup` and `backup-offsite` profiles; `dr-acceptance` (staged in `.github/workflows-staged/` until the owner moves it) backs up a seeded compose stack, destroys it, restores into a fresh one with `ops/backup/restore.sh` and runs the smoke CLI against it, weekly and on changes under `ops/backup/**` or the compose files. |
 | M2 (US-028) | The server env schema declares the live-update mode; with `VERCEL` set, the stream route is not mounted and the web falls back to polling. Unit tests cover both modes, and smoke asserts the mounted route on the resident target. |
 | M3 (US-035) | Remote MCP is mounted only on the resident target. |
 | M8 (US-075, US-081) | Hosted promotion on Fly is decided in its own ADR; the SIL-0 demo deploy gets a post-deploy smoke. |

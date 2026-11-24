@@ -1,0 +1,144 @@
+name: dr-acceptance
+
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'ops/backup/**'
+      - 'docker-compose.prod.yml'
+      - 'docker-compose.dev.yml'
+      - 'Dockerfile'
+      - 'docker-entrypoint.sh'
+      - 'scripts/dr-acceptance.ts'
+      - 'scripts/dr-workload.ts'
+      - 'scripts/cli-agent.ts'
+      - '.github/workflows/dr-acceptance.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dr-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dr-acceptance:
+    if: github.repository == 'coderoadpl/taskoid'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      COMPOSE_FILE: docker-compose.prod.yml
+      BASE_URL: http://localhost:46317
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          package_json_file: package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+
+      - name: Write .env and a throwaway backup key
+        run: |
+          umask 077
+          mkdir -p "$RUNNER_TEMP/backups" "$RUNNER_TEMP/dr-key"
+          openssl rand -base64 48 > "$RUNNER_TEMP/dr-key/backup-passphrase"
+          cp .env.example .env
+          {
+            echo "SEED_ON_START=true"
+            echo "APP_COMMIT_SHA=${GITHUB_SHA}"
+            echo "BACKUP_UID=$(id -u)"
+            echo "BACKUP_GID=$(id -g)"
+            echo "BACKUP_HOST_DIR=$RUNNER_TEMP/backups"
+            echo "BACKUP_PASSPHRASE_HOST_FILE=$RUNNER_TEMP/dr-key/backup-passphrase"
+          } >> .env
+
+      - name: Build the image and boot the source stack
+        run: docker compose up -d --build
+
+      - name: Wait for the source app
+        run: |
+          for _ in $(seq 1 60); do
+            if curl -fsS "$BASE_URL/api/health/ready" >/dev/null 2>&1; then exit 0; fi
+            sleep 2
+          done
+          echo "the source app did not become ready"; exit 1
+
+      - name: Write the drill workload through the CLI
+        run: pnpm run dr:acceptance write "$RUNNER_TEMP/dr-snapshot.json"
+
+      - name: Quiesce the app and count rows per table
+        run: |
+          docker compose stop app
+          docker compose exec -T postgres psql -U taskoid -d taskoid -At -v ON_ERROR_STOP=1 \
+            < ops/backup/table-counts.sql > "$RUNNER_TEMP/counts-source.txt"
+          wc -l "$RUNNER_TEMP/counts-source.txt"
+
+      - name: Run the backup service once
+        run: |
+          published="$(docker compose --profile backup run --rm -T backup once)"
+          artifact="$RUNNER_TEMP/backups/$(basename "$published")"
+          test -s "$artifact"
+          test -s "$artifact.sha256"
+          echo "DR_ARTIFACT=$artifact" >> "$GITHUB_ENV"
+          ls -l "$RUNNER_TEMP/backups"
+
+      - name: Destroy the stack and its volumes
+        run: |
+          docker compose --profile backup down --volumes --remove-orphans
+          if docker volume ls --quiet | grep -qx 'taskoid_pgdata'; then
+            echo "the postgres volume survived the destroy"; exit 1
+          fi
+          echo "DR_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Restore into a fresh stack with restore.sh
+        run: |
+          sed -i 's/^SEED_ON_START=true$/SEED_ON_START=false/' .env
+          PASSPHRASE_FILE="$RUNNER_TEMP/dr-key/backup-passphrase" \
+          RESTORE_CONFIRM=taskoid \
+            ./ops/backup/restore.sh "$DR_ARTIFACT"
+
+      - name: Compare row counts per table
+        run: |
+          docker compose exec -T postgres psql -U taskoid -d taskoid -At -v ON_ERROR_STOP=1 \
+            < ops/backup/table-counts.sql > "$RUNNER_TEMP/counts-restored.txt"
+          pnpm run dr:acceptance counts "$RUNNER_TEMP/counts-source.txt" "$RUNNER_TEMP/counts-restored.txt"
+
+      - name: Start the app on the restored database
+        run: |
+          docker compose up -d app
+          for _ in $(seq 1 60); do
+            if curl -fsS "$BASE_URL/api/health/ready" >/dev/null 2>&1; then exit 0; fi
+            sleep 2
+          done
+          echo "the restored app did not become ready"; exit 1
+
+      - name: Verify the restored data through the CLI
+        run: pnpm run dr:acceptance verify "$RUNNER_TEMP/dr-snapshot.json"
+
+      - name: Smoke the restored stack via the CLI
+        run: pnpm run smoke:remote
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+
+      - name: Record the drill time against NFR-9
+        run: |
+          elapsed=$(( $(date +%s) - DR_STARTED ))
+          echo "Restore drill: ${elapsed}s from destroy to a green smoke (NFR-9 limit 1800s)" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$elapsed" -lt 1800
+
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose --profile backup logs --no-color
+
+      - name: Tear down and shred the key
+        if: always()
+        run: |
+          docker compose --profile backup down --volumes --remove-orphans || true
+          shred -u "$RUNNER_TEMP/dr-key/backup-passphrase" 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/backups" "$RUNNER_TEMP/dr-key"

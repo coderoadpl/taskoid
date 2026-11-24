@@ -16,15 +16,16 @@ import type { AppDeps } from './composition.js';
 import { respond } from './respond.js';
 import { APP_VERSION } from './version.js';
 
+const openApiDocument = buildOpenApiDocument(APP_VERSION);
+
 // Public profiles and OpenAPI discovery must precede identity resolution so
 // anonymous consumers can discover the contract without a session.
 export const registerPublicRoutes = <E extends Env>(
   app: Hono<E>,
   deps: Pick<AppDeps, 'tenants'>,
 ): void => {
-  const document = buildOpenApiDocument(APP_VERSION);
   app.on(['GET', 'OPTIONS'], API_ROUTES.openapi.path, cors({ origin: '*', allowMethods: ['GET'] }));
-  app.get(API_ROUTES.openapi.path, (c) => c.json(document, 200, {
+  app.get(API_ROUTES.openapi.path, (c) => c.json(openApiDocument, 200, {
     'Cache-Control': publicCacheControl('discovery'),
   }));
 

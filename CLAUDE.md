@@ -78,6 +78,17 @@ rejected.)
   trip the limiter and flake the run. It needs a browser and Postgres, so it is
   its own CI job (`e2e`), never part of `check`.
 
+- `pnpm run dr:drill` = the **restore drill**, on demand and never part of
+  `check`: on the native dev stack it seeds `taskoid_dr_source`, writes a CLI
+  workload, backs it up with `ops/backup/backup.sh`, restores it with
+  `ops/backup/restore.sh` into a fresh `taskoid_dr_restore`, proves through
+  the CLI that the restored stack answers identically and fails above the NFR-9
+  limit of 30 minutes. It fetches PostgreSQL 16 client binaries into
+  `~/.cache/taskoid-pg-client` on first use (signature-verified PGDG packages,
+  no root). Run it after touching `ops/backup/**`, migrations or the compose
+  files; `dr-acceptance` (staged in `.github/workflows-staged/`, not yet run)
+  is its compose twin for CI. Runbook: [`ops/backup/README.md`](ops/backup/README.md).
+
 - `pnpm run visual` = the **pixel** check
   ([ADR-0008](docs/foundation/decisions/0008-visual-regression.md)): Playwright
   `toHaveScreenshot()` over the same boot harness, in its own suite
