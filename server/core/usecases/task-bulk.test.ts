@@ -121,6 +121,7 @@ describe('task bulk', () => {
     if (!actor) throw new Error('Missing actor');
     const agent = { ...f.ctx, identity: { ...f.ctx.identity, actor: { ...actor, kind: 'agent' as const } } };
     expect(await f.bulk({ ops: Array.from({ length: 26 }, (_, i) => ({ clientItemId: String(i), op: 'create', input: { title: 'x' } })) }, writeRequest, agent)).toMatchObject({ ok: false, error: { code: 'proposal_required' } });
+    expect(await f.bulk({ ops: [{ clientItemId: 'a', op: 'create', input: { title: 'x' } }] }, { ...writeRequest, ifMatch: '"1"' })).toMatchObject({ ok: false, error: { code: 'validation' } });
     const visitor = { ...f.ctx, identity: { ...f.ctx.identity, staffRole: null, memberId: null } };
     expect(await f.bulk({ ops: [] }, writeRequest, visitor)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
   });

@@ -85,6 +85,7 @@ export const bulkTasks = async (ctx: Ctx, input: unknown, deps: CatalogDeps, req
   const envelope = taskBulkEnvelopeSchema.safeParse(input);
   if (!envelope.success) return err(validation('Invalid bulk request', validationDetails(envelope.error)));
   const { mode } = envelope.data;
+  if (request.ifMatch !== undefined) return err(validation('If-Match is not supported on bulk; send ifMatch on each operation'));
   if (ctx.identity.actor?.kind === 'agent' && envelope.data.ops.length > AGENT_BULK_LIMIT) {
     return err(appError('proposal_required', `Agents may send at most ${AGENT_BULK_LIMIT} operations without a human-approved proposal`, { hint: 'Split the bulk or ask a workspace member; Plans arrive in M4.' }));
   }
