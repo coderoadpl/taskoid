@@ -1,6 +1,7 @@
+import { fakeWorkspaces } from '../testing/workspaces.js';
 import { describe, expect, it } from 'vitest';
 
-import type { Identity, StaffRole } from '@taskoid/domain';
+import { err, appError, type Identity, type StaffRole } from '@taskoid/domain';
 
 import type { DirectoryUser, StaffRepository, UserDirectory } from '../ports.js';
 import { grantAdmin, listStaff, revokeAdmin, type StaffDeps } from './staff.js';
@@ -80,6 +81,7 @@ const fakes = (grants: GrantRow[] = [], directory: DirectoryUser[] = []) => {
 
 const deps = (staff: StaffRepository, users: UserDirectory): StaffDeps => ({
   staff,
+  workspaces: fakeWorkspaces(),
   users,
   ids: { nextId: () => 'grant-new' },
 });
@@ -95,6 +97,13 @@ const ownerGrant = (over: Partial<GrantRow> = {}): GrantRow => ({
 const carlos: DirectoryUser = { userId: 'u-carlos', email: 'carlos@example.com', name: 'Carlos' };
 
 describe('staff use-cases — authorization matrix', () => {
+  it('does not grant staff when actor provisioning fails', async () => {
+    const store = fakes([ownerGrant()], [carlos]);
+    const dependencies = deps(store.staff, store.users);
+    dependencies.workspaces.applyHumanActor = async () => err(appError('conflict', 'Actor write rejected'));
+    expect(await grantAdmin({ identity: owner, tenantCreationMode: 'open' }, { email: carlos.email }, dependencies)).toEqual(err(appError('conflict', 'Actor write rejected')));
+    expect(store.store()).toHaveLength(1);
+  });
   it('listStaff is readable by owner AND admin, forbidden to member and tenant-less visitor', async () => {
     const { staff, users } = fakes([ownerGrant()]);
     expect((await listStaff({ identity: owner, tenantCreationMode: 'open' }, deps(staff, users))).ok).toBe(true);

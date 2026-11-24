@@ -180,7 +180,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
-  **<!--count:test-files-->136<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->139<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate.
 - **`smoke`** recreates an isolated `taskoid_smoke` database, boots the
   real server (`entry.node.ts`) and drives health → sign-in → todos →
@@ -188,7 +188,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   `check` green AND `smoke` green.**
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->80<!--/count--> integration tests against a real
+<!--count:integration-tests-->108<!--/count--> integration tests against a real
 Postgres and <!--count:e2e-tests-->17<!--/count--> Playwright tests across
 <!--count:e2e-specs-->7<!--/count--> spec files:
 
@@ -243,3 +243,15 @@ The client exposes `code`, `detail`, `requestId` and optional `details`.
 New Taskoid ids use UUIDv7 in storage; task responses expose lowercase
 `tsk_<26-character Crockford base32>` ids. The contract converts ids, while
 cursors remain opaque and repositories continue to use UUIDs.
+
+## Workspace M1 (US-007)
+
+`taskoid me --json` zwraca bieżący workspace, aktora i Inbox.
+`taskoid workspace show --json` odczytuje ustawienia, a
+`taskoid workspace update --locale pl --timezone Europe/Warsaw --week-start 1 --json`
+zapisuje je przez wspólny pipeline. Workspace wybiera dotychczasowy profil CLI
+lub `--tenant <slug>`. Pole `user.id` jest publicznym `usr_…` tylko dla UUID;
+pozostałe identyfikatory dostawcy pozostają nieprzezroczystymi stringami.
+Nowe endpointy to `GET /api/v1/me` i `GET/PATCH /api/v1/workspaces/current`.
+Migracja i seed zachowują istniejące klucze tenantów oraz uzupełniają Inboxy
+i aktorów; nie usuwają danych. Szczegóły: [ADR-0016](decisions/0016-personal-workspace-provisioning.md).

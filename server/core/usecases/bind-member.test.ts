@@ -1,9 +1,9 @@
+import { fakeWorkspaces } from '../testing/workspaces.js';
 import { describe, expect, it } from 'vitest';
 
-import type { Member } from '@taskoid/domain';
+import { err, appError, type Member } from '@taskoid/domain';
 
-import type { MemberRepository } from '../ports.js';
-import { bindMemberOnSignIn } from './bind-member.js';
+import { bindMemberOnSignIn, type BindMemberDeps } from './bind-member.js';
 
 const provisioned: Member = {
   id: 'member-1',
@@ -18,11 +18,13 @@ const provisioned: Member = {
   lastSeenAt: null,
 };
 
-const repo = (rows: Member[]): { deps: { members: MemberRepository; clock: { nowIso: () => string } }; rows: Member[] } => {
+const repo = (rows: Member[]): { deps: BindMemberDeps; rows: Member[] } => {
   const store = [...rows];
   return {
     rows: store,
     deps: {
+      workspaces: fakeWorkspaces(),
+      ids: { nextId: () => '019b0000-0000-7000-8000-000000000001' },
       clock: { nowIso: () => '2026-07-20T12:00:00.000Z' },
       members: {
         listByTenant: async (tenantId) => store.filter((r) => r.tenantId === tenantId),
@@ -44,6 +46,15 @@ const repo = (rows: Member[]): { deps: { members: MemberRepository; clock: { now
 };
 
 describe('bindMemberOnSignIn', () => {
+  it('keeps membership unbound if its audited actor cannot be created', async () => {
+    const { deps, rows } = repo([{ ...provisioned, displayName: null }]);
+    deps.workspaces.applyHumanActor = async (plan) => {
+      expect(plan.result.displayName).toBe('mag');
+      return err(appError('conflict', 'Actor write rejected'));
+    };
+    expect(await bindMemberOnSignIn({ tenantId: 't-acme', userId: 'user-99', email: 'mag@example.com' }, deps)).toBeNull();
+    expect(rows[0]?.userId).toBeNull();
+  });
   it('claims a provisioned (null userId) member and stamps lastSeenAt', async () => {
     const { deps, rows } = repo([provisioned]);
 

@@ -1,3 +1,4 @@
+import { workspaceUpdateSchema } from '@taskoid/domain';
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { Command, CommanderError } from 'commander';
@@ -350,6 +351,24 @@ program.command('whoami').description('Current user and active tenant').action(a
       : `${me.email} (no tenant selected)`,
   );
 });
+
+program.command('me').description('Current workspace, actor and Inbox').action(async () => {
+  const ctx = cliCtx();
+  emit(await ctx.api.currentMe(), ctx.json, (me) => `${me.email} @ ${me.workspace.name} (${me.workspace.id})`);
+});
+const workspace = program.command('workspace').description('Current workspace settings');
+workspace.command('show').action(async () => {
+  const ctx = cliCtx();
+  emit(await ctx.api.workspace(), ctx.json, (value) => `${value.name} (${value.id})`);
+});
+workspace.command('update').option('--name <name>').option('--timezone <timezone>')
+  .option('--week-start <day>').option('--locale <locale>')
+  .action(async (options: { name?: string; timezone?: string; weekStart?: string; locale?: string }) => {
+    const ctx = cliCtx();
+    const input = parseArgs(workspaceUpdateSchema, { ...options, ...(options.weekStart === undefined ? {} : { weekStart: Number(options.weekStart) }) }, ctx.json);
+    if (!input) return;
+    emit(await ctx.api.updateWorkspace(input), ctx.json, (value) => 'dryRun' in value ? 'preview' : `${value.name} (${value.locale})`);
+  });
 
 const tenant = program.command('tenant').description('Tenant staff access');
 

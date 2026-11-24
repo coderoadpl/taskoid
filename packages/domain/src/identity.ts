@@ -1,10 +1,12 @@
 import { z } from 'zod';
+import type { Actor } from './workspace.js';
 
 export const staffRoleSchema = z.enum(['owner', 'admin']);
 
 export type StaffRole = z.infer<typeof staffRoleSchema>;
 
 export interface Identity {
+  actor?: Actor | null;
   userId: string;
   email: string;
   name: string;

@@ -24,6 +24,14 @@ const resolveReference = (document: unknown, ref: string): unknown => {
 };
 
 describe('OpenAPI 3.1 builder', () => {
+  it('agrees with runtime about empty and one-field workspace patches', () => {
+    const schema = buildOpenApiDocument('1.2.3').components.schemas['workspaceUpdateRequest'];
+    if (!schema) throw new Error('Missing workspace update schema');
+    const validator = new Ajv2020({ strict: true });
+    for (const input of [{}, { locale: 'pl' }, { name: '' }, { name: '😀'.repeat(120) }, { name: '😀'.repeat(121) }]) {
+      expect(validator.validate(schema, input)).toBe(API_ROUTES.workspaceUpdate.contract.input.safeParse(input).success);
+    }
+  });
   it('declares v1 write headers dry-run replay metadata and retry problems', () => {
     const operation = buildOpenApiDocument('1.2.3').paths['/api/v1/tasks']?.['post'];
     expect(operation?.parameters).toEqual(expect.arrayContaining([

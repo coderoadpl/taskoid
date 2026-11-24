@@ -22,6 +22,7 @@ export interface GoogleSettings {
 }
 
 export interface AuthSettings {
+  onUserCreated?: (user: { id: string; email: string; name: string }) => Promise<void>;
   secret: string;
   /** Public URL of the API, e.g. http://localhost:46317 */
   baseUrl: string;
@@ -219,6 +220,7 @@ const redirectTwoFactorNavigation = (baseUrl: string) => ({
 export const createAuth = (db: Db, settings: AuthSettings) =>
   betterAuth({
     database: drizzleAdapter(db, { provider: 'pg' }),
+    databaseHooks: { user: { create: { after: async (user) => { await settings.onUserCreated?.(user); } } } },
     secret: settings.secret,
     baseURL: settings.baseUrl,
     trustedOrigins: settings.trustedOrigins,
@@ -301,17 +303,25 @@ export const createAuth = (db: Db, settings: AuthSettings) =>
 
 export type Auth = ReturnType<typeof createAuth>;
 
-/** AuthPort implementation: the only place the core's identity touches Better Auth. */
-export const createAuthPort = (auth: Auth): AuthPort => ({
-  getAuthenticatedUser: async (requestHeaders) => {
-    const session = await auth.api.getSession({ headers: requestHeaders });
-    if (!session) return null;
-    return {
-      sessionId: session.session.id,
-      userId: session.user.id,
-      email: session.user.email,
-      name: session.user.name,
-      emailVerified: session.user.emailVerified,
-    };
-  },
-});
+export const createAuthPort = (auth: Auth, onAuthenticated?: (user: { id: string; email: string; name: string }) => Promise<void>): AuthPort => {
+  const previewAuth = betterAuth({
+    ...auth.options,
+    session: { ...auth.options.session, deferSessionRefresh: true },
+  });
+  return {
+    getAuthenticatedUser: async (requestHeaders, options) => {
+      const session = options?.dryRun
+        ? await previewAuth.api.getSession({ headers: requestHeaders, method: 'GET', query: { disableRefresh: true, disableCookieCache: true } })
+        : await auth.api.getSession({ headers: requestHeaders });
+      if (!session) return null;
+      if (!options?.dryRun) await onAuthenticated?.(session.user);
+      return {
+        sessionId: session.session.id,
+        userId: session.user.id,
+        email: session.user.email,
+        name: session.user.name,
+        emailVerified: session.user.emailVerified,
+      };
+    },
+  };
+};

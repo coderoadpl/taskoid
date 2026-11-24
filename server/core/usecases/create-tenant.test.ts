@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Identity, Tenant } from '@taskoid/domain';
+import { appError, err, ok, type Identity, type Tenant } from '@taskoid/domain';
 
 import type { TenantRepository } from '../ports.js';
 import { createTenant } from './create-tenant.js';
@@ -57,7 +57,7 @@ const fakeTenants = (initialTenants: Tenant[] = []) => {
         userId: input.ownerGrant.userId,
         staffRole: 'owner',
       });
-      return tenant;
+      return ok(tenant);
     },
     deleteTenant: async (tenantId) => {
       const index = tenants.findIndex((tenant) => tenant.id === tenantId);
@@ -76,13 +76,19 @@ const fakeIds = (ids: string[]) => ({
   },
 });
 
-const deps = (repo: TenantRepository, ids: string[] = ['t-new', 'grant-new']) => ({
+const deps = (repo: TenantRepository, ids: string[] = ['t-new', 'grant-new', ...Array.from({ length: 10 }, (_, index) => `id-${index}`)]) => ({
   tenants: repo,
   ids: fakeIds(ids),
   clock: { nowIso: () => '2026-07-11T00:00:00.000Z' },
 });
 
 describe('createTenant', () => {
+  it('returns a managed-domain conflict from the atomic repository unchanged', async () => {
+    const store = fakeTenants();
+    const conflict = err(appError('conflict', 'Workspace slug or managed domain is already in use'));
+    store.repo.createTenantWithOwner = async () => conflict;
+    expect(await createTenant({ identity, tenantCreationMode: 'open' }, { slug: 'pilot', name: 'Pilot' }, deps(store.repo))).toEqual(conflict);
+  });
   it('creates a tenant and grants the caller owner access', async () => {
     const store = fakeTenants();
 

@@ -2,8 +2,11 @@ import { z } from 'zod';
 import { auditEventSchema, auditSourceSchema, fieldChangeSchema, encodePublicId, type AuditEvent } from '@taskoid/domain';
 import { pageQueryInputSchema } from './pagination.js';
 
-export const auditEventWireSchema = auditEventSchema.extend({ id: z.string().regex(/^aud_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/) });
-export const auditToWire = (event: AuditEvent) => auditEventWireSchema.parse({ ...event, id: encodePublicId('aud', event.id) });
+export const auditEventWireSchema = auditEventSchema.extend({
+  id: z.string().regex(/^aud_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/),
+  actorId: z.string().regex(/^act_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/).nullable(),
+});
+export const auditToWire = (event: AuditEvent) => auditEventWireSchema.parse({ ...event, id: encodePublicId('aud', event.id), actorId: event.actorId === null ? null : encodePublicId('act', event.actorId) });
 
 export const idempotencyKeySchema = z.string().min(1).max(255).regex(/^[\x21-\x7e]+$/);
 export const writeHeadersSchema = z.object({

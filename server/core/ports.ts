@@ -1,4 +1,4 @@
-import type { BoardId, Card, Member, Membership, Page, PageRequest, StaffMember, StaffRole, Tenant, TenantDomain, Task, Todo } from '@taskoid/domain';
+import type { Actor, Inbox, Workspace, WorkspaceUpdate, BoardId, Card, Member, Membership, Page, PageRequest, StaffMember, StaffRole, Tenant, TenantDomain, Task, Todo } from '@taskoid/domain';
 
 /**
  * Ports: interfaces the core depends on, implemented in `adapters/`.
@@ -98,13 +98,15 @@ export interface TenantRepository {
    */
   createTenantWithOwner(input: {
     tenant: { id: string; slug: string; name: string; createdAt: string };
-    ownerGrant: { id: string; userId: string };
-  }): Promise<Tenant>;
+    ownerGrant: { id: string; userId: string; displayName?: string };
+    plan: PlannedProvision;
+  }): Promise<Result<Tenant, AppError>>;
   /** Offboarding: deletes the tenant row; every tenant-owned aggregate cascades. */
   deleteTenant(tenantId: string): Promise<void>;
 }
 
 export interface TenantAccessReader {
+  listTenantCreationGrants(userId: string): Promise<Membership[]>;
   listTenantsForStaff(userId: string): Promise<Membership[]>;
   findStaffGrant(userId: string, lookup: TenantLookup): Promise<Membership | null>;
   findMember(userId: string, tenantId: string): Promise<Member | null>;
@@ -169,7 +171,7 @@ export interface AuthenticatedUser {
 
 export interface AuthPort {
   /** Returns the authenticated user for a request, or null when anonymous. */
-  getAuthenticatedUser(requestHeaders: Headers): Promise<AuthenticatedUser | null>;
+  getAuthenticatedUser(requestHeaders: Headers, options?: { dryRun: boolean }): Promise<AuthenticatedUser | null>;
 }
 
 export interface HealthPort {
@@ -275,4 +277,21 @@ export interface BackfillPort {
    * ordered by id. Re-running over already-normalised rows is a no-op re-stamp.
    */
   normalizeMemberEmails(cursor: string | null, limit: number): Promise<BatchOutcome>;
+}
+
+export type ProvisionRow = Workspace | Actor | Inbox;
+
+export interface PlannedProvision extends PlannedWrite<ProvisionRow> {
+  managedDomain: string | null;
+  personalUserId: string | null;
+  ownerGrantId: string;
+}
+
+export interface WorkspaceRepository {
+  applyHumanActor(plan: PlannedWrite<Actor>): Promise<Result<Actor, AppError>>;
+  find(tenantId: string): Promise<Workspace | null>;
+  findActor(tenantId: string, userId: string): Promise<Actor | null>;
+  findInbox(tenantId: string): Promise<Inbox | null>;
+  applyUpdate(plan: PlannedWrite<Workspace>, patch: WorkspaceUpdate, before: Workspace): Promise<Result<AppliedWrite, AppError>>;
+  applyProvision(plan: PlannedProvision): Promise<Result<AppliedWrite, AppError>>;
 }

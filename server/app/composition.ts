@@ -1,6 +1,8 @@
+import { createWorkspaceRepository } from '#adapters/db/workspace-repository.js';
+import { provisionWorkspace, type WorkspaceRepository } from '#core/index.js';
 import { createUuidV7Generator } from '#adapters/db/uuid-v7.js';
 
-import { createDb } from '#adapters/db/client.js';
+import { createDb, type Db } from '#adapters/db/client.js';
 import { createAuditRepository } from '#adapters/db/audit-repository.js';
 import { createTaskRepository } from '#adapters/db/tasks-repository.js';
 import { createCardRepository } from '#adapters/db/cards-repository.js';
@@ -45,6 +47,7 @@ import { AUTH_TRUSTED_PROXIES } from './auth-network.js';
 
 export interface AppDeps {
   auth: Auth;
+  workspaces: WorkspaceRepository;
   authPort: AuthPort;
   todos: TodoRepository;
   tasks: TaskRepository;
@@ -161,11 +164,11 @@ export const selectGoogleSettings = (env: Env): GoogleSettings | undefined =>
     ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET }
     : undefined;
 
-export const createDeps = (env: Env): AppDeps => {
-  const db = createDb(env.DB_DRIVER, env.DATABASE_URL);
+export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort } = {}): AppDeps => {
+  const db = overrides.db ?? createDb(env.DB_DRIVER, env.DATABASE_URL);
   const tenantDomains = createTenantDomainRepository(db);
   const domainPort = selectDomainPort(env);
-  const email = selectEmailPort(env);
+  const email = overrides.email ?? selectEmailPort(env);
   const google = selectGoogleSettings(env);
 
   const schemes = tenantOriginSchemes(env.APP_BASE_DOMAIN);
@@ -182,7 +185,15 @@ export const createDeps = (env: Env): AppDeps => {
     ]),
   ];
 
+  const ids = createUuidV7Generator();
+  const workspaces = createWorkspaceRepository(db);
+  const clock = { nowIso: () => new Date().toISOString() };
+  const ensureWorkspace = async (user: { id: string; name: string; email: string }) => {
+    const result = await provisionWorkspace(user, { workspaces, ids, clock, baseDomain: env.APP_BASE_DOMAIN });
+    if (!result.ok) throw new Error(result.error.message);
+  };
   const auth = createAuth(db, {
+    onUserCreated: ensureWorkspace,
     secret: env.BETTER_AUTH_SECRET,
     baseUrl: env.APP_BASE_URL,
     baseDomain: env.APP_BASE_DOMAIN,
@@ -201,8 +212,8 @@ export const createDeps = (env: Env): AppDeps => {
   });
 
   return {
-    auth,
-    authPort: createAuthPort(auth),
+    auth, workspaces,
+    authPort: createAuthPort(auth, ensureWorkspace),
     todos: createTodoRepository(db),
     tasks: createTaskRepository(db),
     audit: createAuditRepository(db),
@@ -223,8 +234,7 @@ export const createDeps = (env: Env): AppDeps => {
     health: createHealthPort(db),
     backfills: createBackfillRepository(db),
     backfillSecret: env.INTERNAL_BACKFILL_SECRET ?? null,
-    ids: createUuidV7Generator(),
-    clock: { nowIso: () => new Date().toISOString() },
+    ids, clock,
     baseDomain: env.APP_BASE_DOMAIN,
     tenantCreationMode: env.TENANT_CREATION,
     commitSha: env.APP_COMMIT_SHA ?? 'unknown',

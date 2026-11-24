@@ -3,6 +3,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 
 import {
+  writeHeadersSchema,
   API_PATHS,
   auditQuerySchema, auditToWire, decodeAuditCursor, encodeAuditCursor, PAGE_LIMIT_DEFAULT,
   TENANT_HEADER,
@@ -72,6 +73,8 @@ import { captureServerException } from './observability.js';
 import { registerPublicRoutes } from './public-app.js';
 import { requestContext, requestIdMiddleware, respond, storedResponse } from './respond.js';
 import { recordException, telemetryMiddleware } from './telemetry.js';
+import { getWorkspace, getCurrentMe, updateWorkspace } from '#core/index.js';
+import { workspaceUpdateSchema } from '@taskoid/domain';
 import { parseWriteRequest } from './write-request.js';
 import { APP_VERSION } from './version.js';
 
@@ -208,18 +211,23 @@ export const buildApp = (deps: AppDeps) => {
       return respond(c.req, err(validation('Invalid tenant payload', parsed.error.flatten())));
     }
     const ctx = await tenantCreationContext(user, deps.tenantCreationMode, deps);
-    const result = await createTenant(ctx, parsed.data, deps);
+    const writeHeaders = writeHeadersSchema.safeParse({ 'Taskoid-Source': c.req.header('Taskoid-Source'), 'Taskoid-Host': c.req.header('Taskoid-Host') });
+    if (!writeHeaders.success) return respond(c.req, err(validation('Invalid write metadata')));
+    const result = await createTenant(ctx, parsed.data, deps, { requestId: requestContext(c.req).requestId, sessionId: user.sessionId ?? null,
+      source: writeHeaders.data['Taskoid-Source'] ?? 'api', host: writeHeaders.data['Taskoid-Host'] ?? null });
     return respond(c.req, result.ok ? ok({ tenant: result.value }) : result);
   });
 
   // Everything below is tenant-aware: authenticate, resolve tenant, inject identity.
   app.use('/api/*', async (c, next) => {
-    const user = await deps.authPort.getAuthenticatedUser(c.req.raw.headers);
+    const dryRun = c.req.method !== 'GET' && c.req.method !== 'HEAD' && (c.req.queries('dryRun')?.includes('true') ?? false);
+    const user = await deps.authPort.getAuthenticatedUser(c.req.raw.headers, { dryRun });
     const identity = await resolveIdentity(
       user,
       {
         host: c.req.header('host') ?? '',
         tenantHeader: c.req.header(TENANT_HEADER) ?? null,
+        dryRun,
       },
       deps,
     );
@@ -227,6 +235,25 @@ export const buildApp = (deps: AppDeps) => {
     c.set('identity', identity.value);
     c.set('sessionId', user?.sessionId ?? null);
     await next();
+  });
+
+  app.get(API_PATHS.currentMe, async (c) => respond(c.req, await getCurrentMe(ctxOf(c.get('identity')), deps)));
+  app.get(API_PATHS.workspace, async (c) => respond(c.req, await getWorkspace(ctxOf(c.get('identity')), deps)));
+  app.patch(API_PATHS.workspace, async (c) => {
+    const body: unknown = await c.req.json().catch(() => null);
+    const parsed = workspaceUpdateSchema.safeParse(body);
+    if (!parsed.success) return respond(c.req, err(validation('Invalid workspace settings', {
+      ...parsed.error.flatten(), unknownFields: parsed.error.issues.flatMap((issue) => issue.code === 'unrecognized_keys' ? issue.keys : []),
+    })));
+    const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null }, requestContext(c.req).requestId);
+    if (!request.ok) return respond(c.req, request);
+    const result = await updateWorkspace(ctxOf(c.get('identity')), parsed.data, deps, request.value, (data) => storedResponse(c.req, ok(data)));
+    if (!result.ok) return respond(c.req, result);
+    if ('dryRun' in result.value) return respond(c.req, ok(result.value));
+    const { response, replayed } = result.value;
+    return new Response(response.body, { status: response.status, headers: {
+      ...response.headers, ...(replayed ? { 'Idempotent-Replayed': 'true' } : {}),
+    } });
   });
 
   app.get(API_PATHS.me, (c) => {
@@ -301,7 +328,7 @@ export const buildApp = (deps: AppDeps) => {
     if (!parsed.success) {
       return respond(c.req, err(validation('Invalid task payload', parsed.error.flatten())));
     }
-    const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId') }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await addTask(ctxOf(c.get('identity')), parsed.data, deps, request.value, (data) => storedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);

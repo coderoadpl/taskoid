@@ -15,3 +15,5 @@ export * from './usecases/tenants.js';
 export * from './usecases/create-tenant.js';
 export * from './usecases/public.js';
 export * from './usecases/backfills.js';
+export * from './usecases/workspaces.js';
+export * from './usecases/provision-workspace.js';

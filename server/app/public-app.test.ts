@@ -33,6 +33,7 @@ const acmeVersion = tenantContentVersion(acme);
 
 const depsWith = (findBySlug: AppDeps['tenants']['findBySlug']): AppDeps => ({
   auth,
+  workspaces: { applyHumanActor: async (plan) => ({ ok: true, value: plan.result }), find: async () => null, findActor: async (tenantId, userId) => ({ id: '018f1234-5678-7000-8000-000000000001', tenantId, userId, displayName: userId, kind: 'human', agentKind: null, hostLabel: null, color: 'gray', disabledAt: null }), findInbox: async () => null, applyUpdate: async (plan) => ({ ok: true, value: { response: plan.response, replayed: false } }), applyProvision: async (plan) => ({ ok: true, value: { response: plan.response, replayed: false } }) },
   authPort: { getAuthenticatedUser: async () => null },
   email: { sendMail: async () => {} },
   googleEnabled: false,
@@ -80,6 +81,7 @@ const depsWith = (findBySlug: AppDeps['tenants']['findBySlug']): AppDeps => ({
     deleteTenant: async () => {},
   },
   tenantAccess: {
+    listTenantCreationGrants: async () => [],
     listTenantsForStaff: async () => [],
     findStaffGrant: async () => null,
     findMember: async () => null,

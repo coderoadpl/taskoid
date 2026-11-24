@@ -1,9 +1,11 @@
+import { fakeWorkspaces } from '../testing/workspaces.js';
 import { describe, expect, it } from 'vitest';
 
-import type { Member, Membership, Tenant, TenantDomain } from '@taskoid/domain';
+import { appError, err, ok, type Member, type Membership, type Tenant, type TenantDomain } from '@taskoid/domain';
 
 import type { MemberRepository, TenantAccessReader, TenantDomainRepository, TenantRepository } from '../ports.js';
 import { resolveIdentity } from './resolve-identity.js';
+import { planHumanActor } from '../actor-plan.js';
 
 const user = { userId: 'u1', email: 'demo@example.com', name: 'Demo', emailVerified: true };
 
@@ -26,6 +28,7 @@ const member: Member = {
 };
 
 const fakeTenantAccess = (memberships: Membership[], members: Member[] = []): TenantAccessReader => ({
+  listTenantCreationGrants: async () => memberships,
   listTenantsForStaff: async () => memberships,
   findStaffGrant: async (_userId, lookup) =>
     memberships.find((m) =>
@@ -66,7 +69,7 @@ const fakeMembers = (rows: Member[]): MemberRepository => ({
 const fakeTenants = (tenantList: Tenant[]): TenantRepository => ({
   findById: async (tenantId) => tenantList.find((tenant) => tenant.id === tenantId) ?? null,
   findBySlug: async (slug) => tenantList.find((tenant) => tenant.slug === slug) ?? null,
-  createTenantWithOwner: async (input) => ({
+  createTenantWithOwner: async (input) => ok({
     id: input.tenant.id,
     slug: input.tenant.slug,
     name: input.tenant.name,
@@ -85,10 +88,40 @@ const deps = (
   tenantDomains: fakeDomains(domains),
   members: fakeMembers(memberRows),
   clock: { nowIso: () => '2026-07-11T00:00:00.000Z' },
+  workspaces: fakeWorkspaces(),
+  ids: { nextId: () => '019b0000-0000-7000-8000-000000000001' },
   baseDomain: 'localhost',
 });
 
 describe('resolveIdentity', () => {
+  it('returns an actor repair failure without granting an incomplete identity', async () => {
+    const dependencies = deps([acme]);
+    const failure = err(appError('idempotency_in_progress', 'Actor repair busy'));
+    dependencies.workspaces.applyHumanActor = async () => failure;
+    expect(await resolveIdentity(user, { host: 'acme.localhost', tenantHeader: null }, dependencies)).toEqual(failure);
+  });
+
+  it('never repairs actors during a preview or for a user without access', async () => {
+    const dependencies = deps([acme]);
+    dependencies.workspaces.applyHumanActor = async () => { throw new Error('Unexpected actor write'); };
+    expect(await resolveIdentity(user, { host: 'acme.localhost', tenantHeader: null, dryRun: true }, dependencies)).toMatchObject({
+      ok: true, value: { actor: { kind: 'human', tenantId: acme.tenant.id, userId: user.userId, displayName: user.name, disabledAt: null } },
+    });
+    expect(await dependencies.workspaces.findActor(acme.tenant.id, user.userId)).toBeNull();
+    dependencies.tenantAccess = fakeTenantAccess([]);
+    for (const dryRun of [true, false]) {
+      expect(await resolveIdentity(user, { host: 'acme.localhost', tenantHeader: null, dryRun }, dependencies)).toMatchObject({ ok: false, error: { code: 'workspace_not_found' } });
+    }
+  });
+
+  it('uses the stored actor during previews even when disabled', async () => {
+    const dependencies = deps([acme]);
+    const actor = { ...planHumanActor(acme.tenant.id, user, dependencies.ids).result, disabledAt: '2026-07-11T00:00:00.000Z' };
+    dependencies.workspaces.findActor = async () => actor;
+    dependencies.workspaces.applyHumanActor = async () => { throw new Error('Unexpected actor write'); };
+    dependencies.ids.nextId = () => { throw new Error('Unexpected actor planning'); };
+    expect(await resolveIdentity(user, { host: 'acme.localhost', tenantHeader: null, dryRun: true }, dependencies)).toMatchObject({ ok: true, value: { actor } });
+  });
   it('rejects anonymous requests', async () => {
     const result = await resolveIdentity(null, { host: 'localhost', tenantHeader: null }, deps([]));
     expect(result).toMatchObject({ ok: false, error: { code: 'unauthorized' } });

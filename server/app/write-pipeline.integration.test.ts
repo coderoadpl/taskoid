@@ -1,3 +1,4 @@
+import { createWorkspaceRepository } from '#adapters/db/workspace-repository.js';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { decodePublicId } from '@taskoid/domain';
@@ -25,6 +26,7 @@ const admin = new pg.Client({ connectionString: base });
 const db = drizzle(pool, { schema });
 const deps = baseDeps();
 deps.ids = createUuidV7Generator();
+deps.workspaces = createWorkspaceRepository(db);
 deps.tasks = createTaskRepository(db);
 deps.audit = createAuditRepository(db);
 deps.tenants = createTenantRepository(db);
@@ -51,6 +53,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await pool.query('DELETE FROM tenants');
   await pool.query("INSERT INTO tenants (id,slug,name,created_at) VALUES ($1,$1,'Writes',$2)", [tenantId, new Date().toISOString()]);
+  await pool.query("INSERT INTO actors(id,tenant_id,kind,display_name,user_id) VALUES ('019b0000-0000-7000-8000-000000000001',$1,'human','Writer','writer')", [tenantId]);
   await pool.query("INSERT INTO tenant_admins (id,tenant_id,user_id,role) VALUES ('grant',$1,'writer','owner')", [tenantId]);
 });
 afterAll(async () => {
@@ -62,8 +65,9 @@ afterAll(async () => {
 describe('v1 shared write pipeline with real Postgres', () => {
   it.each(Object.entries(API_ROUTES).filter(([, route]) => route.path.startsWith('/api/v1/') && route.method !== 'GET'))(
     'registry write %s replays three times byte-for-byte and creates one resource and event', async (name, route) => {
-      const fixtures: Record<string, { input: unknown; action: string; table: string }> = {
-        tasksCreate: { input: { title: 'Registry replay' }, action: 'task.create', table: 'tasks' },
+      const fixtures: Record<string, { input: unknown; action: string; table: string; added: number }> = {
+        tasksCreate: { input: { title: 'Registry replay' }, action: 'task.create', table: 'tasks', added: 1 },
+        workspaceUpdate: { input: { locale: 'pl' }, action: 'workspace.update', table: 'tenants', added: 0 },
       };
       const fixture = fixtures[name];
       if (!fixture) throw new Error('Add a registry write fixture for ' + name);
@@ -79,7 +83,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
       const body = await first.text();
       const firstCount = await counts(fixture.table);
       const baseline = z.object({ resources: z.number(), audit: z.number(), receipts: z.number() }).parse(before[0]);
-      expect(firstCount).toEqual([{ resources: baseline.resources + 1, audit: baseline.audit + 1, receipts: baseline.receipts + 1 }]);
+      expect(firstCount).toEqual([{ resources: baseline.resources + fixture.added, audit: baseline.audit + 1, receipts: baseline.receipts + 1 }]);
       for (let i = 0; i < 3; i += 1) {
         const replay = await send();
         expect(replay.status).toBe(first.status);
@@ -90,7 +94,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
       expect(await counts(fixture.table)).toEqual(firstCount);
       const events = await pool.query('SELECT * FROM audit_events WHERE idempotency_key=$1', [key]);
       expect(events.rows).toHaveLength(1);
-      expect(events.rows[0]).toMatchObject({ action: fixture.action, actor_user_id: 'writer', actor_id: null, token_id: null, session_id: 'test-session', host: 'test-host', source: 'cli', request_id: first.headers.get('x-request-id'), plan_id: null });
+      expect(events.rows[0]).toMatchObject({ action: fixture.action, actor_user_id: 'writer', actor_id: '019b0000-0000-7000-8000-000000000001', token_id: null, session_id: 'test-session', host: 'test-host', source: 'cli', request_id: first.headers.get('x-request-id'), plan_id: null });
     },
   );
   it.each(['?dryrun=true', '?dryRun=true&dryRun=false', '?dryRun=true&dryRun=true'])('rejects ambiguous preview query %s without writes', async (suffix) => {
@@ -265,6 +269,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
     expect(nextBody.ok && nextBody.data.items.map((event) => event.seq)).toEqual(['3', '4']);
     await pool.query("INSERT INTO tenants (id,slug,name,created_at) VALUES ('other','other','Other',$1)", [new Date().toISOString()]);
     await pool.query("INSERT INTO tenant_admins (id,tenant_id,user_id,role) VALUES ('other-grant','other','writer','admin')");
+    await pool.query("INSERT INTO actors(id,tenant_id,kind,display_name,user_id) VALUES ('019b0000-0000-7000-8000-000000000002','other','human','Writer','writer')");
     const other = await app.request(API_ROUTES.audit.path, { headers: { 'x-tenant': 'other' } });
     expect(await other.json()).toEqual({ ok: true, data: { items: [], nextCursor: null } });
   });

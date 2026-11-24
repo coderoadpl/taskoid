@@ -13,6 +13,7 @@ import {
 } from './index.js';
 
 const asStaff = (staffRole: StaffRole): Identity => ({
+  actor: { id: '018f0000-0000-7000-8000-000000000001', tenantId: 't-acme', kind: 'human', displayName: 'Staff', userId: 'u1', agentKind: null, hostLabel: null, color: 'gray', disabledAt: null },
   userId: 'u1',
   email: 'staff@example.com',
   name: 'Staff',
@@ -61,6 +62,8 @@ const identityFor: Record<Principal, Identity> = {
 // owner and admin are now DISTINCT principals: the staff:* rows are where they
 // diverge (grant/revoke are owner-only), and are the reason the split exists.
 const EXPECTED: Record<Capability, Record<Principal, boolean>> = {
+  'workspace:read': { owner: true, admin: true, member: true, visitor: false },
+  'workspace:update': { owner: true, admin: false, member: false, visitor: false },
   'todo:read': { owner: true, admin: true, member: true, visitor: false },
   'audit:read': { owner: true, admin: true, member: false, visitor: false },
   'task:read': { owner: true, admin: true, member: true, visitor: false },

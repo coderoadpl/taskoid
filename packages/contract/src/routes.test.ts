@@ -67,7 +67,7 @@ describe('Taskoid v1 routes (ADR-0009)', () => {
   it('serve the task resource only under /api/v1 with plain resource verbs', () => {
     expect(API_ROUTES.tasks).toEqual({ method: 'GET', path: '/api/v1/tasks', contract: {
       output: tasksListOutputSchema, query: pageQueryInputSchema, response: 'envelope',
-      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal'],
+      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'],
     } });
     expect(API_ROUTES.tasksCreate).toEqual({ method: 'POST', path: '/api/v1/tasks', contract: {
       input: taskCreateInputSchema, output: taskWriteOutputSchema, query: writeQuerySchema, response: 'envelope',

@@ -27,3 +27,4 @@ this index.
 | D13 | [0013 RFC 9457 problem details](0013-rfc-9457-problem-details.md) | `{ok:false,error}` envelope | M1 |
 | D14 | [0014 Better Auth + oidc-provider + Taskoid PATs](0014-oauth-authorization-server-and-pats.md) | Better Auth is the only auth component | M4 |
 | D15 | [0015 ETag and If-Match optimistic concurrency](0015-etag-if-match-concurrency.md) | no ETag on JSON; no-store and no 304 stay | M1 (US-017) |
+| D16 | [0016 Osobisty workspace przy rejestracji](0016-personal-workspace-provisioning.md) | jawne tworzenie tenanta; tekstowy identyfikator; brak automatycznego Inboxa i aktora | M1 (US-007) |

@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { workspaceUpdateSchema } from '@taskoid/domain';
+import { workspaceWireSchema, workspaceWriteOutputSchema, currentMeSchema } from './workspace.js';
 
 import { auditPageSchema, auditQuerySchema, dryRunSchema, writeQuerySchema } from './write.js';
 import { taskWireSchema } from './task.js';
@@ -334,6 +336,18 @@ export const API_COLLECTION_INTENTS = {
  * verbs are commands. `core/client` brands its call surface from these methods.
  */
 export const API_ROUTES = {
+  currentMe: { method: 'GET', path: '/api/v1/me', contract: {
+    output: currentMeSchema, response: 'envelope',
+    errors: ['unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'],
+  } },
+  workspace: { method: 'GET', path: '/api/v1/workspaces/current', contract: {
+    output: workspaceWireSchema, response: 'envelope',
+    errors: ['unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'],
+  } },
+  workspaceUpdate: { method: 'PATCH', path: '/api/v1/workspaces/current', contract: {
+    input: workspaceUpdateSchema, output: workspaceWriteOutputSchema, query: writeQuerySchema, response: 'envelope',
+    errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused', 'conflict'],
+  } },
   health: { method: 'GET', path: '/api/health' },
   healthLive: { method: 'GET', path: '/api/health/live' },
   healthReady: { method: 'GET', path: '/api/health/ready' },
@@ -351,14 +365,14 @@ export const API_ROUTES = {
     method: 'GET', path: '/api/v1/tasks',
     contract: {
       output: tasksListOutputSchema, query: pageQueryInputSchema, response: 'envelope',
-      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal'],
+      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'],
     },
   },
   audit: {
     method: 'GET', path: '/api/v1/audit',
     contract: {
       output: auditPageSchema, query: auditQuerySchema, response: 'envelope',
-      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal'],
+      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'],
     },
   },
   tasksCreate: {
@@ -390,6 +404,8 @@ export type ReadMethod = Extract<HttpMethod, 'GET'>;
 export type WriteMethod = Exclude<HttpMethod, ReadMethod>;
 
 export const API_PATHS = {
+  currentMe: API_ROUTES.currentMe.path,
+  workspace: API_ROUTES.workspace.path,
   openapi: API_ROUTES.openapi.path,
   audit: API_ROUTES.audit.path,
   health: API_ROUTES.health.path,

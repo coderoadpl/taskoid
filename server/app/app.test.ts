@@ -42,6 +42,7 @@ import * as observability from './observability.js';
 afterEach(() => vi.restoreAllMocks());
 
 const user: AuthenticatedUser = {
+  sessionId: 'session-1',
   userId: 'user-1',
   email: 'demo@taskoid.test',
   name: 'Demo',
@@ -93,6 +94,7 @@ describe('buildApp routes', () => {
     deps.authPort = { getAuthenticatedUser: async () => user };
     deps.tenantCreationMode = mode;
     deps.tenantAccess.listTenantsForStaff = async () => [...memberships];
+    deps.tenantAccess.listTenantCreationGrants = async () => [...memberships];
 
     const response = await buildApp(deps).request(API_PATHS.tenants);
     const body = envelopeSchema(tenantListOutputSchema).parse(await response.json());
@@ -307,6 +309,9 @@ describe('buildApp routes', () => {
   ('OpenAPI validates requests and real success and error responses for %s', async (name, route) => {
     const deps = asStaff();
     deps.ids = { nextId: () => '018f1234-5678-7000-8000-000000000001' };
+    deps.workspaces.find = async () => ({ id: deps.ids.nextId(), tenantId: acme.id, slug: acme.slug, name: acme.name, timezone: 'UTC', weekStart: 1, locale: 'en', createdAt: '2026-07-15T00:00:00.000Z' });
+    deps.workspaces.findInbox = async () => ({ id: deps.ids.nextId(), tenantId: acme.id, name: 'Inbox', key: 'INB' });
+    deps.workspaces.findActor = async () => ({ id: deps.ids.nextId(), tenantId: acme.id, userId: user.userId, displayName: user.name, kind: 'human', agentKind: null, hostLabel: null, color: 'gray', disabledAt: null });
     deps.tasks.listPageByTenant = async () => ({ items: [{
       id: '018f1234-5678-7000-8000-000000000001', tenantId: acme.id,
       title: 'Task', createdBy: user.userId, createdAt: '2026-07-15T00:00:00.000Z',
@@ -361,7 +366,7 @@ describe('buildApp routes', () => {
     };
     const init = {
       method: route.method, headers: { [TENANT_HEADER]: 'acme', 'content-type': 'application/json' },
-      ...(route.method === 'GET' ? {} : { body: JSON.stringify({ title: 'Task' }) }),
+      ...(route.method === 'GET' ? {} : { body: JSON.stringify(name === 'workspaceUpdate' ? { locale: 'pl' } : { title: 'Task' }) }),
     };
     const path = name === 'tasks'
       ? `${route.path}?limit=1&cursor=${encodeCursor({ createdAt: '2026-07-15T00:00:00.000Z', id: '018f1234-5678-7000-8000-000000000001' })}`
@@ -376,9 +381,12 @@ describe('buildApp routes', () => {
       });
       await check(await request(publicApp, route.path, init), 500);
     } else {
+      const brokenRead = asStaff();
+      brokenRead.workspaces.findActor = async () => { throw new Error('Actor read failed'); };
+      await check(await request(buildApp(brokenRead), path, init), 500);
       await check(await request(buildApp(baseDeps()), path, init), 401);
       await check(await request(buildApp(deps), path, { ...init, headers: { 'content-type': 'application/json' } }), 403);
-      await check(await request(buildApp(deps), route.path + (route.method === 'GET' ? '?limit=0' : ''), {
+      if (route.method !== 'GET' || ('contract' in route && 'query' in route.contract)) await check(await request(buildApp(deps), route.path + (route.method === 'GET' ? '?limit=0' : ''), {
         ...init, ...(route.method === 'GET' ? {} : { body: JSON.stringify({ title: '' }) }),
       }, false), 400);
       if (name === 'tasksCreate') {

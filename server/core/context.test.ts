@@ -13,6 +13,7 @@ const user = {
 const tenantAccess = (
   memberships: Awaited<ReturnType<TenantAccessReader['listTenantsForStaff']>>,
 ): TenantAccessReader => ({
+  listTenantCreationGrants: async () => memberships,
   listTenantsForStaff: async () => memberships,
   findStaffGrant: async () => null,
   findMember: async () => null,
@@ -53,6 +54,7 @@ describe('tenantCreationContext', () => {
   it('does not read staff grants when the mode cannot use them', async () => {
     const listTenantsForStaff = vi.fn<TenantAccessReader['listTenantsForStaff']>(async () => []);
     const reader: TenantAccessReader = {
+      listTenantCreationGrants: listTenantsForStaff,
       listTenantsForStaff,
       findStaffGrant: async () => null,
       findMember: async () => null,

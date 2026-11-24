@@ -28,6 +28,7 @@ const globex: Membership = {
 };
 
 const fakeTenantAccess = (byUser: Record<string, Membership[]>): TenantAccessReader => ({
+  listTenantCreationGrants: async (userId) => byUser[userId] ?? [],
   listTenantsForStaff: async (userId) => byUser[userId] ?? [],
   findStaffGrant: async () => null,
   findMember: async (): Promise<Member | null> => null,

@@ -19,6 +19,7 @@ export interface WriteRequest {
   host: string | null;
   sessionId: string | null;
   actorUserId: string;
+  actorId?: string | null;
   principal: string;
   idempotencyKey: string | null;
   requestHash: string;

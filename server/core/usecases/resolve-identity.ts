@@ -17,17 +17,23 @@ import type {
   TenantAccessReader,
   TenantDomainRepository,
   TenantRepository,
+  WorkspaceRepository,
+  IdGenerator,
 } from '../ports.js';
 import { bindMemberOnSignIn } from './bind-member.js';
+import { ensureHumanActor, planHumanActor } from '../actor-plan.js';
 
 export interface TenantRequestInfo {
   /** Host header, may include a port. */
   host: string;
   /** Value of the X-Tenant header, if any. */
   tenantHeader: string | null;
+  dryRun?: boolean;
 }
 
 export interface ResolveIdentityDeps {
+  workspaces: WorkspaceRepository;
+  ids: IdGenerator;
   tenantDomains: TenantDomainRepository;
   tenantAccess: TenantAccessReader;
   tenants: TenantRepository;
@@ -78,7 +84,7 @@ export const resolveIdentity = async (
   // already-bound account short-circuits before the bind read.
   const member =
     (await deps.tenantAccess.findMember(user.userId, tenant.value.tenant.id)) ??
-    (await bindMemberOnSignIn(
+    (request.dryRun ? null : await bindMemberOnSignIn(
       { tenantId: tenant.value.tenant.id, userId: user.userId, email: user.email },
       deps,
     ));
@@ -89,8 +95,13 @@ export const resolveIdentity = async (
       : err(workspaceNotFound(workspaceNotFoundMessage(tenant.value.tenant.slug)));
   }
 
+  const actor = request.dryRun
+    ? ok((await deps.workspaces.findActor(tenant.value.tenant.id, user.userId)) ?? planHumanActor(tenant.value.tenant.id, user, deps.ids).result)
+    : await ensureHumanActor(tenant.value.tenant.id, user, deps);
+  if (!actor.ok) return actor;
   return ok({
     ...base,
+    actor: actor.value,
     tenantId: tenant.value.tenant.id,
     tenantSlug: tenant.value.tenant.slug,
     tenantName: tenant.value.tenant.name,

@@ -1,9 +1,12 @@
 import type { Member } from '@taskoid/domain';
 
-import type { Clock, MemberRepository } from '../ports.js';
+import { ensureHumanActor } from '../actor-plan.js';
+import type { Clock, MemberRepository, WorkspaceRepository, IdGenerator } from '../ports.js';
 
 export interface BindMemberDeps {
   members: MemberRepository;
+  workspaces: WorkspaceRepository;
+  ids: IdGenerator;
   clock: Clock;
 }
 
@@ -33,6 +36,8 @@ export const bindMemberOnSignIn = async (
 ): Promise<Member | null> => {
   const member = await deps.members.findByEmail(input.tenantId, input.email);
   if (!member || member.userId !== null) return null;
+  const actor = await ensureHumanActor(input.tenantId, { userId: input.userId, name: member.displayName ?? input.email.split('@')[0] ?? input.userId }, deps);
+  if (!actor.ok) return null;
   const bound: Member = { ...member, userId: input.userId, lastSeenAt: deps.clock.nowIso() };
   await deps.members.update(bound);
   return bound;
