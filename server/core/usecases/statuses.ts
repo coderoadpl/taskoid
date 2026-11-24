@@ -1,4 +1,4 @@
-import { appError, decodePublicId, err, ok, validation, validateStatusSet, type Status } from '@taskoid/domain';
+import { validationDetails, appError, decodePublicId, err, ok, validation, validateStatusSet, type Status } from '@taskoid/domain';
 import { statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema } from '@taskoid/contract';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
@@ -9,8 +9,9 @@ export const writeStatus = async (ctx: Ctx, command: 'create' | 'update' | 'dele
   deps: CatalogDeps, request: WriteRequest, serialize: (data: ReturnType<typeof catalogWire>) => StoredResponse) => {
   const scope = authorizeTenant(ctx, 'status:write');
   if (!scope.ok) return scope;
+  if (command === 'delete' && ctx.identity.actor?.kind === 'agent') return err(appError('proposal_required', 'Deleting a status requires a human-approved proposal', { hint: 'Ask the workspace owner to delete the status; Plans arrive in M4.' }));
   const parsed = command === 'create' ? statusCreateInputSchema.safeParse(input) : command === 'update' ? statusUpdateInputSchema.safeParse(input) : statusDeleteInputSchema.safeParse(input);
-  if (!parsed.success) return err(validation('Invalid status', parsed.error.flatten()));
+  if (!parsed.success) return err(validation('Invalid status', validationDetails(parsed.error)));
   const patch = parsed.data;
   const uuid = id === null ? deps.ids.nextId() : decodePublicId('sts', id);
   if (!uuid) return err(validation('Invalid status id'));

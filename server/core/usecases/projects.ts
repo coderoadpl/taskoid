@@ -1,7 +1,7 @@
 import {
-  appError, decodePublicId, defaultStatuses, err, ok, projectSchema, validateProjectTree, validation,
+  validationDetails, appError, decodePublicId, defaultStatuses, err, ok, projectSchema, validateProjectTree, validation,
 } from '@taskoid/domain';
-import { projectCreateInputSchema, projectUpdateInputSchema, projectIdInputSchema, projectToWire, encodeCursor, pageQuerySchema, projectsListQuerySchema } from '@taskoid/contract';
+import { emptyProjectInputSchema, projectCreateInputSchema, projectUpdateInputSchema, projectIdInputSchema, projectToWire, encodeCursor, pageQuerySchema, projectsListQuerySchema } from '@taskoid/contract';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import { applyCatalog, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type catalogWire } from '../project-catalog.js';
@@ -36,8 +36,8 @@ export const writeProject = async (ctx: Ctx, command: 'create' | 'update' | 'del
   const scope = authorizeTenant(ctx, command === 'create' ? 'project:create' : command === 'delete' ? 'project:delete' : command === 'update' ? 'project:update' : 'project:archive');
   if (!scope.ok) return scope;
   if (ctx.identity.actor?.kind === 'agent' && ['create', 'archive'].includes(command)) return err(appError('proposal_required', 'This action requires a human-approved proposal', { hint: 'Ask the workspace owner to create or archive the project; Plans arrive in M4.' }));
-  const parsed = command === 'create' ? projectCreateInputSchema.safeParse(input) : command === 'update' ? projectUpdateInputSchema.safeParse(input) : { success: true as const, data: {} };
-  if (!parsed.success) return err(validation('Invalid project', parsed.error.flatten()));
+  const parsed = command === 'create' ? projectCreateInputSchema.safeParse(input) : command === 'update' ? projectUpdateInputSchema.safeParse(input) : emptyProjectInputSchema.safeParse(input);
+  if (!parsed.success) return err(validation('Invalid project', validationDetails(parsed.error)));
   const patch = parsed.data;
   if ((command === 'delete' || 'sensitivity' in patch) && (ctx.identity.actor?.kind !== 'human' || ctx.identity.actor.disabledAt !== null || !request.sessionId)) return err(appError('forbidden', 'Deletion and sensitivity changes require an active human session'));
   const uuid = id === null ? deps.ids.nextId() : decodePublicId('prj', id);

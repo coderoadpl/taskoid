@@ -1,4 +1,4 @@
-import { appError, decodePublicId, err, ok, validation, type Section } from '@taskoid/domain';
+import { validationDetails, appError, decodePublicId, err, ok, validation, type Section } from '@taskoid/domain';
 import { sectionCreateInputSchema, sectionUpdateInputSchema, emptyProjectInputSchema } from '@taskoid/contract';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
@@ -10,7 +10,7 @@ export const writeSection = async (ctx: Ctx, command: 'create' | 'update' | 'del
   const scope = authorizeTenant(ctx, 'section:write');
   if (!scope.ok) return scope;
   const parsed = command === 'create' ? sectionCreateInputSchema.safeParse(input) : command === 'update' ? sectionUpdateInputSchema.safeParse(input) : emptyProjectInputSchema.safeParse(input);
-  if (!parsed.success) return err(validation('Invalid section', parsed.error.flatten()));
+  if (!parsed.success) return err(validation('Invalid section', validationDetails(parsed.error)));
   const patch = parsed.data;
   const uuid = id === null ? deps.ids.nextId() : decodePublicId('sec', id);
   if (!uuid) return err(validation('Invalid section id'));

@@ -68,7 +68,10 @@ describe('projects', () => {
     expect(await listProjects(f.ctx, {}, f.deps)).toMatchObject({ ok: true, value: { items: [{ key: 'TWO' }] } });
     const archived = await listProjects(f.ctx, { includeArchived: 'true' }, f.deps);
     expect(archived.ok && archived.value.items.length).toBe(2);
-    await f.write('unarchive', f.id);
+    expect((await f.write('unarchive', f.id)).ok).toBe(true);
+    expect(await getProject(f.ctx, f.id, f.deps)).toMatchObject({ ok: true, value: { archivedAt: null } });
+    const restored = await listProjects(f.ctx, {}, f.deps);
+    expect(restored.ok && restored.value.items.map((p) => p.id)).toContain(f.id);
     expect((await f.write('update', f.id, { description: '# Markdown', parentId: null, sensitivity: 'sensitive' })).ok).toBe(true);
     await f.write('delete', f.id);
     expect(f.state.projects.find((p) => p.key === 'ONE')?.deletedAt).not.toBeNull();
@@ -120,4 +123,19 @@ it('isolates project ids and key uniqueness by workspace', async () => {
   expect((await f.write('create', null, { key: 'ONE', name: 'Other workspace' })).ok).toBe(true);
   const result = await listProjects(f.ctx, {}, f.deps);
   expect(result.ok && result.value.items.map((p) => p.name)).toEqual(['Other workspace']);
+});
+
+it('invalid parent UUID bits are validation errors while missing valid parents remain conflicts', async () => {
+  for (const command of ['create', 'update'] as const) {
+    const f = await setup();
+    const id = command === 'create' ? null : f.id;
+    expect(await f.write(command, id, { key: 'PARENT', name: 'Parent', parentId: 'prj_11111111111111111111111111' })).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await f.write(command, id, { key: 'PARENT', name: 'Parent', parentId: f.publicId('prj', f.deps.ids.nextId()) })).toMatchObject({ ok: false, error: { code: 'conflict' } });
+    expect((await f.write(command, id, { key: 'PARENT', name: 'Parent', parentId: null })).ok).toBe(true);
+  }
+});
+
+it.each(['create', 'update', 'archive', 'unarchive', 'delete'] as const)('%s reports exact unknown fields', async (command) => {
+  const f = await setup();
+  expect(await f.write(command, command === 'create' ? null : f.id, { ...(command === 'create' ? { key: 'NEW', name: 'New' } : {}), surprise: true, secret: 'no' })).toMatchObject({ ok: false, error: { code: 'validation', details: { unknownFields: ['surprise', 'secret'] } } });
 });

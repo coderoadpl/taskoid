@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { decodePublicId, encodePublicId, projectSchema, type Project } from '@taskoid/domain';
 import { dryRunSchema } from './write.js';
 
-export const projectIdSchema = z.string().regex(/^prj_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/);
+export const projectIdSchema = z.string().regex(/^prj_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/).refine((id) => z.uuid().safeParse(decodePublicId('prj', id)).success, 'Invalid project UUID');
 export const projectIdInputSchema = projectIdSchema.transform((id) => decodePublicId('prj', id)).pipe(z.uuid());
 export const projectWireSchema = projectSchema.omit({ tenantId: true, deletedAt: true }).extend({
   id: projectIdSchema, parentId: projectIdSchema.nullable(),

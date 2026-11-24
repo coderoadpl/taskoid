@@ -165,7 +165,6 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
   return { ...ok(data.data), ...(response.headers.get('Idempotent-Replayed') === 'true' ? { idempotentReplayed: true } : {}) };
 };
 
-/** The single typed gateway to the API. No client ever hand-writes HTTP. */
 const catalogQueryString = (query: Record<string, unknown>): string => {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
@@ -173,6 +172,7 @@ const catalogQueryString = (query: Record<string, unknown>): string => {
   return encoded ? '?' + encoded : '';
 };
 
+/** The single typed gateway to the API. No client ever hand-writes HTTP. */
 export const createApiClient = (options: ApiClientOptions) => ({
   projects: (query: z.input<typeof projectsListQuerySchema> = {}, signal?: AbortSignal) => request(options, API_ROUTES.projects.method, API_ROUTES.projects.path + catalogQueryString(query), API_ROUTES.projects.contract.output, undefined, signal),
   projectGet: (id: string, signal?: AbortSignal) => request(options, API_ROUTES.projectGet.method, API_ROUTES.projectGet.path.replace(':id', encodeURIComponent(id)), API_ROUTES.projectGet.contract.output, undefined, signal),

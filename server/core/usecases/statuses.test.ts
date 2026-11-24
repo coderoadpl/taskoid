@@ -92,3 +92,33 @@ describe('statuses', () => {
     expect(read).not.toHaveBeenCalled();
   });
 });
+
+it('agent status deletion requires a proposal before any repository access; human deletion remains legal', async () => {
+  const f = await setup();
+  const id = f.id('Review');
+  const human = f.ctx.identity.actor;
+  if (!human) throw new Error('Missing actor');
+  f.ctx.identity.actor = { ...human, kind: 'agent', userId: null, agentKind: 'other', hostLabel: 'test' };
+  const snapshot = vi.spyOn(f.deps.catalog, 'snapshot');
+  const replay = vi.spyOn(f.deps.catalog, 'replay');
+  const refs = vi.spyOn(f.deps.catalog, 'statusReferences');
+  const apply = vi.spyOn(f.deps.catalog, 'apply');
+  expect(await f.write('delete', id)).toMatchObject({ ok: false, error: { code: 'proposal_required', details: { hint: expect.any(String) } } });
+  for (const spy of [snapshot, replay, refs, apply]) expect(spy).not.toHaveBeenCalled();
+  f.ctx.identity.actor = human;
+  expect((await f.write('delete', id)).ok).toBe(true);
+});
+
+it('default reassignment audits the displaced status as an update, not create or unarchive', async () => {
+  const f = await setup();
+  const todo = f.id('Todo');
+  await f.write('create', null, { projectId: f.projectId, name: 'Ready', category: 'unstarted', isDefault: true });
+  const ready = f.id('Ready');
+  expect(f.writes.at(-1)?.audit.map(({ entityId, action }) => [entityId, action])).toEqual([[ready, 'status.create'], [todo, 'status.update']]);
+  expect(f.writes.at(-1)?.audit[1]?.changes).toContainEqual({ field: 'isDefault', before: true, after: false });
+  const review = f.id('Review');
+  await f.write('update', review, { archived: true });
+  await f.write('update', review, { archived: false, isDefault: true });
+  expect(f.writes.at(-1)?.audit.map(({ entityId, action }) => [entityId, action])).toEqual([[review, 'status.unarchive'], [ready, 'status.update']]);
+  expect(f.writes.at(-1)?.audit[1]?.changes).toContainEqual({ field: 'isDefault', before: true, after: false });
+});

@@ -1,6 +1,6 @@
 import type { Hono } from 'hono';
 import { API_PATHS, emptyProjectInputSchema } from '@taskoid/contract';
-import { ok, err, validation, type Identity } from '@taskoid/domain';
+import { validationDetails, ok, err, validation, type Identity } from '@taskoid/domain';
 import { listProjects, getProject, listProjectChildren, getProjectChild, writeProject, writeStatus, writeSection } from '#core/index.js';
 import type { AppDeps } from './composition.js';
 import { parseWriteRequest } from './write-request.js';
@@ -42,7 +42,8 @@ export const registerProjectRoutes = (app: Hono<{ Variables: { identity: Identit
     const text = await c.req.text();
     let body: unknown = {};
     try { body = text === '' ? {} : JSON.parse(text); } catch { return respond(c.req, err(validation('Invalid JSON'))); }
-    if (!emptyProjectInputSchema.safeParse(body).success) return respond(c.req, err(validation('Expected an empty object')));
+    const parsed = emptyProjectInputSchema.safeParse(body);
+    if (!parsed.success) return respond(c.req, err(validation('Expected an empty object', validationDetails(parsed.error))));
     const identity = c.get('identity');
     const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
@@ -57,7 +58,8 @@ export const registerProjectRoutes = (app: Hono<{ Variables: { identity: Identit
     const text = await c.req.text();
     let body: unknown = {};
     try { body = text === '' ? {} : JSON.parse(text); } catch { return respond(c.req, err(validation('Invalid JSON'))); }
-    if (!emptyProjectInputSchema.safeParse(body).success) return respond(c.req, err(validation('Expected an empty object')));
+    const parsed = emptyProjectInputSchema.safeParse(body);
+    if (!parsed.success) return respond(c.req, err(validation('Expected an empty object', validationDetails(parsed.error))));
     const identity = c.get('identity');
     const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
@@ -72,7 +74,8 @@ export const registerProjectRoutes = (app: Hono<{ Variables: { identity: Identit
     const text = await c.req.text();
     let body: unknown = {};
     try { body = text === '' ? {} : JSON.parse(text); } catch { return respond(c.req, err(validation('Invalid JSON'))); }
-    if (!emptyProjectInputSchema.safeParse(body).success) return respond(c.req, err(validation('Expected an empty object')));
+    const parsed = emptyProjectInputSchema.safeParse(body);
+    if (!parsed.success) return respond(c.req, err(validation('Expected an empty object', validationDetails(parsed.error))));
     const identity = c.get('identity');
     const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
@@ -161,7 +164,8 @@ export const registerProjectRoutes = (app: Hono<{ Variables: { identity: Identit
     const text = await c.req.text();
     let body: unknown = {};
     try { body = text === '' ? {} : JSON.parse(text); } catch { return respond(c.req, err(validation('Invalid JSON'))); }
-    if (!emptyProjectInputSchema.safeParse(body).success) return respond(c.req, err(validation('Expected an empty object')));
+    const parsed = emptyProjectInputSchema.safeParse(body);
+    if (!parsed.success) return respond(c.req, err(validation('Expected an empty object', validationDetails(parsed.error))));
     const identity = c.get('identity');
     const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
@@ -176,7 +180,8 @@ export const registerProjectRoutes = (app: Hono<{ Variables: { identity: Identit
     const text = await c.req.text();
     let body: unknown = {};
     try { body = text === '' ? {} : JSON.parse(text); } catch { return respond(c.req, err(validation('Invalid JSON'))); }
-    if (!emptyProjectInputSchema.safeParse(body).success) return respond(c.req, err(validation('Expected an empty object')));
+    const parsed = emptyProjectInputSchema.safeParse(body);
+    if (!parsed.success) return respond(c.req, err(validation('Expected an empty object', validationDetails(parsed.error))));
     const identity = c.get('identity');
     const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);

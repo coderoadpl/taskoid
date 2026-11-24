@@ -506,12 +506,16 @@ program.command('audit').description('Workspace audit log')
   });
 
 const project = program.command('project');
-project.command('list').option('--include-archived').option('--cursor <cursor>').option('--limit <n>')
+project.command('list').option('--all', 'follow every page').option('--include-archived').option('--cursor <cursor>').option('--limit <n>')
   .action(async (options: unknown) => {
     const ctx = cliCtx();
     const raw = z.record(z.string(), z.unknown()).parse(options);
-    const input = parseArgs(projectsListQuerySchema, { ...raw, ...(raw['includeArchived'] ? { includeArchived: 'true' } : {}) }, ctx.json);
-    if (input) emit(await ctx.api.projects(input), ctx.json, (value) => JSON.stringify(value));
+    const { all, ...query } = raw;
+    const input = parseArgs(projectsListQuerySchema, { ...query, ...(query['includeArchived'] ? { includeArchived: 'true' } : {}) }, ctx.json);
+    if (input) {
+      const result = all === true ? await collectPages((cursor) => ctx.api.projects({ ...input, ...(cursor === undefined ? {} : { cursor }) })) : await ctx.api.projects(input);
+      emit(result, ctx.json, (value) => JSON.stringify(value));
+    }
   });
 project.command('show <id>').action(async (id: string) => {
   const ctx = cliCtx(); emit(await ctx.api.projectGet(id), ctx.json, (value) => JSON.stringify(value));
@@ -558,17 +562,21 @@ project.command('unarchive <id>').option('--dry-run')
   });
 
 const status = program.command('status');
-status.command('list').requiredOption('--project-id <id>').option('--include-archived').option('--cursor <cursor>').option('--limit <n>')
+status.command('list').option('--all', 'follow every page').requiredOption('--project-id <id>').option('--include-archived').option('--cursor <cursor>').option('--limit <n>')
   .action(async (options: unknown) => {
     const ctx = cliCtx();
     const raw = z.record(z.string(), z.unknown()).parse(options);
-    const input = parseArgs(projectChildrenQuerySchema, { ...raw, ...(raw['includeArchived'] ? { includeArchived: 'true' } : {}) }, ctx.json);
-    if (input) emit(await ctx.api.statuses(input), ctx.json, (value) => JSON.stringify(value));
+    const { all, ...query } = raw;
+    const input = parseArgs(projectChildrenQuerySchema, { ...query, ...(query['includeArchived'] ? { includeArchived: 'true' } : {}) }, ctx.json);
+    if (input) {
+      const result = all === true ? await collectPages((cursor) => ctx.api.statuses({ ...input, ...(cursor === undefined ? {} : { cursor }) })) : await ctx.api.statuses(input);
+      emit(result, ctx.json, (value) => JSON.stringify(value));
+    }
   });
 status.command('show <id>').action(async (id: string) => {
   const ctx = cliCtx(); emit(await ctx.api.statusGet(id), ctx.json, (value) => JSON.stringify(value));
 });
-status.command('add').option('--project-id <value>').option('--name <value>').option('--category <value>').option('--color <value>').option('--is-default').option('--archived').option('--dry-run')
+status.command('add').option('--project-id <value>').option('--name <value>').option('--category <value>').option('--color <value>').option('--is-default').option('--dry-run')
   .action(async (options: unknown) => {
     const ctx = cliCtx();
     const raw = z.record(z.string(), z.unknown()).parse(options);
@@ -576,7 +584,7 @@ status.command('add').option('--project-id <value>').option('--name <value>').op
     const input = parseArgs(statusCreateInputSchema, fields, ctx.json);
     if (input) emit(await ctx.api.statusCreate(input, dryRun === true), ctx.json, (value) => JSON.stringify(value));
   });
-status.command('update <id>').option('--name <value>').option('--color <value>').option('--before <value>').option('--after <value>').option('--is-default').option('--archived').option('--dry-run')
+status.command('update <id>').option('--name <value>').option('--color <value>').option('--before <value>').option('--after <value>').option('--is-default').option('--archived').option('--no-archived').option('--dry-run')
   .action(async (id: string, options: unknown) => {
     const ctx = cliCtx();
     const raw = z.record(z.string(), z.unknown()).parse(options);
@@ -594,12 +602,16 @@ status.command('delete <id>').option('--replacement-status-id <value>').option('
   });
 
 const section = program.command('section');
-section.command('list').requiredOption('--project-id <id>').option('--include-archived').option('--cursor <cursor>').option('--limit <n>')
+section.command('list').option('--all', 'follow every page').requiredOption('--project-id <id>').option('--include-archived').option('--cursor <cursor>').option('--limit <n>')
   .action(async (options: unknown) => {
     const ctx = cliCtx();
     const raw = z.record(z.string(), z.unknown()).parse(options);
-    const input = parseArgs(projectChildrenQuerySchema, { ...raw, ...(raw['includeArchived'] ? { includeArchived: 'true' } : {}) }, ctx.json);
-    if (input) emit(await ctx.api.sections(input), ctx.json, (value) => JSON.stringify(value));
+    const { all, ...query } = raw;
+    const input = parseArgs(projectChildrenQuerySchema, { ...query, ...(query['includeArchived'] ? { includeArchived: 'true' } : {}) }, ctx.json);
+    if (input) {
+      const result = all === true ? await collectPages((cursor) => ctx.api.sections({ ...input, ...(cursor === undefined ? {} : { cursor }) })) : await ctx.api.sections(input);
+      emit(result, ctx.json, (value) => JSON.stringify(value));
+    }
   });
 section.command('show <id>').action(async (id: string) => {
   const ctx = cliCtx(); emit(await ctx.api.sectionGet(id), ctx.json, (value) => JSON.stringify(value));

@@ -1460,3 +1460,16 @@ it('project CLI can clear its parent and icon explicitly', async () => {
   await run('project', 'update', catalogId, '--parent-id', 'none', '--icon', 'none');
   expect(h.api.projectUpdate).toHaveBeenCalledWith(catalogId, { parentId: null, icon: null }, false);
 });
+
+it.each([['project', 'projects'], ['status', 'statuses'], ['section', 'sections']] as const)('%s list --all follows cursors and emits one JSON envelope', async (command, method) => {
+  h.api[method].mockResolvedValueOnce(ok({ items: [{ id: 'first' }], nextCursor: 'next' })).mockResolvedValueOnce(ok({ items: [{ id: 'second' }], nextCursor: null }));
+  await run('--json', command, 'list', '--all', '--include-archived', '--limit', '1', ...(command === 'project' ? [] : ['--project-id', catalogId]));
+  expect(h.api[method]).toHaveBeenCalledTimes(2);
+  expect(h.api[method]).toHaveBeenNthCalledWith(2, { includeArchived: 'true', limit: 1, cursor: 'next', ...(command === 'project' ? {} : { projectId: catalogId }) });
+  expect(soleJson()).toEqual({ ok: true, data: { items: [{ id: 'first' }, { id: 'second' }], nextCursor: null } });
+});
+
+it.each([['--archived', true], ['--no-archived', false], [null, undefined]] as const)('status update preserves explicit archived flag %s', async (flag, archived) => {
+  await run('--json', 'status', 'update', statusId, '--name', 'Changed', ...(flag ? [flag] : []));
+  expect(h.api.statusUpdate).toHaveBeenCalledWith(statusId, { name: 'Changed', ...(archived === undefined ? {} : { archived }) }, false);
+});

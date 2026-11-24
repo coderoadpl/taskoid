@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { catalogNameSchema } from './catalog-validation.js';
 import { rankSchema, generateKeyBetween } from './rank.js';
 import { colorTokenSchema } from './project.js';
 import { appError, type AppError } from './errors.js';
@@ -6,7 +7,7 @@ import { err, ok, type Result } from './result.js';
 
 export const statusCategorySchema = z.enum(['backlog', 'unstarted', 'started', 'completed', 'cancelled']);
 export const statusSchema = z.object({
-  id: z.uuid(), tenantId: z.string(), projectId: z.uuid(), name: z.string().trim().min(1).max(40),
+  id: z.uuid(), tenantId: z.string(), projectId: z.uuid(), name: catalogNameSchema(40),
   category: statusCategorySchema, color: colorTokenSchema, rank: rankSchema, isDefault: z.boolean(),
   archivedAt: z.iso.datetime().nullable(), deletedAt: z.iso.datetime().nullable(),
   createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(), version: z.number().int().positive(),
