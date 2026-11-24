@@ -32,23 +32,21 @@ it('supports repeated inserts at either boundary and rejects invalid anchors', (
   for (const [a, b] of [['V', 'V'], ['z', 'V'], ['0', null], ['!', null], [null, '0']] as const) expect(() => generateKeyBetween(a, b)).toThrow();
 });
 
-it('integer growth bounds 10000 sequential appends and prepends on both new and migrated ranks', () => {
-  for (const seed of [generateKeyBetween(null, null), 'V', 'k', 's', 'w', 'y', 'z', 'zzzzV']) {
-    let first = seed;
-    let last = seed;
-    const failures: { iteration: number; first: string; last: string; lower: string; upper: string }[] = [];
-    for (let i = 0; i < 10000; i++) {
-      const lower = generateKeyBetween(null, first);
-      const upper = generateKeyBetween(last, null);
-      const validLower = rankSchema.safeParse(lower).success;
-      const validUpper = rankSchema.safeParse(upper).success;
-      if (!(lower < first && upper > last && validLower && validUpper)) failures.push({ iteration: i, first, last, lower, upper });
-      first = lower;
-      last = upper;
-    }
-    expect(failures, seed).toEqual([]);
-    expect(Math.max(first.length, last.length)).toBeLessThanOrEqual(seed === 'V0V' ? 6 : 35);
+it.each([generateKeyBetween(null, null), 'V', 'k', 's', 'w', 'y', 'z', 'zzzzV'])('integer growth bounds 10000 sequential appends and prepends from rank %s', (seed) => {
+  let first = seed;
+  let last = seed;
+  const failures: { iteration: number; first: string; last: string; lower: string; upper: string }[] = [];
+  for (let i = 0; i < 10000; i++) {
+    const lower = generateKeyBetween(null, first);
+    const upper = generateKeyBetween(last, null);
+    const validLower = rankSchema.safeParse(lower).success;
+    const validUpper = rankSchema.safeParse(upper).success;
+    if (!(lower < first && upper > last && validLower && validUpper)) failures.push({ iteration: i, first, last, lower, upper });
+    first = lower;
+    last = upper;
   }
+  expect(failures, seed).toEqual([]);
+  expect(Math.max(first.length, last.length)).toBeLessThanOrEqual(seed === 'V0V' ? 6 : 35);
 });
 
 it('keeps fractional insertion compatible with historical and extreme integer keys', () => {

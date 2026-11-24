@@ -33,11 +33,16 @@ describe('public id codec', () => {
     expect(decodePublicId(prefix, id)).toBe(uuid);
   });
 
-  it('round-trips 10,000 seeded UUIDs and preserves UUID byte order', () => {
-    const uuids = samples();
-    const ids = uuids.map((value) => encodePublicId('tsk', value));
-    expect(ids.map((id) => decodePublicId('tsk', id))).toEqual(uuids);
-    expect(ids.sort().map((id) => decodePublicId('tsk', id))).toEqual(uuids.sort());
+  const seeded = samples();
+
+  it.each([0, 1, 2, 3])('round-trips seeded UUID batch %i of 10,000', (batch) => {
+    const uuids = seeded.slice(batch * 2500, (batch + 1) * 2500);
+    expect(uuids.map((value) => decodePublicId('tsk', encodePublicId('tsk', value)))).toEqual(uuids);
+  });
+
+  it('preserves UUID byte order across 10,000 seeded UUIDs', () => {
+    const ids = [...seeded].sort().map((value) => encodePublicId('tsk', value));
+    expect([...ids].sort()).toEqual(ids);
   });
 
   it('pins the zero and maximum 128-bit values', () => {
