@@ -11,6 +11,7 @@ const actorIdSchema = z.string().regex(/^act_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25
 export const taskIdInputSchema = taskIdSchema.transform((id) => decodePublicId('tsk', id)).pipe(z.uuid());
 export const taskCreateInputSchema = newTaskSchema.extend({
   title: newTaskSchema.shape.title.meta({ description: 'Leading and trailing whitespace is trimmed before validating the 1–500 UTF-16 code-unit length required by v1 clients. JSON Schema length constraints describe the normalized value, not the raw input; supplementary characters consume two code units.', pattern: '\\S' }),
+  parentId: taskIdSchema.nullable().default(null),
   projectId: projectIdSchema.optional(), statusId: statusIdSchema.optional(), sectionId: sectionIdSchema.nullable().default(null),
   labelIds: z.array(labelIdSchema).max(100).refine((ids) => new Set(ids).size === ids.length, 'Duplicate labels').default([]), assigneeActorId: actorIdSchema.nullable().default(null),
 });
@@ -19,12 +20,29 @@ export const tasksFilterSchema = pageQueryInputSchema.extend({ projectId: projec
 export type TasksFilter = z.input<typeof tasksFilterSchema>;
 export const taskWireSchema = taskSchema.omit({ deletedAt: true }).extend({
   id: taskIdSchema, workspaceId: z.string().regex(/^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/), projectId: projectIdSchema, statusId: statusIdSchema,
-  sectionId: sectionIdSchema.nullable(), labelIds: z.array(labelIdSchema), assigneeActorId: actorIdSchema.nullable(), createdByActorId: actorIdSchema, updatedByActorId: actorIdSchema,
+  parentId: taskIdSchema.nullable(), sectionId: sectionIdSchema.nullable(), labelIds: z.array(labelIdSchema), assigneeActorId: actorIdSchema.nullable(), createdByActorId: actorIdSchema, updatedByActorId: actorIdSchema,
 });
 export const taskListItemSchema = taskWireSchema.omit({ description: true });
 export const taskToWire = (task: Task) => taskWireSchema.parse({ ...task,
-  id: encodePublicId('tsk', task.id), workspaceId: encodePublicId('wsp', task.workspaceId), projectId: encodePublicId('prj', task.projectId), statusId: encodePublicId('sts', task.statusId),
+  id: encodePublicId('tsk', task.id), parentId: task.parentId === null ? null : encodePublicId('tsk', task.parentId), workspaceId: encodePublicId('wsp', task.workspaceId), projectId: encodePublicId('prj', task.projectId), statusId: encodePublicId('sts', task.statusId),
   sectionId: task.sectionId === null ? null : encodePublicId('sec', task.sectionId), labelIds: task.labelIds.map((id) => encodePublicId('lbl', id)),
   assigneeActorId: task.assigneeActorId === null ? null : encodePublicId('act', task.assigneeActorId), createdByActorId: encodePublicId('act', task.createdByActorId), updatedByActorId: encodePublicId('act', task.updatedByActorId),
 });
 export const taskListItem = (task: Task) => taskListItemSchema.parse(taskToWire(task));
+
+export const taskPositionSchema = z.object({ before: taskIdSchema.optional(), after: taskIdSchema.optional() }).strict();
+export const taskUpdateInputSchema = taskCreateInputSchema.omit({ allowTerminal: true }).extend({
+  description: taskCreateInputSchema.shape.description.removeDefault(), priority: taskCreateInputSchema.shape.priority.removeDefault(),
+  parentId: taskCreateInputSchema.shape.parentId.removeDefault(), sectionId: taskCreateInputSchema.shape.sectionId.removeDefault(),
+  due: taskCreateInputSchema.shape.due.removeDefault(), deadline: taskCreateInputSchema.shape.deadline.removeDefault(), start: taskCreateInputSchema.shape.start.removeDefault(),
+  durationMinutes: taskCreateInputSchema.shape.durationMinutes.removeDefault(), estimate: taskCreateInputSchema.shape.estimate.removeDefault(),
+  blocked: taskCreateInputSchema.shape.blocked.removeDefault(), blockedReason: taskCreateInputSchema.shape.blockedReason.removeDefault(),
+  assigneeActorId: taskCreateInputSchema.shape.assigneeActorId.removeDefault(), externalRefs: taskCreateInputSchema.shape.externalRefs.removeDefault(),
+  labelIds: z.union([taskCreateInputSchema.shape.labelIds.removeDefault(), z.object({ add: z.array(labelIdSchema).max(100).optional(), remove: z.array(labelIdSchema).max(100).optional() }).strict()]),
+}).partial().extend({
+  position: taskPositionSchema.optional(), cascade: z.enum(['complete', 'cancel']).optional(),
+}).strict();
+export const taskIntentInputSchema = z.object({ statusId: statusIdSchema.optional(), cascade: z.enum(['complete', 'cancel']).optional() }).strict();
+export type TaskUpdateInput = z.input<typeof taskUpdateInputSchema>;
+export type TaskIntentInput = z.input<typeof taskIntentInputSchema>;
+export const ifMatchSchema = z.string().regex(/^"[1-9][0-9]*"$/).refine((v) => Number.isSafeInteger(Number(v.slice(1, -1))), 'Version must be a safe integer');

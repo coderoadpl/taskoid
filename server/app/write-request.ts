@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { writeHeadersSchema, writeQuerySchema } from '@taskoid/contract';
+import { ifMatchSchema, writeHeadersSchema, writeQuerySchema } from '@taskoid/contract';
 import { err, ok, validation } from '@taskoid/domain';
 import type { WriteRequest } from '#core/index.js';
 
@@ -19,6 +19,8 @@ export const parseWriteRequest = (
       return value === null ? [] : [[name, value]];
     }),
   ));
+  const ifMatch = ifMatchSchema.optional().safeParse(request.headers.get('If-Match') ?? undefined);
+  if (!ifMatch.success) return err(validation('Invalid If-Match validator'));
   const params = new URL(request.url).searchParams;
   const duplicateFields = [...new Set(params.keys())].filter((key) => params.getAll(key).length > 1);
   if (duplicateFields.length > 0) return err(validation('Repeated write query parameters', { duplicateFields }));
@@ -29,10 +31,10 @@ export const parseWriteRequest = (
   const json = z.json().safeParse(body);
   if (!headers.success || !json.success) return err(validation('Invalid write headers, query or body'));
   const value: WriteRequest = {
-    actorId: identity.actorId ?? null, requestId, source: headers.data['Taskoid-Source'] ?? 'api', host: headers.data['Taskoid-Host'] ?? null,
+    ifMatch: ifMatch.data, actorId: identity.actorId ?? null, requestId, source: headers.data['Taskoid-Source'] ?? 'api', host: headers.data['Taskoid-Host'] ?? null,
     sessionId: identity.sessionId, actorUserId: identity.userId, principal: `user:${identity.userId}`,
     idempotencyKey: headers.data['Idempotency-Key'] ?? null, dryRun: query.data.dryRun === 'true',
-    requestHash: createHash('sha256').update(`${request.method}\n${new URL(request.url).pathname}\n${canonical(json.data)}`).digest('hex'),
+    requestHash: createHash('sha256').update(`${request.method}\n${new URL(request.url).pathname}\n${canonical(json.data)}${ifMatch.data === undefined ? '' : '\n' + ifMatch.data}`).digest('hex'),
   };
   return ok(value);
 };

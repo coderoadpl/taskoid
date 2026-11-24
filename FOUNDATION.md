@@ -298,3 +298,10 @@ trigger. m1-06 uzupełnia także jego statusy (oraz statusy projektów tworzonyc
 bezpośrednio przez dotychczasowe narzędzia DB); nie naprawia usuniętego ani
 częściowego zestawu. Zwykłe API nie korzysta z tego fallbacku: dostarcza pełne
 sześć wierszy i sześć wpisów audytu w ChangeSet.
+
+- **Atomowe aktualizacje zadań (m1-08, D7/D15).** `scripts/smoke-cli.ts`
+  rozszerza dotychczasowy smoke o rodzica i podzadanie, odmowę ukończenia
+  z kodem 6, kaskadę ukończenia, reopen, ruch między sekcjami bez zmiany
+  statusu oraz stale If-Match z kodem 6. Dotychczasowe asercje pozostają;
+  żaden próg ani probe nie został osłabiony. Decyzje scope'u i mapowania
+  statusów są w ADR-0007, nagłówki wersji — w ADR-0015.

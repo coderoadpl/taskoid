@@ -32,6 +32,8 @@ export type CatalogRow = z.infer<typeof catalogRowSchema>;
 export const catalogSnapshotSchema = z.object({
   workspaceId: z.uuid().nullable().default(null), actors: z.array(z.object({ id: z.uuid(), disabledAt: z.string().nullable() })).default([]),
   lastTaskRanks: z.record(z.string(), z.string()).default({}), reservedTaskKeys: z.array(z.string()).default([]),
+  taskTree: z.array(taskSchema.pick({ id: true, parentId: true, projectId: true, tenantId: true, rank: true, deletedAt: true })).default([]),
+  externalRefOwners: z.array(z.object({ taskId: z.uuid(), source: z.string(), id: z.string() })).default([]),
   cascadeTasks: z.array(taskCascadeSchema).default([]),
   tasks: z.array(taskSchema).default([]), labels: z.array(labelSchema).default([]), refNumbers: z.record(z.string(), z.number().int().positive()).default({}),
   revision: z.number().int().nonnegative(), projects: z.array(projectSchema), statuses: z.array(statusSchema), sections: z.array(sectionSchema),
@@ -40,6 +42,8 @@ export type CatalogSnapshot = z.infer<typeof catalogSnapshotSchema>;
 type CatalogChild = Extract<CatalogRow, { kind: 'status' | 'section' }>;
 interface CatalogChildPage { after: { rank: string; id: string } | null; limit: number; includeArchived: boolean }
 interface CatalogSelection {
+  taskWrite?: { idOrRef: string; externalRefs: { source: string; id: string }[] };
+  taskTree?: boolean;
   reservedTaskKeys?: boolean;
   taskProjectId?: string;
   taskStatusId?: string;

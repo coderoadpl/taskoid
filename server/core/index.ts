@@ -24,3 +24,4 @@ export * from './usecases/sections.js';
 export * from './usecases/project-children.js';
 
 export * from './usecases/labels.js';
+export { writeTask } from './usecases/task-update.js';

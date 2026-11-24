@@ -78,6 +78,10 @@ const member = {
 };
 
 const happyApi: ApiClient = {
+  updateTask: async () => clientError(internal('unused')),
+  completeTask: async () => clientError(internal('unused')),
+  cancelTask: async () => clientError(internal('unused')),
+  reopenTask: async () => clientError(internal('unused')),
   getTask: async () => clientError(internal('unused')), listLabels: async () => clientError(internal('unused')), getLabel: async () => clientError(internal('unused')), addLabel: async () => clientError(internal('unused')), updateLabel: async () => clientError(internal('unused')), deleteLabel: async () => clientError(internal('unused')),
   projects: async () => clientError(internal('unused')),
   projectGet: async () => clientError(internal('unused')),
@@ -144,6 +148,10 @@ const happyApi: ApiClient = {
 const clientError = (error: AppError) => err({ ...error, ...toProblem(error, { instance: '/api/test', requestId: 'test-request' }) });
 
 const sadApi: ApiClient = {
+  updateTask: async () => clientError(internal('unused')),
+  completeTask: async () => clientError(internal('unused')),
+  cancelTask: async () => clientError(internal('unused')),
+  reopenTask: async () => clientError(internal('unused')),
   getTask: async () => clientError(internal('unused')), listLabels: async () => clientError(internal('unused')), getLabel: async () => clientError(internal('unused')), addLabel: async () => clientError(internal('unused')), updateLabel: async () => clientError(internal('unused')), deleteLabel: async () => clientError(internal('unused')),
   projects: async () => clientError(internal('unused')),
   projectGet: async () => clientError(internal('unused')),

@@ -343,13 +343,20 @@ describe('buildApp routes', () => {
     const labelId = fixture.publicId('lbl', fixture.state.labels[0]?.id);
     deps.catalog = fixture.deps.catalog;
     deps.ids = fixture.deps.ids;
+    if (['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen'].includes(name)) {
+      const project = fixture.state.projects[0];
+      const status = fixture.state.statuses.find((s) => s.category === (name === 'taskReopen' ? 'completed' : 'unstarted'));
+      if (!project || !status) throw new Error('Missing task catalog');
+      fixture.state.tasks.push(taskFixture({ projectId: project.id, statusId: status.id, statusCategory: status.category, tenantId: acme.id }));
+    }
     const catalogInputs: Record<string, unknown> = {
+      taskUpdate: { title: 'Updated' }, taskComplete: {}, taskCancel: {}, taskReopen: {},
       labelCreate: { name: 'New' }, labelUpdate: { name: 'Updated' }, labelDelete: {},
       projectCreate: { key: 'NEW', name: 'New' }, projectUpdate: { name: 'Updated' }, projectDelete: {}, projectArchive: {}, projectUnarchive: {},
       statusCreate: { projectId, name: 'New', category: 'started' }, statusUpdate: { name: 'Updated' }, statusDelete: {},
       sectionCreate: { projectId, name: 'New' }, sectionUpdate: { name: 'Updated' }, sectionDelete: {}, sectionArchive: {},
     };
-    const catalogId = name === 'taskGet' ? 'INB-1' : name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
+    const catalogId = name.startsWith('task') ? 'INB-1' : name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
     const document = buildOpenApiDocument(APP_VERSION);
     const operation = document.paths[route.path.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, '{$1}')]?.[route.method.toLowerCase()];
     expect(operation?.operationId).toBe(name);
@@ -374,7 +381,9 @@ describe('buildApp routes', () => {
         }
       }
       expect(validate({ unexpected: true })).toBe(false);
-      if (status >= 400) expect(response.headers.get('cache-control')).toBe('no-store');
+      if (status >= 400 || response.headers.has('etag')) expect(response.headers.get('cache-control')).toBe('no-store');
+      expect(response.headers.get('last-modified')).toBeNull();
+      expect(response.status).not.toBe(304);
     };
     const request = (app: ReturnType<typeof buildApp>, path: string, init: { method: string; headers: Record<string, string>; body?: string }, valid = true) => {
       const checks: boolean[] = [];

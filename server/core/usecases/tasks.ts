@@ -1,3 +1,4 @@
+import { validateTaskTree } from './task-tree.js';
 import {
   appError, decodePublicId, err, generateKeyBetween, newTaskSchema, ok, taskSchema, validation, validationDetails,
   type AppError, type Result,
@@ -51,7 +52,8 @@ export const planTask = (ctx: Ctx, input: unknown, snapshot: CatalogSnapshot, re
   const assigneeActorId = wire.assigneeActorId === null ? null : decodePublicId('act', wire.assigneeActorId);
   if (wire.assigneeActorId !== null && !snapshot.actors.some((a) => a.id === assigneeActorId && a.disabledAt === null)) return err(appError('not_found', 'Assignee not found'));
   if (['completed', 'cancelled'].includes(status.category) && !wire.allowTerminal) return err(validation('Creating in a terminal status requires allowTerminal: true'));
-  const domain = newTaskSchema.parse({ ...wire, projectId: project.id, statusId: status.id, sectionId, labelIds, assigneeActorId });
+  const parentId = wire.parentId === null ? null : decodePublicId('tsk', wire.parentId);
+  const domain = newTaskSchema.parse({ ...wire, parentId, projectId: project.id, statusId: status.id, sectionId, labelIds, assigneeActorId });
   const at = reads.at;
   const value = taskSchema.parse({ ...domain, id: reads.id, tenantId: scope.value, workspaceId: snapshot.workspaceId,
     ref: `${project.key}-${snapshot.refNumbers[project.id] ?? 1}`, statusCategory: status.category,
@@ -59,6 +61,8 @@ export const planTask = (ctx: Ctx, input: unknown, snapshot: CatalogSnapshot, re
     createdBy: ctx.identity.userId, createdByActorId: actor.id, updatedByActorId: actor.id, createdAt: at, updatedAt: at, deletedAt: null,
     completedAt: status.category === 'completed' ? at : null, cancelledAt: status.category === 'cancelled' ? at : null, version: 1,
   });
+  const tree = validateTaskTree([...snapshot.taskTree, value]);
+  if (!tree.ok) return tree;
   return ok(planCatalog(scope.value, [{ kind: 'task', value }], [], 'create', { ids: { nextId: () => reads.auditId } }));
 };
 export const addTask = async (ctx: Ctx, input: unknown, deps: TaskDeps, request: WriteRequest,
@@ -70,7 +74,7 @@ export const addTask = async (ctx: Ctx, input: unknown, deps: TaskDeps, request:
   const parsed = taskCreateInputSchema.safeParse(input);
   if (!parsed.success) return err(validation('Invalid task', validationDetails(parsed.error)));
   for (let attempt = 0; attempt < 32; attempt++) {
-    const snapshot = await deps.catalog.snapshot(scope.value, { taskCreate: {
+    const snapshot = await deps.catalog.snapshot(scope.value, { taskTree: parsed.data.parentId !== null, taskCreate: {
       projectId: parsed.data.projectId ? decodePublicId('prj', parsed.data.projectId) ?? undefined : undefined,
       labelIds: parsed.data.labelIds.map((id) => decodePublicId('lbl', id) ?? ''),
       assigneeActorId: parsed.data.assigneeActorId ? decodePublicId('act', parsed.data.assigneeActorId) : null,

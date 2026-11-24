@@ -78,6 +78,8 @@ const EXPECTED: Record<Capability, Record<Principal, boolean>> = {
   'label:read': { owner: true, admin: true, member: true, visitor: false },
   'label:write': { owner: true, admin: true, member: true, visitor: false },
   'task:read': { owner: true, admin: true, member: true, visitor: false },
+  'task:update': { owner: true, admin: true, member: true, visitor: false },
+  'task:complete': { owner: true, admin: true, member: true, visitor: false },
   'task:write': { owner: true, admin: true, member: true, visitor: false },
   'todo:write': { owner: true, admin: true, member: true, visitor: false },
   'card:read': { owner: true, admin: true, member: true, visitor: false },
