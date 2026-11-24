@@ -1,0 +1,20 @@
+{
+  "argv": [
+    "--json",
+    "workspace",
+    "show"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "name": "Acme Sp. z o.o.",
+      "timezone": "UTC",
+      "weekStart": 1,
+      "locale": "en",
+      "id": "<wsp#1>",
+      "slug": "acme",
+      "createdAt": "<timestamp>"
+    }
+  }
+}

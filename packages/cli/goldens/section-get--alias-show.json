@@ -1,0 +1,20 @@
+{
+  "argv": [
+    "--json",
+    "section",
+    "show",
+    "{{later}}"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "id": "<sec#2>",
+      "projectId": "<prj#2>",
+      "name": "Later",
+      "rank": "V1V",
+      "archivedAt": null,
+      "version": 1
+    }
+  }
+}

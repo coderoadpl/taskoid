@@ -1,0 +1,31 @@
+{
+  "argv": [
+    "--json",
+    "project",
+    "create",
+    "--key",
+    "bad key",
+    "--name",
+    "Bad"
+  ],
+  "exitCode": 2,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#validation",
+    "title": "validation",
+    "status": 400,
+    "detail": "Invalid CLI arguments",
+    "instance": "urn:taskoid:cli",
+    "ok": false,
+    "code": "validation",
+    "requestId": "<request-id>",
+    "retryable": false,
+    "details": {
+      "formErrors": [],
+      "fieldErrors": {
+        "key": [
+          "Invalid string: must match pattern /^[A-Z]{2,6}$/"
+        ]
+      }
+    }
+  }
+}

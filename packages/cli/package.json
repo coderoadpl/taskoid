@@ -14,7 +14,10 @@
     "@taskoid/contract": "workspace:*",
     "@taskoid/domain": "workspace:*",
     "commander": "^14.0.0",
-    "tsx": "^4.20.3",
     "zod": "^4.4.3"
-  }
+  },
+  "files": [
+    "bin",
+    "dist"
+  ]
 }

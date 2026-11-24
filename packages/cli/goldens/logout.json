@@ -1,0 +1,13 @@
+{
+  "argv": [
+    "--json",
+    "logout"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "loggedOut": true
+    }
+  }
+}

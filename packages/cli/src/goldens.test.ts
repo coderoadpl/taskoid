@@ -1,0 +1,98 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import type { Command } from 'commander';
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
+import { EXIT_CODE_BY_ERROR_CODE, problemSchema } from '@taskoid/contract';
+
+import { program } from './program.js';
+
+const goldensDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'goldens');
+const goldenSchema = z.object({ argv: z.array(z.string()).min(1), exitCode: z.number().int(), stdout: z.unknown() }).strict();
+const okEnvelopeSchema = z.object({ ok: z.literal(true), data: z.unknown(), idempotentReplayed: z.literal(true).optional() }).strict();
+
+const goldens = readdirSync(goldensDir).filter((file) => file.endsWith('.json')).sort().map((file) => ({
+  file,
+  ...goldenSchema.parse(JSON.parse(readFileSync(join(goldensDir, file), 'utf8'))),
+}));
+
+const takesValue = (command: Command, token: string): boolean => {
+  const flag = token.split('=')[0];
+  const option = command.options.find((candidate) => candidate.long === flag || candidate.short === flag);
+  return option !== undefined && (option.required || option.optional) && !token.includes('=');
+};
+
+interface Resolved {
+  path: string[];
+  tokens: { command: Command; used: string }[];
+}
+
+const resolve = (argv: readonly string[]): Resolved => {
+  let current: Command = program;
+  const resolved: Resolved = { path: [], tokens: [] };
+  for (let i = 0; i < argv.length && current.commands.length > 0; i += 1) {
+    const token = argv[i] ?? '';
+    if (token.startsWith('-')) {
+      if (takesValue(current, token) || takesValue(program, token)) i += 1;
+      continue;
+    }
+    const next = current.commands.find((command) => command.name() === token || command.aliases().includes(token));
+    if (next === undefined) break;
+    resolved.path.push(next.name());
+    resolved.tokens.push({ command: next, used: token });
+    current = next;
+  }
+  return resolved;
+};
+
+const leaves = (command: Command, prefix: string[] = []): string[][] =>
+  command.commands.flatMap((child) => child.commands.length === 0 ? [[...prefix, child.name()]] : leaves(child, [...prefix, child.name()]));
+
+const aliasesOf = (command: Command, prefix: string[] = []): string[] =>
+  command.commands.flatMap((child) => [
+    ...child.aliases().map((alias) => [...prefix, `${child.name()}|${alias}`].join(' ')),
+    ...aliasesOf(child, [...prefix, child.name()]),
+  ]);
+
+describe('CLI golden corpus (NFR-17)', () => {
+  it('every registered command and alias has at least one golden', () => {
+    const covered = new Set(goldens.map((golden) => resolve(golden.argv).path.join(' ')));
+    const missing = leaves(program).map((path) => path.join(' ')).filter((path) => !covered.has(path));
+    expect(missing, 'commands without a golden (add a scenario step, then pnpm run cli:goldens:update)').toEqual([]);
+
+    const usedAliases = new Set(goldens.flatMap((golden) => {
+      const { tokens } = resolve(golden.argv);
+      return tokens.flatMap((token, index) => token.used === token.command.name() ? [] : [
+        [...tokens.slice(0, index).map((previous) => previous.command.name()), `${token.command.name()}|${token.used}`].join(' '),
+      ]);
+    }));
+    expect(aliasesOf(program).filter((alias) => !usedAliases.has(alias)), 'aliases without a golden').toEqual([]);
+  });
+
+  it('every golden runs a real command in --json mode', () => {
+    for (const golden of goldens) {
+      expect(golden.argv, golden.file).toContain('--json');
+      expect(leaves(program).map((path) => path.join(' ')), golden.file).toContain(resolve(golden.argv).path.join(' '));
+    }
+  });
+
+  it('every golden exit code is the taxonomy code of its envelope', () => {
+    for (const golden of goldens) {
+      const success = okEnvelopeSchema.safeParse(golden.stdout);
+      if (success.success) {
+        expect(golden.exitCode, golden.file).toBe(0);
+        continue;
+      }
+      const problem = problemSchema.parse(golden.stdout);
+      expect(golden.exitCode, golden.file).toBe(EXIT_CODE_BY_ERROR_CODE[problem.code]);
+    }
+  });
+
+  it('the corpus covers exit codes 0, 2, 3, 4, 5 and 6', () => {
+    const exitCodes = new Set(goldens.map((golden) => golden.exitCode));
+    expect([0, 2, 3, 4, 5, 6].filter((code) => !exitCodes.has(code))).toEqual([]);
+  });
+});

@@ -1,0 +1,16 @@
+{
+  "argv": [
+    "--json",
+    "login-link",
+    "--email",
+    "demo@taskoid.test"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "requested": true,
+      "email": "demo@taskoid.test"
+    }
+  }
+}

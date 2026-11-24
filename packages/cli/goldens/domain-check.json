@@ -1,0 +1,26 @@
+{
+  "argv": [
+    "--json",
+    "domain",
+    "check",
+    "golden.example"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "domain": {
+        "id": "<uuid#9>",
+        "tenantId": "tenant-acme",
+        "domain": "golden.example",
+        "kind": "custom",
+        "verified": true
+      },
+      "check": {
+        "resolved": true,
+        "detail": "golden.example accepted (noop provisioner)"
+      },
+      "requiredDnsRecords": []
+    }
+  }
+}

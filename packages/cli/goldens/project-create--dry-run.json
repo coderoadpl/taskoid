@@ -1,0 +1,647 @@
+{
+  "argv": [
+    "--json",
+    "--dry-run",
+    "project",
+    "create",
+    "--key",
+    "TMP",
+    "--name",
+    "Temporary"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "dryRun": true,
+      "result": {
+        "key": "TMP",
+        "name": "Temporary",
+        "description": "",
+        "color": "gray",
+        "icon": null,
+        "sensitivity": "normal",
+        "parentId": null,
+        "estimateScheme": "count",
+        "id": "<prj#4>",
+        "isInbox": false,
+        "archivedAt": null,
+        "createdAt": "<timestamp>",
+        "updatedAt": "<timestamp>",
+        "version": 1
+      },
+      "changes": [
+        {
+          "field": "key",
+          "before": null,
+          "after": "TMP",
+          "entity": "project",
+          "id": "<prj#4>"
+        },
+        {
+          "field": "name",
+          "before": null,
+          "after": "Temporary",
+          "entity": "project",
+          "id": "<prj#4>"
+        },
+        {
+          "field": "description",
+          "before": null,
+          "after": "",
+          "entity": "project",
+          "id": "<prj#4>"
+        },
+        {
+          "field": "color",
+          "before": null,
+          "after": "gray",
+          "entity": "project",
+          "id": "<prj#4>"
+        },
+        {
+          "field": "icon",
+          "before": null,
+          "after": null,
+          "entity": "project",
+          "id": "<prj#4>"
+        },
+        {
+          "field": "sensitivity",
+          "before": null,
+          "after": "normal",
+          "entity": "project",
+          "id": "<prj#4>"
+        },
+        {
+          "field": "parentId",
+          "before": null,
+          "after": null,
+          "entity": "project",
+          "id": "<prj#4>"
+        },
+        {
+          "field": "estimateScheme",
+          "before": null,
+          "after": "count",
+          "entity": "project",
+          "id": "<prj#4>"
+        },
+        {
+          "field": "id",
+          "before": null,
+          "after": "<prj#4>",
+          "entity": "project",
+          "id": "<prj#4>"
+        },
+        {
+          "field": "isInbox",
+          "before": null,
+          "after": false,
+          "entity": "project",
+          "id": "<prj#4>"
+        },
+        {
+          "field": "archivedAt",
+          "before": null,
+          "after": null,
+          "entity": "project",
+          "id": "<prj#4>"
+        },
+        {
+          "field": "createdAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "project",
+          "id": "<prj#4>"
+        },
+        {
+          "field": "updatedAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "project",
+          "id": "<prj#4>"
+        },
+        {
+          "field": "version",
+          "before": null,
+          "after": 1,
+          "entity": "project",
+          "id": "<prj#4>"
+        },
+        {
+          "field": "deletedAt",
+          "before": null,
+          "after": null,
+          "entity": "project",
+          "id": "<prj#4>"
+        },
+        {
+          "field": "id",
+          "before": null,
+          "after": "<sts#1>",
+          "entity": "status",
+          "id": "<sts#1>"
+        },
+        {
+          "field": "projectId",
+          "before": null,
+          "after": "<prj#4>",
+          "entity": "status",
+          "id": "<sts#1>"
+        },
+        {
+          "field": "name",
+          "before": null,
+          "after": "Backlog",
+          "entity": "status",
+          "id": "<sts#1>"
+        },
+        {
+          "field": "category",
+          "before": null,
+          "after": "backlog",
+          "entity": "status",
+          "id": "<sts#1>"
+        },
+        {
+          "field": "color",
+          "before": null,
+          "after": "gray",
+          "entity": "status",
+          "id": "<sts#1>"
+        },
+        {
+          "field": "rank",
+          "before": null,
+          "after": "V0V",
+          "entity": "status",
+          "id": "<sts#1>"
+        },
+        {
+          "field": "isDefault",
+          "before": null,
+          "after": false,
+          "entity": "status",
+          "id": "<sts#1>"
+        },
+        {
+          "field": "archivedAt",
+          "before": null,
+          "after": null,
+          "entity": "status",
+          "id": "<sts#1>"
+        },
+        {
+          "field": "version",
+          "before": null,
+          "after": 1,
+          "entity": "status",
+          "id": "<sts#1>"
+        },
+        {
+          "field": "deletedAt",
+          "before": null,
+          "after": null,
+          "entity": "status",
+          "id": "<sts#1>"
+        },
+        {
+          "field": "createdAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "status",
+          "id": "<sts#1>"
+        },
+        {
+          "field": "updatedAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "status",
+          "id": "<sts#1>"
+        },
+        {
+          "field": "id",
+          "before": null,
+          "after": "<sts#2>",
+          "entity": "status",
+          "id": "<sts#2>"
+        },
+        {
+          "field": "projectId",
+          "before": null,
+          "after": "<prj#4>",
+          "entity": "status",
+          "id": "<sts#2>"
+        },
+        {
+          "field": "name",
+          "before": null,
+          "after": "Todo",
+          "entity": "status",
+          "id": "<sts#2>"
+        },
+        {
+          "field": "category",
+          "before": null,
+          "after": "unstarted",
+          "entity": "status",
+          "id": "<sts#2>"
+        },
+        {
+          "field": "color",
+          "before": null,
+          "after": "gray",
+          "entity": "status",
+          "id": "<sts#2>"
+        },
+        {
+          "field": "rank",
+          "before": null,
+          "after": "V1V",
+          "entity": "status",
+          "id": "<sts#2>"
+        },
+        {
+          "field": "isDefault",
+          "before": null,
+          "after": true,
+          "entity": "status",
+          "id": "<sts#2>"
+        },
+        {
+          "field": "archivedAt",
+          "before": null,
+          "after": null,
+          "entity": "status",
+          "id": "<sts#2>"
+        },
+        {
+          "field": "version",
+          "before": null,
+          "after": 1,
+          "entity": "status",
+          "id": "<sts#2>"
+        },
+        {
+          "field": "deletedAt",
+          "before": null,
+          "after": null,
+          "entity": "status",
+          "id": "<sts#2>"
+        },
+        {
+          "field": "createdAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "status",
+          "id": "<sts#2>"
+        },
+        {
+          "field": "updatedAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "status",
+          "id": "<sts#2>"
+        },
+        {
+          "field": "id",
+          "before": null,
+          "after": "<sts#3>",
+          "entity": "status",
+          "id": "<sts#3>"
+        },
+        {
+          "field": "projectId",
+          "before": null,
+          "after": "<prj#4>",
+          "entity": "status",
+          "id": "<sts#3>"
+        },
+        {
+          "field": "name",
+          "before": null,
+          "after": "In progress",
+          "entity": "status",
+          "id": "<sts#3>"
+        },
+        {
+          "field": "category",
+          "before": null,
+          "after": "started",
+          "entity": "status",
+          "id": "<sts#3>"
+        },
+        {
+          "field": "color",
+          "before": null,
+          "after": "gray",
+          "entity": "status",
+          "id": "<sts#3>"
+        },
+        {
+          "field": "rank",
+          "before": null,
+          "after": "V2V",
+          "entity": "status",
+          "id": "<sts#3>"
+        },
+        {
+          "field": "isDefault",
+          "before": null,
+          "after": false,
+          "entity": "status",
+          "id": "<sts#3>"
+        },
+        {
+          "field": "archivedAt",
+          "before": null,
+          "after": null,
+          "entity": "status",
+          "id": "<sts#3>"
+        },
+        {
+          "field": "version",
+          "before": null,
+          "after": 1,
+          "entity": "status",
+          "id": "<sts#3>"
+        },
+        {
+          "field": "deletedAt",
+          "before": null,
+          "after": null,
+          "entity": "status",
+          "id": "<sts#3>"
+        },
+        {
+          "field": "createdAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "status",
+          "id": "<sts#3>"
+        },
+        {
+          "field": "updatedAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "status",
+          "id": "<sts#3>"
+        },
+        {
+          "field": "id",
+          "before": null,
+          "after": "<sts#4>",
+          "entity": "status",
+          "id": "<sts#4>"
+        },
+        {
+          "field": "projectId",
+          "before": null,
+          "after": "<prj#4>",
+          "entity": "status",
+          "id": "<sts#4>"
+        },
+        {
+          "field": "name",
+          "before": null,
+          "after": "Review",
+          "entity": "status",
+          "id": "<sts#4>"
+        },
+        {
+          "field": "category",
+          "before": null,
+          "after": "started",
+          "entity": "status",
+          "id": "<sts#4>"
+        },
+        {
+          "field": "color",
+          "before": null,
+          "after": "gray",
+          "entity": "status",
+          "id": "<sts#4>"
+        },
+        {
+          "field": "rank",
+          "before": null,
+          "after": "V3V",
+          "entity": "status",
+          "id": "<sts#4>"
+        },
+        {
+          "field": "isDefault",
+          "before": null,
+          "after": false,
+          "entity": "status",
+          "id": "<sts#4>"
+        },
+        {
+          "field": "archivedAt",
+          "before": null,
+          "after": null,
+          "entity": "status",
+          "id": "<sts#4>"
+        },
+        {
+          "field": "version",
+          "before": null,
+          "after": 1,
+          "entity": "status",
+          "id": "<sts#4>"
+        },
+        {
+          "field": "deletedAt",
+          "before": null,
+          "after": null,
+          "entity": "status",
+          "id": "<sts#4>"
+        },
+        {
+          "field": "createdAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "status",
+          "id": "<sts#4>"
+        },
+        {
+          "field": "updatedAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "status",
+          "id": "<sts#4>"
+        },
+        {
+          "field": "id",
+          "before": null,
+          "after": "<sts#5>",
+          "entity": "status",
+          "id": "<sts#5>"
+        },
+        {
+          "field": "projectId",
+          "before": null,
+          "after": "<prj#4>",
+          "entity": "status",
+          "id": "<sts#5>"
+        },
+        {
+          "field": "name",
+          "before": null,
+          "after": "Done",
+          "entity": "status",
+          "id": "<sts#5>"
+        },
+        {
+          "field": "category",
+          "before": null,
+          "after": "completed",
+          "entity": "status",
+          "id": "<sts#5>"
+        },
+        {
+          "field": "color",
+          "before": null,
+          "after": "gray",
+          "entity": "status",
+          "id": "<sts#5>"
+        },
+        {
+          "field": "rank",
+          "before": null,
+          "after": "V4V",
+          "entity": "status",
+          "id": "<sts#5>"
+        },
+        {
+          "field": "isDefault",
+          "before": null,
+          "after": false,
+          "entity": "status",
+          "id": "<sts#5>"
+        },
+        {
+          "field": "archivedAt",
+          "before": null,
+          "after": null,
+          "entity": "status",
+          "id": "<sts#5>"
+        },
+        {
+          "field": "version",
+          "before": null,
+          "after": 1,
+          "entity": "status",
+          "id": "<sts#5>"
+        },
+        {
+          "field": "deletedAt",
+          "before": null,
+          "after": null,
+          "entity": "status",
+          "id": "<sts#5>"
+        },
+        {
+          "field": "createdAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "status",
+          "id": "<sts#5>"
+        },
+        {
+          "field": "updatedAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "status",
+          "id": "<sts#5>"
+        },
+        {
+          "field": "id",
+          "before": null,
+          "after": "<sts#6>",
+          "entity": "status",
+          "id": "<sts#6>"
+        },
+        {
+          "field": "projectId",
+          "before": null,
+          "after": "<prj#4>",
+          "entity": "status",
+          "id": "<sts#6>"
+        },
+        {
+          "field": "name",
+          "before": null,
+          "after": "Cancelled",
+          "entity": "status",
+          "id": "<sts#6>"
+        },
+        {
+          "field": "category",
+          "before": null,
+          "after": "cancelled",
+          "entity": "status",
+          "id": "<sts#6>"
+        },
+        {
+          "field": "color",
+          "before": null,
+          "after": "gray",
+          "entity": "status",
+          "id": "<sts#6>"
+        },
+        {
+          "field": "rank",
+          "before": null,
+          "after": "V5V",
+          "entity": "status",
+          "id": "<sts#6>"
+        },
+        {
+          "field": "isDefault",
+          "before": null,
+          "after": false,
+          "entity": "status",
+          "id": "<sts#6>"
+        },
+        {
+          "field": "archivedAt",
+          "before": null,
+          "after": null,
+          "entity": "status",
+          "id": "<sts#6>"
+        },
+        {
+          "field": "version",
+          "before": null,
+          "after": 1,
+          "entity": "status",
+          "id": "<sts#6>"
+        },
+        {
+          "field": "deletedAt",
+          "before": null,
+          "after": null,
+          "entity": "status",
+          "id": "<sts#6>"
+        },
+        {
+          "field": "createdAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "status",
+          "id": "<sts#6>"
+        },
+        {
+          "field": "updatedAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "status",
+          "id": "<sts#6>"
+        }
+      ],
+      "warnings": []
+    }
+  }
+}

@@ -1,0 +1,233 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { encodePublicId } from '@taskoid/domain';
+
+import { buildCliBundle } from '../../scripts/cli-binary.js';
+import { createGoldenNormalizer, listGoldens, readGolden, removeGolden, writeGolden, type GoldenRecord } from '../../scripts/cli-goldens.js';
+import { startSeededServer, type SeededServer } from '../../scripts/seeded-stack.js';
+import { run } from '../../scripts/smoke-cli.js';
+
+type Home = 'owner' | 'member' | 'anon';
+
+interface Step {
+  name: string;
+  home: Home;
+  argv: string[];
+  capture?: Record<string, string>;
+  before?: (vars: Map<string, string>, db: pg.Client) => Promise<void>;
+}
+
+const OWNER = ['--email', 'demo@taskoid.test', '--password', 'demo-taskoid-1234'];
+const MEMBER_EMAIL = 'golden-member@taskoid.test';
+const MISSING_PROJECT = 'prj_01j0000000e008000000000000';
+
+const bindMember = async (_vars: Map<string, string>, db: pg.Client): Promise<void> => {
+  await db.query(
+    `INSERT INTO members (id, tenant_id, user_id, email, display_name, created_at)
+     SELECT 'member-acme-golden', 'tenant-acme', id, email, name, '2026-01-01T00:00:00.000Z' FROM "user" WHERE email = $1`,
+    [MEMBER_EMAIL],
+  );
+};
+
+const latestTaskUpdate = async (vars: Map<string, string>, db: pg.Client): Promise<void> => {
+  const { rows } = await db.query<{ id: string }>("SELECT id FROM audit_events WHERE tenant_id = 'tenant-acme' AND action = 'task.update' ORDER BY seq DESC LIMIT 1");
+  const id = encodePublicId('aud', rows[0]?.id);
+  if (id === null) throw new Error('no task.update audit event to revert');
+  vars.set('lastEvent', id);
+};
+
+const writeBulkFile = async (vars: Map<string, string>): Promise<void> => {
+  const file = join(vars.get('workDir') ?? tmpdir(), 'bulk.json');
+  writeFileSync(file, JSON.stringify({ mode: 'atomic', ops: [
+    { clientItemId: 'a', op: 'create', input: { title: 'Bulk one', projectId: vars.get('web') } },
+    { clientItemId: 'b', op: 'create', input: { title: 'Bulk two', projectId: vars.get('web') } },
+  ] }));
+  vars.set('bulkFile', file);
+};
+
+const SCENARIO: Step[] = [
+  { name: 'version', home: 'anon', argv: ['--json', 'version'] },
+  { name: 'health', home: 'anon', argv: ['--json', 'health'] },
+  { name: 'task-list--unauthorized', home: 'anon', argv: ['--json', 'task', 'list'] },
+  { name: 'login--wrong-password', home: 'anon', argv: ['--json', 'login', '--email', 'demo@taskoid.test', '--password', 'not-the-password'] },
+  { name: 'login', home: 'owner', argv: ['--json', 'login', ...OWNER] },
+  { name: 'whoami', home: 'owner', argv: ['--json', 'whoami'] },
+  { name: 'me', home: 'owner', argv: ['--json', 'me'] },
+  { name: 'workspace-show', home: 'owner', argv: ['--json', 'workspace', 'show'] },
+  { name: 'workspace-update--dry-run', home: 'owner', argv: ['--json', '--dry-run', 'workspace', 'update', '--locale', 'pl'] },
+  { name: 'workspace-update', home: 'owner', argv: ['--json', 'workspace', 'update', '--timezone', 'Europe/Warsaw'] },
+  { name: 'project-list', home: 'owner', argv: ['--json', 'project', 'list'] },
+  { name: 'project-create', home: 'owner', argv: ['--json', 'project', 'create', '--key', 'WEB', '--name', 'Website'], capture: { web: 'data.id' } },
+  { name: 'project-create--alias-add', home: 'owner', argv: ['--json', 'project', 'add', '--key', 'OPS', '--name', 'Operations'], capture: { ops: 'data.id' } },
+  { name: 'project-create--dry-run', home: 'owner', argv: ['--json', '--dry-run', 'project', 'create', '--key', 'TMP', '--name', 'Temporary'] },
+  { name: 'project-create--validation', home: 'owner', argv: ['--json', 'project', 'create', '--key', 'bad key', '--name', 'Bad'] },
+  { name: 'project-get', home: 'owner', argv: ['--json', 'project', 'get', '{{web}}'] },
+  { name: 'project-get--alias-show', home: 'owner', argv: ['--json', 'project', 'show', '{{ops}}'] },
+  { name: 'project-get--not-found', home: 'owner', argv: ['--json', 'project', 'get', MISSING_PROJECT] },
+  { name: 'project-update', home: 'owner', argv: ['--json', 'project', 'update', '{{web}}', '--description', 'The public site'] },
+  { name: 'project-archive', home: 'owner', argv: ['--json', 'project', 'archive', '{{ops}}'] },
+  { name: 'project-unarchive', home: 'owner', argv: ['--json', 'project', 'unarchive', '{{ops}}'] },
+  { name: 'status-set-list', home: 'owner', argv: ['--json', 'status-set', 'list', '--project', 'WEB'] },
+  { name: 'status-set-list--alias-status', home: 'owner', argv: ['--json', 'status', 'list', '--project-id', '{{web}}'] },
+  { name: 'status-set-list--missing-project', home: 'owner', argv: ['--json', 'status-set', 'list'] },
+  { name: 'status-set-create', home: 'owner', argv: ['--json', 'status-set', 'create', '--project', 'WEB', '--name', 'QA', '--category', 'started'], capture: { qa: 'data.id' } },
+  { name: 'status-set-create--alias-add', home: 'owner', argv: ['--json', 'status-set', 'add', '--project', 'web', '--name', 'Parked', '--category', 'backlog'], capture: { parked: 'data.id' } },
+  { name: 'status-set-get', home: 'owner', argv: ['--json', 'status-set', 'get', '{{qa}}'] },
+  { name: 'status-set-get--alias-show', home: 'owner', argv: ['--json', 'status-set', 'show', '{{parked}}'] },
+  { name: 'status-set-update', home: 'owner', argv: ['--json', 'status-set', 'update', '{{qa}}', '--name', 'QA review'] },
+  { name: 'status-set-delete', home: 'owner', argv: ['--json', 'status-set', 'delete', '{{parked}}'] },
+  { name: 'section-list', home: 'owner', argv: ['--json', 'section', 'list', '--project', 'WEB'] },
+  { name: 'section-create', home: 'owner', argv: ['--json', 'section', 'create', '--project', 'WEB', '--name', 'Copy'], capture: { copy: 'data.id' } },
+  { name: 'section-create--alias-add', home: 'owner', argv: ['--json', 'section', 'add', '--project-id', '{{web}}', '--name', 'Later'], capture: { later: 'data.id' } },
+  { name: 'section-get', home: 'owner', argv: ['--json', 'section', 'get', '{{copy}}'] },
+  { name: 'section-get--alias-show', home: 'owner', argv: ['--json', 'section', 'show', '{{later}}'] },
+  { name: 'section-update', home: 'owner', argv: ['--json', 'section', 'update', '{{copy}}', '--name', 'Copywriting'] },
+  { name: 'section-archive', home: 'owner', argv: ['--json', 'section', 'archive', '{{later}}'] },
+  { name: 'section-delete', home: 'owner', argv: ['--json', 'section', 'delete', '{{later}}'] },
+  { name: 'label-list', home: 'owner', argv: ['--json', 'label', 'list'] },
+  { name: 'label-create', home: 'owner', argv: ['--json', 'label', 'create', 'Urgent', '--color', 'red'], capture: { urgent: 'data.id' } },
+  { name: 'label-create--alias-add', home: 'owner', argv: ['--json', 'label', 'add', 'Later'], capture: { someday: 'data.id' } },
+  { name: 'label-update', home: 'owner', argv: ['--json', 'label', 'update', '{{urgent}}', '--color', 'orange'] },
+  { name: 'label-rename', home: 'owner', argv: ['--json', 'label', 'rename', '{{someday}}', 'Someday'] },
+  { name: 'label-delete', home: 'owner', argv: ['--json', 'label', 'delete', '{{someday}}'] },
+  { name: 'label-restore', home: 'owner', argv: ['--json', 'label', 'restore', '{{someday}}'] },
+  { name: 'task-add', home: 'owner', argv: ['--json', 'task', 'add', 'Write', 'homepage', 'copy', '--project', 'WEB', '--priority', '2', '--due', '2026-12-01', '--label', '{{urgent}}'], capture: { task: 'data.task.id' } },
+  { name: 'task-add--dry-run', home: 'owner', argv: ['--json', '--dry-run', 'task', 'add', 'Preview only', '--project', 'WEB'] },
+  { name: 'task-add--subtask', home: 'owner', argv: ['--json', 'task', 'add', 'Draft the hero section', '--project', 'WEB', '--parent', '{{task}}'], capture: { subtask: 'data.task.id' } },
+  { name: 'task-list', home: 'owner', argv: ['--json', 'task', 'list', '--project', 'WEB'] },
+  { name: 'task-get', home: 'owner', argv: ['--json', 'task', 'get', 'WEB-1'] },
+  { name: 'task-get--alias-show', home: 'owner', argv: ['--json', 'task', 'show', '{{subtask}}'] },
+  { name: 'task-get--not-found', home: 'owner', argv: ['--json', 'task', 'get', 'WEB-999'] },
+  { name: 'task-move', home: 'owner', argv: ['--json', 'task', 'move', 'WEB-1', '--section', '{{copy}}'] },
+  { name: 'task-update--stale-if-match', home: 'owner', argv: ['--json', 'task', 'update', 'WEB-1', '--title', 'Lost update', '--if-match', '"1"'] },
+  { name: 'task-complete--open-subtasks', home: 'owner', argv: ['--json', 'task', 'complete', 'WEB-1'] },
+  { name: 'task-complete', home: 'owner', argv: ['--json', 'task', 'complete', '{{subtask}}'] },
+  { name: 'task-reopen', home: 'owner', argv: ['--json', 'task', 'reopen', '{{subtask}}'] },
+  { name: 'task-cancel', home: 'owner', argv: ['--json', 'task', 'cancel', '{{subtask}}'] },
+  { name: 'task-bulk', home: 'owner', argv: ['--json', 'task', 'bulk', '--file', '{{bulkFile}}'], before: writeBulkFile },
+  { name: 'task-delete', home: 'owner', argv: ['--json', 'task', 'delete', '{{subtask}}'] },
+  { name: 'trash-list', home: 'owner', argv: ['--json', 'trash', 'list'] },
+  { name: 'task-restore', home: 'owner', argv: ['--json', 'task', 'restore', '{{subtask}}'] },
+  { name: 'task-update', home: 'owner', argv: ['--json', 'task', 'update', 'WEB-1', '--title', 'Write the homepage copy', '--label-add', '{{someday}}'] },
+  { name: 'audit-list', home: 'owner', argv: ['--json', 'audit', 'list', '--limit', '3'] },
+  { name: 'audit-revert', home: 'owner', argv: ['--json', 'audit', 'revert', '{{lastEvent}}'], before: latestTaskUpdate },
+  { name: 'project-delete', home: 'owner', argv: ['--json', 'project', 'delete', '{{ops}}'] },
+  { name: 'project-restore', home: 'owner', argv: ['--json', 'project', 'restore', '{{ops}}'] },
+  { name: 'register', home: 'member', argv: ['--json', 'register', '--name', 'Golden Member', '--email', MEMBER_EMAIL, '--password', 'golden-member-1234'] },
+  { name: 'audit-list--forbidden', home: 'member', argv: ['--json', 'audit', 'list'], before: bindMember },
+  { name: 'tenant-list', home: 'owner', argv: ['--json', 'tenant', 'list'] },
+  { name: 'tenant-create', home: 'owner', argv: ['--json', 'tenant', 'create', 'Golden', 'Co', '--slug', 'golden-co'] },
+  { name: 'tenant-switch', home: 'owner', argv: ['--json', 'tenant', 'switch', 'acme'] },
+  { name: 'origin-list', home: 'owner', argv: ['--json', 'origin', 'list'] },
+  { name: 'origin-use', home: 'owner', argv: ['--json', 'origin', 'use', '{{origin}}'] },
+  { name: 'todo-list', home: 'owner', argv: ['--json', '--workspace', 'acme', 'todo', 'list'] },
+  { name: 'todo-add', home: 'owner', argv: ['--json', '--tenant', 'acme', 'todo', 'add', 'Buy', 'milk'] },
+  { name: 'card-list', home: 'owner', argv: ['--json', 'card', 'list'] },
+  { name: 'card-add', home: 'owner', argv: ['--json', 'card', 'add', 'Ship', 'it'], capture: { card: 'data.card.id' } },
+  { name: 'card-move', home: 'owner', argv: ['--json', 'card', 'move', '{{card}}', '--to', 'done'] },
+  { name: 'member-list', home: 'owner', argv: ['--json', 'member', 'list'] },
+  { name: 'member-ensure', home: 'owner', argv: ['--json', 'member', 'ensure', 'golden-customer@example.com', '--name', 'Golden Customer'], capture: { customer: 'data.member.id' } },
+  { name: 'member-update', home: 'owner', argv: ['--json', 'member', 'update', '{{customer}}', '--tag', 'vip'] },
+  { name: 'member-export', home: 'owner', argv: ['--json', 'member', 'export', '{{customer}}'] },
+  { name: 'member-remove', home: 'owner', argv: ['--json', 'member', 'remove', '{{customer}}'] },
+  { name: 'staff-list', home: 'owner', argv: ['--json', 'staff', 'list'] },
+  { name: 'staff-grant', home: 'owner', argv: ['--json', 'staff', 'grant', MEMBER_EMAIL] },
+  { name: 'staff-revoke', home: 'owner', argv: ['--json', 'staff', 'revoke', '--email', MEMBER_EMAIL] },
+  { name: 'domain-list', home: 'owner', argv: ['--json', 'domain', 'list'] },
+  { name: 'domain-add', home: 'owner', argv: ['--json', 'domain', 'add', 'golden.example'] },
+  { name: 'domain-check', home: 'owner', argv: ['--json', 'domain', 'check', 'golden.example'] },
+  { name: 'domain-remove', home: 'owner', argv: ['--json', 'domain', 'remove', 'golden.example'] },
+  { name: 'public-profile', home: 'anon', argv: ['--json', 'public', 'profile', 'acme'] },
+  { name: 'login-link', home: 'anon', argv: ['--json', 'login-link', '--email', 'demo@taskoid.test'] },
+  { name: 'account-request-password-reset', home: 'anon', argv: ['--json', 'account', 'request-password-reset', '--email', 'demo@taskoid.test'] },
+  { name: 'account-change-password', home: 'member', argv: ['--json', 'account', 'change-password', '--current-password', 'golden-member-1234', '--new-password', 'golden-member-5678'] },
+  { name: 'logout', home: 'member', argv: ['--json', 'logout'] },
+];
+
+const updating = process.env['TASKOID_CLI_GOLDENS'] === 'update';
+
+const pick = (value: unknown, path: string): string => {
+  let current = value;
+  for (const segment of path.split('.')) {
+    current = current !== null && typeof current === 'object' ? Object.entries(current).find(([key]) => key === segment)?.[1] : undefined;
+  }
+  if (typeof current !== 'string') throw new Error(`capture ${path} is not a string in ${JSON.stringify(value)}`);
+  return current;
+};
+
+const fill = (arg: string, vars: Map<string, string>): string => arg.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => {
+  const value = vars.get(name);
+  if (value === undefined) throw new Error(`no value captured for {{${name}}}`);
+  return value;
+});
+
+let server: SeededServer;
+let workDir: string;
+let bundle: string;
+
+beforeAll(async () => {
+  workDir = mkdtempSync(join(tmpdir(), 'taskoid-cli-goldens-'));
+  bundle = await buildCliBundle(join(workDir, 'taskoid.cjs'));
+  server = await startSeededServer('taskoid_cli_goldens', { AUTH_RATE_LIMIT: 'off', DOMAIN_PROVISIONER: 'noop' });
+}, 60_000);
+
+afterAll(async () => {
+  await server?.stop();
+  rmSync(workDir, { recursive: true, force: true });
+});
+
+describe('CLI golden corpus (NFR-17)', () => {
+  it('golden tests cover --json output and exit codes 0, 2, 3, 4, 5, 6', async () => {
+    const client = new pg.Client({ connectionString: server.databaseUrl });
+    await client.connect();
+    const vars = new Map<string, string>([['origin', server.baseUrl], ['workDir', workDir]]);
+    const homes = Object.fromEntries((['owner', 'member', 'anon'] as const).map((home) => {
+      const dir = join(workDir, home);
+      mkdirSync(dir);
+      return [home, dir];
+    }));
+    const normalize = createGoldenNormalizer(server.baseUrl);
+    const mismatches: string[] = [];
+    try {
+      for (const step of SCENARIO) {
+        await step.before?.(vars, client);
+        const argv = step.argv.map((arg) => fill(arg, vars));
+        const home = homes[step.home] ?? workDir;
+        const result = await run(process.execPath, [bundle, ...argv], {
+          HOME: home, TASKOID_ORIGIN: server.baseUrl, TASKOID_WORKSPACE: 'acme',
+          TASKOID_API_URL: undefined, TASKOID_TENANT: undefined,
+        }, home);
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(result.stdout);
+        } catch {
+          throw new Error(`${step.name}: stdout is not one JSON document (exit ${String(result.code)})\nstdout: ${result.stdout}\nstderr: ${result.stderr}`);
+        }
+        for (const [name, path] of Object.entries(step.capture ?? {})) vars.set(name, pick(parsed, path));
+        const actual: GoldenRecord = { argv: step.argv, exitCode: result.code, stdout: normalize(parsed) };
+        if (updating) {
+          writeGolden(step.name, actual);
+          continue;
+        }
+        const expected = readGolden(step.name);
+        if (expected === null) mismatches.push(`${step.name}: no golden (run pnpm run cli:goldens:update)`);
+        else if (JSON.stringify(expected) !== JSON.stringify(actual)) {
+          mismatches.push(`${step.name}:\n  expected ${JSON.stringify(expected)}\n  actual   ${JSON.stringify(actual)}`);
+        }
+      }
+    } finally {
+      await client.end();
+    }
+    const names = new Set(SCENARIO.map((step) => step.name));
+    const stale = listGoldens().filter((name) => !names.has(name));
+    if (updating) stale.forEach((name) => removeGolden(name));
+    else mismatches.push(...stale.map((name) => `${name}: golden without a scenario step`));
+    expect(mismatches).toEqual([]);
+    const exitCodes = new Set(listGoldens().map((name) => readGolden(name)?.exitCode));
+    for (const code of [0, 2, 3, 4, 5, 6]) expect(exitCodes, `exit code ${String(code)}`).toContain(code);
+  }, 300_000);
+});

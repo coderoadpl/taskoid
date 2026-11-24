@@ -1,0 +1,280 @@
+{
+  "argv": [
+    "--json",
+    "--dry-run",
+    "task",
+    "add",
+    "Preview only",
+    "--project",
+    "WEB"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "dryRun": true,
+      "result": {
+        "task": {
+          "title": "Preview only",
+          "description": "",
+          "parentId": null,
+          "projectId": "<prj#2>",
+          "statusId": "<sts#8>",
+          "sectionId": null,
+          "priority": 4,
+          "labelIds": [],
+          "due": null,
+          "deadline": null,
+          "start": null,
+          "durationMinutes": null,
+          "estimate": null,
+          "blocked": false,
+          "blockedReason": null,
+          "assigneeActorId": null,
+          "externalRefs": [],
+          "id": "<tsk#2>",
+          "tenantId": "tenant-acme",
+          "workspaceId": "<wsp#1>",
+          "ref": "WEB-2",
+          "statusCategory": "unstarted",
+          "rank": "V1V",
+          "createdBy": "<auth-id#1>",
+          "createdByActorId": "<act#1>",
+          "updatedByActorId": "<act#1>",
+          "createdAt": "<timestamp>",
+          "updatedAt": "<timestamp>",
+          "completedAt": null,
+          "cancelledAt": null,
+          "version": 1
+        }
+      },
+      "changes": [
+        {
+          "field": "title",
+          "before": null,
+          "after": "Preview only",
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "description",
+          "before": null,
+          "after": "",
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "parentId",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "projectId",
+          "before": null,
+          "after": "<prj#2>",
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "statusId",
+          "before": null,
+          "after": "<sts#8>",
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "sectionId",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "priority",
+          "before": null,
+          "after": 4,
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "labelIds",
+          "before": null,
+          "after": [],
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "due",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "deadline",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "start",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "durationMinutes",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "estimate",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "blocked",
+          "before": null,
+          "after": false,
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "blockedReason",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "assigneeActorId",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "externalRefs",
+          "before": null,
+          "after": [],
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "id",
+          "before": null,
+          "after": "<tsk#2>",
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "tenantId",
+          "before": null,
+          "after": "tenant-acme",
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "workspaceId",
+          "before": null,
+          "after": "<wsp#1>",
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "ref",
+          "before": null,
+          "after": "WEB-2",
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "statusCategory",
+          "before": null,
+          "after": "unstarted",
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "rank",
+          "before": null,
+          "after": "V1V",
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "createdBy",
+          "before": null,
+          "after": "<auth-id#1>",
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "createdByActorId",
+          "before": null,
+          "after": "<act#1>",
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "updatedByActorId",
+          "before": null,
+          "after": "<act#1>",
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "createdAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "updatedAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "completedAt",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "cancelledAt",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "version",
+          "before": null,
+          "after": 1,
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "deletedAt",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#2>"
+        }
+      ],
+      "warnings": []
+    }
+  }
+}

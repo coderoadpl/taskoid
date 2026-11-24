@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "--json",
+    "staff",
+    "revoke",
+    "--email",
+    "golden-member@taskoid.test"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "userId": "<auth-id#3>",
+      "revoked": 1
+    }
+  }
+}

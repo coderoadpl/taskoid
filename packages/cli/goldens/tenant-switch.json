@@ -1,0 +1,20 @@
+{
+  "argv": [
+    "--json",
+    "tenant",
+    "switch",
+    "acme"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "tenant": {
+        "id": "tenant-acme",
+        "slug": "acme",
+        "name": "Acme Sp. z o.o."
+      },
+      "staffRole": "owner"
+    }
+  }
+}

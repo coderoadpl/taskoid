@@ -1,0 +1,31 @@
+{
+  "argv": [
+    "--json",
+    "--workspace",
+    "acme",
+    "todo",
+    "list"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "todos": [
+        {
+          "id": "todo-walking-skeleton",
+          "tenantId": "tenant-acme",
+          "title": "Wdrożyć walking skeleton na produkcję",
+          "createdBy": "<auth-id#1>",
+          "createdAt": "<timestamp>"
+        },
+        {
+          "id": "todo-tenant-isolation",
+          "tenantId": "tenant-acme",
+          "title": "Sprawdzić izolację danych między tenantami",
+          "createdBy": "<auth-id#1>",
+          "createdAt": "<timestamp>"
+        }
+      ]
+    }
+  }
+}

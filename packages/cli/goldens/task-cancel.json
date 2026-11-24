@@ -1,0 +1,47 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "cancel",
+    "{{subtask}}"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "task": {
+        "title": "Draft the hero section",
+        "description": "",
+        "parentId": "<tsk#1>",
+        "projectId": "<prj#2>",
+        "statusId": "<sts#12>",
+        "sectionId": null,
+        "priority": 4,
+        "labelIds": [],
+        "due": null,
+        "deadline": null,
+        "start": null,
+        "durationMinutes": null,
+        "estimate": null,
+        "blocked": false,
+        "blockedReason": null,
+        "assigneeActorId": null,
+        "externalRefs": [],
+        "id": "<tsk#3>",
+        "tenantId": "tenant-acme",
+        "workspaceId": "<wsp#1>",
+        "ref": "WEB-2",
+        "statusCategory": "cancelled",
+        "rank": "V1V",
+        "createdBy": "<auth-id#1>",
+        "createdByActorId": "<act#1>",
+        "updatedByActorId": "<act#1>",
+        "createdAt": "<timestamp>",
+        "updatedAt": "<timestamp>",
+        "completedAt": null,
+        "cancelledAt": "<timestamp>",
+        "version": 4
+      }
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "argv": [
+    "--json",
+    "workspace",
+    "update",
+    "--timezone",
+    "Europe/Warsaw"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "name": "Acme Sp. z o.o.",
+      "timezone": "Europe/Warsaw",
+      "weekStart": 1,
+      "locale": "en",
+      "id": "<wsp#1>",
+      "slug": "acme",
+      "createdAt": "<timestamp>"
+    }
+  }
+}

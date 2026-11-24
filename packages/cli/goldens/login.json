@@ -1,0 +1,18 @@
+{
+  "argv": [
+    "--json",
+    "login",
+    "--email",
+    "demo@taskoid.test",
+    "--password",
+    "demo-taskoid-1234"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "token": "<token>",
+      "twoFactorRedirect": false
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "argv": [
+    "--json",
+    "card",
+    "list"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "cards": []
+    }
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "argv": [
+    "--json",
+    "me"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "user": {
+        "id": "<auth-id#1>"
+      },
+      "email": "demo@taskoid.test",
+      "name": "Demo User",
+      "emailVerified": true,
+      "actor": {
+        "id": "<act#1>",
+        "kind": "human",
+        "displayName": "Demo User"
+      },
+      "workspace": {
+        "name": "Acme Sp. z o.o.",
+        "timezone": "UTC",
+        "weekStart": 1,
+        "locale": "en",
+        "id": "<wsp#1>",
+        "slug": "acme"
+      },
+      "inboxProjectId": "<prj#1>",
+      "scopes": []
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "argv": [
+    "--json",
+    "staff",
+    "list"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "staff": [
+        {
+          "id": "admin-acme",
+          "userId": "<auth-id#1>",
+          "email": "demo@taskoid.test",
+          "name": "Demo User",
+          "role": "owner"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "--json",
+    "public",
+    "profile",
+    "acme"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "slug": "acme",
+      "displayName": "Acme Sp. z o.o.",
+      "contentVersion": "<content-version>"
+    }
+  }
+}

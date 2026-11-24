@@ -1,0 +1,24 @@
+{
+  "argv": [
+    "--json",
+    "label",
+    "update",
+    "{{urgent}}",
+    "--color",
+    "orange"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "name": "Urgent",
+      "color": "orange",
+      "id": "<lbl#1>",
+      "workspaceId": "<wsp#1>",
+      "rank": "V0V",
+      "createdAt": "<timestamp>",
+      "updatedAt": "<timestamp>",
+      "version": 2
+    }
+  }
+}

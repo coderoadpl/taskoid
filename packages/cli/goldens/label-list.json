@@ -1,0 +1,15 @@
+{
+  "argv": [
+    "--json",
+    "label",
+    "list"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "items": [],
+      "nextCursor": null
+    }
+  }
+}

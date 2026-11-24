@@ -1,0 +1,22 @@
+{
+  "argv": [
+    "--json",
+    "label",
+    "restore",
+    "{{someday}}"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "name": "Someday",
+      "color": "gray",
+      "id": "<lbl#2>",
+      "workspaceId": "<wsp#1>",
+      "rank": "V1V",
+      "createdAt": "<timestamp>",
+      "updatedAt": "<timestamp>",
+      "version": 4
+    }
+  }
+}

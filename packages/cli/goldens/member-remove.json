@@ -1,0 +1,18 @@
+{
+  "argv": [
+    "--json",
+    "member",
+    "remove",
+    "{{customer}}"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "memberId": "<uuid#7>",
+      "deleted": {
+        "members": 1
+      }
+    }
+  }
+}

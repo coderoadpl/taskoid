@@ -1,0 +1,14 @@
+{
+  "argv": [
+    "--json",
+    "version"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "name": "taskoid",
+      "version": "<version>"
+    }
+  }
+}

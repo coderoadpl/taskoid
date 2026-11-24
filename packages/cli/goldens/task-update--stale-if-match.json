@@ -1,0 +1,64 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "update",
+    "WEB-1",
+    "--title",
+    "Lost update",
+    "--if-match",
+    "\"1\""
+  ],
+  "exitCode": 6,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#precondition_failed",
+    "title": "precondition failed",
+    "status": 412,
+    "detail": "Task version has changed",
+    "instance": "/api/v1/tasks/WEB-1",
+    "ok": false,
+    "code": "precondition_failed",
+    "requestId": "<request-id>",
+    "retryable": false,
+    "details": {
+      "current": {
+        "title": "Write homepage copy",
+        "description": "",
+        "parentId": null,
+        "projectId": "<prj#2>",
+        "statusId": "<sts#8>",
+        "sectionId": "<sec#1>",
+        "priority": 2,
+        "labelIds": [
+          "<lbl#1>"
+        ],
+        "due": {
+          "kind": "date",
+          "date": "2026-12-01"
+        },
+        "deadline": null,
+        "start": null,
+        "durationMinutes": null,
+        "estimate": null,
+        "blocked": false,
+        "blockedReason": null,
+        "assigneeActorId": null,
+        "externalRefs": [],
+        "id": "<tsk#1>",
+        "tenantId": "tenant-acme",
+        "workspaceId": "<wsp#1>",
+        "ref": "WEB-1",
+        "statusCategory": "unstarted",
+        "rank": "V0V",
+        "createdBy": "<auth-id#1>",
+        "createdByActorId": "<act#1>",
+        "updatedByActorId": "<act#1>",
+        "createdAt": "<timestamp>",
+        "updatedAt": "<timestamp>",
+        "completedAt": null,
+        "cancelledAt": null,
+        "version": 2
+      }
+    }
+  }
+}

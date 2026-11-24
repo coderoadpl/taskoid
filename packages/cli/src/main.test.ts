@@ -77,6 +77,7 @@ interface FakeApi {
   updateLabel: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   deleteLabel: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   bulkTasks: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  revertAudit: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   projects: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   projectGet: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   projectCreate: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
@@ -166,6 +167,7 @@ const h = vi.hoisted(
       updateLabel: vi.fn(),
       deleteLabel: vi.fn(),
       bulkTasks: vi.fn(),
+      revertAudit: vi.fn(),
       projects: vi.fn(),
       projectGet: vi.fn(),
       projectCreate: vi.fn(),
@@ -350,6 +352,7 @@ beforeEach(() => {
   h.api.updateLabel.mockReset().mockResolvedValue(ok({ id: 'label-item' }));
   h.api.deleteLabel.mockReset().mockResolvedValue(ok({ id: 'label-item' }));
   h.api.bulkTasks.mockReset().mockResolvedValue(ok({ mode: 'atomic', results: [] }));
+  h.api.revertAudit.mockReset().mockResolvedValue(ok({ dryRun: true, result: {}, changes: [], warnings: [] }));
   h.api.projects.mockReset().mockResolvedValue(ok({ items: [catalogItem], nextCursor: null }));
   h.api.projectGet.mockReset().mockResolvedValue(ok(catalogItem));
   h.api.projectCreate.mockReset().mockResolvedValue(ok(catalogItem));
@@ -1647,4 +1650,114 @@ it.each(['update', 'move', 'complete', 'cancel', 'reopen'])('forwards task %s pr
   await run('task', verb, 'INB-1', ...(verb === 'update' || verb === 'move' ? ['--title', 'Preview'] : []), '--dry-run', '--if-match', '"1"', '--json');
   expect(h.api[method]).toHaveBeenCalledWith('INB-1', expect.any(Object), '"1"', undefined, true);
   expect(JSON.parse(logSpy.mock.calls.map((args) => args[0]).join('\n'))).toMatchObject({ ok: true });
+});
+
+describe('PRD §24.6 global flags', () => {
+  it('--origin and --workspace select the origin profile and workspace header, beating their aliases', async () => {
+    h.config = {
+      version: 2,
+      currentOrigin: 'http://localhost:46317',
+      profiles: { 'https://origin.test': { token: 'origin-token', tenant: null } },
+    };
+    await run('--origin', 'https://origin.test', '--api-url', 'https://alias.test', '--workspace', 'acme', '--tenant', 'globex', 'health');
+    expect(h.apiOptions?.baseUrl).toBe('https://origin.test');
+    expect(h.apiOptions?.headers?.()).toMatchObject({ authorization: 'Bearer origin-token', 'x-tenant': 'acme' });
+  });
+
+  it('TASKOID_ORIGIN and TASKOID_WORKSPACE win over the older env names', async () => {
+    process.env['TASKOID_ORIGIN'] = 'https://origin-env.test';
+    process.env['TASKOID_API_URL'] = 'https://api-url-env.test';
+    process.env['TASKOID_WORKSPACE'] = 'acme';
+    process.env['TASKOID_TENANT'] = 'globex';
+    try {
+      await run('health');
+      expect(h.apiOptions?.baseUrl).toBe('https://origin-env.test');
+      expect(h.apiOptions?.headers?.()).toMatchObject({ 'x-tenant': 'acme' });
+    } finally {
+      delete process.env['TASKOID_ORIGIN'];
+      delete process.env['TASKOID_WORKSPACE'];
+    }
+  });
+
+  it('rejects a non-URL --origin and a non-slug --workspace with exit 2', async () => {
+    await run('--json', '--origin', 'nope', 'health');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
+    expect(process.exitCode).toBe(2);
+    logSpy.mockClear();
+    await run('--json', '--workspace', 'Not A Slug', 'health');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
+    expect(h.api.health).not.toHaveBeenCalled();
+  });
+
+  it('--quiet silences human success output but never errors or --json', async () => {
+    await run('--quiet', 'health');
+    expect(logSpy).not.toHaveBeenCalled();
+    await run('--quiet', '--json', 'health');
+    expect(logSpy).toHaveBeenCalledOnce();
+    h.api.health.mockResolvedValue(err(appError('unavailable', 'down')));
+    await run('--quiet', 'health');
+    expect(errorSpy).toHaveBeenCalledWith('error(unavailable): down');
+    expect(process.exitCode).toBe(8);
+  });
+
+  it('a global --dry-run before the command reaches every write it supports', async () => {
+    h.api.createTask.mockResolvedValue(ok({ dryRun: true, result: { task: { ref: 'INB-1' } }, changes: [{}], warnings: ['heads up'] }));
+    await run('--dry-run', 'task', 'add', 'Preview');
+    expect(h.api.createTask).toHaveBeenCalledWith(expect.objectContaining({ title: 'Preview' }), true);
+    expect(logSpy).toHaveBeenCalledWith('dry run: 1 change(s) planned, nothing applied\nwarning: heads up');
+    h.api.updateWorkspace.mockResolvedValue(ok({ dryRun: true }));
+    await run('--dry-run', 'workspace', 'update', '--locale', 'pl');
+    expect(h.api.updateWorkspace).toHaveBeenCalledWith({ locale: 'pl' }, true);
+    await run('--dry-run', 'project', 'create', '--key', 'ONE', '--name', 'One');
+    expect(h.api.projectCreate).toHaveBeenCalledWith(expect.objectContaining({ key: 'ONE', name: 'One' }), true);
+    await run('project', 'delete', catalogId, '--dry-run');
+    expect(h.api.projectDelete).toHaveBeenCalledWith(catalogId, {}, true);
+    await run('audit', 'revert', 'aud_01kc000000e008000000000001', '--dry-run');
+    expect(h.api.revertAudit).toHaveBeenCalledWith('aud_01kc000000e008000000000001', true);
+  });
+});
+
+describe('status-set and section project scope', () => {
+  it('resolves --project by key and keeps --project-id as an alias', async () => {
+    h.api.projects.mockResolvedValue(ok({ items: [{ id: catalogId, key: 'WEB' }], nextCursor: null }));
+    await run('status-set', 'list', '--project', 'web');
+    expect(h.api.statuses).toHaveBeenCalledWith({ projectId: catalogId });
+    await run('section', 'create', '--project-id', catalogId, '--name', 'Copy');
+    expect(h.api.sectionCreate).toHaveBeenCalledWith({ projectId: catalogId, name: 'Copy' }, false);
+    await run('status', 'add', '--project', 'WEB', '--name', 'QA', '--category', 'started');
+    expect(h.api.statusCreate).toHaveBeenCalledWith(expect.objectContaining({ projectId: catalogId, name: 'QA', category: 'started' }), false);
+  });
+
+  it('answers validation (exit 2) for a missing or unknown project before listing', async () => {
+    await run('--json', 'section', 'list');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: '--project <KEY|prj_> is required' });
+    expect(process.exitCode).toBe(2);
+    logSpy.mockClear();
+    h.api.projects.mockResolvedValue(ok({ items: [], nextCursor: null }));
+    await run('--json', 'status-set', 'create', '--project', 'NOPE', '--name', 'QA');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
+    expect(h.api.statusCreate).not.toHaveBeenCalled();
+  });
+
+  it('prints one line per row and a more hint for further pages', async () => {
+    h.api.statuses.mockResolvedValue(ok({ items: [{ id: statusId, name: 'Todo', category: 'unstarted' }], nextCursor: 'next' }));
+    await run('status-set', 'list', '--project', catalogId);
+    expect(logSpy).toHaveBeenCalledWith(`Todo\tunstarted\t(${statusId})\nmore: taskoid status-set list --project ${catalogId} --cursor next`);
+    h.api.sections.mockResolvedValue(ok({ items: [], nextCursor: null }));
+    await run('section', 'list', '--project', catalogId);
+    expect(logSpy).toHaveBeenCalledWith('no sections');
+  });
+});
+
+describe('label update and aliases', () => {
+  it('label update sends name and color; label create is also label add', async () => {
+    const labelId = 'lbl_01kc000000e008000000000001';
+    h.api.updateLabel.mockResolvedValue(ok({ id: labelId, name: 'Hot' }));
+    await run('label', 'update', labelId, '--name', 'Hot', '--color', 'red');
+    expect(h.api.updateLabel).toHaveBeenCalledWith(labelId, { name: 'Hot', color: 'red' }, false);
+    expect(logSpy).toHaveBeenCalledWith(`updated: Hot\t(${labelId})`);
+    h.api.addLabel.mockResolvedValue(ok({ id: labelId, name: 'Hot' }));
+    await run('label', 'create', 'Hot');
+    expect(h.api.addLabel).toHaveBeenCalledWith(expect.objectContaining({ name: 'Hot' }), false);
+  });
 });

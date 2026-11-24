@@ -1,0 +1,23 @@
+{
+  "argv": [
+    "--json",
+    "section",
+    "create",
+    "--project",
+    "WEB",
+    "--name",
+    "Copy"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "id": "<sec#1>",
+      "projectId": "<prj#2>",
+      "name": "Copy",
+      "rank": "V0V",
+      "archivedAt": null,
+      "version": 1
+    }
+  }
+}

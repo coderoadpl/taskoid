@@ -1,0 +1,22 @@
+{
+  "argv": [
+    "--json",
+    "tenant",
+    "create",
+    "Golden",
+    "Co",
+    "--slug",
+    "golden-co"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "tenant": {
+        "id": "<uuid#4>",
+        "slug": "golden-co",
+        "name": "Golden Co"
+      }
+    }
+  }
+}
