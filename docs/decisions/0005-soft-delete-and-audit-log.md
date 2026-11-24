@@ -144,7 +144,21 @@ Cofnąć może autor zdarzenia albo właściciel workspace (`audit:revert`).
 Statusy i sekcje usunięte twardo wracają z wartości zapisanych w audycie,
 które mają precyzję milisekund (`to_char … MS`); po przywróceniu znaczniki
 czasu tracą mikrosekundy. Wersja przywróconego wiersza to wersja usunięcia
-plus jeden, więc nigdy nie powtarza wersji, którą klient mógł widzieć.
+plus jeden, więc nigdy nie powtarza wersji, którą klient mógł widzieć: revert
+twardego usunięcia przechodzi tylko wtedy, gdy to zdarzenie jest ostatnim
+zdarzeniem audytu tego wiersza (`AuditRepository.latestFor`).
+
+Revert pól zadania sprawdza te same niezmienniki co zwykła edycja: projekt,
+status i sekcja muszą żyć i nie być zarchiwizowane, przywracany wykonawca musi
+być aktywny, ref zewnętrzny nie może należeć do innego zadania, a zamknięcie
+rodzica z otwartymi podzadaniami jest odrzucane. Revert przeniesienia między
+projektami przenosi z powrotem całe poddrzewo (podzadania dostają nowe refy).
+Zdarzenie z bulka, które łączy zmianę pól z usunięciem, przywraca zadanie i
+jego wartości `before`. Revert utworzenia projektu odmawia, gdy projekt ma żywe
+podprojekty; revert zmiany `sensitivity` wymaga sesji człowieka; agent nie
+usunie statusu revertem jego utworzenia (`proposal_required`). Powtórzenie z
+tym samym `Idempotency-Key` odtwarza zapisaną odpowiedź także po upływie
+siedmiu dni od zdarzenia.
 
 Purge (ADR-0011) usuwa twardo zadania, etykiety i projekty z kosza starsze
 niż 30 dni; zdarzenia audytu zostają. Rodzic, którego młodsze dziecko jest
@@ -163,4 +177,11 @@ podprojekty spoza purge.
 - Revert usunięcia zadania przywraca całą grupę usunięcia (to, czego potrzebuje
   toast „Cofnij”), a revert jego utworzenia usuwa też żywe podzadania.
   Cofnięcie: „cofnij revert grupy usunięcia”.
+- Zadanie w koszu zachowuje swoje refy zewnętrzne (indeks `task_external_refs`
+  dalej wskazuje na nie); `POST /tasks` i bulk `create` z takim refem zwracają
+  409 `conflict` z `reason: "external_ref_trashed"` zamiast tworzyć duplikat,
+  a purge zwalnia ref razem z wierszem. Cofnięcie: „cofnij rezerwację refów zewnętrznych w koszu”.
+- Purge blokuje wiersz workspace i podbija `catalog_version` w tej samej
+  instrukcji, więc przywrócenie zaplanowane przed purge ponawia się zamiast
+  odtwarzać usunięty wiersz. Cofnięcie: „cofnij blokadę workspace w purge”.
 

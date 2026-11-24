@@ -106,7 +106,8 @@ bajtów. Cofnięcie: „cofnij zgodność starszych odpowiedzi katalogu”.
 `DELETE /api/v1/tasks/{id}` i `POST /api/v1/tasks/{id}/restore` honorują
 `If-Match` i zwracają ETag zapisanej wersji (usunięcie i przywrócenie
 podbijają wersję). Probe rejestrowy i kontrakt OpenAPI obejmują obie trasy;
-`POST /api/v1/tasks/bulk` nie niesie ETag (operacje mają własne `ifMatch`),
+`POST /api/v1/tasks/bulk` nie niesie ETag ani nagłówka `If-Match` (operacje mają
+własne `ifMatch`; nagłówek na bulku to 400 `validation`),
 a `POST /api/v1/audit/{id}/revert` zwraca encję bez ETag, bo jej typ zależy
 od zdarzenia.
 
