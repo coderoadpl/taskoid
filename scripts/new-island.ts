@@ -248,7 +248,7 @@ deliberately absent (see the machine note at the end). Work top to bottom:
    web composition (features/${n.singularKebab}/index.web.ts), which passes
    \`actions.${n.singularCamel}\` into \`create${n.singularPascal}Core\`. Either reuse
    an EXISTING resource query (edit index.web.ts to \`list: actions.todos\`), or
-   scaffold a new resource (\`pnpm run new:resource -- <name>\`), wire its checklist,
+   scaffold a new resource (\`pnpm run new:resource -- <name> --prefix <registered-prefix>\`), wire its checklist,
    and bind it here:
    web/src/api.ts
      1a. anchor:  todosQuery,        (the '@taskoid/client' import)
@@ -301,7 +301,7 @@ const sharedWiringSteps = (n: ResourceNames): string => `
    web composition (features/${n.singularKebab}/index.web.ts), which passes
    \`actions.${n.singularCamel}\` into \`create${n.singularPascal}Core\`. Reuse an
    EXISTING resource query (edit index.web.ts to \`list: actions.todos\`), or
-   scaffold a new resource (\`pnpm run new:resource -- <name>\`), wire its checklist,
+   scaffold a new resource (\`pnpm run new:resource -- <name> --prefix <registered-prefix>\`), wire its checklist,
    and bind it:
    web/src/api.ts
      1a. anchor:  todosQuery,        (the '@taskoid/client' import)

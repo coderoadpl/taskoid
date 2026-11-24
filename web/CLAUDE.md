@@ -27,7 +27,7 @@ Apache packages, so the license boundary stays the package boundary.
   selectors out); UI is presentational; the client is constructed only in
   `src/api.ts` (see [architecture §Frontend](../docs/foundation/architecture.md#frontend-appsweb)).
 - Adding a resource walks the 12-step chain; start with
-  `pnpm run new:resource -- <singular-name>` and finish every checklist item
+  `pnpm run new:resource -- <singular-name> --prefix <registered-prefix>` and finish every checklist item
   (missing CLI command / web route / server route still typecheck — the
   checklist, not the compiler, guarantees they are wired).
 - New islands start with `pnpm run new:island -- <name>`.
