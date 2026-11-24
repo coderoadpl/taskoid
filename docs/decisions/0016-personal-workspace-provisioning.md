@@ -43,6 +43,9 @@ Amends: [foundation architecture — Identity and multi-tenancy](../foundation/a
    idempotencji zapobiegają powieleniu osobistego workspace'a. Plan zapisuje też
    zweryfikowaną subdomenę pod skonfigurowanym `APP_BASE_DOMAIN`, aby Caddy
    wydało certyfikat tylko dla rzeczywiście utworzonego workspace'a.
+   Zarządzana subdomena nie trafia do listy domen własnych; endpointy usuwania
+   i weryfikacji domen odrzucają jej modyfikację. Właściciel nie może w ten
+   sposób odłączyć workspace'a od wydawania certyfikatów.
 5. Każdy workspace tworzony przez aplikację otrzymuje Inbox (`INB`). Indeks
    częściowy wyklucza drugi żywy Inbox; CHECK i trigger zabraniają archiwizacji,
    usunięcia, odłączenia i przeniesienia istniejącego Inboxa. Usunięcie całego

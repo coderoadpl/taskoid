@@ -4,6 +4,7 @@ import {
   domainCheckInputSchema,
   domainRemoveInputSchema,
   err,
+  forbidden,
   notFound,
   ok,
   validation,
@@ -63,7 +64,7 @@ export const listDomains = async (
 ): Promise<Result<TenantDomain[], AppError>> => {
   const scope = authorizeTenant(ctx, 'domain:read');
   if (!scope.ok) return scope;
-  return ok(await deps.tenantDomains.listByTenant(scope.value));
+  return ok((await deps.tenantDomains.listByTenant(scope.value)).filter((domain) => domain.kind === 'custom'));
 };
 
 /**
@@ -120,6 +121,8 @@ export const checkDomain = async (
   const existing = await deps.tenantDomains.findByTenantAndDomain(scope.value, domain);
   if (!existing) return err(notFound(`No domain "${domain}" attached to this tenant`));
 
+  if (existing.kind !== 'custom') return err(forbidden('Managed subdomains cannot be changed'));
+
   const check = await deps.domainPort.check(domain);
   const updated = await deps.tenantDomains.setVerified(scope.value, domain, check.resolved);
   return ok({
@@ -145,6 +148,10 @@ export const removeDomain = async (
   const parsed = domainRemoveInputSchema.safeParse(input);
   if (!parsed.success) return err(validation('Invalid domain', parsed.error.flatten()));
   const { domain } = parsed.data;
+
+  const existing = await deps.tenantDomains.findByTenantAndDomain(scope.value, domain);
+  if (!existing) return err(notFound(`No domain "${domain}" attached to this tenant`));
+  if (existing.kind !== 'custom') return err(forbidden('Managed subdomains cannot be changed'));
 
   const removed = await deps.tenantDomains.removeByTenantAndDomain(scope.value, domain);
   if (removed === 0) return err(notFound(`No domain "${domain}" attached to this tenant`));

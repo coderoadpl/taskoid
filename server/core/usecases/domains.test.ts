@@ -199,7 +199,29 @@ describe('checkDomain', () => {
   });
 });
 
+describe('managed subdomains', () => {
+  it('hides managed hosts from the custom-domain roster and rejects check and removal before provisioning', async () => {
+    const managed = seededDomain({ domain: 'acme.apps.example.com', kind: 'subdomain', verified: true });
+    const custom = seededDomain();
+    const { deps, store, removed } = fakes([managed, custom]);
+    deps.domainPort.check = async () => { throw new Error('Managed host must not be rechecked'); };
+    const ctx = { identity: owner, tenantCreationMode: 'open' as const };
+    expect(await listDomains(ctx, deps)).toEqual({ ok: true, value: [custom] });
+    for (const operation of [checkDomain, removeDomain]) {
+      expect(await operation(ctx, { domain: managed.domain }, deps)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    }
+    expect(store()).toEqual([managed, custom]);
+    expect(removed).toEqual([]);
+  });
+});
+
 describe('removeDomain', () => {
+  it('does not release a domain removed concurrently', async () => {
+    const { deps, removed } = fakes([seededDomain()]);
+    deps.tenantDomains.removeByTenantAndDomain = async () => 0;
+    expect(await removeDomain({ identity: owner, tenantCreationMode: 'open' }, { domain: 'shop.acme.com' }, deps)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(removed).toEqual([]);
+  });
   it('detaches a domain and releases it through the provisioner', async () => {
     const { deps, store, removed } = fakes([seededDomain()]);
     const result = await removeDomain({ identity: owner, tenantCreationMode: 'open' }, { domain: 'shop.acme.com' }, deps);

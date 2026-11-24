@@ -168,9 +168,14 @@ describe('US-007 personal workspace', () => {
   });
 
   it('only registered managed subdomains pass Caddy ask and resolve me by Host', async () => {
-    const { workspace, account } = await setup();
+    const { workspace, account, headers } = await setup();
     const internal = buildInternalApp(deps);
     const domain = workspace.slug + '.localhost';
+    expect(await (await app.request('/api/domains', { headers })).json()).toMatchObject({ ok: true, data: { domains: [] } });
+    for (const path of ['/api/domains/remove', '/api/domains/check']) {
+      expect((await app.request(path, { method: 'POST', headers, body: JSON.stringify({ domain }) })).status).toBe(403);
+    }
+    expect(await deps.tenantDomains.findAnyByDomain(domain)).toMatchObject({ kind: 'subdomain', verified: true });
     expect((await internal.request('/internal/domain-check?domain=' + domain)).status).toBe(200);
     expect((await internal.request('/internal/domain-check?domain=unregistered.localhost')).status).toBe(404);
     expect((await app.request(API_ROUTES.currentMe.path, { headers: { authorization: 'Bearer ' + account.token, host: domain } })).status).toBe(200);
