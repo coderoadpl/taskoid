@@ -173,6 +173,38 @@ describe('audit revert', () => {
     expect(f.row(orphan.uuid)?.deletedAt).not.toBeNull();
   });
 
+  it('restores a task moved across projects then trashed in one bulk into its previous project although the other was trashed', async () => {
+    const f = setup();
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite));
+    const awayUuid = f.state.projects.at(-1)?.id;
+    const away = f.publicId('prj', awayUuid);
+    const a = await f.task({ title: 'A' });
+    const b = await f.task({ title: 'B', projectId: away });
+    const child = await f.task({ title: 'Child', parentId: a.id });
+    const grandchild = await f.task({ title: 'Grandchild', parentId: child.id });
+    await f.expectOk(bulkTasks(f.ctx, { ops: [
+      { clientItemId: 'move', op: 'update', id: child.id, input: { projectId: away, parentId: b.id } },
+      { clientItemId: 'drop', op: 'delete', id: b.id },
+    ] }, f.deps, writeRequest, serializeTestWrite));
+    const events = f.record();
+    const moved = events[f.writes.at(-1)?.audit.findIndex((e) => e.entityId === child.id) ?? -1];
+    expect(f.row(child.uuid)).toMatchObject({ projectId: awayUuid, parentId: b.uuid, deletedAt: expect.any(String) });
+    expect(f.row(grandchild.uuid)).toMatchObject({ projectId: awayUuid, deletedAt: expect.any(String) });
+    const childVersion = f.row(child.uuid)?.version;
+    f.state.projects = f.state.projects.map((p) => p.id === awayUuid ? { ...p, deletedAt: '2026-11-24T00:00:00.000Z' } : p);
+    await f.expectOk(f.revert(moved));
+    expect(f.row(child.uuid)).toMatchObject({ projectId: f.project.id, parentId: a.uuid, deletedAt: null, ref: expect.stringMatching(/^INB-/), version: (childVersion ?? 0) + 1 });
+    expect(f.row(grandchild.uuid)).toMatchObject({ projectId: f.project.id, parentId: child.uuid, deletedAt: null, ref: expect.stringMatching(/^INB-/) });
+    const audit = f.writes.at(-1)?.audit ?? [];
+    expect(audit.find((e) => e.entityId === child.id)?.changes).toEqual(expect.arrayContaining([
+      { field: 'projectId', before: away, after: f.publicId('prj', f.project.id) },
+      { field: 'parentId', before: b.id, after: a.id },
+    ]));
+    expect(audit.find((e) => e.entityId === grandchild.id)?.changes).toEqual(expect.arrayContaining([
+      { field: 'projectId', before: away, after: f.publicId('prj', f.project.id) },
+    ]));
+  });
+
   it('moves a reverted parent back with its subtree and keeps the write-path invariants', async () => {
     const f = setup();
     await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite));

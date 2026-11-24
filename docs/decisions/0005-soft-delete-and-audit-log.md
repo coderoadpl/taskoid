@@ -154,7 +154,9 @@ być aktywny, ref zewnętrzny nie może należeć do innego zadania, a zamknięc
 rodzica z otwartymi podzadaniami jest odrzucane. Revert przeniesienia między
 projektami przenosi z powrotem całe poddrzewo (podzadania dostają nowe refy).
 Zdarzenie z bulka, które łączy zmianę pól z usunięciem, przywraca zadanie i
-jego wartości `before`. Revert utworzenia projektu odmawia, gdy projekt ma żywe
+jego wartości `before`; projekt i rodzic są przy tym sprawdzane w stanie
+końcowym (poprzedni projekt i rodzic), więc usunięcie projektu lub rodzica,
+do którego bulk przeniósł zadanie, nie blokuje revertu. Revert utworzenia projektu odmawia, gdy projekt ma żywe
 podprojekty; revert zmiany `sensitivity` wymaga sesji człowieka; agent nie
 usunie statusu revertem jego utworzenia (`proposal_required`). Powtórzenie z
 tym samym `Idempotency-Key` odtwarza zapisaną odpowiedź także po upływie
