@@ -45,16 +45,21 @@ describe('OpenAPI 3.1 builder', () => {
     expect(operation?.responses).toHaveProperty('422');
     expect(buildOpenApiDocument('1.2.3').paths['/api/v1/audit']?.['get']?.operationId).toBe('audit');
   });
+  const structuralDocument = buildOpenApiDocument('1.2.3', {
+    ...API_ROUTES,
+    item: { method: 'PATCH', path: '/api/v1/tasks/:id', contract: {
+      input: z.object({ title: z.string() }), output: z.object({ id: z.string() }), response: 'envelope', errors: ['not_found'],
+    } },
+    itemDelete: { method: 'DELETE', path: '/api/v1/tasks/{id}', contract: {
+      output: z.object({ deleted: z.boolean() }), response: 'envelope', errors: ['not_found'],
+    } },
+  });
+  const structuralValidator = new Ajv2020({ strict: true });
+  addFormats(structuralValidator);
+  structuralValidator.addKeyword('components');
+
   it('satisfies offline structural rules, resolves every ref and declares every path parameter', () => {
-    const document = buildOpenApiDocument('1.2.3', {
-      ...API_ROUTES,
-      item: { method: 'PATCH', path: '/api/v1/tasks/:id', contract: {
-        input: z.object({ title: z.string() }), output: z.object({ id: z.string() }), response: 'envelope', errors: ['not_found'],
-      } },
-      itemDelete: { method: 'DELETE', path: '/api/v1/tasks/{id}', contract: {
-        output: z.object({ deleted: z.boolean() }), response: 'envelope', errors: ['not_found'],
-      } },
-    });
+    const document = structuralDocument;
     expect(openApiDocumentSchema.parse(document)).toEqual(document);
     expect(document.info).toEqual({ title: 'Taskoid API', version: '1.2.3' });
     expect(document.servers).toEqual([{ url: '/' }]);
@@ -79,13 +84,11 @@ describe('OpenAPI 3.1 builder', () => {
     }
     expect(new Set(ids).size).toBe(ids.length);
     for (const ref of references(document)) expect(resolveReference(document, ref), ref).toBeDefined();
-    const validator = new Ajv2020({ strict: true });
-    addFormats(validator);
-    validator.addKeyword('components');
-    for (const [name, schema] of Object.entries(document.components.schemas)) {
-      expect(validator.validateSchema(schema), name).toBe(true);
-      expect(() => validator.compile({ ...schema, components: document.components })).not.toThrow();
-    }
+  });
+
+  it.each(Object.entries(structuralDocument.components.schemas))('validates and compiles the %s component schema under strict Ajv', (name, schema) => {
+    expect(structuralValidator.validateSchema(schema), name).toBe(true);
+    expect(() => structuralValidator.compile({ ...schema, components: structuralDocument.components })).not.toThrow();
   });
 
   it('publishes every v1 registry operation and no frozen legacy route', () => {
