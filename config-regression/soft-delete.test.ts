@@ -16,15 +16,41 @@ const migrationsDir = join(root, 'server', 'drizzle');
 
 const READ = new RegExp(String.raw`\b(?:FROM|JOIN)\s+"?(${SOFT_DELETED.join('|')})"?(?![\w-])|\.from\((${SOFT_DELETED.join('|')})\)`, 'g');
 const LIVENESS = /deleted_at"?\s+IS\s+(?:NOT\s+)?NULL|deleted_at\s*(?:<|>=)|is(?:Not)?Null\(\s*\w+\.deletedAt\s*\)/g;
+const SQL_REFERENCE = new RegExp(String.raw`\b(?:FROM|JOIN)\s+"?(${SOFT_DELETED.join('|')})"?(?![\w-])(?:\s+(?:AS\s+)?(?!(?:WHERE|ON|JOIN|LEFT|RIGHT|INNER|CROSS|FULL|GROUP|ORDER|LIMIT|USING|UNION|AND|OR|SET|FOR|OFFSET|RETURNING)\b)([a-z_]\w*))?`, 'gi');
 const WINDOW = 700;
+
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const qualifiedLiveness = (qualifier: string) => new RegExp(String.raw`\b${escape(qualifier)}"?\."?deleted_at"?\s*(?:IS\s+(?:NOT\s+)?NULL|<|>=)`, 'i');
+const UNQUALIFIED_LIVENESS = /(?<![.\w"])"?deleted_at"?\s*(?:IS\s+(?:NOT\s+)?NULL|<|>=)/i;
+
+const statementEnd = (source: string, from: number, sqlRead: boolean) => {
+  const end = source.indexOf(sqlRead ? '`' : ';', from);
+  return end === -1 ? source.length : end;
+};
+
+const QUALIFIED_LIVENESS = /\b(\w+)"?\."?deleted_at"?\s*(?:IS\s+(?:NOT\s+)?NULL|<|>=)/gi;
+
+const uncoveredReferences = (statement: string) => {
+  const references = [...statement.matchAll(SQL_REFERENCE)].map(([, table = '', alias]) => ({ table, alias }));
+  const aliases = new Set(references.flatMap(({ alias }) => alias ? [alias.toLowerCase()] : []));
+  const derivedQualifier = [...statement.matchAll(QUALIFIED_LIVENESS)].some(([, qualifier = '']) => !aliases.has(qualifier.toLowerCase()) && !SOFT_DELETED.some((table) => table === qualifier.toLowerCase()));
+  return references.flatMap(({ table, alias }) => {
+    const covered = qualifiedLiveness(table).test(statement) || UNQUALIFIED_LIVENESS.test(statement)
+      || (alias ? qualifiedLiveness(alias).test(statement) : derivedQualifier);
+    return covered ? [] : [`${table}${alias ? ' ' + alias : ''}`];
+  });
+};
 
 const unfilteredReads = (source: string): string[] => {
   const reads = [...source.matchAll(READ)].filter((match) => !/^JOIN/i.test(match[0]) && !/DELETE\s+$/.test(source.slice(Math.max(0, match.index - 10), match.index)));
   return reads.flatMap((match, i) => {
-    const statement = source.slice(match.index, Math.min(reads[i + 1]?.index ?? source.length, match.index + WINDOW));
+    const sqlRead = match[1] !== undefined;
+    const end = Math.min(reads[i + 1]?.index ?? source.length, match.index + WINDOW, statementEnd(source, match.index, sqlRead));
+    const statement = source.slice(match.index, end);
     const tables = [...statement.matchAll(READ)].length;
     const predicates = [...statement.matchAll(LIVENESS)].length;
-    return predicates >= tables ? [] : [`${match[1] ?? match[2]} @ line ${source.slice(0, match.index).split('\n').length}: ${statement.slice(0, 120).replace(/\s+/g, ' ')}`];
+    const uncovered = sqlRead ? uncoveredReferences(statement) : [];
+    return predicates >= tables && uncovered.length === 0 ? [] : [`${match[1] ?? match[2]} @ line ${source.slice(0, match.index).split('\n').length}: ${statement.slice(0, 120).replace(/\s+/g, ' ')}`];
   });
 };
 
@@ -73,6 +99,13 @@ describe('ADR-0005 soft-delete probe', () => {
     expect(unfilteredReads('db.select().from(projects).where(and(eq(projects.id, id), isNull(projects.deletedAt)))')).toEqual([]);
     expect(unfilteredReads('sql`DELETE FROM tasks WHERE id = ${id}`')).toEqual([]);
     expect(unfilteredReads('sql`SELECT id FROM tasks WHERE deleted_at IS NOT NULL`')).toEqual([]);
+  });
+
+  it('fails when a later statement or another alias would mask an unfiltered read', () => {
+    expect(unfilteredReads('sql`SELECT * FROM labels WHERE tenant_id = ${tenantId}`; await db.execute(sql`UPDATE statuses SET x = 1 WHERE deleted_at IS NULL`)')).toHaveLength(1);
+    expect(unfilteredReads('sql`SELECT 1 FROM projects p JOIN tasks t ON t.project_id = p.id WHERE p.deleted_at IS NULL AND p.deleted_at IS NULL`')).toHaveLength(1);
+    expect(unfilteredReads('sql`SELECT 1 FROM projects p JOIN tasks t ON t.project_id = p.id WHERE p.deleted_at IS NULL AND t.deleted_at IS NULL`')).toEqual([]);
+    expect(unfilteredReads('sql`SELECT 1 FROM tasks WHERE tasks.deleted_at IS NULL`')).toEqual([]);
   });
 
   it('every natural-key unique index on the soft-deleted tables is partial on deleted_at IS NULL', () => {
