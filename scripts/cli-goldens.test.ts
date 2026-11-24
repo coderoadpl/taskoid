@@ -27,6 +27,7 @@ describe('createGoldenNormalizer', () => {
       uuid: '018F1234-5678-7000-8000-000000000001',
       bare: 'demo-user-018f1234567870008000000000000001',
       user: 'Fzr4KJSzuBAqqzxOHBw237S2WDQv3slg',
+      workspace: 'personal-Fzr4KJSzuBAqqzxOHBw237S2WDQv3slg',
     })).toEqual({
       project: '<prj#1>',
       other: '<prj#2>',
@@ -35,6 +36,20 @@ describe('createGoldenNormalizer', () => {
       uuid: '<uuid#1>',
       bare: 'demo-user-<uuid#1>',
       user: '<auth-id#1>',
+      workspace: 'personal-<auth-id#1>',
+    });
+  });
+
+  it('aliases a Better Auth id that has no digit or only one letter case, but only as a whole value or after personal-', () => {
+    const normalize = createGoldenNormalizer('http://localhost:41234');
+    const lettersOnly = 'a'.repeat(16) + 'B'.repeat(16);
+    const lowercaseOnly = 'abcdefghijklmnopqrstuvwxyzabcdef';
+    expect(normalize({
+      userId: lettersOnly, slug: `personal-${lowercaseOnly}`, sessionId: '0123456789ABCDEFGHIJ0123456789AB',
+      prose: `the run ${lettersOnly} stays inside a sentence`, longer: `${lettersOnly}x`,
+    })).toEqual({
+      userId: '<auth-id#1>', slug: 'personal-<auth-id#2>', sessionId: '<auth-id#3>',
+      prose: `the run ${lettersOnly} stays inside a sentence`, longer: `${lettersOnly}x`,
     });
   });
 
@@ -45,13 +60,13 @@ describe('createGoldenNormalizer', () => {
       version: '0.1.0', entity: { version: 3, nextCursor: null },
       createdAt: '2026-11-24T16:08:47.660Z', offset: 'at 2026-11-24T16:08:47+01:00', due: { date: '2026-12-01' },
       origins: ['http://localhost:41234'], priority: 2, blocked: false, note: null,
-      lowercase: 'abcdefghijklmnopqrstuvwxyzabcdef',
+      lowercase: 'thirty-two letters abcdefghijklmnopqrstuvwxyzabcdef',
     })).toEqual({
       token: '<token>', host: '<host>', requestId: '<request-id>', nextCursor: '<cursor>', contentVersion: '<content-version>',
       version: '<version>', entity: { version: 3, nextCursor: null },
       createdAt: '<timestamp>', offset: 'at <timestamp>', due: { date: '2026-12-01' },
       origins: ['<origin>'], priority: 2, blocked: false, note: null,
-      lowercase: 'abcdefghijklmnopqrstuvwxyzabcdef',
+      lowercase: 'thirty-two letters abcdefghijklmnopqrstuvwxyzabcdef',
     });
   });
 });

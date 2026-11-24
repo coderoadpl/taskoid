@@ -17,7 +17,8 @@ export type GoldenRecord = z.output<typeof goldenRecordSchema>;
 const PUBLIC_ID = /\b([a-z]{2,3})_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}\b/g;
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const BARE_UUID = /\b[0-9a-f]{32}\b/g;
-const AUTH_ID = /\b(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{32}\b/g;
+const AUTH_ID = /^[A-Za-z0-9]{32}$/;
+const PERSONAL_WORKSPACE_AUTH_ID = /\bpersonal-([A-Za-z0-9]{32})\b/g;
 const TIMESTAMP = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g;
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
@@ -36,10 +37,13 @@ const MASKED_KEYS: Record<string, string> = {
  *
  * - the server origin (an ephemeral port) becomes `<origin>`;
  * - public ids (`prj_…`), UUIDs (dashed or as 32 bare hex digits, as in a
- *   personal workspace slug) and Better Auth ids (32 mixed-case
- *   alphanumerics) become `<prj#n>`, `<uuid#n>` and `<auth-id#n>`, numbered per
- *   kind in first-seen order across the whole run, so a later golden that
- *   repeats an id still shows it is the same entity;
+ *   personal workspace slug) and Better Auth ids become `<prj#n>`, `<uuid#n>`
+ *   and `<auth-id#n>`, numbered per kind in first-seen order across the whole
+ *   run, so a later golden that repeats an id still shows it is the same
+ *   entity. A Better Auth id is any
+ *   32 alphanumerics with no character-class requirement (a random id may lack
+ *   digits or a case), so it is recognised by position only: as a whole string
+ *   value or after `personal-`, never inside prose;
  * - ISO-8601 instants become `<timestamp>` (calendar dates stay);
  * - the values of `token`, `host` (the CLI machine's hostname), `requestId`,
  *   a non-null `nextCursor` and `contentVersion` are masked, and a semver
@@ -63,6 +67,7 @@ export const createGoldenNormalizer = (origin: string): ((value: unknown) => unk
     .replace(PUBLIC_ID, (match, prefix: string) => alias(prefix, match))
     .replace(UUID, (match) => alias('uuid', match.toLowerCase()))
     .replace(BARE_UUID, (match) => alias('uuid', `${match.slice(0, 8)}-${match.slice(8, 12)}-${match.slice(12, 16)}-${match.slice(16, 20)}-${match.slice(20)}`))
+    .replace(PERSONAL_WORKSPACE_AUTH_ID, (_match, id: string) => `personal-${alias('auth-id', id)}`)
     .replace(AUTH_ID, (match) => alias('auth-id', match))
     .replace(TIMESTAMP, '<timestamp>');
   const normalize = (value: unknown, key?: string): unknown => {
