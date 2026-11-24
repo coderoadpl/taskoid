@@ -320,6 +320,26 @@ describe('US-007 personal workspace', () => {
     expect((await app.request(API_ROUTES.workspace.path)).status).toBe(401);
   });
 
+  it.each(['refresh-due', 'expired'] as const)('dryRun leaves a %s session unchanged while normal requests retain session maintenance', async (state) => {
+    const { account, headers } = await setup();
+    await pool.query(`UPDATE session SET created_at=now()-interval '2 days', updated_at=now()-interval '2 days',
+      expires_at=now()+$2::interval WHERE token=$1`, [account.token, state === 'expired' ? '-1 hour' : '5 days']);
+    const sessions = async () => (await pool.query('SELECT * FROM session WHERE token=$1', [account.token])).rows;
+    const beforeSessions = await sessions();
+    expect(beforeSessions).toHaveLength(1);
+    const beforeProvisioning = await provisioningSnapshot();
+    const preview = await app.request(API_ROUTES.tasksCreate.path + '?dryRun=true', {
+      method: 'POST', headers, body: '{"title":"Read-only preview"}',
+    });
+    expect(preview.status).toBe(state === 'expired' ? 401 : 200);
+    expect(await sessions()).toEqual(beforeSessions);
+    expect(await provisioningSnapshot()).toEqual(beforeProvisioning);
+    const normal = await app.request(API_ROUTES.currentMe.path, { headers });
+    expect(normal.status).toBe(state === 'expired' ? 401 : 200);
+    expect(await sessions()).not.toEqual(beforeSessions);
+    expect(await sessions()).toHaveLength(state === 'expired' ? 0 : 1);
+  });
+
   it('pending membership binds with one audited actor, but never during dryRun', async () => {
     const owner = await setup();
     const member = await setup();

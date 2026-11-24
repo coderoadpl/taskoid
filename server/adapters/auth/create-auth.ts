@@ -303,18 +303,25 @@ export const createAuth = (db: Db, settings: AuthSettings) =>
 
 export type Auth = ReturnType<typeof createAuth>;
 
-/** AuthPort implementation: the only place the core's identity touches Better Auth. */
-export const createAuthPort = (auth: Auth, onAuthenticated?: (user: { id: string; email: string; name: string }) => Promise<void>): AuthPort => ({
-  getAuthenticatedUser: async (requestHeaders, options) => {
-    const session = await auth.api.getSession({ headers: requestHeaders });
-    if (!session) return null;
-    if (!options?.dryRun) await onAuthenticated?.(session.user);
-    return {
-      sessionId: session.session.id,
-      userId: session.user.id,
-      email: session.user.email,
-      name: session.user.name,
-      emailVerified: session.user.emailVerified,
-    };
-  },
-});
+export const createAuthPort = (auth: Auth, onAuthenticated?: (user: { id: string; email: string; name: string }) => Promise<void>): AuthPort => {
+  const previewAuth = betterAuth({
+    ...auth.options,
+    session: { ...auth.options.session, deferSessionRefresh: true },
+  });
+  return {
+    getAuthenticatedUser: async (requestHeaders, options) => {
+      const session = options?.dryRun
+        ? await previewAuth.api.getSession({ headers: requestHeaders, method: 'GET', query: { disableRefresh: true, disableCookieCache: true } })
+        : await auth.api.getSession({ headers: requestHeaders });
+      if (!session) return null;
+      if (!options?.dryRun) await onAuthenticated?.(session.user);
+      return {
+        sessionId: session.session.id,
+        userId: session.user.id,
+        email: session.user.email,
+        name: session.user.name,
+        emailVerified: session.user.emailVerified,
+      };
+    },
+  };
+};

@@ -26,7 +26,11 @@ Amends: [foundation architecture — Identity and multi-tenancy](../foundation/a
    Ponieważ hook działa po zapisie konta, każde uwierzytelnienie sesji aplikacji
    idempotentnie sprawdza bootstrap i uzupełnia go przed udostępnieniem dostępu.
    Wyjątkiem jest `dryRun=true`: już adapter sesji pomija naprawę, także gdy
-   podgląd zostanie później odrzucony przez autoryzację.
+   podgląd zostanie później odrzucony przez autoryzację. Odczyt sesji podglądu
+   używa osobnej konfiguracji Better Auth z `deferSessionRefresh: true`,
+   metodą GET i wyłączonym odświeżaniem oraz cache cookie. Nie przedłuża sesji
+   ani nie usuwa wygasłego rekordu; nadal odrzuca wygasłe poświadczenie.
+   Zwykłe żądania zachowują dotychczasowe odświeżanie i usuwanie sesji.
    Kolizja wewnętrznego klucza czeka na zakończenie transakcji, a następny
    statement odczytuje jej zatwierdzony rezultat.
    Osobisty workspace jest uprawnieniem rejestracji i nie wymaga potwierdzenia
@@ -88,6 +92,9 @@ Amends: [foundation architecture — Identity and multi-tenancy](../foundation/a
 
 ## Decyzje podjęte za Ciebie
 
+- Osobna konfiguracja odczytu sesji podglądu, bez zmiany polityki zwykłych żądań.
+  Cofnięcie: „cofnij izolowany odczyt sesji podglądu”.
+
 - Bezpieczne domyślne `UTC / 1 / en`, zamiast zgadywania ustawień przeglądarki.
   Cofnięcie: „cofnij domyślne ustawienia workspace”.
 - Osobna niezmienna tożsamość publiczna zamiast zmiany tekstowych kluczy tenantów.
@@ -126,6 +133,7 @@ wejściem do pełnego zasobu projektów pozostaje scaffolder w m1-06.
 | Produkcyjna kompozycja i odzyskanie | `a failed real HTTP signup recovers exactly one complete workspace on authenticated access` |
 | Polityka kolejnych workspace'ów | `staff policy excludes automatic personal ownership but includes an independent grant` |
 | Brak zapisów pierwszego podglądu | `first staff dryRun and simultaneous first GETs do not provision or mutate anything` |
+| Sesja podglądu bez zapisów | `dryRun leaves a %s session unchanged while normal requests retain session maintenance` (ważna wymagająca odświeżenia i wygasła) |
 | Oczekujące członkostwo | `pending membership binds with one audited actor, but never during dryRun` |
 | Caddy i Host | `only registered managed subdomains pass Caddy ask and resolve me by Host` |
 | Unicode przed migracją | `a Unicode-named pre-migration staff user can read me after migration` |
