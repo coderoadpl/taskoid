@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -365,6 +367,14 @@ describe('generateResource', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('--prefix <registered-prefix>');
   });
+  it('runs as a real tsx process through the package script entry', async () => {
+    const { stdout } = await promisify(execFile)(join(demoRoot, 'node_modules', '.bin', 'tsx'), ['scripts/new-resource.ts', 'annotation', '--prefix', 'cmt', '--dry-run'], {
+      cwd: demoRoot,
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(stdout).toContain('packages/contract/src/annotation.ts');
+  }, 35_000);
   it('does not write files in dry-run mode', () => {
     generateResource({ publicIdPrefix: 'cmt', name: 'sprocket', outDir: sandbox, repoRoot: sandbox, dryRun: true });
     expect(() => readFileSync(join(sandbox, 'packages/domain/src/sprocket.ts'), 'utf8')).toThrow();
