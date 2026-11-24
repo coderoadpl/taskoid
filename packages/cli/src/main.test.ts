@@ -1304,6 +1304,32 @@ describe('v1 CLI write metadata', () => {
     expect(h.api.addTask).not.toHaveBeenCalled();
     expect(soleJson()).toMatchObject({ code: 'validation', status: 400 });
   });
+  it('shows the next audit cursor in human-readable output', async () => {
+    h.api.listAudit.mockResolvedValue(ok({ items: [{ seq: '1', action: 'task.create', entityId: 'tsk-first' }], nextCursor: 'seq_1' }));
+    await run('audit', 'list');
+    expect(logSpy).toHaveBeenCalledExactlyOnceWith('1 task.create tsk-first\nmore: taskoid audit list --cursor seq_1');
+  });
+  it('collects audit events beyond the first 50 and honors the initial cursor', async () => {
+    const items = Array.from({ length: 50 }, (_, index) => ({ seq: String(index + 2), action: 'task.create', entityId: 'tsk-' + index }));
+    h.api.listAudit.mockResolvedValueOnce(ok({ items, nextCursor: 'seq_1f' }))
+      .mockResolvedValueOnce(ok({ items: [{ seq: '52', action: 'task.create', entityId: 'tsk-new' }], nextCursor: null }));
+    await run('--json', 'audit', 'list', '--all', '--cursor', 'seq_1');
+    expect(h.api.listAudit.mock.calls).toEqual([[{ cursor: 'seq_1', limit: 50 }], [{ cursor: 'seq_1f', limit: 50 }]]);
+    expect(soleJson()).toMatchObject({ ok: true, data: { items: [...items, { seq: '52', action: 'task.create', entityId: 'tsk-new' }], nextCursor: null } });
+  });
+  it('does not emit partial audit data when a later page fails', async () => {
+    h.api.listAudit.mockResolvedValueOnce(ok({ items: [], nextCursor: 'seq_1' }))
+      .mockResolvedValueOnce(err(appError('forbidden', 'Denied')));
+    await run('--json', 'audit', 'list', '--all');
+    expect(soleJson()).toMatchObject({ code: 'forbidden' });
+  });
+  it('prints an empty audit log and rejects invalid page arguments before transport', async () => {
+    await run('audit', 'list');
+    expect(logSpy).toHaveBeenCalledWith('no audit events');
+    h.api.listAudit.mockClear();
+    await run('audit', 'list', '--limit', '201');
+    expect(h.api.listAudit).not.toHaveBeenCalled();
+  });
   it('lists audit events with the supplied cursor and limit', async () => {
     h.api.listAudit.mockResolvedValue(ok({ items: [{ seq: '42', action: 'task.create', entityId: 'tsk-test' }], nextCursor: null }));
     await run('audit', 'list', '--cursor', 'seq_15', '--limit', '2');

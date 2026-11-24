@@ -9,6 +9,7 @@ import { collectPages, createApiClient, type ApiClient } from '@taskoid/client';
 import {
   PAGE_LIMIT_DEFAULT,
   idempotencyKeySchema,
+  auditQuerySchema,
   PAGE_LIMIT_MAX,
   TENANT_HEADER,
   cardCreateInputSchema,
@@ -46,6 +47,7 @@ import {
   type CliOriginSource,
   type CliProfile,
 } from './config.js';
+import { hostHeaders } from './host-label.js';
 import { emit } from './output.js';
 import { CLI_VERSION } from './version.js';
 
@@ -155,7 +157,7 @@ const cliCtx = (): CliCtx => {
   const api = createApiClient({
     baseUrl: apiUrl,
     headers: () => ({
-      'Idempotency-Key': idempotencyKey, 'Taskoid-Source': 'cli', 'Taskoid-Host': hostname(),
+      'Idempotency-Key': idempotencyKey, 'Taskoid-Source': 'cli', ...hostHeaders(hostname()),
       ...(profile.token ? { authorization: `Bearer ${profile.token}` } : {}),
       ...(tenant ? { [TENANT_HEADER]: tenant } : {}),
     }),
@@ -464,13 +466,23 @@ todo
     );
   });
 
+const auditListArgsSchema = auditQuerySchema.extend({ all: z.boolean() });
+
 program.command('audit').description('Workspace audit log')
   .command('list').option('--cursor <cursor>').option('--limit <limit>', 'page size', '50')
-  .action(async (options: { cursor?: string; limit: string }) => {
+  .option('--all', 'follow nextCursor and list every page', false)
+  .action(async (options: { cursor?: string; limit: string; all: boolean }) => {
     const ctx = cliCtx();
-    const input = parseArgs(pageQueryInputSchema, options, ctx.json);
+    const input = parseArgs(auditListArgsSchema, options, ctx.json);
     if (!input) return;
-    emit(await ctx.api.listAudit(input), ctx.json, (data) => data.items.map((event) => event.seq + ' ' + event.action + ' ' + event.entityId).join('\n'));
+    const { all, ...query } = input;
+    const result = all
+      ? await collectPages((cursor) => ctx.api.listAudit({ ...query, ...(cursor === undefined ? {} : { cursor }) }))
+      : await ctx.api.listAudit(query);
+    emit(result, ctx.json, (data) => [
+      ...(data.items.length === 0 ? ['no audit events'] : data.items.map((event) => event.seq + ' ' + event.action + ' ' + event.entityId)),
+      ...(data.nextCursor === null ? [] : ['more: taskoid audit list --cursor ' + data.nextCursor]),
+    ].join('\n'));
   });
 
 const task = program.command('task').description('Tasks in the active tenant');

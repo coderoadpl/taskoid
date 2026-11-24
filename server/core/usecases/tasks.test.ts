@@ -44,6 +44,18 @@ describe('tasks plan/apply', () => {
     expect(repo.apply).toHaveBeenCalledTimes(1);
     expect(await listTasks(ctx(identity), firstPage, deps(repo))).toEqual(ok({ items: [task], next: null }));
   });
+  it('allocates a distinct audit id and preserves the route serializer output', async () => {
+    const { repo } = fakeRepo();
+    const auditId = '019ab712-5678-7000-8000-000000000002';
+    const ids = { nextId: vi.fn().mockReturnValueOnce(task.id).mockReturnValueOnce(auditId) };
+    const response = { status: 201, headers: { 'content-type': 'application/custom+json' }, body: 'route-owned bytes' };
+    const serialize = vi.fn(() => response);
+    expect(await addTask(ctx(staff('t-acme')), { title: task.title }, { ...deps(repo), ids }, writeRequest, serialize))
+      .toEqual(ok({ response, replayed: false }));
+    expect(ids.nextId).toHaveBeenCalledTimes(2);
+    expect(repo.apply).toHaveBeenCalledWith(expect.objectContaining({ audit: [expect.objectContaining({ id: auditId })], response }));
+    expect(serialize).toHaveBeenCalledWith({ task: expect.objectContaining({ id: expect.stringMatching(/^tsk_/) }) });
+  });
   it('dry-run returns the plan without applying or consuming a key', async () => {
     const { repo, store } = fakeRepo();
     const result = await addTask(ctx(staff('t-acme')), { title: task.title }, deps(repo), { ...writeRequest, dryRun: true, idempotencyKey: 'unused' }, serializeTestWrite);

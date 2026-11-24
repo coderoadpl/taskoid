@@ -29,6 +29,7 @@ describe('TasksPage', () => {
     server.use(
       http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: tasks, nextCursor: null } })),
       http.post('/api/v1/tasks', async ({ request }) => {
+        expect(request.headers.get('Taskoid-Source')).toBe('web');
         expect(await request.json()).toEqual({ title: 'Second task' });
         const task = makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a02', 'Second task');
         tasks.push(task);

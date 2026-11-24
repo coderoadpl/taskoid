@@ -232,8 +232,13 @@ a divergence but a fork of the architecture; it needs an owner decision.
   `TaskRepository.apply` invariant: domain rows, audit events and completed
   receipts share one execute. The upstream architecture copy remains unchanged.
   `scripts/smoke-cli.ts` retries one CLI task key, checks the replay flag,
-  unchanged task count and exactly one `cli` task-create audit event.
+  unchanged task count and exactly one `cli` task-create audit event. Audit
+  verification uses `audit list --all`, traversing cursors on persistent remote
+  tenants; CLI tests cover more than 50 events and continuation hints.
   No lint, coverage floor, migration rule or existing probe is weakened.
+  The write-pipeline follow-up extends `config-regression/scaffolder-templates.test.ts`
+  to compile the generated public-id contract with a registered prefix and clean
+  it up alongside the other generated files; its minimum file count rises to seven.
 
 ## Pulling upstream fixes
 

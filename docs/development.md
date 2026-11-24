@@ -205,7 +205,7 @@ assert the gate still goes red
 ## Adding a resource
 
 ```bash
-pnpm run new:resource -- <singular-name>    # e.g. note, blog-post
+pnpm run new:resource -- <singular-name> --prefix <registered-prefix>
 pnpm run new:island -- <name>               # e.g. personal-board
 ```
 
