@@ -1,5 +1,7 @@
 import { taskCreateInputSchema } from '@taskoid/contract';
-import { hostname } from 'node:os';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { hostname, tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { toProblem } from '@taskoid/contract';
 import {
   afterAll,
@@ -74,6 +76,7 @@ interface FakeApi {
   addLabel: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   updateLabel: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   deleteLabel: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  bulkTasks: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   projects: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   projectGet: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   projectCreate: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
@@ -162,6 +165,7 @@ const h = vi.hoisted(
       addLabel: vi.fn(),
       updateLabel: vi.fn(),
       deleteLabel: vi.fn(),
+      bulkTasks: vi.fn(),
       projects: vi.fn(),
       projectGet: vi.fn(),
       projectCreate: vi.fn(),
@@ -343,6 +347,7 @@ beforeEach(() => {
   h.api.addLabel.mockReset().mockResolvedValue(ok({ id: 'label-item' }));
   h.api.updateLabel.mockReset().mockResolvedValue(ok({ id: 'label-item' }));
   h.api.deleteLabel.mockReset().mockResolvedValue(ok({ id: 'label-item' }));
+  h.api.bulkTasks.mockReset().mockResolvedValue(ok({ mode: 'atomic', results: [] }));
   h.api.projects.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
   h.api.projectGet.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
   h.api.projectCreate.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
@@ -1574,6 +1579,23 @@ describe('task fields and label commands', () => {
     expect(h.api.updateLabel).toHaveBeenCalledWith(labelId, { name: 'Renamed' }, false);
     await run('label', 'delete', labelId, '--dry-run', '--json');
     expect(h.api.deleteLabel).toHaveBeenCalledWith(labelId, true);
+  });
+});
+
+describe('task bulk command', () => {
+  it('honours the mode in a {mode, ops} file unless --partial overrides it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'taskoid-bulk-'));
+    const ops = [{ clientItemId: 'a', op: 'create', input: { title: 'A' } }];
+    const file = join(dir, 'ops.json');
+    writeFileSync(file, JSON.stringify({ mode: 'partial', ops }));
+    await run('task', 'bulk', '--file', file, '--json');
+    expect(h.api.bulkTasks).toHaveBeenLastCalledWith(expect.objectContaining({ mode: 'partial' }), false);
+    writeFileSync(file, JSON.stringify(ops));
+    await run('task', 'bulk', '--file', file, '--json');
+    expect(h.api.bulkTasks).toHaveBeenLastCalledWith(expect.objectContaining({ mode: 'atomic' }), false);
+    await run('task', 'bulk', '--file', file, '--partial', '--dry-run', '--json');
+    expect(h.api.bulkTasks).toHaveBeenLastCalledWith(expect.objectContaining({ mode: 'partial' }), true);
+    rmSync(dir, { recursive: true, force: true });
   });
 });
 

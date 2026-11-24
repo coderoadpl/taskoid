@@ -766,7 +766,7 @@ for (const [verb, method] of [['delete', 'deleteTask'], ['restore', 'restoreTask
     });
 }
 task.command('bulk').description('Apply up to 50 task operations from a JSON file').requiredOption('--file <path>', 'JSON array of ops, or {mode, ops}')
-  .option('--partial', 'apply the valid operations and report the rest', false).option('--dry-run')
+  .option('--partial', 'apply the valid operations and report the rest (overrides the file mode)', false).option('--dry-run')
   .action(async (options: { file: string; partial: boolean; dryRun?: boolean }) => {
     const ctx = cliCtx();
     let document: unknown;
@@ -774,8 +774,8 @@ task.command('bulk').description('Apply up to 50 task operations from a JSON fil
       emit(err(validation('Cannot read the bulk file: ' + (error instanceof Error ? error.message : String(error)))), ctx.json, () => '');
       return;
     }
-    const ops = Array.isArray(document) ? document : z.object({ ops: z.unknown() }).loose().safeParse(document).data?.ops;
-    const input = parseArgs(taskBulkEnvelopeSchema, { mode: options.partial ? 'partial' : 'atomic', ops }, ctx.json);
+    const envelope = Array.isArray(document) ? { ops: document } : z.object({ mode: z.unknown(), ops: z.unknown() }).partial().loose().safeParse(document).data;
+    const input = parseArgs(taskBulkEnvelopeSchema, { mode: options.partial ? 'partial' : envelope?.mode ?? 'atomic', ops: envelope?.ops }, ctx.json);
     if (!input) return;
     emit(await ctx.api.bulkTasks(input, options.dryRun === true), ctx.json, (data) => 'dryRun' in data ? JSON.stringify(data)
       : data.results.map((result) => result.ok ? `ok ${result.clientItemId}: ${result.op} ${result.task.ref}` : `failed ${result.clientItemId}: ${result.op} ${result.problem.code} ${result.problem.detail}`).join('\n'));
