@@ -66,6 +66,10 @@ if [ "$mode" = direct ]; then
   target_database="${RESTORE_DATABASE:-}"
   [ -n "$target_database" ] || refuse 'RESTORE_DATABASE is required in direct mode'
   confirm_target "$target_database"
+  maintenance_database="${RESTORE_MAINTENANCE_DB:-postgres}"
+  case "$maintenance_database" in
+    '' | [!A-Za-z_]* | *[!A-Za-z0-9_-]*) refuse 'RESTORE_MAINTENANCE_DB must be a plain database name, never a connection string or URI' ;;
+  esac
 else
   command -v docker >/dev/null 2>&1 || refuse 'required command is missing: docker'
   script_dir="$(cd "$(dirname -- "$0")" && pwd)"
@@ -139,7 +143,6 @@ restore_direct() {
   found_major="$(pg_restore --version | sed -n 's/^pg_restore (PostgreSQL) \([0-9][0-9]*\).*/\1/p')"
   [ "$found_major" = "$pg_major" ] || fail "restore requires PostgreSQL client major $pg_major; found '${found_major}'"
   pg_restore --list "$plain_dump" >/dev/null || fail 'pg_restore cannot read the dump catalog'
-  maintenance_database="${RESTORE_MAINTENANCE_DB:-postgres}"
   dropdb --maintenance-db "$maintenance_database" --force --if-exists "$target_database"
   createdb --maintenance-db "$maintenance_database" "$target_database"
   pg_restore --dbname "$target_database" --exit-on-error --no-owner --no-privileges "$plain_dump"

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import pg from 'pg';
 
 import { createCliAgent } from './cli-agent.js';
-import { assertDrillDatabaseUrl, createNfr9Budget, libpqEnv } from './dr-drill-guards.js';
+import { assertDrillDatabaseUrl, createNfr9Budget, drillRestoreEnv, libpqEnv } from './dr-drill-guards.js';
 import { assertDrWorkloadPresent, captureDrState, diffDrStates, diffTableCounts, signIn, writeDrWorkload, type TableCounts } from './dr-workload.js';
 import { ensurePgClient, pgClientEnv } from './pg-client.js';
 import { bootServer, ephemeralPort, killServer } from './server-harness.js';
@@ -83,6 +83,7 @@ try {
       BACKUP_PASSPHRASE_FILE: passphraseFile,
       BACKUP_DIR: backupDir,
       BACKUP_RETENTION_DAYS: '1',
+      BACKUP_TMPDIR: scratchDir('dr-backup-tmp-'),
     }, rootDir, budget.remainingMs());
     budget.assertFinished(backup, 'backup.sh');
     assert(backup.code === 0, `backup.sh failed (exit ${String(backup.code)}):\n${backup.stderr}`);
@@ -94,12 +95,7 @@ try {
   await timed('restore (checksum, decrypt, pg_restore into a fresh database)', async () => {
     const restore = await run('sh', ['ops/backup/restore.sh', artifact], {
       ...toolEnv,
-      ...libpqEnv(databaseUrlFor(RESTORE_DB)),
-      PGDATABASE: undefined,
-      PASSPHRASE_FILE: passphraseFile,
-      RESTORE_MODE: 'direct',
-      RESTORE_DATABASE: RESTORE_DB,
-      RESTORE_CONFIRM: RESTORE_DB,
+      ...drillRestoreEnv(databaseUrlFor(RESTORE_DB), passphraseFile, scratchDir('dr-restore-tmp-')),
     }, rootDir, budget.remainingMs());
     budget.assertFinished(restore, 'restore.sh');
     assert(restore.code === 0, `restore.sh failed (exit ${String(restore.code)}):\n${restore.stdout}${restore.stderr}`);

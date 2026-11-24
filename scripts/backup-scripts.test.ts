@@ -6,6 +6,8 @@ import { join } from 'node:path';
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { drillRestoreEnv } from './dr-drill-guards.js';
+
 const repoRoot = join(import.meta.dirname, '..');
 const backupScript = join(repoRoot, 'ops/backup/backup.sh');
 const restoreScript = join(repoRoot, 'ops/backup/restore.sh');
@@ -268,6 +270,32 @@ describe('restore.sh', GPG_TESTS, () => {
     expect(runRestore(artifact, { RESTORE_DATABASE: longest, RESTORE_CONFIRM: longest }).status).toBe(0);
     writeFileSync(box.log, '');
     expect(readFileSync(box.log, 'utf8')).not.toContain('dropdb');
+  });
+
+  it('refuses a maintenance database given as a connection string or URI before touching any database', () => {
+    const artifact = backupArtifact();
+    for (const maintenance of ['postgresql://u:p@10.9.9.9:5432/postgres', 'host=10.9.9.9 dbname=postgres']) {
+      const result = runRestore(artifact, { RESTORE_MAINTENANCE_DB: maintenance });
+      expect(result.status, maintenance).toBe(2);
+      expect(result.stderr).toContain('RESTORE_MAINTENANCE_DB must be a plain database name');
+      expect(result.stderr).not.toContain('10.9.9.9');
+    }
+    expect(readFileSync(box.log, 'utf8')).toBe('');
+  });
+
+  it('runs the drill restore against the validated server even with stale libpq overrides in the shell', () => {
+    const artifact = backupArtifact();
+    const drillUrl = 'postgresql://taskoid:taskoid@localhost:46354/taskoid_dr_restore';
+    const stale = { PGHOSTADDR: '10.9.9.9', PGSERVICE: 'prod', RESTORE_MAINTENANCE_DB: 'postgresql://u:p@10.9.9.9:5432/postgres' };
+    const result = runRestore(artifact, { ...stale, ...drillRestoreEnv(drillUrl, box.passphraseFile, box.root) });
+    expect(result.status, result.stderr).toBe(0);
+    const calls = readFileSync(box.log, 'utf8');
+    expect(calls).toContain('dropdb --maintenance-db postgres --force --if-exists taskoid_dr_restore');
+    expect(calls).toContain('createdb --maintenance-db postgres taskoid_dr_restore');
+    const childEnv = readFileSync(box.envLog, 'utf8');
+    expect(childEnv).not.toMatch(/^(PGHOSTADDR|PGSERVICE)=/m);
+    expect(childEnv).toMatch(/^PGHOST=localhost$/m);
+    expect(childEnv).not.toContain('10.9.9.9');
   });
 
   it('verifies the checksum before decrypting', () => {

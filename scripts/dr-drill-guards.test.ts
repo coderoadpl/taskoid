@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { assertDrillDatabaseUrl, createNfr9Budget, libpqEnv } from './dr-drill-guards.js';
+import { assertDrillDatabaseUrl, createNfr9Budget, drillRestoreEnv, libpqEnv } from './dr-drill-guards.js';
 
 const dev = (name: string, query = ''): string => `postgresql://taskoid:taskoid@localhost:46354/${name}${query}`;
 
@@ -34,14 +34,42 @@ describe('drill database guard', () => {
   });
 });
 
+const staleShell = { PGHOSTADDR: '10.9.9.9', PGSERVICE: 'prod', PGSERVICEFILE: '/etc/pg_service.conf', PGSYSCONFDIR: '/etc/postgresql-common', PGPASSFILE: '/home/u/.pgpass', RESTORE_MAINTENANCE_DB: 'postgresql://u:p@10.9.9.9:5432/postgres' };
+
 describe('libpq environment', () => {
   it('maps the URL onto the libpq variables', () => {
-    expect(libpqEnv('postgresql://dr%40user:p%3Ass@[::1]:46354/taskoid_dr_source')).toEqual({
+    expect(libpqEnv('postgresql://dr%40user:p%3Ass@[::1]:46354/taskoid_dr_source')).toMatchObject({
       PGHOST: '::1',
       PGPORT: '46354',
       PGUSER: 'dr@user',
       PGPASSWORD: 'p:ss',
       PGDATABASE: 'taskoid_dr_source',
+    });
+  });
+
+  it('unsets every inherited libpq variable that could pick another server than the validated URL', () => {
+    const effective: NodeJS.ProcessEnv = { ...staleShell, ...libpqEnv(dev('taskoid_dr_source')) };
+    for (const name of ['PGHOSTADDR', 'PGSERVICE', 'PGSERVICEFILE', 'PGSYSCONFDIR', 'PGPASSFILE']) {
+      expect(Object.hasOwn(effective, name), name).toBe(true);
+      expect(effective[name], name).toBeUndefined();
+    }
+    expect(effective).toMatchObject({ PGHOST: 'localhost', PGPORT: '46354', PGDATABASE: 'taskoid_dr_source' });
+  });
+
+  it('pins the restore target and maintenance database instead of inheriting them', () => {
+    const effective = { ...staleShell, ...drillRestoreEnv(dev('taskoid_dr_restore'), '/tmp/key', '/tmp/scratch') };
+    expect(effective).toMatchObject({
+      PGHOST: 'localhost',
+      PGPORT: '46354',
+      PGHOSTADDR: undefined,
+      PGSERVICE: undefined,
+      PGDATABASE: undefined,
+      RESTORE_MAINTENANCE_DB: 'postgres',
+      RESTORE_MODE: 'direct',
+      RESTORE_DATABASE: 'taskoid_dr_restore',
+      RESTORE_CONFIRM: 'taskoid_dr_restore',
+      PASSPHRASE_FILE: '/tmp/key',
+      TMPDIR: '/tmp/scratch',
     });
   });
 });

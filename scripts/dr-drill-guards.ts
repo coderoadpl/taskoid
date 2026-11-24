@@ -4,6 +4,7 @@ const DEV_POSTGRES_PORT = '46354';
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 const PROTECTED_DATABASES = new Set(['taskoid', 'taskoid_smoke', 'taskoid_e2e', 'taskoid_demo', 'postgres', 'template0', 'template1']);
 const ROUTING_PARAMS = ['host', 'hostaddr', 'port', 'dbname', 'service'];
+const INHERITED_LIBPQ_OVERRIDES = ['PGHOSTADDR', 'PGSERVICE', 'PGSERVICEFILE', 'PGSYSCONFDIR', 'PGPASSFILE'];
 
 const parseDrillUrl = (databaseUrl: string): URL => {
   const url = new URL(databaseUrl);
@@ -26,11 +27,26 @@ export const assertDrillDatabaseUrl = (databaseUrl: string, allowHost: string | 
 export const libpqEnv = (databaseUrl: string): NodeJS.ProcessEnv => {
   const url = parseDrillUrl(databaseUrl);
   return {
+    ...Object.fromEntries(INHERITED_LIBPQ_OVERRIDES.map((name) => [name, undefined])),
     PGHOST: url.hostname.replace(/^\[(.*)\]$/, '$1'),
     PGPORT: url.port || '5432',
     PGUSER: decodeURIComponent(url.username),
     PGPASSWORD: decodeURIComponent(url.password),
     PGDATABASE: decodeURIComponent(url.pathname.slice(1)),
+  };
+};
+
+export const drillRestoreEnv = (restoreUrl: string, passphraseFile: string, tmpDir: string): NodeJS.ProcessEnv => {
+  const env = libpqEnv(restoreUrl);
+  return {
+    ...env,
+    PGDATABASE: undefined,
+    RESTORE_MAINTENANCE_DB: 'postgres',
+    RESTORE_MODE: 'direct',
+    RESTORE_DATABASE: env['PGDATABASE'],
+    RESTORE_CONFIRM: env['PGDATABASE'],
+    PASSPHRASE_FILE: passphraseFile,
+    TMPDIR: tmpDir,
   };
 };
 
