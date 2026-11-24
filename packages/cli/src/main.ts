@@ -589,7 +589,8 @@ status.command('update <id>').option('--name <value>').option('--color <value>')
     const ctx = cliCtx();
     const raw = z.record(z.string(), z.unknown()).parse(options);
     const { dryRun, ...fields } = raw;
-    const input = parseArgs(statusUpdateInputSchema, fields, ctx.json);
+    const { before, after, ...changes } = fields;
+    const input = parseArgs(statusUpdateInputSchema, { ...changes, ...(before === undefined && after === undefined ? {} : { position: { before, after } }) }, ctx.json);
     if (input) emit(await ctx.api.statusUpdate(id, input, dryRun === true), ctx.json, (value) => JSON.stringify(value));
   });
 status.command('delete <id>').option('--replacement-status-id <value>').option('--dry-run')
@@ -629,7 +630,8 @@ section.command('update <id>').option('--name <value>').option('--before <value>
     const ctx = cliCtx();
     const raw = z.record(z.string(), z.unknown()).parse(options);
     const { dryRun, ...fields } = raw;
-    const input = parseArgs(sectionUpdateInputSchema, fields, ctx.json);
+    const { before, after, ...changes } = fields;
+    const input = parseArgs(sectionUpdateInputSchema, { ...changes, ...(before === undefined && after === undefined ? {} : { position: { before, after } }) }, ctx.json);
     if (input) emit(await ctx.api.sectionUpdate(id, input, dryRun === true), ctx.json, (value) => JSON.stringify(value));
   });
 section.command('delete <id>').option('--dry-run')
@@ -699,7 +701,7 @@ for (const verb of ['update', 'move'] as const) {
     .option('--title <title>').option('--description <markdown>').option('--project <KEY|prj_>').option('--status <sts_>').option('--section <sec_|null>').option('--parent <tsk_|null>')
     .option('--priority <1-4>').option('--due <date|json|null>').option('--deadline <date|json|null>').option('--start <date|json|null>')
     .option('--duration-minutes <n|null>').option('--estimate <n|null>').option('--blocked <true|false>').option('--blocked-reason <text|null>').option('--assignee <act_|null>')
-    .option('--external-refs <json>').option('--before <tsk_>').option('--after <tsk_>').option('--if-match <etag>').option('--cascade <complete|cancel>')
+    .option('--dry-run').option('--external-refs <json>').option('--before <tsk_>').option('--after <tsk_>').option('--if-match <etag>').option('--cascade <complete|cancel>')
     .option('--label <lbl_>', 'replace labels', (value: string, previous: string[] = []) => [...previous, value])
     .option('--label-add <lbl_>', 'add label', (value: string, previous: string[] = []) => [...previous, value])
     .option('--label-remove <lbl_>', 'remove label', (value: string, previous: string[] = []) => [...previous, value])
@@ -710,18 +712,19 @@ for (const verb of ['update', 'move'] as const) {
       try {
         const input = taskCliUpdate(raw, project.value);
         const ifMatch = ifMatchSchema.optional().parse(raw['ifMatch']);
-        emit(await ctx.api.updateTask(id, input, ifMatch), ctx.json, (data) => 'updated: ' + data.task.ref);
+        emit(await ctx.api.updateTask(id, input, ifMatch, undefined, raw['dryRun'] === true), ctx.json, (data) => 'dryRun' in data ? JSON.stringify(data) : 'updated: ' + data.task.ref);
       } catch (error) { emit(err(validation(error instanceof Error ? error.message : 'Invalid task options')), ctx.json, () => ''); }
     });
 }
 for (const [verb, method] of [['complete', 'completeTask'], ['cancel', 'cancelTask'], ['reopen', 'reopenTask']] as const) {
-  task.command(verb + ' <idOrRef>').option('--status <sts_>').option('--cascade <complete|cancel>').option('--if-match <etag>')
+  task.command(verb + ' <idOrRef>').option('--dry-run').option('--status <sts_>').option('--cascade <complete|cancel>').option('--if-match <etag>')
     .action(async (id: string, options: unknown) => {
       const ctx = cliCtx(); const raw = z.record(z.string(), z.unknown()).parse(options);
       const input = parseArgs(taskIntentInputSchema, { statusId: raw['status'], cascade: raw['cascade'] }, ctx.json);
+      if (!input) return;
       const condition = ifMatchSchema.optional().safeParse(raw['ifMatch']);
       if (!condition.success) { emit(err(validation('Invalid If-Match validator')), ctx.json, () => ''); return; }
-      if (input) emit(await ctx.api[method](id, input, condition.data), ctx.json, (data) => verb + ': ' + data.task.ref);
+      if (input) emit(await ctx.api[method](id, input, condition.data, undefined, raw['dryRun'] === true), ctx.json, (data) => 'dryRun' in data ? JSON.stringify(data) : verb + ': ' + data.task.ref);
     });
 }
 

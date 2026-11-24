@@ -1,6 +1,6 @@
 import { appError, err, ok, type Task } from '@taskoid/domain';
 
-export const taskDescendants = (tasks: readonly Task[], id: string): Task[] => {
+export const taskDescendants = <T extends Pick<Task, 'id' | 'parentId'>>(tasks: readonly T[], id: string): T[] => {
   const selected = new Set([id]);
   let size = 0;
   while (size !== selected.size) {

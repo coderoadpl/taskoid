@@ -11,7 +11,7 @@ const actorIdSchema = z.string().regex(/^act_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25
 export const taskIdInputSchema = taskIdSchema.transform((id) => decodePublicId('tsk', id)).pipe(z.uuid());
 export const taskCreateInputSchema = newTaskSchema.extend({
   title: newTaskSchema.shape.title.meta({ description: 'Leading and trailing whitespace is trimmed before validating the 1–500 UTF-16 code-unit length required by v1 clients. JSON Schema length constraints describe the normalized value, not the raw input; supplementary characters consume two code units.', pattern: '\\S' }),
-  parentId: taskIdSchema.nullable().default(null),
+  parentId: taskIdSchema.refine((id) => taskIdInputSchema.safeParse(id).success, 'Invalid parent task UUID').nullable().default(null),
   projectId: projectIdSchema.optional(), statusId: statusIdSchema.optional(), sectionId: sectionIdSchema.nullable().default(null),
   labelIds: z.array(labelIdSchema).max(100).refine((ids) => new Set(ids).size === ids.length, 'Duplicate labels').default([]), assigneeActorId: actorIdSchema.nullable().default(null),
 });
@@ -20,7 +20,7 @@ export const tasksFilterSchema = pageQueryInputSchema.extend({ projectId: projec
 export type TasksFilter = z.input<typeof tasksFilterSchema>;
 export const taskWireSchema = taskSchema.omit({ deletedAt: true }).extend({
   id: taskIdSchema, workspaceId: z.string().regex(/^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/), projectId: projectIdSchema, statusId: statusIdSchema,
-  parentId: taskIdSchema.nullable(), sectionId: sectionIdSchema.nullable(), labelIds: z.array(labelIdSchema), assigneeActorId: actorIdSchema.nullable(), createdByActorId: actorIdSchema, updatedByActorId: actorIdSchema,
+  parentId: taskIdSchema.nullable().default(null), sectionId: sectionIdSchema.nullable(), labelIds: z.array(labelIdSchema), assigneeActorId: actorIdSchema.nullable(), createdByActorId: actorIdSchema, updatedByActorId: actorIdSchema,
 });
 export const taskListItemSchema = taskWireSchema.omit({ description: true });
 export const taskToWire = (task: Task) => taskWireSchema.parse({ ...task,
@@ -38,10 +38,10 @@ export const taskUpdateInputSchema = taskCreateInputSchema.omit({ allowTerminal:
   durationMinutes: taskCreateInputSchema.shape.durationMinutes.removeDefault(), estimate: taskCreateInputSchema.shape.estimate.removeDefault(),
   blocked: taskCreateInputSchema.shape.blocked.removeDefault(), blockedReason: taskCreateInputSchema.shape.blockedReason.removeDefault(),
   assigneeActorId: taskCreateInputSchema.shape.assigneeActorId.removeDefault(), externalRefs: taskCreateInputSchema.shape.externalRefs.removeDefault(),
-  labelIds: z.union([taskCreateInputSchema.shape.labelIds.removeDefault(), z.object({ add: z.array(labelIdSchema).max(100).optional(), remove: z.array(labelIdSchema).max(100).optional() }).strict()]),
+  labelIds: z.union([taskCreateInputSchema.shape.labelIds.removeDefault(), z.object({ add: z.array(labelIdSchema).max(100).optional(), remove: z.array(labelIdSchema).max(100).optional() }).strict().refine((value) => (value.add?.length ?? 0) + (value.remove?.length ?? 0) > 0, 'Label operators must change at least one label')]),
 }).partial().extend({
   position: taskPositionSchema.optional(), cascade: z.enum(['complete', 'cancel']).optional(),
-}).strict();
+}).strict().refine((value) => Object.entries(value).some(([key, field]) => key !== 'cascade' && field !== undefined), 'At least one task field is required');
 export const taskIntentInputSchema = z.object({ statusId: statusIdSchema.optional(), cascade: z.enum(['complete', 'cancel']).optional() }).strict();
 export type TaskUpdateInput = z.input<typeof taskUpdateInputSchema>;
 export type TaskIntentInput = z.input<typeof taskIntentInputSchema>;

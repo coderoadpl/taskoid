@@ -59,3 +59,14 @@ it.each(['x'.repeat(500), '😀'.repeat(250), '😀'.repeat(249) + 'ab'])('keeps
 it.each(['😀'.repeat(251), '😀'.repeat(250) + 'a', 'x'.repeat(501)])('rejects titles exceeding the frozen v1 UTF-16 bound: %#', (title) => {
   expect(taskCreateInputSchema.safeParse({ title }).success).toBe(false);
 });
+
+it('reads saved create responses without parentId as root tasks', () => {
+  const { parentId, ...legacy } = taskToWire(task);
+  expect(parentId).toBeNull();
+  const bytes = JSON.stringify(legacy);
+  expect(taskWireSchema.parse(JSON.parse(bytes)).parentId).toBeNull();
+  expect(JSON.stringify(legacy)).toBe(bytes);
+});
+it('rejects parent identifiers whose decoded UUID variant is invalid', () => {
+  expect(taskCreateInputSchema.safeParse({ title: 'Child', parentId: 'tsk_00000000000000000000000001' }).success).toBe(false);
+});

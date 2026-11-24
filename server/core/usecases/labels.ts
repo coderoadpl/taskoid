@@ -2,7 +2,7 @@ import { appError, decodePublicId, err, generateKeyBetween, labelSchema, labelUp
 import { emptyProjectInputSchema, encodeCursor, labelIdSchema, labelToWire, pageQuerySchema } from '@taskoid/contract';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
-import { applyCatalog, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type catalogWire } from '../project-catalog.js';
+import { checkCatalogCondition, applyCatalog, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type catalogWire } from '../project-catalog.js';
 import type { StoredResponse, WriteRequest } from '../write.js';
 
 export const listLabels = async (ctx: Ctx, input: unknown, deps: CatalogDeps) => {
@@ -40,6 +40,10 @@ export const writeLabel = async (ctx: Ctx, command: 'create' | 'update' | 'delet
     if (replay.value) return ok(replay.value);
     const before = snapshot.labels.find((l) => l.id === uuid && l.deletedAt === null);
     if (command !== 'create' && !before) return err(appError('not_found', 'Label not found'));
+    if (before) {
+      const condition = checkCatalogCondition({ kind: 'label', value: before }, request);
+      if (!condition.ok) return condition;
+    }
     const at = deps.clock.nowIso();
     const value = labelSchema.parse({ ...before, ...parsed.data, id: uuid, tenantId: scope.value, workspaceId: snapshot.workspaceId,
       rank: before?.rank ?? generateKeyBetween(snapshot.labels.filter((l) => l.deletedAt === null).map((l) => l.rank).sort().at(-1) ?? null, null),

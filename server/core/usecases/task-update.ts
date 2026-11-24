@@ -1,4 +1,4 @@
-import { appError, decodePublicId, err, isTerminalCategory, ok, taskSchema, taskStatusAction, taskTransition, validation, validationDetails, type AppError, type Result, type Task } from '@taskoid/domain';
+import { appError, decodePublicId, generateKeyBetween, err, isTerminalCategory, ok, taskSchema, taskStatusAction, taskTransition, validation, validationDetails, type AppError, type Result, type Task } from '@taskoid/domain';
 import { ifMatchSchema, taskIdInputSchema, taskIntentInputSchema, taskToWire, taskUpdateInputSchema, type TaskUpdateInput } from '@taskoid/contract';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
@@ -11,6 +11,10 @@ const chooseStatus = (snapshot: CatalogSnapshot, projectId: string, category: Ta
   .filter((s) => s.projectId === projectId && s.deletedAt === null && s.archivedAt === null && s.category === category)
   .sort((a, b) => (preferDefault ? Number(b.isDefault) - Number(a.isDefault) : 0) || (a.rank < b.rank ? -1 : 1))[0];
 
+const reopenStatus = (snapshot: CatalogSnapshot, projectId: string) => chooseStatus(snapshot, projectId, 'unstarted', false) ?? snapshot.statuses
+  .filter((s) => s.projectId === projectId && s.deletedAt === null && s.archivedAt === null && !isTerminalCategory(s.category))
+  .sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || (a.rank < b.rank ? -1 : 1))[0];
+
 const changedTask = (ctx: Ctx, current: Task, patch: TaskUpdateInput, snapshot: CatalogSnapshot, at: string, operation: Operation): Result<Task, AppError> => {
   const projectId = patch.projectId === undefined ? current.projectId : decodePublicId('prj', patch.projectId);
   const project = snapshot.projects.find((p) => p.id === projectId && p.deletedAt === null && p.archivedAt === null);
@@ -19,7 +23,7 @@ const changedTask = (ctx: Ctx, current: Task, patch: TaskUpdateInput, snapshot: 
   const category = operation === 'complete' ? 'completed' : operation === 'cancel' ? 'cancelled' : operation === 'reopen' ? 'unstarted' : current.statusCategory;
   const status = patch.statusId !== undefined
     ? snapshot.statuses.find((s) => s.id === decodePublicId('sts', patch.statusId) && s.projectId === project.id && s.deletedAt === null && s.archivedAt === null)
-    : moving || operation !== 'update' ? chooseStatus(snapshot, project.id, category, moving && operation === 'update') : snapshot.statuses.find((s) => s.id === current.statusId);
+    : operation === 'reopen' ? reopenStatus(snapshot, project.id) : moving || operation !== 'update' ? chooseStatus(snapshot, project.id, category, moving && operation === 'update') : snapshot.statuses.find((s) => s.id === current.statusId);
   if (!status) return err(appError('not_found', 'Target project has no matching live status'));
   if (operation === 'complete' && status.category !== 'completed' || operation === 'cancel' && status.category !== 'cancelled' || operation === 'reopen' && isTerminalCategory(status.category)) return err(validation('Status does not match the task intent'));
   let timestamps = { completedAt: current.completedAt, cancelledAt: current.cancelledAt };
@@ -28,12 +32,12 @@ const changedTask = (ctx: Ctx, current: Task, patch: TaskUpdateInput, snapshot: 
       const permission = authorizeTenant(ctx, 'task:complete');
       if (!permission.ok) return permission;
     }
-    const transition = taskTransition(current.statusCategory, operation === 'update' ? taskStatusAction(current.statusCategory, status.category) : operation, at);
+    const transition = taskTransition(current.statusCategory, operation === 'update' ? taskStatusAction(current.statusCategory, status.category) : operation, at, status.category);
     if (!transition.ok) return transition;
     timestamps = transition.value;
   }
   const sectionId = patch.sectionId === undefined ? moving ? null : current.sectionId : patch.sectionId === null ? null : decodePublicId('sec', patch.sectionId);
-  if (sectionId !== null && !snapshot.sections.some((s) => s.id === sectionId && s.projectId === project.id && s.deletedAt === null && s.archivedAt === null)) return err(appError('not_found', 'Section not found'));
+  if ((patch.sectionId !== undefined || moving) && sectionId !== null && !snapshot.sections.some((s) => s.id === sectionId && s.projectId === project.id && s.deletedAt === null && s.archivedAt === null)) return err(appError('not_found', 'Section not found'));
   const labelChange = patch.labelIds;
   const labelIds = labelChange === undefined ? current.labelIds : Array.isArray(labelChange) ? labelChange.map((id) => decodePublicId('lbl', id))
     : [...new Set([...current.labelIds, ...(labelChange.add ?? []).map((id) => decodePublicId('lbl', id))])].filter((id) => !(labelChange.remove ?? []).some((remove) => decodePublicId('lbl', remove) === id));
@@ -43,8 +47,8 @@ const changedTask = (ctx: Ctx, current: Task, patch: TaskUpdateInput, snapshot: 
   const parentId = patch.parentId === undefined ? current.parentId : patch.parentId === null ? null : decodePublicId('tsk', patch.parentId);
   const position = patch.position;
   const rank = position !== undefined || moving ? catalogRank(snapshot.taskTree.filter((t) => t.projectId === project.id), current.id, {
-    before: position?.after === undefined ? undefined : decodePublicId('tsk', position.after) ?? undefined,
-    after: position?.before === undefined ? undefined : decodePublicId('tsk', position.before) ?? undefined,
+    lower: position?.after === undefined ? undefined : decodePublicId('tsk', position.after) ?? undefined,
+    upper: position?.before === undefined ? undefined : decodePublicId('tsk', position.before) ?? undefined,
   }) : ok(current.rank);
   if (!rank.ok) return rank;
   const next = taskSchema.safeParse({ ...current, ...patch, ...timestamps, projectId: project.id, statusId: status.id, statusCategory: status.category,
@@ -69,48 +73,50 @@ export const writeTask = async (ctx: Ctx, operation: Operation, idOrRef: string,
   const id = taskIdInputSchema.safeParse(idOrRef);
   if (!id.success && !/^[a-zA-Z]{2,6}-[1-9][0-9]*$/.test(idOrRef)) return err(validation('Invalid task id or ref'));
   for (let attempt = 0; attempt < 128; attempt++) {
+    const snapshot = await deps.catalog.snapshot(scope.value, { taskWrite: { idOrRef, externalRefs: patch.externalRefs ?? [],
+      descendants: operation !== 'update' || patch.statusId !== undefined || patch.projectId !== undefined,
+      tree: patch.projectId !== undefined || patch.parentId !== undefined || patch.position !== undefined } });
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
-    const snapshot = await deps.catalog.snapshot(scope.value, { taskWrite: { idOrRef, externalRefs: patch.externalRefs ?? [] } });
     const current = snapshot.tasks.find((t) => t.deletedAt === null && (id.success ? t.id === id.data : t.ref === idOrRef.toUpperCase()));
     if (!current) return err(appError('not_found', 'Task not found'));
     if (condition.data !== undefined && condition.data !== `"${current.version}"`) return err(appError('precondition_failed', 'Task version has changed', { current: taskToWire(current) }));
     const at = deps.clock.nowIso();
     const next = changedTask(ctx, current, parsed.data, snapshot, at, operation);
     if (!next.ok) return next;
-    const descendants = taskDescendants(snapshot.tasks, current.id);
+    const descendants = taskDescendants(snapshot.cascadeTasks, current.id);
     const completing = next.value.statusCategory === 'completed' && current.statusCategory !== 'completed';
+    if (parsed.data.cascade !== undefined && !completing) return err(validation('Cascade is only valid when completing a parent'));
     const open = descendants.filter((t) => !isTerminalCategory(t.statusCategory));
     if (completing && open.length > 0 && parsed.data.cascade === undefined) return err(appError('conflict', 'Task has open subtasks', { reason: 'open_subtasks' }));
     const rows: CatalogRow[] = [{ kind: 'task', value: next.value }];
     const before: CatalogRow[] = [{ kind: 'task', value: current }];
     const moving = current.projectId !== next.value.projectId;
-    const working = structuredClone(snapshot);
-    working.tasks = working.tasks.map((t) => t.id === current.id ? next.value : t);
-    working.taskTree = working.taskTree.map((t) => t.id === current.id ? next.value : t);
-    working.refNumbers[next.value.projectId] = Number(next.value.ref.split('-')[1]) + 1;
+    let nextRef = Number(next.value.ref.split('-')[1]) + 1;
+    let lastRank = next.value.rank;
+    for (const task of snapshot.taskTree) if (task.projectId === next.value.projectId && task.id !== current.id && task.rank > lastRank) lastRank = task.rank;
     for (const child of descendants) {
       const cascade = parsed.data.cascade !== undefined && !isTerminalCategory(child.statusCategory) ? parsed.data.cascade : 'update';
       if (!moving && cascade === 'update') continue;
-      const updated = changedTask(ctx, child, moving ? { projectId: taskToWire(next.value).projectId } : {}, working, at, cascade);
-      if (!updated.ok) return updated;
-      rows.push({ kind: 'task', value: updated.value }); before.push({ kind: 'task', value: child });
-      working.tasks = working.tasks.map((t) => t.id === child.id ? updated.value : t);
-      working.taskTree = working.taskTree.map((t) => t.id === child.id ? updated.value : t);
-      working.refNumbers[updated.value.projectId] = Number(updated.value.ref.split('-')[1]) + 1;
+      const category = cascade === 'complete' ? 'completed' : cascade === 'cancel' ? 'cancelled' : child.statusCategory;
+      const status = moving || cascade !== 'update' ? chooseStatus(snapshot, next.value.projectId, category, cascade === 'update') : snapshot.statuses.find((s) => s.id === child.statusId);
+      if (!status) return err(appError('not_found', 'Target project has no matching live status'));
+      const timestamps = cascade === 'update' ? ok({ completedAt: child.completedAt, cancelledAt: child.cancelledAt }) : taskTransition(child.statusCategory, cascade, at, status.category);
+      if (!timestamps.ok) return timestamps;
+      const rank = moving ? generateKeyBetween(lastRank, null) : child.rank;
+      lastRank = rank;
+      const updated = { ...child, ...timestamps.value, projectId: next.value.projectId, statusId: status.id, statusCategory: status.category,
+        sectionId: moving ? null : child.sectionId, rank, ref: moving ? next.value.ref.split('-')[0] + '-' + nextRef++ : child.ref,
+        updatedAt: at, updatedByActorId: actor.id, version: child.version + 1 };
+      rows.push({ kind: 'task-cascade', value: updated, advanceRefCounter: moving }); before.push({ kind: 'task-cascade', value: child });
     }
-    const tree = validateTaskTree(working.taskTree);
+    const treeRows = new Map(snapshot.taskTree.map((t) => [t.id, t]));
+    for (const row of rows) if (row.kind === 'task' || row.kind === 'task-cascade') treeRows.set(row.value.id, row.value);
+    const tree = patch.parentId !== undefined || patch.projectId !== undefined ? validateTaskTree([...treeRows.values()]) : ok(true);
     if (!tree.ok) return tree;
     const action = operation === 'update' && current.statusCategory !== next.value.statusCategory ? taskStatusAction(current.statusCategory, next.value.statusCategory) : operation;
     const plan = planCatalog(scope.value, rows, before, action, deps);
-    for (const event of plan.audit) {
-      const row = rows.find((r) => r.kind === 'task' && taskToWire(r.value).id === event.entityId);
-      const previous = before.find((r) => r.kind === 'task' && taskToWire(r.value).id === event.entityId);
-      if (row?.kind !== 'task' || previous?.kind !== 'task' || row.value.statusCategory === previous.value.statusCategory) continue;
-      const intent = taskStatusAction(previous.value.statusCategory, row.value.statusCategory);
-      event.action = intent === 'complete' ? 'task.completed' : intent === 'cancel' ? 'task.cancelled' : intent === 'reopen' ? 'task.reopened' : 'task.update';
-    }
     const result = await executePlan(plan, request, (row) => {
       if (row.kind !== 'task') throw new Error('Expected task plan');
       return { task: taskToWire(row.value) };

@@ -72,7 +72,7 @@ export const buildOpenApiDocument = (
       }
     }
     const taskResource = ['taskGet', 'tasksCreate', 'taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen'].includes(name);
-    if (['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen'].includes(name)) parameters.push({ name: 'If-Match', in: 'header', required: false, schema: z.toJSONSchema(ifMatchSchema) });
+    if (contract.errors.includes('precondition_failed')) parameters.push({ name: 'If-Match', in: 'header', required: false, schema: z.toJSONSchema(ifMatchSchema) });
     schemas[`${name}Response`] = responseSchema(contract.response === 'raw'
       ? contract.output
       : z.object({ ok: z.literal(true), data: contract.output }), `${name}Response`);

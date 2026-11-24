@@ -363,7 +363,8 @@ describe('buildApp routes', () => {
     const validator = new Ajv2020({ strict: true });
     addFormats(validator);
     validator.addKeyword('components');
-    const check = async (response: Response, status: number) => {
+    const taskResource = ['taskGet', 'tasksCreate', 'taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen'].includes(name);
+    const check = async (response: Response, status: number, preview = false) => {
       expect(response.status).toBe(status);
       const mediaType = response.headers.get('content-type')?.split(';')[0] ?? '';
       const schema = operation?.responses[String(status)]?.content[mediaType]?.schema;
@@ -373,7 +374,7 @@ describe('buildApp routes', () => {
       expect(validate(body), JSON.stringify(validate.errors)).toBe(true);
       const object = z.record(z.string(), z.unknown()).parse(body);
       expect(validate({ ...object, futureField: 'additive' })).toBe(true);
-      if (status === 200 && name === 'tasksCreate') {
+      if (status === 200 && name === 'tasksCreate' && !preview) {
         const data = z.object({ data: z.object({ task: z.record(z.string(), z.unknown()) }) }).parse(body).data;
         expect(validate({ ...object, data: { ...data, task: { ...data.task, futureField: true } } })).toBe(true);
         for (const id of ['018f1234-5678-7000-8000-000000000001', 'not-an-id']) {
@@ -381,7 +382,9 @@ describe('buildApp routes', () => {
         }
       }
       expect(validate({ unexpected: true })).toBe(false);
-      if (status >= 400 || response.headers.has('etag')) expect(response.headers.get('cache-control')).toBe('no-store');
+      if (name !== 'openapi' || status >= 400) expect(response.headers.get('cache-control')).toBe('no-store');
+      if (status === 200 && taskResource && !preview) expect(response.headers.get('etag')).toMatch(/^"[1-9][0-9]*"$/);
+      else expect(response.headers.get('etag')).toBeNull();
       expect(response.headers.get('last-modified')).toBeNull();
       expect(response.status).not.toBe(304);
     };
@@ -414,7 +417,20 @@ describe('buildApp routes', () => {
     const path = name === 'tasks'
       ? `${route.path}?limit=1&cursor=${encodeCursor({ createdAt: '2026-07-15T00:00:00.000Z', id: '018f1234-5678-7000-8000-000000000001' })}`
       : route.path.replace(':id', catalogId) + (['statuses', 'sections'].includes(name) ? '?projectId=' + projectId : '');
-    await check(await request(buildApp(deps), path, init), 200);
+    const state = structuredClone(fixture.state);
+    const response = await request(buildApp(deps), path, init);
+    const etag = response.headers.get('etag');
+    await check(response, 200);
+    const restore = () => { Object.assign(fixture.state, structuredClone(state)); fixture.writes.length = 0; };
+    for (const validator of [etag ?? '"1"', '*']) {
+      restore();
+      await check(await request(buildApp(deps), path, { ...init, headers: { ...init.headers, 'If-None-Match': validator } }), 200);
+    }
+    if (route.method !== 'GET' && 'contract' in route && 'query' in route.contract && 'dryRun' in route.contract.query.shape) {
+      restore();
+      await check(await request(buildApp(deps), path + '?dryRun=true', { ...init, headers: { ...init.headers, 'If-None-Match': '*' } }), 200, true);
+    }
+    restore();
     if (name === 'openapi') {
       const publicApp = buildApp(baseDeps());
       const stringify = JSON.stringify;

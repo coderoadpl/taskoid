@@ -20,3 +20,11 @@ it('every category and action is allowed with its documented effect or rejected'
     for (const to of statusCategorySchema.options) expect(taskStatusAction(category, to)).toBe(isTerminalCategory(category) && !isTerminalCategory(to) ? 'reopen' : to === 'completed' ? 'complete' : to === 'cancelled' ? 'cancel' : to);
   }
 });
+
+it('reopen targets every non-terminal category and rejects terminal targets', () => {
+  for (const target of statusCategorySchema.options) {
+    const result = taskTransition('completed', 'reopen', '2026-11-24T00:00:00.000Z', target);
+    expect(result.ok).toBe(!isTerminalCategory(target));
+    if (result.ok) expect(result.value).toEqual({ statusCategory: target, completedAt: null, cancelledAt: null });
+  }
+});

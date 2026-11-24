@@ -98,3 +98,22 @@ Korzeń ma głębokość 0; dopuszczalne są cztery krawędzie w dół
 
 Założenie PRD §23: Q9 ★A — sześć domyślnych statusów, bez nowej zmiany
 konfiguracji projektu. Cofnij założenie Q9 dla m1-08.
+
+## Korekta granic katalogu (m1-08 review)
+
+Status i sekcja przyjmują teraz `position: {before?, after?}` o tej samej
+semantyce co zadanie. CLI tłumaczy `--before` i `--after` na ten obiekt.
+Starsze pola katalogu na najwyższym poziomie pozostają zgodne: `before`
+wyznacza dolną granicę, `after` górną. OpenAPI oznacza je jako deprecated;
+nie wolno łączyć ich z `position`. Wewnętrzne nazwy to `lower` i `upper`.
+To jawna migracja CLI na jednoznaczne pole, nie odwrócenie starego API.
+Puste `position: {}` oznacza przeniesienie na koniec. Pusty PATCH i puste
+operatory etykiet są odrzucane bez nowej wersji i audytu.
+
+Decyzje podjęte za Ciebie: zgodność starszych granic API z migracją CLI na
+`position` (cofnij migrację kotwic CLI); jawny pusty `position` jako koniec
+listy i odrzucenie pustych operatorów etykiet (cofnij semantykę pustych zmian).
+`reopen` preferuje `unstarted`, a bez niego nieterminalny default, następnie
+pierwszy aktywny status nieterminalny według rank
+(cofnij fallback statusu reopen). `cascade` jest dostępne tylko podczas
+rzeczywistego przejścia rodzica do Completed, zgodnie z PRD §6.5.

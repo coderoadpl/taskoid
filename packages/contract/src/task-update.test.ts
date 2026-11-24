@@ -11,7 +11,7 @@ it('no task move input accepts a numeric position or index', () => {
   expect(taskUpdateInputSchema.parse({ position: { after: id } })).toEqual({ position: { after: id } });
 });
 it('PATCH omission never injects create defaults', () => {
-  expect(taskUpdateInputSchema.parse({})).toEqual({});
+  expect(taskUpdateInputSchema.safeParse({}).success).toBe(false);
   expect(taskUpdateInputSchema.parse({ title: 'Trimmed ' })).toEqual({ title: 'Trimmed' });
   expect(taskUpdateInputSchema.parse({ due: null, parentId: null })).toEqual({ due: null, parentId: null });
   expect(taskCreateInputSchema.parse({ title: 'Create' }).parentId).toBeNull();

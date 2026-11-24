@@ -7,8 +7,10 @@ export type TaskAction = 'complete' | 'cancel' | 'reopen' | 'backlog' | 'unstart
 const open = { complete: 'completed', cancel: 'cancelled', reopen: null, backlog: 'backlog', unstarted: 'unstarted', started: 'started' } as const;
 const terminal = { complete: null, cancel: null, reopen: 'unstarted', backlog: null, unstarted: null, started: null } as const;
 export const TASK_TRANSITIONS = { backlog: open, unstarted: open, started: open, completed: terminal, cancelled: terminal } as const;
-export const taskTransition = (category: Category, action: TaskAction, at: string): Result<{ statusCategory: Category; completedAt: string | null; cancelledAt: string | null }, AppError> => {
-  const target = TASK_TRANSITIONS[category][action];
+export const taskTransition = (category: Category, action: TaskAction, at: string, selectedCategory?: Category): Result<{ statusCategory: Category; completedAt: string | null; cancelledAt: string | null }, AppError> => {
+  const defaultTarget = TASK_TRANSITIONS[category][action];
+  const target = action === 'reopen' && defaultTarget !== null ? selectedCategory ?? defaultTarget : defaultTarget;
+  if (action === 'reopen' && target !== null && isTerminalCategory(target)) return err(appError('conflict', 'Reopen requires a non-terminal status'));
   if (target === null) return err(appError('conflict', 'Invalid task transition', { category, action }));
   return ok({ statusCategory: target, completedAt: target === 'completed' ? at : null, cancelledAt: target === 'cancelled' ? at : null });
 };

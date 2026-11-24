@@ -74,8 +74,8 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
   snapshot: async (tenantId, selection = {}) => {
     const create = selection.taskCreate;
     const write = selection.taskWrite;
-    const tree = !!write || selection.taskTree;
-    const taskWriteFilter = write ? sql`id IN (WITH RECURSIVE subtree AS (
+    const tree = (write && write.tree !== false) || selection.taskTree || !!selection.taskStatusId;
+    const taskWriteFilter = write && write.descendants !== false ? sql`id IN (WITH RECURSIVE subtree AS (
       SELECT id FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND (id=${decodePublicId('tsk', write.idOrRef)}::uuid OR ref=${write.idOrRef.toUpperCase()})
       UNION SELECT t.id FROM tasks t JOIN subtree s ON t.parent_id=s.id WHERE t.tenant_id=${tenantId} AND t.deleted_at IS NULL
     ) SELECT id FROM subtree)` : sql`false`;
@@ -87,12 +87,12 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
       : selection.taskLabelId ? sql`label_ids @> ${JSON.stringify([selection.taskLabelId])}::jsonb`
       : create?.externalRefs.length ? sql`id IN (SELECT e.task_id FROM task_external_refs e JOIN jsonb_to_recordset(${JSON.stringify(create.externalRefs)}::jsonb) AS r(source text, id text) ON e.source = r.source AND e.external_id = r.id WHERE e.tenant_id = ${tenantId})` : sql`false`;
     const result = await db.execute(sql`SELECT catalog_version AS revision, public_id AS "workspaceId",
-      COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id,'parentId',parent_id,'projectId',project_id,'tenantId',tenant_id,'rank',rank,'deletedAt',deleted_at)) FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND ${tree ? sql`true` : sql`false`}), '[]'::jsonb) AS "taskTree",
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id,'parentId',parent_id,'projectId',project_id,'tenantId',tenant_id,'rank',rank,'statusCategory',status_category,'deletedAt',deleted_at)) FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND ${tree ? sql`true` : sql`false`}), '[]'::jsonb) AS "taskTree",
       COALESCE((SELECT jsonb_agg(jsonb_build_object('taskId',e.task_id,'source',e.source,'id',e.external_id)) FROM task_external_refs e JOIN jsonb_to_recordset(${JSON.stringify(write?.externalRefs ?? [])}::jsonb) r(source text,id text) ON e.source=r.source AND e.external_id=r.id WHERE e.tenant_id=${tenantId}), '[]'::jsonb) AS "externalRefOwners",
       COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'disabledAt', disabled_at)) FROM actors WHERE tenant_id = ${tenantId} AND ${selection.taskWrite ? sql`true` : create?.assigneeActorId ? sql`id = ${create.assigneeActorId}::uuid` : sql`false`}), '[]'::jsonb) AS actors,
       COALESCE((SELECT jsonb_object_agg(id::text, next_ref_number) FROM projects WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${projectFilter}), '{}'::jsonb) AS "refNumbers",
-      COALESCE((SELECT jsonb_agg(${taskRecord}) FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${write ? taskWriteFilter : create ? taskFilter : sql`false`}), '[]'::jsonb) AS tasks,
-      COALESCE((SELECT jsonb_agg(${taskCascadeRecord}) FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${create ? sql`false` : taskFilter}), '[]'::jsonb) AS "cascadeTasks",
+      COALESCE((SELECT jsonb_agg(${taskRecord}) FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${write ? sql`(id=${decodePublicId('tsk', write.idOrRef)}::uuid OR ref=${write.idOrRef.toUpperCase()})` : create ? taskFilter : sql`false`}), '[]'::jsonb) AS tasks,
+      COALESCE((SELECT jsonb_agg(${taskCascadeRecord}) FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${write ? taskWriteFilter : create ? sql`false` : taskFilter}), '[]'::jsonb) AS "cascadeTasks",
       ${create ? sql`COALESCE((SELECT jsonb_object_agg(p.id::text, (SELECT max(rank) FROM tasks WHERE tenant_id = ${tenantId} AND project_id = p.id AND deleted_at IS NULL)) FROM projects p WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${projectFilter} AND EXISTS (SELECT 1 FROM tasks WHERE project_id = p.id AND deleted_at IS NULL)), '{}'::jsonb)` : sql`'{}'::jsonb`} AS "lastTaskRanks",
       ${selection.reservedTaskKeys ? sql`COALESCE((SELECT jsonb_agg(k) FROM (SELECT DISTINCT split_part(ref, '-', 1) AS k FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL) keys), '[]'::jsonb)` : sql`'[]'::jsonb`} AS "reservedTaskKeys",
       COALESCE((SELECT jsonb_agg(${labelRecord}) FROM labels WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${create ? sql`id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(create.labelIds)}::jsonb))` : sql`true`}), '[]'::jsonb) AS labels,

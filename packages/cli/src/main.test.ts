@@ -1477,7 +1477,7 @@ describe('project catalog CLI', () => {
     await run('project', 'list', '--include-archived');
     expect(h.api.projects).toHaveBeenCalledWith({ includeArchived: 'true' });
     await run('section', 'update', sectionId, '--before', sectionId, '--dry-run');
-    expect(h.api.sectionUpdate).toHaveBeenCalledWith(sectionId, { before: sectionId }, true);
+    expect(h.api.sectionUpdate).toHaveBeenCalledWith(sectionId, { position: { before: sectionId } }, true);
     await run('--json', 'project', 'add', '--key', 'bad', '--name', 'Bad');
     expect(process.exitCode).toBe(2); expect(h.api.projectCreate).not.toHaveBeenCalled();
   });
@@ -1582,16 +1582,16 @@ describe('task update and transition commands', () => {
     h.api.updateTask.mockResolvedValue(ok({ task: { ref: 'INB-1' } }));
     const id = 'tsk_01hw938nkre008000000000001'; const labelId = 'lbl_01hw938nkre008000000000006';
     await run('task', 'update', 'INB-1', '--title', 'Changed', '--priority', '2', '--label-add', labelId, '--label-remove', labelId, '--before', id, '--if-match', '"1"', '--json');
-    expect(h.api.updateTask).toHaveBeenCalledWith('INB-1', expect.objectContaining({ title: 'Changed', priority: 2, labelIds: { add: [labelId], remove: [labelId] }, position: { before: id } }), '"1"');
+    expect(h.api.updateTask).toHaveBeenCalledWith('INB-1', expect.objectContaining({ title: 'Changed', priority: 2, labelIds: { add: [labelId], remove: [labelId] }, position: { before: id } }), '"1"', undefined, false);
     await run('task', 'move', 'INB-1', '--section', 'null', '--after', id);
     expect(logSpy).toHaveBeenCalledWith('updated: INB-1');
     await run('task', 'update', 'INB-1', '--label', labelId);
-    expect(h.api.updateTask).toHaveBeenLastCalledWith('INB-1', expect.objectContaining({ labelIds: [labelId] }), undefined);
+    expect(h.api.updateTask).toHaveBeenLastCalledWith('INB-1', expect.objectContaining({ labelIds: [labelId] }), undefined, undefined, false);
   });
   it.each([['complete', 'completeTask'], ['cancel', 'cancelTask'], ['reopen', 'reopenTask']] as const)('forwards %s intents and exits 6 on conflict', async (verb, method) => {
     h.api[method].mockResolvedValue(ok({ task: { ref: 'INB-1' } }));
     await run('task', verb, 'INB-1', '--cascade', 'complete', '--if-match', '"2"');
-    expect(h.api[method]).toHaveBeenCalledWith('INB-1', { cascade: 'complete' }, '"2"');
+    expect(h.api[method]).toHaveBeenCalledWith('INB-1', { cascade: 'complete' }, '"2"', undefined, false);
     expect(logSpy).toHaveBeenCalledWith(verb + ': INB-1');
     h.api[method].mockResolvedValue(err(appError('conflict', 'Open children', { reason: 'open_subtasks' })));
     await run('task', verb, 'INB-1', '--json'); expect(process.exitCode).toBe(6);
@@ -1605,4 +1605,20 @@ describe('task update and transition commands', () => {
     h.api.updateTask.mockResolvedValue(err(appError('precondition_failed', 'Stale', { current: { version: 2 } })));
     await run('task', 'update', 'INB-1', '--title', 'Stale', '--if-match', '"1"', '--json'); expect(process.exitCode).toBe(6);
   });
+});
+
+it('prints one JSON document when both cascade and If-Match are invalid', async () => {
+  await run('task', 'complete', 'INB-1', '--cascade', 'invalid', '--if-match', '*', '--json');
+  expect(process.exitCode).toBe(2); expect(h.api.completeTask).not.toHaveBeenCalled();
+  expect(JSON.parse(logSpy.mock.calls.map((args) => args[0]).join('\n'))).toMatchObject({ ok: false });
+});
+it.each(['update', 'move'])('rejects task %s without flags before HTTP', async (verb) => {
+  await run('task', verb, 'INB-1', '--json'); expect(process.exitCode).toBe(2); expect(h.api.updateTask).not.toHaveBeenCalled();
+});
+it.each(['update', 'move', 'complete', 'cancel', 'reopen'])('forwards task %s previews', async (verb) => {
+  const method = verb === 'complete' ? 'completeTask' : verb === 'cancel' ? 'cancelTask' : verb === 'reopen' ? 'reopenTask' : 'updateTask';
+  h.api[method].mockResolvedValue(ok({ dryRun: true, result: { task: { ref: 'INB-1' } }, changes: [], warnings: [] }));
+  await run('task', verb, 'INB-1', ...(verb === 'update' || verb === 'move' ? ['--title', 'Preview'] : []), '--dry-run', '--if-match', '"1"', '--json');
+  expect(h.api[method]).toHaveBeenCalledWith('INB-1', expect.any(Object), '"1"', undefined, true);
+  expect(JSON.parse(logSpy.mock.calls.map((args) => args[0]).join('\n'))).toMatchObject({ ok: true });
 });

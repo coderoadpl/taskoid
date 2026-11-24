@@ -3,7 +3,7 @@ import { taskSchema } from '@taskoid/domain';
 import type { CatalogRow, PlannedWrite } from '#core/index.js';
 
 export const taskRecord = sql`jsonb_build_object('id', id ,'tenantId', tenant_id ,'title', title ,'createdBy', created_by ,'createdAt', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') ,'workspaceId', workspace_id ,'projectId', project_id ,'statusId', status_id ,'statusCategory', status_category ,'sectionId', section_id ,'parentId', parent_id ,'ref', ref ,'description', description ,'priority', priority ,'labelIds', label_ids ,'due', due ,'deadline', deadline ,'start', start ,'durationMinutes', duration_minutes ,'estimate', estimate ,'blocked', blocked ,'blockedReason', blocked_reason ,'assigneeActorId', assignee_actor_id ,'externalRefs', external_refs ,'rank', rank ,'createdByActorId', created_by_actor_id ,'updatedByActorId', updated_by_actor_id ,'updatedAt', to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') ,'deletedAt', to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') ,'completedAt', to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') ,'cancelledAt', to_char(cancelled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') ,'version', version )`;
-export const taskCascadeRecord = sql`jsonb_build_object('id', id, 'tenantId', tenant_id, 'projectId', project_id, 'statusId', status_id, 'statusCategory', status_category, 'sectionId', section_id, 'ref', ref, 'labelIds', label_ids,
+export const taskCascadeRecord = sql`jsonb_build_object('id', id, 'tenantId', tenant_id, 'parentId', parent_id, 'rank', rank, 'projectId', project_id, 'statusId', status_id, 'statusCategory', status_category, 'sectionId', section_id, 'ref', ref, 'labelIds', label_ids,
  'createdAt', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedAt', to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedByActorId', updated_by_actor_id,
  'deletedAt', to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'completedAt', to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'cancelledAt', to_char(cancelled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'version', version)`;
 export const readTaskRow = (row: { createdAt: Date; updatedAt: Date; deletedAt: Date | null; completedAt: Date | null; cancelledAt: Date | null }) => taskSchema.parse({ ...row,
@@ -11,10 +11,10 @@ export const readTaskRow = (row: { createdAt: Date; updatedAt: Date; deletedAt: 
 });
 export const taskWrites = (plan: PlannedWrite<CatalogRow>) => sql`
  updated_task AS (
- UPDATE tasks t SET status_id=r."statusId", status_category=r."statusCategory", section_id=r."sectionId", ref=r.ref, label_ids=r."labelIds",
+ UPDATE tasks t SET project_id=r."projectId", rank=r.rank, status_id=r."statusId", status_category=r."statusCategory", section_id=r."sectionId", ref=r.ref, label_ids=r."labelIds",
  updated_by_actor_id=r."updatedByActorId", updated_at=r."updatedAt", completed_at=r."completedAt", cancelled_at=r."cancelledAt", version=r.version
  FROM jsonb_to_recordset(${JSON.stringify(plan.rows.filter((r) => r.kind === 'task-cascade').map((r) => r.value))}::jsonb)
- AS r(id uuid,"statusId" uuid,"statusCategory" text,"sectionId" uuid,ref text,"labelIds" jsonb,"updatedByActorId" uuid,"updatedAt" timestamptz,"completedAt" timestamptz,"cancelledAt" timestamptz,version integer), eligible
+ AS r(id uuid,"projectId" uuid,rank text,"statusId" uuid,"statusCategory" text,"sectionId" uuid,ref text,"labelIds" jsonb,"updatedByActorId" uuid,"updatedAt" timestamptz,"completedAt" timestamptz,"cancelledAt" timestamptz,version integer), eligible
  WHERE t.id=r.id AND t.tenant_id=${plan.tenantId} AND t.deleted_at IS NULL RETURNING t.id
  ), written_task AS (
  INSERT INTO tasks (id, tenant_id, title, created_by, created_at, workspace_id, project_id, status_id, status_category, section_id, parent_id, ref, description, priority, label_ids, due, deadline, start, duration_minutes, estimate, blocked, blocked_reason, assignee_actor_id, external_refs, rank, created_by_actor_id, updated_by_actor_id, updated_at, deleted_at, completed_at, cancelled_at, version)
@@ -33,7 +33,7 @@ export const taskWrites = (plan: PlannedWrite<CatalogRow>) => sql`
  ON CONFLICT(tenant_id,source,external_id) DO UPDATE SET task_id=EXCLUDED.task_id WHERE task_external_refs.task_id=EXCLUDED.task_id RETURNING task_id
  ), ref_counter AS (
  UPDATE projects p SET next_ref_number=greatest(p.next_ref_number, r.n+1) FROM (
- SELECT (t->>'projectId')::uuid AS id, max(split_part(t->>'ref','-',2)::integer) AS n FROM jsonb_array_elements(${JSON.stringify(plan.rows.filter((r) => r.kind === 'task').map((r) => r.value))}::jsonb) t GROUP BY 1
+ SELECT (t->>'projectId')::uuid AS id, max(split_part(t->>'ref','-',2)::integer) AS n FROM jsonb_array_elements(${JSON.stringify(plan.rows.filter((r) => r.kind === 'task' || r.kind === 'task-cascade' && r.advanceRefCounter).map((r) => r.value))}::jsonb) t GROUP BY 1
  ) r WHERE p.id=r.id AND p.tenant_id=${plan.tenantId} AND EXISTS(SELECT 1 FROM eligible) RETURNING p.id
  ),
  `;

@@ -561,6 +561,16 @@
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "pattern": "^\"[1-9][0-9]*\"$"
+            }
           }
         ],
         "responses": {
@@ -625,6 +635,16 @@
             }
           },
           "409": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
             "description": "RFC 9457 problem details",
             "content": {
               "application/problem+json": {
@@ -848,6 +868,16 @@
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "pattern": "^\"[1-9][0-9]*\"$"
+            }
           }
         ],
         "responses": {
@@ -912,6 +942,16 @@
             }
           },
           "409": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
             "description": "RFC 9457 problem details",
             "content": {
               "application/problem+json": {
@@ -1070,6 +1110,16 @@
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "pattern": "^\"[1-9][0-9]*\"$"
+            }
           }
         ],
         "responses": {
@@ -1134,6 +1184,16 @@
             }
           },
           "409": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
             "description": "RFC 9457 problem details",
             "content": {
               "application/problem+json": {
@@ -1561,6 +1621,16 @@
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "pattern": "^\"[1-9][0-9]*\"$"
+            }
           }
         ],
         "responses": {
@@ -1625,6 +1695,16 @@
             }
           },
           "409": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
             "description": "RFC 9457 problem details",
             "content": {
               "application/problem+json": {
@@ -1848,6 +1928,16 @@
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "pattern": "^\"[1-9][0-9]*\"$"
+            }
           }
         ],
         "responses": {
@@ -1912,6 +2002,16 @@
             }
           },
           "409": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
             "description": "RFC 9457 problem details",
             "content": {
               "application/problem+json": {
@@ -2032,6 +2132,16 @@
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "pattern": "^\"[1-9][0-9]*\"$"
+            }
           }
         ],
         "responses": {
@@ -2096,6 +2206,16 @@
             }
           },
           "409": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
             "description": "RFC 9457 problem details",
             "content": {
               "application/problem+json": {
@@ -2216,6 +2336,16 @@
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "pattern": "^\"[1-9][0-9]*\"$"
+            }
           }
         ],
         "responses": {
@@ -2280,6 +2410,16 @@
             }
           },
           "409": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
             "description": "RFC 9457 problem details",
             "content": {
               "application/problem+json": {
@@ -2717,6 +2857,16 @@
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "pattern": "^\"[1-9][0-9]*\"$"
+            }
           }
         ],
         "responses": {
@@ -2781,6 +2931,16 @@
             }
           },
           "409": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
             "description": "RFC 9457 problem details",
             "content": {
               "application/problem+json": {
@@ -3004,6 +3164,16 @@
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "pattern": "^\"[1-9][0-9]*\"$"
+            }
           }
         ],
         "responses": {
@@ -3068,6 +3238,16 @@
             }
           },
           "409": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
             "description": "RFC 9457 problem details",
             "content": {
               "application/problem+json": {
@@ -3505,6 +3685,16 @@
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "pattern": "^\"[1-9][0-9]*\"$"
+            }
           }
         ],
         "responses": {
@@ -3569,6 +3759,16 @@
             }
           },
           "409": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
             "description": "RFC 9457 problem details",
             "content": {
               "application/problem+json": {
@@ -3792,6 +3992,16 @@
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "pattern": "^\"[1-9][0-9]*\"$"
+            }
           }
         ],
         "responses": {
@@ -3856,6 +4066,16 @@
             }
           },
           "409": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
             "description": "RFC 9457 problem details",
             "content": {
               "application/problem+json": {
@@ -10127,13 +10347,31 @@
             "minLength": 1,
             "maxLength": 120
           },
+          "position": {
+            "type": "object",
+            "properties": {
+              "before": {
+                "type": "string",
+                "pattern": "^sec_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+              },
+              "after": {
+                "type": "string",
+                "pattern": "^sec_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+              }
+            },
+            "additionalProperties": false
+          },
           "before": {
             "type": "string",
-            "pattern": "^sec_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+            "pattern": "^sec_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$",
+            "deprecated": true,
+            "description": "Legacy lower bound; use position.after instead."
           },
           "after": {
             "type": "string",
-            "pattern": "^sec_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+            "pattern": "^sec_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$",
+            "deprecated": true,
+            "description": "Legacy upper bound; use position.before instead."
           }
         },
         "additionalProperties": false
@@ -11146,13 +11384,31 @@
           "archived": {
             "type": "boolean"
           },
+          "position": {
+            "type": "object",
+            "properties": {
+              "before": {
+                "type": "string",
+                "pattern": "^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+              },
+              "after": {
+                "type": "string",
+                "pattern": "^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+              }
+            },
+            "additionalProperties": false
+          },
           "before": {
             "type": "string",
-            "pattern": "^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+            "pattern": "^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$",
+            "deprecated": true,
+            "description": "Legacy lower bound; use position.after instead."
           },
           "after": {
             "type": "string",
-            "pattern": "^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+            "pattern": "^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$",
+            "deprecated": true,
+            "description": "Legacy upper bound; use position.before instead."
           }
         },
         "additionalProperties": false
@@ -11183,6 +11439,7 @@
                         "type": "string"
                       },
                       "parentId": {
+                        "default": null,
                         "anyOf": [
                           {
                             "type": "string",
@@ -11603,6 +11860,7 @@
                             "type": "string"
                           },
                           "parentId": {
+                            "default": null,
                             "anyOf": [
                               {
                                 "type": "string",
@@ -12160,6 +12418,7 @@
                         "type": "string"
                       },
                       "parentId": {
+                        "default": null,
                         "anyOf": [
                           {
                             "type": "string",
@@ -12580,6 +12839,7 @@
                             "type": "string"
                           },
                           "parentId": {
+                            "default": null,
                             "anyOf": [
                               {
                                 "type": "string",
@@ -13135,6 +13395,7 @@
                     "type": "string"
                   },
                   "parentId": {
+                    "default": null,
                     "anyOf": [
                       {
                         "type": "string",
@@ -13620,6 +13881,7 @@
                         "type": "string"
                       },
                       "parentId": {
+                        "default": null,
                         "anyOf": [
                           {
                             "type": "string",
@@ -14040,6 +14302,7 @@
                             "type": "string"
                           },
                           "parentId": {
+                            "default": null,
                             "anyOf": [
                               {
                                 "type": "string",
@@ -14593,6 +14856,7 @@
                       "maxLength": 500
                     },
                     "parentId": {
+                      "default": null,
                       "anyOf": [
                         {
                           "type": "string",
@@ -15034,6 +15298,7 @@
                         "type": "string"
                       },
                       "parentId": {
+                        "default": null,
                         "anyOf": [
                           {
                             "type": "string",
@@ -15454,6 +15719,7 @@
                             "type": "string"
                           },
                           "parentId": {
+                            "default": null,
                             "anyOf": [
                               {
                                 "type": "string",
@@ -16308,6 +16574,7 @@
                         "type": "string"
                       },
                       "parentId": {
+                        "default": null,
                         "anyOf": [
                           {
                             "type": "string",
@@ -16728,6 +16995,7 @@
                             "type": "string"
                           },
                           "parentId": {
+                            "default": null,
                             "anyOf": [
                               {
                                 "type": "string",

@@ -4,7 +4,7 @@ import {
 import { emptyProjectInputSchema, projectCreateInputSchema, projectUpdateInputSchema, projectIdInputSchema, projectToWire, encodeCursor, pageQuerySchema, projectsListQuerySchema } from '@taskoid/contract';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
-import { applyCatalog, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type catalogWire } from '../project-catalog.js';
+import { checkCatalogCondition, applyCatalog, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type catalogWire } from '../project-catalog.js';
 import type { StoredResponse, WriteRequest } from '../write.js';
 
 export const listProjects = async (ctx: Ctx, input: unknown, deps: CatalogDeps) => {
@@ -45,6 +45,10 @@ export const writeProject = async (ctx: Ctx, command: 'create' | 'update' | 'del
     if (replay.value) return ok(replay.value);
     const before = snapshot.projects.find((p) => p.id === uuid && p.deletedAt === null);
     if (command !== 'create' && !before) return err(appError('not_found', 'Project not found'));
+    if (before) {
+      const condition = checkCatalogCondition({ kind: 'project', value: before }, request);
+      if (!condition.ok) return condition;
+    }
     if (before?.isInbox && (['archive', 'delete'].includes(command) || ('parentId' in patch && patch.parentId !== null))) return err(appError('conflict', 'Inbox cannot be archived, deleted or re-parented'));
     if (before?.isInbox && 'key' in patch && patch.key !== before.key) return err(appError('conflict', 'Inbox key is reserved'));
     const at = deps.clock.nowIso();

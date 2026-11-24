@@ -1,5 +1,6 @@
+import * as contract from '@taskoid/contract';
 import { describe, expect, it, vi } from 'vitest';
-import { appError, err } from '@taskoid/domain';
+import { appError, decodePublicId, err, taskTransition } from '@taskoid/domain';
 import { taskCatalogFixture } from '../testing/task-catalog.js';
 import { serializeTestWrite, writeRequest } from '../testing/write.js';
 import { addTask } from './tasks.js';
@@ -33,14 +34,14 @@ describe('task update plan/apply', () => {
     const projectId = f.publicId('prj', project.id);
     const sectionId = await f.section('Target section', project.id);
     const anchor = await f.add({ title: 'Anchor', projectId });
-    const statusId = f.publicId('sts', f.state.statuses.find((s) => s.projectId === project.id && s.category === 'started')?.id);
+    const statusId = f.publicId('sts', f.state.statuses.find((s) => s.projectId === project.id && s.name === 'Review')?.id);
     const patch = { projectId, sectionId, statusId, position: { before: anchor } };
     const before = structuredClone(f.state);
     expect(await f.write({ ...patch, position: { before: f.id } })).toMatchObject({ ok: false });
     expect(f.state).toEqual(before);
     expect(await f.write(patch)).toMatchObject({ ok: true });
     const moved = f.state.tasks.find((t) => f.publicId('tsk', t.id) === f.id);
-    expect(moved).toMatchObject({ projectId: project.id, ref: 'TGT-2', statusCategory: 'started', version: 2 });
+    expect(moved).toMatchObject({ projectId: project.id, ref: 'TGT-2', statusCategory: 'started', version: 2, statusId: decodePublicId('sts', statusId), sectionId: decodePublicId('sec', sectionId) });
     expect((moved?.rank ?? '') < (f.state.tasks.find((t) => f.publicId('tsk', t.id) === anchor)?.rank ?? '')).toBe(true);
     expect(f.writes.at(-1)?.audit).toHaveLength(1);
     expect(f.state.refNumbers[project.id]).toBe(3);
@@ -124,7 +125,7 @@ describe('task update plan/apply', () => {
     expect(f.state).toEqual(before);
   });
   it.each(['*', 'W/"1"', '"1", "2"', '1', '"0"', '"9007199254740992"'])('rejects malformed If-Match %s', async (ifMatch) => {
-    const f = await setup(); expect(await f.write({}, 'update', f.id, { ...writeRequest, ifMatch })).toMatchObject({ ok: false, error: { code: 'validation' } });
+    const f = await setup(); expect(await f.write({ title: 'Updated' }, 'update', f.id, { ...writeRequest, ifMatch })).toMatchObject({ ok: false, error: { code: 'validation' } });
   });
   it('unknown fields have details.unknownFields and no mutation', async () => {
     const f = await setup(); const before = structuredClone(f.state);
@@ -141,7 +142,7 @@ describe('task update plan/apply', () => {
     expect(replay).toMatchObject({ ok: true, value: { replayed: true } });
     if (!first.ok || !replay.ok || 'dryRun' in first.value || 'dryRun' in replay.value) throw new Error('Expected writes');
     expect(replay.value.response).toEqual(first.value.response); expect(f.writes).toHaveLength(2);
-    expect(await f.write({}, 'update', f.id, { ...request, requestHash: 'other' })).toMatchObject({ ok: false, error: { code: 'idempotency_key_reused' } });
+    expect(await f.write({ title: 'Updated' }, 'update', f.id, { ...request, requestHash: 'other' })).toMatchObject({ ok: false, error: { code: 'idempotency_key_reused' } });
   });
   it('replans collisions and stale snapshots but propagates other failures', async () => {
     const f = await setup(); const apply = vi.spyOn(f.deps.catalog, 'apply');
@@ -150,15 +151,15 @@ describe('task update plan/apply', () => {
     apply.mockResolvedValueOnce(err(appError('internal', 'Failure')));
     expect(await f.write({ title: 'No' })).toMatchObject({ ok: false, error: { code: 'internal' } });
     apply.mockResolvedValue(err(appError('conflict', 'Stale', { reason: 'workspace_changed' })));
-    expect(await f.write({})).toMatchObject({ ok: false, error: { code: 'conflict' } });
+    expect(await f.write({ title: 'Updated' })).toMatchObject({ ok: false, error: { code: 'conflict' } });
   });
   it('authorizes before reads and validates actors and task identifiers', async () => {
     const f = await setup(); const snapshot = vi.spyOn(f.deps.catalog, 'snapshot');
     const denied = { ...f.ctx, identity: { ...f.ctx.identity, staffRole: null, memberId: null } };
     expect(await writeTask(denied, 'update', f.id, {}, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false }); expect(snapshot).not.toHaveBeenCalled();
     expect(await writeTask({ ...f.ctx, identity: { ...f.ctx.identity, actor: null } }, 'complete', f.id, {}, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false });
-    expect(await f.write({}, 'update', 'bad')).toMatchObject({ ok: false, error: { code: 'validation' } });
-    expect(await f.write({}, 'update', 'INB-999')).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(await f.write({ title: 'Updated' }, 'update', 'bad')).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await f.write({ title: 'Updated' }, 'update', 'INB-999')).toMatchObject({ ok: false, error: { code: 'not_found' } });
     expect(await f.write({ title: 'Ref' }, 'update', 'inb-1')).toMatchObject({ ok: true });
   });
   it('rejects invalid project, status, section, label, parent and assignee references', async () => {
@@ -172,4 +173,72 @@ describe('task update plan/apply', () => {
     expect(other).not.toBe(f.id);
     expect(await f.write({ externalRefs: [{ source: 'x', id: 'one' }] })).toMatchObject({ ok: false, error: { code: 'conflict' } });
   });
+});
+
+it.each(['update', 'reopen'] as const)('rejects cascade on %s without descendant writes', async (operation) => {
+  const f = await setup();
+  if (operation === 'reopen') expect((await f.write({}, 'complete')).ok).toBe(true);
+  await f.add({ title: 'Child', parentId: f.id });
+  const before = structuredClone(f.state); const writes = f.writes.length;
+  expect(await f.write({ ...(operation === 'update' ? { title: 'Rename' } : {}), cascade: 'cancel' }, operation)).toMatchObject({ ok: false, error: { code: 'validation' } });
+  expect(f.state).toEqual(before); expect(f.writes).toHaveLength(writes);
+});
+it('edits and completes a task retaining its archived section but rejects assigning that section', async () => {
+  const f = await setup(); const section = await f.section('Archive');
+  expect((await f.write({ sectionId: section })).ok).toBe(true);
+  expect((await writeSection(f.ctx, 'archive', section, {}, f.deps, writeRequest, serializeTestWrite)).ok).toBe(true);
+  expect((await f.write({ title: 'Renamed' })).ok).toBe(true);
+  expect((await f.write({}, 'complete')).ok).toBe(true);
+  expect(await f.write({ sectionId: section })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+  expect(f.state.tasks[0]?.sectionId).toBe(decodePublicId('sec', section));
+});
+it.each(['backlog', 'completed'] as const)('reopens without unstarted with %s default', async (category) => {
+  const f = await setup(); expect((await f.write({}, 'complete')).ok).toBe(true);
+  f.state.statuses = f.state.statuses.filter((s) => s.category !== 'unstarted').map((s) => ({ ...s, isDefault: s.category === category }));
+  expect((await f.write({}, 'reopen')).ok).toBe(true);
+  expect(f.state.tasks[0]).toMatchObject({ statusCategory: 'backlog', completedAt: null, cancelledAt: null });
+});
+it.each(['update', 'reopen'] as const)('domain target matches %s to explicit Started', async (operation) => {
+  const f = await setup(); expect((await f.write({}, 'complete')).ok).toBe(true);
+  const status = f.state.statuses.find((s) => s.name === 'Review'); if (!status) throw new Error('Missing status');
+  const transition = taskTransition('completed', 'reopen', f.deps.clock.nowIso(), 'started');
+  expect((await f.write({ statusId: f.publicId('sts', status.id) }, operation)).ok).toBe(true);
+  if (!transition.ok) throw new Error('Missing transition');
+  expect(f.state.tasks[0]).toMatchObject({ ...transition.value, statusId: status.id });
+});
+it.each([{}, { title: undefined }, { labelIds: {} }, { labelIds: { add: [], remove: [] } }])('rejects an empty PATCH %j without changing version or audit', async (patch) => {
+  const f = await setup(); const before = structuredClone(f.state); const writes = f.writes.length;
+  expect(await f.write(patch)).toMatchObject({ ok: false, error: { code: 'validation' } });
+  expect(f.state).toEqual(before); expect(f.writes).toHaveLength(writes);
+});
+it('empty position explicitly moves to the end', async () => {
+  const f = await setup(); await f.add(); expect((await f.write({ position: {} })).ok).toBe(true);
+  const root = f.state.tasks.find((t) => f.publicId('tsk', t.id) === f.id);
+  expect(root?.rank).toBe(f.state.tasks.map((t) => t.rank).sort().at(-1));
+});
+it('reads snapshot before replay when another request commits during snapshot acquisition', async () => {
+  const f = await setup(); const read = f.deps.catalog.snapshot; let committed: unknown;
+  const request = { ...writeRequest, ifMatch: '"1"', idempotencyKey: 'racing-replay' };
+  const serialize = (data: Parameters<typeof serializeTestWrite>[0]) => ({ ...serializeTestWrite(data), headers: { ETag: '"2"' } });
+  vi.spyOn(f.deps.catalog, 'snapshot').mockImplementationOnce(async (...args) => {
+    committed = await writeTask(f.ctx, 'update', f.id, { title: 'Raced' }, f.deps, request, serialize);
+    return read(...args);
+  });
+  const result = await writeTask(f.ctx, 'update', f.id, { title: 'Raced' }, f.deps, request, serialize);
+  expect(result).toMatchObject({ ok: true, value: { replayed: true, response: { headers: { ETag: '"2"' } } } });
+  if (!result.ok || 'dryRun' in result.value) throw new Error('Missing replay');
+  expect(committed).toMatchObject({ ok: true, value: { response: result.value.response } });
+  expect(f.writes.flatMap((w) => w.audit).filter((a) => a.action === 'task.update')).toHaveLength(1);
+});
+it.each([10, 1000])('plans %i descendants with bounded task serialization', async (count) => {
+  const f = await setup(); const root = f.state.tasks[0]; if (!root) throw new Error('Missing root');
+  const serialize = vi.spyOn(contract, 'taskToWire');
+  let descriptionReads = 0;
+  for (let i = 0; i < count; i++) f.state.tasks.push({ ...root, id: f.deps.ids.nextId(), parentId: root.id, ref: 'INB-' + (i + 2), get description() { descriptionReads++; return 'body'; } });
+  expect((await f.write({ cascade: 'complete' }, 'complete')).ok).toBe(true);
+  expect(descriptionReads).toBeLessThanOrEqual(count * 4);
+  expect(serialize.mock.calls.length).toBeLessThanOrEqual(count * 5 + 10);
+  serialize.mockRestore();
+  expect(f.writes.at(-1)?.audit.filter((a) => a.action === 'task.completed')).toHaveLength(count + 1);
+  expect(f.writes.at(-1)?.rows.filter((r) => r.kind === 'task')).toHaveLength(1);
 });
