@@ -100,6 +100,17 @@ describe('v1 shared write pipeline with real Postgres', () => {
     expect(await response.json()).toMatchObject({ code: 'validation', details: suffix.startsWith('?dryrun=') ? { unknownFields: ['dryrun'] } : { duplicateFields: ['dryRun'] } });
     expect(await counts()).toEqual(before);
   });
+  it.each(['?__proto__=true', '?%5F%5Fproto%5F%5F=true', '?dryRun=true&__proto__=true'])('rejects reserved query key %s without writes or consuming the key', async (suffix) => {
+    const before = await counts();
+    const key = randomUUID();
+    const response = await post(key, 'preview', suffix);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: 'validation', details: { unknownFields: ['__proto__'] } });
+    expect(await counts()).toEqual(before);
+    const valid = await post(key, 'preview');
+    expect(valid.status).toBe(200);
+    expect(valid.headers.get('Idempotent-Replayed')).toBeNull();
+  });
   it('rejects audit page limits above the shared maximum', async () => {
     const response = await app.request(API_ROUTES.audit.path + '?limit=201', { headers });
     expect(response.status).toBe(400);

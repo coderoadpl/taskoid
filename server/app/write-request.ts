@@ -22,11 +22,10 @@ export const parseWriteRequest = (
   const params = new URL(request.url).searchParams;
   const duplicateFields = [...new Set(params.keys())].filter((key) => params.getAll(key).length > 1);
   if (duplicateFields.length > 0) return err(validation('Repeated write query parameters', { duplicateFields }));
+  const unknownFields = [...new Set(params.keys())].filter((key) => !Object.hasOwn(writeQuerySchema.shape, key));
+  if (unknownFields.length > 0) return err(validation('Invalid write query', { unknownFields }));
   const query = writeQuerySchema.safeParse(Object.fromEntries(params));
-  if (!query.success) {
-    const unknownFields = query.error.issues.flatMap((issue) => issue.code === 'unrecognized_keys' ? issue.keys : []);
-    return err(validation('Invalid write query', { unknownFields }));
-  }
+  if (!query.success) return err(validation('Invalid write query', { unknownFields }));
   const json = z.json().safeParse(body);
   if (!headers.success || !json.success) return err(validation('Invalid write headers, query or body'));
   const value: WriteRequest = {

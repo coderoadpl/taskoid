@@ -26,8 +26,11 @@ describe('v1 write boundary', () => {
     expect(parse({}, undefined)).toMatchObject({ ok: true });
     expect(parse({}, () => {})).toMatchObject({ ok: false });
   });
-  it('rejects unknown query fields with actionable details', () => {
-    expect(parse({}, {}, '?dryrun=true')).toMatchObject({ ok: false, error: { code: 'validation', details: { unknownFields: ['dryrun'] } } });
+  it.each(['dryrun', '__proto__', 'constructor', 'toString'])('rejects unknown query field %s with actionable details', (field) => {
+    expect(parse({}, {}, `?${field}=true`)).toMatchObject({ ok: false, error: { code: 'validation', details: { unknownFields: [field] } } });
+  });
+  it('reports encoded and multiple unknown fields before parsing known values', () => {
+    expect(parse({}, {}, '?%5F%5Fproto%5F%5F=true&dryrun=true&dryRun=invalid')).toMatchObject({ ok: false, error: { code: 'validation', details: { unknownFields: ['__proto__', 'dryrun'] } } });
   });
   it.each(['?dryRun=true&dryRun=false', '?dryRun=true&dryRun=true', '?other=x&other=y'])('rejects repeated query fields %s', (query) => {
     expect(parse({}, {}, query)).toMatchObject({ ok: false, error: { code: 'validation' } });
