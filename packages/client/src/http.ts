@@ -2,6 +2,7 @@ import { type z } from 'zod';
 
 import {
   API_ROUTES,
+  openApiDocumentSchema,
   authConfigOutputSchema,
   cardCreateOutputSchema,
   cardMoveOutputSchema,
@@ -99,6 +100,7 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
   outputSchema: S,
   body?: unknown,
   signal?: AbortSignal,
+  responseShape: 'envelope' | 'raw' = 'envelope',
 ): Promise<Branded<Result<z.output<S>, ClientError>, M>> => {
   const localError = (message: string): ClientError => ({
     ...toProblem(internal(message), { instance: path, requestId: `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` }),
@@ -138,6 +140,12 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
     return err({ ...problem.data, message: problem.data.detail });
   }
 
+  if (responseShape === 'raw') {
+    const data = outputSchema.safeParse(payload);
+    if (!response.ok || !data.success) return err(localError(`Response data from ${path} does not match the contract`));
+    return ok(data.data);
+  }
+
   const envelope = looseEnvelopeSchema.safeParse(payload);
   if (!envelope.success) {
     return err(localError(`Response from ${path} does not match the contract envelope`));
@@ -155,6 +163,8 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
 
 /** The single typed gateway to the API. No client ever hand-writes HTTP. */
 export const createApiClient = (options: ApiClientOptions) => ({
+  openapi: (signal?: AbortSignal) =>
+    request(options, API_ROUTES.openapi.method, API_ROUTES.openapi.path, openApiDocumentSchema, undefined, signal, 'raw'),
   health: (signal?: AbortSignal) =>
     request(options, API_ROUTES.health.method, API_ROUTES.health.path, healthOutputSchema, undefined, signal),
   healthLive: (signal?: AbortSignal) =>

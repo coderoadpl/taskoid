@@ -57,6 +57,7 @@ export const withReleaseHeading = (
 
 export const nextSteps = (version: string): string =>
   `${[
+    'run pnpm run openapi:generate before pnpm run check to refresh the release version',
     'review the diff',
     `update the docs release-version tokens to ${version} — pnpm run doc-lint names every page ` +
       'that still quotes the old one',

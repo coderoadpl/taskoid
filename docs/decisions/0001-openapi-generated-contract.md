@@ -7,7 +7,11 @@ is the whole contract and no published API document exists, because every
 consumer compiles from one commit —
 [architecture.md §API versioning and contract evolution](../foundation/architecture.md#api-versioning-and-contract-evolution)
 and [foundation PRD §3.1 Directory layout](../foundation/prd-agentproofarch-foundation.md#31-directory-layout)
-(`core/contract` as the single source of truth).
+(`core/contract` as the single source of truth); also
+[architecture.md §Security baseline](../foundation/architecture.md#security-baseline)
+(open GET CORS restricted to the public profile group) and
+[architecture.md §HTTP caching](../foundation/architecture.md#http-caching)
+(the single `respond()` seam for JSON cache policy).
 
 Divergence: D1 of [PRD §11.2](../PRD.md) · Relies on: Q4 ★A
 
@@ -67,11 +71,73 @@ truth and adds a published artifact that other toolchains can read.
 | Milestone | Enforcer |
 |---|---|
 | M0 | Nothing changes: no `/api/v1` route exists yet. The depcruise rule `core-contract-only-domain` and the domain allow-list stay as they are. |
-| M1 (US-020) | `check` regenerates the document and fails when it differs from the committed `openapi.json`, with a config-regression probe that plants a stale document; contract tests run every registry route against the document (FR-50, NFR-14). |
+| M1 (US-020), landed | `openapi:check` is part of `check`; `OpenAPI drift gate` checks the committed bytes and its `fails the real check on a stale temporary document and regenerates deterministically` probe invokes the actual checker. `OpenAPI 3.1 builder` validates offline structure, refs, parameters, operation ids and deterministic generation. `OpenAPI validates requests and real success and error responses for %s` in `server/app/app.test.ts` validates JSON bodies and declared query parameters before dispatch, then success and error responses for every v1 route using test-only Ajv 2020 (FR-50; NFR-14 coverage bounded below). Each input-bearing route also sends a schema-invalid request and checks the real 400 response. |
 | M3 | `/llms.txt` and `taskoid schema <command>` read the same document (US-091). |
+| M4 | Publish security schemes, per-operation security requirements and the tenant-selector header alongside the token/scope milestone (ADR-0004). Until then, `defers security schemes and tenant header parameters to the token milestone` pins their omission. |
 | M6 (US-064) | The Swift package `TaskoidAPI` is generated from the committed file in the Apple build. |
+
+Only registry routes under `/api/v1/` belong to the published document. The
+frozen legacy foundation routes are deliberately excluded. Every new v1 entry
+must carry input/output/error metadata; omission fails the builder rather than
+silently disappearing from the document. Errors include middleware failures and
+reuse `components/schemas/Problem`.
+
+NFR-14 coverage currently checks representative requests and responses, not every
+semantic constraint or every declared status. The raw OpenAPI GET has no input
+schema and therefore no schema-invalid body/query case. Task titles are trimmed
+before the 1–500 character length check: the published input adds a non-blank
+pattern and describes that its length constraints apply to the normalized value.
+A raw title padded beyond 500 characters can still be accepted after trimming;
+JSON Schema does not perform that normalization. Cursor decoding also remains
+server-side semantic validation beyond the published string constraints.
+
+The omitted security metadata does not mean task routes are anonymous. They
+currently require a Better Auth session (401 without one) and, on the base
+domain, `x-tenant` (403 without it); tenant hosts select the tenant instead.
+The per-route app test checks both failures. Security and tenant-header
+machine-readable declarations land with M4 rather than hard-coding the
+provider's environment-dependent cookie name into this milestone.
+
+Response schemas stay open for additive v1 fields, including nested objects and
+RFC 9457 extensions, while retaining zod's output-mode defaults and transforms.
+The typed OpenAPI reader preserves unknown document, info, server and component
+keys. Public task ids publish the Crockford-base32 `tsk_` pattern; the app test
+rejects a simulated response leaking an internal UUID.
+
+`pnpm run release` prints `pnpm run openapi:generate` as its first follow-up,
+before `check` and the release commit; `release plan` tests pin that ordering.
+
+Decyzje podjęte za Ciebie: zachowuję normalizację tytułu z opisanym ograniczeniem
+JSON Schema (cofnij opis normalizacji tytułu); deklaracje zabezpieczeń i nagłówka
+workspace odkładam do M4 (cofnij odroczenie metadanych autoryzacji); regenerację
+OpenAPI dodaję do instrukcji wydania (cofnij instrukcję regeneracji wydania).
+
+`GET /api/v1/openapi.json` is the sole raw-document success exception to the
+`{ok:true,data}` envelope, so standard OpenAPI consumers can read it directly;
+its failures still use RFC 9457. The typed client's `openapi` method is GET/read
+branded. The route is public, open-CORS and mounted before identity resolution.
+The fixed URL discovers the current release (`info.version` from the root
+manifest), not an immutable version URL: it uses the existing short `discovery`
+cache profile, never the long version-keyed profile. Errors remain `no-store`;
+there are no ETag, Last-Modified or 304 responses. The app test
+`publishes the committed OpenAPI object without auth, with open CORS and bounded public caching`
+pins these rules and the served object to the committed file.
+
+### Security-baseline and caching amendments
+
+| Doctrine rule | Taskoid exception | Enforcer |
+|---|---|---|
+| Open GET CORS only on the public profile group | The anonymous OpenAPI GET and its OPTIONS preflight are also CORS-open; no other method on that path acquires CORS headers. Authenticated APIs stay closed. | `publishes the committed OpenAPI object without auth, with open CORS and bounded public caching`; `keeps unsupported OpenAPI %s requests CORS-closed` (POST, PUT, PATCH, DELETE). |
+| JSON cache policy at `respond()` | Raw OpenAPI success uses `c.json` with the existing `publicCacheControl('discovery')` helper. Exceptions still flow through the app error handler and `respond()` with `no-store`. | The publication test and the OpenAPI per-route 500 contract case. |
+
+The upstream architecture copy stays read-only; this table is the Taskoid
+amendment to its security-baseline enforcement table.
+
+Decisions taken for the owner: use short discovery caching and a raw-document
+success for this endpoint; revert with “cofnij krótkie cache OpenAPI” or
+“cofnij surową odpowiedź OpenAPI”.
 
 US-006 supplies the shared `problemSchema` and the exhaustive HTTP, CLI and
 retryability maps in `packages/contract`. The M1 registry error sweep already
-checks real app responses against that schema; generating and publishing
-OpenAPI remains US-020, not part of the error-shape migration.
+checks real app responses against that schema; US-020 now generates and
+publishes the v1 document on top of that error-shape migration.

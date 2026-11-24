@@ -29,7 +29,9 @@ import {
   newTaskSchema,
 } from '@taskoid/domain';
 
-import { pageQuerySchema, pageSchema } from './pagination.js';
+import { openApiDocumentSchema } from './openapi-schema.js';
+
+import { pageQueryInputSchema, pageQuerySchema, pageSchema } from './pagination.js';
 
 /**
  * Single source of truth for the HTTP API shared by server and all clients.
@@ -126,7 +128,12 @@ export const tasksListQuerySchema = pageQuerySchema;
 
 export const tasksListOutputSchema = pageSchema(taskWireSchema);
 
-export const taskCreateInputSchema = newTaskSchema;
+export const taskCreateInputSchema = newTaskSchema.extend({
+  title: newTaskSchema.shape.title.meta({
+    description: 'Leading and trailing whitespace is trimmed before validating the 1–500 character length. JSON Schema length constraints describe the normalized value, not the raw input.',
+    pattern: '\\S',
+  }),
+});
 
 export const taskCreateOutputSchema = z.object({
   task: taskWireSchema,
@@ -333,8 +340,24 @@ export const API_ROUTES = {
   tenantsCreate: { method: 'POST', path: '/api/tenants' },
   todos: { method: 'GET', path: '/api/todos' },
   todosCreate: { method: 'POST', path: '/api/todos' },
-  tasks: { method: 'GET', path: '/api/v1/tasks' },
-  tasksCreate: { method: 'POST', path: '/api/v1/tasks' },
+  openapi: {
+    method: 'GET', path: '/api/v1/openapi.json',
+    contract: { output: openApiDocumentSchema, response: 'raw', errors: ['payload_too_large', 'internal'] },
+  },
+  tasks: {
+    method: 'GET', path: '/api/v1/tasks',
+    contract: {
+      output: tasksListOutputSchema, query: pageQueryInputSchema, response: 'envelope',
+      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal'],
+    },
+  },
+  tasksCreate: {
+    method: 'POST', path: '/api/v1/tasks',
+    contract: {
+      input: taskCreateInputSchema, output: taskCreateOutputSchema, response: 'envelope',
+      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal'],
+    },
+  },
   cards: { method: 'GET', path: '/api/cards' },
   cardsCreate: { method: 'POST', path: '/api/cards' },
   cardsMove: { method: 'POST', path: '/api/cards/move' },
@@ -357,6 +380,7 @@ export type ReadMethod = Extract<HttpMethod, 'GET'>;
 export type WriteMethod = Exclude<HttpMethod, ReadMethod>;
 
 export const API_PATHS = {
+  openapi: API_ROUTES.openapi.path,
   health: API_ROUTES.health.path,
   healthLive: API_ROUTES.healthLive.path,
   healthReady: API_ROUTES.healthReady.path,

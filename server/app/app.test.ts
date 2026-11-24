@@ -1,3 +1,9 @@
+import { readFileSync } from 'node:fs';
+
+import Ajv2020 from 'ajv/dist/2020.js';
+import addFormats from 'ajv-formats';
+import { z } from 'zod';
+
 import { InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
 import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -6,10 +12,13 @@ import { createAuth } from '#adapters/auth/create-auth.js';
 import { createDb } from '#adapters/db/client.js';
 import {
   API_PATHS,
+  buildOpenApiDocument,
+  publicCacheControl,
   API_ROUTES,
   PUBLIC_API_ROUTES,
   problemSchema,
   envelopeSchema,
+  encodeCursor,
   healthLiveOutputSchema,
   healthOutputSchema,
   healthReadyOutputSchema,
@@ -389,6 +398,119 @@ describe('buildApp routes', () => {
     return deps;
   };
 
+  it.each(Object.entries({ ...API_ROUTES, ...PUBLIC_API_ROUTES }).filter(([, route]) => route.path.startsWith('/api/v1/')))
+  ('OpenAPI validates requests and real success and error responses for %s', async (name, route) => {
+    const deps = asStaff();
+    deps.ids = { nextId: () => '018f1234-5678-7000-8000-000000000001' };
+    deps.tasks.listPageByTenant = async () => ({ items: [{
+      id: '018f1234-5678-7000-8000-000000000001', tenantId: acme.id,
+      title: 'Task', createdBy: user.userId, createdAt: '2026-07-15T00:00:00.000Z',
+    }], next: null });
+    const document = buildOpenApiDocument(APP_VERSION);
+    const operation = document.paths[route.path]?.[route.method.toLowerCase()];
+    expect(operation?.operationId).toBe(name);
+    const validator = new Ajv2020({ strict: true });
+    addFormats(validator);
+    validator.addKeyword('components');
+    const check = async (response: Response, status: number) => {
+      expect(response.status).toBe(status);
+      const mediaType = response.headers.get('content-type')?.split(';')[0] ?? '';
+      const schema = operation?.responses[String(status)]?.content[mediaType]?.schema;
+      expect(schema).toBeDefined();
+      const validate = validator.compile({ ...schema, components: document.components });
+      const body: unknown = await response.json();
+      expect(validate(body), JSON.stringify(validate.errors)).toBe(true);
+      const object = z.record(z.string(), z.unknown()).parse(body);
+      expect(validate({ ...object, futureField: 'additive' })).toBe(true);
+      if (status === 200 && name === 'tasksCreate') {
+        const data = z.object({ data: z.object({ task: z.record(z.string(), z.unknown()) }) }).parse(body).data;
+        expect(validate({ ...object, data: { ...data, task: { ...data.task, futureField: true } } })).toBe(true);
+        for (const id of ['018f1234-5678-7000-8000-000000000001', 'not-an-id']) {
+          expect(validate({ ...object, data: { ...data, task: { ...data.task, id } } })).toBe(false);
+        }
+      }
+      expect(validate({ unexpected: true })).toBe(false);
+      if (status >= 400) expect(response.headers.get('cache-control')).toBe('no-store');
+    };
+    const request = (app: ReturnType<typeof buildApp>, path: string, init: { method: string; headers: Record<string, string>; body?: string }, valid = true) => {
+      const checks: boolean[] = [];
+      const inputSchema = operation?.requestBody?.content['application/json'].schema;
+      if (inputSchema) {
+        const validate = validator.compile({ ...inputSchema, components: document.components });
+        const input: unknown = init.body === undefined ? undefined : JSON.parse(init.body);
+        checks.push(validate(input));
+      }
+      const query = new URL(path, 'http://localhost').searchParams;
+      for (const parameter of operation?.parameters ?? []) {
+        if (parameter.in !== 'query') continue;
+        const value = query.get(parameter.name);
+        if (value === null) {
+          checks.push(!parameter.required);
+          continue;
+        }
+        const type = parameter.schema['type'];
+        checks.push(validator.compile(parameter.schema)(type === 'integer' || type === 'number' ? Number(value) : value));
+      }
+      expect(checks.every(Boolean), `${name} request schema validation`).toBe(valid);
+      return app.request(path, init);
+    };
+    const init = {
+      method: route.method, headers: { [TENANT_HEADER]: 'acme', 'content-type': 'application/json' },
+      ...(route.method === 'GET' ? {} : { body: JSON.stringify({ title: 'Task' }) }),
+    };
+    const path = name === 'tasks'
+      ? `${route.path}?limit=1&cursor=${encodeCursor({ createdAt: '2026-07-15T00:00:00.000Z', id: '018f1234-5678-7000-8000-000000000001' })}`
+      : route.path;
+    await check(await request(buildApp(deps), path, init), 200);
+    if (name === 'openapi') {
+      const publicApp = buildApp(baseDeps());
+      const stringify = JSON.stringify;
+      vi.spyOn(JSON, 'stringify').mockImplementation((value, replacer, space) => {
+        if (typeof value === 'object' && value !== null && 'openapi' in value) throw new Error('serialization failed');
+        return stringify(value, replacer, space);
+      });
+      await check(await request(publicApp, route.path, init), 500);
+    } else {
+      await check(await request(buildApp(baseDeps()), path, init), 401);
+      await check(await request(buildApp(deps), path, { ...init, headers: { 'content-type': 'application/json' } }), 403);
+      await check(await request(buildApp(deps), route.path + (route.method === 'GET' ? '?limit=0' : ''), {
+        ...init, ...(route.method === 'GET' ? {} : { body: JSON.stringify({ title: '' }) }),
+      }, false), 400);
+      if (name === 'tasksCreate') {
+        await check(await request(buildApp(deps), route.path, { ...init, body: JSON.stringify({ title: ' ' }) }, false), 400);
+      }
+    }
+  });
+
+  it('publishes the committed OpenAPI object without auth, with open CORS and bounded public caching', async () => {
+    const deps = baseDeps();
+    deps.authPort.getAuthenticatedUser = async () => { throw new Error('Public route must not resolve identity'); };
+    const app = buildApp(deps);
+    const response = await app.request(API_PATHS.openapi, { headers: { origin: 'https://example.org' } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toMatch(/^application\/json/);
+    expect(response.headers.get('cache-control')).toBe(publicCacheControl('discovery'));
+    expect(response.headers.get('access-control-allow-origin')).toBe('*');
+    expect(response.headers.get('etag')).toBeNull();
+    expect(response.headers.get('last-modified')).toBeNull();
+    expect(response.headers.get('x-request-id')).toBeTruthy();
+    expect(await response.json()).toEqual(JSON.parse(readFileSync(new URL('../../packages/contract/openapi.json', import.meta.url), 'utf8')));
+    const conditional = await app.request(API_PATHS.openapi, { headers: { 'if-none-match': '*' } });
+    expect(conditional.status).toBe(200);
+    const preflight = await app.request(API_PATHS.openapi, { method: 'OPTIONS', headers: { origin: 'https://example.org', 'access-control-request-method': 'GET' } });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get('access-control-allow-methods')).toBe('GET');
+  });
+
+  it.each(['POST', 'PUT', 'PATCH', 'DELETE'])('keeps unsupported OpenAPI %s requests CORS-closed', async (method) => {
+    const response = await buildApp(baseDeps()).request(API_PATHS.openapi, {
+      method, headers: { origin: 'https://example.org' },
+    });
+    expect(response.status).toBe(401);
+    expect(response.headers.get('access-control-allow-origin')).toBeNull();
+    expect(response.headers.get('cache-control')).toBe('no-store');
+  });
+
   it('creates and lists tasks through the registered tenant routes', async () => {
     const deps = asStaff();
     deps.ids = { nextId: () => '018f1234-5678-7000-8000-000000000001' };
@@ -670,7 +792,7 @@ describe('registry-wide RFC 9457 errors', () => {
     const deps = baseDeps();
     deps.health = { pingDatabase: async () => { throw new Error('dependency failed'); } };
     const path = route.path.replace(':slug', 'INVALID').replace(':version', 'invalid');
-    const method = name === 'healthLive' || name === 'config' ? 'POST' : route.method;
+    const method = name === 'healthLive' || name === 'config' || name === 'openapi' ? 'POST' : route.method;
     const response = await buildApp(deps).request(path, {
       method,
       ...(method === 'GET' ? {} : { headers: { 'content-type': 'application/json' }, body: '{}' }),

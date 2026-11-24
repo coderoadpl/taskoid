@@ -1,3 +1,5 @@
+export * from './openapi.js';
+export * from './openapi-schema.js';
 export * from './cache.js';
 export * from './defaults.js';
 export * from './envelope.js';

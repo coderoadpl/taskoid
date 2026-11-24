@@ -67,6 +67,12 @@ describe('release plan', () => {
     expect(nextSteps('2.0.0')).toContain('pnpm run doc-lint names every page');
   });
 
+  it('regenerates the release-versioned OpenAPI document before checking and committing', () => {
+    const steps = nextSteps('2.0.1');
+    expect(steps).toContain('run pnpm run openapi:generate before pnpm run check');
+    expect(steps.indexOf('pnpm run openapi:generate')).toBeLessThan(steps.indexOf('commit it'));
+  });
+
   it('versions the root and the CLI manifest together', () => {
     expect(VERSIONED_MANIFESTS).toEqual(['package.json', 'packages/cli/package.json']);
   });

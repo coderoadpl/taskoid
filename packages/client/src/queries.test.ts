@@ -2,7 +2,7 @@ import { MutationObserver, QueryClient } from '@tanstack/query-core';
 import { describe, expect, it } from 'vitest';
 
 import { err, internal, ok, type AppError } from '@taskoid/domain';
-import { toProblem } from '@taskoid/contract';
+import { buildOpenApiDocument, toProblem } from '@taskoid/contract';
 
 import type { AuthClientPort } from './auth-port.js';
 import { ApiError, type ApiClient } from './http.js';
@@ -76,6 +76,7 @@ const member = {
 };
 
 const happyApi: ApiClient = {
+  openapi: async () => ok(buildOpenApiDocument('0.1.0')),
   health: async () => ok({ status: 'ok', version: '0.1.0', sha: 'test-sha', database: 'up' }),
   healthLive: async () => ok({ status: 'ok', version: '0.1.0', sha: 'test-sha' }),
   healthReady: async () => ok({ status: 'ok', version: '0.1.0', sha: 'test-sha', database: 'up' }),
@@ -118,6 +119,7 @@ const happyApi: ApiClient = {
 const clientError = (error: AppError) => err({ ...error, ...toProblem(error, { instance: '/api/test', requestId: 'test-request' }) });
 
 const sadApi: ApiClient = {
+  openapi: async () => clientError(internal('boom')),
   health: async () => clientError(internal('boom')),
   healthLive: async () => clientError(internal('boom')),
   healthReady: async () => clientError({ code: 'unavailable', message: 'db down' }),

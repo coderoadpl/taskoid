@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { decodePublicId, encodePublicId, taskSchema, type Task } from '@taskoid/domain';
 
-export const taskIdSchema = z.string().refine((id) => decodePublicId('tsk', id) !== null, 'Invalid public task id');
+export const taskIdSchema = z.string().regex(/^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/, 'Invalid public task id');
 
 export const taskWireSchema = taskSchema.extend({ id: taskIdSchema });
 
