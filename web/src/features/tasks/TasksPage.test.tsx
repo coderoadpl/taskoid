@@ -1,4 +1,5 @@
-import { encodePublicId } from '@taskoid/domain';
+import { taskFixture } from '@taskoid/domain/task-fixture.js';
+import { taskToWire } from '@taskoid/contract';
 import { toProblem } from '@taskoid/contract';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -9,13 +10,7 @@ import { TasksPage } from './TasksPage.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
 
-const makeTask = (id: string, title: string) => ({
-  id: encodePublicId('tsk', id),
-  tenantId: 't1',
-  title,
-  createdBy: 'u1',
-  createdAt: '2026-07-11T00:00:00.000Z',
-});
+const makeTask = (id: string, title: string) => taskToWire(taskFixture({ id, title }));
 
 describe('TasksPage', () => {
   it('surfaces a failed task read', async () => {

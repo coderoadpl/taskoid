@@ -2,21 +2,44 @@ import { and, asc, eq, exists, gt, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { appError, err, projectSchema, sectionSchema, statusSchema } from '@taskoid/domain';
 import { catalogSnapshotSchema, type ProjectCatalog } from '#core/index.js';
+import { labelRecord, readLabelRow } from './label-storage.js';
+import { taskCascadeRecord, taskRecord, taskWrites } from './task-storage.js';
 import { applyWrite } from './write-pipeline.js';
 import { findWriteReceipt } from './write-receipt.js';
 import type { Db } from './client.js';
-import { projects, sections, statuses } from './schema.js';
+import { labels, projects, sections, statuses } from './schema.js';
 
 const dates = (row: { createdAt: Date; updatedAt: Date; archivedAt: Date | null; deletedAt: Date | null }) => ({
   ...row, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(), archivedAt: row.archivedAt?.toISOString() ?? null, deletedAt: row.deletedAt?.toISOString() ?? null,
 });
 
-const isRankCollision = (error: unknown): boolean => {
+const isConstraint = (error: unknown, constraints: string[]): boolean => {
   if (typeof error !== 'object' || error === null) return false;
-  if ('code' in error && error.code === '23505' && 'constraint' in error && typeof error.constraint === 'string' && ['statuses_project_rank_uidx', 'sections_project_rank_uidx'].includes(error.constraint)) return true;
-  return 'cause' in error && isRankCollision(error.cause);
+  if ('code' in error && error.code === '23505' && 'constraint' in error && typeof error.constraint === 'string' && constraints.includes(error.constraint)) return true;
+  return 'cause' in error && isConstraint(error.cause, constraints);
 };
 export const createProjectCatalog = (db: Db): ProjectCatalog => ({
+  findLabel: async (tenantId, id) => {
+    const rows = await db.select().from(labels).where(and(eq(labels.tenantId, tenantId), eq(labels.id, id), isNull(labels.deletedAt))).limit(1);
+    return rows[0] ? readLabelRow(rows[0]) : null;
+  },
+  listLabels: async (tenantId, page) => {
+    const after = page.after;
+    const rows = await db.select().from(labels).where(and(eq(labels.tenantId, tenantId), isNull(labels.deletedAt),
+      after === null ? undefined : sql`(date_trunc('milliseconds', ${labels.createdAt}), ${labels.id}) > (${after.createdAt}::timestamptz, ${after.id}::uuid)`,
+    )).orderBy(sql`date_trunc('milliseconds', ${labels.createdAt})`, asc(labels.id)).limit(page.limit + 1);
+    return rows.map(readLabelRow);
+  },
+  labelNameExists: async (tenantId, name, exceptId, revision) => {
+    const result = await db.execute(sql`SELECT EXISTS (
+      SELECT 1 FROM labels WHERE tenant_id = ${tenantId} AND deleted_at IS NULL
+      AND lower(name) = lower(${name}::text) AND id <> ${exceptId}::uuid
+    ) AS collision FROM tenants WHERE id = ${tenantId} AND catalog_version = ${revision}`);
+    return z.object({ rows: z.array(z.object({ collision: z.boolean() })) }).parse(result).rows[0]?.collision ?? null;
+  },
+  recordReceipt: (tenantId, revision, taskId, request, response) => applyWrite(db,
+    { tenantId, result: null, rows: [], audit: [], request, response }, sql`SELECT null::uuid AS id WHERE false`, sql``,
+    sql`EXISTS (SELECT 1 FROM tenants WHERE id = ${tenantId} AND catalog_version = ${revision} FOR UPDATE)`, [taskId]),
   findProject: async (tenantId, id) => {
     const rows = await db.select().from(projects).where(and(eq(projects.tenantId, tenantId), eq(projects.id, id), isNull(projects.deletedAt))).limit(1);
     return rows[0] ? projectSchema.parse(dates(rows[0])) : null;
@@ -48,28 +71,48 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
     return rows.map((row) => kind === 'status' ? { kind, value: statusSchema.parse(dates(row)) } : { kind, value: sectionSchema.parse(dates(row)) });
   },
   replay: (tenantId, request) => findWriteReceipt(db, tenantId, request),
-  snapshot: async (tenantId) => {
-    const result = await db.execute(sql`SELECT catalog_version AS revision,
-      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'tenantId', tenant_id, 'name', name, 'archivedAt', to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'deletedAt', to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'createdAt', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedAt', to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'version', version, 'parentId', parent_id, 'key', key, 'description', description, 'color', color, 'icon', icon, 'sensitivity', sensitivity, 'isInbox', is_inbox, 'estimateScheme', estimate_scheme)) FROM projects WHERE tenant_id = ${tenantId} AND deleted_at IS NULL), '[]'::jsonb) AS projects,
-      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'tenantId', tenant_id, 'name', name, 'archivedAt', to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'deletedAt', to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'createdAt', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedAt', to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'version', version, 'projectId', project_id, 'category', category, 'color', color, 'rank', rank, 'isDefault', is_default)) FROM statuses WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM projects p WHERE p.id = statuses.project_id AND p.tenant_id = ${tenantId} AND p.deleted_at IS NULL)), '[]'::jsonb) AS statuses,
-      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'tenantId', tenant_id, 'name', name, 'archivedAt', to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'deletedAt', to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'createdAt', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedAt', to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'version', version, 'projectId', project_id, 'rank', rank)) FROM sections WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM projects p WHERE p.id = sections.project_id AND p.tenant_id = ${tenantId} AND p.deleted_at IS NULL)), '[]'::jsonb) AS sections
+  snapshot: async (tenantId, selection = {}) => {
+    const create = selection.taskCreate;
+    const projectFilter = create ? create.projectId ? sql`id = ${create.projectId}::uuid` : sql`is_inbox` : sql`true`;
+    const childFilter = create ? sql`project_id IN (SELECT id FROM projects WHERE tenant_id = ${tenantId} AND ${projectFilter})` : sql`true`;
+    const taskFilter = selection.taskProjectId ? sql`project_id = ${selection.taskProjectId}::uuid`
+      : selection.taskStatusId ? sql`status_id = ${selection.taskStatusId}::uuid`
+      : selection.taskSectionId ? sql`section_id = ${selection.taskSectionId}::uuid`
+      : selection.taskLabelId ? sql`label_ids @> ${JSON.stringify([selection.taskLabelId])}::jsonb`
+      : create?.externalRefs.length ? sql`id IN (SELECT e.task_id FROM task_external_refs e JOIN jsonb_to_recordset(${JSON.stringify(create.externalRefs)}::jsonb) AS r(source text, id text) ON e.source = r.source AND e.external_id = r.id WHERE e.tenant_id = ${tenantId})` : sql`false`;
+    const result = await db.execute(sql`SELECT catalog_version AS revision, public_id AS "workspaceId",
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'disabledAt', disabled_at)) FROM actors WHERE tenant_id = ${tenantId} AND ${create?.assigneeActorId ? sql`id = ${create.assigneeActorId}::uuid` : sql`false`}), '[]'::jsonb) AS actors,
+      COALESCE((SELECT jsonb_object_agg(id::text, next_ref_number) FROM projects WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${projectFilter}), '{}'::jsonb) AS "refNumbers",
+      COALESCE((SELECT jsonb_agg(${taskRecord}) FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${create ? taskFilter : sql`false`}), '[]'::jsonb) AS tasks,
+      COALESCE((SELECT jsonb_agg(${taskCascadeRecord}) FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${create ? sql`false` : taskFilter}), '[]'::jsonb) AS "cascadeTasks",
+      ${create ? sql`COALESCE((SELECT jsonb_object_agg(p.id::text, (SELECT max(rank) FROM tasks WHERE tenant_id = ${tenantId} AND project_id = p.id AND deleted_at IS NULL)) FROM projects p WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${projectFilter} AND EXISTS (SELECT 1 FROM tasks WHERE project_id = p.id AND deleted_at IS NULL)), '{}'::jsonb)` : sql`'{}'::jsonb`} AS "lastTaskRanks",
+      ${selection.reservedTaskKeys ? sql`COALESCE((SELECT jsonb_agg(k) FROM (SELECT DISTINCT split_part(ref, '-', 1) AS k FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL) keys), '[]'::jsonb)` : sql`'[]'::jsonb`} AS "reservedTaskKeys",
+      COALESCE((SELECT jsonb_agg(${labelRecord}) FROM labels WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${create ? sql`id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(create.labelIds)}::jsonb))` : sql`true`}), '[]'::jsonb) AS labels,
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'tenantId', tenant_id, 'name', name, 'archivedAt', to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'deletedAt', to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'createdAt', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedAt', to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'version', version, 'parentId', parent_id, 'key', key, 'description', description, 'color', color, 'icon', icon, 'sensitivity', sensitivity, 'isInbox', is_inbox, 'estimateScheme', estimate_scheme)) FROM projects WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${projectFilter}), '[]'::jsonb) AS projects,
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'tenantId', tenant_id, 'name', name, 'archivedAt', to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'deletedAt', to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'createdAt', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedAt', to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'version', version, 'projectId', project_id, 'category', category, 'color', color, 'rank', rank, 'isDefault', is_default)) FROM statuses WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${childFilter} AND EXISTS (SELECT 1 FROM projects p WHERE p.id = statuses.project_id AND p.tenant_id = ${tenantId} AND p.deleted_at IS NULL)), '[]'::jsonb) AS statuses,
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'tenantId', tenant_id, 'name', name, 'archivedAt', to_char(archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'deletedAt', to_char(deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'createdAt', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedAt', to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'version', version, 'projectId', project_id, 'rank', rank)) FROM sections WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${childFilter} AND EXISTS (SELECT 1 FROM projects p WHERE p.id = sections.project_id AND p.tenant_id = ${tenantId} AND p.deleted_at IS NULL)), '[]'::jsonb) AS sections
       FROM tenants WHERE id = ${tenantId}`);
     const rows = z.object({ rows: z.array(catalogSnapshotSchema) }).parse(result).rows;
-    return rows[0] ?? { revision: 0, projects: [], statuses: [], sections: [] };
+    return rows[0] ?? catalogSnapshotSchema.parse({ revision: 0, projects: [], statuses: [], sections: [] });
   },
   statusReferences: async (tenantId, statusId) => {
-    const result = await db.execute(sql`SELECT count(*)::integer AS count FROM tasks WHERE tenant_id = ${tenantId} AND to_jsonb(tasks)->>'status_id' = ${statusId}`);
+    const result = await db.execute(sql`SELECT count(*)::integer AS count FROM tasks WHERE tenant_id = ${tenantId} AND status_id = ${statusId}::uuid AND deleted_at IS NULL`);
     return z.object({ rows: z.array(z.object({ count: z.number() })) }).parse(result).rows[0]?.count ?? 0;
   },
-  apply: async (plan, revision, replacement) => {
-    if (replacement) {
-      const refs = await db.execute(sql`SELECT count(*)::integer AS count FROM tasks WHERE tenant_id = ${plan.tenantId} AND to_jsonb(tasks)->>'status_id' = ${replacement.from}`);
-      if (z.object({ rows: z.array(z.object({ count: z.number() })) }).parse(refs).rows.some((r) => r.count > 0)) return err(appError('conflict', 'Task replacement must be applied atomically by the task integration'));
-    }
+  apply: async (plan, revision) => {
     try {
       return await applyWrite(db, plan, sql`
-        SELECT id FROM written_project UNION ALL SELECT id FROM written_status UNION ALL SELECT id FROM written_section UNION ALL SELECT id FROM deleted_status UNION ALL SELECT id FROM deleted_section
+        SELECT id FROM written_task UNION ALL SELECT id FROM updated_task UNION ALL SELECT id FROM written_label UNION ALL SELECT id FROM written_project UNION ALL SELECT id FROM written_status UNION ALL SELECT id FROM written_section UNION ALL SELECT id FROM deleted_status UNION ALL SELECT id FROM deleted_section
       `, sql`
+    ${taskWrites(plan)}
+    written_label AS (
+      INSERT INTO labels(id,tenant_id,workspace_id,name,color,rank,created_at,updated_at,deleted_at,version)
+      SELECT r.id,${plan.tenantId},r."workspaceId",r.name,r.color,r.rank,r."createdAt",r."updatedAt",r."deletedAt",r.version
+      FROM jsonb_to_recordset(${JSON.stringify(plan.rows.filter((r) => r.kind === 'label').map((r) => r.value))}::jsonb)
+      AS r(id uuid,"workspaceId" uuid,name text,color text,rank text,"createdAt" timestamptz,"updatedAt" timestamptz,"deletedAt" timestamptz,version integer), eligible
+      ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,color=EXCLUDED.color,rank=EXCLUDED.rank,updated_at=EXCLUDED.updated_at,deleted_at=EXCLUDED.deleted_at,version=EXCLUDED.version
+      WHERE labels.tenant_id=EXCLUDED.tenant_id RETURNING id
+    ),
     catalog_revision AS (UPDATE tenants SET catalog_version = catalog_version + 1 WHERE id = ${plan.tenantId} AND EXISTS (SELECT 1 FROM eligible) RETURNING id),
     deleted_status AS (
       DELETE FROM statuses WHERE tenant_id = ${plan.tenantId} AND id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(plan.rows.filter((row) => row.kind === 'status' && row.operation === 'delete').map((row) => row.value.id))}::jsonb)) AND EXISTS (SELECT 1 FROM eligible) RETURNING id
@@ -103,7 +146,8 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
     ),
       `, sql`EXISTS (SELECT 1 FROM tenants WHERE id = ${plan.tenantId} AND catalog_version = ${revision} FOR UPDATE)`);
     } catch (error) {
-      if (isRankCollision(error)) return err(appError('conflict', 'Rank collision; refresh anchors', { reason: 'rank_collision' }));
+      if (isConstraint(error, ['labels_live_name_uidx'])) return err(appError('conflict', 'Label name is already in use'));
+      if (isConstraint(error, ['statuses_project_rank_uidx', 'sections_project_rank_uidx', 'labels_live_rank_uidx'])) return err(appError('conflict', 'Rank collision; refresh anchors', { reason: 'rank_collision' }));
       throw error;
     }
   },

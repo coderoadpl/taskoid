@@ -1,90 +1,202 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ok, type Identity, type PageRequest, type Task } from '@taskoid/domain';
-import type { Ctx } from '../context.js';
-import type { TaskRepository } from '../ports.js';
+import { appError, err, taskSchema } from '@taskoid/domain';
+import { taskCatalogFixture } from '../testing/task-catalog.js';
 import { serializeTestWrite, writeRequest } from '../testing/write.js';
-import { addTask, listTasks, planTask } from './tasks.js';
+import { addTask, getTask, listTasks, planTask } from './tasks.js';
+import { writeLabel } from './labels.js';
+import { writeProject } from './projects.js';
+import { writeSection } from './sections.js';
 
-const staff = (tenantId: string | null): Identity => ({
-  userId: 'u1', email: 'demo@example.com', name: 'Demo', emailVerified: true, tenantId,
-  tenantSlug: tenantId ? 'acme' : null, tenantName: tenantId ? 'Acme' : null,
-  staffRole: tenantId ? 'owner' : null, memberId: null,
-});
-const ctx = (identity: Identity): Ctx => ({ identity, tenantCreationMode: 'open' });
-const task: Task = {
-  id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', tenantId: 't-acme', title: 'First entry',
-  createdBy: 'u1', createdAt: '2026-07-03T00:00:00.000Z',
-};
-const fakeRepo = (initial: Task[] = []) => {
-  const store = [...initial];
-  const repo: TaskRepository = {
-    listPageByTenant: vi.fn(async (tenantId) => ({ items: store.filter((row) => row.tenantId === tenantId), next: null })),
-    apply: vi.fn(async (plan) => { store.push(...plan.rows); return ok({ response: plan.response, replayed: false }); }),
-  };
-  return { repo, store };
-};
-const deps = (tasks: TaskRepository) => ({ tasks, ids: { nextId: () => task.id }, clock: { nowIso: () => task.createdAt } });
-const firstPage: PageRequest = { after: null, limit: 50 };
+const create = (f: ReturnType<typeof taskCatalogFixture>, input: unknown = { title: 'Task' }) => addTask(f.ctx, input, f.deps, writeRequest, serializeTestWrite);
 
 describe('tasks plan/apply', () => {
-  it('plans a pure ChangeSet with rows and public-id field-level audit entries', () => {
-    const result = planTask(ctx(staff('t-acme')), { title: ' First entry ' }, { id: task.id, auditId: task.id, at: task.createdAt });
-    expect(result).toMatchObject({ ok: true, value: { rows: [task], result: task, audit: [{
-      entityType: 'task', entityId: expect.stringMatching(/^tsk_/), action: 'task.create',
-      changes: expect.arrayContaining([{ field: 'title', before: null, after: task.title }]),
-    }] } });
-    expect(planTask(ctx(staff('t-acme')), { title: ' First entry ' }, { id: task.id, auditId: task.id, at: task.createdAt })).toEqual(result);
+  it('title-only create lands in Inbox with default status and ref INB-1', async () => {
+    const f = taskCatalogFixture();
+    expect(await create(f, { title: ' First task ' })).toMatchObject({ ok: true });
+    const task = f.state.tasks[0];
+    expect(task).toMatchObject({ title: 'First task', projectId: f.project.id, ref: 'INB-1', priority: 4, statusCategory: 'unstarted', version: 1, createdByActorId: f.ctx.identity.actor?.id, updatedByActorId: f.ctx.identity.actor?.id });
+    expect(f.writes[0]?.audit).toHaveLength(1);
+    expect(f.writes[0]?.audit[0]).toMatchObject({ entityType: 'task', action: 'task.create' });
+    expect(await getTask(f.ctx, 'inb-1', f.deps)).toMatchObject({ ok: true, value: { task: { ref: 'INB-1' } } });
   });
-  it.each(['owner', 'admin', null] as const)('applies once for authorized role %s', async (role) => {
-    const { repo, store } = fakeRepo();
-    const identity = { ...staff('t-acme'), staffRole: role, memberId: role ? null : 'member-1' };
-    const result = await addTask(ctx(identity), { title: ' First entry ' }, deps(repo), writeRequest, serializeTestWrite);
-    expect(result).toMatchObject({ ok: true, value: { replayed: false, response: { status: 200 } } });
-    expect(store).toEqual([task]);
-    expect(repo.apply).toHaveBeenCalledTimes(1);
-    expect(await listTasks(ctx(identity), firstPage, deps(repo))).toEqual(ok({ items: [task], next: null }));
+  it('plans deterministically and previews without writes or counter allocation', async () => {
+    const f = taskCatalogFixture();
+    const reads = { id: f.project.id, auditId: f.project.id, at: f.deps.clock.nowIso() };
+    expect(planTask(f.ctx, { title: 'Plan' }, f.state, reads)).toEqual(planTask(f.ctx, { title: 'Plan' }, f.state, reads));
+    const apply = vi.spyOn(f.deps.catalog, 'apply');
+    expect(await addTask(f.ctx, { title: 'Preview' }, f.deps, { ...writeRequest, dryRun: true }, serializeTestWrite)).toMatchObject({ ok: true, value: { dryRun: true, result: { task: { ref: 'INB-1' } } } });
+    expect(apply).not.toHaveBeenCalled();
+    expect(f.state.tasks).toEqual([]);
+    expect(f.state.refNumbers[f.project.id]).toBe(1);
   });
-  it('allocates a distinct audit id and preserves the route serializer output', async () => {
-    const { repo } = fakeRepo();
-    const auditId = '019ab712-5678-7000-8000-000000000002';
-    const ids = { nextId: vi.fn().mockReturnValueOnce(task.id).mockReturnValueOnce(auditId) };
-    const response = { status: 201, headers: { 'content-type': 'application/custom+json' }, body: 'route-owned bytes' };
-    const serialize = vi.fn(() => response);
-    expect(await addTask(ctx(staff('t-acme')), { title: task.title }, { ...deps(repo), ids }, writeRequest, serialize))
-      .toEqual(ok({ response, replayed: false }));
-    expect(ids.nextId).toHaveBeenCalledTimes(2);
-    expect(repo.apply).toHaveBeenCalledWith(expect.objectContaining({ audit: [expect.objectContaining({ id: auditId })], response }));
-    expect(serialize).toHaveBeenCalledWith({ task: expect.objectContaining({ id: expect.stringMatching(/^tsk_/) }) });
+  it('date-only due round-trips without timezone shift', async () => {
+    const f = taskCatalogFixture();
+    const due = { kind: 'date', date: '2026-03-29' };
+    expect(await create(f, { title: 'DST', due })).toMatchObject({ ok: true });
+    expect(f.state.tasks[0]?.due).toEqual(due);
+    expect(await getTask(f.ctx, 'INB-1', f.deps)).toMatchObject({ ok: true, value: { task: { due } } });
   });
-  it('dry-run returns the plan without applying or consuming a key', async () => {
-    const { repo, store } = fakeRepo();
-    const result = await addTask(ctx(staff('t-acme')), { title: task.title }, deps(repo), { ...writeRequest, dryRun: true, idempotencyKey: 'unused' }, serializeTestWrite);
-    expect(result).toMatchObject({ ok: true, value: { dryRun: true, result: { task: { title: task.title } }, warnings: [], changes: expect.arrayContaining([{ entity: 'task', id: expect.stringMatching(/^tsk_/), field: 'title', before: null, after: task.title }]) } });
-    expect(repo.apply).not.toHaveBeenCalled();
-    expect(store).toEqual([]);
+  it('round-trips task fields, derives status and appends ranks', async () => {
+    const f = taskCatalogFixture();
+    await writeLabel(f.ctx, 'create', null, { name: 'Label', color: 'red' }, f.deps, writeRequest, serializeTestWrite);
+    await writeSection(f.ctx, 'create', null, { name: 'Section', projectId: f.publicId('prj', f.project.id) }, f.deps, writeRequest, serializeTestWrite);
+    const labelId = f.publicId('lbl', f.state.labels[0]?.id);
+    const input = { title: '<b>Plain text</b>', description: '# Markdown', projectId: f.publicId('prj', f.project.id), sectionId: f.publicId('sec', f.state.sections[0]?.id),
+      labelIds: [labelId], priority: 1, deadline: { kind: 'instant', at: '2026-11-24T10:00:00Z', tz: 'Europe/Warsaw' }, start: { kind: 'date', date: '2026-11-20' },
+      durationMinutes: 100000, estimate: 2.5, blocked: true, blockedReason: 'Waiting', assigneeActorId: f.publicId('act', f.ctx.identity.actor?.id), externalRefs: [{ source: 'import', id: 'one', url: 'https://example.test/task' }] };
+    expect(await create(f, input)).toMatchObject({ ok: true });
+    expect(await getTask(f.ctx, 'INB-1', f.deps)).toMatchObject({ ok: true, value: { task: input } });
+    expect(await create(f)).toMatchObject({ ok: true });
+    expect(f.state.tasks[1]?.ref).toBe('INB-2');
+    expect((f.state.tasks[1]?.rank ?? '') > (f.state.tasks[0]?.rank ?? '')).toBe(true);
+    const list = await listTasks(f.ctx, { projectId: input.projectId, labelId }, f.deps);
+    expect(list).toMatchObject({ ok: true, value: { items: [{ title: input.title }] } });
+    if (!list.ok) throw new Error('Expected list');
+    expect(list.value.items).toHaveLength(1);
+    expect(list.value.items[0]).not.toHaveProperty('description');
   });
-  it.each([staff(null), { ...staff('t-acme'), staffRole: null }])('authorizes before validation, planning or repository access', async (identity) => {
-    const { repo } = fakeRepo();
-    const denied = { ok: false, error: { code: 'forbidden' } };
-    expect(await addTask(ctx(identity), { title: '' }, deps(repo), writeRequest, serializeTestWrite)).toMatchObject(denied);
-    expect(planTask(ctx(identity), { title: '' }, { id: 'invalid', auditId: 'invalid', at: '' })).toMatchObject(denied);
-    expect(await listTasks(ctx(identity), firstPage, deps(repo))).toMatchObject(denied);
-    expect(repo.apply).not.toHaveBeenCalled();
-    expect(repo.listPageByTenant).not.toHaveBeenCalled();
+  it.each(['completed', 'cancelled'])('requires allowTerminal for %s and sets server timestamp', async (category) => {
+    const f = taskCatalogFixture();
+    const statusId = f.publicId('sts', f.state.statuses.find((s) => s.category === category)?.id);
+    expect(await create(f, { title: 'Terminal', statusId })).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await create(f, { title: 'Terminal', statusId, allowTerminal: true })).toMatchObject({ ok: true });
+    expect(f.state.tasks[0]).toMatchObject({ statusCategory: category, [category === 'completed' ? 'completedAt' : 'cancelledAt']: f.deps.clock.nowIso() });
   });
-  it.each(['', ' ', 'x'.repeat(501)])('rejects invalid input without applying', async (title) => {
-    const { repo } = fakeRepo();
-    expect(await addTask(ctx(staff('t-acme')), { title }, deps(repo), writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'validation' } });
-    expect(repo.apply).not.toHaveBeenCalled();
+  it.each([
+    { title: '' }, { title: ' ' }, { title: 'x'.repeat(501) }, { title: 'X', description: 'ą'.repeat(16385) },
+    { title: 'X', statusCategory: 'completed' }, { title: 'X', createdByActorId: 'fake' }, { title: 'X', priority: 0 }, { title: 'X', priority: 5 },
+    { title: 'X', durationMinutes: 0 }, { title: 'X', durationMinutes: 100001 }, { title: 'X', blockedReason: 'x'.repeat(281) },
+    { title: 'X', due: { kind: 'date', date: '2026-02-30' } }, { title: 'X', due: { kind: 'instant', at: '2026-01-01T00:00:00+01:00', tz: 'UTC' } },
+    { title: 'X', due: { kind: 'instant', at: '2026-01-01T00:00:00Z', tz: 'Invalid/Zone' } },
+    { title: 'X', externalRefs: [{ source: 'one', id: '1' }, { source: 'one', id: '1' }] },
+  ])('rejects invalid or read-only fields %#', async (input) => {
+    const f = taskCatalogFixture();
+    expect(await create(f, input)).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(f.writes).toEqual([]);
   });
-  it('isolates list reads by tenant', async () => {
-    const { repo } = fakeRepo([task, { ...task, tenantId: 'other' }]);
-    expect(await listTasks(ctx(staff('t-acme')), firstPage, deps(repo))).toEqual(ok({ items: [task], next: null }));
+  it.each(['projectId', 'statusId', 'sectionId', 'assigneeActorId', 'labelIds'])('rejects another workspace %s as not found', async (field) => {
+    const f = taskCatalogFixture();
+    const prefix = field === 'projectId' ? 'prj' : field === 'statusId' ? 'sts' : field === 'sectionId' ? 'sec' : field === 'labelIds' ? 'lbl' : 'act';
+    const id = f.publicId(prefix, f.deps.ids.nextId());
+    expect(await create(f, { title: 'Cross-tenant', [field]: field === 'labelIds' ? [id] : id })).toMatchObject({ ok: false, error: { code: 'not_found' } });
   });
-  it('leaves infrastructure rejections for the composition edge', async () => {
-    const failure = new Error('database down');
-    const repo: TaskRepository = { apply: async () => { throw failure; }, listPageByTenant: async () => { throw failure; } };
-    await expect(addTask(ctx(staff('t-acme')), { title: task.title }, deps(repo), writeRequest, serializeTestWrite)).rejects.toBe(failure);
-    await expect(listTasks(ctx(staff('t-acme')), firstPage, deps(repo))).rejects.toBe(failure);
+  it('rejects statuses and sections from another project', async () => {
+    const f = taskCatalogFixture();
+    await writeProject(f.ctx, 'create', null, { key: 'OTHER', name: 'Other' }, f.deps, writeRequest, serializeTestWrite);
+    const other = f.state.projects.find((p) => p.key === 'OTHER');
+    const statusId = f.publicId('sts', f.state.statuses.find((s) => s.projectId === other?.id)?.id);
+    expect(await create(f, { title: 'Wrong status', statusId })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    await writeSection(f.ctx, 'create', null, { name: 'Other section', projectId: f.publicId('prj', other?.id) }, f.deps, writeRequest, serializeTestWrite);
+    const before = structuredClone(f.writes);
+    const sectionId = f.publicId('sec', f.state.sections[0]?.id);
+    expect(await create(f, { title: 'Wrong section', sectionId, statusId: f.publicId('sts', f.state.statuses.find((s) => s.projectId === f.project.id && s.isDefault)?.id) })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(f.state.tasks).toEqual([]);
+    expect(f.writes).toEqual(before);
   });
+  it('keeps refs aligned with a project key change and reserves keys held by live tasks', async () => {
+    const f = taskCatalogFixture();
+    await writeProject(f.ctx, 'create', null, { key: 'OLD', name: 'Old' }, f.deps, writeRequest, serializeTestWrite);
+    const project = f.state.projects.find((p) => p.key === 'OLD');
+    const projectId = f.publicId('prj', project?.id);
+    await create(f, { title: 'Stable id', projectId });
+    expect(await writeProject(f.ctx, 'update', projectId, { key: 'NEW' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    expect(f.state.tasks[0]).toMatchObject({ ref: 'NEW-1', version: 2 });
+    expect(f.writes.at(-1)?.audit.map((e) => e.entityType)).toEqual(['project', 'task']);
+    await writeProject(f.ctx, 'delete', projectId, {}, f.deps, writeRequest, serializeTestWrite);
+    expect(await writeProject(f.ctx, 'create', null, { key: 'NEW', name: 'Duplicate' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'conflict' } });
+  });
+  it('upserts external refs without another write and rejects ambiguous matches', async () => {
+    const f = taskCatalogFixture();
+    const input = { title: 'External', externalRefs: [{ source: 'test', id: 'one' }] };
+    await create(f, input);
+    expect(await create(f, input)).toMatchObject({ ok: true, value: { response: { status: 200 } } });
+    expect(f.writes).toHaveLength(1);
+    await create(f, { title: 'Second', externalRefs: [{ source: 'test', id: 'two' }] });
+    expect(await create(f, { title: 'Ambiguous', externalRefs: [{ source: 'test', id: 'one' }, { source: 'test', id: 'two' }] })).toMatchObject({ ok: false, error: { code: 'conflict' } });
+    expect(await addTask(f.ctx, input, f.deps, { ...writeRequest, dryRun: true }, serializeTestWrite)).toMatchObject({ ok: true, value: { dryRun: true, changes: [] } });
+  });
+  it('replays idempotent writes and retries a revision conflict', async () => {
+    const f = taskCatalogFixture();
+    const request = { ...writeRequest, idempotencyKey: 'key' };
+    const first = await addTask(f.ctx, { title: 'First' }, f.deps, request, serializeTestWrite);
+    expect(first.ok).toBe(true);
+    expect(await addTask(f.ctx, { title: 'First' }, f.deps, request, serializeTestWrite)).toMatchObject({ ok: true, value: { replayed: true } });
+    expect(await addTask(f.ctx, { title: 'Different' }, f.deps, { ...request, requestHash: 'different' }, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'idempotency_key_reused' } });
+    vi.spyOn(f.deps.catalog, 'apply').mockResolvedValueOnce(err(appError('conflict', 'Changed', { reason: 'workspace_changed' })));
+    expect(await create(f)).toMatchObject({ ok: true });
+    expect(f.state.tasks).toHaveLength(2);
+  });
+  it('authorizes before validation and reads, and rejects missing or disabled actors', async () => {
+    const f = taskCatalogFixture();
+    const snapshot = vi.spyOn(f.deps.catalog, 'snapshot');
+    const denied = { ...f.ctx, identity: { ...f.ctx.identity, staffRole: null, memberId: null } };
+    expect(await addTask(denied, {}, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(await getTask(denied, 'INB-1', f.deps)).toMatchObject({ ok: false });
+    expect(await listTasks(denied, {}, f.deps)).toMatchObject({ ok: false });
+    expect(planTask(denied, {}, f.state, { id: '', auditId: '', at: '' })).toMatchObject({ ok: false });
+    expect(snapshot).not.toHaveBeenCalled();
+    f.ctx.identity.actor = null;
+    expect(await create(f)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+  });
+  it('validates read keys, omits deleted rows and propagates infrastructure failures', async () => {
+    const f = taskCatalogFixture();
+    expect(await getTask(f.ctx, 'invalid', f.deps)).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await getTask(f.ctx, 'INB-99', f.deps)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(await listTasks(f.ctx, { limit: '0' }, f.deps)).toMatchObject({ ok: false, error: { code: 'validation' } });
+    await create(f);
+    const task = taskSchema.parse(f.state.tasks[0]);
+    expect(await getTask(f.ctx, f.publicId('tsk', task.id), f.deps)).toMatchObject({ ok: true });
+    task.deletedAt = f.deps.clock.nowIso(); f.state.tasks = [task];
+    expect(await getTask(f.ctx, task.ref, f.deps)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    vi.spyOn(f.deps.catalog, 'snapshot').mockRejectedValue(new Error('offline'));
+    await expect(create(f)).rejects.toThrow('offline');
+  });
+});
+
+it.each(['\u0000', '\ud800'])('rejects invalid URL Unicode before any port for both preview and write: %j', async (text) => {
+  for (const dryRun of [false, true]) {
+    const f = taskCatalogFixture();
+    const snapshot = vi.spyOn(f.deps.catalog, 'snapshot');
+    const apply = vi.spyOn(f.deps.catalog, 'apply');
+    expect(await addTask(f.ctx, { title: 'Invalid URL', externalRefs: [{ source: 'x', id: '1', url: 'https://example.test/' + text }] }, f.deps, { ...writeRequest, dryRun }, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(snapshot).not.toHaveBeenCalled();
+    expect(apply).not.toHaveBeenCalled();
+  }
+});
+
+it('stores only a receipt for an existing external ref and preserves serializer ownership', async () => {
+  const f = taskCatalogFixture();
+  const input = { title: 'External', externalRefs: [{ source: 'test', id: 'one' }] };
+  await create(f, input);
+  const request = { ...writeRequest, idempotencyKey: 'receipt' };
+  const record = vi.spyOn(f.deps.catalog, 'recordReceipt').mockResolvedValueOnce(err(appError('conflict', 'Changed', { reason: 'workspace_changed' })));
+  const response = { status: 202, headers: { test: 'header' }, body: 'exact bytes' };
+  expect(await addTask(f.ctx, input, f.deps, request, () => response)).toEqual({ ok: true, value: { response, replayed: false } });
+  expect(record).toHaveBeenCalledTimes(2);
+  expect(await addTask(f.ctx, input, f.deps, request, serializeTestWrite)).toEqual({ ok: true, value: { response, replayed: true } });
+  expect(await addTask(f.ctx, input, f.deps, { ...request, requestHash: 'different' }, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'idempotency_key_reused' } });
+  expect(f.writes).toHaveLength(1);
+  expect(f.state.tasks[0]?.version).toBe(1);
+});
+
+it('requires a live workspace actor before external-ref lookup, receipt writes or replay', async () => {
+  const f = taskCatalogFixture();
+  const input = { title: 'Imported', externalRefs: [{ source: 'import', id: 'existing' }] };
+  await create(f, input);
+  const actor = f.ctx.identity.actor;
+  if (!actor) throw new Error('Missing actor');
+  const before = structuredClone({ state: f.state, writes: f.writes });
+  const snapshot = vi.spyOn(f.deps.catalog, 'snapshot');
+  const replay = vi.spyOn(f.deps.catalog, 'replay');
+  const receipt = vi.spyOn(f.deps.catalog, 'recordReceipt');
+  for (const invalidActor of [null, { ...actor, disabledAt: f.deps.clock.nowIso() }, { ...actor, tenantId: 'other' }]) {
+    const ctx = { ...f.ctx, identity: { ...f.ctx.identity, actor: invalidActor } };
+    for (const id of ['existing', 'new']) for (const idempotencyKey of [null, 'receipt']) for (const dryRun of [true, false]) {
+      expect(await addTask(ctx, { ...input, externalRefs: [{ source: 'import', id }] }, f.deps, { ...writeRequest, idempotencyKey, dryRun }, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    }
+  }
+  expect(snapshot).not.toHaveBeenCalled();
+  expect(replay).not.toHaveBeenCalled();
+  expect(receipt).not.toHaveBeenCalled();
+  expect({ state: f.state, writes: f.writes }).toEqual(before);
 });

@@ -11,9 +11,9 @@ const outcomeSchema = z.object({ rows: z.array(z.object({
 })) });
 
 export const applyWrite = async <T>(
-  db: Db, plan: PlannedWrite<T>, domainWrite: SQL, relatedWrites: SQL = sql``, condition: SQL = sql`true`,
+  db: Db, plan: PlannedWrite<T>, domainWrite: SQL, relatedWrites: SQL = sql``, condition: SQL = sql`true`, receiptIds?: string[],
 ): Promise<Result<AppliedWrite, AppError>> => {
-  if (plan.rows.length === 0 || plan.rows.length !== plan.audit.length) throw new Error('Every planned row requires an audit entry');
+  if (receiptIds ? plan.rows.length !== 0 || plan.audit.length !== 0 : plan.rows.length === 0 || plan.rows.length !== plan.audit.length) throw new Error('Every planned row requires an audit entry');
   const { request, response, tenantId } = plan;
   const key = request.idempotencyKey;
   const scope = JSON.stringify([tenantId, request.principal, key]);
@@ -29,7 +29,7 @@ export const applyWrite = async <T>(
         (id, tenant_id, principal, key, request_hash, state, response_status, response_headers, response_body, resulting_ids, created_at)
       SELECT gen_random_uuid(), ${tenantId}, ${request.principal}, ${key}, ${request.requestHash}, 'completed',
         ${String(response.status)}, ${JSON.stringify(response.headers)}::jsonb, ${response.body},
-        ${JSON.stringify(plan.audit.map((e) => e.entityId))}::jsonb, now()
+        ${JSON.stringify(receiptIds ?? plan.audit.map((e) => e.entityId))}::jsonb, now()
       FROM lock WHERE acquired AND (SELECT satisfied FROM precondition) AND ${key}::text IS NOT NULL AND NOT EXISTS (SELECT 1 FROM existing)
       ON CONFLICT (tenant_id, principal, key) DO NOTHING RETURNING id
     ), eligible AS MATERIALIZED (
@@ -41,7 +41,7 @@ export const applyWrite = async <T>(
       WHERE EXISTS (SELECT 1 FROM eligible)
     ), counter AS (
       INSERT INTO audit_counters (id, tenant_id, seq)
-      SELECT gen_random_uuid(), ${tenantId}, ${plan.audit.length}::bigint FROM eligible
+      SELECT gen_random_uuid(), ${tenantId}, ${plan.audit.length}::bigint FROM eligible WHERE ${plan.audit.length} > 0
       ON CONFLICT (tenant_id) DO UPDATE SET seq = audit_counters.seq + EXCLUDED.seq RETURNING seq
     ), audited AS (
       INSERT INTO audit_events

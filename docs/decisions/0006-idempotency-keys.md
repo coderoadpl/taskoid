@@ -67,9 +67,9 @@ replay cache [R03 Recommendation](../research/03-agent-native-integration.md).
 
 ## Shared write seam (m1-04)
 
-`planTask(ctx, input, reads)` is pure. Its `ChangeSet` carries rows and field-level
+`planTask(ctx, input, snapshot, reads)` is pure. Its `ChangeSet` carries rows and field-level
 audit entries. `executePlan` either returns a dry-run preview without touching the
-port, or calls `TaskRepository.apply` once with the full plan, request metadata
+port, or calls `ProjectCatalog.apply` once with the full plan, request metadata
 and exact serialized response. The SQL CTE commits domain rows, the per-tenant
 audit counter, audit events and the completed receipt together on both drivers.
 The in-flight state is protected by a transaction-scoped try-advisory lock; no
@@ -90,3 +90,17 @@ its receipt and audit counter. The integration test `rolls back all effects when
 domain RETURNING has %i rows instead of one` covers both missing and extra rows.
 Unknown or repeated write-query parameters are validation errors, never ignored
 preview intent. Registry replay fixtures also exercise dry runs before applying.
+
+## Zadania i etykiety (m1-07)
+
+Naturalny klucz `externalRefs(source, id)` działa w obrębie workspace bez
+nagłówka Idempotency-Key: istniejące zadanie wraca z HTTP 200, bez drugiego
+zapisu i audytu. Wspólny licznik rewizji workspace zabezpiecza snapshot planu;
+po konflikcie odczyt i plan powstają ponownie. Licznik projektu, nowe zadanie,
+indeks zewnętrznych odwołań, audyt i receipt zapisują się w jednym CTE.
+Podgląd nie rezerwuje ref ani klucza idempotencji.
+
+Dowód: `tasks-labels.integration.test.ts` sprawdza dwanaście równoległych
+utworzeń (kolejne, różne refy) oraz dwanaście równoległych upsertów
+(jedno zadanie i jedno zdarzenie). Korpus wszystkich zapisów API obejmuje
+również tworzenie, zmianę i usunięcie etykiety.

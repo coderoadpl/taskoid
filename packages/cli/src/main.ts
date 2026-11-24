@@ -1,3 +1,5 @@
+import { newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
+import { tasksFilterSchema } from '@taskoid/contract';
 import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInputSchema, projectUpdateInputSchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema, emptyProjectInputSchema } from '@taskoid/contract';
 import { workspaceUpdateSchema } from '@taskoid/domain';
 import { randomUUID } from 'node:crypto';
@@ -9,10 +11,8 @@ import { createCliAuthAdapter, followMagicLink } from '@taskoid/auth-client';
 import type { AuthClientPort } from '@taskoid/client';
 import { collectPages, createApiClient, type ApiClient } from '@taskoid/client';
 import {
-  PAGE_LIMIT_DEFAULT,
   idempotencyKeySchema,
   auditQuerySchema,
-  PAGE_LIMIT_MAX,
   TENANT_HEADER,
   cardCreateInputSchema,
   cardMoveInputSchema,
@@ -24,7 +24,6 @@ import {
   tenantCreateInputSchema,
   todoCreateInputSchema,
   taskCreateInputSchema,
-  pageQueryInputSchema,
 } from '@taskoid/contract';
 import {
   boardIdSchema,
@@ -651,41 +650,76 @@ section.command('archive <id>').option('--dry-run')
 
 const task = program.command('task').description('Tasks in the active tenant');
 
-const taskListArgsSchema = pageQueryInputSchema.extend({ all: z.boolean() });
+const resolveTaskProject = async (api: ApiClient, value: string | undefined, includeArchived = false) => {
+  if (!value || value.startsWith('prj_')) return ok(value);
+  const projects = await collectPages((cursor) => api.projects({ ...(cursor ? { cursor } : {}), ...(includeArchived ? { includeArchived: 'true' } : {}) }));
+  if (!projects.ok) return projects;
+  const project = projects.value.items.find((p) => p.key === value.toUpperCase());
+  return project ? ok(project.id) : err(validation('Project key not found'));
+};
 
-task
-  .command('list')
-  .description('List tasks, one page at a time')
-  .option('--cursor <cursor>', 'continue from the nextCursor of a previous page')
-  .option('--limit <n>', `page size (1-${PAGE_LIMIT_MAX}, default ${PAGE_LIMIT_DEFAULT})`)
-  .option('--all', 'follow nextCursor and list every page', false)
-  .action(async (options: { cursor?: string; limit?: string; all: boolean }) => {
+task.command('list').description('List tasks, one page at a time')
+  .option('--cursor <cursor>').option('--limit <n>').option('--all', 'follow all pages', false)
+  .option('--project <KEY|prj_>').option('--status <sts_>').option('--label <lbl_>')
+  .action(async (options: unknown) => {
     const ctx = cliCtx();
-    const input = parseArgs(taskListArgsSchema, options, ctx.json);
-    if (input === undefined) return;
-    const { all, ...query } = input;
-    const result = all
-      ? await collectPages((cursor) => ctx.api.listTasks({ ...query, ...(cursor === undefined ? {} : { cursor }) }))
-      : await ctx.api.listTasks(query);
-    emit(result, ctx.json, (data) =>
-      [
-        ...(data.items.length === 0 ? ['no tasks'] : data.items.map((t) => `- ${t.title}  (${t.id})`)),
-        ...(data.nextCursor === null ? [] : [`more: taskoid task list --cursor ${data.nextCursor}`]),
-      ].join('\n'),
-    );
+    const raw = parseArgs(z.object({ cursor: z.string().optional(), limit: z.string().optional(), all: z.boolean(), project: z.string().optional(), status: z.string().optional(), label: z.string().optional() }).strict(), options, ctx.json);
+    if (!raw) return;
+    const project = await resolveTaskProject(ctx.api, raw.project, true);
+    if (!project.ok) { emit(project, ctx.json, () => ''); return; }
+    const query = parseArgs(tasksFilterSchema, { cursor: raw.cursor, limit: raw.limit, projectId: project.value, statusId: raw.status, labelId: raw.label }, ctx.json);
+    if (!query) return;
+    const result = raw.all ? await collectPages((cursor) => ctx.api.listTasks({ ...query, ...(cursor ? { cursor } : {}) })) : await ctx.api.listTasks(query);
+    emit(result, ctx.json, (data) => [
+      ...(data.items.length === 0 ? ['no tasks'] : data.items.map((t) => `- ${t.ref} ${t.title} (${t.id})`)),
+      ...(data.nextCursor === null ? [] : [['more: taskoid task list', ...(query.projectId ? ['--project', query.projectId] : []), ...(query.statusId ? ['--status', query.statusId] : []), ...(query.labelId ? ['--label', query.labelId] : []), ...(query.limit ? ['--limit', String(query.limit)] : []), '--cursor', data.nextCursor].join(' ')]),
+    ].join('\n'));
   });
 
-task
-  .command('add <title...>')
-  .description('Add a task')
-  .action(async (titleWords: string[]) => {
+task.command('add <title...>').description('Add a task')
+  .option('--project <KEY|prj_>').option('--status <sts_>').option('--section <sec_>').option('--priority <1-4>')
+  .option('--due <YYYY-MM-DD>').option('--label <lbl_>', 'attach a label', (value: string, previous: string[]) => [...previous, value], [])
+  .option('--external <source:id>', 'external reference', (value: string, previous: string[]) => [...previous, value], [])
+  .action(async (titleWords: string[], options: unknown) => {
     const ctx = cliCtx();
-    const input = parseArgs(taskCreateInputSchema, { title: titleWords.join(' ') }, ctx.json);
-    if (input === undefined) return;
-    emit(await ctx.api.addTask(input), ctx.json, (data) =>
-      `added: ${data.task.title} (${data.task.id})`,
-    );
+    const raw = parseArgs(z.object({ project: z.string().optional(), status: z.string().optional(), section: z.string().optional(), priority: z.coerce.number().optional(), due: z.string().optional(), label: z.array(z.string()), external: z.array(z.string().regex(/^[^:]+:.+$/)) }).strict(), options, ctx.json);
+    if (!raw) return;
+    const project = await resolveTaskProject(ctx.api, raw.project);
+    if (!project.ok) { emit(project, ctx.json, () => ''); return; }
+    const input = parseArgs(taskCreateInputSchema, { title: titleWords.join(' '), projectId: project.value, statusId: raw.status, sectionId: raw.section,
+      priority: raw.priority, due: raw.due ? { kind: 'date', date: raw.due } : undefined, labelIds: raw.label,
+      externalRefs: raw.external.map((ref) => ({ source: ref.slice(0, ref.indexOf(':')), id: ref.slice(ref.indexOf(':') + 1) })),
+    }, ctx.json);
+    if (input) emit(await ctx.api.addTask(input), ctx.json, (data) => `added: ${data.task.ref} ${data.task.title} (${data.task.id})`);
   });
+
+task.command('show <idOrRef>').action(async (id: string) => {
+  const ctx = cliCtx();
+  const result = await ctx.api.getTask(id);
+  if (!result.ok) { emit(result, ctx.json, () => ''); return; }
+  emit(result, ctx.json, (value) => [value.task.ref + ' ' + value.task.title, value.task.description, 'labels: ' + value.labels.map((l) => l.name).join(', '), 'due: ' + JSON.stringify(value.task.due)].join('\n'));
+});
+
+const label = program.command('label').description('Workspace labels');
+label.command('list').action(async () => {
+  const ctx = cliCtx();
+  emit(await collectPages((cursor) => ctx.api.listLabels(cursor ? { cursor } : {})), ctx.json, (data) => data.items.map((l) => l.id + ' ' + l.name).join('\n'));
+});
+label.command('add <name>').option('--color <token>').option('--dry-run').action(async (name: string, options: unknown) => {
+  const ctx = cliCtx(); const raw = z.record(z.string(), z.unknown()).parse(options);
+  const { dryRun, ...fields } = raw;
+  const input = parseArgs(newLabelSchema, { ...fields, name }, ctx.json);
+  if (input) emit(await ctx.api.addLabel(input, dryRun === true), ctx.json, (data) => JSON.stringify(data));
+});
+label.command('rename <id> <name>').option('--dry-run').action(async (id: string, name: string, options: unknown) => {
+  const ctx = cliCtx(); const raw = z.record(z.string(), z.unknown()).parse(options);
+  const input = parseArgs(labelUpdateSchema, { name }, ctx.json);
+  if (input) emit(await ctx.api.updateLabel(id, input, raw['dryRun'] === true), ctx.json, (data) => JSON.stringify(data));
+});
+label.command('delete <id>').option('--dry-run').action(async (id: string, options: unknown) => {
+  const ctx = cliCtx(); const raw = z.record(z.string(), z.unknown()).parse(options);
+  emit(await ctx.api.deleteLabel(id, raw['dryRun'] === true), ctx.json, (data) => JSON.stringify(data));
+});
 
 const card = program
   .command('card')

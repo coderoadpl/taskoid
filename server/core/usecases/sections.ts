@@ -2,7 +2,7 @@ import { validationDetails, appError, decodePublicId, err, ok, validation, type 
 import { sectionCreateInputSchema, sectionUpdateInputSchema, emptyProjectInputSchema } from '@taskoid/contract';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
-import { applyCatalog, catalogRank, isCatalogRetry, planCatalog, type CatalogDeps, type catalogWire } from '../project-catalog.js';
+import { applyCatalog, catalogRank, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type catalogWire } from '../project-catalog.js';
 import type { StoredResponse, WriteRequest } from '../write.js';
 
 export const writeSection = async (ctx: Ctx, command: 'create' | 'update' | 'delete' | 'archive', id: string | null, input: unknown,
@@ -15,7 +15,7 @@ export const writeSection = async (ctx: Ctx, command: 'create' | 'update' | 'del
   const uuid = id === null ? deps.ids.nextId() : decodePublicId('sec', id);
   if (!uuid) return err(validation('Invalid section id'));
   for (let attempt = 0; attempt < 4; attempt++) {
-    const snapshot = await deps.catalog.snapshot(scope.value);
+    const snapshot = await deps.catalog.snapshot(scope.value, command === 'delete' ? { taskSectionId: uuid } : {});
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
@@ -31,7 +31,15 @@ export const writeSection = async (ctx: Ctx, command: 'create' | 'update' | 'del
     const value: Section = { id: uuid, tenantId: scope.value, projectId, name: ('name' in patch ? patch.name : undefined) ?? before?.name ?? '', rank: rank.value,
       archivedAt: command === 'archive' ? at : before?.archivedAt ?? null, deletedAt: command === 'delete' ? at : null,
       createdAt: before?.createdAt ?? at, updatedAt: at, version: (before?.version ?? 0) + 1 };
-    const plan = planCatalog(scope.value, [{ kind: 'section', value, ...(command === 'delete' ? { operation: 'delete' as const } : {}) }], before ? [{ kind: 'section', value: before }] : [], command, deps);
+    const rows: CatalogRow[] = [{ kind: 'section', value, ...(command === 'delete' ? { operation: 'delete' as const } : {}) }];
+    const previous: CatalogRow[] = before ? [{ kind: 'section', value: before }] : [];
+    if (command === 'delete') for (const task of snapshot.cascadeTasks.filter((t) => t.sectionId === uuid && t.deletedAt === null)) {
+      const actor = ctx.identity.actor;
+      if (!actor || actor.disabledAt !== null || actor.tenantId !== scope.value) return err(appError('forbidden', 'A live workspace actor is required'));
+      previous.push({ kind: 'task-cascade', value: task });
+      rows.push({ kind: 'task-cascade', value: { ...task, sectionId: null, updatedAt: at, updatedByActorId: actor.id, version: task.version + 1 } });
+    }
+    const plan = planCatalog(scope.value, rows, previous, command, deps);
     const result = await applyCatalog(plan, snapshot, deps, request, serialize);
     if (!isCatalogRetry(result)) return result;
   }

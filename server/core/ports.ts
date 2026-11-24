@@ -1,4 +1,4 @@
-import type { Actor, Inbox, Status, Workspace, WorkspaceUpdate, BoardId, Card, Member, Membership, Page, PageRequest, StaffMember, StaffRole, Tenant, TenantDomain, Task, Todo } from '@taskoid/domain';
+import type { Actor, Label, Inbox, Status, Workspace, WorkspaceUpdate, BoardId, Card, Member, Membership, Page, PageRequest, StaffMember, StaffRole, Tenant, TenantDomain, Task, Todo } from '@taskoid/domain';
 
 /**
  * Ports: interfaces the core depends on, implemented in `adapters/`.
@@ -13,8 +13,8 @@ export interface AuditRepository {
 }
 
 export interface TaskRepository {
-  listPageByTenant(tenantId: string, page: PageRequest): Promise<Page<Task>>;
-  apply(changeSet: PlannedWrite<Task>): Promise<Result<AppliedWrite, AppError>>;
+  find(tenantId: string, key: { id: string } | { ref: string }): Promise<{ task: Task; labels: Label[] } | null>;
+  listPageByTenant(tenantId: string, page: PageRequest & { projectId?: string | undefined; statusId?: string | undefined; labelId?: string | undefined }): Promise<Page<Task>>;
 }
 
 export interface TodoRepository {

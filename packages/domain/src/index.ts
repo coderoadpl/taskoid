@@ -6,6 +6,7 @@ export * from './password.js';
 export * from './slug.js';
 export * from './todo.js';
 export * from './task.js';
+export * from './label.js';
 export * from './audit.js';
 export * from './card.js';
 export * from './team-board.js';

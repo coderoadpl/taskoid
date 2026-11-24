@@ -1,3 +1,4 @@
+import { registerLabelRoutes } from './label-routes.js';
 import { registerProjectRoutes } from './project-routes.js';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -19,10 +20,6 @@ import {
   staffRevokeInputSchema,
   tenantCreateInputSchema,
   todoCreateInputSchema,
-  taskToWire,
-  taskCreateInputSchema,
-  tasksListQuerySchema,
-  encodeCursor,
 } from '@taskoid/contract';
 import {
   appError,
@@ -42,6 +39,7 @@ import {
   addCard,
   addDomain,
   addTodo,
+  getTask,
   addTask,
   listTasks,
   listAudit,
@@ -248,6 +246,7 @@ export const buildApp = (deps: AppDeps) => {
   });
 
   registerProjectRoutes(app, deps);
+  registerLabelRoutes(app, deps);
 
   app.get(API_PATHS.currentMe, async (c) => respond(c.req, await getCurrentMe(ctxOf(c.get('identity')), deps)));
   app.get(API_PATHS.workspace, async (c) => respond(c.req, await getWorkspace(ctxOf(c.get('identity')), deps)));
@@ -321,28 +320,14 @@ export const buildApp = (deps: AppDeps) => {
     return respond(c.req, ok({ items: items.map(auditToWire), nextCursor: result.value.length > limit && last ? encodeAuditCursor(last.seq) : null }));
   });
 
-  app.get(API_PATHS.tasks, async (c) => {
-    const page = tasksListQuerySchema.safeParse({ cursor: c.req.query('cursor'), limit: c.req.query('limit') });
-    if (!page.success) {
-      return respond(c.req, err(validation('Invalid page query', page.error.flatten())));
-    }
-    const result = await listTasks(ctxOf(c.get('identity')), page.data, deps);
-    return respond(c.req,
-      result.ok
-        ? ok({ items: result.value.items.map(taskToWire), nextCursor: result.value.next === null ? null : encodeCursor(result.value.next) })
-        : result,
-    );
-  });
+  app.get(API_PATHS.tasks, async (c) => respond(c.req, await listTasks(ctxOf(c.get('identity')), c.req.query(), deps)));
+  app.get(API_PATHS.taskGet, async (c) => respond(c.req, await getTask(ctxOf(c.get('identity')), c.req.param('id'), deps)));
 
   app.post(API_PATHS.tasks, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
-    const parsed = taskCreateInputSchema.safeParse(body);
-    if (!parsed.success) {
-      return respond(c.req, err(validation('Invalid task payload', parsed.error.flatten())));
-    }
     const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
-    const result = await addTask(ctxOf(c.get('identity')), parsed.data, deps, request.value, (data) => storedResponse(c.req, ok(data)));
+    const result = await addTask(ctxOf(c.get('identity')), body, deps, request.value, (data) => storedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
     if ('dryRun' in result.value) return respond(c.req, ok(result.value));
     const { response, replayed } = result.value;

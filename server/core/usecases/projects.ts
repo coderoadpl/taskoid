@@ -39,7 +39,7 @@ export const writeProject = async (ctx: Ctx, command: 'create' | 'update' | 'del
   const uuid = id === null ? deps.ids.nextId() : decodePublicId('prj', id);
   if (!uuid) return err(validation('Invalid project id'));
   for (let attempt = 0; attempt < 4; attempt++) {
-    const snapshot = await deps.catalog.snapshot(scope.value);
+    const snapshot = await deps.catalog.snapshot(scope.value, { reservedTaskKeys: true, ...(command === 'update' && 'key' in patch ? { taskProjectId: uuid } : {}) });
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
@@ -55,9 +55,16 @@ export const writeProject = async (ctx: Ctx, command: 'create' | 'update' | 'del
     });
     const tree = validateProjectTree([...snapshot.projects.filter((p) => p.id !== uuid), value]);
     if (!tree.ok) return tree;
+    if (value.key !== before?.key && snapshot.reservedTaskKeys.includes(value.key)) return err(appError('conflict', 'Project key is still used by live task refs'));
     const rows: CatalogRow[] = [{ kind: 'project', value }];
+    const previous: CatalogRow[] = before ? [{ kind: 'project', value: before }] : [];
+    if (before && value.key !== before.key) for (const task of snapshot.cascadeTasks.filter((t) => t.projectId === uuid && t.deletedAt === null)) {
+      if (!ctx.identity.actor || ctx.identity.actor.disabledAt !== null) return err(appError('forbidden', 'A live workspace actor is required'));
+      previous.push({ kind: 'task-cascade', value: task });
+      rows.push({ kind: 'task-cascade', value: { ...task, ref: value.key + task.ref.slice(task.ref.indexOf('-')), updatedAt: at, updatedByActorId: ctx.identity.actor.id, version: task.version + 1 } });
+    }
     if (command === 'create') rows.push(...defaultStatuses(uuid, scope.value, at, () => deps.ids.nextId()).map((status) => ({ kind: 'status' as const, value: status })));
-    const plan = planCatalog(scope.value, rows, before ? [{ kind: 'project', value: before }] : [], command, deps);
+    const plan = planCatalog(scope.value, rows, previous, command, deps);
     const result = await applyCatalog(plan, snapshot, deps, request, serialize);
     if (!isCatalogRetry(result)) return result;
   }

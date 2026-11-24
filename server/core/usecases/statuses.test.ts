@@ -43,7 +43,7 @@ describe('statuses', () => {
     expect((await f.write('create', null, { projectId: f.projectId, name: 'Ready', category: 'unstarted', isDefault: true })).ok).toBe(true);
     expect(f.state.statuses.filter((s) => s.isDefault).map((s) => s.name)).toEqual(['Ready']);
   });
-  it('validates in-use replacement mappings and wires the reference port for m1-07', async () => {
+  it('validates in-use replacement mappings before atomic catalog application', async () => {
     const f = await setup();
     const count = vi.spyOn(f.deps.catalog, 'statusReferences').mockResolvedValue(1);
     expect(await f.write('delete', f.id('Review'))).toMatchObject({ ok: false, error: { code: 'conflict' } });
@@ -55,7 +55,7 @@ describe('statuses', () => {
     if (!previous.ok || !stored) throw new Error('Missing Review');
     const apply = vi.spyOn(f.deps.catalog, 'apply');
     expect((await f.write('delete', f.id('Review'), { replacementStatusId: f.id('In progress') })).ok).toBe(true);
-    expect(apply).toHaveBeenLastCalledWith(expect.anything(), expect.any(Number), { from: expect.any(String), to: expect.any(String) });
+    expect(apply).toHaveBeenLastCalledWith(expect.anything(), expect.any(Number));
     expect(count).toHaveBeenCalled();
     expect(f.writes.at(-1)?.audit).toEqual([expect.objectContaining({
       action: 'status.delete', changes: Object.entries({

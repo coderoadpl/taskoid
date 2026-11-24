@@ -1,39 +1,28 @@
-import { and, asc, eq, gt, or, sql } from 'drizzle-orm';
-
-import { taskSchema, type PageKey } from '@taskoid/domain';
+import { z } from 'zod';
+import { labelSchema, taskSchema } from '@taskoid/domain';
+import { labelRecord } from './label-storage.js';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { TaskRepository } from '#core/index.js';
-
-import { applyWrite } from './write-pipeline.js';
 import type { Db } from './client.js';
 import { tasks } from './schema.js';
-
-const after = (key: PageKey) => {
-  const createdAt = new Date(key.createdAt);
-  return or(gt(tasks.createdAt, createdAt), and(eq(tasks.createdAt, createdAt), gt(tasks.id, key.id)));
-};
+import { readTaskRow, taskRecord } from './task-storage.js';
 
 export const createTaskRepository = (db: Db): TaskRepository => ({
-  listPageByTenant: async (tenantId, page) => {
-    const rows = await db
-      .select()
-      .from(tasks)
-      .where(page.after === null ? eq(tasks.tenantId, tenantId) : and(eq(tasks.tenantId, tenantId), after(page.after)))
-      .orderBy(asc(tasks.createdAt), asc(tasks.id))
-      .limit(page.limit + 1);
-    const items = rows
-      .slice(0, page.limit)
-      .map((row) => taskSchema.parse({ ...row, createdAt: row.createdAt.toISOString() }));
-    const last = items.at(-1);
-    return {
-      items,
-      next: rows.length > page.limit && last !== undefined ? { createdAt: last.createdAt, id: last.id } : null,
-    };
+  find: async (tenantId, key) => {
+    const rows = await db.select({ task: taskRecord, labels: sql`COALESCE((SELECT jsonb_agg(label) FROM (SELECT ${labelRecord} AS label FROM labels WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND id IN (SELECT jsonb_array_elements_text(tasks.label_ids)::uuid)) l), '[]'::jsonb)` })
+      .from(tasks).where(and(eq(tasks.tenantId, tenantId), isNull(tasks.deletedAt), 'id' in key ? eq(tasks.id, key.id) : eq(tasks.ref, key.ref))).limit(1);
+    return rows[0] ? z.object({ task: taskSchema, labels: z.array(labelSchema) }).parse(rows[0]) : null;
   },
-  apply: (plan) => applyWrite(db, plan, sql`
-    INSERT INTO tasks (id, tenant_id, title, created_by, created_at)
-    SELECT r.id::uuid, ${plan.tenantId}, r.title, r."createdBy", r."createdAt"::timestamptz
-    FROM jsonb_to_recordset(${JSON.stringify(plan.rows)}::jsonb)
-      AS r(id text, title text, "createdBy" text, "createdAt" text), eligible
-    RETURNING id
-  `),
+  listPageByTenant: async (tenantId, page) => {
+    const rows = await db.select().from(tasks).where(and(
+      eq(tasks.tenantId, tenantId), isNull(tasks.deletedAt),
+      page.projectId ? eq(tasks.projectId, page.projectId) : undefined,
+      page.statusId ? eq(tasks.statusId, page.statusId) : undefined,
+      page.labelId ? sql`${tasks.labelIds} @> ${JSON.stringify([page.labelId])}::jsonb` : undefined,
+      page.after === null ? undefined : sql`(date_trunc('milliseconds', ${tasks.createdAt}), ${tasks.id}) > (${page.after.createdAt}::timestamptz, ${page.after.id}::uuid)`,
+    )).orderBy(sql`date_trunc('milliseconds', ${tasks.createdAt})`, asc(tasks.id)).limit(page.limit + 1);
+    const items = rows.slice(0, page.limit).map(readTaskRow);
+    const last = items.at(-1);
+    return { items, next: rows.length > page.limit && last ? { createdAt: last.createdAt, id: last.id } : null };
+  },
 });

@@ -1,3 +1,4 @@
+import { applyTestTask } from '#adapters/db/testing-task-write.js';
 import { createWorkspaceRepository } from './workspace-repository.js';
 import { planWorkspaceProvision, type TenantRepository } from '#core/index.js';
 import { createUuidV7Generator } from './uuid-v7.js';
@@ -281,12 +282,12 @@ describe('TaskRepository', () => {
     const first = { ...todoA1, id: '00000000-0000-4000-8000-0000000000a1', title: 'Alpha task first' };
     const second = { ...todoA2, id: '00000000-0000-4000-8000-0000000000a2', title: 'Alpha task second' };
     const other = { ...todoB1, id: '00000000-0000-4000-8000-0000000000b1', title: 'Beta task' };
-    await repo.apply(taskWrite(second));
-    await repo.apply(taskWrite(other));
-    await repo.apply(taskWrite(first));
+    await applyTestTask(db, taskWrite(second));
+    await applyTestTask(db, taskWrite(other));
+    await applyTestTask(db, taskWrite(first));
     const page = { after: null, limit: 50 };
-    expect(await repo.listPageByTenant(tenantA.id, page)).toEqual({ items: [first, second], next: null });
-    expect(await repo.listPageByTenant(tenantB.id, page)).toEqual({ items: [other], next: null });
+    expect(await repo.listPageByTenant(tenantA.id, page)).toEqual({ items: [expect.objectContaining(first), expect.objectContaining(second)], next: null });
+    expect(await repo.listPageByTenant(tenantB.id, page)).toEqual({ items: [expect.objectContaining(other)], next: null });
     expect(await repo.listPageByTenant('absent-tenant', page)).toEqual({ items: [], next: null });
   });
 
@@ -303,19 +304,19 @@ describe('TaskRepository', () => {
     });
     const tied = '2026-03-01T00:00:00.000Z';
     const [early, a, b, c] = [row('dd', '2026-02-28T00:00:00.000Z'), row('aa', tied), row('bb', tied), row('cc', tied)];
-    for (const task of [c, a, early, b]) await repo.apply(taskWrite(task));
+    for (const task of [c, a, early, b]) await applyTestTask(db, taskWrite(task));
     const keyOf = (task: { createdAt: string; id: string }) => ({ createdAt: task.createdAt, id: task.id });
 
     const first = await repo.listPageByTenant(tenantId, { after: null, limit: 2 });
-    expect(first).toEqual({ items: [early, a], next: keyOf(a) });
-    expect(await repo.listPageByTenant(tenantId, { after: first.next, limit: 2 })).toEqual({ items: [b, c], next: null });
-    expect(await repo.listPageByTenant(tenantId, { after: keyOf(b), limit: 2 })).toEqual({ items: [c], next: null });
-    expect(await repo.listPageByTenant(tenantId, { after: null, limit: 4 })).toEqual({ items: [early, a, b, c], next: null });
+    expect(first).toEqual({ items: [expect.objectContaining(early), expect.objectContaining(a)], next: keyOf(a) });
+    expect(await repo.listPageByTenant(tenantId, { after: first.next, limit: 2 })).toEqual({ items: [expect.objectContaining(b), expect.objectContaining(c)], next: null });
+    expect(await repo.listPageByTenant(tenantId, { after: keyOf(b), limit: 2 })).toEqual({ items: [expect.objectContaining(c)], next: null });
+    expect(await repo.listPageByTenant(tenantId, { after: null, limit: 4 })).toEqual({ items: [expect.objectContaining(early), expect.objectContaining(a), expect.objectContaining(b), expect.objectContaining(c)], next: null });
     expect(await repo.listPageByTenant(tenantId, { after: keyOf(c), limit: 2 })).toEqual({ items: [], next: null });
   });
 
   it('rejects creation without a parent tenant', async () => {
-    await expect(createTaskRepository(db).apply(taskWrite({
+    await expect(applyTestTask(db, taskWrite({
       ...todoA1,
       id: '00000000-0000-4000-8000-00000000000f',
       tenantId: 'absent-tenant',
@@ -323,7 +324,7 @@ describe('TaskRepository', () => {
   });
 
   it('stores ids as native uuid and timestamps as timestamptz', async () => {
-    await expect(createTaskRepository(db).apply(taskWrite({ ...todoA1, id: 'not-a-uuid' }))).rejects.toThrow();
+    await expect(applyTestTask(db, taskWrite({ ...todoA1, id: 'not-a-uuid' }))).rejects.toThrow();
     const client = new pg.Client({ connectionString: itestUrl });
     await client.connect();
     const columns = await client

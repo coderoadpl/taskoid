@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { z } from 'zod';
 
-import { projectWireSchema, statusWireSchema, pageSchema, currentMeSchema, workspaceWireSchema, auditPageSchema, problemSchema, type Problem, taskCreateOutputSchema, tasksListOutputSchema, EXIT_CODE_BY_ERROR_CODE, publicCacheControl } from '@taskoid/contract';
+import { labelWireSchema, taskGetOutputSchema, projectWireSchema, statusWireSchema, pageSchema, currentMeSchema, workspaceWireSchema, auditPageSchema, problemSchema, type Problem, taskCreateOutputSchema, tasksListOutputSchema, EXIT_CODE_BY_ERROR_CODE, publicCacheControl } from '@taskoid/contract';
 import { decodePublicId } from '@taskoid/domain';
 import { probeSignInCookies } from '@taskoid/auth-client';
 
@@ -462,13 +462,20 @@ export const driveCli = async (target: SmokeTarget, homes: string[]): Promise<vo
     await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, ...args], authedHome), 'project catalog probe',
   ));
 
-  const taskTitle = 'smoke task ' + randomUUID();
+  const taskTitle = 'Pierwsze zadanie';
   const taskKey = randomUUID();
   const createdTask = await addTask(taskTitle, taskKey);
   const replay = await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, '--idempotency-key', taskKey, 'task', 'add', taskTitle], authedHome);
   assert(JSON.stringify(expectOk(replay, 'task replay')) === JSON.stringify(createdTask), 'task replay must return the original task');
   assert(z.object({ idempotentReplayed: z.literal(true) }).safeParse(JSON.parse(replay.stdout)).success, 'task replay must expose the replay header in JSON');
-  await addTask('smoke task ' + randomUUID());
+  assert(/^INB-[1-9][0-9]*$/.test(createdTask.task.ref) && createdTask.task.projectId === me.inboxProjectId && createdTask.task.statusCategory === 'unstarted', 'title-only task must land in Inbox with its default status and INB ref');
+  const addedLabel = labelWireSchema.parse(expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'label', 'add', 'Smoke-' + randomUUID()], authedHome), 'label add'));
+  const attached = taskCreateOutputSchema.parse(expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'task', 'add', 'Label smoke', '--label', addedLabel.id], authedHome), 'task attach label'));
+  expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'label', 'rename', addedLabel.id, addedLabel.name + '-renamed'], authedHome), 'label rename');
+  const shown = taskGetOutputSchema.parse(expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'task', 'show', attached.task.ref], authedHome), 'task show ref'));
+  assert(shown.labels.some((l) => l.id === addedLabel.id && l.name === addedLabel.name + '-renamed'), 'task read must resolve the current label name');
+  const firstShown = taskGetOutputSchema.parse(expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'task', 'show', createdTask.task.ref], authedHome), 'task show Inbox ref'));
+  assert(firstShown.task.id === createdTask.task.id, 'Inbox ref must resolve to the created task');
   const audit = auditPageSchema.parse(expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'audit', 'list', '--all'], authedHome), 'audit list'));
   const taskEvents = audit.items.filter((event) => event.entityId === createdTask.task.id);
   assert(taskEvents.length === 1 && taskEvents[0]?.action === 'task.create' && taskEvents[0].source === 'cli', 'a retried CLI write must have exactly one cli audit event');
