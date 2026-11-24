@@ -25,6 +25,8 @@ Amends: [foundation architecture — Identity and multi-tenancy](../foundation/a
    aplikacji; rekord konta pozostaje własnością dostawcy uwierzytelnienia.
    Ponieważ hook działa po zapisie konta, każde uwierzytelnienie sesji aplikacji
    idempotentnie sprawdza bootstrap i uzupełnia go przed udostępnieniem dostępu.
+   Wyjątkiem jest `dryRun=true`: już adapter sesji pomija naprawę, także gdy
+   podgląd zostanie później odrzucony przez autoryzację.
    Kolizja wewnętrznego klucza czeka na zakończenie transakcji, a następny
    statement odczytuje jej zatwierdzony rezultat.
    Osobisty workspace jest uprawnieniem rejestracji i nie wymaga potwierdzenia

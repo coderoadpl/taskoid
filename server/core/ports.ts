@@ -171,7 +171,7 @@ export interface AuthenticatedUser {
 
 export interface AuthPort {
   /** Returns the authenticated user for a request, or null when anonymous. */
-  getAuthenticatedUser(requestHeaders: Headers): Promise<AuthenticatedUser | null>;
+  getAuthenticatedUser(requestHeaders: Headers, options?: { dryRun: boolean }): Promise<AuthenticatedUser | null>;
 }
 
 export interface HealthPort {

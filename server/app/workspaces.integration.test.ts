@@ -85,6 +85,17 @@ const counts = async (tenantId: string) => (await pool.query(`SELECT
   (SELECT count(*)::int FROM actors WHERE tenant_id = $1 AND kind = 'human') AS actors,
   (SELECT count(*)::int FROM audit_events WHERE tenant_id = $1) AS audit`, [tenantId])).rows;
 
+const provisioningSnapshot = async () => (await pool.query(`SELECT
+  (SELECT count(*) FROM tenants) AS workspaces,
+  (SELECT count(*) FROM tenant_domains) AS domains,
+  (SELECT count(*) FROM tenant_admins) AS grants,
+  (SELECT count(*) FROM actors) AS actors,
+  (SELECT count(*) FROM projects) AS projects,
+  (SELECT count(*) FROM tasks) AS tasks,
+  (SELECT count(*) FROM audit_events) AS audit,
+  (SELECT sum(seq) FROM audit_counters) AS seq,
+  (SELECT count(*) FROM idempotency_records) AS receipts`)).rows;
+
 describe('US-007 personal workspace', () => {
   it('staff policy excludes automatic personal ownership but includes an independent grant', async () => {
     const { account, workspace, headers } = await setup();
@@ -134,6 +145,16 @@ describe('US-007 personal workspace', () => {
       expect(signedIn.status).toBe(200);
       const account = accountSchema.parse(await signedIn.json());
       const headers = { authorization: 'Bearer ' + account.token };
+      await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES($1,'legacy',$2,'admin')", [randomUUID(), account.user.id]);
+      const before = await provisioningSnapshot();
+      for (const [tenant, status] of [['legacy', 200], ['unknown', 404]] as const) {
+        const preview = await app.request(API_ROUTES.tasksCreate.path + '?dryRun=true', {
+          method: 'POST', headers: { ...headers, 'x-tenant': tenant, 'content-type': 'application/json' }, body: '{"title":"Preview"}',
+        });
+        expect(preview.status).toBe(status);
+        expect(await provisioningSnapshot()).toEqual(before);
+        expect(await deps.workspaces.find('personal-' + account.user.id)).toBeNull();
+      }
       const requests = await Promise.all([app.request('/api/tenants', { headers }), app.request('/api/tenants', { headers })]);
       expect(requests.map((response) => response.status)).toEqual([200, 200]);
       const workspace = await deps.workspaces.find('personal-' + account.user.id);

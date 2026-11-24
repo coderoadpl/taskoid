@@ -220,13 +220,14 @@ export const buildApp = (deps: AppDeps) => {
 
   // Everything below is tenant-aware: authenticate, resolve tenant, inject identity.
   app.use('/api/*', async (c, next) => {
-    const user = await deps.authPort.getAuthenticatedUser(c.req.raw.headers);
+    const dryRun = c.req.queries('dryRun')?.includes('true') ?? false;
+    const user = await deps.authPort.getAuthenticatedUser(c.req.raw.headers, { dryRun });
     const identity = await resolveIdentity(
       user,
       {
         host: c.req.header('host') ?? '',
         tenantHeader: c.req.header(TENANT_HEADER) ?? null,
-        dryRun: c.req.query('dryRun') === 'true',
+        dryRun,
       },
       deps,
     );
