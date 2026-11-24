@@ -294,8 +294,17 @@ describe('generateResource', () => {
     expect(webMain).toContain('appLayoutRoute.addChildren([');
   });
 
-  it.each(['', 'xyz', 'CMT', 'wl', 'cmtt'])('rejects missing, malformed or unregistered public-id prefix %s', (publicIdPrefix) => {
-    expect(() => generateResource({ name: 'unregistered', publicIdPrefix, outDir: sandbox, repoRoot: sandbox, dryRun: true })).toThrow('registered three-letter');
+  it.each(['', 'xyz', 'CMT', 'zz', 'cmtt'])('rejects missing, malformed or unregistered public-id prefix %s', (publicIdPrefix) => {
+    expect(() => generateResource({ name: 'unregistered', publicIdPrefix, outDir: sandbox, repoRoot: sandbox, dryRun: true })).toThrow('registered public-id');
+  });
+  it('generates WorkLog with its registered two-letter public-id prefix', () => {
+    const { files } = generateResource({ name: 'work-log', publicIdPrefix: 'wl', outDir: sandbox, repoRoot: sandbox, dryRun: true });
+    const contract = files.find((file) => file.path === 'packages/contract/src/work-log.ts')?.contents ?? '';
+    expect(contract).toContain("encodePublicId('wl', workLog.id)");
+    expect(contract).toContain('id: z.string().regex(/^wl_');
+    const test = files.find((file) => file.path.endsWith('work-logs.test.ts'))?.contents ?? '';
+    expect(test).toContain('expect.stringMatching(/^wl_/)');
+    expect(test).toContain("decodePublicId('wl', result.value.audit[0]?.entityId)");
   });
   it('generates public ids in wire results, audit entries, dry-run diffs and receipt inputs', () => {
     const { files } = generateResource({ name: 'annotation', publicIdPrefix: 'cmt', outDir: sandbox, repoRoot: sandbox, dryRun: true });
@@ -311,10 +320,15 @@ describe('generateResource', () => {
     expect(test).toContain('expect.stringMatching(/^cmt_/)');
     expect(test).toContain("decodePublicId('cmt', result.value.audit[0]?.entityId)");
   });
-  it.each([{ separator: [] }, { separator: ['--'] }])('accepts the documented CLI prefix option with separator $separator', ({ separator }) => {
-    const result = spawnSync(process.execPath, ['--import', 'tsx', join(demoRoot, 'scripts/new-resource.ts'), ...separator, 'annotation', '--prefix', 'cmt', '--dry-run'], { cwd: demoRoot, encoding: 'utf8' });
+  it.each([
+    { name: 'annotation', prefix: 'cmt', separator: [] },
+    { name: 'annotation', prefix: 'cmt', separator: ['--'] },
+    { name: 'work-log', prefix: 'wl', separator: [] },
+    { name: 'work-log', prefix: 'wl', separator: ['--'] },
+  ])('accepts the documented CLI prefix $prefix for $name with separator $separator', ({ name, prefix, separator }) => {
+    const result = spawnSync(process.execPath, ['--import', 'tsx', join(demoRoot, 'scripts/new-resource.ts'), ...separator, name, '--prefix', prefix, '--dry-run'], { cwd: demoRoot, encoding: 'utf8' });
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain('packages/contract/src/annotation.ts');
+    expect(result.stdout).toContain(`packages/contract/src/${name}.ts`);
   });
   it('refuses CLI generation without an explicit public-id prefix', () => {
     const result = spawnSync(process.execPath, ['--import', 'tsx', join(demoRoot, 'scripts/new-resource.ts'), 'annotation', '--dry-run'], { cwd: demoRoot, encoding: 'utf8' });

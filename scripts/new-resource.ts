@@ -167,8 +167,8 @@ export const generateResource = (options: GenerateOptions): GenerateResult => {
     throw new ResourceNameError(`Resource "${names.singularKebab}" is reserved or already exists.`);
   }
 
-  if (!/^[a-z]{3}$/.test(options.publicIdPrefix) || !PUBLIC_ID_PREFIXES.some((prefix) => prefix === options.publicIdPrefix)) {
-    throw new ResourceNameError('A registered three-letter public-id prefix is required; add it to packages/domain/src/public-id.ts first.');
+  if (!PUBLIC_ID_PREFIXES.some((prefix) => prefix === options.publicIdPrefix)) {
+    throw new ResourceNameError('A registered public-id prefix is required; add it to packages/domain/src/public-id.ts first.');
   }
   const files = planFiles(names, options.publicIdPrefix);
 
