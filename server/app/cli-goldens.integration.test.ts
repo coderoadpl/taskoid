@@ -172,7 +172,7 @@ let bundle: string;
 beforeAll(async () => {
   workDir = mkdtempSync(join(tmpdir(), 'taskoid-cli-goldens-'));
   bundle = await buildCliBundle(join(workDir, 'taskoid.cjs'));
-  server = await startSeededServer('taskoid_cli_goldens', { AUTH_RATE_LIMIT: 'off', DOMAIN_PROVISIONER: 'noop' });
+  server = await startSeededServer('taskoid_cli_goldens', { AUTH_RATE_LIMIT: 'off', DOMAIN_PROVISIONER: 'noop', APP_COMMIT_SHA: undefined });
 }, 60_000);
 
 afterAll(async () => {
