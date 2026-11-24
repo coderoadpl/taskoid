@@ -61,3 +61,8 @@ US-006 uses the existing registry-wide policy tests in
 `packages/contract/src/route-policy.test.ts`. The v1 task id is converted by
 `packages/contract/src/task.ts`, while both the v1 and grandfathered routes
 share the [ADR-0013 error contract](0013-rfc-9457-problem-details.md).
+
+US-007 dopisuje do zamkniętej listy singletonów `GET /api/v1/me` oraz
+`GET /api/v1/workspaces/current`; tylko ten drugi singleton dopuszcza także
+`PATCH`. Wyjątek jest zapisany dokładną ścieżką i metodą w `route-policy.test.ts`,
+bez poszerzania gramatyki kolekcji ani zamrożonej listy legacy.

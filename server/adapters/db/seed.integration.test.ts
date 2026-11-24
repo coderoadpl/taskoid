@@ -241,6 +241,12 @@ describe('seed convergence', () => {
 
       runSeed();
       expect(await readDataset(client)).toEqual(expected);
+      expect((await client.query('SELECT tenant_id, count(*)::int AS count FROM projects WHERE is_inbox GROUP BY tenant_id ORDER BY tenant_id')).rows).toEqual([
+        { tenant_id: 'tenant-acme', count: 1 }, { tenant_id: 'tenant-globex', count: 1 },
+      ]);
+      expect((await client.query("SELECT tenant_id, count(*)::int AS count FROM actors WHERE user_id=$1 AND kind='human' GROUP BY tenant_id ORDER BY tenant_id", [demoUserId])).rows).toEqual([
+        { tenant_id: 'tenant-acme', count: 1 }, { tenant_id: 'tenant-globex', count: 1 },
+      ]);
     },
     30_000,
   );

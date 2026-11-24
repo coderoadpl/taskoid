@@ -11,7 +11,7 @@ const canonical = (value: z.infer<ReturnType<typeof z.json>>): string => {
 };
 
 export const parseWriteRequest = (
-  request: Request, body: unknown, identity: { userId: string; sessionId: string | null }, requestId: string,
+  request: Request, body: unknown, identity: { userId: string; sessionId: string | null; actorId?: string | null }, requestId: string,
 ) => {
   const headers = writeHeadersSchema.safeParse(Object.fromEntries(
     Object.keys(writeHeadersSchema.shape).flatMap((name) => {
@@ -29,7 +29,7 @@ export const parseWriteRequest = (
   const json = z.json().safeParse(body);
   if (!headers.success || !json.success) return err(validation('Invalid write headers, query or body'));
   const value: WriteRequest = {
-    requestId, source: headers.data['Taskoid-Source'] ?? 'api', host: headers.data['Taskoid-Host'] ?? null,
+    actorId: identity.actorId ?? null, requestId, source: headers.data['Taskoid-Source'] ?? 'api', host: headers.data['Taskoid-Host'] ?? null,
     sessionId: identity.sessionId, actorUserId: identity.userId, principal: `user:${identity.userId}`,
     idempotencyKey: headers.data['Idempotency-Key'] ?? null, dryRun: query.data.dryRun === 'true',
     requestHash: createHash('sha256').update(`${request.method}\n${new URL(request.url).pathname}\n${canonical(json.data)}`).digest('hex'),

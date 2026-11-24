@@ -9,7 +9,7 @@
  * every run. That is what lets the platform build (`vercel-build`) run it on
  * every deployment, keeping the published demo credentials true.
  */
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 
 import { createAuth } from '#adapters/auth/create-auth.js';
 import { seedEnvSchema } from '#core/config.js';
@@ -166,6 +166,16 @@ await db.insert(todos).values(
     createdAt: new Date(seededAt + index * 1000).toISOString(),
   })),
 ).onConflictDoNothing();
+
+await db.execute(sql`
+  WITH inboxes AS (
+    INSERT INTO projects (id, tenant_id, key, name, is_inbox)
+    SELECT taskoid_uuid_v7(), id, 'INB', 'Inbox', true FROM tenants ON CONFLICT DO NOTHING RETURNING id
+  )
+  INSERT INTO actors (id, tenant_id, kind, display_name, user_id)
+  SELECT taskoid_uuid_v7(), a.tenant_id, 'human', left(coalesce(nullif(u.name, ''), a.user_id), 120), a.user_id
+  FROM tenant_admins a LEFT JOIN "user" u ON u.id = a.user_id ON CONFLICT DO NOTHING
+`);
 
 console.log('Seed applied:');
 console.log(`  user     ${DEMO_EMAIL} / demo-taskoid-1234`);

@@ -1,8 +1,11 @@
+import { planWorkspaceProvision } from '#core/index.js';
+import { applyWorkspaceProvision } from './workspace-repository.js';
 import { and, asc, eq, sql } from 'drizzle-orm';
 
 import { memberSchema, staffRoleSchema, type Membership, type StaffRole } from '@taskoid/domain';
 import type {
   HealthPort,
+  IdGenerator,
   TenantAccessReader,
   TenantDomainRepository,
   TenantRepository,
@@ -79,7 +82,7 @@ export const createTenantDomainRepository = (db: Db): TenantDomainRepository => 
   },
 });
 
-export const createTenantRepository = (db: Db): TenantRepository => ({
+export const createTenantRepository = (db: Db, ids: IdGenerator): TenantRepository => ({
   findById: async (tenantId) => {
     const rows = await db.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1);
     return rows[0] ?? null;
@@ -93,15 +96,11 @@ export const createTenantRepository = (db: Db): TenantRepository => ({
   // node-postgres and neon-http (no multi-statement transaction needed). A tenant
   // therefore never exists without an owner, even under a mid-operation failure.
   createTenantWithOwner: async (input) => {
-    await db.execute(sql`
-      WITH new_tenant AS (
-        INSERT INTO tenants (id, slug, name, created_at)
-        VALUES (${input.tenant.id}, ${input.tenant.slug}, ${input.tenant.name}, ${input.tenant.createdAt})
-        RETURNING id
-      )
-      INSERT INTO tenant_admins (id, tenant_id, user_id, role)
-      SELECT ${input.ownerGrant.id}, id, ${input.ownerGrant.userId}, 'owner' FROM new_tenant
-    `);
+    const plan = planWorkspaceProvision({ id: input.ownerGrant.userId, name: input.ownerGrant.displayName ?? input.tenant.name, email: '' }, {
+      ids, clock: { nowIso: () => input.tenant.createdAt },
+    }, input);
+    const applied = await applyWorkspaceProvision(db, plan);
+    if (!applied.ok) throw new Error(applied.error.message);
     return { id: input.tenant.id, slug: input.tenant.slug, name: input.tenant.name };
   },
   // Tenant-scoped delete; admins/members/todos/cards/domains cascade via their

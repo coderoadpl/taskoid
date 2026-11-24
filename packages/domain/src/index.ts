@@ -14,3 +14,4 @@ export * from './member.js';
 export * from './staff.js';
 export * from './page.js';
 export * from './public-id.js';
+export * from './workspace.js';

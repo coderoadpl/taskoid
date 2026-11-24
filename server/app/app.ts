@@ -72,6 +72,8 @@ import { captureServerException } from './observability.js';
 import { registerPublicRoutes } from './public-app.js';
 import { requestContext, requestIdMiddleware, respond, storedResponse } from './respond.js';
 import { recordException, telemetryMiddleware } from './telemetry.js';
+import { getWorkspace, getCurrentMe, updateWorkspace } from '#core/index.js';
+import { workspaceUpdateSchema } from '@taskoid/domain';
 import { parseWriteRequest } from './write-request.js';
 import { APP_VERSION } from './version.js';
 
@@ -229,6 +231,25 @@ export const buildApp = (deps: AppDeps) => {
     await next();
   });
 
+  app.get(API_PATHS.currentMe, async (c) => respond(c.req, await getCurrentMe(ctxOf(c.get('identity')), deps)));
+  app.get(API_PATHS.workspace, async (c) => respond(c.req, await getWorkspace(ctxOf(c.get('identity')), deps)));
+  app.patch(API_PATHS.workspace, async (c) => {
+    const body: unknown = await c.req.json().catch(() => null);
+    const parsed = workspaceUpdateSchema.safeParse(body);
+    if (!parsed.success) return respond(c.req, err(validation('Invalid workspace settings', {
+      ...parsed.error.flatten(), unknownFields: parsed.error.issues.flatMap((issue) => issue.code === 'unrecognized_keys' ? issue.keys : []),
+    })));
+    const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null }, requestContext(c.req).requestId);
+    if (!request.ok) return respond(c.req, request);
+    const result = await updateWorkspace(ctxOf(c.get('identity')), parsed.data, deps, request.value, (data) => storedResponse(c.req, ok(data)));
+    if (!result.ok) return respond(c.req, result);
+    if ('dryRun' in result.value) return respond(c.req, ok(result.value));
+    const { response, replayed } = result.value;
+    return new Response(response.body, { status: response.status, headers: {
+      ...response.headers, ...(replayed ? { 'Idempotent-Replayed': 'true' } : {}),
+    } });
+  });
+
   app.get(API_PATHS.me, (c) => {
     const identity = c.get('identity');
     return respond(c.req,
@@ -301,7 +322,7 @@ export const buildApp = (deps: AppDeps) => {
     if (!parsed.success) {
       return respond(c.req, err(validation('Invalid task payload', parsed.error.flatten())));
     }
-    const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId') }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await addTask(ctxOf(c.get('identity')), parsed.data, deps, request.value, (data) => storedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);

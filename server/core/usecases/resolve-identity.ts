@@ -17,6 +17,7 @@ import type {
   TenantAccessReader,
   TenantDomainRepository,
   TenantRepository,
+  WorkspaceRepository,
 } from '../ports.js';
 import { bindMemberOnSignIn } from './bind-member.js';
 
@@ -28,6 +29,7 @@ export interface TenantRequestInfo {
 }
 
 export interface ResolveIdentityDeps {
+  workspaces?: WorkspaceRepository;
   tenantDomains: TenantDomainRepository;
   tenantAccess: TenantAccessReader;
   tenants: TenantRepository;
@@ -89,8 +91,11 @@ export const resolveIdentity = async (
       : err(workspaceNotFound(workspaceNotFoundMessage(tenant.value.tenant.slug)));
   }
 
+  const actor = deps.workspaces ? await deps.workspaces.resolveHumanActor(tenant.value.tenant.id, user) : ok(null);
+  if (!actor.ok) return actor;
   return ok({
     ...base,
+    actor: actor.value,
     tenantId: tenant.value.tenant.id,
     tenantSlug: tenant.value.tenant.slug,
     tenantName: tenant.value.tenant.name,

@@ -8,3 +8,4 @@ export * from './http-status.js';
 export * from './routes.js';
 export * from './task.js';
 export * from './write.js';
+export * from './workspace.js';

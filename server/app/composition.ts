@@ -1,3 +1,5 @@
+import { createWorkspaceRepository } from '#adapters/db/workspace-repository.js';
+import { provisionWorkspace, type WorkspaceRepository } from '#core/index.js';
 import { createUuidV7Generator } from '#adapters/db/uuid-v7.js';
 
 import { createDb } from '#adapters/db/client.js';
@@ -45,6 +47,7 @@ import { AUTH_TRUSTED_PROXIES } from './auth-network.js';
 
 export interface AppDeps {
   auth: Auth;
+  workspaces: WorkspaceRepository;
   authPort: AuthPort;
   todos: TodoRepository;
   tasks: TaskRepository;
@@ -182,7 +185,14 @@ export const createDeps = (env: Env): AppDeps => {
     ]),
   ];
 
+  const ids = createUuidV7Generator();
+  const workspaces = createWorkspaceRepository(db, ids);
+  const clock = { nowIso: () => new Date().toISOString() };
   const auth = createAuth(db, {
+    onUserCreated: async (user) => {
+      const result = await provisionWorkspace(user, { workspaces, ids, clock });
+      if (!result.ok) throw new Error(result.error.message);
+    },
     secret: env.BETTER_AUTH_SECRET,
     baseUrl: env.APP_BASE_URL,
     baseDomain: env.APP_BASE_DOMAIN,
@@ -201,7 +211,7 @@ export const createDeps = (env: Env): AppDeps => {
   });
 
   return {
-    auth,
+    auth, workspaces,
     authPort: createAuthPort(auth),
     todos: createTodoRepository(db),
     tasks: createTaskRepository(db),
@@ -218,13 +228,12 @@ export const createDeps = (env: Env): AppDeps => {
       cname: env.SELF_HOST_TARGET_CNAME ?? null,
       ip: env.SELF_HOST_TARGET_IP ?? null,
     },
-    tenants: createTenantRepository(db),
+    tenants: createTenantRepository(db, ids),
     tenantAccess: createTenantAccessReader(db),
     health: createHealthPort(db),
     backfills: createBackfillRepository(db),
     backfillSecret: env.INTERNAL_BACKFILL_SECRET ?? null,
-    ids: createUuidV7Generator(),
-    clock: { nowIso: () => new Date().toISOString() },
+    ids, clock,
     baseDomain: env.APP_BASE_DOMAIN,
     tenantCreationMode: env.TENANT_CREATION,
     commitSha: env.APP_COMMIT_SHA ?? 'unknown',

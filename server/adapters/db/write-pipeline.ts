@@ -6,19 +6,19 @@ import type { Db } from './client.js';
 
 const responseSchema = z.object({ status: z.number().int(), headers: z.record(z.string(), z.string()), body: z.string() });
 const outcomeSchema = z.object({ rows: z.array(z.object({
-  outcome: z.enum(['applied', 'replay', 'reused', 'expired', 'busy']),
+  outcome: z.enum(['applied', 'replay', 'reused', 'expired', 'busy', 'stale']),
   response: responseSchema.nullable(),
 })) });
 
 export const applyWrite = async <T>(
-  db: Db, plan: PlannedWrite<T>, domainWrite: SQL,
+  db: Db, plan: PlannedWrite<T>, domainWrite: SQL, relatedWrites: SQL = sql``, condition: SQL = sql`true`,
 ): Promise<Result<AppliedWrite, AppError>> => {
   if (plan.rows.length === 0 || plan.rows.length !== plan.audit.length) throw new Error('Every planned row requires an audit entry');
   const { request, response, tenantId } = plan;
   const key = request.idempotencyKey;
   const scope = JSON.stringify([tenantId, request.principal, key]);
   const result = await db.execute(sql`
-    WITH existing AS MATERIALIZED (
+    WITH precondition AS MATERIALIZED (SELECT (${condition}) AS satisfied), existing AS MATERIALIZED (
       SELECT * FROM idempotency_records
       WHERE tenant_id = ${tenantId} AND principal = ${request.principal} AND key = ${key}
     ), lock AS MATERIALIZED (
@@ -30,11 +30,11 @@ export const applyWrite = async <T>(
       SELECT gen_random_uuid(), ${tenantId}, ${request.principal}, ${key}, ${request.requestHash}, 'completed',
         ${String(response.status)}, ${JSON.stringify(response.headers)}::jsonb, ${response.body},
         ${JSON.stringify(plan.audit.map((e) => e.entityId))}::jsonb, now()
-      FROM lock WHERE acquired AND ${key}::text IS NOT NULL AND NOT EXISTS (SELECT 1 FROM existing)
+      FROM lock WHERE acquired AND (SELECT satisfied FROM precondition) AND ${key}::text IS NOT NULL AND NOT EXISTS (SELECT 1 FROM existing)
       ON CONFLICT (tenant_id, principal, key) DO NOTHING RETURNING id
     ), eligible AS MATERIALIZED (
-      SELECT 1 WHERE ${key}::text IS NULL OR EXISTS (SELECT 1 FROM claimed)
-    ), written AS (
+      SELECT 1 WHERE (SELECT satisfied FROM precondition) AND (${key}::text IS NULL OR EXISTS (SELECT 1 FROM claimed))
+    ), ${relatedWrites} written AS (
       ${domainWrite}
     ), verified AS MATERIALIZED (
       SELECT taskoid_assert_write_count((SELECT count(*) FROM written), ${plan.rows.length}::bigint)
@@ -45,9 +45,9 @@ export const applyWrite = async <T>(
       ON CONFLICT (tenant_id) DO UPDATE SET seq = audit_counters.seq + EXCLUDED.seq RETURNING seq
     ), audited AS (
       INSERT INTO audit_events
-        (id, tenant_id, seq, at, actor_user_id, session_id, host, source, request_id, idempotency_key, entity_type, entity_id, action, changes)
+        (id, tenant_id, seq, at, actor_user_id, actor_id, session_id, host, source, request_id, idempotency_key, entity_type, entity_id, action, changes)
       SELECT (e.value->>'id')::uuid, ${tenantId}, counter.seq - ${plan.audit.length} + e.ordinality,
-        now(), ${request.actorUserId}, ${request.sessionId}, ${request.host}, ${request.source},
+        now(), ${request.actorUserId}, ${request.actorId ?? null}::uuid, ${request.sessionId}, ${request.host}, ${request.source},
         ${request.requestId}, ${key}, e.value->>'entityType', e.value->>'entityId', e.value->>'action', e.value->'changes'
       FROM counter, jsonb_array_elements(${JSON.stringify(plan.audit)}::jsonb) WITH ORDINALITY e
       RETURNING id
@@ -58,6 +58,7 @@ export const applyWrite = async <T>(
       WHEN EXISTS (SELECT 1 FROM existing WHERE state = 'in_progress') THEN 'busy'
       WHEN EXISTS (SELECT 1 FROM existing WHERE created_at <= now() - interval '24 hours') THEN 'expired'
       WHEN EXISTS (SELECT 1 FROM existing) THEN 'replay'
+      WHEN NOT (SELECT satisfied FROM precondition) THEN 'stale'
       ELSE 'busy' END AS outcome,
       CASE WHEN EXISTS (SELECT 1 FROM eligible) THEN ${JSON.stringify(response)}::jsonb
         ELSE (SELECT jsonb_build_object('status', response_status::integer, 'headers', response_headers, 'body', response_body)
@@ -65,6 +66,7 @@ export const applyWrite = async <T>(
   `);
   const row = outcomeSchema.parse(result).rows[0];
   if (!row) throw new Error('Write pipeline returned no outcome');
+  if (row.outcome === 'stale') return err(appError('conflict', 'Workspace changed during the write', { reason: 'workspace_changed' }));
   if (row.outcome === 'reused') return err(appError('idempotency_key_reused', 'Idempotency key was used for a different request'));
   if (row.outcome === 'busy') return err(appError('idempotency_in_progress', 'A request with this key is in progress'));
   if (row.outcome === 'expired') return err(appError('conflict', 'Replay response expired; the original write will not be repeated', { reason: 'idempotency_receipt_retained' }));

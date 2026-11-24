@@ -18,11 +18,19 @@ export const tenants = pgTable(
   'tenants',
   {
     id: text('id').primaryKey(),
+    publicId: uuid('public_id').notNull().default(sql`taskoid_uuid_v7()`).unique(),
+    personalUserId: text('personal_user_id').unique(),
+    timezone: text('timezone').notNull().default('UTC'),
+    weekStart: integer('week_start').notNull().default(1),
+    locale: text('locale', { enum: ['pl', 'en'] }).notNull().default('en'),
     slug: text('slug').notNull().unique(),
     name: text('name').notNull(),
     createdAt: text('created_at').notNull(),
   },
-  (table) => [uniqueIndex('tenants_slug_uidx').on(table.slug)],
+  (table) => [uniqueIndex('tenants_slug_uidx').on(table.slug),
+    check('tenants_week_start_check', sql`${table.weekStart} BETWEEN 1 AND 7`),
+    check('tenants_locale_check', sql`${table.locale} IN ('pl','en')`),
+  ],
 );
 
 export const tenantAdmins = pgTable(

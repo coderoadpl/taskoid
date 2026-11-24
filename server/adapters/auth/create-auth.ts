@@ -22,6 +22,7 @@ export interface GoogleSettings {
 }
 
 export interface AuthSettings {
+  onUserCreated?: (user: { id: string; email: string; name: string }) => Promise<void>;
   secret: string;
   /** Public URL of the API, e.g. http://localhost:46317 */
   baseUrl: string;
@@ -219,6 +220,7 @@ const redirectTwoFactorNavigation = (baseUrl: string) => ({
 export const createAuth = (db: Db, settings: AuthSettings) =>
   betterAuth({
     database: drizzleAdapter(db, { provider: 'pg' }),
+    databaseHooks: { user: { create: { after: async (user) => { await settings.onUserCreated?.(user); } } } },
     secret: settings.secret,
     baseURL: settings.baseUrl,
     trustedOrigins: settings.trustedOrigins,

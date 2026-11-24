@@ -35,13 +35,14 @@ export const createTenant = async (
   const name = input.name.trim();
 
   if (name.length === 0) return errValidation('Tenant name is required');
+  if (name.length > 120) return errValidation('Tenant name must be at most 120 characters');
 
   const existing = await deps.tenants.findBySlug(slug);
   if (existing) return err(appError('conflict', `Tenant "${slug}" already exists`));
 
   const tenant = await deps.tenants.createTenantWithOwner({
     tenant: { id: deps.ids.nextId(), slug, name, createdAt: deps.clock.nowIso() },
-    ownerGrant: { id: deps.ids.nextId(), userId: ctx.identity.userId },
+    ownerGrant: { id: deps.ids.nextId(), userId: ctx.identity.userId, displayName: ctx.identity.name },
   });
 
   return ok(tenant);

@@ -86,3 +86,8 @@ validation errors. `assigns contiguous sequences to three audit entries in one
 atomic plan` covers multi-entry counter allocation. Append-only enforcement also
 rejects `TRUNCATE` at statement level; the offboarding integration test checks
 that guard alongside UPDATE, DELETE and the allowed tenant cascade.
+
+US-007 wiąże `actor_id` z ludzkim aktorem rozwiązanej tożsamości, zachowując
+`actor_user_id`. `WorkspaceRepository.applyUpdate` i `applyProvision` używają
+tego samego atomowego pipeline; provisioning zapisuje trzy zdarzenia.
+Dowody i backfill opisuje [ADR-0016](0016-personal-workspace-provisioning.md).

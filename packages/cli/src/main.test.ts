@@ -61,7 +61,11 @@ type DomainCheck = {
   requiredDnsRecords?: RequiredDnsRecord[];
 };
 
+type Workspace = { id: string; name: string; locale: string };
 interface FakeApi {
+  currentMe: Mock<Async<{ email: string; workspace: Workspace }>>;
+  workspace: Mock<Async<Workspace>>;
+  updateWorkspace: Mock<AsyncIn<{ locale?: string; weekStart?: number; timezone?: string; name?: string }, Workspace | { dryRun: true }>>;
   health: Mock<Async<Health>>;
   me: Mock<Async<Me>>;
   listTenants: Mock<Async<TenantList>>;
@@ -119,6 +123,7 @@ const h = vi.hoisted(
     authBaseUrl: null,
     onToken: null,
     api: {
+      currentMe: vi.fn(), workspace: vi.fn(), updateWorkspace: vi.fn(),
       health: vi.fn<Async<Health>>(),
       me: vi.fn<Async<Me>>(),
       listTenants: vi.fn<Async<TenantList>>(),
@@ -255,6 +260,7 @@ beforeEach(() => {
   h.onToken = null;
 
   for (const fn of [
+    h.api.currentMe, h.api.workspace, h.api.updateWorkspace,
     h.api.health,
     h.api.me,
     h.api.listTenants,
@@ -1336,4 +1342,26 @@ describe('v1 CLI write metadata', () => {
     expect(h.api.listAudit).toHaveBeenCalledWith({ cursor: 'seq_15', limit: 2 });
     expect(logSpy).toHaveBeenCalledExactlyOnceWith('42 task.create tsk-test');
   });
+});
+
+it('me and workspace show/update use the v1 client and validate CLI settings', async () => {
+  const workspace = { id: 'wsp_test', name: 'Home', locale: 'pl' };
+  h.api.currentMe.mockResolvedValue(ok({ email: 'me@example.test', workspace }));
+  h.api.workspace.mockResolvedValue(ok(workspace));
+  h.api.updateWorkspace.mockResolvedValue(ok(workspace));
+  await run('--json', 'me');
+  expect(soleJson()).toMatchObject({ ok: true, data: { workspace } });
+  await run('me');
+  logSpy.mockClear();
+  await run('--json', 'workspace', 'show');
+  expect(soleJson()).toMatchObject({ ok: true, data: workspace });
+  await run('workspace', 'show');
+  await run('--json', 'workspace', 'update', '--locale', 'pl', '--week-start', '7');
+  expect(h.api.updateWorkspace).toHaveBeenCalledWith({ locale: 'pl', weekStart: 7 });
+  await run('workspace', 'update', '--name', 'Home');
+  h.api.updateWorkspace.mockResolvedValue(ok({ dryRun: true }));
+  await run('workspace', 'update', '--name', 'Home');
+  logSpy.mockClear();
+  await run('--json', 'workspace', 'update', '--locale', 'de');
+  expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
 });

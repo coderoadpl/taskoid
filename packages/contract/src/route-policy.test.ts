@@ -31,7 +31,7 @@ const LEGACY_ROUTES: readonly string[] = Object.freeze([
   'tenantProfile GET /api/public/tenants/:slug/v/:version',
 ]);
 
-const NON_COLLECTION_V1_PATHS: readonly string[] = ['/api/v1/openapi.json', '/api/v1/audit'];
+const NON_COLLECTION_V1_PATHS: readonly string[] = ['/api/v1/openapi.json', '/api/v1/audit', '/api/v1/me', '/api/v1/workspaces/current'];
 
 const METHODS = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'];
 const intents: readonly string[] = API_ITEM_INTENTS;
@@ -39,6 +39,7 @@ const RESOURCE_PATH = /^\/api\/v1\/[a-z][a-z0-9]*(?:-[a-z0-9]+)*s(?:\/(?:\{id\}|
 const COLLECTION_INTENT_PATH = /^\/api\/v1\/([a-z][a-z0-9]*(?:-[a-z0-9]+)*s)\/([a-z][a-z-]*)$/;
 
 const violations = (name: string, method: string, path: string): string[] => {
+  if (path === '/api/v1/workspaces/current' && method === 'PATCH') return [];
   if (LEGACY_ROUTES.includes(`${name} ${method} ${path}`)) return [];
   const errors: string[] = [];
   if (!METHODS.includes(method)) errors.push('method');

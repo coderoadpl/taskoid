@@ -1,4 +1,4 @@
-import type { BoardId, Card, Member, Membership, Page, PageRequest, StaffMember, StaffRole, Tenant, TenantDomain, Task, Todo } from '@taskoid/domain';
+import type { Actor, Inbox, Workspace, WorkspaceUpdate, BoardId, Card, Member, Membership, Page, PageRequest, StaffMember, StaffRole, Tenant, TenantDomain, Task, Todo } from '@taskoid/domain';
 
 /**
  * Ports: interfaces the core depends on, implemented in `adapters/`.
@@ -98,7 +98,7 @@ export interface TenantRepository {
    */
   createTenantWithOwner(input: {
     tenant: { id: string; slug: string; name: string; createdAt: string };
-    ownerGrant: { id: string; userId: string };
+    ownerGrant: { id: string; userId: string; displayName?: string };
   }): Promise<Tenant>;
   /** Offboarding: deletes the tenant row; every tenant-owned aggregate cascades. */
   deleteTenant(tenantId: string): Promise<void>;
@@ -275,4 +275,20 @@ export interface BackfillPort {
    * ordered by id. Re-running over already-normalised rows is a no-op re-stamp.
    */
   normalizeMemberEmails(cursor: string | null, limit: number): Promise<BatchOutcome>;
+}
+
+export type ProvisionRow = Workspace | Actor | Inbox;
+
+export interface PlannedProvision extends PlannedWrite<ProvisionRow> {
+  personalUserId: string | null;
+  ownerGrantId: string;
+}
+
+export interface WorkspaceRepository {
+  resolveHumanActor(tenantId: string, user: { userId: string; name: string }): Promise<Result<Actor, AppError>>;
+  find(tenantId: string): Promise<Workspace | null>;
+  findActor(tenantId: string, userId: string): Promise<Actor | null>;
+  findInbox(tenantId: string): Promise<Inbox | null>;
+  applyUpdate(plan: PlannedWrite<Workspace>, patch: WorkspaceUpdate, before: Workspace): Promise<Result<AppliedWrite, AppError>>;
+  applyProvision(plan: PlannedProvision): Promise<Result<AppliedWrite, AppError>>;
 }

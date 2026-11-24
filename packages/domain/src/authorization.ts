@@ -7,6 +7,8 @@ import type { Identity } from './identity.js';
  * capability absent here does not typecheck, which is the intended nudge.
  */
 export const CAPABILITIES = [
+  'workspace:read',
+  'workspace:update',
   'todo:read',
   'task:read',
   'audit:read',
@@ -106,6 +108,8 @@ const TENANT_CREATION_GRANTS: Record<TenantCreationMode, readonly Principal[]> =
 export const grantsFor = (
   tenantCreationMode: TenantCreationMode,
 ): Record<Capability, readonly Principal[]> => ({
+  'workspace:read': ['owner', 'admin', 'member'],
+  'workspace:update': ['owner'],
   'todo:read': ['owner', 'admin', 'member'],
   'audit:read': ['owner', 'admin'],
   'task:read': ['owner', 'admin', 'member'],
@@ -141,6 +145,9 @@ export const decide = (
   capability: Capability,
   tenantCreationMode: TenantCreationMode,
 ): Verdict => {
+  if (capability === 'workspace:update' && identity.actor?.kind !== 'human') {
+    return { allowed: false, reason: 'Workspace settings require a human session' };
+  }
   const principal = principalOf(identity);
   if (!grantsFor(tenantCreationMode)[capability].includes(principal)) {
     return { allowed: false, reason: `${capability} is not permitted for ${principal}` };

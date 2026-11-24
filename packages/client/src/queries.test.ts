@@ -76,6 +76,9 @@ const member = {
 };
 
 const happyApi: ApiClient = {
+  currentMe: async () => clientError(internal('unused')),
+  workspace: async () => clientError(internal('unused')),
+  updateWorkspace: async () => clientError(internal('unused')),
   listAudit: async () => ok({ items: [], nextCursor: null }),
   openapi: async () => ok(buildOpenApiDocument('0.1.0')),
   health: async () => ok({ status: 'ok', version: '0.1.0', sha: 'test-sha', database: 'up' }),
@@ -120,6 +123,9 @@ const happyApi: ApiClient = {
 const clientError = (error: AppError) => err({ ...error, ...toProblem(error, { instance: '/api/test', requestId: 'test-request' }) });
 
 const sadApi: ApiClient = {
+  currentMe: async () => clientError(internal('unused')),
+  workspace: async () => clientError(internal('unused')),
+  updateWorkspace: async () => clientError(internal('unused')),
   listAudit: async () => clientError(internal('boom')),
   openapi: async () => clientError(internal('boom')),
   health: async () => clientError(internal('boom')),

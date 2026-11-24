@@ -13,6 +13,7 @@ const clientMethods = {
   healthReady: 'healthReady',
   config: 'config',
   me: 'me',
+  currentMe: 'currentMe', workspace: 'workspace', workspaceUpdate: 'updateWorkspace',
   tenants: 'listTenants',
   tenantsCreate: 'createTenant',
   todos: 'listTodos',

@@ -2,6 +2,7 @@ import { type z } from 'zod';
 
 import {
   API_ROUTES,
+  currentMeSchema, workspaceWireSchema, workspaceWriteOutputSchema,
   auditPageSchema,
   openApiDocumentSchema,
   authConfigOutputSchema,
@@ -58,6 +59,7 @@ import {
   err,
   internal,
   ok,
+  type WorkspaceUpdate,
   type AppError,
   type BoardId,
   type CardMove,
@@ -174,6 +176,9 @@ export const createApiClient = (options: ApiClientOptions) => ({
     request(options, API_ROUTES.healthReady.method, API_ROUTES.healthReady.path, healthReadyOutputSchema, undefined, signal),
   config: (signal?: AbortSignal) =>
     request(options, API_ROUTES.config.method, API_ROUTES.config.path, authConfigOutputSchema, undefined, signal),
+  currentMe: (signal?: AbortSignal) => request(options, API_ROUTES.currentMe.method, API_ROUTES.currentMe.path, currentMeSchema, undefined, signal),
+  workspace: (signal?: AbortSignal) => request(options, API_ROUTES.workspace.method, API_ROUTES.workspace.path, workspaceWireSchema, undefined, signal),
+  updateWorkspace: (input: WorkspaceUpdate, signal?: AbortSignal) => request(options, API_ROUTES.workspaceUpdate.method, API_ROUTES.workspaceUpdate.path, workspaceWriteOutputSchema, input, signal),
   me: (signal?: AbortSignal) =>
     request(options, API_ROUTES.me.method, API_ROUTES.me.path, meOutputSchema, undefined, signal),
   listTenants: (signal?: AbortSignal) =>

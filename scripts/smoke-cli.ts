@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { z } from 'zod';
 
-import { auditPageSchema, problemSchema, type Problem, taskCreateOutputSchema, tasksListOutputSchema, EXIT_CODE_BY_ERROR_CODE, publicCacheControl } from '@taskoid/contract';
+import { currentMeSchema, workspaceWireSchema, auditPageSchema, problemSchema, type Problem, taskCreateOutputSchema, tasksListOutputSchema, EXIT_CODE_BY_ERROR_CODE, publicCacheControl } from '@taskoid/contract';
 import { decodePublicId } from '@taskoid/domain';
 import { probeSignInCookies } from '@taskoid/auth-client';
 
@@ -450,6 +450,16 @@ export const driveCli = async (target: SmokeTarget, homes: string[]): Promise<vo
     taskCreateOutputSchema.parse(
       expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, '--idempotency-key', key, 'task', 'add', title], authedHome), 'task add'),
     );
+
+  const me = currentMeSchema.parse(expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'me'], authedHome), 'me'));
+  assert(me.workspace.id.startsWith('wsp_') && me.actor.id.startsWith('act_') && me.inboxProjectId.startsWith('prj_'), 'me must expose workspace, actor and Inbox public ids');
+  const settingsBefore = auditPageSchema.parse(expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'audit', 'list', '--all'], authedHome), 'audit before workspace update'));
+  const updatedWorkspace = workspaceWireSchema.parse(expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'workspace', 'update', '--locale', 'pl'], authedHome), 'workspace update'));
+  const shownWorkspace = workspaceWireSchema.parse(expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'workspace', 'show'], authedHome), 'workspace show'));
+  assert(updatedWorkspace.locale === 'pl' && shownWorkspace.locale === 'pl', 'workspace locale must round-trip');
+  const settingsAfter = auditPageSchema.parse(expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'audit', 'list', '--all'], authedHome), 'audit after workspace update'));
+  const settingsEvents = settingsAfter.items.filter((event) => !settingsBefore.items.some((before) => before.id === event.id));
+  assert(settingsEvents.length === 1 && settingsEvents[0]?.action === 'workspace.update' && settingsEvents[0].actorId !== null, 'workspace update must write exactly one attributed audit event');
 
   const tasksBefore = await listTasks('task list (before)', '--all');
   const taskTitle = 'smoke task ' + randomUUID();

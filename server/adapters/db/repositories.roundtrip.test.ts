@@ -1,3 +1,4 @@
+import { createUuidV7Generator } from './uuid-v7.js';
 import { drizzle as drizzleNodePg } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -24,9 +25,9 @@ describe('createTenantWithOwner atomicity', () => {
   it('reaches the driver in a single execute() round-trip', async () => {
     const execute = vi
       .spyOn(db, 'execute')
-      .mockResolvedValue({ command: 'INSERT', rowCount: 1, oid: 0, rows: [], fields: [] });
+      .mockResolvedValue({ command: 'INSERT', rowCount: 1, oid: 0, rows: [{ outcome: 'applied', response: { status: 200, headers: {}, body: '{}' } }], fields: [] });
 
-    const repo = createTenantRepository(db);
+    const repo = createTenantRepository(db, createUuidV7Generator());
     const tenant = await repo.createTenantWithOwner({
       tenant: { id: 't-1', slug: 'acme', name: 'Acme', createdAt: '2026-07-21T00:00:00.000Z' },
       ownerGrant: { id: 'g-1', userId: 'u-1' },

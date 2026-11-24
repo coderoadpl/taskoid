@@ -1,3 +1,4 @@
+import { createUuidV7Generator } from './uuid-v7.js';
 import { taskWrite } from '#core/testing/write.js';
 import { and, count, eq, sql } from 'drizzle-orm';
 import { drizzle as drizzleNodePg } from 'drizzle-orm/node-postgres';
@@ -87,7 +88,7 @@ let db: Db;
 const todoRepo = () => createTodoRepository(db);
 const cardRepo = () => createCardRepository(db);
 const domainRepo = () => createTenantDomainRepository(db);
-const tenantRepo = () => createTenantRepository(db);
+const tenantRepo = () => createTenantRepository(db, createUuidV7Generator());
 const accessReader = () => createTenantAccessReader(db);
 
 const createIsolatedDatabase = async (): Promise<void> => {

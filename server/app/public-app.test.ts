@@ -33,6 +33,7 @@ const acmeVersion = tenantContentVersion(acme);
 
 const depsWith = (findBySlug: AppDeps['tenants']['findBySlug']): AppDeps => ({
   auth,
+  workspaces: { resolveHumanActor: async (tenantId, user) => ({ ok: true, value: { id: '018f1234-5678-7000-8000-000000000001', tenantId, userId: user.userId, displayName: user.name, kind: 'human', agentKind: null, hostLabel: null, color: 'gray', disabledAt: null } }), find: async () => null, findActor: async () => null, findInbox: async () => null, applyUpdate: async (plan) => ({ ok: true, value: { response: plan.response, replayed: false } }), applyProvision: async (plan) => ({ ok: true, value: { response: plan.response, replayed: false } }) },
   authPort: { getAuthenticatedUser: async () => null },
   email: { sendMail: async () => {} },
   googleEnabled: false,

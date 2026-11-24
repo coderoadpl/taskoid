@@ -16,6 +16,20 @@ const jsonResponse = (body: unknown, status = 200, contentType = 'application/js
 afterEach(() => vi.unstubAllGlobals());
 
 describe('createApiClient', () => {
+  it('reads me and workspace and patches settings through registered routes', async () => {
+    const uuid = '019b0000-0000-7000-8000-000000000001';
+    const workspace = { id: encodePublicId('wsp', uuid), slug: 'home', name: 'Home', timezone: 'UTC', weekStart: 1, locale: 'en', createdAt: '2026-11-24T00:00:00.000Z' };
+    const me = { user: { id: 'opaque' }, email: 'me@example.test', name: 'Me', emailVerified: false, actor: { id: encodePublicId('act', uuid), kind: 'human', displayName: 'Me' }, workspace, inboxProjectId: encodePublicId('prj', uuid), scopes: [] };
+    const requests: string[] = [];
+    const client = createApiClient({ baseUrl: '', fetchImpl: async (url, init) => {
+      requests.push(`${init?.method} ${String(url)}`);
+      return jsonResponse({ ok: true, data: String(url).endsWith('/me') ? me : workspace });
+    } });
+    expect((await client.currentMe()).ok).toBe(true);
+    expect((await client.workspace()).ok).toBe(true);
+    expect((await client.updateWorkspace({ locale: 'en' })).ok).toBe(true);
+    expect(requests).toEqual(['GET /api/v1/me', 'GET /api/v1/workspaces/current', 'PATCH /api/v1/workspaces/current']);
+  });
   it('preserves replay metadata and reads the audit route with a seq cursor', async () => {
     const task = { id: encodePublicId('tsk', '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01'), tenantId: 't', title: 'Task', createdBy: 'u', createdAt: '2026-07-03T00:00:00.000Z' };
     const client = createApiClient({ baseUrl: '', fetchImpl: async (url, init) => {
