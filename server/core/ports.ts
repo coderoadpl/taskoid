@@ -6,7 +6,7 @@ import type { Actor, Label, Inbox, Status, Workspace, WorkspaceUpdate, BoardId, 
  */
 
 import type { AppliedWrite, PlannedWrite } from './write.js';
-import type { JobRequest } from './jobs.js';
+import type { JobLease, JobRequest } from './jobs.js';
 import type { AppError, AuditEvent, Result } from '@taskoid/domain';
 
 export interface AuditRepository {
@@ -41,8 +41,8 @@ export interface JobsPort {
 }
 
 export interface MaintenancePort {
-  purgeTrash(cutoffIso: string): Promise<{ tasks: number; projects: number; labels: number }>;
-  purgeIdempotencyRecords(): Promise<void>;
+  purgeTrash(cutoffIso: string, lease: JobLease): Promise<{ tasks: number; projects: number; labels: number }>;
+  purgeIdempotencyRecords(lease: JobLease): Promise<void>;
 }
 
 export interface TaskRepository {

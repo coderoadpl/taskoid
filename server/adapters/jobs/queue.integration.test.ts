@@ -80,6 +80,37 @@ describe('JobsPort Postgres outbox (ADR-0011)', () => {
     expect(await rows()).toEqual([expect.objectContaining({ state: 'completed', attempts: 1 })]);
   });
 
+  it('a handler whose lease was taken over applies none of its purge', async () => {
+    const lagging = createPostgresJobQueue(first, { leaseMs: 300 });
+    const holder = { ...lagging, extend: async () => false };
+    const poller = createPostgresJobQueue(second, { leaseMs: 300 });
+    const maintenance = createMaintenanceRepository(first);
+    const clock = { nowIso: () => new Date().toISOString() };
+    await holder.enqueue(job());
+    let markStarted = () => {};
+    const started = new Promise<void>((resolve) => { markStarted = resolve; });
+    let resume = () => {};
+    const resumed = new Promise<void>((resolve) => { resume = resolve; });
+    const errors: unknown[] = [];
+    const lagged = drainJobs(holder, async (claimed) => {
+      markStarted();
+      await resumed;
+      await runJob(claimed, { maintenance, jobs: holder, clock });
+    }, 1, (error) => errors.push(error));
+    await started;
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(await drainJobs(poller, (claimed) => runJob(claimed, { maintenance, jobs: poller, clock }), 1, () => {})).toBe(1);
+    await pools[0].query("INSERT INTO tenants(id, slug, name, created_at) VALUES('jobs-fence', 'jobs-fence', 'Fence', now()) ON CONFLICT DO NOTHING");
+    await pools[0].query(`INSERT INTO labels(id, tenant_id, workspace_id, name, color, rank, created_at, updated_at, deleted_at)
+      VALUES(taskoid_uuid_v7(), 'jobs-fence', taskoid_uuid_v7(), 'Old', 'red', 'a1', now(), now(), now() - interval '40 days')`);
+    resume();
+    expect(await lagged).toBe(1);
+    expect(errors.length).toBeGreaterThan(0);
+    expect((await pools[0].query("SELECT count(*)::int AS n FROM labels WHERE tenant_id = 'jobs-fence'")).rows).toEqual([{ n: 1 }]);
+    expect((await rows()).find((row) => row.dedupe_key === null)).toMatchObject({ state: 'completed', attempts: 2 });
+    await pools[0].query("DELETE FROM tenants WHERE id = 'jobs-fence'");
+  });
+
   it('a failed job retries then lands in dead state', async () => {
     const queue = createPostgresJobQueue(first, { backoffMs: () => 0 });
     await queue.enqueue(job({ maxAttempts: 2 }));

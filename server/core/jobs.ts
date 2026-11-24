@@ -10,6 +10,11 @@ export interface JobRequest {
   maxAttempts?: number;
 }
 
+export interface JobLease {
+  id: string;
+  attempts: number;
+}
+
 export const TRASH_RETENTION_DAYS = 30;
 const DAY_MS = 86_400_000;
 
