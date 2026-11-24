@@ -178,3 +178,25 @@ it('stores only a receipt for an existing external ref and preserves serializer 
   expect(f.writes).toHaveLength(1);
   expect(f.state.tasks[0]?.version).toBe(1);
 });
+
+it('requires a live workspace actor before external-ref lookup, receipt writes or replay', async () => {
+  const f = taskCatalogFixture();
+  const input = { title: 'Imported', externalRefs: [{ source: 'import', id: 'existing' }] };
+  await create(f, input);
+  const actor = f.ctx.identity.actor;
+  if (!actor) throw new Error('Missing actor');
+  const before = structuredClone({ state: f.state, writes: f.writes });
+  const snapshot = vi.spyOn(f.deps.catalog, 'snapshot');
+  const replay = vi.spyOn(f.deps.catalog, 'replay');
+  const receipt = vi.spyOn(f.deps.catalog, 'recordReceipt');
+  for (const invalidActor of [null, { ...actor, disabledAt: f.deps.clock.nowIso() }, { ...actor, tenantId: 'other' }]) {
+    const ctx = { ...f.ctx, identity: { ...f.ctx.identity, actor: invalidActor } };
+    for (const id of ['existing', 'new']) for (const idempotencyKey of [null, 'receipt']) for (const dryRun of [true, false]) {
+      expect(await addTask(ctx, { ...input, externalRefs: [{ source: 'import', id }] }, f.deps, { ...writeRequest, idempotencyKey, dryRun }, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    }
+  }
+  expect(snapshot).not.toHaveBeenCalled();
+  expect(replay).not.toHaveBeenCalled();
+  expect(receipt).not.toHaveBeenCalled();
+  expect({ state: f.state, writes: f.writes }).toEqual(before);
+});

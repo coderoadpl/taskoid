@@ -65,6 +65,8 @@ export const addTask = async (ctx: Ctx, input: unknown, deps: TaskDeps, request:
   serialize: (data: { task: ReturnType<typeof taskToWire> }) => StoredResponse) => {
   const scope = authorizeTenant(ctx, 'task:write');
   if (!scope.ok) return scope;
+  const actor = ctx.identity.actor;
+  if (!actor || actor.disabledAt !== null || actor.tenantId !== scope.value) return err(appError('forbidden', 'A live workspace actor is required'));
   const parsed = taskCreateInputSchema.safeParse(input);
   if (!parsed.success) return err(validation('Invalid task', validationDetails(parsed.error)));
   for (let attempt = 0; attempt < 32; attempt++) {
