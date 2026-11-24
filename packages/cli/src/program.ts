@@ -37,7 +37,9 @@ import {
   notFound,
   ok,
   validation,
+  type AppError,
   type BoardId,
+  type Result,
 } from '@taskoid/domain';
 
 import {
@@ -624,6 +626,31 @@ const scopedProjectId = async (ctx: CliCtx, raw: Record<string, unknown>): Promi
   return resolved.value;
 };
 
+const projectScopeValue = (raw: Record<string, unknown>): string | undefined => z.string().optional().parse(raw['project'] ?? raw['projectId']);
+
+const entityInProject = (ctx: CliCtx, id: string, entity: { projectId: string }, projectId: string, given: string): boolean => {
+  if (entity.projectId === projectId) return true;
+  emit(err(validation(`${id} is not in project ${given}`, { projectId: entity.projectId })), ctx.output, () => '');
+  return false;
+};
+
+const scopeCheck = async (ctx: CliCtx, raw: Record<string, unknown>): Promise<{ projectId: string; given: string } | undefined | null> => {
+  const given = projectScopeValue(raw);
+  if (given === undefined) return undefined;
+  const resolved = await resolveProject(ctx.api, given, true);
+  if (!resolved.ok) { emit(resolved, ctx.output, () => ''); return null; }
+  return { projectId: resolved.value ?? given, given };
+};
+
+const inProjectScope = async (ctx: CliCtx, raw: Record<string, unknown>, id: string, load: (id: string) => Promise<Result<{ projectId: string }, AppError>>): Promise<boolean> => {
+  const scope = await scopeCheck(ctx, raw);
+  if (scope === null) return false;
+  if (scope === undefined) return true;
+  const entity = await load(id);
+  if (!entity.ok) { emit(entity, ctx.output, () => ''); return false; }
+  return entityInProject(ctx, id, entity.value, scope.projectId, scope.given);
+};
+
 const withoutProjectScope = (raw: Record<string, unknown>): Record<string, unknown> =>
   Object.fromEntries(Object.entries(raw).filter(([key]) => key !== 'project' && key !== 'projectId'));
 
@@ -687,9 +714,13 @@ withProjectScope(withPaging(statusSet.command('list').description('List the stat
     const result = all === true ? await collectPages((cursor) => ctx.api.statuses({ ...input, ...(cursor === undefined ? {} : { cursor }) })) : await ctx.api.statuses(input);
     emit(result, ctx.output, (data) => pageLines(data, 'no statuses', statusLine, moreCommand('taskoid status-set list', { '--project': scoped, '--include-archived': input.includeArchived === 'true', '--limit': input.limit })));
   });
-statusSet.command('get <id>').alias('show').description('Show one status').action(async (id: string) => {
+withProjectScope(statusSet.command('get <id>').alias('show').description('Show one status')).action(async (id: string, options: unknown) => {
   const ctx = cliCtx();
-  emit(await ctx.api.statusGet(id), ctx.output, statusLine);
+  const scope = await scopeCheck(ctx, optionsRecord(options));
+  if (scope === null) return;
+  const result = await ctx.api.statusGet(id);
+  if (result.ok && scope !== undefined && !entityInProject(ctx, id, result.value, scope.projectId, scope.given)) return;
+  emit(result, ctx.output, statusLine);
 });
 withProjectScope(statusSet.command('create').alias('add').description('Add a status to a project'))
   .option('--name <value>').option('--category <value>').option('--color <value>').option('--is-default')
@@ -702,19 +733,21 @@ withProjectScope(statusSet.command('create').alias('add').description('Add a sta
     const input = parseArgs(statusCreateInputSchema, { ...fields, projectId: scoped }, ctx.output);
     if (input) emit(await ctx.api.statusCreate(input, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `created: ${statusLine(data)}`);
   });
-statusSet.command('update <id>').description('Rename, recolor, reorder, archive or make a status the default')
+withProjectScope(statusSet.command('update <id>').description('Rename, recolor, reorder, archive or make a status the default'))
   .option('--name <value>').option('--color <value>').option('--before <value>').option('--after <value>').option('--is-default').option('--archived').option('--no-archived')
   .action(async (id: string, options: unknown) => {
     const ctx = cliCtx();
-    const { before, after, ...changes } = optionsRecord(options);
+    const raw = optionsRecord(options);
+    const { before, after, ...changes } = withoutProjectScope(raw);
     const input = parseArgs(statusUpdateInputSchema, { ...changes, ...(before === undefined && after === undefined ? {} : { position: { before, after } }) }, ctx.output);
-    if (input) emit(await ctx.api.statusUpdate(id, input, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `updated: ${statusLine(data)}`);
+    if (input && await inProjectScope(ctx, raw, id, ctx.api.statusGet)) emit(await ctx.api.statusUpdate(id, input, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `updated: ${statusLine(data)}`);
   });
-statusSet.command('delete <id>').description('Delete a status, moving its tasks to a replacement').option('--replacement-status-id <value>')
+withProjectScope(statusSet.command('delete <id>').description('Delete a status, moving its tasks to a replacement')).option('--replacement-status-id <value>')
   .action(async (id: string, options: unknown) => {
     const ctx = cliCtx();
-    const input = parseArgs(statusDeleteInputSchema, optionsRecord(options), ctx.output);
-    if (input) emit(await ctx.api.statusDelete(id, input, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `deleted: ${statusLine(data)}`);
+    const raw = optionsRecord(options);
+    const input = parseArgs(statusDeleteInputSchema, withoutProjectScope(raw), ctx.output);
+    if (input && await inProjectScope(ctx, raw, id, ctx.api.statusGet)) emit(await ctx.api.statusDelete(id, input, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `deleted: ${statusLine(data)}`);
   });
 
 const section = program.command('section').description("A project's sections");
@@ -730,9 +763,13 @@ withProjectScope(withPaging(section.command('list').description('List the sectio
     const result = all === true ? await collectPages((cursor) => ctx.api.sections({ ...input, ...(cursor === undefined ? {} : { cursor }) })) : await ctx.api.sections(input);
     emit(result, ctx.output, (data) => pageLines(data, 'no sections', sectionLine, moreCommand('taskoid section list', { '--project': scoped, '--include-archived': input.includeArchived === 'true', '--limit': input.limit })));
   });
-section.command('get <id>').alias('show').description('Show one section').action(async (id: string) => {
+withProjectScope(section.command('get <id>').alias('show').description('Show one section')).action(async (id: string, options: unknown) => {
   const ctx = cliCtx();
-  emit(await ctx.api.sectionGet(id), ctx.output, sectionLine);
+  const scope = await scopeCheck(ctx, optionsRecord(options));
+  if (scope === null) return;
+  const result = await ctx.api.sectionGet(id);
+  if (result.ok && scope !== undefined && !entityInProject(ctx, id, result.value, scope.projectId, scope.given)) return;
+  emit(result, ctx.output, sectionLine);
 });
 withProjectScope(section.command('create').alias('add').description('Add a section to a project')).option('--name <value>')
   .action(async (options: unknown) => {
@@ -744,17 +781,18 @@ withProjectScope(section.command('create').alias('add').description('Add a secti
     const input = parseArgs(sectionCreateInputSchema, { ...fields, projectId: scoped }, ctx.output);
     if (input) emit(await ctx.api.sectionCreate(input, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `created: ${sectionLine(data)}`);
   });
-section.command('update <id>').description('Rename or reorder a section').option('--name <value>').option('--before <value>').option('--after <value>')
+withProjectScope(section.command('update <id>').description('Rename or reorder a section')).option('--name <value>').option('--before <value>').option('--after <value>')
   .action(async (id: string, options: unknown) => {
     const ctx = cliCtx();
-    const { before, after, ...changes } = optionsRecord(options);
+    const raw = optionsRecord(options);
+    const { before, after, ...changes } = withoutProjectScope(raw);
     const input = parseArgs(sectionUpdateInputSchema, { ...changes, ...(before === undefined && after === undefined ? {} : { position: { before, after } }) }, ctx.output);
-    if (input) emit(await ctx.api.sectionUpdate(id, input, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `updated: ${sectionLine(data)}`);
+    if (input && await inProjectScope(ctx, raw, id, ctx.api.sectionGet)) emit(await ctx.api.sectionUpdate(id, input, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `updated: ${sectionLine(data)}`);
   });
 for (const [verb, method] of [['archive', 'sectionArchive'], ['delete', 'sectionDelete']] as const) {
-  section.command(`${verb} <id>`).description(`${verb[0]?.toUpperCase() ?? ''}${verb.slice(1)} a section`).action(async (id: string) => {
+  withProjectScope(section.command(`${verb} <id>`).description(`${verb[0]?.toUpperCase() ?? ''}${verb.slice(1)} a section`)).action(async (id: string, options: unknown) => {
     const ctx = cliCtx();
-    emit(await ctx.api[method](id, {}, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `${verb}d: ${sectionLine(data)}`);
+    if (await inProjectScope(ctx, optionsRecord(options), id, ctx.api.sectionGet)) emit(await ctx.api[method](id, {}, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `${verb}d: ${sectionLine(data)}`);
   });
 }
 

@@ -4,6 +4,8 @@
     "section",
     "update",
     "{{copy}}",
+    "--project",
+    "WEB",
     "--name",
     "Copywriting"
   ],

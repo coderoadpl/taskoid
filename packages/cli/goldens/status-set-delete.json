@@ -3,7 +3,9 @@
     "--json",
     "status-set",
     "delete",
-    "{{parked}}"
+    "{{parked}}",
+    "--project",
+    "WEB"
   ],
   "exitCode": 0,
   "stdout": {

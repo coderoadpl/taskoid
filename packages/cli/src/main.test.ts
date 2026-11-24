@@ -1820,6 +1820,53 @@ describe('status-set and section project scope', () => {
     expect(h.api.statusCreate).not.toHaveBeenCalled();
   });
 
+  it('accepts --project on get and write verbs and refuses an entity from another project before writing', async () => {
+    const otherProject = 'prj_01kc000000e008000000000099';
+    const sectionId = 'sec_01kc000000e008000000000001';
+    h.api.projects.mockResolvedValue(ok({ items: [{ id: catalogId, key: 'WEB' }], nextCursor: null }));
+    h.api.statusGet.mockResolvedValue(ok({ id: statusId, projectId: catalogId, name: 'Todo', category: 'unstarted' }));
+    h.api.sectionGet.mockResolvedValue(ok({ id: sectionId, projectId: catalogId, name: 'Copy' }));
+    h.api.statusUpdate.mockResolvedValue(ok({ id: statusId, projectId: catalogId, name: 'Review', category: 'started' }));
+    await run('status-set', 'update', statusId, '--project', 'WEB', '--name', 'Review');
+    expect(h.api.statusUpdate).toHaveBeenCalledWith(statusId, { name: 'Review' }, false);
+    await run('status-set', 'delete', statusId, '--project-id', catalogId);
+    expect(h.api.statusDelete).toHaveBeenCalledWith(statusId, {}, false);
+    await run('status-set', 'get', statusId, '--project', 'web');
+    expect(h.api.statusGet).toHaveBeenCalledWith(statusId);
+    await run('section', 'update', sectionId, '--project', 'WEB', '--name', 'Copywriting');
+    expect(h.api.sectionUpdate).toHaveBeenCalledWith(sectionId, { name: 'Copywriting' }, false);
+    await run('section', 'archive', sectionId, '--project', 'WEB');
+    expect(h.api.sectionArchive).toHaveBeenCalledWith(sectionId, {}, false);
+    await run('section', 'get', sectionId, '--project', 'WEB');
+    expect(h.api.sectionGet).toHaveBeenCalledWith(sectionId);
+
+    for (const fn of [h.api.statusUpdate, h.api.statusDelete, h.api.sectionDelete]) fn.mockClear();
+    logSpy.mockClear();
+    await run('--json', 'status-set', 'update', statusId, '--project', otherProject, '--name', 'Review');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: `${statusId} is not in project ${otherProject}` });
+    expect(process.exitCode).toBe(2);
+    logSpy.mockClear();
+    await run('--json', 'section', 'delete', sectionId, '--project', otherProject);
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
+    logSpy.mockClear();
+    await run('--json', 'section', 'get', sectionId, '--project', otherProject);
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
+    logSpy.mockClear();
+    h.api.projects.mockResolvedValue(ok({ items: [], nextCursor: null }));
+    await run('--json', 'status-set', 'delete', statusId, '--project', 'NOPE');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: 'Project key not found' });
+    logSpy.mockClear();
+    await run('--json', 'status-set', 'get', statusId, '--project', 'NOPE');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: 'Project key not found' });
+    logSpy.mockClear();
+    h.api.sectionGet.mockResolvedValue(err(appError('not_found', 'gone')));
+    await run('--json', 'section', 'update', sectionId, '--project', catalogId, '--name', 'X');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'not_found' });
+    expect(h.api.statusUpdate).not.toHaveBeenCalled();
+    expect(h.api.statusDelete).not.toHaveBeenCalled();
+    expect(h.api.sectionDelete).not.toHaveBeenCalled();
+  });
+
   it('prints one line per row and a more hint for further pages', async () => {
     h.api.statuses.mockResolvedValue(ok({ items: [{ id: statusId, name: 'Todo', category: 'unstarted' }], nextCursor: 'next' }));
     await run('status-set', 'list', '--project', catalogId);

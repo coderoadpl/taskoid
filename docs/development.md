@@ -158,6 +158,10 @@ alias):
 | projects | `project list\|get\|create\|update\|archive\|unarchive\|delete\|restore` (aliases `show`, `add`) |
 | statuses | `status-set list\|get\|create\|update\|delete --project <KEY\|prj_>` (group alias `status`; `show`, `add`; `--project-id` still accepted) |
 | sections | `section list\|get\|create\|update\|archive\|delete --project <KEY\|prj_>` (aliases `show`, `add`) |
+
+`--project` is required on `list` and `create`; on the other verbs it is
+optional, and when given the command refuses (`validation`, exit 2, nothing
+sent) a status or section that belongs to another project.
 | tasks | `task list\|get\|add\|update\|move\|complete\|reopen\|cancel\|delete\|restore\|bulk` (alias `show`) |
 | labels | `label list\|create\|update\|delete\|restore`, plus `label rename <id> <name>` (alias `add`) |
 | audit, trash | `audit list\|revert <aud_…>`, `trash list` |

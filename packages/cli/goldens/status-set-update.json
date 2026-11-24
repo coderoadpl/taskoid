@@ -4,6 +4,8 @@
     "status-set",
     "update",
     "{{qa}}",
+    "--project",
+    "WEB",
     "--name",
     "QA review"
   ],
