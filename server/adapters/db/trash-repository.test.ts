@@ -39,6 +39,7 @@ describe('trash repository statements', () => {
     const maintenance = createMaintenanceRepository(db);
     expect(await maintenance.purgeTrash('2026-10-25T00:00:00.000Z')).toEqual({ tasks: 2, projects: 1, labels: 0 });
     expect(sqlAt(execute, 1).sql).toContain('DELETE FROM tasks WHERE deleted_at <');
+    expect(sqlAt(execute, 1).sql).toMatch(/locked_tenants AS MATERIALIZED \([\s\S]*FOR UPDATE[\s\S]*UPDATE tenants SET catalog_version = catalog_version \+ 1/);
     expect(await maintenance.purgeTrash('2026-10-25T00:00:00.000Z')).toEqual({ tasks: 0, projects: 0, labels: 0 });
     await maintenance.purgeIdempotencyRecords();
     expect(sqlAt(execute, 3).sql).toContain('purge_idempotency_records()');

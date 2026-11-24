@@ -121,6 +121,28 @@ describe('US-019 trash', () => {
     expect((await task({ title: 'Next', projectId: project.id })).ref).toBe('NEW-5');
   });
 
+  it('gives a restored task a new ref when a live task holds its ref in the same project', async () => {
+    const trashedTask = await task({ title: 'Trashed' });
+    const squatter = await task({ title: 'Squatter' });
+    expect((await request(at(API_ROUTES.taskDelete, trashedTask.id), 'DELETE', {})).status).toBe(200);
+    await pool.query('UPDATE tasks SET ref=$1 WHERE id=$2', [trashedTask.ref, decodePublicId('tsk', squatter.id)]);
+    const restored = (await data(await request(at(API_ROUTES.taskRestore, trashedTask.id), 'POST', {}), taskCreateOutputSchema)).task;
+    expect(restored.id).toBe(trashedTask.id);
+    expect(restored.ref).not.toBe(trashedTask.ref);
+    expect(restored.ref).toMatch(new RegExp('^' + trashedTask.ref.split('-')[0] + '-[0-9]+$'));
+  });
+
+  it('keeps a trashed task external refs reserved until it is restored or purged', async () => {
+    const imported = await task({ title: 'Imported', externalRefs: [{ source: 'gh', id: '9' }] });
+    expect((await request(at(API_ROUTES.taskDelete, imported.id), 'DELETE', {})).status).toBe(200);
+    const duplicate = await request(API_ROUTES.tasksCreate.path, 'POST', { title: 'Re-import', externalRefs: [{ source: 'gh', id: '9' }] });
+    expect(duplicate.status).toBe(409);
+    expect(await duplicate.json()).toMatchObject({ code: 'conflict', details: { reason: 'external_ref_trashed' } });
+    expect((await request(at(API_ROUTES.taskRestore, imported.id), 'POST', {})).status).toBe(200);
+    expect((await task({ title: 'Re-import', externalRefs: [{ source: 'gh', id: '9' }] })).id).toBe(imported.id);
+    expect((await pool.query('SELECT count(*)::int AS count FROM tasks WHERE tenant_id=$1', [tenantId])).rows).toEqual([{ count: 1 }]);
+  });
+
   it('fails a restore whose project is gone and restores projects and labels', async () => {
     const project = await data(await request(API_ROUTES.projectCreate.path, 'POST', { key: 'GONE', name: 'Gone' }), projectWireSchema);
     const orphan = await task({ title: 'Orphan', projectId: project.id });
@@ -173,7 +195,7 @@ describe('US-019 trash', () => {
   });
 
   it('purge removes only >30-day trash and keeps audit events', async () => {
-    const old = await task({ title: 'Old trash' });
+    const old = await task({ title: 'Old trash', externalRefs: [{ source: 'gh', id: 'old' }] });
     const recent = await task({ title: 'Recent trash' });
     const live = await task({ title: 'Live' });
     for (const id of [old.id, recent.id]) expect((await request(at(API_ROUTES.taskDelete, id), 'DELETE', {})).status).toBe(200);
@@ -181,8 +203,16 @@ describe('US-019 trash', () => {
     expect((await request(at(API_ROUTES.labelDelete, label.id), 'DELETE', {})).status).toBe(200);
     await pool.query("UPDATE tasks SET deleted_at = now() - interval '31 days' WHERE id = $1", [decodePublicId('tsk', old.id)]);
     await pool.query("UPDATE labels SET deleted_at = now() - interval '31 days' WHERE id = $1", [decodePublicId('lbl', label.id)]);
+    const project = await data(await request(API_ROUTES.projectCreate.path, 'POST', { key: 'PURGE', name: 'Old project' }), projectWireSchema);
+    expect((await request(at(API_ROUTES.projectDelete, project.id), 'DELETE', {})).status).toBe(200);
+    await pool.query("UPDATE projects SET deleted_at = now() - interval '31 days' WHERE id = $1", [decodePublicId('prj', project.id)]);
     const auditBefore = (await events()).length;
-    expect(await deps.maintenance.purgeTrash(new Date(Date.now() - 30 * 86_400_000).toISOString())).toEqual({ tasks: 1, projects: 0, labels: 1 });
+    const version = async () => z.object({ v: z.number() }).parse((await pool.query('SELECT catalog_version AS v FROM tenants WHERE id=$1', [tenantId])).rows[0]).v;
+    const revision = await version();
+    expect(await deps.maintenance.purgeTrash(new Date(Date.now() - 30 * 86_400_000).toISOString())).toEqual({ tasks: 1, projects: 1, labels: 1 });
+    expect(await version()).toBe(revision + 1);
+    expect((await pool.query('SELECT count(*)::int AS count FROM task_external_refs WHERE tenant_id=$1', [tenantId])).rows).toEqual([{ count: 0 }]);
+    expect((await pool.query('SELECT count(*)::int AS count FROM statuses WHERE project_id=$1', [decodePublicId('prj', project.id)])).rows).toEqual([{ count: 0 }]);
     const remaining = (await pool.query('SELECT id FROM tasks WHERE tenant_id=$1', [tenantId])).rows.map((row) => encodePublicId('tsk', z.object({ id: z.string() }).parse(row).id));
     expect(remaining.sort()).toEqual([recent.id, live.id].sort());
     expect((await events()).length).toBe(auditBefore);
@@ -330,6 +360,28 @@ describe('US-023 bulk', () => {
     expect(Object.fromEntries(partialResult.results.map((r) => [r.clientItemId, r.ok ? 'ok' : r.problem.code]))).toEqual({ p1: 'ok', p2: 'not_found', p3: 'ok' });
     expect(await counts()).toMatchObject({ tasks: afterApply.tasks + 1, audit: afterApply.audit + 2 });
     expect(await listIds()).not.toContain(existing.id);
+  });
+
+  it('refuses a bulk update that takes another task external ref', async () => {
+    await task({ title: 'Owner', externalRefs: [{ source: 'gh', id: '7' }] });
+    const other = await task({ title: 'Other' });
+    const before = await counts();
+    const response = await bulk({ ops: [{ clientItemId: 'steal', op: 'update', id: other.id, input: { externalRefs: [{ source: 'gh', id: '7' }] } }] });
+    expect(response.status).toBe(409);
+    expect(problemSchema.parse(await response.json())).toMatchObject({ code: 'conflict', details: { errors: [{ clientItemId: 'steal', problem: { code: 'conflict' } }] } });
+    expect(await counts()).toEqual(before);
+  });
+
+  it('replays a bulk that changed nothing under its Idempotency-Key', async () => {
+    const key = randomUUID();
+    const ops = { mode: 'partial', ops: [{ clientItemId: 'late', op: 'complete', id: 'INB-1' }] };
+    const first = await bulk(ops, '', { 'Idempotency-Key': key });
+    expect(first.status).toBe(200);
+    const body = await first.text();
+    await task({ title: 'Now INB-1 exists' });
+    const retry = await bulk(ops, '', { 'Idempotency-Key': key });
+    expect(await retry.text()).toBe(body);
+    expect(retry.headers.get('Idempotent-Replayed')).toBe('true');
   });
 
   it('rejects more than 50 ops, duplicate clientItemIds and an empty bulk with 400', async () => {

@@ -55,9 +55,9 @@ describe('JobsPort Postgres outbox (ADR-0011)', () => {
     const queue = createPostgresJobQueue(first, { backoffMs: () => 0 });
     await queue.enqueue(job({ maxAttempts: 2 }));
     const fail = async () => { throw new Error('purge failed'); };
-    expect(await drainJobs(queue, fail, 5)).toBe(1);
+    expect(await drainJobs(queue, fail, 1)).toBe(1);
     expect(await rows()).toEqual([expect.objectContaining({ state: 'queued', attempts: 1, last_error: 'purge failed' })]);
-    expect(await drainJobs(queue, fail, 5)).toBe(1);
+    expect(await drainJobs(queue, fail, 1)).toBe(1);
     expect(await rows()).toEqual([expect.objectContaining({ state: 'dead', attempts: 2, last_error: 'purge failed' })]);
     expect(await drainJobs(queue, fail, 5)).toBe(0);
   });

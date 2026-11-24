@@ -43,7 +43,13 @@ export const createTrashRepository = (db: Db): TrashRepository => ({
 
 export const createMaintenanceRepository = (db: Db): MaintenancePort => ({
   purgeTrash: async (cutoffIso) => {
-    const result = await db.execute(sql`WITH RECURSIVE blocked AS (
+    const result = await db.execute(sql`WITH RECURSIVE locked_tenants AS MATERIALIZED (
+      SELECT id FROM tenants WHERE id IN (
+        SELECT tenant_id FROM tasks WHERE deleted_at < ${cutoffIso}::timestamptz
+        UNION SELECT tenant_id FROM labels WHERE deleted_at < ${cutoffIso}::timestamptz
+        UNION SELECT tenant_id FROM projects WHERE deleted_at < ${cutoffIso}::timestamptz
+      ) ORDER BY id FOR UPDATE
+    ), blocked AS (
       SELECT p.id, p.parent_id FROM tasks p JOIN tasks c ON c.parent_id = p.id
       WHERE p.deleted_at < ${cutoffIso}::timestamptz AND (c.deleted_at IS NULL OR c.deleted_at >= ${cutoffIso}::timestamptz)
       UNION SELECT p.id, p.parent_id FROM blocked b JOIN tasks p ON p.id = b.parent_id WHERE p.deleted_at < ${cutoffIso}::timestamptz
@@ -53,11 +59,14 @@ export const createMaintenanceRepository = (db: Db): MaintenancePort => ({
         OR EXISTS (SELECT 1 FROM projects c WHERE c.tenant_id = p.tenant_id AND c.parent_id = p.id AND (c.deleted_at IS NULL OR c.deleted_at >= ${cutoffIso}::timestamptz)))
       UNION SELECT p.id, p.parent_id FROM blocked_projects b JOIN projects p ON p.id = b.parent_id WHERE p.deleted_at < ${cutoffIso}::timestamptz
     ), purged_tasks AS (
-      DELETE FROM tasks WHERE deleted_at < ${cutoffIso}::timestamptz AND id NOT IN (SELECT id FROM blocked) RETURNING id
+      DELETE FROM tasks WHERE deleted_at < ${cutoffIso}::timestamptz AND tenant_id IN (SELECT id FROM locked_tenants) AND id NOT IN (SELECT id FROM blocked) RETURNING tenant_id
     ), purged_labels AS (
-      DELETE FROM labels WHERE deleted_at < ${cutoffIso}::timestamptz RETURNING id
+      DELETE FROM labels WHERE deleted_at < ${cutoffIso}::timestamptz AND tenant_id IN (SELECT id FROM locked_tenants) RETURNING tenant_id
     ), purged_projects AS (
-      DELETE FROM projects WHERE deleted_at < ${cutoffIso}::timestamptz AND id NOT IN (SELECT id FROM blocked_projects) RETURNING id
+      DELETE FROM projects WHERE deleted_at < ${cutoffIso}::timestamptz AND tenant_id IN (SELECT id FROM locked_tenants) AND id NOT IN (SELECT id FROM blocked_projects) RETURNING tenant_id
+    ), bumped AS (
+      UPDATE tenants SET catalog_version = catalog_version + 1
+      WHERE id IN (SELECT tenant_id FROM purged_tasks UNION SELECT tenant_id FROM purged_labels UNION SELECT tenant_id FROM purged_projects) RETURNING id
     ) SELECT (SELECT count(*)::integer FROM purged_tasks) AS tasks, (SELECT count(*)::integer FROM purged_projects) AS projects, (SELECT count(*)::integer FROM purged_labels) AS labels`);
     const row = countSchema.parse(result).rows[0];
     return row ?? { tasks: 0, projects: 0, labels: 0 };
