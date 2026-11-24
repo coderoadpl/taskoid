@@ -10,6 +10,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { decodePublicId } from '@taskoid/domain';
 import { API_ROUTES, auditPageSchema, currentMeSchema, envelopeSchema, workspaceWireSchema } from '@taskoid/contract';
 import { createAuth } from '#adapters/auth/create-auth.js';
 import { createDeps, type AppDeps } from './composition.js';
@@ -426,6 +427,20 @@ describe('US-007 personal workspace', () => {
       expect(await settingsWrite.json()).toMatchObject({ ok: true, data: { locale: 'pl' } });
       expect((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE tenant_id=$1 AND action='workspace.update'", [tenantId])).rows).toEqual([{ n: 1 }]);
     }
+  });
+
+  it('a dryRun flag on a read is not a preview: GET /me?dryRun=true reports an actor that exists', async () => {
+    const { account, headers } = await setup();
+    const tenantId = 'late-read-' + randomUUID().slice(0, 8);
+    await pool.query('INSERT INTO tenants(id,slug,name,created_at) VALUES($1,$1,$2,$3)', [tenantId, 'Late read', new Date().toISOString()]);
+    await pool.query('INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES($1,$2,$3,$4)', [randomUUID(), tenantId, account.user.id, 'admin']);
+    const response = await app.request(API_ROUTES.currentMe.path + '?dryRun=true', { headers: { ...headers, 'x-tenant': tenantId } });
+    expect(response.status).toBe(200);
+    const body = envelopeSchema(currentMeSchema).parse(await response.json());
+    if (!body.ok) throw new Error('expected a successful /me');
+    const actor = await deps.workspaces.findActor(tenantId, account.user.id);
+    expect(actor).not.toBeNull();
+    expect(decodePublicId('act', body.data.actor.id)).toBe(actor?.id);
   });
 
   it('settings previews never replace a disabled owner actor with a planned active actor', async () => {
