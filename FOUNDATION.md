@@ -139,11 +139,13 @@ a divergence but a fork of the architecture; it needs an owner decision.
     repository's security features, permissions and policy are configured.
   - Deferred: `docs-ci.yml`, `docs-deploy.yml` and `lhci.yml` because Taskoid has
     no documentation website.
-  - Closed in M1 (US-022): `dr-acceptance.yml` is written for the compose
-    self-host target and staged at `.github/workflows-staged/dr-acceptance.yml`
-    until the owner moves it into `.github/workflows/`; it backs up a seeded
-    stack with the compose `backup` service, restores into a fresh stack with
-    `ops/backup/restore.sh` and smokes it (runbook: `ops/backup/README.md`).
+  - Written in M1 (US-022), pending its first run: `dr-acceptance.yml` is
+    written for the compose self-host target and staged at
+    `.github/workflows-staged/dr-acceptance.yml` until the owner moves it into
+    `.github/workflows/`; it backs up a seeded stack with the compose `backup`
+    service, restores into a fresh stack with `ops/backup/restore.sh` and
+    smokes it (runbook: `ops/backup/README.md`). The item closes with its first
+    green run.
   - Deferred: `post-deploy-smoke.yml` until a deployment target and its credentials exist;
     `tag-release.yml` until the release branch, ruleset and tag-write policy are
     adopted.

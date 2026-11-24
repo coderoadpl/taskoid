@@ -5,7 +5,7 @@ Two targets share one backup format — a PostgreSQL 16 custom-format `pg_dump`,
 - **Docker Compose self-host** (`docker-compose.prod.yml`, PRD §12.6): the `backup` profile runs `backup.sh` hourly beside the stack; the optional `backup-offsite` profile copies the encrypted artifacts to an S3-compatible bucket. See [Docker Compose self-host](#docker-compose-self-host).
 - **Hosted (k3s CronJob)**: the manifests below back up the hosted Neon database from the owner's k3s VPS. See [k3s CronJob for the hosted database](#k3s-cronjob-for-the-hosted-database).
 
-The restore drill is timed against NFR-9 (restore < 30 min) three ways: `pnpm run dr:drill` on a dev host, the `dr-acceptance` workflow on a fresh compose stack in CI, and the quarterly checklist at the end of this file.
+The restore drill is timed against NFR-9 (restore < 30 min) three ways: `pnpm run dr:drill` on a dev host, the `dr-acceptance` workflow on a fresh compose stack in CI, and the quarterly checklist at the end of this file. Only the first has run so far: `dr-acceptance` is staged and has no green run yet (see [CI drill](#ci-drill-dr-acceptance)).
 
 ## Docker Compose self-host
 
@@ -101,6 +101,8 @@ Measured on elitedesk-800-g5 (2026-11-24, PostgreSQL 16.15 server, 16.16 client)
 **PostgreSQL 16 client binaries on a dev host.** The native dev Postgres package ships only `postgres`, `initdb` and `pg_ctl`, so the drill finds `pg_dump`/`pg_restore` in this order: `TASKOID_PG_CLIENT_BIN` (a directory with a PostgreSQL 16 client), a PostgreSQL 16 `pg_dump` on `PATH`, a previously verified cache, and otherwise a user-space download without root and without touching system packages (`scripts/pg-client.ts`). The download fetches the PostgreSQL Global Development Group signing key and the `noble-pgdg` `InRelease` from `apt.postgresql.org`, verifies the `InRelease` signature with GPG against the pinned key fingerprint `B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8`, checks `Packages.gz` against the SHA-256 in that signed file, checks the newest `postgresql-client-16` and `libpq5` `.deb` files against the SHA-256 in the index, unpacks them with `dpkg-deb -x` into `~/.cache/taskoid-pg-client/<version>/` and records what it verified in `.verified.json`. `TASKOID_PGDG_SUITE` picks another suite (for example `bookworm-pgdg`); `TASKOID_PG_CLIENT_CACHE` moves the cache.
 
 ### CI drill (`dr-acceptance`)
+
+**Status: staged, not yet run.** The workflow lives at `.github/workflows-staged/dr-acceptance.yml` until the owner moves it into `.github/workflows/` (see `.github/workflows-staged/README.md`). Until its first green run, the compose backup service and the restore into a fresh stack have no end-to-end evidence; the compose-mode tests of `restore.sh` stub Docker.
 
 The `dr-acceptance` workflow (weekly, on demand, and on pull requests that touch `ops/backup/**`, the compose files, the `Dockerfile` or the drill scripts) builds the compose stack with demo data, writes the same CLI workload (`pnpm run dr:acceptance write`), stops the app, counts rows, runs the `backup` service once, destroys the stack with its volumes, restores into a fresh stack with `restore.sh`, compares the row counts, starts the app, checks the CLI answers (`dr:acceptance verify`), runs `pnpm run smoke:remote` against it and records the time from the destroy to a green smoke in the job summary, failing at 30 minutes.
 

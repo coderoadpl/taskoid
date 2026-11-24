@@ -235,6 +235,14 @@ from the CLI.
 | Verify the restored stack through the CLI | 7.7 |
 | **Drill total** (NFR-9 limit 1800) | **35.0** |
 
-26 tables, 125 rows and 20 audit events were identical after the restore. The
-compose-stack version of the same drill runs in CI as `dr-acceptance`
-([runbook](../ops/backup/README.md#ci-drill-dr-acceptance)).
+26 tables, 125 rows and 20 audit events were identical after the restore.
+This run used the native dev stack and `restore.sh` in direct mode; it says
+nothing yet about the compose stack.
+
+**Pending: the compose-stack drill has not run yet.** Its workflow,
+`dr-acceptance`, is staged at `.github/workflows-staged/dr-acceptance.yml`
+and runs only after the owner moves it into `.github/workflows/`
+([runbook](../ops/backup/README.md#ci-drill-dr-acceptance)). Until its first
+green run, the compose `backup` service (non-root, read-only), the restore
+into fresh volumes and the compose drill time are unverified; the unit tests
+of compose mode stub Docker.

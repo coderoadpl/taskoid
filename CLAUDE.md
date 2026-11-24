@@ -86,8 +86,8 @@ rejected.)
   limit of 30 minutes. It fetches PostgreSQL 16 client binaries into
   `~/.cache/taskoid-pg-client` on first use (signature-verified PGDG packages,
   no root). Run it after touching `ops/backup/**`, migrations or the compose
-  files; `dr-acceptance` (staged in `.github/workflows-staged/`) is its compose
-  twin in CI. Runbook: [`ops/backup/README.md`](ops/backup/README.md).
+  files; `dr-acceptance` (staged in `.github/workflows-staged/`, not yet run)
+  is its compose twin for CI. Runbook: [`ops/backup/README.md`](ops/backup/README.md).
 
 - `pnpm run visual` = the **pixel** check
   ([ADR-0008](docs/foundation/decisions/0008-visual-regression.md)): Playwright
