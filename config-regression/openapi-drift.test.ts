@@ -28,6 +28,10 @@ describe('OpenAPI drift gate', () => {
       cwd: root, timeout: 20_000, encoding: 'utf8',
     });
     try {
+      const missing = await run('--check');
+      expect(missing.status).not.toBe(0);
+      expect(missing.stderr).toContain('run pnpm run openapi:generate');
+      expect(missing.stderr).not.toContain('ENOENT');
       const staleDocument = openApiDocumentSchema.parse(JSON.parse(before));
       staleDocument.info.version = 'stale';
       writeFileSync(file, `${JSON.stringify(staleDocument, null, 2)}\n`);

@@ -222,7 +222,7 @@ a divergence but a fork of the architecture; it needs an owner decision.
 - **Generated OpenAPI drift gate (D1, US-020).** The foundation-owned
   `check` script in `package.json` adds `openapi:check`; the new
   `config-regression/openapi-drift.test.ts` probes the real checker against a
-  stale temporary copy and verifies regeneration. `config-regression/compiler-probes.ts`
+  stale temporary copy and an absent temporary file, and verifies regeneration. `config-regression/compiler-probes.ts`
   includes that subprocess probe in the existing serialized pool. No existing gate, lint rule,
   coverage floor or probe is relaxed. Root dev-only Ajv and ajv-formats validate
   schemas in tests; the contract runtime dependency boundary is unchanged.
