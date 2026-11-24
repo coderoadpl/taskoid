@@ -58,11 +58,15 @@ describe('JobsPort Postgres outbox (ADR-0011)', () => {
     let runs = 0;
     let running = true;
     const errors: unknown[] = [];
+    let markStarted = () => {};
+    const started = new Promise<void>((resolve) => { markStarted = resolve; });
     const slow = async () => {
       runs++;
+      markStarted();
       await new Promise((resolve) => setTimeout(resolve, 2_000));
     };
     const held = drainJobs(holder, slow, 1, (error) => errors.push(error)).finally(() => { running = false; });
+    await started;
     let polls = 0;
     while (running) {
       polls += 1;
