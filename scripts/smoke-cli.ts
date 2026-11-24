@@ -51,8 +51,7 @@ const releaseSupervisorSignals = (): void => {
   process.off('SIGTERM', onSupervisorSignal);
 };
 
-// A detached step no longer receives the terminal's Ctrl-C, so the supervisor forwards it and keeps
-// the kill deadline; a second signal gives up on the grace period and exits at once.
+// A detached step no longer receives the terminal's Ctrl-C, so the supervisor must forward it.
 function onSupervisorSignal(signal: NodeJS.Signals): void {
   if (interruptedBy === undefined) {
     interruptedBy = signal;

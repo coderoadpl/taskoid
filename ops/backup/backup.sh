@@ -56,7 +56,8 @@ run_once() {
   mkdir -p -- "$backup_dir"
   work="$(mktemp -d "${work_root}/taskoid-backup.XXXXXX")"
   timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
-  artifact="${prefix}-${timestamp}.dump.gpg"
+  # The mktemp suffix keeps two runs started in the same second from sharing artifact, partial and sidecar paths.
+  artifact="${prefix}-${timestamp}-${work##*.}.dump.gpg"
   final="${backup_dir}/${artifact}"
   partial="${backup_dir}/.${artifact}.partial"
   sidecar_partial="${backup_dir}/.${artifact}.sha256.partial"

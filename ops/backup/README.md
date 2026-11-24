@@ -29,7 +29,7 @@ docker compose -f docker-compose.prod.yml --profile backup up -d
 docker compose -f docker-compose.prod.yml --profile backup logs backup
 ```
 
-The `backup` service (the stack's own `postgres:16` image, so `pg_dump` matches the server) takes one backup at start and then starts one every `BACKUP_INTERVAL_SECONDS` (default 3600), measured from the start of the previous run, so snapshots stay an interval apart whatever a dump takes; a run that outlasts the interval is followed by the next one a second later. Snapshots are therefore one interval apart (the RPO ≤ 1 h of NFR-9); the honest worst-case data loss is the interval plus the time one run needs to publish, so lower the interval if that margin matters for a large database. Each run is a separate `backup.sh once` process, so any failing step aborts that run. Each run streams `pg_dump --format=custom` into `gpg --symmetric --cipher-algo AES256`, writes `.taskoid-<UTC>.dump.gpg.partial`, decrypts it into the container's private tmpfs, reads the catalog with `pg_restore --list`, deletes the plaintext, writes the sidecar and renames it into place first and the artifact last, so a visible `.dump.gpg` always has its `.sha256`; a stop signal that arrives during the two renames, whether it reaches the script alone or its whole process group (a Ctrl-C or a timeout), is held until both are done, then the run exits without rotating. If any step fails the partial file is removed and nothing is published; the loop logs the failure and tries again on the next interval. A successful run also writes `.last-success` (UTC time) for monitoring.
+The `backup` service (the stack's own `postgres:16` image, so `pg_dump` matches the server) takes one backup at start and then starts one every `BACKUP_INTERVAL_SECONDS` (default 3600), measured from the start of the previous run, so snapshots stay an interval apart whatever a dump takes; a run that outlasts the interval is followed by the next one a second later. Snapshots are therefore one interval apart (the RPO ≤ 1 h of NFR-9); the honest worst-case data loss is the interval plus the time one run needs to publish, so lower the interval if that margin matters for a large database. Each run is a separate `backup.sh once` process, so any failing step aborts that run. Each run streams `pg_dump --format=custom` into `gpg --symmetric --cipher-algo AES256`, writes `.taskoid-<UTC>-<random>.dump.gpg.partial`, decrypts it into the container's private tmpfs, reads the catalog with `pg_restore --list`, deletes the plaintext, writes the sidecar and renames it into place first and the artifact last, so a visible `.dump.gpg` always has its `.sha256`; a stop signal that arrives during the two renames, whether it reaches the script alone or its whole process group (a Ctrl-C or a timeout), is held until both are done, then the run exits without rotating. If any step fails the partial file is removed and nothing is published; the loop logs the failure and tries again on the next interval. A successful run also writes `.last-success` (UTC time) for monitoring.
 
 Settings, all from `.env` (compose interpolation) except the bucket credentials:
 
@@ -75,7 +75,7 @@ Copy one `.dump.gpg` and its `.sha256` sidecar into a root-only directory, then 
 ```bash
 PASSPHRASE_FILE=secrets/backup-passphrase \
 RESTORE_CONFIRM=taskoid \
-./ops/backup/restore.sh /root/restore/taskoid-YYYYMMDDTHHMMSSZ.dump.gpg
+./ops/backup/restore.sh /root/restore/taskoid-YYYYMMDDTHHMMSSZ-XXXXXX.dump.gpg
 docker compose -f docker-compose.prod.yml up -d app
 curl --fail --silent --show-error http://127.0.0.1:46317/api/health/ready
 docker compose -f docker-compose.prod.yml --profile edge --profile backup up -d
@@ -256,7 +256,7 @@ Download one `.dump.gpg` object and its `.sha256` sidecar from offsite storage i
 ```bash
 PASSPHRASE_FILE=/root/taskoid-backup-passphrase \
 RESTORE_CONFIRM=taskoid \
-./restore.sh /root/restore/taskoid-YYYYMMDDTHHMMSSZ.dump.gpg
+./restore.sh /root/restore/taskoid-YYYYMMDDTHHMMSSZ-XXXXXX.dump.gpg
 ```
 
 The script defaults `COMPOSE_DIR` to the repository root and `COMPOSE_FILE` to `docker-compose.prod.yml`; override them only for an isolated Compose project. What it checks before and during the restore is listed under [Restore](#restore) above. Set `TMPDIR` to a root-only filesystem with enough free space for the decrypted dump when `/tmp` is too small.

@@ -144,7 +144,7 @@ describe('backup.sh', GPG_TESTS, () => {
     const result = runBackup();
     expect(result.status, result.stderr).toBe(0);
     const artifact = result.stdout.trim();
-    expect(artifact).toMatch(/\/taskoid-\d{8}T\d{6}Z\.dump\.gpg$/);
+    expect(artifact).toMatch(/\/taskoid-\d{8}T\d{6}Z-[A-Za-z0-9]{6}\.dump\.gpg$/);
     expect(statSync(artifact).mode & 0o777).toBe(0o600);
     expect(readFileSync(artifact).subarray(0, 5).toString()).not.toBe('PGDMP');
     const [digest, name] = readFileSync(`${artifact}.sha256`, 'utf8').trim().split(/\s+/);
@@ -153,6 +153,15 @@ describe('backup.sh', GPG_TESTS, () => {
     expect(readFileSync(box.log, 'utf8')).toMatch(/^pg_restore --list \S+\/verify\.dump$/m);
     expect(published().filter((file) => !file.startsWith('.'))).toHaveLength(2);
     expect(published().some((file) => file.endsWith('.partial'))).toBe(false);
+  });
+
+  it('gives two runs started in the same second distinct artifacts, so a failing run cannot touch another run\'s files', () => {
+    const first = runBackup();
+    const second = runBackup();
+    expect(first.status, first.stderr).toBe(0);
+    expect(second.status, second.stderr).toBe(0);
+    expect(first.stdout.trim()).not.toBe(second.stdout.trim());
+    expect(published().filter((file) => file.endsWith('.sha256'))).toHaveLength(2);
   });
 
   it('never passes the passphrase on a command line, in a child environment or in its output', () => {

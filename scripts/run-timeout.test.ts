@@ -110,7 +110,7 @@ describe('run when the supervisor is interrupted', { timeout: 20_000 }, () => {
 
   it('keeps the kill deadline for a step that ignores the forwarded signal, and starts no further bounded step', async () => {
     const plaintext = join(dir, 'restore.dump');
-    const script = 'trap "" INT TERM; : >"$1"; sleep 60 & echo "$!"; wait; wait';
+    const script = 'trap "" INT TERM; sleep 60 & echo "$!"; : >"$1"; wait; wait';
     const step = await startedStep(script, plaintext, 500);
     process.emit('SIGINT', 'SIGINT');
     const result = await step.result;
@@ -128,7 +128,7 @@ describe('run when the supervisor is interrupted', { timeout: 20_000 }, () => {
 
   it('kills every bounded group at once and re-raises on a second signal', async () => {
     const plaintext = join(dir, 'restore.dump');
-    const script = 'trap "" INT TERM; : >"$1"; sleep 60 & echo "$!"; wait; wait';
+    const script = 'trap "" INT TERM; sleep 60 & echo "$!"; : >"$1"; wait; wait';
     const step = await startedStep(script, plaintext, 60_000);
     process.emit('SIGINT', 'SIGINT');
     process.emit('SIGINT', 'SIGINT');
