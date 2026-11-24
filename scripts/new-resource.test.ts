@@ -144,7 +144,7 @@ describe('generateResource', () => {
     expect(checklist).toContain('actions.diaryEntries');
   });
 
-  it('ships the three authorization outcomes as REAL tests and the rest as visible it.todo entries', () => {
+  it('ships executable authorization, validation, pure-plan and dry-run tests', () => {
     const { files } = generateResource({
       name: 'memo',
       outDir: sandbox,
@@ -152,17 +152,21 @@ describe('generateResource', () => {
       dryRun: true,
     });
     const usecaseTest = files.find((file) => file.path.endsWith('memos.test.ts'))?.contents ?? '';
-    // The three default-deny outcomes ship as REAL tests (staff allowed, member
-    // per policy, tenant-less denied), never as it.todo stubs.
-    expect(usecaseTest).toContain('scopes listing to the tenant');
-    expect(usecaseTest).toContain('denies a tenant-less caller with forbidden');
-    expect(usecaseTest).toContain('allows a tenant member to read and write');
-    expect(usecaseTest).toContain("{ tenantCreationMode: 'open', identity: member }, firstPage, deps(repo)");
-    expect(usecaseTest).not.toContain('decide the member policy');
-    expect(usecaseTest).toContain('it.todo(');
-    expect(usecaseTest).toContain("rejects blank/oversized input with 'validation'");
-    expect(usecaseTest).toContain("never returns another tenant's rows");
-    expect(usecaseTest).not.toMatch(/^\s*\/\/ TODO:/m);
+    expect(usecaseTest).toContain("it.each(['owner', 'admin', null] as const)");
+    expect(usecaseTest).toContain('authorizes before validation, planning or repository access');
+    expect(usecaseTest).toContain('rejects invalid input without applying');
+    expect(usecaseTest).toContain('isolates list reads by tenant');
+    expect(usecaseTest).toContain('dry-run returns the plan without applying or consuming a key');
+    expect(usecaseTest).toContain('plans a pure ChangeSet');
+    expect(usecaseTest).not.toContain('it.todo(');
+    const usecase = files.find((file) => file.path.endsWith('/memos.ts'))?.contents ?? '';
+    expect(usecase).toContain('export const planMemo');
+    expect(usecase).toContain('executePlan(plan.value, request,');
+    expect(usecase).toContain('deps.memos.apply');
+    const repository = files.find((file) => file.path.endsWith('memos-repository.ts'))?.contents ?? '';
+    expect(repository).toContain('applyWrite(db, plan, sql');
+    expect(repository).toContain('INSERT INTO memos');
+    expect(repository).toContain('eligible');
   });
 
   it('routes the generated CLI add snippet through the parseArgs + zod funnel', () => {
@@ -179,8 +183,8 @@ describe('generateResource', () => {
 
   it('generates the v1 cursor contract through every list consumer', () => {
     const { checklist, files } = generateResource({ name: 'invoice', outDir: sandbox, repoRoot: sandbox, dryRun: true });
-    expect(checklist).toContain("invoices: { method: 'GET', path: '/api/v1/invoices' }");
-    expect(checklist).toContain("invoicesCreate: { method: 'POST', path: '/api/v1/invoices' }");
+    expect(checklist).toContain("invoices: { method: 'GET', path: '/api/v1/invoices',");
+    expect(checklist).toContain("invoicesCreate: { method: 'POST', path: '/api/v1/invoices',");
     expect(checklist).not.toContain("path: '/api/invoices'");
     expect(checklist).toContain('invoicesListQuerySchema = pageQuerySchema');
     expect(checklist).toContain('invoicesListOutputSchema = pageSchema(invoiceSchema)');
@@ -277,7 +281,7 @@ describe('generateResource', () => {
     });
     expect(checklist).toContain("from '#adapters/db/workspace-notes-repository.js'");
     expect(checklist).toContain("listWorkspaceNotes(ctxOf(c.get('identity')), page.data, deps)");
-    expect(checklist).toContain("addWorkspaceNote(ctxOf(c.get('identity')), parsed.data, deps)");
+    expect(checklist).toContain("addWorkspaceNote(ctxOf(c.get('identity')), parsed.data, deps, request.value)");
     expect(checklist).not.toContain('#server/');
     expect(checklist).toContain('getParentRoute: () => appLayoutRoute');
     expect(checklist).toContain('appLayoutRoute.addChildren([');

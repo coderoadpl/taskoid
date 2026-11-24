@@ -1,8 +1,9 @@
-import { and, asc, eq, gt, or } from 'drizzle-orm';
+import { and, asc, eq, gt, or, sql } from 'drizzle-orm';
 
 import { taskSchema, type PageKey } from '@taskoid/domain';
 import type { TaskRepository } from '#core/index.js';
 
+import { applyWrite } from './write-pipeline.js';
 import type { Db } from './client.js';
 import { tasks } from './schema.js';
 
@@ -28,7 +29,11 @@ export const createTaskRepository = (db: Db): TaskRepository => ({
       next: rows.length > page.limit && last !== undefined ? { createdAt: last.createdAt, id: last.id } : null,
     };
   },
-  create: async (task) => {
-    await db.insert(tasks).values({ ...task, createdAt: new Date(task.createdAt) });
-  },
+  apply: (plan) => applyWrite(db, plan, sql`
+    INSERT INTO tasks (id, tenant_id, title, created_by, created_at)
+    SELECT r.id::uuid, ${plan.tenantId}, r.title, r."createdBy", r."createdAt"::timestamptz
+    FROM jsonb_to_recordset(${JSON.stringify(plan.rows)}::jsonb)
+      AS r(id text, title text, "createdBy" text, "createdAt" text), eligible
+    RETURNING id
+  `),
 });

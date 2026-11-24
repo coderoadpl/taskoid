@@ -1,3 +1,4 @@
+import { taskWrite } from '#core/testing/write.js';
 import { and, count, eq, sql } from 'drizzle-orm';
 import { drizzle as drizzleNodePg } from 'drizzle-orm/node-postgres';
 import { migrate as migrateNodePg } from 'drizzle-orm/node-postgres/migrator';
@@ -277,9 +278,9 @@ describe('TaskRepository', () => {
     const first = { ...todoA1, id: '00000000-0000-4000-8000-0000000000a1', title: 'Alpha task first' };
     const second = { ...todoA2, id: '00000000-0000-4000-8000-0000000000a2', title: 'Alpha task second' };
     const other = { ...todoB1, id: '00000000-0000-4000-8000-0000000000b1', title: 'Beta task' };
-    await repo.create(second);
-    await repo.create(other);
-    await repo.create(first);
+    await repo.apply(taskWrite(second));
+    await repo.apply(taskWrite(other));
+    await repo.apply(taskWrite(first));
     const page = { after: null, limit: 50 };
     expect(await repo.listPageByTenant(tenantA.id, page)).toEqual({ items: [first, second], next: null });
     expect(await repo.listPageByTenant(tenantB.id, page)).toEqual({ items: [other], next: null });
@@ -299,7 +300,7 @@ describe('TaskRepository', () => {
     });
     const tied = '2026-03-01T00:00:00.000Z';
     const [early, a, b, c] = [row('dd', '2026-02-28T00:00:00.000Z'), row('aa', tied), row('bb', tied), row('cc', tied)];
-    for (const task of [c, a, early, b]) await repo.create(task);
+    for (const task of [c, a, early, b]) await repo.apply(taskWrite(task));
     const keyOf = (task: { createdAt: string; id: string }) => ({ createdAt: task.createdAt, id: task.id });
 
     const first = await repo.listPageByTenant(tenantId, { after: null, limit: 2 });
@@ -311,15 +312,15 @@ describe('TaskRepository', () => {
   });
 
   it('rejects creation without a parent tenant', async () => {
-    await expect(createTaskRepository(db).create({
+    await expect(createTaskRepository(db).apply(taskWrite({
       ...todoA1,
       id: '00000000-0000-4000-8000-00000000000f',
       tenantId: 'absent-tenant',
-    })).rejects.toThrow();
+    }))).rejects.toThrow();
   });
 
   it('stores ids as native uuid and timestamps as timestamptz', async () => {
-    await expect(createTaskRepository(db).create({ ...todoA1, id: 'not-a-uuid' })).rejects.toThrow();
+    await expect(createTaskRepository(db).apply(taskWrite({ ...todoA1, id: 'not-a-uuid' }))).rejects.toThrow();
     const client = new pg.Client({ connectionString: itestUrl });
     await client.connect();
     const columns = await client

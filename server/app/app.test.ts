@@ -1,3 +1,4 @@
+import { baseDeps } from './testing.js';
 import { readFileSync } from 'node:fs';
 
 import Ajv2020 from 'ajv/dist/2020.js';
@@ -8,8 +9,6 @@ import { InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-tr
 import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { createAuth } from '#adapters/auth/create-auth.js';
-import { createDb } from '#adapters/db/client.js';
 import {
   API_PATHS,
   buildOpenApiDocument,
@@ -41,100 +40,6 @@ import { APP_VERSION } from './version.js';
 import * as observability from './observability.js';
 
 afterEach(() => vi.restoreAllMocks());
-
-// A real Better Auth instance satisfies the AppDeps.auth field without a cast.
-// It is never exercised here: no test hits the auth handler route, and the
-// lazy pg pool behind it opens no connection.
-const auth = createAuth(
-  createDb('node-postgres', 'postgresql://user:pass@localhost:5432/taskoid_test'),
-  {
-    secret: 'test-secret-value-that-is-at-least-32-chars',
-    baseUrl: 'http://localhost',
-    baseDomain: 'localhost',
-    rateLimitEnabled: false,
-    trustedProxies: [],
-    trustedOrigins: [],
-    secureCookies: false,
-    email: { sendMail: async () => {} },
-  },
-);
-
-const baseDeps = (): AppDeps => ({
-  auth,
-  authPort: { getAuthenticatedUser: async () => null },
-  email: { sendMail: async () => {} },
-  googleEnabled: false,
-  tasks: { listPageByTenant: async () => ({ items: [], next: null }), create: async () => {} },
-  todos: {
-    listByTenant: async () => [],
-    create: async () => {},
-  },
-  cards: {
-    listByTenant: async () => [],
-    create: async () => {},
-    updatePositions: async () => {},
-  },
-  members: {
-    listByTenant: async () => [],
-    findByEmail: async () => null,
-    findByTenantAndId: async () => null,
-    create: async () => {},
-    update: async () => {},
-    deleteByTenantAndId: async () => 0,
-  },
-  staff: {
-    listByTenant: async () => [],
-    findGrant: async () => null,
-    grant: async () => {},
-    revokeLastOwnerSafe: async () => 0,
-  },
-  users: {
-    findByEmail: async () => null,
-  },
-  tenantDomains: {
-    findByDomain: async () => null,
-    listVerifiedDomains: async () => [],
-    listByTenant: async () => [],
-    findAnyByDomain: async () => null,
-    findByTenantAndDomain: async () => null,
-    add: async (input) => input,
-    setVerified: async () => null,
-    removeByTenantAndDomain: async () => 0,
-  },
-  domainTarget: { cname: null, ip: null },
-  domainPort: {
-    provision: async () => ({ requiredDnsRecords: [] }),
-    remove: async () => {},
-    check: async () => ({ resolved: true, detail: 'noop', requiredDnsRecords: [] }),
-  },
-  tenants: {
-    findById: async () => null,
-    findBySlug: async () => null,
-    createTenantWithOwner: async () => {
-      throw new Error('not implemented in fake');
-    },
-    deleteTenant: async () => {
-      throw new Error('not implemented in fake');
-    },
-  },
-  tenantAccess: {
-    listTenantsForStaff: async () => [],
-    findStaffGrant: async () => null,
-    findMember: async () => null,
-  },
-  health: { pingDatabase: async () => true },
-  backfills: {
-    loadCheckpoint: async () => null,
-    saveCheckpoint: async () => {},
-    normalizeMemberEmails: async () => ({ processed: 0, nextCursor: null, done: true }),
-  },
-  backfillSecret: null,
-  ids: { nextId: () => 'test-id' },
-  clock: { nowIso: () => '2026-07-15T00:00:00.000Z' },
-  baseDomain: 'localhost',
-  tenantCreationMode: 'open',
-  commitSha: 'test-sha',
-});
 
 const user: AuthenticatedUser = {
   userId: 'user-1',
@@ -511,13 +416,42 @@ describe('buildApp routes', () => {
     expect(response.headers.get('cache-control')).toBe('no-store');
   });
 
+  it('returns dry-run previews without apply and validates declared write metadata', async () => {
+    const deps = asStaff();
+    deps.ids = { nextId: () => '018f1234-5678-7000-8000-000000000001' };
+    const apply = vi.spyOn(deps.tasks, 'apply');
+    const app = buildApp(deps);
+    const request = { method: 'POST', headers: { [TENANT_HEADER]: 'acme', 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Preview' }) };
+    const preview = await app.request(API_PATHS.tasks + '?dryRun=true', request);
+    expect(await preview.json()).toMatchObject({ ok: true, data: { dryRun: true, result: { task: { title: 'Preview' } }, warnings: [] } });
+    const invalid = await app.request(API_PATHS.tasks, { ...request, headers: { ...request.headers, 'Taskoid-Source': 'invalid' } });
+    expect(invalid.status).toBe(400);
+    expect(apply).not.toHaveBeenCalled();
+    apply.mockResolvedValue({ ok: false, error: { code: 'idempotency_key_reused', message: 'Reused' } });
+    expect((await app.request(API_PATHS.tasks, request)).status).toBe(422);
+  });
+
+  it('validates audit cursors and returns the default empty page', async () => {
+    const app = buildApp(asStaff());
+    const headers = { [TENANT_HEADER]: 'acme' };
+    expect(await (await app.request(API_PATHS.audit, { headers })).json()).toEqual({ ok: true, data: { items: [], nextCursor: null } });
+    for (const query of ['?cursor=invalid', '?limit=0', '?cursor=seq_zzzzzzzzzzzzzzzzzzzzzzzzzz']) {
+      expect((await app.request(API_PATHS.audit + query, { headers })).status).toBe(400);
+    }
+    const deps = asStaff();
+    deps.tenantAccess.findStaffGrant = async () => null;
+    deps.tenantAccess.findMember = async () => ({ id: 'member', tenantId: acme.id, userId: user.userId, email: user.email, displayName: null, tags: [], marketingConsents: [], externalCustomerIds: [], createdAt: '2026-07-15T00:00:00.000Z', lastSeenAt: null });
+    const denied = await buildApp(deps).request(API_PATHS.audit, { headers });
+    expect(denied.status).toBe(403);
+  });
+
   it('creates and lists tasks through the registered tenant routes', async () => {
     const deps = asStaff();
     deps.ids = { nextId: () => '018f1234-5678-7000-8000-000000000001' };
     const rows: Task[] = [];
     const pages: PageRequest[] = [];
     deps.tasks = {
-      create: async (task) => { rows.push(task); },
+      apply: async (plan) => { rows.push(...plan.rows); return { ok: true, value: { response: plan.response, replayed: false } }; },
       listPageByTenant: async (tenantId, page) => {
         pages.push(page);
         return { items: rows.filter((task) => task.tenantId === tenantId), next: null };
@@ -547,7 +481,7 @@ describe('buildApp routes', () => {
     const key = { createdAt: '2026-07-15T00:00:00.000Z', id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01' };
     const pages: PageRequest[] = [];
     deps.tasks = {
-      create: async () => {},
+      apply: async (plan) => ({ ok: true, value: { response: plan.response, replayed: false } }),
       listPageByTenant: async (_tenantId, page) => {
         pages.push(page);
         return { items: [], next: page.after === null ? key : null };

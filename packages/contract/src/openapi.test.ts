@@ -24,6 +24,19 @@ const resolveReference = (document: unknown, ref: string): unknown => {
 };
 
 describe('OpenAPI 3.1 builder', () => {
+  it('declares v1 write headers dry-run replay metadata and retry problems', () => {
+    const operation = buildOpenApiDocument('1.2.3').paths['/api/v1/tasks']?.['post'];
+    expect(operation?.parameters).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'dryRun', in: 'query' }),
+      expect.objectContaining({ name: 'Idempotency-Key', in: 'header', schema: expect.objectContaining({ maxLength: 255 }) }),
+      expect.objectContaining({ name: 'Taskoid-Source', in: 'header' }),
+      expect.objectContaining({ name: 'Taskoid-Host', in: 'header' }),
+    ]));
+    expect(operation?.responses['200']?.headers).toHaveProperty('Idempotent-Replayed');
+    expect(operation?.responses).toHaveProperty('409');
+    expect(operation?.responses).toHaveProperty('422');
+    expect(buildOpenApiDocument('1.2.3').paths['/api/v1/audit']?.['get']?.operationId).toBe('audit');
+  });
   it('satisfies offline structural rules, resolves every ref and declares every path parameter', () => {
     const document = buildOpenApiDocument('1.2.3', {
       ...API_ROUTES,

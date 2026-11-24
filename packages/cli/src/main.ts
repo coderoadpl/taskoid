@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { hostname } from 'node:os';
 import { Command, CommanderError } from 'commander';
 import { z } from 'zod';
 
@@ -6,6 +8,7 @@ import type { AuthClientPort } from '@taskoid/client';
 import { collectPages, createApiClient, type ApiClient } from '@taskoid/client';
 import {
   PAGE_LIMIT_DEFAULT,
+  idempotencyKeySchema,
   PAGE_LIMIT_MAX,
   TENANT_HEADER,
   cardCreateInputSchema,
@@ -48,6 +51,7 @@ import { CLI_VERSION } from './version.js';
 
 const program = new Command('taskoid')
   .description('Reference client for the taskoid API — the agent feedback loop')
+  .option('--idempotency-key <key>', 'retry a v1 write with this key')
   .option('--json', 'machine-readable JSON output', false)
   .option('--api-url <url>', 'API base URL (overrides config)')
   .option('--tenant <slug>', 'tenant slug for this invocation (overrides config)')
@@ -101,6 +105,7 @@ const tenantSwitchArgsSchema = z.object({ slug: canonicalSlugSchema });
 // --api-url must be a URL, --tenant a slug, before any client is constructed.
 const globalOptionsSchema = z.object({
   json: z.boolean(),
+  idempotencyKey: idempotencyKeySchema.optional(),
   apiUrl: z.url('--api-url must be a valid URL').optional(),
   tenant: canonicalSlugSchema.optional(),
 });
@@ -146,9 +151,11 @@ const cliCtx = (): CliCtx => {
     ...(globals.tenant === undefined ? {} : { tenant: globals.tenant }),
   });
   const { apiUrl, origin, originSource, profile, tenant } = resolved;
+  const idempotencyKey = globals.idempotencyKey ?? randomUUID();
   const api = createApiClient({
     baseUrl: apiUrl,
     headers: () => ({
+      'Idempotency-Key': idempotencyKey, 'Taskoid-Source': 'cli', 'Taskoid-Host': hostname(),
       ...(profile.token ? { authorization: `Bearer ${profile.token}` } : {}),
       ...(tenant ? { [TENANT_HEADER]: tenant } : {}),
     }),
@@ -455,6 +462,15 @@ todo
     emit(await ctx.api.addTodo(input), ctx.json, (data) =>
       `added: ${data.todo.title} (${data.todo.id.slice(0, 8)})`,
     );
+  });
+
+program.command('audit').description('Workspace audit log')
+  .command('list').option('--cursor <cursor>').option('--limit <limit>', 'page size', '50')
+  .action(async (options: { cursor?: string; limit: string }) => {
+    const ctx = cliCtx();
+    const input = parseArgs(pageQueryInputSchema, options, ctx.json);
+    if (!input) return;
+    emit(await ctx.api.listAudit(input), ctx.json, (data) => data.items.map((event) => event.seq + ' ' + event.action + ' ' + event.entityId).join('\n'));
   });
 
 const task = program.command('task').description('Tasks in the active tenant');

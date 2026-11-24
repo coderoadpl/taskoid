@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import type { ErrorCode } from '@taskoid/domain';
 
+import { writeHeadersSchema } from './write.js';
 import { problemSchema } from './envelope.js';
 import { HTTP_STATUS_BY_ERROR_CODE } from './http-status.js';
 import { API_ROUTES, PUBLIC_API_ROUTES } from './routes.js';
@@ -22,7 +23,7 @@ interface Route {
 
 interface Parameter {
   name: string;
-  in: 'path' | 'query';
+  in: 'path' | 'query' | 'header';
   required: boolean;
   schema: Schema;
 }
@@ -31,22 +32,25 @@ interface Operation {
   operationId: string;
   parameters: Parameter[];
   requestBody?: { required: true; content: { 'application/json': { schema: Schema } } };
-  responses: Record<string, { description: string; content: Record<string, { schema: Schema }> }>;
+  responses: Record<string, { description: string; headers?: Record<string, { schema: Schema }>; content: Record<string, { schema: Schema }> }>;
 }
 
 const schemaRef = (name: string): Schema => ({ $ref: `#/components/schemas/${name}` });
 
-const responseSchema = (schema: z.ZodType): Schema => z.toJSONSchema(schema, {
-  override: ({ jsonSchema }) => {
-    if (jsonSchema.additionalProperties === false) delete jsonSchema.additionalProperties;
-  },
-});
+const responseSchema = (schema: z.ZodType, name: string): Schema => {
+  const converted = z.toJSONSchema(schema, {
+    override: ({ jsonSchema }) => {
+      if (jsonSchema.additionalProperties === false) delete jsonSchema.additionalProperties;
+    },
+  });
+  return z.record(z.string(), z.unknown()).parse(JSON.parse(JSON.stringify(converted).replaceAll('"$ref":"#/$defs/', '"$ref":"#/components/schemas/' + name + '/$defs/')));
+};
 
 export const buildOpenApiDocument = (
   version: string,
   registry: Readonly<Record<string, Route>> = { ...API_ROUTES, ...PUBLIC_API_ROUTES },
 ) => {
-  const schemas: Record<string, Schema> = { Problem: responseSchema(problemSchema) };
+  const schemas: Record<string, Schema> = { Problem: responseSchema(problemSchema, 'Problem') };
   const paths: Record<string, Record<string, Operation>> = {};
   for (const [name, route] of Object.entries(registry).sort(([a], [b]) => a.localeCompare(b, 'en'))) {
     if (!route.path.startsWith('/api/v1/')) continue;
@@ -61,14 +65,19 @@ export const buildOpenApiDocument = (
         parameters.push({ name: key, in: 'query', required: !value.safeParse(undefined).success, schema: z.toJSONSchema(value) });
       }
     }
+    if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(route.method)) {
+      for (const [key, value] of Object.entries(writeHeadersSchema.shape)) {
+        parameters.push({ name: key, in: 'header', required: false, schema: z.toJSONSchema(value) });
+      }
+    }
     schemas[`${name}Response`] = responseSchema(contract.response === 'raw'
       ? contract.output
-      : z.object({ ok: z.literal(true), data: contract.output }));
+      : z.object({ ok: z.literal(true), data: contract.output }), `${name}Response`);
     const operation: Operation = {
       operationId: name,
       parameters,
       responses: {
-        '200': { description: 'Success', content: { 'application/json': { schema: schemaRef(`${name}Response`) } } },
+        '200': { description: 'Success', ...(route.method === 'GET' ? {} : { headers: { 'Idempotent-Replayed': { schema: { type: 'string', enum: ['true'] } } } }), content: { 'application/json': { schema: schemaRef(`${name}Response`) } } },
       },
     };
     if (contract.input) {

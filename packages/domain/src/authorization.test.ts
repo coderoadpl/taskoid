@@ -62,6 +62,7 @@ const identityFor: Record<Principal, Identity> = {
 // diverge (grant/revoke are owner-only), and are the reason the split exists.
 const EXPECTED: Record<Capability, Record<Principal, boolean>> = {
   'todo:read': { owner: true, admin: true, member: true, visitor: false },
+  'audit:read': { owner: true, admin: true, member: false, visitor: false },
   'task:read': { owner: true, admin: true, member: true, visitor: false },
   'task:write': { owner: true, admin: true, member: true, visitor: false },
   'todo:write': { owner: true, admin: true, member: true, visitor: false },

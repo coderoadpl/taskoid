@@ -1,0 +1,95 @@
+import { createAuth } from '#adapters/auth/create-auth.js';
+import { createDb } from '#adapters/db/client.js';
+import type { AppDeps } from './composition.js';
+
+const auth = createAuth(
+  createDb('node-postgres', 'postgresql://user:pass@localhost:46354/taskoid_test'),
+  {
+    secret: 'test-secret-value-that-is-at-least-32-chars',
+    baseUrl: 'http://localhost',
+    baseDomain: 'localhost',
+    rateLimitEnabled: false,
+    trustedProxies: [],
+    trustedOrigins: [],
+    secureCookies: false,
+    email: { sendMail: async () => {} },
+  },
+);
+
+export const baseDeps = (): AppDeps => ({
+  auth,
+  authPort: { getAuthenticatedUser: async () => null },
+  email: { sendMail: async () => {} },
+  googleEnabled: false,
+  audit: { list: async () => [] },
+  tasks: { listPageByTenant: async () => ({ items: [], next: null }), apply: async (plan) => ({ ok: true, value: { response: plan.response, replayed: false } }) },
+  todos: {
+    listByTenant: async () => [],
+    create: async () => {},
+  },
+  cards: {
+    listByTenant: async () => [],
+    create: async () => {},
+    updatePositions: async () => {},
+  },
+  members: {
+    listByTenant: async () => [],
+    findByEmail: async () => null,
+    findByTenantAndId: async () => null,
+    create: async () => {},
+    update: async () => {},
+    deleteByTenantAndId: async () => 0,
+  },
+  staff: {
+    listByTenant: async () => [],
+    findGrant: async () => null,
+    grant: async () => {},
+    revokeLastOwnerSafe: async () => 0,
+  },
+  users: {
+    findByEmail: async () => null,
+  },
+  tenantDomains: {
+    findByDomain: async () => null,
+    listVerifiedDomains: async () => [],
+    listByTenant: async () => [],
+    findAnyByDomain: async () => null,
+    findByTenantAndDomain: async () => null,
+    add: async (input) => input,
+    setVerified: async () => null,
+    removeByTenantAndDomain: async () => 0,
+  },
+  domainTarget: { cname: null, ip: null },
+  domainPort: {
+    provision: async () => ({ requiredDnsRecords: [] }),
+    remove: async () => {},
+    check: async () => ({ resolved: true, detail: 'noop', requiredDnsRecords: [] }),
+  },
+  tenants: {
+    findById: async () => null,
+    findBySlug: async () => null,
+    createTenantWithOwner: async () => {
+      throw new Error('not implemented in fake');
+    },
+    deleteTenant: async () => {
+      throw new Error('not implemented in fake');
+    },
+  },
+  tenantAccess: {
+    listTenantsForStaff: async () => [],
+    findStaffGrant: async () => null,
+    findMember: async () => null,
+  },
+  health: { pingDatabase: async () => true },
+  backfills: {
+    loadCheckpoint: async () => null,
+    saveCheckpoint: async () => {},
+    normalizeMemberEmails: async () => ({ processed: 0, nextCursor: null, done: true }),
+  },
+  backfillSecret: null,
+  ids: { nextId: () => 'test-id' },
+  clock: { nowIso: () => '2026-07-15T00:00:00.000Z' },
+  baseDomain: 'localhost',
+  tenantCreationMode: 'open',
+  commitSha: 'test-sha',
+});

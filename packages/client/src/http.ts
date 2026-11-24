@@ -2,6 +2,7 @@ import { type z } from 'zod';
 
 import {
   API_ROUTES,
+  auditPageSchema,
   openApiDocumentSchema,
   authConfigOutputSchema,
   cardCreateOutputSchema,
@@ -74,7 +75,7 @@ declare const HTTP_METHOD_BRAND: unique symbol;
  * `Result` is assignable, yet a `'GET'`-tagged result is not assignable to a
  * `'POST'`-tagged one, so `defineQuery`/`defineMutation` can reject mismatches.
  */
-type Branded<T, M extends HttpMethod> = T & { readonly [HTTP_METHOD_BRAND]?: M };
+type Branded<T, M extends HttpMethod> = T & { readonly [HTTP_METHOD_BRAND]?: M; readonly idempotentReplayed?: boolean };
 export type ReadResult<T> = Branded<Result<T, AppError>, ReadMethod>;
 export type WriteResult<T> = Branded<Result<T, AppError>, WriteMethod>;
 
@@ -158,7 +159,7 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
   if (!data.success) {
     return err(localError(`Response data from ${path} does not match the contract`));
   }
-  return ok(data.data);
+  return { ...ok(data.data), ...(response.headers.get('Idempotent-Replayed') === 'true' ? { idempotentReplayed: true } : {}) };
 };
 
 /** The single typed gateway to the API. No client ever hand-writes HTTP. */
@@ -190,6 +191,8 @@ export const createApiClient = (options: ApiClientOptions) => ({
     request(options, API_ROUTES.todos.method, API_ROUTES.todos.path, todoListOutputSchema, undefined, signal),
   addTodo: (input: NewTodo, signal?: AbortSignal) =>
     request(options, API_ROUTES.todosCreate.method, API_ROUTES.todosCreate.path, todoCreateOutputSchema, input, signal),
+  listAudit: (query: PageQuery = {}, signal?: AbortSignal) =>
+    request(options, API_ROUTES.audit.method, API_ROUTES.audit.path + pageQueryString(query), auditPageSchema, undefined, signal),
   listTasks: (query: PageQuery = {}, signal?: AbortSignal) =>
     request(
       options,

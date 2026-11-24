@@ -5,9 +5,16 @@ import type { BoardId, Card, Member, Membership, Page, PageRequest, StaffMember,
  * The core never knows which database, auth provider or platform sits behind them.
  */
 
+import type { AppliedWrite, PlannedWrite } from './write.js';
+import type { AppError, AuditEvent, Result } from '@taskoid/domain';
+
+export interface AuditRepository {
+  list(tenantId: string, after: string, limit: number): Promise<AuditEvent[]>;
+}
+
 export interface TaskRepository {
   listPageByTenant(tenantId: string, page: PageRequest): Promise<Page<Task>>;
-  create(task: Task): Promise<void>;
+  apply(changeSet: PlannedWrite<Task>): Promise<Result<AppliedWrite, AppError>>;
 }
 
 export interface TodoRepository {
@@ -153,6 +160,7 @@ export interface UserDirectory {
 
 /** Established authenticated session, before tenant resolution. */
 export interface AuthenticatedUser {
+  sessionId?: string;
   userId: string;
   email: string;
   name: string;

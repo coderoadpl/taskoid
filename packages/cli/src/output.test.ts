@@ -16,6 +16,11 @@ describe('emit', () => {
   });
 
   describe('--json mode', () => {
+    it('preserves the idempotent replay flag in machine-readable output', () => {
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      emit({ ...ok({ task: { id: 'task' } }), idempotentReplayed: true }, true, () => '');
+      expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toEqual({ ok: true, data: { task: { id: 'task' } }, idempotentReplayed: true });
+    });
     it('prints exactly one JSON envelope wrapping the value on success', () => {
       const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
       const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);

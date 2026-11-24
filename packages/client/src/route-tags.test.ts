@@ -18,6 +18,7 @@ const clientMethods = {
   todos: 'listTodos',
   todosCreate: 'addTodo',
   tasks: 'listTasks',
+  audit: 'listAudit',
   tasksCreate: 'addTask',
   cards: 'listCards',
   cardsCreate: 'addCard',

@@ -217,19 +217,26 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
            ${n.singularCamel}: ${n.singularCamel}Schema,
          });
    2c. anchor:  todosCreate: { method: 'POST', path: '/api/todos' },
-       add:     ${n.pluralCamel}: { method: 'GET', path: '/api/v1/${n.pluralKebab}' },
-                ${n.pluralCamel}Create: { method: 'POST', path: '/api/v1/${n.pluralKebab}' },
+       add:     ${n.pluralCamel}: { method: 'GET', path: '/api/v1/${n.pluralKebab}',
+                  contract: { output: ${n.pluralCamel}ListOutputSchema, query: pageQueryInputSchema, response: 'envelope',
+                    errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal'] } },
+                ${n.pluralCamel}Create: { method: 'POST', path: '/api/v1/${n.pluralKebab}',
+                  contract: { input: ${n.singularCamel}CreateInputSchema, output: z.union([${n.singularCamel}CreateOutputSchema, dryRunSchema(${n.singularCamel}CreateOutputSchema)]),
+                    query: writeQuerySchema, response: 'envelope',
+                    errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused', 'conflict'] } },
+       Reuse dryRunSchema/writeQuerySchema and pageQueryInputSchema. Register this write's
+       input in the registry replay corpus and run pnpm run openapi:generate.
    2d. anchor:  todos: API_ROUTES.todos.path,      (the API_PATHS block)
        add:     ${n.pluralCamel}: API_ROUTES.${n.pluralCamel}.path,
 
 3. PORT — server/core/ports.ts
    3a. anchor:  from '@taskoid/domain';      (the existing type import)
-       add ${n.singularPascal} to the imported types (Page and PageRequest are already imported).
+       add ${n.singularPascal} to the imported types (Page, PageRequest, AppError and Result are already imported; PlannedWrite and AppliedWrite come from ./write.js).
    3b. anchor:  export interface TodoRepository {
        add above/below it:
          export interface ${n.singularPascal}Repository {
            listPageByTenant(tenantId: string, page: PageRequest): Promise<Page<${n.singularPascal}>>;
-           create(${n.singularCamel}: ${n.singularPascal}): Promise<void>;
+           apply(changeSet: PlannedWrite<${n.singularPascal}>): Promise<Result<AppliedWrite, AppError>>;
          }
 
 4. USE-CASE INDEX — server/core/index.ts
@@ -253,8 +260,9 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
        FR-8; an owner-only aggregate would grant just ['owner'].)
    (The use-case + its test skeleton are already generated. The three authorization
     outcomes — staff allowed, member per policy, tenant-less denied — ship as REAL
-    tests (RED until wired); turn the remaining it.todo(...) cases in
-    server/core/usecases/${n.pluralKebab}.test.ts into real tests before wiring the UI.)
+    tests (RED until wired), alongside pure-plan, dry-run and validation tests in
+    server/core/usecases/${n.pluralKebab}.test.ts. Add resource-specific invariants
+    before wiring the UI.)
 
 5. ADAPTER SCHEMA — server/adapters/db/app-schema.ts
    anchor:  export const todos = pgTable(
@@ -305,9 +313,9 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
        add:
          app.get(API_PATHS.${n.pluralCamel}, async (c) => {
            const page = ${n.pluralCamel}ListQuerySchema.safeParse({ cursor: c.req.query('cursor'), limit: c.req.query('limit') });
-           if (!page.success) return respond(err(validation('Invalid page query', page.error.flatten())));
+           if (!page.success) return respond(c.req, err(validation('Invalid page query', page.error.flatten())));
            const result = await list${n.pluralPascal}(ctxOf(c.get('identity')), page.data, deps);
-           return respond(result.ok
+           return respond(c.req, result.ok
              ? ok({ items: result.value.items, nextCursor: result.value.next === null ? null : encodeCursor(result.value.next) })
              : result);
          });
@@ -316,10 +324,17 @@ Work top to bottom — this is the 12-step chain from demo/CLAUDE.md:
            const body: unknown = await c.req.json().catch(() => null);
            const parsed = ${n.singularCamel}CreateInputSchema.safeParse(body);
            if (!parsed.success) {
-             return respond(err(validation('Invalid ${n.singularKebab} payload', parsed.error.flatten())));
+             return respond(c.req, err(validation('Invalid ${n.singularKebab} payload', parsed.error.flatten())));
            }
-           const result = await add${n.singularPascal}(ctxOf(c.get('identity')), parsed.data, deps);
-           return respond(result.ok ? ok({ ${n.singularCamel}: result.value }) : result);
+           const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId') }, requestContext(c.req).requestId);
+           if (!request.ok) return respond(c.req, request);
+           const result = await add${n.singularPascal}(ctxOf(c.get('identity')), parsed.data, deps, request.value);
+           if (!result.ok) return respond(c.req, result);
+           if ('dryRun' in result.value) return respond(c.req, ok(result.value));
+           const { response, replayed } = result.value;
+           return new Response(response.body, { status: response.status, headers: {
+             ...response.headers, ...(replayed ? { 'Idempotent-Replayed': 'true' } : {}),
+           } });
          });
 
 8. CLIENT — packages/client/src/http.ts

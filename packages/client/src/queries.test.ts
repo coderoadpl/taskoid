@@ -76,6 +76,7 @@ const member = {
 };
 
 const happyApi: ApiClient = {
+  listAudit: async () => ok({ items: [], nextCursor: null }),
   openapi: async () => ok(buildOpenApiDocument('0.1.0')),
   health: async () => ok({ status: 'ok', version: '0.1.0', sha: 'test-sha', database: 'up' }),
   healthLive: async () => ok({ status: 'ok', version: '0.1.0', sha: 'test-sha' }),
@@ -119,6 +120,7 @@ const happyApi: ApiClient = {
 const clientError = (error: AppError) => err({ ...error, ...toProblem(error, { instance: '/api/test', requestId: 'test-request' }) });
 
 const sadApi: ApiClient = {
+  listAudit: async () => clientError(internal('boom')),
   openapi: async () => clientError(internal('boom')),
   health: async () => clientError(internal('boom')),
   healthLive: async () => clientError(internal('boom')),

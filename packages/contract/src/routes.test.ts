@@ -5,7 +5,7 @@ import {
   API_ROUTES,
   tasksListOutputSchema,
   taskCreateInputSchema,
-  taskCreateOutputSchema,
+  taskWriteOutputSchema,
   domainAddOutputSchema,
   domainCheckOutputSchema,
   healthLiveOutputSchema,
@@ -24,6 +24,7 @@ import {
   todoListOutputSchema,
 } from './routes.js';
 
+import { writeQuerySchema } from './write.js';
 import { pageQueryInputSchema } from './pagination.js';
 
 const exampleMember = {
@@ -69,8 +70,8 @@ describe('Taskoid v1 routes (ADR-0009)', () => {
       errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal'],
     } });
     expect(API_ROUTES.tasksCreate).toEqual({ method: 'POST', path: '/api/v1/tasks', contract: {
-      input: taskCreateInputSchema, output: taskCreateOutputSchema, response: 'envelope',
-      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal'],
+      input: taskCreateInputSchema, output: taskWriteOutputSchema, query: writeQuerySchema, response: 'envelope',
+      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused', 'conflict'],
     } });
     expect(API_PATHS.tasks).toBe('/api/v1/tasks');
   });

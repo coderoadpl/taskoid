@@ -13,6 +13,8 @@ import { describe, expect, it } from 'vitest';
 
 const demoRoot = join(import.meta.dirname, '..');
 const architecture = readFileSync(join(demoRoot, 'docs', 'foundation', 'architecture.md'), 'utf8');
+const writePortSource = readFileSync(join(demoRoot, 'server', 'core', 'write.ts'), 'utf8');
+const pipelineSource = readFileSync(join(demoRoot, 'server', 'adapters', 'db', 'write-pipeline.ts'), 'utf8');
 const portsSource = readFileSync(join(demoRoot, 'server', 'core', 'ports.ts'), 'utf8');
 
 const mustAtomicEntries = (): { interfaceName: string; method: string }[] => {
@@ -45,6 +47,21 @@ const methodBodyOf = (interfaceName: string): string => {
 
 describe('MUST-ATOMIC list maps to single-method port operations', () => {
   const entries = mustAtomicEntries();
+
+  it('TaskRepository.apply binds domain rows audit and completed receipts to one execute', () => {
+    const body = methodBodyOf('TaskRepository');
+    expect(body).toContain('apply(changeSet: PlannedWrite<Task>)');
+    expect(body).not.toMatch(/\bcreate\(/);
+    expect(writePortSource).toContain('rows: T[]');
+    expect(writePortSource).toContain('audit: AuditEntry[]');
+    expect(writePortSource).toContain('response: StoredResponse');
+    expect(pipelineSource.match(/db\.execute\(/g)).toHaveLength(1);
+    for (const table of ['idempotency_records', 'audit_counters', 'audit_events']) {
+      expect(pipelineSource).toContain('INSERT INTO ' + table);
+    }
+    expect(pipelineSource).not.toContain('db.transaction(');
+    expect(pipelineSource).toContain('domainWrite');
+  });
 
   it('lists at least the tenant-with-owner and last-owner-safe-revoke operations', () => {
     const methods = entries.map((entry) => `${entry.interfaceName}.${entry.method}`);

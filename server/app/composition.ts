@@ -1,6 +1,7 @@
 import { createUuidV7Generator } from '#adapters/db/uuid-v7.js';
 
 import { createDb } from '#adapters/db/client.js';
+import { createAuditRepository } from '#adapters/db/audit-repository.js';
 import { createTaskRepository } from '#adapters/db/tasks-repository.js';
 import { createCardRepository } from '#adapters/db/cards-repository.js';
 import { createMemberRepository } from '#adapters/db/members-repository.js';
@@ -21,6 +22,7 @@ import { createNoopDomainPort } from '#adapters/domain-provisioning/noop.js';
 import { createVercelDomainPort } from '#adapters/domain-provisioning/vercel.js';
 import type {
   AuthPort,
+  AuditRepository,
   BackfillPort,
   CardRepository,
   Clock,
@@ -46,6 +48,7 @@ export interface AppDeps {
   authPort: AuthPort;
   todos: TodoRepository;
   tasks: TaskRepository;
+  audit: AuditRepository;
   cards: CardRepository;
   members: MemberRepository;
   staff: StaffRepository;
@@ -202,6 +205,7 @@ export const createDeps = (env: Env): AppDeps => {
     authPort: createAuthPort(auth),
     todos: createTodoRepository(db),
     tasks: createTaskRepository(db),
+    audit: createAuditRepository(db),
     cards: createCardRepository(db),
     members: createMemberRepository(db),
     staff: createStaffRepository(db),

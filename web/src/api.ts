@@ -63,7 +63,7 @@ const traceparent = (): string | undefined => {
 };
 
 /** Same-origin: the SPA is always served from the tenant's own domain. */
-const apiClient = createApiClient({ baseUrl: '', traceparent });
+const apiClient = createApiClient({ baseUrl: '', traceparent, headers: () => ({ 'Taskoid-Source': 'web' }) });
 const authClient = createBetterAuthClientAdapter('');
 
 /**
