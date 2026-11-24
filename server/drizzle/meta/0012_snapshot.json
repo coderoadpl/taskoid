@@ -2056,7 +2056,8 @@
           "isUnique": true,
           "concurrently": false,
           "method": "btree",
-          "with": {}
+          "with": {},
+          "where": "\"projects\".\"deleted_at\" IS NULL"
         },
         "projects_live_inbox_uidx": {
           "name": "projects_live_inbox_uidx",

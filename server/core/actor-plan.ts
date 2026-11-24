@@ -1,5 +1,5 @@
 import type { Actor } from '@taskoid/domain';
-import { encodePublicId } from '@taskoid/domain';
+import { encodePublicId, truncateName } from '@taskoid/domain';
 import type { IdGenerator } from './ports.js';
 import type { PlannedWrite } from './write.js';
 
@@ -7,7 +7,7 @@ export const planHumanActor = (
   tenantId: string, user: { userId: string; name: string }, ids: IdGenerator,
 ): PlannedWrite<Actor> => {
   const actor: Actor = {
-    id: ids.nextId(), tenantId, kind: 'human', displayName: (user.name.trim() || user.userId).slice(0, 120),
+    id: ids.nextId(), tenantId, kind: 'human', displayName: truncateName(user.name.trim() || user.userId),
     userId: user.userId, agentKind: null, hostLabel: null, color: 'gray', disabledAt: null,
   };
   return { tenantId, result: actor, rows: [actor], audit: [{

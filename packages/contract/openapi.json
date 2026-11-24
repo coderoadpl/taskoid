@@ -887,7 +887,8 @@
                     "actorId": {
                       "anyOf": [
                         {
-                          "type": "string"
+                          "type": "string",
+                          "pattern": "^act_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
                         },
                         {
                           "type": "null"
@@ -1162,9 +1163,7 @@
                 "type": "object",
                 "properties": {
                   "name": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 120
+                    "type": "string"
                   },
                   "timezone": {
                     "type": "string",
@@ -1620,9 +1619,7 @@
             "type": "object",
             "properties": {
               "name": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 120
+                "type": "string"
               },
               "timezone": {
                 "type": "string",
@@ -1684,9 +1681,7 @@
                 "type": "object",
                 "properties": {
                   "name": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 120
+                    "type": "string"
                   },
                   "timezone": {
                     "type": "string",
@@ -1739,9 +1734,7 @@
                     "type": "object",
                     "properties": {
                       "name": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 120
+                        "type": "string"
                       },
                       "timezone": {
                         "type": "string",
@@ -1904,9 +1897,7 @@
         "type": "object",
         "properties": {
           "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 120
+            "type": "string"
           },
           "timezone": {
             "type": "string",
@@ -1926,7 +1917,8 @@
             ]
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "minProperties": 1
       }
     }
   }

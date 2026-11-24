@@ -170,11 +170,12 @@ await db.insert(todos).values(
 await db.execute(sql`
   WITH inboxes AS (
     INSERT INTO projects (id, tenant_id, key, name, is_inbox)
-    SELECT taskoid_uuid_v7(), id, 'INB', 'Inbox', true FROM tenants ON CONFLICT DO NOTHING RETURNING id
+    SELECT taskoid_uuid_v7(), id, 'INB', 'Inbox', true FROM tenants WHERE id IN ('tenant-acme', 'tenant-globex') ON CONFLICT DO NOTHING RETURNING id
   )
   INSERT INTO actors (id, tenant_id, kind, display_name, user_id)
   SELECT taskoid_uuid_v7(), a.tenant_id, 'human', left(coalesce(nullif(u.name, ''), a.user_id), 120), a.user_id
-  FROM tenant_admins a LEFT JOIN "user" u ON u.id = a.user_id ON CONFLICT DO NOTHING
+  FROM tenant_admins a LEFT JOIN "user" u ON u.id = a.user_id
+  WHERE a.tenant_id IN ('tenant-acme', 'tenant-globex') AND a.user_id = ${demoUser.id} ON CONFLICT DO NOTHING
 `);
 
 console.log('Seed applied:');

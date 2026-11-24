@@ -1,4 +1,4 @@
-import { normalizeSlug, encodePublicId, ok, type Actor, type Inbox, type Workspace } from '@taskoid/domain';
+import { normalizeSlug, truncateName, encodePublicId, ok, type Actor, type Inbox, type Workspace } from '@taskoid/domain';
 import type { Clock, IdGenerator, WorkspaceRepository, ProvisionRow, PlannedProvision } from '../ports.js';
 import type { ChangeSet, WriteRequest } from '../write.js';
 
@@ -12,11 +12,11 @@ export const planWorkspaceProvision = (
   const displayName = user.name.trim() || user.email.split('@')[0] || 'Workspace';
   const base = normalizeSlug(displayName).slice(0, 24).replace(/-+$/, '') || 'workspace';
   const workspace: Workspace = {
-    id, tenantId, slug: existing?.tenant.slug ?? `${base}-${id.replaceAll('-', '')}`, name: (existing?.tenant.name ?? displayName).slice(0, 120),
+    id, tenantId, slug: existing?.tenant.slug ?? `${base}-${id.replaceAll('-', '')}`, name: existing?.tenant.name ?? truncateName(displayName),
     timezone: 'UTC', weekStart: 1, locale: 'en', createdAt: existing?.tenant.createdAt ?? deps.clock.nowIso(),
   };
   const actor: Actor = {
-    id: deps.ids.nextId(), tenantId, kind: 'human', displayName: displayName.slice(0, 120),
+    id: deps.ids.nextId(), tenantId, kind: 'human', displayName: truncateName(displayName),
     userId: user.id, agentKind: null, hostLabel: null, color: 'gray', disabledAt: null,
   };
   const inbox: Inbox = { id: deps.ids.nextId(), tenantId, key: 'INB', name: 'Inbox' };

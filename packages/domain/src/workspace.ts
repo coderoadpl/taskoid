@@ -6,24 +6,27 @@ export const timezoneSchema = z.string().min(1).max(100).refine((timezone) => {
   catch { return false; }
 }, 'Invalid IANA timezone');
 
+export const truncateName = (value: string): string => Array.from(value).slice(0, 120).join('');
+const nameSchema = z.string().min(1).refine((value) => Array.from(value).length <= 120, 'Name must be at most 120 characters').meta({ maxLength: 120 });
+
 export const workspaceSettingsSchema = z.object({
-  name: z.string().trim().min(1).max(120),
+  name: z.string().trim().pipe(nameSchema),
   timezone: timezoneSchema,
   weekStart: z.number().int().min(1).max(7),
   locale: z.enum(['pl', 'en']),
 });
 export const workspaceSchema = workspaceSettingsSchema.extend({
-  id: z.uuid(), tenantId: z.string(), slug: z.string(), createdAt: z.iso.datetime(),
+  name: z.string(), id: z.uuid(), tenantId: z.string(), slug: z.string(), createdAt: z.iso.datetime(),
 });
 export const workspaceUpdateSchema = workspaceSettingsSchema.partial().strict().refine(
   (value) => Object.values(value).some((field) => field !== undefined), 'Supply at least one setting',
-);
+).meta({ minProperties: 1 });
 export type Workspace = z.infer<typeof workspaceSchema>;
 export type WorkspaceUpdate = z.infer<typeof workspaceUpdateSchema>;
 
 export const actorSchema = z.object({
   id: z.uuid(), tenantId: z.string(), kind: z.enum(['human', 'agent']),
-  displayName: z.string().min(1).max(120), userId: z.string().nullable(),
+  displayName: nameSchema, userId: z.string().nullable(),
   agentKind: z.enum(['claude-code', 't3-code', 'codex', 'other']).nullable(),
   hostLabel: z.string().nullable(), color: z.string(), disabledAt: z.iso.datetime().nullable(),
 });

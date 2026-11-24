@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { cpSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,8 +9,9 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { API_ROUTES, currentMeSchema, envelopeSchema, workspaceWireSchema } from '@taskoid/contract';
+import { API_ROUTES, auditPageSchema, currentMeSchema, envelopeSchema, workspaceWireSchema } from '@taskoid/contract';
 import { createAuth, createAuthPort } from '#adapters/auth/create-auth.js';
+import { createAuditRepository } from '#adapters/db/audit-repository.js';
 import { createWorkspaceRepository } from '#adapters/db/workspace-repository.js';
 import { createUuidV7Generator } from '#adapters/db/uuid-v7.js';
 import { createTenantAccessReader, createTenantDomainRepository, createTenantRepository } from '#adapters/db/repositories.js';
@@ -26,6 +29,7 @@ const db = drizzle(pool, { schema });
 const deps = baseDeps();
 deps.workspaces = createWorkspaceRepository(db, createUuidV7Generator());
 deps.ids = createUuidV7Generator();
+deps.audit = createAuditRepository(db);
 deps.clock = { nowIso: () => new Date().toISOString() };
 deps.tenants = createTenantRepository(db, deps.ids);
 deps.tenantAccess = createTenantAccessReader(db);
@@ -57,6 +61,7 @@ beforeAll(async () => {
     writeFileSync(journalPath, JSON.stringify({ ...journal, entries: journal.entries.filter((entry) => entry.idx < 12) }));
     await migrate(drizzle(pool), { migrationsFolder: folder });
     await pool.query("INSERT INTO tenants(id,slug,name,created_at) VALUES('legacy','legacy','Legacy','2026-01-01T00:00:00.000Z')");
+    await pool.query('INSERT INTO "user"(id,name,email,email_verified,created_at,updated_at) VALUES($1,$2,$3,true,now(),now())', ['legacy-user', '😀'.repeat(61), 'legacy@example.test']);
     await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES('legacy-grant','legacy','legacy-user','owner')");
     await migrate(drizzle(pool), { migrationsFolder: 'server/drizzle' });
   } finally { rmSync(folder, { recursive: true, force: true }); }
@@ -83,10 +88,66 @@ const counts = async (tenantId: string) => (await pool.query(`SELECT
   (SELECT count(*)::int FROM audit_events WHERE tenant_id = $1) AS audit`, [tenantId])).rows;
 
 describe('US-007 personal workspace', () => {
+  it('repeated seed never backfills non-demo tenants or grants', async () => {
+    await pool.query("INSERT INTO tenants(id,slug,name,created_at) VALUES('non-demo','non-demo','Non demo',$1)", [new Date().toISOString()]);
+    await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES('non-demo-grant','non-demo','legacy-user','admin')");
+    const before = await counts('non-demo');
+    for (let run = 0; run < 2; run++) {
+      await promisify(execFile)('pnpm', ['run', 'db:seed'], { env: { ...process.env, DATABASE_URL: url.toString(), DB_DRIVER: 'node-postgres', BETTER_AUTH_SECRET: 'workspace-integration-secret-at-least-32-characters' } });
+      expect(await counts('non-demo')).toEqual(before);
+    }
+  });
+
+  it('new Unicode boundary names survive bootstrap and jsonb audit', async () => {
+    for (const name of ['a'.repeat(119) + '😀', '😀'.repeat(61)]) {
+      const user = { id: randomUUID(), name, email: randomUUID() + '@example.test' };
+      expect((await provisionWorkspace(user, deps)).ok).toBe(true);
+      expect((await deps.workspaces.find('personal-' + user.id))?.name).toBe(name);
+      expect((await deps.workspaces.findActor('personal-' + user.id, user.id))?.displayName).toBe(name);
+      const events = await pool.query('SELECT changes FROM audit_events WHERE tenant_id=$1 ORDER BY seq', ['personal-' + user.id]);
+      expect(events.rows[0]?.changes).toEqual([{ field: 'name', before: null, after: name }]);
+    }
+  });
+
+  it('legacy long and whitespace names survive reads and unrelated PATCH unchanged', async () => {
+    const { workspace, headers } = await setup();
+    for (const name of ['x'.repeat(200), '  Legacy  ']) {
+      await pool.query('UPDATE tenants SET name=$1 WHERE id=$2', [name, workspace.tenantId]);
+      const read = await app.request(API_ROUTES.currentMe.path, { headers });
+      expect(await read.json()).toMatchObject({ ok: true, data: { workspace: { name } } });
+      const patch = await app.request(API_ROUTES.workspace.path, { method: 'PATCH', headers, body: '{"locale":"pl"}' });
+      expect(patch.status).toBe(200);
+      expect(await patch.json()).toMatchObject({ ok: true, data: { name, locale: 'pl' } });
+      expect((await deps.workspaces.find(workspace.tenantId))?.name).toBe(name);
+    }
+  });
+
+  it('legacy tenant INSERT commits with one Inbox and live project keys can be reused after soft delete', async () => {
+    const id = randomUUID();
+    await pool.query('INSERT INTO tenants(id,slug,name,created_at) VALUES($1,$1,$1,$2)', [id, new Date().toISOString()]);
+    expect(await deps.workspaces.findInbox(id)).toMatchObject({ key: 'INB' });
+    const project = randomUUID();
+    await pool.query("INSERT INTO projects(id,tenant_id,key,name) VALUES($1,$2,'OPS','Operations')", [project, id]);
+    await expect(pool.query("INSERT INTO projects(id,tenant_id,key,name) VALUES($1,$2,'OPS','Duplicate')", [randomUUID(), id])).rejects.toThrow();
+    await pool.query('UPDATE projects SET deleted_at=now() WHERE id=$1', [project]);
+    await pool.query("INSERT INTO projects(id,tenant_id,key,name) VALUES($1,$2,'OPS','Replacement')", [randomUUID(), id]);
+    expect((await pool.query("SELECT count(*)::int AS n FROM projects WHERE tenant_id=$1 AND key='OPS' AND deleted_at IS NULL", [id])).rows).toEqual([{ n: 1 }]);
+  });
+
+  it('workspace audit actorId equals the public actor id returned by me', async () => {
+    const { headers } = await setup();
+    const me = envelopeSchema(currentMeSchema).parse(await (await app.request(API_ROUTES.currentMe.path, { headers })).json());
+    if (!me.ok) throw new Error('Missing me');
+    expect((await app.request(API_ROUTES.workspace.path, { method: 'PATCH', headers, body: '{"locale":"pl"}' })).status).toBe(200);
+    const audit = envelopeSchema(auditPageSchema).parse(await (await app.request(API_ROUTES.audit.path, { headers })).json());
+    if (!audit.ok) throw new Error('Missing audit');
+    expect(audit.data.items.find((event) => event.action === 'workspace.update')?.actorId).toBe(me.data.actor.id);
+  });
+
   it('expand-only migration backfills legacy workspace settings, Inbox and every staff actor', async () => {
     expect(await deps.workspaces.find('legacy')).toMatchObject({ tenantId: 'legacy', slug: 'legacy', timezone: 'UTC', weekStart: 1, locale: 'en', createdAt: '2026-01-01T00:00:00.000Z' });
     expect(await deps.workspaces.findInbox('legacy')).toMatchObject({ tenantId: 'legacy', key: 'INB' });
-    expect(await deps.workspaces.findActor('legacy', 'legacy-user')).toMatchObject({ kind: 'human', userId: 'legacy-user' });
+    expect(await deps.workspaces.findActor('legacy', 'legacy-user')).toMatchObject({ kind: 'human', userId: 'legacy-user', displayName: '😀'.repeat(61) });
     expect(await counts('legacy')).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 0 }]);
   });
 
@@ -162,7 +223,7 @@ describe('US-007 personal workspace', () => {
     const second = await deps.workspaces.resolveHumanActor('late', { userId: account.user.id, name: 'Late Member' });
     expect(first).toEqual(second);
     expect(first.ok && first.value.kind).toBe('human');
-    expect(await counts('late')).toEqual([{ workspaces: 1, owners: 0, inboxes: 0, actors: 1, audit: 1 }]);
+    expect(await counts('late')).toEqual([{ workspaces: 1, owners: 0, inboxes: 1, actors: 1, audit: 1 }]);
     const events = await pool.query('SELECT actor_id, actor_user_id, action FROM audit_events WHERE tenant_id=$1', ['late']);
     expect(events.rows).toEqual([{ actor_id: first.ok ? first.value.id : null, actor_user_id: account.user.id, action: 'actor.create' }]);
   });

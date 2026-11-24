@@ -240,6 +240,12 @@ a divergence but a fork of the architecture; it needs an owner decision.
   to compile the generated public-id contract with a registered prefix and clean
   it up alongside the other generated files; its minimum file count rises to seven.
 
+- **Personal workspace (D8/D16, US-007).** `scripts/smoke-cli.ts` sprawdza
+  publiczne identyfikatory w `me`, zapis i odczyt locale oraz pojedynczy wpis
+  audytu przypisany do aktora. Dotychczasowe bramki i progi pozostają bez zmian.
+  Rozszerzenie tekstowej tożsamości tenantów, hook rejestracji i atomowy bootstrap
+  opisuje [ADR-0016](docs/decisions/0016-personal-workspace-provisioning.md).
+
 ## Pulling upstream fixes
 
 1. Fetch upstream and pick the target commit `<upstream>`.
@@ -253,9 +259,3 @@ a divergence but a fork of the architecture; it needs an owner decision.
    and `pnpm run e2e` when the hunks touch them).
 5. Replace the forked commit in this file with `<upstream>` and the date, and
    commit with the upstream range in the message.
-
-- **Personal workspace (D8/D16, US-007).** `scripts/smoke-cli.ts` sprawdza
-  publiczne identyfikatory w `me`, zapis i odczyt locale oraz pojedynczy wpis
-  audytu przypisany do aktora. Dotychczasowe bramki i progi pozostają bez zmian.
-  Rozszerzenie tekstowej tożsamości tenantów, hook rejestracji i atomowy bootstrap
-  opisuje [ADR-0016](docs/decisions/0016-personal-workspace-provisioning.md).

@@ -45,7 +45,7 @@ ALTER TABLE "tenants" ADD COLUMN "locale" text DEFAULT 'en' NOT NULL;--> stateme
 ALTER TABLE "actors" ADD CONSTRAINT "actors_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "projects" ADD CONSTRAINT "projects_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "actors_human_uidx" ON "actors" USING btree ("tenant_id","user_id") WHERE "actors"."kind" = 'human';--> statement-breakpoint
-CREATE UNIQUE INDEX "projects_tenant_key_uidx" ON "projects" USING btree ("tenant_id","key");--> statement-breakpoint
+CREATE UNIQUE INDEX "projects_tenant_key_uidx" ON "projects" USING btree ("tenant_id","key") WHERE "projects"."deleted_at" IS NULL;--> statement-breakpoint
 CREATE UNIQUE INDEX "projects_live_inbox_uidx" ON "projects" USING btree ("tenant_id") WHERE "projects"."is_inbox" AND "projects"."deleted_at" IS NULL;--> statement-breakpoint
 CREATE INDEX "projects_tenant_idx" ON "projects" USING btree ("tenant_id");--> statement-breakpoint
 ALTER TABLE "tenants" ADD CONSTRAINT "tenants_public_id_unique" UNIQUE("public_id");--> statement-breakpoint
@@ -96,3 +96,18 @@ $$;
 --> statement-breakpoint
 CREATE TRIGGER projects_protect_inbox BEFORE UPDATE OR DELETE ON projects
 FOR EACH ROW EXECUTE FUNCTION taskoid_protect_inbox();
+
+--> statement-breakpoint
+CREATE FUNCTION taskoid_ensure_inbox() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO projects (id, tenant_id, key, name, is_inbox)
+  SELECT taskoid_uuid_v7(), NEW.id, 'INB', 'Inbox', true
+  WHERE EXISTS (SELECT 1 FROM tenants WHERE id = NEW.id)
+    AND NOT EXISTS (SELECT 1 FROM projects WHERE tenant_id = NEW.id AND is_inbox)
+  ON CONFLICT DO NOTHING;
+  RETURN NEW;
+END;
+$$;
+--> statement-breakpoint
+CREATE CONSTRAINT TRIGGER tenants_ensure_inbox AFTER INSERT ON tenants
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION taskoid_ensure_inbox();

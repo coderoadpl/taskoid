@@ -29,7 +29,7 @@ export const projects = pgTable('projects', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(), version: integer('version').notNull().default(1),
 }, (t) => [
-  uniqueIndex('projects_tenant_key_uidx').on(t.tenantId, t.key),
+  uniqueIndex('projects_tenant_key_uidx').on(t.tenantId, t.key).where(sql`${t.deletedAt} IS NULL`),
   uniqueIndex('projects_live_inbox_uidx').on(t.tenantId).where(sql`${t.isInbox} AND ${t.deletedAt} IS NULL`),
   index('projects_tenant_idx').on(t.tenantId),
   check('projects_key_check', sql`${t.key} ~ '^[A-Z]{2,6}$'`),
