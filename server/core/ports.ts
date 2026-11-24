@@ -30,10 +30,9 @@ export interface TrashRepository {
 }
 
 /**
- * Deferred work (ADR-0011). `enqueue` runs as soon as a worker is free;
- * `schedule` runs at `runAt`. A `dedupeKey` collapses repeated requests into
- * one job. A use-case that must enqueue together with a domain change puts the
- * job on its ChangeSet instead, so the outbox row commits in the same statement.
+ * A use-case that must enqueue together with a domain change puts the job on its
+ * ChangeSet instead of calling this port, so the outbox row commits in the same
+ * statement as the change (ADR-0011).
  */
 export interface JobsPort {
   enqueue(job: JobRequest): Promise<void>;
