@@ -296,6 +296,32 @@ it('catalog reads use bounded SQL pages and ignore removed projects and unrelate
   expect((await project('SAFE')).key).toBe('SAFE');
 });
 
+it('legacy whitespace icons survive reads and unrelated catalog writes without silent changes', async () => {
+  const p = await project('ICON');
+  const review = (await statuses(p.id)).find((s) => s.name === 'Review');
+  if (!review) throw new Error('Missing Review');
+  for (const icon of [' ', ' star ']) {
+    await pool.query('UPDATE projects SET icon=$1 WHERE id=$2', [icon, decodePublicId('prj', p.id)]);
+    const read = await request('/api/v1/projects/' + p.id);
+    expect(read.status).toBe(200);
+    expect(await read.json()).toMatchObject({ data: { icon } });
+    const list = envelopeSchema(pageSchema(projectWireSchema)).parse(await (await request('/api/v1/projects')).json());
+    expect(list.ok && list.data.items.find((item) => item.id === p.id)?.icon).toBe(icon);
+    const key = randomUUID();
+    const updated = await request('/api/v1/projects/' + p.id, 'PATCH', { name: 'Renamed icon project' }, key);
+    expect(updated.status).toBe(200);
+    expect(await updated.json()).toMatchObject({ data: { icon } });
+    expect((await request('/api/v1/statuses/' + review.id, 'PATCH', { color: 'blue' })).status).toBe(200);
+    expect((await pool.query('SELECT icon FROM projects WHERE id=$1', [decodePublicId('prj', p.id)])).rows).toEqual([{ icon }]);
+    const events = z.array(z.object({ changes: z.array(fieldChangeSchema) })).parse((await pool.query('SELECT changes FROM audit_events WHERE tenant_id=$1 AND idempotency_key=$2', [tenantId, key])).rows);
+    expect(events).toHaveLength(1);
+    expect(events[0]?.changes.map(({ field }) => field)).not.toContain('icon');
+    const explicit = await request('/api/v1/projects/' + p.id, 'PATCH', { icon });
+    expect(explicit.status).toBe(200);
+    expect(await explicit.json()).toMatchObject({ data: { icon } });
+  }
+});
+
 it('unpersistable catalog text is rejected identically in preview and apply without database effects', async () => {
   const p = await project('TEXT');
   const review = (await statuses(p.id)).find((s) => s.name === 'Review');

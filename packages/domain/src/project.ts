@@ -7,7 +7,7 @@ export const colorTokenSchema = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 export const projectFieldsSchema = z.object({
   key: z.string().regex(/^[A-Z]{2,6}$/), name: catalogNameSchema(120),
   description: catalogTextSchema.refine((s) => new TextEncoder().encode(s).length <= 32768, 'Description exceeds 32 KiB'),
-  color: colorTokenSchema, icon: catalogNameSchema(120).nullable(),
+  color: colorTokenSchema, icon: catalogTextSchema.min(1).max(120).nullable(),
   sensitivity: z.enum(['normal', 'sensitive']), parentId: z.uuid().nullable(),
   estimateScheme: z.enum(['count', 'points', 'minutes']),
 });
