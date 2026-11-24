@@ -65,7 +65,7 @@ describe('run with a timeout', { timeout: 20_000 }, () => {
 describe('run when the supervisor is interrupted', { timeout: 20_000 }, () => {
   type RunFn = typeof run;
   let fresh: RunFn;
-  let selfSignals: NodeJS.Signals[];
+  let selfSignals: string[];
   let baselineListeners: number;
 
   beforeEach(async () => {
