@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { constants, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,38 +31,53 @@ export interface Run {
   stdout: string;
   stderr: string;
 }
-const boundedGroups = new Set<number>();
+interface BoundedRun {
+  readonly interrupt: (signal: NodeJS.Signals) => void;
+  readonly kill: () => void;
+}
+const boundedRuns = new Set<BoundedRun>();
+let interruptedBy: NodeJS.Signals | undefined;
 
 const signalGroup = (pgid: number, signal: NodeJS.Signals): void => {
   try {
     process.kill(-pgid, signal);
   } catch {
-    boundedGroups.delete(pgid);
+    // The group is already gone.
   }
 };
 
-const stopGroupsAndReraise = (signal: NodeJS.Signals): void => {
-  for (const pgid of boundedGroups) signalGroup(pgid, 'SIGTERM');
-  process.off('SIGINT', stopGroupsAndReraise);
-  process.off('SIGTERM', stopGroupsAndReraise);
+const releaseSupervisorSignals = (): void => {
+  process.off('SIGINT', onSupervisorSignal);
+  process.off('SIGTERM', onSupervisorSignal);
+};
+
+// A detached step no longer receives the terminal's Ctrl-C, so the supervisor forwards it and keeps
+// the kill deadline; a second signal gives up on the grace period and exits at once.
+function onSupervisorSignal(signal: NodeJS.Signals): void {
+  if (interruptedBy === undefined) {
+    interruptedBy = signal;
+    for (const bounded of [...boundedRuns]) bounded.interrupt(signal);
+    return;
+  }
+  for (const bounded of [...boundedRuns]) bounded.kill();
+  releaseSupervisorSignals();
   process.kill(process.pid, signal);
+}
+
+const trackRun = (bounded: BoundedRun): void => {
+  if (boundedRuns.size === 0) {
+    process.on('SIGINT', onSupervisorSignal);
+    process.on('SIGTERM', onSupervisorSignal);
+  }
+  boundedRuns.add(bounded);
 };
 
-const trackGroup = (pgid: number): void => {
-  if (boundedGroups.size === 0) {
-    process.on('SIGINT', stopGroupsAndReraise);
-    process.on('SIGTERM', stopGroupsAndReraise);
-  }
-  boundedGroups.add(pgid);
+const untrackRun = (bounded: BoundedRun): void => {
+  boundedRuns.delete(bounded);
+  if (boundedRuns.size === 0) releaseSupervisorSignals();
 };
 
-const untrackGroup = (pgid: number): void => {
-  boundedGroups.delete(pgid);
-  if (boundedGroups.size === 0) {
-    process.off('SIGINT', stopGroupsAndReraise);
-    process.off('SIGTERM', stopGroupsAndReraise);
-  }
-};
+const signalExitCode = (signal: NodeJS.Signals): number => 128 + constants.signals[signal];
 
 // A bounded command gets its own process group so the timeout reaches pg_dump/pg_restore too;
 // SIGTERM comes first so the scripts' EXIT traps still delete their decrypted temp files.
@@ -75,35 +90,51 @@ export const run = (
   killGraceMs = 5_000,
 ): Promise<Run> =>
   new Promise((resolve) => {
+    if (timeoutMs !== undefined && interruptedBy !== undefined) {
+      resolve({ code: signalExitCode(interruptedBy), stdout: '', stderr: `${cmd} ${args.join(' ')} was not started: the run was interrupted by ${interruptedBy}` });
+      return;
+    }
     const child = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, detached: timeoutMs !== undefined });
     const pgid = timeoutMs === undefined ? undefined : child.pid;
     let stdout = '';
     let stderr = '';
-    let timedOut = false;
+    let stoppedWith: { code: number; reason: string } | undefined;
     let settled = false;
     const timers: NodeJS.Timeout[] = [];
+    const bounded: BoundedRun | undefined = pgid === undefined ? undefined : {
+      interrupt: (signal) => {
+        stop(signal, signalExitCode(signal), `${cmd} ${args.join(' ')} was interrupted by ${signal}`);
+      },
+      kill: () => {
+        signalGroup(pgid, 'SIGKILL');
+      },
+    };
     const settle = (result: Run): void => {
       if (settled) return;
       settled = true;
       for (const timer of timers) clearTimeout(timer);
-      if (pgid !== undefined) {
-        if (timedOut) signalGroup(pgid, 'SIGKILL');
-        untrackGroup(pgid);
+      if (pgid !== undefined && bounded !== undefined) {
+        if (stoppedWith !== undefined) signalGroup(pgid, 'SIGKILL');
+        untrackRun(bounded);
       }
-      resolve(timedOut
-        ? { code: 124, stdout, stderr: `${stderr}${cmd} ${args.join(' ')} did not exit within ${String(timeoutMs)} ms` }
-        : result);
+      resolve(stoppedWith === undefined
+        ? result
+        : { code: stoppedWith.code, stdout, stderr: `${stderr}${stoppedWith.reason}` });
     };
-    if (pgid !== undefined) {
-      trackGroup(pgid);
+    const stop = (signal: NodeJS.Signals, code: number, reason: string): void => {
+      if (pgid === undefined || stoppedWith !== undefined || settled) return;
+      stoppedWith = { code, reason };
+      signalGroup(pgid, signal);
       timers.push(setTimeout(() => {
-        timedOut = true;
-        signalGroup(pgid, 'SIGTERM');
-        timers.push(setTimeout(() => {
-          child.stdout?.destroy();
-          child.stderr?.destroy();
-          settle({ code: 124, stdout, stderr });
-        }, killGraceMs));
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        settle({ code, stdout, stderr });
+      }, killGraceMs));
+    };
+    if (bounded !== undefined) {
+      trackRun(bounded);
+      timers.push(setTimeout(() => {
+        stop('SIGTERM', 124, `${cmd} ${args.join(' ')} did not exit within ${String(timeoutMs)} ms`);
       }, timeoutMs));
     }
     child.stdout?.on('data', (chunk) => {
