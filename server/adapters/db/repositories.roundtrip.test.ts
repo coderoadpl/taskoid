@@ -1,3 +1,4 @@
+import { planWorkspaceProvision, type TenantRepository } from '#core/index.js';
 import { createUuidV7Generator } from './uuid-v7.js';
 import { drizzle as drizzleNodePg } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
@@ -27,13 +28,19 @@ describe('createTenantWithOwner atomicity', () => {
       .spyOn(db, 'execute')
       .mockResolvedValue({ command: 'INSERT', rowCount: 1, oid: 0, rows: [{ outcome: 'applied', response: { status: 200, headers: {}, body: '{}' } }], fields: [] });
 
-    const repo = createTenantRepository(db, createUuidV7Generator());
-    const tenant = await repo.createTenantWithOwner({
+    const repo = createTenantRepository(db);
+    const tenant = await repo.createTenantWithOwner(plannedTenant({
       tenant: { id: 't-1', slug: 'acme', name: 'Acme', createdAt: '2026-07-21T00:00:00.000Z' },
       ownerGrant: { id: 'g-1', userId: 'u-1' },
-    });
+    }));
 
     expect(execute).toHaveBeenCalledTimes(1);
     expect(tenant).toEqual({ id: 't-1', slug: 'acme', name: 'Acme' });
   });
+});
+
+const plannedTenant = (input: Omit<Parameters<TenantRepository['createTenantWithOwner']>[0], 'plan'>) => ({
+  ...input, plan: planWorkspaceProvision({ id: input.ownerGrant.userId, name: input.tenant.name, email: 'fixture@example.test' }, {
+    ids: createUuidV7Generator(), clock: { nowIso: () => input.tenant.createdAt },
+  }, input),
 });

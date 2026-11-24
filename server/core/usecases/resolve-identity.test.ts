@@ -1,3 +1,4 @@
+import { fakeWorkspaces } from '../testing/workspaces.js';
 import { describe, expect, it } from 'vitest';
 
 import type { Member, Membership, Tenant, TenantDomain } from '@taskoid/domain';
@@ -26,6 +27,7 @@ const member: Member = {
 };
 
 const fakeTenantAccess = (memberships: Membership[], members: Member[] = []): TenantAccessReader => ({
+  listTenantCreationGrants: async () => memberships,
   listTenantsForStaff: async () => memberships,
   findStaffGrant: async (_userId, lookup) =>
     memberships.find((m) =>
@@ -85,6 +87,8 @@ const deps = (
   tenantDomains: fakeDomains(domains),
   members: fakeMembers(memberRows),
   clock: { nowIso: () => '2026-07-11T00:00:00.000Z' },
+  workspaces: fakeWorkspaces(),
+  ids: { nextId: () => '019b0000-0000-7000-8000-000000000001' },
   baseDomain: 'localhost',
 });
 

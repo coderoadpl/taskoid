@@ -76,7 +76,7 @@ const fakeIds = (ids: string[]) => ({
   },
 });
 
-const deps = (repo: TenantRepository, ids: string[] = ['t-new', 'grant-new']) => ({
+const deps = (repo: TenantRepository, ids: string[] = ['t-new', 'grant-new', ...Array.from({ length: 10 }, (_, index) => `id-${index}`)]) => ({
   tenants: repo,
   ids: fakeIds(ids),
   clock: { nowIso: () => '2026-07-11T00:00:00.000Z' },

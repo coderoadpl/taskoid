@@ -18,6 +18,7 @@ import type {
   TenantDomainRepository,
   TenantRepository,
   WorkspaceRepository,
+  IdGenerator,
 } from '../ports.js';
 import { bindMemberOnSignIn } from './bind-member.js';
 
@@ -26,10 +27,12 @@ export interface TenantRequestInfo {
   host: string;
   /** Value of the X-Tenant header, if any. */
   tenantHeader: string | null;
+  dryRun?: boolean;
 }
 
 export interface ResolveIdentityDeps {
-  workspaces?: WorkspaceRepository;
+  workspaces: WorkspaceRepository;
+  ids: IdGenerator;
   tenantDomains: TenantDomainRepository;
   tenantAccess: TenantAccessReader;
   tenants: TenantRepository;
@@ -80,7 +83,7 @@ export const resolveIdentity = async (
   // already-bound account short-circuits before the bind read.
   const member =
     (await deps.tenantAccess.findMember(user.userId, tenant.value.tenant.id)) ??
-    (await bindMemberOnSignIn(
+    (request.dryRun ? null : await bindMemberOnSignIn(
       { tenantId: tenant.value.tenant.id, userId: user.userId, email: user.email },
       deps,
     ));
@@ -91,11 +94,10 @@ export const resolveIdentity = async (
       : err(workspaceNotFound(workspaceNotFoundMessage(tenant.value.tenant.slug)));
   }
 
-  const actor = deps.workspaces ? await deps.workspaces.resolveHumanActor(tenant.value.tenant.id, user) : ok(null);
-  if (!actor.ok) return actor;
+  const actor = await deps.workspaces.findActor(tenant.value.tenant.id, user.userId);
   return ok({
     ...base,
-    actor: actor.value,
+    actor,
     tenantId: tenant.value.tenant.id,
     tenantSlug: tenant.value.tenant.slug,
     tenantName: tenant.value.tenant.name,

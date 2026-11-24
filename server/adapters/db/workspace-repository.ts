@@ -1,7 +1,6 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { actorSchema, inboxSchema, workspaceSchema, ok } from '@taskoid/domain';
-import { planHumanActor } from '#core/actor-plan.js';
-import type { IdGenerator, WorkspaceRepository, PlannedProvision } from '#core/index.js';
+import type { WorkspaceRepository, PlannedProvision } from '#core/index.js';
 import type { Db } from './client.js';
 import { actors, projects, tenants } from './schema.js';
 import { applyWrite } from './write-pipeline.js';
@@ -11,15 +10,18 @@ const findHumanActor = async (db: Db, tenantId: string, userId: string) => {
   return row ? actorSchema.parse({ ...row, disabledAt: row.disabledAt?.toISOString() ?? null }) : null;
 };
 
-export const createWorkspaceRepository = (db: Db, ids: IdGenerator): WorkspaceRepository => ({
-  resolveHumanActor: async (tenantId, user) => {
-    const existing = await findHumanActor(db, tenantId, user.userId);
-    if (existing) return ok(existing);
-    const plan = planHumanActor(tenantId, user, ids);
-    const applied = await applyWrite(db, plan, sql`
+export const createWorkspaceRepository = (db: Db): WorkspaceRepository => ({
+  applyHumanActor: async (plan) => {
+    const apply = () => applyWrite(db, plan, sql`
       INSERT INTO actors (id, tenant_id, kind, display_name, user_id)
-      SELECT ${plan.result.id}::uuid, ${tenantId}, 'human', ${plan.result.displayName}, ${user.userId} FROM eligible RETURNING id
+      SELECT ${plan.result.id}::uuid, ${plan.tenantId}, 'human', ${plan.result.displayName}, ${plan.result.userId} FROM eligible RETURNING id
     `);
+    let applied = await apply();
+    if (!applied.ok && applied.error.code === 'idempotency_in_progress') {
+      const scope = JSON.stringify([plan.tenantId, plan.request.principal, plan.request.idempotencyKey]);
+      await db.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${scope}, 0))`);
+      applied = await apply();
+    }
     return applied.ok ? ok(actorSchema.parse(JSON.parse(applied.value.response.body))) : applied;
   },
   find: async (tenantId) => {
@@ -43,7 +45,13 @@ export const createWorkspaceRepository = (db: Db, ids: IdGenerator): WorkspaceRe
       AND timezone = ${before.timezone} AND week_start = ${before.weekStart} AND locale = ${before.locale}
     FOR UPDATE
   )`),
-  applyProvision: (plan) => applyWorkspaceProvision(db, plan),
+  applyProvision: async (plan) => {
+    const result = await applyWorkspaceProvision(db, plan);
+    if (result.ok || result.error.code !== 'idempotency_in_progress') return result;
+    const scope = JSON.stringify([plan.tenantId, plan.request.principal, plan.request.idempotencyKey]);
+    await db.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${scope}, 0))`);
+    return applyWorkspaceProvision(db, plan);
+  },
 });
 
 export const applyWorkspaceProvision = (db: Db, plan: PlannedProvision) => {
@@ -57,6 +65,9 @@ export const applyWorkspaceProvision = (db: Db, plan: PlannedProvision) => {
       INSERT INTO tenants (id, public_id, personal_user_id, slug, name, timezone, week_start, locale, created_at)
       SELECT ${plan.tenantId}, ${workspace.id}::uuid, ${plan.personalUserId}, ${workspace.slug}, ${workspace.name},
         ${workspace.timezone}, ${workspace.weekStart}, ${workspace.locale}, ${workspace.createdAt} FROM eligible RETURNING id
+    ), new_domain AS (
+      INSERT INTO tenant_domains (id, tenant_id, domain, kind, verified)
+      SELECT ${workspace.id}, id, ${plan.managedDomain}, 'subdomain', true FROM new_workspace WHERE ${plan.managedDomain}::text IS NOT NULL RETURNING id
     ), new_owner AS (
       INSERT INTO tenant_admins (id, tenant_id, user_id, role)
       SELECT ${plan.ownerGrantId}, id, ${actor.userId}, 'owner' FROM new_workspace RETURNING id

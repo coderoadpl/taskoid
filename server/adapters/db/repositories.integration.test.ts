@@ -1,3 +1,5 @@
+import { createWorkspaceRepository } from './workspace-repository.js';
+import { planWorkspaceProvision, type TenantRepository } from '#core/index.js';
 import { createUuidV7Generator } from './uuid-v7.js';
 import { taskWrite } from '#core/testing/write.js';
 import { and, count, eq, sql } from 'drizzle-orm';
@@ -88,7 +90,7 @@ let db: Db;
 const todoRepo = () => createTodoRepository(db);
 const cardRepo = () => createCardRepository(db);
 const domainRepo = () => createTenantDomainRepository(db);
-const tenantRepo = () => createTenantRepository(db, createUuidV7Generator());
+const tenantRepo = () => createTenantRepository(db);
 const accessReader = () => createTenantAccessReader(db);
 
 const createIsolatedDatabase = async (): Promise<void> => {
@@ -124,14 +126,14 @@ const runMigrations = async (): Promise<void> => {
 const grantable = { id: 'itest-grantable', name: 'Grantable User', email: 'grantable@example.com' };
 
 const seed = async (): Promise<void> => {
-  await tenantRepo().createTenantWithOwner({
+  await tenantRepo().createTenantWithOwner(plannedTenant({
     tenant: tenantA,
     ownerGrant: { id: 'itest-grant-a', userId: staffA },
-  });
-  await tenantRepo().createTenantWithOwner({
+  }));
+  await tenantRepo().createTenantWithOwner(plannedTenant({
     tenant: tenantB,
     ownerGrant: { id: 'itest-grant-b', userId: staffB },
-  });
+  }));
 
   // Global accounts (the auth `user` table) the staff roster join and the FR-8
   // directory lookup read. `grantable` holds no grant — the account that a grant
@@ -235,10 +237,10 @@ describe('TenantRepository', () => {
       name: 'Gamma GmbH',
       createdAt: '2026-02-01T00:00:00.000Z',
     };
-    const created = await tenantRepo().createTenantWithOwner({
+    const created = await tenantRepo().createTenantWithOwner(plannedTenant({
       tenant: fresh,
       ownerGrant: { id: 'itest-grant-c', userId: 'itest-staff-c' },
-    });
+    }));
     expect(created).toEqual({ id: fresh.id, slug: fresh.slug, name: fresh.name });
 
     expect(await tenantRepo().findById(fresh.id)).toMatchObject({
@@ -262,10 +264,10 @@ describe('TenantRepository', () => {
       createdAt: '2026-02-02T00:00:00.000Z',
     };
     const userD = 'itest-staff-d';
-    await tenantRepo().createTenantWithOwner({
+    await tenantRepo().createTenantWithOwner(plannedTenant({
       tenant: fresh,
       ownerGrant: { id: 'itest-grant-d', userId: userD },
-    });
+    }));
     expect(await accessReader().findStaffGrant(userD, { tenantId: fresh.id })).toEqual({
       tenant: { id: fresh.id, slug: fresh.slug, name: fresh.name },
       staffRole: 'owner',
@@ -642,7 +644,7 @@ describe('MemberRepository + member use-cases', () => {
 
     const bound = await bindMemberOnSignIn(
       { tenantId: tenantA.id, userId: 'itest-bound-user', email: 'bind@example.com' },
-      { members: memberRepo(), clock: { nowIso: () => '2026-03-02T00:00:00.000Z' } },
+      { members: memberRepo(), workspaces: createWorkspaceRepository(db), ids: createUuidV7Generator(), clock: { nowIso: () => '2026-03-02T00:00:00.000Z' } },
     );
     expect(bound?.id).toBe(memberId);
     expect(bound?.userId).toBe('itest-bound-user');
@@ -655,7 +657,7 @@ describe('MemberRepository + member use-cases', () => {
     // Idempotent: a second, different account does NOT steal the bound member.
     const second = await bindMemberOnSignIn(
       { tenantId: tenantA.id, userId: 'itest-other-user', email: 'bind@example.com' },
-      { members: memberRepo(), clock: { nowIso: () => '2026-03-03T00:00:00.000Z' } },
+      { members: memberRepo(), workspaces: createWorkspaceRepository(db), ids: createUuidV7Generator(), clock: { nowIso: () => '2026-03-03T00:00:00.000Z' } },
     );
     expect(second).toBeNull();
     expect((await memberRepo().findByTenantAndId(tenantA.id, memberId))?.userId).toBe('itest-bound-user');
@@ -759,10 +761,10 @@ describe('StaffRepository + UserDirectory', () => {
       name: 'Race Co',
       createdAt: '2026-03-01T00:00:00.000Z',
     };
-    await tenantRepo().createTenantWithOwner({
+    await tenantRepo().createTenantWithOwner(plannedTenant({
       tenant: raceTenant,
       ownerGrant: { id: 'itest-grant-race-1', userId: 'race-owner-1' },
-    });
+    }));
     await staffRepo().grant({
       id: 'itest-grant-race-2',
       tenantId: raceTenant.id,
@@ -904,4 +906,10 @@ describe('tenant offboarding cascade', () => {
     });
     expect(await tenantRowCounts(tenantB.id)).toEqual(beforeB);
   });
+});
+
+const plannedTenant = (input: Omit<Parameters<TenantRepository['createTenantWithOwner']>[0], 'plan'>) => ({
+  ...input, plan: planWorkspaceProvision({ id: input.ownerGrant.userId, name: input.tenant.name, email: 'fixture@example.test' }, {
+    ids: createUuidV7Generator(), clock: { nowIso: () => input.tenant.createdAt },
+  }, input),
 });

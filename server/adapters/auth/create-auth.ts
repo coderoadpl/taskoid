@@ -304,10 +304,11 @@ export const createAuth = (db: Db, settings: AuthSettings) =>
 export type Auth = ReturnType<typeof createAuth>;
 
 /** AuthPort implementation: the only place the core's identity touches Better Auth. */
-export const createAuthPort = (auth: Auth): AuthPort => ({
+export const createAuthPort = (auth: Auth, onAuthenticated?: (user: { id: string; email: string; name: string }) => Promise<void>): AuthPort => ({
   getAuthenticatedUser: async (requestHeaders) => {
     const session = await auth.api.getSession({ headers: requestHeaders });
     if (!session) return null;
+    await onAuthenticated?.(session.user);
     return {
       sessionId: session.session.id,
       userId: session.user.id,

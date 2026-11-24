@@ -11,12 +11,14 @@ import {
   type StaffMember,
 } from '@taskoid/domain';
 
+import { ensureHumanActor } from '../actor-plan.js';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
-import type { IdGenerator, StaffRepository, UserDirectory } from '../ports.js';
+import type { IdGenerator, StaffRepository, UserDirectory, WorkspaceRepository } from '../ports.js';
 
 export interface StaffDeps {
   staff: StaffRepository;
+  workspaces: WorkspaceRepository;
   users: UserDirectory;
   ids: IdGenerator;
 }
@@ -79,6 +81,8 @@ export const grantAdmin = async (
     });
   }
 
+  const actor = await ensureHumanActor(tenantId, user, deps);
+  if (!actor.ok) return actor;
   const id = deps.ids.nextId();
   await deps.staff.grant({ id, tenantId, userId: user.userId, role: parsed.data.role });
   return ok({

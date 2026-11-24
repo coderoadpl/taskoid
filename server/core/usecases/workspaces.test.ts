@@ -4,8 +4,8 @@ import { currentMeSchema } from '@taskoid/contract';
 import type { WorkspaceRepository } from '../ports.js';
 import { serializeTestWrite, writeRequest } from '../testing/write.js';
 import { getCurrentMe, getWorkspace, updateWorkspace } from './workspaces.js';
-import { planHumanActor } from '../actor-plan.js';
-import { provisionWorkspace } from './provision-workspace.js';
+import { planHumanActor, ensureHumanActor } from '../actor-plan.js';
+import { provisionWorkspace, planWorkspaceProvision } from './provision-workspace.js';
 
 const uuid = '019b0000-0000-7000-8000-000000000001';
 const workspace: Workspace = { id: uuid, tenantId: 'tenant', name: 'Home', slug: 'home', timezone: 'UTC', weekStart: 1, locale: 'en', createdAt: '2026-11-24T00:00:00.000Z' };
@@ -14,7 +14,7 @@ const identity: Identity = { actor, userId: 'user', name: 'Me', email: 'me@examp
 const ctx = { identity, tenantCreationMode: 'closed' as const };
 const makeDeps = () => {
   const workspaces: WorkspaceRepository = {
-    resolveHumanActor: async () => ok(actor),
+    applyHumanActor: async () => ok(actor),
     find: vi.fn(async () => workspace), findActor: vi.fn(async () => actor),
     findInbox: vi.fn(async () => ({ id: uuid, tenantId: 'tenant', key: 'INB' as const, name: 'Inbox' as const })),
     applyUpdate: vi.fn(async (plan) => ok({ response: plan.response, replayed: false })),
@@ -24,6 +24,21 @@ const makeDeps = () => {
 };
 
 describe('workspace use cases', () => {
+  it('reuses an existing actor without writing', async () => {
+    const deps = makeDeps();
+    const apply = vi.spyOn(deps.workspaces, 'applyHumanActor');
+    expect(await ensureHumanActor('tenant', { userId: 'user', name: 'Changed' }, deps)).toEqual(ok(actor));
+    expect(apply).not.toHaveBeenCalled();
+  });
+  it('plans additional workspaces with the real caller metadata and email fallback', () => {
+    const deps = { ...makeDeps(), baseDomain: 'example.test' };
+    const plan = planWorkspaceProvision({ id: 'user', name: '', email: 'real-name@example.test' }, deps, {
+      tenant: { id: 'additional', slug: 'additional', name: 'Additional', createdAt: workspace.createdAt }, ownerGrant: { id: 'grant' },
+    }, { requestId: 'request', sessionId: 'session', source: 'api', host: 'example.test' });
+    expect(plan.managedDomain).toBe('additional.example.test');
+    expect(plan.rows[1]).toMatchObject({ displayName: 'real-name', userId: 'user' });
+    expect(plan.request).toMatchObject({ principal: 'user:user', sessionId: 'session', source: 'api', requestId: 'request', actorUserId: 'user' });
+  });
   it('plans a human actor with a system-only idempotency scope and a bounded display name', () => {
     const plan = planHumanActor('tenant', { userId: 'user', name: ' ' }, { nextId: () => uuid });
     expect(plan.result).toEqual({ ...actor, displayName: 'user' });

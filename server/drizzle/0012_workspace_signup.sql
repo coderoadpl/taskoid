@@ -81,6 +81,11 @@ SELECT taskoid_uuid_v7(), a.tenant_id, 'human', left(coalesce(nullif(u.name, '')
 FROM tenant_admins a LEFT JOIN "user" u ON u.id = a.user_id
 ON CONFLICT DO NOTHING;
 --> statement-breakpoint
+INSERT INTO actors (id, tenant_id, kind, display_name, user_id)
+SELECT taskoid_uuid_v7(), m.tenant_id, 'human', left(coalesce(nullif(u.name, ''), nullif(m.display_name, ''), m.user_id), 120), m.user_id
+FROM members m LEFT JOIN "user" u ON u.id = m.user_id WHERE m.user_id IS NOT NULL
+ON CONFLICT DO NOTHING;
+--> statement-breakpoint
 CREATE FUNCTION taskoid_protect_inbox() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF OLD.is_inbox AND EXISTS (SELECT 1 FROM tenants WHERE id = OLD.tenant_id) THEN

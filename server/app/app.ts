@@ -210,7 +210,7 @@ export const buildApp = (deps: AppDeps) => {
       return respond(c.req, err(validation('Invalid tenant payload', parsed.error.flatten())));
     }
     const ctx = await tenantCreationContext(user, deps.tenantCreationMode, deps);
-    const result = await createTenant(ctx, parsed.data, deps);
+    const result = await createTenant(ctx, parsed.data, deps, { requestId: requestContext(c.req).requestId, sessionId: user.sessionId ?? null, source: 'api', host: c.req.header('host') ?? null });
     return respond(c.req, result.ok ? ok({ tenant: result.value }) : result);
   });
 
@@ -222,6 +222,7 @@ export const buildApp = (deps: AppDeps) => {
       {
         host: c.req.header('host') ?? '',
         tenantHeader: c.req.header(TENANT_HEADER) ?? null,
+        dryRun: c.req.query('dryRun') === 'true',
       },
       deps,
     );

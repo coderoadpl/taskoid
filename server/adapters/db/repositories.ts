@@ -1,11 +1,9 @@
-import { planWorkspaceProvision } from '#core/index.js';
 import { applyWorkspaceProvision } from './workspace-repository.js';
 import { and, asc, eq, sql } from 'drizzle-orm';
 
 import { memberSchema, staffRoleSchema, type Membership, type StaffRole } from '@taskoid/domain';
 import type {
   HealthPort,
-  IdGenerator,
   TenantAccessReader,
   TenantDomainRepository,
   TenantRepository,
@@ -82,7 +80,7 @@ export const createTenantDomainRepository = (db: Db): TenantDomainRepository => 
   },
 });
 
-export const createTenantRepository = (db: Db, ids: IdGenerator): TenantRepository => ({
+export const createTenantRepository = (db: Db): TenantRepository => ({
   findById: async (tenantId) => {
     const rows = await db.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1);
     return rows[0] ?? null;
@@ -96,10 +94,7 @@ export const createTenantRepository = (db: Db, ids: IdGenerator): TenantReposito
   // node-postgres and neon-http (no multi-statement transaction needed). A tenant
   // therefore never exists without an owner, even under a mid-operation failure.
   createTenantWithOwner: async (input) => {
-    const plan = planWorkspaceProvision({ id: input.ownerGrant.userId, name: input.ownerGrant.displayName ?? input.tenant.name, email: '' }, {
-      ids, clock: { nowIso: () => input.tenant.createdAt },
-    }, input);
-    const applied = await applyWorkspaceProvision(db, plan);
+    const applied = await applyWorkspaceProvision(db, input.plan);
     if (!applied.ok) throw new Error(applied.error.message);
     return { id: input.tenant.id, slug: input.tenant.slug, name: input.tenant.name };
   },
@@ -133,6 +128,10 @@ export const createTenantAccessReader = (db: Db): TenantAccessReader => {
   };
 
   return {
+    listTenantCreationGrants: async (userId) => {
+      const rows = await baseQuery().where(and(eq(tenantAdmins.userId, userId), sql`${tenants.personalUserId} IS DISTINCT FROM ${userId}`));
+      return rows.flatMap((row) => { const membership = toMembership(row); return membership ? [membership] : []; });
+    },
     listTenantsForStaff: async (userId) => {
       const rows = await baseQuery().where(eq(tenantAdmins.userId, userId));
       const memberships: Membership[] = [];

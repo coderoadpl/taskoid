@@ -4,8 +4,9 @@ import type { ChangeSet, WriteRequest } from '../write.js';
 
 export const planWorkspaceProvision = (
   user: { id: string; name: string; email: string },
-  deps: { ids: IdGenerator; clock: Clock },
+  deps: { ids: IdGenerator; clock: Clock; baseDomain?: string },
   existing?: { tenant: { id: string; slug: string; name: string; createdAt: string }; ownerGrant: { id: string } },
+  caller?: Pick<WriteRequest, 'requestId' | 'sessionId' | 'source' | 'host'>,
 ): PlannedProvision => {
   const tenantId = existing?.tenant.id ?? `personal-${user.id}`;
   const id = deps.ids.nextId();
@@ -32,15 +33,16 @@ export const planWorkspaceProvision = (
     actorUserId: user.id, actorId: actor.id, principal: `system:workspace:${user.id}`, requestId: deps.ids.nextId(),
     source: 'system', host: null, sessionId: null, idempotencyKey: existing ? null : 'personal-workspace',
     requestHash: `personal-workspace:${user.id}`, dryRun: false,
+    ...(caller ? { ...caller, principal: `user:${user.id}` } : {}),
   };
-  return { ...plan, request, personalUserId: existing ? null : user.id, ownerGrantId: existing?.ownerGrant.id ?? actor.id, response: {
+  return { ...plan, request, managedDomain: deps.baseDomain ? `${workspace.slug}.${deps.baseDomain}` : null, personalUserId: existing ? null : user.id, ownerGrantId: existing?.ownerGrant.id ?? actor.id, response: {
     status: 200, headers: {}, body: JSON.stringify({ tenantId }),
   } };
 };
 
 export const provisionWorkspace = async (
   user: { id: string; name: string; email: string },
-  deps: { workspaces: WorkspaceRepository; ids: IdGenerator; clock: Clock },
+  deps: { workspaces: WorkspaceRepository; ids: IdGenerator; clock: Clock; baseDomain?: string },
 ) => {
   const tenantId = `personal-${user.id}`;
   if (await deps.workspaces.find(tenantId)) return ok({ response: { status: 200, headers: {}, body: JSON.stringify({ tenantId }) }, replayed: true });

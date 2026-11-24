@@ -94,6 +94,7 @@ describe('buildApp routes', () => {
     deps.authPort = { getAuthenticatedUser: async () => user };
     deps.tenantCreationMode = mode;
     deps.tenantAccess.listTenantsForStaff = async () => [...memberships];
+    deps.tenantAccess.listTenantCreationGrants = async () => [...memberships];
 
     const response = await buildApp(deps).request(API_PATHS.tenants);
     const body = envelopeSchema(tenantListOutputSchema).parse(await response.json());
@@ -380,9 +381,9 @@ describe('buildApp routes', () => {
       });
       await check(await request(publicApp, route.path, init), 500);
     } else {
-      const provisioning = asStaff();
-      provisioning.workspaces.resolveHumanActor = async () => ({ ok: false, error: { code: 'idempotency_in_progress', message: 'Actor provisioning in progress' } });
-      await check(await request(buildApp(provisioning), path, init), 409);
+      const brokenRead = asStaff();
+      brokenRead.workspaces.findActor = async () => { throw new Error('Actor read failed'); };
+      await check(await request(buildApp(brokenRead), path, init), 500);
       await check(await request(buildApp(baseDeps()), path, init), 401);
       await check(await request(buildApp(deps), path, { ...init, headers: { 'content-type': 'application/json' } }), 403);
       if (route.method !== 'GET' || ('contract' in route && 'query' in route.contract)) await check(await request(buildApp(deps), route.path + (route.method === 'GET' ? '?limit=0' : ''), {

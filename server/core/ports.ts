@@ -99,12 +99,14 @@ export interface TenantRepository {
   createTenantWithOwner(input: {
     tenant: { id: string; slug: string; name: string; createdAt: string };
     ownerGrant: { id: string; userId: string; displayName?: string };
+    plan: PlannedProvision;
   }): Promise<Tenant>;
   /** Offboarding: deletes the tenant row; every tenant-owned aggregate cascades. */
   deleteTenant(tenantId: string): Promise<void>;
 }
 
 export interface TenantAccessReader {
+  listTenantCreationGrants(userId: string): Promise<Membership[]>;
   listTenantsForStaff(userId: string): Promise<Membership[]>;
   findStaffGrant(userId: string, lookup: TenantLookup): Promise<Membership | null>;
   findMember(userId: string, tenantId: string): Promise<Member | null>;
@@ -280,12 +282,13 @@ export interface BackfillPort {
 export type ProvisionRow = Workspace | Actor | Inbox;
 
 export interface PlannedProvision extends PlannedWrite<ProvisionRow> {
+  managedDomain: string | null;
   personalUserId: string | null;
   ownerGrantId: string;
 }
 
 export interface WorkspaceRepository {
-  resolveHumanActor(tenantId: string, user: { userId: string; name: string }): Promise<Result<Actor, AppError>>;
+  applyHumanActor(plan: PlannedWrite<Actor>): Promise<Result<Actor, AppError>>;
   find(tenantId: string): Promise<Workspace | null>;
   findActor(tenantId: string, userId: string): Promise<Actor | null>;
   findInbox(tenantId: string): Promise<Inbox | null>;

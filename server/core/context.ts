@@ -20,7 +20,7 @@ export const tenantCreationContext = async (
 ): Promise<Ctx> => {
   const memberships =
     tenantCreationMode === 'staff'
-      ? await deps.tenantAccess.listTenantsForStaff(user.userId)
+      ? await deps.tenantAccess.listTenantCreationGrants(user.userId)
       : [];
   const staffRole = memberships.some((membership) => membership.staffRole === 'owner')
     ? 'owner'

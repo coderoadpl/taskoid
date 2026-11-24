@@ -1,3 +1,5 @@
+import { emailAuthRequest } from '#adapters/auth/testing.js';
+import { ensureHumanActor } from '#core/actor-plan.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { cpSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
@@ -10,15 +12,13 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { API_ROUTES, auditPageSchema, currentMeSchema, envelopeSchema, workspaceWireSchema } from '@taskoid/contract';
-import { createAuth, createAuthPort } from '#adapters/auth/create-auth.js';
-import { createAuditRepository } from '#adapters/db/audit-repository.js';
-import { createWorkspaceRepository } from '#adapters/db/workspace-repository.js';
-import { createUuidV7Generator } from '#adapters/db/uuid-v7.js';
-import { createTenantAccessReader, createTenantDomainRepository, createTenantRepository } from '#adapters/db/repositories.js';
-import { provisionWorkspace } from '#core/index.js';
+import { createAuth } from '#adapters/auth/create-auth.js';
+import { createDeps, type AppDeps } from './composition.js';
+import { parseEnv } from './env.js';
+import { buildInternalApp } from './internal-app.js';
+import { provisionWorkspace, planWorkspaceProvision } from '#core/index.js';
 import * as schema from '#adapters/db/schema.js';
 import { buildApp } from './app.js';
-import { baseDeps } from './testing.js';
 
 const base = process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
 const url = new URL(base);
@@ -26,28 +26,15 @@ url.pathname = '/taskoid_workspace_itest';
 const pool = new pg.Pool({ connectionString: url.toString() });
 const admin = new pg.Client({ connectionString: base });
 const db = drizzle(pool, { schema });
-const deps = baseDeps();
-deps.workspaces = createWorkspaceRepository(db, createUuidV7Generator());
-deps.ids = createUuidV7Generator();
-deps.audit = createAuditRepository(db);
-deps.clock = { nowIso: () => new Date().toISOString() };
-deps.tenants = createTenantRepository(db, deps.ids);
-deps.tenantAccess = createTenantAccessReader(db);
-deps.tenantDomains = createTenantDomainRepository(db);
-deps.auth = createAuth(db, {
-  secret: 'workspace-integration-secret-at-least-32-characters', baseUrl: 'http://localhost:46317',
-  baseDomain: 'localhost', secureCookies: false, rateLimitEnabled: false, trustedProxies: [],
-  trustedOrigins: ['http://localhost:46317'], email: { sendMail: async () => {} },
-  onUserCreated: async (user) => {
-    const result = await provisionWorkspace(user, deps);
-    if (!result.ok) throw new Error(result.error.message);
-  },
-});
-deps.authPort = createAuthPort(deps.auth);
-const app = buildApp(deps);
-const signup = (email: string) => deps.auth.api.signUpEmail({
-  body: { email, name: 'Zażółć gęślą jaźń', password: 'workspace-test-password' },
-});
+let deps: AppDeps;
+let app: ReturnType<typeof buildApp>;
+const accountSchema = z.object({ user: z.object({ id: z.string(), email: z.string(), name: z.string() }), token: z.string().nullable() });
+const authRequest = (operation: 'signUp' | 'signIn', body: unknown) => app.request(emailAuthRequest('http://localhost:46317', operation, body));
+const signup = async (email: string, name = 'Zażółć gęślą jaźń') => {
+  const response = await authRequest('signUp', { email, name, password: 'workspace-test-password' });
+  if (!response.ok) throw new Error('Signup failed: ' + response.status);
+  return accountSchema.parse(await response.json());
+};
 
 beforeAll(async () => {
   await admin.connect();
@@ -63,7 +50,18 @@ beforeAll(async () => {
     await pool.query("INSERT INTO tenants(id,slug,name,created_at) VALUES('legacy','legacy','Legacy','2026-01-01T00:00:00.000Z')");
     await pool.query('INSERT INTO "user"(id,name,email,email_verified,created_at,updated_at) VALUES($1,$2,$3,true,now(),now())', ['legacy-user', '😀'.repeat(61), 'legacy@example.test']);
     await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES('legacy-grant','legacy','legacy-user','owner')");
+    const legacyAuth = createAuth(db, {
+      secret: 'workspace-integration-secret-at-least-32-characters', baseUrl: 'http://localhost:46317', baseDomain: 'localhost',
+      secureCookies: false, rateLimitEnabled: false, trustedProxies: [], trustedOrigins: [], email: { sendMail: async () => {} },
+    });
+    const legacyAccount = await legacyAuth.api.signUpEmail({ body: { email: 'pre-migration@example.test', name: '😀'.repeat(61), password: 'workspace-test-password' } });
+    await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES('unicode-grant','legacy',$1,'admin')", [legacyAccount.user.id]);
+    await pool.query("INSERT INTO members(id,tenant_id,user_id,email,display_name,created_at) VALUES('legacy-member','legacy','bound-legacy','bound@example.test','Bound legacy',$1)", [new Date().toISOString()]);
     await migrate(drizzle(pool), { migrationsFolder: 'server/drizzle' });
+    const env = parseEnv({ DATABASE_URL: url.toString(), DB_DRIVER: 'node-postgres', APP_BASE_URL: 'http://localhost:46317', APP_BASE_DOMAIN: 'localhost', BETTER_AUTH_SECRET: 'workspace-integration-secret-at-least-32-characters', AUTH_RATE_LIMIT: 'off', TENANT_CREATION: 'staff' });
+    if (!env.success) throw new Error(env.error.message);
+    deps = createDeps({ ...env.data, APP_BASE_URL: 'http://localhost:46317' }, { db, email: { sendMail: async () => {} } });
+    app = buildApp(deps);
   } finally { rmSync(folder, { recursive: true, force: true }); }
 }, 30_000);
 afterAll(async () => {
@@ -88,6 +86,72 @@ const counts = async (tenantId: string) => (await pool.query(`SELECT
   (SELECT count(*)::int FROM audit_events WHERE tenant_id = $1) AS audit`, [tenantId])).rows;
 
 describe('US-007 personal workspace', () => {
+  it('staff policy excludes automatic personal ownership but includes an independent grant', async () => {
+    const { account, workspace, headers } = await setup();
+    await pool.query('UPDATE "user" SET email_verified=true WHERE id=$1', [account.user.id]);
+    const request = () => app.request('/api/tenants', { method: 'POST', headers, body: JSON.stringify({ slug: 'extra-' + randomUUID(), name: 'Additional' }) });
+    const listing = await app.request('/api/tenants', { headers });
+    expect(await listing.json()).toMatchObject({ ok: true, data: { canCreateTenant: false, tenants: [{ tenant: { id: workspace.tenantId } }] } });
+    expect((await request()).status).toBe(403);
+    const independent = await setup();
+    const grant = await app.request('/api/staff', { method: 'POST', headers: independent.headers, body: JSON.stringify({ email: account.user.email }) });
+    expect(grant.status).toBe(200);
+    expect(await (await app.request('/api/tenants', { headers })).json()).toMatchObject({ ok: true, data: { canCreateTenant: true } });
+    const created = await request();
+    expect(created.status).toBe(200);
+    const body = z.object({ data: z.object({ tenant: z.object({ id: z.string() }) }) }).parse(await created.json());
+    const events = await pool.query('SELECT source, session_id, actor_user_id FROM audit_events WHERE tenant_id=$1', [body.data.tenant.id]);
+    expect(events.rows).toHaveLength(3);
+    expect(events.rows.every((event) => event.source === 'api' && event.session_id && event.actor_user_id === account.user.id)).toBe(true);
+  });
+
+  it('a failed real HTTP signup recovers exactly one complete workspace on authenticated access', async () => {
+    const email = 'recover-' + randomUUID() + '@example.test';
+    await pool.query('CREATE SEQUENCE workspace_recovery_attempt');
+    await pool.query(`CREATE FUNCTION reject_first_bootstrap() RETURNS trigger LANGUAGE plpgsql AS $audit$ BEGIN
+      IF NEW.action = 'workspace.create' AND EXISTS(SELECT 1 FROM "user" WHERE id=NEW.actor_user_id AND email LIKE 'recover-%')
+        AND nextval('workspace_recovery_attempt')=1 THEN RAISE EXCEPTION 'once only'; END IF;
+      RETURN NEW; END $audit$`);
+    await pool.query('CREATE TRIGGER reject_first_bootstrap BEFORE INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION reject_first_bootstrap()');
+    try {
+      const failed = await authRequest('signUp', { email, name: 'Recovery', password: 'workspace-test-password' });
+      expect(failed.status).toBe(500);
+      const saved = z.object({ id: z.string() }).parse((await pool.query('SELECT id FROM "user" WHERE email=$1', [email])).rows[0]);
+      expect(await counts('personal-' + saved.id)).toEqual([{ workspaces: 0, owners: 0, inboxes: 0, actors: 0, audit: 0 }]);
+      const signedIn = await authRequest('signIn', { email, password: 'workspace-test-password' });
+      expect(signedIn.status).toBe(200);
+      const account = accountSchema.parse(await signedIn.json());
+      const headers = { authorization: 'Bearer ' + account.token };
+      const requests = await Promise.all([app.request('/api/tenants', { headers }), app.request('/api/tenants', { headers })]);
+      expect(requests.map((response) => response.status)).toEqual([200, 200]);
+      const workspace = await deps.workspaces.find('personal-' + account.user.id);
+      if (!workspace) throw new Error('Workspace not recovered');
+      expect((await app.request(API_ROUTES.currentMe.path, { headers: { ...headers, 'x-tenant': workspace.slug } })).status).toBe(200);
+      expect(await counts(workspace.tenantId)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 3 }]);
+    } finally {
+      await pool.query('DROP TRIGGER reject_first_bootstrap ON audit_events');
+      await pool.query('DROP FUNCTION reject_first_bootstrap()');
+      await pool.query('DROP SEQUENCE workspace_recovery_attempt');
+    }
+  });
+
+  it('only registered managed subdomains pass Caddy ask and resolve me by Host', async () => {
+    const { workspace, account } = await setup();
+    const internal = buildInternalApp(deps);
+    const domain = workspace.slug + '.localhost';
+    expect((await internal.request('/internal/domain-check?domain=' + domain)).status).toBe(200);
+    expect((await internal.request('/internal/domain-check?domain=unregistered.localhost')).status).toBe(404);
+    expect((await app.request(API_ROUTES.currentMe.path, { headers: { authorization: 'Bearer ' + account.token, host: domain } })).status).toBe(200);
+  });
+
+  it('a Unicode-named pre-migration staff user can read me after migration', async () => {
+    const response = await authRequest('signIn', { email: 'pre-migration@example.test', password: 'workspace-test-password' });
+    const account = accountSchema.parse(await response.json());
+    const me = await app.request(API_ROUTES.currentMe.path, { headers: { authorization: 'Bearer ' + account.token, 'x-tenant': 'legacy' } });
+    expect(me.status).toBe(200);
+    expect(await me.json()).toMatchObject({ ok: true, data: { actor: { displayName: '😀'.repeat(61) } } });
+  });
+
   it('repeated seed never backfills non-demo tenants or grants', async () => {
     await pool.query("INSERT INTO tenants(id,slug,name,created_at) VALUES('non-demo','non-demo','Non demo',$1)", [new Date().toISOString()]);
     await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES('non-demo-grant','non-demo','legacy-user','admin')");
@@ -148,7 +212,8 @@ describe('US-007 personal workspace', () => {
     expect(await deps.workspaces.find('legacy')).toMatchObject({ tenantId: 'legacy', slug: 'legacy', timezone: 'UTC', weekStart: 1, locale: 'en', createdAt: '2026-01-01T00:00:00.000Z' });
     expect(await deps.workspaces.findInbox('legacy')).toMatchObject({ tenantId: 'legacy', key: 'INB' });
     expect(await deps.workspaces.findActor('legacy', 'legacy-user')).toMatchObject({ kind: 'human', userId: 'legacy-user', displayName: '😀'.repeat(61) });
-    expect(await counts('legacy')).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 0 }]);
+    expect(await deps.workspaces.findActor('legacy', 'bound-legacy')).toMatchObject({ kind: 'human', displayName: 'Bound legacy' });
+    expect(await counts('legacy')).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 3, audit: 0 }]);
   });
 
   it('GET /me after sign-up returns workspace and Inbox id', async () => {
@@ -215,12 +280,54 @@ describe('US-007 personal workspace', () => {
     expect((await app.request(API_ROUTES.workspace.path)).status).toBe(401);
   });
 
+  it('pending membership binds with one audited actor, but never during dryRun', async () => {
+    const owner = await setup();
+    const member = await setup();
+    await pool.query('INSERT INTO members(id,tenant_id,email,display_name,created_at) VALUES($1,$2,$3,$4,$5)', [randomUUID(), owner.workspace.tenantId, member.account.user.email, 'Pending Member', new Date().toISOString()]);
+    const headers = { ...member.headers, 'x-tenant': owner.workspace.slug };
+    const before = await counts(owner.workspace.tenantId);
+    expect((await app.request(API_ROUTES.tasksCreate.path + '?dryRun=true', { method: 'POST', headers, body: '{"title":"Not authorized"}' })).status).toBe(404);
+    expect(await counts(owner.workspace.tenantId)).toEqual(before);
+    expect(await deps.workspaces.findActor(owner.workspace.tenantId, member.account.user.id)).toBeNull();
+    const reads = await Promise.all([app.request(API_ROUTES.currentMe.path, { headers }), app.request(API_ROUTES.currentMe.path, { headers })]);
+    expect(reads.map((response) => response.status)).toEqual([200, 200]);
+    expect(await reads[0]?.json()).toEqual(await reads[1]?.json());
+    expect(await counts(owner.workspace.tenantId)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 2, audit: 4 }]);
+    const rows = await pool.query('SELECT user_id FROM members WHERE tenant_id=$1', [owner.workspace.tenantId]);
+    expect(rows.rows).toEqual([{ user_id: member.account.user.id }]);
+  });
+
+  it('first staff dryRun and simultaneous first GETs do not provision or mutate anything', async () => {
+    const owner = await setup();
+    const staff = await setup();
+    const grant = await app.request('/api/staff', { method: 'POST', headers: owner.headers, body: JSON.stringify({ email: staff.account.user.email }) });
+    expect(grant.status).toBe(200);
+    const headers = { ...staff.headers, 'x-tenant': owner.workspace.slug };
+    const snapshot = async () => (await pool.query(`SELECT
+      (SELECT count(*) FROM actors WHERE tenant_id=$1) AS actors,
+      (SELECT count(*) FROM tasks WHERE tenant_id=$1) AS tasks,
+      (SELECT count(*) FROM audit_events WHERE tenant_id=$1) AS audit,
+      (SELECT seq FROM audit_counters WHERE tenant_id=$1) AS seq,
+      (SELECT count(*) FROM idempotency_records WHERE tenant_id=$1) AS receipts`, [owner.workspace.tenantId])).rows;
+    const before = await snapshot();
+    const preview = await app.request(API_ROUTES.tasksCreate.path + '?dryRun=true', { method: 'POST', headers: { ...headers, 'Idempotency-Key': randomUUID() }, body: '{"title":"Preview"}' });
+    expect(preview.status).toBe(200);
+    expect(await snapshot()).toEqual(before);
+    const reads = await Promise.all([app.request(API_ROUTES.currentMe.path, { headers }), app.request(API_ROUTES.currentMe.path, { headers })]);
+    expect(reads.map((response) => response.status)).toEqual([200, 200]);
+    expect(await reads[0]?.json()).toEqual(await reads[1]?.json());
+    expect(await snapshot()).toEqual(before);
+    const actors = await pool.query('SELECT id FROM actors WHERE tenant_id=$1 AND user_id=$2', [owner.workspace.tenantId, staff.account.user.id]);
+    expect(actors.rows).toHaveLength(1);
+    expect((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE tenant_id=$1 AND action='actor.create' AND actor_user_id=$2", [owner.workspace.tenantId, staff.account.user.id])).rows).toEqual([{ n: 1 }]);
+  });
+
   it('authorized late membership provisions one human actor and attributes its audit event', async () => {
     const { account } = await setup();
     await pool.query("INSERT INTO tenants(id,slug,name,created_at) VALUES('late','late','Late','2026-01-01T00:00:00.000Z')");
     await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES('late-grant','late',$1,'admin')", [account.user.id]);
-    const first = await deps.workspaces.resolveHumanActor('late', { userId: account.user.id, name: 'Late Member' });
-    const second = await deps.workspaces.resolveHumanActor('late', { userId: account.user.id, name: 'Late Member' });
+    const first = await ensureHumanActor('late', { userId: account.user.id, name: 'Late Member' }, deps);
+    const second = await ensureHumanActor('late', { userId: account.user.id, name: 'Late Member' }, deps);
     expect(first).toEqual(second);
     expect(first.ok && first.value.kind).toBe('human');
     expect(await counts('late')).toEqual([{ workspaces: 1, owners: 0, inboxes: 1, actors: 1, audit: 1 }]);
@@ -228,25 +335,33 @@ describe('US-007 personal workspace', () => {
     expect(events.rows).toEqual([{ actor_id: first.ok ? first.value.id : null, actor_user_id: account.user.id, action: 'actor.create' }]);
   });
 
-  it('concurrent partial settings updates replan and audit the committed before values', async () => {
+  it.each([false, true])('concurrent settings updates replan committed before values (same field: %s)', async (sameField) => {
     const { workspace, headers } = await setup();
     const find = deps.workspaces.find;
+    const apply = deps.workspaces.applyUpdate;
     let release = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let reads = 0;
-    deps.workspaces.find = async (tenantId) => {
-      const result = await find(tenantId);
+    deps.workspaces.applyUpdate = async (...args) => {
       if (++reads <= 2) { if (reads === 2) release(); await gate; }
-      return result;
+      return apply(...args);
     };
     try {
-      const responses = await Promise.all([{ name: 'Renamed' }, { timezone: 'Europe/Warsaw' }].map((body) => app.request(API_ROUTES.workspace.path, {
+      const responses = await Promise.all([{ name: 'Renamed' }, sameField ? { name: 'Second' } : { timezone: 'Europe/Warsaw' }].map((body) => app.request(API_ROUTES.workspace.path, {
         method: 'PATCH', headers: { ...headers, 'Idempotency-Key': randomUUID() }, body: JSON.stringify(body),
       })));
       expect(responses.map((response) => response.status)).toEqual([200, 200]);
-      expect(await find(workspace.tenantId)).toMatchObject({ name: 'Renamed', timezone: 'Europe/Warsaw' });
+      if (sameField) {
+        const events = await pool.query("SELECT changes FROM audit_events WHERE tenant_id=$1 AND action='workspace.update' ORDER BY seq", [workspace.tenantId]);
+        const changes = z.array(z.object({ changes: z.array(z.object({ field: z.string(), before: z.string(), after: z.string() })) })).parse(events.rows).map((event) => event.changes[0]);
+        expect(changes).toHaveLength(2);
+        expect(changes[0]?.before).toBe(workspace.name);
+        expect(changes[1]?.before).toBe(changes[0]?.after);
+        expect(changes[1]?.after).toBe((await find(workspace.tenantId))?.name);
+        expect(new Set(changes.map((change) => change?.after))).toEqual(new Set(['Renamed', 'Second']));
+      } else expect(await find(workspace.tenantId)).toMatchObject({ name: 'Renamed', timezone: 'Europe/Warsaw' });
       expect(await counts(workspace.tenantId)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 5 }]);
-    } finally { deps.workspaces.find = find; }
+    } finally { deps.workspaces.applyUpdate = apply; }
   });
 
   it('provisioning rolls back workspace owner Inbox and actor if auditing fails', async () => {
@@ -264,9 +379,13 @@ describe('US-007 personal workspace', () => {
 
   it('additional workspace creation preserves policy and atomically provisions Inbox and owner actor', async () => {
     const { account } = await setup();
+    const plan = planWorkspaceProvision(account.user, deps, {
+      tenant: { id: 'additional', slug: 'additional', name: 'Additional', createdAt: new Date().toISOString() },
+      ownerGrant: { id: 'additional-owner' },
+    });
     const created = await deps.tenants.createTenantWithOwner({
       tenant: { id: 'additional', slug: 'additional', name: 'Additional', createdAt: new Date().toISOString() },
-      ownerGrant: { id: 'additional-owner', userId: account.user.id },
+      ownerGrant: { id: 'additional-owner', userId: account.user.id }, plan,
     });
     expect(created.id).toBe('additional');
     expect(await counts(created.id)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 3 }]);

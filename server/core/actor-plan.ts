@@ -1,6 +1,6 @@
 import type { Actor } from '@taskoid/domain';
-import { encodePublicId, truncateName } from '@taskoid/domain';
-import type { IdGenerator } from './ports.js';
+import { encodePublicId, truncateName, ok } from '@taskoid/domain';
+import type { IdGenerator, WorkspaceRepository } from './ports.js';
 import type { PlannedWrite } from './write.js';
 
 export const planHumanActor = (
@@ -18,4 +18,11 @@ export const planHumanActor = (
     requestId: ids.nextId(), source: 'system', host: null, sessionId: null, dryRun: false,
     idempotencyKey: 'human-actor', requestHash: `human-actor:${user.userId}`,
   }, response: { status: 200, headers: {}, body: JSON.stringify(actor) } };
+};
+
+export const ensureHumanActor = async (
+  tenantId: string, user: { userId: string; name: string }, deps: { workspaces: WorkspaceRepository; ids: IdGenerator },
+) => {
+  const existing = await deps.workspaces.findActor(tenantId, user.userId);
+  return existing ? ok(existing) : deps.workspaces.applyHumanActor(planHumanActor(tenantId, user, deps.ids));
 };
