@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import pg from 'pg';
 
 import { createCliAgent } from './cli-agent.js';
+import { assertDrillDatabaseUrl, createNfr9Budget, libpqEnv } from './dr-drill-guards.js';
 import { assertDrWorkloadPresent, captureDrState, diffDrStates, diffTableCounts, signIn, writeDrWorkload, type TableCounts } from './dr-workload.js';
 import { ensurePgClient, pgClientEnv } from './pg-client.js';
 import { bootServer, ephemeralPort, killServer } from './server-harness.js';
@@ -14,13 +15,8 @@ import { assert, rootDir, run, SmokeFailure, tsxBin } from './smoke-cli.js';
 
 const SOURCE_DB = 'taskoid_dr_source';
 const RESTORE_DB = 'taskoid_dr_restore';
-const PROTECTED_DBS = new Set(['taskoid', 'taskoid_smoke', 'taskoid_e2e', 'taskoid_demo', 'postgres', 'template0', 'template1']);
 const NFR9_LIMIT_MS = 30 * 60 * 1000;
-const DEMO_EMAIL = 'demo@taskoid.test';
-const DEMO_PASSWORD = 'demo-taskoid-1234';
 const TENANT = 'acme';
-
-for (const name of [SOURCE_DB, RESTORE_DB]) assert(!PROTECTED_DBS.has(name), `the drill must never touch ${name}`);
 
 const tableCountsSql = readFileSync(join(rootDir, 'ops/backup/table-counts.sql'), 'utf8');
 
@@ -33,17 +29,6 @@ const tableCounts = async (databaseUrl: string): Promise<TableCounts> => {
   } finally {
     await client.end();
   }
-};
-
-const libpqEnv = (databaseUrl: string): NodeJS.ProcessEnv => {
-  const url = new URL(databaseUrl);
-  return {
-    PGHOST: url.hostname,
-    PGPORT: url.port || '5432',
-    PGUSER: decodeURIComponent(url.username),
-    PGPASSWORD: decodeURIComponent(url.password),
-    PGDATABASE: url.pathname.slice(1),
-  };
 };
 
 const phases: Record<string, number> = {};
@@ -67,15 +52,17 @@ const scratchDir = (prefix: string): string => {
 const stops: (() => Promise<void>)[] = [];
 let exitCode = 0;
 try {
+  for (const name of [SOURCE_DB, RESTORE_DB]) assertDrillDatabaseUrl(databaseUrlFor(name), process.env['DR_DRILL_ALLOW_HOST']);
   const client = await timed('pg client (one-time provisioning, outside the drill time)', ensurePgClient);
   console.log(`dr:drill: PostgreSQL client ${client.version} from ${client.source}`);
   const drillStarted = Date.now();
+  const budget = createNfr9Budget(drillStarted, NFR9_LIMIT_MS);
 
   const source = await timed('source database (create, migrate, seed, boot)', () => startSeededServer(SOURCE_DB, { AUTH_RATE_LIMIT: 'off' }));
   stops.push(source.stop);
   const sourceAgent = createCliAgent({ baseUrl: source.baseUrl, tenant: TENANT, home: scratchDir('dr-source-cli-') });
   const sourceState = await timed('workload through the CLI', async () => {
-    await signIn(sourceAgent, DEMO_EMAIL, DEMO_PASSWORD);
+    await signIn(sourceAgent);
     await writeDrWorkload(sourceAgent);
     return captureDrState(sourceAgent);
   });
@@ -96,7 +83,8 @@ try {
       BACKUP_PASSPHRASE_FILE: passphraseFile,
       BACKUP_DIR: backupDir,
       BACKUP_RETENTION_DAYS: '1',
-    });
+    }, rootDir, budget.remainingMs());
+    budget.assertFinished(backup, 'backup.sh');
     assert(backup.code === 0, `backup.sh failed (exit ${String(backup.code)}):\n${backup.stderr}`);
     const published = backup.stdout.trim().split('\n').at(-1);
     assert(published !== undefined && published.endsWith('.dump.gpg'), `backup.sh did not name an artifact:\n${backup.stdout}`);
@@ -112,14 +100,16 @@ try {
       RESTORE_MODE: 'direct',
       RESTORE_DATABASE: RESTORE_DB,
       RESTORE_CONFIRM: RESTORE_DB,
-    });
+    }, rootDir, budget.remainingMs());
+    budget.assertFinished(restore, 'restore.sh');
     assert(restore.code === 0, `restore.sh failed (exit ${String(restore.code)}):\n${restore.stdout}${restore.stderr}`);
   });
 
   const restoredUrl = databaseUrlFor(RESTORE_DB);
   const countDiff = diffTableCounts(sourceCounts, await tableCounts(restoredUrl));
   assert(countDiff.length === 0, `restored row counts differ:\n${countDiff.join('\n')}`);
-  const migrate = await run(tsxBin, ['server/adapters/db/migrate.ts'], { DATABASE_URL: restoredUrl });
+  const migrate = await run(tsxBin, ['server/adapters/db/migrate.ts'], { DATABASE_URL: restoredUrl }, rootDir, budget.remainingMs());
+  budget.assertFinished(migrate, 'the startup migrations');
   assert(migrate.code === 0, `migrations on the restored database failed:\n${migrate.stdout}${migrate.stderr}`);
   const afterMigrateDiff = diffTableCounts(sourceCounts, await tableCounts(restoredUrl));
   assert(afterMigrateDiff.length === 0, `startup migrations changed the restored database:\n${afterMigrateDiff.join('\n')}`);
@@ -131,7 +121,7 @@ try {
     const server = await bootServer({ port, databaseUrl: restoredUrl, webDistDir, env: { AUTH_RATE_LIMIT: 'off' } });
     stops.push(() => killServer(server));
     const agent = createCliAgent({ baseUrl: `http://localhost:${String(port)}`, tenant: TENANT, home: scratchDir('dr-restore-cli-') });
-    await signIn(agent, DEMO_EMAIL, DEMO_PASSWORD);
+    await signIn(agent);
     return captureDrState(agent);
   });
   const stateDiff = diffDrStates(sourceState, restoredState);

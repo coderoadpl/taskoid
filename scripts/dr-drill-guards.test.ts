@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest';
+
+import { assertDrillDatabaseUrl, createNfr9Budget, libpqEnv } from './dr-drill-guards.js';
+
+const dev = (name: string, query = ''): string => `postgresql://taskoid:taskoid@localhost:46354/${name}${query}`;
+
+describe('drill database guard', () => {
+  it('accepts the drill databases on the native dev stack', () => {
+    for (const host of ['localhost', '127.0.0.1', '[::1]']) {
+      expect(() => assertDrillDatabaseUrl(`postgresql://taskoid:taskoid@${host}:46354/taskoid_dr_source`, undefined)).not.toThrow();
+    }
+  });
+
+  it('refuses the protected and any non-drill database', () => {
+    for (const name of ['taskoid', 'taskoid_smoke', 'taskoid_e2e', 'taskoid_demo', 'postgres']) {
+      expect(() => assertDrillDatabaseUrl(dev(name), undefined)).toThrow(`never touch ${name}`);
+    }
+    expect(() => assertDrillDatabaseUrl(dev('together_dr_source'), undefined)).toThrow(/only drops and recreates taskoid_dr_\*/);
+  });
+
+  it('refuses another server unless that exact host is opted in', () => {
+    const other = 'postgresql://u:p@db.internal:5432/taskoid_dr_source';
+    expect(() => assertDrillDatabaseUrl(other, undefined)).toThrow(/DR_DRILL_ALLOW_HOST=db\.internal:5432/);
+    expect(() => assertDrillDatabaseUrl('postgresql://u:p@localhost:5432/taskoid_dr_source', undefined)).toThrow(/native dev stack/);
+    expect(() => assertDrillDatabaseUrl(other, 'db.internal:6543')).toThrow(/native dev stack/);
+    expect(() => assertDrillDatabaseUrl(other, 'db.internal:5432')).not.toThrow();
+  });
+
+  it('refuses host and port overrides in the query string', () => {
+    for (const query of ['?host=/var/run/postgresql', '?port=5432', '?hostaddr=10.0.0.1', '?sslmode=disable&dbname=taskoid']) {
+      expect(() => assertDrillDatabaseUrl(dev('taskoid_dr_restore', query), undefined)).toThrow(/node-postgres and libpq would not agree/);
+      expect(() => libpqEnv(dev('taskoid_dr_restore', query))).toThrow(/node-postgres and libpq would not agree/);
+    }
+  });
+});
+
+describe('libpq environment', () => {
+  it('maps the URL onto the libpq variables', () => {
+    expect(libpqEnv('postgresql://dr%40user:p%3Ass@[::1]:46354/taskoid_dr_source')).toEqual({
+      PGHOST: '::1',
+      PGPORT: '46354',
+      PGUSER: 'dr@user',
+      PGPASSWORD: 'p:ss',
+      PGDATABASE: 'taskoid_dr_source',
+    });
+  });
+});
+
+describe('NFR-9 budget', () => {
+  it('hands each step the time left and fails once it is spent', () => {
+    let clock = 1_000;
+    const budget = createNfr9Budget(1_000, 60_000, () => clock);
+    expect(budget.remainingMs()).toBe(60_000);
+    clock = 45_000;
+    expect(budget.remainingMs()).toBe(16_000);
+    clock = 61_000;
+    expect(() => budget.remainingMs()).toThrow('the drill already exceeded the NFR-9 limit of 60s');
+  });
+
+  it('reports a timed-out step as an NFR-9 failure', () => {
+    const budget = createNfr9Budget(0, 1_800_000, () => 0);
+    expect(() => budget.assertFinished({ code: 0, stdout: '', stderr: '' }, 'backup.sh')).not.toThrow();
+    expect(() => budget.assertFinished({ code: 124, stdout: '', stderr: 'sh ops/backup/backup.sh once did not exit within 5 ms' }, 'backup.sh'))
+      .toThrow('backup.sh did not finish within the NFR-9 limit of 1800s: sh ops/backup/backup.sh once did not exit within 5 ms');
+  });
+});
