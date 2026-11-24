@@ -190,12 +190,15 @@ describe('US-007 personal workspace', () => {
     expect(await me.json()).toMatchObject({ ok: true, data: { actor: { displayName: '😀'.repeat(61) } } });
   });
 
-  it('repeated seed never backfills non-demo tenants or grants', async () => {
+  it('repeated seed never backfills non-demo tenants or grants', { timeout: 45_000 }, async () => {
     await pool.query("INSERT INTO tenants(id,slug,name,created_at) VALUES('non-demo','non-demo','Non demo',$1)", [new Date().toISOString()]);
     await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES('non-demo-grant','non-demo','legacy-user','admin')");
     const before = await counts('non-demo');
     for (let run = 0; run < 2; run++) {
-      await promisify(execFile)('pnpm', ['run', 'db:seed'], { env: { ...process.env, DATABASE_URL: url.toString(), DB_DRIVER: 'node-postgres', BETTER_AUTH_SECRET: 'workspace-integration-secret-at-least-32-characters' } });
+      await promisify(execFile)(join('node_modules', '.bin', 'tsx'), [join('server', 'adapters', 'db', 'seed.ts')], {
+        timeout: 20_000,
+        env: { ...process.env, DATABASE_URL: url.toString(), DB_DRIVER: 'node-postgres', BETTER_AUTH_SECRET: 'workspace-integration-secret-at-least-32-characters' },
+      });
       expect(await counts('non-demo')).toEqual(before);
     }
   });
