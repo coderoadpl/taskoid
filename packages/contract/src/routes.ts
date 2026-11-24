@@ -7,7 +7,9 @@ import { workspaceUpdateSchema } from '@taskoid/domain';
 import { workspaceWireSchema, workspaceWriteOutputSchema, currentMeSchema } from './workspace.js';
 
 import { auditPageSchema, auditQuerySchema, dryRunSchema, writeQuerySchema } from './write.js';
-import { taskWireSchema } from './task.js';
+import { taskWireSchema, taskListItemSchema, taskCreateInputSchema, tasksFilterSchema } from './task.js';
+import { labelWireSchema, labelWriteOutputSchema } from './label.js';
+import { newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
 
 import {
   cardListQuerySchema,
@@ -33,12 +35,11 @@ import {
   tenantDomainSchema,
   tenantSchema,
   todoSchema,
-  newTaskSchema,
 } from '@taskoid/domain';
 
 import { openApiDocumentSchema } from './openapi-schema.js';
 
-import { pageQueryInputSchema, pageQuerySchema, pageSchema } from './pagination.js';
+import { pageQueryInputSchema, pageSchema } from './pagination.js';
 
 /**
  * Single source of truth for the HTTP API shared by server and all clients.
@@ -131,20 +132,14 @@ export const tenantCreateOutputSchema = z.object({
   tenant: tenantSchema,
 });
 
-export const tasksListQuerySchema = pageQuerySchema;
-
-export const tasksListOutputSchema = pageSchema(taskWireSchema);
-
-export const taskCreateInputSchema = newTaskSchema.extend({
-  title: newTaskSchema.shape.title.meta({
-    description: 'Leading and trailing whitespace is trimmed before validating the 1–500 character length. JSON Schema length constraints describe the normalized value, not the raw input.',
-    pattern: '\\S',
-  }),
-});
+export const tasksListOutputSchema = pageSchema(taskListItemSchema);
+export const labelsListOutputSchema = pageSchema(labelWireSchema);
 
 export const taskCreateOutputSchema = z.object({
   task: taskWireSchema,
 });
+
+export const taskGetOutputSchema = taskCreateOutputSchema.extend({ labels: z.array(labelWireSchema) });
 
 export const taskWriteOutputSchema = z.union([taskCreateOutputSchema, dryRunSchema(taskCreateOutputSchema)]);
 
@@ -383,10 +378,16 @@ export const API_ROUTES = {
     method: 'GET', path: '/api/v1/openapi.json',
     contract: { output: openApiDocumentSchema, response: 'raw', errors: ['payload_too_large', 'internal'] },
   },
+  taskGet: { method: 'GET', path: '/api/v1/tasks/:id', contract: { output: taskGetOutputSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  labels: { method: 'GET', path: '/api/v1/labels', contract: { output: labelsListOutputSchema, query: pageQueryInputSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  labelGet: { method: 'GET', path: '/api/v1/labels/:id', contract: { output: labelWireSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  labelCreate: { method: 'POST', path: '/api/v1/labels', contract: { output: labelWriteOutputSchema, input: newLabelSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  labelUpdate: { method: 'PATCH', path: '/api/v1/labels/:id', contract: { output: labelWriteOutputSchema, input: labelUpdateSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  labelDelete: { method: 'DELETE', path: '/api/v1/labels/:id', contract: { output: labelWriteOutputSchema, input: emptyProjectInputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   tasks: {
     method: 'GET', path: '/api/v1/tasks',
     contract: {
-      output: tasksListOutputSchema, query: pageQueryInputSchema, response: 'envelope',
+      output: tasksListOutputSchema, query: tasksFilterSchema, response: 'envelope',
       errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'],
     },
   },
@@ -401,7 +402,7 @@ export const API_ROUTES = {
     method: 'POST', path: '/api/v1/tasks',
     contract: {
       input: taskCreateInputSchema, output: taskWriteOutputSchema, query: writeQuerySchema, response: 'envelope',
-      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused', 'conflict'],
+      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused', 'conflict', 'not_found'],
     },
   },
   cards: { method: 'GET', path: '/api/cards' },
@@ -455,6 +456,12 @@ export const API_PATHS = {
   me: API_ROUTES.me.path,
   tenants: API_ROUTES.tenants.path,
   todos: API_ROUTES.todos.path,
+  taskGet: API_ROUTES.taskGet.path,
+  labels: API_ROUTES.labels.path,
+  labelGet: API_ROUTES.labelGet.path,
+  labelCreate: API_ROUTES.labelCreate.path,
+  labelUpdate: API_ROUTES.labelUpdate.path,
+  labelDelete: API_ROUTES.labelDelete.path,
   tasks: API_ROUTES.tasks.path,
   cards: API_ROUTES.cards.path,
   cardsMove: API_ROUTES.cardsMove.path,

@@ -1,10 +1,10 @@
+import { applyTestTask } from '#adapters/db/testing-task-write.js';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import pg from 'pg';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { taskWrite } from '#core/testing/write.js';
 import * as schema from './schema.js';
-import { createTaskRepository } from './tasks-repository.js';
 
 const pool = new pg.Pool({ connectionString: 'postgresql://probe:probe@127.0.0.1:1/probe' });
 const db = drizzle(pool, { schema });
@@ -16,7 +16,7 @@ const driverResult = (outcome: string, response: unknown = null) => ({ command: 
 describe('atomic write driver boundary', () => {
   it('applies domain rows audit counters events and completed receipts in exactly one parameterized execute', async () => {
     const execute = vi.spyOn(db, 'execute').mockResolvedValue(driverResult('applied', plan.response));
-    expect(await createTaskRepository(db).apply(plan)).toEqual({ ok: true, value: { response: plan.response, replayed: false } });
+    expect(await applyTestTask(db, plan)).toEqual({ ok: true, value: { response: plan.response, replayed: false } });
     expect(execute).toHaveBeenCalledTimes(1);
     const statement = execute.mock.calls[0]?.[0];
     if (!statement || typeof statement === 'string') throw new Error('Expected SQL wrapper');
@@ -28,22 +28,22 @@ describe('atomic write driver boundary', () => {
   });
   it('returns the stored replay response unchanged', async () => {
     vi.spyOn(db, 'execute').mockResolvedValue(driverResult('replay', plan.response));
-    expect(await createTaskRepository(db).apply(plan)).toEqual({ ok: true, value: { response: plan.response, replayed: true } });
+    expect(await applyTestTask(db, plan)).toEqual({ ok: true, value: { response: plan.response, replayed: true } });
   });
   it.each([['reused', 'idempotency_key_reused'], ['busy', 'idempotency_in_progress'], ['expired', 'conflict']])('maps %s to %s', async (outcome, code) => {
     vi.spyOn(db, 'execute').mockResolvedValue(driverResult(outcome ?? 'busy'));
-    expect(await createTaskRepository(db).apply(plan)).toMatchObject({ ok: false, error: { code } });
+    expect(await applyTestTask(db, plan)).toMatchObject({ ok: false, error: { code } });
   });
   it('rejects a plan without one audit entry per row before driver access', async () => {
     const execute = vi.spyOn(db, 'execute');
-    await expect(createTaskRepository(db).apply({ ...plan, audit: [] })).rejects.toThrow('Every planned row');
-    await expect(createTaskRepository(db).apply({ ...plan, rows: [] })).rejects.toThrow('Every planned row');
+    await expect(applyTestTask(db, { ...plan, audit: [] })).rejects.toThrow('Every planned row');
+    await expect(applyTestTask(db, { ...plan, rows: [] })).rejects.toThrow('Every planned row');
     expect(execute).not.toHaveBeenCalled();
   });
   it('refuses absent driver outcomes and missing completed responses', async () => {
     const execute = vi.spyOn(db, 'execute').mockResolvedValue({ command: 'SELECT', rowCount: 0, oid: 0, fields: [], rows: [] });
-    await expect(createTaskRepository(db).apply(plan)).rejects.toThrow('no outcome');
+    await expect(applyTestTask(db, plan)).rejects.toThrow('no outcome');
     execute.mockResolvedValue(driverResult('applied'));
-    await expect(createTaskRepository(db).apply(plan)).rejects.toThrow('no response');
+    await expect(applyTestTask(db, plan)).rejects.toThrow('no response');
   });
 });

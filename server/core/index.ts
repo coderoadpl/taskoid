@@ -22,3 +22,5 @@ export * from './usecases/projects.js';
 export * from './usecases/statuses.js';
 export * from './usecases/sections.js';
 export * from './usecases/project-children.js';
+
+export * from './usecases/labels.js';

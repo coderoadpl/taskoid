@@ -1,0 +1,57 @@
+import { sql } from 'drizzle-orm';
+import { boolean, check, customType, doublePrecision, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { tenants } from './app-schema.js';
+import { projects } from './workspace-schema.js';
+
+const rankColumn = customType<{ data: string }>({ dataType: () => 'text COLLATE "C"' });
+export const tasks = pgTable(
+  'tasks',
+  {
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    statusId: uuid('status_id').notNull(),
+    statusCategory: text('status_category').notNull(),
+    sectionId: uuid('section_id'),
+    ref: text('ref').notNull(),
+    description: text('description').notNull().default(sql`''`),
+    priority: integer('priority').notNull().default(sql`4`),
+    labelIds: jsonb('label_ids').notNull().default(sql`'[]'::jsonb`),
+    due: jsonb('due'),
+    deadline: jsonb('deadline'),
+    start: jsonb('start'),
+    durationMinutes: integer('duration_minutes'),
+    estimate: doublePrecision('estimate'),
+    blocked: boolean('blocked').notNull().default(sql`false`),
+    blockedReason: text('blocked_reason'),
+    assigneeActorId: uuid('assignee_actor_id'),
+    externalRefs: jsonb('external_refs').notNull().default(sql`'[]'::jsonb`),
+    rank: rankColumn('rank').notNull(),
+    createdByActorId: uuid('created_by_actor_id').notNull(),
+    updatedByActorId: uuid('updated_by_actor_id').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    version: integer('version').notNull().default(sql`1`),
+    id: uuid('id').primaryKey(),
+    tenantId: text('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    index('tasks_tenantId_createdAt_id_idx').on(table.tenantId, table.createdAt, table.id),
+    foreignKey({ name: 'tasks_project_workspace_fk', columns: [table.tenantId, table.projectId], foreignColumns: [projects.tenantId, projects.id] }),
+    uniqueIndex('tasks_live_ref_uidx').on(table.tenantId, table.ref).where(sql`${table.deletedAt} IS NULL`),
+    uniqueIndex('tasks_live_rank_uidx').on(table.projectId, table.rank).where(sql`${table.deletedAt} IS NULL`),
+    check('tasks_fields_check', sql`length(${table.title}) BETWEEN 1 AND 500 AND octet_length(${table.description})<=32768 AND ${table.priority} BETWEEN 1 AND 4 AND jsonb_array_length(${table.labelIds})<=100 AND (${table.durationMinutes} IS NULL OR ${table.durationMinutes} BETWEEN 1 AND 100000) AND ${table.version}>0 AND ${table.rank} ~ '^[0-9A-Za-z]*[1-9A-Za-z]$'`),
+  ],
+);
+
+
+export const taskExternalRefs = pgTable('task_external_refs', {
+  tenantId: text('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  source: text('source').notNull(), externalId: text('external_id').notNull(), taskId: uuid('task_id').notNull().references(() => tasks.id, { onDelete: 'cascade' }),
+}, (t) => [primaryKey({ name: 'task_external_refs_pkey', columns: [t.tenantId, t.source, t.externalId] })]);

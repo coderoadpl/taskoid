@@ -4,7 +4,7 @@ import pg from 'pg';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { catalogFixture } from '#core/testing/project-catalog.js';
 import { serializeTestWrite, writeRequest } from '#core/testing/write.js';
-import { writeProject } from '#core/index.js';
+import { catalogSnapshotSchema, writeProject } from '#core/index.js';
 import * as schema from './schema.js';
 import { createProjectCatalog } from './projects-repository.js';
 
@@ -26,7 +26,7 @@ describe('catalog driver boundary', () => {
     const execute = vi.spyOn(db, 'execute').mockResolvedValue(result([f.state]));
     expect(await repository.snapshot('tenant')).toEqual(f.state);
     execute.mockResolvedValue(result([]));
-    expect(await repository.snapshot('absent')).toEqual({ revision: 0, projects: [], statuses: [], sections: [] });
+    expect(await repository.snapshot('absent')).toEqual(catalogSnapshotSchema.parse({ revision: 0, projects: [], statuses: [], sections: [] }));
     expect(await repository.statusReferences('tenant', 'status')).toBe(0);
     execute.mockResolvedValue(result([{ count: 3 }]));
     expect(await repository.statusReferences('tenant', 'status')).toBe(3);
@@ -42,7 +42,7 @@ describe('catalog driver boundary', () => {
     expect(query.sql).toContain('catalog_version ='); expect(query.sql).toContain('FOR UPDATE');
     expect(query.sql).toContain('taskoid_assert_write_count');
   });
-  it('normalizes only known rank collisions, preserves other infrastructure failures and fences unwired task replacement', async () => {
+  it('normalizes only known rank collisions, preserves other infrastructure failures and binds task replacement into the same statement', async () => {
     const { plan } = await setup();
     const execute = vi.spyOn(db, 'execute').mockRejectedValue({ cause: { code: '23505', constraint: 'statuses_project_rank_uidx' } });
     expect(await repository.apply(plan, 0)).toMatchObject({ ok: false, error: { details: { reason: 'rank_collision' } } });
@@ -50,10 +50,8 @@ describe('catalog driver boundary', () => {
       execute.mockRejectedValue(error);
       await expect(repository.apply(plan, 0)).rejects.toEqual(error);
     }
-    execute.mockResolvedValue(result([{ count: 1 }]));
-    expect(await repository.apply(plan, 0, { from: 'a', to: 'b' })).toMatchObject({ ok: false, error: { code: 'conflict' } });
-    execute.mockResolvedValueOnce(result([{ count: 0 }])).mockResolvedValueOnce(result([{ outcome: 'applied', response: plan.response }]));
-    expect(await repository.apply(plan, 0, { from: 'a', to: 'b' })).toMatchObject({ ok: true });
+    execute.mockResolvedValue(result([{ outcome: 'applied', response: plan.response }]));
+    expect(await repository.apply(plan, 0)).toMatchObject({ ok: true });
   });
   it('replays live receipts and never consumes preview keys or repeats expired writes', async () => {
     const { plan } = await setup();

@@ -13,8 +13,8 @@ export interface AuditRepository {
 }
 
 export interface TaskRepository {
-  listPageByTenant(tenantId: string, page: PageRequest): Promise<Page<Task>>;
-  apply(changeSet: PlannedWrite<Task>): Promise<Result<AppliedWrite, AppError>>;
+  find(tenantId: string, key: { id: string } | { ref: string }): Promise<Task | null>;
+  listPageByTenant(tenantId: string, page: PageRequest & { projectId?: string | undefined; statusId?: string | undefined; labelId?: string | undefined }): Promise<Page<Task>>;
 }
 
 export interface TodoRepository {

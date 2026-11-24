@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
+import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { decodePublicId, type Task } from '@taskoid/domain';
 
 import { taskIdInputSchema, taskToWire, taskWireSchema } from './task.js';
 
-const task: Task = {
+const task: Task = taskFixture({
   id: '018f1234-5678-7000-8000-000000000001', tenantId: 't1', title: 'Task',
   createdBy: 'u1', createdAt: '2026-07-03T00:00:00.000Z',
-};
+});
 
 describe('task public wire identifiers', () => {
   it('converts storage UUIDs to tsk ids without mutating the stored aggregate', () => {

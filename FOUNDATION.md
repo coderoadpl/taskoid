@@ -229,7 +229,7 @@ a divergence but a fork of the architecture; it needs an owner decision.
 
 - **Shared v1 write pipeline (D5/D6, US-016/018/023).**
   `config-regression/must-atomic.test.ts` adds the Taskoid-only
-  `TaskRepository.apply` invariant: domain rows, audit events and completed
+  `ProjectCatalog.apply` invariant: domain rows, audit events and completed
   receipts share one execute. The upstream architecture copy remains unchanged.
   `scripts/smoke-cli.ts` retries one CLI task key, checks the replay flag,
   unchanged task count and exactly one `cli` task-create audit event. Audit
@@ -245,6 +245,19 @@ a divergence but a fork of the architecture; it needs an owner decision.
   audytu przypisany do aktora. Dotychczasowe bramki i progi pozostają bez zmian.
   Rozszerzenie tekstowej tożsamości tenantów, hook rejestracji i atomowy bootstrap
   opisuje [ADR-0016](docs/decisions/0016-personal-workspace-provisioning.md).
+
+- **Zadania i etykiety (US-011/015, m1-07).** Rozszerzenie istniejącej tabeli
+  zadań i backfill Inbox/INB-n nie usuwają kolumn M0. Wspólny
+  `ProjectCatalog.apply` obejmuje teraz także tworzenie zadania, miękkie
+  usunięcie etykiety z odpięciem zadań i zastąpienie używanego statusu.
+  Probe MUST-ATOMIC sprawdza to samo wymaganie jednego execute w nowym porcie,
+  bez zmiany listy upstream. Testy integracyjne obejmują równoległe refy,
+  naturalny upsert, granicę workspace i DateSpec w różnych strefach procesu
+  serwera i CLI. Smoke sprawdza tytuł-only Inbox, odczyt po refie oraz
+  dodanie, przypięcie i zmianę nazwy etykiety. PATCH zadania, przejścia,
+  przenoszenie, podzadania i ETag należą do m1-08; TQL do M5.
+  Szczegóły decyzji: [D5](docs/decisions/0005-soft-delete-and-audit-log.md)
+  i [D6](docs/decisions/0006-idempotency-keys.md). Progi bramek pozostają bez zmian.
 
 ## Pulling upstream fixes
 

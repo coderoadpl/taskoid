@@ -1,19 +1,23 @@
 import { z } from 'zod';
 import {
-  appError, err, fieldChangeSchema, generateKeyBetween, ok, projectSchema, sectionSchema, statusSchema,
+  labelSchema, taskSchema, appError, err, fieldChangeSchema, generateKeyBetween, ok, projectSchema, sectionSchema, statusSchema,
   type AppError, type Result, type Project, type PageRequest,
 } from '@taskoid/domain';
-import { projectToWire, sectionToWire, statusToWire } from '@taskoid/contract';
+import { labelToWire, taskToWire, projectToWire, sectionToWire, statusToWire } from '@taskoid/contract';
 import type { Clock, IdGenerator } from './ports.js';
 import { executePlan, type AppliedWrite, type ChangeSet, type PlannedWrite, type StoredResponse, type WriteRequest } from './write.js';
 
 const catalogRowSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('task'), value: taskSchema }),
+  z.object({ kind: z.literal('label'), value: labelSchema }),
   z.object({ kind: z.literal('project'), value: projectSchema }),
   z.object({ kind: z.literal('status'), value: statusSchema, operation: z.literal('delete').optional() }),
   z.object({ kind: z.literal('section'), value: sectionSchema, operation: z.literal('delete').optional() }),
 ]);
 export type CatalogRow = z.infer<typeof catalogRowSchema>;
 export const catalogSnapshotSchema = z.object({
+  workspaceId: z.uuid().nullable().default(null), actors: z.array(z.object({ id: z.uuid(), disabledAt: z.string().nullable() })).default([]),
+  tasks: z.array(taskSchema).default([]), labels: z.array(labelSchema).default([]), refNumbers: z.record(z.string(), z.number().int().positive()).default({}),
   revision: z.number().int().nonnegative(), projects: z.array(projectSchema), statuses: z.array(statusSchema), sections: z.array(sectionSchema),
 });
 export type CatalogSnapshot = z.infer<typeof catalogSnapshotSchema>;
@@ -27,12 +31,14 @@ export interface ProjectCatalog {
   replay(tenantId: string, request: WriteRequest): Promise<Result<AppliedWrite | null, AppError>>;
   snapshot(tenantId: string): Promise<CatalogSnapshot>;
   statusReferences(tenantId: string, statusId: string): Promise<number>;
-  apply(plan: PlannedWrite<CatalogRow>, revision: number, replacement?: { from: string; to: string }): Promise<Result<AppliedWrite, AppError>>;
+  apply(plan: PlannedWrite<CatalogRow>, revision: number): Promise<Result<AppliedWrite, AppError>>;
 }
 export interface CatalogDeps { catalog: ProjectCatalog; ids: IdGenerator; clock: Clock }
 
 export const catalogWire = (row: CatalogRow) => {
   switch (row.kind) {
+    case 'task': return taskToWire(row.value);
+    case 'label': return labelToWire(row.value);
     case 'project': return projectToWire(row.value);
     case 'status': return statusToWire(row.value);
     case 'section': return sectionToWire(row.value);
@@ -42,16 +48,16 @@ const catalogAuditState = (row: CatalogRow) => ({
   ...catalogWire(row), deletedAt: row.value.deletedAt,
   createdAt: row.value.createdAt, updatedAt: row.value.updatedAt, version: row.value.version,
 });
-export const planCatalog = (tenantId: string, rows: CatalogRow[], before: CatalogRow[], action: string, deps: CatalogDeps): ChangeSet<CatalogRow> => {
+export const planCatalog = (tenantId: string, rows: CatalogRow[], before: CatalogRow[], action: string, deps: Pick<CatalogDeps, 'ids'>): ChangeSet<CatalogRow> => {
   rows = rows.map((row) => catalogRowSchema.parse(row));
   const result = rows[0];
   if (!result) throw new Error('A catalog plan needs a result');
   return { tenantId, result, rows, audit: rows.map((row) => {
     const previous = before.find((candidate) => candidate.kind === row.kind && candidate.value.id === row.value.id);
     const old = previous ? Object.fromEntries(Object.entries(catalogAuditState(previous))) : {};
-    const changes = row.kind !== 'project' && row.operation === 'delete'
+    const changes = 'operation' in row && row.operation === 'delete'
       ? Object.entries(old).map(([field, before]) => ({ field, before, after: null }))
-      : Object.entries(catalogAuditState(row)).filter(([field, value]) => old[field] !== value).map(([field, after]) => ({ field, before: old[field] ?? null, after }));
+      : Object.entries(catalogAuditState(row)).filter(([field, value]) => JSON.stringify(old[field]) !== JSON.stringify(value)).map(([field, after]) => ({ field, before: old[field] ?? null, after }));
     return { id: deps.ids.nextId(), entityType: row.kind, entityId: catalogWire(row).id,
       action: `${row.kind}.${previous ? row === result ? action : 'update' : 'create'}`,
       changes: fieldChangeSchema.array().parse(changes),
@@ -59,8 +65,8 @@ export const planCatalog = (tenantId: string, rows: CatalogRow[], before: Catalo
   }) };
 };
 export const applyCatalog = (plan: ChangeSet<CatalogRow>, snapshot: CatalogSnapshot, deps: CatalogDeps, request: WriteRequest,
-  serialize: (data: ReturnType<typeof catalogWire>) => StoredResponse, replacement?: { from: string; to: string }) =>
-  executePlan(plan, request, catalogWire, serialize, (write) => deps.catalog.apply(write, snapshot.revision, replacement));
+  serialize: (data: ReturnType<typeof catalogWire>) => StoredResponse) =>
+  executePlan(plan, request, catalogWire, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
 
 export const isCatalogRetry = (result: Result<unknown, AppError>) => !result.ok && result.error.code === 'conflict'
   && typeof result.error.details === 'object' && result.error.details !== null && 'reason' in result.error.details

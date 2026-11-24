@@ -1,3 +1,4 @@
+import { taskCreateInputSchema } from '@taskoid/contract';
 import { hostname } from 'node:os';
 import { toProblem } from '@taskoid/contract';
 import {
@@ -63,6 +64,12 @@ type DomainCheck = {
 
 type Workspace = { id: string; name: string; locale: string };
 interface FakeApi {
+  getTask: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  listLabels: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  getLabel: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  addLabel: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  updateLabel: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  deleteLabel: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   projects: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   projectGet: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   projectCreate: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
@@ -141,6 +148,12 @@ const h = vi.hoisted(
     authBaseUrl: null,
     onToken: null,
     api: {
+      getTask: vi.fn(),
+      listLabels: vi.fn(),
+      getLabel: vi.fn(),
+      addLabel: vi.fn(),
+      updateLabel: vi.fn(),
+      deleteLabel: vi.fn(),
       projects: vi.fn(),
       projectGet: vi.fn(),
       projectCreate: vi.fn(),
@@ -316,6 +329,12 @@ beforeEach(() => {
   ]) {
     fn.mockReset();
   }
+  h.api.getTask.mockReset().mockResolvedValue(ok({ id: 'label-item' }));
+  h.api.listLabels.mockReset().mockResolvedValue(ok({ id: 'label-item' }));
+  h.api.getLabel.mockReset().mockResolvedValue(ok({ id: 'label-item' }));
+  h.api.addLabel.mockReset().mockResolvedValue(ok({ id: 'label-item' }));
+  h.api.updateLabel.mockReset().mockResolvedValue(ok({ id: 'label-item' }));
+  h.api.deleteLabel.mockReset().mockResolvedValue(ok({ id: 'label-item' }));
   h.api.projects.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
   h.api.projectGet.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
   h.api.projectCreate.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
@@ -529,7 +548,7 @@ describe('task commands', () => {
 
     await run('task', 'add', 'Pierwsze zadanie', '--json');
 
-    expect(h.api.addTask).toHaveBeenCalledExactlyOnceWith({ title: 'Pierwsze zadanie' });
+    expect(h.api.addTask).toHaveBeenCalledExactlyOnceWith(taskCreateInputSchema.parse({ title: 'Pierwsze zadanie' }));
     expect(logSpy).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ ok: true, data: { task } }, null, 2));
     expect(soleJson()).toEqual({ ok: true, data: { task } });
     expect(errorSpy).not.toHaveBeenCalled();
@@ -595,9 +614,9 @@ describe('task commands', () => {
   });
 
   it('prints full public ids for tasks created in the same millisecond', async () => {
-    const first = { id: 'tsk_01jgfjjz00e008000000000001', title: 'Pierwsze zadanie' };
-    const second = { id: 'tsk_01jgfjjz00e008000000000002', title: 'Drugie zadanie' };
-    const lines = [first, second].map((task) => `- ${task.title}  (${task.id})`).join('\n');
+    const first = { id: 'tsk_01jgfjjz00e008000000000001', title: 'Pierwsze zadanie', ref: 'INB-1' };
+    const second = { id: 'tsk_01jgfjjz00e008000000000002', title: 'Drugie zadanie', ref: 'INB-2' };
+    const lines = [first, second].map((task) => `- ${task.ref} ${task.title} (${task.id})`).join('\n');
     h.api.listTasks.mockResolvedValue(ok({ items: [first, second], nextCursor: null }));
     await run('task', 'list');
     expect(logSpy).toHaveBeenCalledExactlyOnceWith(lines);
@@ -608,11 +627,11 @@ describe('task commands', () => {
     logSpy.mockClear();
     h.api.addTask.mockResolvedValue(ok({ task: first }));
     await run('task', 'add', 'Pierwsze', 'zadanie');
-    expect(logSpy).toHaveBeenCalledExactlyOnceWith(`added: ${first.title} (${first.id})`);
+    expect(logSpy).toHaveBeenCalledExactlyOnceWith(`added: ${first.ref} ${first.title} (${first.id})`);
     logSpy.mockClear();
     h.api.addTask.mockResolvedValue(ok({ task: second }));
     await run('task', 'add', 'Drugie', 'zadanie');
-    expect(logSpy).toHaveBeenCalledExactlyOnceWith(`added: ${second.title} (${second.id})`);
+    expect(logSpy).toHaveBeenCalledExactlyOnceWith(`added: ${second.ref} ${second.title} (${second.id})`);
   });
 });
 
@@ -1479,4 +1498,52 @@ it('status add rejects archived flags without issuing a request', async () => {
   expect(process.exitCode).toBe(2);
   expect(soleJson()).toMatchObject({ code: 'validation', status: 400 });
   expect(h.api.statusCreate).not.toHaveBeenCalled();
+});
+
+describe('task fields and label commands', () => {
+  const projectId = 'prj_01hw938nkre008000000000003';
+  const statusId = 'sts_01hw938nkre008000000000004';
+  const sectionId = 'sec_01hw938nkre008000000000005';
+  const labelId = 'lbl_01hw938nkre008000000000006';
+  it('resolves project keys and forwards every create flag including repeatable labels and external refs', async () => {
+    h.api.projects.mockResolvedValue(ok({ items: [{ id: projectId, key: 'WORK' }], nextCursor: null }));
+    await run('task', 'add', 'Fields', '--project', 'work', '--status', statusId, '--section', sectionId, '--priority', '1', '--due', '2026-03-29', '--label', labelId, '--external', 'source:one', '--external', 'source:two', '--json');
+    expect(h.api.addTask).toHaveBeenCalledWith(taskCreateInputSchema.parse({ title: 'Fields', projectId, statusId, sectionId, priority: 1, due: { kind: 'date', date: '2026-03-29' }, labelIds: [labelId], externalRefs: [{ source: 'source', id: 'one' }, { source: 'source', id: 'two' }] }));
+    expect(process.exitCode).toBe(0);
+  });
+  it('preserves task filters across --all pages', async () => {
+    h.api.listTasks.mockResolvedValueOnce(ok({ items: [], nextCursor: 'next' })).mockResolvedValueOnce(ok({ items: [], nextCursor: null }));
+    await run('task', 'list', '--project', projectId, '--status', statusId, '--label', labelId, '--all', '--json');
+    expect(h.api.listTasks).toHaveBeenLastCalledWith({ projectId, statusId, labelId, cursor: 'next' });
+  });
+  it('rejects missing project keys, API lookup errors and malformed flags without a task write', async () => {
+    h.api.projects.mockResolvedValue(ok({ items: [], nextCursor: null }));
+    await run('task', 'add', 'Missing', '--project', 'ABSENT', '--json');
+    expect(process.exitCode).toBe(2);
+    expect(h.api.addTask).not.toHaveBeenCalled();
+    h.api.projects.mockResolvedValue(err(appError('forbidden', 'Denied')));
+    await run('task', 'list', '--project', 'WORK', '--json');
+    expect(process.exitCode).toBe(4);
+    await run('task', 'add', 'Bad', '--external', 'missing-colon', '--json');
+    expect(process.exitCode).toBe(2);
+  });
+  it('shows task labels from the single-read response and handles read failures', async () => {
+    h.api.getTask.mockResolvedValue(ok({ task: { ref: 'INB-1', title: 'Task', description: 'Description', due: null }, labels: [{ name: 'Renamed' }] }));
+    await run('task', 'show', 'inb-1');
+    expect(logSpy).toHaveBeenCalledWith('INB-1 Task\nDescription\nlabels: Renamed\ndue: null');
+    h.api.getTask.mockResolvedValue(err(appError('not_found', 'Missing')));
+    await run('task', 'show', 'INB-9', '--json');
+    expect(process.exitCode).toBe(5);
+  });
+  it('lists adds renames and deletes labels with preview forwarding', async () => {
+    h.api.listLabels.mockResolvedValue(ok({ items: [{ id: labelId, name: 'Label' }], nextCursor: null }));
+    await run('label', 'list');
+    expect(logSpy).toHaveBeenCalledWith(labelId + ' Label');
+    await run('label', 'add', 'Label', '--color', 'red', '--dry-run', '--json');
+    expect(h.api.addLabel).toHaveBeenCalledWith({ name: 'Label', color: 'red' }, true);
+    await run('label', 'rename', labelId, 'Renamed', '--json');
+    expect(h.api.updateLabel).toHaveBeenCalledWith(labelId, { name: 'Renamed' }, false);
+    await run('label', 'delete', labelId, '--dry-run', '--json');
+    expect(h.api.deleteLabel).toHaveBeenCalledWith(labelId, true);
+  });
 });

@@ -3,6 +3,7 @@ import { type z } from 'zod';
 
 import {
   API_ROUTES,
+  type TasksFilter, type TaskCreateInput, labelWriteOutputSchema, labelWireSchema, labelsListOutputSchema,
   currentMeSchema, workspaceWireSchema, workspaceWriteOutputSchema,
   auditPageSchema,
   openApiDocumentSchema,
@@ -40,7 +41,7 @@ import {
   todoCreateOutputSchema,
   todoListOutputSchema,
   tasksListOutputSchema,
-  taskCreateOutputSchema,
+  taskCreateOutputSchema, taskGetOutputSchema,
   pageQueryString,
   type DomainAddInput,
   type DomainCheckInput,
@@ -66,7 +67,7 @@ import {
   type CardMove,
   type NewCard,
   type NewTodo,
-  type NewTask,
+  type NewLabel,
   type Result,
 } from '@taskoid/domain';
 
@@ -224,16 +225,22 @@ export const createApiClient = (options: ApiClientOptions) => ({
     request(options, API_ROUTES.todosCreate.method, API_ROUTES.todosCreate.path, todoCreateOutputSchema, input, signal),
   listAudit: (query: PageQuery = {}, signal?: AbortSignal) =>
     request(options, API_ROUTES.audit.method, API_ROUTES.audit.path + pageQueryString(query), auditPageSchema, undefined, signal),
-  listTasks: (query: PageQuery = {}, signal?: AbortSignal) =>
+  getTask: (id: string, signal?: AbortSignal) => request(options, API_ROUTES.taskGet.method, API_ROUTES.taskGet.path.replace(':id', encodeURIComponent(id)), taskGetOutputSchema, undefined, signal),
+  listLabels: (query: PageQuery = {}, signal?: AbortSignal) => request(options, API_ROUTES.labels.method, API_ROUTES.labels.path + pageQueryString(query), labelsListOutputSchema, undefined, signal),
+  getLabel: (id: string, signal?: AbortSignal) => request(options, API_ROUTES.labelGet.method, API_ROUTES.labelGet.path.replace(':id', encodeURIComponent(id)), labelWireSchema, undefined, signal),
+  addLabel: (input: NewLabel, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.labelCreate.method, API_ROUTES.labelCreate.path + (dryRun ? '?dryRun=true' : ''), labelWriteOutputSchema, input, signal),
+  updateLabel: (id: string, input: { name?: string | undefined; color?: string | undefined }, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.labelUpdate.method, API_ROUTES.labelUpdate.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), labelWriteOutputSchema, input, signal),
+  deleteLabel: (id: string, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.labelDelete.method, API_ROUTES.labelDelete.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), labelWriteOutputSchema, {}, signal),
+  listTasks: (query: TasksFilter = {}, signal?: AbortSignal) =>
     request(
       options,
       API_ROUTES.tasks.method,
-      `${API_ROUTES.tasks.path}${pageQueryString(query)}`,
+      `${API_ROUTES.tasks.path}${catalogQueryString(query)}`,
       tasksListOutputSchema,
       undefined,
       signal,
     ),
-  addTask: (input: NewTask, signal?: AbortSignal) =>
+  addTask: (input: TaskCreateInput, signal?: AbortSignal) =>
     request(options, API_ROUTES.tasksCreate.method, API_ROUTES.tasksCreate.path, taskCreateOutputSchema, input, signal),
   listCards: (board: BoardId = 'personal', signal?: AbortSignal) =>
     request(

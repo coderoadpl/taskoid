@@ -48,9 +48,14 @@ const methodBodyOf = (interfaceName: string): string => {
 describe('MUST-ATOMIC list maps to single-method port operations', () => {
   const entries = mustAtomicEntries();
 
-  it('TaskRepository.apply binds domain rows audit and completed receipts to one execute', () => {
-    const body = methodBodyOf('TaskRepository');
-    expect(body).toContain('apply(changeSet: PlannedWrite<Task>)');
+  it('ProjectCatalog.apply binds domain rows audit and completed receipts to one execute', () => {
+    const body = readFileSync(join(demoRoot, 'server', 'core', 'project-catalog.ts'), 'utf8');
+    expect(body).toContain('apply(plan: PlannedWrite<CatalogRow>, revision: number');
+    const taskUsecase = readFileSync(join(demoRoot, 'server', 'core', 'usecases', 'tasks.ts'), 'utf8');
+    expect(taskUsecase).toContain('deps.catalog.apply(write, snapshot.revision)');
+    const adapter = readFileSync(join(demoRoot, 'server', 'adapters', 'db', 'projects-repository.ts'), 'utf8');
+    expect(adapter).toContain('applyWrite(db, plan');
+    expect(adapter).toContain('taskWrites(plan)');
     expect(body).not.toMatch(/\bcreate\(/);
     expect(writePortSource).toContain('rows: T[]');
     expect(writePortSource).toContain('audit: AuditEntry[]');

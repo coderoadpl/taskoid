@@ -1,10 +1,10 @@
+import { taskCreateInputSchema, tasksFilterSchema } from './task.js';
 import { describe, expect, it } from 'vitest';
 
 import {
   API_PATHS,
   API_ROUTES,
   tasksListOutputSchema,
-  taskCreateInputSchema,
   taskWriteOutputSchema,
   domainAddOutputSchema,
   domainCheckOutputSchema,
@@ -25,7 +25,6 @@ import {
 } from './routes.js';
 
 import { writeQuerySchema } from './write.js';
-import { pageQueryInputSchema } from './pagination.js';
 
 const exampleMember = {
   id: 'm1',
@@ -66,12 +65,12 @@ describe('API_ROUTES', () => {
 describe('Taskoid v1 routes (ADR-0009)', () => {
   it('serve the task resource only under /api/v1 with plain resource verbs', () => {
     expect(API_ROUTES.tasks).toEqual({ method: 'GET', path: '/api/v1/tasks', contract: {
-      output: tasksListOutputSchema, query: pageQueryInputSchema, response: 'envelope',
+      output: tasksListOutputSchema, query: tasksFilterSchema, response: 'envelope',
       errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'],
     } });
     expect(API_ROUTES.tasksCreate).toEqual({ method: 'POST', path: '/api/v1/tasks', contract: {
       input: taskCreateInputSchema, output: taskWriteOutputSchema, query: writeQuerySchema, response: 'envelope',
-      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused', 'conflict'],
+      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused', 'conflict', 'not_found'],
     } });
     expect(API_PATHS.tasks).toBe('/api/v1/tasks');
   });

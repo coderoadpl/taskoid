@@ -1,5 +1,8 @@
+import { taskFixture } from '@taskoid/domain/task-fixture.js';
+import { taskCatalogFixture } from '#core/testing/task-catalog.js';
+import { taskListItem } from '@taskoid/contract';
 import { catalogFixture } from '#core/testing/project-catalog.js';
-import { writeProject, writeSection } from '#core/index.js';
+import { writeLabel, writeProject, writeSection } from '#core/index.js';
 import { writeRequest, serializeTestWrite } from '#core/testing/write.js';
 import { baseDeps } from './testing.js';
 import { readFileSync } from 'node:fs';
@@ -31,7 +34,6 @@ import {
   PAGE_LIMIT_DEFAULT,
   TENANT_HEADER,
   tasksListOutputSchema,
-  taskToWire,
   tenantListOutputSchema,
 } from '@taskoid/contract';
 import type { AuthenticatedUser } from '#core/index.js';
@@ -299,6 +301,12 @@ describe('buildApp routes', () => {
   const acme = { id: 't-acme', slug: 'acme', name: 'Acme Inc' };
   const asStaff = (): AppDeps => {
     const deps = baseDeps();
+    const f = taskCatalogFixture();
+    const actorId = '018f1234-5678-7000-8000-000000000001';
+    f.state.actors = [{ id: actorId, disabledAt: null }];
+    f.state.projects = f.state.projects.map((p) => ({ ...p, tenantId: acme.id }));
+    f.state.statuses = f.state.statuses.map((p) => ({ ...p, tenantId: acme.id }));
+    deps.catalog = { ...f.deps.catalog, snapshot: async () => f.state };
     deps.authPort = { getAuthenticatedUser: async () => user };
     deps.tenants = { ...deps.tenants, findBySlug: async () => acme };
     deps.tenantAccess = {
@@ -314,26 +322,33 @@ describe('buildApp routes', () => {
     deps.ids = { nextId: () => '018f1234-5678-7000-8000-000000000001' };
     deps.workspaces.find = async () => ({ id: deps.ids.nextId(), tenantId: acme.id, slug: acme.slug, name: acme.name, timezone: 'UTC', weekStart: 1, locale: 'en', createdAt: '2026-07-15T00:00:00.000Z' });
     deps.workspaces.findInbox = async () => ({ id: deps.ids.nextId(), tenantId: acme.id, name: 'Inbox', key: 'INB' });
-    deps.workspaces.findActor = async () => ({ id: deps.ids.nextId(), tenantId: acme.id, userId: user.userId, displayName: user.name, kind: 'human', agentKind: null, hostLabel: null, color: 'gray', disabledAt: null });
-    deps.tasks.listPageByTenant = async () => ({ items: [{
+    deps.workspaces.findActor = async () => ({ id: '018f1234-5678-7000-8000-000000000001', tenantId: acme.id, userId: user.userId, displayName: user.name, kind: 'human', agentKind: null, hostLabel: null, color: 'gray', disabledAt: null });
+    deps.tasks.listPageByTenant = async () => ({ items: [taskFixture({
       id: '018f1234-5678-7000-8000-000000000001', tenantId: acme.id,
       title: 'Task', createdBy: user.userId, createdAt: '2026-07-15T00:00:00.000Z',
-    }], next: null });
+    })], next: null });
     const fixture = catalogFixture();
     fixture.ctx.identity.tenantId = acme.id;
+    fixture.state.actors = [{ id: '018f1234-5678-7000-8000-000000000001', disabledAt: null }];
     await writeProject(fixture.ctx, 'create', null, { key: 'BASE', name: 'Base' }, fixture.deps, writeRequest, serializeTestWrite);
     const projectId = fixture.publicId('prj', fixture.state.projects[0]?.id);
     await writeSection(fixture.ctx, 'create', null, { projectId, name: 'Base' }, fixture.deps, writeRequest, serializeTestWrite);
     const sectionId = fixture.publicId('sec', fixture.state.sections[0]?.id);
     const statusId = fixture.publicId('sts', fixture.state.statuses.find((s) => s.name === 'Review')?.id);
+    const storedTask = taskFixture({ tenantId: acme.id });
+    deps.tasks.find = async () => storedTask;
+    if (name === 'tasksCreate') fixture.state.projects = fixture.state.projects.map((p) => ({ ...p, isInbox: true }));
+    await writeLabel(fixture.ctx, 'create', null, { name: 'Base' }, fixture.deps, writeRequest, serializeTestWrite);
+    const labelId = fixture.publicId('lbl', fixture.state.labels[0]?.id);
     deps.catalog = fixture.deps.catalog;
     deps.ids = fixture.deps.ids;
     const catalogInputs: Record<string, unknown> = {
+      labelCreate: { name: 'New' }, labelUpdate: { name: 'Updated' }, labelDelete: {},
       projectCreate: { key: 'NEW', name: 'New' }, projectUpdate: { name: 'Updated' }, projectDelete: {}, projectArchive: {}, projectUnarchive: {},
       statusCreate: { projectId, name: 'New', category: 'started' }, statusUpdate: { name: 'Updated' }, statusDelete: {},
       sectionCreate: { projectId, name: 'New' }, sectionUpdate: { name: 'Updated' }, sectionDelete: {}, sectionArchive: {},
     };
-    const catalogId = name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
+    const catalogId = name === 'taskGet' ? 'INB-1' : name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
     const document = buildOpenApiDocument(APP_VERSION);
     const operation = document.paths[route.path.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, '{$1}')]?.[route.method.toLowerCase()];
     expect(operation?.operationId).toBe(name);
@@ -445,7 +460,7 @@ describe('buildApp routes', () => {
   it('returns dry-run previews without apply and validates declared write metadata', async () => {
     const deps = asStaff();
     deps.ids = { nextId: () => '018f1234-5678-7000-8000-000000000001' };
-    const apply = vi.spyOn(deps.tasks, 'apply');
+    const apply = vi.spyOn(deps.catalog, 'apply');
     const app = buildApp(deps);
     const request = { method: 'POST', headers: { [TENANT_HEADER]: 'acme', 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Preview' }) };
     const preview = await app.request(API_PATHS.tasks + '?dryRun=true', request);
@@ -475,9 +490,10 @@ describe('buildApp routes', () => {
     const deps = asStaff();
     deps.ids = { nextId: () => '018f1234-5678-7000-8000-000000000001' };
     const rows: Task[] = [];
+    deps.catalog.apply = async (plan) => { for (const row of plan.rows) if (row.kind === 'task') rows.push(row.value); return { ok: true, value: { response: plan.response, replayed: false } }; };
     const pages: PageRequest[] = [];
     deps.tasks = {
-      apply: async (plan) => { rows.push(...plan.rows); return { ok: true, value: { response: plan.response, replayed: false } }; },
+      find: async () => null,
       listPageByTenant: async (tenantId, page) => {
         pages.push(page);
         return { items: rows.filter((task) => task.tenantId === tenantId), next: null };
@@ -491,13 +507,13 @@ describe('buildApp routes', () => {
     });
     expect(created.status).toBe(200);
     expect(rows[0]?.id).toBe('018f1234-5678-7000-8000-000000000001');
-    expect(await created.json()).toEqual({ ok: true, data: { task: {
-      id: 'tsk_01hw938nkre008000000000001', tenantId: 't-acme', title: 'First task', createdBy: user.userId,
+    expect(await created.json()).toMatchObject({ ok: true, data: { task: {
+      id: 'tsk_01hw938nkre008000000000001', title: 'First task',
       createdAt: '2026-07-15T00:00:00.000Z',
     } } });
     const listed = await app.request(API_PATHS.tasks, { headers: { [TENANT_HEADER]: 'acme' } });
     expect(listed.status).toBe(200);
-    expect(await listed.json()).toEqual({ ok: true, data: { items: rows.map(taskToWire), nextCursor: null } });
+    expect(await listed.json()).toEqual({ ok: true, data: { items: rows.map(taskListItem), nextCursor: null } });
     expect(listed.headers.get('cache-control')).toBe('no-store');
     expect(pages).toEqual([{ after: null, limit: PAGE_LIMIT_DEFAULT }]);
   });
@@ -507,7 +523,7 @@ describe('buildApp routes', () => {
     const key = { createdAt: '2026-07-15T00:00:00.000Z', id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01' };
     const pages: PageRequest[] = [];
     deps.tasks = {
-      apply: async (plan) => ({ ok: true, value: { response: plan.response, replayed: false } }),
+      find: async () => null,
       listPageByTenant: async (_tenantId, page) => {
         pages.push(page);
         return { items: [], next: page.after === null ? key : null };

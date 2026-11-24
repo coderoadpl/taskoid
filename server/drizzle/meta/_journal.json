@@ -120,6 +120,13 @@
       "when": 1795498597016,
       "tag": "0016_status_project_immutable",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1795498597017,
+      "tag": "0017_tasks_labels",
+      "breakpoints": true
     }
   ]
 }

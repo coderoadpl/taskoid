@@ -1,3 +1,4 @@
+import { applyTestTask } from '#adapters/db/testing-task-write.js';
 import { createProjectCatalog } from '#adapters/db/projects-repository.js';
 import { encodePublicId } from '@taskoid/domain';
 import { createWorkspaceRepository } from '#adapters/db/workspace-repository.js';
@@ -68,7 +69,11 @@ afterAll(async () => {
 describe('v1 shared write pipeline with real Postgres', () => {
   it.each(Object.entries(API_ROUTES).filter(([, route]) => route.path.startsWith('/api/v1/') && route.method !== 'GET'))(
     'registry write %s replays three times byte-for-byte without repeating its resource delta or audit', async (name, route) => {
-      let projectId = '', statusId = '', sectionId = '';
+      let projectId = '', statusId = '', sectionId = '', labelId = '';
+      if (name.startsWith('label')) {
+        const created = await app.request(API_ROUTES.labelCreate.path, { method: 'POST', headers, body: JSON.stringify({ name: 'Base' }) });
+        labelId = z.object({ data: z.object({ id: z.string() }) }).parse(await created.json()).data.id;
+      }
       if (/^(project|status|section)/.test(name)) {
         const created = await app.request(API_ROUTES.projectCreate.path, { method: 'POST', headers, body: JSON.stringify({ key: 'BASE', name: 'Base' }) });
         const value = z.object({ data: z.object({ id: z.string() }) }).parse(await created.json());
@@ -79,6 +84,9 @@ describe('v1 shared write pipeline with real Postgres', () => {
         sectionId = z.object({ data: z.object({ id: z.string() }) }).parse(await section.json()).data.id;
       }
       const fixtures: Record<string, { input: unknown; action: string; table: string; added: number; events?: number }> = {
+        labelCreate: { input: { name: 'New' }, action: 'label.create', table: 'labels', added: 1 },
+        labelUpdate: { input: { name: 'Renamed' }, action: 'label.update', table: 'labels', added: 0 },
+        labelDelete: { input: {}, action: 'label.delete', table: 'labels', added: 0 },
         projectCreate: { input: { key: 'NEW', name: 'New' }, action: 'project.create', table: 'projects', added: 1, events: 7 },
         projectUpdate: { input: { name: 'Updated' }, action: 'project.update', table: 'projects', added: 0 },
         projectDelete: { input: {}, action: 'project.delete', table: 'projects', added: 0 },
@@ -97,7 +105,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
       const fixture = fixtures[name];
       if (!fixture) throw new Error('Add a registry write fixture for ' + name);
       const key = randomUUID();
-      const send = (suffix = '') => app.request(route.path.replace(':id', name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId) + suffix, { method: route.method, headers: { ...headers, 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(fixture.input) });
+      const send = (suffix = '') => app.request(route.path.replace(':id', name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId) + suffix, { method: route.method, headers: { ...headers, 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(fixture.input) });
       const before = await counts(fixture.table);
       const preview = await send('?dryRun=true');
       expect(preview.status).toBe(200);
@@ -151,7 +159,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
     const first = plans[0];
     if (!first) throw new Error('Expected a batch');
     const plan = { ...first, rows: plans.flatMap((p) => p.rows), audit: plans.flatMap((p) => p.audit) };
-    expect((await deps.tasks.apply(plan)).ok).toBe(true);
+    expect((await applyTestTask(db, plan)).ok).toBe(true);
     expect(await counts()).toEqual([{ resources: 3, audit: 3, receipts: 0 }]);
     const events = await pool.query('SELECT id::text, seq::text, entity_id FROM audit_events ORDER BY seq');
     expect(events.rows).toEqual(plan.audit.map((event, index) => ({ id: event.id, seq: String(index + 1), entity_id: event.entityId })));

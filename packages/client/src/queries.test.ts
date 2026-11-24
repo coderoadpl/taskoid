@@ -1,3 +1,5 @@
+import { taskFixture } from '@taskoid/domain/task-fixture.js';
+import { taskToWire, taskListItem } from '@taskoid/contract';
 import { MutationObserver, QueryClient } from '@tanstack/query-core';
 import { describe, expect, it } from 'vitest';
 
@@ -76,6 +78,7 @@ const member = {
 };
 
 const happyApi: ApiClient = {
+  getTask: async () => clientError(internal('unused')), listLabels: async () => clientError(internal('unused')), getLabel: async () => clientError(internal('unused')), addLabel: async () => clientError(internal('unused')), updateLabel: async () => clientError(internal('unused')), deleteLabel: async () => clientError(internal('unused')),
   projects: async () => clientError(internal('unused')),
   projectGet: async () => clientError(internal('unused')),
   projectCreate: async () => clientError(internal('unused')),
@@ -107,8 +110,8 @@ const happyApi: ApiClient = {
   listTenants: async () => ok({ tenants: [{ tenant, staffRole: 'owner' }], canCreateTenant: true }),
   createTenant: async (input) => ok({ tenant: { id: 't-new', slug: input.slug, name: input.name } }),
   listTodos: async () => ok({ todos: [todo] }),
-  listTasks: async () => ok({ items: [{ ...todo, id: 'task-1' }], nextCursor: null }),
-  addTask: async (input) => ok({ task: { ...todo, id: 'task-1', title: input.title } }),
+  listTasks: async () => ok({ items: [taskListItem(taskFixture())], nextCursor: null }),
+  addTask: async (input) => ok({ task: taskToWire(taskFixture({ title: input.title })) }),
   addTodo: async (input) => ok({ todo: { ...todo, title: input.title } }),
   listCards: async () => ok({ cards: [card] }),
   addCard: async (input) => ok({ card: { ...card, title: input.title, column: input.column } }),
@@ -141,6 +144,7 @@ const happyApi: ApiClient = {
 const clientError = (error: AppError) => err({ ...error, ...toProblem(error, { instance: '/api/test', requestId: 'test-request' }) });
 
 const sadApi: ApiClient = {
+  getTask: async () => clientError(internal('unused')), listLabels: async () => clientError(internal('unused')), getLabel: async () => clientError(internal('unused')), addLabel: async () => clientError(internal('unused')), updateLabel: async () => clientError(internal('unused')), deleteLabel: async () => clientError(internal('unused')),
   projects: async () => clientError(internal('unused')),
   projectGet: async () => clientError(internal('unused')),
   projectCreate: async () => clientError(internal('unused')),
@@ -207,8 +211,8 @@ describe('task descriptors', () => {
 
   it('unwraps task reads and writes, and propagates errors', async () => {
     const client = newClient();
-    expect(await client.fetchQuery(tasksQuery(happyApi))).toEqual({ items: [{ ...todo, id: 'task-1' }], nextCursor: null });
-    expect(await new MutationObserver(client, addTaskMutation(happyApi)).mutate({ title: 'New task' })).toEqual({ task: { ...todo, id: 'task-1', title: 'New task' } });
+    expect(await client.fetchQuery(tasksQuery(happyApi))).toEqual({ items: [taskListItem(taskFixture())], nextCursor: null });
+    expect(await new MutationObserver(client, addTaskMutation(happyApi)).mutate({ title: 'New task' })).toEqual({ task: taskToWire(taskFixture({ title: 'New task' })) });
     await expect(client.fetchQuery(tasksQuery(sadApi))).rejects.toBeInstanceOf(ApiError);
     const seen: unknown[] = [];
     const spyApi: ApiClient = {

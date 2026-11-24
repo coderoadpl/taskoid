@@ -1,64 +1,90 @@
 import {
-  err,
-  newTaskSchema,
-  ok,
-  validation,
-  type AppError,
-  type NewTask,
-  type Page,
-  type PageRequest,
-  type Result,
-  type Task,
+  appError, decodePublicId, err, generateKeyBetween, newTaskSchema, ok, taskSchema, validation, validationDetails,
+  type AppError, type Result,
 } from '@taskoid/domain';
-
-import { taskToWire } from '@taskoid/contract';
-import { executePlan, type ChangeSet, type WriteRequest, type StoredResponse } from '../write.js';
-
+import { labelToWire, encodeCursor, pageQuerySchema, taskCreateInputSchema, taskIdInputSchema, taskListItem, tasksFilterSchema, taskToWire } from '@taskoid/contract';
+import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
-import type { Clock, IdGenerator, TaskRepository } from '../ports.js';
+import type { TaskRepository } from '../ports.js';
+import { isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
 
-export interface TaskDeps {
-  tasks: TaskRepository;
-  ids: IdGenerator;
-  clock: Clock;
-}
-
-export const listTasks = async (
-  ctx: Ctx,
-  page: PageRequest,
-  deps: TaskDeps,
-): Promise<Result<Page<Task>, AppError>> => {
+interface TaskDeps extends CatalogDeps { tasks: TaskRepository }
+export const listTasks = async (ctx: Ctx, input: unknown, deps: TaskDeps) => {
   const scope = authorizeTenant(ctx, 'task:read');
   if (!scope.ok) return scope;
-  return ok(await deps.tasks.listPageByTenant(scope.value, page));
+  const query = tasksFilterSchema.safeParse(input);
+  const page = pageQuerySchema.safeParse(input);
+  if (!query.success || !page.success) return err(validation('Invalid task query'));
+  const result = await deps.tasks.listPageByTenant(scope.value, { ...page.data,
+    projectId: query.data.projectId ? decodePublicId('prj', query.data.projectId) ?? undefined : undefined,
+    statusId: query.data.statusId ? decodePublicId('sts', query.data.statusId) ?? undefined : undefined,
+    labelId: query.data.labelId ? decodePublicId('lbl', query.data.labelId) ?? undefined : undefined,
+  });
+  return ok({ items: result.items.map(taskListItem), nextCursor: result.next === null ? null : encodeCursor(result.next) });
 };
-
-export const planTask = (
-  ctx: Ctx,
-  input: NewTask,
-  reads: { id: string; auditId: string; at: string },
-): Result<ChangeSet<Task>, AppError> => {
+export const getTask = async (ctx: Ctx, idOrRef: string, deps: TaskDeps) => {
+  const scope = authorizeTenant(ctx, 'task:read');
+  if (!scope.ok) return scope;
+  const id = taskIdInputSchema.safeParse(idOrRef);
+  if (!id.success && !/^[a-zA-Z]{2,6}-[1-9][0-9]*$/.test(idOrRef)) return err(validation('Invalid task id or ref'));
+  const task = await deps.tasks.find(scope.value, id.success ? { id: id.data } : { ref: idOrRef.toUpperCase() });
+  if (!task) return err(appError('not_found', 'Task not found'));
+  const snapshot = await deps.catalog.snapshot(scope.value);
+  return ok({ task: taskToWire(task), labels: snapshot.labels.filter((l) => task.labelIds.includes(l.id) && l.deletedAt === null).map(labelToWire) });
+};
+export const planTask = (ctx: Ctx, input: unknown, snapshot: CatalogSnapshot, reads: { id: string; auditId: string; at: string }): Result<ReturnType<typeof planCatalog>, AppError> => {
   const scope = authorizeTenant(ctx, 'task:write');
   if (!scope.ok) return scope;
-  const parsed = newTaskSchema.safeParse(input);
-  if (!parsed.success) return err(validation('Invalid task', parsed.error.flatten()));
-  const task: Task = {
-    id: reads.id, tenantId: scope.value, title: parsed.data.title,
-    createdBy: ctx.identity.userId, createdAt: reads.at,
-  };
-  return ok({ tenantId: scope.value, result: task, rows: [task], audit: [{
-    id: reads.auditId, entityType: 'task', entityId: taskToWire(task).id, action: 'task.create',
-    changes: Object.entries(taskToWire(task)).map(([field, after]) => ({ field, before: null, after })),
-  }] });
+  const parsed = taskCreateInputSchema.safeParse(input);
+  if (!parsed.success) return err(validation('Invalid task', validationDetails(parsed.error)));
+  const wire = parsed.data;
+  const actor = ctx.identity.actor;
+  if (!actor || actor.disabledAt !== null || actor.tenantId !== scope.value) return err(appError('forbidden', 'A live workspace actor is required'));
+  const project = snapshot.projects.find((p) => p.deletedAt === null && p.archivedAt === null && (wire.projectId ? p.id === decodePublicId('prj', wire.projectId) : p.isInbox));
+  if (!project || !snapshot.workspaceId) return err(appError('not_found', 'Project not found'));
+  const status = snapshot.statuses.find((s) => s.projectId === project.id && s.deletedAt === null && s.archivedAt === null && (wire.statusId ? s.id === decodePublicId('sts', wire.statusId) : s.isDefault));
+  if (!status) return err(appError('not_found', 'Status not found'));
+  const sectionId = wire.sectionId === null ? null : decodePublicId('sec', wire.sectionId);
+  if (wire.sectionId !== null && !snapshot.sections.some((s) => s.id === sectionId && s.projectId === project.id && s.deletedAt === null && s.archivedAt === null)) return err(appError('not_found', 'Section not found'));
+  const labelIds = wire.labelIds.map((id) => decodePublicId('lbl', id));
+  if (labelIds.some((id) => !snapshot.labels.some((l) => l.id === id && l.deletedAt === null))) return err(appError('not_found', 'Label not found'));
+  const assigneeActorId = wire.assigneeActorId === null ? null : decodePublicId('act', wire.assigneeActorId);
+  if (wire.assigneeActorId !== null && !snapshot.actors.some((a) => a.id === assigneeActorId && a.disabledAt === null)) return err(appError('not_found', 'Assignee not found'));
+  if (['completed', 'cancelled'].includes(status.category) && !wire.allowTerminal) return err(validation('Creating in a terminal status requires allowTerminal: true'));
+  const domain = newTaskSchema.parse({ ...wire, projectId: project.id, statusId: status.id, sectionId, labelIds, assigneeActorId });
+  const at = reads.at;
+  const value = taskSchema.parse({ ...domain, id: reads.id, tenantId: scope.value, workspaceId: snapshot.workspaceId,
+    ref: `${project.key}-${snapshot.refNumbers[project.id] ?? 1}`, statusCategory: status.category,
+    rank: generateKeyBetween(snapshot.tasks.filter((t) => t.projectId === project.id && t.deletedAt === null).map((t) => t.rank).sort().at(-1) ?? null, null),
+    createdBy: ctx.identity.userId, createdByActorId: actor.id, updatedByActorId: actor.id, createdAt: at, updatedAt: at, deletedAt: null,
+    completedAt: status.category === 'completed' ? at : null, cancelledAt: status.category === 'cancelled' ? at : null, version: 1,
+  });
+  return ok(planCatalog(scope.value, [{ kind: 'task', value }], [], 'create', { ids: { nextId: () => reads.auditId } }));
 };
-
-export const addTask = async (
-  ctx: Ctx, input: NewTask, deps: TaskDeps, request: WriteRequest, serialize: (data: { task: ReturnType<typeof taskToWire> }) => StoredResponse,
-) => {
+export const addTask = async (ctx: Ctx, input: unknown, deps: TaskDeps, request: WriteRequest,
+  serialize: (data: { task: ReturnType<typeof taskToWire> }) => StoredResponse) => {
   const scope = authorizeTenant(ctx, 'task:write');
   if (!scope.ok) return scope;
-  const plan = planTask(ctx, input, { id: deps.ids.nextId(), auditId: deps.ids.nextId(), at: deps.clock.nowIso() });
-  if (!plan.ok) return plan;
-  return executePlan(plan.value, request, (task) => ({ task: taskToWire(task) }), serialize, deps.tasks.apply);
+  const parsed = taskCreateInputSchema.safeParse(input);
+  if (!parsed.success) return err(validation('Invalid task', validationDetails(parsed.error)));
+  for (let attempt = 0; attempt < 32; attempt++) {
+    const snapshot = await deps.catalog.snapshot(scope.value);
+    const replay = await deps.catalog.replay(scope.value, request);
+    if (!replay.ok) return replay;
+    if (replay.value) return ok(replay.value);
+    const matches = snapshot.tasks.filter((t) => t.externalRefs.some((ref) => parsed.data.externalRefs.some((r) => r.source === ref.source && r.id === ref.id)));
+    if (matches.length > 1) return err(appError('conflict', 'External refs identify different tasks'));
+    const existing = matches[0];
+    if (existing) {
+      const data = { task: taskToWire(existing) };
+      return request.dryRun ? ok({ dryRun: true as const, result: data, changes: [], warnings: [] }) : ok({ response: { ...serialize(data), status: 200 }, replayed: false });
+    }
+    const plan = planTask(ctx, parsed.data, snapshot, { id: deps.ids.nextId(), auditId: deps.ids.nextId(), at: deps.clock.nowIso() });
+    if (!plan.ok) return plan;
+    const output = (row: CatalogRow) => { if (row.kind !== 'task') throw new Error('Expected task plan'); return { task: taskToWire(row.value) }; };
+    const result = await executePlan(plan.value, request, output, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
+    if (!isCatalogRetry(result)) return result;
+  }
+  return err(appError('conflict', 'Workspace is changing; retry the request'));
 };

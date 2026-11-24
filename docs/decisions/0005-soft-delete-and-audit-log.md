@@ -75,7 +75,7 @@ visible ASCII characters. These declarations are attribution, not authorization.
 The CLI sends its hostname and `cli`; the web client sends `web`.
 
 The foundation MUST-ATOMIC list is extended in Taskoid by
-`TaskRepository.apply`: a single statement writes domain rows, audit events and
+`ProjectCatalog.apply`: a single statement writes domain rows, audit events and
 the idempotency receipt. The probe reads the original foundation list unchanged
 and separately enforces this Taskoid addition.
 
@@ -91,3 +91,35 @@ US-007 wiąże `actor_id` z ludzkim aktorem rozwiązanej tożsamości, zachowuj�
 `actor_user_id`. `WorkspaceRepository.applyUpdate` i `applyProvision` używają
 tego samego atomowego pipeline; provisioning zapisuje trzy zdarzenia.
 Dowody i backfill opisuje [ADR-0016](0016-personal-workspace-provisioning.md).
+
+## Zadania i etykiety (m1-07)
+
+Usunięcie etykiety zapisuje tombstone oraz usuwa jej id z żywych zadań
+w tym samym planie. Każde zmienione zadanie otrzymuje osobne zdarzenie,
+nową wersję i aktora aktualizacji z principalu. Zmiana nazwy nie przepisuje
+zadań: pojedynczy odczyt zwraca `task.labelIds` oraz aktualne definicje
+w `labels`. TQL pozostaje zakresem M5.
+
+Usunięcie używanego statusu wymaga `replacementStatusId` z tego samego
+projektu. Plan przepisuje status i kategorię wszystkich żywych zadań,
+zachowuje dotychczasowy czas zakończenia przy tej samej kategorii terminalnej
+i przenosi domyślność usuwanego statusu na zastępczy. Awaria audytu wycofuje
+cały zapis; test integracyjny wymusza taki błąd przy odpinaniu etykiety.
+
+### Decyzje podjęte za Ciebie
+
+- Wspólny plan katalogu obejmuje zadania i etykiety, aby zmiana wielu encji
+  miała jeden atomowy punkt zapisu. Cofnięcie: „cofnij wspólny plan katalogu”.
+- Definicje etykiet w pojedynczym odczycie są oddzielne od zapisanych id zadania;
+  lista zadań nadal nie zawiera opisu. Cofnięcie: „cofnij metadane etykiet w odczycie”.
+- Migracja 0017 zachowuje kolumny M0 i obsługuje starszy zapis przez trigger
+  uzupełniający Inbox, status, ref i aktora. Cofnięcie w kodzie:
+  „cofnij zgodność zapisów M0”; dane i dodane kolumny nie są usuwane.
+- Domyślny zestaw statusów pozostaje zgodny z PRD §23, ★9A; usunięcie jego
+  używanego domyślnego statusu przenosi domyślność na jawny zamiennik.
+  Cofnięcie: „cofnij przenoszenie domyślnego statusu”.
+
+Zmiana klucza projektu przelicza prefiks refów jego żywych zadań w tym samym
+planie (bez zmiany numerów i id). Klucz usuniętego projektu pozostaje
+zarezerwowany, dopóki istnieją żywe zadania z tym prefiksem, aby ponowne użycie
+nie kończyło się kolizją ref. Cofnięcie: „cofnij rezerwację kluczy żywych zadań”.

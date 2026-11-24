@@ -46,15 +46,32 @@ export const writeStatus = async (ctx: Ctx, command: 'create' | 'update' | 'dele
         rows.push({ kind: 'status', value: { ...status, isDefault: false, updatedAt: at, version: status.version + 1 } });
       }
     }
+    const replacementId = 'replacementStatusId' in patch && patch.replacementStatusId ? decodePublicId('sts', patch.replacementStatusId) : undefined;
+    if (replacementId && (replacementId === uuid || !statuses.some((s) => s.id === replacementId && s.deletedAt === null && s.archivedAt === null))) return err(validation('Replacement must be another live status in the same project'));
+    if (command === 'delete' && before?.isDefault && replacementId) {
+      const replacement = statuses.find((s) => s.id === replacementId);
+      if (!replacement) return err(appError('not_found', 'Replacement status not found'));
+      previous.push({ kind: 'status', value: replacement });
+      rows.push({ kind: 'status', value: { ...replacement, isDefault: true, updatedAt: at, version: replacement.version + 1 } });
+    }
     const resultingStatuses = statuses.filter((s) => !rows.some((r) => r.value.id === s.id));
     for (const row of rows) if (row.kind === 'status') resultingStatuses.push(row.value);
     const valid = validateStatusSet(resultingStatuses);
     if (!valid.ok) return valid;
-    const replacementId = 'replacementStatusId' in patch && patch.replacementStatusId ? decodePublicId('sts', patch.replacementStatusId) : undefined;
-    if (replacementId && (replacementId === uuid || !statuses.some((s) => s.id === replacementId && s.deletedAt === null && s.archivedAt === null))) return err(validation('Replacement must be another live status in the same project'));
     if (command === 'delete' && await deps.catalog.statusReferences(scope.value, uuid) > 0 && !replacementId) return err(appError('conflict', 'In-use status requires replacementStatusId; archive it instead'));
+    if (command === 'delete' && replacementId) {
+      const replacement = statuses.find((s) => s.id === replacementId);
+      if (!replacement) return err(appError('not_found', 'Replacement status not found'));
+      for (const task of snapshot.tasks.filter((t) => t.statusId === uuid && t.deletedAt === null)) {
+        if (!ctx.identity.actor || ctx.identity.actor.disabledAt !== null) return err(appError('forbidden', 'A live workspace actor is required'));
+        previous.push({ kind: 'task', value: task });
+        rows.push({ kind: 'task', value: { ...task, statusId: replacementId, statusCategory: replacement.category,
+          completedAt: replacement.category === 'completed' ? task.completedAt ?? at : null, cancelledAt: replacement.category === 'cancelled' ? task.cancelledAt ?? at : null,
+          updatedAt: at, updatedByActorId: ctx.identity.actor.id, version: task.version + 1 } });
+      }
+    }
     const plan = planCatalog(scope.value, rows, previous, command === 'update' && 'archived' in patch ? patch.archived ? 'archive' : 'unarchive' : command, deps);
-    const result = await applyCatalog(plan, snapshot, deps, request, serialize, replacementId ? { from: uuid, to: replacementId } : undefined);
+    const result = await applyCatalog(plan, snapshot, deps, request, serialize);
     if (!isCatalogRetry(result)) return result;
   }
   return err(appError('conflict', 'Status order is changing; retry the request'));

@@ -33,6 +33,7 @@ const clientMethods = {
   tenantsCreate: 'createTenant',
   todos: 'listTodos',
   todosCreate: 'addTodo',
+  taskGet: 'getTask', labels: 'listLabels', labelGet: 'getLabel', labelCreate: 'addLabel', labelUpdate: 'updateLabel', labelDelete: 'deleteLabel',
   tasks: 'listTasks',
   audit: 'listAudit',
   tasksCreate: 'addTask',
