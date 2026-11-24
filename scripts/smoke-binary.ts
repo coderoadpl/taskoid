@@ -9,20 +9,14 @@ import { tasksListOutputSchema } from '@taskoid/contract';
 import { CLI_BINARY, buildCliBinary, timeCommand } from './cli-binary.js';
 import { assert, rootDir, run, type SmokeTarget } from './smoke-cli.js';
 
-export const NFR6_BUDGET_MS = { version: 300, taskList: 700 } as const;
-export const CI_FACTOR = 3;
+const NFR6_BUDGET_MS = { version: 300, taskList: 700 } as const;
+// Shared CI runners are slower and noisier than the ADR-0017 workstation numbers.
+const CI_FACTOR = 3;
 const RUNS = 5;
 
 const versionSchema = z.object({ version: z.string() });
 const okEnvelope = <T extends z.ZodType>(data: T) => z.object({ ok: z.literal(true), data });
 
-/**
- * The single-file binary (PRD §8.5, NFR-6) built from the same bundle npm
- * ships: `--version`, `health --json` and an authenticated `task list --json`
- * must work, and the median of five cold starts must stay inside the NFR-6
- * budget times CI_FACTOR (shared CI runners are slower and noisier than a
- * workstation; the ADR-0017 numbers sit well under the bare budget).
- */
 export const assertCliBinary = async (target: SmokeTarget, homes: string[]): Promise<void> => {
   const binary = await buildCliBinary(CLI_BINARY);
   const home = mkdtempSync(join(tmpdir(), 'smoke-binary-'));

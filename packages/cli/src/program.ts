@@ -112,7 +112,7 @@ const tenantSwitchArgsSchema = z.object({ slug: canonicalSlugSchema });
 
 // Merged global options (Commander parses them onto the root program). They flow
 // straight into transport, so they are zod-parsed like every other boundary:
-// --api-url must be a URL, --tenant a slug, before any client is constructed.
+// --origin/--api-url must be a URL, --workspace/--tenant a slug, before any client is constructed.
 const globalOptionsSchema = z.object({
   json: z.boolean(),
   quiet: z.boolean(),
