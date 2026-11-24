@@ -106,6 +106,7 @@ services:
       BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-3600}
       BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
       BACKUP_PREFIX: ${BACKUP_PREFIX:-taskoid}
+      BACKUP_TMPDIR: ${BACKUP_TMPDIR:-/tmp}
       HOME: /tmp
     secrets:
       - backup_passphrase
