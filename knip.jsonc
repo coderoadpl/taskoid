@@ -21,7 +21,12 @@
       "ignoreBinaries": [
         // System binary (psmisc) the e2e harness shells out to free a stuck port on
         // Linux CI; not a package dependency, so knip cannot resolve it.
-        "fuser"
+        "fuser",
+        // System binaries (gnupg, coreutils, dpkg) the backup-script tests and the
+        // dr:drill client provisioning shell out to; not package dependencies.
+        "gpg",
+        "sha256sum",
+        "dpkg-deb"
       ]
     },
     "packages/*": {
