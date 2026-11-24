@@ -107,3 +107,18 @@ it.each([
     expect(query.sql).toContain('AND deleted_at IS NULL AND false');
   }
 });
+
+it('checks name collisions and catalog revision in one database snapshot', async () => {
+  const execute = vi.spyOn(db, 'execute').mockResolvedValue(result([{ collision: true }]));
+  expect(await repository.labelNameExists('tenant', 'Urgent', 'label', 3)).toBe(true);
+  execute.mockResolvedValue(result([{ collision: false }]));
+  expect(await repository.labelNameExists('tenant', 'Urgent', 'label', 3)).toBe(false);
+  execute.mockResolvedValue(result([]));
+  expect(await repository.labelNameExists('tenant', 'Urgent', 'label', 3)).toBeNull();
+  const statement = execute.mock.calls[0]?.[0];
+  if (!statement || typeof statement === 'string') throw new Error('Missing SQL');
+  const query = new PgDialect().sqlToQuery(statement.getSQL());
+  expect(query.sql).toContain('catalog_version =');
+  expect(query.sql).toContain('lower(name) = lower(');
+  expect(query.params).toContain(3);
+});

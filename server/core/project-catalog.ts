@@ -35,7 +35,7 @@ interface CatalogSelection {
 export interface ProjectCatalog {
   findLabel(tenantId: string, id: string): Promise<Label | null>;
   listLabels(tenantId: string, page: PageRequest): Promise<Label[]>;
-  labelNameExists(tenantId: string, name: string, exceptId: string): Promise<boolean>;
+  labelNameExists(tenantId: string, name: string, exceptId: string, revision: number): Promise<boolean | null>;
   recordReceipt(tenantId: string, revision: number, taskId: string, request: WriteRequest, response: StoredResponse): Promise<Result<AppliedWrite, AppError>>;
   findProject(tenantId: string, id: string): Promise<Project | null>;
   listProjects(tenantId: string, page: PageRequest & { includeArchived: boolean }): Promise<Project[]>;

@@ -45,7 +45,11 @@ export const writeLabel = async (ctx: Ctx, command: 'create' | 'update' | 'delet
       rank: before?.rank ?? generateKeyBetween(snapshot.labels.filter((l) => l.deletedAt === null).map((l) => l.rank).sort().at(-1) ?? null, null),
       createdAt: before?.createdAt ?? at, updatedAt: at, deletedAt: command === 'delete' ? at : null, version: (before?.version ?? 0) + 1,
     });
-    if (command !== 'delete' && await deps.catalog.labelNameExists(scope.value, value.name, uuid)) return err(appError('conflict', 'Label name is already in use'));
+    if (command !== 'delete') {
+      const nameExists = await deps.catalog.labelNameExists(scope.value, value.name, uuid, snapshot.revision);
+      if (nameExists === null) continue;
+      if (nameExists) return err(appError('conflict', 'Label name is already in use'));
+    }
     const rows: CatalogRow[] = [{ kind: 'label', value }];
     const previous: CatalogRow[] = before ? [{ kind: 'label', value: before }] : [];
     if (command === 'delete') for (const task of snapshot.tasks.filter((t) => t.labelIds.includes(uuid) && t.deletedAt === null)) {

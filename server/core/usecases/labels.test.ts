@@ -108,3 +108,31 @@ it.each(['create', 'update', 'delete'] as const)('rejects disabled or foreign ac
   expect(snapshot).not.toHaveBeenCalled();
   expect({ state: f.state, writes: f.writes }).toEqual(before);
 });
+
+it.each([true, false])('replans label-name checks against the same revision for dryRun=%s', async (dryRun) => {
+  const f = taskCatalogFixture();
+  await create(f, 'Urgent');
+  const label = f.state.labels[0];
+  if (!label) throw new Error('Missing label');
+  const id = f.publicId('lbl', label.id);
+  const check = f.deps.catalog.labelNameExists;
+  const names = vi.spyOn(f.deps.catalog, 'labelNameExists').mockImplementationOnce(async (...args) => {
+    expect(await writeLabel(f.ctx, 'update', id, { name: 'Today' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    expect(await create(f, 'Urgent')).toMatchObject({ ok: true });
+    return check(...args);
+  });
+  const result = await writeLabel(f.ctx, 'update', id, { color: 'red' }, f.deps, { ...writeRequest, dryRun }, serializeTestWrite);
+  expect(result).toMatchObject({ ok: true });
+  if (!result.ok) throw new Error('Expected successful label update');
+  if ('dryRun' in result.value) expect(result.value.result).toMatchObject({ name: 'Today', color: 'red' });
+  else expect(JSON.parse(result.value.response.body)).toMatchObject({ data: { name: 'Today', color: 'red' } });
+  expect(names.mock.calls.at(-1)).toEqual(['tenant', 'Today', label.id, f.state.revision - (dryRun ? 0 : 1)]);
+  expect(f.state.labels.find((l) => l.id === label.id)?.color).toBe(dryRun ? 'gray' : 'red');
+});
+it('bounds retries when name checks continuously see a newer catalog', async () => {
+  const f = taskCatalogFixture();
+  const check = vi.spyOn(f.deps.catalog, 'labelNameExists').mockResolvedValue(null);
+  expect(await create(f)).toMatchObject({ ok: false, error: { code: 'conflict' } });
+  expect(check).toHaveBeenCalledTimes(32);
+  expect(f.writes).toEqual([]);
+});

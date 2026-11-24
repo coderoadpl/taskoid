@@ -30,10 +30,12 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
     )).orderBy(sql`date_trunc('milliseconds', ${labels.createdAt})`, asc(labels.id)).limit(page.limit + 1);
     return rows.map(readLabelRow);
   },
-  labelNameExists: async (tenantId, name, exceptId) => {
-    const rows = await db.select({ id: labels.id }).from(labels).where(and(eq(labels.tenantId, tenantId), isNull(labels.deletedAt),
-      sql`lower(${labels.name}) = lower(${name}::text) AND ${labels.id} <> ${exceptId}::uuid`)).limit(1);
-    return rows.length > 0;
+  labelNameExists: async (tenantId, name, exceptId, revision) => {
+    const result = await db.execute(sql`SELECT EXISTS (
+      SELECT 1 FROM labels WHERE tenant_id = ${tenantId} AND deleted_at IS NULL
+      AND lower(name) = lower(${name}::text) AND id <> ${exceptId}::uuid
+    ) AS collision FROM tenants WHERE id = ${tenantId} AND catalog_version = ${revision}`);
+    return z.object({ rows: z.array(z.object({ collision: z.boolean() })) }).parse(result).rows[0]?.collision ?? null;
   },
   recordReceipt: (tenantId, revision, taskId, request, response) => applyWrite(db,
     { tenantId, result: null, rows: [], audit: [], request, response }, sql`SELECT null::uuid AS id WHERE false`, sql``,
