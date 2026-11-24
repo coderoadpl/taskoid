@@ -1,0 +1,39 @@
+import { validationDetails, appError, decodePublicId, err, ok, validation, type Section } from '@taskoid/domain';
+import { sectionCreateInputSchema, sectionUpdateInputSchema, emptyProjectInputSchema } from '@taskoid/contract';
+import { authorizeTenant } from '../authorize.js';
+import type { Ctx } from '../context.js';
+import { applyCatalog, catalogRank, isCatalogRetry, planCatalog, type CatalogDeps, type catalogWire } from '../project-catalog.js';
+import type { StoredResponse, WriteRequest } from '../write.js';
+
+export const writeSection = async (ctx: Ctx, command: 'create' | 'update' | 'delete' | 'archive', id: string | null, input: unknown,
+  deps: CatalogDeps, request: WriteRequest, serialize: (data: ReturnType<typeof catalogWire>) => StoredResponse) => {
+  const scope = authorizeTenant(ctx, 'section:write');
+  if (!scope.ok) return scope;
+  const parsed = command === 'create' ? sectionCreateInputSchema.safeParse(input) : command === 'update' ? sectionUpdateInputSchema.safeParse(input) : emptyProjectInputSchema.safeParse(input);
+  if (!parsed.success) return err(validation('Invalid section', validationDetails(parsed.error)));
+  const patch = parsed.data;
+  const uuid = id === null ? deps.ids.nextId() : decodePublicId('sec', id);
+  if (!uuid) return err(validation('Invalid section id'));
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const snapshot = await deps.catalog.snapshot(scope.value);
+    const replay = await deps.catalog.replay(scope.value, request);
+    if (!replay.ok) return replay;
+    if (replay.value) return ok(replay.value);
+    const before = snapshot.sections.find((s) => s.id === uuid && s.deletedAt === null);
+    if (command !== 'create' && !before) return err(appError('not_found', 'Section not found'));
+    const projectId = 'projectId' in patch ? decodePublicId('prj', patch.projectId) : before?.projectId;
+    if (!projectId || !snapshot.projects.some((p) => p.id === projectId && p.deletedAt === null)) return err(appError('not_found', 'Project not found'));
+    const anchors = { before: 'before' in patch && patch.before ? decodePublicId('sec', patch.before) ?? undefined : undefined,
+      after: 'after' in patch && patch.after ? decodePublicId('sec', patch.after) ?? undefined : undefined };
+    const rank = command === 'create' || 'before' in patch || 'after' in patch ? catalogRank(snapshot.sections.filter((s) => s.projectId === projectId), uuid, anchors) : ok(before?.rank ?? 'V');
+    if (!rank.ok) return rank;
+    const at = deps.clock.nowIso();
+    const value: Section = { id: uuid, tenantId: scope.value, projectId, name: ('name' in patch ? patch.name : undefined) ?? before?.name ?? '', rank: rank.value,
+      archivedAt: command === 'archive' ? at : before?.archivedAt ?? null, deletedAt: command === 'delete' ? at : null,
+      createdAt: before?.createdAt ?? at, updatedAt: at, version: (before?.version ?? 0) + 1 };
+    const plan = planCatalog(scope.value, [{ kind: 'section', value, ...(command === 'delete' ? { operation: 'delete' as const } : {}) }], before ? [{ kind: 'section', value: before }] : [], command, deps);
+    const result = await applyCatalog(plan, snapshot, deps, request, serialize);
+    if (!isCatalogRetry(result)) return result;
+  }
+  return err(appError('conflict', 'Section order is changing; retry the request'));
+};

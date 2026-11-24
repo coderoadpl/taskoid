@@ -113,7 +113,7 @@ describe('US-007 personal workspace', () => {
     expect(created.status).toBe(200);
     const body = z.object({ data: z.object({ tenant: z.object({ id: z.string() }) }) }).parse(await created.json());
     const events = await pool.query('SELECT source, session_id, actor_user_id, host FROM audit_events WHERE tenant_id=$1', [body.data.tenant.id]);
-    expect(events.rows).toHaveLength(3);
+    expect(events.rows).toHaveLength(9);
     expect(events.rows.every((event) => event.source === 'cli' && event.host === 'test-cli-host' && event.session_id && event.actor_user_id === account.user.id)).toBe(true);
   });
 
@@ -160,7 +160,7 @@ describe('US-007 personal workspace', () => {
       const workspace = await deps.workspaces.find('personal-' + account.user.id);
       if (!workspace) throw new Error('Workspace not recovered');
       expect((await app.request(API_ROUTES.currentMe.path, { headers: { ...headers, 'x-tenant': workspace.slug } })).status).toBe(200);
-      expect(await counts(workspace.tenantId)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 3 }]);
+      expect(await counts(workspace.tenantId)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 9 }]);
     } finally {
       await pool.query('DROP TRIGGER reject_first_bootstrap ON audit_events');
       await pool.query('DROP FUNCTION reject_first_bootstrap()');
@@ -190,12 +190,15 @@ describe('US-007 personal workspace', () => {
     expect(await me.json()).toMatchObject({ ok: true, data: { actor: { displayName: '😀'.repeat(61) } } });
   });
 
-  it('repeated seed never backfills non-demo tenants or grants', async () => {
+  it('repeated seed never backfills non-demo tenants or grants', { timeout: 45_000 }, async () => {
     await pool.query("INSERT INTO tenants(id,slug,name,created_at) VALUES('non-demo','non-demo','Non demo',$1)", [new Date().toISOString()]);
     await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES('non-demo-grant','non-demo','legacy-user','admin')");
     const before = await counts('non-demo');
     for (let run = 0; run < 2; run++) {
-      await promisify(execFile)('pnpm', ['run', 'db:seed'], { env: { ...process.env, DATABASE_URL: url.toString(), DB_DRIVER: 'node-postgres', BETTER_AUTH_SECRET: 'workspace-integration-secret-at-least-32-characters' } });
+      await promisify(execFile)(join('node_modules', '.bin', 'tsx'), [join('server', 'adapters', 'db', 'seed.ts')], {
+        timeout: 20_000,
+        env: { ...process.env, DATABASE_URL: url.toString(), DB_DRIVER: 'node-postgres', BETTER_AUTH_SECRET: 'workspace-integration-secret-at-least-32-characters' },
+      });
       expect(await counts('non-demo')).toEqual(before);
     }
   });
@@ -269,9 +272,9 @@ describe('US-007 personal workspace', () => {
     expect(body.data.inboxProjectId).toMatch(/^prj_/);
     expect(body.data.workspace.slug).toMatch(/^zazolc-gesla-jazn-/);
     expect(body.data.scopes).toEqual([]);
-    expect(await counts(workspace.tenantId)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 3 }]);
+    expect(await counts(workspace.tenantId)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 9 }]);
     const audit = await pool.query('SELECT actor_id, actor_user_id, source, action FROM audit_events WHERE tenant_id = $1 ORDER BY seq', [workspace.tenantId]);
-    expect(audit.rows.map((row) => row.action)).toEqual(['workspace.create', 'actor.create', 'project.create']);
+    expect(audit.rows.map((row) => row.action)).toEqual(['workspace.create', 'actor.create', 'project.create', ...Array.from({ length: 6 }, () => 'status.create')]);
     expect(audit.rows.every((row) => row.actor_id && row.actor_user_id && row.source === 'system')).toBe(true);
   });
 
@@ -279,11 +282,11 @@ describe('US-007 personal workspace', () => {
     const { account, workspace } = await setup();
     await signup(account.user.email).catch(() => null);
     await Promise.all(Array.from({ length: 6 }, () => provisionWorkspace(account.user, deps)));
-    expect(await counts(workspace.tenantId)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 3 }]);
+    expect(await counts(workspace.tenantId)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 9 }]);
     const user = { id: randomUUID(), name: 'Concurrent', email: 'concurrent@example.test' };
     const results = await Promise.all(Array.from({ length: 6 }, () => provisionWorkspace(user, deps)));
     expect(results.some((result) => result.ok)).toBe(true);
-    expect(await counts(`personal-${user.id}`)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 3 }]);
+    expect(await counts(`personal-${user.id}`)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 9 }]);
   });
 
   it('workspace settings validate IANA timezone and round-trip through audited idempotent PATCH', async () => {
@@ -306,7 +309,7 @@ describe('US-007 personal workspace', () => {
     expect(await replay.text()).toBe(original);
     const read = await app.request(API_ROUTES.workspace.path, { headers });
     expect(envelopeSchema(workspaceWireSchema).parse(await read.json())).toMatchObject({ ok: true, data: { name: 'Personal', timezone: 'Europe/Warsaw', weekStart: 7, locale: 'pl' } });
-    expect(await counts(workspace.tenantId)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 4 }]);
+    expect(await counts(workspace.tenantId)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 10 }]);
   });
 
   it('workspace reads allow members while settings require the human owner session', async () => {
@@ -353,7 +356,7 @@ describe('US-007 personal workspace', () => {
     const reads = await Promise.all([app.request(API_ROUTES.currentMe.path, { headers }), app.request(API_ROUTES.currentMe.path, { headers })]);
     expect(reads.map((response) => response.status)).toEqual([200, 200]);
     expect(await reads[0]?.json()).toEqual(await reads[1]?.json());
-    expect(await counts(owner.workspace.tenantId)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 2, audit: 4 }]);
+    expect(await counts(owner.workspace.tenantId)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 2, audit: 10 }]);
     const rows = await pool.query('SELECT user_id FROM members WHERE tenant_id=$1', [owner.workspace.tenantId]);
     expect(rows.rows).toEqual([{ user_id: member.account.user.id }]);
   });
@@ -496,7 +499,7 @@ describe('US-007 personal workspace', () => {
         expect(changes[1]?.after).toBe((await find(workspace.tenantId))?.name);
         expect(new Set(changes.map((change) => change?.after))).toEqual(new Set(['Renamed', 'Second']));
       } else expect(await find(workspace.tenantId)).toMatchObject({ name: 'Renamed', timezone: 'Europe/Warsaw' });
-      expect(await counts(workspace.tenantId)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 5 }]);
+      expect(await counts(workspace.tenantId)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 11 }]);
     } finally { deps.workspaces.applyUpdate = apply; }
   });
 
@@ -550,7 +553,7 @@ describe('US-007 personal workspace', () => {
       expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
       const workspace = await original(slug);
       if (!workspace) throw new Error('Workspace not created');
-      expect(await counts(workspace.id)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 3 }]);
+      expect(await counts(workspace.id)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 9 }]);
     } finally { deps.tenants.findBySlug = original; }
   });
 
@@ -565,7 +568,7 @@ describe('US-007 personal workspace', () => {
       ownerGrant: { id: 'additional-owner', userId: account.user.id }, plan,
     });
     expect(created).toMatchObject({ ok: true, value: { id: 'additional' } });
-    expect(await counts('additional')).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 3 }]);
+    expect(await counts('additional')).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 9 }]);
     await deps.tenants.deleteTenant('additional');
     expect(await counts('additional')).toEqual([{ workspaces: 0, owners: 0, inboxes: 0, actors: 0, audit: 0 }]);
   });

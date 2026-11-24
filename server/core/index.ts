@@ -17,3 +17,8 @@ export * from './usecases/public.js';
 export * from './usecases/backfills.js';
 export * from './usecases/workspaces.js';
 export * from './usecases/provision-workspace.js';
+export * from './project-catalog.js';
+export * from './usecases/projects.js';
+export * from './usecases/statuses.js';
+export * from './usecases/sections.js';
+export * from './usecases/project-children.js';

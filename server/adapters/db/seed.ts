@@ -170,7 +170,14 @@ await db.insert(todos).values(
 await db.execute(sql`
   WITH inboxes AS (
     INSERT INTO projects (id, tenant_id, key, name, is_inbox)
-    SELECT taskoid_uuid_v7(), id, 'INB', 'Inbox', true FROM tenants WHERE id IN ('tenant-acme', 'tenant-globex') ON CONFLICT DO NOTHING RETURNING id
+    SELECT taskoid_uuid_v7(), id, 'INB', 'Inbox', true FROM tenants WHERE id IN ('tenant-acme', 'tenant-globex') ON CONFLICT DO NOTHING RETURNING id, tenant_id
+  ), default_statuses AS (
+    INSERT INTO statuses (id, tenant_id, project_id, name, category, rank, is_default)
+    SELECT taskoid_uuid_v7(), i.tenant_id, i.id, d.name, d.category, d.rank, d.is_default
+    FROM inboxes i CROSS JOIN (VALUES
+      ('Backlog','backlog','V',false), ('Todo','unstarted','k',true), ('In progress','started','s',false),
+      ('Review','started','w',false), ('Done','completed','y',false), ('Cancelled','cancelled','z',false)
+    ) AS d(name,category,rank,is_default)
   )
   INSERT INTO actors (id, tenant_id, kind, display_name, user_id)
   SELECT taskoid_uuid_v7(), a.tenant_id, 'human', left(coalesce(nullif(u.name, ''), a.user_id), 120), a.user_id

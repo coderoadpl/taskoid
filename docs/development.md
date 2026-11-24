@@ -180,7 +180,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
-  **<!--count:test-files-->139<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->148<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate.
 - **`smoke`** recreates an isolated `taskoid_smoke` database, boots the
   real server (`entry.node.ts`) and drives health → sign-in → todos →
@@ -188,7 +188,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   `check` green AND `smoke` green.**
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->108<!--/count--> integration tests against a real
+<!--count:integration-tests-->122<!--/count--> integration tests against a real
 Postgres and <!--count:e2e-tests-->17<!--/count--> Playwright tests across
 <!--count:e2e-specs-->7<!--/count--> spec files:
 

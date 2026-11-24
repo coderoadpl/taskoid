@@ -92,7 +92,7 @@ describe('OpenAPI 3.1 builder', () => {
     const document = buildOpenApiDocument('1.2.3');
     const names = [];
     for (const [name, route] of Object.entries({ ...API_ROUTES, ...PUBLIC_API_ROUTES })) {
-      const operation = document.paths[route.path]?.[route.method.toLowerCase()];
+      const operation = document.paths[route.path.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, '{$1}')]?.[route.method.toLowerCase()];
       if (route.path.startsWith('/api/v1/')) {
         names.push(name);
         expect(operation?.operationId).toBe(name);

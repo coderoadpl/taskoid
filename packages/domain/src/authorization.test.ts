@@ -62,6 +62,15 @@ const identityFor: Record<Principal, Identity> = {
 // owner and admin are now DISTINCT principals: the staff:* rows are where they
 // diverge (grant/revoke are owner-only), and are the reason the split exists.
 const EXPECTED: Record<Capability, Record<Principal, boolean>> = {
+  'project:read': { owner: true, admin: true, member: true, visitor: false },
+  'project:create': { owner: true, admin: true, member: true, visitor: false },
+  'project:update': { owner: true, admin: true, member: true, visitor: false },
+  'project:archive': { owner: true, admin: true, member: true, visitor: false },
+  'project:delete': { owner: true, admin: true, member: true, visitor: false },
+  'status:read': { owner: true, admin: true, member: true, visitor: false },
+  'status:write': { owner: true, admin: true, member: true, visitor: false },
+  'section:read': { owner: true, admin: true, member: true, visitor: false },
+  'section:write': { owner: true, admin: true, member: true, visitor: false },
   'workspace:read': { owner: true, admin: true, member: true, visitor: false },
   'workspace:update': { owner: true, admin: false, member: false, visitor: false },
   'todo:read': { owner: true, admin: true, member: true, visitor: false },

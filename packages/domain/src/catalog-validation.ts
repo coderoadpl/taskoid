@@ -1,0 +1,8 @@
+import { z } from 'zod';
+
+export const catalogTextSchema = z.string().refine((value) => !value.includes('\u0000') && !/[\uD800-\uDFFF]/u.test(value), 'Text must contain valid Unicode without U+0000');
+export const catalogNameSchema = (maxLength: number) => catalogTextSchema.trim().min(1)
+  .refine((value) => Array.from(value).length <= maxLength, `Name must be at most ${maxLength} characters`).meta({ maxLength });
+export const validationDetails = (error: z.ZodError) => ({
+  ...error.flatten(), unknownFields: error.issues.flatMap((issue) => issue.code === 'unrecognized_keys' ? issue.keys : []),
+});

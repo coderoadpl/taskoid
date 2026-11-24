@@ -66,3 +66,30 @@ US-007 dopisuje do zamkniętej listy singletonów `GET /api/v1/me` oraz
 `GET /api/v1/workspaces/current`; tylko ten drugi singleton dopuszcza także
 `PATCH`. Wyjątek jest zapisany dokładną ścieżką i metodą w `route-policy.test.ts`,
 bez poszerzania gramatyki kolekcji ani zamrożonej listy legacy.
+
+US-008–010 (m1-06): statusy i sekcje są kolekcjami najwyższego poziomu,
+`/api/v1/statuses?projectId=…` oraz `/api/v1/sections?projectId=…`.
+Tworzenie przyjmuje `projectId` w JSON. Zmiana kolejności to `PATCH /{id}`
+z kotwicami `{before?, after?}` — bez nowego intentu, pozycji ani indeksu.
+`before` wskazuje poprzednika (dolną granicę), `after` następnika (górną
+granicę); przy kolizji serwer ponownie odczytuje sąsiadów. Archiwizacja
+statusu to `PATCH {archived: true}`. Zgodnie z ADR-0005 `DELETE` projektu jest
+soft delete, natomiast `DELETE` statusu i sekcji fizycznie usuwa wiersz;
+archiwizacja zachowuje wiersz. Usunięcie, audyt i receipt są jedną operacją atomową.
+Nazwy scope'ów zapisuje `packages/contract/src/scopes.ts`; wydawanie tokenów
+i ich egzekwowanie pozostają w M4. Usunięcie projektu i zmiana wrażliwości
+wymagają aktywnej sesji człowieka już teraz.
+
+Decyzje podjęte za Ciebie: kotwice przez PATCH (cofnij kotwice przez PATCH),
+archiwizacja statusu przez pole `archived` (cofnij pole archived statusu).
+
+Usunięcie projektu z żywymi podprojektami zwraca konflikt zamiast kaskady;
+najpierw trzeba je przenieść lub usunąć. To zachowawcza, odwracalna decyzja
+(cofnij blokadę usuwania rodzica). CLI przyjmuje `--parent-id none` oraz
+`--icon none`, aby jawnie wyczyścić pola nullable.
+
+CLI listuje wszystkie strony przez `--all`, zachowując filtry. `status update`
+przyjmuje `--archived` i `--no-archived`; pominięcie obu nie zmienia archiwizacji.
+Status już zapisany w bazie nie może zmienić projektu (trigger migracji 0016).
+Decyzja podjęta za Ciebie: blokada transferu statusów zamiast nieoferowanej
+przez API operacji przeniesienia (cofnij blokadę transferu statusów).

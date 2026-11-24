@@ -53,3 +53,19 @@ R07 recommends fractional keys with anchor-based moves
 |---|---|
 | M0 | Nothing changes: no Taskoid ordering exists yet, and the demo boards keep their position checks. |
 | M1 (US-013) | Domain property tests: a generated key sorts strictly between its anchors and is never equal to either. DB invariant per the foundation's placement matrix: a unique `(orderingScopeId, rank)` index and a `CHECK` on the rank alphabet. An integration test runs two concurrent moves into one gap and expects two distinct ranks. A contract test asserts that no move input accepts a numeric position or index. |
+
+US-009–010 (m1-06): statusy i sekcje używają bezbibliotecznych kluczy base-62.
+Klucz nie kończy się zerem alfabetu, dzięki czemu między poprawnymi granicami
+zawsze istnieje kolejny klucz. Test właściwości obejmuje 24 000 deterministycznych
+wstawień i skrajne zagęszczenia. Kolumny mają `COLLATE "C"`, CHECK alfabetu
+i unikalny `(project_id, rank)` dla nieusuniętych wierszy. Kursor tych kolekcji
+niesie rank i identyfikator; projektów — datę utworzenia i identyfikator.
+Rewizja katalogu workspace jest blokowana i porównywana w tej samej instrukcji
+co zapis encji, audyt i receipt. Nieaktualna rewizja lub kolizja ranku powoduje
+ponowne planowanie (najwyżej cztery próby), nie powtórzenie starego zapisu.
+
+Dopisanie na krańcu zwiększa lub zmniejsza część całkowitą o zmiennej długości;
+część ułamkowa służy wstawianiu pomiędzy kotwice. Test wykonuje po 10 000
+wstawień na obu krańcach, także od rang zapisanych przez wcześniejsze migracje.
+Nie ma migracji istniejących rang ani zmiany ich kolejności. Porównania SQL
+kursora projektu obcinają datę do milisekund tak samo jak serializacja daty.

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { z } from 'zod';
 
-import { currentMeSchema, workspaceWireSchema, auditPageSchema, problemSchema, type Problem, taskCreateOutputSchema, tasksListOutputSchema, EXIT_CODE_BY_ERROR_CODE, publicCacheControl } from '@taskoid/contract';
+import { projectWireSchema, statusWireSchema, pageSchema, currentMeSchema, workspaceWireSchema, auditPageSchema, problemSchema, type Problem, taskCreateOutputSchema, tasksListOutputSchema, EXIT_CODE_BY_ERROR_CODE, publicCacheControl } from '@taskoid/contract';
 import { decodePublicId } from '@taskoid/domain';
 import { probeSignInCookies } from '@taskoid/auth-client';
 
@@ -458,6 +458,10 @@ export const driveCli = async (target: SmokeTarget, homes: string[]): Promise<vo
   ));
 
   const tasksBefore = await listTasks('task list (before)', '--all');
+  await probeProjectCatalog(async (args) => expectOk(
+    await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, ...args], authedHome), 'project catalog probe',
+  ));
+
   const taskTitle = 'smoke task ' + randomUUID();
   const taskKey = randomUUID();
   const createdTask = await addTask(taskTitle, taskKey);
@@ -1056,4 +1060,39 @@ export const probeWorkspaceSettings = async (
     const restored = workspaceWireSchema.parse(await command(['--idempotency-key', randomUUID(), 'workspace', 'update', '--locale', before.locale]));
     assert(restored.locale === before.locale, 'workspace locale must be restored');
   }
+};
+
+export const probeProjectCatalog = async (command: (args: string[]) => Promise<unknown>) => {
+  const usedKeys = new Set<string>();
+  let cursor: string | null = null;
+  do {
+    const page = pageSchema(projectWireSchema).parse(await command(['project', 'list', '--include-archived', '--limit', '200', ...(cursor ? ['--cursor', cursor] : [])]));
+    for (const project of page.items) usedKeys.add(project.key);
+    cursor = page.nextCursor;
+  } while (cursor !== null);
+  let key = 'SMOKE';
+  for (let index = 0; usedKeys.has(key); index++) {
+    assert(index < 26 ** 4, 'smoke project key space exhausted');
+    let suffix = ''; let value = index;
+    for (let digit = 0; digit < 4; digit++) { suffix = String.fromCharCode(65 + value % 26) + suffix; value = Math.floor(value / 26); }
+    key = 'SM' + suffix;
+  }
+  const createKey = randomUUID();
+  const project = projectWireSchema.parse(await command(['--idempotency-key', createKey, 'project', 'add', '--key', key, '--name', 'Smoke project']));
+  const statuses = pageSchema(statusWireSchema).parse(await command(['status', 'list', '--project-id', project.id]));
+  assert(statuses.items.length === 6, 'new CLI project must have six default statuses');
+  const review = statuses.items.find((status) => status.name === 'Review');
+  assert(review !== undefined, 'new project must include Review');
+  const renameKey = randomUUID();
+  const renamed = statusWireSchema.parse(await command(['--idempotency-key', renameKey, 'status', 'update', review.id, '--name', 'Peer review']));
+  assert(renamed.id === review.id && renamed.name === 'Peer review' && renamed.category === 'started', 'status rename must preserve identity and category');
+  const archiveKey = randomUUID();
+  const archived = projectWireSchema.parse(await command(['--idempotency-key', archiveKey, 'project', 'archive', project.id]));
+  assert(archived.archivedAt !== null, 'CLI archive must archive the project');
+  const audit = auditPageSchema.parse(await command(['audit', 'list', '--all']));
+  for (const [idempotencyKey, expected] of [[createKey, 7], [renameKey, 1], [archiveKey, 1]] as const) {
+    const events = audit.items.filter((event) => event.idempotencyKey === idempotencyKey);
+    assert(events.length === expected && new Set(events.map((event) => event.entityId)).size === expected, 'catalog write must audit each entity exactly once');
+  }
+  console.log('  projects CLI: create + six defaults + rename + archive + one audit event per entity — PASS');
 };

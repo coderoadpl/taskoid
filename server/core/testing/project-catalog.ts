@@ -1,0 +1,52 @@
+import { appError, encodePublicId, err, ok, type Identity } from '@taskoid/domain';
+import type { CatalogDeps, CatalogRow, CatalogSnapshot, ProjectCatalog } from '../project-catalog.js';
+import type { PlannedWrite } from '../write.js';
+
+export const catalogFixture = () => {
+  let counter = 0;
+  const ids = { nextId: () => `019b0000-0000-7000-8000-${String(++counter).padStart(12, '0')}` };
+  const identity: Identity = { userId: 'user', name: 'User', email: 'user@example.test', emailVerified: true, tenantId: 'tenant', tenantSlug: 'tenant', tenantName: 'Tenant', memberId: null, staffRole: 'owner',
+    actor: { id: ids.nextId(), tenantId: 'tenant', kind: 'human', displayName: 'User', userId: 'user', agentKind: null, hostLabel: null, color: 'gray', disabledAt: null } };
+  const state: CatalogSnapshot = { revision: 0, projects: [], statuses: [], sections: [] };
+  const writes: PlannedWrite<CatalogRow>[] = [];
+  const liveProjects = (tenantId: string) => state.projects.filter((p) => p.tenantId === tenantId && p.deletedAt === null);
+  const children = (tenantId: string, kind: 'status' | 'section') => (kind === 'status' ? state.statuses.map((value) => ({ kind, value })) : state.sections.map((value) => ({ kind, value })))
+    .filter((row) => row.value.tenantId === tenantId && row.value.deletedAt === null && liveProjects(tenantId).some((p) => p.id === row.value.projectId));
+  const catalog: ProjectCatalog = {
+    findProject: async (tenantId, id) => liveProjects(tenantId).find((p) => p.id === id) ?? null,
+    listProjects: async (tenantId, page) => liveProjects(tenantId)
+      .filter((p) => page.includeArchived || p.archivedAt === null)
+      .filter((p) => page.after === null || p.createdAt > page.after.createdAt || (p.createdAt === page.after.createdAt && p.id > page.after.id))
+      .sort((a, b) => a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1).slice(0, page.limit + 1),
+    findChild: async (tenantId, kind, id) => children(tenantId, kind).find((row) => row.value.id === id) ?? null,
+    listChildren: async (tenantId, kind, projectId, page) => children(tenantId, kind)
+      .filter(({ value }) => value.projectId === projectId && (page.includeArchived || value.archivedAt === null))
+      .filter(({ value }) => page.after === null || value.rank > page.after.rank || (value.rank === page.after.rank && value.id > page.after.id))
+      .sort((a, b) => a.value.rank < b.value.rank ? -1 : a.value.rank > b.value.rank ? 1 : a.value.id < b.value.id ? -1 : 1).slice(0, page.limit + 1),
+    snapshot: async (tenantId) => structuredClone({ ...state, projects: state.projects.filter((p) => p.tenantId === tenantId), statuses: state.statuses.filter((p) => p.tenantId === tenantId), sections: state.sections.filter((p) => p.tenantId === tenantId) }),
+    replay: async (tenantId, request) => {
+      const write = !request.dryRun && request.idempotencyKey !== null ? writes.find((w) => w.tenantId === tenantId && w.request.idempotencyKey === request.idempotencyKey && w.request.principal === request.principal) : undefined;
+      return write ? write.request.requestHash === request.requestHash ? ok({ response: write.response, replayed: true }) : err(appError('idempotency_key_reused', 'Reused key')) : ok(null);
+    },
+    statusReferences: async () => 0,
+    apply: async (plan, revision) => {
+      if (revision !== state.revision) return err(appError('conflict', 'Stale catalog', { reason: 'workspace_changed' }));
+      for (const row of plan.rows) {
+        if (row.kind === 'project') state.projects = [...state.projects.filter((p) => p.id !== row.value.id), row.value];
+        if (row.kind === 'status') state.statuses = [...state.statuses.filter((p) => p.id !== row.value.id), ...(row.operation === 'delete' ? [] : [row.value])];
+        if (row.kind === 'section') state.sections = [...state.sections.filter((p) => p.id !== row.value.id), ...(row.operation === 'delete' ? [] : [row.value])];
+      }
+      state.revision++;
+      writes.push(plan);
+      return ok({ response: plan.response, replayed: false });
+    },
+  };
+  const deps: CatalogDeps = { catalog, ids, clock: { nowIso: () => '2026-11-24T00:00:00.000Z' } };
+  const ctx = { identity, tenantCreationMode: 'closed' as const };
+  const publicId = (kind: 'prj' | 'sts' | 'sec', id: string | undefined) => {
+    const value = encodePublicId(kind, id);
+    if (!value) throw new Error('Missing fixture id');
+    return value;
+  };
+  return { deps, ctx, state, writes, publicId };
+};

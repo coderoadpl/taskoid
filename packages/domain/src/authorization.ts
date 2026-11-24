@@ -7,6 +7,15 @@ import type { Identity } from './identity.js';
  * capability absent here does not typecheck, which is the intended nudge.
  */
 export const CAPABILITIES = [
+  'project:read',
+  'project:create',
+  'project:update',
+  'project:archive',
+  'project:delete',
+  'status:read',
+  'status:write',
+  'section:read',
+  'section:write',
   'workspace:read',
   'workspace:update',
   'todo:read',
@@ -108,6 +117,15 @@ const TENANT_CREATION_GRANTS: Record<TenantCreationMode, readonly Principal[]> =
 export const grantsFor = (
   tenantCreationMode: TenantCreationMode,
 ): Record<Capability, readonly Principal[]> => ({
+  'project:read': ['owner', 'admin', 'member'],
+  'project:create': ['owner', 'admin', 'member'],
+  'project:update': ['owner', 'admin', 'member'],
+  'project:archive': ['owner', 'admin', 'member'],
+  'project:delete': ['owner', 'admin', 'member'],
+  'status:read': ['owner', 'admin', 'member'],
+  'status:write': ['owner', 'admin', 'member'],
+  'section:read': ['owner', 'admin', 'member'],
+  'section:write': ['owner', 'admin', 'member'],
   'workspace:read': ['owner', 'admin', 'member'],
   'workspace:update': ['owner'],
   'todo:read': ['owner', 'admin', 'member'],

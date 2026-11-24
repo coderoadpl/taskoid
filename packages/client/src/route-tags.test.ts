@@ -7,6 +7,21 @@ import type { ApiClient, ReadResult, WriteResult } from './http.js';
 const registry = { ...API_ROUTES, ...PUBLIC_API_ROUTES };
 
 const clientMethods = {
+  projects: 'projects', projectGet: 'projectGet',
+  projectCreate: 'projectCreate',
+  projectUpdate: 'projectUpdate',
+  projectDelete: 'projectDelete',
+  projectArchive: 'projectArchive',
+  projectUnarchive: 'projectUnarchive',
+  statuses: 'statuses', statusGet: 'statusGet',
+  statusCreate: 'statusCreate',
+  statusUpdate: 'statusUpdate',
+  statusDelete: 'statusDelete',
+  sections: 'sections', sectionGet: 'sectionGet',
+  sectionCreate: 'sectionCreate',
+  sectionUpdate: 'sectionUpdate',
+  sectionDelete: 'sectionDelete',
+  sectionArchive: 'sectionArchive',
   openapi: 'openapi',
   health: 'health',
   healthLive: 'healthLive',

@@ -33,6 +33,6 @@ export const actorSchema = z.object({
 export type Actor = z.infer<typeof actorSchema>;
 
 export const inboxSchema = z.object({
-  id: z.uuid(), tenantId: z.string(), key: z.literal('INB'), name: z.literal('Inbox'),
+  id: z.uuid(), tenantId: z.string(), key: z.literal('INB'), name: z.string(),
 });
 export type Inbox = z.infer<typeof inboxSchema>;

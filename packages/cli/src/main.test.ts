@@ -63,6 +63,24 @@ type DomainCheck = {
 
 type Workspace = { id: string; name: string; locale: string };
 interface FakeApi {
+  projects: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  projectGet: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  projectCreate: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  projectUpdate: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  projectDelete: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  projectArchive: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  projectUnarchive: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  statuses: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  statusGet: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  statusCreate: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  statusUpdate: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  statusDelete: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  sections: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  sectionGet: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  sectionCreate: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  sectionUpdate: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  sectionDelete: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  sectionArchive: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   currentMe: Mock<Async<{ email: string; workspace: Workspace }>>;
   workspace: Mock<Async<Workspace>>;
   updateWorkspace: Mock<AsyncIn<{ locale?: string; weekStart?: number; timezone?: string; name?: string }, Workspace | { dryRun: true }>>;
@@ -123,6 +141,24 @@ const h = vi.hoisted(
     authBaseUrl: null,
     onToken: null,
     api: {
+      projects: vi.fn(),
+      projectGet: vi.fn(),
+      projectCreate: vi.fn(),
+      projectUpdate: vi.fn(),
+      projectDelete: vi.fn(),
+      projectArchive: vi.fn(),
+      projectUnarchive: vi.fn(),
+      statuses: vi.fn(),
+      statusGet: vi.fn(),
+      statusCreate: vi.fn(),
+      statusUpdate: vi.fn(),
+      statusDelete: vi.fn(),
+      sections: vi.fn(),
+      sectionGet: vi.fn(),
+      sectionCreate: vi.fn(),
+      sectionUpdate: vi.fn(),
+      sectionDelete: vi.fn(),
+      sectionArchive: vi.fn(),
       currentMe: vi.fn(), workspace: vi.fn(), updateWorkspace: vi.fn(),
       health: vi.fn<Async<Health>>(),
       me: vi.fn<Async<Me>>(),
@@ -280,6 +316,24 @@ beforeEach(() => {
   ]) {
     fn.mockReset();
   }
+  h.api.projects.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
+  h.api.projectGet.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
+  h.api.projectCreate.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
+  h.api.projectUpdate.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
+  h.api.projectDelete.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
+  h.api.projectArchive.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
+  h.api.projectUnarchive.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
+  h.api.statuses.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
+  h.api.statusGet.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
+  h.api.statusCreate.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
+  h.api.statusUpdate.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
+  h.api.statusDelete.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
+  h.api.sections.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
+  h.api.sectionGet.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
+  h.api.sectionCreate.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
+  h.api.sectionUpdate.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
+  h.api.sectionDelete.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
+  h.api.sectionArchive.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
   h.auth.signUp.mockReset();
   h.auth.signIn.mockReset();
   h.auth.signOut.mockReset();
@@ -1364,4 +1418,65 @@ it('me and workspace show/update use the v1 client and validate CLI settings', a
   logSpy.mockClear();
   await run('--json', 'workspace', 'update', '--locale', 'de');
   expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
+});
+
+const catalogId = 'prj_01kc000000e008000000000001';
+const statusId = 'sts_01kc000000e008000000000001';
+const sectionId = 'sec_01kc000000e008000000000001';
+const catalogCommands = [
+  ['projects', ['project', 'list']], ['projectGet', ['project', 'show', catalogId]],
+  ['projectCreate', ['project', 'add', '--key', 'ONE', '--name', 'One']],
+  ['projectUpdate', ['project', 'update', catalogId, '--name', 'Changed']],
+  ['projectArchive', ['project', 'archive', catalogId]], ['projectUnarchive', ['project', 'unarchive', catalogId]], ['projectDelete', ['project', 'delete', catalogId]],
+  ['statuses', ['status', 'list', '--project-id', catalogId]], ['statusGet', ['status', 'show', statusId]],
+  ['statusCreate', ['status', 'add', '--project-id', catalogId, '--name', 'Review', '--category', 'started']],
+  ['statusUpdate', ['status', 'update', statusId, '--name', 'Changed']], ['statusDelete', ['status', 'delete', statusId]],
+  ['sections', ['section', 'list', '--project-id', catalogId]], ['sectionGet', ['section', 'show', sectionId]],
+  ['sectionCreate', ['section', 'add', '--project-id', catalogId, '--name', 'Section']],
+  ['sectionUpdate', ['section', 'update', sectionId, '--name', 'Changed']], ['sectionArchive', ['section', 'archive', sectionId]], ['sectionDelete', ['section', 'delete', sectionId]],
+] as const;
+describe('project catalog CLI', () => {
+  it.each(catalogCommands)('%s emits one JSON envelope and invokes its typed client', async (method, args) => {
+    await run('--json', ...args);
+    expect(h.api[method]).toHaveBeenCalledTimes(1);
+    expect(soleJson()).toEqual({ ok: true, data: { id: 'catalog-item' } });
+    expect(process.exitCode).toBe(0);
+  });
+  it.each(catalogCommands)('%s prints a human-readable result', async (method, args) => {
+    await run(...args); expect(h.api[method]).toHaveBeenCalledTimes(1);
+    expect(logSpy).toHaveBeenCalledExactlyOnceWith('{"id":"catalog-item"}');
+  });
+  it('passes archive filters, anchors and dryRun while rejecting invalid fields with exit 2', async () => {
+    await run('project', 'list', '--include-archived');
+    expect(h.api.projects).toHaveBeenCalledWith({ includeArchived: 'true' });
+    await run('section', 'update', sectionId, '--before', sectionId, '--dry-run');
+    expect(h.api.sectionUpdate).toHaveBeenCalledWith(sectionId, { before: sectionId }, true);
+    await run('--json', 'project', 'add', '--key', 'bad', '--name', 'Bad');
+    expect(process.exitCode).toBe(2); expect(h.api.projectCreate).not.toHaveBeenCalled();
+  });
+});
+
+it('project CLI can clear its parent and icon explicitly', async () => {
+  await run('project', 'update', catalogId, '--parent-id', 'none', '--icon', 'none');
+  expect(h.api.projectUpdate).toHaveBeenCalledWith(catalogId, { parentId: null, icon: null }, false);
+});
+
+it.each([['project', 'projects'], ['status', 'statuses'], ['section', 'sections']] as const)('%s list --all follows cursors and emits one JSON envelope', async (command, method) => {
+  h.api[method].mockResolvedValueOnce(ok({ items: [{ id: 'first' }], nextCursor: 'next' })).mockResolvedValueOnce(ok({ items: [{ id: 'second' }], nextCursor: null }));
+  await run('--json', command, 'list', '--all', '--include-archived', '--limit', '1', ...(command === 'project' ? [] : ['--project-id', catalogId]));
+  expect(h.api[method]).toHaveBeenCalledTimes(2);
+  expect(h.api[method]).toHaveBeenNthCalledWith(2, { includeArchived: 'true', limit: 1, cursor: 'next', ...(command === 'project' ? {} : { projectId: catalogId }) });
+  expect(soleJson()).toEqual({ ok: true, data: { items: [{ id: 'first' }, { id: 'second' }], nextCursor: null } });
+});
+
+it.each([['--archived', true], ['--no-archived', false], [null, undefined]] as const)('status update preserves explicit archived flag %s', async (flag, archived) => {
+  await run('--json', 'status', 'update', statusId, '--name', 'Changed', ...(flag ? [flag] : []));
+  expect(h.api.statusUpdate).toHaveBeenCalledWith(statusId, { name: 'Changed', ...(archived === undefined ? {} : { archived }) }, false);
+});
+
+it('status add rejects archived flags without issuing a request', async () => {
+  await run('--json', 'status', 'add', '--project-id', catalogId, '--name', 'Review', '--category', 'started', '--archived');
+  expect(process.exitCode).toBe(2);
+  expect(soleJson()).toMatchObject({ code: 'validation', status: 400 });
+  expect(h.api.statusCreate).not.toHaveBeenCalled();
 });

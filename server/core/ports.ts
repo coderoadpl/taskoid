@@ -1,4 +1,4 @@
-import type { Actor, Inbox, Workspace, WorkspaceUpdate, BoardId, Card, Member, Membership, Page, PageRequest, StaffMember, StaffRole, Tenant, TenantDomain, Task, Todo } from '@taskoid/domain';
+import type { Actor, Inbox, Status, Workspace, WorkspaceUpdate, BoardId, Card, Member, Membership, Page, PageRequest, StaffMember, StaffRole, Tenant, TenantDomain, Task, Todo } from '@taskoid/domain';
 
 /**
  * Ports: interfaces the core depends on, implemented in `adapters/`.
@@ -279,7 +279,7 @@ export interface BackfillPort {
   normalizeMemberEmails(cursor: string | null, limit: number): Promise<BatchOutcome>;
 }
 
-export type ProvisionRow = Workspace | Actor | Inbox;
+export type ProvisionRow = Workspace | Actor | Inbox | Status;
 
 export interface PlannedProvision extends PlannedWrite<ProvisionRow> {
   managedDomain: string | null;

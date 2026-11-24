@@ -33,9 +33,9 @@ const failOn = (response: APIResponse, problem: Problem): never => {
 // Setup and cleanup cards go through the real API with the browser's session:
 // driving them through the UI as well pushed the scenario past its 30 s budget
 // on a loaded runner, while the UI path under test is the walker's.
-const teamApi = (page: Page) => {
+const teamApi = (page: Page, baseURL: string) => {
   const sendCard = async (route: 'cardsCreate' | 'cardsMove', data: NewCard | CardMove): Promise<WireCard> => {
-    const response = await page.request.fetch(API_ROUTES[route].path, { method: API_ROUTES[route].method, data });
+    const response = await page.request.fetch(API_ROUTES[route].path, { method: API_ROUTES[route].method, headers: { origin: new URL(baseURL).origin }, data });
     const envelope = cardEnvelopeSchema.parse(await response.json());
     return envelope.ok ? envelope.data.card : failOn(response, envelope);
   };
@@ -88,11 +88,12 @@ const inDevOccupancy = async (page: Page): Promise<number> => {
 };
 
 test('team board: entry column only, WIP guard blocks visibly and releases, legal chain persists', async ({
-  page,
+  page, baseURL,
 }) => {
   const stamp = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
   const walker = `e2e team walker ${stamp}`;
-  const api = teamApi(page);
+  if (!baseURL) throw new Error('The team API requires the browser base URL');
+  const api = teamApi(page, baseURL);
 
   await expect(api.list()).rejects.toThrow(/unauthorized .+ [(][a-z0-9-]+[)]/);
   await expect(api.create('unauthenticated card')).rejects.toThrow(/unauthorized .+ [(][a-z0-9-]+[)]/);

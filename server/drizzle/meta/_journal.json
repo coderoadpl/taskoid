@@ -92,6 +92,34 @@
       "when": 1795489409222,
       "tag": "0012_workspace_signup",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795498090741,
+      "tag": "0013_new_trauma",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795498597014,
+      "tag": "0014_rapid_mysterio",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1795498597015,
+      "tag": "0015_legacy_project_defaults",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1795498597016,
+      "tag": "0016_status_project_immutable",
+      "breakpoints": true
     }
   ]
 }

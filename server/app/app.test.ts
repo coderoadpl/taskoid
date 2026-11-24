@@ -1,3 +1,6 @@
+import { catalogFixture } from '#core/testing/project-catalog.js';
+import { writeProject, writeSection } from '#core/index.js';
+import { writeRequest, serializeTestWrite } from '#core/testing/write.js';
 import { baseDeps } from './testing.js';
 import { readFileSync } from 'node:fs';
 
@@ -316,8 +319,23 @@ describe('buildApp routes', () => {
       id: '018f1234-5678-7000-8000-000000000001', tenantId: acme.id,
       title: 'Task', createdBy: user.userId, createdAt: '2026-07-15T00:00:00.000Z',
     }], next: null });
+    const fixture = catalogFixture();
+    fixture.ctx.identity.tenantId = acme.id;
+    await writeProject(fixture.ctx, 'create', null, { key: 'BASE', name: 'Base' }, fixture.deps, writeRequest, serializeTestWrite);
+    const projectId = fixture.publicId('prj', fixture.state.projects[0]?.id);
+    await writeSection(fixture.ctx, 'create', null, { projectId, name: 'Base' }, fixture.deps, writeRequest, serializeTestWrite);
+    const sectionId = fixture.publicId('sec', fixture.state.sections[0]?.id);
+    const statusId = fixture.publicId('sts', fixture.state.statuses.find((s) => s.name === 'Review')?.id);
+    deps.catalog = fixture.deps.catalog;
+    deps.ids = fixture.deps.ids;
+    const catalogInputs: Record<string, unknown> = {
+      projectCreate: { key: 'NEW', name: 'New' }, projectUpdate: { name: 'Updated' }, projectDelete: {}, projectArchive: {}, projectUnarchive: {},
+      statusCreate: { projectId, name: 'New', category: 'started' }, statusUpdate: { name: 'Updated' }, statusDelete: {},
+      sectionCreate: { projectId, name: 'New' }, sectionUpdate: { name: 'Updated' }, sectionDelete: {}, sectionArchive: {},
+    };
+    const catalogId = name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
     const document = buildOpenApiDocument(APP_VERSION);
-    const operation = document.paths[route.path]?.[route.method.toLowerCase()];
+    const operation = document.paths[route.path.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, '{$1}')]?.[route.method.toLowerCase()];
     expect(operation?.operationId).toBe(name);
     const validator = new Ajv2020({ strict: true });
     addFormats(validator);
@@ -366,11 +384,11 @@ describe('buildApp routes', () => {
     };
     const init = {
       method: route.method, headers: { [TENANT_HEADER]: 'acme', 'content-type': 'application/json' },
-      ...(route.method === 'GET' ? {} : { body: JSON.stringify(name === 'workspaceUpdate' ? { locale: 'pl' } : { title: 'Task' }) }),
+      ...(route.method === 'GET' ? {} : { body: JSON.stringify(catalogInputs[name] ?? (name === 'workspaceUpdate' ? { locale: 'pl' } : { title: 'Task' })) }),
     };
     const path = name === 'tasks'
       ? `${route.path}?limit=1&cursor=${encodeCursor({ createdAt: '2026-07-15T00:00:00.000Z', id: '018f1234-5678-7000-8000-000000000001' })}`
-      : route.path;
+      : route.path.replace(':id', catalogId) + (['statuses', 'sections'].includes(name) ? '?projectId=' + projectId : '');
     await check(await request(buildApp(deps), path, init), 200);
     if (name === 'openapi') {
       const publicApp = buildApp(baseDeps());
@@ -763,4 +781,19 @@ describe('registry-wide RFC 9457 errors', () => {
     }
     expect(new Set(ids).size).toBe(responses.length);
   });
+});
+
+it('cookie CSRF checks use the configured public scheme and target host before authentication', async () => {
+  const deps = baseDeps();
+  deps.publicProtocol = 'https:';
+  const authenticate = vi.spyOn(deps.authPort, 'getAuthenticatedUser');
+  const app = buildApp(deps);
+  for (const origin of [undefined, 'null', 'https://sibling.example.test', 'http://tenant.example.test']) {
+    const response = await app.request('http://tenant.example.test/api/v1/projects/invalid/archive', { method: 'POST', headers: { cookie: 'session=opaque', ...(origin ? { origin } : {}) } });
+    expect(response.status).toBe(403);
+  }
+  expect(authenticate).not.toHaveBeenCalled();
+  const allowed = await app.request('http://tenant.example.test/api/v1/projects/invalid/archive', { method: 'POST', headers: { cookie: 'session=opaque', origin: 'https://tenant.example.test' } });
+  expect(allowed.status).toBe(401);
+  expect(authenticate).toHaveBeenCalledOnce();
 });

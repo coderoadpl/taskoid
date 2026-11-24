@@ -1,3 +1,4 @@
+import { registerProjectRoutes } from './project-routes.js';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
@@ -189,6 +190,15 @@ export const buildApp = (deps: AppDeps) => {
 
   registerPublicRoutes(app, deps);
 
+  app.use('/api/*', async (c, next) => {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && c.req.header('cookie')) {
+      const target = new URL(c.req.url);
+      target.protocol = deps.publicProtocol;
+      if (c.req.header('origin') !== target.origin) return respond(c.req, err(appError('forbidden', 'Cookie-authenticated writes require the target Origin')));
+    }
+    await next();
+  });
+
   // Tenant listing and creation sit ABOVE tenant resolution: they are not scoped
   // by the tenant the current host resolves to (§Authorization). Serving them
   // here lets the switcher and post-register onboarding work on ANY host,
@@ -236,6 +246,8 @@ export const buildApp = (deps: AppDeps) => {
     c.set('sessionId', user?.sessionId ?? null);
     await next();
   });
+
+  registerProjectRoutes(app, deps);
 
   app.get(API_PATHS.currentMe, async (c) => respond(c.req, await getCurrentMe(ctxOf(c.get('identity')), deps)));
   app.get(API_PATHS.workspace, async (c) => respond(c.req, await getWorkspace(ctxOf(c.get('identity')), deps)));

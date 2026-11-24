@@ -9,3 +9,8 @@ export * from './routes.js';
 export * from './task.js';
 export * from './write.js';
 export * from './workspace.js';
+export * from './project.js';
+export * from './status.js';
+export * from './section.js';
+export * from './project-input.js';
+export * from './scopes.js';

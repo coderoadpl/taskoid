@@ -1,3 +1,4 @@
+import type { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInputSchema, projectUpdateInputSchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema, emptyProjectInputSchema } from '@taskoid/contract';
 import { type z } from 'zod';
 
 import {
@@ -164,8 +165,33 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
   return { ...ok(data.data), ...(response.headers.get('Idempotent-Replayed') === 'true' ? { idempotentReplayed: true } : {}) };
 };
 
+const catalogQueryString = (query: Record<string, unknown>): string => {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
+  const encoded = params.toString();
+  return encoded ? '?' + encoded : '';
+};
+
 /** The single typed gateway to the API. No client ever hand-writes HTTP. */
 export const createApiClient = (options: ApiClientOptions) => ({
+  projects: (query: z.input<typeof projectsListQuerySchema> = {}, signal?: AbortSignal) => request(options, API_ROUTES.projects.method, API_ROUTES.projects.path + catalogQueryString(query), API_ROUTES.projects.contract.output, undefined, signal),
+  projectGet: (id: string, signal?: AbortSignal) => request(options, API_ROUTES.projectGet.method, API_ROUTES.projectGet.path.replace(':id', encodeURIComponent(id)), API_ROUTES.projectGet.contract.output, undefined, signal),
+  projectCreate: (input: z.input<typeof projectCreateInputSchema>, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.projectCreate.method, API_ROUTES.projectCreate.path + (dryRun ? '?dryRun=true' : ''), API_ROUTES.projectCreate.contract.output, input, signal),
+  projectUpdate: (id: string, input: z.input<typeof projectUpdateInputSchema>, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.projectUpdate.method, API_ROUTES.projectUpdate.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.projectUpdate.contract.output, input, signal),
+  projectDelete: (id: string, input: z.input<typeof emptyProjectInputSchema> = {}, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.projectDelete.method, API_ROUTES.projectDelete.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.projectDelete.contract.output, input, signal),
+  projectArchive: (id: string, input: z.input<typeof emptyProjectInputSchema> = {}, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.projectArchive.method, API_ROUTES.projectArchive.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.projectArchive.contract.output, input, signal),
+  projectUnarchive: (id: string, input: z.input<typeof emptyProjectInputSchema> = {}, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.projectUnarchive.method, API_ROUTES.projectUnarchive.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.projectUnarchive.contract.output, input, signal),
+  statuses: (query: z.input<typeof projectChildrenQuerySchema>, signal?: AbortSignal) => request(options, API_ROUTES.statuses.method, API_ROUTES.statuses.path + catalogQueryString(query), API_ROUTES.statuses.contract.output, undefined, signal),
+  statusGet: (id: string, signal?: AbortSignal) => request(options, API_ROUTES.statusGet.method, API_ROUTES.statusGet.path.replace(':id', encodeURIComponent(id)), API_ROUTES.statusGet.contract.output, undefined, signal),
+  statusCreate: (input: z.input<typeof statusCreateInputSchema>, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.statusCreate.method, API_ROUTES.statusCreate.path + (dryRun ? '?dryRun=true' : ''), API_ROUTES.statusCreate.contract.output, input, signal),
+  statusUpdate: (id: string, input: z.input<typeof statusUpdateInputSchema>, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.statusUpdate.method, API_ROUTES.statusUpdate.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.statusUpdate.contract.output, input, signal),
+  statusDelete: (id: string, input: z.input<typeof statusDeleteInputSchema> = {}, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.statusDelete.method, API_ROUTES.statusDelete.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.statusDelete.contract.output, input, signal),
+  sections: (query: z.input<typeof projectChildrenQuerySchema>, signal?: AbortSignal) => request(options, API_ROUTES.sections.method, API_ROUTES.sections.path + catalogQueryString(query), API_ROUTES.sections.contract.output, undefined, signal),
+  sectionGet: (id: string, signal?: AbortSignal) => request(options, API_ROUTES.sectionGet.method, API_ROUTES.sectionGet.path.replace(':id', encodeURIComponent(id)), API_ROUTES.sectionGet.contract.output, undefined, signal),
+  sectionCreate: (input: z.input<typeof sectionCreateInputSchema>, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.sectionCreate.method, API_ROUTES.sectionCreate.path + (dryRun ? '?dryRun=true' : ''), API_ROUTES.sectionCreate.contract.output, input, signal),
+  sectionUpdate: (id: string, input: z.input<typeof sectionUpdateInputSchema>, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.sectionUpdate.method, API_ROUTES.sectionUpdate.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.sectionUpdate.contract.output, input, signal),
+  sectionDelete: (id: string, input: z.input<typeof emptyProjectInputSchema> = {}, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.sectionDelete.method, API_ROUTES.sectionDelete.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.sectionDelete.contract.output, input, signal),
+  sectionArchive: (id: string, input: z.input<typeof emptyProjectInputSchema> = {}, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.sectionArchive.method, API_ROUTES.sectionArchive.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.sectionArchive.contract.output, input, signal),
   openapi: (signal?: AbortSignal) =>
     request(options, API_ROUTES.openapi.method, API_ROUTES.openapi.path, openApiDocumentSchema, undefined, signal, 'raw'),
   health: (signal?: AbortSignal) =>

@@ -1,0 +1,82 @@
+import { z } from 'zod';
+import {
+  appError, err, fieldChangeSchema, generateKeyBetween, ok, projectSchema, sectionSchema, statusSchema,
+  type AppError, type Result, type Project, type PageRequest,
+} from '@taskoid/domain';
+import { projectToWire, sectionToWire, statusToWire } from '@taskoid/contract';
+import type { Clock, IdGenerator } from './ports.js';
+import { executePlan, type AppliedWrite, type ChangeSet, type PlannedWrite, type StoredResponse, type WriteRequest } from './write.js';
+
+const catalogRowSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('project'), value: projectSchema }),
+  z.object({ kind: z.literal('status'), value: statusSchema, operation: z.literal('delete').optional() }),
+  z.object({ kind: z.literal('section'), value: sectionSchema, operation: z.literal('delete').optional() }),
+]);
+export type CatalogRow = z.infer<typeof catalogRowSchema>;
+export const catalogSnapshotSchema = z.object({
+  revision: z.number().int().nonnegative(), projects: z.array(projectSchema), statuses: z.array(statusSchema), sections: z.array(sectionSchema),
+});
+export type CatalogSnapshot = z.infer<typeof catalogSnapshotSchema>;
+type CatalogChild = Extract<CatalogRow, { kind: 'status' | 'section' }>;
+interface CatalogChildPage { after: { rank: string; id: string } | null; limit: number; includeArchived: boolean }
+export interface ProjectCatalog {
+  findProject(tenantId: string, id: string): Promise<Project | null>;
+  listProjects(tenantId: string, page: PageRequest & { includeArchived: boolean }): Promise<Project[]>;
+  findChild(tenantId: string, kind: 'status' | 'section', id: string): Promise<CatalogChild | null>;
+  listChildren(tenantId: string, kind: 'status' | 'section', projectId: string, page: CatalogChildPage): Promise<CatalogChild[]>;
+  replay(tenantId: string, request: WriteRequest): Promise<Result<AppliedWrite | null, AppError>>;
+  snapshot(tenantId: string): Promise<CatalogSnapshot>;
+  statusReferences(tenantId: string, statusId: string): Promise<number>;
+  apply(plan: PlannedWrite<CatalogRow>, revision: number, replacement?: { from: string; to: string }): Promise<Result<AppliedWrite, AppError>>;
+}
+export interface CatalogDeps { catalog: ProjectCatalog; ids: IdGenerator; clock: Clock }
+
+export const catalogWire = (row: CatalogRow) => {
+  switch (row.kind) {
+    case 'project': return projectToWire(row.value);
+    case 'status': return statusToWire(row.value);
+    case 'section': return sectionToWire(row.value);
+  }
+};
+const catalogAuditState = (row: CatalogRow) => ({
+  ...catalogWire(row), deletedAt: row.value.deletedAt,
+  createdAt: row.value.createdAt, updatedAt: row.value.updatedAt, version: row.value.version,
+});
+export const planCatalog = (tenantId: string, rows: CatalogRow[], before: CatalogRow[], action: string, deps: CatalogDeps): ChangeSet<CatalogRow> => {
+  rows = rows.map((row) => catalogRowSchema.parse(row));
+  const result = rows[0];
+  if (!result) throw new Error('A catalog plan needs a result');
+  return { tenantId, result, rows, audit: rows.map((row) => {
+    const previous = before.find((candidate) => candidate.kind === row.kind && candidate.value.id === row.value.id);
+    const old = previous ? Object.fromEntries(Object.entries(catalogAuditState(previous))) : {};
+    const changes = row.kind !== 'project' && row.operation === 'delete'
+      ? Object.entries(old).map(([field, before]) => ({ field, before, after: null }))
+      : Object.entries(catalogAuditState(row)).filter(([field, value]) => old[field] !== value).map(([field, after]) => ({ field, before: old[field] ?? null, after }));
+    return { id: deps.ids.nextId(), entityType: row.kind, entityId: catalogWire(row).id,
+      action: `${row.kind}.${previous ? row === result ? action : 'update' : 'create'}`,
+      changes: fieldChangeSchema.array().parse(changes),
+    };
+  }) };
+};
+export const applyCatalog = (plan: ChangeSet<CatalogRow>, snapshot: CatalogSnapshot, deps: CatalogDeps, request: WriteRequest,
+  serialize: (data: ReturnType<typeof catalogWire>) => StoredResponse, replacement?: { from: string; to: string }) =>
+  executePlan(plan, request, catalogWire, serialize, (write) => deps.catalog.apply(write, snapshot.revision, replacement));
+
+export const isCatalogRetry = (result: Result<unknown, AppError>) => !result.ok && result.error.code === 'conflict'
+  && typeof result.error.details === 'object' && result.error.details !== null && 'reason' in result.error.details
+  && ['workspace_changed', 'rank_collision'].includes(String(result.error.details.reason));
+
+export const catalogRank = (rows: readonly { id: string; rank: string; deletedAt: string | null }[], movingId: string | null,
+  anchors: { before?: string | undefined; after?: string | undefined }): Result<string, AppError> => {
+  const candidates = rows.filter((row) => row.deletedAt === null && row.id !== movingId).sort((a, b) => a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0);
+  const before = anchors.before === undefined ? undefined : candidates.find((s) => s.id === anchors.before);
+  const after = anchors.after === undefined ? undefined : candidates.find((s) => s.id === anchors.after);
+  if ((anchors.before !== undefined && !before) || (anchors.after !== undefined && !after)) return err(appError('validation', 'Rank anchors must belong to this project and cannot reference the moving item'));
+  if (before && after && before.rank >= after.rank) return err(appError('validation', 'Rank anchors must be ascending'));
+  let lower = before?.rank ?? null;
+  let upper = after?.rank ?? null;
+  if (before) upper = candidates.find((s) => s.rank > before.rank)?.rank ?? null;
+  else if (after) lower = candidates.filter((s) => s.rank < after.rank).at(-1)?.rank ?? null;
+  else lower = candidates.at(-1)?.rank ?? null;
+  return ok(generateKeyBetween(lower, upper));
+};

@@ -1,3 +1,5 @@
+import { createProjectCatalog } from '#adapters/db/projects-repository.js';
+import type { ProjectCatalog } from '#core/index.js';
 import { createWorkspaceRepository } from '#adapters/db/workspace-repository.js';
 import { provisionWorkspace, type WorkspaceRepository } from '#core/index.js';
 import { createUuidV7Generator } from '#adapters/db/uuid-v7.js';
@@ -47,6 +49,7 @@ import { AUTH_TRUSTED_PROXIES } from './auth-network.js';
 
 export interface AppDeps {
   auth: Auth;
+  catalog: ProjectCatalog;
   workspaces: WorkspaceRepository;
   authPort: AuthPort;
   todos: TodoRepository;
@@ -83,6 +86,7 @@ export interface AppDeps {
   ids: IdGenerator;
   clock: Clock;
   baseDomain: string;
+  publicProtocol: string;
   tenantCreationMode: Env['TENANT_CREATION'];
   /** Build attestation surfaced by the health routes; 'unknown' outside a deploy. */
   commitSha: string;
@@ -212,7 +216,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort } =
   });
 
   return {
-    auth, workspaces,
+    auth, workspaces, catalog: createProjectCatalog(db),
     authPort: createAuthPort(auth, ensureWorkspace),
     todos: createTodoRepository(db),
     tasks: createTaskRepository(db),
@@ -236,6 +240,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort } =
     backfillSecret: env.INTERNAL_BACKFILL_SECRET ?? null,
     ids, clock,
     baseDomain: env.APP_BASE_DOMAIN,
+    publicProtocol: new URL(env.APP_BASE_URL).protocol,
     tenantCreationMode: env.TENANT_CREATION,
     commitSha: env.APP_COMMIT_SHA ?? 'unknown',
   };

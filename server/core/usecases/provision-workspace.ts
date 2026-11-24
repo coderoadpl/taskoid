@@ -1,4 +1,4 @@
-import { normalizeSlug, truncateName, encodePublicId, ok, type Actor, type Inbox, type Workspace } from '@taskoid/domain';
+import { defaultStatuses, normalizeSlug, truncateName, encodePublicId, ok, type Actor, type Inbox, type Workspace } from '@taskoid/domain';
 import type { Clock, IdGenerator, WorkspaceRepository, ProvisionRow, PlannedProvision } from '../ports.js';
 import type { ChangeSet, WriteRequest } from '../write.js';
 
@@ -21,12 +21,14 @@ export const planWorkspaceProvision = (
     userId: user.id, agentKind: null, hostLabel: null, color: 'gray', disabledAt: null,
   };
   const inbox: Inbox = { id: deps.ids.nextId(), tenantId, key: 'INB', name: 'Inbox' };
-  const rows = [workspace, actor, inbox];
+  const statuses = defaultStatuses(inbox.id, tenantId, deps.clock.nowIso(), () => deps.ids.nextId());
+  const rows = [workspace, actor, inbox, ...statuses];
   const plan: ChangeSet<ProvisionRow> = {
     tenantId, result: workspace, rows, audit: [
       { id: deps.ids.nextId(), entityType: 'workspace', entityId: encodePublicId('wsp', workspace.id) ?? '', action: 'workspace.create', changes: [{ field: 'name', before: null, after: workspace.name }] },
       { id: deps.ids.nextId(), entityType: 'actor', entityId: encodePublicId('act', actor.id) ?? '', action: 'actor.create', changes: [{ field: 'displayName', before: null, after: actor.displayName }] },
       { id: deps.ids.nextId(), entityType: 'project', entityId: encodePublicId('prj', inbox.id) ?? '', action: 'project.create', changes: [{ field: 'isInbox', before: null, after: true }] },
+      ...statuses.map((status) => ({ id: deps.ids.nextId(), entityType: 'status', entityId: encodePublicId('sts', status.id) ?? '', action: 'status.create', changes: [{ field: 'name', before: null, after: status.name }] })),
     ],
   };
   const request: WriteRequest = {
