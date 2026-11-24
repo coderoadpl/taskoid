@@ -29,6 +29,7 @@ case "$mode" in
 esac
 
 safe_database_name() {
+  [ "${#1}" -le 63 ] || return 1
   case "$1" in
     postgres | template0 | template1) return 1 ;;
     [A-Za-z_]*) ;;
@@ -45,9 +46,37 @@ confirm_target() {
   [ "$RESTORE_CONFIRM" = "$1" ] || refuse "RESTORE_CONFIRM must equal the target database name '$1'"
 }
 
+compose() {
+  docker compose \
+    --project-directory "$compose_dir" \
+    -f "$compose_file" \
+    --profile edge \
+    --profile backup \
+    --profile backup-offsite \
+    "$@"
+}
+
+configured_compose_database() {
+  configured="$(compose config --format json postgres | tr ',{}' '\n\n\n' | sed -n 's/^[[:space:]]*"POSTGRES_DB":[[:space:]]*"\([^"]*\)"[[:space:]]*$/\1/p')"
+  [ "$(printf '%s\n' "$configured" | grep -c .)" -eq 1 ] || refuse 'cannot read POSTGRES_DB of the postgres service from docker compose config'
+  printf '%s' "$configured"
+}
+
 if [ "$mode" = direct ]; then
   target_database="${RESTORE_DATABASE:-}"
   [ -n "$target_database" ] || refuse 'RESTORE_DATABASE is required in direct mode'
+  confirm_target "$target_database"
+else
+  command -v docker >/dev/null 2>&1 || refuse 'required command is missing: docker'
+  script_dir="$(cd "$(dirname -- "$0")" && pwd)"
+  compose_dir="$(cd "${COMPOSE_DIR:-${script_dir}/../..}" && pwd)"
+  compose_file="${COMPOSE_FILE:-docker-compose.prod.yml}"
+  case "$compose_file" in
+    /*) ;;
+    *) compose_file="${compose_dir}/${compose_file}" ;;
+  esac
+  [ -f "$compose_file" ] || refuse "the compose file does not exist: $compose_file"
+  target_database="$(configured_compose_database)"
   confirm_target "$target_database"
 fi
 
@@ -119,32 +148,12 @@ restore_direct() {
 }
 
 restore_compose() {
-  command -v docker >/dev/null 2>&1 || refuse 'required command is missing: docker'
-  script_dir="$(cd "$(dirname -- "$0")" && pwd)"
-  compose_dir="$(cd "${COMPOSE_DIR:-${script_dir}/../..}" && pwd)"
-  compose_file="${COMPOSE_FILE:-docker-compose.prod.yml}"
-  case "$compose_file" in
-    /*) ;;
-    *) compose_file="${compose_dir}/${compose_file}" ;;
-  esac
-  [ -f "$compose_file" ] || refuse "the compose file does not exist: $compose_file"
-
-  compose() {
-    docker compose \
-      --project-directory "$compose_dir" \
-      -f "$compose_file" \
-      --profile edge \
-      --profile backup \
-      --profile backup-offsite \
-      "$@"
-  }
-
   services="$(compose config --services)"
   compose up -d postgres >/dev/null
   ready=0
   attempt=0
   while [ "$attempt" -lt 60 ]; do
-    if compose exec -T postgres pg_isready >/dev/null 2>&1; then
+    if compose exec -T postgres sh -c 'pg_isready -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER"' >/dev/null 2>&1; then
       ready=1
       break
     fi
@@ -159,7 +168,7 @@ restore_compose() {
 
   database="$(compose exec -T postgres sh -eu -c 'printf "%s" "$POSTGRES_DB"' | tr -d '\r')"
   database_user="$(compose exec -T postgres sh -eu -c 'printf "%s" "$POSTGRES_USER"' | tr -d '\r')"
-  confirm_target "$database"
+  [ "$database" = "$target_database" ] || fail "the running postgres service uses database '$database', not the configured '$target_database'"
 
   for service in app caddy backup backup-offsite; do
     if printf '%s\n' "$services" | grep -qx "$service"; then
