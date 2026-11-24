@@ -43,7 +43,7 @@ describe('JobsPort Postgres outbox (ADR-0011)', () => {
     };
     const worker = async (queue: (typeof queues)[number] | undefined) => {
       if (!queue) return;
-      while (await drainJobs(queue, handle, 3) > 0);
+      while (await drainJobs(queue, handle, 3, () => {}) > 0);
     };
     await Promise.all([worker(queues[0]), worker(queues[1]), worker(queues[0]), worker(queues[1])]);
     expect(runs.size).toBe(40);
@@ -51,15 +51,40 @@ describe('JobsPort Postgres outbox (ADR-0011)', () => {
     expect((await rows()).every((row) => row.state === 'completed' && row.attempts === 1)).toBe(true);
   });
 
+  it('a handler running past its lease keeps the job while a second worker polls', async () => {
+    const holder = createPostgresJobQueue(first, { leaseMs: 600 });
+    const poller = createPostgresJobQueue(second, { leaseMs: 600 });
+    await holder.enqueue(job());
+    let runs = 0;
+    let running = true;
+    const errors: unknown[] = [];
+    const slow = async () => {
+      runs++;
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+    };
+    const held = drainJobs(holder, slow, 1, (error) => errors.push(error)).finally(() => { running = false; });
+    let polls = 0;
+    while (running) {
+      polls += 1;
+      await drainJobs(poller, slow, 1, (error) => errors.push(error));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(await held).toBe(1);
+    expect(polls).toBeGreaterThan(10);
+    expect(runs).toBe(1);
+    expect(errors).toEqual([]);
+    expect(await rows()).toEqual([expect.objectContaining({ state: 'completed', attempts: 1 })]);
+  });
+
   it('a failed job retries then lands in dead state', async () => {
     const queue = createPostgresJobQueue(first, { backoffMs: () => 0 });
     await queue.enqueue(job({ maxAttempts: 2 }));
     const fail = async () => { throw new Error('purge failed'); };
-    expect(await drainJobs(queue, fail, 1)).toBe(1);
+    expect(await drainJobs(queue, fail, 1, () => {})).toBe(1);
     expect(await rows()).toEqual([expect.objectContaining({ state: 'queued', attempts: 1, last_error: 'purge failed' })]);
-    expect(await drainJobs(queue, fail, 1)).toBe(1);
+    expect(await drainJobs(queue, fail, 1, () => {})).toBe(1);
     expect(await rows()).toEqual([expect.objectContaining({ state: 'dead', attempts: 2, last_error: 'purge failed' })]);
-    expect(await drainJobs(queue, fail, 5)).toBe(0);
+    expect(await drainJobs(queue, fail, 5, () => {})).toBe(0);
   });
 
   it('reclaims an expired lease, refuses a late completion and buries a job out of attempts', async () => {
@@ -103,7 +128,7 @@ describe('JobsPort Postgres outbox (ADR-0011)', () => {
     expect(all.filter((row) => row.state === 'queued').map((row) => row.dedupe_key?.split(':')[0]).sort()).toEqual(['idempotency.purge', 'trash.purge']);
     await queue.enqueue(job({ name: 'trash.purge', dedupeKey: 'unknown' }));
     await pools[0].query("UPDATE jobs SET name = 'unknown.job' WHERE dedupe_key = 'unknown'");
-    await drainJobs(queue, (claimed) => runJob(claimed, { maintenance, jobs: queue, clock }), 5);
+    await drainJobs(queue, (claimed) => runJob(claimed, { maintenance, jobs: queue, clock }), 5, () => {});
     expect((await rows()).find((row) => row.dedupe_key === 'unknown')).toMatchObject({ state: 'queued', attempts: 1 });
   });
 });

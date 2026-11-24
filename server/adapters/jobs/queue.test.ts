@@ -36,6 +36,13 @@ describe('Postgres job queue statements', () => {
     expect(sqlOf(execute).sql).toContain("state = 'running' AND attempts = ");
     execute.mockResolvedValue(result([]));
     expect(await queue.complete(job)).toBe(false);
+    execute.mockResolvedValue(result([{ id: claimedRow.id }]));
+    expect(await queue.extend(job)).toBe(true);
+    const extended = sqlOf(execute, 2);
+    expect(extended.sql).toContain('SET locked_until = now() + ');
+    expect(extended.sql).toContain("state = 'running' AND attempts = ");
+    expect(extended.params).toEqual(expect.arrayContaining([300_000, claimedRow.id, 3]));
+    expect(queue.leaseMs).toBe(300_000);
     vi.restoreAllMocks();
     execute = spy([{ state: 'queued' }]);
     expect(await queue.fail(job, 'x'.repeat(3000))).toBe('queued');

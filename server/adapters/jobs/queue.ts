@@ -16,7 +16,9 @@ export interface ClaimedJob {
   maxAttempts: number;
 }
 export interface JobQueue extends JobsPort {
+  readonly leaseMs: number;
   claim(limit: number): Promise<ClaimedJob[]>;
+  extend(job: ClaimedJob): Promise<boolean>;
   complete(job: ClaimedJob): Promise<boolean>;
   fail(job: ClaimedJob, error: string): Promise<'queued' | 'dead' | null>;
   prune(): Promise<void>;
@@ -35,6 +37,7 @@ export const createPostgresJobQueue = (db: Db, options: JobQueueOptions = {}): J
     await db.execute(sql`WITH ${enqueueJobsSql([job])} inserted AS (SELECT count(*) FROM enqueued_jobs) SELECT * FROM inserted`);
   };
   return {
+    leaseMs,
     enqueue: insert,
     schedule: insert,
     claim: async (limit) => {
@@ -53,6 +56,11 @@ export const createPostgresJobQueue = (db: Db, options: JobQueueOptions = {}): J
       return z.object({ rows: z.array(claimedSchema) }).parse(result).rows.map((row) => ({
         id: row.id, name: row.name, tenantId: row.tenant_id, payload: row.payload, attempts: row.attempts, maxAttempts: row.max_attempts,
       }));
+    },
+    extend: async (job) => {
+      const result = await db.execute(sql`UPDATE jobs SET locked_until = now() + ${leaseMs} * interval '1 millisecond'
+        WHERE id = ${job.id}::uuid AND state = 'running' AND attempts = ${job.attempts} RETURNING id`);
+      return z.object({ rows: z.array(z.unknown()) }).parse(result).rows.length === 1;
     },
     complete: async (job) => {
       const result = await db.execute(sql`UPDATE jobs SET state = 'completed', completed_at = now(), locked_until = NULL

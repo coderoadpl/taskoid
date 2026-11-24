@@ -17,13 +17,24 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) =
   signal.addEventListener('abort', onAbort, { once: true });
 });
 
-export const drainJobs = async (queue: JobQueue, handle: (job: ClaimedJob) => Promise<void>, batch: number) => {
+const holdingLease = async (queue: JobQueue, job: ClaimedJob, work: Promise<void>, onError: (error: unknown) => void) => {
+  const heartbeat = setInterval(() => {
+    queue.extend(job).then((held) => { if (!held) onError(new Error(`Job ${job.id} lost its lease while running`)); }, onError);
+  }, Math.max(1, Math.floor(queue.leaseMs / 3)));
+  try {
+    await work;
+  } finally {
+    clearInterval(heartbeat);
+  }
+};
+
+export const drainJobs = async (queue: JobQueue, handle: (job: ClaimedJob) => Promise<void>, batch: number, onError: (error: unknown) => void) => {
   let handled = 0;
   for (; handled < batch; handled++) {
     const [job] = await queue.claim(1);
     if (!job) break;
     try {
-      await handle(job);
+      await holdingLease(queue, job, handle(job), onError);
     } catch (error) {
       await queue.fail(job, error instanceof Error ? error.message : String(error));
       continue;
@@ -49,7 +60,7 @@ export const runJobWorker = async (queue: JobQueue, handle: (job: ClaimedJob) =>
   while (!options.signal.aborted) {
     if (Date.now() - prunedAt >= pruneEveryMs) await maintain();
     try {
-      if (await drainJobs(queue, handle, options.batch ?? 10) === 0) await pause(pollMs, options.signal);
+      if (await drainJobs(queue, handle, options.batch ?? 10, options.onError) === 0) await pause(pollMs, options.signal);
     } catch (error) {
       options.onError(error);
       await pause(pollMs, options.signal);

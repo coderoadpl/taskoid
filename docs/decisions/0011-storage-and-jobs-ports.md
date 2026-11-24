@@ -57,7 +57,7 @@ hosted on Fly with R2 storage under Q3 ★A, so the self-host path is the main p
 | Milestone | Enforcer |
 |---|---|
 | M0 | Nothing changes: neither port exists, and no rule is loosened. |
-| M1 (US-019, first deferred job), m1-09 | `JobsPort` (`enqueue`, `schedule`) lands in `server/core/ports.ts`. `config-regression/must-atomic.test.ts` proves the outbox insert (`enqueueJobsSql`) rides the single write-pipeline statement; `trash-revert-bulk.integration.test.ts` proves a failed audit insert rolls the job back with the delete. Depcruise `queue-library-only-in-adapters-jobs` and `jobs-adapter-only-from-composition` confine queue code to `server/adapters/jobs`, proven by `config-regression/jobs-boundary.test.ts`. `queue.integration.test.ts`: `two workers never run one job twice`, `a failed job retries then lands in dead state`; `trash-revert-bulk.integration.test.ts`: `purge removes only >30-day trash and keeps audit events`. |
+| M1 (US-019, first deferred job), m1-09 | `JobsPort` (`enqueue`, `schedule`) lands in `server/core/ports.ts`. `config-regression/must-atomic.test.ts` proves the outbox insert (`enqueueJobsSql`) rides the single write-pipeline statement; `trash-revert-bulk.integration.test.ts` proves a failed audit insert rolls the job back with the delete. Depcruise `queue-library-only-in-adapters-jobs` and `jobs-adapter-only-from-composition` confine queue code to `server/adapters/jobs`, proven by `config-regression/jobs-boundary.test.ts`. `queue.integration.test.ts`: `two workers never run one job twice`, `a handler running past its lease keeps the job while a second worker polls`, `a failed job retries then lands in dead state`; `trash-revert-bulk.integration.test.ts`: `purge removes only >30-day trash and keeps audit events`. |
 | M3 (US-042) | `StoragePort` lands; `smtp-sdk-only-in-adapters-email` narrows to the SES package while a new storage rule confines the S3 SDK to `server/adapters/storage`, both with probes; a fake-adapter test asserts the workspace prefix and rejects `..` and absolute keys. |
 | M4–M5 | Webhook delivery (US-052) and reminders and recurrence (US-061) run on `JobsPort`, with integration tests on the worker. |
 
@@ -65,7 +65,10 @@ hosted on Fly with R2 storage under Q3 ★A, so the self-host path is the main p
 
 Kolejka to tabela `jobs` (migracja 0019) bez nowej zależności: worker pobiera
 zadania pojedynczo przez `FOR UPDATE SKIP LOCKED` z dzierżawą (domyślnie 5 min),
-bierze kolejne dopiero po zakończeniu poprzedniego, ponawia
+bierze kolejne dopiero po zakończeniu poprzedniego i co jedną trzecią dzierżawy
+przedłuża ją, dopóki handler działa, więc drugi worker przejmuje zadanie
+dopiero wtedy, gdy pierwszy przestał je podtrzymywać (awaria lub zerwane
+połączenie); ponawia
 z wykładniczym odstępem (30 s, 60 s, … do 1 h) i po `max_attempts` (domyślnie 5)
 oznacza zadanie jako `dead`. Ukończenie wymaga numeru próby z dzierżawy, więc
 spóźniony worker nie zamknie zadania przejętego przez innego. `dedupe_key`
