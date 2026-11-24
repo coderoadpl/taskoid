@@ -51,6 +51,7 @@ Unanswered as of 2026-11-10; work proceeds on the ★ recommendations. Every ★
 - Q16 ★B (PAT default 90 days, self-host operator may raise to 365): ADR-0004, ADR-0014.
 
 ## Hosts
+- Native dev stack (2026-11-24): `pnpm run db:up` started from an agent shell lives inside the T3 session's systemd scope and dies when T3 restarts that session (the demo lost its database at 22:22 UTC). Start it as its own user scope instead: `systemd-run --user --scope --unit=taskoid-native-stack --collect env PATH="$PATH" pnpm run db:up` (running since 22:31 UTC).
 - Linux executor: elitedesk-800-g5 (HP). Known risk: silent hardware freezes 2026-10-25 and 2026-11-05; commit and push often.
 - Apple builds: mac-pro-m1.
 - Owner decision 2026-11-18: build and test the whole web product (M0–M5) on elitedesk-800-g5 first; the macOS and iOS apps start on mac-pro-m1 only after that.
@@ -74,7 +75,7 @@ tasks active:
 tasks deleted: scheduled-task:aac4b5a5-84bb-4f1b-9f75-9646a63951a5, scheduled-task:906be6c0-2fcd-409c-ab8a-7d376cee091c, scheduled-task:c99df0f5-8add-4630-8170-e6466ca5f85d, scheduled-task:e65aca4f-8fe5-4320-bf3c-94ed01ad3f30, scheduled-task:958ce5b4-2eea-4cff-a705-f4900ebc89b5, scheduled-task:6d7bb7b3-789e-4b5b-8a9f-364e3a5bf841, scheduled-task:c14aff64-d526-468c-b836-382718f5e096, scheduled-task:2cebd91c-f506-40cd-bf34-7d682baf16d2, scheduled-task:b70fdebe-62f9-48b8-927c-af7b8fb2ff91 (deleted 2026-11-23 on the owner's reboot notice: resume only when the owner or the launching thread says so)
 stopped:
 re-arm pending: no
-pending step: refresh the tailnet demo to main f3dae1b (wf_1d4fda36-607, gpt-6.2-sol), then the M1 closing report; then delete the scheduled survive-limits tasks (cleanup) and remove the M1 worktree after the closing report.
+pending step: refresh the tailnet demo to main f3dae1b (wf_1d4fda36-607 on gpt-6.2-sol died on a GPT 429 before any change; redo on Opus wf_cdd5e9b6-b24), then the M1 closing report; then delete the scheduled survive-limits tasks (cleanup) and remove the M1 worktree after the closing report.
 units:
 - m1-11 | done (merged PR #18) | model opus (impl) + opus/gpt-6.2-sol/gpt-6.2-astra (review), opus verifier | wf wf_8302428f-52e | script (same story script) | subagent task wmfor7g3g
 - m1-10 | done (merged PR #15) | model opus (impl) + opus/gpt-6.2-sol (review), opus verifier | wf wf_50e2cf9d-9b1 | script (same story script) | subagent task w1707m79j
