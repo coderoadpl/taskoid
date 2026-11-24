@@ -181,9 +181,26 @@ Every command's `--json` output and exit code is pinned by a golden in
 `packages/cli/goldens/` (NFR-17). `pnpm run test:integration` replays the
 scenario in `server/app/cli-goldens.integration.test.ts` with the bundled CLI
 against a freshly seeded server and compares each envelope after the one
-normalizer in `scripts/cli-goldens.ts` (ids, instants, the origin, tokens,
-hostnames and cursors); `check` fails while any command or alias has no golden.
-Goldens change only through `pnpm run cli:goldens:update` (needs `db:up`).
+normalizer in `scripts/cli-goldens.ts`; `check` fails while any command or
+alias has no golden. Goldens change only through `pnpm run cli:goldens:update`
+(needs `db:up`).
+
+The normalizer rewrites only values that differ between two runs of the same
+scenario against a freshly seeded server; every other byte of the envelope is
+compared exactly:
+
+- the server origin (an ephemeral port) becomes `<origin>`;
+- public ids (`prj_…`), UUIDs (dashed, or 32 bare hex digits as in a personal
+  workspace slug) and Better Auth ids become `<prj#n>`, `<uuid#n>` and
+  `<auth-id#n>`, numbered per kind in first-seen order across the whole run, so
+  a later golden that repeats an id still shows it is the same entity; a Better
+  Auth id is recognised only as a whole string value or after `personal-`,
+  never inside prose;
+- ISO-8601 instants become `<timestamp>` (calendar dates stay);
+- the values of the own keys `token`, `host` (the CLI machine's hostname),
+  `requestId`, `nextCursor` (when not null) and `contentVersion` are masked,
+  and a semver `version` becomes `<version>` so a release bump does not
+  rewrite the corpus (integer entity versions stay).
 
 The published package runs a bundle, not the sources
 ([ADR-0017](decisions/0017-cli-bundle-and-single-file-binary.md)):

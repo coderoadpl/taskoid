@@ -69,6 +69,12 @@ describe('createGoldenNormalizer', () => {
       lowercase: 'thirty-two letters abcdefghijklmnopqrstuvwxyzabcdef',
     });
   });
+
+  it('masks only its own keys, never names inherited from Object.prototype', () => {
+    const normalize = createGoldenNormalizer('http://localhost:41234');
+    const details = { constructor: 'kept', toString: 'kept too', hasOwnProperty: 'and this' };
+    expect(JSON.stringify(normalize({ details }))).toBe(JSON.stringify({ details }));
+  });
 });
 
 describe('golden files', () => {

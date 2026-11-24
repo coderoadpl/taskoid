@@ -30,26 +30,10 @@ const MASKED_KEYS: Record<string, string> = {
   contentVersion: '<content-version>',
 };
 
-/**
- * The one golden normalizer (NFR-17). It rewrites only values that differ
- * between two runs of the same scenario against a freshly seeded server, and
- * leaves every other byte of the `--json` envelope for an exact comparison:
- *
- * - the server origin (an ephemeral port) becomes `<origin>`;
- * - public ids (`prj_…`), UUIDs (dashed or as 32 bare hex digits, as in a
- *   personal workspace slug) and Better Auth ids become `<prj#n>`, `<uuid#n>`
- *   and `<auth-id#n>`, numbered per kind in first-seen order across the whole
- *   run, so a later golden that repeats an id still shows it is the same
- *   entity. A Better Auth id is any 32 alphanumerics with no character-class
- *   requirement (a random id may lack digits or a case), so it is recognised
- *   by position only: as a whole string value or after `personal-`, never
- *   inside prose;
- * - ISO-8601 instants become `<timestamp>` (calendar dates stay);
- * - the values of `token`, `host` (the CLI machine's hostname), `requestId`,
- *   a non-null `nextCursor` and `contentVersion` are masked, and a semver
- *   `version` becomes `<version>` so a release bump does not rewrite the
- *   corpus (integer entity versions stay).
- */
+// The normalization contract lives in docs/development.md (CLI goldens). A
+// Better Auth id is 32 alphanumerics with no guaranteed digit or letter case,
+// so a character-class test cannot tell it from a word; it is matched by
+// position only (a whole string value, or after `personal-`).
 export const createGoldenNormalizer = (origin: string): ((value: unknown) => unknown) => {
   const aliases = new Map<string, string>();
   const counters = new Map<string, number>();
@@ -72,8 +56,7 @@ export const createGoldenNormalizer = (origin: string): ((value: unknown) => unk
     .replace(TIMESTAMP, '<timestamp>');
   const normalize = (value: unknown, key?: string): unknown => {
     if (key !== undefined && typeof value === 'string') {
-      const mask = MASKED_KEYS[key];
-      if (mask !== undefined) return mask;
+      if (Object.hasOwn(MASKED_KEYS, key)) return MASKED_KEYS[key];
       if (key === 'version' && SEMVER.test(value)) return '<version>';
     }
     if (typeof value === 'string') return normalizeString(value);
