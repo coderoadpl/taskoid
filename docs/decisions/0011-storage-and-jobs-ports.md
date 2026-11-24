@@ -57,6 +57,26 @@ hosted on Fly with R2 storage under Q3 ★A, so the self-host path is the main p
 | Milestone | Enforcer |
 |---|---|
 | M0 | Nothing changes: neither port exists, and no rule is loosened. |
-| M1 (US-019, first deferred job) | `JobsPort` lands in `server/core/ports.ts`; the must-atomic probe covers the outbox enqueue; a new depcruise rule confines the queue library to `server/adapters/jobs`, with a probe. |
+| M1 (US-019, first deferred job), m1-09 | `JobsPort` (`enqueue`, `schedule`) lands in `server/core/ports.ts`. `config-regression/must-atomic.test.ts` proves the outbox insert (`enqueueJobsSql`) rides the single write-pipeline statement; `trash-revert-bulk.integration.test.ts` proves a failed audit insert rolls the job back with the delete. Depcruise `queue-library-only-in-adapters-jobs` and `jobs-adapter-only-from-composition` confine queue code to `server/adapters/jobs`, proven by `config-regression/jobs-boundary.test.ts`. `queue.integration.test.ts`: `two workers never run one job twice`, `a failed job retries then lands in dead state`; `trash-revert-bulk.integration.test.ts`: `purge removes only >30-day trash and keeps audit events`. |
 | M3 (US-042) | `StoragePort` lands; `smtp-sdk-only-in-adapters-email` narrows to the SES package while a new storage rule confines the S3 SDK to `server/adapters/storage`, both with probes; a fake-adapter test asserts the workspace prefix and rejects `..` and absolute keys. |
 | M4–M5 | Webhook delivery (US-052) and reminders and recurrence (US-061) run on `JobsPort`, with integration tests on the worker. |
+
+## JobsPort w M1 (m1-09)
+
+Kolejka to tabela `jobs` (migracja 0019) bez nowej zależności: worker pobiera
+zadania przez `FOR UPDATE SKIP LOCKED` z dzierżawą (domyślnie 5 min), ponawia
+z wykładniczym odstępem (30 s, 60 s, … do 1 h) i po `max_attempts` (domyślnie 5)
+oznacza zadanie jako `dead`. Ukończenie wymaga numeru próby z dzierżawy, więc
+spóźniony worker nie zamknie zadania przejętego przez innego. `dedupe_key`
+(`<nazwa>:<data>`) skleja codzienne uruchomienia. Proces wybiera rolę przez
+`ROLE=web|worker|all` (domyślnie `all`). Pierwsze zadania: `trash.purge`
+(kosz starszy niż 30 dni) i `idempotency.purge` (`purge_idempotency_records()`
+z ADR-0006); oba planują się codziennie o 00:05 UTC, a usunięcie zadania
+dopisuje w tej samej instrukcji purge na dzień, w którym minie 30 dni.
+Wykonane i martwe zadania są usuwane po 30 dniach. Demo na Vercelu (ADR-0012)
+nie uruchamia workera.
+
+Decyzja podjęta za Ciebie: własny outbox zamiast pg-boss — brak nowej
+zależności i jej okresu karencji, a reguła depcruise i tak zamyka bibliotekę
+w adapterze, gdyby trzeba było ją dodać. Cofnięcie: „cofnij własną kolejkę zamiast pg-boss”.
+

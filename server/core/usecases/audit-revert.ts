@@ -142,7 +142,7 @@ const revertChild = (kind: 'status' | 'section', { event, entityId, snapshot, at
   const base = current ?? { id: entityId, tenantId, deletedAt: null, archivedAt: null };
   const value = change.created && current ? { ...current, deletedAt: at, updatedAt: at, version: current.version + 1 }
     : { ...overlay(kind, base, event.changes), tenantId, deletedAt: null, updatedAt: at,
-      version: (current?.version ?? z.number().int().catch(0).parse(change.version?.before)) + 1 };
+      version: (current?.version ?? z.number().int().catch(0).parse(change.version?.before) + 1) + 1 };
   const parsed = kind === 'status' ? statusSchema.safeParse(value) : sectionSchema.safeParse(value);
   if (!parsed.success) return stale(`The ${kind} can no longer hold these values`);
   const restored = parsed.data;

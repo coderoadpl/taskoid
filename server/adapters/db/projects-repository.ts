@@ -96,7 +96,7 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
     ) SELECT jsonb_agg(${taskRecord}) FROM tasks WHERE tenant_id=${tenantId} AND (deleted_at IS NULL AND id IN (SELECT id FROM live_tree)
       OR deleted_at IS NOT NULL AND (id IN (SELECT id FROM trash_seed) OR deletion_id IN (SELECT deletion_id FROM trash_seed WHERE deletion_id IS NOT NULL))))` : null;
     const projectFilter = create ? create.projectId ? sql`id = ${create.projectId}::uuid` : sql`is_inbox` : sql`true`;
-    const childFilter = create ? sql`project_id IN (SELECT id FROM projects WHERE tenant_id = ${tenantId} AND ${projectFilter})` : sql`true`;
+    const childFilter = create ? sql`project_id IN (SELECT id FROM projects WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${projectFilter})` : sql`true`;
     const taskFilter = selection.taskProjectId ? sql`project_id = ${selection.taskProjectId}::uuid`
       : selection.taskStatusId ? sql`status_id = ${selection.taskStatusId}::uuid`
       : selection.taskSectionId ? sql`section_id = ${selection.taskSectionId}::uuid`

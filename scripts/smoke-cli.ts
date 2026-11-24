@@ -1,13 +1,13 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { z } from 'zod';
 
-import { sectionWireSchema, labelWireSchema, taskGetOutputSchema, projectWireSchema, statusWireSchema, pageSchema, currentMeSchema, workspaceWireSchema, auditPageSchema, problemSchema, type Problem, taskCreateOutputSchema, tasksListOutputSchema, EXIT_CODE_BY_ERROR_CODE, publicCacheControl } from '@taskoid/contract';
+import { sectionWireSchema, labelWireSchema, taskGetOutputSchema, projectWireSchema, statusWireSchema, pageSchema, currentMeSchema, workspaceWireSchema, auditPageSchema, problemSchema, type Problem, taskCreateOutputSchema, tasksListOutputSchema, EXIT_CODE_BY_ERROR_CODE, publicCacheControl, trashPageSchema, auditRevertOutputSchema, taskBulkOutputSchema } from '@taskoid/contract';
 import { decodePublicId } from '@taskoid/domain';
 import { probeSignInCookies } from '@taskoid/auth-client';
 
@@ -520,6 +520,7 @@ export const driveCli = async (target: SmokeTarget, homes: string[]): Promise<vo
     assert(moved.statusId === reopened.statusId && moved.sectionId === section.id, 'moving between sections must not change status');
   }
   expectError(await taskCall(['task', 'update', parent.id, '--title', 'Stale', '--if-match', '"1"']), 'stale If-Match update', 6, 'precondition_failed');
+  await probeTrashRevertBulk(taskCall, authedHome);
 
   const before = todosSchema.parse(
     expectOk(
@@ -1066,6 +1067,38 @@ export const driveCli = async (target: SmokeTarget, homes: string[]): Promise<vo
     EXIT_CODE_BY_ERROR_CODE.unauthorized,
     'unauthorized',
   );
+};
+
+const probeTrashRevertBulk = async (taskCall: (args: string[]) => Promise<Run>, home: string): Promise<void> => {
+  const listed = async () => tasksListOutputSchema.parse(expectOk(await taskCall(['task', 'list', '--all']), 'task list')).items.map((task) => task.id);
+  const doomed = taskCreateOutputSchema.parse(expectOk(await taskCall(['task', 'add', 'Smoke trash']), 'trash fixture')).task;
+  expectOk(await taskCall(['task', 'delete', doomed.ref]), 'task delete');
+  assert(!(await listed()).includes(doomed.id), 'a deleted task must leave task list');
+  const trash = trashPageSchema.parse(expectOk(await taskCall(['trash', 'list', '--type', 'task', '--all']), 'trash list'));
+  assert(trash.items.some((item) => item.id === doomed.id && item.deletedByActorId !== null), 'a deleted task must appear in trash list with its deleting actor');
+  const restored = taskCreateOutputSchema.parse(expectOk(await taskCall(['task', 'restore', doomed.id]), 'task restore')).task;
+  assert(restored.id === doomed.id && (await listed()).includes(doomed.id), 'task restore must bring the same task back');
+
+  expectOk(await taskCall(['task', 'update', doomed.id, '--title', 'Smoke trash renamed']), 'task rename');
+  const audit = auditPageSchema.parse(expectOk(await taskCall(['audit', 'list', '--all']), 'audit list for revert'));
+  const rename = audit.items.filter((event) => event.entityId === doomed.id && event.action === 'task.update').at(-1);
+  assert(rename !== undefined, 'the rename must be audited');
+  const reverted = auditRevertOutputSchema.parse(expectOk(await taskCall(['audit', 'revert', rename.id]), 'audit revert'));
+  assert(reverted.revertedEventId === rename.id && 'title' in reverted.entity && reverted.entity.title === 'Smoke trash', 'audit revert must restore the previous title');
+
+  const before = await listed();
+  const file = join(home, 'bulk-ops.json');
+  writeFileSync(file, JSON.stringify([
+    { clientItemId: 'one', op: 'create', input: { title: 'Smoke bulk one' } },
+    { clientItemId: 'two', op: 'create', input: { title: 'Smoke bulk two' } },
+    { clientItemId: 'bad', op: 'update', id: doomed.id, input: { title: '' } },
+  ]));
+  const rejected = expectError(await taskCall(['task', 'bulk', '--file', file]), 'atomic bulk with an invalid op', EXIT_CODE_BY_ERROR_CODE.validation, 'validation');
+  assert(JSON.stringify(rejected.details).includes('"bad"'), 'atomic bulk must report the failing clientItemId');
+  assert((await listed()).length === before.length, 'a rejected atomic bulk must change nothing');
+  const partial = taskBulkOutputSchema.parse(expectOk(await taskCall(['task', 'bulk', '--file', file, '--partial']), 'partial bulk'));
+  assert(partial.results.filter((result) => result.ok).length === 2 && partial.results.some((result) => !result.ok && result.clientItemId === 'bad'), 'partial bulk must apply the two valid ops and report the invalid one');
+  assert((await listed()).length === before.length + 2, 'partial bulk must create exactly two tasks');
 };
 
 export const probeWorkspaceSettings = async (

@@ -180,7 +180,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
-  **<!--count:test-files-->155<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->163<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate.
 - **`smoke`** recreates an isolated `taskoid_smoke` database, boots the
   real server (`entry.node.ts`) and drives health → sign-in → todos →
@@ -188,7 +188,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   `check` green AND `smoke` green.**
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->157<!--/count--> integration tests against a real
+<!--count:integration-tests-->176<!--/count--> integration tests against a real
 Postgres and <!--count:e2e-tests-->17<!--/count--> Playwright tests across
 <!--count:e2e-specs-->7<!--/count--> spec files:
 
@@ -197,7 +197,7 @@ pnpm run test:integration   # repositories, against a real Postgres
 pnpm run e2e                # real Chromium over the real stack
 ```
 
-<!--count:config-regression-->91<!--/count--> config-regression probes guard the
+<!--count:config-regression-->101<!--/count--> config-regression probes guard the
 boundary (the license boundary between `packages/` and `server/` included), license allow-list, island-core and migration rules — most feed a violating fixture and
 assert the gate still goes red
 ([ADR-0004](foundation/decisions/0004-no-exceptions-enforcement.md)).
@@ -255,3 +255,19 @@ pozostałe identyfikatory dostawcy pozostają nieprzezroczystymi stringami.
 Nowe endpointy to `GET /api/v1/me` i `GET/PATCH /api/v1/workspaces/current`.
 Migracja i seed zachowują istniejące klucze tenantów oraz uzupełniają Inboxy
 i aktorów; nie usuwają danych. Szczegóły: [ADR-0016](decisions/0016-personal-workspace-provisioning.md).
+
+## Kosz, revert, bulk i zadania w tle (m1-09)
+
+- `taskoid task delete <id|ref>` przenosi zadanie i jego żywe podzadania do kosza
+  w jednym zapisie (po jednym zdarzeniu audytu na zadanie); `taskoid task restore
+  <id|ref>` przywraca dokładnie tę grupę. `taskoid trash list [--type task|project|label] [--all]`
+  pokazuje kosz z `deletedAt` i aktorem usunięcia. Projekty i etykiety mają
+  `project restore` i `label restore`.
+- `taskoid audit revert <aud_…>` przywraca wartości `before` zdarzenia (do 7 dni,
+  tylko gdy encja nie zmieniła się od tego zdarzenia; inaczej 409 `stale_revert`).
+- `taskoid task bulk --file ops.json [--partial] [--dry-run]` wysyła do 50 operacji
+  (`create|update|complete|cancel|reopen|delete|restore`); domyślnie wszystkie albo żadna.
+- Proces wybiera rolę przez `ROLE=web|worker|all` (domyślnie `all`): `web` obsługuje
+  HTTP, `worker` tylko kolejkę zadań (codzienne czyszczenie kosza po 30 dniach
+  i rekordów idempotencji), `all` jedno i drugie. Kolejka to tabela `jobs` w Postgres
+  ([ADR-0011](decisions/0011-storage-and-jobs-ports.md)).

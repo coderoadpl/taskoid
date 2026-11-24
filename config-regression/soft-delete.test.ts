@@ -1,0 +1,92 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+/**
+ * ADR-0005 (M1, US-019). Comments, attachments and views are soft-deleted
+ * aggregates too but have no repositories yet; add them to SOFT_DELETED when
+ * they land. Honest limit: a regex scan over SQL text, not a query planner — a
+ * read behind a variable table name escapes it and stays a review lever.
+ */
+
+const root = join(import.meta.dirname, '..');
+const SOFT_DELETED = ['tasks', 'projects', 'labels'] as const;
+const adaptersDir = join(root, 'server', 'adapters', 'db');
+const migrationsDir = join(root, 'server', 'drizzle');
+
+const READ = new RegExp(String.raw`\b(?:FROM|JOIN)\s+"?(${SOFT_DELETED.join('|')})"?(?![\w-])|\.from\((${SOFT_DELETED.join('|')})\)`, 'g');
+const LIVENESS = /deleted_at"?\s+IS\s+(?:NOT\s+)?NULL|deleted_at\s*(?:<|>=)|is(?:Not)?Null\(\s*\w+\.deletedAt\s*\)/g;
+const WINDOW = 700;
+
+const unfilteredReads = (source: string): string[] => {
+  const reads = [...source.matchAll(READ)].filter((match) => !/^JOIN/i.test(match[0]) && !/DELETE\s+$/.test(source.slice(Math.max(0, match.index - 10), match.index)));
+  return reads.flatMap((match, i) => {
+    const statement = source.slice(match.index, Math.min(reads[i + 1]?.index ?? source.length, match.index + WINDOW));
+    const tables = [...statement.matchAll(READ)].length;
+    const predicates = [...statement.matchAll(LIVENESS)].length;
+    return predicates >= tables ? [] : [`${match[1] ?? match[2]} @ line ${source.slice(0, match.index).split('\n').length}: ${statement.slice(0, 120).replace(/\s+/g, ' ')}`];
+  });
+};
+
+const UNIQUE_INDEX = new RegExp(String.raw`CREATE\s+UNIQUE\s+INDEX\s+"?(\w+)"?\s+ON\s+"?(${SOFT_DELETED.join('|')})"?([^;]*)`, 'gi');
+const IDENTITY = /^\s*(?:USING\s+btree\s*)?\(\s*"?tenant_id"?\s*,\s*"?id"?\s*\)\s*$/i;
+
+const nonPartialNaturalKeys = (sql: string): string[] => sql.split(/-->\s*statement-breakpoint|;/).flatMap((statement) => {
+  const problems: string[] = [];
+  for (const match of statement.matchAll(UNIQUE_INDEX)) {
+    const [, name, , rest = ''] = match;
+    const [columns = '', predicate = ''] = rest.split(/\bWHERE\b/i);
+    if (IDENTITY.test(columns)) continue;
+    if (!/deleted_at"?\s+IS\s+NULL/i.test(predicate)) problems.push(`${name}: unique index without a deleted_at IS NULL predicate`);
+  }
+  const table = new RegExp(String.raw`CREATE\s+TABLE\s+"?(${SOFT_DELETED.join('|')})"?\s*\(([\s\S]*)\)`, 'i').exec(statement);
+  for (const constraint of table?.[2]?.matchAll(/\bUNIQUE\s*\(([^)]*)\)/gi) ?? []) {
+    if (!IDENTITY.test(`(${constraint[1] ?? ''})`)) problems.push(`${table?.[1]}: inline UNIQUE(${constraint[1]}) cannot be partial`);
+  }
+  for (const constraint of statement.matchAll(new RegExp(String.raw`ALTER\s+TABLE\s+"?(${SOFT_DELETED.join('|')})"?\s+ADD\s+CONSTRAINT\s+"?(\w+)"?\s+UNIQUE\s*\(([^)]*)\)`, 'gi'))) {
+    if (!IDENTITY.test(`(${constraint[3] ?? ''})`)) problems.push(`${constraint[2]}: UNIQUE constraint cannot be partial`);
+  }
+  return problems;
+});
+
+const adapterSources = readdirSync(adaptersDir)
+  .filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts') && !/(^|-)schema\.ts$/.test(file))
+  .map((file) => ({ file, source: readFileSync(join(adaptersDir, file), 'utf8') }));
+const migrations = readdirSync(migrationsDir).filter((file) => file.endsWith('.sql')).sort()
+  .map((file) => ({ file, sql: readFileSync(join(migrationsDir, file), 'utf8') }));
+
+describe('ADR-0005 soft-delete probe', () => {
+  it('finds the reads of the soft-deleted repositories (guards against a vacuous scan)', () => {
+    const files = new Set(adapterSources.filter(({ source }) => [...source.matchAll(READ)].length > 0).map(({ file }) => file));
+    for (const file of ['tasks-repository.ts', 'projects-repository.ts', 'trash-repository.ts', 'workspace-repository.ts']) expect(files.has(file)).toBe(true);
+    expect(adapterSources.reduce((count, { source }) => count + [...source.matchAll(READ)].length, 0)).toBeGreaterThan(30);
+  });
+
+  it('every read of tasks, projects and labels states its liveness', () => {
+    expect(adapterSources.flatMap(({ file, source }) => unfilteredReads(source).map((problem) => `${file} ${problem}`))).toEqual([]);
+  });
+
+  it('fails on a planted unfiltered read and ignores deletes', () => {
+    expect(unfilteredReads('db.select().from(tasks).where(eq(tasks.tenantId, tenantId))')).toHaveLength(1);
+    expect(unfilteredReads('sql`SELECT * FROM labels WHERE tenant_id = ${tenantId}`')).toHaveLength(1);
+    expect(unfilteredReads('sql`SELECT 1 FROM projects p JOIN tasks t ON t.project_id = p.id WHERE p.deleted_at IS NULL`')).toHaveLength(1);
+    expect(unfilteredReads('db.select().from(projects).where(and(eq(projects.id, id), isNull(projects.deletedAt)))')).toEqual([]);
+    expect(unfilteredReads('sql`DELETE FROM tasks WHERE id = ${id}`')).toEqual([]);
+    expect(unfilteredReads('sql`SELECT id FROM tasks WHERE deleted_at IS NOT NULL`')).toEqual([]);
+  });
+
+  it('every natural-key unique index on the soft-deleted tables is partial on deleted_at IS NULL', () => {
+    const indexes = migrations.flatMap(({ sql }) => [...sql.matchAll(UNIQUE_INDEX)].map((match) => match[1]));
+    for (const name of ['tasks_live_ref_uidx', 'tasks_live_rank_uidx', 'labels_live_name_uidx', 'labels_live_rank_uidx', 'projects_tenant_key_uidx', 'projects_live_inbox_uidx']) expect(indexes).toContain(name);
+    expect(migrations.flatMap(({ file, sql }) => nonPartialNaturalKeys(sql).map((problem) => `${file} ${problem}`))).toEqual([]);
+  });
+
+  it('fails on a planted full unique index or inline unique constraint', () => {
+    expect(nonPartialNaturalKeys('CREATE UNIQUE INDEX tasks_ref_uidx ON tasks(tenant_id, ref);')).toEqual(['tasks_ref_uidx: unique index without a deleted_at IS NULL predicate']);
+    expect(nonPartialNaturalKeys('CREATE UNIQUE INDEX "projects_key" ON "projects" USING btree ("tenant_id","key") WHERE "projects"."is_inbox";')).toHaveLength(1);
+    expect(nonPartialNaturalKeys('CREATE TABLE labels (id uuid, tenant_id text, name text, UNIQUE(tenant_id, name));')).toHaveLength(1);
+    expect(nonPartialNaturalKeys('ALTER TABLE tasks ADD CONSTRAINT tasks_ref_key UNIQUE(tenant_id, ref);')).toHaveLength(1);
+    expect(nonPartialNaturalKeys('CREATE TABLE labels (id uuid, tenant_id text, UNIQUE(tenant_id, id));')).toEqual([]);
+    expect(nonPartialNaturalKeys('CREATE UNIQUE INDEX "projects_tenant_id_uidx" ON "projects" USING btree ("tenant_id","id");')).toEqual([]);
+  });
+});

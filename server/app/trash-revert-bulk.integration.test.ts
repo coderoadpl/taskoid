@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { decodePublicId, encodePublicId } from '@taskoid/domain';
 import {
-  API_ROUTES, auditPageSchema, auditRevertWriteOutputSchema, envelopeSchema, labelWireSchema, problemSchema, projectWireSchema, sectionWireSchema,
+  API_ROUTES, auditPageSchema, auditRevertWriteOutputSchema, labelWireSchema, problemSchema, projectWireSchema, sectionWireSchema,
   statusWireSchema, taskBulkOutputSchema, taskCreateOutputSchema, tasksListOutputSchema, trashPageSchema,
 } from '@taskoid/contract';
 import { createProjectCatalog } from '#adapters/db/projects-repository.js';
@@ -41,9 +41,10 @@ const request = (path: string, method = 'GET', body?: unknown, extra: Record<str
   app.request(path, { method, headers: { ...headers, ...extra }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 const at = (route: { path: string }, id: string) => route.path.replace(':id', id);
 const data = async <T extends z.ZodType>(response: Response, schema: T): Promise<z.output<T>> => {
-  const parsed = envelopeSchema(schema).parse(await response.json());
-  if (!parsed.ok) throw new Error(JSON.stringify(parsed));
-  return parsed.data;
+  const body: unknown = await response.json();
+  const parsed = z.object({ ok: z.literal(true), data: z.unknown() }).safeParse(body);
+  if (!parsed.success) throw new Error(JSON.stringify(body));
+  return schema.parse(parsed.data.data);
 };
 const task = async (input: unknown) => (await data(await request(API_ROUTES.tasksCreate.path, 'POST', input), taskCreateOutputSchema)).task;
 const listIds = async () => (await data(await request(API_ROUTES.tasks.path + '?limit=200'), tasksListOutputSchema)).items.map((t) => t.id);

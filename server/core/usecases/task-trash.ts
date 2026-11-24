@@ -60,7 +60,7 @@ export const planTaskRestore = (ctx: Ctx, idOrRef: string, snapshot: CatalogSnap
   const restored: Task[] = [];
   for (const task of group) {
     const status = restoredStatus(snapshot, task);
-    if (!status) return err(appError('conflict', 'The task project has no live status to restore into', { reason: 'project_deleted' }));
+    if (!status) return err(appError('conflict', 'The task project has no live status to restore into', { reason: 'no_status' }));
     const ref = takenRefs.has(task.ref) || !task.ref.startsWith(project.key + '-') ? `${project.key}-${nextRef++}` : task.ref;
     takenRefs.add(ref);
     const rank = takenRanks.has(task.rank) ? generateKeyBetween(lastRank, null) : task.rank;

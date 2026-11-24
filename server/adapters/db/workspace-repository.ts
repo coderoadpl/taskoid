@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { statusSchema, actorSchema, inboxSchema, workspaceSchema, ok } from '@taskoid/domain';
 import type { WorkspaceRepository, PlannedProvision } from '#core/index.js';
 import type { Db } from './client.js';
@@ -30,7 +30,7 @@ export const createWorkspaceRepository = (db: Db): WorkspaceRepository => ({
   },
   findActor: (tenantId, userId) => findHumanActor(db, tenantId, userId),
   findInbox: async (tenantId) => {
-    const [row] = await db.select().from(projects).where(and(eq(projects.tenantId, tenantId), eq(projects.isInbox, true)));
+    const [row] = await db.select().from(projects).where(and(eq(projects.tenantId, tenantId), eq(projects.isInbox, true), isNull(projects.deletedAt)));
     return row ? inboxSchema.parse(row) : null;
   },
   applyUpdate: (plan, patch, before) => applyWrite(db, plan, sql`

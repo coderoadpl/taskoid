@@ -79,8 +79,8 @@ describe('JobsPort Postgres outbox (ADR-0011)', () => {
   it('collapses scheduled jobs on their dedupe key and waits for runAt', async () => {
     const queue = createPostgresJobQueue(first);
     const later = new Date(Date.now() + 3_600_000).toISOString();
-    await queue.schedule(job({ runAt: later, dedupeKey: 'trash.purge:test' }));
-    await queue.schedule(job({ runAt: later, dedupeKey: 'trash.purge:test' }));
+    await queue.schedule({ ...job({ dedupeKey: 'trash.purge:test' }), runAt: later });
+    await queue.schedule({ ...job({ dedupeKey: 'trash.purge:test' }), runAt: later });
     expect(await rows()).toHaveLength(1);
     expect(await queue.claim(5)).toEqual([]);
   });
