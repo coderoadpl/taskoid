@@ -35,15 +35,17 @@ it('integer growth bounds 10000 sequential appends and prepends on both new and 
   for (const seed of [generateKeyBetween(null, null), 'V', 'k', 's', 'w', 'y', 'z', 'zzzzV']) {
     let first = seed;
     let last = seed;
+    const failures: { iteration: number; first: string; last: string; lower: string; upper: string }[] = [];
     for (let i = 0; i < 10000; i++) {
       const lower = generateKeyBetween(null, first);
       const upper = generateKeyBetween(last, null);
-      expect(lower < first).toBe(true);
-      expect(upper > last).toBe(true);
-      expect(rankSchema.safeParse(lower).success && rankSchema.safeParse(upper).success).toBe(true);
+      const validLower = rankSchema.safeParse(lower).success;
+      const validUpper = rankSchema.safeParse(upper).success;
+      if (!(lower < first && upper > last && validLower && validUpper)) failures.push({ iteration: i, first, last, lower, upper });
       first = lower;
       last = upper;
     }
+    expect(failures, seed).toEqual([]);
     expect(Math.max(first.length, last.length)).toBeLessThanOrEqual(seed === 'V0V' ? 6 : 35);
   }
 });

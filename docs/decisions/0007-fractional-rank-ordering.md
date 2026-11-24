@@ -69,3 +69,51 @@ część ułamkowa służy wstawianiu pomiędzy kotwice. Test wykonuje po 10 000
 wstawień na obu krańcach, także od rang zapisanych przez wcześniejsze migracje.
 Nie ma migracji istniejących rang ani zmiany ich kolejności. Porównania SQL
 kursora projektu obcinają datę do milisekund tak samo jak serializacja daty.
+
+## US-013: domyślny porządek zadań (m1-08)
+
+Domyślny scope to projekt: pozostaje `tasks.rank` z istniejącym unikalnym
+indeksem `(project_id, rank)`, `COLLATE "C"` i CHECK alfabetu. Osobne
+`task_orders` będzie potrzebne dopiero przy dodatkowych scope'ach widoków.
+PATCH zapisuje pola grupujące i rank w tym samym UPSERT, w tym samym execute
+co audyt, receipt i rewizję katalogu. Kolizja ranku lub rewizji powoduje
+ponowny odczyt i planowanie; limit 128 prób obejmuje falę 50 ruchów. Test
+PostgreSQL uruchamia równocześnie pięciu klientów po dziesięć ruchów.
+
+`position.before` znaczy „umieść przed wskazanym zadaniem”, `position.after`
+— „za wskazanym zadaniem”; obie kotwice muszą należeć do projektu docelowego.
+Dwa równoległe ruchy w tę samą lukę zachowują różne rangi. Kolejność ruchów
+na tym samym zadaniu rozstrzyga ostatni skuteczny zapis.
+
+Decyzje podjęte za Ciebie: pozostawienie `tasks.rank` dla scope'u projektu
+(cofnij rank w tabeli zadań). Przy przenoszeniu projektu bez `statusId`
+wybierany jest aktywny default tej samej kategorii, a gdy go nie ma — pierwszy
+aktywny status tej kategorii według rank. Brak kategorii odrzuca cały ruch.
+Sekcja bez jawnego `sectionId` jest czyszczona; podzadania zachowują drzewo,
+zmieniają projekt, status zgodnie z kategorią, ref i rank w jednej transakcji
+(cofnij mapowanie statusu przy zmianie projektu). Podzadanie przenoszone bez
+rodzica wymaga jawnego `parentId: null` albo wskazania nowego rodzica.
+Korzeń ma głębokość 0; dopuszczalne są cztery krawędzie w dół
+(cofnij głębokość podzadań liczoną od zera).
+
+Założenie PRD §23: Q9 ★A — sześć domyślnych statusów, bez nowej zmiany
+konfiguracji projektu. Cofnij założenie Q9 dla m1-08.
+
+## Korekta granic katalogu (m1-08 review)
+
+Status i sekcja przyjmują teraz `position: {before?, after?}` o tej samej
+semantyce co zadanie. CLI tłumaczy `--before` i `--after` na ten obiekt.
+Starsze pola katalogu na najwyższym poziomie pozostają zgodne: `before`
+wyznacza dolną granicę, `after` górną. OpenAPI oznacza je jako deprecated;
+nie wolno łączyć ich z `position`. Wewnętrzne nazwy to `lower` i `upper`.
+To jawna migracja CLI na jednoznaczne pole, nie odwrócenie starego API.
+Puste `position: {}` oznacza przeniesienie na koniec. Pusty PATCH i puste
+operatory etykiet są odrzucane bez nowej wersji i audytu.
+
+Decyzje podjęte za Ciebie: zgodność starszych granic API z migracją CLI na
+`position` (cofnij migrację kotwic CLI); jawny pusty `position` jako koniec
+listy i odrzucenie pustych operatorów etykiet (cofnij semantykę pustych zmian).
+`reopen` preferuje `unstarted`, a bez niego nieterminalny default, następnie
+pierwszy aktywny status nieterminalny według rank
+(cofnij fallback statusu reopen). `cascade` jest dostępne tylko podczas
+rzeczywistego przejścia rodzica do Completed, zgodnie z PRD §6.5.

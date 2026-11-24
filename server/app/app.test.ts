@@ -343,20 +343,29 @@ describe('buildApp routes', () => {
     const labelId = fixture.publicId('lbl', fixture.state.labels[0]?.id);
     deps.catalog = fixture.deps.catalog;
     deps.ids = fixture.deps.ids;
+    if (['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen'].includes(name)) {
+      const project = fixture.state.projects[0];
+      const status = fixture.state.statuses.find((s) => s.category === (name === 'taskReopen' ? 'completed' : 'unstarted'));
+      if (!project || !status) throw new Error('Missing task catalog');
+      fixture.state.tasks.push(taskFixture({ projectId: project.id, statusId: status.id, statusCategory: status.category, tenantId: acme.id }));
+    }
     const catalogInputs: Record<string, unknown> = {
+      taskUpdate: { title: 'Updated' }, taskComplete: {}, taskCancel: {}, taskReopen: {},
       labelCreate: { name: 'New' }, labelUpdate: { name: 'Updated' }, labelDelete: {},
       projectCreate: { key: 'NEW', name: 'New' }, projectUpdate: { name: 'Updated' }, projectDelete: {}, projectArchive: {}, projectUnarchive: {},
       statusCreate: { projectId, name: 'New', category: 'started' }, statusUpdate: { name: 'Updated' }, statusDelete: {},
       sectionCreate: { projectId, name: 'New' }, sectionUpdate: { name: 'Updated' }, sectionDelete: {}, sectionArchive: {},
     };
-    const catalogId = name === 'taskGet' ? 'INB-1' : name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
+    const catalogId = name.startsWith('task') ? 'INB-1' : name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
     const document = buildOpenApiDocument(APP_VERSION);
     const operation = document.paths[route.path.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, '{$1}')]?.[route.method.toLowerCase()];
     expect(operation?.operationId).toBe(name);
     const validator = new Ajv2020({ strict: true });
     addFormats(validator);
     validator.addKeyword('components');
-    const check = async (response: Response, status: number) => {
+    const singleResource = ['taskGet', 'tasksCreate', 'taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen'].includes(name)
+      || /^(label|project|status|section)(Get|Create|Update|Delete|Archive|Unarchive)$/.test(name);
+    const check = async (response: Response, status: number, preview = false) => {
       expect(response.status).toBe(status);
       const mediaType = response.headers.get('content-type')?.split(';')[0] ?? '';
       const schema = operation?.responses[String(status)]?.content[mediaType]?.schema;
@@ -366,15 +375,30 @@ describe('buildApp routes', () => {
       expect(validate(body), JSON.stringify(validate.errors)).toBe(true);
       const object = z.record(z.string(), z.unknown()).parse(body);
       expect(validate({ ...object, futureField: 'additive' })).toBe(true);
-      if (status === 200 && name === 'tasksCreate') {
+      if (status === 200 && name === 'tasksCreate' && !preview) {
         const data = z.object({ data: z.object({ task: z.record(z.string(), z.unknown()) }) }).parse(body).data;
         expect(validate({ ...object, data: { ...data, task: { ...data.task, futureField: true } } })).toBe(true);
         for (const id of ['018f1234-5678-7000-8000-000000000001', 'not-an-id']) {
           expect(validate({ ...object, data: { ...data, task: { ...data.task, id } } })).toBe(false);
         }
       }
+      if (status === 200 && /^(status|section)/.test(name) && singleResource && !preview && 'contract' in route) {
+        const { version, ...legacy } = z.object({ version: z.number() }).passthrough().parse(object['data']);
+        expect(version).toBeGreaterThan(0);
+        expect(route.contract.output.safeParse(legacy).success).toBe(true);
+        expect(validate({ ...object, data: legacy })).toBe(true);
+      }
       expect(validate({ unexpected: true })).toBe(false);
-      if (status >= 400) expect(response.headers.get('cache-control')).toBe('no-store');
+      if (name !== 'openapi' || status >= 400) expect(response.headers.get('cache-control')).toBe('no-store');
+      if (status === 200 && singleResource && !preview) {
+        const version = z.union([z.object({ version: z.number() }), z.object({ task: z.object({ version: z.number() }) })]).parse(object['data']);
+        expect(response.headers.get('etag')).toBe('"' + ('version' in version ? version.version : version.task.version) + '"');
+        expect(operation?.responses['200']?.headers).toHaveProperty('ETag');
+        expect(operation?.responses['200']?.headers).toHaveProperty('Cache-Control');
+      }
+      else expect(response.headers.get('etag')).toBeNull();
+      expect(response.headers.get('last-modified')).toBeNull();
+      expect(response.status).not.toBe(304);
     };
     const request = (app: ReturnType<typeof buildApp>, path: string, init: { method: string; headers: Record<string, string>; body?: string }, valid = true) => {
       const checks: boolean[] = [];
@@ -405,7 +429,20 @@ describe('buildApp routes', () => {
     const path = name === 'tasks'
       ? `${route.path}?limit=1&cursor=${encodeCursor({ createdAt: '2026-07-15T00:00:00.000Z', id: '018f1234-5678-7000-8000-000000000001' })}`
       : route.path.replace(':id', catalogId) + (['statuses', 'sections'].includes(name) ? '?projectId=' + projectId : '');
-    await check(await request(buildApp(deps), path, init), 200);
+    const state = structuredClone(fixture.state);
+    const response = await request(buildApp(deps), path, init);
+    const etag = response.headers.get('etag');
+    await check(response, 200);
+    const restore = () => { Object.assign(fixture.state, structuredClone(state)); fixture.writes.length = 0; };
+    for (const validator of [etag ?? '"1"', '*']) {
+      restore();
+      await check(await request(buildApp(deps), path, { ...init, headers: { ...init.headers, 'If-None-Match': validator } }), 200);
+    }
+    if (route.method !== 'GET' && 'contract' in route && 'query' in route.contract && 'dryRun' in route.contract.query.shape) {
+      restore();
+      await check(await request(buildApp(deps), path + '?dryRun=true', { ...init, headers: { ...init.headers, 'If-None-Match': '*' } }), 200, true);
+    }
+    restore();
     if (name === 'openapi') {
       const publicApp = buildApp(baseDeps());
       const stringify = JSON.stringify;

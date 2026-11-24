@@ -45,3 +45,14 @@ export const respond = <T>(request: Request | HonoRequest, result: Result<T, App
   const response = storedResponse(request, result, cacheControl);
   return new Response(response.body, { status: response.status, headers: response.headers });
 };
+
+export const storedVersionedResponse = <T extends { version: number }>(request: Request | HonoRequest, result: Result<T, AppError>): StoredResponse => {
+  const response = storedResponse(request, result);
+  if (result.ok) response.headers['ETag'] = '"' + result.value.version + '"';
+  return response;
+};
+
+export const respondVersioned = <T extends { version: number }>(request: Request | HonoRequest, result: Result<T, AppError>): Response => {
+  const response = storedVersionedResponse(request, result);
+  return new Response(response.body, { status: response.status, headers: response.headers });
+};

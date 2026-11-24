@@ -2,7 +2,7 @@ import { validationDetails, appError, decodePublicId, err, ok, validation, type 
 import { sectionCreateInputSchema, sectionUpdateInputSchema, emptyProjectInputSchema } from '@taskoid/contract';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
-import { applyCatalog, catalogRank, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type catalogWire } from '../project-catalog.js';
+import { checkCatalogCondition, applyCatalog, catalogRank, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type catalogWire } from '../project-catalog.js';
 import type { StoredResponse, WriteRequest } from '../write.js';
 
 export const writeSection = async (ctx: Ctx, command: 'create' | 'update' | 'delete' | 'archive', id: string | null, input: unknown,
@@ -21,11 +21,19 @@ export const writeSection = async (ctx: Ctx, command: 'create' | 'update' | 'del
     if (replay.value) return ok(replay.value);
     const before = snapshot.sections.find((s) => s.id === uuid && s.deletedAt === null);
     if (command !== 'create' && !before) return err(appError('not_found', 'Section not found'));
+    if (before) {
+      const condition = checkCatalogCondition({ kind: 'section', value: before }, request);
+      if (!condition.ok) return condition;
+    }
     const projectId = 'projectId' in patch ? decodePublicId('prj', patch.projectId) : before?.projectId;
     if (!projectId || !snapshot.projects.some((p) => p.id === projectId && p.deletedAt === null)) return err(appError('not_found', 'Project not found'));
-    const anchors = { before: 'before' in patch && patch.before ? decodePublicId('sec', patch.before) ?? undefined : undefined,
-      after: 'after' in patch && patch.after ? decodePublicId('sec', patch.after) ?? undefined : undefined };
-    const rank = command === 'create' || 'before' in patch || 'after' in patch ? catalogRank(snapshot.sections.filter((s) => s.projectId === projectId), uuid, anchors) : ok(before?.rank ?? 'V');
+    if ('position' in patch && patch.position !== undefined && ('before' in patch || 'after' in patch)) return err(validation('Do not mix position with legacy bounds'));
+    const position = 'position' in patch ? patch.position : undefined;
+    const lower = position?.after ?? ('before' in patch ? patch.before : undefined);
+    const upper = position?.before ?? ('after' in patch ? patch.after : undefined);
+    const anchors = { lower: lower ? decodePublicId('sec', lower) ?? undefined : undefined,
+      upper: upper ? decodePublicId('sec', upper) ?? undefined : undefined };
+    const rank = command === 'create' || 'position' in patch || 'before' in patch || 'after' in patch ? catalogRank(snapshot.sections.filter((s) => s.projectId === projectId), uuid, anchors) : ok(before?.rank ?? 'V');
     if (!rank.ok) return rank;
     const at = deps.clock.nowIso();
     const value: Section = { id: uuid, tenantId: scope.value, projectId, name: ('name' in patch ? patch.name : undefined) ?? before?.name ?? '', rank: rank.value,

@@ -1,6 +1,6 @@
 import { and, asc, eq, exists, gt, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { appError, err, projectSchema, sectionSchema, statusSchema } from '@taskoid/domain';
+import { appError, decodePublicId, err, projectSchema, sectionSchema, statusSchema } from '@taskoid/domain';
 import { catalogSnapshotSchema, type ProjectCatalog } from '#core/index.js';
 import { labelRecord, readLabelRow } from './label-storage.js';
 import { taskCascadeRecord, taskRecord, taskWrites } from './task-storage.js';
@@ -73,6 +73,15 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
   replay: (tenantId, request) => findWriteReceipt(db, tenantId, request),
   snapshot: async (tenantId, selection = {}) => {
     const create = selection.taskCreate;
+    const write = selection.taskWrite;
+    const tree = (write && write.tree !== false) || selection.taskTree || !!selection.taskStatusId;
+    // OFFSET 0 keeps stale tenant statistics from turning each subtree lookup into a workspace scan.
+    const taskWriteCascade = write && write.descendants !== false ? sql`(WITH RECURSIVE subtree AS (
+      SELECT id, ${taskCascadeRecord} AS value FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND (id=${decodePublicId('tsk', write.idOrRef)}::uuid OR ref=${write.idOrRef.toUpperCase()})
+      UNION SELECT t.id, t.value FROM subtree s CROSS JOIN LATERAL (
+        SELECT id, tenant_id, deleted_at, ${taskCascadeRecord} AS value FROM tasks WHERE parent_id=s.id OFFSET 0
+      ) t WHERE t.tenant_id=${tenantId} AND t.deleted_at IS NULL
+    ) SELECT jsonb_agg(value) FROM subtree)` : sql`'[]'::jsonb`;
     const projectFilter = create ? create.projectId ? sql`id = ${create.projectId}::uuid` : sql`is_inbox` : sql`true`;
     const childFilter = create ? sql`project_id IN (SELECT id FROM projects WHERE tenant_id = ${tenantId} AND ${projectFilter})` : sql`true`;
     const taskFilter = selection.taskProjectId ? sql`project_id = ${selection.taskProjectId}::uuid`
@@ -81,10 +90,12 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
       : selection.taskLabelId ? sql`label_ids @> ${JSON.stringify([selection.taskLabelId])}::jsonb`
       : create?.externalRefs.length ? sql`id IN (SELECT e.task_id FROM task_external_refs e JOIN jsonb_to_recordset(${JSON.stringify(create.externalRefs)}::jsonb) AS r(source text, id text) ON e.source = r.source AND e.external_id = r.id WHERE e.tenant_id = ${tenantId})` : sql`false`;
     const result = await db.execute(sql`SELECT catalog_version AS revision, public_id AS "workspaceId",
-      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'disabledAt', disabled_at)) FROM actors WHERE tenant_id = ${tenantId} AND ${create?.assigneeActorId ? sql`id = ${create.assigneeActorId}::uuid` : sql`false`}), '[]'::jsonb) AS actors,
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id,'parentId',parent_id,'projectId',project_id,'tenantId',tenant_id,'rank',rank,'statusCategory',status_category,'deletedAt',deleted_at)) FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND ${tree ? sql`true` : sql`false`}), '[]'::jsonb) AS "taskTree",
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('taskId',e.task_id,'source',e.source,'id',e.external_id)) FROM task_external_refs e JOIN jsonb_to_recordset(${JSON.stringify(write?.externalRefs ?? [])}::jsonb) r(source text,id text) ON e.source=r.source AND e.external_id=r.id WHERE e.tenant_id=${tenantId}), '[]'::jsonb) AS "externalRefOwners",
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'disabledAt', disabled_at)) FROM actors WHERE tenant_id = ${tenantId} AND ${selection.taskWrite ? sql`true` : create?.assigneeActorId ? sql`id = ${create.assigneeActorId}::uuid` : sql`false`}), '[]'::jsonb) AS actors,
       COALESCE((SELECT jsonb_object_agg(id::text, next_ref_number) FROM projects WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${projectFilter}), '{}'::jsonb) AS "refNumbers",
-      COALESCE((SELECT jsonb_agg(${taskRecord}) FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${create ? taskFilter : sql`false`}), '[]'::jsonb) AS tasks,
-      COALESCE((SELECT jsonb_agg(${taskCascadeRecord}) FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${create ? sql`false` : taskFilter}), '[]'::jsonb) AS "cascadeTasks",
+      COALESCE((SELECT jsonb_agg(${taskRecord}) FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${write ? sql`(id=${decodePublicId('tsk', write.idOrRef)}::uuid OR ref=${write.idOrRef.toUpperCase()})` : create ? taskFilter : sql`false`}), '[]'::jsonb) AS tasks,
+      COALESCE(${write ? taskWriteCascade : sql`(SELECT jsonb_agg(${taskCascadeRecord}) FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${create ? sql`false` : taskFilter})`}, '[]'::jsonb) AS "cascadeTasks",
       ${create ? sql`COALESCE((SELECT jsonb_object_agg(p.id::text, (SELECT max(rank) FROM tasks WHERE tenant_id = ${tenantId} AND project_id = p.id AND deleted_at IS NULL)) FROM projects p WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${projectFilter} AND EXISTS (SELECT 1 FROM tasks WHERE project_id = p.id AND deleted_at IS NULL)), '{}'::jsonb)` : sql`'{}'::jsonb`} AS "lastTaskRanks",
       ${selection.reservedTaskKeys ? sql`COALESCE((SELECT jsonb_agg(k) FROM (SELECT DISTINCT split_part(ref, '-', 1) AS k FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL) keys), '[]'::jsonb)` : sql`'[]'::jsonb`} AS "reservedTaskKeys",
       COALESCE((SELECT jsonb_agg(${labelRecord}) FROM labels WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${create ? sql`id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(create.labelIds)}::jsonb))` : sql`true`}), '[]'::jsonb) AS labels,
@@ -147,7 +158,7 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
       `, sql`EXISTS (SELECT 1 FROM tenants WHERE id = ${plan.tenantId} AND catalog_version = ${revision} FOR UPDATE)`);
     } catch (error) {
       if (isConstraint(error, ['labels_live_name_uidx'])) return err(appError('conflict', 'Label name is already in use'));
-      if (isConstraint(error, ['statuses_project_rank_uidx', 'sections_project_rank_uidx', 'labels_live_rank_uidx'])) return err(appError('conflict', 'Rank collision; refresh anchors', { reason: 'rank_collision' }));
+      if (isConstraint(error, ['statuses_project_rank_uidx', 'sections_project_rank_uidx', 'labels_live_rank_uidx', 'tasks_live_rank_uidx'])) return err(appError('conflict', 'Rank collision; refresh anchors', { reason: 'rank_collision' }));
       throw error;
     }
   },

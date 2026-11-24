@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { z } from 'zod';
 
-import { labelWireSchema, taskGetOutputSchema, projectWireSchema, statusWireSchema, pageSchema, currentMeSchema, workspaceWireSchema, auditPageSchema, problemSchema, type Problem, taskCreateOutputSchema, tasksListOutputSchema, EXIT_CODE_BY_ERROR_CODE, publicCacheControl } from '@taskoid/contract';
+import { sectionWireSchema, labelWireSchema, taskGetOutputSchema, projectWireSchema, statusWireSchema, pageSchema, currentMeSchema, workspaceWireSchema, auditPageSchema, problemSchema, type Problem, taskCreateOutputSchema, tasksListOutputSchema, EXIT_CODE_BY_ERROR_CODE, publicCacheControl } from '@taskoid/contract';
 import { decodePublicId } from '@taskoid/domain';
 import { probeSignInCookies } from '@taskoid/auth-client';
 
@@ -499,6 +499,27 @@ export const driveCli = async (target: SmokeTarget, homes: string[]): Promise<vo
     EXIT_CODE_BY_ERROR_CODE.unauthorized,
     'unauthorized',
   );
+
+  const taskCall = (args: string[]) => cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, ...args], authedHome);
+  const parent = taskCreateOutputSchema.parse(expectOk(await taskCall(['task', 'add', 'Smoke parent']), 'parent create')).task;
+  const child = taskCreateOutputSchema.parse(expectOk(await taskCall(['task', 'add', 'Smoke child', '--parent', parent.id]), 'child create')).task;
+  const openChildren = await taskCall(['task', 'complete', parent.id]);
+  expectError(openChildren, 'parent with open subtasks', 6, 'conflict');
+  assert(z.object({ details: z.object({ reason: z.literal('open_subtasks') }) }).safeParse(JSON.parse(openChildren.stdout)).success, 'parent conflict must name open_subtasks');
+  expectOk(await taskCall(['task', 'complete', parent.id, '--cascade', 'complete']), 'cascade complete');
+  for (const id of [parent.id, child.id]) {
+    const completed = taskGetOutputSchema.parse(expectOk(await taskCall(['task', 'show', id]), 'completed task')).task;
+    assert(completed.statusCategory === 'completed' && completed.completedAt !== null, 'cascade must persist every child completion');
+  }
+  const reopened = taskCreateOutputSchema.parse(expectOk(await taskCall(['task', 'reopen', parent.id]), 'parent reopen')).task;
+  assert(reopened.completedAt === null, 'reopen must clear completedAt');
+  const sections = [];
+  for (const name of ['Smoke first', 'Smoke second']) sections.push(sectionWireSchema.parse(expectOk(await taskCall(['section', 'add', '--project-id', parent.projectId, '--name', name]), 'smoke section')));
+  for (const section of sections) {
+    const moved = taskCreateOutputSchema.parse(expectOk(await taskCall(['task', 'move', parent.id, '--section', section.id]), 'section move')).task;
+    assert(moved.statusId === reopened.statusId && moved.sectionId === section.id, 'moving between sections must not change status');
+  }
+  expectError(await taskCall(['task', 'update', parent.id, '--title', 'Stale', '--if-match', '"1"']), 'stale If-Match update', 6, 'precondition_failed');
 
   const before = todosSchema.parse(
     expectOk(

@@ -1,3 +1,4 @@
+import { taskCliUpdate } from './task-input.js';
 import { newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
 import { tasksFilterSchema } from '@taskoid/contract';
 import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInputSchema, projectUpdateInputSchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema, emptyProjectInputSchema } from '@taskoid/contract';
@@ -23,7 +24,7 @@ import {
   staffRevokeInputSchema,
   tenantCreateInputSchema,
   todoCreateInputSchema,
-  taskCreateInputSchema,
+  taskCreateInputSchema, taskIntentInputSchema, ifMatchSchema,
 } from '@taskoid/contract';
 import {
   boardIdSchema,
@@ -588,7 +589,8 @@ status.command('update <id>').option('--name <value>').option('--color <value>')
     const ctx = cliCtx();
     const raw = z.record(z.string(), z.unknown()).parse(options);
     const { dryRun, ...fields } = raw;
-    const input = parseArgs(statusUpdateInputSchema, fields, ctx.json);
+    const { before, after, ...changes } = fields;
+    const input = parseArgs(statusUpdateInputSchema, { ...changes, ...(before === undefined && after === undefined ? {} : { position: { before, after } }) }, ctx.json);
     if (input) emit(await ctx.api.statusUpdate(id, input, dryRun === true), ctx.json, (value) => JSON.stringify(value));
   });
 status.command('delete <id>').option('--replacement-status-id <value>').option('--dry-run')
@@ -628,7 +630,8 @@ section.command('update <id>').option('--name <value>').option('--before <value>
     const ctx = cliCtx();
     const raw = z.record(z.string(), z.unknown()).parse(options);
     const { dryRun, ...fields } = raw;
-    const input = parseArgs(sectionUpdateInputSchema, fields, ctx.json);
+    const { before, after, ...changes } = fields;
+    const input = parseArgs(sectionUpdateInputSchema, { ...changes, ...(before === undefined && after === undefined ? {} : { position: { before, after } }) }, ctx.json);
     if (input) emit(await ctx.api.sectionUpdate(id, input, dryRun === true), ctx.json, (value) => JSON.stringify(value));
   });
 section.command('delete <id>').option('--dry-run')
@@ -676,22 +679,54 @@ task.command('list').description('List tasks, one page at a time')
     ].join('\n'));
   });
 
-task.command('add <title...>').description('Add a task')
+task.command('add <title...>').description('Add a task').option('--parent <tsk_>')
   .option('--project <KEY|prj_>').option('--status <sts_>').option('--section <sec_>').option('--priority <1-4>')
   .option('--due <YYYY-MM-DD>').option('--label <lbl_>', 'attach a label', (value: string, previous: string[]) => [...previous, value], [])
   .option('--external <source:id>', 'external reference', (value: string, previous: string[]) => [...previous, value], [])
   .action(async (titleWords: string[], options: unknown) => {
     const ctx = cliCtx();
-    const raw = parseArgs(z.object({ project: z.string().optional(), status: z.string().optional(), section: z.string().optional(), priority: z.coerce.number().optional(), due: z.string().optional(), label: z.array(z.string()), external: z.array(z.string().regex(/^[^:]+:.+$/)) }).strict(), options, ctx.json);
+    const raw = parseArgs(z.object({ parent: z.string().optional(), project: z.string().optional(), status: z.string().optional(), section: z.string().optional(), priority: z.coerce.number().optional(), due: z.string().optional(), label: z.array(z.string()), external: z.array(z.string().regex(/^[^:]+:.+$/)) }).strict(), options, ctx.json);
     if (!raw) return;
     const project = await resolveTaskProject(ctx.api, raw.project);
     if (!project.ok) { emit(project, ctx.json, () => ''); return; }
-    const input = parseArgs(taskCreateInputSchema, { title: titleWords.join(' '), projectId: project.value, statusId: raw.status, sectionId: raw.section,
+    const input = parseArgs(taskCreateInputSchema, { title: titleWords.join(' '), parentId: raw.parent, projectId: project.value, statusId: raw.status, sectionId: raw.section,
       priority: raw.priority, due: raw.due ? { kind: 'date', date: raw.due } : undefined, labelIds: raw.label,
       externalRefs: raw.external.map((ref) => ({ source: ref.slice(0, ref.indexOf(':')), id: ref.slice(ref.indexOf(':') + 1) })),
     }, ctx.json);
     if (input) emit(await ctx.api.addTask(input), ctx.json, (data) => `added: ${data.task.ref} ${data.task.title} (${data.task.id})`);
   });
+
+for (const verb of ['update', 'move'] as const) {
+  task.command(verb + ' <idOrRef>')
+    .option('--title <title>').option('--description <markdown>').option('--project <KEY|prj_>').option('--status <sts_>').option('--section <sec_|null>').option('--parent <tsk_|null>')
+    .option('--priority <1-4>').option('--due <date|json|null>').option('--deadline <date|json|null>').option('--start <date|json|null>')
+    .option('--duration-minutes <n|null>').option('--estimate <n|null>').option('--blocked <true|false>').option('--blocked-reason <text|null>').option('--assignee <act_|null>')
+    .option('--dry-run').option('--external-refs <json>').option('--before <tsk_>').option('--after <tsk_>').option('--if-match <etag>').option('--cascade <complete|cancel>')
+    .option('--label <lbl_>', 'replace labels', (value: string, previous: string[] = []) => [...previous, value])
+    .option('--label-add <lbl_>', 'add label', (value: string, previous: string[] = []) => [...previous, value])
+    .option('--label-remove <lbl_>', 'remove label', (value: string, previous: string[] = []) => [...previous, value])
+    .action(async (id: string, options: unknown) => {
+      const ctx = cliCtx(); const raw = z.record(z.string(), z.unknown()).parse(options);
+      const project = await resolveTaskProject(ctx.api, z.string().optional().parse(raw['project']));
+      if (!project.ok) { emit(project, ctx.json, () => ''); return; }
+      try {
+        const input = taskCliUpdate(raw, project.value);
+        const ifMatch = ifMatchSchema.optional().parse(raw['ifMatch']);
+        emit(await ctx.api.updateTask(id, input, ifMatch, undefined, raw['dryRun'] === true), ctx.json, (data) => 'dryRun' in data ? JSON.stringify(data) : 'updated: ' + data.task.ref);
+      } catch (error) { emit(err(validation(error instanceof Error ? error.message : 'Invalid task options')), ctx.json, () => ''); }
+    });
+}
+for (const [verb, method] of [['complete', 'completeTask'], ['cancel', 'cancelTask'], ['reopen', 'reopenTask']] as const) {
+  task.command(verb + ' <idOrRef>').option('--dry-run').option('--status <sts_>').option('--cascade <complete|cancel>').option('--if-match <etag>')
+    .action(async (id: string, options: unknown) => {
+      const ctx = cliCtx(); const raw = z.record(z.string(), z.unknown()).parse(options);
+      const input = parseArgs(taskIntentInputSchema, { statusId: raw['status'], cascade: raw['cascade'] }, ctx.json);
+      if (!input) return;
+      const condition = ifMatchSchema.optional().safeParse(raw['ifMatch']);
+      if (!condition.success) { emit(err(validation('Invalid If-Match validator')), ctx.json, () => ''); return; }
+      if (input) emit(await ctx.api[method](id, input, condition.data, undefined, raw['dryRun'] === true), ctx.json, (data) => 'dryRun' in data ? JSON.stringify(data) : verb + ': ' + data.task.ref);
+    });
+}
 
 task.command('show <idOrRef>').action(async (id: string) => {
   const ctx = cliCtx();

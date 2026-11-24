@@ -1,28 +1,28 @@
 import { z } from 'zod';
 import {
-  labelSchema, taskSchema, encodePublicId, appError, err, fieldChangeSchema, generateKeyBetween, ok, projectSchema, sectionSchema, statusSchema,
+  labelSchema, taskSchema, taskStatusAction, encodePublicId, appError, err, fieldChangeSchema, generateKeyBetween, ok, projectSchema, sectionSchema, statusSchema,
   type AppError, type Result, type Project, type PageRequest, type Label,
 } from '@taskoid/domain';
-import { labelToWire, taskToWire, taskWireSchema, projectToWire, sectionToWire, statusToWire } from '@taskoid/contract';
+import { ifMatchSchema, labelToWire, taskToWire, taskWireSchema, projectToWire, sectionToWire, statusToWire } from '@taskoid/contract';
 import type { Clock, IdGenerator } from './ports.js';
 import { executePlan, type AppliedWrite, type ChangeSet, type PlannedWrite, type StoredResponse, type WriteRequest } from './write.js';
 
 export const taskCascadeSchema = taskSchema.pick({
-  id: true, tenantId: true, projectId: true, statusId: true, statusCategory: true, sectionId: true, ref: true, labelIds: true,
+  id: true, tenantId: true, parentId: true, rank: true, projectId: true, statusId: true, statusCategory: true, sectionId: true, ref: true, labelIds: true,
   createdAt: true, updatedAt: true, updatedByActorId: true, deletedAt: true, completedAt: true, cancelledAt: true, version: true,
 });
 const taskCascadeWireSchema = taskWireSchema.pick({
-  id: true, tenantId: true, projectId: true, statusId: true, statusCategory: true, sectionId: true, ref: true, labelIds: true,
+  id: true, tenantId: true, parentId: true, rank: true, projectId: true, statusId: true, statusCategory: true, sectionId: true, ref: true, labelIds: true,
   createdAt: true, updatedAt: true, updatedByActorId: true, completedAt: true, cancelledAt: true, version: true,
 });
 const taskCascadeWire = (task: z.infer<typeof taskCascadeSchema>) => taskCascadeWireSchema.parse({ ...task,
-  id: encodePublicId('tsk', task.id), projectId: encodePublicId('prj', task.projectId), statusId: encodePublicId('sts', task.statusId),
+  id: encodePublicId('tsk', task.id), parentId: task.parentId === null ? null : encodePublicId('tsk', task.parentId), projectId: encodePublicId('prj', task.projectId), statusId: encodePublicId('sts', task.statusId),
   sectionId: task.sectionId === null ? null : encodePublicId('sec', task.sectionId), labelIds: task.labelIds.map((id) => encodePublicId('lbl', id)),
   updatedByActorId: encodePublicId('act', task.updatedByActorId),
 });
 const catalogRowSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('task'), value: taskSchema }),
-  z.object({ kind: z.literal('task-cascade'), value: taskCascadeSchema }),
+  z.object({ kind: z.literal('task-cascade'), value: taskCascadeSchema, advanceRefCounter: z.boolean().optional() }),
   z.object({ kind: z.literal('label'), value: labelSchema }),
   z.object({ kind: z.literal('project'), value: projectSchema }),
   z.object({ kind: z.literal('status'), value: statusSchema, operation: z.literal('delete').optional() }),
@@ -32,6 +32,8 @@ export type CatalogRow = z.infer<typeof catalogRowSchema>;
 export const catalogSnapshotSchema = z.object({
   workspaceId: z.uuid().nullable().default(null), actors: z.array(z.object({ id: z.uuid(), disabledAt: z.string().nullable() })).default([]),
   lastTaskRanks: z.record(z.string(), z.string()).default({}), reservedTaskKeys: z.array(z.string()).default([]),
+  taskTree: z.array(taskSchema.pick({ id: true, parentId: true, projectId: true, tenantId: true, rank: true, statusCategory: true, deletedAt: true })).default([]),
+  externalRefOwners: z.array(z.object({ taskId: z.uuid(), source: z.string(), id: z.string() })).default([]),
   cascadeTasks: z.array(taskCascadeSchema).default([]),
   tasks: z.array(taskSchema).default([]), labels: z.array(labelSchema).default([]), refNumbers: z.record(z.string(), z.number().int().positive()).default({}),
   revision: z.number().int().nonnegative(), projects: z.array(projectSchema), statuses: z.array(statusSchema), sections: z.array(sectionSchema),
@@ -40,6 +42,8 @@ export type CatalogSnapshot = z.infer<typeof catalogSnapshotSchema>;
 type CatalogChild = Extract<CatalogRow, { kind: 'status' | 'section' }>;
 interface CatalogChildPage { after: { rank: string; id: string } | null; limit: number; includeArchived: boolean }
 interface CatalogSelection {
+  taskWrite?: { descendants?: boolean; tree?: boolean; idOrRef: string; externalRefs: { source: string; id: string }[] };
+  taskTree?: boolean;
   reservedTaskKeys?: boolean;
   taskProjectId?: string;
   taskStatusId?: string;
@@ -89,11 +93,19 @@ export const planCatalog = (tenantId: string, rows: CatalogRow[], before: Catalo
     const changes = 'operation' in row && row.operation === 'delete'
       ? Object.entries(old).map(([field, before]) => ({ field, before, after: null }))
       : Object.entries(catalogAuditState(row)).filter(([field, value]) => JSON.stringify(old[field]) !== JSON.stringify(value)).map(([field, after]) => ({ field, before: old[field] ?? null, after }));
+    const transition = (row.kind === 'task' || row.kind === 'task-cascade') && (previous?.kind === 'task' || previous?.kind === 'task-cascade') && row.value.statusCategory !== previous.value.statusCategory
+      ? taskStatusAction(previous.value.statusCategory, row.value.statusCategory) : null;
+    const taskAction = transition === 'complete' ? 'completed' : transition === 'cancel' ? 'cancelled' : transition === 'reopen' ? 'reopened' : 'update';
     return { id: deps.ids.nextId(), entityType, entityId: catalogWire(row).id,
-      action: `${entityType}.${previous ? row === result ? action : 'update' : 'create'}`,
+      action: entityType === 'task' && previous ? 'task.' + taskAction : `${entityType}.${previous ? row === result ? action : 'update' : 'create'}`,
       changes: fieldChangeSchema.array().parse(changes),
     };
   }) };
+};
+export const checkCatalogCondition = (row: CatalogRow, request: WriteRequest): Result<true, AppError> => {
+  if (request.ifMatch === undefined) return ok(true);
+  if (!ifMatchSchema.safeParse(request.ifMatch).success) return err(appError('validation', 'Invalid If-Match validator'));
+  return request.ifMatch === '"' + row.value.version + '"' ? ok(true) : err(appError('precondition_failed', 'Resource version has changed', { current: catalogWire(row) }));
 };
 export const applyCatalog = (plan: ChangeSet<CatalogRow>, snapshot: CatalogSnapshot, deps: CatalogDeps, request: WriteRequest,
   serialize: (data: ReturnType<typeof catalogWire>) => StoredResponse) =>
@@ -104,16 +116,16 @@ export const isCatalogRetry = (result: Result<unknown, AppError>) => !result.ok 
   && ['workspace_changed', 'rank_collision'].includes(String(result.error.details.reason));
 
 export const catalogRank = (rows: readonly { id: string; rank: string; deletedAt: string | null }[], movingId: string | null,
-  anchors: { before?: string | undefined; after?: string | undefined }): Result<string, AppError> => {
+  anchors: { lower?: string | undefined; upper?: string | undefined }): Result<string, AppError> => {
   const candidates = rows.filter((row) => row.deletedAt === null && row.id !== movingId).sort((a, b) => a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0);
-  const before = anchors.before === undefined ? undefined : candidates.find((s) => s.id === anchors.before);
-  const after = anchors.after === undefined ? undefined : candidates.find((s) => s.id === anchors.after);
-  if ((anchors.before !== undefined && !before) || (anchors.after !== undefined && !after)) return err(appError('validation', 'Rank anchors must belong to this project and cannot reference the moving item'));
-  if (before && after && before.rank >= after.rank) return err(appError('validation', 'Rank anchors must be ascending'));
-  let lower = before?.rank ?? null;
-  let upper = after?.rank ?? null;
-  if (before) upper = candidates.find((s) => s.rank > before.rank)?.rank ?? null;
-  else if (after) lower = candidates.filter((s) => s.rank < after.rank).at(-1)?.rank ?? null;
+  const lowerAnchor = anchors.lower === undefined ? undefined : candidates.find((s) => s.id === anchors.lower);
+  const upperAnchor = anchors.upper === undefined ? undefined : candidates.find((s) => s.id === anchors.upper);
+  if ((anchors.lower !== undefined && !lowerAnchor) || (anchors.upper !== undefined && !upperAnchor)) return err(appError('validation', 'Rank anchors must belong to this project and cannot reference the moving item'));
+  if (lowerAnchor && upperAnchor && lowerAnchor.rank >= upperAnchor.rank) return err(appError('validation', 'Rank anchors must be ascending'));
+  let lower = lowerAnchor?.rank ?? null;
+  let upper = upperAnchor?.rank ?? null;
+  if (lowerAnchor) upper = candidates.find((s) => s.rank > lowerAnchor.rank)?.rank ?? null;
+  else if (upperAnchor) lower = candidates.filter((s) => s.rank < upperAnchor.rank).at(-1)?.rank ?? null;
   else lower = candidates.at(-1)?.rank ?? null;
   return ok(generateKeyBetween(lower, upper));
 };

@@ -39,6 +39,9 @@ describe('catalog HTTP contracts', () => {
       const applied = await f.request(route, input, id, '', { 'Idempotency-Key': key });
       expect(applied.status, key + ' ' + await applied.clone().text()).toBe(200);
       const replay = await f.request(route, input, id, '', { 'Idempotency-Key': key });
+      expect(applied.headers.get('etag')).toMatch(/^"[1-9][0-9]*"$/);
+      expect(replay.headers.get('etag')).toBe(applied.headers.get('etag'));
+      expect(replay.headers.get('cache-control')).toBe('no-store');
       expect(replay.headers.get('Idempotent-Replayed')).toBe('true');
       expect(await replay.text()).toBe(await applied.text());
     }
@@ -68,7 +71,7 @@ it('all catalog mutations report exact unknownFields including empty-body intent
   for (const route of Object.values(API_ROUTES).filter((route) => /^\/api\/v1\/(projects|statuses|sections)/.test(route.path) && route.method !== 'GET')) {
     const response = await f.request(route, { ...(route === API_ROUTES.projectCreate ? { key: 'ONE', name: 'One' } : {}), extra: true, position: 1 });
     expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ details: { unknownFields: ['extra', 'position'] } });
+    expect(await response.json()).toMatchObject({ details: { unknownFields: route === API_ROUTES.statusUpdate || route === API_ROUTES.sectionUpdate ? ['extra'] : ['extra', 'position'] } });
   }
 });
 

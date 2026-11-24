@@ -21,3 +21,4 @@ export * from './status.js';
 export * from './section.js';
 export * from './rank.js';
 export * from './catalog-validation.js';
+export * from './task-transition.js';

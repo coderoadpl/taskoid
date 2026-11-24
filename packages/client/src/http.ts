@@ -3,7 +3,7 @@ import { type z } from 'zod';
 
 import {
   API_ROUTES,
-  type TasksFilter, type TaskCreateInput, labelWriteOutputSchema, labelWireSchema, labelsListOutputSchema,
+  type TasksFilter, type TaskCreateInput, type TaskUpdateInput, type TaskIntentInput, labelWriteOutputSchema, labelWireSchema, labelsListOutputSchema,
   currentMeSchema, workspaceWireSchema, workspaceWriteOutputSchema,
   auditPageSchema,
   openApiDocumentSchema,
@@ -225,6 +225,10 @@ export const createApiClient = (options: ApiClientOptions) => ({
     request(options, API_ROUTES.todosCreate.method, API_ROUTES.todosCreate.path, todoCreateOutputSchema, input, signal),
   listAudit: (query: PageQuery = {}, signal?: AbortSignal) =>
     request(options, API_ROUTES.audit.method, API_ROUTES.audit.path + pageQueryString(query), auditPageSchema, undefined, signal),
+  updateTask: (id: string, input: TaskUpdateInput, ifMatch?: string, signal?: AbortSignal, dryRun = false) => request({ ...options, headers: () => ({ ...options.headers?.(), ...(ifMatch === undefined ? {} : { 'If-Match': ifMatch }) }) }, API_ROUTES.taskUpdate.method, API_ROUTES.taskUpdate.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.taskUpdate.contract.output, input, signal),
+  completeTask: (id: string, input: TaskIntentInput, ifMatch?: string, signal?: AbortSignal, dryRun = false) => request({ ...options, headers: () => ({ ...options.headers?.(), ...(ifMatch === undefined ? {} : { 'If-Match': ifMatch }) }) }, API_ROUTES.taskComplete.method, API_ROUTES.taskComplete.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.taskComplete.contract.output, input, signal),
+  cancelTask: (id: string, input: TaskIntentInput, ifMatch?: string, signal?: AbortSignal, dryRun = false) => request({ ...options, headers: () => ({ ...options.headers?.(), ...(ifMatch === undefined ? {} : { 'If-Match': ifMatch }) }) }, API_ROUTES.taskCancel.method, API_ROUTES.taskCancel.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.taskCancel.contract.output, input, signal),
+  reopenTask: (id: string, input: TaskIntentInput, ifMatch?: string, signal?: AbortSignal, dryRun = false) => request({ ...options, headers: () => ({ ...options.headers?.(), ...(ifMatch === undefined ? {} : { 'If-Match': ifMatch }) }) }, API_ROUTES.taskReopen.method, API_ROUTES.taskReopen.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.taskReopen.contract.output, input, signal),
   getTask: (id: string, signal?: AbortSignal) => request(options, API_ROUTES.taskGet.method, API_ROUTES.taskGet.path.replace(':id', encodeURIComponent(id)), taskGetOutputSchema, undefined, signal),
   listLabels: (query: PageQuery = {}, signal?: AbortSignal) => request(options, API_ROUTES.labels.method, API_ROUTES.labels.path + pageQueryString(query), labelsListOutputSchema, undefined, signal),
   getLabel: (id: string, signal?: AbortSignal) => request(options, API_ROUTES.labelGet.method, API_ROUTES.labelGet.path.replace(':id', encodeURIComponent(id)), labelWireSchema, undefined, signal),

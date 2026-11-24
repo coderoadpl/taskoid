@@ -41,6 +41,7 @@ import {
   addTodo,
   getTask,
   addTask,
+  writeTask,
   listTasks,
   listAudit,
   checkDomain,
@@ -321,13 +322,38 @@ export const buildApp = (deps: AppDeps) => {
   });
 
   app.get(API_PATHS.tasks, async (c) => respond(c.req, await listTasks(ctxOf(c.get('identity')), c.req.query(), deps)));
-  app.get(API_PATHS.taskGet, async (c) => respond(c.req, await getTask(ctxOf(c.get('identity')), c.req.param('id'), deps)));
+  app.get(API_PATHS.taskGet, async (c) => {
+    const result = await getTask(ctxOf(c.get('identity')), c.req.param('id'), deps);
+    const response = respond(c.req, result);
+    if (result.ok) response.headers.set('ETag', '"' + result.value.task.version + '"');
+    return response;
+  });
+  for (const [path, operation] of [[API_PATHS.taskUpdate, 'update'], [API_PATHS.taskComplete, 'complete'], [API_PATHS.taskCancel, 'cancel'], [API_PATHS.taskReopen, 'reopen']] as const) {
+    app.on(operation === 'update' ? 'PATCH' : 'POST', path, async (c) => {
+      const body: unknown = await c.req.json().catch(() => null);
+      const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null }, requestContext(c.req).requestId);
+      if (!request.ok) return respond(c.req, request);
+      const result = await writeTask(ctxOf(c.get('identity')), operation, c.req.param('id'), body, deps, request.value, (data) => {
+        const response = storedResponse(c.req, ok(data));
+        response.headers['ETag'] = '"' + data.task.version + '"';
+        return response;
+      });
+      if (!result.ok) return respond(c.req, result);
+      if ('dryRun' in result.value) return respond(c.req, ok(result.value));
+      const { response, replayed } = result.value;
+      return new Response(response.body, { status: response.status, headers: { ...response.headers, ...(replayed ? { 'Idempotent-Replayed': 'true' } : {}) } });
+    });
+  }
 
   app.post(API_PATHS.tasks, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
-    const result = await addTask(ctxOf(c.get('identity')), body, deps, request.value, (data) => storedResponse(c.req, ok(data)));
+    const result = await addTask(ctxOf(c.get('identity')), body, deps, request.value, (data) => {
+      const response = storedResponse(c.req, ok(data));
+      response.headers['ETag'] = '"' + data.task.version + '"';
+      return response;
+    });
     if (!result.ok) return respond(c.req, result);
     if ('dryRun' in result.value) return respond(c.req, ok(result.value));
     const { response, replayed } = result.value;

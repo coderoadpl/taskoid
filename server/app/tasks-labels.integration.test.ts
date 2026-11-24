@@ -226,7 +226,7 @@ describe('US-011 and US-015 persistence', () => {
     expect((await taskList('?statusId=' + replacement.id)).items.map((t) => t.id).sort()).toEqual([first.id, second.id].sort());
     for (const untouched of [control, inboxControl]) expect(await (await request('/api/v1/tasks/' + untouched.id)).json()).toMatchObject({ data: { task: untouched } });
     expect(await (await request('/api/v1/tasks/' + first.id)).json()).toMatchObject({ data: { task: { statusCategory: 'completed', statusId: replacement.id, version: 2, completedAt: expect.any(String) } } });
-    expect((await pool.query("SELECT entity_type, count(*)::int AS n FROM audit_events WHERE tenant_id=$1 AND action IN ('task.update','status.delete') GROUP BY entity_type ORDER BY entity_type", [tenantId])).rows).toEqual([{ entity_type: 'status', n: 1 }, { entity_type: 'task', n: 2 }]);
+    expect((await pool.query("SELECT entity_type, count(*)::int AS n FROM audit_events WHERE tenant_id=$1 AND action IN ('task.completed','status.delete') GROUP BY entity_type ORDER BY entity_type", [tenantId])).rows).toEqual([{ entity_type: 'status', n: 1 }, { entity_type: 'task', n: 2 }]);
   });
   it('filters cursor pages, excludes descriptions and rejects unknown writable fields', async () => {
     const value = await label('Filter');
@@ -414,8 +414,9 @@ it('cascades across forty thousand maximum-description tasks without aggregating
   if (!section.ok) throw new Error('Section failed');
   const value = await label('Bulk label');
   const first = await task({ title: 'Large', projectId, sectionId: section.data.id, labelIds: [value.id], description: 'x'.repeat(32768), externalRefs: [{ source: 'bulk', id: 'original' }] });
-  await pool.query(`INSERT INTO tasks(id,tenant_id,title,created_by,created_at,workspace_id,project_id,status_id,status_category,section_id,ref,description,label_ids,rank,created_by_actor_id,updated_by_actor_id,updated_at)
-    SELECT gen_random_uuid(),tenant_id,title,created_by,created_at,workspace_id,project_id,status_id,status_category,section_id,'BULK-'||n,description,label_ids,'W'||lpad(n::text,8,'0')||'V',created_by_actor_id,updated_by_actor_id,updated_at
+  await pool.query('ANALYZE tasks');
+  await pool.query(`INSERT INTO tasks(id,tenant_id,title,created_by,created_at,workspace_id,project_id,status_id,status_category,section_id,ref,description,label_ids,rank,created_by_actor_id,updated_by_actor_id,updated_at,parent_id)
+    SELECT gen_random_uuid(),tenant_id,title,created_by,created_at,workspace_id,project_id,status_id,status_category,section_id,'BULK-'||n,description,label_ids,'W'||lpad(n::text,8,'0')||'V',created_by_actor_id,updated_by_actor_id,updated_at,id
     FROM tasks CROSS JOIN generate_series(2,$2::int) n WHERE id=$1`, [decodePublicId('tsk', first.id), count]);
   await pool.query('UPDATE projects SET next_ref_number=$2 WHERE id=$1', [decodePublicId('prj', projectId), count + 1]);
   await pool.query('UPDATE tenants SET catalog_version=catalog_version+1 WHERE id=$1', [tenantId]);
@@ -425,6 +426,13 @@ it('cascades across forty thousand maximum-description tasks without aggregating
   expect(snapshot.cascadeTasks).toHaveLength(count);
   expect(snapshot.cascadeTasks[0]).not.toHaveProperty('description');
   expect(snapshot.cascadeTasks[0]).not.toHaveProperty('externalRefs');
+  const mutation = await deps.catalog.snapshot(tenantId, { taskWrite: { idOrRef: first.id, externalRefs: [] } });
+  expect(mutation.tasks).toHaveLength(1);
+  expect(mutation.cascadeTasks).toHaveLength(count);
+  expect(mutation.cascadeTasks.every((t) => !('description' in t) && !('externalRefs' in t))).toBe(true);
+  expect((await request('/api/v1/tasks/' + first.id, 'PATCH', { priority: 1 })).status).toBe(200);
+  expect(mutation.taskTree).toHaveLength(count);
+  expect(mutation.taskTree[0]).not.toHaveProperty('description');
   const replacement = snapshot.statuses.find((s) => s.projectId === decodePublicId('prj', projectId) && s.category === 'completed');
   if (!replacement) throw new Error('Missing replacement');
   for (const [path, method, body] of [
@@ -438,8 +446,8 @@ it('cascades across forty thousand maximum-description tasks without aggregating
   }
   expect((await pool.query(`SELECT count(*)::int AS n FROM tasks WHERE tenant_id=$1 AND description=repeat('x',32768)
     AND label_ids='[]'::jsonb AND section_id IS NULL AND status_id=$2 AND status_category='completed' AND completed_at IS NOT NULL
-    AND cancelled_at IS NULL AND ref LIKE 'NEXT-%' AND version=5`, [tenantId, replacement.id])).rows).toEqual([{ n: count }]);
-  expect((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE tenant_id=$1 AND action='task.update'", [tenantId])).rows).toEqual([{ n: count * 4 }]);
+    AND cancelled_at IS NULL AND ref LIKE 'NEXT-%' AND version=CASE WHEN parent_id IS NULL THEN 6 ELSE 5 END`, [tenantId, replacement.id])).rows).toEqual([{ n: count }]);
+  expect((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE tenant_id=$1 AND action='task.update'", [tenantId])).rows).toEqual([{ n: count * 3 + 1 }]);
   expect((await pool.query("SELECT count(*)::int AS n FROM audit_events, jsonb_array_elements(changes) c WHERE tenant_id=$1 AND action='task.update' AND c->>'field' IN ('description','externalRefs','title')", [tenantId])).rows).toEqual([{ n: 0 }]);
   expect((await pool.query('SELECT external_refs FROM tasks WHERE id=$1', [decodePublicId('tsk', first.id)])).rows).toEqual([{ external_refs: first.externalRefs }]);
   expect((await pool.query('SELECT task_id FROM task_external_refs WHERE tenant_id=$1', [tenantId])).rows).toEqual([{ task_id: decodePublicId('tsk', first.id) }]);
@@ -472,4 +480,175 @@ it.each([true, false])('retries PostgreSQL name checks after a concurrent rename
     expect(await (await request('/api/v1/labels/' + original.id)).json()).toMatchObject({ data: { name: 'Today', color: dryRun ? 'gray' : 'red' } });
     expect(names).toHaveBeenCalledTimes(4);
   } finally { names.mockRestore(); }
+});
+
+describe('US-012/013/014/017 atomic task writes', () => {
+  const update = (id: string, input: unknown, extra: Record<string, string> = {}) => app.request('/api/v1/tasks/' + id, { method: 'PATCH', headers: { ...headers, ...extra }, body: JSON.stringify(input) });
+  const readTask = async (id: string) => {
+    const result = envelopeSchema(taskCreateOutputSchema).parse(await (await request('/api/v1/tasks/' + id)).json());
+    if (!result.ok) throw new Error(JSON.stringify(result));
+    return result.data.task;
+  };
+  it('two concurrent moves into one gap get two distinct ranks', async () => {
+    const left = await task({ title: 'Left' }); const right = await task({ title: 'Right' });
+    const one = await task({ title: 'One' }); const two = await task({ title: 'Two' });
+    const results = await Promise.all([one, two].map((t) => update(t.id, { position: { after: left.id, before: right.id } })));
+    expect(results.map((r) => r.status)).toEqual([200, 200]);
+    const rows = await Promise.all([one, two].map((t) => readTask(t.id)));
+    expect(new Set(rows.map((t) => t.rank)).size).toBe(2);
+    expect(rows.every((t) => left.rank < t.rank && t.rank < right.rank)).toBe(true);
+  });
+  it('50 concurrent reorders by 5 clients produce a total order without duplicates', async () => {
+    const clients = [];
+    for (let n = 0; n < 5; n++) clients.push({ left: await task({ title: `Left ${n}` }), middle: await task({ title: `Middle ${n}` }), right: await task({ title: `Right ${n}` }), moving: await task({ title: `Moving ${n}` }) });
+    const moves = clients.flatMap((client) => Array.from({ length: 10 }, async (_, index) => {
+      const lower = index % 2 === 0 ? client.left : client.middle;
+      const upper = index % 2 === 0 ? client.middle : client.right;
+      const response = await update(client.moving.id, { position: { after: lower.id, before: upper.id } });
+      expect(response.status).toBe(200);
+      const result = envelopeSchema(taskCreateOutputSchema).parse(await response.json());
+      if (!result.ok) throw new Error('Failed move');
+      expect(lower.rank < result.data.task.rank && result.data.task.rank < upper.rank).toBe(true);
+      return result.data.task;
+    }));
+    const results = await Promise.all(moves);
+    const ordered = z.array(z.object({ id: z.string(), rank: z.string() })).parse((await pool.query('SELECT id,rank FROM tasks WHERE tenant_id=$1 ORDER BY rank COLLATE "C",id', [tenantId])).rows);
+    expect(new Set(ordered.map((t) => t.rank)).size).toBe(20);
+    for (let i = 1; i < ordered.length; i++) expect((ordered[i - 1]?.rank ?? '') < (ordered[i]?.rank ?? '')).toBe(true);
+    for (const client of clients) {
+      const responses = results.filter((t) => t.id === client.moving.id).sort((a, b) => a.version - b.version);
+      expect(responses.map((t) => t.version)).toEqual(Array.from({ length: 10 }, (_, i) => i + 2));
+      expect(await readTask(client.moving.id)).toEqual(responses.at(-1));
+    }
+    const audit = await pool.query("SELECT count(*)::integer AS n FROM audit_events WHERE tenant_id=$1 AND entity_type='task' AND action='task.update'", [tenantId]);
+    expect(audit.rows).toEqual([{ n: 50 }]);
+  }, 30_000);
+  it('concurrent field-level merges retain both changes and only one writer consumes an ETag', async () => {
+    const t = await task({ title: 'Initial' });
+    expect((await Promise.all([update(t.id, { title: 'Title' }), update(t.id, { description: 'Description' })])).map((r) => r.status)).toEqual([200, 200]);
+    expect(await readTask(t.id)).toMatchObject({ title: 'Title', description: 'Description', version: 3 });
+    const guarded = await Promise.all([update(t.id, { title: 'One' }, { 'If-Match': '"3"' }), update(t.id, { title: 'Two' }, { 'If-Match': '"3"' })]);
+    expect(guarded.map((r) => r.status).sort()).toEqual([200, 412]);
+    const stale = guarded.find((r) => r.status === 412);
+    expect(await stale?.json()).toMatchObject({ code: 'precondition_failed', details: { current: { version: 4 } } });
+  });
+  it('every task ETag is no-store, ignores If-None-Match and replays its original version', async () => {
+    const created = await request('/api/v1/tasks', 'POST', { title: 'Cache' });
+    const result = envelopeSchema(taskCreateOutputSchema).parse(await created.json());
+    if (!result.ok) throw new Error('Expected task');
+    const t = result.data.task;
+    expect(created.headers.get('etag')).toBe('"1"'); expect(created.headers.get('cache-control')).toBe('no-store');
+    const get = await app.request('/api/v1/tasks/' + t.id, { headers: { ...headers, 'If-None-Match': '"1"' } });
+    expect(get.status).toBe(200); expect(get.headers.get('etag')).toBe('"1"'); expect(get.headers.get('cache-control')).toBe('no-store'); expect(get.headers.get('last-modified')).toBeNull();
+    const key = { 'Idempotency-Key': 'etag-replay', 'If-Match': '"1"' };
+    const first = await update(t.id, { title: 'Updated' }, key); const body = await first.text();
+    expect(first.headers.get('etag')).toBe('"2"');
+    await update(t.id, { description: 'Later' });
+    const replay = await update(t.id, { title: 'Updated' }, key);
+    expect(await replay.text()).toBe(body); expect(replay.headers.get('etag')).toBe('"2"'); expect(replay.headers.get('cache-control')).toBe('no-store'); expect(replay.headers.get('idempotent-replayed')).toBe('true');
+    for (const intent of ['complete', 'reopen', 'cancel', 'reopen']) {
+      const r = await app.request(`/api/v1/tasks/${t.id}/${intent}`, { method: 'POST', headers: { ...headers, 'If-None-Match': '*' }, body: '{}' });
+      expect(r.status).toBe(200); expect(r.headers.get('etag')).toMatch(/^"[1-9][0-9]*"$/); expect(r.headers.get('cache-control')).toBe('no-store'); expect(r.headers.get('last-modified')).toBeNull();
+    }
+    for (const ifMatch of ['W/"1"', '*', '"1", "2"']) expect((await update(t.id, {}, { 'If-Match': ifMatch })).status).toBe(400);
+    for (const intent of ['complete', 'cancel', 'reopen']) {
+      const r = await app.request(`/api/v1/tasks/${t.id}/${intent}`, { method: 'POST', headers: { ...headers, 'If-Match': '"1"' }, body: '{}' });
+      expect(r.status).toBe(412);
+    }
+  });
+  it('completing a parent with open children returns open_subtasks; with cascade complete all complete', async () => {
+    const parent = await task({ title: 'Parent' }); const child = await task({ title: 'Child', parentId: parent.id });
+    const conflict = await request(`/api/v1/tasks/${parent.id}/complete`, 'POST', {});
+    expect(conflict.status).toBe(409); expect(await conflict.json()).toMatchObject({ code: 'conflict', details: { reason: 'open_subtasks' } });
+    const applied = await request(`/api/v1/tasks/${parent.id}/complete`, 'POST', { cascade: 'complete' }); expect(applied.status).toBe(200);
+    for (const t of [parent, child]) {
+      expect(await readTask(t.id)).toMatchObject({ statusCategory: 'completed', version: 2 });
+      const audit = await pool.query("SELECT count(*)::integer AS n FROM audit_events WHERE tenant_id=$1 AND entity_id=$2 AND action<>'task.create'", [tenantId, t.id]);
+      expect(audit.rows).toEqual([{ n: 1 }]);
+    }
+  });
+  it('external ref replacement releases removed refs and rejects stealing another task ref', async () => {
+    const t = await task({ title: 'External', externalRefs: [{ source: 'm1', id: 'old' }] });
+    expect((await update(t.id, { externalRefs: [{ source: 'm1', id: 'new' }] })).status).toBe(200);
+    const other = await task({ title: 'Other', externalRefs: [{ source: 'm1', id: 'old' }] }); expect(other.id).not.toBe(t.id);
+    expect((await update(other.id, { externalRefs: [{ source: 'm1', id: 'new' }] })).status).toBe(409);
+  });
+});
+
+it('moving a parent and its subtree atomically reassigns refs and target statuses', async () => {
+  const parent = await task({ title: 'Parent' }); const child = await task({ title: 'Child', parentId: parent.id, description: 'Preserve child' });
+  const project = envelopeSchema(projectWireSchema).parse(await (await request('/api/v1/projects', 'POST', { key: 'MOVE', name: 'Move target' })).json());
+  if (!project.ok) throw new Error('Missing project');
+  const section = envelopeSchema(sectionWireSchema).parse(await (await request('/api/v1/sections', 'POST', { projectId: project.data.id, name: 'Target section' })).json());
+  if (!section.ok) throw new Error('Missing section');
+  const invalid = await request('/api/v1/tasks/' + parent.id, 'PATCH', { projectId: project.data.id, statusId: parent.statusId, sectionId: section.data.id });
+  expect(invalid.status).toBe(404);
+  const before = envelopeSchema(taskCreateOutputSchema).parse(await (await request('/api/v1/tasks/' + parent.id)).json());
+  expect(before).toMatchObject({ ok: true, data: { task: { projectId: parent.projectId, version: 1 } } });
+  const moved = await request('/api/v1/tasks/' + parent.id, 'PATCH', { projectId: project.data.id, sectionId: section.data.id });
+  expect(moved.status).toBe(200); expect(moved.headers.get('etag')).toBe('"2"');
+  const root = envelopeSchema(taskCreateOutputSchema).parse(await moved.json());
+  const leaf = envelopeSchema(taskCreateOutputSchema).parse(await (await request('/api/v1/tasks/' + child.id)).json());
+  expect(root).toMatchObject({ ok: true, data: { task: { id: parent.id, ref: 'MOVE-1', sectionId: section.data.id, statusCategory: 'unstarted' } } });
+  expect(leaf).toMatchObject({ ok: true, data: { task: { id: child.id, ref: 'MOVE-2', projectId: project.data.id, parentId: parent.id, description: 'Preserve child', sectionId: null, version: 2 } } });
+  expect((await task({ title: 'Next', projectId: project.data.id })).ref).toBe('MOVE-3');
+  const events = await pool.query("SELECT entity_id,count(*)::integer AS n FROM audit_events WHERE tenant_id=$1 AND action='task.update' GROUP BY entity_id ORDER BY entity_id", [tenantId]);
+  expect(events.rows).toEqual([parent.id, child.id].sort().map((entity_id) => ({ entity_id, n: 1 })));
+});
+
+it('database tree constraints reject cycles cross-project parents and excess depth', async () => {
+  const parent = await task({ title: 'Root' }); let child = parent;
+  for (let i = 1; i <= 4; i++) child = await task({ title: `Depth ${i}`, parentId: child.id });
+  const dbId = (id: string) => decodePublicId('tsk', id);
+  await expect(pool.query('UPDATE tasks SET parent_id=$1 WHERE id=$2', [dbId(child.id), dbId(parent.id)])).rejects.toMatchObject({ constraint: 'tasks_tree_check' });
+  const other = await task({ title: 'Other root' });
+  await expect(pool.query('UPDATE tasks SET parent_id=$1 WHERE id=$2', [dbId(other.id), dbId(parent.id)])).rejects.toMatchObject({ constraint: 'tasks_tree_check' });
+  const project = envelopeSchema(projectWireSchema).parse(await (await request('/api/v1/projects', 'POST', { key: 'TREE', name: 'Tree' })).json());
+  if (!project.ok) throw new Error('Missing project');
+  const foreign = await task({ title: 'Other project', projectId: project.data.id });
+  await expect(pool.query('UPDATE tasks SET parent_id=$1 WHERE id=$2', [dbId(foreign.id), dbId(other.id)])).rejects.toMatchObject({ constraint: 'tasks_tree_check' });
+});
+
+it('nested label operators expose unknownFields and malformed parent UUIDs return 400', async () => {
+  const value = await task({ title: 'Root' });
+  const bad = await request('/api/v1/tasks/' + value.id, 'PATCH', { labelIds: { add: [], extra: [] } });
+  expect(bad.status).toBe(400); expect(await bad.json()).toMatchObject({ details: { unknownFields: ['extra'] } });
+  const parent = await request('/api/v1/tasks', 'POST', { title: 'Bad', parentId: 'tsk_00000000000000000000000001' });
+  expect(parent.status).toBe(400);
+  const missing = await request('/api/v1/tasks', 'POST', { title: 'Missing', parentId: encodePublicId('tsk', randomUUID()) });
+  expect(missing.status).toBe(400);
+  expect((await pool.query('SELECT count(*)::int AS n FROM tasks WHERE tenant_id=$1', [tenantId])).rows).toEqual([{ n: 1 }]);
+  expect((await pool.query('SELECT count(*)::int AS n FROM audit_events WHERE tenant_id=$1', [tenantId])).rows).toEqual([{ n: 1 }]);
+});
+it('cascade preview with If-Match changes neither versions audit nor receipt', async () => {
+  const parent = await task({ title: 'Parent' }); const child = await task({ title: 'Child', parentId: parent.id });
+  const result = await app.request('/api/v1/tasks/' + parent.id + '/complete?dryRun=true', { method: 'POST', headers: { ...headers, 'If-Match': '"1"', 'Idempotency-Key': 'preview' }, body: JSON.stringify({ cascade: 'complete' }) });
+  expect(result.status).toBe(200); expect(result.headers.get('etag')).toBeNull(); expect(result.headers.get('cache-control')).toBe('no-store');
+  expect(await result.json()).toMatchObject({ data: { dryRun: true, result: { task: { statusCategory: 'completed' } } } });
+  for (const t of [parent, child]) expect(await (await request('/api/v1/tasks/' + t.id)).json()).toMatchObject({ data: { task: { version: 1, completedAt: null } } });
+  expect((await pool.query('SELECT count(*)::int AS n FROM audit_events WHERE tenant_id=$1', [tenantId])).rows).toEqual([{ n: 2 }]);
+  expect((await pool.query('SELECT count(*)::int AS n FROM idempotency_records WHERE tenant_id=$1', [tenantId])).rows).toEqual([{ n: 0 }]);
+});
+
+it.each([false, true])('replays a concurrent committed PATCH before stale version or missing ref errors, move=%s', async (move) => {
+  const original = await task({ title: 'Replay race' });
+  const project = envelopeSchema(projectWireSchema).parse(await (await request('/api/v1/projects', 'POST', { key: 'DEST', name: 'Destination' })).json());
+  if (!project.ok) throw new Error('Missing project');
+  const input = move ? { projectId: project.data.id } : { title: 'Committed' };
+  const path = '/api/v1/tasks/' + original.ref;
+  const init = { method: 'PATCH', headers: { ...headers, 'If-Match': '"1"', 'Idempotency-Key': 'racing-patch' }, body: JSON.stringify(input) };
+  const read = deps.catalog.snapshot;
+  let body = ''; let etag: string | null = null;
+  const snapshot = vi.spyOn(deps.catalog, 'snapshot').mockImplementationOnce(async (...args) => {
+    const first = await app.request(path, init);
+    expect(first.status).toBe(200); body = await first.text(); etag = first.headers.get('etag');
+    return read(...args);
+  });
+  try {
+    const replay = await app.request(path, init);
+    expect(replay.status).toBe(200); expect(await replay.text()).toBe(body);
+    expect(replay.headers.get('etag')).toBe(etag); expect(etag).toBe('"2"');
+    expect(replay.headers.get('idempotent-replayed')).toBe('true');
+    expect((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE tenant_id=$1 AND action='task.update'", [tenantId])).rows).toEqual([{ n: 1 }]);
+  } finally { snapshot.mockRestore(); }
 });

@@ -14,6 +14,7 @@ export interface ChangeSet<T> {
   audit: AuditEntry[];
 }
 export interface WriteRequest {
+  ifMatch?: string | undefined;
   requestId: string;
   source: AuditSource;
   host: string | null;

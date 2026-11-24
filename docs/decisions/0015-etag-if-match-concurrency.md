@@ -70,3 +70,33 @@ cached representation. Taskoid needs the former and retains the ban on the latte
 |---|---|
 | M1 hygiene | `doc-lint` / ADR lint requires this indexed ADR, its Status and its Amends link into the foundation. |
 | M1 (US-017) | Contract tests cover fresh and stale `If-Match` on PATCH, DELETE and task-changing intent POSTs; stale writes return 412 `precondition_failed` with `details.current` and no mutation. Tests reject weak/malformed validators, preserve field-level last-writer-wins without the header, and prove concurrent writers cannot both consume one version. A registry-driven response probe asserts every ETag-carrying response is `no-store`, only single-resource reads/write responses carry ETag, no JSON response carries `Last-Modified`, and no route answers 304 even with matching `If-None-Match`. Replay tests preserve the original ETag. |
+
+## US-017: zadania (m1-08)
+
+GET pojedynczego zadania, create, PATCH oraz complete/cancel/reopen zwracają
+silny ETag i `no-store`. Wspólny parser odrzuca słabe i wielokrotne walidatory,
+a hash idempotencji obejmuje także podany `If-Match`. Replay jest rozpatrywany
+przed porównaniem wersji, więc zachowuje oryginalny ETag. Rewizja katalogu
+spina odczyt wersji, plan i atomowy zapis; konkurencyjny zapis wymusza nowy
+plan, który ponownie sprawdza wersję. Test PostgreSQL dowodzi, że dwaj
+piszący nie mogą zużyć jednej wersji. Kontrakt OpenAPI opisuje nagłówki i 412;
+probe oparty na rejestrze zabrania 304 i nagłówków rewalidacji.
+
+Odpowiedzi dryRun nie niosą ETag: prezentują plan, nie zapisaną wersję.
+DELETE zadania nie jest jeszcze trasą publiczną (kosz należy do następnej
+historii); przy jego dodaniu obowiązuje ten sam warunek i probe z tabeli M1.
+Nie jest to wyjątek od reguły If-Match dla istniejącej trasy DELETE.
+
+## Odpowiedzi katalogu (m1-08)
+
+Pojedyncze odczyty oraz zapisane odpowiedzi zapisu projektów, etykiet,
+statusów i sekcji zwracają ETag wersji zasobu, także po usunięciu lub
+archiwizacji. Kolekcje, błędy i dryRun pozostają bez ETag. Nagłówek trafia
+do zapisanego potwierdzenia idempotencji, więc replay zachowuje go bez
+odczytu nowszej wersji. Probe rejestrowy sprawdza zgodność ETag z polem
+`version`, `no-store`, brak 304 i deklarację nagłówków w OpenAPI.
+
+Decyzje podjęte za Ciebie: nowe odpowiedzi statusów i sekcji ujawniają
+`version`, ale dekodery i OpenAPI dopuszczają brak tego pola w starszych
+potwierdzeniach. Nie dopisujemy fikcyjnej wersji ani nagłówka do zapisanych
+bajtów. Cofnięcie: „cofnij zgodność starszych odpowiedzi katalogu”.

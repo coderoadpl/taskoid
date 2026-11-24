@@ -34,6 +34,7 @@ const clientMethods = {
   todos: 'listTodos',
   todosCreate: 'addTodo',
   taskGet: 'getTask', labels: 'listLabels', labelGet: 'getLabel', labelCreate: 'addLabel', labelUpdate: 'updateLabel', labelDelete: 'deleteLabel',
+  taskUpdate: 'updateTask', taskComplete: 'completeTask', taskCancel: 'cancelTask', taskReopen: 'reopenTask',
   tasks: 'listTasks',
   audit: 'listAudit',
   tasksCreate: 'addTask',

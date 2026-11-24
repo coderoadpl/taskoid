@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import Ajv2020 from 'ajv/dist/2020.js';
+import addFormats from 'ajv-formats';
+import published from '../openapi.json' with { type: 'json' };
+import { buildOpenApiDocument } from './openapi.js';
 import { describe, expect, it } from 'vitest';
 
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
@@ -58,4 +62,31 @@ it.each(['x'.repeat(500), '😀'.repeat(250), '😀'.repeat(249) + 'ab'])('keeps
 });
 it.each(['😀'.repeat(251), '😀'.repeat(250) + 'a', 'x'.repeat(501)])('rejects titles exceeding the frozen v1 UTF-16 bound: %#', (title) => {
   expect(taskCreateInputSchema.safeParse({ title }).success).toBe(false);
+});
+
+it('reads saved create responses without parentId as root tasks', () => {
+  const { parentId, ...legacy } = taskToWire(task);
+  expect(parentId).toBeNull();
+  const bytes = JSON.stringify(legacy);
+  expect(taskWireSchema.parse(JSON.parse(bytes)).parentId).toBeNull();
+  expect(JSON.stringify(legacy)).toBe(bytes);
+});
+it('rejects parent identifiers whose decoded UUID variant is invalid', () => {
+  expect(taskCreateInputSchema.safeParse({ title: 'Child', parentId: 'tsk_00000000000000000000000001' }).success).toBe(false);
+});
+
+it.each(['generated', 'published'] as const)('%s OpenAPI accepts saved create bytes without parentId and validates supplied parents', (source) => {
+  const document = source === 'published' ? published : buildOpenApiDocument('test');
+  const validator = new Ajv2020({ strict: true });
+  addFormats(validator);
+  validator.addKeyword('components');
+  const validate = validator.compile({ $ref: '#/components/schemas/tasksCreateResponse', components: document.components });
+  const { parentId, ...legacy } = taskToWire(task);
+  expect(parentId).toBeNull();
+  const bytes = JSON.stringify({ ok: true, data: { task: legacy } });
+  const response: unknown = JSON.parse(bytes);
+  expect(validate(response), JSON.stringify(validate.errors)).toBe(true);
+  expect(JSON.stringify(response)).toBe(bytes);
+  for (const parentId of [null, legacy.id]) expect(validate({ ok: true, data: { task: { ...legacy, parentId } } })).toBe(true);
+  for (const parentId of [1, 'invalid', 'prj_' + legacy.id.slice(4)]) expect(validate({ ok: true, data: { task: { ...legacy, parentId } } })).toBe(false);
 });

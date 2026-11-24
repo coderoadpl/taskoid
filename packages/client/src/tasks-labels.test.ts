@@ -26,3 +26,18 @@ describe('task and label client contract', () => {
     expect(fetchImpl.mock.calls.at(-1)?.[1]?.method).toBe('DELETE');
   });
 });
+
+it('forwards mutation fields, intent bodies, headers and If-Match through the shared client', async () => {
+  const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ ok: true, data: { task } }), { headers: { 'content-type': 'application/json', etag: '"1"' } }));
+  const api = createApiClient({ baseUrl: 'https://example.test', fetchImpl, headers: () => ({ 'x-tenant': 'tenant' }) });
+  expect((await api.updateTask('INB-1', { title: 'Updated' }, '"1"')).ok).toBe(true);
+  expect(fetchImpl.mock.calls.at(-1)?.[1]).toMatchObject({ method: 'PATCH', headers: { 'If-Match': '"1"', 'x-tenant': 'tenant' }, body: '{"title":"Updated"}' });
+  for (const [intent, method] of [['complete', 'completeTask'], ['cancel', 'cancelTask'], ['reopen', 'reopenTask']] as const) {
+    expect((await api[method](task.id, { cascade: 'cancel' }, '"2"')).ok).toBe(true);
+    expect(fetchImpl.mock.calls.at(-1)?.[0]).toBe(`https://example.test/api/v1/tasks/${task.id}/${intent}`);
+    expect(fetchImpl.mock.calls.at(-1)?.[1]).toMatchObject({ method: 'POST', headers: { 'If-Match': '"2"' } });
+    expect((await api[method]('INB-1', {})).ok).toBe(true);
+    expect(fetchImpl.mock.calls.at(-1)?.[1]?.headers).not.toHaveProperty('If-Match');
+  }
+  expect((await api.updateTask(task.id, {})).ok).toBe(true);
+});

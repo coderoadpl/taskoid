@@ -12,6 +12,7 @@ export const tasks = pgTable(
     statusId: uuid('status_id').notNull(),
     statusCategory: text('status_category').notNull(),
     sectionId: uuid('section_id'),
+    parentId: uuid('parent_id'),
     ref: text('ref').notNull(),
     description: text('description').notNull().default(sql`''`),
     priority: integer('priority').notNull().default(sql`4`),
@@ -42,6 +43,8 @@ export const tasks = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
   },
   (table) => [
+    foreignKey({ name: 'tasks_parent_fk', columns: [table.parentId], foreignColumns: [table.id] }),
+    index('tasks_parent_idx').on(table.parentId),
     index('tasks_tenantId_createdAt_id_idx').on(table.tenantId, table.createdAt, table.id),
     foreignKey({ name: 'tasks_project_workspace_fk', columns: [table.tenantId, table.projectId], foreignColumns: [projects.tenantId, projects.id] }),
     uniqueIndex('tasks_live_ref_uidx').on(table.tenantId, table.ref).where(sql`${table.deletedAt} IS NULL`),

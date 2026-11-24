@@ -1,8 +1,8 @@
-import { validationDetails, appError, decodePublicId, err, ok, validation, validateStatusSet, type Status } from '@taskoid/domain';
+import { isTerminalCategory, taskTransition, taskStatusAction, validationDetails, appError, decodePublicId, err, ok, validation, validateStatusSet, type Status } from '@taskoid/domain';
 import { statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema } from '@taskoid/contract';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
-import { applyCatalog, catalogRank, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type catalogWire } from '../project-catalog.js';
+import { checkCatalogCondition, applyCatalog, catalogRank, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type catalogWire } from '../project-catalog.js';
 import type { StoredResponse, WriteRequest } from '../write.js';
 
 export const writeStatus = async (ctx: Ctx, command: 'create' | 'update' | 'delete', id: string | null, input: unknown,
@@ -22,12 +22,20 @@ export const writeStatus = async (ctx: Ctx, command: 'create' | 'update' | 'dele
     if (replay.value) return ok(replay.value);
     const before = snapshot.statuses.find((s) => s.id === uuid && s.deletedAt === null);
     if (command !== 'create' && !before) return err(appError('not_found', 'Status not found'));
+    if (before) {
+      const condition = checkCatalogCondition({ kind: 'status', value: before }, request);
+      if (!condition.ok) return condition;
+    }
     const projectId = 'projectId' in patch ? decodePublicId('prj', patch.projectId) : before?.projectId;
     if (!projectId || !snapshot.projects.some((p) => p.id === projectId && p.deletedAt === null)) return err(appError('not_found', 'Project not found'));
     const statuses = snapshot.statuses.filter((s) => s.projectId === projectId);
-    const anchors = { before: 'before' in patch && patch.before ? decodePublicId('sts', patch.before) ?? undefined : undefined,
-      after: 'after' in patch && patch.after ? decodePublicId('sts', patch.after) ?? undefined : undefined };
-    const rank = command === 'create' || 'before' in patch || 'after' in patch ? catalogRank(statuses, uuid, anchors) : ok(before?.rank ?? 'V');
+    if ('position' in patch && patch.position !== undefined && ('before' in patch || 'after' in patch)) return err(validation('Do not mix position with legacy bounds'));
+    const position = 'position' in patch ? patch.position : undefined;
+    const lower = position?.after ?? ('before' in patch ? patch.before : undefined);
+    const upper = position?.before ?? ('after' in patch ? patch.after : undefined);
+    const anchors = { lower: lower ? decodePublicId('sts', lower) ?? undefined : undefined,
+      upper: upper ? decodePublicId('sts', upper) ?? undefined : undefined };
+    const rank = command === 'create' || 'position' in patch || 'before' in patch || 'after' in patch ? catalogRank(statuses, uuid, anchors) : ok(before?.rank ?? 'V');
     if (!rank.ok) return rank;
     const at = deps.clock.nowIso();
     const value: Status = {
@@ -59,17 +67,33 @@ export const writeStatus = async (ctx: Ctx, command: 'create' | 'update' | 'dele
     const valid = validateStatusSet(resultingStatuses);
     if (!valid.ok) return valid;
     if (command === 'delete' && await deps.catalog.statusReferences(scope.value, uuid) > 0 && !replacementId) return err(appError('conflict', 'In-use status requires replacementStatusId; archive it instead'));
+    const completingTaskIds = new Set<string>();
     if (command === 'delete' && replacementId) {
       const replacement = statuses.find((s) => s.id === replacementId);
       if (!replacement) return err(appError('not_found', 'Replacement status not found'));
       for (const task of snapshot.cascadeTasks.filter((t) => t.statusId === uuid && t.deletedAt === null)) {
         if (!ctx.identity.actor || ctx.identity.actor.disabledAt !== null) return err(appError('forbidden', 'A live workspace actor is required'));
+        const transition = task.statusCategory === replacement.category ? ok({ completedAt: task.completedAt, cancelledAt: task.cancelledAt })
+          : taskTransition(task.statusCategory, taskStatusAction(task.statusCategory, replacement.category), at, replacement.category);
+        if (!transition.ok) return transition;
+        if (task.statusCategory !== 'completed' && replacement.category === 'completed') completingTaskIds.add(task.id);
         previous.push({ kind: 'task-cascade', value: task });
         rows.push({ kind: 'task-cascade', value: { ...task, statusId: replacementId, statusCategory: replacement.category,
-          completedAt: replacement.category === 'completed' ? task.completedAt ?? at : null, cancelledAt: replacement.category === 'cancelled' ? task.cancelledAt ?? at : null,
+          ...transition.value,
           updatedAt: at, updatedByActorId: ctx.identity.actor.id, version: task.version + 1 } });
       }
     }
+    const finalTasks = new Map(snapshot.taskTree.map((task) => [task.id, task]));
+    for (const row of rows) if (row.kind === 'task-cascade') finalTasks.set(row.value.id, row.value);
+    const remainingOpenAncestors = new Set<string>();
+    for (const task of finalTasks.values()) if (!isTerminalCategory(task.statusCategory)) {
+      let parentId = task.parentId;
+      while (parentId !== null && !remainingOpenAncestors.has(parentId)) {
+        remainingOpenAncestors.add(parentId);
+        parentId = finalTasks.get(parentId)?.parentId ?? null;
+      }
+    }
+    if ([...completingTaskIds].some((id) => remainingOpenAncestors.has(id))) return err(appError('conflict', 'Task has open subtasks', { reason: 'open_subtasks' }));
     const plan = planCatalog(scope.value, rows, previous, command === 'update' && 'archived' in patch ? patch.archived ? 'archive' : 'unarchive' : command, deps);
     const result = await applyCatalog(plan, snapshot, deps, request, serialize);
     if (!isCatalogRetry(result)) return result;

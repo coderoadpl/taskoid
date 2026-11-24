@@ -404,3 +404,23 @@ describe('typed problem transport', () => {
     expect(await client.me()).toMatchObject({ ok: false, error: { code: 'internal', requestId: expect.any(String) } });
   });
 });
+
+it('decodes typed previews and forwards If-Match for all task mutations', async () => {
+  const task = taskToWire(taskFixture());
+  const preview = { dryRun: true, result: { task }, changes: [], warnings: [] };
+  const client = createApiClient({ baseUrl: '', fetchImpl: async (url, init) => {
+    expect(String(url)).toContain('?dryRun=true'); expect(new Headers(init?.headers).get('If-Match')).toBe('"1"');
+    return jsonResponse({ ok: true, data: preview });
+  } });
+  expect(await client.updateTask(task.id, { title: 'Preview' }, '"1"', undefined, true)).toMatchObject({ ok: true, value: preview });
+  for (const method of ['completeTask', 'cancelTask', 'reopenTask'] as const) expect(await client[method](task.id, {}, '"1"', undefined, true)).toMatchObject({ ok: true, value: preview });
+});
+
+it('decodes a stored legacy create replay without changing its saved body', async () => {
+  const { parentId, ...legacy } = taskToWire(taskFixture());
+  expect(parentId).toBeNull();
+  const body = JSON.stringify({ ok: true, data: { task: legacy } });
+  const client = createApiClient({ baseUrl: '', fetchImpl: async () => new Response(body, { headers: { 'content-type': 'application/json', 'Idempotent-Replayed': 'true' } }) });
+  expect(await client.addTask({ title: 'Legacy' })).toMatchObject({ ok: true, idempotentReplayed: true, value: { task: { parentId: null } } });
+  expect(body).not.toContain('parentId');
+});
