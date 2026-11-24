@@ -28,10 +28,9 @@ export const getTask = async (ctx: Ctx, idOrRef: string, deps: TaskDeps) => {
   if (!scope.ok) return scope;
   const id = taskIdInputSchema.safeParse(idOrRef);
   if (!id.success && !/^[a-zA-Z]{2,6}-[1-9][0-9]*$/.test(idOrRef)) return err(validation('Invalid task id or ref'));
-  const task = await deps.tasks.find(scope.value, id.success ? { id: id.data } : { ref: idOrRef.toUpperCase() });
-  if (!task) return err(appError('not_found', 'Task not found'));
-  const snapshot = await deps.catalog.snapshot(scope.value);
-  return ok({ task: taskToWire(task), labels: snapshot.labels.filter((l) => task.labelIds.includes(l.id) && l.deletedAt === null).map(labelToWire) });
+  const found = await deps.tasks.find(scope.value, id.success ? { id: id.data } : { ref: idOrRef.toUpperCase() });
+  if (!found) return err(appError('not_found', 'Task not found'));
+  return ok({ task: taskToWire(found.task), labels: found.labels.map(labelToWire) });
 };
 export const planTask = (ctx: Ctx, input: unknown, snapshot: CatalogSnapshot, reads: { id: string; auditId: string; at: string }): Result<ReturnType<typeof planCatalog>, AppError> => {
   const scope = authorizeTenant(ctx, 'task:write');
@@ -56,7 +55,7 @@ export const planTask = (ctx: Ctx, input: unknown, snapshot: CatalogSnapshot, re
   const at = reads.at;
   const value = taskSchema.parse({ ...domain, id: reads.id, tenantId: scope.value, workspaceId: snapshot.workspaceId,
     ref: `${project.key}-${snapshot.refNumbers[project.id] ?? 1}`, statusCategory: status.category,
-    rank: generateKeyBetween(snapshot.tasks.filter((t) => t.projectId === project.id && t.deletedAt === null).map((t) => t.rank).sort().at(-1) ?? null, null),
+    rank: generateKeyBetween(snapshot.lastTaskRanks[project.id] ?? null, null),
     createdBy: ctx.identity.userId, createdByActorId: actor.id, updatedByActorId: actor.id, createdAt: at, updatedAt: at, deletedAt: null,
     completedAt: status.category === 'completed' ? at : null, cancelledAt: status.category === 'cancelled' ? at : null, version: 1,
   });
@@ -69,7 +68,12 @@ export const addTask = async (ctx: Ctx, input: unknown, deps: TaskDeps, request:
   const parsed = taskCreateInputSchema.safeParse(input);
   if (!parsed.success) return err(validation('Invalid task', validationDetails(parsed.error)));
   for (let attempt = 0; attempt < 32; attempt++) {
-    const snapshot = await deps.catalog.snapshot(scope.value);
+    const snapshot = await deps.catalog.snapshot(scope.value, { taskCreate: {
+      projectId: parsed.data.projectId ? decodePublicId('prj', parsed.data.projectId) ?? undefined : undefined,
+      labelIds: parsed.data.labelIds.map((id) => decodePublicId('lbl', id) ?? ''),
+      assigneeActorId: parsed.data.assigneeActorId ? decodePublicId('act', parsed.data.assigneeActorId) : null,
+      externalRefs: parsed.data.externalRefs,
+    } });
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
@@ -78,7 +82,12 @@ export const addTask = async (ctx: Ctx, input: unknown, deps: TaskDeps, request:
     const existing = matches[0];
     if (existing) {
       const data = { task: taskToWire(existing) };
-      return request.dryRun ? ok({ dryRun: true as const, result: data, changes: [], warnings: [] }) : ok({ response: { ...serialize(data), status: 200 }, replayed: false });
+      if (request.dryRun) return ok({ dryRun: true as const, result: data, changes: [], warnings: [] });
+      const response = serialize(data);
+      if (request.idempotencyKey === null) return ok({ response, replayed: false });
+      const receipt = await deps.catalog.recordReceipt(scope.value, snapshot.revision, data.task.id, request, response);
+      if (isCatalogRetry(receipt)) continue;
+      return receipt;
     }
     const plan = planTask(ctx, parsed.data, snapshot, { id: deps.ids.nextId(), auditId: deps.ids.nextId(), at: deps.clock.nowIso() });
     if (!plan.ok) return plan;

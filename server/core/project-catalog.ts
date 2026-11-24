@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   labelSchema, taskSchema, appError, err, fieldChangeSchema, generateKeyBetween, ok, projectSchema, sectionSchema, statusSchema,
-  type AppError, type Result, type Project, type PageRequest,
+  type AppError, type Result, type Project, type PageRequest, type Label,
 } from '@taskoid/domain';
 import { labelToWire, taskToWire, projectToWire, sectionToWire, statusToWire } from '@taskoid/contract';
 import type { Clock, IdGenerator } from './ports.js';
@@ -17,19 +17,32 @@ const catalogRowSchema = z.discriminatedUnion('kind', [
 export type CatalogRow = z.infer<typeof catalogRowSchema>;
 export const catalogSnapshotSchema = z.object({
   workspaceId: z.uuid().nullable().default(null), actors: z.array(z.object({ id: z.uuid(), disabledAt: z.string().nullable() })).default([]),
+  lastTaskRanks: z.record(z.string(), z.string()).default({}), reservedTaskKeys: z.array(z.string()).default([]),
   tasks: z.array(taskSchema).default([]), labels: z.array(labelSchema).default([]), refNumbers: z.record(z.string(), z.number().int().positive()).default({}),
   revision: z.number().int().nonnegative(), projects: z.array(projectSchema), statuses: z.array(statusSchema), sections: z.array(sectionSchema),
 });
 export type CatalogSnapshot = z.infer<typeof catalogSnapshotSchema>;
 type CatalogChild = Extract<CatalogRow, { kind: 'status' | 'section' }>;
 interface CatalogChildPage { after: { rank: string; id: string } | null; limit: number; includeArchived: boolean }
+export interface CatalogSelection {
+  reservedTaskKeys?: boolean;
+  taskProjectId?: string;
+  taskStatusId?: string;
+  taskSectionId?: string;
+  taskLabelId?: string;
+  taskCreate?: { projectId?: string | undefined; labelIds: string[]; assigneeActorId: string | null; externalRefs: { source: string; id: string }[] };
+}
 export interface ProjectCatalog {
+  findLabel(tenantId: string, id: string): Promise<Label | null>;
+  listLabels(tenantId: string, page: PageRequest): Promise<Label[]>;
+  labelNameExists(tenantId: string, name: string, exceptId: string): Promise<boolean>;
+  recordReceipt(tenantId: string, revision: number, taskId: string, request: WriteRequest, response: StoredResponse): Promise<Result<AppliedWrite, AppError>>;
   findProject(tenantId: string, id: string): Promise<Project | null>;
   listProjects(tenantId: string, page: PageRequest & { includeArchived: boolean }): Promise<Project[]>;
   findChild(tenantId: string, kind: 'status' | 'section', id: string): Promise<CatalogChild | null>;
   listChildren(tenantId: string, kind: 'status' | 'section', projectId: string, page: CatalogChildPage): Promise<CatalogChild[]>;
   replay(tenantId: string, request: WriteRequest): Promise<Result<AppliedWrite | null, AppError>>;
-  snapshot(tenantId: string): Promise<CatalogSnapshot>;
+  snapshot(tenantId: string, selection?: CatalogSelection): Promise<CatalogSnapshot>;
   statusReferences(tenantId: string, statusId: string): Promise<number>;
   apply(plan: PlannedWrite<CatalogRow>, revision: number): Promise<Result<AppliedWrite, AppError>>;
 }

@@ -16,7 +16,7 @@ export const writeStatus = async (ctx: Ctx, command: 'create' | 'update' | 'dele
   const uuid = id === null ? deps.ids.nextId() : decodePublicId('sts', id);
   if (!uuid) return err(validation('Invalid status id'));
   for (let attempt = 0; attempt < 4; attempt++) {
-    const snapshot = await deps.catalog.snapshot(scope.value);
+    const snapshot = await deps.catalog.snapshot(scope.value, command === 'delete' ? { taskStatusId: uuid } : {});
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { appError, err } from '@taskoid/domain';
+import { taskCatalogFixture } from '../testing/task-catalog.js';
+import { addTask } from './tasks.js';
 import { catalogFixture } from '../testing/project-catalog.js';
 import { serializeTestWrite, writeRequest } from '../testing/write.js';
 import { writeProject } from './projects.js';
@@ -63,4 +65,25 @@ describe('sections', () => {
     const read = vi.spyOn(f.deps.catalog, 'snapshot');
     expect((await f.write('create', null, {})).ok).toBe(false); expect(read).not.toHaveBeenCalled();
   });
+});
+
+it('detaches section tasks in preview and commit, but never as an inactive actor', async () => {
+  const f = taskCatalogFixture();
+  await writeSection(f.ctx, 'create', null, { name: 'Section', projectId: f.publicId('prj', f.project.id) }, f.deps, writeRequest, serializeTestWrite);
+  const sectionId = f.publicId('sec', f.state.sections[0]?.id);
+  await addTask(f.ctx, { title: 'Attached', sectionId }, f.deps, writeRequest, serializeTestWrite);
+  const before = structuredClone(f.state);
+  expect(await writeSection(f.ctx, 'delete', sectionId, {}, f.deps, { ...writeRequest, dryRun: true }, serializeTestWrite)).toMatchObject({ ok: true, value: { dryRun: true, changes: expect.arrayContaining([expect.objectContaining({ entity: 'task', field: 'sectionId', after: null })]) } });
+  expect(f.state).toEqual(before);
+  const actor = f.ctx.identity.actor;
+  if (!actor) throw new Error('Missing actor');
+  for (const disabled of [null, { ...actor, disabledAt: f.deps.clock.nowIso() }, { ...actor, tenantId: 'foreign' }]) {
+    f.ctx.identity.actor = disabled;
+    expect(await writeSection(f.ctx, 'delete', sectionId, {}, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(f.state).toEqual(before);
+  }
+  f.ctx.identity.actor = actor;
+  expect(await writeSection(f.ctx, 'delete', sectionId, {}, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+  expect(f.state.tasks[0]).toMatchObject({ sectionId: null, version: 2, updatedByActorId: actor.id });
+  expect(f.writes.at(-1)?.audit.map((e) => e.action)).toEqual(['section.delete', 'task.update']);
 });

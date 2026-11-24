@@ -329,6 +329,7 @@ describe('buildApp routes', () => {
     })], next: null });
     const fixture = catalogFixture();
     fixture.ctx.identity.tenantId = acme.id;
+    if (fixture.ctx.identity.actor) fixture.ctx.identity.actor.tenantId = acme.id;
     fixture.state.actors = [{ id: '018f1234-5678-7000-8000-000000000001', disabledAt: null }];
     await writeProject(fixture.ctx, 'create', null, { key: 'BASE', name: 'Base' }, fixture.deps, writeRequest, serializeTestWrite);
     const projectId = fixture.publicId('prj', fixture.state.projects[0]?.id);
@@ -336,7 +337,7 @@ describe('buildApp routes', () => {
     const sectionId = fixture.publicId('sec', fixture.state.sections[0]?.id);
     const statusId = fixture.publicId('sts', fixture.state.statuses.find((s) => s.name === 'Review')?.id);
     const storedTask = taskFixture({ tenantId: acme.id });
-    deps.tasks.find = async () => storedTask;
+    deps.tasks.find = async () => ({ task: storedTask, labels: [] });
     if (name === 'tasksCreate') fixture.state.projects = fixture.state.projects.map((p) => ({ ...p, isInbox: true }));
     await writeLabel(fixture.ctx, 'create', null, { name: 'Base' }, fixture.deps, writeRequest, serializeTestWrite);
     const labelId = fixture.publicId('lbl', fixture.state.labels[0]?.id);

@@ -10528,6 +10528,7 @@
                   },
                   "externalRefs": {
                     "default": [],
+                    "maxItems": 100,
                     "type": "array",
                     "items": {
                       "type": "object",
@@ -10996,6 +10997,7 @@
                     },
                     "externalRefs": {
                       "default": [],
+                      "maxItems": 100,
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -11424,6 +11426,7 @@
                       },
                       "externalRefs": {
                         "default": [],
+                        "maxItems": 100,
                         "type": "array",
                         "items": {
                           "type": "object",
@@ -11831,6 +11834,7 @@
                           },
                           "externalRefs": {
                             "default": [],
+                            "maxItems": 100,
                             "type": "array",
                             "items": {
                               "type": "object",

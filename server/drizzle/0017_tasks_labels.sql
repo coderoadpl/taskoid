@@ -73,7 +73,8 @@ WITH ordered AS (
  JOIN statuses s ON s.project_id=p.id AND s.is_default AND s.deleted_at IS NULL AND s.archived_at IS NULL
  JOIN actors a ON a.tenant_id=t.tenant_id AND a.user_id=t.created_by AND a.kind='human'
 ) UPDATE tasks t SET workspace_id=o.public_id, project_id=o.project, status_id=o.status, status_category=o.category,
- ref='INB-'||o.n, rank='V'||lpad(o.n::text,20,'0')||'V', created_by_actor_id=o.actor,updated_by_actor_id=o.actor,updated_at=t.created_at
+ ref='INB-'||o.n, rank='V'||lpad(o.n::text,20,'0')||'V', created_by_actor_id=o.actor,updated_by_actor_id=o.actor,updated_at=t.created_at,
+ completed_at=CASE WHEN o.category='completed' THEN t.created_at END, cancelled_at=CASE WHEN o.category='cancelled' THEN t.created_at END
 FROM ordered o WHERE t.id=o.id;
 --> statement-breakpoint
 UPDATE projects p SET next_ref_number = (SELECT count(*)+1 FROM tasks t WHERE t.project_id=p.id) WHERE is_inbox;
@@ -82,6 +83,7 @@ CREATE FUNCTION taskoid_legacy_task_defaults() RETURNS trigger LANGUAGE plpgsql 
 DECLARE p projects%ROWTYPE; s statuses%ROWTYPE; actor uuid;
 BEGIN
  IF NEW.project_id IS NULL THEN
+  UPDATE tenants SET catalog_version=catalog_version+1 WHERE id=NEW.tenant_id;
   SELECT * INTO p FROM projects WHERE tenant_id=NEW.tenant_id AND is_inbox AND deleted_at IS NULL FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'Task workspace needs an Inbox'; END IF;
   UPDATE projects SET next_ref_number=next_ref_number+1 WHERE id=p.id;
@@ -92,6 +94,8 @@ BEGIN
   NEW.project_id:=p.id; NEW.status_id:=s.id; NEW.status_category:=s.category; NEW.ref:=p.key||'-'||p.next_ref_number;
   NEW.rank:=COALESCE((SELECT max(rank) FROM tasks WHERE project_id=p.id AND deleted_at IS NULL),'V')||'V';
   NEW.created_by_actor_id:=actor; NEW.updated_by_actor_id:=actor; NEW.updated_at:=NEW.created_at;
+  NEW.completed_at:=CASE WHEN s.category='completed' THEN NEW.created_at END;
+  NEW.cancelled_at:=CASE WHEN s.category='cancelled' THEN NEW.created_at END;
  END IF;
  RETURN NEW;
 END; $$;
@@ -135,8 +139,9 @@ CREATE UNIQUE INDEX tasks_live_ref_uidx ON tasks(tenant_id,ref) WHERE deleted_at
 CREATE UNIQUE INDEX tasks_live_rank_uidx ON tasks(project_id,rank) WHERE deleted_at IS NULL;
 --> statement-breakpoint
 CREATE TABLE task_external_refs (
+ id uuid PRIMARY KEY DEFAULT taskoid_uuid_v7(),
  tenant_id text NOT NULL CONSTRAINT task_external_refs_tenant_id_tenants_id_fk REFERENCES tenants(id) ON DELETE CASCADE, source text NOT NULL, external_id text NOT NULL,
- task_id uuid NOT NULL CONSTRAINT task_external_refs_task_id_tasks_id_fk REFERENCES tasks(id) ON DELETE CASCADE, PRIMARY KEY(tenant_id,source,external_id)
+ task_id uuid NOT NULL CONSTRAINT task_external_refs_task_id_tasks_id_fk REFERENCES tasks(id) ON DELETE CASCADE, CONSTRAINT task_external_refs_tenant_source_id_key UNIQUE(tenant_id,source,external_id)
 );
 --> statement-breakpoint
 ALTER TABLE tasks ADD CONSTRAINT tasks_fields_check CHECK (length(title) BETWEEN 1 AND 500 AND octet_length(description)<=32768 AND priority BETWEEN 1 AND 4 AND jsonb_array_length(label_ids)<=100 AND (duration_minutes IS NULL OR duration_minutes BETWEEN 1 AND 100000) AND version>0 AND rank ~ '^[0-9A-Za-z]*[1-9A-Za-z]$');

@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, check, customType, doublePrecision, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, check, customType, doublePrecision, foreignKey, index, integer, jsonb, pgTable, unique, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { tenants } from './app-schema.js';
 import { projects } from './workspace-schema.js';
 
@@ -52,6 +52,7 @@ export const tasks = pgTable(
 
 
 export const taskExternalRefs = pgTable('task_external_refs', {
+  id: uuid('id').primaryKey().default(sql`taskoid_uuid_v7()`),
   tenantId: text('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
   source: text('source').notNull(), externalId: text('external_id').notNull(), taskId: uuid('task_id').notNull().references(() => tasks.id, { onDelete: 'cascade' }),
-}, (t) => [primaryKey({ name: 'task_external_refs_pkey', columns: [t.tenantId, t.source, t.externalId] })]);
+}, (t) => [unique('task_external_refs_tenant_source_id_key').on(t.tenantId, t.source, t.externalId)]);

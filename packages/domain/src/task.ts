@@ -22,7 +22,7 @@ export const newTaskSchema = z.object({
 }).strict();
 export const taskSchema = newTaskSchema.omit({ allowTerminal: true }).extend({
   due: dateSpecOutputSchema.nullable().default(null), deadline: dateSpecOutputSchema.nullable().default(null), start: dateSpecOutputSchema.nullable().default(null),
-  externalRefs: z.array(externalRefSchema.strip()).default([]),
+  externalRefs: z.array(externalRefSchema.strip()).max(100).refine((refs) => new Set(refs.map((r) => JSON.stringify([r.source, r.id]))).size === refs.length, 'Duplicate external refs').default([]),
   id: z.uuid(), tenantId: z.string(), workspaceId: z.uuid(), ref: z.string().regex(/^[A-Z]{2,6}-[1-9][0-9]*$/),
   projectId: z.uuid(), statusId: z.uuid(), statusCategory: statusCategorySchema, rank: rankSchema,
   createdBy: z.string(), createdByActorId: z.uuid(), updatedByActorId: z.uuid(),

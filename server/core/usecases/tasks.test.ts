@@ -86,6 +86,12 @@ describe('tasks plan/apply', () => {
     const other = f.state.projects.find((p) => p.key === 'OTHER');
     const statusId = f.publicId('sts', f.state.statuses.find((s) => s.projectId === other?.id)?.id);
     expect(await create(f, { title: 'Wrong status', statusId })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    await writeSection(f.ctx, 'create', null, { name: 'Other section', projectId: f.publicId('prj', other?.id) }, f.deps, writeRequest, serializeTestWrite);
+    const before = structuredClone(f.writes);
+    const sectionId = f.publicId('sec', f.state.sections[0]?.id);
+    expect(await create(f, { title: 'Wrong section', sectionId, statusId: f.publicId('sts', f.state.statuses.find((s) => s.projectId === f.project.id && s.isDefault)?.id) })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(f.state.tasks).toEqual([]);
+    expect(f.writes).toEqual(before);
   });
   it('keeps refs aligned with a project key change and reserves keys held by live tasks', async () => {
     const f = taskCatalogFixture();
@@ -156,4 +162,19 @@ it.each(['\u0000', '\ud800'])('rejects invalid URL Unicode before any port for b
     expect(snapshot).not.toHaveBeenCalled();
     expect(apply).not.toHaveBeenCalled();
   }
+});
+
+it('stores only a receipt for an existing external ref and preserves serializer ownership', async () => {
+  const f = taskCatalogFixture();
+  const input = { title: 'External', externalRefs: [{ source: 'test', id: 'one' }] };
+  await create(f, input);
+  const request = { ...writeRequest, idempotencyKey: 'receipt' };
+  const record = vi.spyOn(f.deps.catalog, 'recordReceipt').mockResolvedValueOnce(err(appError('conflict', 'Changed', { reason: 'workspace_changed' })));
+  const response = { status: 202, headers: { test: 'header' }, body: 'exact bytes' };
+  expect(await addTask(f.ctx, input, f.deps, request, () => response)).toEqual({ ok: true, value: { response, replayed: false } });
+  expect(record).toHaveBeenCalledTimes(2);
+  expect(await addTask(f.ctx, input, f.deps, request, serializeTestWrite)).toEqual({ ok: true, value: { response, replayed: true } });
+  expect(await addTask(f.ctx, input, f.deps, { ...request, requestHash: 'different' }, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'idempotency_key_reused' } });
+  expect(f.writes).toHaveLength(1);
+  expect(f.state.tasks[0]?.version).toBe(1);
 });

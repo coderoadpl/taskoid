@@ -14,8 +14,8 @@ export const taskWrites = (plan: PlannedWrite<CatalogRow>) => sql`
  ON CONFLICT(id) DO UPDATE SET title=EXCLUDED.title, workspace_id=EXCLUDED.workspace_id, project_id=EXCLUDED.project_id, status_id=EXCLUDED.status_id, status_category=EXCLUDED.status_category, section_id=EXCLUDED.section_id, ref=EXCLUDED.ref, description=EXCLUDED.description, priority=EXCLUDED.priority, label_ids=EXCLUDED.label_ids, due=EXCLUDED.due, deadline=EXCLUDED.deadline, start=EXCLUDED.start, duration_minutes=EXCLUDED.duration_minutes, estimate=EXCLUDED.estimate, blocked=EXCLUDED.blocked, blocked_reason=EXCLUDED.blocked_reason, assignee_actor_id=EXCLUDED.assignee_actor_id, external_refs=EXCLUDED.external_refs, rank=EXCLUDED.rank, updated_by_actor_id=EXCLUDED.updated_by_actor_id, updated_at=EXCLUDED.updated_at, deleted_at=EXCLUDED.deleted_at, completed_at=EXCLUDED.completed_at, cancelled_at=EXCLUDED.cancelled_at, version=EXCLUDED.version
  WHERE tasks.tenant_id=EXCLUDED.tenant_id RETURNING id
  ), external_refs AS (
- INSERT INTO task_external_refs(tenant_id,source,external_id,task_id)
- SELECT ${plan.tenantId}, e->>'source',e->>'id',(t->>'id')::uuid FROM jsonb_array_elements(${JSON.stringify(plan.rows.filter((r) => r.kind === 'task').map((r) => r.value))}::jsonb) t,
+ INSERT INTO task_external_refs(id,tenant_id,source,external_id,task_id)
+ SELECT taskoid_uuid_v7(),${plan.tenantId}, e->>'source',e->>'id',(t->>'id')::uuid FROM jsonb_array_elements(${JSON.stringify(plan.rows.filter((r) => r.kind === 'task').map((r) => r.value))}::jsonb) t,
  jsonb_array_elements(t->'externalRefs') e, eligible
  ON CONFLICT(tenant_id,source,external_id) DO UPDATE SET task_id=EXCLUDED.task_id WHERE task_external_refs.task_id=EXCLUDED.task_id RETURNING task_id
  ), ref_counter AS (

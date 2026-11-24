@@ -1,7 +1,7 @@
 import { catalogSnapshotSchema } from '../project-catalog.js';
-import { appError, encodePublicId, err, ok, type Identity } from '@taskoid/domain';
+import { appError, encodePublicId, err, ok, type AppError, type Result, type Identity } from '@taskoid/domain';
 import type { CatalogDeps, CatalogRow, CatalogSnapshot, ProjectCatalog } from '../project-catalog.js';
-import type { PlannedWrite } from '../write.js';
+import type { AppliedWrite, StoredResponse, WriteRequest, PlannedWrite } from '../write.js';
 
 export const catalogFixture = () => {
   let counter = 0;
@@ -13,7 +13,25 @@ export const catalogFixture = () => {
   const liveProjects = (tenantId: string) => state.projects.filter((p) => p.tenantId === tenantId && p.deletedAt === null);
   const children = (tenantId: string, kind: 'status' | 'section') => (kind === 'status' ? state.statuses.map((value) => ({ kind, value })) : state.sections.map((value) => ({ kind, value })))
     .filter((row) => row.value.tenantId === tenantId && row.value.deletedAt === null && liveProjects(tenantId).some((p) => p.id === row.value.projectId));
+  const receipts: { tenantId: string; request: WriteRequest; response: StoredResponse }[] = [];
+  const receipt = (tenantId: string, request: WriteRequest): Result<AppliedWrite | null, AppError> => {
+    const write = !request.dryRun && request.idempotencyKey !== null ? [...writes, ...receipts].find((w) => w.tenantId === tenantId && w.request.idempotencyKey === request.idempotencyKey && w.request.principal === request.principal) : undefined;
+    return write ? write.request.requestHash === request.requestHash ? ok({ response: write.response, replayed: true }) : err(appError('idempotency_key_reused', 'Reused key')) : ok(null);
+  };
   const catalog: ProjectCatalog = {
+    findLabel: async (tenantId, id) => state.labels.find((l) => l.tenantId === tenantId && l.id === id && l.deletedAt === null) ?? null,
+    listLabels: async (tenantId, page) => state.labels.filter((l) => l.tenantId === tenantId && l.deletedAt === null)
+      .filter((l) => page.after === null || l.createdAt > page.after.createdAt || (l.createdAt === page.after.createdAt && l.id > page.after.id))
+      .sort((a, b) => a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1).slice(0, page.limit + 1),
+    labelNameExists: async (tenantId, name, exceptId) => state.labels.some((l) => l.tenantId === tenantId && l.deletedAt === null && l.id !== exceptId && l.name.toLowerCase() === name.toLowerCase()),
+    recordReceipt: async (tenantId, revision, _taskId, request, response) => {
+      const replay = receipt(tenantId, request);
+      if (!replay.ok) return replay;
+      if (replay.value) return ok(replay.value);
+      if (revision !== state.revision) return err(appError('conflict', 'Stale catalog', { reason: 'workspace_changed' }));
+      receipts.push({ tenantId, request, response });
+      return ok({ response, replayed: false });
+    },
     findProject: async (tenantId, id) => liveProjects(tenantId).find((p) => p.id === id) ?? null,
     listProjects: async (tenantId, page) => liveProjects(tenantId)
       .filter((p) => page.includeArchived || p.archivedAt === null)
@@ -25,10 +43,7 @@ export const catalogFixture = () => {
       .filter(({ value }) => page.after === null || value.rank > page.after.rank || (value.rank === page.after.rank && value.id > page.after.id))
       .sort((a, b) => a.value.rank < b.value.rank ? -1 : a.value.rank > b.value.rank ? 1 : a.value.id < b.value.id ? -1 : 1).slice(0, page.limit + 1),
     snapshot: async (tenantId) => structuredClone({ ...state, projects: state.projects.filter((p) => p.tenantId === tenantId), statuses: state.statuses.filter((p) => p.tenantId === tenantId), sections: state.sections.filter((p) => p.tenantId === tenantId) }),
-    replay: async (tenantId, request) => {
-      const write = !request.dryRun && request.idempotencyKey !== null ? writes.find((w) => w.tenantId === tenantId && w.request.idempotencyKey === request.idempotencyKey && w.request.principal === request.principal) : undefined;
-      return write ? write.request.requestHash === request.requestHash ? ok({ response: write.response, replayed: true }) : err(appError('idempotency_key_reused', 'Reused key')) : ok(null);
-    },
+    replay: async (tenantId, request) => receipt(tenantId, request),
     statusReferences: async (tenantId, statusId) => state.tasks.filter((t) => t.tenantId === tenantId && t.statusId === statusId && t.deletedAt === null).length,
     apply: async (plan, revision) => {
       if (revision !== state.revision) return err(appError('conflict', 'Stale catalog', { reason: 'workspace_changed' }));
@@ -39,6 +54,11 @@ export const catalogFixture = () => {
         if (row.kind === 'status') state.statuses = [...state.statuses.filter((p) => p.id !== row.value.id), ...(row.operation === 'delete' ? [] : [row.value])];
         if (row.kind === 'section') state.sections = [...state.sections.filter((p) => p.id !== row.value.id), ...(row.operation === 'delete' ? [] : [row.value])];
       }
+      state.lastTaskRanks = Object.fromEntries(state.projects.flatMap((p) => {
+        const rank = state.tasks.filter((t) => t.projectId === p.id && t.deletedAt === null).map((t) => t.rank).sort().at(-1);
+        return rank ? [[p.id, rank]] : [];
+      }));
+      state.reservedTaskKeys = [...new Set(state.tasks.filter((t) => t.deletedAt === null).map((t) => t.ref.split('-')[0] ?? ''))];
       state.revision++;
       writes.push(plan);
       return ok({ response: plan.response, replayed: false });

@@ -91,3 +91,20 @@ it('replaces the default status and retains only actual field-level task changes
   expect(changes?.map((c) => c.field)).not.toContain('labelIds');
   expect(changes?.map((c) => c.field)).not.toContain('externalRefs');
 });
+
+it.each(['create', 'update', 'delete'] as const)('rejects disabled or foreign actors for label %s, including previews', async (command) => {
+  const f = taskCatalogFixture();
+  await create(f);
+  const id = f.publicId('lbl', f.state.labels[0]?.id);
+  await addTask(f.ctx, { title: 'Attached', labelIds: [id] }, f.deps, writeRequest, serializeTestWrite);
+  const before = structuredClone({ state: f.state, writes: f.writes });
+  const actor = f.ctx.identity.actor;
+  if (!actor) throw new Error('Missing actor');
+  const snapshot = vi.spyOn(f.deps.catalog, 'snapshot');
+  for (const patch of [{ disabledAt: f.deps.clock.nowIso() }, { tenantId: 'other' }]) for (const dryRun of [true, false]) {
+    const ctx = { ...f.ctx, identity: { ...f.ctx.identity, actor: { ...actor, ...patch } } };
+    expect(await writeLabel(ctx, command, command === 'create' ? null : id, command === 'delete' ? {} : { name: 'Changed' }, f.deps, { ...writeRequest, dryRun }, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+  }
+  expect(snapshot).not.toHaveBeenCalled();
+  expect({ state: f.state, writes: f.writes }).toEqual(before);
+});

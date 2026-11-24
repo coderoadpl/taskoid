@@ -2510,6 +2510,13 @@
       "name": "task_external_refs",
       "schema": "",
       "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "taskoid_uuid_v7()"
+        },
         "tenant_id": {
           "name": "tenant_id",
           "type": "text",
@@ -2564,9 +2571,11 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {
-        "task_external_refs_pkey": {
-          "name": "task_external_refs_pkey",
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "task_external_refs_tenant_source_id_key": {
+          "name": "task_external_refs_tenant_source_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "source",
@@ -2574,7 +2583,6 @@
           ]
         }
       },
-      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false

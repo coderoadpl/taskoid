@@ -39,7 +39,7 @@ export const writeProject = async (ctx: Ctx, command: 'create' | 'update' | 'del
   const uuid = id === null ? deps.ids.nextId() : decodePublicId('prj', id);
   if (!uuid) return err(validation('Invalid project id'));
   for (let attempt = 0; attempt < 4; attempt++) {
-    const snapshot = await deps.catalog.snapshot(scope.value);
+    const snapshot = await deps.catalog.snapshot(scope.value, { reservedTaskKeys: true, ...(command === 'update' && 'key' in patch ? { taskProjectId: uuid } : {}) });
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
@@ -55,7 +55,7 @@ export const writeProject = async (ctx: Ctx, command: 'create' | 'update' | 'del
     });
     const tree = validateProjectTree([...snapshot.projects.filter((p) => p.id !== uuid), value]);
     if (!tree.ok) return tree;
-    if (snapshot.tasks.some((task) => task.deletedAt === null && task.projectId !== uuid && task.ref.startsWith(value.key + '-'))) return err(appError('conflict', 'Project key is still used by live task refs'));
+    if (value.key !== before?.key && snapshot.reservedTaskKeys.includes(value.key)) return err(appError('conflict', 'Project key is still used by live task refs'));
     const rows: CatalogRow[] = [{ kind: 'project', value }];
     const previous: CatalogRow[] = before ? [{ kind: 'project', value: before }] : [];
     if (before && value.key !== before.key) for (const task of snapshot.tasks.filter((t) => t.projectId === uuid && t.deletedAt === null)) {

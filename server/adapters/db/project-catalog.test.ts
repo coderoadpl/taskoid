@@ -71,3 +71,39 @@ describe('catalog driver boundary', () => {
     }
   });
 });
+
+it('maps precisely the live label-name unique constraint to conflict', async () => {
+  const { plan } = await setup();
+  vi.spyOn(db, 'execute').mockRejectedValue({ cause: { code: '23505', constraint: 'labels_live_name_uidx' } });
+  expect(await repository.apply(plan, 0)).toMatchObject({ ok: false, error: { code: 'conflict', message: 'Label name is already in use' } });
+});
+it('uses an empty domain plan for receipt-only writes with a revision fence and resulting ID', async () => {
+  const { plan } = await setup();
+  const execute = vi.spyOn(db, 'execute').mockResolvedValue(result([{ outcome: 'applied', response: plan.response }]));
+  expect(await repository.recordReceipt('tenant', 3, 'tsk-existing', { ...writeRequest, idempotencyKey: 'receipt' }, plan.response)).toMatchObject({ ok: true, value: { replayed: false } });
+  expect(execute).toHaveBeenCalledTimes(1);
+  const statement = execute.mock.calls[0]?.[0];
+  if (!statement || typeof statement === 'string') throw new Error('Missing SQL');
+  const query = new PgDialect().sqlToQuery(statement.getSQL());
+  expect(query.sql).toContain('FOR UPDATE');
+  expect(query.sql).not.toContain('INSERT INTO tasks');
+  expect(query.params).toContain(JSON.stringify(['tsk-existing']));
+  expect(query.sql).toContain('FROM eligible WHERE');
+});
+it.each([
+  {}, { taskProjectId: 'project' }, { taskStatusId: 'status' }, { taskSectionId: 'section' }, { taskLabelId: 'label' },
+  { taskCreate: { projectId: 'project', labelIds: ['label'], assigneeActorId: 'actor', externalRefs: [{ source: 'source', id: 'external' }] } },
+  { taskCreate: { labelIds: [], assigneeActorId: null, externalRefs: [] } }, { reservedTaskKeys: true },
+])('binds scoped snapshot reads into one statement: %j', async (selection) => {
+  const execute = vi.spyOn(db, 'execute').mockResolvedValue(result([]));
+  await repository.snapshot('tenant', selection);
+  expect(execute).toHaveBeenCalledTimes(1);
+  const statement = execute.mock.calls[0]?.[0];
+  if (!statement || typeof statement === 'string') throw new Error('Missing SQL');
+  const query = new PgDialect().sqlToQuery(statement.getSQL());
+  expect(query.params).toContain('tenant');
+  expect(query.sql).toContain('catalog_version AS revision');
+  if (!('taskProjectId' in selection || 'taskStatusId' in selection || 'taskSectionId' in selection || 'taskLabelId' in selection) && !('taskCreate' in selection && selection.taskCreate.externalRefs.length)) {
+    expect(query.sql).toContain('AND deleted_at IS NULL AND false');
+  }
+});

@@ -30,7 +30,7 @@ describe('task public wire identifiers', () => {
   });
 });
 
-const frozenV1Task = z.object({ id: z.string().regex(/^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/), tenantId: z.string(), title: z.string(), createdBy: z.string(), createdAt: z.iso.datetime() });
+const frozenV1Task = z.object({ id: z.string().regex(/^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/), tenantId: z.string(), title: z.string().min(1).max(500), createdBy: z.string(), createdAt: z.string().datetime() });
 it('preserves the frozen v1 task fields beside actor and workspace identifiers', () => {
   expect(frozenV1Task.parse(taskToWire(task))).toMatchObject({ tenantId: 't1', createdBy: 'u1' });
 });
@@ -47,6 +47,6 @@ it.each(['\u0000', '\ud800'])('rejects PostgreSQL-incompatible URL text %j', (te
 });
 it.each([['title', 500], ['blockedReason', 280]])('counts %s by Unicode code point', (field, limit) => {
   if (typeof limit !== 'number') throw new Error('Invalid test limit');
-  expect(taskCreateInputSchema.safeParse({ title: 'Task', [field]: '😀'.repeat(limit) }).success).toBe(true);
+  expect(taskCreateInputSchema.safeParse({ title: 'Task', [field]: field === 'title' ? '  ' + '😀'.repeat(limit) + '  ' : '😀'.repeat(limit) }).success).toBe(true);
   expect(taskCreateInputSchema.safeParse({ title: 'Task', [field]: '😀'.repeat(limit + 1) }).success).toBe(false);
 });
