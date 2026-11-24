@@ -23,10 +23,6 @@ concurrency:
   group: dr-acceptance-${{ github.ref }}
   cancel-in-progress: true
 
-# PRD §12.6 / US-022: back up a seeded self-host compose stack with the real
-# backup service, destroy the stack and its volumes, restore into a fresh stack
-# with restore.sh and prove it with the CLI. The drill clock (NFR-9, < 30 min)
-# runs from the destroy to a green smoke.
 jobs:
   dr-acceptance:
     if: github.repository == 'coderoadpl/taskoid'
@@ -47,8 +43,6 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
 
-      # A throwaway key generated on the runner: it never leaves RUNNER_TEMP,
-      # never reaches a log and is shredded at teardown.
       - name: Write .env and a throwaway backup key
         run: |
           umask 077
