@@ -3,7 +3,7 @@ import { type z } from 'zod';
 
 import {
   API_ROUTES,
-  type TasksFilter, type TaskCreateInput, type TaskUpdateInput, type TaskIntentInput, labelWriteOutputSchema, labelWireSchema, labelsListOutputSchema,
+  type TasksFilter, type TrashQuery, type TaskBulkRequest, type TaskCreateInput, type TaskUpdateInput, type TaskIntentInput, labelWriteOutputSchema, labelWireSchema, labelsListOutputSchema,
   currentMeSchema, workspaceWireSchema, workspaceWriteOutputSchema,
   auditPageSchema,
   openApiDocumentSchema,
@@ -180,6 +180,7 @@ export const createApiClient = (options: ApiClientOptions) => ({
   projectCreate: (input: z.input<typeof projectCreateInputSchema>, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.projectCreate.method, API_ROUTES.projectCreate.path + (dryRun ? '?dryRun=true' : ''), API_ROUTES.projectCreate.contract.output, input, signal),
   projectUpdate: (id: string, input: z.input<typeof projectUpdateInputSchema>, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.projectUpdate.method, API_ROUTES.projectUpdate.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.projectUpdate.contract.output, input, signal),
   projectDelete: (id: string, input: z.input<typeof emptyProjectInputSchema> = {}, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.projectDelete.method, API_ROUTES.projectDelete.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.projectDelete.contract.output, input, signal),
+  projectRestore: (id: string, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.projectRestore.method, API_ROUTES.projectRestore.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.projectRestore.contract.output, {}, signal),
   projectArchive: (id: string, input: z.input<typeof emptyProjectInputSchema> = {}, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.projectArchive.method, API_ROUTES.projectArchive.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.projectArchive.contract.output, input, signal),
   projectUnarchive: (id: string, input: z.input<typeof emptyProjectInputSchema> = {}, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.projectUnarchive.method, API_ROUTES.projectUnarchive.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.projectUnarchive.contract.output, input, signal),
   statuses: (query: z.input<typeof projectChildrenQuerySchema>, signal?: AbortSignal) => request(options, API_ROUTES.statuses.method, API_ROUTES.statuses.path + catalogQueryString(query), API_ROUTES.statuses.contract.output, undefined, signal),
@@ -234,6 +235,12 @@ export const createApiClient = (options: ApiClientOptions) => ({
   getLabel: (id: string, signal?: AbortSignal) => request(options, API_ROUTES.labelGet.method, API_ROUTES.labelGet.path.replace(':id', encodeURIComponent(id)), labelWireSchema, undefined, signal),
   addLabel: (input: NewLabel, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.labelCreate.method, API_ROUTES.labelCreate.path + (dryRun ? '?dryRun=true' : ''), labelWriteOutputSchema, input, signal),
   updateLabel: (id: string, input: { name?: string | undefined; color?: string | undefined }, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.labelUpdate.method, API_ROUTES.labelUpdate.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), labelWriteOutputSchema, input, signal),
+  restoreLabel: (id: string, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.labelRestore.method, API_ROUTES.labelRestore.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.labelRestore.contract.output, {}, signal),
+  deleteTask: (id: string, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request({ ...options, headers: () => ({ ...options.headers?.(), ...(ifMatch === undefined ? {} : { 'If-Match': ifMatch }) }) }, API_ROUTES.taskDelete.method, API_ROUTES.taskDelete.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.taskDelete.contract.output, {}, signal),
+  restoreTask: (id: string, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request({ ...options, headers: () => ({ ...options.headers?.(), ...(ifMatch === undefined ? {} : { 'If-Match': ifMatch }) }) }, API_ROUTES.taskRestore.method, API_ROUTES.taskRestore.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.taskRestore.contract.output, {}, signal),
+  bulkTasks: (input: TaskBulkRequest, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.tasksBulk.method, API_ROUTES.tasksBulk.path + (dryRun ? '?dryRun=true' : ''), API_ROUTES.tasksBulk.contract.output, input, signal),
+  listTrash: (query: TrashQuery = {}, signal?: AbortSignal) => request(options, API_ROUTES.trash.method, API_ROUTES.trash.path + catalogQueryString(query), API_ROUTES.trash.contract.output, undefined, signal),
+  revertAudit: (id: string, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.auditRevert.method, API_ROUTES.auditRevert.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.auditRevert.contract.output, {}, signal),
   deleteLabel: (id: string, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.labelDelete.method, API_ROUTES.labelDelete.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), labelWriteOutputSchema, {}, signal),
   listTasks: (query: TasksFilter = {}, signal?: AbortSignal) =>
     request(

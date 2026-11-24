@@ -6,10 +6,45 @@ import type { Actor, Label, Inbox, Status, Workspace, WorkspaceUpdate, BoardId, 
  */
 
 import type { AppliedWrite, PlannedWrite } from './write.js';
+import type { JobRequest } from './jobs.js';
 import type { AppError, AuditEvent, Result } from '@taskoid/domain';
 
 export interface AuditRepository {
   list(tenantId: string, after: string, limit: number): Promise<AuditEvent[]>;
+  find(tenantId: string, id: string): Promise<AuditEvent | null>;
+  latestFor(tenantId: string, entityId: string): Promise<string | null>;
+}
+
+export interface TrashItem {
+  entityType: 'task' | 'project' | 'label';
+  id: string;
+  name: string;
+  ref: string | null;
+  projectId: string | null;
+  deletedAt: string;
+  deletedByActorId: string | null;
+  version: number;
+}
+
+export interface TrashRepository {
+  list(tenantId: string, page: { after: { deletedAt: string; id: string } | null; limit: number; entityType: TrashItem['entityType'] | undefined }): Promise<TrashItem[]>;
+}
+
+/**
+ * A use-case that must enqueue together with a domain change puts the job on its
+ * ChangeSet instead of calling this port, so the outbox row commits in the same
+ * statement as the change (ADR-0011). Delivery is at-least-once: a job whose lease
+ * expires mid-run is claimed again while the first run may still be going, so every
+ * handler must be idempotent.
+ */
+export interface JobsPort {
+  enqueue(job: JobRequest): Promise<void>;
+  schedule(job: JobRequest & { runAt: string }): Promise<void>;
+}
+
+export interface MaintenancePort {
+  purgeTrash(cutoffIso: string): Promise<{ tasks: number; projects: number; labels: number }>;
+  purgeIdempotencyRecords(): Promise<void>;
 }
 
 export interface TaskRepository {

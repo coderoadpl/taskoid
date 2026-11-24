@@ -1,6 +1,7 @@
 export const compilerProbes = [
   'config-regression/openapi-drift.test.ts',
   'config-regression/gates.test.ts',
+  'config-regression/jobs-boundary.test.ts',
   'config-regression/island-core.test.ts',
   'config-regression/license-boundary.test.ts',
   'config-regression/package-dependencies.test.ts',

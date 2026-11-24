@@ -1,0 +1,264 @@
+import {
+  appError, decodePublicId, encodePublicId, err, generateKeyBetween, isTerminalCategory, labelSchema, ok, projectSchema, sectionSchema, statusSchema, taskSchema,
+  validateProjectTree, validateStatusSet, validation, validationDetails,
+  type AppError, type AuditEvent, type FieldChange, type PublicIdPrefix, type Result, type Task,
+} from '@taskoid/domain';
+import { auditRevertOutputSchema, emptyProjectInputSchema, REVERTIBLE_ENTITY_TYPES, type AuditRevertOutput } from '@taskoid/contract';
+import { z } from 'zod';
+import { authorizeTenant } from '../authorize.js';
+import type { Ctx } from '../context.js';
+import type { JobRequest } from '../jobs.js';
+import type { AuditRepository } from '../ports.js';
+import { catalogWire, isCatalogRetry, planCatalog, taskCascadeSchema, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
+import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
+import { planTaskDelete, planTaskRestore } from './task-trash.js';
+import { advanceSnapshot } from './task-bulk.js';
+import { chooseStatus, liveActor } from './task-update.js';
+import { taskDescendants, validateTaskTree } from './task-tree.js';
+
+const REVERT_WINDOW_DAYS = 7;
+type RevertKind = (typeof REVERTIBLE_ENTITY_TYPES)[number];
+const KIND_PREFIX: Record<RevertKind, PublicIdPrefix> = { task: 'tsk', project: 'prj', label: 'lbl', status: 'sts', section: 'sec' };
+const FIELD_PREFIX: Record<string, PublicIdPrefix> = {
+  projectId: 'prj', statusId: 'sts', sectionId: 'sec', workspaceId: 'wsp', assigneeActorId: 'act', createdByActorId: 'act', updatedByActorId: 'act',
+};
+const BOOKKEEPING = new Set(['id', 'tenantId', 'version', 'updatedAt', 'updatedByActorId']);
+const LIFECYCLE_FIELDS = new Set(['deletedAt', 'createdAt']);
+
+interface RevertPlan { rows: CatalogRow[]; before: CatalogRow[]; jobs: JobRequest[] }
+type Revert = Result<RevertPlan, AppError>;
+
+const stale = (message: string) => err(appError('conflict', message, { reason: 'stale_revert' }));
+const unsupported = (message: string) => err(appError('conflict', message, { reason: 'revert_unsupported' }));
+
+const decodeField = (kind: RevertKind, field: string, value: FieldChange['before']): unknown => {
+  if (value === null) return null;
+  if (field === 'id') return decodePublicId(KIND_PREFIX[kind], value);
+  if (field === 'parentId') return decodePublicId(kind === 'project' ? 'prj' : 'tsk', value);
+  if (field === 'labelIds' && Array.isArray(value)) return value.map((id) => decodePublicId('lbl', id));
+  const prefix = FIELD_PREFIX[field];
+  return prefix ? decodePublicId(prefix, value) : value;
+};
+const overlay = (kind: RevertKind, current: object, changes: readonly FieldChange[]) => {
+  const next: Record<string, unknown> = { ...current };
+  for (const change of changes) if (!BOOKKEEPING.has(change.field) && change.field !== 'deletedAt') next[change.field] = decodeField(kind, change.field, change.before);
+  return next;
+};
+const single = (rows: CatalogRow[], before: CatalogRow[]): Revert => ok({ rows, before, jobs: [] });
+const fromTaskPlan = (planned: Result<{ rows: CatalogRow[]; before: CatalogRow[]; jobs: JobRequest[] }, AppError>): Revert => {
+  if (planned.ok) return ok(planned.value);
+  return planned.error.code === 'conflict' || planned.error.code === 'not_found' ? stale(planned.error.message) : planned;
+};
+
+interface RevertInput { ctx: Ctx; event: AuditEvent; entityId: string; snapshot: CatalogSnapshot; at: string; actorId: string; deletionId: string; human: boolean; latestEventId: string | null }
+const lifecycleOf = (event: AuditEvent) => {
+  const field = (name: string) => event.changes.find((change) => change.field === name);
+  const version = field('version');
+  const deleted = field('deletedAt');
+  return {
+    version,
+    created: version?.before === null,
+    hardDeleted: version !== undefined && version.after === null,
+    softDeleted: deleted !== undefined && deleted.before === null && deleted.after !== null,
+    restored: deleted !== undefined && deleted.before !== null && deleted.after === null,
+  };
+};
+
+const revertedFields = (event: AuditEvent) => event.changes.filter((change) => !BOOKKEEPING.has(change.field) && !LIFECYCLE_FIELDS.has(change.field));
+const externalRefsSchema = z.array(z.object({ source: z.string(), id: z.string() })).catch([]);
+const eventExternalRefs = (event: AuditEvent) => externalRefsSchema.parse(event.changes.find((change) => change.field === 'externalRefs')?.before ?? []);
+
+const revertTaskFields = ({ event, entityId, snapshot, at, actorId }: RevertInput, base: Task, version: number): Revert => {
+  const next = taskSchema.safeParse({ ...overlay('task', base, revertedFields(event)), updatedAt: at, updatedByActorId: actorId, version });
+  if (!next.success) return stale('The task can no longer hold these values');
+  const value = next.data;
+  const project = snapshot.projects.find((p) => p.id === value.projectId && p.deletedAt === null && p.archivedAt === null);
+  if (!project) return stale('The task project no longer accepts tasks');
+  const usable = (row: { projectId: string; deletedAt: string | null; archivedAt: string | null }, changed: boolean) => row.projectId === project.id && row.deletedAt === null && (!changed || row.archivedAt === null);
+  if (!snapshot.statuses.some((s) => s.id === value.statusId && usable(s, value.statusId !== base.statusId))) return stale('The previous status no longer exists');
+  if (value.sectionId !== null && !snapshot.sections.some((s) => s.id === value.sectionId && usable(s, value.sectionId !== base.sectionId))) return stale('The previous section no longer exists');
+  if (value.labelIds.some((id) => !snapshot.labels.some((l) => l.id === id && l.deletedAt === null))) return stale('A previous label no longer exists');
+  if (value.assigneeActorId !== null && value.assigneeActorId !== base.assigneeActorId && !snapshot.actors.some((a) => a.id === value.assigneeActorId && a.disabledAt === null)) return stale('The previous assignee is no longer active');
+  if (value.externalRefs.some((ref) => snapshot.externalRefOwners.some((o) => o.taskId !== entityId && o.source === ref.source && o.id === ref.id))) return stale('A previous external reference belongs to another task');
+  const descendants = taskDescendants(snapshot.tasks.filter((t) => t.deletedAt === null), entityId);
+  if (value.statusCategory === 'completed' && base.statusCategory !== 'completed' && descendants.some((t) => !isTerminalCategory(t.statusCategory))) return stale('Task has open subtasks');
+  const moving = value.projectId !== base.projectId;
+  let nextRef = snapshot.refNumbers[project.id] ?? 1;
+  const ref = moving && !value.ref.startsWith(project.key + '-') ? `${project.key}-${nextRef++}` : value.ref;
+  const others = snapshot.taskTree.filter((t) => t.id !== value.id);
+  if (ref !== base.ref && others.some((t) => t.ref === ref)) return stale('The previous ref is used by another task');
+  const ranks = others.filter((t) => t.projectId === project.id).map((t) => t.rank).sort();
+  let lastRank = ranks.at(-1) ?? null;
+  const rank = ranks.includes(value.rank) ? generateKeyBetween(lastRank, null) : value.rank;
+  if (lastRank === null || rank > lastRank) lastRank = rank;
+  const rows: Extract<CatalogRow, { kind: 'task' | 'task-cascade' }>[] = [{ kind: 'task', value: { ...value, ref, rank } }];
+  const before: CatalogRow[] = [{ kind: 'task', value: base }];
+  if (moving) for (const child of descendants) {
+    const status = chooseStatus(snapshot, project.id, child.statusCategory, true);
+    if (!status) return stale('The previous project has no status for a subtask');
+    lastRank = generateKeyBetween(lastRank, null);
+    rows.push({ kind: 'task-cascade', advanceRefCounter: true, value: { ...taskCascadeSchema.parse(child), projectId: project.id, statusId: status.id, statusCategory: status.category,
+      sectionId: null, rank: lastRank, ref: `${project.key}-${nextRef++}`, updatedAt: at, updatedByActorId: actorId, version: child.version + 1 } });
+    before.push({ kind: 'task-cascade', value: taskCascadeSchema.parse(child) });
+  }
+  const tree = new Map(snapshot.taskTree.map((t) => [t.id, t]));
+  for (const row of rows) tree.set(row.value.id, row.value);
+  if (!validateTaskTree([...tree.values()]).ok) return stale('The previous parent no longer fits the task tree');
+  return single(rows, before);
+};
+
+const revertTask = (input: RevertInput): Revert => {
+  const { ctx, event, entityId, snapshot, at, deletionId } = input;
+  const change = lifecycleOf(event);
+  const current = snapshot.tasks.find((t) => t.id === entityId);
+  if (!current || current.version !== change.version?.after) return stale('The task changed after this event');
+  const publicId = encodePublicId('tsk', entityId) ?? '';
+  if (change.created || change.restored) return fromTaskPlan(planTaskDelete(ctx, publicId, snapshot, at, undefined, deletionId));
+  if (!change.softDeleted) return revertTaskFields(input, current, current.version + 1);
+  const reverted = revertedFields(event);
+  if (reverted.some((field) => field.field === 'projectId')) return unsupported('Reverting a move across projects together with a delete is not supported');
+  const reparented = reverted.some((field) => field.field === 'parentId');
+  const detached = reparented ? { ...snapshot, tasks: snapshot.tasks.map((t) => t.id === entityId ? { ...t, parentId: null } : t) } : snapshot;
+  const restore = planTaskRestore(ctx, publicId, detached, at, undefined);
+  if (!restore.ok || reverted.length === 0) return fromTaskPlan(restore);
+  const target = restore.value.task;
+  const before = restore.value.before.map((row): CatalogRow => row.value.id === entityId ? { kind: 'task', value: current } : row);
+  const fields = revertTaskFields({ ...input, snapshot: advanceSnapshot(snapshot, restore.value.rows) }, target, target.version);
+  if (!fields.ok) return fields;
+  const merged = new Map(restore.value.rows.map((row) => [row.value.id, row]));
+  for (const row of fields.value.rows) {
+    const prior = merged.get(row.value.id);
+    merged.set(row.value.id, prior?.kind === 'task' ? { kind: 'task', value: { ...prior.value, ...row.value, version: prior.value.version } } : row);
+  }
+  return single([...merged.values()], before);
+};
+
+const revertProject = ({ event, entityId, snapshot, at, actorId, human }: RevertInput): Revert => {
+  const change = lifecycleOf(event);
+  const current = snapshot.projects.find((p) => p.id === entityId);
+  if (!current || current.version !== change.version?.after) return stale('The project changed after this event');
+  const lifecycle = change.created || change.restored || change.softDeleted;
+  if ((lifecycle || event.changes.some((c) => c.field === 'sensitivity')) && !human) return err(appError('forbidden', 'Deletion and sensitivity changes require an active human session'));
+  if (change.created || change.restored) {
+    if (current.isInbox) return stale('Inbox cannot be deleted');
+    const trashed = { ...current, deletedAt: at, updatedAt: at, version: current.version + 1 };
+    if (!validateProjectTree([...snapshot.projects.filter((p) => p.id !== current.id), trashed]).ok) return stale('The project has live subprojects');
+    return single([{ kind: 'project', value: trashed }], [{ kind: 'project', value: current }]);
+  }
+  const next = projectSchema.safeParse({ ...overlay('project', current, event.changes), deletedAt: change.softDeleted ? null : current.deletedAt, updatedAt: at, version: current.version + 1 });
+  if (!next.success) return stale('The project can no longer hold these values');
+  const value = next.data;
+  const live = snapshot.projects.filter((p) => p.deletedAt === null && p.id !== value.id);
+  if (value.deletedAt === null && live.some((p) => p.key === value.key)) return stale('The previous project key is used by another project');
+  if (value.deletedAt === null && !validateProjectTree([...live, value]).ok) return stale('The previous parent no longer fits the project tree');
+  if (value.key !== current.key && snapshot.reservedTaskKeys.includes(value.key)) return stale('The previous key is still used by live task refs');
+  const rows: CatalogRow[] = [{ kind: 'project', value }];
+  const before: CatalogRow[] = [{ kind: 'project', value: current }];
+  if (value.key !== current.key) for (const task of snapshot.cascadeTasks.filter((t) => t.projectId === value.id && t.deletedAt === null)) {
+    before.push({ kind: 'task-cascade', value: task });
+    rows.push({ kind: 'task-cascade', value: { ...task, ref: value.key + task.ref.slice(task.ref.indexOf('-')), updatedAt: at, updatedByActorId: actorId, version: task.version + 1 } });
+  }
+  return single(rows, before);
+};
+
+const revertLabel = ({ ctx, event, entityId, snapshot, at, actorId }: RevertInput): Revert => {
+  const change = lifecycleOf(event);
+  const current = snapshot.labels.find((l) => l.id === entityId);
+  if (!current || current.version !== change.version?.after) return stale('The label changed after this event');
+  const live = snapshot.labels.filter((l) => l.deletedAt === null && l.id !== entityId);
+  if (change.created || change.restored) {
+    if (ctx.identity.actor?.kind === 'agent') return err(appError('proposal_required', 'Deleting a label requires a human-approved proposal'));
+    const rows: CatalogRow[] = [{ kind: 'label', value: { ...current, deletedAt: at, updatedAt: at, version: current.version + 1 } }];
+    const before: CatalogRow[] = [{ kind: 'label', value: current }];
+    for (const task of snapshot.cascadeTasks.filter((t) => t.labelIds.includes(entityId) && t.deletedAt === null)) {
+      before.push({ kind: 'task-cascade', value: task });
+      rows.push({ kind: 'task-cascade', value: { ...task, labelIds: task.labelIds.filter((l) => l !== entityId), updatedAt: at, updatedByActorId: actorId, version: task.version + 1 } });
+    }
+    return single(rows, before);
+  }
+  const next = labelSchema.safeParse({ ...overlay('label', current, event.changes), deletedAt: change.softDeleted ? null : current.deletedAt, updatedAt: at, version: current.version + 1 });
+  if (!next.success) return stale('The label can no longer hold these values');
+  const value = next.data;
+  if (value.deletedAt === null && live.some((l) => l.name.toLowerCase() === value.name.toLowerCase())) return stale('The previous label name is used by another label');
+  const rank = live.some((l) => l.rank === value.rank) ? generateKeyBetween(live.map((l) => l.rank).sort().at(-1) ?? null, null) : value.rank;
+  return single([{ kind: 'label', value: { ...value, rank } }], [{ kind: 'label', value: current }]);
+};
+
+const revertChild = (kind: 'status' | 'section', { ctx, event, entityId, snapshot, at, latestEventId }: RevertInput): Revert => {
+  const change = lifecycleOf(event);
+  if (kind === 'status' && change.created && ctx.identity.actor?.kind === 'agent') return err(appError('proposal_required', 'Deleting a status requires a human-approved proposal'));
+  if (change.hardDeleted && latestEventId !== event.id) return stale(`The ${kind} changed after this event`);
+  const siblings = kind === 'status' ? snapshot.statuses : snapshot.sections;
+  const current = siblings.find((s) => s.id === entityId);
+  if (change.hardDeleted ? current !== undefined : !current || current.version !== change.version?.after) return stale(`The ${kind} changed after this event`);
+  const tenantId = event.tenantId;
+  const base = current ?? { id: entityId, tenantId, deletedAt: null, archivedAt: null };
+  const value = change.created && current ? { ...current, deletedAt: at, updatedAt: at, version: current.version + 1 }
+    : { ...overlay(kind, base, event.changes), tenantId, deletedAt: null, updatedAt: at,
+      version: (current?.version ?? z.number().int().catch(0).parse(change.version?.before) + 1) + 1 };
+  const parsed = kind === 'status' ? statusSchema.safeParse(value) : sectionSchema.safeParse(value);
+  if (!parsed.success) return stale(`The ${kind} can no longer hold these values`);
+  const restored = parsed.data;
+  if (!snapshot.projects.some((p) => p.id === restored.projectId && p.deletedAt === null)) return stale('The project no longer exists');
+  const others = siblings.filter((s) => s.id !== entityId && s.projectId === restored.projectId && s.deletedAt === null);
+  if (change.created) {
+    const used = kind === 'status' ? snapshot.cascadeTasks.some((t) => t.statusId === entityId && t.deletedAt === null) : snapshot.cascadeTasks.some((t) => t.sectionId === entityId && t.deletedAt === null);
+    if (used) return stale(`Tasks still use this ${kind}`);
+  }
+  const rank = others.some((s) => s.rank === restored.rank) ? generateKeyBetween(others.map((s) => s.rank).sort().at(-1) ?? null, null) : restored.rank;
+  const row = { ...restored, rank };
+  if (kind === 'status') {
+    const status = statusSchema.parse(row);
+    if (!validateStatusSet([...snapshot.statuses.filter((s) => s.id !== entityId && s.projectId === status.projectId), ...(change.created ? [] : [status])]).ok) return stale('The project status set would become invalid');
+    return single([{ kind: 'status', value: status, ...(change.created ? { operation: 'delete' as const } : {}) }], current ? [{ kind: 'status', value: statusSchema.parse(current) }] : []);
+  }
+  const section = sectionSchema.parse(row);
+  return single([{ kind: 'section', value: section, ...(change.created ? { operation: 'delete' as const } : {}) }], current ? [{ kind: 'section', value: sectionSchema.parse(current) }] : []);
+};
+
+const selectionFor = (kind: RevertKind, entityId: string, event: AuditEvent) => {
+  const publicId = encodePublicId(KIND_PREFIX[kind], entityId) ?? '';
+  switch (kind) {
+    case 'task': return { taskBulk: { live: [publicId], trashed: [publicId], externalRefs: eventExternalRefs(event) } };
+    case 'project': return { reservedTaskKeys: true, taskProjectId: entityId, trashedProjectId: entityId };
+    case 'label': return { trashedLabelId: entityId, taskLabelId: entityId };
+    case 'status': return { taskStatusId: entityId };
+    case 'section': return { taskSectionId: entityId };
+  }
+};
+
+export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, deps: CatalogDeps & { audit: AuditRepository }, request: WriteRequest,
+  serialize: (data: AuditRevertOutput) => StoredResponse) => {
+  const scope = authorizeTenant(ctx, 'audit:revert');
+  if (!scope.ok) return scope;
+  const parsed = emptyProjectInputSchema.safeParse(input);
+  if (!parsed.success) return err(validation('Expected an empty object', validationDetails(parsed.error)));
+  const id = decodePublicId('aud', eventId);
+  if (!id) return err(validation('Invalid audit event id'));
+  const actor = liveActor(ctx, scope.value);
+  if (!actor.ok) return actor;
+  const event = await deps.audit.find(scope.value, id);
+  if (!event) return err(appError('not_found', 'Audit event not found'));
+  if (event.actorId !== actor.value.id && ctx.identity.staffRole !== 'owner') return err(appError('forbidden', 'Only the actor of this event or a workspace owner may revert it'));
+  const kind = z.enum(REVERTIBLE_ENTITY_TYPES).safeParse(event.entityType);
+  if (!kind.success) return err(validation('Events of this entity type cannot be reverted'));
+  const entityId = decodePublicId(KIND_PREFIX[kind.data], event.entityId);
+  if (!entityId) return err(validation('The audit event names no revertible entity'));
+  for (let attempt = 0; attempt < 32; attempt++) {
+    const snapshot = await deps.catalog.snapshot(scope.value, selectionFor(kind.data, entityId, event));
+    const replay = await deps.catalog.replay(scope.value, request);
+    if (!replay.ok) return replay;
+    if (replay.value) return ok(replay.value);
+    const at = deps.clock.nowIso();
+    if (Date.parse(event.at) < Date.parse(at) - REVERT_WINDOW_DAYS * 86_400_000) return stale('The event is older than seven days');
+    const latestEventId = kind.data === 'status' || kind.data === 'section' ? await deps.audit.latestFor(scope.value, event.entityId) : null;
+    const revert: RevertInput = { ctx, event, entityId, snapshot, at, actorId: actor.value.id, deletionId: deps.ids.nextId(), human: actor.value.kind === 'human' && request.sessionId !== null, latestEventId };
+    const planned = kind.data === 'task' ? revertTask(revert) : kind.data === 'project' ? revertProject(revert) : kind.data === 'label' ? revertLabel(revert) : revertChild(kind.data, revert);
+    if (!planned.ok) return planned;
+    const plan = { ...planCatalog(scope.value, planned.value.rows, planned.value.before, 'revert', deps, event.id), jobs: planned.value.jobs };
+    const output = (row: CatalogRow): AuditRevertOutput => ({ revertedEventId: eventId, entityType: kind.data, entity: auditRevertOutputSchema.shape.entity.parse(catalogWire(row)) });
+    const result = await executePlan(plan, request, output, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
+    if (!isCatalogRetry(result)) return result;
+  }
+  return err(appError('conflict', 'Workspace is changing; retry the request'));
+};

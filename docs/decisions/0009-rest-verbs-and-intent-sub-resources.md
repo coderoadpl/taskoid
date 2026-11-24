@@ -93,3 +93,12 @@ przyjmuje `--archived` i `--no-archived`; pominięcie obu nie zmienia archiwizac
 Status już zapisany w bazie nie może zmienić projektu (trigger migracji 0016).
 Decyzja podjęta za Ciebie: blokada transferu statusów zamiast nieoferowanej
 przez API operacji przeniesienia (cofnij blokadę transferu statusów).
+
+## Kosz, revert i bulk (m1-09)
+
+`GET /api/v1/trash` dopisano do zamkniętej listy singletonów GET, a
+`POST /api/v1/audit/{id}/revert` jest jedyną dokładną parą metoda+ścieżka poza
+gramatyką liczby mnogiej (PRD §8.2 nazywa kolekcję `audit`). Obie listy żyją
+w `route-policy.test.ts` i mogą tylko rosnąć świadomie; `restore`, `revert`
+i `bulk` pochodzą z istniejących zamkniętych list intencji.
+

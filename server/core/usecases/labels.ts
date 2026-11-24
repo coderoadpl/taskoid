@@ -22,7 +22,7 @@ export const getLabel = async (ctx: Ctx, id: string, deps: CatalogDeps) => {
   const label = await deps.catalog.findLabel(scope.value, decodePublicId('lbl', id) ?? '');
   return label ? ok(labelToWire(label)) : err(appError('not_found', 'Label not found'));
 };
-export const writeLabel = async (ctx: Ctx, command: 'create' | 'update' | 'delete', id: string | null, input: unknown, deps: CatalogDeps,
+export const writeLabel = async (ctx: Ctx, command: 'create' | 'update' | 'delete' | 'restore', id: string | null, input: unknown, deps: CatalogDeps,
   request: WriteRequest, serialize: (data: ReturnType<typeof catalogWire>) => StoredResponse) => {
   const scope = authorizeTenant(ctx, 'label:write');
   if (!scope.ok) return scope;
@@ -34,19 +34,20 @@ export const writeLabel = async (ctx: Ctx, command: 'create' | 'update' | 'delet
   const uuid = id === null ? deps.ids.nextId() : decodePublicId('lbl', id);
   if (!uuid) return err(validation('Invalid label id'));
   for (let attempt = 0; attempt < 32; attempt++) {
-    const snapshot = await deps.catalog.snapshot(scope.value, command === 'delete' ? { taskLabelId: uuid } : {});
+    const snapshot = await deps.catalog.snapshot(scope.value, command === 'delete' ? { taskLabelId: uuid } : command === 'restore' ? { trashedLabelId: uuid } : {});
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
-    const before = snapshot.labels.find((l) => l.id === uuid && l.deletedAt === null);
-    if (command !== 'create' && !before) return err(appError('not_found', 'Label not found'));
+    const before = snapshot.labels.find((l) => l.id === uuid && (command === 'restore' ? l.deletedAt !== null : l.deletedAt === null));
+    if (command !== 'create' && !before) return err(appError('not_found', command === 'restore' ? 'Label not found in the trash' : 'Label not found'));
+    const liveRanks = snapshot.labels.filter((l) => l.deletedAt === null && l.id !== uuid).map((l) => l.rank).sort();
     if (before) {
       const condition = checkCatalogCondition({ kind: 'label', value: before }, request);
       if (!condition.ok) return condition;
     }
     const at = deps.clock.nowIso();
     const value = labelSchema.parse({ ...before, ...parsed.data, id: uuid, tenantId: scope.value, workspaceId: snapshot.workspaceId,
-      rank: before?.rank ?? generateKeyBetween(snapshot.labels.filter((l) => l.deletedAt === null).map((l) => l.rank).sort().at(-1) ?? null, null),
+      rank: before && !liveRanks.includes(before.rank) ? before.rank : generateKeyBetween(liveRanks.at(-1) ?? null, null),
       createdAt: before?.createdAt ?? at, updatedAt: at, deletedAt: command === 'delete' ? at : null, version: (before?.version ?? 0) + 1,
     });
     if (command !== 'delete') {

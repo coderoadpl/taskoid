@@ -1,9 +1,10 @@
 import { taskCliUpdate } from './task-input.js';
 import { newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
-import { tasksFilterSchema } from '@taskoid/contract';
+import { tasksFilterSchema, trashQuerySchema, taskBulkEnvelopeSchema } from '@taskoid/contract';
 import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInputSchema, projectUpdateInputSchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema, emptyProjectInputSchema } from '@taskoid/contract';
 import { workspaceUpdateSchema } from '@taskoid/domain';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { Command, CommanderError } from 'commander';
 import { z } from 'zod';
@@ -488,8 +489,8 @@ todo
 
 const auditListArgsSchema = auditQuerySchema.extend({ all: z.boolean() });
 
-program.command('audit').description('Workspace audit log')
-  .command('list').option('--cursor <cursor>').option('--limit <limit>', 'page size', '50')
+const audit = program.command('audit').description('Workspace audit log');
+audit.command('list').option('--cursor <cursor>').option('--limit <limit>', 'page size', '50')
   .option('--all', 'follow nextCursor and list every page', false)
   .action(async (options: { cursor?: string; limit: string; all: boolean }) => {
     const ctx = cliCtx();
@@ -502,6 +503,28 @@ program.command('audit').description('Workspace audit log')
     emit(result, ctx.json, (data) => [
       ...(data.items.length === 0 ? ['no audit events'] : data.items.map((event) => event.seq + ' ' + event.action + ' ' + event.entityId)),
       ...(data.nextCursor === null ? [] : ['more: taskoid audit list --cursor ' + data.nextCursor]),
+    ].join('\n'));
+  });
+
+audit.command('revert <audId>').description('Restore the values an audit event replaced').option('--dry-run')
+  .action(async (id: string, options: { dryRun?: boolean }) => {
+    const ctx = cliCtx();
+    emit(await ctx.api.revertAudit(id, options.dryRun === true), ctx.json, (data) => 'dryRun' in data ? JSON.stringify(data) : `reverted: ${data.revertedEventId} (${data.entityType} ${data.entity.id})`);
+  });
+
+const trashListArgsSchema = trashQuerySchema.omit({ entityType: true }).extend({ type: trashQuerySchema.shape.entityType, all: z.boolean() });
+program.command('trash').description('Deleted tasks, projects and labels (kept 30 days)')
+  .command('list').option('--type <task|project|label>').option('--cursor <cursor>').option('--limit <n>').option('--all', 'follow every page', false)
+  .action(async (options: unknown) => {
+    const ctx = cliCtx();
+    const input = parseArgs(trashListArgsSchema, options, ctx.json);
+    if (!input) return;
+    const { all, type, ...page } = input;
+    const query = { ...page, ...(type === undefined ? {} : { entityType: type }) };
+    const result = all ? await collectPages((cursor) => ctx.api.listTrash({ ...query, ...(cursor === undefined ? {} : { cursor }) })) : await ctx.api.listTrash(query);
+    emit(result, ctx.json, (data) => [
+      ...(data.items.length === 0 ? ['trash is empty'] : data.items.map((item) => `- ${item.entityType} ${item.ref ?? item.name} ${item.name} (${item.id}) deleted ${item.deletedAt}`)),
+      ...(data.nextCursor === null ? [] : ['more: taskoid trash list --cursor ' + data.nextCursor]),
     ].join('\n'));
   });
 
@@ -551,6 +574,11 @@ project.command('archive <id>').option('--dry-run')
     const { dryRun, ...fields } = raw;
     const input = parseArgs(emptyProjectInputSchema, fields, ctx.json);
     if (input) emit(await ctx.api.projectArchive(id, input, dryRun === true), ctx.json, (value) => JSON.stringify(value));
+  });
+project.command('restore <id>').option('--dry-run')
+  .action(async (id: string, options: { dryRun?: boolean }) => {
+    const ctx = cliCtx();
+    emit(await ctx.api.projectRestore(id, options.dryRun === true), ctx.json, (value) => JSON.stringify(value));
   });
 project.command('unarchive <id>').option('--dry-run')
   .action(async (id: string, options: unknown) => {
@@ -728,6 +756,31 @@ for (const [verb, method] of [['complete', 'completeTask'], ['cancel', 'cancelTa
     });
 }
 
+for (const [verb, method] of [['delete', 'deleteTask'], ['restore', 'restoreTask']] as const) {
+  task.command(verb + ' <idOrRef>').option('--dry-run').option('--if-match <etag>')
+    .action(async (id: string, options: unknown) => {
+      const ctx = cliCtx(); const raw = z.record(z.string(), z.unknown()).parse(options);
+      const condition = ifMatchSchema.optional().safeParse(raw['ifMatch']);
+      if (!condition.success) { emit(err(validation('Invalid If-Match validator')), ctx.json, () => ''); return; }
+      emit(await ctx.api[method](id, condition.data, raw['dryRun'] === true), ctx.json, (data) => 'dryRun' in data ? JSON.stringify(data) : `${verb}d: ${data.task.ref} (${data.task.id})`);
+    });
+}
+task.command('bulk').description('Apply up to 50 task operations from a JSON file').requiredOption('--file <path>', 'JSON array of ops, or {mode, ops}')
+  .option('--partial', 'apply the valid operations and report the rest (overrides the file mode)', false).option('--dry-run')
+  .action(async (options: { file: string; partial: boolean; dryRun?: boolean }) => {
+    const ctx = cliCtx();
+    let document: unknown;
+    try { document = JSON.parse(readFileSync(options.file, 'utf8')); } catch (error) {
+      emit(err(validation('Cannot read the bulk file: ' + (error instanceof Error ? error.message : String(error)))), ctx.json, () => '');
+      return;
+    }
+    const envelope = Array.isArray(document) ? { ops: document } : z.object({ mode: z.unknown(), ops: z.unknown() }).partial().loose().safeParse(document).data;
+    const input = parseArgs(taskBulkEnvelopeSchema, { mode: options.partial ? 'partial' : envelope?.mode ?? 'atomic', ops: envelope?.ops }, ctx.json);
+    if (!input) return;
+    emit(await ctx.api.bulkTasks(input, options.dryRun === true), ctx.json, (data) => 'dryRun' in data ? JSON.stringify(data)
+      : data.results.map((result) => result.ok ? `ok ${result.clientItemId}: ${result.op} ${result.task.ref}` : `failed ${result.clientItemId}: ${result.op} ${result.problem.code} ${result.problem.detail}`).join('\n'));
+  });
+
 task.command('show <idOrRef>').action(async (id: string) => {
   const ctx = cliCtx();
   const result = await ctx.api.getTask(id);
@@ -750,6 +803,10 @@ label.command('rename <id> <name>').option('--dry-run').action(async (id: string
   const ctx = cliCtx(); const raw = z.record(z.string(), z.unknown()).parse(options);
   const input = parseArgs(labelUpdateSchema, { name }, ctx.json);
   if (input) emit(await ctx.api.updateLabel(id, input, raw['dryRun'] === true), ctx.json, (data) => JSON.stringify(data));
+});
+label.command('restore <id>').option('--dry-run').action(async (id: string, options: unknown) => {
+  const ctx = cliCtx(); const raw = z.record(z.string(), z.unknown()).parse(options);
+  emit(await ctx.api.restoreLabel(id, raw['dryRun'] === true), ctx.json, (data) => JSON.stringify(data));
 });
 label.command('delete <id>').option('--dry-run').action(async (id: string, options: unknown) => {
   const ctx = cliCtx(); const raw = z.record(z.string(), z.unknown()).parse(options);

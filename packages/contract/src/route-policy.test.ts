@@ -31,7 +31,8 @@ const LEGACY_ROUTES: readonly string[] = Object.freeze([
   'tenantProfile GET /api/public/tenants/:slug/v/:version',
 ]);
 
-const NON_COLLECTION_V1_PATHS: readonly string[] = ['/api/v1/openapi.json', '/api/v1/audit', '/api/v1/me', '/api/v1/workspaces/current'];
+const NON_COLLECTION_V1_PATHS: readonly string[] = ['/api/v1/openapi.json', '/api/v1/audit', '/api/v1/me', '/api/v1/workspaces/current', '/api/v1/trash'];
+const NON_COLLECTION_V1_INTENTS: readonly string[] = ['POST /api/v1/audit/:id/revert'];
 
 const METHODS = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'];
 const intents: readonly string[] = API_ITEM_INTENTS;
@@ -41,6 +42,7 @@ const COLLECTION_INTENT_PATH = /^\/api\/v1\/([a-z][a-z0-9]*(?:-[a-z0-9]+)*s)\/([
 const violations = (name: string, method: string, path: string): string[] => {
   if (path === '/api/v1/workspaces/current' && method === 'PATCH') return [];
   if (LEGACY_ROUTES.includes(`${name} ${method} ${path}`)) return [];
+  if (NON_COLLECTION_V1_INTENTS.includes(`${method} ${path}`)) return [];
   const errors: string[] = [];
   if (!METHODS.includes(method)) errors.push('method');
   const collectionIntent = COLLECTION_INTENT_PATH.exec(path);
@@ -72,6 +74,10 @@ describe('ADR-0009 registry-wide route policy', () => {
       expect(violations('singleton', 'POST', path)).toContain('path');
     }
     expect(violations('profile', 'GET', '/api/v1/profile')).toContain('path');
+    expect(violations('revert', 'POST', '/api/v1/audit/:id/revert')).toEqual([]);
+    for (const [method, path] of [['GET', '/api/v1/audit/:id/revert'], ['POST', '/api/v1/audit/:id/apply'], ['POST', '/api/v1/trash/:id/restore']] as const) {
+      expect(violations('singular', method, path)).not.toEqual([]);
+    }
   });
 
   it('rejects new unversioned routes, including new names reusing a legacy path', () => {

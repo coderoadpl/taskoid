@@ -34,12 +34,16 @@ const acmeVersion = tenantContentVersion(acme);
 
 const depsWith = (findBySlug: AppDeps['tenants']['findBySlug']): AppDeps => ({
   auth,
-  catalog: { findLabel: async () => null, listLabels: async () => [], labelNameExists: async () => false, recordReceipt: async (_tenantId, _revision, _taskId, _request, response) => ({ ok: true, value: { response, replayed: false } }), findProject: async () => null, listProjects: async () => [], findChild: async () => null, listChildren: async () => [], replay: async () => ({ ok: true, value: null }), snapshot: async () => catalogSnapshotSchema.parse({ revision: 0, projects: [], statuses: [], sections: [] }), statusReferences: async () => 0, apply: async (plan) => ({ ok: true, value: { response: plan.response, replayed: false } }) },
+  catalog: { findLabel: async () => null, listLabels: async () => [], labelNameExists: async () => false, recordReceipt: async (_tenantId, _revision, _resultingIds, _request, response) => ({ ok: true, value: { response, replayed: false } }), findProject: async () => null, listProjects: async () => [], findChild: async () => null, listChildren: async () => [], replay: async () => ({ ok: true, value: null }), snapshot: async () => catalogSnapshotSchema.parse({ revision: 0, projects: [], statuses: [], sections: [] }), statusReferences: async () => 0, apply: async (plan) => ({ ok: true, value: { response: plan.response, replayed: false } }) },
   workspaces: { applyHumanActor: async (plan) => ({ ok: true, value: plan.result }), find: async () => null, findActor: async (tenantId, userId) => ({ id: '018f1234-5678-7000-8000-000000000001', tenantId, userId, displayName: userId, kind: 'human', agentKind: null, hostLabel: null, color: 'gray', disabledAt: null }), findInbox: async () => null, applyUpdate: async (plan) => ({ ok: true, value: { response: plan.response, replayed: false } }), applyProvision: async (plan) => ({ ok: true, value: { response: plan.response, replayed: false } }) },
   authPort: { getAuthenticatedUser: async () => null },
   email: { sendMail: async () => {} },
   googleEnabled: false,
-  audit: { list: async () => [] },
+  audit: { list: async () => [], find: async () => null, latestFor: async () => null },
+  trash: { list: async () => [] },
+  maintenance: { purgeTrash: async () => ({ tasks: 0, projects: 0, labels: 0 }), purgeIdempotencyRecords: async () => {} },
+  jobs: { enqueue: async () => {}, schedule: async () => {} },
+  worker: { start: async () => {} },
   tasks: { find: async () => null, listPageByTenant: async () => ({ items: [], next: null }) },
   todos: { listByTenant: async () => [], create: async () => {} },
   cards: { listByTenant: async () => [], create: async () => {}, updatePositions: async () => {} },

@@ -1,7 +1,7 @@
 import { validateTaskTree } from './task-tree.js';
 import {
   appError, decodePublicId, err, generateKeyBetween, newTaskSchema, ok, taskSchema, validation, validationDetails,
-  type AppError, type Result,
+  type AppError, type Result, type Task,
 } from '@taskoid/domain';
 import { labelToWire, encodeCursor, pageQuerySchema, taskCreateInputSchema, taskIdInputSchema, taskListItem, tasksFilterSchema, taskToWire } from '@taskoid/contract';
 import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
@@ -32,6 +32,16 @@ export const getTask = async (ctx: Ctx, idOrRef: string, deps: TaskDeps) => {
   const found = await deps.tasks.find(scope.value, id.success ? { id: id.data } : { ref: idOrRef.toUpperCase() });
   if (!found) return err(appError('not_found', 'Task not found'));
   return ok({ task: taskToWire(found.task), labels: found.labels.map(labelToWire) });
+};
+export const matchExternalRefs = (snapshot: CatalogSnapshot, refs: readonly { source: string; id: string }[]): Result<Task | null, AppError> => {
+  const named = (ref: { source: string; id: string }) => refs.some((r) => r.source === ref.source && r.id === ref.id);
+  const live = snapshot.tasks.filter((t) => t.deletedAt === null && t.externalRefs.some(named));
+  const owners = new Set([...snapshot.externalRefOwners.filter(named).map((owner) => owner.taskId), ...live.map((t) => t.id)]);
+  if (owners.size > 1) return err(appError('conflict', 'External refs identify different tasks'));
+  const [owner] = owners;
+  if (owner === undefined) return ok(null);
+  const existing = live.find((t) => t.id === owner);
+  return existing ? ok(existing) : err(appError('conflict', 'External reference belongs to a task in the trash; restore that task instead', { reason: 'external_ref_trashed' }));
 };
 export const planTask = (ctx: Ctx, input: unknown, snapshot: CatalogSnapshot, reads: { id: string; auditId: string; at: string }): Result<ReturnType<typeof planCatalog>, AppError> => {
   const scope = authorizeTenant(ctx, 'task:write');
@@ -83,15 +93,15 @@ export const addTask = async (ctx: Ctx, input: unknown, deps: TaskDeps, request:
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
-    const matches = snapshot.tasks.filter((t) => t.externalRefs.some((ref) => parsed.data.externalRefs.some((r) => r.source === ref.source && r.id === ref.id)));
-    if (matches.length > 1) return err(appError('conflict', 'External refs identify different tasks'));
-    const existing = matches[0];
+    const match = matchExternalRefs(snapshot, parsed.data.externalRefs);
+    if (!match.ok) return match;
+    const existing = match.value;
     if (existing) {
       const data = { task: taskToWire(existing) };
       if (request.dryRun) return ok({ dryRun: true as const, result: data, changes: [], warnings: [] });
       const response = serialize(data);
       if (request.idempotencyKey === null) return ok({ response, replayed: false });
-      const receipt = await deps.catalog.recordReceipt(scope.value, snapshot.revision, data.task.id, request, response);
+      const receipt = await deps.catalog.recordReceipt(scope.value, snapshot.revision, [data.task.id], request, response);
       if (isCatalogRetry(receipt)) continue;
       return receipt;
     }

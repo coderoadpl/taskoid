@@ -100,3 +100,14 @@ Decyzje podjęte za Ciebie: nowe odpowiedzi statusów i sekcji ujawniają
 `version`, ale dekodery i OpenAPI dopuszczają brak tego pola w starszych
 potwierdzeniach. Nie dopisujemy fikcyjnej wersji ani nagłówka do zapisanych
 bajtów. Cofnięcie: „cofnij zgodność starszych odpowiedzi katalogu”.
+
+## Kosz zadań (m1-09)
+
+`DELETE /api/v1/tasks/{id}` i `POST /api/v1/tasks/{id}/restore` honorują
+`If-Match` i zwracają ETag zapisanej wersji (usunięcie i przywrócenie
+podbijają wersję). Probe rejestrowy i kontrakt OpenAPI obejmują obie trasy;
+`POST /api/v1/tasks/bulk` nie niesie ETag ani nagłówka `If-Match` (operacje mają
+własne `ifMatch`; nagłówek na bulku to 400 `validation`),
+a `POST /api/v1/audit/{id}/revert` zwraca encję bez ETag, bo jej typ zależy
+od zdarzenia.
+

@@ -5,7 +5,7 @@ import { auditEventWireSchema, auditPageSchema, auditQuerySchema, auditToWire, w
 const event: AuditEvent = {
   id: '019ab712-5678-7000-8000-000000000001', tenantId: 'workspace', seq: '1', at: '2026-11-24T00:00:00.000Z',
   actorUserId: 'writer', actorId: null, tokenId: null, sessionId: null, host: null, source: 'api', requestId: 'request',
-  idempotencyKey: null, planId: null, entityType: 'task', entityId: 'tsk_00000000000000000000000001', action: 'task.create', changes: [],
+  idempotencyKey: null, planId: null, revertedEventId: null, entityType: 'task', entityId: 'tsk_00000000000000000000000001', action: 'task.create', changes: [],
 };
 
 describe('audit wire contract', () => {

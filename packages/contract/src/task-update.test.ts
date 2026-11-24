@@ -28,7 +28,8 @@ it('registry task mutations describe If-Match, 412 and no-store ETags without 30
     expect(operation).toBeDefined();
     expect(operation?.responses).not.toHaveProperty('304');
     expect(operation?.parameters.some((p) => p.name === 'If-None-Match')).toBe(false);
-    if (name === 'tasks') { expect(operation?.responses['200']?.headers ?? {}).not.toHaveProperty('ETag'); continue; }
+    if (name === 'tasksBulk') expect(operation?.parameters.some((p) => p.name === 'If-Match')).toBe(false);
+    if (name === 'tasks' || name === 'tasksBulk') { expect(operation?.responses['200']?.headers ?? {}).not.toHaveProperty('ETag'); continue; }
     expect(operation?.responses['200']?.headers).toMatchObject({ ETag: { schema: { type: 'string' } }, 'Cache-Control': { schema: { const: 'no-store' } } });
     if (name !== 'tasksCreate' && name !== 'taskGet') {
       expect(operation?.parameters).toContainEqual(expect.objectContaining({ name: 'If-Match', in: 'header', required: false }));

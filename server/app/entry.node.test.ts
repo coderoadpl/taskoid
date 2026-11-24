@@ -14,6 +14,7 @@ interface EntryEnv {
   PORT: number;
   INTERNAL_PORT: number | undefined;
   WEB_DIST_DIR: string;
+  ROLE: 'web' | 'worker' | 'all';
 }
 
 const h = vi.hoisted(() => {
@@ -21,17 +22,19 @@ const h = vi.hoisted(() => {
     PORT: 46317,
     INTERNAL_PORT: undefined,
     WEB_DIST_DIR: '/web-dist',
+    ROLE: 'all',
   };
+  const deps = { worker: { start: vi.fn(async () => {}) } };
   const app = { fetch: vi.fn(), get: vi.fn(), use: vi.fn() };
   const internalApp = { fetch: vi.fn() };
   return {
     env,
     app,
     internalApp,
-    deps: { marker: 'deps' },
+    deps,
     buildApp: vi.fn(() => app),
     buildInternalApp: vi.fn(() => internalApp),
-    createDeps: vi.fn(() => ({ marker: 'deps' })),
+    createDeps: vi.fn(() => deps),
     loadEnv: vi.fn(() => env),
     serve: vi.fn(),
     serveStatic: vi.fn<(options: StaticOptions) => StaticOptions>((options) => options),
@@ -59,6 +62,7 @@ beforeEach(() => {
   h.env.PORT = 46317;
   h.env.INTERNAL_PORT = undefined;
   h.env.WEB_DIST_DIR = '/web-dist';
+  h.env.ROLE = 'all';
 });
 
 describe('entry.node composition', () => {
@@ -107,12 +111,26 @@ describe('entry.node composition', () => {
     await importEntry();
 
     expect(h.serve).toHaveBeenCalledTimes(2);
-    expect(h.buildInternalApp).toHaveBeenCalledWith({ marker: 'deps' });
+    expect(h.buildInternalApp).toHaveBeenCalledWith(h.deps);
     expect(h.serve).toHaveBeenNthCalledWith(
       2,
       { fetch: h.internalApp.fetch, port: 46318, hostname: '0.0.0.0' },
       expect.any(Function),
     );
+  });
+
+  it.each([
+    ['all', 2, true],
+    ['web', 2, false],
+    ['worker', 0, true],
+  ] as const)('ROLE=%s starts %i HTTP listeners and the job worker: %s', async (role, listeners, worker) => {
+    h.env.ROLE = role;
+    h.env.INTERNAL_PORT = 46318;
+
+    await importEntry();
+
+    expect(h.serve).toHaveBeenCalledTimes(listeners);
+    expect(h.deps.worker.start).toHaveBeenCalledTimes(worker ? 1 : 0);
   });
 
   it('propagates public-listener startup failures', async () => {

@@ -115,6 +115,7 @@ export const serverEnvSchema = z.object({
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   WEB_DIST_DIR: z.string().default('dist/web'),
+  ROLE: z.enum(['web', 'worker', 'all']).default('all'),
   // C4 backfill executor (§Backfills). On self-host the batch endpoint lives on
   // the network-isolated INTERNAL_PORT app; on Vercel (no private port) the same
   // batch runs behind an authenticated route on the public app, gated by this

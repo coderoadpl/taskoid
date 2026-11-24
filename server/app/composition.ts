@@ -6,6 +6,10 @@ import { createUuidV7Generator } from '#adapters/db/uuid-v7.js';
 
 import { createDb, type Db } from '#adapters/db/client.js';
 import { createAuditRepository } from '#adapters/db/audit-repository.js';
+import { createMaintenanceRepository, createTrashRepository } from '#adapters/db/trash-repository.js';
+import { createPostgresJobQueue } from '#adapters/jobs/queue.js';
+import { runJobWorker } from '#adapters/jobs/worker.js';
+import { runJob, scheduleMaintenance, type JobsPort, type MaintenancePort, type TrashRepository } from '#core/index.js';
 import { createTaskRepository } from '#adapters/db/tasks-repository.js';
 import { createCardRepository } from '#adapters/db/cards-repository.js';
 import { createMemberRepository } from '#adapters/db/members-repository.js';
@@ -55,6 +59,10 @@ export interface AppDeps {
   todos: TodoRepository;
   tasks: TaskRepository;
   audit: AuditRepository;
+  trash: TrashRepository;
+  maintenance: MaintenancePort;
+  jobs: JobsPort;
+  worker: { start: (signal: AbortSignal, onError: (error: unknown) => void) => Promise<void> };
   cards: CardRepository;
   members: MemberRepository;
   staff: StaffRepository;
@@ -215,8 +223,16 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort } =
     },
   });
 
+  const jobQueue = createPostgresJobQueue(db);
+  const maintenance = createMaintenanceRepository(db);
+  const worker = {
+    start: async (signal: AbortSignal, onError: (error: unknown) => void) => {
+      await runJobWorker(jobQueue, (job) => runJob(job, { maintenance, jobs: jobQueue, clock }), { signal, onError, maintain: () => scheduleMaintenance({ jobs: jobQueue, clock }) });
+    },
+  };
+
   return {
-    auth, workspaces, catalog: createProjectCatalog(db),
+    auth, workspaces, catalog: createProjectCatalog(db), trash: createTrashRepository(db), maintenance, jobs: jobQueue, worker,
     authPort: createAuthPort(auth, ensureWorkspace),
     todos: createTodoRepository(db),
     tasks: createTaskRepository(db),

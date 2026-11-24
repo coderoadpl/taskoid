@@ -156,3 +156,24 @@ it('plans cascades with bounded task fields and audits only the detached label',
   expect(plan?.audit[1]?.changes.map((c) => c.field)).toEqual(['labelIds', 'version']);
   expect(f.state.tasks[0]).toEqual({ ...original, labelIds: [], version: 2 });
 });
+
+describe('label restore', () => {
+  it('restores a trashed label with a fresh rank when its rank was taken and refuses a taken name', async () => {
+    const f = taskCatalogFixture();
+    await create(f, 'First');
+    const first = f.state.labels[0];
+    if (!first) throw new Error('Missing label');
+    const id = f.publicId('lbl', first.id);
+    expect(await writeLabel(f.ctx, 'restore', id, {}, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect((await writeLabel(f.ctx, 'delete', id, {}, f.deps, writeRequest, serializeTestWrite)).ok).toBe(true);
+    await create(f, 'Second');
+    f.state.labels = f.state.labels.map((l) => l.name === 'Second' ? { ...l, rank: first.rank } : l);
+    expect(await writeLabel(f.ctx, 'restore', id, {}, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    const restored = f.state.labels.find((l) => l.id === first.id);
+    expect(restored).toMatchObject({ deletedAt: null, version: 3 });
+    expect(restored?.rank).not.toBe(first.rank);
+    expect((await writeLabel(f.ctx, 'delete', id, {}, f.deps, writeRequest, serializeTestWrite)).ok).toBe(true);
+    await create(f, 'first');
+    expect(await writeLabel(f.ctx, 'restore', id, {}, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'conflict' } });
+  });
+});

@@ -50,16 +50,24 @@ const publicFetch: Parameters<typeof serve>[0]['fetch'] = (request, bindings) =>
   return app.fetch(new Request(request, { headers }), bindings);
 };
 
-serve({ fetch: publicFetch, port: env.PORT, hostname: '0.0.0.0' }, (info) => {
-  console.log(`taskoid listening on http://localhost:${info.port}`);
-});
+if (env.ROLE !== 'worker') {
+  serve({ fetch: publicFetch, port: env.PORT, hostname: '0.0.0.0' }, (info) => {
+    console.log(`taskoid listening on http://localhost:${info.port}`);
+  });
+}
 
 // Self-host control plane: the domain-check surface Caddy's on-demand TLS asks,
 // on its own port reachable only on the compose container network (never
 // published). Starts only when INTERNAL_PORT is set — dev/smoke/e2e/Vercel don't
 // set it, so this endpoint exists on the self-host target alone.
-if (env.INTERNAL_PORT !== undefined) {
+if (env.INTERNAL_PORT !== undefined && env.ROLE !== 'worker') {
   serve({ fetch: buildInternalApp(deps).fetch, port: env.INTERNAL_PORT, hostname: '0.0.0.0' }, (info) => {
     console.log(`taskoid internal control plane on :${info.port}`);
   });
+}
+
+if (env.ROLE !== 'web') {
+  const reportJobError = (error: unknown) => console.error('taskoid worker:', error instanceof Error ? error.message : error);
+  void deps.worker.start(new AbortController().signal, reportJobError).catch(reportJobError);
+  console.log(`taskoid job worker started (ROLE=${env.ROLE})`);
 }

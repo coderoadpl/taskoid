@@ -68,6 +68,19 @@ describe('MUST-ATOMIC list maps to single-method port operations', () => {
     expect(pipelineSource).toContain('domainWrite');
   });
 
+  it('commits the JobsPort outbox enqueue in the same statement as the domain change (ADR-0011)', () => {
+    const outbox = readFileSync(join(demoRoot, 'server', 'adapters', 'jobs', 'outbox.ts'), 'utf8');
+    expect(outbox).toContain('INSERT INTO jobs');
+    expect(outbox).not.toContain('db.execute');
+    expect(pipelineSource).toContain('enqueueJobsSql(plan.jobs ?? [], sql`EXISTS (SELECT 1 FROM eligible)`)');
+    expect(pipelineSource.match(/db\.execute\(/g)).toHaveLength(1);
+    expect(writePortSource).toContain('jobs?: JobRequest[]');
+    const trash = readFileSync(join(demoRoot, 'server', 'core', 'usecases', 'task-trash.ts'), 'utf8');
+    expect(trash).toContain('jobs: [trashPurgeJob(at)]');
+    expect(trash).toContain('jobs: planned.value.jobs');
+    expect(trash).toContain('deps.catalog.apply(write, snapshot.revision)');
+  });
+
   it('lists at least the tenant-with-owner and last-owner-safe-revoke operations', () => {
     const methods = entries.map((entry) => `${entry.interfaceName}.${entry.method}`);
     expect(methods).toContain('TenantRepository.createTenantWithOwner');

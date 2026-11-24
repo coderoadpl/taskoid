@@ -60,9 +60,9 @@ foundation leaves open; what differs is the size of the surface.
 | Milestone | Enforcer |
 |---|---|
 | M0 | Nothing changes: the demo `todos` and `cards` stay hard-deleted. |
-| M1 (US-019) | A config-regression structural probe: every read method of the six soft-deleted repositories applies the live-row filter, and each partial unique index exists in the migrations. |
+| M1 (US-019), m1-09 | `config-regression/soft-delete.test.ts`: every read of `tasks`, `projects` and `labels` in `server/adapters/db` states its liveness (`deleted_at IS NULL`, an explicit trash predicate or `isNull(<table>.deletedAt)`), and every natural-key unique index on them is partial on `deleted_at IS NULL`; both checks fail on planted violations. Comments, attachments and views have no repositories yet and join the probe's list when they land. `trash-revert-bulk.integration.test.ts`: `deleted task disappears from lists, appears in trash, restores with history intact`. |
 | M1 (US-018), m1-04 | `write-pipeline.integration.test.ts`: `rejects UPDATE and direct DELETE but allows owning-tenant offboarding cascade`, `allocates gap-free workspace sequences under concurrent unrelated writes`, `rolls back the domain write and receipt when its audit insert fails`, `pages the authorized audit log on seq without leaking other tenants`. `audit.test.ts` proves authorize-first owner/admin reads. Task creation records session user, session, request id, declared source/host and optional key; actor/token/plan ids remain nullable until their milestones. |
-| M1 (US-018), m1-09 | `POST /api/v1/audit/{id}/revert`, seven-day revert and `stale_revert` enforcement land with trash and versions, not in m1-04. |
+| M1 (US-018), m1-09 | `trash-revert-bulk.integration.test.ts`: `revert of an unchanged entity restores it`, `revert of a changed entity returns conflict stale_revert`, `refuses events older than seven days with stale_revert`; `audit-revert.test.ts` covers create, delete and restore events of tasks, projects, labels, statuses and sections. |
 | M4 | Audit reads are filtered by project access (PRD §9.4), covered by the NFR-32 suite. |
 
 ## m1-04 boundary
@@ -123,3 +123,74 @@ Zmiana klucza projektu przelicza prefiks refów jego żywych zadań w tym samym
 planie (bez zmiany numerów i id). Klucz usuniętego projektu pozostaje
 zarezerwowany, dopóki istnieją żywe zadania z tym prefiksem, aby ponowne użycie
 nie kończyło się kolizją ref. Cofnięcie: „cofnij rezerwację kluczy żywych zadań”.
+
+## Kosz i revert (m1-09)
+
+`DELETE /api/v1/tasks/{id|ref}` przenosi zadanie i jego żywe podzadania do kosza
+w jednym zapisie; każdy wiersz dostaje wspólny `deletion_id`, więc
+`POST /api/v1/tasks/{id}/restore` przywraca dokładnie tę grupę (i jej
+poddrzewo, gdy przywracamy podzadanie, którego rodzic żyje). Przywrócenie
+odmawia 409 `conflict` z `reason: "parent_trashed"`, `"project_deleted"`
+albo `"not_trashed"`. `GET /api/v1/trash` listuje zadania, projekty i etykiety
+od najnowszych, z aktorem odczytanym ze zdarzenia usunięcia. Agent dostaje
+403 `proposal_required` na usunięcie zadania (PRD §23, Q12 ★A).
+
+`POST /api/v1/audit/{aud_id}/revert` porównuje bieżącą wersję encji z wersją,
+którą zdarzenie wyprodukowało. Zdarzenie `create` cofa się usunięciem
+(statusy i sekcje usuwane twardo), usunięcie przywróceniem, przywrócenie
+ponownym usunięciem; pozostałe zdarzenia przywracają pola `before`.
+Zdarzenie revertu ma akcję `<encja>.revert` i kolumnę `reverted_event_id`.
+Cofnąć może autor zdarzenia albo właściciel workspace (`audit:revert`).
+Statusy i sekcje usunięte twardo wracają z wartości zapisanych w audycie,
+które mają precyzję milisekund (`to_char … MS`); po przywróceniu znaczniki
+czasu tracą mikrosekundy. Wersja przywróconego wiersza to wersja usunięcia
+plus jeden, więc nigdy nie powtarza wersji, którą klient mógł widzieć: revert
+twardego usunięcia przechodzi tylko wtedy, gdy to zdarzenie jest ostatnim
+zdarzeniem audytu tego wiersza (`AuditRepository.latestFor`).
+
+Revert pól zadania sprawdza te same niezmienniki co zwykła edycja: projekt,
+status i sekcja muszą żyć i nie być zarchiwizowane, przywracany wykonawca musi
+być aktywny, ref zewnętrzny nie może należeć do innego zadania, a zamknięcie
+rodzica z otwartymi podzadaniami jest odrzucane. Revert przeniesienia między
+projektami przenosi z powrotem całe poddrzewo (podzadania dostają nowe refy).
+Zdarzenie z bulka, które łączy zmianę pól z usunięciem, przywraca zadanie i
+jego wartości `before`; rodzic jest przy tym sprawdzany w stanie końcowym
+(poprzedni rodzic), więc usunięcie rodzica, pod którego bulk przeniósł
+zadanie, nie blokuje revertu. Zdarzenie z bulka, które przeniosło zadanie (lub
+jego poddrzewo) do innego projektu i je usunęło, nie jest cofane: odpowiedź to
+409 `conflict` z `reason: "revert_unsupported"`. Revert utworzenia projektu odmawia, gdy projekt ma żywe
+podprojekty; revert zmiany `sensitivity` wymaga sesji człowieka; agent nie
+usunie statusu revertem jego utworzenia (`proposal_required`). Powtórzenie z
+tym samym `Idempotency-Key` odtwarza zapisaną odpowiedź także po upływie
+siedmiu dni od zdarzenia.
+
+Purge (ADR-0011) usuwa twardo zadania, etykiety i projekty z kosza starsze
+niż 30 dni; zdarzenia audytu zostają. Rodzic, którego młodsze dziecko jest
+jeszcze w koszu, czeka razem z nim; projekt czeka, dopóki ma zadania lub
+podprojekty spoza purge.
+
+### Decyzje podjęte za Ciebie (m1-09)
+
+- Przywrócone zadanie zachowuje id; jeśli jego ref zajęto albo projekt zmienił
+  klucz, dostaje nowy numer w bieżącym kluczu projektu. Cofnięcie: „cofnij nowy ref przy przywróceniu”.
+- Przywracane zadanie, którego status, sekcję lub etykietę usunięto, trafia do
+  statusu tej samej kategorii (albo domyślnego), bez sekcji i bez usuniętych
+  etykiet. Cofnięcie: „cofnij naprawę odniesień przy przywróceniu”.
+- Przywrócenie etykiety nie dopina jej z powrotem do zadań; robi to revert
+  zdarzeń tych zadań. Cofnięcie: „cofnij przywracanie etykiety bez zadań”.
+- Revert usunięcia zadania przywraca całą grupę usunięcia (to, czego potrzebuje
+  toast „Cofnij”), a revert jego utworzenia usuwa też żywe podzadania.
+  Cofnięcie: „cofnij revert grupy usunięcia”.
+- Zadanie w koszu zachowuje swoje refy zewnętrzne (indeks `task_external_refs`
+  dalej wskazuje na nie); `POST /tasks` i bulk `create` z takim refem zwracają
+  409 `conflict` z `reason: "external_ref_trashed"` zamiast tworzyć duplikat,
+  a purge zwalnia ref razem z wierszem. Cofnięcie: „cofnij rezerwację refów zewnętrznych w koszu”.
+- Revert zdarzenia z bulka łączącego przeniesienie między projektami z
+  usunięciem tego samego zadania lub jego poddrzewa zwraca 409
+  `revert_unsupported` zamiast przywracać zadanie do poprzedniego projektu;
+  zadanie przywraca się z kosza i przenosi osobno. Cofnięcie:
+  „cofnij revert_unsupported dla mieszanych zdarzeń”.
+- Purge blokuje wiersz workspace i podbija `catalog_version` w tej samej
+  instrukcji, więc przywrócenie zaplanowane przed purge ponawia się zamiast
+  odtwarzać usunięty wiersz. Cofnięcie: „cofnij blokadę workspace w purge”.
+

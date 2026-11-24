@@ -38,6 +38,7 @@ import {
 } from '@taskoid/contract';
 import type { AuthenticatedUser } from '#core/index.js';
 import type { PageRequest, Task } from '@taskoid/domain';
+import { encodePublicId } from '@taskoid/domain';
 
 import { buildApp } from './app.js';
 import type { AppDeps } from './composition.js';
@@ -343,28 +344,41 @@ describe('buildApp routes', () => {
     const labelId = fixture.publicId('lbl', fixture.state.labels[0]?.id);
     deps.catalog = fixture.deps.catalog;
     deps.ids = fixture.deps.ids;
-    if (['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen'].includes(name)) {
+    if (['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore', 'tasksBulk', 'auditRevert'].includes(name)) {
       const project = fixture.state.projects[0];
       const status = fixture.state.statuses.find((s) => s.category === (name === 'taskReopen' ? 'completed' : 'unstarted'));
       if (!project || !status) throw new Error('Missing task catalog');
-      fixture.state.tasks.push(taskFixture({ projectId: project.id, statusId: status.id, statusCategory: status.category, tenantId: acme.id }));
+      fixture.state.tasks.push(taskFixture({ projectId: project.id, statusId: status.id, statusCategory: status.category, tenantId: acme.id,
+        ...(name === 'taskRestore' ? { deletedAt: '2026-11-23T00:00:00.000Z', deletionId: '018f1234-5678-7000-8000-00000000d001' } : {}),
+        ...(name === 'auditRevert' ? { title: 'Changed', version: 2 } : {}) }));
     }
+    if (name === 'projectRestore') fixture.state.projects = fixture.state.projects.map((p) => ({ ...p, deletedAt: '2026-11-23T00:00:00.000Z' }));
+    if (name === 'labelRestore') fixture.state.labels = fixture.state.labels.map((l) => ({ ...l, deletedAt: '2026-11-23T00:00:00.000Z' }));
+    const revertedTask = fixture.state.tasks[0];
+    const auditEventId = '018f1234-5678-7000-8000-00000000a001';
+    if (name === 'auditRevert' && revertedTask) deps.audit.find = async () => ({
+      id: auditEventId, tenantId: acme.id, seq: '1', at: '2026-11-23T00:00:00.000Z', actorUserId: user.userId, actorId: '018f1234-5678-7000-8000-000000000001',
+      tokenId: null, sessionId: null, host: null, source: 'api', requestId: 'request', idempotencyKey: null, planId: null, revertedEventId: null,
+      entityType: 'task', entityId: fixture.publicId('tsk', revertedTask.id), action: 'task.update',
+      changes: [{ field: 'title', before: 'Original', after: 'Changed' }, { field: 'version', before: 1, after: 2 }],
+    });
     const catalogInputs: Record<string, unknown> = {
       taskUpdate: { title: 'Updated' }, taskComplete: {}, taskCancel: {}, taskReopen: {},
       labelCreate: { name: 'New' }, labelUpdate: { name: 'Updated' }, labelDelete: {},
-      projectCreate: { key: 'NEW', name: 'New' }, projectUpdate: { name: 'Updated' }, projectDelete: {}, projectArchive: {}, projectUnarchive: {},
+      projectCreate: { key: 'NEW', name: 'New' }, projectUpdate: { name: 'Updated' }, projectDelete: {}, projectArchive: {}, projectUnarchive: {}, projectRestore: {}, labelRestore: {},
+      taskDelete: {}, taskRestore: {}, auditRevert: {}, tasksBulk: { ops: [{ clientItemId: 'first', op: 'update', id: 'INB-1', input: { title: 'Bulk' } }] },
       statusCreate: { projectId, name: 'New', category: 'started' }, statusUpdate: { name: 'Updated' }, statusDelete: {},
       sectionCreate: { projectId, name: 'New' }, sectionUpdate: { name: 'Updated' }, sectionDelete: {}, sectionArchive: {},
     };
-    const catalogId = name.startsWith('task') ? 'INB-1' : name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
+    const catalogId = name === 'auditRevert' ? encodePublicId('aud', auditEventId) ?? '' : name.startsWith('task') ? 'INB-1' : name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
     const document = buildOpenApiDocument(APP_VERSION);
     const operation = document.paths[route.path.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, '{$1}')]?.[route.method.toLowerCase()];
     expect(operation?.operationId).toBe(name);
     const validator = new Ajv2020({ strict: true });
     addFormats(validator);
     validator.addKeyword('components');
-    const singleResource = ['taskGet', 'tasksCreate', 'taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen'].includes(name)
-      || /^(label|project|status|section)(Get|Create|Update|Delete|Archive|Unarchive)$/.test(name);
+    const singleResource = ['taskGet', 'tasksCreate', 'taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore'].includes(name)
+      || /^(label|project|status|section)(Get|Create|Update|Delete|Archive|Unarchive|Restore)$/.test(name);
     const check = async (response: Response, status: number, preview = false) => {
       expect(response.status).toBe(status);
       const mediaType = response.headers.get('content-type')?.split(';')[0] ?? '';

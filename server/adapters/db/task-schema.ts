@@ -34,6 +34,7 @@ export const tasks = pgTable(
     completedAt: timestamp('completed_at', { withTimezone: true }),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
     version: integer('version').notNull().default(sql`1`),
+    deletionId: uuid('deletion_id'),
     id: uuid('id').primaryKey(),
     tenantId: text('tenant_id')
       .notNull()

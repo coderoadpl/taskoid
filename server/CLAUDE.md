@@ -9,7 +9,7 @@ normative). This file is the one-screen distillation for anyone editing
 
 `@taskoid/server`, AGPL-3.0-only (PRD §11.1): the use-cases and ports
 (`core/`, layer core/server), their implementations (`adapters/`: `db/`,
-`auth/`, `email/`, `domain-provisioning/`), the Hono composition and routes
+`auth/`, `email/`, `domain-provisioning/`, `jobs/`), the Hono composition and routes
 (`app/`), and the migrations (`drizzle/`). Inside the package `#core/*` and
 `#adapters/*` are subpath imports; the Apache packages come in by name
 (`@taskoid/domain`, `@taskoid/contract`).
@@ -30,6 +30,9 @@ normative). This file is the one-screen distillation for anyone editing
 - Only `server/` itself and the Vercel platform entry `../api/index.ts`. The
   Apache packages and `web/` never import it (`apache-packages-never-import-agpl`, which bans every local path outside `packages/`,
   `web-never-server-side`).
+- `adapters/jobs/` (the JobsPort outbox and worker loop, ADR-0011) is reached
+  only from `app/composition.ts` and the write pipeline
+  (`jobs-adapter-only-from-composition`); a queue library may live only there.
 - `app/composition.ts` is the only place a server adapter is instantiated;
   `adapters/db/migrate.ts` and `adapters/db/seed.ts` read
   `DB_DRIVER`/`DATABASE_URL`/`VERCEL` themselves as composition points outside

@@ -29,6 +29,7 @@ export const taskSchema = newTaskSchema.omit({ allowTerminal: true }).extend({
   createdBy: z.string(), createdByActorId: z.uuid(), updatedByActorId: z.uuid(),
   createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(), deletedAt: z.iso.datetime().nullable(),
   completedAt: z.iso.datetime().nullable(), cancelledAt: z.iso.datetime().nullable(), version: z.number().int().positive(),
+  deletionId: z.uuid().nullable().default(null),
 }).strip();
 export type Task = z.infer<typeof taskSchema>;
 export type NewTask = z.input<typeof newTaskSchema>;

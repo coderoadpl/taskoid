@@ -1,0 +1,402 @@
+import { describe, expect, it } from 'vitest';
+import { decodePublicId, encodePublicId, type AuditEvent } from '@taskoid/domain';
+import { taskCatalogFixture } from '../testing/task-catalog.js';
+import { serializeTestWrite, writeRequest } from '../testing/write.js';
+import type { Ctx } from '../context.js';
+import { revertAudit } from './audit-revert.js';
+import { addTask } from './tasks.js';
+import { writeTask } from './task-update.js';
+import { bulkTasks } from './task-bulk.js';
+import { trashTask } from './task-trash.js';
+import { writeProject } from './projects.js';
+import { writeLabel } from './labels.js';
+import { writeStatus } from './statuses.js';
+import { writeSection } from './sections.js';
+
+const setup = () => {
+  const f = taskCatalogFixture();
+  const events = new Map<string, AuditEvent>();
+  const deps = { ...f.deps, audit: { list: async () => [], find: async (_tenantId: string, id: string) => events.get(id) ?? null,
+    latestFor: async (_tenantId: string, entityId: string) => [...events.values()].filter((e) => e.entityId === entityId).sort((a, b) => Number(a.seq) - Number(b.seq)).at(-1)?.id ?? null } };
+  const record = (at = '2026-11-23T00:00:00.000Z') => {
+    const write = f.writes.at(-1);
+    if (!write) throw new Error('Nothing was written');
+    const recorded = write.audit.map((entry, i) => {
+      const event: AuditEvent = {
+        id: entry.id, tenantId: 'tenant', seq: String(events.size + i + 1), at, actorUserId: 'user', actorId: f.ctx.identity.actor?.id ?? null,
+        tokenId: null, sessionId: 'session-1', host: null, source: 'api', requestId: 'request', idempotencyKey: null, planId: null, revertedEventId: null,
+        entityType: entry.entityType, entityId: entry.entityId, action: entry.action, changes: entry.changes,
+      };
+      events.set(event.id, event);
+      return encodePublicId('aud', event.id) ?? '';
+    });
+    return recorded;
+  };
+  const expectOk = async (result: Promise<{ ok: boolean }>) => {
+    const value = await result;
+    if (!value.ok) throw new Error(JSON.stringify(value));
+  };
+  const revert = (id: string | undefined, ctx: Ctx = f.ctx, input: unknown = {}) => revertAudit(ctx, id ?? '', input, deps, writeRequest, serializeTestWrite);
+  const task = async (input: Record<string, unknown> = {}) => {
+    await expectOk(addTask(f.ctx, { title: 'Task', ...input }, f.deps, writeRequest, serializeTestWrite));
+    const created = f.state.tasks.at(-1);
+    if (!created) throw new Error('Missing task');
+    return { uuid: created.id, id: f.publicId('tsk', created.id), event: record()[0] };
+  };
+  const row = (uuid: string) => f.state.tasks.find((t) => t.id === uuid);
+  const plant = (patch: Partial<AuditEvent>) => {
+    const event: AuditEvent = {
+      id: '019b0000-0000-7000-8000-0000000ccccc', tenantId: 'tenant', seq: '999', at: '2026-11-23T00:00:00.000Z', actorUserId: 'user', actorId: f.ctx.identity.actor?.id ?? null,
+      tokenId: null, sessionId: null, host: null, source: 'api', requestId: 'request', idempotencyKey: null, planId: null, revertedEventId: null,
+      entityType: 'task', entityId: 'tsk_00000000000000000000000000', action: 'task.update', changes: [], ...patch,
+    };
+    events.set(event.id, event);
+    return encodePublicId('aud', event.id) ?? '';
+  };
+  return { ...f, deps, events, record, revert, task, row, expectOk, plant };
+};
+
+describe('audit revert', () => {
+  it('restores before values of an unchanged task, refuses a changed one and records the reverted event', async () => {
+    const f = setup();
+    const task = await f.task({ title: 'Before' });
+    await f.expectOk(writeTask(f.ctx, 'update', task.id, { title: 'After', priority: 1 }, f.deps, writeRequest, serializeTestWrite));
+    const [update] = f.record();
+    expect(await f.revert(update, f.ctx, { extra: true })).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await f.revert(update)).toMatchObject({ ok: true });
+    expect(f.row(task.uuid)).toMatchObject({ title: 'Before', priority: 4, version: 3 });
+    expect(f.writes.at(-1)?.audit).toEqual([expect.objectContaining({ action: 'task.revert', revertedEventId: decodePublicId('aud', update) })]);
+    expect(await f.revert(update)).toMatchObject({ ok: false, error: { code: 'conflict', details: { reason: 'stale_revert' } } });
+  });
+
+  it('checks age, authorship, entity type and ids before planning', async () => {
+    const f = setup();
+    const task = await f.task();
+    const [old] = await (async () => {
+      await f.expectOk(writeTask(f.ctx, 'update', task.id, { title: 'Aged' }, f.deps, writeRequest, serializeTestWrite));
+      return f.record('2026-11-10T00:00:00.000Z');
+    })();
+    expect(await f.revert(old)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+    expect(await f.revert('aud_nope')).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await f.revert(encodePublicId('aud', '019b0000-0000-7000-8000-0000000fffff') ?? '')).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    const actor = f.ctx.identity.actor;
+    if (!actor) throw new Error('Missing actor');
+    const admin = { ...f.ctx, identity: { ...f.ctx.identity, staffRole: 'admin' as const, actor: { ...actor, id: '019b0000-0000-7000-8000-0000000eeeee' } } };
+    f.state.actors.push({ id: '019b0000-0000-7000-8000-0000000eeeee', disabledAt: null });
+    expect(await f.revert(task.event, admin)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    const visitor = { ...f.ctx, identity: { ...f.ctx.identity, staffRole: null, memberId: null } };
+    expect(await f.revert(task.event, visitor)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(await f.revert(f.plant({ entityType: 'workspace' }))).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await f.revert(f.plant({ entityId: 'prj_00000000000000000000000000' }))).toMatchObject({ ok: false, error: { code: 'validation' } });
+  });
+
+  it('turns task create and restore events into deletes and delete events into restores', async () => {
+    const f = setup();
+    const task = await f.task();
+    await f.expectOk(trashTask(f.ctx, 'delete', task.id, {}, f.deps, writeRequest, serializeTestWrite));
+    const [deletion] = f.record();
+    await f.expectOk(f.revert(deletion));
+    expect(f.row(task.uuid)).toMatchObject({ deletedAt: null, version: 3 });
+    const [restore] = f.record();
+    await f.expectOk(f.revert(restore));
+    expect(f.row(task.uuid)?.deletedAt).not.toBeNull();
+    expect(f.writes.at(-1)?.audit[0]?.action).toBe('task.revert');
+    const fresh = await f.task();
+    await f.expectOk(f.revert(fresh.event));
+    expect(f.row(fresh.uuid)?.deletedAt).not.toBeNull();
+  });
+
+  it('replays a stored revert even after the event aged past seven days', async () => {
+    const f = setup();
+    const task = await f.task({ title: 'Kept' });
+    await f.expectOk(writeTask(f.ctx, 'update', task.id, { title: 'Edited' }, f.deps, writeRequest, serializeTestWrite));
+    const [update] = f.record();
+    const request = { ...writeRequest, idempotencyKey: 'revert-key' };
+    const first = await revertAudit(f.ctx, update ?? '', {}, f.deps, request, serializeTestWrite);
+    if (!first.ok || 'dryRun' in first.value) throw new Error('Expected an applied revert');
+    const later = { ...f.deps, clock: { nowIso: () => '2026-12-05T00:00:00.000Z' } };
+    expect(await revertAudit(f.ctx, update ?? '', {}, later, request, serializeTestWrite)).toEqual({ ok: true, value: { response: first.value.response, replayed: true } });
+    expect(await revertAudit(f.ctx, update ?? '', {}, later, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+  });
+
+  it('refuses to restore an external ref another task took and restores the before values of a mixed bulk event', async () => {
+    const f = setup();
+    const a = await f.task({ title: 'A', externalRefs: [{ source: 'gh', id: 'X' }] });
+    await f.expectOk(writeTask(f.ctx, 'update', a.id, { externalRefs: [] }, f.deps, writeRequest, serializeTestWrite));
+    const [dropped] = f.record();
+    await f.task({ title: 'B', externalRefs: [{ source: 'gh', id: 'X' }] });
+    expect(await f.revert(dropped)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+    expect(f.row(a.uuid)?.externalRefs).toEqual([]);
+
+    const mixed = await f.task({ title: 'Before bulk' });
+    const row = f.row(mixed.uuid);
+    if (!row) throw new Error('Missing task');
+    const trashed = { ...row, title: 'After bulk', deletedAt: '2026-11-24T00:00:00.000Z', deletionId: '019b0000-0000-7000-8000-0000000ddddd', version: row.version + 1 };
+    f.state.tasks = [...f.state.tasks.filter((t) => t.id !== row.id), trashed];
+    const event = f.plant({ entityId: mixed.id, action: 'task.update', changes: [
+      { field: 'title', before: 'Before bulk', after: 'After bulk' }, { field: 'deletedAt', before: null, after: trashed.deletedAt }, { field: 'version', before: row.version, after: trashed.version },
+    ] });
+    await f.expectOk(f.revert(event));
+    expect(f.row(mixed.uuid)).toMatchObject({ title: 'Before bulk', deletedAt: null, version: trashed.version + 1 });
+  });
+
+  it('restores a task reparented then trashed in one bulk under its previous live parent', async () => {
+    const f = setup();
+    const a = await f.task({ title: 'A' });
+    const b = await f.task({ title: 'B' });
+    const child = await f.task({ title: 'Child', parentId: a.id });
+    await f.expectOk(bulkTasks(f.ctx, { ops: [
+      { clientItemId: 'move', op: 'update', id: child.id, input: { parentId: b.id } },
+      { clientItemId: 'drop', op: 'delete', id: b.id },
+    ] }, f.deps, writeRequest, serializeTestWrite));
+    const events = f.record();
+    const moved = events[f.writes.at(-1)?.audit.findIndex((e) => e.entityId === child.id) ?? -1];
+    expect(f.row(child.uuid)).toMatchObject({ parentId: b.uuid, deletedAt: expect.any(String) });
+    await f.expectOk(f.revert(moved));
+    expect(f.row(child.uuid)).toMatchObject({ parentId: a.uuid, deletedAt: null });
+    expect(f.row(b.uuid)?.deletedAt).not.toBeNull();
+    expect(f.writes.at(-1)?.audit.find((e) => e.entityId === child.id)?.changes).toEqual(expect.arrayContaining([
+      { field: 'parentId', before: b.id, after: a.id },
+    ]));
+
+    const lost = await f.task({ title: 'Lost' });
+    const orphan = await f.task({ title: 'Orphan', parentId: lost.id });
+    const keep = await f.task({ title: 'Keep' });
+    await f.expectOk(bulkTasks(f.ctx, { ops: [
+      { clientItemId: 'move', op: 'update', id: orphan.id, input: { parentId: keep.id } },
+      { clientItemId: 'drop', op: 'delete', id: keep.id },
+    ] }, f.deps, writeRequest, serializeTestWrite));
+    const later = f.record();
+    const orphanEvent = later[f.writes.at(-1)?.audit.findIndex((e) => e.entityId === orphan.id) ?? -1];
+    await f.expectOk(trashTask(f.ctx, 'delete', lost.id, {}, f.deps, writeRequest, serializeTestWrite));
+    expect(await f.revert(orphanEvent)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+    expect(f.row(orphan.uuid)?.deletedAt).not.toBeNull();
+  });
+
+  it('refuses with revert_unsupported to revert a bulk event that moved a task across projects and trashed it or its subtree', async () => {
+    const f = setup();
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite));
+    const awayUuid = f.state.projects.at(-1)?.id;
+    const away = f.publicId('prj', awayUuid);
+    const a = await f.task({ title: 'A' });
+    const b = await f.task({ title: 'B', projectId: away });
+    const child = await f.task({ title: 'Child', parentId: a.id });
+    const grandchild = await f.task({ title: 'Grandchild', parentId: child.id });
+    await f.expectOk(bulkTasks(f.ctx, { ops: [
+      { clientItemId: 'move', op: 'update', id: child.id, input: { projectId: away, parentId: b.id } },
+      { clientItemId: 'drop', op: 'delete', id: b.id },
+    ] }, f.deps, writeRequest, serializeTestWrite));
+    const events = f.record();
+    const audit = f.writes.at(-1)?.audit ?? [];
+    const eventOf = (id: string) => events[audit.findIndex((e) => e.entityId === id)];
+    const writes = f.writes.length;
+    for (const id of [child.id, grandchild.id]) {
+      expect(await f.revert(eventOf(id))).toMatchObject({ ok: false, error: { code: 'conflict', details: { reason: 'revert_unsupported' } } });
+    }
+    expect(f.writes).toHaveLength(writes);
+    expect(f.row(child.uuid)).toMatchObject({ projectId: awayUuid, parentId: b.uuid, deletedAt: expect.any(String) });
+    expect(f.row(grandchild.uuid)).toMatchObject({ projectId: awayUuid, deletedAt: expect.any(String) });
+  });
+
+  it('moves a reverted parent back with its subtree and keeps the write-path invariants', async () => {
+    const f = setup();
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite));
+    const away = f.publicId('prj', f.state.projects.at(-1)?.id);
+    const parent = await f.task({ title: 'Parent' });
+    const child = await f.task({ title: 'Child', parentId: parent.id });
+    await f.expectOk(writeTask(f.ctx, 'update', parent.id, { projectId: away }, f.deps, writeRequest, serializeTestWrite));
+    const [move] = f.record();
+    expect(f.row(child.uuid)?.ref).toMatch(/^AWAY-/);
+    await f.expectOk(f.revert(move));
+    expect(f.row(parent.uuid)).toMatchObject({ projectId: f.project.id, ref: 'INB-1' });
+    expect(f.row(child.uuid)).toMatchObject({ projectId: f.project.id, parentId: parent.uuid, ref: expect.stringMatching(/^INB-/) });
+    expect(f.writes.at(-1)?.audit.map((e) => e.action)).toEqual(['task.revert', 'task.update']);
+
+    await f.expectOk(writeTask(f.ctx, 'complete', child.id, {}, f.deps, writeRequest, serializeTestWrite));
+    await f.expectOk(writeTask(f.ctx, 'complete', parent.id, {}, f.deps, writeRequest, serializeTestWrite));
+    await f.expectOk(writeTask(f.ctx, 'reopen', parent.id, {}, f.deps, writeRequest, serializeTestWrite));
+    const [reopen] = f.record();
+    await f.expectOk(writeTask(f.ctx, 'reopen', child.id, {}, f.deps, writeRequest, serializeTestWrite));
+    expect(await f.revert(reopen)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+
+    const helper = '019b0000-0000-7000-8000-0000000bbbbb';
+    f.state.actors.push({ id: helper, disabledAt: null });
+    const assigned = await f.task({ title: 'Assigned', assigneeActorId: f.publicId('act', helper) });
+    await f.expectOk(writeTask(f.ctx, 'update', assigned.id, { assigneeActorId: null }, f.deps, writeRequest, serializeTestWrite));
+    const [unassign] = f.record();
+    f.state.actors = f.state.actors.map((a) => a.id === helper ? { ...a, disabledAt: '2026-11-24T00:00:00.000Z' } : a);
+    expect(await f.revert(unassign)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+
+    const moved = await f.task({ title: 'Moved' });
+    await f.expectOk(writeTask(f.ctx, 'update', moved.id, { projectId: away }, f.deps, writeRequest, serializeTestWrite));
+    const [leave] = f.record();
+    f.state.projects = f.state.projects.map((p) => p.id === f.project.id ? { ...p, archivedAt: '2026-11-24T00:00:00.000Z' } : p);
+    expect(await f.revert(leave)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+  });
+
+  it('guards a status revert the way the planner guards completion, not every terminal move', async () => {
+    const f = setup();
+    const parent = await f.task({ title: 'Parent' });
+    const child = await f.task({ title: 'Child', parentId: parent.id });
+    await f.expectOk(writeTask(f.ctx, 'complete', child.id, {}, f.deps, writeRequest, serializeTestWrite));
+    await f.expectOk(writeTask(f.ctx, 'complete', parent.id, {}, f.deps, writeRequest, serializeTestWrite));
+    await f.expectOk(bulkTasks(f.ctx, { ops: [
+      { clientItemId: 'reopen', op: 'reopen', id: parent.id },
+      { clientItemId: 'cancel', op: 'cancel', id: parent.id },
+    ] }, f.deps, writeRequest, serializeTestWrite));
+    const [cancelled] = f.record();
+    expect(f.row(parent.uuid)?.statusCategory).toBe('cancelled');
+    const version = f.row(parent.uuid)?.version;
+    await f.task({ title: 'Late', parentId: parent.id });
+    expect(f.row(parent.uuid)?.version).toBe(version);
+    expect(await f.revert(cancelled)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+    expect(f.row(parent.uuid)?.statusCategory).toBe('cancelled');
+
+    const other = await f.task({ title: 'Other' });
+    await f.task({ title: 'Open child', parentId: other.id });
+    await f.expectOk(writeTask(f.ctx, 'cancel', other.id, {}, f.deps, writeRequest, serializeTestWrite));
+    await f.expectOk(writeTask(f.ctx, 'reopen', other.id, {}, f.deps, writeRequest, serializeTestWrite));
+    const [reopen] = f.record();
+    await f.expectOk(f.revert(reopen));
+    expect(f.row(other.uuid)?.statusCategory).toBe('cancelled');
+  });
+
+  it('refuses a task field revert whose old references are gone', async () => {
+    const f = setup();
+    await f.expectOk(writeLabel(f.ctx, 'create', null, { name: 'Gone' }, f.deps, writeRequest, serializeTestWrite));
+    const label = f.state.labels.at(-1);
+    const task = await f.task({ labelIds: [f.publicId('lbl', label?.id)] });
+    await f.expectOk(writeTask(f.ctx, 'update', task.id, { labelIds: [], title: 'Edited' }, f.deps, writeRequest, serializeTestWrite));
+    const [edit] = f.record();
+    f.state.labels = f.state.labels.map((l) => ({ ...l, deletedAt: '2026-11-24T00:00:00.000Z' }));
+    expect(await f.revert(edit)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+  });
+
+  it('reverts project key changes with their task refs and project lifecycle events', async () => {
+    const f = setup();
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'OLD', name: 'Old' }, f.deps, writeRequest, serializeTestWrite));
+    const project = f.state.projects.at(-1);
+    if (!project) throw new Error('Missing project');
+    const [created] = f.record();
+    const projectId = f.publicId('prj', project.id);
+    const task = await f.task({ projectId });
+    await f.expectOk(writeProject(f.ctx, 'update', projectId, { key: 'NEW' }, f.deps, writeRequest, serializeTestWrite));
+    const [rename] = f.record();
+    await f.expectOk(f.revert(rename));
+    expect(f.state.projects.find((p) => p.id === project.id)?.key).toBe('OLD');
+    expect(f.row(task.uuid)?.ref).toBe('OLD-1');
+    expect(await f.revert(created)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+    await f.expectOk(writeProject(f.ctx, 'delete', projectId, {}, f.deps, writeRequest, serializeTestWrite));
+    const [deletion] = f.record();
+    const actor = f.ctx.identity.actor;
+    if (!actor) throw new Error('Missing actor');
+    expect(await revertAudit(f.ctx, deletion ?? '', {}, f.deps, { ...writeRequest, sessionId: null }, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    await f.expectOk(f.revert(deletion));
+    expect(f.state.projects.find((p) => p.id === project.id)?.deletedAt).toBeNull();
+    const inbox = f.state.projects.find((p) => p.isInbox);
+    if (!inbox) throw new Error('Missing Inbox');
+    const inboxCreate = f.plant({ entityType: 'project', entityId: f.publicId('prj', inbox.id), action: 'project.create', changes: [{ field: 'version', before: null, after: inbox.version }] });
+    expect(await f.revert(inboxCreate)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+  });
+
+  it('refuses to trash a project with live subprojects and to revert sensitivity without a session', async () => {
+    const f = setup();
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'TOP', name: 'Parent' }, f.deps, writeRequest, serializeTestWrite));
+    const parent = f.state.projects.at(-1);
+    if (!parent) throw new Error('Missing project');
+    const [parentCreate] = f.record();
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'SUB', name: 'Child', parentId: f.publicId('prj', parent.id) }, f.deps, writeRequest, serializeTestWrite));
+    const writes = f.writes.length;
+    expect(await f.revert(parentCreate)).toMatchObject({ ok: false, error: { code: 'conflict', details: { reason: 'stale_revert' } } });
+    expect(f.writes).toHaveLength(writes);
+    expect(f.state.projects.find((p) => p.id === parent.id)?.deletedAt).toBeNull();
+    await f.expectOk(writeProject(f.ctx, 'update', f.publicId('prj', parent.id), { sensitivity: 'sensitive' }, f.deps, writeRequest, serializeTestWrite));
+    const [sensitivity] = f.record();
+    expect(await revertAudit(f.ctx, sensitivity ?? '', {}, f.deps, { ...writeRequest, sessionId: null }, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    await f.expectOk(f.revert(sensitivity));
+    expect(f.state.projects.find((p) => p.id === parent.id)?.sensitivity).toBe('normal');
+  });
+
+  it('reverts label creation with its task links and refuses a taken name', async () => {
+    const f = setup();
+    await f.expectOk(writeLabel(f.ctx, 'create', null, { name: 'Tag' }, f.deps, writeRequest, serializeTestWrite));
+    const label = f.state.labels.at(-1);
+    if (!label) throw new Error('Missing label');
+    const [created] = f.record();
+    const task = await f.task({ labelIds: [f.publicId('lbl', label.id)] });
+    const actor = f.ctx.identity.actor;
+    if (!actor) throw new Error('Missing actor');
+    const agent = { ...f.ctx, identity: { ...f.ctx.identity, actor: { ...actor, kind: 'agent' as const } } };
+    expect(await f.revert(created, agent)).toMatchObject({ ok: false, error: { code: 'proposal_required' } });
+    await f.expectOk(f.revert(created));
+    expect(f.row(task.uuid)?.labelIds).toEqual([]);
+    expect(f.state.labels.find((l) => l.id === label.id)?.deletedAt).not.toBeNull();
+    const [deletion] = f.record();
+    await f.expectOk(writeLabel(f.ctx, 'create', null, { name: 'tag' }, f.deps, writeRequest, serializeTestWrite));
+    expect(await f.revert(deletion)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+    await f.expectOk(writeLabel(f.ctx, 'update', f.publicId('lbl', f.state.labels.at(-1)?.id), { name: 'Other' }, f.deps, writeRequest, serializeTestWrite));
+    const [rename] = f.record();
+    await f.expectOk(f.revert(rename));
+    expect(f.state.labels.at(-1)?.name).toBe('tag');
+  });
+
+  it('reinserts deleted statuses and sections and deletes unused created ones', async () => {
+    const f = setup();
+    const projectId = f.publicId('prj', f.project.id);
+    await f.expectOk(writeStatus(f.ctx, 'create', null, { projectId, name: 'QA', category: 'started' }, f.deps, writeRequest, serializeTestWrite));
+    const status = f.state.statuses.at(-1);
+    if (!status) throw new Error('Missing status');
+    const [statusCreate] = f.record();
+    await f.expectOk(writeStatus(f.ctx, 'delete', f.publicId('sts', status.id), {}, f.deps, writeRequest, serializeTestWrite));
+    const [statusDelete] = f.record();
+    expect(await f.revert(statusCreate)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+    await f.expectOk(f.revert(statusDelete));
+    const [statusRevert] = f.record();
+    expect(f.state.statuses.find((s) => s.id === status.id)).toMatchObject({ name: 'QA', createdAt: status.createdAt, version: 3 });
+    expect(await f.revert(statusDelete)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+    await f.task({ statusId: f.publicId('sts', status.id) });
+    expect(await f.revert(statusRevert)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+
+    await f.expectOk(writeSection(f.ctx, 'create', null, { projectId, name: 'Lane' }, f.deps, writeRequest, serializeTestWrite));
+    const section = f.state.sections.at(-1);
+    if (!section) throw new Error('Missing section');
+    const [sectionCreate] = f.record();
+    await f.expectOk(f.revert(sectionCreate));
+    expect(f.state.sections.some((s) => s.id === section.id)).toBe(false);
+    const [sectionRevert] = f.record();
+    await f.expectOk(f.revert(sectionRevert));
+    expect(f.state.sections.find((s) => s.id === section.id)).toMatchObject({ name: 'Lane' });
+    const defaultStatus = f.state.statuses.find((s) => s.isDefault && s.projectId === f.project.id);
+    const todo = f.state.statuses.find((s) => s.name === 'In progress' && s.projectId === f.project.id);
+    if (!defaultStatus || !todo) throw new Error('Missing statuses');
+    await f.expectOk(writeStatus(f.ctx, 'update', f.publicId('sts', todo.id), { isDefault: true }, f.deps, writeRequest, serializeTestWrite));
+    const [promote] = f.record();
+    expect(await f.revert(promote)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+  });
+
+  it('refuses an old hard-delete revert once a later event touched the row and an agent status-create revert', async () => {
+    const f = setup();
+    const projectId = f.publicId('prj', f.project.id);
+    await f.expectOk(writeSection(f.ctx, 'create', null, { projectId, name: 'First' }, f.deps, writeRequest, serializeTestWrite));
+    const section = f.state.sections.at(-1);
+    if (!section) throw new Error('Missing section');
+    f.record();
+    await f.expectOk(writeSection(f.ctx, 'delete', f.publicId('sec', section.id), {}, f.deps, writeRequest, serializeTestWrite));
+    const [firstDelete] = f.record();
+    await f.expectOk(f.revert(firstDelete));
+    f.record();
+    await f.expectOk(writeSection(f.ctx, 'update', f.publicId('sec', section.id), { name: 'Renamed' }, f.deps, writeRequest, serializeTestWrite));
+    f.record();
+    await f.expectOk(writeSection(f.ctx, 'delete', f.publicId('sec', section.id), {}, f.deps, writeRequest, serializeTestWrite));
+    f.record();
+    expect(await f.revert(firstDelete)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+    expect(f.state.sections.some((s) => s.id === section.id)).toBe(false);
+
+    await f.expectOk(writeStatus(f.ctx, 'create', null, { projectId, name: 'Agent made', category: 'started' }, f.deps, writeRequest, serializeTestWrite));
+    const [statusCreate] = f.record();
+    const actor = f.ctx.identity.actor;
+    if (!actor) throw new Error('Missing actor');
+    const agent = { ...f.ctx, identity: { ...f.ctx.identity, actor: { ...actor, kind: 'agent' as const } } };
+    expect(await f.revert(statusCreate, agent)).toMatchObject({ ok: false, error: { code: 'proposal_required' } });
+  });
+});

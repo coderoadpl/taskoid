@@ -134,6 +134,13 @@
       "when": 1795498597018,
       "tag": "0018_task_parent",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795498597019,
+      "tag": "0019_trash_jobs",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,5 @@
 import { ok, type AppError, type AuditSource, type FieldChange, type Result } from '@taskoid/domain';
+import type { JobRequest } from './jobs.js';
 
 interface AuditEntry {
   id: string;
@@ -6,12 +7,14 @@ interface AuditEntry {
   entityId: string;
   action: string;
   changes: FieldChange[];
+  revertedEventId?: string;
 }
 export interface ChangeSet<T> {
   tenantId: string;
   result: T;
   rows: T[];
   audit: AuditEntry[];
+  jobs?: JobRequest[];
 }
 export interface WriteRequest {
   ifMatch?: string | undefined;

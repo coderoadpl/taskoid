@@ -151,3 +151,22 @@ it('project reads request bounded repository pages without materializing write s
   expect(list).toHaveBeenCalledWith('tenant', { limit: 1, after: null, includeArchived: true });
   expect(snapshot).not.toHaveBeenCalled();
 });
+
+describe('project restore', () => {
+  it('restores a trashed project unless its key or parent is unavailable', async () => {
+    const f = await setup();
+    expect((await f.write('create', null, { key: 'KID', name: 'Kid', parentId: f.id })).ok).toBe(true);
+    const kid = f.publicId('prj', f.state.projects.at(-1)?.id);
+    expect(await f.write('restore', f.id)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect((await f.write('delete', kid)).ok).toBe(true);
+    expect((await f.write('delete', f.id)).ok).toBe(true);
+    expect(await f.write('restore', kid)).toMatchObject({ ok: false, error: { code: 'conflict', details: { reason: 'parent_trashed' } } });
+    expect((await f.write('create', null, { key: 'ONE', name: 'Usurper' })).ok).toBe(true);
+    expect(await f.write('restore', f.id)).toMatchObject({ ok: false, error: { code: 'conflict', details: { reason: 'key_taken' } } });
+    expect((await f.write('delete', f.publicId('prj', f.state.projects.at(-1)?.id))).ok).toBe(true);
+    expect(await f.write('restore', f.id, {}, { ...writeRequest, sessionId: null })).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(await f.write('restore', f.id)).toMatchObject({ ok: true });
+    expect(f.writes.at(-1)?.audit.map((event) => event.action)).toEqual(['project.restore']);
+    expect(await f.write('restore', kid)).toMatchObject({ ok: true });
+  });
+});
