@@ -30,3 +30,29 @@ it('supports repeated inserts at either boundary and rejects invalid anchors', (
   }
   for (const [a, b] of [['V', 'V'], ['z', 'V'], ['0', null], ['!', null], [null, '0']] as const) expect(() => generateKeyBetween(a, b)).toThrow();
 });
+
+it('integer growth bounds 10000 sequential appends and prepends on both new and migrated ranks', () => {
+  for (const seed of [generateKeyBetween(null, null), 'V', 'k', 's', 'w', 'y', 'z', 'zzzzV']) {
+    let first = seed;
+    let last = seed;
+    for (let i = 0; i < 10000; i++) {
+      const lower = generateKeyBetween(null, first);
+      const upper = generateKeyBetween(last, null);
+      expect(lower < first).toBe(true);
+      expect(upper > last).toBe(true);
+      expect(rankSchema.safeParse(lower).success && rankSchema.safeParse(upper).success).toBe(true);
+      first = lower;
+      last = upper;
+    }
+    expect(Math.max(first.length, last.length)).toBeLessThanOrEqual(seed === 'V0V' ? 6 : 35);
+  }
+});
+
+it('keeps fractional insertion compatible with historical and extreme integer keys', () => {
+  for (const [before, after] of [['V', 'k'], ['z', 'zV'], ['V0V', 'V1V'], ['00000000000000000000000000000001', null], [null, '000000000000000000000000000000001'], ['z'.repeat(33), null]] as const) {
+    const key = generateKeyBetween(before, after);
+    expect(rankSchema.safeParse(key).success).toBe(true);
+    if (before !== null) expect(key > before).toBe(true);
+    if (after !== null) expect(key < after).toBe(true);
+  }
+});
