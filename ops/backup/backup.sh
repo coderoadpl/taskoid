@@ -67,7 +67,9 @@ run_once() {
   trap 'gpgconf --kill gpg-agent >/dev/null 2>&1 || true; rm -rf -- "$work"; rm -f -- "$partial" "$sidecar_partial"; [ -z "$unpaired_sidecar" ] || rm -f -- "$unpaired_sidecar"' EXIT
   trap 'exit 1' HUP INT TERM
 
-  [ ! -e "$final" ] || die "refusing to overwrite an existing artifact: $artifact"
+  if [ -e "$final" ] || [ -e "${final}.sha256" ]; then
+    die "refusing to overwrite an existing artifact or checksum: $artifact"
+  fi
 
   dump_failed="${work}/pg_dump.failed"
   {
@@ -108,9 +110,14 @@ run_once() {
   printf '%s  %s\n' "$digest" "$artifact" >"$sidecar_partial"
   stop_requested=''
   trap 'stop_requested=1' HUP INT TERM
-  mv -- "$sidecar_partial" "${final}.sha256"
   unpaired_sidecar="${final}.sha256"
-  mv -- "$partial" "$final"
+  # A stop signal sent to the whole process group must not kill a rename that already committed.
+  if ! (
+    trap '' HUP INT TERM
+    mv -- "$sidecar_partial" "${final}.sha256" && mv -- "$partial" "$final"
+  ); then
+    [ -e "$final" ] || die 'publishing the artifact failed; nothing was published'
+  fi
   unpaired_sidecar=''
   trap 'exit 1' HUP INT TERM
   [ -z "$stop_requested" ] || die "stopped after publishing ${artifact}; retention was skipped"

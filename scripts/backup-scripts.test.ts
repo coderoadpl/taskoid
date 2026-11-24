@@ -90,6 +90,20 @@ const runRestore = (dump: string, env: NodeJS.ProcessEnv = {}) =>
     env: { ...baseEnv(), PASSPHRASE_FILE: box.passphraseFile, RESTORE_MODE: 'direct', RESTORE_DATABASE: 'taskoid_restore', RESTORE_CONFIRM: 'taskoid_restore', ...env },
   });
 
+const runBackupInOwnGroup = async (): Promise<{ code: number | null; stderr: string }> => {
+  const child = spawn('sh', [backupScript, 'once'], {
+    detached: true,
+    stdio: ['ignore', 'ignore', 'pipe'],
+    env: { ...baseEnv(), BACKUP_DIR: box.backups, BACKUP_PASSPHRASE_FILE: box.passphraseFile },
+  });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => {
+    stderr += String(chunk);
+  });
+  const [code] = await once(child, 'close');
+  return { code: typeof code === 'number' ? code : null, stderr };
+};
+
 const published = (): string[] => (existsSync(box.backups) ? readdirSync(box.backups).sort() : []);
 
 const stubFailingMv = (failAt: string): NodeJS.ProcessEnv => {
@@ -203,29 +217,48 @@ describe('backup.sh', GPG_TESTS, () => {
     expect(published()).toEqual([]);
   });
 
-  it.each([
-    { step: 'the sidecar rename', target: '*.dump.gpg.sha256' },
-    { step: 'the artifact rename', target: '*.dump.gpg' },
-  ])('keeps the artifact and its checksum paired when a stop signal lands right after $step', ({ target }) => {
-    stub(box.bin, 'mv', [
-      `"${which('mv')}" "$@"`,
-      'for last in "$@"; do :; done',
-      `case "$last" in ${target}) kill -TERM "$PPID" ;; esac`,
-    ].join('\n'));
-    const result = runBackup();
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain('stopped after publishing');
+  const expectPairedArtifact = (): void => {
     const files = published().filter((file) => !file.startsWith('.'));
     expect(files).toHaveLength(2);
     const artifact = join(box.backups, files.find((file) => file.endsWith('.dump.gpg')) ?? '');
     const [digest] = readFileSync(`${artifact}.sha256`, 'utf8').split(/\s+/);
     expect(spawnSync('sha256sum', [artifact], { encoding: 'utf8' }).stdout.split(' ')[0]).toBe(digest);
     expect(published().some((file) => file.endsWith('.partial'))).toBe(false);
+  };
+
+  it.each([
+    { step: 'the sidecar rename', target: '*.dump.gpg.sha256' },
+    { step: 'the artifact rename', target: '*.dump.gpg' },
+  ])('keeps the artifact and its checksum paired when a stop signal reaches the whole process group right after $step', async ({ target }) => {
+    stub(box.bin, 'mv', [
+      `"${which('mv')}" "$@"`,
+      'for last in "$@"; do :; done',
+      `case "$last" in ${target}) kill -TERM 0 ;; esac`,
+    ].join('\n'));
+    const result = await runBackupInOwnGroup();
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('stopped after publishing');
+    expectPairedArtifact();
+  });
+
+  it('keeps the pair when the artifact rename committed but mv still reported a failure', () => {
+    stub(box.bin, 'mv', [`"${which('mv')}" "$@"`, 'for last in "$@"; do :; done', 'case "$last" in *.dump.gpg) exit 1 ;; esac'].join('\n'));
+    const result = runBackup();
+    expect(result.status, result.stderr).toBe(0);
+    expectPairedArtifact();
+  });
+
+  it('removes the checksum when the sidecar rename committed but mv still reported a failure', () => {
+    stub(box.bin, 'mv', [`"${which('mv')}" "$@"`, 'for last in "$@"; do :; done', 'case "$last" in *.sha256) exit 1 ;; esac'].join('\n'));
+    const result = runBackup();
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('nothing was published');
+    expect(published()).toEqual([]);
   });
 
   it('keeps errexit on in loop mode: a failed publish step logs a failure, never a success', async () => {
     const stderr = await runLoopUntil(stubFailingMv('all'), (output) => output.includes('backup run failed'));
-    expect(stderr).not.toContain('published');
+    expect(stderr).not.toMatch(/backup: published /);
     expect(published()).toEqual([]);
   });
 
