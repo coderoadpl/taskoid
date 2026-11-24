@@ -7,20 +7,18 @@ import { buildOpenApiDocument, serializeOpenApiDocument } from './openapi.js';
 import { openApiDocumentSchema } from './openapi-schema.js';
 import { API_ROUTES, PUBLIC_API_ROUTES, TENANT_HEADER } from './routes.js';
 
-const record = z.record(z.string(), z.unknown());
+const children = (value: unknown): [string, unknown][] =>
+  typeof value === 'object' && value !== null ? Object.entries(value) : [];
 
-const references = (value: unknown): string[] => {
-  if (Array.isArray(value)) return value.flatMap(references);
-  const parsed = record.safeParse(value);
-  if (!parsed.success) return [];
-  return Object.entries(parsed.data).flatMap(([key, child]) =>
-    key === '$ref' ? [z.string().parse(child)] : references(child));
-};
+const references = (value: unknown): string[] =>
+  children(value).flatMap(([key, child]) => key === '$ref' ? [z.string().parse(child)] : references(child));
 
 const resolveReference = (document: unknown, ref: string): unknown => {
   expect(ref).toMatch(/^#\//);
-  return ref.slice(2).split('/').reduce<unknown>((value, key) =>
-    record.parse(value)[key.replaceAll('~1', '/').replaceAll('~0', '~')], document);
+  return ref.slice(2).split('/').reduce<unknown>((value, key) => {
+    const name = key.replaceAll('~1', '/').replaceAll('~0', '~');
+    return children(value).find(([child]) => child === name)?.[1];
+  }, document);
 };
 
 describe('OpenAPI 3.1 builder', () => {
