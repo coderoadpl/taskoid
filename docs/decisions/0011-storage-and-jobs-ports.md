@@ -64,7 +64,8 @@ hosted on Fly with R2 storage under Q3 ★A, so the self-host path is the main p
 ## JobsPort w M1 (m1-09)
 
 Kolejka to tabela `jobs` (migracja 0019) bez nowej zależności: worker pobiera
-zadania przez `FOR UPDATE SKIP LOCKED` z dzierżawą (domyślnie 5 min), ponawia
+zadania pojedynczo przez `FOR UPDATE SKIP LOCKED` z dzierżawą (domyślnie 5 min),
+bierze kolejne dopiero po zakończeniu poprzedniego, ponawia
 z wykładniczym odstępem (30 s, 60 s, … do 1 h) i po `max_attempts` (domyślnie 5)
 oznacza zadanie jako `dead`. Ukończenie wymaga numeru próby z dzierżawy, więc
 spóźniony worker nie zamknie zadania przejętego przez innego. `dedupe_key`
@@ -73,6 +74,10 @@ spóźniony worker nie zamknie zadania przejętego przez innego. `dedupe_key`
 (kosz starszy niż 30 dni) i `idempotency.purge` (`purge_idempotency_records()`
 z ADR-0006); oba planują się codziennie o 00:05 UTC, a usunięcie zadania
 dopisuje w tej samej instrukcji purge na dzień, w którym minie 30 dni.
+Zadanie dopisuje następcę na kolejny dzień przed uruchomieniem, więc martwe
+zadanie nie przerywa łańcucha, a worker co 6 godzin (razem z czyszczeniem
+kolejki) ponownie planuje oba zadania; `dedupe_key` czyni to bezpiecznym, a
+nieudane planowanie przy starcie powtarza się w następnym obiegu pętli.
 Wykonane i martwe zadania są usuwane po 30 dniach. Demo na Vercelu (ADR-0012)
 nie uruchamia workera.
 

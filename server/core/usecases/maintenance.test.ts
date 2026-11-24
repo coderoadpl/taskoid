@@ -22,6 +22,13 @@ describe('maintenance jobs', () => {
     expect(deps.jobs.schedule).toHaveBeenCalledWith(expect.objectContaining({ name: 'trash.purge', dedupeKey: 'trash.purge:2026-11-25' }));
   });
 
+  it('queues the next run before the handler so a job that dies still keeps the daily chain', async () => {
+    const deps = setup();
+    deps.maintenance.purgeTrash.mockRejectedValue(new Error('purge failed'));
+    await expect(runJob({ name: 'trash.purge' }, deps)).rejects.toThrow('purge failed');
+    expect(deps.jobs.schedule).toHaveBeenCalledWith(expect.objectContaining({ name: 'trash.purge', dedupeKey: 'trash.purge:2026-11-25' }));
+  });
+
   it('purges idempotency receipts, rejects unknown jobs and schedules every maintenance job', async () => {
     const deps = setup();
     await runJob({ name: 'idempotency.purge' }, deps);

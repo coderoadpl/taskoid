@@ -6,6 +6,7 @@ export interface JobWorkerOptions {
   pollMs?: number;
   batch?: number;
   pruneEveryMs?: number;
+  maintain?: () => Promise<void>;
 }
 
 const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
@@ -17,8 +18,10 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) =
 });
 
 export const drainJobs = async (queue: JobQueue, handle: (job: ClaimedJob) => Promise<void>, batch: number) => {
-  const jobs = await queue.claim(batch);
-  for (const job of jobs) {
+  let handled = 0;
+  for (; handled < batch; handled++) {
+    const [job] = await queue.claim(1);
+    if (!job) break;
     try {
       await handle(job);
     } catch (error) {
@@ -27,7 +30,7 @@ export const drainJobs = async (queue: JobQueue, handle: (job: ClaimedJob) => Pr
     }
     await queue.complete(job);
   }
-  return jobs.length;
+  return handled;
 };
 
 export const runJobWorker = async (queue: JobQueue, handle: (job: ClaimedJob) => Promise<void>, options: JobWorkerOptions) => {
@@ -38,6 +41,7 @@ export const runJobWorker = async (queue: JobQueue, handle: (job: ClaimedJob) =>
     try {
       if (Date.now() - prunedAt >= pruneEveryMs) {
         await queue.prune();
+        await options.maintain?.();
         prunedAt = Date.now();
       }
       if (await drainJobs(queue, handle, options.batch ?? 10) === 0) await pause(pollMs, options.signal);

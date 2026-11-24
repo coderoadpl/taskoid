@@ -12,7 +12,7 @@ export const scheduleMaintenance = async (deps: Pick<MaintenanceDeps, 'jobs' | '
 export const runJob = async (job: { name: string }, deps: MaintenanceDeps) => {
   const name = z.enum(JOB_NAMES).parse(job.name);
   const now = deps.clock.nowIso();
+  await deps.jobs.schedule(dailyJob(name, now));
   if (name === 'trash.purge') await deps.maintenance.purgeTrash(daysBefore(now, TRASH_RETENTION_DAYS));
   else await deps.maintenance.purgeIdempotencyRecords();
-  await deps.jobs.schedule(dailyJob(name, now));
 };

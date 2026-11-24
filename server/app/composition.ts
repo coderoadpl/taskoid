@@ -227,8 +227,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort } =
   const maintenance = createMaintenanceRepository(db);
   const worker = {
     start: async (signal: AbortSignal, onError: (error: unknown) => void) => {
-      await scheduleMaintenance({ jobs: jobQueue, clock }).catch(onError);
-      await runJobWorker(jobQueue, (job) => runJob(job, { maintenance, jobs: jobQueue, clock }), { signal, onError });
+      await runJobWorker(jobQueue, (job) => runJob(job, { maintenance, jobs: jobQueue, clock }), { signal, onError, maintain: () => scheduleMaintenance({ jobs: jobQueue, clock }) });
     },
   };
 
