@@ -78,3 +78,11 @@ The foundation MUST-ATOMIC list is extended in Taskoid by
 `TaskRepository.apply`: a single statement writes domain rows, audit events and
 the idempotency receipt. The probe reads the original foundation list unchanged
 and separately enforces this Taskoid addition.
+
+Audit entry ids are allocated through `IdGenerator` in the pure plan's inputs:
+UUIDv7 in storage, `aud_` public ids on the wire. The audit paging integration
+test decodes these ids and checks their UUID version. Page limits above 200 are
+validation errors. `assigns contiguous sequences to three audit entries in one
+atomic plan` covers multi-entry counter allocation. Append-only enforcement also
+rejects `TRUNCATE` at statement level; the offboarding integration test checks
+that guard alongside UPDATE, DELETE and the allowed tenant cascade.

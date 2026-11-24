@@ -43,8 +43,6 @@ replay cache [R03 Recommendation](../research/03-agent-native-integration.md).
    deletes receipts after 31 days; it is callable by future JobsPort work, with
    no scheduler in m1-04. Until purge runs, expired receipts remain conservative
    duplicate guards. Errors never become completed receipts.
-   Decyzja: zachowuję odmowę późnego replay zamiast zwracać zmieniony zasób;
-   cofnięcie: „cofnij odmowę późnego replay”.
 5. Natural keys still work without a header: `POST /tasks` with an `externalRef`
    is an upsert unique on `(workspace_id, source, id)`, which keeps importers
    idempotent.
@@ -83,3 +81,12 @@ PAT authentication. The request hash covers method, path and canonical JSON
 (sorted object keys, ordered arrays, without trimming input fields).
 `dry-run leaves tasks audit and receipts unchanged and does not consume its key`
 proves the US-023 boundary. Resource templates start on this same seam.
+
+Routes supply the response serializer from `server/app/respond.ts`; core planning
+never chooses HTTP statuses, headers or envelopes. Each `domainWrite` passed to
+`applyWrite` must use `eligible` and `RETURNING` exactly one row per planned row.
+`taskoid_assert_write_count` aborts the entire statement on a mismatch, including
+its receipt and audit counter. The integration test `rolls back all effects when
+domain RETURNING has %i rows instead of one` covers both missing and extra rows.
+Unknown or repeated write-query parameters are validation errors, never ignored
+preview intent. Registry replay fixtures also exercise dry runs before applying.

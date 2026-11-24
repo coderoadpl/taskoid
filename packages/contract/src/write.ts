@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { auditEventSchema, auditSourceSchema, fieldChangeSchema } from '@taskoid/domain';
+import { auditEventSchema, auditSourceSchema, fieldChangeSchema, encodePublicId, type AuditEvent } from '@taskoid/domain';
+import { pageQueryInputSchema } from './pagination.js';
+
+export const auditEventWireSchema = auditEventSchema.extend({ id: z.string().regex(/^aud_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/) });
+export const auditToWire = (event: AuditEvent) => auditEventWireSchema.parse({ ...event, id: encodePublicId('aud', event.id) });
 
 export const idempotencyKeySchema = z.string().min(1).max(255).regex(/^[\x21-\x7e]+$/);
 export const writeHeadersSchema = z.object({
@@ -7,7 +11,7 @@ export const writeHeadersSchema = z.object({
   'Taskoid-Source': auditSourceSchema.optional(),
   'Taskoid-Host': z.string().min(1).max(255).regex(/^[\x21-\x7e]+$/).optional(),
 });
-export const writeQuerySchema = z.object({ dryRun: z.enum(['true', 'false']).optional() });
+export const writeQuerySchema = z.strictObject({ dryRun: z.enum(['true', 'false']).optional() });
 export const dryRunSchema = <T extends z.ZodType>(result: T) => z.object({
   dryRun: z.literal(true), result,
   changes: z.array(fieldChangeSchema.extend({ entity: z.string(), id: z.string() })),
@@ -15,9 +19,9 @@ export const dryRunSchema = <T extends z.ZodType>(result: T) => z.object({
 });
 export const auditQuerySchema = z.object({
   cursor: z.string().regex(/^seq_[0-9a-z]+$/).max(40).optional(),
-  limit: z.string().regex(/^[1-9][0-9]*$/).optional(),
+  limit: pageQueryInputSchema.shape.limit,
 });
-export const auditPageSchema = z.object({ items: z.array(auditEventSchema), nextCursor: z.string().nullable() });
+export const auditPageSchema = z.object({ items: z.array(auditEventWireSchema), nextCursor: z.string().nullable() });
 export const encodeAuditCursor = (seq: string): string => `seq_${BigInt(seq).toString(36)}`;
 export const decodeAuditCursor = (cursor?: string): string => {
   let seq = 0n;

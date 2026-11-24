@@ -4,6 +4,7 @@ import { trace } from '@opentelemetry/api';
 import type { Context, HonoRequest, Next } from 'hono';
 
 import { toEnvelope, type ProblemContext } from '@taskoid/contract';
+import type { StoredResponse } from '#core/index.js';
 import type { AppError, Result } from '@taskoid/domain';
 
 import { recordAppError } from './telemetry.js';
@@ -25,16 +26,22 @@ export const requestIdMiddleware = async (c: Context, next: Next): Promise<void>
   await next();
 };
 
-export const respond = <T>(request: Request | HonoRequest, result: Result<T, AppError>, cacheControl = 'no-store'): Response => {
+export const storedResponse = <T>(request: Request | HonoRequest, result: Result<T, AppError>, cacheControl = 'no-store'): StoredResponse => {
   const context = requestContext(request);
   const envelope = toEnvelope(result, context);
   if (!result.ok) recordAppError(result.error);
-  return new Response(JSON.stringify(envelope), {
+  return {
+    body: JSON.stringify(envelope),
     status: envelope.ok ? 200 : envelope.status,
     headers: {
       'content-type': envelope.ok ? 'application/json' : 'application/problem+json',
       'cache-control': envelope.ok ? cacheControl : 'no-store',
       'x-request-id': context.requestId,
     },
-  });
+  };
+};
+
+export const respond = <T>(request: Request | HonoRequest, result: Result<T, AppError>, cacheControl = 'no-store'): Response => {
+  const response = storedResponse(request, result, cacheControl);
+  return new Response(response.body, { status: response.status, headers: response.headers });
 };

@@ -4,7 +4,7 @@ import { secureHeaders } from 'hono/secure-headers';
 
 import {
   API_PATHS,
-  auditQuerySchema, decodeAuditCursor, encodeAuditCursor,
+  auditQuerySchema, auditToWire, decodeAuditCursor, encodeAuditCursor, PAGE_LIMIT_DEFAULT,
   TENANT_HEADER,
   cardCreateInputSchema,
   cardMoveInputSchema,
@@ -70,7 +70,7 @@ import type { AppDeps } from './composition.js';
 import { parseLimit } from './internal-app.js';
 import { captureServerException } from './observability.js';
 import { registerPublicRoutes } from './public-app.js';
-import { requestContext, requestIdMiddleware, respond } from './respond.js';
+import { requestContext, requestIdMiddleware, respond, storedResponse } from './respond.js';
 import { recordException, telemetryMiddleware } from './telemetry.js';
 import { parseWriteRequest } from './write-request.js';
 import { APP_VERSION } from './version.js';
@@ -272,14 +272,14 @@ export const buildApp = (deps: AppDeps) => {
   app.get(API_PATHS.audit, async (c) => {
     const query = auditQuerySchema.safeParse(c.req.query());
     if (!query.success) return respond(c.req, err(validation('Invalid audit query')));
-    const limit = Math.min(Number(query.data.limit ?? 50), 200);
+    const limit = query.data.limit ?? PAGE_LIMIT_DEFAULT;
     const after = decodeAuditCursor(query.data.cursor);
     if (BigInt(after) > 9223372036854775807n) return respond(c.req, err(validation('Invalid audit cursor')));
     const result = await listAudit(ctxOf(c.get('identity')), after, limit + 1, deps);
     if (!result.ok) return respond(c.req, result);
     const items = result.value.slice(0, limit);
     const last = items.at(-1);
-    return respond(c.req, ok({ items, nextCursor: result.value.length > limit && last ? encodeAuditCursor(last.seq) : null }));
+    return respond(c.req, ok({ items: items.map(auditToWire), nextCursor: result.value.length > limit && last ? encodeAuditCursor(last.seq) : null }));
   });
 
   app.get(API_PATHS.tasks, async (c) => {
@@ -303,7 +303,7 @@ export const buildApp = (deps: AppDeps) => {
     }
     const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId') }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
-    const result = await addTask(ctxOf(c.get('identity')), parsed.data, deps, request.value);
+    const result = await addTask(ctxOf(c.get('identity')), parsed.data, deps, request.value, (data) => storedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
     if ('dryRun' in result.value) return respond(c.req, ok(result.value));
     const { response, replayed } = result.value;

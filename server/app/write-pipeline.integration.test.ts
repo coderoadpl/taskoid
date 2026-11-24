@@ -1,8 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import { decodePublicId } from '@taskoid/domain';
+import { taskWrite } from '#core/testing/write.js';
+import { applyWrite } from '#adapters/db/write-pipeline.js';
+import { createUuidV7Generator } from '#adapters/db/uuid-v7.js';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { API_ROUTES, auditPageSchema, envelopeSchema, taskCreateOutputSchema } from '@taskoid/contract';
 import { buildApp } from './app.js';
@@ -19,7 +24,7 @@ const pool = new pg.Pool({ connectionString: url.toString() });
 const admin = new pg.Client({ connectionString: base });
 const db = drizzle(pool, { schema });
 const deps = baseDeps();
-deps.ids = { nextId: randomUUID };
+deps.ids = createUuidV7Generator();
 deps.tasks = createTaskRepository(db);
 deps.audit = createAuditRepository(db);
 deps.tenants = createTenantRepository(db);
@@ -32,8 +37,8 @@ const headers = { 'x-tenant': 'write-tests', 'content-type': 'application/json' 
 const post = (key: string, title = key, suffix = '') => app.request(API_ROUTES.tasksCreate.path + suffix, {
   method: 'POST', headers: { ...headers, 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify({ title }),
 });
-const counts = async () => (await pool.query(`SELECT
-  (SELECT count(*)::int FROM tasks) AS tasks,
+const counts = async (table = 'tasks') => (await pool.query(`SELECT
+  (SELECT count(*)::int FROM ${table}) AS resources,
   (SELECT count(*)::int FROM audit_events) AS audit,
   (SELECT count(*)::int FROM idempotency_records) AS receipts`)).rows;
 
@@ -42,9 +47,12 @@ beforeAll(async () => {
   await admin.query('DROP DATABASE IF EXISTS taskoid_write_itest WITH (FORCE)');
   await admin.query('CREATE DATABASE taskoid_write_itest');
   await migrate(drizzle(pool), { migrationsFolder: 'server/drizzle' });
+}, 30_000);
+beforeEach(async () => {
+  await pool.query('DELETE FROM tenants');
   await pool.query("INSERT INTO tenants (id,slug,name,created_at) VALUES ($1,$1,'Writes',$2)", [tenantId, new Date().toISOString()]);
   await pool.query("INSERT INTO tenant_admins (id,tenant_id,user_id,role) VALUES ('grant',$1,'writer','owner')", [tenantId]);
-}, 30_000);
+});
 afterAll(async () => {
   await pool.end();
   await admin.query('DROP DATABASE IF EXISTS taskoid_write_itest');
@@ -54,14 +62,24 @@ afterAll(async () => {
 describe('v1 shared write pipeline with real Postgres', () => {
   it.each(Object.entries(API_ROUTES).filter(([, route]) => route.path.startsWith('/api/v1/') && route.method !== 'GET'))(
     'registry write %s replays three times byte-for-byte and creates one resource and event', async (name, route) => {
-      const inputs: Record<string, unknown> = { tasksCreate: { title: 'Registry replay' } };
-      expect(inputs).toHaveProperty(name);
+      const fixtures: Record<string, { input: unknown; action: string; table: string }> = {
+        tasksCreate: { input: { title: 'Registry replay' }, action: 'task.create', table: 'tasks' },
+      };
+      const fixture = fixtures[name];
+      if (!fixture) throw new Error('Add a registry write fixture for ' + name);
       const key = randomUUID();
-      const send = () => app.request(route.path, { method: route.method, headers: { ...headers, 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(inputs[name]) });
+      const send = (suffix = '') => app.request(route.path + suffix, { method: route.method, headers: { ...headers, 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(fixture.input) });
+      const before = await counts(fixture.table);
+      const preview = await send('?dryRun=true');
+      expect(preview.status).toBe(200);
+      expect(await preview.json()).toMatchObject({ ok: true, data: { dryRun: true, warnings: [] } });
+      expect(await counts(fixture.table)).toEqual(before);
       const first = await send();
       expect(first.status).toBe(200);
       const body = await first.text();
-      const firstCount = await counts();
+      const firstCount = await counts(fixture.table);
+      const baseline = z.object({ resources: z.number(), audit: z.number(), receipts: z.number() }).parse(before[0]);
+      expect(firstCount).toEqual([{ resources: baseline.resources + 1, audit: baseline.audit + 1, receipts: baseline.receipts + 1 }]);
       for (let i = 0; i < 3; i += 1) {
         const replay = await send();
         expect(replay.status).toBe(first.status);
@@ -69,12 +87,49 @@ describe('v1 shared write pipeline with real Postgres', () => {
         expect(replay.headers.get('Idempotent-Replayed')).toBe('true');
         for (const header of ['content-type', 'cache-control', 'x-request-id']) expect(replay.headers.get(header)).toBe(first.headers.get(header));
       }
-      expect(await counts()).toEqual(firstCount);
+      expect(await counts(fixture.table)).toEqual(firstCount);
       const events = await pool.query('SELECT * FROM audit_events WHERE idempotency_key=$1', [key]);
       expect(events.rows).toHaveLength(1);
-      expect(events.rows[0]).toMatchObject({ action: 'task.create', actor_user_id: 'writer', actor_id: null, token_id: null, session_id: 'test-session', host: 'test-host', source: 'cli', request_id: first.headers.get('x-request-id'), plan_id: null });
+      expect(events.rows[0]).toMatchObject({ action: fixture.action, actor_user_id: 'writer', actor_id: null, token_id: null, session_id: 'test-session', host: 'test-host', source: 'cli', request_id: first.headers.get('x-request-id'), plan_id: null });
     },
   );
+  it.each(['?dryrun=true', '?dryRun=true&dryRun=false', '?dryRun=true&dryRun=true'])('rejects ambiguous preview query %s without writes', async (suffix) => {
+    const before = await counts();
+    const response = await post(randomUUID(), 'preview', suffix);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: 'validation', details: suffix.startsWith('?dryrun=') ? { unknownFields: ['dryrun'] } : { duplicateFields: ['dryRun'] } });
+    expect(await counts()).toEqual(before);
+  });
+  it('rejects audit page limits above the shared maximum', async () => {
+    const response = await app.request(API_ROUTES.audit.path + '?limit=201', { headers });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: 'validation' });
+  });
+  it('assigns contiguous sequences to three audit entries in one atomic plan', async () => {
+    const plans = Array.from({ length: 3 }, (_, i) => taskWrite({ id: deps.ids.nextId(), tenantId, title: 'Batch ' + i, createdBy: 'writer', createdAt: new Date().toISOString() }));
+    const first = plans[0];
+    if (!first) throw new Error('Expected a batch');
+    const plan = { ...first, rows: plans.flatMap((p) => p.rows), audit: plans.flatMap((p) => p.audit) };
+    expect((await deps.tasks.apply(plan)).ok).toBe(true);
+    expect(await counts()).toEqual([{ resources: 3, audit: 3, receipts: 0 }]);
+    const events = await pool.query('SELECT id::text, seq::text, entity_id FROM audit_events ORDER BY seq');
+    expect(events.rows).toEqual(plan.audit.map((event, index) => ({ id: event.id, seq: String(index + 1), entity_id: event.entityId })));
+  });
+  it.each([0, 2])('rolls back all effects when domain RETURNING has %i rows instead of one', async (actual) => {
+    const row = { id: deps.ids.nextId(), tenantId, title: 'Mismatch', createdBy: 'writer', createdAt: new Date().toISOString() };
+    const plan = taskWrite(row);
+    plan.request = { ...plan.request, idempotencyKey: randomUUID() };
+    const rows = Array.from({ length: actual }, () => ({ ...row, id: deps.ids.nextId() }));
+    const before = await counts();
+    await expect(applyWrite(db, plan, sql`
+      INSERT INTO tasks (id, tenant_id, title, created_by, created_at)
+      SELECT r.id::uuid, ${tenantId}, r.title, r."createdBy", r."createdAt"::timestamptz
+      FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
+        AS r(id text, title text, "createdBy" text, "createdAt" text), eligible RETURNING id
+    `)).rejects.toMatchObject({ cause: { message: expect.stringContaining('write_mismatch') } });
+    expect(await counts()).toEqual(before);
+    expect((await pool.query('SELECT * FROM audit_counters')).rows).toEqual([]);
+  });
   it('rejects key reuse with another canonical body with 422', async () => {
     const key = randomUUID();
     expect((await post(key)).status).toBe(200);
@@ -146,6 +201,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
     expect(rows.rows.map((row, i) => z.object({ seq: z.string() }).parse(row).seq === String(i + 1))).not.toContain(false);
   });
   it('rolls back the domain write and receipt when its audit insert fails', async () => {
+    expect((await post(randomUUID())).status).toBe(200);
     const previous = await pool.query('SELECT seq::text FROM audit_counters WHERE tenant_id=$1', [tenantId]);
     await pool.query('UPDATE audit_counters SET seq=0 WHERE tenant_id=$1', [tenantId]);
     const before = await counts();
@@ -171,16 +227,28 @@ describe('v1 shared write pipeline with real Postgres', () => {
     expect(await counts()).toEqual(before);
     const receipt = await pool.query('SELECT response_body,resulting_ids FROM idempotency_records WHERE key=$1', [key]);
     expect(receipt.rows[0]).toMatchObject({ response_body: null, resulting_ids: [expect.stringMatching(/^tsk_/)] });
+    await pool.query("UPDATE idempotency_records SET created_at=now()-interval '30 days' WHERE key=$1", [key]);
+    await pool.query('SELECT purge_idempotency_records()');
+    expect((await pool.query('SELECT id FROM idempotency_records WHERE key=$1', [key])).rows).toHaveLength(1);
+    const retained = await post(key);
+    expect(retained.status).toBe(409);
+    expect(await retained.json()).toMatchObject({ code: 'conflict', details: { reason: 'idempotency_receipt_retained' } });
+    expect(await counts()).toEqual(before);
     await pool.query("UPDATE idempotency_records SET created_at=now()-interval '32 days' WHERE key=$1", [key]);
     await pool.query('SELECT purge_idempotency_records()');
     expect((await pool.query('SELECT id FROM idempotency_records WHERE key=$1', [key])).rows).toEqual([]);
   });
   it('pages the authorized audit log on seq without leaking other tenants', async () => {
+    for (let i = 0; i < 4; i++) expect((await post(randomUUID())).status).toBe(200);
     const first = await app.request(API_ROUTES.audit.path + '?limit=2', { headers });
     const firstBody = envelopeSchema(auditPageSchema).parse(await first.json());
     expect(firstBody.ok).toBe(true);
     if (!firstBody.ok) throw new Error('Expected audit page');
     expect(firstBody.data.items.map((event) => event.seq)).toEqual(['1', '2']);
+    for (const event of firstBody.data.items) {
+      expect(event.id).toMatch(/^aud_/);
+      expect(decodePublicId('aud', event.id)).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    }
     const next = await app.request(API_ROUTES.audit.path + '?limit=2&cursor=' + firstBody.data.nextCursor, { headers });
     const nextBody = envelopeSchema(auditPageSchema).parse(await next.json());
     expect(nextBody.ok && nextBody.data.items.map((event) => event.seq)).toEqual(['3', '4']);
@@ -190,11 +258,15 @@ describe('v1 shared write pipeline with real Postgres', () => {
     expect(await other.json()).toEqual({ ok: true, data: { items: [], nextCursor: null } });
   });
   it('rejects UPDATE and direct DELETE but allows owning-tenant offboarding cascade', async () => {
+    expect((await post(randomUUID())).status).toBe(200);
+    const before = await counts();
+    await expect(pool.query('TRUNCATE audit_events')).rejects.toThrow('append-only');
+    expect(await counts()).toEqual(before);
     await expect(pool.query("UPDATE audit_events SET host='forged' WHERE tenant_id=$1", [tenantId])).rejects.toThrow('append-only');
     await expect(pool.query('DELETE FROM audit_events WHERE tenant_id=$1', [tenantId])).rejects.toThrow('append-only');
     const result = await post(randomUUID());
     expect(envelopeSchema(taskCreateOutputSchema).parse(await result.json()).ok).toBe(true);
     await pool.query('DELETE FROM tenants WHERE id=$1', [tenantId]);
-    expect(await counts()).toEqual([{ tasks: 0, audit: 0, receipts: 0 }]);
+    expect(await counts()).toEqual([{ resources: 0, audit: 0, receipts: 0 }]);
   });
 });

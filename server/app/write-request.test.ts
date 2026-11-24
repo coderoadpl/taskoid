@@ -26,6 +26,12 @@ describe('v1 write boundary', () => {
     expect(parse({}, undefined)).toMatchObject({ ok: true });
     expect(parse({}, () => {})).toMatchObject({ ok: false });
   });
+  it('rejects unknown query fields with actionable details', () => {
+    expect(parse({}, {}, '?dryrun=true')).toMatchObject({ ok: false, error: { code: 'validation', details: { unknownFields: ['dryrun'] } } });
+  });
+  it.each(['?dryRun=true&dryRun=false', '?dryRun=true&dryRun=true', '?other=x&other=y'])('rejects repeated query fields %s', (query) => {
+    expect(parse({}, {}, query)).toMatchObject({ ok: false, error: { code: 'validation' } });
+  });
   it('canonicalizes nested object keys but preserves array order and raw input semantics', () => {
     const hash = (body: unknown) => { const result = parse({}, body); return result.ok ? result.value.requestHash : ''; };
     expect(hash({ b: [1, { d: true, c: null }], a: 'x' })).toBe(hash({ a: 'x', b: [1, { c: null, d: true }] }));

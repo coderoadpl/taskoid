@@ -12,7 +12,7 @@ import {
 } from '@taskoid/domain';
 
 import { taskToWire } from '@taskoid/contract';
-import { executePlan, type ChangeSet, type WriteRequest } from '../write.js';
+import { executePlan, type ChangeSet, type WriteRequest, type StoredResponse } from '../write.js';
 
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
@@ -37,7 +37,7 @@ export const listTasks = async (
 export const planTask = (
   ctx: Ctx,
   input: NewTask,
-  reads: { id: string; at: string },
+  reads: { id: string; auditId: string; at: string },
 ): Result<ChangeSet<Task>, AppError> => {
   const scope = authorizeTenant(ctx, 'task:write');
   if (!scope.ok) return scope;
@@ -48,17 +48,17 @@ export const planTask = (
     createdBy: ctx.identity.userId, createdAt: reads.at,
   };
   return ok({ tenantId: scope.value, result: task, rows: [task], audit: [{
-    entityType: 'task', entityId: taskToWire(task).id, action: 'task.create',
+    id: reads.auditId, entityType: 'task', entityId: taskToWire(task).id, action: 'task.create',
     changes: Object.entries(taskToWire(task)).map(([field, after]) => ({ field, before: null, after })),
   }] });
 };
 
 export const addTask = async (
-  ctx: Ctx, input: NewTask, deps: TaskDeps, request: WriteRequest,
+  ctx: Ctx, input: NewTask, deps: TaskDeps, request: WriteRequest, serialize: (data: { task: ReturnType<typeof taskToWire> }) => StoredResponse,
 ) => {
   const scope = authorizeTenant(ctx, 'task:write');
   if (!scope.ok) return scope;
-  const plan = planTask(ctx, input, { id: deps.ids.nextId(), at: deps.clock.nowIso() });
+  const plan = planTask(ctx, input, { id: deps.ids.nextId(), auditId: deps.ids.nextId(), at: deps.clock.nowIso() });
   if (!plan.ok) return plan;
-  return executePlan(plan.value, request, (task) => ({ task: taskToWire(task) }), deps.tasks.apply);
+  return executePlan(plan.value, request, (task) => ({ task: taskToWire(task) }), serialize, deps.tasks.apply);
 };

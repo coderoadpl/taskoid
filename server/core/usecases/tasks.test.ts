@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ok, type Identity, type PageRequest, type Task } from '@taskoid/domain';
 import type { Ctx } from '../context.js';
 import type { TaskRepository } from '../ports.js';
-import { writeRequest } from '../testing/write.js';
+import { serializeTestWrite, writeRequest } from '../testing/write.js';
 import { addTask, listTasks, planTask } from './tasks.js';
 
 const staff = (tenantId: string | null): Identity => ({
@@ -28,17 +28,17 @@ const firstPage: PageRequest = { after: null, limit: 50 };
 
 describe('tasks plan/apply', () => {
   it('plans a pure ChangeSet with rows and public-id field-level audit entries', () => {
-    const result = planTask(ctx(staff('t-acme')), { title: ' First entry ' }, { id: task.id, at: task.createdAt });
+    const result = planTask(ctx(staff('t-acme')), { title: ' First entry ' }, { id: task.id, auditId: task.id, at: task.createdAt });
     expect(result).toMatchObject({ ok: true, value: { rows: [task], result: task, audit: [{
       entityType: 'task', entityId: expect.stringMatching(/^tsk_/), action: 'task.create',
       changes: expect.arrayContaining([{ field: 'title', before: null, after: task.title }]),
     }] } });
-    expect(planTask(ctx(staff('t-acme')), { title: ' First entry ' }, { id: task.id, at: task.createdAt })).toEqual(result);
+    expect(planTask(ctx(staff('t-acme')), { title: ' First entry ' }, { id: task.id, auditId: task.id, at: task.createdAt })).toEqual(result);
   });
   it.each(['owner', 'admin', null] as const)('applies once for authorized role %s', async (role) => {
     const { repo, store } = fakeRepo();
     const identity = { ...staff('t-acme'), staffRole: role, memberId: role ? null : 'member-1' };
-    const result = await addTask(ctx(identity), { title: ' First entry ' }, deps(repo), writeRequest);
+    const result = await addTask(ctx(identity), { title: ' First entry ' }, deps(repo), writeRequest, serializeTestWrite);
     expect(result).toMatchObject({ ok: true, value: { replayed: false, response: { status: 200 } } });
     expect(store).toEqual([task]);
     expect(repo.apply).toHaveBeenCalledTimes(1);
@@ -46,7 +46,7 @@ describe('tasks plan/apply', () => {
   });
   it('dry-run returns the plan without applying or consuming a key', async () => {
     const { repo, store } = fakeRepo();
-    const result = await addTask(ctx(staff('t-acme')), { title: task.title }, deps(repo), { ...writeRequest, dryRun: true, idempotencyKey: 'unused' });
+    const result = await addTask(ctx(staff('t-acme')), { title: task.title }, deps(repo), { ...writeRequest, dryRun: true, idempotencyKey: 'unused' }, serializeTestWrite);
     expect(result).toMatchObject({ ok: true, value: { dryRun: true, result: { task: { title: task.title } }, warnings: [], changes: expect.arrayContaining([{ entity: 'task', id: expect.stringMatching(/^tsk_/), field: 'title', before: null, after: task.title }]) } });
     expect(repo.apply).not.toHaveBeenCalled();
     expect(store).toEqual([]);
@@ -54,15 +54,15 @@ describe('tasks plan/apply', () => {
   it.each([staff(null), { ...staff('t-acme'), staffRole: null }])('authorizes before validation, planning or repository access', async (identity) => {
     const { repo } = fakeRepo();
     const denied = { ok: false, error: { code: 'forbidden' } };
-    expect(await addTask(ctx(identity), { title: '' }, deps(repo), writeRequest)).toMatchObject(denied);
-    expect(planTask(ctx(identity), { title: '' }, { id: 'invalid', at: '' })).toMatchObject(denied);
+    expect(await addTask(ctx(identity), { title: '' }, deps(repo), writeRequest, serializeTestWrite)).toMatchObject(denied);
+    expect(planTask(ctx(identity), { title: '' }, { id: 'invalid', auditId: 'invalid', at: '' })).toMatchObject(denied);
     expect(await listTasks(ctx(identity), firstPage, deps(repo))).toMatchObject(denied);
     expect(repo.apply).not.toHaveBeenCalled();
     expect(repo.listPageByTenant).not.toHaveBeenCalled();
   });
   it.each(['', ' ', 'x'.repeat(501)])('rejects invalid input without applying', async (title) => {
     const { repo } = fakeRepo();
-    expect(await addTask(ctx(staff('t-acme')), { title }, deps(repo), writeRequest)).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await addTask(ctx(staff('t-acme')), { title }, deps(repo), writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'validation' } });
     expect(repo.apply).not.toHaveBeenCalled();
   });
   it('isolates list reads by tenant', async () => {
@@ -72,7 +72,7 @@ describe('tasks plan/apply', () => {
   it('leaves infrastructure rejections for the composition edge', async () => {
     const failure = new Error('database down');
     const repo: TaskRepository = { apply: async () => { throw failure; }, listPageByTenant: async () => { throw failure; } };
-    await expect(addTask(ctx(staff('t-acme')), { title: task.title }, deps(repo), writeRequest)).rejects.toBe(failure);
+    await expect(addTask(ctx(staff('t-acme')), { title: task.title }, deps(repo), writeRequest, serializeTestWrite)).rejects.toBe(failure);
     await expect(listTasks(ctx(staff('t-acme')), firstPage, deps(repo))).rejects.toBe(failure);
   });
 });

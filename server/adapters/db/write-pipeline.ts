@@ -36,6 +36,9 @@ export const applyWrite = async <T>(
       SELECT 1 WHERE ${key}::text IS NULL OR EXISTS (SELECT 1 FROM claimed)
     ), written AS (
       ${domainWrite}
+    ), verified AS MATERIALIZED (
+      SELECT taskoid_assert_write_count((SELECT count(*) FROM written), ${plan.rows.length}::bigint)
+      WHERE EXISTS (SELECT 1 FROM eligible)
     ), counter AS (
       INSERT INTO audit_counters (id, tenant_id, seq)
       SELECT gen_random_uuid(), ${tenantId}, ${plan.audit.length}::bigint FROM eligible
@@ -43,14 +46,14 @@ export const applyWrite = async <T>(
     ), audited AS (
       INSERT INTO audit_events
         (id, tenant_id, seq, at, actor_user_id, session_id, host, source, request_id, idempotency_key, entity_type, entity_id, action, changes)
-      SELECT gen_random_uuid(), ${tenantId}, counter.seq - ${plan.audit.length} + e.ordinality,
+      SELECT (e.value->>'id')::uuid, ${tenantId}, counter.seq - ${plan.audit.length} + e.ordinality,
         now(), ${request.actorUserId}, ${request.sessionId}, ${request.host}, ${request.source},
         ${request.requestId}, ${key}, e.value->>'entityType', e.value->>'entityId', e.value->>'action', e.value->'changes'
       FROM counter, jsonb_array_elements(${JSON.stringify(plan.audit)}::jsonb) WITH ORDINALITY e
       RETURNING id
     )
     SELECT CASE
-      WHEN EXISTS (SELECT 1 FROM eligible) THEN 'applied'
+      WHEN EXISTS (SELECT 1 FROM verified) THEN 'applied'
       WHEN EXISTS (SELECT 1 FROM existing WHERE request_hash <> ${request.requestHash}) THEN 'reused'
       WHEN EXISTS (SELECT 1 FROM existing WHERE state = 'in_progress') THEN 'busy'
       WHEN EXISTS (SELECT 1 FROM existing WHERE created_at <= now() - interval '24 hours') THEN 'expired'

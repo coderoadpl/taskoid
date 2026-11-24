@@ -19,9 +19,16 @@ export const parseWriteRequest = (
       return value === null ? [] : [[name, value]];
     }),
   ));
-  const query = writeQuerySchema.safeParse(Object.fromEntries(new URL(request.url).searchParams));
+  const params = new URL(request.url).searchParams;
+  const duplicateFields = [...new Set(params.keys())].filter((key) => params.getAll(key).length > 1);
+  if (duplicateFields.length > 0) return err(validation('Repeated write query parameters', { duplicateFields }));
+  const query = writeQuerySchema.safeParse(Object.fromEntries(params));
+  if (!query.success) {
+    const unknownFields = query.error.issues.flatMap((issue) => issue.code === 'unrecognized_keys' ? issue.keys : []);
+    return err(validation('Invalid write query', { unknownFields }));
+  }
   const json = z.json().safeParse(body);
-  if (!headers.success || !query.success || !json.success) return err(validation('Invalid write headers, query or body'));
+  if (!headers.success || !json.success) return err(validation('Invalid write headers, query or body'));
   const value: WriteRequest = {
     requestId, source: headers.data['Taskoid-Source'] ?? 'api', host: headers.data['Taskoid-Host'] ?? null,
     sessionId: identity.sessionId, actorUserId: identity.userId, principal: `user:${identity.userId}`,

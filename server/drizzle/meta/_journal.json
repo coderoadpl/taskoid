@@ -78,6 +78,13 @@
       "when": 1795483341717,
       "tag": "0010_chemical_wilson_fisk",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795486359523,
+      "tag": "0011_write_integrity",
+      "breakpoints": true
     }
   ]
 }
