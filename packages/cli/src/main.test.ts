@@ -104,7 +104,7 @@ interface FakeApi {
   createTenant: Mock<AsyncIn<{ slug: string; name: string }, TenantCreate>>;
   listAudit: Mock<AsyncIn<{ cursor?: string; limit?: number }, { items: { seq: string; action: string; entityId: string }[]; nextCursor: string | null }>>;
   listTasks: Mock<AsyncIn<{ cursor?: string; limit?: number }, TaskPage>>;
-  addTask: Mock<AsyncIn<{ title: string }, { task: { id: string; title: string } }>>;
+  createTask: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   listTodos: Mock<Async<TodoList>>;
   addTodo: Mock<AsyncIn<{ title: string }, TodoCreate>>;
   listCards: Mock<Async<CardList>>;
@@ -191,7 +191,7 @@ const h = vi.hoisted(
       createTenant: vi.fn<AsyncIn<{ slug: string; name: string }, TenantCreate>>(),
       listAudit: vi.fn<AsyncIn<{ cursor?: string; limit?: number }, { items: { seq: string; action: string; entityId: string }[]; nextCursor: string | null }>>(),
       listTasks: vi.fn<AsyncIn<{ cursor?: string; limit?: number }, TaskPage>>(),
-      addTask: vi.fn<AsyncIn<{ title: string }, { task: { id: string; title: string } }>>(),
+      createTask: vi.fn(),
       listTodos: vi.fn<Async<TodoList>>(),
       addTodo: vi.fn<AsyncIn<{ title: string }, TodoCreate>>(),
       listCards: vi.fn<Async<CardList>>(),
@@ -282,6 +282,8 @@ const originalArgv = process.argv;
 const originalApiUrlEnv = process.env['TASKOID_API_URL'];
 const originalTenantEnv = process.env['TASKOID_TENANT'];
 
+const catalogItem = { id: 'catalog-item', key: 'ONE', name: 'One', category: 'started', archivedAt: null };
+
 const singleProfile = (
   origin: string,
   token: string | null,
@@ -300,7 +302,7 @@ let errorSpy: MockInstance<typeof console.error>;
 const run = async (...args: string[]): Promise<void> => {
   process.argv = ['node', 'taskoid', ...args];
   vi.resetModules();
-  await import('./main.js');
+  await (await import('./main.js')).done;
 };
 
 const soleJson = (): unknown => {
@@ -328,7 +330,7 @@ beforeEach(() => {
     h.api.createTenant,
     h.api.listAudit,
     h.api.listTasks,
-    h.api.addTask,
+    h.api.createTask,
     h.api.listTodos,
     h.api.addTodo,
     h.api.listCards,
@@ -348,24 +350,24 @@ beforeEach(() => {
   h.api.updateLabel.mockReset().mockResolvedValue(ok({ id: 'label-item' }));
   h.api.deleteLabel.mockReset().mockResolvedValue(ok({ id: 'label-item' }));
   h.api.bulkTasks.mockReset().mockResolvedValue(ok({ mode: 'atomic', results: [] }));
-  h.api.projects.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
-  h.api.projectGet.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
-  h.api.projectCreate.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
-  h.api.projectUpdate.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
-  h.api.projectDelete.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
-  h.api.projectArchive.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
-  h.api.projectUnarchive.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
-  h.api.statuses.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
-  h.api.statusGet.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
-  h.api.statusCreate.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
-  h.api.statusUpdate.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
-  h.api.statusDelete.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
-  h.api.sections.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
-  h.api.sectionGet.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
-  h.api.sectionCreate.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
-  h.api.sectionUpdate.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
-  h.api.sectionDelete.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
-  h.api.sectionArchive.mockReset().mockResolvedValue(ok({ id: 'catalog-item' }));
+  h.api.projects.mockReset().mockResolvedValue(ok({ items: [catalogItem], nextCursor: null }));
+  h.api.projectGet.mockReset().mockResolvedValue(ok(catalogItem));
+  h.api.projectCreate.mockReset().mockResolvedValue(ok(catalogItem));
+  h.api.projectUpdate.mockReset().mockResolvedValue(ok(catalogItem));
+  h.api.projectDelete.mockReset().mockResolvedValue(ok(catalogItem));
+  h.api.projectArchive.mockReset().mockResolvedValue(ok(catalogItem));
+  h.api.projectUnarchive.mockReset().mockResolvedValue(ok(catalogItem));
+  h.api.statuses.mockReset().mockResolvedValue(ok({ items: [catalogItem], nextCursor: null }));
+  h.api.statusGet.mockReset().mockResolvedValue(ok(catalogItem));
+  h.api.statusCreate.mockReset().mockResolvedValue(ok(catalogItem));
+  h.api.statusUpdate.mockReset().mockResolvedValue(ok(catalogItem));
+  h.api.statusDelete.mockReset().mockResolvedValue(ok(catalogItem));
+  h.api.sections.mockReset().mockResolvedValue(ok({ items: [catalogItem], nextCursor: null }));
+  h.api.sectionGet.mockReset().mockResolvedValue(ok(catalogItem));
+  h.api.sectionCreate.mockReset().mockResolvedValue(ok(catalogItem));
+  h.api.sectionUpdate.mockReset().mockResolvedValue(ok(catalogItem));
+  h.api.sectionDelete.mockReset().mockResolvedValue(ok(catalogItem));
+  h.api.sectionArchive.mockReset().mockResolvedValue(ok(catalogItem));
   h.auth.signUp.mockReset();
   h.auth.signIn.mockReset();
   h.auth.signOut.mockReset();
@@ -377,7 +379,7 @@ beforeEach(() => {
   h.api.createTenant.mockResolvedValue(ok({ tenant: { name: 'Acme Corp', slug: 'acme-corp' } }));
   h.api.listAudit.mockResolvedValue(ok({ items: [], nextCursor: null }));
   h.api.listTasks.mockResolvedValue(ok({ items: [], nextCursor: null }));
-  h.api.addTask.mockResolvedValue(ok({ task: { id: 'task-1234abcd', title: 'Pierwsze zadanie' } }));
+  h.api.createTask.mockResolvedValue(ok({ task: { id: 'task-1234abcd', title: 'Pierwsze zadanie' } }));
   h.api.listTodos.mockResolvedValue(ok({ todos: [] }));
   h.api.addTodo.mockResolvedValue(ok({ todo: { id: 'todo-1234abcd', title: 'buy milk' } }));
   h.api.listCards.mockResolvedValue(ok({ cards: [] }));
@@ -557,11 +559,11 @@ describe('task commands', () => {
       createdBy: 'u1',
       createdAt: '2026-07-03T00:00:00.000Z',
     };
-    h.api.addTask.mockResolvedValue(ok({ task }));
+    h.api.createTask.mockResolvedValue(ok({ task }));
 
     await run('task', 'add', 'Pierwsze zadanie', '--json');
 
-    expect(h.api.addTask).toHaveBeenCalledExactlyOnceWith(taskCreateInputSchema.parse({ title: 'Pierwsze zadanie' }));
+    expect(h.api.createTask).toHaveBeenCalledExactlyOnceWith(taskCreateInputSchema.parse({ title: 'Pierwsze zadanie' }), false);
     expect(logSpy).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ ok: true, data: { task } }, null, 2));
     expect(soleJson()).toEqual({ ok: true, data: { task } });
     expect(errorSpy).not.toHaveBeenCalled();
@@ -569,7 +571,7 @@ describe('task commands', () => {
   });
 
   it('prints the exact task error envelope and its taxonomy exit code', async () => {
-    h.api.addTask.mockResolvedValue(err(appError('forbidden', 'Task access denied')));
+    h.api.createTask.mockResolvedValue(err(appError('forbidden', 'Task access denied')));
 
     await run('task', 'add', 'Denied', '--json');
 
@@ -580,7 +582,7 @@ describe('task commands', () => {
   it('rejects a blank task without calling the API', async () => {
     await run('task', 'add', '   ', '--json');
     expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
-    expect(h.api.addTask).not.toHaveBeenCalled();
+    expect(h.api.createTask).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(2);
   });
 
@@ -638,11 +640,11 @@ describe('task commands', () => {
     await run('task', 'list');
     expect(logSpy).toHaveBeenCalledExactlyOnceWith(`${lines}\nmore: taskoid task list --cursor c1`);
     logSpy.mockClear();
-    h.api.addTask.mockResolvedValue(ok({ task: first }));
+    h.api.createTask.mockResolvedValue(ok({ task: first }));
     await run('task', 'add', 'Pierwsze', 'zadanie');
     expect(logSpy).toHaveBeenCalledExactlyOnceWith(`added: ${first.ref} ${first.title} (${first.id})`);
     logSpy.mockClear();
-    h.api.addTask.mockResolvedValue(ok({ task: second }));
+    h.api.createTask.mockResolvedValue(ok({ task: second }));
     await run('task', 'add', 'Drugie', 'zadanie');
     expect(logSpy).toHaveBeenCalledExactlyOnceWith(`added: ${second.ref} ${second.title} (${second.id})`);
   });
@@ -1393,7 +1395,7 @@ describe('v1 CLI write metadata', () => {
   });
   it('rejects invalid idempotency keys before transport', async () => {
     await run('--json', '--idempotency-key', 'bad key', 'task', 'add', 'Denied');
-    expect(h.api.addTask).not.toHaveBeenCalled();
+    expect(h.api.createTask).not.toHaveBeenCalled();
     expect(soleJson()).toMatchObject({ code: 'validation', status: 400 });
   });
   it('shows the next audit cursor in human-readable output', async () => {
@@ -1443,7 +1445,7 @@ it('me and workspace show/update use the v1 client and validate CLI settings', a
   expect(soleJson()).toMatchObject({ ok: true, data: workspace });
   await run('workspace', 'show');
   await run('--json', 'workspace', 'update', '--locale', 'pl', '--week-start', '7');
-  expect(h.api.updateWorkspace).toHaveBeenCalledWith({ locale: 'pl', weekStart: 7 });
+  expect(h.api.updateWorkspace).toHaveBeenCalledWith({ locale: 'pl', weekStart: 7 }, false);
   await run('workspace', 'update', '--name', 'Home');
   h.api.updateWorkspace.mockResolvedValue(ok({ dryRun: true }));
   await run('workspace', 'update', '--name', 'Home');
@@ -1452,6 +1454,7 @@ it('me and workspace show/update use the v1 client and validate CLI settings', a
   expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
 });
 
+const catalogListMethods = new Set(['projects', 'statuses', 'sections']);
 const catalogId = 'prj_01kc000000e008000000000001';
 const statusId = 'sts_01kc000000e008000000000001';
 const sectionId = 'sec_01kc000000e008000000000001';
@@ -1471,12 +1474,13 @@ describe('project catalog CLI', () => {
   it.each(catalogCommands)('%s emits one JSON envelope and invokes its typed client', async (method, args) => {
     await run('--json', ...args);
     expect(h.api[method]).toHaveBeenCalledTimes(1);
-    expect(soleJson()).toEqual({ ok: true, data: { id: 'catalog-item' } });
+    expect(soleJson()).toEqual({ ok: true, data: catalogListMethods.has(method) ? { items: [catalogItem], nextCursor: null } : catalogItem });
     expect(process.exitCode).toBe(0);
   });
   it.each(catalogCommands)('%s prints a human-readable result', async (method, args) => {
     await run(...args); expect(h.api[method]).toHaveBeenCalledTimes(1);
-    expect(logSpy).toHaveBeenCalledExactlyOnceWith('{"id":"catalog-item"}');
+    expect(logSpy).toHaveBeenCalledOnce();
+    expect(String(logSpy.mock.calls[0]?.[0])).toContain('(catalog-item)');
   });
   it('passes archive filters, anchors and dryRun while rejecting invalid fields with exit 2', async () => {
     await run('project', 'list', '--include-archived');
@@ -1521,7 +1525,7 @@ describe('task fields and label commands', () => {
   it('resolves project keys and forwards every create flag including repeatable labels and external refs', async () => {
     h.api.projects.mockResolvedValue(ok({ items: [{ id: projectId, key: 'WORK' }], nextCursor: null }));
     await run('task', 'add', 'Fields', '--project', 'work', '--status', statusId, '--section', sectionId, '--priority', '1', '--due', '2026-03-29', '--label', labelId, '--external', 'source:one', '--external', 'source:two', '--json');
-    expect(h.api.addTask).toHaveBeenCalledWith(taskCreateInputSchema.parse({ title: 'Fields', projectId, statusId, sectionId, priority: 1, due: { kind: 'date', date: '2026-03-29' }, labelIds: [labelId], externalRefs: [{ source: 'source', id: 'one' }, { source: 'source', id: 'two' }] }));
+    expect(h.api.createTask).toHaveBeenCalledWith(taskCreateInputSchema.parse({ title: 'Fields', projectId, statusId, sectionId, priority: 1, due: { kind: 'date', date: '2026-03-29' }, labelIds: [labelId], externalRefs: [{ source: 'source', id: 'one' }, { source: 'source', id: 'two' }] }), false);
     expect(process.exitCode).toBe(0);
   });
   it('prints a continuation that preserves all validated filters and page size', async () => {
@@ -1543,7 +1547,7 @@ describe('task fields and label commands', () => {
     h.api.projects.mockResolvedValue(ok({ items: [], nextCursor: null }));
     await run('task', 'add', 'Forbidden', '--project', 'work', '--json');
     expect(h.api.projects).toHaveBeenLastCalledWith({});
-    expect(h.api.addTask).not.toHaveBeenCalled();
+    expect(h.api.createTask).not.toHaveBeenCalled();
   });
   it('preserves task filters across --all pages', async () => {
     h.api.listTasks.mockResolvedValueOnce(ok({ items: [], nextCursor: 'next' })).mockResolvedValueOnce(ok({ items: [], nextCursor: null }));
@@ -1554,7 +1558,7 @@ describe('task fields and label commands', () => {
     h.api.projects.mockResolvedValue(ok({ items: [], nextCursor: null }));
     await run('task', 'add', 'Missing', '--project', 'ABSENT', '--json');
     expect(process.exitCode).toBe(2);
-    expect(h.api.addTask).not.toHaveBeenCalled();
+    expect(h.api.createTask).not.toHaveBeenCalled();
     h.api.projects.mockResolvedValue(err(appError('forbidden', 'Denied')));
     await run('task', 'list', '--project', 'WORK', '--json');
     expect(process.exitCode).toBe(4);
@@ -1572,7 +1576,7 @@ describe('task fields and label commands', () => {
   it('lists adds renames and deletes labels with preview forwarding', async () => {
     h.api.listLabels.mockResolvedValue(ok({ items: [{ id: labelId, name: 'Label' }], nextCursor: null }));
     await run('label', 'list');
-    expect(logSpy).toHaveBeenCalledWith(labelId + ' Label');
+    expect(logSpy).toHaveBeenCalledWith(`Label\t(${labelId})`);
     await run('label', 'add', 'Label', '--color', 'red', '--dry-run', '--json');
     expect(h.api.addLabel).toHaveBeenCalledWith({ name: 'Label', color: 'red' }, true);
     await run('label', 'rename', labelId, 'Renamed', '--json');

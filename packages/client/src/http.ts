@@ -206,7 +206,7 @@ export const createApiClient = (options: ApiClientOptions) => ({
     request(options, API_ROUTES.config.method, API_ROUTES.config.path, authConfigOutputSchema, undefined, signal),
   currentMe: (signal?: AbortSignal) => request(options, API_ROUTES.currentMe.method, API_ROUTES.currentMe.path, currentMeSchema, undefined, signal),
   workspace: (signal?: AbortSignal) => request(options, API_ROUTES.workspace.method, API_ROUTES.workspace.path, workspaceWireSchema, undefined, signal),
-  updateWorkspace: (input: WorkspaceUpdate, signal?: AbortSignal) => request(options, API_ROUTES.workspaceUpdate.method, API_ROUTES.workspaceUpdate.path, workspaceWriteOutputSchema, input, signal),
+  updateWorkspace: (input: WorkspaceUpdate, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.workspaceUpdate.method, API_ROUTES.workspaceUpdate.path + (dryRun ? '?dryRun=true' : ''), workspaceWriteOutputSchema, input, signal),
   me: (signal?: AbortSignal) =>
     request(options, API_ROUTES.me.method, API_ROUTES.me.path, meOutputSchema, undefined, signal),
   listTenants: (signal?: AbortSignal) =>
@@ -253,6 +253,8 @@ export const createApiClient = (options: ApiClientOptions) => ({
     ),
   addTask: (input: TaskCreateInput, signal?: AbortSignal) =>
     request(options, API_ROUTES.tasksCreate.method, API_ROUTES.tasksCreate.path, taskCreateOutputSchema, input, signal),
+  createTask: (input: TaskCreateInput, dryRun = false, signal?: AbortSignal) =>
+    request(options, API_ROUTES.tasksCreate.method, API_ROUTES.tasksCreate.path + (dryRun ? '?dryRun=true' : ''), API_ROUTES.tasksCreate.contract.output, input, signal),
   listCards: (board: BoardId = 'personal', signal?: AbortSignal) =>
     request(
       options,
