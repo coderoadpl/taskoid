@@ -91,6 +91,15 @@ describe('CLI golden corpus (NFR-17)', () => {
     }
   });
 
+  it('the corpus pins a validation the server answers (400), not only ones the CLI raises itself', () => {
+    const instances = goldens.flatMap((golden) => {
+      const problem = problemSchema.safeParse(golden.stdout);
+      return problem.success && problem.data.code === 'validation' ? [problem.data.instance] : [];
+    });
+    expect(instances).toContain('urn:taskoid:cli');
+    expect(instances.some((instance) => instance.startsWith('/api/v1/')), instances.join(', ')).toBe(true);
+  });
+
   it('the corpus covers exit codes 0, 2, 3, 4, 5 and 6', () => {
     const exitCodes = new Set(goldens.map((golden) => golden.exitCode));
     expect([0, 2, 3, 4, 5, 6].filter((code) => !exitCodes.has(code))).toEqual([]);

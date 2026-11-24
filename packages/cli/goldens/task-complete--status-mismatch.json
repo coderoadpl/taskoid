@@ -1,0 +1,22 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "complete",
+    "{{subtask}}",
+    "--status",
+    "{{qa}}"
+  ],
+  "exitCode": 2,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#validation",
+    "title": "validation",
+    "status": 400,
+    "detail": "Status does not match the task intent",
+    "instance": "/api/v1/tasks/<tsk#3>/complete",
+    "ok": false,
+    "code": "validation",
+    "requestId": "<request-id>",
+    "retryable": false
+  }
+}

@@ -105,6 +105,7 @@ const SCENARIO: Step[] = [
   { name: 'task-move', home: 'owner', argv: ['--json', 'task', 'move', 'WEB-1', '--section', '{{copy}}'] },
   { name: 'task-update--stale-if-match', home: 'owner', argv: ['--json', 'task', 'update', 'WEB-1', '--title', 'Lost update', '--if-match', '"1"'] },
   { name: 'task-complete--open-subtasks', home: 'owner', argv: ['--json', 'task', 'complete', 'WEB-1'] },
+  { name: 'task-complete--status-mismatch', home: 'owner', argv: ['--json', 'task', 'complete', '{{subtask}}', '--status', '{{qa}}'] },
   { name: 'task-complete', home: 'owner', argv: ['--json', 'task', 'complete', '{{subtask}}'] },
   { name: 'task-reopen', home: 'owner', argv: ['--json', 'task', 'reopen', '{{subtask}}'] },
   { name: 'task-cancel', home: 'owner', argv: ['--json', 'task', 'cancel', '{{subtask}}'] },
