@@ -130,7 +130,7 @@ const revertTask = (input: RevertInput): Revert => {
   if (!restore.ok || reverted.length === 0) return fromTaskPlan(restore);
   const target = restore.value.task;
   const stored = new Map(snapshot.tasks.map((t) => [t.id, t]));
-  const before = restore.value.before.map((row): CatalogRow => ({ kind: 'task', value: stored.get(row.value.id) ?? row.value }));
+  const before = restore.value.before.map((row): CatalogRow => row.kind === 'task' ? { kind: 'task', value: stored.get(row.value.id) ?? row.value } : row);
   const fields = revertTaskFields({ ...input, snapshot: advanceSnapshot(snapshot, restore.value.rows) }, target, target.version);
   if (!fields.ok) return fields;
   const merged = new Map(restore.value.rows.map((row) => [row.value.id, row]));
