@@ -1473,3 +1473,10 @@ it.each([['--archived', true], ['--no-archived', false], [null, undefined]] as c
   await run('--json', 'status', 'update', statusId, '--name', 'Changed', ...(flag ? [flag] : []));
   expect(h.api.statusUpdate).toHaveBeenCalledWith(statusId, { name: 'Changed', ...(archived === undefined ? {} : { archived }) }, false);
 });
+
+it('status add rejects archived flags without issuing a request', async () => {
+  await run('--json', 'status', 'add', '--project-id', catalogId, '--name', 'Review', '--category', 'started', '--archived');
+  expect(process.exitCode).toBe(2);
+  expect(soleJson()).toMatchObject({ code: 'validation', status: 400 });
+  expect(h.api.statusCreate).not.toHaveBeenCalled();
+});
