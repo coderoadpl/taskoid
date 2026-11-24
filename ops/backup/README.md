@@ -20,7 +20,7 @@ openssl rand -base64 48 > secrets/backup-passphrase
 chmod 600 secrets/backup-passphrase
 ```
 
-`secrets/` and `backups/` are git-ignored. The passphrase reaches the container only as the compose secret `backup_passphrase` (a read-only file at `/run/secrets/backup_passphrase`); `backup.sh` and `restore.sh` hand GPG the file path with `--passphrase-file`, so the value never appears in an environment variable, a command line, `docker inspect` or a log. `scripts/backup-scripts.test.ts` (part of `pnpm run check`) runs both scripts against a real GPG with a recording wrapper and fails if the passphrase shows up in any argv, child environment or output.
+`secrets/` and `backups/` are git-ignored and excluded from the Docker build context (`.dockerignore`), so neither the key nor an artifact can land in an image layer. The passphrase reaches the container only as the compose secret `backup_passphrase` (a read-only file at `/run/secrets/backup_passphrase`); `backup.sh` and `restore.sh` hand GPG the file path with `--passphrase-file`, so the value never appears in an environment variable, a command line, `docker inspect` or a log. `scripts/backup-scripts.test.ts` (part of `pnpm run check`) runs both scripts against a real GPG with a recording wrapper and fails if the passphrase shows up in any argv, child environment or output.
 
 ### Schedule, retention and offsite copy
 
@@ -29,9 +29,9 @@ docker compose -f docker-compose.prod.yml --profile backup up -d
 docker compose -f docker-compose.prod.yml --profile backup logs backup
 ```
 
-The `backup` service (the stack's own `postgres:16` image, so `pg_dump` matches the server) takes one backup at start and then one every `BACKUP_INTERVAL_SECONDS` (default 3600, which is the RPO ≤ 1 h of NFR-9). Each run streams `pg_dump --format=custom` into `gpg --symmetric --cipher-algo AES256`, writes `.taskoid-<UTC>.dump.gpg.partial`, decrypts it into the container's private tmpfs, reads the catalog with `pg_restore --list`, deletes the plaintext, writes the sidecar and renames both into place. If any step fails the partial file is removed and nothing is published; the loop logs the failure and tries again on the next interval. A successful run also writes `.last-success` (UTC time) for monitoring.
+The `backup` service (the stack's own `postgres:16` image, so `pg_dump` matches the server) takes one backup at start and then starts one every `BACKUP_INTERVAL_SECONDS` (default 3600), measured from the start of the previous run, so snapshots stay an interval apart whatever a dump takes; a run that outlasts the interval is followed by the next one a second later. Snapshots are therefore one interval apart (the RPO ≤ 1 h of NFR-9); the honest worst-case data loss is the interval plus the time one run needs to publish, so lower the interval if that margin matters for a large database. Each run is a separate `backup.sh once` process, so any failing step aborts that run. Each run streams `pg_dump --format=custom` into `gpg --symmetric --cipher-algo AES256`, writes `.taskoid-<UTC>.dump.gpg.partial`, decrypts it into the container's private tmpfs, reads the catalog with `pg_restore --list`, deletes the plaintext, writes the sidecar and renames it into place first and the artifact last, so a visible `.dump.gpg` always has its `.sha256`. If any step fails the partial file is removed and nothing is published; the loop logs the failure and tries again on the next interval. A successful run also writes `.last-success` (UTC time) for monitoring.
 
-Settings, all from `.env` (compose interpolation):
+Settings, all from `.env` (compose interpolation) except the bucket credentials:
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -41,15 +41,30 @@ Settings, all from `.env` (compose interpolation):
 | `BACKUP_RETENTION_DAYS` | `14` | Local artifacts older than this are deleted after each successful run. |
 | `BACKUP_PREFIX` | `taskoid` | Artifact name prefix (letters, digits, `_`, `-`). |
 | `BACKUP_UID` / `BACKUP_GID` | `0` / `0` | User the backup containers run as; set them to an unprivileged owner of `BACKUP_HOST_DIR` and the passphrase file. |
-| `BACKUP_S3_BUCKET`, `BACKUP_S3_PREFIX`, `BACKUP_S3_PROVIDER`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY` | unset | The optional offsite copy. |
+| `BACKUP_S3_BUCKET`, `BACKUP_S3_PREFIX`, `BACKUP_S3_PROVIDER`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION` | unset | The optional offsite copy (no secrets). |
+| `BACKUP_S3_ENV_FILE` | `./secrets/backup-offsite.env` | Host path of the mode-600 file holding the bucket credentials (below); only `backup-offsite` reads it. |
 
 The decrypted verification copy lives in the container's tmpfs `/tmp`, so the host needs free RAM for one decrypted dump; when the database outgrows that, mount a private disk-backed volume into the `backup` service and point `BACKUP_TMPDIR` at it.
 
-The offsite copy is optional and never needed for a restore drill. With the `BACKUP_S3_*` keys set in `.env`, add the profile:
+The offsite copy is optional and never needed for a restore drill. The bucket credentials never go in `.env`: the internet-facing `app` service loads that file whole. Put them in their own file, which only `backup-offsite` reads (Compose 2.24 or newer, for the optional `env_file`), set the non-secret `BACKUP_S3_*` keys in `.env`, then add the profile:
+
+```bash
+umask 077
+install -m 600 /dev/null secrets/backup-offsite.env
+```
+
+Open `secrets/backup-offsite.env` in a local editor and enter exactly these keys:
+
+```dotenv
+RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID=ACCESS_KEY_ID
+RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY=SECRET_ACCESS_KEY
+```
 
 ```bash
 docker compose -f docker-compose.prod.yml --profile backup --profile backup-offsite up -d
 ```
+
+`offsite.sh` refuses to start without both keys.
 
 `backup-offsite` runs `offsite.sh` in the `rclone/rclone` image: every interval it copies the published `.dump.gpg` files and their sidecars (never a partial file, never plaintext) to `s3://<bucket>/<prefix>/` with `--immutable`. Bucket lifecycle, versioning or object lock and a failure domain independent of the host are the bucket's job.
 
@@ -63,9 +78,12 @@ RESTORE_CONFIRM=taskoid \
 ./ops/backup/restore.sh /root/restore/taskoid-YYYYMMDDTHHMMSSZ.dump.gpg
 docker compose -f docker-compose.prod.yml up -d app
 curl --fail --silent --show-error http://127.0.0.1:46317/api/health/ready
+docker compose -f docker-compose.prod.yml --profile edge --profile backup up -d
 ```
 
-`RESTORE_CONFIRM` must equal the name of the database that will be replaced (`POSTGRES_DB`, `taskoid` by default); anything else stops the script before it touches Docker. The script then refuses a plain unencrypted `pg_dump` file, requires the sidecar and checks the SHA-256 before decrypting, refuses anything GPG does not report as integrity-protected (`DECRYPTION_OKAY`), decrypts into a root-only temporary directory, checks the catalog and the PostgreSQL client major (16), stops the app, Caddy and the backup services, drops and recreates the database, restores without ownership or grants, analyzes it and deletes the plaintext. Public services stay stopped until you start them. `COMPOSE_DIR` and `COMPOSE_FILE` select another compose project; `TMPDIR` moves the decrypted copy.
+Scheduled backups and Caddy stay off until the last command runs; add `--profile backup-offsite` to it when the offsite copy is configured.
+
+`RESTORE_CONFIRM` must equal the name of the database that will be replaced (`POSTGRES_DB`, `taskoid` by default). The script reads that name from `docker compose config` and refuses a mismatch before it starts, stops or changes any container; once Postgres is up it checks that the running service uses the same database. It waits for Postgres over TCP, which the image's temporary first-boot init server never listens on, so a fresh volume cannot be restored into mid-initialization. The script refuses a plain unencrypted `pg_dump` file, requires the sidecar and checks the SHA-256 before decrypting, refuses anything GPG does not report as integrity-protected (`DECRYPTION_OKAY`), decrypts into a root-only temporary directory, checks the catalog and the PostgreSQL client major (16), stops the app, Caddy and the backup services, drops and recreates the database, restores without ownership or grants, analyzes it and deletes the plaintext. Public services stay stopped until you start them. `COMPOSE_DIR` and `COMPOSE_FILE` select another compose project; `TMPDIR` moves the decrypted copy.
 
 `RESTORE_MODE=direct` restores with the PostgreSQL 16 client tools on `PATH` into `RESTORE_DATABASE` over the libpq environment (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`) instead of a compose service; `RESTORE_CONFIRM` must then equal `RESTORE_DATABASE`. The local drill uses this mode.
 

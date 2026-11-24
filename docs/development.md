@@ -244,7 +244,10 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
   **<!--count:test-files-->171<!--/count--> test files**; coverage thresholds are
-  a ratchet floor, so a regression fails the gate.
+  a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
+  `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
+  `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
+  the real tools and stops with a prerequisite error when one is missing.
 - **`smoke`** recreates an isolated `taskoid_smoke` database, boots the
   real server (`entry.node.ts`) and drives health → sign-in → todos →
   unauthorized through the CLI, asserting taxonomy exit codes, then builds the
