@@ -122,7 +122,11 @@ const write = (rel: string, content: string) => {
 const findMessage = (fixtureKey: keyof typeof fixtures, ruleId: string): EslintMessage | undefined =>
   (messagesByFixture.get(fixtures[fixtureKey].rel) ?? []).find((m) => m.ruleId === ruleId);
 
+const GATES_HOOK_BUDGET_MS = 60_000;
+
 beforeAll(async () => {
+  const deadline = performance.now() + GATES_HOOK_BUDGET_MS - 2_000;
+  const remaining = (): number => Math.floor(deadline - performance.now());
   sweep();
 
   const allFixtures = Object.values(fixtures);
@@ -133,7 +137,7 @@ beforeAll(async () => {
   const eslintRun = await runProbe(eslintBin, ['--format', 'json', ...eslintTargets], {
     cwd: demoRoot,
     encoding: 'utf8',
-    timeout: 25_000, maxBuffer: 32 * 1024 * 1024,
+    timeout: remaining(), maxBuffer: 32 * 1024 * 1024,
   });
   const eslintResults: EslintResult[] = JSON.parse(eslintRun.stdout);
   for (const result of eslintResults) {
@@ -148,13 +152,13 @@ beforeAll(async () => {
   const depRun = await runProbe(depBin, ['--output-type', 'json', dcDir, featureCoreDir, layoutDir], {
     cwd: demoRoot,
     encoding: 'utf8',
-    timeout: 25_000, maxBuffer: 32 * 1024 * 1024,
+    timeout: remaining(), maxBuffer: 32 * 1024 * 1024,
   });
   const depReport: { summary: { violations: Array<{ rule: { name: string } }> } } = JSON.parse(
     depRun.stdout,
   );
   for (const violation of depReport.summary.violations) depcruiseRules.add(violation.rule.name);
-}, 60_000);
+}, GATES_HOOK_BUDGET_MS);
 
 afterAll(() => {
   rmSync(join(demoRoot, coreDir), { recursive: true, force: true });

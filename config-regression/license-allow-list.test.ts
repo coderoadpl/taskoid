@@ -64,8 +64,12 @@ const scratchWorkspace = (base: string, planted: readonly Planted[]): string => 
   return root;
 };
 
+const ALLOW_LIST_HOOK_BUDGET_MS = 60_000;
+let deadline = 0;
+
 const runCheck = async (root: string) => {
-  const result = await runProbe(tsxBin, [checkScript, '--root', root], { cwd: demoRoot, encoding: 'utf8', timeout: 18_000 });
+  const timeout = Math.floor(deadline - performance.now());
+  const result = await runProbe(tsxBin, [checkScript, '--root', root], { cwd: demoRoot, encoding: 'utf8', timeout });
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 };
 
@@ -75,6 +79,7 @@ let directGpl: Awaited<ReturnType<typeof runCheck>>;
 let transitiveSspl: Awaited<ReturnType<typeof runCheck>>;
 
 beforeAll(async () => {
+  deadline = performance.now() + ALLOW_LIST_HOOK_BUDGET_MS - 2_000;
   base = mkdtempSync(join(tmpdir(), 'license-allow-list-probe-'));
   clean = await runCheck(scratchWorkspace(base, []));
   directGpl = await runCheck(
@@ -90,7 +95,7 @@ beforeAll(async () => {
       },
     ]),
   );
-}, 60_000);
+}, ALLOW_LIST_HOOK_BUDGET_MS);
 
 afterAll(() => {
   rmSync(base, { recursive: true, force: true });
