@@ -1681,6 +1681,55 @@ describe('PRD §24.6 global flags', () => {
     }
   });
 
+  it('validates only the winning value, so an invalid overridden flag or env never fails the command', async () => {
+    process.env['TASKOID_API_URL'] = '';
+    process.env['TASKOID_TENANT'] = 'Not A Slug';
+    process.env['TASKOID_ORIGIN'] = 'not a url';
+    process.env['TASKOID_WORKSPACE'] = 'Also Bad';
+    try {
+      await run('--origin', 'https://origin.test', '--api-url', 'nope', '--workspace', 'acme', '--tenant', 'Bad Slug', 'health');
+      expect(h.api.health).toHaveBeenCalledOnce();
+      expect(h.apiOptions?.baseUrl).toBe('https://origin.test');
+      expect(h.apiOptions?.headers?.()).toMatchObject({ 'x-tenant': 'acme' });
+      h.apiOptions = null;
+      process.env['TASKOID_ORIGIN'] = 'https://origin-env.test';
+      process.env['TASKOID_WORKSPACE'] = 'acme';
+      await run('health');
+      expect(h.apiOptions?.baseUrl).toBe('https://origin-env.test');
+      expect(h.apiOptions?.headers?.()).toMatchObject({ 'x-tenant': 'acme' });
+      expect(process.exitCode).not.toBe(2);
+    } finally {
+      delete process.env['TASKOID_ORIGIN'];
+      delete process.env['TASKOID_WORKSPACE'];
+    }
+  });
+
+  it('rejects an invalid winning env value and names it', async () => {
+    process.env['TASKOID_ORIGIN'] = 'not a url';
+    try {
+      await run('--json', 'health');
+      expect(soleJson()).toMatchObject({ ok: false, code: 'validation', details: { fieldErrors: { TASKOID_ORIGIN: [expect.any(String)] } } });
+      expect(process.exitCode).toBe(2);
+      expect(h.api.health).not.toHaveBeenCalled();
+    } finally {
+      delete process.env['TASKOID_ORIGIN'];
+    }
+  });
+
+  it('drops a trailing slash from --origin and TASKOID_ORIGIN before building the client', async () => {
+    await run('--origin', 'http://localhost:46317/', 'health');
+    expect(h.apiOptions?.baseUrl).toBe('http://localhost:46317');
+    expect(h.authBaseUrl).toBe('http://localhost:46317');
+    h.apiOptions = null;
+    process.env['TASKOID_ORIGIN'] = 'https://env.example/taskoid//';
+    try {
+      await run('health');
+      expect(h.apiOptions?.baseUrl).toBe('https://env.example/taskoid');
+    } finally {
+      delete process.env['TASKOID_ORIGIN'];
+    }
+  });
+
   it('rejects a non-URL --origin and a non-slug --workspace with exit 2', async () => {
     await run('--json', '--origin', 'nope', 'health');
     expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });

@@ -111,23 +111,18 @@ const passwordResetArgsSchema = z.object({ email: z.string().trim().min(1) });
 const tenantSwitchArgsSchema = z.object({ slug: canonicalSlugSchema });
 
 // Merged global options (Commander parses them onto the root program). They flow
-// straight into transport, so they are zod-parsed like every other boundary:
-// --origin/--api-url must be a URL, --workspace/--tenant a slug, before any client is constructed.
+// straight into transport, so they are zod-parsed like every other boundary.
+// Origin and workspace come from several sources; only the winning one is
+// validated, so a bad value that a higher-precedence source overrides never fails a command.
 const globalOptionsSchema = z.object({
   json: z.boolean(),
   quiet: z.boolean(),
   dryRun: z.boolean(),
   idempotencyKey: idempotencyKeySchema.optional(),
-  origin: z.url('--origin must be a valid URL').optional(),
-  apiUrl: z.url('--api-url must be a valid URL').optional(),
-  workspace: canonicalSlugSchema.optional(),
-  tenant: canonicalSlugSchema.optional(),
-});
-const cliEnvSchema = z.object({
-  TASKOID_ORIGIN: z.url('TASKOID_ORIGIN must be a valid URL').optional(),
-  TASKOID_API_URL: z.url('TASKOID_API_URL must be a valid URL').optional(),
-  TASKOID_WORKSPACE: canonicalSlugSchema.optional(),
-  TASKOID_TENANT: canonicalSlugSchema.optional(),
+  origin: z.string().optional(),
+  apiUrl: z.string().optional(),
+  workspace: z.string().optional(),
+  tenant: z.string().optional(),
 });
 const originUseArgsSchema = z.object({
   url: z.url('origin URL must be a valid URL'),
@@ -152,26 +147,55 @@ const parseArgs = <T>(schema: z.ZodType<T>, value: unknown, output: OutputMode |
   return undefined;
 };
 
+interface Setting {
+  name: string;
+  value: string;
+  source: 'flag' | 'env';
+}
+
+const winningSetting = (candidates: readonly (readonly [string, string | undefined, 'flag' | 'env'])[]): Setting | undefined => {
+  for (const [name, value, source] of candidates) if (value !== undefined) return { name, value, source };
+  return undefined;
+};
+
+// The HTTP client appends `/api/...` to the base URL, so a trailing slash would become `//api/...`.
+const originSettingSchema = z.url().transform((url) => url.replace(/\/+$/, ''));
+
+const parseSetting = <T>(schema: z.ZodType<T, string>, setting: Setting | undefined, output: OutputMode): T | undefined | null => {
+  if (setting === undefined) return undefined;
+  const result = schema.safeParse(setting.value);
+  if (result.success) return result.data;
+  emit(err(validation('Invalid CLI arguments', { formErrors: [], fieldErrors: { [setting.name]: result.error.issues.map((issue) => issue.message) } })), output, () => '');
+  return null;
+};
+
 const cliCtx = (): CliCtx => {
   const config = loadConfig();
   const rawGlobals = program.opts<{ json: boolean }>();
   const globals = parseArgs(globalOptionsSchema, rawGlobals, rawGlobals.json);
   if (globals === undefined) throw new CliBail();
   const output = { json: globals.json, quiet: globals.quiet };
-  const rawEnv = parseArgs(cliEnvSchema, process.env, output);
-  if (rawEnv === undefined) throw new CliBail();
-  const env = {
-    TASKOID_API_URL: rawEnv.TASKOID_ORIGIN ?? rawEnv.TASKOID_API_URL,
-    TASKOID_TENANT: rawEnv.TASKOID_WORKSPACE ?? rawEnv.TASKOID_TENANT,
-  };
-  const apiUrl = globals.origin ?? globals.apiUrl;
-  const workspaceSlug = globals.workspace ?? globals.tenant;
+  const env = process.env;
+  const originSetting = winningSetting([
+    ['--origin', globals.origin, 'flag'], ['--api-url', globals.apiUrl, 'flag'],
+    ['TASKOID_ORIGIN', env['TASKOID_ORIGIN'], 'env'], ['TASKOID_API_URL', env['TASKOID_API_URL'], 'env'],
+  ]);
+  const workspaceSetting = winningSetting([
+    ['--workspace', globals.workspace, 'flag'], ['--tenant', globals.tenant, 'flag'],
+    ['TASKOID_WORKSPACE', env['TASKOID_WORKSPACE'], 'env'], ['TASKOID_TENANT', env['TASKOID_TENANT'], 'env'],
+  ]);
+  const apiUrl = parseSetting(originSettingSchema, originSetting, output);
+  const workspaceSlug = parseSetting(canonicalSlugSchema, workspaceSetting, output);
+  if (apiUrl === null || workspaceSlug === null) throw new CliBail();
   const resolved = resolveCliConfig({
     config,
     cwd: process.cwd(),
-    env,
-    ...(apiUrl === undefined ? {} : { apiUrl }),
-    ...(workspaceSlug === undefined ? {} : { tenant: workspaceSlug }),
+    env: {
+      ...(originSetting?.source === 'env' && apiUrl !== undefined ? { TASKOID_API_URL: apiUrl } : {}),
+      ...(workspaceSetting?.source === 'env' && workspaceSlug !== undefined ? { TASKOID_TENANT: workspaceSlug } : {}),
+    },
+    ...(originSetting?.source === 'flag' && apiUrl !== undefined ? { apiUrl } : {}),
+    ...(workspaceSetting?.source === 'flag' && workspaceSlug !== undefined ? { tenant: workspaceSlug } : {}),
   });
   const { origin, originSource, profile, tenant } = resolved;
   const idempotencyKey = globals.idempotencyKey ?? randomUUID();
