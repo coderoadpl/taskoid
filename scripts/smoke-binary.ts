@@ -6,7 +6,7 @@ import { z } from 'zod';
 
 import { tasksListOutputSchema } from '@taskoid/contract';
 
-import { CLI_BINARY, buildCliBinary, timeCommand } from './cli-binary.js';
+import { BINARY_RUN_TIMEOUT_MS, buildCliBinary, timeCommand } from './cli-binary.js';
 import { assert, rootDir, run, type SmokeTarget } from './smoke-cli.js';
 
 const NFR6_BUDGET_MS = { version: 300, taskList: 700 } as const;
@@ -18,11 +18,11 @@ const versionSchema = z.object({ version: z.string() });
 const okEnvelope = <T extends z.ZodType>(data: T) => z.object({ ok: z.literal(true), data });
 
 export const assertCliBinary = async (target: SmokeTarget, homes: string[]): Promise<void> => {
-  const binary = await buildCliBinary(CLI_BINARY);
   const home = mkdtempSync(join(tmpdir(), 'smoke-binary-'));
   homes.push(home);
+  const binary = await buildCliBinary(join(home, 'taskoid'));
   const env = { HOME: home, TASKOID_ORIGIN: target.baseUrl, TASKOID_WORKSPACE: target.tenant };
-  const exec = (args: string[]) => run(binary, args, env, home);
+  const exec = (args: string[]) => run(binary, args, env, home, BINARY_RUN_TIMEOUT_MS);
 
   const pkg = versionSchema.parse(JSON.parse(readFileSync(join(rootDir, 'packages/cli/package.json'), 'utf8')));
   const version = await exec(['--version']);

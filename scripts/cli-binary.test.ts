@@ -1,12 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { CLI_BUNDLE, buildCliBundle, median, timeCommand } from './cli-binary.js';
+import { CLI_BUNDLE, buildCliBinary, buildCliBundle, median, spawnChecked, timeCommand } from './cli-binary.js';
 
 describe('median', () => {
   it('takes the middle sample, or the mean of the middle two', () => {
@@ -23,6 +23,30 @@ describe('timeCommand', () => {
     expect(timing.medianMs).toBeGreaterThanOrEqual(0);
     expect(() => timeCommand(process.execPath, ['-e', 'process.exit(4)'], 1)).toThrow(/exited 4/);
   });
+
+  it('kills a command that outlives its per-invocation timeout', () => {
+    const started = Date.now();
+    expect(() => timeCommand(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], 1, {}, 300)).toThrow(/did not exit within 300 ms/);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(spawnChecked(process.execPath, ['-e', 'console.log("hi")']).stdout).toBe('hi\n');
+  });
+});
+
+describe('buildCliBinary', () => {
+  it('leaves the previous artifact in place and no staged file behind when the built binary fails verification', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cli-sea-'));
+    try {
+      const outfile = join(dir, 'taskoid');
+      writeFileSync(outfile, 'previous artifact');
+      const notTheCli = join(dir, 'not-the-cli.cjs');
+      writeFileSync(notTheCli, 'console.log("not the cli")');
+      await expect(buildCliBinary(outfile, notTheCli)).rejects.toThrow(/expected the CLI version/);
+      expect(readFileSync(outfile, 'utf8')).toBe('previous artifact');
+      expect(readdirSync(dir).sort()).toEqual(['not-the-cli.cjs', 'taskoid']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
 
 describe('buildCliBundle', () => {

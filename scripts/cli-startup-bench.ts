@@ -3,9 +3,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { buildCliBinary, buildCliBundle, timeCommand, type Timing } from './cli-binary.js';
+import { buildCliBinary, buildCliBundle, spawnChecked, timeCommand, type Timing } from './cli-binary.js';
 import { startSeededServer } from './seeded-stack.js';
-import { assert, rootDir } from './smoke-cli.js';
+import { rootDir } from './smoke-cli.js';
 
 const RUNS = Number(process.env['BENCH_RUNS'] ?? '10');
 const work = mkdtempSync(join(tmpdir(), 'taskoid-bench-'));
@@ -18,19 +18,17 @@ try {
     { name: '(b) esbuild bundle + node', command: process.execPath, args: [bundle] },
     { name: '(c) Node SEA of the bundle', command: sea, args: [] },
   ];
-  const bun = spawnSync('bun', ['--version'], { encoding: 'utf8' });
+  const bun = spawnSync('bun', ['--version'], { encoding: 'utf8', timeout: 10_000, killSignal: 'SIGKILL' });
   if (bun.status === 0) {
     const bunBinary = join(work, 'taskoid-bun');
-    const compiled = spawnSync('bun', ['build', '--compile', '--minify', join(rootDir, 'packages/cli/src/main.ts'), '--outfile', bunBinary], { encoding: 'utf8' });
-    assert(compiled.status === 0, `bun build --compile failed:\n${compiled.stdout}${compiled.stderr}`);
+    spawnChecked('bun', ['build', '--compile', '--minify', join(rootDir, 'packages/cli/src/main.ts'), '--outfile', bunBinary], { timeoutMs: 120_000 });
     variants.push({ name: `(d) bun build --compile (bun ${bun.stdout.trim()})`, command: bunBinary, args: [] });
   } else {
     console.log('bench: bun not on PATH, (d) skipped');
   }
   const home = join(work, 'home');
   const env = { HOME: home, TASKOID_ORIGIN: server.baseUrl, TASKOID_WORKSPACE: 'acme' };
-  const login = spawnSync(process.execPath, [bundle, '--json', 'login', '--email', 'demo@taskoid.test', '--password', 'demo-taskoid-1234'], { encoding: 'utf8', env: { ...process.env, ...env } });
-  assert(login.status === 0, `login failed:\n${login.stdout}${login.stderr}`);
+  spawnChecked(process.execPath, [bundle, '--json', 'login', '--email', 'demo@taskoid.test', '--password', 'demo-taskoid-1234'], { env });
   const show = (timing: Timing): string => `${String(timing.medianMs).padStart(5)} ms  [${timing.samplesMs.join(', ')}]`;
   console.log(`bench: median of ${String(RUNS)} cold starts, node ${process.version}, ${process.platform}-${process.arch}`);
   for (const variant of variants) {

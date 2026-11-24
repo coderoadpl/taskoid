@@ -36,19 +36,33 @@ export const run = (
   args: string[],
   env: NodeJS.ProcessEnv,
   cwd: string = rootDir,
+  timeoutMs?: number,
 ): Promise<Run> =>
   new Promise((resolve) => {
     const child = spawn(cmd, args, { cwd, env: { ...process.env, ...env } });
     let stdout = '';
     let stderr = '';
+    let timedOut = false;
+    const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
+      timedOut = true;
+      child.kill('SIGKILL');
+    }, timeoutMs);
     child.stdout?.on('data', (chunk) => {
       stdout += String(chunk);
     });
     child.stderr?.on('data', (chunk) => {
       stderr += String(chunk);
     });
-    child.on('error', (cause) => resolve({ code: 1, stdout, stderr: `${stderr}${String(cause)}` }));
-    child.on('close', (code) => resolve({ code: code ?? 0, stdout, stderr }));
+    child.on('error', (cause) => {
+      clearTimeout(timer);
+      resolve({ code: 1, stdout, stderr: `${stderr}${String(cause)}` });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve(timedOut
+        ? { code: 124, stdout, stderr: `${stderr}${cmd} ${args.join(' ')} did not exit within ${String(timeoutMs)} ms` }
+        : { code: code ?? 0, stdout, stderr });
+    });
   });
 
 const okEnvelope = z.object({ ok: z.literal(true), data: z.unknown() });
