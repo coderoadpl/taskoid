@@ -37,13 +37,18 @@ export const runJobWorker = async (queue: JobQueue, handle: (job: ClaimedJob) =>
   const pollMs = options.pollMs ?? 5_000;
   const pruneEveryMs = options.pruneEveryMs ?? 21_600_000;
   let prunedAt = 0;
-  while (!options.signal.aborted) {
+  const maintain = async () => {
     try {
-      if (Date.now() - prunedAt >= pruneEveryMs) {
-        await queue.prune();
-        await options.maintain?.();
-        prunedAt = Date.now();
-      }
+      await queue.prune();
+      await options.maintain?.();
+      prunedAt = Date.now();
+    } catch (error) {
+      options.onError(error);
+    }
+  };
+  while (!options.signal.aborted) {
+    if (Date.now() - prunedAt >= pruneEveryMs) await maintain();
+    try {
       if (await drainJobs(queue, handle, options.batch ?? 10) === 0) await pause(pollMs, options.signal);
     } catch (error) {
       options.onError(error);

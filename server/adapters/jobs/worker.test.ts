@@ -62,4 +62,16 @@ describe('job worker loop', () => {
     expect(maintain).toHaveBeenCalledTimes(2);
     expect(errors).toEqual([new Error('schedule failed')]);
   });
+
+  it('keeps draining queued jobs while maintenance scheduling keeps failing', async () => {
+    const queue = fakeQueue([claimed]);
+    const stop = new AbortController();
+    const errors: unknown[] = [];
+    const maintain = vi.fn(async () => { throw new Error('schedule failed'); });
+    const handle = vi.fn(async () => { stop.abort(); });
+    await runJobWorker(queue, handle, { signal: stop.signal, onError: (error) => errors.push(error), pollMs: 1, maintain });
+    expect(handle).toHaveBeenCalledWith(claimed);
+    expect(queue.complete).toHaveBeenCalledWith(claimed);
+    expect(errors).toEqual([new Error('schedule failed')]);
+  });
 });

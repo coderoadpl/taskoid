@@ -77,7 +77,8 @@ dopisuje w tej samej instrukcji purge na dzień, w którym minie 30 dni.
 Zadanie dopisuje następcę na kolejny dzień przed uruchomieniem, więc martwe
 zadanie nie przerywa łańcucha, a worker co 6 godzin (razem z czyszczeniem
 kolejki) ponownie planuje oba zadania; `dedupe_key` czyni to bezpiecznym, a
-nieudane planowanie przy starcie powtarza się w następnym obiegu pętli.
+nieudane planowanie powtarza się w następnym obiegu pętli, nie wstrzymując
+wykonywania zadań już czekających w kolejce.
 Wykonane i martwe zadania są usuwane po 30 dniach. Demo na Vercelu (ADR-0012)
 nie uruchamia workera.
 
