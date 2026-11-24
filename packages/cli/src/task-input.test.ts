@@ -13,7 +13,7 @@ it('CLI update covers writable fields, nulls and anchor-based moves', () => {
     externalRefs: [{ source: 'import', id: '1' }], labelIds: { add: [label], remove: [label] }, position: { before: task }, cascade: 'cancel',
   });
   expect(taskCliUpdate({ blocked: 'false', parent: 'null', label: [label], after: task }, undefined)).toMatchObject({ blocked: false, parentId: null, labelIds: [label], position: { after: task } });
-  expect(taskCliUpdate({}, undefined).title).toBeUndefined();
+  expect(() => taskCliUpdate({}, undefined)).toThrow('At least one task field');
 });
 it('CLI rejects ambiguous labels and malformed typed values before HTTP', () => {
   expect(() => taskCliUpdate({ label: [], labelAdd: [] }, undefined)).toThrow('Use --label');

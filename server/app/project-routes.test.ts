@@ -68,7 +68,7 @@ it('all catalog mutations report exact unknownFields including empty-body intent
   for (const route of Object.values(API_ROUTES).filter((route) => /^\/api\/v1\/(projects|statuses|sections)/.test(route.path) && route.method !== 'GET')) {
     const response = await f.request(route, { ...(route === API_ROUTES.projectCreate ? { key: 'ONE', name: 'One' } : {}), extra: true, position: 1 });
     expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ details: { unknownFields: ['extra', 'position'] } });
+    expect(await response.json()).toMatchObject({ details: { unknownFields: route === API_ROUTES.statusUpdate || route === API_ROUTES.sectionUpdate ? ['extra'] : ['extra', 'position'] } });
   }
 });
 
