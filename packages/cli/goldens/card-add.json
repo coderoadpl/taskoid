@@ -1,0 +1,27 @@
+{
+  "argv": [
+    "--json",
+    "card",
+    "add",
+    "Ship",
+    "it"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "card": {
+        "id": "<uuid#6>",
+        "tenantId": "tenant-acme",
+        "title": "Ship it",
+        "board": "personal",
+        "column": "todo",
+        "position": 0,
+        "visited": [
+          "todo"
+        ],
+        "createdAt": "<timestamp>"
+      }
+    }
+  }
+}

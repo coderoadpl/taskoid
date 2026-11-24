@@ -1,5 +1,6 @@
 {
   "name": "@taskoid/client",
+  "version": "0.0.0",
   "description": "Typed Taskoid HTTP client and query descriptors",
   "private": true,
   "license": "Apache-2.0",

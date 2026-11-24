@@ -202,9 +202,9 @@ a divergence but a fork of the architecture; it needs an owner decision.
 - **Resource scaffolder workspace compatibility (D10).** The checklist uses
   `#adapters/db` imports, the required `Ctx.tenantCreationMode` and the existing
   authenticated `/app/` route layout; generated use-case tests supply the same
-  context. Self-tests cover these wiring conventions. The root depends on the
-  workspace CLI for its `taskoid` executable, and `pnpm run cli` uses that same
-  installed binary. `db:generate` runs the
+  context. Self-tests cover these wiring conventions. `pnpm run cli` runs the
+  CLI sources through `tsx`; the published `taskoid` bin runs the bundle
+  (m1-10, ADR-0017). `db:generate` runs the
   stable `drizzle-kit@0.31.8` compatible with `drizzle-orm@0.45.2` through `tsx`,
   which resolves the workspace's `.js` imports to TypeScript sources. The copied
   kit 1.0 release candidate required ORM internals absent from 0.45.2; running the
@@ -240,24 +240,25 @@ a divergence but a fork of the architecture; it needs an owner decision.
   to compile the generated public-id contract with a registered prefix and clean
   it up alongside the other generated files; its minimum file count rises to seven.
 
-- **Personal workspace (D8/D16, US-007).** `scripts/smoke-cli.ts` sprawdza
-  publiczne identyfikatory w `me`, zapis i odczyt locale oraz pojedynczy wpis
-  audytu przypisany do aktora. Dotychczasowe bramki i progi pozostają bez zmian.
-  Rozszerzenie tekstowej tożsamości tenantów, hook rejestracji i atomowy bootstrap
-  opisuje [ADR-0016](docs/decisions/0016-personal-workspace-provisioning.md).
+- **Personal workspace (D8/D16, US-007).** `scripts/smoke-cli.ts` checks public
+  ids in `me`, writing and reading the locale, and a single audit entry
+  attributed to the actor. Existing gates and thresholds are unchanged.
+  [ADR-0016](docs/decisions/0016-personal-workspace-provisioning.md) describes
+  the extension to text-based tenant identity, the sign-up hook, and atomic
+  bootstrap.
 
-- **Zadania i etykiety (US-011/015, m1-07).** Rozszerzenie istniejącej tabeli
-  zadań i backfill Inbox/INB-n nie usuwają kolumn M0. Wspólny
-  `ProjectCatalog.apply` obejmuje teraz także tworzenie zadania, miękkie
-  usunięcie etykiety z odpięciem zadań i zastąpienie używanego statusu.
-  Probe MUST-ATOMIC sprawdza to samo wymaganie jednego execute w nowym porcie,
-  bez zmiany listy upstream. Testy integracyjne obejmują równoległe refy,
-  naturalny upsert, granicę workspace i DateSpec w różnych strefach procesu
-  serwera i CLI. Smoke sprawdza tytuł-only Inbox, odczyt po refie oraz
-  dodanie, przypięcie i zmianę nazwy etykiety. PATCH zadania, przejścia,
-  przenoszenie, podzadania i ETag należą do m1-08; TQL do M5.
-  Szczegóły decyzji: [D5](docs/decisions/0005-soft-delete-and-audit-log.md)
-  i [D6](docs/decisions/0006-idempotency-keys.md). Progi bramek pozostają bez zmian.
+- **Tasks and labels (US-011/015, m1-07).** Extending the existing task table and
+  backfilling Inbox/INB-n does not remove M0 columns. The shared
+  `ProjectCatalog.apply` now covers task creation, soft-deleting a label while
+  detaching it from tasks, and replacing a status that is in use. The MUST-ATOMIC
+  probe checks the same single-execute requirement for the new port without
+  changing the upstream list. Integration tests cover concurrent ref allocation,
+  natural-key upsert, workspace isolation, and DateSpec with different server
+  and CLI process time zones. Smoke checks title-only Inbox creation, reading by
+  ref, and creating, attaching, and renaming a label. Task PATCH, transitions,
+  moves, subtasks, and ETags are in m1-08; TQL is in M5. See
+  [D5](docs/decisions/0005-soft-delete-and-audit-log.md) and
+  [D6](docs/decisions/0006-idempotency-keys.md). Gate thresholds are unchanged.
 
 ## Pulling upstream fixes
 
@@ -273,35 +274,48 @@ a divergence but a fork of the architecture; it needs an owner decision.
 5. Replace the forked commit in this file with `<upstream>` and the date, and
    commit with the upstream range in the message.
 
-## Katalog projektów (m1-06, D5/D6/D7/D9)
+## Project catalog (m1-06, D5/D6/D7/D9)
 
-`projects` i istniejący Inbox pozostają tymi samymi encjami; statusy i sekcje
-rozszerzają wspólny plan/apply. Domyślne statusy powstają atomowo z projektem,
-także podczas rejestracji; migracja uzupełnia już istniejące projekty.
-Odroczone constraint triggers pilnują jednego aktywnego defaultu oraz obecności
-statusu completed i nieterminalnego. `scripts/smoke-cli.ts` sprawdza projekt,
-sześć statusów, zmianę nazwy, archiwizację i pojedynczy audyt każdej encji.
-Bramki, progi i istniejące próby nie są osłabiane.
+`projects` and the existing Inbox remain the same entities; statuses and
+sections extend the shared plan/apply flow. Default statuses are created
+atomically with the project, including at sign-up; the migration backfills
+existing projects. Deferred constraint triggers require exactly one active
+default, a completed status, and a non-terminal status. `scripts/smoke-cli.ts`
+checks the project, all six statuses, renaming, archiving, and a single audit
+event per entity. The gates, thresholds, and existing probes are unchanged.
 
-Założenia: PRD §23 Q9 ★A (sześć statusów; cofnij domyślne sześć statusów)
-i Q12 ★A (agent proponuje utworzenie/archiwizację; cofnij wymóg propozycji agenta).
-Kontrola użycia statusu jest portem repozytorium; m1-07 dołączy atomowe
-przepięcie zadań i jego audyt, gdy zadanie otrzyma `statusId`. Do tego momentu
-adapter bezpiecznie odrzuca zastąpienie, jeśli faktycznie znajdzie referencje.
-Przenoszenie zadania między sekcjami bez zmiany statusu będzie sprawdzone w
-m1-08 po dodaniu `sectionId`; ta zmiana nie tworzy UI ani semantyki statusu
-w sekcji. Katalog czytany do walidacji drzewa jest spójnym snapshotem workspace;
-publiczne listy zachowują paginację i izolację workspace.
+Assumptions: PRD §23 Q9 ★A (six statuses) and Q12 ★A (agents propose creation
+or archiving). Status-usage checks go through a repository port. m1-07 adds
+atomic task reassignment and its audit when tasks get `statusId`. Until then,
+the adapter safely rejects replacement if it finds references. m1-08 will test
+moves between sections without a status change once `sectionId` is added; this
+change introduces neither a UI nor status semantics within a section. Tree
+validation reads the catalog from a consistent workspace snapshot. Public lists
+retain pagination and workspace isolation.
 
-Ścieżka zgodności `INSERT tenants` z m1-05 nadal tworzy Inbox przez odroczony
-trigger. m1-06 uzupełnia także jego statusy (oraz statusy projektów tworzonych
-bezpośrednio przez dotychczasowe narzędzia DB); nie naprawia usuniętego ani
-częściowego zestawu. Zwykłe API nie korzysta z tego fallbacku: dostarcza pełne
-sześć wierszy i sześć wpisów audytu w ChangeSet.
+The m1-05 `INSERT tenants` compatibility path still creates the Inbox through a
+deferred trigger. m1-06 also backfills its statuses and those of projects created
+directly by existing DB tools. It does not repair a deleted or partial status
+set. The normal API does not use this fallback: it supplies all six rows and
+six audit entries in the ChangeSet.
 
-- **Atomowe aktualizacje zadań (m1-08, D7/D15).** `scripts/smoke-cli.ts`
-  rozszerza dotychczasowy smoke o rodzica i podzadanie, odmowę ukończenia
-  z kodem 6, kaskadę ukończenia, reopen, ruch między sekcjami bez zmiany
-  statusu oraz stale If-Match z kodem 6. Dotychczasowe asercje pozostają;
-  żaden próg ani probe nie został osłabiony. Decyzje scope'u i mapowania
-  statusów są w ADR-0007, nagłówki wersji — w ADR-0015.
+- **Atomic task updates (m1-08, D7/D15).** `scripts/smoke-cli.ts` extends smoke
+  with a parent and subtask, rejected completion with exit code 6, cascaded
+  completion, reopen, a move between sections without a status change, and
+  stale If-Match with exit code 6. Existing assertions are unchanged; no
+  threshold or probe was weakened. ADR-0007 records scope and status mapping
+  decisions; ADR-0015 covers version headers.
+
+- **CLI golden tests and single-file binary (m1-10, D17, US-021).** Changes to
+  foundation files: `scripts/smoke.ts` adds one final phase (`assertCliBinary`
+  from the new `scripts/smoke-binary.ts`). It builds the Node SEA binary, checks
+  `--version`, `health --json`, and authenticated `task list --json`, and compares
+  the median of five cold starts with NFR-6 × 3. `scripts/server-harness.ts`
+  accepts an optional `env` for `bootServer` (golden tests and benchmarks turn
+  off the login rate limiter). `eslint.config.js` ignores `packages/*/dist/**`
+  (the generated CLI bundle), just as it already ignores `dist/**`. In
+  `package.json`, `check`, `smoke`, and `lock-lint` are unchanged; `cli` runs the
+  source through `tsx`, and the new `build:cli`, `build:cli-binary`, `cli:bench`,
+  and `cli:goldens:update` scripts are Taskoid-specific. The root package no
+  longer depends on `@taskoid/cli`. No coverage floor, probe, or lint rule was
+  weakened.

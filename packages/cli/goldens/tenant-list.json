@@ -1,0 +1,40 @@
+{
+  "argv": [
+    "--json",
+    "tenant",
+    "list"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "tenants": [
+        {
+          "tenant": {
+            "id": "tenant-globex",
+            "slug": "globex",
+            "name": "Globex Corp"
+          },
+          "staffRole": "admin"
+        },
+        {
+          "tenant": {
+            "id": "personal-<auth-id#1>",
+            "slug": "demo-user-<uuid#3>",
+            "name": "Demo User"
+          },
+          "staffRole": "owner"
+        },
+        {
+          "tenant": {
+            "id": "tenant-acme",
+            "slug": "acme",
+            "name": "Acme Sp. z o.o."
+          },
+          "staffRole": "owner"
+        }
+      ],
+      "canCreateTenant": true
+    }
+  }
+}

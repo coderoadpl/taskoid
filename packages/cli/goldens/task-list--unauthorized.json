@@ -1,0 +1,19 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "list"
+  ],
+  "exitCode": 3,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#unauthorized",
+    "title": "unauthorized",
+    "status": 401,
+    "detail": "Authentication required",
+    "instance": "/api/v1/tasks",
+    "ok": false,
+    "code": "unauthorized",
+    "requestId": "<request-id>",
+    "retryable": false
+  }
+}

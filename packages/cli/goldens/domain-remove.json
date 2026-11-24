@@ -1,0 +1,16 @@
+{
+  "argv": [
+    "--json",
+    "domain",
+    "remove",
+    "golden.example"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "domain": "golden.example",
+      "removed": 1
+    }
+  }
+}

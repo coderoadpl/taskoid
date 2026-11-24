@@ -1,152 +1,152 @@
-# Błędy API Taskoid
+# Taskoid API errors
 
-Wspólny kontrakt REST i CLI wynika z [ADR-0013](decisions/0013-rfc-9457-problem-details.md)
-i [PRD §8.1](PRD.md). Błędy aplikacji mają format RFC 9457 oraz typ
-`application/problem+json`: `type`, `title`, `status`, `detail`, `instance`,
-`ok: false`, `code`, `requestId`, `retryable` i opcjonalne `details`.
+The shared REST and CLI contract follows [ADR-0013](decisions/0013-rfc-9457-problem-details.md)
+and [PRD §8.1](PRD.md). Application errors use RFC 9457 and the
+`application/problem+json` media type: `type`, `title`, `status`, `detail`,
+`instance`, `ok: false`, `code`, `requestId`, `retryable`, and optional `details`.
 
-Klient podejmuje decyzje na podstawie `code`, nie tekstu `detail`.
-`type` wskazuje sekcję tego dokumentu na GitHubie. `instance` zawiera ścieżkę
-żądania bez parametrów zapytania, a `requestId` odpowiada nagłówkowi
-`X-Request-Id`. Każdy błąd ma `Cache-Control: no-store`.
-CLI `--json` zachowuje problem serwera bez zmian; dla błędu lokalnego tworzy
-problem z `instance: "urn:taskoid:cli"` i własnym identyfikatorem.
-Sukces pozostaje `{ok: true, data}`.
+Clients make decisions based on `code`, not the text in `detail`. `type` links to
+a section of this document on GitHub. `instance` contains the request path
+without query parameters, and `requestId` matches the `X-Request-Id` header.
+Every error has `Cache-Control: no-store`. CLI `--json` preserves server
+problems unchanged. For a local error, it creates a problem with
+`instance: "urn:taskoid:cli"` and its own request id. Successes still use
+`{ok: true, data}`.
 
-`retryable: true` oznacza błąd przejściowy; nie zastępuje zasad idempotencji
-ani odstępu między próbami. `false` wyklucza automatyczne ponowienie tego samego
-żądania bez zmiany warunków. Własne odpowiedzi Better Auth z `/api/auth/*`
-nie należą do tego kontraktu.
+`retryable: true` indicates a transient error; retries still follow idempotency
+and backoff rules. `false` rules out automatically retrying the same request
+under unchanged conditions. Better Auth's own `/api/auth/*` responses are
+outside this contract.
 
 ## validation
 
 - HTTP: 400
 - CLI exit: 2
 - retryable: false
-- Znaczenie: Nieprawidłowe dane wejściowe; pola wskazuje `details.fields`.
+- Meaning: Invalid input; `details.fields` identifies the affected fields.
 
 ## unauthorized
 
 - HTTP: 401
 - CLI exit: 3
 - retryable: false
-- Znaczenie: Brak tokenu, token niepoprawny lub wygasły.
+- Meaning: The token is missing, invalid, or expired.
 
 ## auth_required
 
 - HTTP: 401
 - CLI exit: 3
 - retryable: false
-- Znaczenie: Wymagane logowanie interaktywne; adres może podać `details.loginUrl`.
+- Meaning: Interactive sign-in is required; `details.loginUrl` may provide the URL.
 
 ## forbidden
 
 - HTTP: 403
 - CLI exit: 4
 - retryable: false
-- Znaczenie: Użytkownik nie ma dostępu do zasobu.
+- Meaning: The user does not have access to the resource.
 
 ## insufficient_scope
 
 - HTTP: 403
 - CLI exit: 4
 - retryable: false
-- Znaczenie: Token nie ma wymaganego zakresu; wskazuje go `details.required`.
+- Meaning: The token lacks the scope identified in `details.required`.
 
 ## proposal_required
 
 - HTTP: 403
 - CLI exit: 11
 - retryable: false
-- Znaczenie: Agent musi najpierw złożyć Plan; wskazówkę podaje `details.hint`.
+- Meaning: The agent must submit a Plan first; `details.hint` provides guidance.
 
 ## not_found
 
 - HTTP: 404
 - CLI exit: 5
 - retryable: false
-- Znaczenie: Zasób nie istnieje albo leży poza listą zasobów dozwolonych dla tokenu.
+- Meaning: The resource does not exist or is outside the set of resources allowed by the token.
 
 ## workspace_not_found
 
 - HTTP: 404
 - CLI exit: 7
 - retryable: false
-- Znaczenie: Nie znaleziono wskazanej przestrzeni roboczej.
+- Meaning: The specified workspace was not found.
 
 ## conflict
 
 - HTTP: 409
 - CLI exit: 6
 - retryable: false
-- Znaczenie: Konflikt stanu lub klucza naturalnego; przyczynę podaje `details.reason`.
+- Meaning: A state or natural-key conflict occurred; `details.reason` identifies the cause.
 
 ## idempotency_in_progress
 
 - HTTP: 409
 - CLI exit: 6
 - retryable: true
-- Znaczenie: Żądanie z tym kluczem idempotencji jest jeszcze przetwarzane.
+- Meaning: A request with this idempotency key is still in progress.
 
 ## precondition_failed
 
 - HTTP: 412
 - CLI exit: 6
 - retryable: false
-- Znaczenie: Warunek `If-Match` jest nieaktualny; przed zapisem należy ponownie odczytać zasób.
+- Meaning: The `If-Match` condition is stale; read the resource again before writing.
 
 ## cursor_expired
 
 - HTTP: 410
 - CLI exit: 6
 - retryable: false
-- Znaczenie: Kursor zmian jest starszy niż okres retencji; potrzebna jest nowa migawka synchronizacji.
+- Meaning: The change cursor is older than the retention window; a new sync snapshot is required.
 
 ## payload_too_large
 
 - HTTP: 413
 - CLI exit: 2
 - retryable: false
-- Znaczenie: Przekroczony limit rozmiaru żądania lub załącznika.
+- Meaning: The request or attachment exceeds the size limit.
 
 ## idempotency_key_reused
 
 - HTTP: 422
 - CLI exit: 2
 - retryable: false
-- Znaczenie: Ten sam klucz idempotencji został użyty z inną treścią żądania.
+- Meaning: The same idempotency key was used with a different request body.
 
 ## sensitive_content_rejected
 
 - HTTP: 422
 - CLI exit: 12
 - retryable: false
-- Znaczenie: Polityka projektu odrzuciła treść wrażliwą.
+- Meaning: Project policy rejected sensitive content.
 
 ## quota_exceeded
 
 - HTTP: 402
 - CLI exit: 13
 - retryable: false
-- Znaczenie: Wyczerpano limit planu hostowanego.
+- Meaning: The hosted plan quota has been exhausted.
 
 ## rate_limited
 
 - HTTP: 429
 - CLI exit: 9
 - retryable: true
-- Znaczenie: Przekroczono limit częstotliwości; przed ponowieniem należy uwzględnić `Retry-After`, jeżeli jest podany.
+- Meaning: The rate limit was exceeded; honor `Retry-After` before retrying, if present.
 
 ## unavailable
 
 - HTTP: 503
 - CLI exit: 8
 - retryable: true
-- Znaczenie: Zależność jest niedostępna albo usługa nie jest gotowa.
+- Meaning: A dependency is unavailable or the service is not ready.
 
 ## internal
 
 - HTTP: 500
 - CLI exit: 10
 - retryable: false
-- Znaczenie: Nieoczekiwany błąd; identyfikator żądania pozwala powiązać zgłoszenie z logami.
+- Meaning: An unexpected error occurred; the request id links the report to the logs.

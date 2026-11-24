@@ -1,0 +1,30 @@
+{
+  "argv": [
+    "--json",
+    "member",
+    "export",
+    "{{customer}}"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "exportedAt": "<timestamp>",
+      "tenantId": "tenant-acme",
+      "member": {
+        "id": "<uuid#7>",
+        "tenantId": "tenant-acme",
+        "userId": null,
+        "email": "golden-customer@example.com",
+        "displayName": "Golden Customer",
+        "tags": [
+          "vip"
+        ],
+        "marketingConsents": [],
+        "externalCustomerIds": [],
+        "createdAt": "<timestamp>",
+        "lastSeenAt": null
+      }
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "argv": [
+    "--json",
+    "status-set",
+    "show",
+    "{{parked}}"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "id": "<sts#14>",
+      "projectId": "<prj#2>",
+      "name": "Parked",
+      "category": "backlog",
+      "color": "gray",
+      "rank": "V7V",
+      "isDefault": false,
+      "archivedAt": null,
+      "version": 1
+    }
+  }
+}

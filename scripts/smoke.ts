@@ -8,6 +8,7 @@ import pg from 'pg';
 import { assert, driveCli, fail, rootDir, run, SmokeFailure, tsxBin } from './smoke-cli.js';
 import { bootServer, ephemeralPort, killServer, MAILPIT_API_URL } from './server-harness.js';
 import { clearMailpit, waitForMailpit } from './mailpit.js';
+import { assertCliBinary } from './smoke-binary.js';
 
 const SMOKE_DB = 'taskoid_smoke';
 const baseDatabaseUrl =
@@ -157,6 +158,8 @@ try {
     },
     homes,
   );
+  console.log('smoke: building and driving the single-file CLI binary...');
+  await assertCliBinary({ baseUrl: `http://localhost:${port}`, email: 'demo@taskoid.test', password: 'demo-taskoid-1234', tenant: 'acme' }, homes);
   console.log(`\nsmoke: PASS (${((Date.now() - startedAt) / 1000).toFixed(1)}s)`);
 } catch (error) {
   const message = error instanceof SmokeFailure ? error.message : String(error);

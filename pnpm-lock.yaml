@@ -34,9 +34,6 @@ importers:
       '@taskoid/auth-client':
         specifier: workspace:*
         version: link:packages/auth-client
-      '@taskoid/cli':
-        specifier: workspace:*
-        version: link:packages/cli
       '@taskoid/contract':
         specifier: workspace:*
         version: link:packages/contract
@@ -85,6 +82,9 @@ importers:
       drizzle-kit:
         specifier: 0.31.8
         version: 0.31.8
+      esbuild:
+        specifier: 0.28.1
+        version: 0.28.1
       eslint:
         specifier: ^9.31.0
         version: 9.39.4(jiti@2.7.0)
@@ -127,6 +127,9 @@ importers:
       pngjs:
         specifier: ^7.0.0
         version: 7.0.0
+      postject:
+        specifier: 1.0.0-alpha.6
+        version: 1.0.0-alpha.6
       tsx:
         specifier: ^4.20.3
         version: 4.22.5
@@ -166,6 +169,13 @@ importers:
 
   packages/cli:
     dependencies:
+      commander:
+        specifier: ^14.0.0
+        version: 14.0.3
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
+    devDependencies:
       '@taskoid/auth-client':
         specifier: workspace:*
         version: link:../auth-client
@@ -178,15 +188,6 @@ importers:
       '@taskoid/domain':
         specifier: workspace:*
         version: link:../domain
-      commander:
-        specifier: ^14.0.0
-        version: 14.0.3
-      tsx:
-        specifier: ^4.20.3
-        version: 4.22.5
-      zod:
-        specifier: ^4.4.3
-        version: 4.4.3
 
   packages/client:
     dependencies:
@@ -2801,6 +2802,10 @@ packages:
     resolution: {integrity: sha512-H+y0Jo/T1RZ9qPP4Eh1pkcQcLRglraJaSLoyOtHxu6AapkjWVCy2Sit1QQ4x3Dng8qDlSsZEet7g5Pq06MvTgw==}
     engines: {node: '>=20'}
 
+  commander@9.5.0:
+    resolution: {integrity: sha512-KRs7WVDKg86PWiuAqhDrAQnTXZKraVcCc6vFdL14qrZ/DcWwuRo7VoiYXalXO7S5GKpqYiVEwCbgFDfxNHKJBQ==}
+    engines: {node: ^12.20.0 || >=14}
+
   concat-map@0.0.1:
     resolution: {integrity: sha512-/Srv4dswyQNBfohGpz9o6Yb3Gz3SrUDqBH5rTuhGR7ahtlbYKnVxw2bCFMRljaA7EXHaXZ8wsHdodFvbkhKmqg==}
 
@@ -4048,6 +4053,11 @@ packages:
   postgres-interval@1.2.0:
     resolution: {integrity: sha512-9ZhXKM/rw350N1ovuWHbGxnGh/SNJ4cnxHiM0rxE4VN41wsg8P8zWn9hv/buK00RP4WvlOyr/RBDiptyxVbkZQ==}
     engines: {node: '>=0.10.0'}
+
+  postject@1.0.0-alpha.6:
+    resolution: {integrity: sha512-b9Eb8h2eVqNE8edvKdwqkrY6O7kAwmI8kcnBv1NScolYJbo59XUF0noFq+lxbC1yN20bmC0WBEbDC5H/7ASb0A==}
+    engines: {node: '>=14.0.0'}
+    hasBin: true
 
   prelude-ls@1.2.1:
     resolution: {integrity: sha512-vkcDPrRZo1QZLbn5RLGPpg/WmIQ65qoWWhcGKf/b5eplkkarX0m9z8ppCat4mlOqUsWpyNuYgO3VRyrYHSzX5g==}
@@ -7086,6 +7096,8 @@ snapshots:
 
   commander@14.0.3: {}
 
+  commander@9.5.0: {}
+
   concat-map@0.0.1: {}
 
   convert-source-map@1.9.0: {}
@@ -8513,6 +8525,10 @@ snapshots:
   postgres-interval@1.2.0:
     dependencies:
       xtend: 4.0.2
+
+  postject@1.0.0-alpha.6:
+    dependencies:
+      commander: 9.5.0
 
   prelude-ls@1.2.1: {}
 

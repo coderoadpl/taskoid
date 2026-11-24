@@ -178,7 +178,9 @@ describe('generateResource', () => {
       repoRoot: sandbox,
       dryRun: true,
     });
-    expect(checklist).toContain('parseArgs(gadgetCreateInputSchema, { title: titleWords.join(\' \') }, ctx.json)');
+    expect(checklist).toContain('parseArgs(gadgetCreateInputSchema, { title: titleWords.join(\' \') }, ctx.output)');
+    expect(checklist).toContain("10. CLI — packages/cli/src/program.ts");
+    expect(checklist).toContain('pnpm run cli:goldens:update');
     expect(checklist).toContain('if (input === undefined) return;');
     expect(checklist).toContain('add:     gadgetCreateInputSchema,');
   });

@@ -1,0 +1,27 @@
+{
+  "argv": [
+    "--json",
+    "status-set",
+    "update",
+    "{{qa}}",
+    "--project",
+    "WEB",
+    "--name",
+    "QA review"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "id": "<sts#13>",
+      "projectId": "<prj#2>",
+      "name": "QA review",
+      "category": "started",
+      "color": "gray",
+      "rank": "V6V",
+      "isDefault": false,
+      "archivedAt": null,
+      "version": 2
+    }
+  }
+}

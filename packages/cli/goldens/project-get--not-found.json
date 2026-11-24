@@ -1,0 +1,20 @@
+{
+  "argv": [
+    "--json",
+    "project",
+    "get",
+    "prj_01j0000000e008000000000000"
+  ],
+  "exitCode": 5,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#not_found",
+    "title": "not found",
+    "status": 404,
+    "detail": "Project not found",
+    "instance": "/api/v1/projects/<prj#5>",
+    "ok": false,
+    "code": "not_found",
+    "requestId": "<request-id>",
+    "retryable": false
+  }
+}

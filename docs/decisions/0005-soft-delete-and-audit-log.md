@@ -87,110 +87,104 @@ atomic plan` covers multi-entry counter allocation. Append-only enforcement also
 rejects `TRUNCATE` at statement level; the offboarding integration test checks
 that guard alongside UPDATE, DELETE and the allowed tenant cascade.
 
-US-007 wiąże `actor_id` z ludzkim aktorem rozwiązanej tożsamości, zachowując
-`actor_user_id`. `WorkspaceRepository.applyUpdate` i `applyProvision` używają
-tego samego atomowego pipeline; provisioning zapisuje trzy zdarzenia.
-Dowody i backfill opisuje [ADR-0016](0016-personal-workspace-provisioning.md).
+US-007 ties `actor_id` to the human actor in the resolved identity and retains
+`actor_user_id`. `WorkspaceRepository.applyUpdate` and `applyProvision` use
+the same atomic pipeline; provisioning writes three events. The evidence and
+backfill are described in [ADR-0016](0016-personal-workspace-provisioning.md).
 
-## Zadania i etykiety (m1-07)
+## Tasks and labels (m1-07)
 
-Usunięcie etykiety zapisuje tombstone oraz usuwa jej id z żywych zadań
-w tym samym planie. Każde zmienione zadanie otrzymuje osobne zdarzenie,
-nową wersję i aktora aktualizacji z principalu. Zmiana nazwy nie przepisuje
-zadań: pojedynczy odczyt zwraca `task.labelIds` oraz aktualne definicje
-w `labels`. TQL pozostaje zakresem M5.
+Deleting a label writes a tombstone and removes its id from live tasks in the
+same plan. Each affected task gets its own event, a new version, and an update
+actor from the principal. Renaming a label does not rewrite tasks: a single-task
+read returns `task.labelIds` and the current definitions in `labels`. TQL remains
+in scope for M5.
 
-Usunięcie używanego statusu wymaga `replacementStatusId` z tego samego
-projektu. Plan przepisuje status i kategorię wszystkich żywych zadań,
-zachowuje dotychczasowy czas zakończenia przy tej samej kategorii terminalnej
-i przenosi domyślność usuwanego statusu na zastępczy. Awaria audytu wycofuje
-cały zapis; test integracyjny wymusza taki błąd przy odpinaniu etykiety.
+Deleting a status that is in use requires a `replacementStatusId` from the same
+project. The plan updates the status and category of every live task, retains the
+existing completion time if the terminal category is unchanged, and transfers
+the default designation from the deleted status to its replacement. An audit
+failure rolls back the entire write; an integration test forces this failure
+while detaching a label.
 
-### Decyzje podjęte za Ciebie
+### Decisions
 
-- Wspólny plan katalogu obejmuje zadania i etykiety, aby zmiana wielu encji
-  miała jeden atomowy punkt zapisu. Cofnięcie: „cofnij wspólny plan katalogu”.
-- Definicje etykiet w pojedynczym odczycie są oddzielne od zapisanych id zadania;
-  lista zadań nadal nie zawiera opisu. Cofnięcie: „cofnij metadane etykiet w odczycie”.
-- Migracja 0017 zachowuje kolumny M0 i obsługuje starszy zapis przez trigger
-  uzupełniający Inbox, status, ref i aktora. Cofnięcie w kodzie:
-  „cofnij zgodność zapisów M0”; dane i dodane kolumny nie są usuwane.
-- Domyślny zestaw statusów pozostaje zgodny z PRD §23, ★9A; usunięcie jego
-  używanego domyślnego statusu przenosi domyślność na jawny zamiennik.
-  Cofnięcie: „cofnij przenoszenie domyślnego statusu”.
+- Include tasks and labels in the shared catalog plan so changes across entities
+  have a single atomic write point.
+- Return label definitions separately from the task's stored ids in a single-task
+  read; the task list still omits descriptions.
+- Keep M0 columns in migration 0017 and support legacy writes with a trigger that
+  fills in Inbox, status, ref, and actor. The code-level reversal does not remove
+  the data or the added columns.
+- Keep the default status set from PRD §23, ★9A. When a default status in use is
+  deleted, transfer the designation to the explicit replacement.
+- Recompute ref prefixes for live tasks in the same plan as a project key change,
+  without changing task numbers or ids. Reserve a deleted project's key while
+  there are live tasks with that prefix, so reusing the key cannot cause a ref
+  collision.
 
-Zmiana klucza projektu przelicza prefiks refów jego żywych zadań w tym samym
-planie (bez zmiany numerów i id). Klucz usuniętego projektu pozostaje
-zarezerwowany, dopóki istnieją żywe zadania z tym prefiksem, aby ponowne użycie
-nie kończyło się kolizją ref. Cofnięcie: „cofnij rezerwację kluczy żywych zadań”.
+## Trash and revert (m1-09)
 
-## Kosz i revert (m1-09)
+`DELETE /api/v1/tasks/{id|ref}` moves a task and its live subtasks to the trash in
+one write. Each row receives a shared `deletion_id`, so
+`POST /api/v1/tasks/{id}/restore` restores exactly that group. When restoring a
+subtask whose parent is live, it restores only that subtask's subtree within the
+group. Restore rejects with 409 `conflict` and `reason: "parent_trashed"`,
+`"project_deleted"`, or `"not_trashed"`. `GET /api/v1/trash` lists tasks, projects,
+and labels newest first, with the actor taken from the deletion event. An agent
+attempting to delete a task receives 403 `proposal_required` (PRD §23, Q12 ★A).
 
-`DELETE /api/v1/tasks/{id|ref}` przenosi zadanie i jego żywe podzadania do kosza
-w jednym zapisie; każdy wiersz dostaje wspólny `deletion_id`, więc
-`POST /api/v1/tasks/{id}/restore` przywraca dokładnie tę grupę (i jej
-poddrzewo, gdy przywracamy podzadanie, którego rodzic żyje). Przywrócenie
-odmawia 409 `conflict` z `reason: "parent_trashed"`, `"project_deleted"`
-albo `"not_trashed"`. `GET /api/v1/trash` listuje zadania, projekty i etykiety
-od najnowszych, z aktorem odczytanym ze zdarzenia usunięcia. Agent dostaje
-403 `proposal_required` na usunięcie zadania (PRD §23, Q12 ★A).
+`POST /api/v1/audit/{aud_id}/revert` compares the entity's current version with
+the version produced by the event. Reverting a `create` event deletes the entity
+(statuses and sections are hard-deleted); reverting a delete restores it;
+reverting a restore deletes it again. Reverting other events restores the
+`before` fields. A revert event uses `<encja>.revert` as its action, with the
+entity name in place of the placeholder, and has a `reverted_event_id` column.
+Only the event author or the workspace owner
+(`audit:revert`) can revert an event. Hard-deleted statuses and sections are
+restored from audit values, which have millisecond precision (`to_char … MS`);
+restored timestamps lose their microseconds. The restored row's version is the
+deletion version plus one and never repeats a version a client may have seen.
+Reverting a hard delete succeeds only if that deletion is the latest audit
+event for the row (`AuditRepository.latestFor`).
 
-`POST /api/v1/audit/{aud_id}/revert` porównuje bieżącą wersję encji z wersją,
-którą zdarzenie wyprodukowało. Zdarzenie `create` cofa się usunięciem
-(statusy i sekcje usuwane twardo), usunięcie przywróceniem, przywrócenie
-ponownym usunięciem; pozostałe zdarzenia przywracają pola `before`.
-Zdarzenie revertu ma akcję `<encja>.revert` i kolumnę `reverted_event_id`.
-Cofnąć może autor zdarzenia albo właściciel workspace (`audit:revert`).
-Statusy i sekcje usunięte twardo wracają z wartości zapisanych w audycie,
-które mają precyzję milisekund (`to_char … MS`); po przywróceniu znaczniki
-czasu tracą mikrosekundy. Wersja przywróconego wiersza to wersja usunięcia
-plus jeden, więc nigdy nie powtarza wersji, którą klient mógł widzieć: revert
-twardego usunięcia przechodzi tylko wtedy, gdy to zdarzenie jest ostatnim
-zdarzeniem audytu tego wiersza (`AuditRepository.latestFor`).
+Reverting task fields checks the same invariants as a normal edit: the project,
+status, and section must be live and not archived; the restored assignee must be
+active; an external ref cannot belong to another task; and a parent with open
+subtasks cannot be closed. Reverting a cross-project move moves the entire subtree
+back and gives subtasks new refs. Reverting a bulk event that combines field
+changes with deletion restores the task and its `before` values. The parent is
+checked against the final state (the previous parent), so deleting the parent
+that the bulk operation moved the task under does not block the revert. A bulk
+event that moves a task or its subtree to another project and then deletes it
+cannot be reverted: the response is 409 `conflict` with
+`reason: "revert_unsupported"`. Reverting project creation fails if the project
+has live subprojects. Reverting a `sensitivity` change requires a human session.
+An agent cannot delete a status by reverting its creation (`proposal_required`).
+Repeating the request with the same `Idempotency-Key` replays the stored response
+even more than seven days after the event.
 
-Revert pól zadania sprawdza te same niezmienniki co zwykła edycja: projekt,
-status i sekcja muszą żyć i nie być zarchiwizowane, przywracany wykonawca musi
-być aktywny, ref zewnętrzny nie może należeć do innego zadania, a zamknięcie
-rodzica z otwartymi podzadaniami jest odrzucane. Revert przeniesienia między
-projektami przenosi z powrotem całe poddrzewo (podzadania dostają nowe refy).
-Zdarzenie z bulka, które łączy zmianę pól z usunięciem, przywraca zadanie i
-jego wartości `before`; rodzic jest przy tym sprawdzany w stanie końcowym
-(poprzedni rodzic), więc usunięcie rodzica, pod którego bulk przeniósł
-zadanie, nie blokuje revertu. Zdarzenie z bulka, które przeniosło zadanie (lub
-jego poddrzewo) do innego projektu i je usunęło, nie jest cofane: odpowiedź to
-409 `conflict` z `reason: "revert_unsupported"`. Revert utworzenia projektu odmawia, gdy projekt ma żywe
-podprojekty; revert zmiany `sensitivity` wymaga sesji człowieka; agent nie
-usunie statusu revertem jego utworzenia (`proposal_required`). Powtórzenie z
-tym samym `Idempotency-Key` odtwarza zapisaną odpowiedź także po upływie
-siedmiu dni od zdarzenia.
+Purge (ADR-0011) hard-deletes tasks, labels, and projects that have been in the
+trash for more than 30 days; audit events remain. A parent waits if a more
+recently trashed child still has to wait. A project waits while any tasks or
+subprojects fall outside the purge set.
 
-Purge (ADR-0011) usuwa twardo zadania, etykiety i projekty z kosza starsze
-niż 30 dni; zdarzenia audytu zostają. Rodzic, którego młodsze dziecko jest
-jeszcze w koszu, czeka razem z nim; projekt czeka, dopóki ma zadania lub
-podprojekty spoza purge.
+### Decisions (m1-09)
 
-### Decyzje podjęte za Ciebie (m1-09)
-
-- Przywrócone zadanie zachowuje id; jeśli jego ref zajęto albo projekt zmienił
-  klucz, dostaje nowy numer w bieżącym kluczu projektu. Cofnięcie: „cofnij nowy ref przy przywróceniu”.
-- Przywracane zadanie, którego status, sekcję lub etykietę usunięto, trafia do
-  statusu tej samej kategorii (albo domyślnego), bez sekcji i bez usuniętych
-  etykiet. Cofnięcie: „cofnij naprawę odniesień przy przywróceniu”.
-- Przywrócenie etykiety nie dopina jej z powrotem do zadań; robi to revert
-  zdarzeń tych zadań. Cofnięcie: „cofnij przywracanie etykiety bez zadań”.
-- Revert usunięcia zadania przywraca całą grupę usunięcia (to, czego potrzebuje
-  toast „Cofnij”), a revert jego utworzenia usuwa też żywe podzadania.
-  Cofnięcie: „cofnij revert grupy usunięcia”.
-- Zadanie w koszu zachowuje swoje refy zewnętrzne (indeks `task_external_refs`
-  dalej wskazuje na nie); `POST /tasks` i bulk `create` z takim refem zwracają
-  409 `conflict` z `reason: "external_ref_trashed"` zamiast tworzyć duplikat,
-  a purge zwalnia ref razem z wierszem. Cofnięcie: „cofnij rezerwację refów zewnętrznych w koszu”.
-- Revert zdarzenia z bulka łączącego przeniesienie między projektami z
-  usunięciem tego samego zadania lub jego poddrzewa zwraca 409
-  `revert_unsupported` zamiast przywracać zadanie do poprzedniego projektu;
-  zadanie przywraca się z kosza i przenosi osobno. Cofnięcie:
-  „cofnij revert_unsupported dla mieszanych zdarzeń”.
-- Purge blokuje wiersz workspace i podbija `catalog_version` w tej samej
-  instrukcji, więc przywrócenie zaplanowane przed purge ponawia się zamiast
-  odtwarzać usunięty wiersz. Cofnięcie: „cofnij blokadę workspace w purge”.
-
+- Keep a restored task's id. If its ref is taken or the project key changed,
+  assign a new number under the current project key.
+- When restoring a task, replace a deleted status with one in the same category
+  (or the default), clear a deleted section, and omit deleted labels.
+- Do not reattach a restored label to tasks; revert the corresponding task events
+  to reattach it.
+- Revert task deletion by restoring the entire deletion group, as required by the
+  “Undo” toast. Revert task creation by deleting the task and its live subtasks.
+- Keep a trashed task's external refs reserved through `task_external_refs`.
+  `POST /tasks` and bulk `create` return 409 `conflict` with
+  `reason: "external_ref_trashed"` instead of creating a duplicate. Purge frees
+  the ref with the row.
+- Reject a revert that combines a cross-project move and deletion of the same
+  task or subtree with 409 `revert_unsupported`. Restore the task from the trash
+  and move it separately.
+- Lock the workspace row and increment `catalog_version` in the purge statement.
+  A restore planned before the purge retries instead of recreating a purged row.

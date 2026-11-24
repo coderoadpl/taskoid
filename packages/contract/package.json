@@ -1,5 +1,6 @@
 {
   "name": "@taskoid/contract",
+  "version": "0.0.0",
   "description": "Taskoid wire contract: route registry, schemas and error maps",
   "private": true,
   "license": "Apache-2.0",

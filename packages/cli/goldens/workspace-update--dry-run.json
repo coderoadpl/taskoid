@@ -1,0 +1,36 @@
+{
+  "argv": [
+    "--json",
+    "--dry-run",
+    "workspace",
+    "update",
+    "--locale",
+    "pl"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "dryRun": true,
+      "result": {
+        "name": "Acme Sp. z o.o.",
+        "timezone": "UTC",
+        "weekStart": 1,
+        "locale": "pl",
+        "id": "<wsp#1>",
+        "slug": "acme",
+        "createdAt": "<timestamp>"
+      },
+      "changes": [
+        {
+          "field": "locale",
+          "before": "en",
+          "after": "pl",
+          "entity": "workspace",
+          "id": "<wsp#1>"
+        }
+      ],
+      "warnings": []
+    }
+  }
+}

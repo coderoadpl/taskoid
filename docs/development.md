@@ -140,26 +140,89 @@ printf "port = 46354\nlisten_addresses = 'localhost'\nunix_socket_directories = 
 ## CLI — the agent feedback loop
 
 ```bash
-pnpm --silent run cli register --name Demo --email demo@taskoid.test --password demo-taskoid-1234
 pnpm --silent run cli login --email demo@taskoid.test --password demo-taskoid-1234
-pnpm --silent run cli tenant list
-pnpm --silent run cli tenant switch acme
-pnpm --silent run cli todo list
-pnpm --silent run cli --tenant globex todo add Something for Globex
-pnpm --silent run cli card list --board team
-pnpm --silent run cli card add Ship it --board team --column todo
-pnpm --silent run cli card move <id> --board team --to in-dev
-pnpm --silent run cli --json whoami
+pnpm --silent run cli --workspace acme project list
+pnpm --silent run cli --workspace acme project create --key WEB --name Website
+pnpm --silent run cli --workspace acme status-set list --project WEB
+pnpm --silent run cli --workspace acme task add Write the homepage copy --project WEB
+pnpm --silent run cli --workspace acme --dry-run task complete WEB-1
+pnpm --silent run cli --workspace acme --json task get WEB-1
 pnpm --silent run cli logout
 ```
 
-Full command set: `health`, `register`, `login`, `account change-password`,
-`logout`, `whoami`, `tenant list|create|switch`, `todo list|add`,
-`card list|add|move`.
+Command tree (PRD §24.6 names for the M1 resources; the older name stays as an
+alias):
+
+| Group | Commands |
+|---|---|
+| projects | `project list\|get\|create\|update\|archive\|unarchive\|delete\|restore` (aliases `show`, `add`) |
+| statuses | `status-set list\|get\|create\|update\|delete --project <KEY\|prj_>` (group alias `status`; `show`, `add`; `--project-id` still accepted) |
+| sections | `section list\|get\|create\|update\|archive\|delete --project <KEY\|prj_>` (aliases `show`, `add`) |
+
+| tasks | `task list\|get\|add\|update\|move\|complete\|reopen\|cancel\|delete\|restore\|bulk` (alias `show`) |
+| labels | `label list\|create\|update\|delete\|restore`, plus `label rename <id> <name>` (alias `add`) |
+| audit, trash | `audit list\|revert <aud_…>`, `trash list` |
+| identity | `me`, `whoami`, `workspace show\|update`, `version`, `health` |
+| auth, origins | `register`, `login`, `login-link`, `logout`, `account change-password\|request-password-reset`, `origin list\|use` |
+| foundation | `tenant list\|create\|switch`, `todo list\|add`, `card list\|add\|move`, `member …`, `staff …`, `domain …`, `public profile` |
+
+`--project` is required on `list` and `create`. On the other status and section
+verbs it is optional; when given, the command refuses (`validation`, exit 2)
+a status or section that belongs to another project, and lets the server answer
+when the entity no longer exists, so an idempotent retry of a delete still replays.
+
+Global flags work before or after the command: `--json` (exactly one envelope
+on stdout), `--origin <url>` (alias `--api-url`), `--workspace <slug>` (alias
+`--tenant`), `--dry-run` (every write that has a server preview; any other
+command refuses it with `validation`, exit 2, and sends nothing), `--idempotency-key <key>`
+and `--quiet` (no success line in human mode; errors and `--json` still print).
+`TASKOID_ORIGIN` and `TASKOID_WORKSPACE` take precedence over the older
+`TASKOID_API_URL` and `TASKOID_TENANT`.
 
 Every command supports `--json` and exits with a code mapped from the error
 taxonomy (`validation`=2, `unauthorized`=3, `forbidden`=4, `not_found`=5,
 `conflict`=6, `workspace_not_found`=7, `internal`=10).
+
+Every command's `--json` output and exit code is pinned by a golden in
+`packages/cli/goldens/` (NFR-17). `pnpm run test:integration` replays the
+scenario in `server/app/cli-goldens.integration.test.ts` with the bundled CLI
+against a freshly seeded server and compares each envelope after the one
+normalizer in `scripts/cli-goldens.ts`; `check` fails while any command lacks
+a golden that calls it by its canonical name (an alias invocation does not
+count) or any alias lacks one of its own. Goldens change only through
+`pnpm run cli:goldens:update` (needs `db:up`).
+
+The normalizer rewrites only values that differ between two runs of the same
+scenario against a freshly seeded server; every other byte of the envelope is
+compared exactly:
+
+- the server origin (an ephemeral port) becomes `<origin>`;
+- public ids (`prj_…`), UUIDs (dashed, or 32 bare hex digits as in a personal
+  workspace slug) and Better Auth ids become `<prj#n>`, `<uuid#n>` and
+  `<auth-id#n>`, numbered per kind in first-seen order across the whole run, so
+  a later golden that repeats an id still shows it is the same entity; a Better
+  Auth id is recognised only as a whole string value or after `personal-`,
+  never inside prose;
+- ISO-8601 instants become `<timestamp>` (calendar dates stay);
+- the values of the own keys `token`, `host` (the CLI machine's hostname),
+  `requestId`, `nextCursor` (when not null) and `contentVersion` are masked,
+  and a semver `version` becomes `<version>` so a release bump does not
+  rewrite the corpus (integer entity versions stay).
+
+The published package runs a bundle, not the sources
+([ADR-0017](decisions/0017-cli-bundle-and-single-file-binary.md)):
+
+```bash
+pnpm run build:cli          # packages/cli/dist/taskoid.cjs (esbuild, CommonJS)
+pnpm run build:cli-binary   # dist/taskoid, a Node SEA single-file executable
+pnpm run cli:bench          # cold-start medians of the tsx, bundle, SEA and bun variants
+```
+
+`pnpm pack` in `packages/cli` rebuilds the bundle in `prepack`, so a clean
+checkout packs a working artifact. The bundle already contains the workspace
+packages, so the CLI lists them as `devDependencies` (each carries the
+placeholder version `0.0.0` that pack needs to rewrite `workspace:*`); only
+real npm modules stay runtime dependencies.
 
 Release preparation runs `pnpm run release -- <major|minor|patch>` on a
 `release/vX.Y.Z` branch; it bumps the root and `packages/cli` manifests together
@@ -180,15 +243,17 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
-  **<!--count:test-files-->165<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->168<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate.
 - **`smoke`** recreates an isolated `taskoid_smoke` database, boots the
   real server (`entry.node.ts`) and drives health → sign-in → todos →
-  unauthorized through the CLI, asserting taxonomy exit codes. **Done =
+  unauthorized through the CLI, asserting taxonomy exit codes, then builds the
+  single-file binary and checks `--version`, `health --json` and an
+  authenticated `task list --json` within the NFR-6 budget times 3. **Done =
   `check` green AND `smoke` green.**
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->184<!--/count--> integration tests against a real
+<!--count:integration-tests-->185<!--/count--> integration tests against a real
 Postgres and <!--count:e2e-tests-->17<!--/count--> Playwright tests across
 <!--count:e2e-specs-->7<!--/count--> spec files:
 
@@ -246,29 +311,31 @@ cursors remain opaque and repositories continue to use UUIDs.
 
 ## Workspace M1 (US-007)
 
-`taskoid me --json` zwraca bieżący workspace, aktora i Inbox.
-`taskoid workspace show --json` odczytuje ustawienia, a
+`taskoid me --json` returns the current workspace, actor, and Inbox.
+`taskoid workspace show --json` reads the settings, and
 `taskoid workspace update --locale pl --timezone Europe/Warsaw --week-start 1 --json`
-zapisuje je przez wspólny pipeline. Workspace wybiera dotychczasowy profil CLI
-lub `--tenant <slug>`. Pole `user.id` jest publicznym `usr_…` tylko dla UUID;
-pozostałe identyfikatory dostawcy pozostają nieprzezroczystymi stringami.
-Nowe endpointy to `GET /api/v1/me` i `GET/PATCH /api/v1/workspaces/current`.
-Migracja i seed zachowują istniejące klucze tenantów oraz uzupełniają Inboxy
-i aktorów; nie usuwają danych. Szczegóły: [ADR-0016](decisions/0016-personal-workspace-provisioning.md).
+writes them through the shared pipeline. The existing CLI profile or
+`--tenant <slug>` selects the workspace. `user.id` uses the public `usr_…`
+format only for UUIDs; other provider ids remain opaque strings. The new
+endpoints are `GET /api/v1/me` and `GET/PATCH /api/v1/workspaces/current`.
+The migration and seed preserve existing tenant keys, fill in missing Inboxes
+and actors, and do not delete data. See [ADR-0016](decisions/0016-personal-workspace-provisioning.md).
 
-## Kosz, revert, bulk i zadania w tle (m1-09)
+## Trash, revert, bulk, and background jobs (m1-09)
 
-- `taskoid task delete <id|ref>` przenosi zadanie i jego żywe podzadania do kosza
-  w jednym zapisie (po jednym zdarzeniu audytu na zadanie); `taskoid task restore
-  <id|ref>` przywraca dokładnie tę grupę. `taskoid trash list [--type task|project|label] [--all]`
-  pokazuje kosz z `deletedAt` i aktorem usunięcia. Projekty i etykiety mają
-  `project restore` i `label restore`.
-- `taskoid audit revert <aud_…>` przywraca wartości `before` zdarzenia (do 7 dni,
-  tylko gdy encja nie zmieniła się od tego zdarzenia; inaczej 409 `stale_revert`;
-  zdarzenie z bulka, które przeniosło zadanie do innego projektu i je usunęło, daje 409 `revert_unsupported`).
-- `taskoid task bulk --file ops.json [--partial] [--dry-run]` wysyła do 50 operacji
-  (`create|update|complete|cancel|reopen|delete|restore`); domyślnie wszystkie albo żadna.
-- Proces wybiera rolę przez `ROLE=web|worker|all` (domyślnie `all`): `web` obsługuje
-  HTTP, `worker` tylko kolejkę zadań (codzienne czyszczenie kosza po 30 dniach
-  i rekordów idempotencji), `all` jedno i drugie. Kolejka to tabela `jobs` w Postgres
-  ([ADR-0011](decisions/0011-storage-and-jobs-ports.md)).
+- `taskoid task delete <id|ref>` moves a task and its live subtasks to the trash
+  in one write, with one audit event per task. `taskoid task restore
+  <id|ref>` restores exactly that group. `taskoid trash list [--type task|project|label] [--all]`
+  lists trashed items with `deletedAt` and the actor who deleted them. Projects
+  and labels use `project restore` and `label restore`.
+- `taskoid audit revert <aud_…>` restores the event's `before` values within
+  seven days, provided the entity has not changed since the event. If it has,
+  the request returns 409 `stale_revert`. A bulk event that both moves a task to
+  another project and deletes it returns 409 `revert_unsupported` on revert.
+- `taskoid task bulk --file ops.json [--partial] [--dry-run]` sends up to 50
+  operations (`create|update|complete|cancel|reopen|delete|restore`), all or none
+  by default.
+- Select the process role with `ROLE=web|worker|all` (default `all`). `web`
+  serves HTTP; `worker` runs only the job queue (daily purges of trash older
+  than 30 days and idempotency records); `all` does both. The queue is the
+  Postgres `jobs` table ([ADR-0011](decisions/0011-storage-and-jobs-ports.md)).

@@ -1,0 +1,16 @@
+{
+  "argv": [
+    "--json",
+    "health"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "version": "<version>",
+      "sha": "unknown",
+      "status": "ok",
+      "database": "up"
+    }
+  }
+}

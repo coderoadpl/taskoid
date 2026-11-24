@@ -1,5 +1,6 @@
 {
   "name": "@taskoid/auth-client",
+  "version": "0.0.0",
   "description": "Better Auth client adapter behind the Taskoid AuthClientPort",
   "private": true,
   "license": "Apache-2.0",

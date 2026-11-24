@@ -1,0 +1,28 @@
+{
+  "argv": [
+    "--json",
+    "status-set",
+    "add",
+    "--project",
+    "web",
+    "--name",
+    "Parked",
+    "--category",
+    "backlog"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "id": "<sts#14>",
+      "projectId": "<prj#2>",
+      "name": "Parked",
+      "category": "backlog",
+      "color": "gray",
+      "rank": "V7V",
+      "isDefault": false,
+      "archivedAt": null,
+      "version": 1
+    }
+  }
+}

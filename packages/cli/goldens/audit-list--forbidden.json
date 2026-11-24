@@ -1,0 +1,19 @@
+{
+  "argv": [
+    "--json",
+    "audit",
+    "list"
+  ],
+  "exitCode": 4,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#forbidden",
+    "title": "forbidden",
+    "status": 403,
+    "detail": "audit:read is not permitted for member",
+    "instance": "/api/v1/audit",
+    "ok": false,
+    "code": "forbidden",
+    "requestId": "<request-id>",
+    "retryable": false
+  }
+}

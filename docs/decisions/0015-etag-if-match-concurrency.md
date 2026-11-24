@@ -71,43 +71,45 @@ cached representation. Taskoid needs the former and retains the ban on the latte
 | M1 hygiene | `doc-lint` / ADR lint requires this indexed ADR, its Status and its Amends link into the foundation. |
 | M1 (US-017) | Contract tests cover fresh and stale `If-Match` on PATCH, DELETE and task-changing intent POSTs; stale writes return 412 `precondition_failed` with `details.current` and no mutation. Tests reject weak/malformed validators, preserve field-level last-writer-wins without the header, and prove concurrent writers cannot both consume one version. A registry-driven response probe asserts every ETag-carrying response is `no-store`, only single-resource reads/write responses carry ETag, no JSON response carries `Last-Modified`, and no route answers 304 even with matching `If-None-Match`. Replay tests preserve the original ETag. |
 
-## US-017: zadania (m1-08)
+## US-017: Tasks (m1-08)
 
-GET pojedynczego zadania, create, PATCH oraz complete/cancel/reopen zwracają
-silny ETag i `no-store`. Wspólny parser odrzuca słabe i wielokrotne walidatory,
-a hash idempotencji obejmuje także podany `If-Match`. Replay jest rozpatrywany
-przed porównaniem wersji, więc zachowuje oryginalny ETag. Rewizja katalogu
-spina odczyt wersji, plan i atomowy zapis; konkurencyjny zapis wymusza nowy
-plan, który ponownie sprawdza wersję. Test PostgreSQL dowodzi, że dwaj
-piszący nie mogą zużyć jednej wersji. Kontrakt OpenAPI opisuje nagłówki i 412;
-probe oparty na rejestrze zabrania 304 i nagłówków rewalidacji.
+A single-task GET, create, PATCH, and complete/cancel/reopen return a strong
+ETag and `no-store`. The shared parser rejects weak and multiple validators,
+and the idempotency hash includes any supplied `If-Match`. Replay is checked
+before version comparison, preserving the original ETag. The catalog revision
+ties version reads and planning to the atomic write; a concurrent write forces
+a fresh plan that checks the version again. A PostgreSQL test proves two
+writers cannot consume the same version. The OpenAPI contract describes the
+headers and 412; a registry-driven probe forbids 304 and revalidation headers.
 
-Odpowiedzi dryRun nie niosą ETag: prezentują plan, nie zapisaną wersję.
-DELETE zadania nie jest jeszcze trasą publiczną (kosz należy do następnej
-historii); przy jego dodaniu obowiązuje ten sam warunek i probe z tabeli M1.
-Nie jest to wyjątek od reguły If-Match dla istniejącej trasy DELETE.
+Dry-run responses do not carry ETags because they show a plan, not a persisted
+version. Task DELETE is not yet a public route at this milestone (trash is in
+the next story). When added, it is subject to the same precondition and the
+probe in the M1 table. This is not an exception to the If-Match rule for an
+existing DELETE route.
 
-## Odpowiedzi katalogu (m1-08)
+## Catalog responses (m1-08)
 
-Pojedyncze odczyty oraz zapisane odpowiedzi zapisu projektów, etykiet,
-statusów i sekcji zwracają ETag wersji zasobu, także po usunięciu lub
-archiwizacji. Kolekcje, błędy i dryRun pozostają bez ETag. Nagłówek trafia
-do zapisanego potwierdzenia idempotencji, więc replay zachowuje go bez
-odczytu nowszej wersji. Probe rejestrowy sprawdza zgodność ETag z polem
-`version`, `no-store`, brak 304 i deklarację nagłówków w OpenAPI.
+Single-resource reads and persisted write responses for projects, labels,
+statuses, and sections return the resource-version ETag, even after deletion or
+archiving. Collections, errors, and dry-run responses remain without ETags. The
+header is stored in the idempotency receipt, so replay preserves it without
+reading a newer version. A registry probe checks that the ETag matches
+`version`, that the response uses `no-store`, that there are no 304s, and that
+OpenAPI declares the headers.
 
-Decyzje podjęte za Ciebie: nowe odpowiedzi statusów i sekcji ujawniają
-`version`, ale dekodery i OpenAPI dopuszczają brak tego pola w starszych
-potwierdzeniach. Nie dopisujemy fikcyjnej wersji ani nagłówka do zapisanych
-bajtów. Cofnięcie: „cofnij zgodność starszych odpowiedzi katalogu”.
+### Decisions
 
-## Kosz zadań (m1-09)
+- Expose `version` in new status and section responses, but let decoders and
+  OpenAPI accept older receipts without it. Do not add a made-up version or
+  header to stored bytes.
 
-`DELETE /api/v1/tasks/{id}` i `POST /api/v1/tasks/{id}/restore` honorują
-`If-Match` i zwracają ETag zapisanej wersji (usunięcie i przywrócenie
-podbijają wersję). Probe rejestrowy i kontrakt OpenAPI obejmują obie trasy;
-`POST /api/v1/tasks/bulk` nie niesie ETag ani nagłówka `If-Match` (operacje mają
-własne `ifMatch`; nagłówek na bulku to 400 `validation`),
-a `POST /api/v1/audit/{id}/revert` zwraca encję bez ETag, bo jej typ zależy
-od zdarzenia.
+## Task trash (m1-09)
 
+`DELETE /api/v1/tasks/{id}` and `POST /api/v1/tasks/{id}/restore` honor `If-Match`
+and return the ETag of the saved version; deletion and restoration both
+increment the version. The registry probe and OpenAPI contract cover both
+routes. `POST /api/v1/tasks/bulk` neither returns an ETag nor accepts an
+`If-Match` header: operations have their own `ifMatch`, and the header on a bulk
+request returns 400 `validation`. `POST /api/v1/audit/{id}/revert` returns an
+entity without an ETag because its type depends on the event.

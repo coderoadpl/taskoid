@@ -1,0 +1,26 @@
+{
+  "argv": [
+    "--json",
+    "trash",
+    "list"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "items": [
+        {
+          "entityType": "task",
+          "id": "<tsk#3>",
+          "name": "Draft the hero section",
+          "ref": "WEB-2",
+          "projectId": "<prj#2>",
+          "deletedAt": "<timestamp>",
+          "deletedByActorId": "<act#1>",
+          "version": 5
+        }
+      ],
+      "nextCursor": null
+    }
+  }
+}

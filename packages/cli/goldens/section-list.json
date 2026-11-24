@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "--json",
+    "section",
+    "list",
+    "--project",
+    "WEB"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "items": [],
+      "nextCursor": null
+    }
+  }
+}

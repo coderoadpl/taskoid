@@ -1,0 +1,20 @@
+{
+  "argv": [
+    "--json",
+    "register",
+    "--name",
+    "Golden Member",
+    "--email",
+    "golden-member@taskoid.test",
+    "--password",
+    "golden-member-1234"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "token": "<token>",
+      "twoFactorRedirect": false
+    }
+  }
+}

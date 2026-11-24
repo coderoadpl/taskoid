@@ -1,0 +1,22 @@
+{
+  "argv": [
+    "--json",
+    "staff",
+    "grant",
+    "golden-member@taskoid.test"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "staff": {
+        "id": "<uuid#8>",
+        "userId": "<auth-id#3>",
+        "email": "golden-member@taskoid.test",
+        "name": "Golden Member",
+        "role": "admin"
+      },
+      "granted": true
+    }
+  }
+}

@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { register } from 'tsx/esm/api';
+import { createRequire } from 'node:module';
 
-register();
-await import('../src/main.ts');
+createRequire(import.meta.url)('../dist/taskoid.cjs');

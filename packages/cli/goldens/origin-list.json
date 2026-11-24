@@ -1,0 +1,21 @@
+{
+  "argv": [
+    "--json",
+    "origin",
+    "list"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "origins": [
+        {
+          "origin": "<origin>",
+          "current": true,
+          "hasToken": true,
+          "tenant": "acme"
+        }
+      ]
+    }
+  }
+}

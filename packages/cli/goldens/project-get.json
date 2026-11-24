@@ -1,0 +1,28 @@
+{
+  "argv": [
+    "--json",
+    "project",
+    "get",
+    "{{web}}"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "key": "WEB",
+      "name": "Website",
+      "description": "",
+      "color": "gray",
+      "icon": null,
+      "sensitivity": "normal",
+      "parentId": null,
+      "estimateScheme": "count",
+      "id": "<prj#2>",
+      "isInbox": false,
+      "archivedAt": null,
+      "createdAt": "<timestamp>",
+      "updatedAt": "<timestamp>",
+      "version": 1
+    }
+  }
+}

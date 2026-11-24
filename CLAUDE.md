@@ -29,7 +29,8 @@ register (from D15, [ADR-0015](docs/decisions/0015-etag-if-match-concurrency.md)
   `taskoid_smoke` database (never touches your dev-seeded data), migrates
   and seeds it, boots the real server (`entry.node.ts`) on an ephemeral port and
   drives health → sign-in → todos through the CLI, asserting taxonomy exit codes
-  (including unauthorized = exit 3). Assumes `pnpm run db:up`. Runs in a few
+  (including unauthorized = exit 3), then builds the single-file CLI binary and
+  checks it within the NFR-6 budget times 3. Assumes `pnpm run db:up`. Runs in a few
   seconds warm; a first run can take ~20-30s.
   Integration tests (`pnpm run test:integration`, opt-in `VITEST_INTEGRATION=1`)
   run where Postgres exists — the CI smoke job runs them before smoke — so local
@@ -139,11 +140,21 @@ pnpm run db:up && pnpm run db:migrate && pnpm run db:seed
 pnpm run dev:server &          # port 46317
 pnpm --silent run cli --json health
 pnpm --silent run cli login --email demo@taskoid.test --password demo-taskoid-1234
-pnpm --silent run cli --tenant acme todo list
+pnpm --silent run cli --workspace acme project list
+pnpm --silent run cli --workspace acme task add First task --project INB
+pnpm --silent run cli --workspace acme --json task get INB-1
 ```
 
+Command names follow PRD §24.6 (`project`, `status-set`, `section`, `task`,
+`label`, `audit`, `trash`, `me`, `workspace`; older names stay as aliases).
 `--json` prints exactly one JSON envelope on stdout; exit codes come from
-`EXIT_CODE_BY_ERROR_CODE`. Adding a resource walks a 12-step chain: domain →
+`EXIT_CODE_BY_ERROR_CODE`. Every command and alias needs a golden in
+`packages/cli/goldens/` (a scenario step in
+`server/app/cli-goldens.integration.test.ts`, written only by
+`pnpm run cli:goldens:update`); `check` fails without one. `pnpm run cli` runs
+the sources through `tsx`; the published bin runs the bundle from
+`pnpm run build:cli` and `pnpm run build:cli-binary` builds the single-file
+binary ([ADR-0017](docs/decisions/0017-cli-bundle-and-single-file-binary.md)). Adding a resource walks a 12-step chain: domain →
 contract → port → use-case index → adapter schema → composition → server routes
 → client → client queries → CLI → web binding → web route, in that order, with
 tests at the core layer.

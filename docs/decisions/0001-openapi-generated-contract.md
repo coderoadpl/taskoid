@@ -107,10 +107,11 @@ rejects a simulated response leaking an internal UUID.
 `pnpm run release` prints `pnpm run openapi:generate` as its first follow-up,
 before `check` and the release commit; `release plan` tests pin that ordering.
 
-Decyzje podjęte za Ciebie: zachowuję normalizację tytułu z opisanym ograniczeniem
-JSON Schema (cofnij opis normalizacji tytułu); deklaracje zabezpieczeń i nagłówka
-workspace odkładam do M4 (cofnij odroczenie metadanych autoryzacji); regenerację
-OpenAPI dodaję do instrukcji wydania (cofnij instrukcję regeneracji wydania).
+**Decisions**
+
+- Keep title normalization and document its JSON Schema limitation.
+- Defer machine-readable security and workspace header declarations to M4.
+- Include OpenAPI regeneration in the release instructions.
 
 `GET /api/v1/openapi.json` is the sole raw-document success exception to the
 `{ok:true,data}` envelope, so standard OpenAPI consumers can read it directly;
@@ -133,9 +134,9 @@ pins these rules and the served object to the committed file.
 The upstream architecture copy stays read-only; this table is the Taskoid
 amendment to its security-baseline enforcement table.
 
-Decisions taken for the owner: use short discovery caching and a raw-document
-success for this endpoint; revert with “cofnij krótkie cache OpenAPI” or
-“cofnij surową odpowiedź OpenAPI”.
+### Decisions
+
+- Use short discovery caching and return the raw document on success.
 
 US-006 supplies the shared `problemSchema` and the exhaustive HTTP, CLI and
 retryability maps in `packages/contract`. The M1 registry error sweep already

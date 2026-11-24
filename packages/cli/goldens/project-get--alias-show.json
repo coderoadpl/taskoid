@@ -1,0 +1,28 @@
+{
+  "argv": [
+    "--json",
+    "project",
+    "show",
+    "{{ops}}"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "key": "OPS",
+      "name": "Operations",
+      "description": "",
+      "color": "gray",
+      "icon": null,
+      "sensitivity": "normal",
+      "parentId": null,
+      "estimateScheme": "count",
+      "id": "<prj#3>",
+      "isInbox": false,
+      "archivedAt": null,
+      "createdAt": "<timestamp>",
+      "updatedAt": "<timestamp>",
+      "version": 1
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "argv": [
+    "--json",
+    "domain",
+    "list"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "domains": [],
+      "target": {
+        "cname": null,
+        "ip": null
+      }
+    }
+  }
+}

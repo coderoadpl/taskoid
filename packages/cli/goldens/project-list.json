@@ -1,0 +1,32 @@
+{
+  "argv": [
+    "--json",
+    "project",
+    "list"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "items": [
+        {
+          "key": "INB",
+          "name": "Inbox",
+          "description": "",
+          "color": "gray",
+          "icon": null,
+          "sensitivity": "normal",
+          "parentId": null,
+          "estimateScheme": "count",
+          "id": "<prj#1>",
+          "isInbox": true,
+          "archivedAt": null,
+          "createdAt": "<timestamp>",
+          "updatedAt": "<timestamp>",
+          "version": 1
+        }
+      ],
+      "nextCursor": null
+    }
+  }
+}

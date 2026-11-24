@@ -54,66 +54,67 @@ R07 recommends fractional keys with anchor-based moves
 | M0 | Nothing changes: no Taskoid ordering exists yet, and the demo boards keep their position checks. |
 | M1 (US-013) | Domain property tests: a generated key sorts strictly between its anchors and is never equal to either. DB invariant per the foundation's placement matrix: a unique `(orderingScopeId, rank)` index and a `CHECK` on the rank alphabet. An integration test runs two concurrent moves into one gap and expects two distinct ranks. A contract test asserts that no move input accepts a numeric position or index. |
 
-US-009–010 (m1-06): statusy i sekcje używają bezbibliotecznych kluczy base-62.
-Klucz nie kończy się zerem alfabetu, dzięki czemu między poprawnymi granicami
-zawsze istnieje kolejny klucz. Test właściwości obejmuje 24 000 deterministycznych
-wstawień i skrajne zagęszczenia. Kolumny mają `COLLATE "C"`, CHECK alfabetu
-i unikalny `(project_id, rank)` dla nieusuniętych wierszy. Kursor tych kolekcji
-niesie rank i identyfikator; projektów — datę utworzenia i identyfikator.
-Rewizja katalogu workspace jest blokowana i porównywana w tej samej instrukcji
-co zapis encji, audyt i receipt. Nieaktualna rewizja lub kolizja ranku powoduje
-ponowne planowanie (najwyżej cztery próby), nie powtórzenie starego zapisu.
+US-009–010 (m1-06): statuses and sections use base-62 keys without a library.
+A key never ends in the alphabet's zero digit, so another key always exists
+between valid bounds. Property testing covers 24,000 deterministic inserts and
+very tightly spaced keys. Columns use `COLLATE "C"`, an alphabet CHECK and a
+unique `(project_id, rank)` constraint for non-deleted rows. The cursor for these
+collections carries rank and id; the project cursor carries creation time and
+id. The same statement locks and compares the workspace catalog revision and
+writes the entity, audit event, and receipt. A stale revision or rank collision
+triggers replanning (up to four attempts), not a replay of the stale write.
 
-Dopisanie na krańcu zwiększa lub zmniejsza część całkowitą o zmiennej długości;
-część ułamkowa służy wstawianiu pomiędzy kotwice. Test wykonuje po 10 000
-wstawień na obu krańcach, także od rang zapisanych przez wcześniejsze migracje.
-Nie ma migracji istniejących rang ani zmiany ich kolejności. Porównania SQL
-kursora projektu obcinają datę do milisekund tak samo jak serializacja daty.
+Inserting at either end increments or decrements the variable-length integer
+part; the fractional part is used for inserts between anchors. A test performs
+10,000 inserts at each end, including from ranks written by earlier migrations.
+Existing ranks are neither migrated nor reordered. SQL comparisons for the
+project cursor truncate timestamps to milliseconds, matching serialization.
 
-## US-013: domyślny porządek zadań (m1-08)
+## US-013: Default task ordering (m1-08)
 
-Domyślny scope to projekt: pozostaje `tasks.rank` z istniejącym unikalnym
-indeksem `(project_id, rank)`, `COLLATE "C"` i CHECK alfabetu. Osobne
-`task_orders` będzie potrzebne dopiero przy dodatkowych scope'ach widoków.
-PATCH zapisuje pola grupujące i rank w tym samym UPSERT, w tym samym execute
-co audyt, receipt i rewizję katalogu. Kolizja ranku lub rewizji powoduje
-ponowny odczyt i planowanie; limit 128 prób obejmuje falę 50 ruchów. Test
-PostgreSQL uruchamia równocześnie pięciu klientów po dziesięć ruchów.
+The default scope is the project: `tasks.rank` keeps its existing unique
+`(project_id, rank)` index, `COLLATE "C"`, and alphabet CHECK. A separate
+`task_orders` table is only needed when views introduce additional scopes.
+PATCH writes grouping fields and rank in one UPSERT, in the same execution as
+the audit event, receipt, and catalog revision. A rank or revision collision
+triggers a fresh read and plan; the 128-attempt cap covers a burst of 50 moves.
+A PostgreSQL test runs five clients concurrently, with ten moves each.
 
-`position.before` znaczy „umieść przed wskazanym zadaniem”, `position.after`
-— „za wskazanym zadaniem”; obie kotwice muszą należeć do projektu docelowego.
-Dwa równoległe ruchy w tę samą lukę zachowują różne rangi. Kolejność ruchów
-na tym samym zadaniu rozstrzyga ostatni skuteczny zapis.
+`position.before` means “place before the named task”; `position.after` means
+“place after the named task.” Both anchors must belong to the target project.
+Two concurrent moves into the same gap retain distinct ranks. The last
+successful write determines the order for concurrent moves of the same task.
 
-Decyzje podjęte za Ciebie: pozostawienie `tasks.rank` dla scope'u projektu
-(cofnij rank w tabeli zadań). Przy przenoszeniu projektu bez `statusId`
-wybierany jest aktywny default tej samej kategorii, a gdy go nie ma — pierwszy
-aktywny status tej kategorii według rank. Brak kategorii odrzuca cały ruch.
-Sekcja bez jawnego `sectionId` jest czyszczona; podzadania zachowują drzewo,
-zmieniają projekt, status zgodnie z kategorią, ref i rank w jednej transakcji
-(cofnij mapowanie statusu przy zmianie projektu). Podzadanie przenoszone bez
-rodzica wymaga jawnego `parentId: null` albo wskazania nowego rodzica.
-Korzeń ma głębokość 0; dopuszczalne są cztery krawędzie w dół
-(cofnij głębokość podzadań liczoną od zera).
+### Decisions
 
-Założenie PRD §23: Q9 ★A — sześć domyślnych statusów, bez nowej zmiany
-konfiguracji projektu. Cofnij założenie Q9 dla m1-08.
+- Retain `tasks.rank` for project-scoped ordering.
+- When moving a task to a different project without `statusId`, select the active
+  default status in the same category, or the first active status in that
+  category by rank. Reject the entire move if the category is missing. Clear the
+  section unless `sectionId` is explicit. Subtasks keep their structure and
+  change project, status by category, ref, and rank in one transaction.
+- Moving a subtask without its parent requires explicit `parentId: null` or a new
+  parent. The root has depth 0; four edges below it are allowed.
+- Follow PRD §23, Q9 ★A: use six default statuses without changing project
+  configuration in m1-08.
 
-## Korekta granic katalogu (m1-08 review)
+## Catalog position bounds correction (m1-08 review)
 
-Status i sekcja przyjmują teraz `position: {before?, after?}` o tej samej
-semantyce co zadanie. CLI tłumaczy `--before` i `--after` na ten obiekt.
-Starsze pola katalogu na najwyższym poziomie pozostają zgodne: `before`
-wyznacza dolną granicę, `after` górną. OpenAPI oznacza je jako deprecated;
-nie wolno łączyć ich z `position`. Wewnętrzne nazwy to `lower` i `upper`.
-To jawna migracja CLI na jednoznaczne pole, nie odwrócenie starego API.
-Puste `position: {}` oznacza przeniesienie na koniec. Pusty PATCH i puste
-operatory etykiet są odrzucane bez nowej wersji i audytu.
+Statuses and sections now accept `position: {before?, after?}` with the same
+semantics as tasks. The CLI maps `--before` and `--after` to that object. The
+legacy top-level catalog fields keep their existing behavior: `before` is the
+lower bound, and `after` is the upper bound. OpenAPI marks them deprecated;
+they cannot be combined with `position`. Their internal names are `lower` and
+`upper`. This moves the CLI to an unambiguous field without reversing the legacy
+API semantics. An empty `position: {}` moves the item to the end. An empty PATCH
+or empty label operator is rejected without a new version or audit event.
 
-Decyzje podjęte za Ciebie: zgodność starszych granic API z migracją CLI na
-`position` (cofnij migrację kotwic CLI); jawny pusty `position` jako koniec
-listy i odrzucenie pustych operatorów etykiet (cofnij semantykę pustych zmian).
-`reopen` preferuje `unstarted`, a bez niego nieterminalny default, następnie
-pierwszy aktywny status nieterminalny według rank
-(cofnij fallback statusu reopen). `cascade` jest dostępne tylko podczas
-rzeczywistego przejścia rodzica do Completed, zgodnie z PRD §6.5.
+### Decisions
+
+- Keep legacy API bounds compatible while migrating the CLI to `position`.
+- Treat explicit empty `position` as the end of the list and reject empty label
+  operators.
+- Have `reopen` prefer `unstarted`, then a non-terminal default status, then the
+  first active non-terminal status by rank.
+- Allow `cascade` only when the parent actually transitions to Completed, per
+  PRD §6.5.

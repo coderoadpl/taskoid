@@ -1,0 +1,29 @@
+{
+  "argv": [
+    "--json",
+    "member",
+    "ensure",
+    "golden-customer@example.com",
+    "--name",
+    "Golden Customer"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "member": {
+        "id": "<uuid#7>",
+        "tenantId": "tenant-acme",
+        "userId": null,
+        "email": "golden-customer@example.com",
+        "displayName": "Golden Customer",
+        "tags": [],
+        "marketingConsents": [],
+        "externalCustomerIds": [],
+        "createdAt": "<timestamp>",
+        "lastSeenAt": null
+      },
+      "created": true
+    }
+  }
+}

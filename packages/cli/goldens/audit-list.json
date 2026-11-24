@@ -1,0 +1,221 @@
+{
+  "argv": [
+    "--json",
+    "audit",
+    "list",
+    "--limit",
+    "3"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "items": [
+        {
+          "id": "<aud#1>",
+          "tenantId": "tenant-acme",
+          "seq": "1",
+          "at": "<timestamp>",
+          "actorUserId": "<auth-id#1>",
+          "actorId": "<act#1>",
+          "tokenId": null,
+          "sessionId": "<auth-id#2>",
+          "host": "<host>",
+          "source": "cli",
+          "requestId": "<request-id>",
+          "idempotencyKey": "<uuid#1>",
+          "planId": null,
+          "entityType": "workspace",
+          "entityId": "<wsp#1>",
+          "action": "workspace.update",
+          "changes": [
+            {
+              "field": "timezone",
+              "before": "UTC",
+              "after": "Europe/Warsaw"
+            }
+          ],
+          "revertedEventId": null
+        },
+        {
+          "id": "<aud#2>",
+          "tenantId": "tenant-acme",
+          "seq": "2",
+          "at": "<timestamp>",
+          "actorUserId": "<auth-id#1>",
+          "actorId": "<act#1>",
+          "tokenId": null,
+          "sessionId": "<auth-id#2>",
+          "host": "<host>",
+          "source": "cli",
+          "requestId": "<request-id>",
+          "idempotencyKey": "<uuid#2>",
+          "planId": null,
+          "entityType": "project",
+          "entityId": "<prj#2>",
+          "action": "project.create",
+          "changes": [
+            {
+              "field": "key",
+              "before": null,
+              "after": "WEB"
+            },
+            {
+              "field": "name",
+              "before": null,
+              "after": "Website"
+            },
+            {
+              "field": "description",
+              "before": null,
+              "after": ""
+            },
+            {
+              "field": "color",
+              "before": null,
+              "after": "gray"
+            },
+            {
+              "field": "icon",
+              "before": null,
+              "after": null
+            },
+            {
+              "field": "sensitivity",
+              "before": null,
+              "after": "normal"
+            },
+            {
+              "field": "parentId",
+              "before": null,
+              "after": null
+            },
+            {
+              "field": "estimateScheme",
+              "before": null,
+              "after": "count"
+            },
+            {
+              "field": "id",
+              "before": null,
+              "after": "<prj#2>"
+            },
+            {
+              "field": "isInbox",
+              "before": null,
+              "after": false
+            },
+            {
+              "field": "archivedAt",
+              "before": null,
+              "after": null
+            },
+            {
+              "field": "createdAt",
+              "before": null,
+              "after": "<timestamp>"
+            },
+            {
+              "field": "updatedAt",
+              "before": null,
+              "after": "<timestamp>"
+            },
+            {
+              "field": "version",
+              "before": null,
+              "after": 1
+            },
+            {
+              "field": "deletedAt",
+              "before": null,
+              "after": null
+            }
+          ],
+          "revertedEventId": null
+        },
+        {
+          "id": "<aud#3>",
+          "tenantId": "tenant-acme",
+          "seq": "3",
+          "at": "<timestamp>",
+          "actorUserId": "<auth-id#1>",
+          "actorId": "<act#1>",
+          "tokenId": null,
+          "sessionId": "<auth-id#2>",
+          "host": "<host>",
+          "source": "cli",
+          "requestId": "<request-id>",
+          "idempotencyKey": "<uuid#2>",
+          "planId": null,
+          "entityType": "status",
+          "entityId": "<sts#7>",
+          "action": "status.create",
+          "changes": [
+            {
+              "field": "id",
+              "before": null,
+              "after": "<sts#7>"
+            },
+            {
+              "field": "projectId",
+              "before": null,
+              "after": "<prj#2>"
+            },
+            {
+              "field": "name",
+              "before": null,
+              "after": "Backlog"
+            },
+            {
+              "field": "category",
+              "before": null,
+              "after": "backlog"
+            },
+            {
+              "field": "color",
+              "before": null,
+              "after": "gray"
+            },
+            {
+              "field": "rank",
+              "before": null,
+              "after": "V0V"
+            },
+            {
+              "field": "isDefault",
+              "before": null,
+              "after": false
+            },
+            {
+              "field": "archivedAt",
+              "before": null,
+              "after": null
+            },
+            {
+              "field": "version",
+              "before": null,
+              "after": 1
+            },
+            {
+              "field": "deletedAt",
+              "before": null,
+              "after": null
+            },
+            {
+              "field": "createdAt",
+              "before": null,
+              "after": "<timestamp>"
+            },
+            {
+              "field": "updatedAt",
+              "before": null,
+              "after": "<timestamp>"
+            }
+          ],
+          "revertedEventId": null
+        }
+      ],
+      "nextCursor": "<cursor>"
+    }
+  }
+}

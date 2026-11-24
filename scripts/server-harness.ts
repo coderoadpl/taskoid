@@ -43,12 +43,14 @@ export interface BootTarget {
   port: number;
   databaseUrl: string;
   webDistDir: string;
+  env?: NodeJS.ProcessEnv;
 }
 
 export const bootServer = async ({
   port,
   databaseUrl,
   webDistDir,
+  env = {},
 }: BootTarget): Promise<ChildProcess> => {
   const child = spawn(tsxBin, ['server/app/entry.node.ts'], {
     cwd: rootDir,
@@ -66,6 +68,7 @@ export const bootServer = async ({
       SMTP_HOST: 'localhost',
       SMTP_PORT: String(MAILPIT_SMTP_PORT),
       SMTP_SECURE: 'false',
+      ...env,
     },
   });
   let logs = '';

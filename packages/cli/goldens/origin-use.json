@@ -1,0 +1,15 @@
+{
+  "argv": [
+    "--json",
+    "origin",
+    "use",
+    "{{origin}}"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "origin": "<origin>"
+    }
+  }
+}

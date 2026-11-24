@@ -1,0 +1,64 @@
+{
+  "argv": [
+    "--json",
+    "member",
+    "list"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "members": [
+        {
+          "id": "member-acme-golden",
+          "tenantId": "tenant-acme",
+          "userId": "<auth-id#3>",
+          "email": "golden-member@taskoid.test",
+          "displayName": "Golden Member",
+          "tags": [],
+          "marketingConsents": [],
+          "externalCustomerIds": [],
+          "createdAt": "<timestamp>",
+          "lastSeenAt": null
+        },
+        {
+          "id": "member-acme-alice",
+          "tenantId": "tenant-acme",
+          "userId": "customer-alice-opaque",
+          "email": "alice@example.com",
+          "displayName": "Alice Example",
+          "tags": [
+            "vip",
+            "early-adopter"
+          ],
+          "marketingConsents": [
+            {
+              "channel": "email",
+              "granted": true,
+              "updatedAt": "<timestamp>"
+            }
+          ],
+          "externalCustomerIds": [
+            "cus_acme_alice"
+          ],
+          "createdAt": "<timestamp>",
+          "lastSeenAt": "<timestamp>"
+        },
+        {
+          "id": "member-acme-mag",
+          "tenantId": "tenant-acme",
+          "userId": null,
+          "email": "mag@example.com",
+          "displayName": "Magic Link Member",
+          "tags": [
+            "provisioned"
+          ],
+          "marketingConsents": [],
+          "externalCustomerIds": [],
+          "createdAt": "<timestamp>",
+          "lastSeenAt": null
+        }
+      ]
+    }
+  }
+}
