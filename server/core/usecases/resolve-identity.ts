@@ -21,6 +21,7 @@ import type {
   IdGenerator,
 } from '../ports.js';
 import { bindMemberOnSignIn } from './bind-member.js';
+import { ensureHumanActor } from '../actor-plan.js';
 
 export interface TenantRequestInfo {
   /** Host header, may include a port. */
@@ -94,10 +95,13 @@ export const resolveIdentity = async (
       : err(workspaceNotFound(workspaceNotFoundMessage(tenant.value.tenant.slug)));
   }
 
-  const actor = await deps.workspaces.findActor(tenant.value.tenant.id, user.userId);
+  const actor = request.dryRun
+    ? ok(await deps.workspaces.findActor(tenant.value.tenant.id, user.userId))
+    : await ensureHumanActor(tenant.value.tenant.id, user, deps);
+  if (!actor.ok) return actor;
   return ok({
     ...base,
-    actor,
+    actor: actor.value,
     tenantId: tenant.value.tenant.id,
     tenantSlug: tenant.value.tenant.slug,
     tenantName: tenant.value.tenant.name,

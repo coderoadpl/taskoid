@@ -52,8 +52,11 @@ Amends: [foundation architecture — Identity and multi-tenancy](../foundation/a
    i już powiązanych members wykonuje tylko migracja. Powtarzalny seed dotyka
    wyłącznie jawnych fixture'ów demo. Nowy staff dostaje aktora z audytem przed
    nadaniem grantu; oczekujący member — podczas powiązania konta. Podgląd nie
-   wiąże oczekujących członkostw. Zwykłe rozwiązanie tożsamości tylko czyta aktora,
-   a pozostała ścieżka wiązania synchronizuje równoległe zapisy przez pipeline.
+   wiąże oczekujących członkostw ani nie uzupełnia aktorów. Po potwierdzeniu
+   istniejącego grantu lub członkostwa zwykłe rozwiązanie tożsamości naprawia
+   brakującego aktora przez idempotentny pipeline. Dotyczy to również zapisów
+   starszej instancji po migracji; ponowne nadanie istniejącego grantu też
+   naprawia aktora. Równoległe naprawy tworzą jedno zdarzenie audytu.
 6. `GET /api/v1/me` zwraca publiczne identyfikatory workspace'a, aktora i Inboxa.
    `user.id` to `usr_…`, jeżeli identyfikator dostawcy jest UUID-em; w przeciwnym
    razie zachowujemy **nieprzezroczysty identyfikator dostawcy bez prefiksu**.

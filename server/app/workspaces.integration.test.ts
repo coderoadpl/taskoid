@@ -1,5 +1,4 @@
 import { emailAuthRequest } from '#adapters/auth/testing.js';
-import { ensureHumanActor } from '#core/actor-plan.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { cpSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
@@ -358,17 +357,45 @@ describe('US-007 personal workspace', () => {
     expect((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE tenant_id=$1 AND action='actor.create' AND actor_user_id=$2", [owner.workspace.tenantId, staff.account.user.id])).rows).toEqual([{ n: 1 }]);
   });
 
-  it('authorized late membership provisions one human actor and attributes its audit event', async () => {
-    const { account } = await setup();
-    await pool.query("INSERT INTO tenants(id,slug,name,created_at) VALUES('late','late','Late','2026-01-01T00:00:00.000Z')");
-    await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES('late-grant','late',$1,'admin')", [account.user.id]);
-    const first = await ensureHumanActor('late', { userId: account.user.id, name: 'Late Member' }, deps);
-    const second = await ensureHumanActor('late', { userId: account.user.id, name: 'Late Member' }, deps);
-    expect(first).toEqual(second);
-    expect(first.ok && first.value.kind).toBe('human');
-    expect(await counts('late')).toEqual([{ workspaces: 1, owners: 0, inboxes: 1, actors: 1, audit: 1 }]);
-    const events = await pool.query('SELECT actor_id, actor_user_id, action FROM audit_events WHERE tenant_id=$1', ['late']);
-    expect(events.rows).toEqual([{ actor_id: first.ok ? first.value.id : null, actor_user_id: account.user.id, action: 'actor.create' }]);
+  it.each(['owner', 'admin', 'member'] as const)('legacy %s access repairs exactly one audited actor through concurrent GET /me, never dryRun', async (role) => {
+    const { account, headers } = await setup();
+    const tenantId = 'late-' + role;
+    await pool.query('INSERT INTO tenants(id,slug,name,created_at) VALUES($1,$1,$2,$3)', [tenantId, 'Late', new Date().toISOString()]);
+    if (role === 'member') {
+      await pool.query('INSERT INTO members(id,tenant_id,user_id,email,display_name,created_at) VALUES($1,$2,$3,$4,$5,$6)', [randomUUID(), tenantId, account.user.id, account.user.email, 'Late Member', new Date().toISOString()]);
+    } else {
+      await pool.query('INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES($1,$2,$3,$4)', [randomUUID(), tenantId, account.user.id, role]);
+    }
+    const scopedHeaders = { ...headers, 'x-tenant': tenantId };
+    const before = await provisioningSnapshot();
+    const preview = await app.request(API_ROUTES.tasksCreate.path + '?dryRun=true', { method: 'POST', headers: scopedHeaders, body: '{"title":"Preview"}' });
+    expect(preview.status).toBe(200);
+    expect(await provisioningSnapshot()).toEqual(before);
+    expect(await deps.workspaces.findActor(tenantId, account.user.id)).toBeNull();
+    const responses = await Promise.all([app.request(API_ROUTES.currentMe.path, { headers: scopedHeaders }), app.request(API_ROUTES.currentMe.path, { headers: scopedHeaders })]);
+    expect(responses.map((response) => response.status)).toEqual([200, 200]);
+    expect(await responses[0]?.json()).toEqual(await responses[1]?.json());
+    const actor = await deps.workspaces.findActor(tenantId, account.user.id);
+    expect(actor?.kind).toBe('human');
+    expect(await counts(tenantId)).toEqual([{ workspaces: 1, owners: role === 'owner' ? 1 : 0, inboxes: 1, actors: 1, audit: 1 }]);
+    const events = await pool.query('SELECT actor_id, actor_user_id, action FROM audit_events WHERE tenant_id=$1', [tenantId]);
+    expect(events.rows).toEqual([{ actor_id: actor?.id, actor_user_id: account.user.id, action: 'actor.create' }]);
+    const repaired = await provisioningSnapshot();
+    expect((await app.request(API_ROUTES.currentMe.path, { headers: scopedHeaders })).status).toBe(200);
+    expect(await provisioningSnapshot()).toEqual(repaired);
+  });
+
+  it('re-granting legacy staff repairs the missing actor without changing the grant', async () => {
+    const owner = await setup();
+    const staff = await setup();
+    const grantId = randomUUID();
+    await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES($1,$2,$3,'admin')", [grantId, owner.workspace.tenantId, staff.account.user.id]);
+    const request = () => app.request('/api/staff', { method: 'POST', headers: owner.headers, body: JSON.stringify({ email: staff.account.user.email }) });
+    expect(await (await request()).json()).toMatchObject({ ok: true, data: { granted: false, staff: { id: grantId, role: 'admin' } } });
+    expect(await deps.workspaces.findActor(owner.workspace.tenantId, staff.account.user.id)).not.toBeNull();
+    const repaired = await provisioningSnapshot();
+    expect((await request()).status).toBe(200);
+    expect(await provisioningSnapshot()).toEqual(repaired);
   });
 
   it.each([false, true])('concurrent settings updates replan committed before values (same field: %s)', async (sameField) => {

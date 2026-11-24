@@ -1,7 +1,7 @@
 import { fakeWorkspaces } from '../testing/workspaces.js';
 import { describe, expect, it } from 'vitest';
 
-import type { Member, Membership, Tenant, TenantDomain } from '@taskoid/domain';
+import { appError, err, type Member, type Membership, type Tenant, type TenantDomain } from '@taskoid/domain';
 
 import type { MemberRepository, TenantAccessReader, TenantDomainRepository, TenantRepository } from '../ports.js';
 import { resolveIdentity } from './resolve-identity.js';
@@ -93,6 +93,20 @@ const deps = (
 });
 
 describe('resolveIdentity', () => {
+  it('returns an actor repair failure without granting an incomplete identity', async () => {
+    const dependencies = deps([acme]);
+    const failure = err(appError('idempotency_in_progress', 'Actor repair busy'));
+    dependencies.workspaces.applyHumanActor = async () => failure;
+    expect(await resolveIdentity(user, { host: 'acme.localhost', tenantHeader: null }, dependencies)).toEqual(failure);
+  });
+
+  it('never repairs actors during a preview or for a user without access', async () => {
+    const dependencies = deps([acme]);
+    dependencies.workspaces.applyHumanActor = async () => { throw new Error('Unexpected actor write'); };
+    expect(await resolveIdentity(user, { host: 'acme.localhost', tenantHeader: null, dryRun: true }, dependencies)).toMatchObject({ ok: true, value: { actor: null } });
+    dependencies.tenantAccess = fakeTenantAccess([]);
+    expect(await resolveIdentity(user, { host: 'acme.localhost', tenantHeader: null }, dependencies)).toMatchObject({ ok: false, error: { code: 'workspace_not_found' } });
+  });
   it('rejects anonymous requests', async () => {
     const result = await resolveIdentity(null, { host: 'localhost', tenantHeader: null }, deps([]));
     expect(result).toMatchObject({ ok: false, error: { code: 'unauthorized' } });

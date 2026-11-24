@@ -74,6 +74,8 @@ export const grantAdmin = async (
   }
 
   const existing = await deps.staff.findGrant(tenantId, user.userId);
+  const actor = await ensureHumanActor(tenantId, user, deps);
+  if (!actor.ok) return actor;
   if (existing) {
     return ok({
       staff: { id: existing.id, userId: user.userId, email: user.email, name: user.name, role: existing.role },
@@ -81,8 +83,6 @@ export const grantAdmin = async (
     });
   }
 
-  const actor = await ensureHumanActor(tenantId, user, deps);
-  if (!actor.ok) return actor;
   const id = deps.ids.nextId();
   await deps.staff.grant({ id, tenantId, userId: user.userId, role: parsed.data.role });
   return ok({
