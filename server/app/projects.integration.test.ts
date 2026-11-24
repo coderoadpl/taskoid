@@ -10,7 +10,7 @@ import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { emailAuthRequest } from '#adapters/auth/testing.js';
 import * as schema from '#adapters/db/schema.js';
 import { projectWireSchema, statusWireSchema, sectionWireSchema, envelopeSchema, pageSchema } from '@taskoid/contract';
-import { decodePublicId, encodePublicId } from '@taskoid/domain';
+import { decodePublicId, encodePublicId, fieldChangeSchema } from '@taskoid/domain';
 import { buildApp } from './app.js';
 import { createDeps, type AppDeps } from './composition.js';
 import { parseEnv } from './env.js';
@@ -197,6 +197,8 @@ it('status and section deletes remove rows atomically while archives retain rows
     const path = '/api/v1/' + collection + '/' + id;
     const archived = collection === 'statuses' ? await request(path, 'PATCH', { archived: true }) : await request(path + '/archive', 'POST', {});
     expect(archived.status).toBe(200);
+    const previous = envelopeSchema(z.union([statusWireSchema, sectionWireSchema])).parse(await archived.json());
+    if (!previous.ok) throw new Error('Missing archived entity');
     const persisted = collection === 'statuses' ? await pool.query('SELECT archived_at FROM statuses WHERE id=$1', [decodePublicId(prefix, id)]) : await pool.query('SELECT archived_at FROM sections WHERE id=$1', [decodePublicId(prefix, id)]);
     expect(persisted.rows).toHaveLength(1);
     expect(persisted.rows[0]?.archived_at).not.toBeNull();
@@ -210,7 +212,12 @@ it('status and section deletes remove rows atomically while archives retain rows
     expect(await replay.text()).toBe(await removed.text());
     const rows = collection === 'statuses' ? await pool.query('SELECT id FROM statuses WHERE id=$1', [decodePublicId(prefix, id)]) : await pool.query('SELECT id FROM sections WHERE id=$1', [decodePublicId(prefix, id)]);
     expect(rows.rows).toEqual([]);
-    expect((await pool.query('SELECT action FROM audit_events WHERE tenant_id=$1 AND idempotency_key=$2', [tenantId, key])).rows).toEqual([{ action: `${collection === 'statuses' ? 'status' : 'section'}.delete` }]);
+    const events = z.array(z.object({ action: z.string(), changes: z.array(fieldChangeSchema) })).parse((await pool.query('SELECT action, changes FROM audit_events WHERE tenant_id=$1 AND idempotency_key=$2', [tenantId, key])).rows);
+    expect(events).toEqual([{
+      action: `${collection === 'statuses' ? 'status' : 'section'}.delete`,
+      changes: expect.arrayContaining(Object.entries({ ...previous.data, deletedAt: null }).map(([field, before]) => ({ field, before, after: null }))),
+    }]);
+    expect(Object.fromEntries(events[0]?.changes.map(({ field, before }) => [field, before]) ?? [])).toEqual({ ...previous.data, deletedAt: null });
   }
 });
 
@@ -230,6 +237,24 @@ it('migration 0013 backfills the original Inbox and ordinary project with six or
   expect(response.status).toBe(200);
   const parsed = envelopeSchema(pageSchema(projectWireSchema)).parse(await response.json());
   expect(parsed.ok && parsed.data.items.map((p) => [p.id, p.name])).toContainEqual([encodePublicId('prj', legacyProject), '😀'.repeat(61)]);
+});
+
+it('deleting a backfilled Review preserves its complete state without an earlier create audit', async () => {
+  const projectId = encodePublicId('prj', legacyProject);
+  const legacyHeaders = { ...headers, 'x-tenant': 'catalog-legacy' };
+  const list = envelopeSchema(pageSchema(statusWireSchema)).parse(await (await app.request('/api/v1/statuses?projectId=' + projectId, { headers: legacyHeaders })).json());
+  if (!list.ok) throw new Error('Missing legacy statuses');
+  const review = list.data.items.find((s) => s.name === 'Review');
+  if (!review) throw new Error('Missing legacy Review');
+  expect((await pool.query('SELECT id FROM audit_events WHERE tenant_id=$1 AND entity_id=$2', ['catalog-legacy', review.id])).rows).toEqual([]);
+  const deleted = await app.request('/api/v1/statuses/' + review.id, { method: 'DELETE', headers: legacyHeaders, body: '{}' });
+  expect(deleted.status).toBe(200);
+  expect((await pool.query('SELECT id FROM statuses WHERE id=$1', [decodePublicId('sts', review.id)])).rows).toEqual([]);
+  const events = z.array(z.object({ action: z.string(), changes: z.array(fieldChangeSchema) })).parse((await pool.query('SELECT action, changes FROM audit_events WHERE tenant_id=$1 AND entity_id=$2', ['catalog-legacy', review.id])).rows);
+  expect(events).toHaveLength(1);
+  expect(events[0]?.action).toBe('status.delete');
+  expect(events[0]?.changes.every(({ after }) => after === null)).toBe(true);
+  expect(Object.fromEntries(events[0]?.changes.map(({ field, before }) => [field, before]) ?? [])).toEqual({ ...review, deletedAt: null });
 });
 
 it('catalog reads use bounded SQL pages and ignore removed projects and unrelated invalid rows', async () => {

@@ -45,9 +45,12 @@ export const planCatalog = (tenantId: string, rows: CatalogRow[], before: Catalo
   return { tenantId, result, rows, audit: rows.map((row) => {
     const previous = before.find((candidate) => candidate.kind === row.kind && candidate.value.id === row.value.id);
     const old = previous ? Object.fromEntries(Object.entries({ ...catalogWire(previous), deletedAt: previous.value.deletedAt })) : {};
+    const changes = row.kind !== 'project' && row.operation === 'delete'
+      ? Object.entries(old).map(([field, before]) => ({ field, before, after: null }))
+      : Object.entries({ ...catalogWire(row), deletedAt: row.value.deletedAt }).filter(([field, value]) => old[field] !== value).map(([field, after]) => ({ field, before: old[field] ?? null, after }));
     return { id: deps.ids.nextId(), entityType: row.kind, entityId: catalogWire(row).id,
       action: `${row.kind}.${previous ? row === result ? action : 'update' : 'create'}`,
-      changes: fieldChangeSchema.array().parse(Object.entries({ ...catalogWire(row), deletedAt: row.value.deletedAt }).filter(([field, value]) => old[field] !== value).map(([field, after]) => ({ field, before: old[field] ?? null, after }))),
+      changes: fieldChangeSchema.array().parse(changes),
     };
   }) };
 };

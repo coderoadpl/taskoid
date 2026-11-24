@@ -50,10 +50,15 @@ describe('statuses', () => {
     for (const replacementStatusId of [f.id('Review'), f.publicId('sts', f.deps.ids.nextId())]) expect((await f.write('delete', f.id('Review'), { replacementStatusId })).ok).toBe(false);
     await f.write('update', f.id('Backlog'), { archived: true });
     expect((await f.write('delete', f.id('Review'), { replacementStatusId: f.id('Backlog') })).ok).toBe(false);
+    const previous = await getProjectChild(f.ctx, 'status', f.id('Review'), f.deps);
+    if (!previous.ok) throw new Error('Missing Review');
     const apply = vi.spyOn(f.deps.catalog, 'apply');
     expect((await f.write('delete', f.id('Review'), { replacementStatusId: f.id('In progress') })).ok).toBe(true);
     expect(apply).toHaveBeenLastCalledWith(expect.anything(), expect.any(Number), { from: expect.any(String), to: expect.any(String) });
     expect(count).toHaveBeenCalled();
+    expect(f.writes.at(-1)?.audit).toEqual([expect.objectContaining({
+      action: 'status.delete', changes: Object.entries({ ...previous.value, deletedAt: null }).map(([field, before]) => ({ field, before, after: null })),
+    })]);
   });
   it('reorders with public-id anchors, retries collisions and rejects numeric positions', async () => {
     const f = await setup();
