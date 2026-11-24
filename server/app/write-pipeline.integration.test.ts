@@ -69,7 +69,19 @@ afterAll(async () => {
 describe('v1 shared write pipeline with real Postgres', () => {
   it.each(Object.entries(API_ROUTES).filter(([, route]) => route.path.startsWith('/api/v1/') && route.method !== 'GET'))(
     'registry write %s replays three times byte-for-byte without repeating its resource delta or audit', async (name, route) => {
-      let projectId = '', statusId = '', sectionId = '', labelId = '';
+      let projectId = '', statusId = '', sectionId = '', labelId = '', taskId = '';
+      let taskVersion = 1;
+      if (['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen'].includes(name)) {
+        const created = await app.request(API_ROUTES.tasksCreate.path, { method: 'POST', headers, body: JSON.stringify({ title: 'Base task' }) });
+        const result = envelopeSchema(taskCreateOutputSchema).parse(await created.json());
+        if (!result.ok) throw new Error('Task fixture failed');
+        taskId = result.data.task.id;
+        if (name === 'taskReopen') {
+          const completed = await app.request(API_ROUTES.taskComplete.path.replace(':id', taskId), { method: 'POST', headers, body: '{}' });
+          expect(completed.status).toBe(200);
+          taskVersion = 2;
+        }
+      }
       if (name.startsWith('label')) {
         const created = await app.request(API_ROUTES.labelCreate.path, { method: 'POST', headers, body: JSON.stringify({ name: 'Base' }) });
         labelId = z.object({ data: z.object({ id: z.string() }) }).parse(await created.json()).data.id;
@@ -84,6 +96,10 @@ describe('v1 shared write pipeline with real Postgres', () => {
         sectionId = z.object({ data: z.object({ id: z.string() }) }).parse(await section.json()).data.id;
       }
       const fixtures: Record<string, { input: unknown; action: string; table: string; added: number; events?: number }> = {
+        taskUpdate: { input: { title: 'Updated task' }, action: 'task.update', table: 'tasks', added: 0 },
+        taskComplete: { input: {}, action: 'task.completed', table: 'tasks', added: 0 },
+        taskCancel: { input: {}, action: 'task.cancelled', table: 'tasks', added: 0 },
+        taskReopen: { input: {}, action: 'task.reopened', table: 'tasks', added: 0 },
         labelCreate: { input: { name: 'New' }, action: 'label.create', table: 'labels', added: 1 },
         labelUpdate: { input: { name: 'Renamed' }, action: 'label.update', table: 'labels', added: 0 },
         labelDelete: { input: {}, action: 'label.delete', table: 'labels', added: 0 },
@@ -105,7 +121,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
       const fixture = fixtures[name];
       if (!fixture) throw new Error('Add a registry write fixture for ' + name);
       const key = randomUUID();
-      const send = (suffix = '') => app.request(route.path.replace(':id', name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId) + suffix, { method: route.method, headers: { ...headers, 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(fixture.input) });
+      const send = (suffix = '') => app.request(route.path.replace(':id', taskId || (name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId)) + suffix, { method: route.method, headers: { ...headers, ...(taskId ? { 'If-Match': `"${taskVersion}"` } : {}), 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(fixture.input) });
       const before = await counts(fixture.table);
       const preview = await send('?dryRun=true');
       expect(preview.status).toBe(200);
@@ -122,7 +138,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
         expect(replay.status).toBe(first.status);
         expect(await replay.text()).toBe(body);
         expect(replay.headers.get('Idempotent-Replayed')).toBe('true');
-        for (const header of ['content-type', 'cache-control', 'x-request-id']) expect(replay.headers.get(header)).toBe(first.headers.get(header));
+        for (const header of ['content-type', 'cache-control', 'x-request-id', 'etag']) expect(replay.headers.get(header)).toBe(first.headers.get(header));
       }
       expect(await counts(fixture.table)).toEqual(firstCount);
       const events = await pool.query('SELECT * FROM audit_events WHERE idempotency_key=$1', [key]);
