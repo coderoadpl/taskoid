@@ -31,22 +31,81 @@ export interface Run {
   stdout: string;
   stderr: string;
 }
+const boundedGroups = new Set<number>();
+
+const signalGroup = (pgid: number, signal: NodeJS.Signals): void => {
+  try {
+    process.kill(-pgid, signal);
+  } catch {
+    boundedGroups.delete(pgid);
+  }
+};
+
+const stopGroupsAndReraise = (signal: NodeJS.Signals): void => {
+  for (const pgid of boundedGroups) signalGroup(pgid, 'SIGTERM');
+  process.off('SIGINT', stopGroupsAndReraise);
+  process.off('SIGTERM', stopGroupsAndReraise);
+  process.kill(process.pid, signal);
+};
+
+const trackGroup = (pgid: number): void => {
+  if (boundedGroups.size === 0) {
+    process.on('SIGINT', stopGroupsAndReraise);
+    process.on('SIGTERM', stopGroupsAndReraise);
+  }
+  boundedGroups.add(pgid);
+};
+
+const untrackGroup = (pgid: number): void => {
+  boundedGroups.delete(pgid);
+  if (boundedGroups.size === 0) {
+    process.off('SIGINT', stopGroupsAndReraise);
+    process.off('SIGTERM', stopGroupsAndReraise);
+  }
+};
+
+// A bounded command gets its own process group so the timeout reaches pg_dump/pg_restore too;
+// SIGTERM comes first so the scripts' EXIT traps still delete their decrypted temp files.
 export const run = (
   cmd: string,
   args: string[],
   env: NodeJS.ProcessEnv,
   cwd: string = rootDir,
   timeoutMs?: number,
+  killGraceMs = 5_000,
 ): Promise<Run> =>
   new Promise((resolve) => {
-    const child = spawn(cmd, args, { cwd, env: { ...process.env, ...env } });
+    const child = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, detached: timeoutMs !== undefined });
+    const pgid = timeoutMs === undefined ? undefined : child.pid;
     let stdout = '';
     let stderr = '';
     let timedOut = false;
-    const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
-      timedOut = true;
-      child.kill('SIGKILL');
-    }, timeoutMs);
+    let settled = false;
+    const timers: NodeJS.Timeout[] = [];
+    const settle = (result: Run): void => {
+      if (settled) return;
+      settled = true;
+      for (const timer of timers) clearTimeout(timer);
+      if (pgid !== undefined) {
+        if (timedOut) signalGroup(pgid, 'SIGKILL');
+        untrackGroup(pgid);
+      }
+      resolve(timedOut
+        ? { code: 124, stdout, stderr: `${stderr}${cmd} ${args.join(' ')} did not exit within ${String(timeoutMs)} ms` }
+        : result);
+    };
+    if (pgid !== undefined) {
+      trackGroup(pgid);
+      timers.push(setTimeout(() => {
+        timedOut = true;
+        signalGroup(pgid, 'SIGTERM');
+        timers.push(setTimeout(() => {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          settle({ code: 124, stdout, stderr });
+        }, killGraceMs));
+      }, timeoutMs));
+    }
     child.stdout?.on('data', (chunk) => {
       stdout += String(chunk);
     });
@@ -54,14 +113,10 @@ export const run = (
       stderr += String(chunk);
     });
     child.on('error', (cause) => {
-      clearTimeout(timer);
-      resolve({ code: 1, stdout, stderr: `${stderr}${String(cause)}` });
+      settle({ code: 1, stdout, stderr: `${stderr}${String(cause)}` });
     });
     child.on('close', (code) => {
-      clearTimeout(timer);
-      resolve(timedOut
-        ? { code: 124, stdout, stderr: `${stderr}${cmd} ${args.join(' ')} did not exit within ${String(timeoutMs)} ms` }
-        : { code: code ?? 0, stdout, stderr });
+      settle({ code: code ?? 0, stdout, stderr });
     });
   });
 
