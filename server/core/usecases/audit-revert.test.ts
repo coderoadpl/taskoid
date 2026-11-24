@@ -6,6 +6,7 @@ import type { Ctx } from '../context.js';
 import { revertAudit } from './audit-revert.js';
 import { addTask } from './tasks.js';
 import { writeTask } from './task-update.js';
+import { bulkTasks } from './task-bulk.js';
 import { trashTask } from './task-trash.js';
 import { writeProject } from './projects.js';
 import { writeLabel } from './labels.js';
@@ -173,6 +174,33 @@ describe('audit revert', () => {
     const [leave] = f.record();
     f.state.projects = f.state.projects.map((p) => p.id === f.project.id ? { ...p, archivedAt: '2026-11-24T00:00:00.000Z' } : p);
     expect(await f.revert(leave)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+  });
+
+  it('guards a status revert the way the planner guards completion, not every terminal move', async () => {
+    const f = setup();
+    const parent = await f.task({ title: 'Parent' });
+    const child = await f.task({ title: 'Child', parentId: parent.id });
+    await f.expectOk(writeTask(f.ctx, 'complete', child.id, {}, f.deps, writeRequest, serializeTestWrite));
+    await f.expectOk(writeTask(f.ctx, 'complete', parent.id, {}, f.deps, writeRequest, serializeTestWrite));
+    await f.expectOk(bulkTasks(f.ctx, { ops: [
+      { clientItemId: 'reopen', op: 'reopen', id: parent.id },
+      { clientItemId: 'cancel', op: 'cancel', id: parent.id },
+    ] }, f.deps, writeRequest, serializeTestWrite));
+    const [cancelled] = f.record();
+    expect(f.row(parent.uuid)?.statusCategory).toBe('cancelled');
+    const version = f.row(parent.uuid)?.version;
+    await f.task({ title: 'Late', parentId: parent.id });
+    expect(f.row(parent.uuid)?.version).toBe(version);
+    expect(await f.revert(cancelled)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+    expect(f.row(parent.uuid)?.statusCategory).toBe('cancelled');
+
+    const other = await f.task({ title: 'Other' });
+    await f.task({ title: 'Open child', parentId: other.id });
+    await f.expectOk(writeTask(f.ctx, 'cancel', other.id, {}, f.deps, writeRequest, serializeTestWrite));
+    await f.expectOk(writeTask(f.ctx, 'reopen', other.id, {}, f.deps, writeRequest, serializeTestWrite));
+    const [reopen] = f.record();
+    await f.expectOk(f.revert(reopen));
+    expect(f.row(other.uuid)?.statusCategory).toBe('cancelled');
   });
 
   it('refuses a task field revert whose old references are gone', async () => {

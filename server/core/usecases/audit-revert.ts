@@ -80,7 +80,7 @@ const revertTaskFields = ({ event, entityId, snapshot, at, actorId }: RevertInpu
   if (value.assigneeActorId !== null && value.assigneeActorId !== base.assigneeActorId && !snapshot.actors.some((a) => a.id === value.assigneeActorId && a.disabledAt === null)) return stale('The previous assignee is no longer active');
   if (value.externalRefs.some((ref) => snapshot.externalRefOwners.some((o) => o.taskId !== entityId && o.source === ref.source && o.id === ref.id))) return stale('A previous external reference belongs to another task');
   const descendants = taskDescendants(snapshot.tasks.filter((t) => t.deletedAt === null), entityId);
-  if (isTerminalCategory(value.statusCategory) && !isTerminalCategory(base.statusCategory) && descendants.some((t) => !isTerminalCategory(t.statusCategory))) return stale('Task has open subtasks');
+  if (value.statusCategory === 'completed' && base.statusCategory !== 'completed' && descendants.some((t) => !isTerminalCategory(t.statusCategory))) return stale('Task has open subtasks');
   const moving = value.projectId !== base.projectId;
   let nextRef = snapshot.refNumbers[project.id] ?? 1;
   const ref = moving && !value.ref.startsWith(project.key + '-') ? `${project.key}-${nextRef++}` : value.ref;
