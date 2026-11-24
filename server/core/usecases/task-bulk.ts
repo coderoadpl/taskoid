@@ -97,9 +97,6 @@ export const bulkTasks = async (ctx: Ctx, input: unknown, deps: CatalogDeps, req
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
-    if (ctx.identity.actor?.kind === 'agent' && valid.some((op) => movesProject(op, initial))) {
-      return err(appError('proposal_required', 'Moving tasks between projects in bulk requires a human-approved proposal', { hint: 'Move the tasks one by one or ask a workspace member; Plans arrive in M4.' }));
-    }
     const at = deps.clock.nowIso();
     let working: CatalogSnapshot = { ...initial, cascadeTasks: initial.tasks.filter((t) => t.deletedAt === null).map((t) => taskCascadeSchema.parse(t)) };
     const originals = new Map<string, CatalogRow>();
@@ -111,6 +108,9 @@ export const bulkTasks = async (ctx: Ctx, input: unknown, deps: CatalogDeps, req
       if (!op.success) {
         outcomes.push({ clientItemId: raw.clientItemId, op: raw.op, ok: false, error: validation('Invalid bulk operation', validationDetails(op.error)) });
         continue;
+      }
+      if (ctx.identity.actor?.kind === 'agent' && movesProject(op.data, working)) {
+        return err(appError('proposal_required', 'Moving tasks between projects in bulk requires a human-approved proposal', { hint: 'Move the tasks one by one or ask a workspace member; Plans arrive in M4.' }));
       }
       const planned = planOp(ctx, op.data, working, deps, at);
       if (!planned.ok) { outcomes.push({ clientItemId: op.data.clientItemId, op: op.data.op, ok: false, error: planned.error }); continue; }

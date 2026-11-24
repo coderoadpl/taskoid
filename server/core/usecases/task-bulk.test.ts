@@ -3,6 +3,8 @@ import { taskCatalogFixture } from '../testing/task-catalog.js';
 import { serializeTestWrite, writeRequest } from '../testing/write.js';
 import { bulkTasks } from './task-bulk.js';
 import { addTask } from './tasks.js';
+import { trashTask } from './task-trash.js';
+import { writeProject } from './projects.js';
 
 const setup = async () => {
   const f = taskCatalogFixture();
@@ -14,7 +16,11 @@ const setup = async () => {
     return { id: f.publicId('tsk', task.id), uuid: task.id, ref: task.ref };
   };
   const bulk = (input: unknown, request = writeRequest, ctx = f.ctx) => bulkTasks(ctx, input, f.deps, request, serializeTestWrite);
-  return { ...f, add, bulk };
+  const expectOk = async (result: Promise<{ ok: boolean }>) => {
+    const value = await result;
+    if (!value.ok) throw new Error(JSON.stringify(value));
+  };
+  return { ...f, add, bulk, expectOk };
 };
 
 describe('task bulk', () => {
@@ -106,6 +112,23 @@ describe('task bulk', () => {
       .toMatchObject({ ok: false, error: { code: 'proposal_required' } });
     expect(await f.bulk({ ops: [{ clientItemId: 'stay', op: 'update', id: task.ref, input: { projectId: f.publicId('prj', f.project.id), title: 'Same project' } }] }, writeRequest, agent))
       .toMatchObject({ ok: true });
+  });
+
+  it('requires a proposal for an agent move of a task the same bulk brought back from the trash', async () => {
+    const f = await setup();
+    const task = await f.add();
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite));
+    const away = f.publicId('prj', f.state.projects.at(-1)?.id);
+    await f.expectOk(trashTask(f.ctx, 'delete', task.id, {}, f.deps, writeRequest, serializeTestWrite));
+    const before = structuredClone(f.state);
+    const actor = f.ctx.identity.actor;
+    if (!actor) throw new Error('Missing actor');
+    const agent = { ...f.ctx, identity: { ...f.ctx.identity, actor: { ...actor, kind: 'agent' as const } } };
+    expect(await f.bulk({ mode: 'partial', ops: [
+      { clientItemId: 'back', op: 'restore', id: task.id },
+      { clientItemId: 'move', op: 'update', id: task.id, input: { projectId: away } },
+    ] }, writeRequest, agent)).toMatchObject({ ok: false, error: { code: 'proposal_required' } });
+    expect(f.state).toEqual(before);
   });
 
   it('previews without writing and validates the envelope and agent limits', async () => {
