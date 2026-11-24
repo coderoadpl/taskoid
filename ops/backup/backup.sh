@@ -1,0 +1,136 @@
+#!/bin/sh
+set -eu
+umask 077
+
+log() {
+  printf '%s backup: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2
+}
+
+die() {
+  log "$*"
+  exit 1
+}
+
+usage() {
+  printf 'Usage: %s [once|loop]\n' "$0" >&2
+  exit 2
+}
+
+is_count() {
+  case "$1" in
+    '' | *[!0-9]*) return 1 ;;
+    *) [ "$1" -ge 1 ] ;;
+  esac
+}
+
+mode="${1:-once}"
+[ $# -le 1 ] || usage
+case "$mode" in
+  once | loop) ;;
+  *) usage ;;
+esac
+
+passphrase_file="${BACKUP_PASSPHRASE_FILE:-/run/secrets/backup_passphrase}"
+backup_dir="${BACKUP_DIR:-/backups}"
+prefix="${BACKUP_PREFIX:-taskoid}"
+retention_days="${BACKUP_RETENTION_DAYS:-14}"
+interval_seconds="${BACKUP_INTERVAL_SECONDS:-3600}"
+work_root="${BACKUP_TMPDIR:-${TMPDIR:-/tmp}}"
+pg_major="${BACKUP_PG_MAJOR:-16}"
+
+case "$prefix" in
+  '' | *[!A-Za-z0-9_-]*) die "BACKUP_PREFIX may contain only letters, digits, '_' and '-'" ;;
+esac
+is_count "$retention_days" || die 'BACKUP_RETENTION_DAYS must be a whole number of days, at least 1'
+is_count "$interval_seconds" || die 'BACKUP_INTERVAL_SECONDS must be a whole number of seconds, at least 1'
+
+run_once() {
+  if [ ! -r "$passphrase_file" ] || [ ! -s "$passphrase_file" ]; then
+    die "the passphrase file is missing, unreadable or empty: $passphrase_file"
+  fi
+  for command_name in pg_dump pg_restore gpg sha256sum; do
+    command -v "$command_name" >/dev/null 2>&1 || die "required command is missing: $command_name"
+  done
+  found_major="$(pg_dump --version | sed -n 's/^pg_dump (PostgreSQL) \([0-9][0-9]*\).*/\1/p')"
+  [ "$found_major" = "$pg_major" ] || die "pg_dump major $pg_major is required; found '${found_major}'"
+
+  mkdir -p -- "$backup_dir"
+  work="$(mktemp -d "${work_root}/taskoid-backup.XXXXXX")"
+  timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
+  artifact="${prefix}-${timestamp}.dump.gpg"
+  final="${backup_dir}/${artifact}"
+  partial="${backup_dir}/.${artifact}.partial"
+  sidecar_partial="${backup_dir}/.${artifact}.sha256.partial"
+  GNUPGHOME="${work}/gnupg"
+  export GNUPGHOME
+  mkdir -m 700 -- "$GNUPGHOME"
+  trap 'gpgconf --kill gpg-agent >/dev/null 2>&1 || true; rm -rf -- "$work"; rm -f -- "$partial" "$sidecar_partial"' EXIT
+  trap 'exit 1' HUP INT TERM
+
+  [ ! -e "$final" ] || die "refusing to overwrite an existing artifact: $artifact"
+
+  dump_failed="${work}/pg_dump.failed"
+  {
+    if ! pg_dump --format=custom --no-owner --no-privileges; then
+      : >"$dump_failed"
+    fi
+  } | gpg \
+    --batch \
+    --yes \
+    --quiet \
+    --no-symkey-cache \
+    --pinentry-mode loopback \
+    --passphrase-file "$passphrase_file" \
+    --symmetric \
+    --cipher-algo AES256 \
+    --compress-algo none \
+    --output "$partial"
+  [ ! -e "$dump_failed" ] || die 'pg_dump failed; nothing was published'
+
+  plain="${work}/verify.dump"
+  if ! gpg \
+    --batch \
+    --quiet \
+    --no-symkey-cache \
+    --pinentry-mode loopback \
+    --passphrase-file "$passphrase_file" \
+    --decrypt \
+    --output "$plain" \
+    "$partial"; then
+    die "verification failed: the encrypted artifact does not decrypt; nothing was published"
+  fi
+  if ! pg_restore --list "$plain" >/dev/null; then
+    die "verification failed: pg_restore cannot read the dump catalog; nothing was published"
+  fi
+  rm -f -- "$plain"
+
+  digest="$(sha256sum <"$partial" | cut -d ' ' -f 1)"
+  printf '%s  %s\n' "$digest" "$artifact" >"$sidecar_partial"
+  mv -- "$partial" "$final"
+  mv -- "$sidecar_partial" "${final}.sha256"
+
+  find "$backup_dir" -maxdepth 1 -type f \
+    \( -name "${prefix}-*.dump.gpg" -o -name "${prefix}-*.dump.gpg.sha256" \) \
+    -mmin "+$((retention_days * 1440))" \
+    -exec rm -f -- {} +
+  find "$backup_dir" -maxdepth 1 -type f -name ".${prefix}-*.partial" -mmin +1440 -exec rm -f -- {} +
+  date -u +%Y-%m-%dT%H:%M:%SZ >"${backup_dir}/.last-success"
+
+  log "published ${artifact} (sha256 ${digest})"
+  printf '%s\n' "$final"
+}
+
+if [ "$mode" = once ]; then
+  run_once
+  exit 0
+fi
+
+trap 'log "stopping"; exit 0' INT TERM
+log "loop started: one run now, then one every ${interval_seconds}s"
+while :; do
+  if ! (run_once) >/dev/null; then
+    log "backup run failed; the next attempt is in ${interval_seconds}s"
+  fi
+  sleep "$interval_seconds" &
+  wait "$!" || true
+done
