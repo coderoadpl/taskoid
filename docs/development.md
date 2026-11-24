@@ -159,15 +159,17 @@ alias):
 | statuses | `status-set list\|get\|create\|update\|delete --project <KEY\|prj_>` (group alias `status`; `show`, `add`; `--project-id` still accepted) |
 | sections | `section list\|get\|create\|update\|archive\|delete --project <KEY\|prj_>` (aliases `show`, `add`) |
 
-`--project` is required on `list` and `create`; on the other verbs it is
-optional, and when given the command refuses (`validation`, exit 2, nothing
-sent) a status or section that belongs to another project.
 | tasks | `task list\|get\|add\|update\|move\|complete\|reopen\|cancel\|delete\|restore\|bulk` (alias `show`) |
 | labels | `label list\|create\|update\|delete\|restore`, plus `label rename <id> <name>` (alias `add`) |
 | audit, trash | `audit list\|revert <aud_…>`, `trash list` |
 | identity | `me`, `whoami`, `workspace show\|update`, `version`, `health` |
 | auth, origins | `register`, `login`, `login-link`, `logout`, `account change-password\|request-password-reset`, `origin list\|use` |
 | foundation | `tenant list\|create\|switch`, `todo list\|add`, `card list\|add\|move`, `member …`, `staff …`, `domain …`, `public profile` |
+
+`--project` is required on `list` and `create`. On the other status and section
+verbs it is optional; when given, the command refuses (`validation`, exit 2)
+a status or section that belongs to another project, and lets the server answer
+when the entity no longer exists, so an idempotent retry of a delete still replays.
 
 Global flags work before or after the command: `--json` (exactly one envelope
 on stdout), `--origin <url>` (alias `--api-url`), `--workspace <slug>` (alias

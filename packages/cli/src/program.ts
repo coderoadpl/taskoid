@@ -112,10 +112,8 @@ const magicLinkArgsSchema = z.object({ email: z.string().trim().min(1) });
 const passwordResetArgsSchema = z.object({ email: z.string().trim().min(1) });
 const tenantSwitchArgsSchema = z.object({ slug: canonicalSlugSchema });
 
-// Merged global options (Commander parses them onto the root program). They flow
-// straight into transport, so they are zod-parsed like every other boundary.
-// Origin and workspace come from several sources; only the winning one is
-// validated, so a bad value that a higher-precedence source overrides never fails a command.
+// Only the winning origin/workspace source is validated, so a bad value that a
+// higher-precedence source overrides never fails a command.
 const globalOptionsSchema = z.object({
   json: z.boolean(),
   quiet: z.boolean(),
@@ -163,12 +161,14 @@ const winningSetting = (candidates: readonly (readonly [string, string | undefin
 // The HTTP client appends `/api/...` to the base URL, so a trailing slash would become `//api/...`.
 const originSettingSchema = z.url().transform((url) => url.replace(/\/+$/, ''));
 
-const parseSetting = <T>(schema: z.ZodType<T, string>, setting: Setting | undefined, output: OutputMode): T | undefined | null => {
-  if (setting === undefined) return undefined;
+type SettingResult<T> = { ok: true; value: T | undefined } | { ok: false; field: string; messages: string[] };
+
+const parseSetting = <T>(schema: z.ZodType<T, string>, setting: Setting | undefined): SettingResult<T> => {
+  if (setting === undefined) return { ok: true, value: undefined };
   const result = schema.safeParse(setting.value);
-  if (result.success) return result.data;
-  emit(err(validation('Invalid CLI arguments', { formErrors: [], fieldErrors: { [setting.name]: result.error.issues.map((issue) => issue.message) } })), output, () => '');
-  return null;
+  return result.success
+    ? { ok: true, value: result.data }
+    : { ok: false, field: setting.name, messages: result.error.issues.map((issue) => issue.message) };
 };
 
 const cliCtx = (): CliCtx => {
@@ -186,9 +186,17 @@ const cliCtx = (): CliCtx => {
     ['--workspace', globals.workspace, 'flag'], ['--tenant', globals.tenant, 'flag'],
     ['TASKOID_WORKSPACE', env['TASKOID_WORKSPACE'], 'env'], ['TASKOID_TENANT', env['TASKOID_TENANT'], 'env'],
   ]);
-  const apiUrl = parseSetting(originSettingSchema, originSetting, output);
-  const workspaceSlug = parseSetting(canonicalSlugSchema, workspaceSetting, output);
-  if (apiUrl === null || workspaceSlug === null) throw new CliBail();
+  const originResult = parseSetting(originSettingSchema, originSetting);
+  const workspaceResult = parseSetting(canonicalSlugSchema, workspaceSetting);
+  if (!originResult.ok || !workspaceResult.ok) {
+    const fieldErrors = Object.fromEntries(
+      [originResult, workspaceResult].flatMap((result) => (result.ok ? [] : [[result.field, result.messages]])),
+    );
+    emit(err(validation('Invalid CLI arguments', { formErrors: [], fieldErrors })), output, () => '');
+    throw new CliBail();
+  }
+  const apiUrl = originResult.value;
+  const workspaceSlug = workspaceResult.value;
   const resolved = resolveCliConfig({
     config,
     cwd: process.cwd(),
@@ -647,6 +655,7 @@ const inProjectScope = async (ctx: CliCtx, raw: Record<string, unknown>, id: str
   if (scope === null) return false;
   if (scope === undefined) return true;
   const entity = await load(id);
+  if (!entity.ok && entity.error.code === 'not_found') return true;
   if (!entity.ok) { emit(entity, ctx.output, () => ''); return false; }
   return entityInProject(ctx, id, entity.value, scope.projectId, scope.given);
 };

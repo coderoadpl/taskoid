@@ -1717,6 +1717,17 @@ describe('PRD §24.6 global flags', () => {
     }
   });
 
+  it('reports an invalid origin and an invalid workspace in one envelope', async () => {
+    await run('--json', '--origin', 'not a url', '--workspace', 'Bad Slug', 'health');
+    expect(soleJson()).toMatchObject({
+      ok: false,
+      code: 'validation',
+      details: { fieldErrors: { '--origin': [expect.any(String)], '--workspace': [expect.any(String)] } },
+    });
+    expect(process.exitCode).toBe(2);
+    expect(h.api.health).not.toHaveBeenCalled();
+  });
+
   it('drops a trailing slash from --origin and TASKOID_ORIGIN before building the client', async () => {
     const client = () => h.apiOptions;
     await run('--origin', 'http://localhost:46317/', 'health');
@@ -1860,7 +1871,10 @@ describe('status-set and section project scope', () => {
     expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: 'Project key not found' });
     logSpy.mockClear();
     h.api.sectionGet.mockResolvedValue(err(appError('not_found', 'gone')));
+    h.api.sectionUpdate.mockClear();
+    h.api.sectionUpdate.mockResolvedValue(err(appError('not_found', 'gone')));
     await run('--json', 'section', 'update', sectionId, '--project', catalogId, '--name', 'X');
+    expect(h.api.sectionUpdate).toHaveBeenCalledWith(sectionId, { name: 'X' }, false);
     expect(soleJson()).toMatchObject({ ok: false, code: 'not_found' });
     expect(h.api.statusUpdate).not.toHaveBeenCalled();
     expect(h.api.statusDelete).not.toHaveBeenCalled();
