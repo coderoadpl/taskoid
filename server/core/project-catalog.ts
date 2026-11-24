@@ -29,6 +29,7 @@ const catalogRowSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('section'), value: sectionSchema, operation: z.literal('delete').optional() }),
 ]);
 export type CatalogRow = z.infer<typeof catalogRowSchema>;
+const fieldChangesSchema = fieldChangeSchema.array();
 export const catalogSnapshotSchema = z.object({
   workspaceId: z.uuid().nullable().default(null), actors: z.array(z.object({ id: z.uuid(), disabledAt: z.string().nullable() })).default([]),
   lastTaskRanks: z.record(z.string(), z.string()).default({}), reservedTaskKeys: z.array(z.string()).default([]),
@@ -107,7 +108,7 @@ export const planCatalog = (tenantId: string, rows: CatalogRow[], before: Catalo
     return { id: deps.ids.nextId(), entityType, entityId: catalogWire(row).id,
       action: reverting ? `${entityType}.revert` : change ? `${entityType}.${change}`
         : entityType === 'task' && previous ? 'task.' + taskAction : `${entityType}.${previous ? row === result ? action : 'update' : 'create'}`,
-      changes: fieldChangeSchema.array().parse(changes),
+      changes: fieldChangesSchema.parse(changes),
       ...(reverting ? { revertedEventId } : {}),
     };
   }) };
