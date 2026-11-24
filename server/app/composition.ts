@@ -86,6 +86,7 @@ export interface AppDeps {
   ids: IdGenerator;
   clock: Clock;
   baseDomain: string;
+  publicProtocol: string;
   tenantCreationMode: Env['TENANT_CREATION'];
   /** Build attestation surfaced by the health routes; 'unknown' outside a deploy. */
   commitSha: string;
@@ -239,6 +240,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort } =
     backfillSecret: env.INTERNAL_BACKFILL_SECRET ?? null,
     ids, clock,
     baseDomain: env.APP_BASE_DOMAIN,
+    publicProtocol: new URL(env.APP_BASE_URL).protocol,
     tenantCreationMode: env.TENANT_CREATION,
     commitSha: env.APP_COMMIT_SHA ?? 'unknown',
   };

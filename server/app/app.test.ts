@@ -782,3 +782,18 @@ describe('registry-wide RFC 9457 errors', () => {
     expect(new Set(ids).size).toBe(responses.length);
   });
 });
+
+it('cookie CSRF checks use the configured public scheme and target host before authentication', async () => {
+  const deps = baseDeps();
+  deps.publicProtocol = 'https:';
+  const authenticate = vi.spyOn(deps.authPort, 'getAuthenticatedUser');
+  const app = buildApp(deps);
+  for (const origin of [undefined, 'null', 'https://sibling.example.test', 'http://tenant.example.test']) {
+    const response = await app.request('http://tenant.example.test/api/v1/projects/invalid/archive', { method: 'POST', headers: { cookie: 'session=opaque', ...(origin ? { origin } : {}) } });
+    expect(response.status).toBe(403);
+  }
+  expect(authenticate).not.toHaveBeenCalled();
+  const allowed = await app.request('http://tenant.example.test/api/v1/projects/invalid/archive', { method: 'POST', headers: { cookie: 'session=opaque', origin: 'https://tenant.example.test' } });
+  expect(allowed.status).toBe(401);
+  expect(authenticate).toHaveBeenCalledOnce();
+});

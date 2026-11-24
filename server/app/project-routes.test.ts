@@ -62,3 +62,22 @@ describe('catalog HTTP contracts', () => {
     }
   });
 });
+
+it('all catalog mutations report exact unknownFields including empty-body intents', async () => {
+  const f = setup();
+  for (const route of Object.values(API_ROUTES).filter((route) => /^\/api\/v1\/(projects|statuses|sections)/.test(route.path) && route.method !== 'GET')) {
+    const response = await f.request(route, { ...(route === API_ROUTES.projectCreate ? { key: 'ONE', name: 'One' } : {}), extra: true, position: 1 });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ details: { unknownFields: ['extra', 'position'] } });
+  }
+});
+
+it('POST and PATCH reject invalid decoded parent ids instead of returning internal errors', async () => {
+  const f = setup();
+  await f.request(API_ROUTES.projectCreate, { key: 'ONE', name: 'One' });
+  const id = f.publicId('prj', f.state.projects[0]?.id);
+  for (const route of [API_ROUTES.projectCreate, API_ROUTES.projectUpdate]) {
+    expect((await f.request(route, { key: 'NEW', name: 'New', parentId: 'prj_11111111111111111111111111' }, id)).status).toBe(400);
+    expect((await f.request(route, { key: 'NEW', name: 'New', parentId: f.publicId('prj', f.deps.ids.nextId()) }, id)).status).toBe(409);
+  }
+});

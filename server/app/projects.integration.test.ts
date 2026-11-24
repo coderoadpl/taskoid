@@ -134,3 +134,26 @@ describe('project catalog atomic persistence', () => {
     expect(row.deleted_at).not.toBeNull();
   });
 });
+
+it('cookie mutations require the exact target Origin and reject missing, sibling and forged forwarded origins without writes', async () => {
+  const response = await app.request(emailAuthRequest('http://localhost:46317', 'signUp', { email: `${randomUUID()}@example.test`, name: 'CSRF', password: 'catalog-test-password' }));
+  const account = z.object({ token: z.string(), user: z.object({ id: z.string() }) }).parse(await response.json());
+  const cookie = response.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ');
+  expect(cookie).not.toBe('');
+  const workspace = await pool.query('SELECT slug FROM tenants WHERE id=$1', [`personal-${account.user.id}`]);
+  const tenant = z.object({ slug: z.string() }).parse(workspace.rows[0]).slug;
+  const target = 'http://localhost:46317';
+  const create = await app.request(target + '/api/v1/projects', { method: 'POST', headers: { authorization: 'Bearer ' + account.token, 'x-tenant': tenant, 'content-type': 'application/json' }, body: JSON.stringify({ key: 'CSRF', name: 'Protected' }) });
+  const parsed = envelopeSchema(projectWireSchema).parse(await create.json());
+  if (!parsed.ok) throw new Error('Missing project');
+  const path = target + '/api/v1/projects/' + parsed.data.id + '/archive';
+  const before = (await pool.query('SELECT catalog_version FROM tenants WHERE id=$1', [`personal-${account.user.id}`])).rows;
+  for (const origin of [undefined, 'null', 'http://evil.localhost:46317', 'http://localhost:46381', 'https://localhost:46317']) {
+    const denied = await app.request(path, { method: 'POST', headers: { cookie, 'x-tenant': tenant, 'x-forwarded-host': 'evil.localhost:46317', 'x-forwarded-proto': 'https', ...(origin === undefined ? {} : { origin }) } });
+    expect(denied.status).toBe(403);
+  }
+  expect((await pool.query('SELECT catalog_version FROM tenants WHERE id=$1', [`personal-${account.user.id}`])).rows).toEqual(before);
+  expect((await pool.query('SELECT archived_at FROM projects WHERE id=$1', [decodePublicId('prj', parsed.data.id)])).rows).toEqual([{ archived_at: null }]);
+  expect((await app.request(path, { method: 'POST', headers: { cookie, 'x-tenant': tenant, origin: target } })).status).toBe(200);
+  expect((await pool.query('SELECT archived_at FROM projects WHERE id=$1', [decodePublicId('prj', parsed.data.id)])).rows[0]?.archived_at).not.toBeNull();
+});

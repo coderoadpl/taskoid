@@ -93,6 +93,7 @@ export const baseDeps = (): AppDeps => ({
   ids: { nextId: () => 'test-id' },
   clock: { nowIso: () => '2026-07-15T00:00:00.000Z' },
   baseDomain: 'localhost',
+  publicProtocol: 'http:',
   tenantCreationMode: 'open',
   commitSha: 'test-sha',
 });
