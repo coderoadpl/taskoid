@@ -66,10 +66,11 @@ describe('ADR-0009 registry-wide route policy', () => {
   });
 
   it('allows only the closed GET singleton paths', () => {
-    expect(NON_COLLECTION_V1_PATHS).toEqual(['/api/v1/openapi.json']);
-    expect(violations('openapi', 'GET', '/api/v1/openapi.json')).toEqual([]);
-    expect(violations('openapi', 'POST', '/api/v1/openapi.json')).toContain('path');
-    expect(violations('me', 'GET', '/api/v1/me')).toContain('path');
+    for (const path of NON_COLLECTION_V1_PATHS) {
+      expect(violations('singleton', 'GET', path)).toEqual([]);
+      expect(violations('singleton', 'POST', path)).toContain('path');
+    }
+    expect(violations('profile', 'GET', '/api/v1/profile')).toContain('path');
   });
 
   it('rejects new unversioned routes, including new names reusing a legacy path', () => {

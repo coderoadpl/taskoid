@@ -502,6 +502,15 @@ describe('buildApp routes', () => {
     expect(preflight.headers.get('access-control-allow-methods')).toBe('GET');
   });
 
+  it.each(['POST', 'PUT', 'PATCH', 'DELETE'])('keeps unsupported OpenAPI %s requests CORS-closed', async (method) => {
+    const response = await buildApp(baseDeps()).request(API_PATHS.openapi, {
+      method, headers: { origin: 'https://example.org' },
+    });
+    expect(response.status).toBe(401);
+    expect(response.headers.get('access-control-allow-origin')).toBeNull();
+    expect(response.headers.get('cache-control')).toBe('no-store');
+  });
+
   it('creates and lists tasks through the registered tenant routes', async () => {
     const deps = asStaff();
     deps.ids = { nextId: () => '018f1234-5678-7000-8000-000000000001' };

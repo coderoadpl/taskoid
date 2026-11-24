@@ -181,10 +181,6 @@ export const buildApp = (deps: AppDeps) => {
     });
   }
 
-  // The public, unauthenticated contract group (US-028, §Public surface). Mounted
-  // HERE — before the `/api/*` tenant-resolution middleware below — so a request
-  // to `/api/public/*` is answered by a terminal handler and never reaches
-  // identity resolution or authorization. Open CORS is scoped to this group only.
   registerPublicRoutes(app, deps);
 
   // Tenant listing and creation sit ABOVE tenant resolution: they are not scoped

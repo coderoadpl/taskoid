@@ -7,7 +7,11 @@ is the whole contract and no published API document exists, because every
 consumer compiles from one commit —
 [architecture.md §API versioning and contract evolution](../foundation/architecture.md#api-versioning-and-contract-evolution)
 and [foundation PRD §3.1 Directory layout](../foundation/prd-agentproofarch-foundation.md#31-directory-layout)
-(`core/contract` as the single source of truth).
+(`core/contract` as the single source of truth); also
+[architecture.md §Security baseline](../foundation/architecture.md#security-baseline)
+(open GET CORS restricted to the public profile group) and
+[architecture.md §HTTP caching](../foundation/architecture.md#http-caching)
+(the single `respond()` seam for JSON cache policy).
 
 Divergence: D1 of [PRD §11.2](../PRD.md) · Relies on: Q4 ★A
 
@@ -118,6 +122,16 @@ cache profile, never the long version-keyed profile. Errors remain `no-store`;
 there are no ETag, Last-Modified or 304 responses. The app test
 `publishes the committed OpenAPI object without auth, with open CORS and bounded public caching`
 pins these rules and the served object to the committed file.
+
+### Security-baseline and caching amendments
+
+| Doctrine rule | Taskoid exception | Enforcer |
+|---|---|---|
+| Open GET CORS only on the public profile group | The anonymous OpenAPI GET and its OPTIONS preflight are also CORS-open; no other method on that path acquires CORS headers. Authenticated APIs stay closed. | `publishes the committed OpenAPI object without auth, with open CORS and bounded public caching`; `keeps unsupported OpenAPI %s requests CORS-closed` (POST, PUT, PATCH, DELETE). |
+| JSON cache policy at `respond()` | Raw OpenAPI success uses `c.json` with the existing `publicCacheControl('discovery')` helper. Exceptions still flow through the app error handler and `respond()` with `no-store`. | The publication test and the OpenAPI per-route 500 contract case. |
+
+The upstream architecture copy stays read-only; this table is the Taskoid
+amendment to its security-baseline enforcement table.
 
 Decisions taken for the owner: use short discovery caching and a raw-document
 success for this endpoint; revert with “cofnij krótkie cache OpenAPI” or
