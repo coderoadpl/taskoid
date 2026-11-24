@@ -17,7 +17,7 @@
     "test:integration": "VITEST_INTEGRATION=1 vitest run --project integration --no-file-parallelism",
     "typecheck": "tsc --noEmit",
     "typecheck:islands": "tsc --noEmit -p tsconfig.islands.json",
-    "lint": "eslint .",
+    "lint": "node --max-old-space-size=4096 node_modules/eslint/bin/eslint.js .",
     "depcruise": "depcruise packages server web scripts api",
     "license-check": "tsx scripts/license-check.ts",
     "knip": "knip",
