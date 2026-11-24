@@ -57,39 +57,45 @@ hosted on Fly with R2 storage under Q3 ★A, so the self-host path is the main p
 | Milestone | Enforcer |
 |---|---|
 | M0 | Nothing changes: neither port exists, and no rule is loosened. |
-| M1 (US-019, first deferred job), m1-09 | `JobsPort` (`enqueue`, `schedule`) lands in `server/core/ports.ts`. `config-regression/must-atomic.test.ts` proves the outbox insert (`enqueueJobsSql`) rides the single write-pipeline statement; `trash-revert-bulk.integration.test.ts` proves a failed audit insert rolls the job back with the delete. Depcruise `queue-library-only-in-adapters-jobs` and `jobs-adapter-only-from-composition` confine queue code to `server/adapters/jobs`, proven by `config-regression/jobs-boundary.test.ts`. `queue.integration.test.ts`: `two workers never run one job twice`, `a handler running past its lease keeps the job while a second worker polls`, `a handler whose lease was taken over applies none of its purge`, `a failed job retries then lands in dead state`; `trash-revert-bulk.integration.test.ts`: `purge removes only >30-day trash and keeps audit events`. |
+| M1 (US-019, first deferred job), m1-09 | `JobsPort` (`enqueue`, `schedule`) lands in `server/core/ports.ts`. `config-regression/must-atomic.test.ts` proves the outbox insert (`enqueueJobsSql`) rides the single write-pipeline statement; `trash-revert-bulk.integration.test.ts` proves a failed audit insert rolls the job back with the delete. Depcruise `queue-library-only-in-adapters-jobs` and `jobs-adapter-only-from-composition` confine queue code to `server/adapters/jobs`, proven by `config-regression/jobs-boundary.test.ts`. `queue.integration.test.ts`: `two workers never run one job twice`, `a job whose lease expired runs again on another worker and the stale holder can no longer settle it`, `a duplicate trash purge running beside the first is harmless`, `a failed job retries then lands in dead state`; `trash-revert-bulk.integration.test.ts`: `purge removes only >30-day trash and keeps audit events`. |
 | M3 (US-042) | `StoragePort` lands; `smtp-sdk-only-in-adapters-email` narrows to the SES package while a new storage rule confines the S3 SDK to `server/adapters/storage`, both with probes; a fake-adapter test asserts the workspace prefix and rejects `..` and absolute keys. |
 | M4–M5 | Webhook delivery (US-052) and reminders and recurrence (US-061) run on `JobsPort`, with integration tests on the worker. |
 
 ## JobsPort w M1 (m1-09)
 
 Kolejka to tabela `jobs` (migracja 0019) bez nowej zależności: worker pobiera
-zadania pojedynczo przez `FOR UPDATE SKIP LOCKED` z dzierżawą (domyślnie 5 min),
-bierze kolejne dopiero po zakończeniu poprzedniego i co jedną trzecią dzierżawy
-przedłuża ją, dopóki handler działa, więc drugi worker przejmuje zadanie
-dopiero wtedy, gdy pierwszy przestał je podtrzymywać (awaria lub zerwane
-połączenie); ponawia
-z wykładniczym odstępem (30 s, 60 s, … do 1 h) i po `max_attempts` (domyślnie 5)
-oznacza zadanie jako `dead`. Ukończenie wymaga numeru próby z dzierżawy, więc
-spóźniony worker nie zamknie zadania przejętego przez innego. Skutki zadania
-też są tak strzeżone: każda instrukcja purge blokuje wiersz swojego zadania i
-działa tylko wtedy, gdy dzierżawa z tym numerem próby wciąż trwa, więc handler,
-któremu przedłużanie się nie udało i którego zadanie przejął drugi worker, nie
-zmienia już danych (dostarczenie co najmniej raz, skutki od jednego właściciela
-dzierżawy naraz). `dedupe_key`
+zadania pojedynczo przez `FOR UPDATE SKIP LOCKED` ze stałą, hojną dzierżawą
+(15 min) i bierze kolejne dopiero po zakończeniu poprzedniego. Dostarczenie jest
+co najmniej raz: gdy dzierżawa wygaśnie (awaria, zerwane połączenie albo handler
+dłuższy niż dzierżawa), inny worker uruchamia zadanie ponownie, nawet jeśli
+pierwszy jeszcze działa, dlatego **każdy handler musi być idempotentny**. Oba
+obecne zadania są idempotentne z założenia, bo usuwają wiersze starsze od progu,
+więc podwójne równoległe uruchomienie niczego nie psuje; nie ma przedłużania
+dzierżawy ani strzeżenia skutków numerem próby. Ukończenie i porażka wymagają
+numeru próby z dzierżawy, więc spóźniony worker nie zmieni stanu zadania
+przejętego przez innego. Nieudane zadanie wraca z wykładniczym odstępem (30 s,
+60 s, … do 1 h), a po `max_attempts` (domyślnie 5) zostaje oznaczone jako `dead`.
+Purge kosza blokuje wiersze swoich tenantów i podbija `catalog_version` w tej
+samej instrukcji, więc przywracanie zaplanowane przed purge ponawia się zamiast
+wstawić z powrotem usunięty wiersz; sama instrukcja nie dotyka tabeli `jobs`,
+więc żadna aktualizacja zadania nie czeka za tą blokadą. `dedupe_key`
 (`<nazwa>:<data>`) skleja codzienne uruchomienia. Proces wybiera rolę przez
 `ROLE=web|worker|all` (domyślnie `all`). Pierwsze zadania: `trash.purge`
 (kosz starszy niż 30 dni) i `idempotency.purge` (`purge_idempotency_records()`
 z ADR-0006); oba planują się codziennie o 00:05 UTC, a usunięcie zadania
 dopisuje w tej samej instrukcji purge na dzień, w którym minie 30 dni.
 Zadanie dopisuje następcę na kolejny dzień przed uruchomieniem, więc martwe
-zadanie nie przerywa łańcucha, a worker co 6 godzin (razem z czyszczeniem
-kolejki) ponownie planuje oba zadania; `dedupe_key` czyni to bezpiecznym, a
-nieudane planowanie powtarza się w następnym obiegu pętli. Planowanie biegnie
-obok pobierania zadań (najwyżej jedno naraz), więc ani jego błąd, ani
-oczekiwanie na blokadę w bazie nie wstrzymuje zadań już czekających w kolejce.
-Wykonane i martwe zadania są usuwane po 30 dniach. Demo na Vercelu (ADR-0012)
-nie uruchamia workera.
+zadanie nie przerywa łańcucha, a worker co 6 godzin, przed pobraniem zadań,
+czyści kolejkę i ponownie planuje oba zadania. Planowanie
+(`ON CONFLICT DO NOTHING` na `dedupe_key`) czeka najwyżej na jedną równoległą
+instrukcję wstawiającą ten sam klucz, czyszczenie pomija zablokowane wiersze
+(`SKIP LOCKED`), a nieudane planowanie powtarza się w następnym obiegu pętli,
+więc nie wstrzymuje zadań czekających w kolejce. Wykonane i martwe zadania są
+usuwane po 30 dniach. Demo na Vercelu (ADR-0012) nie uruchamia workera.
+
+Decyzja podjęta za Ciebie: zadania są dostarczane co najmniej raz, a handlery
+muszą być idempotentne, zamiast przedłużania dzierżawy i strzeżenia skutków
+numerem próby. Cofnięcie: „cofnij uproszczenie workera do at-least-once”.
 
 Decyzja podjęta za Ciebie: własny outbox zamiast pg-boss — brak nowej
 zależności i jej okresu karencji, a reguła depcruise i tak zamyka bibliotekę

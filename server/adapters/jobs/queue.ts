@@ -16,9 +16,7 @@ export interface ClaimedJob {
   maxAttempts: number;
 }
 export interface JobQueue extends JobsPort {
-  readonly leaseMs: number;
-  claim(limit: number): Promise<ClaimedJob[]>;
-  extend(job: ClaimedJob): Promise<boolean>;
+  claim(): Promise<ClaimedJob | null>;
   complete(job: ClaimedJob): Promise<boolean>;
   fail(job: ClaimedJob, error: string): Promise<'queued' | 'dead' | null>;
   prune(): Promise<void>;
@@ -31,19 +29,18 @@ export interface JobQueueOptions {
 const defaultBackoff = (attempts: number) => Math.min(30_000 * 2 ** Math.max(0, attempts - 1), 3_600_000);
 
 export const createPostgresJobQueue = (db: Db, options: JobQueueOptions = {}): JobQueue => {
-  const leaseMs = options.leaseMs ?? 300_000;
+  const leaseMs = options.leaseMs ?? 900_000;
   const backoffMs = options.backoffMs ?? defaultBackoff;
   const insert = async (job: JobRequest) => {
     await db.execute(sql`WITH ${enqueueJobsSql([job])} inserted AS (SELECT count(*) FROM enqueued_jobs) SELECT * FROM inserted`);
   };
   return {
-    leaseMs,
     enqueue: insert,
     schedule: insert,
-    claim: async (limit) => {
+    claim: async () => {
       const result = await db.execute(sql`WITH candidates AS (
         SELECT id FROM jobs WHERE (state = 'queued' AND run_at <= now()) OR (state = 'running' AND locked_until < now())
-        ORDER BY run_at, id LIMIT ${limit} FOR UPDATE SKIP LOCKED
+        ORDER BY run_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
       ), claimed AS (
         UPDATE jobs j SET
           state = CASE WHEN j.attempts >= j.max_attempts THEN 'dead' ELSE 'running' END,
@@ -52,15 +49,9 @@ export const createPostgresJobQueue = (db: Db, options: JobQueueOptions = {}): J
           completed_at = CASE WHEN j.attempts >= j.max_attempts THEN now() ELSE NULL END,
           last_error = CASE WHEN j.attempts >= j.max_attempts THEN COALESCE(j.last_error, 'lease expired') ELSE j.last_error END
         FROM candidates c WHERE j.id = c.id RETURNING j.*
-      ) SELECT id, name, tenant_id, payload, attempts, max_attempts FROM claimed WHERE state = 'running' ORDER BY run_at, id`);
-      return z.object({ rows: z.array(claimedSchema) }).parse(result).rows.map((row) => ({
-        id: row.id, name: row.name, tenantId: row.tenant_id, payload: row.payload, attempts: row.attempts, maxAttempts: row.max_attempts,
-      }));
-    },
-    extend: async (job) => {
-      const result = await db.execute(sql`UPDATE jobs SET locked_until = now() + ${leaseMs} * interval '1 millisecond'
-        WHERE id = ${job.id}::uuid AND state = 'running' AND attempts = ${job.attempts} RETURNING id`);
-      return z.object({ rows: z.array(z.unknown()) }).parse(result).rows.length === 1;
+      ) SELECT id, name, tenant_id, payload, attempts, max_attempts FROM claimed WHERE state = 'running'`);
+      const row = z.object({ rows: z.array(claimedSchema) }).parse(result).rows[0];
+      return row ? { id: row.id, name: row.name, tenantId: row.tenant_id, payload: row.payload, attempts: row.attempts, maxAttempts: row.max_attempts } : null;
     },
     complete: async (job) => {
       const result = await db.execute(sql`UPDATE jobs SET state = 'completed', completed_at = now(), locked_until = NULL
@@ -77,7 +68,9 @@ export const createPostgresJobQueue = (db: Db, options: JobQueueOptions = {}): J
       return z.object({ rows: z.array(z.object({ state: z.enum(['queued', 'dead']) })) }).parse(result).rows[0]?.state ?? null;
     },
     prune: async () => {
-      await db.execute(sql`DELETE FROM jobs WHERE state IN ('completed', 'dead') AND completed_at < now() - interval '30 days'`);
+      await db.execute(sql`DELETE FROM jobs WHERE id IN (
+        SELECT id FROM jobs WHERE state IN ('completed', 'dead') AND completed_at < now() - interval '30 days' FOR UPDATE SKIP LOCKED
+      )`);
     },
   };
 };

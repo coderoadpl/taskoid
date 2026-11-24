@@ -6,7 +6,7 @@ import type { Actor, Label, Inbox, Status, Workspace, WorkspaceUpdate, BoardId, 
  */
 
 import type { AppliedWrite, PlannedWrite } from './write.js';
-import type { JobLease, JobRequest } from './jobs.js';
+import type { JobRequest } from './jobs.js';
 import type { AppError, AuditEvent, Result } from '@taskoid/domain';
 
 export interface AuditRepository {
@@ -33,7 +33,9 @@ export interface TrashRepository {
 /**
  * A use-case that must enqueue together with a domain change puts the job on its
  * ChangeSet instead of calling this port, so the outbox row commits in the same
- * statement as the change (ADR-0011).
+ * statement as the change (ADR-0011). Delivery is at-least-once: a job whose lease
+ * expires mid-run is claimed again while the first run may still be going, so every
+ * handler must be idempotent.
  */
 export interface JobsPort {
   enqueue(job: JobRequest): Promise<void>;
@@ -41,8 +43,8 @@ export interface JobsPort {
 }
 
 export interface MaintenancePort {
-  purgeTrash(cutoffIso: string, lease: JobLease): Promise<{ tasks: number; projects: number; labels: number }>;
-  purgeIdempotencyRecords(lease: JobLease): Promise<void>;
+  purgeTrash(cutoffIso: string): Promise<{ tasks: number; projects: number; labels: number }>;
+  purgeIdempotencyRecords(): Promise<void>;
 }
 
 export interface TaskRepository {

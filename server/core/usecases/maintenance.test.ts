@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { dailyJob, trashPurgeJob, type JobRequest } from '../jobs.js';
 import { runJob, scheduleMaintenance } from './maintenance.js';
 
-const lease = { id: '019b0000-0000-7000-8000-000000000001', attempts: 2 };
 const setup = () => {
   const maintenance = { purgeTrash: vi.fn(async () => ({ tasks: 1, projects: 0, labels: 0 })), purgeIdempotencyRecords: vi.fn(async () => {}) };
   const jobs = { enqueue: vi.fn<(job: JobRequest) => Promise<void>>(async () => {}), schedule: vi.fn<(job: JobRequest & { runAt: string }) => Promise<void>>(async () => {}) };
@@ -18,23 +17,23 @@ describe('maintenance jobs', () => {
 
   it('purges trash older than 30 days and schedules the next run', async () => {
     const deps = setup();
-    await runJob({ ...lease, name: 'trash.purge' }, deps);
-    expect(deps.maintenance.purgeTrash).toHaveBeenCalledWith('2026-10-25T12:00:00.000Z', lease);
+    await runJob({ name: 'trash.purge' }, deps);
+    expect(deps.maintenance.purgeTrash).toHaveBeenCalledWith('2026-10-25T12:00:00.000Z');
     expect(deps.jobs.schedule).toHaveBeenCalledWith(expect.objectContaining({ name: 'trash.purge', dedupeKey: 'trash.purge:2026-11-25' }));
   });
 
   it('queues the next run before the handler so a job that dies still keeps the daily chain', async () => {
     const deps = setup();
     deps.maintenance.purgeTrash.mockRejectedValue(new Error('purge failed'));
-    await expect(runJob({ ...lease, name: 'trash.purge' }, deps)).rejects.toThrow('purge failed');
+    await expect(runJob({ name: 'trash.purge' }, deps)).rejects.toThrow('purge failed');
     expect(deps.jobs.schedule).toHaveBeenCalledWith(expect.objectContaining({ name: 'trash.purge', dedupeKey: 'trash.purge:2026-11-25' }));
   });
 
   it('purges idempotency receipts, rejects unknown jobs and schedules every maintenance job', async () => {
     const deps = setup();
-    await runJob({ ...lease, name: 'idempotency.purge' }, deps);
-    expect(deps.maintenance.purgeIdempotencyRecords).toHaveBeenCalledWith(lease);
-    await expect(runJob({ ...lease, name: 'unknown.job' }, deps)).rejects.toThrow();
+    await runJob({ name: 'idempotency.purge' }, deps);
+    expect(deps.maintenance.purgeIdempotencyRecords).toHaveBeenCalledOnce();
+    await expect(runJob({ name: 'unknown.job' }, deps)).rejects.toThrow();
     await scheduleMaintenance(deps);
     expect(deps.jobs.schedule.mock.calls.map(([job]) => job.dedupeKey)).toEqual(['idempotency.purge:2026-11-25', 'trash.purge:2026-11-25', 'idempotency.purge:2026-11-25']);
   });

@@ -16,6 +16,7 @@ const pools = [new pg.Pool({ connectionString: url.toString() }), new pg.Pool({ 
 const [first, second] = pools.map((pool) => drizzle(pool, { schema }));
 if (!first || !second) throw new Error('Two database handles are required');
 const job = (patch: Partial<JobRequest> = {}): JobRequest => ({ name: 'trash.purge', tenantId: null, payload: {}, ...patch });
+const expireLeases = async () => { await pools[0].query("UPDATE jobs SET locked_until = now() - interval '1 second' WHERE state = 'running'"); };
 const rows = async () => z.array(z.object({ name: z.string(), state: z.string(), attempts: z.number(), last_error: z.string().nullable(), dedupe_key: z.string().nullable() }))
   .parse((await pools[0].query('SELECT name, state, attempts, last_error, dedupe_key FROM jobs ORDER BY created_at, id')).rows);
 
@@ -43,7 +44,7 @@ describe('JobsPort Postgres outbox (ADR-0011)', () => {
     };
     const worker = async (queue: (typeof queues)[number] | undefined) => {
       if (!queue) return;
-      while (await drainJobs(queue, handle, 3, () => {}) > 0);
+      while (await drainJobs(queue, handle, 3) > 0);
     };
     await Promise.all([worker(queues[0]), worker(queues[1]), worker(queues[0]), worker(queues[1])]);
     expect(runs.size).toBe(40);
@@ -51,89 +52,54 @@ describe('JobsPort Postgres outbox (ADR-0011)', () => {
     expect((await rows()).every((row) => row.state === 'completed' && row.attempts === 1)).toBe(true);
   });
 
-  it('a handler running past its lease keeps the job while a second worker polls', async () => {
-    const holder = createPostgresJobQueue(first, { leaseMs: 600 });
-    const poller = createPostgresJobQueue(second, { leaseMs: 600 });
+  it('a job whose lease expired runs again on another worker and the stale holder can no longer settle it', async () => {
+    const holder = createPostgresJobQueue(first);
+    const taker = createPostgresJobQueue(second);
     await holder.enqueue(job());
-    let runs = 0;
-    let running = true;
-    const errors: unknown[] = [];
-    let markStarted = () => {};
-    const started = new Promise<void>((resolve) => { markStarted = resolve; });
-    const slow = async () => {
-      runs++;
-      markStarted();
-      await new Promise((resolve) => setTimeout(resolve, 2_000));
-    };
-    const held = drainJobs(holder, slow, 1, (error) => errors.push(error)).finally(() => { running = false; });
-    await started;
-    let polls = 0;
-    while (running) {
-      polls += 1;
-      await drainJobs(poller, slow, 1, (error) => errors.push(error));
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    expect(await held).toBe(1);
-    expect(polls).toBeGreaterThan(10);
-    expect(runs).toBe(1);
-    expect(errors).toEqual([]);
-    expect(await rows()).toEqual([expect.objectContaining({ state: 'completed', attempts: 1 })]);
+    const stale = await holder.claim();
+    if (!stale) throw new Error('Expected a claim');
+    expect(await taker.claim()).toBeNull();
+    await expireLeases();
+    const taken = await taker.claim();
+    expect(taken).toMatchObject({ id: stale.id, attempts: 2 });
+    expect(await holder.complete(stale)).toBe(false);
+    expect(await holder.fail(stale, 'late')).toBeNull();
+    if (!taken) throw new Error('Expected a takeover');
+    expect(await taker.complete(taken)).toBe(true);
+    expect(await rows()).toEqual([expect.objectContaining({ state: 'completed', attempts: 2, last_error: null })]);
   });
 
-  it('a handler whose lease was taken over applies none of its purge', async () => {
-    const lagging = createPostgresJobQueue(first, { leaseMs: 300 });
-    const holder = { ...lagging, extend: async () => false };
-    const poller = createPostgresJobQueue(second, { leaseMs: 300 });
-    const maintenance = createMaintenanceRepository(first);
-    const clock = { nowIso: () => new Date().toISOString() };
-    await holder.enqueue(job());
-    let markStarted = () => {};
-    const started = new Promise<void>((resolve) => { markStarted = resolve; });
-    let resume = () => {};
-    const resumed = new Promise<void>((resolve) => { resume = resolve; });
-    const errors: unknown[] = [];
-    const lagged = drainJobs(holder, async (claimed) => {
-      markStarted();
-      await resumed;
-      await runJob(claimed, { maintenance, jobs: holder, clock });
-    }, 1, (error) => errors.push(error));
-    await started;
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(await drainJobs(poller, (claimed) => runJob(claimed, { maintenance, jobs: poller, clock }), 1, () => {})).toBe(1);
-    await pools[0].query("INSERT INTO tenants(id, slug, name, created_at) VALUES('jobs-fence', 'jobs-fence', 'Fence', now()) ON CONFLICT DO NOTHING");
+  it('a duplicate trash purge running beside the first is harmless', async () => {
+    const maintenance = [createMaintenanceRepository(first), createMaintenanceRepository(second)];
+    await pools[0].query("INSERT INTO tenants(id, slug, name, created_at) VALUES('jobs-dup', 'jobs-dup', 'Dup', now()) ON CONFLICT DO NOTHING");
     await pools[0].query(`INSERT INTO labels(id, tenant_id, workspace_id, name, color, rank, created_at, updated_at, deleted_at)
-      VALUES(taskoid_uuid_v7(), 'jobs-fence', taskoid_uuid_v7(), 'Old', 'red', 'a1', now(), now(), now() - interval '40 days')`);
-    resume();
-    expect(await lagged).toBe(1);
-    expect(errors.length).toBeGreaterThan(0);
-    expect((await pools[0].query("SELECT count(*)::int AS n FROM labels WHERE tenant_id = 'jobs-fence'")).rows).toEqual([{ n: 1 }]);
-    expect((await rows()).find((row) => row.dedupe_key === null)).toMatchObject({ state: 'completed', attempts: 2 });
-    await pools[0].query("DELETE FROM tenants WHERE id = 'jobs-fence'");
+      SELECT taskoid_uuid_v7(), 'jobs-dup', taskoid_uuid_v7(), 'Old ' || n, 'red', 'a' || n, now(), now(), now() - interval '40 days' FROM generate_series(1, 5) n`);
+    const cutoff = new Date(Date.now() - 30 * 86_400_000).toISOString();
+    const runs = await Promise.all(maintenance.map((repo) => repo.purgeTrash(cutoff)));
+    expect(runs.reduce((sum, run) => sum + run.labels, 0)).toBe(5);
+    expect((await pools[0].query("SELECT count(*)::int AS n FROM labels WHERE tenant_id = 'jobs-dup'")).rows).toEqual([{ n: 0 }]);
+    expect(await maintenance[0]?.purgeTrash(cutoff)).toEqual({ tasks: 0, projects: 0, labels: 0 });
+    await pools[0].query("DELETE FROM tenants WHERE id = 'jobs-dup'");
   });
 
   it('a failed job retries then lands in dead state', async () => {
     const queue = createPostgresJobQueue(first, { backoffMs: () => 0 });
     await queue.enqueue(job({ maxAttempts: 2 }));
     const fail = async () => { throw new Error('purge failed'); };
-    expect(await drainJobs(queue, fail, 1, () => {})).toBe(1);
+    expect(await drainJobs(queue, fail, 1)).toBe(1);
     expect(await rows()).toEqual([expect.objectContaining({ state: 'queued', attempts: 1, last_error: 'purge failed' })]);
-    expect(await drainJobs(queue, fail, 1, () => {})).toBe(1);
+    expect(await drainJobs(queue, fail, 1)).toBe(1);
     expect(await rows()).toEqual([expect.objectContaining({ state: 'dead', attempts: 2, last_error: 'purge failed' })]);
-    expect(await drainJobs(queue, fail, 5, () => {})).toBe(0);
+    expect(await drainJobs(queue, fail, 5)).toBe(0);
   });
 
-  it('reclaims an expired lease, refuses a late completion and buries a job out of attempts', async () => {
-    const queue = createPostgresJobQueue(first, { leaseMs: 1 });
-    await queue.enqueue(job({ maxAttempts: 2 }));
-    const [claimed] = await queue.claim(1);
-    if (!claimed) throw new Error('Expected a claim');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    const [reclaimed] = await queue.claim(1);
-    expect(reclaimed).toMatchObject({ id: claimed.id, attempts: 2 });
-    expect(await queue.complete(claimed)).toBe(false);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(await queue.claim(1)).toEqual([]);
-    expect(await rows()).toEqual([expect.objectContaining({ state: 'dead', attempts: 2, last_error: 'lease expired' })]);
+  it('buries a job whose last attempt lost its lease', async () => {
+    const queue = createPostgresJobQueue(first);
+    await queue.enqueue(job({ maxAttempts: 1 }));
+    expect(await queue.claim()).toMatchObject({ attempts: 1 });
+    await expireLeases();
+    expect(await queue.claim()).toBeNull();
+    expect(await rows()).toEqual([expect.objectContaining({ state: 'dead', attempts: 1, last_error: 'lease expired' })]);
   });
 
   it('collapses scheduled jobs on their dedupe key and waits for runAt', async () => {
@@ -142,7 +108,7 @@ describe('JobsPort Postgres outbox (ADR-0011)', () => {
     await queue.schedule({ ...job({ dedupeKey: 'trash.purge:test' }), runAt: later });
     await queue.schedule({ ...job({ dedupeKey: 'trash.purge:test' }), runAt: later });
     expect(await rows()).toHaveLength(1);
-    expect(await queue.claim(5)).toEqual([]);
+    expect(await queue.claim()).toBeNull();
   });
 
   it('runs the purge job through the worker loop and schedules the next daily run', async () => {
@@ -163,7 +129,7 @@ describe('JobsPort Postgres outbox (ADR-0011)', () => {
     expect(all.filter((row) => row.state === 'queued').map((row) => row.dedupe_key?.split(':')[0]).sort()).toEqual(['idempotency.purge', 'trash.purge']);
     await queue.enqueue(job({ name: 'trash.purge', dedupeKey: 'unknown' }));
     await pools[0].query("UPDATE jobs SET name = 'unknown.job' WHERE dedupe_key = 'unknown'");
-    await drainJobs(queue, (claimed) => runJob(claimed, { maintenance, jobs: queue, clock }), 5, () => {});
+    await drainJobs(queue, (claimed) => runJob(claimed, { maintenance, jobs: queue, clock }), 5);
     expect((await rows()).find((row) => row.dedupe_key === 'unknown')).toMatchObject({ state: 'queued', attempts: 1 });
   });
 });

@@ -57,9 +57,7 @@ const lastEvent = async (id: string) => {
   return event;
 };
 const revert = (eventId: string, suffix = '', extra: Record<string, string> = {}) => request(at(API_ROUTES.auditRevert, eventId) + suffix, 'POST', {}, extra);
-const runningLease = async () => z.object({ id: z.string(), attempts: z.number() }).parse((await pool.query(
-  "INSERT INTO jobs(name, state, attempts, locked_until) VALUES('trash.purge', 'running', 1, now() + interval '5 minutes') RETURNING id, attempts")).rows[0]);
-const purge = async () => deps.maintenance.purgeTrash(new Date(Date.now() - 30 * 86_400_000).toISOString(), await runningLease());
+const purge = async () => deps.maintenance.purgeTrash(new Date(Date.now() - 30 * 86_400_000).toISOString());
 const counts = async () => z.object({ tasks: z.number(), audit: z.number(), receipts: z.number() }).parse((await pool.query(`SELECT
   (SELECT count(*)::int FROM tasks WHERE tenant_id=$1) AS tasks, (SELECT count(*)::int FROM audit_events WHERE tenant_id=$1) AS audit,
   (SELECT count(*)::int FROM idempotency_records WHERE tenant_id=$1) AS receipts`, [tenantId])).rows[0]);

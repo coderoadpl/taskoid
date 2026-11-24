@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { encodePublicId } from '@taskoid/domain';
-import type { JobLease, MaintenancePort, TrashRepository } from '#core/index.js';
+import type { MaintenancePort, TrashRepository } from '#core/index.js';
 import type { Db } from './client.js';
 
 const PREFIX = { task: 'tsk', project: 'prj', label: 'lbl' } as const;
@@ -10,11 +10,7 @@ const trashRowSchema = z.object({
   project_id: z.uuid().nullable(), deleted_at: z.string(), version: z.number().int(),
 });
 const deleterSchema = z.object({ entity_id: z.string(), actor_id: z.uuid().nullable() });
-const countSchema = z.object({ rows: z.array(z.object({ held: z.number(), tasks: z.number(), projects: z.number(), labels: z.number() })) });
-const heldLease = (lease: JobLease) => sql`held_lease AS MATERIALIZED (
-      SELECT id FROM jobs WHERE id = ${lease.id}::uuid AND state = 'running' AND attempts = ${lease.attempts} AND locked_until > clock_timestamp() FOR UPDATE
-    )`;
-const leaseLost = (lease: JobLease) => new Error(`Job ${lease.id} lost its lease before its effects were applied`);
+const countSchema = z.object({ rows: z.array(z.object({ tasks: z.number(), projects: z.number(), labels: z.number() })) });
 const isoMs = (column: string) => sql.raw(`to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
 
 export const createTrashRepository = (db: Db): TrashRepository => ({
@@ -46,9 +42,9 @@ export const createTrashRepository = (db: Db): TrashRepository => ({
 });
 
 export const createMaintenanceRepository = (db: Db): MaintenancePort => ({
-  purgeTrash: async (cutoffIso, lease) => {
-    const result = await db.execute(sql`WITH RECURSIVE ${heldLease(lease)}, locked_tenants AS MATERIALIZED (
-      SELECT id FROM tenants WHERE EXISTS (SELECT 1 FROM held_lease) AND id IN (
+  purgeTrash: async (cutoffIso) => {
+    const result = await db.execute(sql`WITH RECURSIVE locked_tenants AS MATERIALIZED (
+      SELECT id FROM tenants WHERE id IN (
         SELECT tenant_id FROM tasks WHERE deleted_at < ${cutoffIso}::timestamptz
         UNION SELECT tenant_id FROM labels WHERE deleted_at < ${cutoffIso}::timestamptz
         UNION SELECT tenant_id FROM projects WHERE deleted_at < ${cutoffIso}::timestamptz
@@ -71,13 +67,10 @@ export const createMaintenanceRepository = (db: Db): MaintenancePort => ({
     ), bumped AS (
       UPDATE tenants SET catalog_version = catalog_version + 1
       WHERE id IN (SELECT tenant_id FROM purged_tasks UNION SELECT tenant_id FROM purged_labels UNION SELECT tenant_id FROM purged_projects) RETURNING id
-    ) SELECT (SELECT count(*)::integer FROM held_lease) AS held, (SELECT count(*)::integer FROM purged_tasks) AS tasks, (SELECT count(*)::integer FROM purged_projects) AS projects, (SELECT count(*)::integer FROM purged_labels) AS labels`);
-    const row = countSchema.parse(result).rows[0];
-    if (!row || row.held === 0) throw leaseLost(lease);
-    return { tasks: row.tasks, projects: row.projects, labels: row.labels };
+    ) SELECT (SELECT count(*)::integer FROM purged_tasks) AS tasks, (SELECT count(*)::integer FROM purged_projects) AS projects, (SELECT count(*)::integer FROM purged_labels) AS labels`);
+    return countSchema.parse(result).rows[0] ?? { tasks: 0, projects: 0, labels: 0 };
   },
-  purgeIdempotencyRecords: async (lease) => {
-    const result = await db.execute(sql`WITH ${heldLease(lease)} SELECT purge_idempotency_records() FROM held_lease`);
-    if (z.object({ rows: z.array(z.unknown()) }).parse(result).rows.length === 0) throw leaseLost(lease);
+  purgeIdempotencyRecords: async () => {
+    await db.execute(sql`SELECT purge_idempotency_records()`);
   },
 });

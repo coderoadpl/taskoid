@@ -19,13 +19,20 @@ const claimedRow = { id: '019b0000-0000-7000-8000-000000000001', name: 'trash.pu
 const spy = (rows: Record<string, unknown>[]) => vi.spyOn(db, 'execute').mockResolvedValue(result(rows));
 
 describe('Postgres job queue statements', () => {
-  it('claims with SKIP LOCKED leases and buries jobs that ran out of attempts', async () => {
+  it('claims one job with a SKIP LOCKED lease and buries jobs that ran out of attempts', async () => {
     const execute = spy([claimedRow]);
-    expect(await createPostgresJobQueue(db, { leaseMs: 1000 }).claim(3)).toEqual([{ id: claimedRow.id, name: 'trash.purge', tenantId: null, payload: {}, attempts: 1, maxAttempts: 5 }]);
+    const queue = createPostgresJobQueue(db, { leaseMs: 1000 });
+    expect(await queue.claim()).toEqual({ id: claimedRow.id, name: 'trash.purge', tenantId: null, payload: {}, attempts: 1, maxAttempts: 5 });
     const query = sqlOf(execute);
-    expect(query.sql).toContain('FOR UPDATE SKIP LOCKED');
+    expect(query.sql).toContain('LIMIT 1 FOR UPDATE SKIP LOCKED');
     expect(query.sql).toContain("WHEN j.attempts >= j.max_attempts THEN 'dead'");
-    expect(query.params).toEqual(expect.arrayContaining([3, 1000]));
+    expect(query.params).toEqual(expect.arrayContaining([1000]));
+    execute.mockResolvedValue(result([]));
+    expect(await queue.claim()).toBeNull();
+    vi.restoreAllMocks();
+    const fallback = spy([]);
+    await createPostgresJobQueue(db).claim();
+    expect(sqlOf(fallback).params).toContain(900_000);
   });
 
   it('completes and fails only the lease it holds and backs off exponentially', async () => {
@@ -36,13 +43,6 @@ describe('Postgres job queue statements', () => {
     expect(sqlOf(execute).sql).toContain("state = 'running' AND attempts = ");
     execute.mockResolvedValue(result([]));
     expect(await queue.complete(job)).toBe(false);
-    execute.mockResolvedValue(result([{ id: claimedRow.id }]));
-    expect(await queue.extend(job)).toBe(true);
-    const extended = sqlOf(execute, 2);
-    expect(extended.sql).toContain('SET locked_until = now() + ');
-    expect(extended.sql).toContain("state = 'running' AND attempts = ");
-    expect(extended.params).toEqual(expect.arrayContaining([300_000, claimedRow.id, 3]));
-    expect(queue.leaseMs).toBe(300_000);
     vi.restoreAllMocks();
     execute = spy([{ state: 'queued' }]);
     expect(await queue.fail(job, 'x'.repeat(3000))).toBe('queued');
@@ -63,6 +63,6 @@ describe('Postgres job queue statements', () => {
     expect(JSON.parse(String(sqlOf(execute, 1).params.find((param) => typeof param === 'string' && param.startsWith('['))))).toEqual([
       { tenantId: 'tenant', name: 'idempotency.purge', payload: { n: 1 }, runAt: null, dedupeKey: null, maxAttempts: 2 },
     ]);
-    expect(sqlOf(execute, 2).sql).toContain("DELETE FROM jobs WHERE state IN ('completed', 'dead')");
+    expect(sqlOf(execute, 2).sql).toMatch(/DELETE FROM jobs WHERE id IN \([\s\S]*state IN \('completed', 'dead'\)[\s\S]*FOR UPDATE SKIP LOCKED/);
   });
 });
