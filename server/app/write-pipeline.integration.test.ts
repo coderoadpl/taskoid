@@ -67,7 +67,7 @@ afterAll(async () => {
 
 describe('v1 shared write pipeline with real Postgres', () => {
   it.each(Object.entries(API_ROUTES).filter(([, route]) => route.path.startsWith('/api/v1/') && route.method !== 'GET'))(
-    'registry write %s replays three times byte-for-byte and creates one resource and event', async (name, route) => {
+    'registry write %s replays three times byte-for-byte without repeating its resource delta or audit', async (name, route) => {
       let projectId = '', statusId = '', sectionId = '';
       if (/^(project|status|section)/.test(name)) {
         const created = await app.request(API_ROUTES.projectCreate.path, { method: 'POST', headers, body: JSON.stringify({ key: 'BASE', name: 'Base' }) });
@@ -86,10 +86,10 @@ describe('v1 shared write pipeline with real Postgres', () => {
         projectUnarchive: { input: {}, action: 'project.unarchive', table: 'projects', added: 0 },
         statusCreate: { input: { projectId, name: 'New', category: 'started' }, action: 'status.create', table: 'statuses', added: 1 },
         statusUpdate: { input: { name: 'Updated' }, action: 'status.update', table: 'statuses', added: 0 },
-        statusDelete: { input: {}, action: 'status.delete', table: 'statuses', added: 0 },
+        statusDelete: { input: {}, action: 'status.delete', table: 'statuses', added: -1 },
         sectionCreate: { input: { projectId, name: 'New' }, action: 'section.create', table: 'sections', added: 1 },
         sectionUpdate: { input: { name: 'Updated' }, action: 'section.update', table: 'sections', added: 0 },
-        sectionDelete: { input: {}, action: 'section.delete', table: 'sections', added: 0 },
+        sectionDelete: { input: {}, action: 'section.delete', table: 'sections', added: -1 },
         sectionArchive: { input: {}, action: 'section.archive', table: 'sections', added: 0 },
         tasksCreate: { input: { title: 'Registry replay' }, action: 'task.create', table: 'tasks', added: 1 },
         workspaceUpdate: { input: { locale: 'pl' }, action: 'workspace.update', table: 'tenants', added: 0 },
