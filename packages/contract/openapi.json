@@ -308,8 +308,7 @@
           "code",
           "requestId",
           "retryable"
-        ],
-        "additionalProperties": false
+        ]
       },
       "openapiResponse": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -335,7 +334,7 @@
               "title",
               "version"
             ],
-            "additionalProperties": false
+            "additionalProperties": {}
           },
           "servers": {
             "type": "array",
@@ -349,7 +348,7 @@
               "required": [
                 "url"
               ],
-              "additionalProperties": false
+              "additionalProperties": {}
             }
           },
           "paths": {
@@ -379,7 +378,7 @@
             "required": [
               "schemas"
             ],
-            "additionalProperties": false
+            "additionalProperties": {}
           }
         },
         "required": [
@@ -389,7 +388,7 @@
           "paths",
           "components"
         ],
-        "additionalProperties": false
+        "additionalProperties": {}
       },
       "tasksResponse": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -408,7 +407,8 @@
                   "type": "object",
                   "properties": {
                     "id": {
-                      "type": "string"
+                      "type": "string",
+                      "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
                     },
                     "tenantId": {
                       "type": "string"
@@ -433,8 +433,7 @@
                     "title",
                     "createdBy",
                     "createdAt"
-                  ],
-                  "additionalProperties": false
+                  ]
                 }
               },
               "nextCursor": {
@@ -452,15 +451,13 @@
             "required": [
               "items",
               "nextCursor"
-            ],
-            "additionalProperties": false
+            ]
           }
         },
         "required": [
           "ok",
           "data"
-        ],
-        "additionalProperties": false
+        ]
       },
       "tasksCreateResponse": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -477,7 +474,8 @@
                 "type": "object",
                 "properties": {
                   "id": {
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
                   },
                   "tenantId": {
                     "type": "string"
@@ -502,21 +500,18 @@
                   "title",
                   "createdBy",
                   "createdAt"
-                ],
-                "additionalProperties": false
+                ]
               }
             },
             "required": [
               "task"
-            ],
-            "additionalProperties": false
+            ]
           }
         },
         "required": [
           "ok",
           "data"
-        ],
-        "additionalProperties": false
+        ]
       },
       "tasksCreateRequest": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

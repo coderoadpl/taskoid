@@ -36,11 +36,17 @@ interface Operation {
 
 const schemaRef = (name: string): Schema => ({ $ref: `#/components/schemas/${name}` });
 
+const responseSchema = (schema: z.ZodType): Schema => z.toJSONSchema(schema, {
+  override: ({ jsonSchema }) => {
+    if (jsonSchema.additionalProperties === false) delete jsonSchema.additionalProperties;
+  },
+});
+
 export const buildOpenApiDocument = (
   version: string,
   registry: Readonly<Record<string, Route>> = { ...API_ROUTES, ...PUBLIC_API_ROUTES },
 ) => {
-  const schemas: Record<string, Schema> = { Problem: z.toJSONSchema(problemSchema) };
+  const schemas: Record<string, Schema> = { Problem: responseSchema(problemSchema) };
   const paths: Record<string, Record<string, Operation>> = {};
   for (const [name, route] of Object.entries(registry).sort(([a], [b]) => a.localeCompare(b, 'en'))) {
     if (!route.path.startsWith('/api/v1/')) continue;
@@ -55,7 +61,7 @@ export const buildOpenApiDocument = (
         parameters.push({ name: key, in: 'query', required: !value.safeParse(undefined).success, schema: z.toJSONSchema(value) });
       }
     }
-    schemas[`${name}Response`] = z.toJSONSchema(contract.response === 'raw'
+    schemas[`${name}Response`] = responseSchema(contract.response === 'raw'
       ? contract.output
       : z.object({ ok: z.literal(true), data: contract.output }));
     const operation: Operation = {

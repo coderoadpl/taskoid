@@ -96,6 +96,34 @@ describe('OpenAPI 3.1 builder', () => {
     expect(document.components.schemas['Problem']).toMatchObject({ properties: { ok: { const: false }, status: { minimum: 400, maximum: 599 } } });
   });
 
+  it('keeps response objects open for additive v1 fields without changing output defaults', () => {
+    const document = buildOpenApiDocument('1.2.3', {
+      ...API_ROUTES,
+      defaults: { method: 'GET', path: '/api/v1/defaults', contract: {
+        output: z.object({ enabled: z.boolean().default(true) }), response: 'envelope', errors: [],
+      } },
+    });
+    for (const [name, schema] of Object.entries(document.components.schemas)) {
+      if (name.endsWith('Response') || name === 'Problem') {
+        expect(JSON.stringify(schema)).not.toMatch(/"additionalProperties":false/);
+      }
+    }
+    expect(document.components.schemas['defaultsResponse']).toMatchObject({
+      properties: { data: { required: ['enabled'], properties: { enabled: { default: true } } } },
+    });
+  });
+
+  it('preserves additive OpenAPI fields through the typed client schema', () => {
+    const document = buildOpenApiDocument('1.2.3');
+    const extended = {
+      ...document, tags: [{ name: 'tasks' }], security: [],
+      info: { ...document.info, description: 'API description' },
+      servers: [{ url: '/', description: 'Current origin' }],
+      components: { ...document.components, securitySchemes: {} },
+    };
+    expect(openApiDocumentSchema.parse(extended)).toEqual(extended);
+  });
+
   it('generates byte-identical JSON twice with no timestamps', () => {
     expect(serializeOpenApiDocument('1.2.3')).toBe(serializeOpenApiDocument('1.2.3'));
     expect(serializeOpenApiDocument('1.2.3')).toBe(`${JSON.stringify(buildOpenApiDocument('1.2.3'), null, 2)}\n`);

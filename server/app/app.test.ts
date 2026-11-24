@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
+import { z } from 'zod';
 
 import { InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
 import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
@@ -418,6 +419,15 @@ describe('buildApp routes', () => {
       const validate = validator.compile({ ...schema, components: document.components });
       const body: unknown = await response.json();
       expect(validate(body), JSON.stringify(validate.errors)).toBe(true);
+      const object = z.record(z.string(), z.unknown()).parse(body);
+      expect(validate({ ...object, futureField: 'additive' })).toBe(true);
+      if (status === 200 && name === 'tasksCreate') {
+        const data = z.object({ data: z.object({ task: z.record(z.string(), z.unknown()) }) }).parse(body).data;
+        expect(validate({ ...object, data: { ...data, task: { ...data.task, futureField: true } } })).toBe(true);
+        for (const id of ['018f1234-5678-7000-8000-000000000001', 'not-an-id']) {
+          expect(validate({ ...object, data: { ...data, task: { ...data.task, id } } })).toBe(false);
+        }
+      }
       expect(validate({ unexpected: true })).toBe(false);
       if (status >= 400) expect(response.headers.get('cache-control')).toBe('no-store');
     };
