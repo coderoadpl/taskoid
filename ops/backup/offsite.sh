@@ -7,8 +7,7 @@ log() {
 
 is_count() {
   case "$1" in
-    '' | *[!0-9]*) return 1 ;;
-    *) [ "$1" -ge 1 ] ;;
+    '' | 0* | *[!0-9]*) return 1 ;;
   esac
 }
 
@@ -26,7 +25,7 @@ fi
 case "$prefix" in
   '' | *[!A-Za-z0-9_-]*) log "BACKUP_PREFIX may contain only letters, digits, '_' and '-'"; exit 1 ;;
 esac
-is_count "$interval_seconds" || { log 'BACKUP_INTERVAL_SECONDS must be a whole number of seconds, at least 1'; exit 1; }
+is_count "$interval_seconds" || { log 'BACKUP_INTERVAL_SECONDS must be a whole number of seconds, at least 1, without leading zeros'; exit 1; }
 if [ -z "${RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID:-}" ] || [ -z "${RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY:-}" ]; then
   log 'the S3 credentials are missing; put RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID and RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY in the offsite env file (BACKUP_S3_ENV_FILE)'
   exit 1

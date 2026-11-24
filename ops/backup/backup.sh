@@ -18,8 +18,7 @@ usage() {
 
 is_count() {
   case "$1" in
-    '' | *[!0-9]*) return 1 ;;
-    *) [ "$1" -ge 1 ] ;;
+    '' | 0* | *[!0-9]*) return 1 ;;
   esac
 }
 
@@ -41,8 +40,8 @@ pg_major="${BACKUP_PG_MAJOR:-16}"
 case "$prefix" in
   '' | *[!A-Za-z0-9_-]*) die "BACKUP_PREFIX may contain only letters, digits, '_' and '-'" ;;
 esac
-is_count "$retention_days" || die 'BACKUP_RETENTION_DAYS must be a whole number of days, at least 1'
-is_count "$interval_seconds" || die 'BACKUP_INTERVAL_SECONDS must be a whole number of seconds, at least 1'
+is_count "$retention_days" || die 'BACKUP_RETENTION_DAYS must be a whole number of days, at least 1, without leading zeros'
+is_count "$interval_seconds" || die 'BACKUP_INTERVAL_SECONDS must be a whole number of seconds, at least 1, without leading zeros'
 
 run_once() {
   if [ ! -r "$passphrase_file" ] || [ ! -s "$passphrase_file" ]; then
@@ -107,10 +106,14 @@ run_once() {
 
   digest="$(sha256sum <"$partial" | cut -d ' ' -f 1)"
   printf '%s  %s\n' "$digest" "$artifact" >"$sidecar_partial"
+  stop_requested=''
+  trap 'stop_requested=1' HUP INT TERM
   mv -- "$sidecar_partial" "${final}.sha256"
   unpaired_sidecar="${final}.sha256"
   mv -- "$partial" "$final"
   unpaired_sidecar=''
+  trap 'exit 1' HUP INT TERM
+  [ -z "$stop_requested" ] || die "stopped after publishing ${artifact}; retention was skipped"
 
   find "$backup_dir" -maxdepth 1 -type f \
     \( -name "${prefix}-*.dump.gpg" -o -name "${prefix}-*.dump.gpg.sha256" \) \

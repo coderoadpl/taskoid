@@ -203,6 +203,26 @@ describe('backup.sh', GPG_TESTS, () => {
     expect(published()).toEqual([]);
   });
 
+  it.each([
+    { step: 'the sidecar rename', target: '*.dump.gpg.sha256' },
+    { step: 'the artifact rename', target: '*.dump.gpg' },
+  ])('keeps the artifact and its checksum paired when a stop signal lands right after $step', ({ target }) => {
+    stub(box.bin, 'mv', [
+      `"${which('mv')}" "$@"`,
+      'for last in "$@"; do :; done',
+      `case "$last" in ${target}) kill -TERM "$PPID" ;; esac`,
+    ].join('\n'));
+    const result = runBackup();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('stopped after publishing');
+    const files = published().filter((file) => !file.startsWith('.'));
+    expect(files).toHaveLength(2);
+    const artifact = join(box.backups, files.find((file) => file.endsWith('.dump.gpg')) ?? '');
+    const [digest] = readFileSync(`${artifact}.sha256`, 'utf8').split(/\s+/);
+    expect(spawnSync('sha256sum', [artifact], { encoding: 'utf8' }).stdout.split(' ')[0]).toBe(digest);
+    expect(published().some((file) => file.endsWith('.partial'))).toBe(false);
+  });
+
   it('keeps errexit on in loop mode: a failed publish step logs a failure, never a success', async () => {
     const stderr = await runLoopUntil(stubFailingMv('all'), (output) => output.includes('backup run failed'));
     expect(stderr).not.toContain('published');
@@ -226,6 +246,17 @@ describe('backup.sh', GPG_TESTS, () => {
 
   it('rejects invalid configuration before touching the database', () => {
     expect(runBackup({ BACKUP_RETENTION_DAYS: '0' }).status).not.toBe(0);
+    for (const interval of ['08', '0600']) {
+      const loop = spawnSync('sh', [backupScript, 'loop'], {
+        encoding: 'utf8',
+        timeout: 10_000,
+        env: { ...baseEnv(), BACKUP_DIR: box.backups, BACKUP_PASSPHRASE_FILE: box.passphraseFile, BACKUP_INTERVAL_SECONDS: interval },
+      });
+      expect(loop.status, interval).toBe(1);
+      expect(loop.stderr).toContain('BACKUP_INTERVAL_SECONDS must be a whole number of seconds, at least 1, without leading zeros');
+    }
+    expect(runBackup({ BACKUP_RETENTION_DAYS: '07' }).stderr).toContain('BACKUP_RETENTION_DAYS must be a whole number of days, at least 1, without leading zeros');
+    expect(published()).toEqual([]);
     expect(runBackup({ BACKUP_PREFIX: '../escape' }).status).not.toBe(0);
     expect(spawnSync('sh', [backupScript, 'sometimes'], { encoding: 'utf8', env: baseEnv() }).status).toBe(2);
     expect(readFileSync(box.log, 'utf8')).toBe('');
@@ -415,7 +446,7 @@ describe('offsite.sh', () => {
   });
 
   it('refuses an interval below one second before copying anything', () => {
-    for (const interval of ['0', 'soon']) {
+    for (const interval of ['0', 'soon', '08', '0600']) {
       const result = runOffsite({ BACKUP_INTERVAL_SECONDS: interval });
       expect(result.status).toBe(1);
       expect(result.stderr).toContain('BACKUP_INTERVAL_SECONDS must be a whole number of seconds, at least 1');
