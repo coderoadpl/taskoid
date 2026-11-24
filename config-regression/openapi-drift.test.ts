@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { serializeOpenApiDocument } from '@taskoid/contract';
+import { openApiDocumentSchema, serializeOpenApiDocument } from '@taskoid/contract';
 
 import pkg from '../package.json' with { type: 'json' };
 import { runProbe } from './probe-process.js';
@@ -28,7 +28,9 @@ describe('OpenAPI drift gate', () => {
       cwd: root, timeout: 20_000, encoding: 'utf8',
     });
     try {
-      writeFileSync(file, before + ' ');
+      const staleDocument = openApiDocumentSchema.parse(JSON.parse(before));
+      staleDocument.info.version = 'stale';
+      writeFileSync(file, `${JSON.stringify(staleDocument, null, 2)}\n`);
       const stale = await run('--check');
       expect(stale.status).not.toBe(0);
       expect(stale.stderr).toContain('run pnpm run openapi:generate');
