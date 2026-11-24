@@ -133,6 +133,7 @@ const SCENARIO: Step[] = [
   { name: 'member-ensure', home: 'owner', argv: ['--json', 'member', 'ensure', 'golden-customer@example.com', '--name', 'Golden Customer'], capture: { customer: 'data.member.id' } },
   { name: 'member-update', home: 'owner', argv: ['--json', 'member', 'update', '{{customer}}', '--tag', 'vip'] },
   { name: 'member-export', home: 'owner', argv: ['--json', 'member', 'export', '{{customer}}'] },
+  { name: 'member-remove--dry-run-unsupported', home: 'owner', argv: ['--json', 'member', 'remove', '{{customer}}', '--dry-run'] },
   { name: 'member-remove', home: 'owner', argv: ['--json', 'member', 'remove', '{{customer}}'] },
   { name: 'staff-list', home: 'owner', argv: ['--json', 'staff', 'list'] },
   { name: 'staff-grant', home: 'owner', argv: ['--json', 'staff', 'grant', MEMBER_EMAIL] },

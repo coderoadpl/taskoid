@@ -106,6 +106,7 @@ interface FakeApi {
   listAudit: Mock<AsyncIn<{ cursor?: string; limit?: number }, { items: { seq: string; action: string; entityId: string }[]; nextCursor: string | null }>>;
   listTasks: Mock<AsyncIn<{ cursor?: string; limit?: number }, TaskPage>>;
   createTask: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  removeMember: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   listTodos: Mock<Async<TodoList>>;
   addTodo: Mock<AsyncIn<{ title: string }, TodoCreate>>;
   listCards: Mock<Async<CardList>>;
@@ -194,6 +195,7 @@ const h = vi.hoisted(
       listAudit: vi.fn<AsyncIn<{ cursor?: string; limit?: number }, { items: { seq: string; action: string; entityId: string }[]; nextCursor: string | null }>>(),
       listTasks: vi.fn<AsyncIn<{ cursor?: string; limit?: number }, TaskPage>>(),
       createTask: vi.fn(),
+      removeMember: vi.fn(),
       listTodos: vi.fn<Async<TodoList>>(),
       addTodo: vi.fn<AsyncIn<{ title: string }, TodoCreate>>(),
       listCards: vi.fn<Async<CardList>>(),
@@ -1714,6 +1716,34 @@ describe('PRD §24.6 global flags', () => {
     expect(h.api.projectDelete).toHaveBeenCalledWith(catalogId, {}, true);
     await run('audit', 'revert', 'aud_01kc000000e008000000000001', '--dry-run');
     expect(h.api.revertAudit).toHaveBeenCalledWith('aud_01kc000000e008000000000001', true);
+  });
+});
+
+describe('--dry-run fails closed on commands without a preview', () => {
+  it.each([
+    ['member remove', ['--json', 'member', 'remove', 'member-1', '--dry-run'], () => h.api.removeMember],
+    ['account change-password', ['--json', '--dry-run', 'account', 'change-password', '--current-password', 'old-pass-1234', '--new-password', 'new-pass-1234'], () => h.auth.changePassword],
+    ['todo add', ['--json', 'todo', 'add', 'Buy', 'milk', '--dry-run'], () => h.api.addTodo],
+  ] as const)('%s --dry-run answers validation (exit 2) and sends nothing', async (path, argv, called) => {
+    h.api.removeMember.mockReset().mockResolvedValue(ok({ memberId: 'member-1', deleted: { members: 1 } }));
+    await run(...argv);
+    expect(called()).not.toHaveBeenCalled();
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: `--dry-run is not supported by "${path}"; nothing was sent` });
+    expect(process.exitCode).toBe(2);
+  });
+
+  it('prints one human error line for a read given --dry-run and calls nothing', async () => {
+    await run('--dry-run', 'health');
+    expect(h.api.health).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledExactlyOnceWith('error(validation): --dry-run is not supported by "health"; nothing was sent');
+    expect(process.exitCode).toBe(2);
+  });
+
+  it('still applies a non-previewable write without --dry-run', async () => {
+    h.api.removeMember.mockReset().mockResolvedValue(ok({ memberId: 'member-1', deleted: { members: 1 } }));
+    await run('--json', 'member', 'remove', 'member-1');
+    expect(h.api.removeMember).toHaveBeenCalledExactlyOnceWith({ id: 'member-1' });
+    expect(process.exitCode).toBe(0);
   });
 });
 

@@ -206,6 +206,27 @@ const cliCtx = (): CliCtx => {
   };
 };
 
+const PREVIEWABLE_COMMANDS = new Set([
+  'workspace update', 'audit revert',
+  'project create', 'project update', 'project archive', 'project unarchive', 'project delete', 'project restore',
+  'status-set create', 'status-set update', 'status-set delete',
+  'section create', 'section update', 'section archive', 'section delete',
+  'task add', 'task update', 'task move', 'task complete', 'task reopen', 'task cancel', 'task delete', 'task restore', 'task bulk',
+  'label create', 'label update', 'label rename', 'label delete', 'label restore',
+]);
+
+const commandPath = (command: Command): string =>
+  command.parent === null || command.parent === program ? command.name() : `${commandPath(command.parent)} ${command.name()}`;
+
+// --dry-run is a root option, so Commander accepts it after any subcommand; a
+// command without a server preview must refuse it rather than apply the write.
+program.hook('preAction', (_root, actionCommand) => {
+  const { dryRun, json } = program.opts<{ dryRun: boolean; json: boolean }>();
+  if (!dryRun || PREVIEWABLE_COMMANDS.has(commandPath(actionCommand))) return;
+  emit(err(validation(`--dry-run is not supported by "${commandPath(actionCommand)}"; nothing was sent`)), json, () => '');
+  throw new CliBail();
+});
+
 const saveActiveProfile = (ctx: CliCtx, patch: Partial<CliProfile>): void => {
   saveConfig(
     updateOriginProfile(ctx.config, ctx.origin, patch, ctx.originSource !== 'repo'),
@@ -1167,3 +1188,7 @@ publicCmd
     );
   });
 
+const leafPaths = (command: Command): string[] =>
+  command.commands.flatMap((child) => child.commands.length === 0 ? [commandPath(child)] : leafPaths(child));
+const unregisteredPreviews = [...PREVIEWABLE_COMMANDS].filter((path) => !leafPaths(program).includes(path));
+if (unregisteredPreviews.length > 0) throw new Error(`taskoid: previewable commands are not registered: ${unregisteredPreviews.join(', ')}`);
