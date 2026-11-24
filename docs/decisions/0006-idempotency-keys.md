@@ -91,16 +91,15 @@ domain RETURNING has %i rows instead of one` covers both missing and extra rows.
 Unknown or repeated write-query parameters are validation errors, never ignored
 preview intent. Registry replay fixtures also exercise dry runs before applying.
 
-## Zadania i etykiety (m1-07)
+## Tasks and labels (m1-07)
 
-Naturalny klucz `externalRefs(source, id)` działa w obrębie workspace bez
-nagłówka Idempotency-Key: istniejące zadanie wraca z HTTP 200, bez drugiego
-zapisu i audytu. Wspólny licznik rewizji workspace zabezpiecza snapshot planu;
-po konflikcie odczyt i plan powstają ponownie. Licznik projektu, nowe zadanie,
-indeks zewnętrznych odwołań, audyt i receipt zapisują się w jednym CTE.
-Podgląd nie rezerwuje ref ani klucza idempotencji.
+The natural key `externalRefs(source, id)` works within a workspace without the
+Idempotency-Key header: an existing task returns HTTP 200 without a second write
+or audit event. The shared workspace revision counter guards the plan snapshot;
+a conflict triggers a fresh read and plan. The project counter, new task,
+external ref index, audit event, and receipt are written in a single CTE. A
+preview reserves neither a ref nor an idempotency key.
 
-Dowód: `tasks-labels.integration.test.ts` sprawdza dwanaście równoległych
-utworzeń (kolejne, różne refy) oraz dwanaście równoległych upsertów
-(jedno zadanie i jedno zdarzenie). Korpus wszystkich zapisów API obejmuje
-również tworzenie, zmianę i usunięcie etykiety.
+`tasks-labels.integration.test.ts` checks twelve concurrent creates (distinct,
+consecutive refs) and twelve concurrent upserts (one task and one event). The API
+write corpus also covers creating, updating, and deleting labels.

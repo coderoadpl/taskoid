@@ -27,5 +27,5 @@ this index.
 | D13 | [0013 RFC 9457 problem details](0013-rfc-9457-problem-details.md) | `{ok:false,error}` envelope | M1 |
 | D14 | [0014 Better Auth + oidc-provider + Taskoid PATs](0014-oauth-authorization-server-and-pats.md) | Better Auth is the only auth component | M4 |
 | D15 | [0015 ETag and If-Match optimistic concurrency](0015-etag-if-match-concurrency.md) | no ETag on JSON; no-store and no 304 stay | M1 (US-017) |
-| D16 | [0016 Osobisty workspace przy rejestracji](0016-personal-workspace-provisioning.md) | jawne tworzenie tenanta; tekstowy identyfikator; brak automatycznego Inboxa i aktora | M1 (US-007) |
-| D17 | [0017 CLI jako bundle esbuild i pojedyncza binarka Node SEA](0017-cli-bundle-and-single-file-binary.md) | CLI ze źródeł przez `tsx`; smoke prowadzi CLI ze źródeł | M1 (US-021) |
+| D16 | [0016 Personal workspace at sign-up](0016-personal-workspace-provisioning.md) | explicit tenant creation; text id; no automatic Inbox or actor | M1 (US-007) |
+| D17 | [0017 esbuild CLI bundle and single-file Node SEA binary](0017-cli-bundle-and-single-file-binary.md) | CLI from source through `tsx`; smoke runs the CLI from source | M1 (US-021) |

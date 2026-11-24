@@ -53,7 +53,8 @@ value object drops diacritic letters instead of transliterating them.
 | M2 (US-024) | A catalog parity test (every key in both locales, with the same placeholders); a lint ban on literal JSX text in `web/src/features` and `web/src/components`, with a config-regression probe. |
 | M2 (US-025) | The PL/EN quick-add corpus runs in `check`. |
 
-M1 (US-007) jest egzekwowane przez `packages/domain/src/workspace.test.ts`:
-`Zażółć gęślą jaźń slugs to zazolc-gesla-jazn`. Normalizacja rozkłada znaki
-Unicode i jawnie transliteruje `ł`; testy dotychczasowych slugów pozostają aktywne.
-Domyślne ustawienia workspace opisuje [ADR-0016](0016-personal-workspace-provisioning.md).
+`packages/domain/src/workspace.test.ts` enforces M1 (US-007) with
+`Zażółć gęślą jaźń slugs to zazolc-gesla-jazn`. Normalization decomposes
+Unicode characters and explicitly transliterates `ł`; existing slug tests still
+run. [ADR-0016](0016-personal-workspace-provisioning.md) describes the workspace
+defaults.

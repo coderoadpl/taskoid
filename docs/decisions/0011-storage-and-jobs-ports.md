@@ -61,43 +61,44 @@ hosted on Fly with R2 storage under Q3 ★A, so the self-host path is the main p
 | M3 (US-042) | `StoragePort` lands; `smtp-sdk-only-in-adapters-email` narrows to the SES package while a new storage rule confines the S3 SDK to `server/adapters/storage`, both with probes; a fake-adapter test asserts the workspace prefix and rejects `..` and absolute keys. |
 | M4–M5 | Webhook delivery (US-052) and reminders and recurrence (US-061) run on `JobsPort`, with integration tests on the worker. |
 
-## JobsPort w M1 (m1-09)
+## JobsPort in M1 (m1-09)
 
-Kolejka to tabela `jobs` (migracja 0019) bez nowej zależności: worker pobiera
-zadania pojedynczo przez `FOR UPDATE SKIP LOCKED` ze stałą, hojną dzierżawą
-(15 min) i bierze kolejne dopiero po zakończeniu poprzedniego. Dostarczenie jest
-co najmniej raz: gdy dzierżawa wygaśnie (awaria, zerwane połączenie albo handler
-dłuższy niż dzierżawa), inny worker uruchamia zadanie ponownie, nawet jeśli
-pierwszy jeszcze działa, dlatego **każdy handler musi być idempotentny**. Oba
-obecne zadania są idempotentne z założenia, bo usuwają wiersze starsze od progu,
-więc podwójne równoległe uruchomienie niczego nie psuje; nie ma przedłużania
-dzierżawy ani strzeżenia skutków numerem próby. Ukończenie i porażka wymagają
-numeru próby z dzierżawy, więc spóźniony worker nie zmieni stanu zadania
-przejętego przez innego. Nieudane zadanie wraca z wykładniczym odstępem (30 s,
-60 s, … do 1 h), a po `max_attempts` (domyślnie 5) zostaje oznaczone jako `dead`.
-Purge kosza blokuje wiersze swoich tenantów i podbija `catalog_version` w tej
-samej instrukcji, więc przywracanie zaplanowane przed purge ponawia się zamiast
-wstawić z powrotem usunięty wiersz; sama instrukcja nie dotyka tabeli `jobs`,
-więc żadna aktualizacja zadania nie czeka za tą blokadą. `dedupe_key`
-(`<nazwa>:<data>`) skleja codzienne uruchomienia. Proces wybiera rolę przez
-`ROLE=web|worker|all` (domyślnie `all`). Pierwsze zadania: `trash.purge`
-(kosz starszy niż 30 dni) i `idempotency.purge` (`purge_idempotency_records()`
-z ADR-0006); oba planują się codziennie o 00:05 UTC, a usunięcie zadania
-dopisuje w tej samej instrukcji purge na dzień, w którym minie 30 dni.
-Zadanie dopisuje następcę na kolejny dzień przed uruchomieniem, więc martwe
-zadanie nie przerywa łańcucha, a worker co 6 godzin, przed pobraniem zadań,
-czyści kolejkę i ponownie planuje oba zadania. Planowanie
-(`ON CONFLICT DO NOTHING` na `dedupe_key`) czeka najwyżej na jedną równoległą
-instrukcję wstawiającą ten sam klucz, czyszczenie pomija zablokowane wiersze
-(`SKIP LOCKED`), a nieudane planowanie powtarza się w następnym obiegu pętli,
-więc nie wstrzymuje zadań czekających w kolejce. Wykonane i martwe zadania są
-usuwane po 30 dniach. Demo na Vercelu (ADR-0012) nie uruchamia workera.
+The queue uses the `jobs` table (migration 0019) and adds no dependency. A worker
+claims one job at a time with `FOR UPDATE SKIP LOCKED` and a fixed 15-minute
+lease. It waits for that job to finish before claiming another. Delivery is
+at least once: if a lease expires because of a crash, a lost connection, or a
+handler that outlasts the lease, another worker runs the job even if the first
+worker is still running it. **Every handler must be idempotent.** Both current
+jobs are idempotent by design because they only remove rows older than a cutoff,
+so running the same job twice concurrently is harmless. Workers neither renew
+leases nor fence side effects by attempt number. Completion and failure require
+the lease's attempt number, so a late worker cannot change the state once
+another worker has reclaimed the job. A failed job retries with exponential
+backoff (30 s, 60 s, … up to 1 h) and is marked `dead` after `max_attempts`
+(default 5).
 
-Decyzja podjęta za Ciebie: zadania są dostarczane co najmniej raz, a handlery
-muszą być idempotentne, zamiast przedłużania dzierżawy i strzeżenia skutków
-numerem próby. Cofnięcie: „cofnij uproszczenie workera do at-least-once”.
+Trash purge locks the affected tenant rows and increments `catalog_version`
+in the same statement, so a restore planned before the purge retries rather
+than reinserting a purged row. The statement does not touch `jobs`, so no job
+update waits on that lock. A `dedupe_key` (`<nazwa>:<data>`, meaning name and
+date) coalesces daily runs. The process chooses its role through
+`ROLE=web|worker|all` (default `all`). The first jobs are `trash.purge` (trash
+older than 30 days) and `idempotency.purge` (`purge_idempotency_records()` from
+ADR-0006). Both are scheduled daily at 00:05 UTC. Deleting a task also schedules
+purge in the same statement for the day the 30-day period ends.
 
-Decyzja podjęta za Ciebie: własny outbox zamiast pg-boss — brak nowej
-zależności i jej okresu karencji, a reguła depcruise i tak zamyka bibliotekę
-w adapterze, gdyby trzeba było ją dodać. Cofnięcie: „cofnij własną kolejkę zamiast pg-boss”.
+Each job schedules its successor for the next day before running, so a dead job
+does not break the chain. Every six hours, before claiming jobs, the worker
+cleans the queue and reschedules both jobs. Scheduling (`ON CONFLICT DO NOTHING`
+on `dedupe_key`) waits on at most one concurrent insert of the same key. Cleanup
+skips locked rows (`SKIP LOCKED`), and a scheduling failure is retried on the
+next loop iteration, so queued jobs are not held up. Completed and dead jobs
+are removed after 30 days. The Vercel demo (ADR-0012) does not run a worker.
 
+### Decisions
+
+- Use at-least-once delivery with idempotent handlers instead of lease renewal
+  and attempt-number fencing for side effects.
+- Use a built-in outbox instead of pg-boss to avoid a new dependency and its
+  release cooldown. If a queue library is needed later, the depcruise rule
+  confines it to the adapter.

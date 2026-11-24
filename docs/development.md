@@ -281,29 +281,31 @@ cursors remain opaque and repositories continue to use UUIDs.
 
 ## Workspace M1 (US-007)
 
-`taskoid me --json` zwraca bieżący workspace, aktora i Inbox.
-`taskoid workspace show --json` odczytuje ustawienia, a
+`taskoid me --json` returns the current workspace, actor, and Inbox.
+`taskoid workspace show --json` reads the settings, and
 `taskoid workspace update --locale pl --timezone Europe/Warsaw --week-start 1 --json`
-zapisuje je przez wspólny pipeline. Workspace wybiera dotychczasowy profil CLI
-lub `--tenant <slug>`. Pole `user.id` jest publicznym `usr_…` tylko dla UUID;
-pozostałe identyfikatory dostawcy pozostają nieprzezroczystymi stringami.
-Nowe endpointy to `GET /api/v1/me` i `GET/PATCH /api/v1/workspaces/current`.
-Migracja i seed zachowują istniejące klucze tenantów oraz uzupełniają Inboxy
-i aktorów; nie usuwają danych. Szczegóły: [ADR-0016](decisions/0016-personal-workspace-provisioning.md).
+writes them through the shared pipeline. The existing CLI profile or
+`--tenant <slug>` selects the workspace. `user.id` uses the public `usr_…`
+format only for UUIDs; other provider ids remain opaque strings. The new
+endpoints are `GET /api/v1/me` and `GET/PATCH /api/v1/workspaces/current`.
+The migration and seed preserve existing tenant keys, fill in missing Inboxes
+and actors, and do not delete data. See [ADR-0016](decisions/0016-personal-workspace-provisioning.md).
 
-## Kosz, revert, bulk i zadania w tle (m1-09)
+## Trash, revert, bulk, and background jobs (m1-09)
 
-- `taskoid task delete <id|ref>` przenosi zadanie i jego żywe podzadania do kosza
-  w jednym zapisie (po jednym zdarzeniu audytu na zadanie); `taskoid task restore
-  <id|ref>` przywraca dokładnie tę grupę. `taskoid trash list [--type task|project|label] [--all]`
-  pokazuje kosz z `deletedAt` i aktorem usunięcia. Projekty i etykiety mają
-  `project restore` i `label restore`.
-- `taskoid audit revert <aud_…>` przywraca wartości `before` zdarzenia (do 7 dni,
-  tylko gdy encja nie zmieniła się od tego zdarzenia; inaczej 409 `stale_revert`;
-  zdarzenie z bulka, które przeniosło zadanie do innego projektu i je usunęło, daje 409 `revert_unsupported`).
-- `taskoid task bulk --file ops.json [--partial] [--dry-run]` wysyła do 50 operacji
-  (`create|update|complete|cancel|reopen|delete|restore`); domyślnie wszystkie albo żadna.
-- Proces wybiera rolę przez `ROLE=web|worker|all` (domyślnie `all`): `web` obsługuje
-  HTTP, `worker` tylko kolejkę zadań (codzienne czyszczenie kosza po 30 dniach
-  i rekordów idempotencji), `all` jedno i drugie. Kolejka to tabela `jobs` w Postgres
-  ([ADR-0011](decisions/0011-storage-and-jobs-ports.md)).
+- `taskoid task delete <id|ref>` moves a task and its live subtasks to the trash
+  in one write, with one audit event per task. `taskoid task restore
+  <id|ref>` restores exactly that group. `taskoid trash list [--type task|project|label] [--all]`
+  lists trashed items with `deletedAt` and the actor who deleted them. Projects
+  and labels use `project restore` and `label restore`.
+- `taskoid audit revert <aud_…>` restores the event's `before` values within
+  seven days, provided the entity has not changed since the event. If it has,
+  the request returns 409 `stale_revert`. A bulk event that both moves a task to
+  another project and deletes it returns 409 `revert_unsupported` on revert.
+- `taskoid task bulk --file ops.json [--partial] [--dry-run]` sends up to 50
+  operations (`create|update|complete|cancel|reopen|delete|restore`), all or none
+  by default.
+- Select the process role with `ROLE=web|worker|all` (default `all`). `web`
+  serves HTTP; `worker` runs only the job queue (daily purges of trash older
+  than 30 days and idempotency records); `all` does both. The queue is the
+  Postgres `jobs` table ([ADR-0011](decisions/0011-storage-and-jobs-ports.md)).
