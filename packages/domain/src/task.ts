@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { catalogLengthSchema, catalogNameSchema, catalogTextSchema } from './catalog-validation.js';
+import { catalogLengthSchema, catalogTextSchema } from './catalog-validation.js';
 import { statusCategorySchema } from './status.js';
 import { rankSchema } from './rank.js';
 
@@ -10,7 +10,7 @@ export const dateSpecSchema = z.discriminatedUnion('kind', [z.object(dateFields)
 const dateSpecOutputSchema = z.discriminatedUnion('kind', [z.object(dateFields), z.object(instantFields)]);
 const externalRefSchema = z.object({ source: catalogTextSchema.min(1).max(100), id: catalogTextSchema.min(1).max(500), url: catalogTextSchema.pipe(z.url()).optional() }).strict();
 export const newTaskSchema = z.object({
-  title: catalogNameSchema(500),
+  title: catalogTextSchema.trim().min(1).max(500),
   description: catalogTextSchema.refine((s) => new TextEncoder().encode(s).length <= 32768, 'Description exceeds 32 KiB').default(''),
   projectId: z.uuid().optional(), statusId: z.uuid().optional(), sectionId: z.uuid().nullable().default(null),
   priority: z.number().int().min(1).max(4).default(4), labelIds: z.array(z.uuid()).max(100).refine((ids) => new Set(ids).size === ids.length, 'Duplicate labels').default([]),

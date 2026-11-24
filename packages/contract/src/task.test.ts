@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { decodePublicId, type Task } from '@taskoid/domain';
 
-import { taskCreateInputSchema, taskListItemSchema, taskIdInputSchema, taskToWire, taskWireSchema } from './task.js';
+import { taskCreateInputSchema, taskListItem, taskListItemSchema, taskIdInputSchema, taskToWire, taskWireSchema } from './task.js';
 
 const task: Task = taskFixture({
   id: '018f1234-5678-7000-8000-000000000001', tenantId: 't1', title: 'Task',
@@ -45,8 +45,17 @@ it.each(['due', 'deadline', 'start', 'externalRefs'])('rejects new nested %s inp
 it.each(['\u0000', '\ud800'])('rejects PostgreSQL-incompatible URL text %j', (text) => {
   expect(taskCreateInputSchema.safeParse({ title: 'Task', externalRefs: [{ source: 'import', id: 'one', url: 'https://example.test/' + text }] }).success).toBe(false);
 });
-it.each([['title', 500], ['blockedReason', 280]])('counts %s by Unicode code point', (field, limit) => {
-  if (typeof limit !== 'number') throw new Error('Invalid test limit');
-  expect(taskCreateInputSchema.safeParse({ title: 'Task', [field]: field === 'title' ? '  ' + '😀'.repeat(limit) + '  ' : '😀'.repeat(limit) }).success).toBe(true);
-  expect(taskCreateInputSchema.safeParse({ title: 'Task', [field]: '😀'.repeat(limit + 1) }).success).toBe(false);
+it('counts blockedReason by Unicode code point', () => {
+  expect(taskCreateInputSchema.safeParse({ title: 'Task', blockedReason: '😀'.repeat(280) }).success).toBe(true);
+  expect(taskCreateInputSchema.safeParse({ title: 'Task', blockedReason: '😀'.repeat(281) }).success).toBe(false);
+});
+
+it.each(['x'.repeat(500), '😀'.repeat(250), '😀'.repeat(249) + 'ab'])('keeps accepted title boundaries readable by the frozen v1 SDK: %#', (title) => {
+  const input = taskCreateInputSchema.parse({ title: '  ' + title + '  ' });
+  const value = taskFixture({ ...task, title: input.title });
+  expect(frozenV1Task.parse(taskToWire(value)).title).toBe(title);
+  expect(z.array(frozenV1Task).parse([taskListItem(value)])[0]?.title).toBe(title);
+});
+it.each(['😀'.repeat(251), '😀'.repeat(250) + 'a', 'x'.repeat(501)])('rejects titles exceeding the frozen v1 UTF-16 bound: %#', (title) => {
+  expect(taskCreateInputSchema.safeParse({ title }).success).toBe(false);
 });
