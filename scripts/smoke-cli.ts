@@ -453,13 +453,9 @@ export const driveCli = async (target: SmokeTarget, homes: string[]): Promise<vo
 
   const me = currentMeSchema.parse(expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'me'], authedHome), 'me'));
   assert(me.workspace.id.startsWith('wsp_') && me.actor.id.startsWith('act_') && me.inboxProjectId.startsWith('prj_'), 'me must expose workspace, actor and Inbox public ids');
-  const settingsBefore = auditPageSchema.parse(expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'audit', 'list', '--all'], authedHome), 'audit before workspace update'));
-  const updatedWorkspace = workspaceWireSchema.parse(expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'workspace', 'update', '--locale', 'pl'], authedHome), 'workspace update'));
-  const shownWorkspace = workspaceWireSchema.parse(expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'workspace', 'show'], authedHome), 'workspace show'));
-  assert(updatedWorkspace.locale === 'pl' && shownWorkspace.locale === 'pl', 'workspace locale must round-trip');
-  const settingsAfter = auditPageSchema.parse(expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'audit', 'list', '--all'], authedHome), 'audit after workspace update'));
-  const settingsEvents = settingsAfter.items.filter((event) => !settingsBefore.items.some((before) => before.id === event.id));
-  assert(settingsEvents.length === 1 && settingsEvents[0]?.action === 'workspace.update' && settingsEvents[0].actorId !== null, 'workspace update must write exactly one attributed audit event');
+  await probeWorkspaceSettings(me, async (args) => expectOk(
+    await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, ...args], authedHome), 'workspace settings probe',
+  ));
 
   const tasksBefore = await listTasks('task list (before)', '--all');
   const taskTitle = 'smoke task ' + randomUUID();
@@ -1038,4 +1034,26 @@ export const driveCli = async (target: SmokeTarget, homes: string[]): Promise<vo
     EXIT_CODE_BY_ERROR_CODE.unauthorized,
     'unauthorized',
   );
+};
+
+export const probeWorkspaceSettings = async (
+  me: z.infer<typeof currentMeSchema>, command: (args: string[]) => Promise<unknown>, key: string = randomUUID(),
+): Promise<void> => {
+  const before = workspaceWireSchema.parse(await command(['workspace', 'show']));
+  const locale = before.locale === 'pl' ? 'en' : 'pl';
+  try {
+    const updated = workspaceWireSchema.parse(await command(['--idempotency-key', key, 'workspace', 'update', '--locale', locale]));
+    const shown = workspaceWireSchema.parse(await command(['workspace', 'show']));
+    assert(updated.locale === locale && shown.locale === locale, 'workspace locale must change and round-trip');
+    const audit = auditPageSchema.parse(await command(['audit', 'list', '--all']));
+    const events = audit.items.filter((event) => event.idempotencyKey === key);
+    const event = events[0];
+    assert(events.length === 1 && event?.action === 'workspace.update' && event.entityId === me.workspace.id
+      && event.actorId === me.actor.id && event.changes.length === 1 && event.changes[0]?.field === 'locale'
+      && event.changes[0].before === before.locale && event.changes[0].after === locale,
+    'workspace update must write exactly one matching attributed audit event');
+  } finally {
+    const restored = workspaceWireSchema.parse(await command(['--idempotency-key', randomUUID(), 'workspace', 'update', '--locale', before.locale]));
+    assert(restored.locale === before.locale, 'workspace locale must be restored');
+  }
 };
