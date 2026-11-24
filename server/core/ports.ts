@@ -100,7 +100,7 @@ export interface TenantRepository {
     tenant: { id: string; slug: string; name: string; createdAt: string };
     ownerGrant: { id: string; userId: string; displayName?: string };
     plan: PlannedProvision;
-  }): Promise<Tenant>;
+  }): Promise<Result<Tenant, AppError>>;
   /** Offboarding: deletes the tenant row; every tenant-owned aggregate cascades. */
   deleteTenant(tenantId: string): Promise<void>;
 }

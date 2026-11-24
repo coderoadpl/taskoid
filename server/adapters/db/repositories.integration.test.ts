@@ -241,7 +241,7 @@ describe('TenantRepository', () => {
       tenant: fresh,
       ownerGrant: { id: 'itest-grant-c', userId: 'itest-staff-c' },
     }));
-    expect(created).toEqual({ id: fresh.id, slug: fresh.slug, name: fresh.name });
+    expect(created).toEqual({ ok: true, value: { id: fresh.id, slug: fresh.slug, name: fresh.name } });
 
     expect(await tenantRepo().findById(fresh.id)).toMatchObject({
       id: fresh.id,

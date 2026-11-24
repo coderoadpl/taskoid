@@ -1,7 +1,7 @@
 import { fakeWorkspaces } from '../testing/workspaces.js';
 import { describe, expect, it } from 'vitest';
 
-import { appError, err, type Member, type Membership, type Tenant, type TenantDomain } from '@taskoid/domain';
+import { appError, err, ok, type Member, type Membership, type Tenant, type TenantDomain } from '@taskoid/domain';
 
 import type { MemberRepository, TenantAccessReader, TenantDomainRepository, TenantRepository } from '../ports.js';
 import { resolveIdentity } from './resolve-identity.js';
@@ -68,7 +68,7 @@ const fakeMembers = (rows: Member[]): MemberRepository => ({
 const fakeTenants = (tenantList: Tenant[]): TenantRepository => ({
   findById: async (tenantId) => tenantList.find((tenant) => tenant.id === tenantId) ?? null,
   findBySlug: async (slug) => tenantList.find((tenant) => tenant.slug === slug) ?? null,
-  createTenantWithOwner: async (input) => ({
+  createTenantWithOwner: async (input) => ok({
     id: input.tenant.id,
     slug: input.tenant.slug,
     name: input.tenant.name,

@@ -46,6 +46,10 @@ Amends: [foundation architecture — Identity and multi-tenancy](../foundation/a
    Zarządzana subdomena nie trafia do listy domen własnych; endpointy usuwania
    i weryfikacji domen odrzucają jej modyfikację. Właściciel nie może w ten
    sposób odłączyć workspace'a od wydawania certyfikatów.
+   Zajęty host (także niezweryfikowana domena własna starszej instancji) lub
+   równoległa kolizja sluga kończy jawne tworzenie workspace'a błędem `409 conflict`,
+   nie `500`. Adapter rozpoznaje wyłącznie odpowiednie ograniczenia unikalności;
+   cała transakcja jest wycofana, a istniejąca domena pozostaje bez zmian.
 5. Każdy workspace tworzony przez aplikację otrzymuje Inbox (`INB`). Indeks
    częściowy wyklucza drugi żywy Inbox; CHECK i trigger zabraniają archiwizacji,
    usunięcia, odłączenia i przeniesienia istniejącego Inboxa. Usunięcie całego
@@ -97,6 +101,10 @@ Amends: [foundation architecture — Identity and multi-tenancy](../foundation/a
 - Odroczone uzupełnienie Inboxa dla starych INSERT-ów i limit nazw w punktach
   kodowych Unicode. Cofnięcie: „cofnij zgodność starego bootstrapu”.
 
+- Konflikt zarządzanego hosta zwraca `409` bez przejmowania cudzej domeny
+  ani automatycznej zmiany jawnie wybranego sluga. Cofnięcie: „cofnij obsługę
+  konfliktu domeny workspace”.
+
 Żadna nowa odpowiedź z §23 PRD nie jest konieczna dla tej historii. Statusy
 projektów, CRUD projektów, tokeny agentów i nowy interfejs web pozostają poza
 US-007. Bootstrap aktora i Inboxa nie tworzy scaffoldowanych stron ani CRUD;
@@ -121,4 +129,8 @@ wejściem do pełnego zasobu projektów pozostaje scaffolder w m1-06.
 | Oczekujące członkostwo | `pending membership binds with one audited actor, but never during dryRun` |
 | Caddy i Host | `only registered managed subdomains pass Caddy ask and resolve me by Host` |
 | Unicode przed migracją | `a Unicode-named pre-migration staff user can read me after migration` |
+| Granty zapisane przez starszą instancję | `legacy %s access repairs exactly one audited actor through concurrent GET /me, never dryRun` |
+| Powtórne nadanie starego grantu | `re-granting legacy staff repairs the missing actor without changing the grant` |
+| Kolizja zarządzanej domeny | `a legacy custom managed-host reservation returns 409 without partial provisioning (verified: %s)` |
+| Równoległa kolizja sluga | `concurrent workspace creation for one slug returns a conflict instead of an internal error` |
 | Seed ograniczony do demo | `repeated seed never backfills non-demo tenants or grants` |

@@ -1,7 +1,6 @@
 import {
   appError,
   err,
-  ok,
   slugSchema,
   validation,
   type AppError,
@@ -50,9 +49,7 @@ export const createTenant = async (
   };
   const plan = planWorkspaceProvision({ id: ctx.identity.userId, name: ctx.identity.name, email: ctx.identity.email }, deps, inputRows,
     caller ?? { requestId: deps.ids.nextId(), sessionId: null, source: 'api', host: null });
-  const tenant = await deps.tenants.createTenantWithOwner({ ...inputRows, plan });
-
-  return ok(tenant);
+  return deps.tenants.createTenantWithOwner({ ...inputRows, plan });
 };
 
 const errValidation = (message: string): Result<Tenant, AppError> => err(validation(message));

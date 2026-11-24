@@ -1,7 +1,8 @@
 import { applyWorkspaceProvision } from './workspace-repository.js';
 import { and, asc, eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
 
-import { memberSchema, staffRoleSchema, type Membership, type StaffRole } from '@taskoid/domain';
+import { appError, err, ok, memberSchema, staffRoleSchema, type Membership, type StaffRole } from '@taskoid/domain';
 import type {
   HealthPort,
   TenantAccessReader,
@@ -80,6 +81,11 @@ export const createTenantDomainRepository = (db: Db): TenantDomainRepository => 
   },
 });
 
+const workspaceNameConflictSchema = z.object({
+  code: z.literal('23505'),
+  constraint: z.enum(['tenant_domains_domain_uidx', 'tenants_slug_unique', 'tenants_slug_uidx']),
+});
+
 export const createTenantRepository = (db: Db): TenantRepository => ({
   findById: async (tenantId) => {
     const rows = await db.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1);
@@ -94,9 +100,14 @@ export const createTenantRepository = (db: Db): TenantRepository => ({
   // node-postgres and neon-http (no multi-statement transaction needed). A tenant
   // therefore never exists without an owner, even under a mid-operation failure.
   createTenantWithOwner: async (input) => {
-    const applied = await applyWorkspaceProvision(db, input.plan);
-    if (!applied.ok) throw new Error(applied.error.message);
-    return { id: input.tenant.id, slug: input.tenant.slug, name: input.tenant.name };
+    try {
+      const applied = await applyWorkspaceProvision(db, input.plan);
+      return applied.ok ? ok({ id: input.tenant.id, slug: input.tenant.slug, name: input.tenant.name }) : applied;
+    } catch (error) {
+      const conflict = workspaceNameConflictSchema.safeParse(error instanceof Error && error.cause ? error.cause : error);
+      if (conflict.success) return err(appError('conflict', 'Workspace slug or managed domain is already in use'));
+      throw error;
+    }
   },
   // Tenant-scoped delete; admins/members/todos/cards/domains cascade via their
   // ON DELETE CASCADE tenant FKs, so no explicit child deletes are needed.

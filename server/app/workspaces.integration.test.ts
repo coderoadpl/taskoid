@@ -445,6 +445,47 @@ describe('US-007 personal workspace', () => {
     }
   });
 
+  it.each([false, true])('a legacy custom managed-host reservation returns 409 without partial provisioning (verified: %s)', async (verified) => {
+    const owner = await setup();
+    const other = await setup();
+    await pool.query('UPDATE "user" SET email_verified=true WHERE id=$1', [owner.account.user.id]);
+    await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES($1,$2,$3,'admin')", [randomUUID(), other.workspace.tenantId, owner.account.user.id]);
+    const slug = 'reserved-' + randomUUID();
+    const domain = slug + '.localhost';
+    await pool.query("INSERT INTO tenant_domains(id,tenant_id,domain,kind,verified) VALUES($1,$2,$3,'custom',$4)", [randomUUID(), other.workspace.tenantId, domain, verified]);
+    const before = await provisioningSnapshot();
+    const response = await app.request('/api/tenants', { method: 'POST', headers: owner.headers, body: JSON.stringify({ slug, name: 'Reserved' }) });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: 'conflict' });
+    expect(await provisioningSnapshot()).toEqual(before);
+    expect(await deps.tenants.findBySlug(slug)).toBeNull();
+    expect(await deps.tenantDomains.findAnyByDomain(domain)).toMatchObject({ tenantId: other.workspace.tenantId, kind: 'custom', verified });
+  });
+
+  it('concurrent workspace creation for one slug returns a conflict instead of an internal error', async () => {
+    const owner = await setup();
+    await pool.query('UPDATE "user" SET email_verified=true WHERE id=$1', [owner.account.user.id]);
+    const openApp = buildApp({ ...deps, tenantCreationMode: 'open' });
+    const slug = 'race-' + randomUUID();
+    const original = deps.tenants.findBySlug;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let reads = 0;
+    deps.tenants.findBySlug = async (candidate) => {
+      const result = await original(candidate);
+      if (candidate === slug) { if (++reads === 2) release(); await gate; }
+      return result;
+    };
+    try {
+      const send = () => openApp.request('/api/tenants', { method: 'POST', headers: owner.headers, body: JSON.stringify({ slug, name: 'Race' }) });
+      const responses = await Promise.all([send(), send()]);
+      expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+      const workspace = await original(slug);
+      if (!workspace) throw new Error('Workspace not created');
+      expect(await counts(workspace.id)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 3 }]);
+    } finally { deps.tenants.findBySlug = original; }
+  });
+
   it('additional workspace creation preserves policy and atomically provisions Inbox and owner actor', async () => {
     const { account } = await setup();
     const plan = planWorkspaceProvision(account.user, deps, {
@@ -455,10 +496,10 @@ describe('US-007 personal workspace', () => {
       tenant: { id: 'additional', slug: 'additional', name: 'Additional', createdAt: new Date().toISOString() },
       ownerGrant: { id: 'additional-owner', userId: account.user.id }, plan,
     });
-    expect(created.id).toBe('additional');
-    expect(await counts(created.id)).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 3 }]);
-    await deps.tenants.deleteTenant(created.id);
-    expect(await counts(created.id)).toEqual([{ workspaces: 0, owners: 0, inboxes: 0, actors: 0, audit: 0 }]);
+    expect(created).toMatchObject({ ok: true, value: { id: 'additional' } });
+    expect(await counts('additional')).toEqual([{ workspaces: 1, owners: 1, inboxes: 1, actors: 1, audit: 3 }]);
+    await deps.tenants.deleteTenant('additional');
+    expect(await counts('additional')).toEqual([{ workspaces: 0, owners: 0, inboxes: 0, actors: 0, audit: 0 }]);
   });
 
   it('Inbox uniqueness and workspace public identity are enforced in Postgres', async () => {
