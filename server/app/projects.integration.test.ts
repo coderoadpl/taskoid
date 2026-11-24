@@ -199,9 +199,11 @@ it('status and section deletes remove rows atomically while archives retain rows
     expect(archived.status).toBe(200);
     const previous = envelopeSchema(z.union([statusWireSchema, sectionWireSchema])).parse(await archived.json());
     if (!previous.ok) throw new Error('Missing archived entity');
-    const persisted = collection === 'statuses' ? await pool.query('SELECT archived_at FROM statuses WHERE id=$1', [decodePublicId(prefix, id)]) : await pool.query('SELECT archived_at FROM sections WHERE id=$1', [decodePublicId(prefix, id)]);
+    const persisted = collection === 'statuses' ? await pool.query('SELECT archived_at, created_at, updated_at, version FROM statuses WHERE id=$1', [decodePublicId(prefix, id)]) : await pool.query('SELECT archived_at, created_at, updated_at, version FROM sections WHERE id=$1', [decodePublicId(prefix, id)]);
     expect(persisted.rows).toHaveLength(1);
-    expect(persisted.rows[0]?.archived_at).not.toBeNull();
+    const stored = z.object({ archived_at: z.date(), created_at: z.date(), updated_at: z.date(), version: z.number().int() }).parse(persisted.rows[0]);
+    expect(stored.version).toBeGreaterThan(1);
+    const expectedBefore = { ...previous.data, deletedAt: null, createdAt: stored.created_at.toISOString(), updatedAt: stored.updated_at.toISOString(), version: stored.version };
     const key = randomUUID();
     expect((await request(path + '?dryRun=true', 'DELETE', {}, key)).status).toBe(200);
     expect((await request(path)).status).toBe(200);
@@ -215,9 +217,9 @@ it('status and section deletes remove rows atomically while archives retain rows
     const events = z.array(z.object({ action: z.string(), changes: z.array(fieldChangeSchema) })).parse((await pool.query('SELECT action, changes FROM audit_events WHERE tenant_id=$1 AND idempotency_key=$2', [tenantId, key])).rows);
     expect(events).toEqual([{
       action: `${collection === 'statuses' ? 'status' : 'section'}.delete`,
-      changes: expect.arrayContaining(Object.entries({ ...previous.data, deletedAt: null }).map(([field, before]) => ({ field, before, after: null }))),
+      changes: expect.arrayContaining(Object.entries(expectedBefore).map(([field, before]) => ({ field, before, after: null }))),
     }]);
-    expect(Object.fromEntries(events[0]?.changes.map(({ field, before }) => [field, before]) ?? [])).toEqual({ ...previous.data, deletedAt: null });
+    expect(Object.fromEntries(events[0]?.changes.map(({ field, before }) => [field, before]) ?? [])).toEqual(expectedBefore);
   }
 });
 
@@ -246,6 +248,8 @@ it('deleting a backfilled Review preserves its complete state without an earlier
   if (!list.ok) throw new Error('Missing legacy statuses');
   const review = list.data.items.find((s) => s.name === 'Review');
   if (!review) throw new Error('Missing legacy Review');
+  const persisted = await pool.query('SELECT created_at, updated_at, version FROM statuses WHERE id=$1', [decodePublicId('sts', review.id)]);
+  const stored = z.object({ created_at: z.date(), updated_at: z.date(), version: z.number().int() }).parse(persisted.rows[0]);
   expect((await pool.query('SELECT id FROM audit_events WHERE tenant_id=$1 AND entity_id=$2', ['catalog-legacy', review.id])).rows).toEqual([]);
   const deleted = await app.request('/api/v1/statuses/' + review.id, { method: 'DELETE', headers: legacyHeaders, body: '{}' });
   expect(deleted.status).toBe(200);
@@ -254,7 +258,9 @@ it('deleting a backfilled Review preserves its complete state without an earlier
   expect(events).toHaveLength(1);
   expect(events[0]?.action).toBe('status.delete');
   expect(events[0]?.changes.every(({ after }) => after === null)).toBe(true);
-  expect(Object.fromEntries(events[0]?.changes.map(({ field, before }) => [field, before]) ?? [])).toEqual({ ...review, deletedAt: null });
+  expect(Object.fromEntries(events[0]?.changes.map(({ field, before }) => [field, before]) ?? [])).toEqual({
+    ...review, deletedAt: null, createdAt: stored.created_at.toISOString(), updatedAt: stored.updated_at.toISOString(), version: stored.version,
+  });
 });
 
 it('catalog reads use bounded SQL pages and ignore removed projects and unrelated invalid rows', async () => {

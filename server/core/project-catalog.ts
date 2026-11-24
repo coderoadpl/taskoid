@@ -38,16 +38,20 @@ export const catalogWire = (row: CatalogRow) => {
     case 'section': return sectionToWire(row.value);
   }
 };
+const catalogAuditState = (row: CatalogRow) => ({
+  ...catalogWire(row), deletedAt: row.value.deletedAt,
+  createdAt: row.value.createdAt, updatedAt: row.value.updatedAt, version: row.value.version,
+});
 export const planCatalog = (tenantId: string, rows: CatalogRow[], before: CatalogRow[], action: string, deps: CatalogDeps): ChangeSet<CatalogRow> => {
   rows = rows.map((row) => catalogRowSchema.parse(row));
   const result = rows[0];
   if (!result) throw new Error('A catalog plan needs a result');
   return { tenantId, result, rows, audit: rows.map((row) => {
     const previous = before.find((candidate) => candidate.kind === row.kind && candidate.value.id === row.value.id);
-    const old = previous ? Object.fromEntries(Object.entries({ ...catalogWire(previous), deletedAt: previous.value.deletedAt })) : {};
+    const old = previous ? Object.fromEntries(Object.entries(catalogAuditState(previous))) : {};
     const changes = row.kind !== 'project' && row.operation === 'delete'
       ? Object.entries(old).map(([field, before]) => ({ field, before, after: null }))
-      : Object.entries({ ...catalogWire(row), deletedAt: row.value.deletedAt }).filter(([field, value]) => old[field] !== value).map(([field, after]) => ({ field, before: old[field] ?? null, after }));
+      : Object.entries(catalogAuditState(row)).filter(([field, value]) => old[field] !== value).map(([field, after]) => ({ field, before: old[field] ?? null, after }));
     return { id: deps.ids.nextId(), entityType: row.kind, entityId: catalogWire(row).id,
       action: `${row.kind}.${previous ? row === result ? action : 'update' : 'create'}`,
       changes: fieldChangeSchema.array().parse(changes),
