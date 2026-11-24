@@ -110,14 +110,14 @@ describe('license allow-list gate still rejects copyleft in an Apache package', 
   it('fails on a planted direct GPL dependency', () => {
     expect(directGpl.status).toBe(1);
     expect(directGpl.output).toContain(
-      '@taskoid/client > aparch-probe-gpl@1.0.0: license GPL-3.0-only is not on the allow-list',
+      '@taskoid/client@0.0.0 > aparch-probe-gpl@1.0.0: license GPL-3.0-only is not on the allow-list',
     );
   });
 
   it('fails on a planted transitive SSPL dependency and names the chain', () => {
     expect(transitiveSspl.status).toBe(1);
     expect(transitiveSspl.output).toContain(
-      '@taskoid/client > aparch-probe-permissive@1.0.0 > aparch-probe-sspl@1.0.0: license SSPL-1.0',
+      '@taskoid/client@0.0.0 > aparch-probe-permissive@1.0.0 > aparch-probe-sspl@1.0.0: license SSPL-1.0',
     );
   });
 });
