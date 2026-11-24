@@ -99,4 +99,26 @@ describe('job worker loop', () => {
     expect(queue.complete).toHaveBeenCalledWith(claimed);
     expect(errors).toEqual([new Error('schedule failed')]);
   });
+
+  it('drains ready jobs while a maintenance run is still waiting on the database, and never starts a second one', async () => {
+    const queue = fakeQueue([claimed, { ...claimed, id: '019b0000-0000-7000-8000-000000000002' }]);
+    const stop = new AbortController();
+    let release = () => {};
+    const maintain = vi.fn(() => new Promise<void>((resolve) => { release = resolve; }));
+    const handled: string[] = [];
+    const handle = vi.fn(async (job: ClaimedJob) => {
+      handled.push(job.id);
+      if (handled.length === 2) stop.abort();
+    });
+    const loop = runJobWorker(queue, handle, { signal: stop.signal, onError: () => {}, pollMs: 1, batch: 1, pruneEveryMs: 0, maintain });
+    await vi.waitFor(() => { expect(handled).toHaveLength(2); });
+    expect(queue.complete).toHaveBeenCalledTimes(2);
+    expect(maintain).toHaveBeenCalledOnce();
+    let finished = false;
+    void loop.then(() => { finished = true; });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(finished).toBe(false);
+    release();
+    await loop;
+  });
 });

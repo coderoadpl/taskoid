@@ -48,6 +48,7 @@ export const runJobWorker = async (queue: JobQueue, handle: (job: ClaimedJob) =>
   const pollMs = options.pollMs ?? 5_000;
   const pruneEveryMs = options.pruneEveryMs ?? 21_600_000;
   let prunedAt = 0;
+  let maintaining: Promise<void> | null = null;
   const maintain = async () => {
     try {
       await queue.prune();
@@ -58,7 +59,7 @@ export const runJobWorker = async (queue: JobQueue, handle: (job: ClaimedJob) =>
     }
   };
   while (!options.signal.aborted) {
-    if (Date.now() - prunedAt >= pruneEveryMs) await maintain();
+    if (maintaining === null && Date.now() - prunedAt >= pruneEveryMs) maintaining = maintain().finally(() => { maintaining = null; });
     try {
       if (await drainJobs(queue, handle, options.batch ?? 10, options.onError) === 0) await pause(pollMs, options.signal);
     } catch (error) {
@@ -66,4 +67,5 @@ export const runJobWorker = async (queue: JobQueue, handle: (job: ClaimedJob) =>
       await pause(pollMs, options.signal);
     }
   }
+  await maintaining;
 };
