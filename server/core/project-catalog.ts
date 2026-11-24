@@ -24,7 +24,7 @@ export const catalogSnapshotSchema = z.object({
 export type CatalogSnapshot = z.infer<typeof catalogSnapshotSchema>;
 type CatalogChild = Extract<CatalogRow, { kind: 'status' | 'section' }>;
 interface CatalogChildPage { after: { rank: string; id: string } | null; limit: number; includeArchived: boolean }
-export interface CatalogSelection {
+interface CatalogSelection {
   reservedTaskKeys?: boolean;
   taskProjectId?: string;
   taskStatusId?: string;
