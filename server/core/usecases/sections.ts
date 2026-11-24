@@ -33,11 +33,11 @@ export const writeSection = async (ctx: Ctx, command: 'create' | 'update' | 'del
       createdAt: before?.createdAt ?? at, updatedAt: at, version: (before?.version ?? 0) + 1 };
     const rows: CatalogRow[] = [{ kind: 'section', value, ...(command === 'delete' ? { operation: 'delete' as const } : {}) }];
     const previous: CatalogRow[] = before ? [{ kind: 'section', value: before }] : [];
-    if (command === 'delete') for (const task of snapshot.tasks.filter((t) => t.sectionId === uuid && t.deletedAt === null)) {
+    if (command === 'delete') for (const task of snapshot.cascadeTasks.filter((t) => t.sectionId === uuid && t.deletedAt === null)) {
       const actor = ctx.identity.actor;
       if (!actor || actor.disabledAt !== null || actor.tenantId !== scope.value) return err(appError('forbidden', 'A live workspace actor is required'));
-      previous.push({ kind: 'task', value: task });
-      rows.push({ kind: 'task', value: { ...task, sectionId: null, updatedAt: at, updatedByActorId: actor.id, version: task.version + 1 } });
+      previous.push({ kind: 'task-cascade', value: task });
+      rows.push({ kind: 'task-cascade', value: { ...task, sectionId: null, updatedAt: at, updatedByActorId: actor.id, version: task.version + 1 } });
     }
     const plan = planCatalog(scope.value, rows, previous, command, deps);
     const result = await applyCatalog(plan, snapshot, deps, request, serialize);

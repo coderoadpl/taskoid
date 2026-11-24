@@ -58,10 +58,10 @@ export const writeProject = async (ctx: Ctx, command: 'create' | 'update' | 'del
     if (value.key !== before?.key && snapshot.reservedTaskKeys.includes(value.key)) return err(appError('conflict', 'Project key is still used by live task refs'));
     const rows: CatalogRow[] = [{ kind: 'project', value }];
     const previous: CatalogRow[] = before ? [{ kind: 'project', value: before }] : [];
-    if (before && value.key !== before.key) for (const task of snapshot.tasks.filter((t) => t.projectId === uuid && t.deletedAt === null)) {
+    if (before && value.key !== before.key) for (const task of snapshot.cascadeTasks.filter((t) => t.projectId === uuid && t.deletedAt === null)) {
       if (!ctx.identity.actor || ctx.identity.actor.disabledAt !== null) return err(appError('forbidden', 'A live workspace actor is required'));
-      previous.push({ kind: 'task', value: task });
-      rows.push({ kind: 'task', value: { ...task, ref: value.key + task.ref.slice(task.ref.indexOf('-')), updatedAt: at, updatedByActorId: ctx.identity.actor.id, version: task.version + 1 } });
+      previous.push({ kind: 'task-cascade', value: task });
+      rows.push({ kind: 'task-cascade', value: { ...task, ref: value.key + task.ref.slice(task.ref.indexOf('-')), updatedAt: at, updatedByActorId: ctx.identity.actor.id, version: task.version + 1 } });
     }
     if (command === 'create') rows.push(...defaultStatuses(uuid, scope.value, at, () => deps.ids.nextId()).map((status) => ({ kind: 'status' as const, value: status })));
     const plan = planCatalog(scope.value, rows, previous, command, deps);

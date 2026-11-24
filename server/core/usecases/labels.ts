@@ -52,9 +52,9 @@ export const writeLabel = async (ctx: Ctx, command: 'create' | 'update' | 'delet
     }
     const rows: CatalogRow[] = [{ kind: 'label', value }];
     const previous: CatalogRow[] = before ? [{ kind: 'label', value: before }] : [];
-    if (command === 'delete') for (const task of snapshot.tasks.filter((t) => t.labelIds.includes(uuid) && t.deletedAt === null)) {
-      previous.push({ kind: 'task', value: task });
-      rows.push({ kind: 'task', value: { ...task, labelIds: task.labelIds.filter((l) => l !== uuid), updatedAt: at, updatedByActorId: actor.id, version: task.version + 1 } });
+    if (command === 'delete') for (const task of snapshot.cascadeTasks.filter((t) => t.labelIds.includes(uuid) && t.deletedAt === null)) {
+      previous.push({ kind: 'task-cascade', value: task });
+      rows.push({ kind: 'task-cascade', value: { ...task, labelIds: task.labelIds.filter((l) => l !== uuid), updatedAt: at, updatedByActorId: actor.id, version: task.version + 1 } });
     }
     const plan = planCatalog(scope.value, rows, previous, command, deps);
     const result = await applyCatalog(plan, snapshot, deps, request, serialize);

@@ -402,3 +402,43 @@ it('never mixes task label IDs with definitions during concurrent label deletion
     expect(data.task.labelIds).toEqual(data.task.version === 1 ? [value.id] : []);
   }
 });
+
+it('cascades across forty thousand maximum-description tasks without aggregating their bodies', async () => {
+  const count = 40_000;
+  const project = envelopeSchema(projectWireSchema).parse(await (await request('/api/v1/projects', 'POST', { key: 'BULK', name: 'Bulk' })).json());
+  if (!project.ok) throw new Error('Project failed');
+  const projectId = project.data.id;
+  const section = envelopeSchema(sectionWireSchema).parse(await (await request('/api/v1/sections', 'POST', { projectId, name: 'Bulk section' })).json());
+  if (!section.ok) throw new Error('Section failed');
+  const value = await label('Bulk label');
+  const first = await task({ title: 'Large', projectId, sectionId: section.data.id, labelIds: [value.id], description: 'x'.repeat(32768), externalRefs: [{ source: 'bulk', id: 'original' }] });
+  await pool.query(`INSERT INTO tasks(id,tenant_id,title,created_by,created_at,workspace_id,project_id,status_id,status_category,section_id,ref,description,label_ids,rank,created_by_actor_id,updated_by_actor_id,updated_at)
+    SELECT gen_random_uuid(),tenant_id,title,created_by,created_at,workspace_id,project_id,status_id,status_category,section_id,'BULK-'||n,description,label_ids,'W'||lpad(n::text,8,'0')||'V',created_by_actor_id,updated_by_actor_id,updated_at
+    FROM tasks CROSS JOIN generate_series(2,$2::int) n WHERE id=$1`, [decodePublicId('tsk', first.id), count]);
+  await pool.query('UPDATE projects SET next_ref_number=$2 WHERE id=$1', [decodePublicId('prj', projectId), count + 1]);
+  await pool.query('UPDATE tenants SET catalog_version=catalog_version+1 WHERE id=$1', [tenantId]);
+  expect((await pool.query('SELECT sum(octet_length(description))::text AS bytes FROM tasks WHERE tenant_id=$1', [tenantId])).rows).toEqual([{ bytes: String(count * 32768) }]);
+  const snapshot = await deps.catalog.snapshot(tenantId, { taskLabelId: decodePublicId('lbl', value.id) ?? '' });
+  expect(snapshot.tasks).toEqual([]);
+  expect(snapshot.cascadeTasks).toHaveLength(count);
+  expect(snapshot.cascadeTasks[0]).not.toHaveProperty('description');
+  expect(snapshot.cascadeTasks[0]).not.toHaveProperty('externalRefs');
+  const replacement = snapshot.statuses.find((s) => s.projectId === decodePublicId('prj', projectId) && s.category === 'completed');
+  if (!replacement) throw new Error('Missing replacement');
+  for (const [path, method, body] of [
+    ['/api/v1/labels/' + value.id, 'DELETE', {}],
+    ['/api/v1/sections/' + section.data.id, 'DELETE', {}],
+    ['/api/v1/statuses/' + first.statusId, 'DELETE', { replacementStatusId: encodePublicId('sts', replacement.id) }],
+    ['/api/v1/projects/' + projectId, 'PATCH', { key: 'NEXT' }],
+  ] as const) {
+    const response = await request(path, method, body);
+    expect(response.status, await response.text()).toBe(200);
+  }
+  expect((await pool.query(`SELECT count(*)::int AS n FROM tasks WHERE tenant_id=$1 AND description=repeat('x',32768)
+    AND label_ids='[]'::jsonb AND section_id IS NULL AND status_id=$2 AND status_category='completed' AND completed_at IS NOT NULL
+    AND cancelled_at IS NULL AND ref LIKE 'NEXT-%' AND version=5`, [tenantId, replacement.id])).rows).toEqual([{ n: count }]);
+  expect((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE tenant_id=$1 AND action='task.update'", [tenantId])).rows).toEqual([{ n: count * 4 }]);
+  expect((await pool.query("SELECT count(*)::int AS n FROM audit_events, jsonb_array_elements(changes) c WHERE tenant_id=$1 AND action='task.update' AND c->>'field' IN ('description','externalRefs','title')", [tenantId])).rows).toEqual([{ n: 0 }]);
+  expect((await pool.query('SELECT external_refs FROM tasks WHERE id=$1', [decodePublicId('tsk', first.id)])).rows).toEqual([{ external_refs: first.externalRefs }]);
+  expect((await pool.query('SELECT task_id FROM task_external_refs WHERE tenant_id=$1', [tenantId])).rows).toEqual([{ task_id: decodePublicId('tsk', first.id) }]);
+}, 120_000);

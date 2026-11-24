@@ -62,10 +62,10 @@ export const writeStatus = async (ctx: Ctx, command: 'create' | 'update' | 'dele
     if (command === 'delete' && replacementId) {
       const replacement = statuses.find((s) => s.id === replacementId);
       if (!replacement) return err(appError('not_found', 'Replacement status not found'));
-      for (const task of snapshot.tasks.filter((t) => t.statusId === uuid && t.deletedAt === null)) {
+      for (const task of snapshot.cascadeTasks.filter((t) => t.statusId === uuid && t.deletedAt === null)) {
         if (!ctx.identity.actor || ctx.identity.actor.disabledAt !== null) return err(appError('forbidden', 'A live workspace actor is required'));
-        previous.push({ kind: 'task', value: task });
-        rows.push({ kind: 'task', value: { ...task, statusId: replacementId, statusCategory: replacement.category,
+        previous.push({ kind: 'task-cascade', value: task });
+        rows.push({ kind: 'task-cascade', value: { ...task, statusId: replacementId, statusCategory: replacement.category,
           completedAt: replacement.category === 'completed' ? task.completedAt ?? at : null, cancelledAt: replacement.category === 'cancelled' ? task.cancelledAt ?? at : null,
           updatedAt: at, updatedByActorId: ctx.identity.actor.id, version: task.version + 1 } });
       }

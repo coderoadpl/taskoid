@@ -122,3 +122,28 @@ it('checks name collisions and catalog revision in one database snapshot', async
   expect(query.sql).toContain('lower(name) = lower(');
   expect(query.params).toContain(3);
 });
+
+it('aggregates only bounded fields for cascades and updates them without rewriting task bodies', async () => {
+  const execute = vi.spyOn(db, 'execute').mockResolvedValue(result([]));
+  await repository.snapshot('tenant', { taskLabelId: 'label' });
+  const statement = execute.mock.calls[0]?.[0];
+  if (!statement || typeof statement === 'string') throw new Error('Missing SQL');
+  const query = new PgDialect().sqlToQuery(statement.getSQL());
+  const taskProjection = query.sql.split('AS tasks,')[0];
+  expect(taskProjection).toContain('AND deleted_at IS NULL AND false');
+  const cascadeProjection = query.sql.split('AS tasks,')[1]?.split('AS "cascadeTasks"')[0];
+  expect(cascadeProjection).toContain('label_ids @>');
+  expect(cascadeProjection).not.toContain('description');
+  expect(cascadeProjection).not.toContain('external_refs');
+  const { plan } = await setup();
+  execute.mockResolvedValue(result([{ outcome: 'applied', response: plan.response }]));
+  await repository.apply(plan, 0);
+  const write = execute.mock.calls[1]?.[0];
+  if (!write || typeof write === 'string') throw new Error('Missing SQL');
+  const writeQuery = new PgDialect().sqlToQuery(write.getSQL());
+  const update = writeQuery.sql.split('updated_task AS (')[1]?.split('written_task AS (')[0];
+  expect(update).toContain('UPDATE tasks t SET');
+  expect(update).not.toContain('description');
+  expect(update).not.toContain('external_refs');
+  expect(writeQuery.sql).toContain('UNION ALL SELECT id FROM updated_task');
+});

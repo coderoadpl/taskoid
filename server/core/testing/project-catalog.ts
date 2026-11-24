@@ -1,4 +1,4 @@
-import { catalogSnapshotSchema } from '../project-catalog.js';
+import { catalogSnapshotSchema, taskCascadeSchema } from '../project-catalog.js';
 import { appError, encodePublicId, err, ok, type AppError, type Result, type Identity } from '@taskoid/domain';
 import type { CatalogDeps, CatalogRow, CatalogSnapshot, ProjectCatalog } from '../project-catalog.js';
 import type { AppliedWrite, StoredResponse, WriteRequest, PlannedWrite } from '../write.js';
@@ -42,13 +42,14 @@ export const catalogFixture = () => {
       .filter(({ value }) => value.projectId === projectId && (page.includeArchived || value.archivedAt === null))
       .filter(({ value }) => page.after === null || value.rank > page.after.rank || (value.rank === page.after.rank && value.id > page.after.id))
       .sort((a, b) => a.value.rank < b.value.rank ? -1 : a.value.rank > b.value.rank ? 1 : a.value.id < b.value.id ? -1 : 1).slice(0, page.limit + 1),
-    snapshot: async (tenantId) => structuredClone({ ...state, projects: state.projects.filter((p) => p.tenantId === tenantId), statuses: state.statuses.filter((p) => p.tenantId === tenantId), sections: state.sections.filter((p) => p.tenantId === tenantId) }),
+    snapshot: async (tenantId) => structuredClone({ ...state, cascadeTasks: state.tasks.map((task) => taskCascadeSchema.parse(task)), projects: state.projects.filter((p) => p.tenantId === tenantId), statuses: state.statuses.filter((p) => p.tenantId === tenantId), sections: state.sections.filter((p) => p.tenantId === tenantId) }),
     replay: async (tenantId, request) => receipt(tenantId, request),
     statusReferences: async (tenantId, statusId) => state.tasks.filter((t) => t.tenantId === tenantId && t.statusId === statusId && t.deletedAt === null).length,
     apply: async (plan, revision) => {
       if (revision !== state.revision) return err(appError('conflict', 'Stale catalog', { reason: 'workspace_changed' }));
       for (const row of plan.rows) {
         if (row.kind === 'task') { state.tasks = [...state.tasks.filter((t) => t.id !== row.value.id), row.value]; state.refNumbers[row.value.projectId] = Math.max(state.refNumbers[row.value.projectId] ?? 1, Number(row.value.ref.split('-')[1]) + 1); }
+        if (row.kind === 'task-cascade') state.tasks = state.tasks.map((task) => task.id === row.value.id ? { ...task, ...row.value } : task);
         if (row.kind === 'label') state.labels = [...state.labels.filter((l) => l.id !== row.value.id), row.value];
         if (row.kind === 'project') state.projects = [...state.projects.filter((p) => p.id !== row.value.id), row.value];
         if (row.kind === 'status') state.statuses = [...state.statuses.filter((p) => p.id !== row.value.id), ...(row.operation === 'delete' ? [] : [row.value])];

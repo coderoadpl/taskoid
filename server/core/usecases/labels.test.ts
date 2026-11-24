@@ -136,3 +136,23 @@ it('bounds retries when name checks continuously see a newer catalog', async () 
   expect(check).toHaveBeenCalledTimes(32);
   expect(f.writes).toEqual([]);
 });
+
+it('plans cascades with bounded task fields and audits only the detached label', async () => {
+  const f = taskCatalogFixture();
+  await create(f);
+  const id = f.publicId('lbl', f.state.labels[0]?.id);
+  await addTask(f.ctx, { title: 'Unchanged title', description: 'x'.repeat(32768), externalRefs: [{ source: 'import', id: 'preserved' }], labelIds: [id] }, f.deps, writeRequest, serializeTestWrite);
+  const original = structuredClone(f.state.tasks[0]);
+  const preview = await writeLabel(f.ctx, 'delete', id, {}, f.deps, { ...writeRequest, dryRun: true }, serializeTestWrite);
+  expect(preview).toMatchObject({ ok: true, value: { dryRun: true } });
+  expect(f.state.tasks[0]).toEqual(original);
+  await writeLabel(f.ctx, 'delete', id, {}, f.deps, writeRequest, serializeTestWrite);
+  const plan = f.writes.at(-1);
+  expect(plan?.rows[1]).toMatchObject({ kind: 'task-cascade', value: { labelIds: [], version: 2 } });
+  expect(plan?.rows[1]?.value).not.toHaveProperty('description');
+  expect(plan?.rows[1]?.value).not.toHaveProperty('externalRefs');
+  expect(plan?.rows[1]?.value).not.toHaveProperty('title');
+  expect(plan?.audit[1]).toMatchObject({ entityType: 'task', action: 'task.update' });
+  expect(plan?.audit[1]?.changes.map((c) => c.field)).toEqual(['labelIds', 'version']);
+  expect(f.state.tasks[0]).toEqual({ ...original, labelIds: [], version: 2 });
+});

@@ -1,14 +1,28 @@
 import { z } from 'zod';
 import {
-  labelSchema, taskSchema, appError, err, fieldChangeSchema, generateKeyBetween, ok, projectSchema, sectionSchema, statusSchema,
+  labelSchema, taskSchema, encodePublicId, appError, err, fieldChangeSchema, generateKeyBetween, ok, projectSchema, sectionSchema, statusSchema,
   type AppError, type Result, type Project, type PageRequest, type Label,
 } from '@taskoid/domain';
-import { labelToWire, taskToWire, projectToWire, sectionToWire, statusToWire } from '@taskoid/contract';
+import { labelToWire, taskToWire, taskWireSchema, projectToWire, sectionToWire, statusToWire } from '@taskoid/contract';
 import type { Clock, IdGenerator } from './ports.js';
 import { executePlan, type AppliedWrite, type ChangeSet, type PlannedWrite, type StoredResponse, type WriteRequest } from './write.js';
 
+export const taskCascadeSchema = taskSchema.pick({
+  id: true, tenantId: true, projectId: true, statusId: true, statusCategory: true, sectionId: true, ref: true, labelIds: true,
+  createdAt: true, updatedAt: true, updatedByActorId: true, deletedAt: true, completedAt: true, cancelledAt: true, version: true,
+});
+const taskCascadeWireSchema = taskWireSchema.pick({
+  id: true, tenantId: true, projectId: true, statusId: true, statusCategory: true, sectionId: true, ref: true, labelIds: true,
+  createdAt: true, updatedAt: true, updatedByActorId: true, completedAt: true, cancelledAt: true, version: true,
+});
+const taskCascadeWire = (task: z.infer<typeof taskCascadeSchema>) => taskCascadeWireSchema.parse({ ...task,
+  id: encodePublicId('tsk', task.id), projectId: encodePublicId('prj', task.projectId), statusId: encodePublicId('sts', task.statusId),
+  sectionId: task.sectionId === null ? null : encodePublicId('sec', task.sectionId), labelIds: task.labelIds.map((id) => encodePublicId('lbl', id)),
+  updatedByActorId: encodePublicId('act', task.updatedByActorId),
+});
 const catalogRowSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('task'), value: taskSchema }),
+  z.object({ kind: z.literal('task-cascade'), value: taskCascadeSchema }),
   z.object({ kind: z.literal('label'), value: labelSchema }),
   z.object({ kind: z.literal('project'), value: projectSchema }),
   z.object({ kind: z.literal('status'), value: statusSchema, operation: z.literal('delete').optional() }),
@@ -18,6 +32,7 @@ export type CatalogRow = z.infer<typeof catalogRowSchema>;
 export const catalogSnapshotSchema = z.object({
   workspaceId: z.uuid().nullable().default(null), actors: z.array(z.object({ id: z.uuid(), disabledAt: z.string().nullable() })).default([]),
   lastTaskRanks: z.record(z.string(), z.string()).default({}), reservedTaskKeys: z.array(z.string()).default([]),
+  cascadeTasks: z.array(taskCascadeSchema).default([]),
   tasks: z.array(taskSchema).default([]), labels: z.array(labelSchema).default([]), refNumbers: z.record(z.string(), z.number().int().positive()).default({}),
   revision: z.number().int().nonnegative(), projects: z.array(projectSchema), statuses: z.array(statusSchema), sections: z.array(sectionSchema),
 });
@@ -51,6 +66,7 @@ export interface CatalogDeps { catalog: ProjectCatalog; ids: IdGenerator; clock:
 export const catalogWire = (row: CatalogRow) => {
   switch (row.kind) {
     case 'task': return taskToWire(row.value);
+    case 'task-cascade': return taskCascadeWire(row.value);
     case 'label': return labelToWire(row.value);
     case 'project': return projectToWire(row.value);
     case 'status': return statusToWire(row.value);
@@ -65,14 +81,16 @@ export const planCatalog = (tenantId: string, rows: CatalogRow[], before: Catalo
   rows = rows.map((row) => catalogRowSchema.parse(row));
   const result = rows[0];
   if (!result) throw new Error('A catalog plan needs a result');
+  const previousRows = new Map(before.map((row) => [row.kind + ':' + row.value.id, row]));
   return { tenantId, result, rows, audit: rows.map((row) => {
-    const previous = before.find((candidate) => candidate.kind === row.kind && candidate.value.id === row.value.id);
+    const previous = previousRows.get(row.kind + ':' + row.value.id);
+    const entityType = row.kind === 'task-cascade' ? 'task' : row.kind;
     const old = previous ? Object.fromEntries(Object.entries(catalogAuditState(previous))) : {};
     const changes = 'operation' in row && row.operation === 'delete'
       ? Object.entries(old).map(([field, before]) => ({ field, before, after: null }))
       : Object.entries(catalogAuditState(row)).filter(([field, value]) => JSON.stringify(old[field]) !== JSON.stringify(value)).map(([field, after]) => ({ field, before: old[field] ?? null, after }));
-    return { id: deps.ids.nextId(), entityType: row.kind, entityId: catalogWire(row).id,
-      action: `${row.kind}.${previous ? row === result ? action : 'update' : 'create'}`,
+    return { id: deps.ids.nextId(), entityType, entityId: catalogWire(row).id,
+      action: `${entityType}.${previous ? row === result ? action : 'update' : 'create'}`,
       changes: fieldChangeSchema.array().parse(changes),
     };
   }) };
