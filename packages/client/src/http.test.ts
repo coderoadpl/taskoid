@@ -424,3 +424,27 @@ it('decodes a stored legacy create replay without changing its saved body', asyn
   expect(await client.addTask({ title: 'Legacy' })).toMatchObject({ ok: true, idempotentReplayed: true, value: { task: { parentId: null } } });
   expect(body).not.toContain('parentId');
 });
+
+it('sends task create and workspace update previews to ?dryRun=true and keeps addTask and createTask on one route', async () => {
+  const task = taskToWire(taskFixture());
+  const workspace = { id: encodePublicId('wsp', '019b0000-0000-7000-8000-000000000001'), slug: 'home', name: 'Home', timezone: 'UTC', weekStart: 1, locale: 'pl', createdAt: '2026-11-24T00:00:00.000Z' };
+  const taskPreview = { dryRun: true, result: { task }, changes: [], warnings: [] };
+  const workspacePreview = { dryRun: true, result: workspace, changes: [], warnings: [] };
+  const requests: string[] = [];
+  const client = createApiClient({ baseUrl: '', fetchImpl: async (url, init) => {
+    requests.push(`${init?.method} ${String(url)}`);
+    const preview = String(url).endsWith('?dryRun=true');
+    if (String(url).includes('/workspaces/')) return jsonResponse({ ok: true, data: preview ? workspacePreview : workspace });
+    return jsonResponse({ ok: true, data: preview ? taskPreview : { task } });
+  } });
+  expect(await client.createTask({ title: 'Preview' }, true)).toEqual({ ok: true, value: taskPreview });
+  expect(await client.createTask({ title: 'Real' })).toEqual({ ok: true, value: { task } });
+  expect(await client.addTask({ title: 'Real' })).toEqual({ ok: true, value: { task } });
+  expect(await client.updateWorkspace({ locale: 'pl' }, true)).toEqual({ ok: true, value: workspacePreview });
+  expect(requests).toEqual([
+    'POST /api/v1/tasks?dryRun=true',
+    'POST /api/v1/tasks',
+    'POST /api/v1/tasks',
+    'PATCH /api/v1/workspaces/current?dryRun=true',
+  ]);
+});
