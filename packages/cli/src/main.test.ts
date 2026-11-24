@@ -1830,6 +1830,36 @@ describe('status-set and section project scope', () => {
   });
 });
 
+describe('more hints keep the filters and page size', () => {
+  const moreLine = (): string => String(logSpy.mock.calls.at(-1)?.[0]).split('\n').find((line) => line.startsWith('more: ')) ?? '';
+
+  it('project, status-set and section lists carry --include-archived and --limit into the next page', async () => {
+    h.api.projects.mockResolvedValue(ok({ items: [{ ...catalogItem, id: catalogId, key: 'WEB' }], nextCursor: 'p2' }));
+    await run('project', 'list', '--include-archived', '--limit', '1');
+    expect(moreLine()).toBe('more: taskoid project list --include-archived --limit 1 --cursor p2');
+    h.api.projects.mockClear();
+    await run(...moreLine().replace('more: taskoid ', '').split(' '));
+    expect(h.api.projects).toHaveBeenCalledWith({ includeArchived: 'true', limit: 1, cursor: 'p2' });
+
+    h.api.statuses.mockResolvedValue(ok({ items: [{ id: statusId, name: 'Todo', category: 'unstarted' }], nextCursor: 's2' }));
+    await run('status-set', 'list', '--project', catalogId, '--include-archived', '--limit', '1');
+    expect(moreLine()).toBe(`more: taskoid status-set list --project ${catalogId} --include-archived --limit 1 --cursor s2`);
+    h.api.statuses.mockClear();
+    await run(...moreLine().replace('more: taskoid ', '').split(' '));
+    expect(h.api.statuses).toHaveBeenCalledWith({ projectId: catalogId, includeArchived: 'true', limit: 1, cursor: 's2' });
+
+    h.api.sections.mockResolvedValue(ok({ items: [{ id: 'sec_01kc000000e008000000000001', name: 'Copy' }], nextCursor: 'c2' }));
+    await run('section', 'list', '--project', catalogId, '--limit', '5');
+    expect(moreLine()).toBe(`more: taskoid section list --project ${catalogId} --limit 5 --cursor c2`);
+  });
+
+  it('audit list keeps a non-default --limit', async () => {
+    h.api.listAudit.mockResolvedValue(ok({ items: [{ seq: '1', action: 'task.create', entityId: 'tsk-first' }], nextCursor: 'seq_1' }));
+    await run('audit', 'list', '--limit', '3');
+    expect(moreLine()).toBe('more: taskoid audit list --limit 3 --cursor seq_1');
+  });
+});
+
 describe('label update and aliases', () => {
   it('label update sends name and color; label create is also label add', async () => {
     const labelId = 'lbl_01kc000000e008000000000001';

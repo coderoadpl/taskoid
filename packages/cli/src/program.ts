@@ -563,6 +563,9 @@ const pageLines = <T>(data: { items: T[]; nextCursor: string | null }, empty: st
   ...(data.nextCursor === null ? [] : [`more: ${more} --cursor ${data.nextCursor}`]),
 ].join('\n');
 
+const moreCommand = (base: string, flags: Record<string, string | number | boolean | undefined>): string =>
+  [base, ...Object.entries(flags).flatMap(([flag, value]) => value === undefined || value === false ? [] : value === true ? [flag] : [flag, String(value)])].join(' ');
+
 const auditListArgsSchema = auditQuerySchema.extend({ all: z.boolean() });
 
 const audit = program.command('audit').description('Workspace audit log (owner/admin)');
@@ -576,7 +579,7 @@ audit.command('list').description('List audit events, one page at a time').optio
     const result = all
       ? await collectPages((cursor) => ctx.api.listAudit({ ...query, ...(cursor === undefined ? {} : { cursor }) }))
       : await ctx.api.listAudit(query);
-    emit(result, ctx.output, (data) => pageLines(data, 'no audit events', (event) => `${event.seq} ${event.action} ${event.entityId}`, 'taskoid audit list'));
+    emit(result, ctx.output, (data) => pageLines(data, 'no audit events', (event) => `${event.seq} ${event.action} ${event.entityId}`, moreCommand('taskoid audit list', { '--limit': query.limit === 50 ? undefined : query.limit })));
   });
 
 audit.command('revert <audId>').description('Restore the values an audit event replaced')
@@ -595,7 +598,7 @@ program.command('trash').description('Deleted tasks, projects and labels (kept 3
     const { all, type, ...page } = input;
     const query = { ...page, ...(type === undefined ? {} : { entityType: type }) };
     const result = all ? await collectPages((cursor) => ctx.api.listTrash({ ...query, ...(cursor === undefined ? {} : { cursor }) })) : await ctx.api.listTrash(query);
-    emit(result, ctx.output, (data) => pageLines(data, 'trash is empty', (item) => `- ${item.entityType} ${item.ref ?? item.name} ${item.name} (${item.id}) deleted ${item.deletedAt}`, 'taskoid trash list'));
+    emit(result, ctx.output, (data) => pageLines(data, 'trash is empty', (item) => `- ${item.entityType} ${item.ref ?? item.name} ${item.name} (${item.id}) deleted ${item.deletedAt}`, moreCommand('taskoid trash list', { '--type': type, '--limit': page.limit })));
   });
 
 const resolveProject = async (api: ApiClient, value: string | undefined, includeArchived = false) => {
@@ -639,7 +642,7 @@ withPaging(project.command('list').description('List projects, one page at a tim
     const input = parseArgs(projectsListQuerySchema, { ...query, ...(includeArchived === true ? { includeArchived: 'true' } : {}) }, ctx.output);
     if (!input) return;
     const result = all === true ? await collectPages((cursor) => ctx.api.projects({ ...input, ...(cursor === undefined ? {} : { cursor }) })) : await ctx.api.projects(input);
-    emit(result, ctx.output, (data) => pageLines(data, 'no projects', projectLine, 'taskoid project list'));
+    emit(result, ctx.output, (data) => pageLines(data, 'no projects', projectLine, moreCommand('taskoid project list', { '--include-archived': input.includeArchived === 'true', '--limit': input.limit })));
   });
 project.command('get <id>').alias('show').description('Show one project').action(async (id: string) => {
   const ctx = cliCtx();
@@ -682,7 +685,7 @@ withProjectScope(withPaging(statusSet.command('list').description('List the stat
     const input = parseArgs(projectChildrenQuerySchema, { ...query, projectId: scoped, ...(includeArchived === true ? { includeArchived: 'true' } : {}) }, ctx.output);
     if (!input) return;
     const result = all === true ? await collectPages((cursor) => ctx.api.statuses({ ...input, ...(cursor === undefined ? {} : { cursor }) })) : await ctx.api.statuses(input);
-    emit(result, ctx.output, (data) => pageLines(data, 'no statuses', statusLine, `taskoid status-set list --project ${scoped}`));
+    emit(result, ctx.output, (data) => pageLines(data, 'no statuses', statusLine, moreCommand('taskoid status-set list', { '--project': scoped, '--include-archived': input.includeArchived === 'true', '--limit': input.limit })));
   });
 statusSet.command('get <id>').alias('show').description('Show one status').action(async (id: string) => {
   const ctx = cliCtx();
@@ -725,7 +728,7 @@ withProjectScope(withPaging(section.command('list').description('List the sectio
     const input = parseArgs(projectChildrenQuerySchema, { ...query, projectId: scoped, ...(includeArchived === true ? { includeArchived: 'true' } : {}) }, ctx.output);
     if (!input) return;
     const result = all === true ? await collectPages((cursor) => ctx.api.sections({ ...input, ...(cursor === undefined ? {} : { cursor }) })) : await ctx.api.sections(input);
-    emit(result, ctx.output, (data) => pageLines(data, 'no sections', sectionLine, `taskoid section list --project ${scoped}`));
+    emit(result, ctx.output, (data) => pageLines(data, 'no sections', sectionLine, moreCommand('taskoid section list', { '--project': scoped, '--include-archived': input.includeArchived === 'true', '--limit': input.limit })));
   });
 section.command('get <id>').alias('show').description('Show one section').action(async (id: string) => {
   const ctx = cliCtx();
