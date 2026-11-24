@@ -397,6 +397,18 @@ describe('US-007 personal workspace', () => {
     expect(preview.status).toBe(200);
     expect(await provisioningSnapshot()).toEqual(before);
     expect(await deps.workspaces.findActor(tenantId, account.user.id)).toBeNull();
+    const settingsBefore = await deps.workspaces.find(tenantId);
+    const settingsRequest = (suffix = '') => app.request(API_ROUTES.workspace.path + suffix, {
+      method: 'PATCH', headers: { ...scopedHeaders, 'Idempotency-Key': 'legacy-settings' }, body: '{"locale":"pl"}',
+    });
+    const settingsPreview = await settingsRequest('?dryRun=true');
+    expect(settingsPreview.status).toBe(role === 'owner' ? 200 : 403);
+    if (role === 'owner') {
+      expect(await settingsPreview.json()).toMatchObject({ ok: true, data: { dryRun: true, result: { locale: 'pl' }, changes: [{ field: 'locale', before: 'en', after: 'pl' }] } });
+    }
+    expect(await deps.workspaces.find(tenantId)).toEqual(settingsBefore);
+    expect(await provisioningSnapshot()).toEqual(before);
+    expect(await deps.workspaces.findActor(tenantId, account.user.id)).toBeNull();
     const responses = await Promise.all([app.request(API_ROUTES.currentMe.path, { headers: scopedHeaders }), app.request(API_ROUTES.currentMe.path, { headers: scopedHeaders })]);
     expect(responses.map((response) => response.status)).toEqual([200, 200]);
     expect(await responses[0]?.json()).toEqual(await responses[1]?.json());
@@ -408,6 +420,27 @@ describe('US-007 personal workspace', () => {
     const repaired = await provisioningSnapshot();
     expect((await app.request(API_ROUTES.currentMe.path, { headers: scopedHeaders })).status).toBe(200);
     expect(await provisioningSnapshot()).toEqual(repaired);
+    const settingsWrite = await settingsRequest();
+    expect(settingsWrite.status).toBe(settingsPreview.status);
+    if (role === 'owner') {
+      expect(await settingsWrite.json()).toMatchObject({ ok: true, data: { locale: 'pl' } });
+      expect((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE tenant_id=$1 AND action='workspace.update'", [tenantId])).rows).toEqual([{ n: 1 }]);
+    }
+  });
+
+  it('settings previews never replace a disabled owner actor with a planned active actor', async () => {
+    const { account, workspace, headers } = await setup();
+    await pool.query('UPDATE actors SET disabled_at=now() WHERE tenant_id=$1 AND user_id=$2', [workspace.tenantId, account.user.id]);
+    const actorBefore = await deps.workspaces.findActor(workspace.tenantId, account.user.id);
+    const settingsBefore = await deps.workspaces.find(workspace.tenantId);
+    const before = await provisioningSnapshot();
+    for (const suffix of ['?dryRun=true', '']) {
+      const response = await app.request(API_ROUTES.workspace.path + suffix, { method: 'PATCH', headers, body: '{"locale":"pl"}' });
+      expect(response.status).toBe(403);
+    }
+    expect(await deps.workspaces.findActor(workspace.tenantId, account.user.id)).toEqual(actorBefore);
+    expect(await deps.workspaces.find(workspace.tenantId)).toEqual(settingsBefore);
+    expect(await provisioningSnapshot()).toEqual(before);
   });
 
   it('re-granting legacy staff repairs the missing actor without changing the grant', async () => {

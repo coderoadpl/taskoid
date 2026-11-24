@@ -5,6 +5,7 @@ import { appError, err, ok, type Member, type Membership, type Tenant, type Tena
 
 import type { MemberRepository, TenantAccessReader, TenantDomainRepository, TenantRepository } from '../ports.js';
 import { resolveIdentity } from './resolve-identity.js';
+import { planHumanActor } from '../actor-plan.js';
 
 const user = { userId: 'u1', email: 'demo@example.com', name: 'Demo', emailVerified: true };
 
@@ -103,9 +104,23 @@ describe('resolveIdentity', () => {
   it('never repairs actors during a preview or for a user without access', async () => {
     const dependencies = deps([acme]);
     dependencies.workspaces.applyHumanActor = async () => { throw new Error('Unexpected actor write'); };
-    expect(await resolveIdentity(user, { host: 'acme.localhost', tenantHeader: null, dryRun: true }, dependencies)).toMatchObject({ ok: true, value: { actor: null } });
+    expect(await resolveIdentity(user, { host: 'acme.localhost', tenantHeader: null, dryRun: true }, dependencies)).toMatchObject({
+      ok: true, value: { actor: { kind: 'human', tenantId: acme.tenant.id, userId: user.userId, displayName: user.name, disabledAt: null } },
+    });
+    expect(await dependencies.workspaces.findActor(acme.tenant.id, user.userId)).toBeNull();
     dependencies.tenantAccess = fakeTenantAccess([]);
-    expect(await resolveIdentity(user, { host: 'acme.localhost', tenantHeader: null }, dependencies)).toMatchObject({ ok: false, error: { code: 'workspace_not_found' } });
+    for (const dryRun of [true, false]) {
+      expect(await resolveIdentity(user, { host: 'acme.localhost', tenantHeader: null, dryRun }, dependencies)).toMatchObject({ ok: false, error: { code: 'workspace_not_found' } });
+    }
+  });
+
+  it('uses the stored actor during previews even when disabled', async () => {
+    const dependencies = deps([acme]);
+    const actor = { ...planHumanActor(acme.tenant.id, user, dependencies.ids).result, disabledAt: '2026-07-11T00:00:00.000Z' };
+    dependencies.workspaces.findActor = async () => actor;
+    dependencies.workspaces.applyHumanActor = async () => { throw new Error('Unexpected actor write'); };
+    dependencies.ids.nextId = () => { throw new Error('Unexpected actor planning'); };
+    expect(await resolveIdentity(user, { host: 'acme.localhost', tenantHeader: null, dryRun: true }, dependencies)).toMatchObject({ ok: true, value: { actor } });
   });
   it('rejects anonymous requests', async () => {
     const result = await resolveIdentity(null, { host: 'localhost', tenantHeader: null }, deps([]));

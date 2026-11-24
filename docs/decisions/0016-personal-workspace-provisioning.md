@@ -64,7 +64,10 @@ Amends: [foundation architecture — Identity and multi-tenancy](../foundation/a
    wyłącznie jawnych fixture'ów demo. Nowy staff dostaje aktora z audytem przed
    nadaniem grantu; oczekujący member — podczas powiązania konta. Podgląd nie
    wiąże oczekujących członkostw ani nie uzupełnia aktorów. Po potwierdzeniu
-   istniejącego grantu lub członkostwa zwykłe rozwiązanie tożsamości naprawia
+   istniejącego grantu lub powiązanego członkostwa podgląd używa istniejącego
+   aktora albo niezapisanego wyniku planu utworzenia człowieka. Dzięki temu
+   brak legacy aktora nie zmienia autoryzacji PATCH ustawień względem zapisu;
+   istniejący wyłączony aktor nie jest zastępowany. Zwykłe rozwiązanie tożsamości naprawia
    brakującego aktora przez idempotentny pipeline. Dotyczy to również zapisów
    starszej instancji po migracji; ponowne nadanie istniejącego grantu też
    naprawia aktora. Równoległe naprawy tworzą jedno zdarzenie audytu.
@@ -94,6 +97,8 @@ Amends: [foundation architecture — Identity and multi-tenancy](../foundation/a
 
 - Osobna konfiguracja odczytu sesji podglądu, bez zmiany polityki zwykłych żądań.
   Cofnięcie: „cofnij izolowany odczyt sesji podglądu”.
+- Niezapisany plan ludzkiego aktora wyłącznie dla podglądu i potwierdzonego dostępu,
+  zamiast osłabienia polityki ustawień. Cofnięcie: „cofnij plan aktora podglądu”.
 
 - Bezpieczne domyślne `UTC / 1 / en`, zamiast zgadywania ustawień przeglądarki.
   Cofnięcie: „cofnij domyślne ustawienia workspace”.
@@ -138,6 +143,7 @@ wejściem do pełnego zasobu projektów pozostaje scaffolder w m1-06.
 | Caddy i Host | `only registered managed subdomains pass Caddy ask and resolve me by Host` |
 | Unicode przed migracją | `a Unicode-named pre-migration staff user can read me after migration` |
 | Granty zapisane przez starszą instancję | `legacy %s access repairs exactly one audited actor through concurrent GET /me, never dryRun` |
+| Wyłączony owner podczas podglądu | `settings previews never replace a disabled owner actor with a planned active actor` |
 | Powtórne nadanie starego grantu | `re-granting legacy staff repairs the missing actor without changing the grant` |
 | Kolizja zarządzanej domeny | `a legacy custom managed-host reservation returns 409 without partial provisioning (verified: %s)` |
 | Równoległa kolizja sluga | `concurrent workspace creation for one slug returns a conflict instead of an internal error` |
