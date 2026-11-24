@@ -71,7 +71,8 @@ export const buildOpenApiDocument = (
         parameters.push({ name: key, in: 'header', required: false, schema: z.toJSONSchema(value) });
       }
     }
-    const taskResource = ['taskGet', 'tasksCreate', 'taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen'].includes(name);
+    const singleResource = ['taskGet', 'tasksCreate', 'taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen'].includes(name)
+      || /^(label|project|status|section)(Get|Create|Update|Delete|Archive|Unarchive)$/.test(name);
     if (contract.errors.includes('precondition_failed')) parameters.push({ name: 'If-Match', in: 'header', required: false, schema: z.toJSONSchema(ifMatchSchema) });
     schemas[`${name}Response`] = responseSchema(contract.response === 'raw'
       ? contract.output
@@ -83,7 +84,7 @@ export const buildOpenApiDocument = (
         '200': { description: 'Success', ...(route.method === 'GET' ? {} : { headers: { 'Idempotent-Replayed': { schema: { type: 'string', enum: ['true'] } } } }), content: { 'application/json': { schema: schemaRef(`${name}Response`) } } },
       },
     };
-    if (taskResource) {
+    if (singleResource) {
       const success = operation.responses['200'];
       if (success) success.headers = { ...success.headers, ETag: { schema: z.toJSONSchema(ifMatchSchema) }, 'Cache-Control': { schema: { type: 'string', const: 'no-store' } } };
     }

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { HTTP_STATUS_BY_ERROR_CODE, problemSchema, RETRYABLE_BY_ERROR_CODE } from '@taskoid/contract';
 import { appError, ERROR_CODES, err, ok } from '@taskoid/domain';
 
-import { requestContext, respond, storedResponse } from './respond.js';
+import { requestContext, respond, respondVersioned, storedResponse, storedVersionedResponse } from './respond.js';
 
 describe('problem response seam', () => {
   it.each(ERROR_CODES)('serializes %s once with no-store, request id and the mapped status', async (code) => {
@@ -46,4 +46,22 @@ describe('problem response seam', () => {
     expect(requestContext(request)).toBe(context);
     expect(requestContext(new Request(request)).requestId).not.toBe(context.requestId);
   });
+});
+
+it('keeps identical version tokens in immediate and stored catalog responses', async () => {
+  const request = new Request('https://app.example.test/api/v1/projects/id');
+  const result = ok({ id: 'project', version: 7 });
+  const stored = storedVersionedResponse(request, result);
+  const response = respondVersioned(request, result);
+  expect(stored.headers['ETag']).toBe('"7"');
+  expect(response.headers.get('etag')).toBe('"7"');
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  expect(await response.text()).toBe(stored.body);
+  expect(response.status).toBe(stored.status);
+});
+it('never adds a version token to a catalog error containing the current resource', async () => {
+  const response = respondVersioned(new Request('https://app.example.test/api/v1/projects/id'), err(appError('precondition_failed', 'Stale', { current: { version: 7 } })));
+  expect(response.status).toBe(412);
+  expect(response.headers.get('etag')).toBeNull();
+  expect(response.headers.get('cache-control')).toBe('no-store');
 });

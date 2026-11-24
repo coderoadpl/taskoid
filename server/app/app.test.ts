@@ -363,7 +363,8 @@ describe('buildApp routes', () => {
     const validator = new Ajv2020({ strict: true });
     addFormats(validator);
     validator.addKeyword('components');
-    const taskResource = ['taskGet', 'tasksCreate', 'taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen'].includes(name);
+    const singleResource = ['taskGet', 'tasksCreate', 'taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen'].includes(name)
+      || /^(label|project|status|section)(Get|Create|Update|Delete|Archive|Unarchive)$/.test(name);
     const check = async (response: Response, status: number, preview = false) => {
       expect(response.status).toBe(status);
       const mediaType = response.headers.get('content-type')?.split(';')[0] ?? '';
@@ -381,9 +382,20 @@ describe('buildApp routes', () => {
           expect(validate({ ...object, data: { ...data, task: { ...data.task, id } } })).toBe(false);
         }
       }
+      if (status === 200 && /^(status|section)/.test(name) && singleResource && !preview && 'contract' in route) {
+        const { version, ...legacy } = z.object({ version: z.number() }).passthrough().parse(object['data']);
+        expect(version).toBeGreaterThan(0);
+        expect(route.contract.output.safeParse(legacy).success).toBe(true);
+        expect(validate({ ...object, data: legacy })).toBe(true);
+      }
       expect(validate({ unexpected: true })).toBe(false);
       if (name !== 'openapi' || status >= 400) expect(response.headers.get('cache-control')).toBe('no-store');
-      if (status === 200 && taskResource && !preview) expect(response.headers.get('etag')).toMatch(/^"[1-9][0-9]*"$/);
+      if (status === 200 && singleResource && !preview) {
+        const version = z.union([z.object({ version: z.number() }), z.object({ task: z.object({ version: z.number() }) })]).parse(object['data']);
+        expect(response.headers.get('etag')).toBe('"' + ('version' in version ? version.version : version.task.version) + '"');
+        expect(operation?.responses['200']?.headers).toHaveProperty('ETag');
+        expect(operation?.responses['200']?.headers).toHaveProperty('Cache-Control');
+      }
       else expect(response.headers.get('etag')).toBeNull();
       expect(response.headers.get('last-modified')).toBeNull();
       expect(response.status).not.toBe(304);

@@ -86,3 +86,17 @@ Odpowiedzi dryRun nie niosą ETag: prezentują plan, nie zapisaną wersję.
 DELETE zadania nie jest jeszcze trasą publiczną (kosz należy do następnej
 historii); przy jego dodaniu obowiązuje ten sam warunek i probe z tabeli M1.
 Nie jest to wyjątek od reguły If-Match dla istniejącej trasy DELETE.
+
+## Odpowiedzi katalogu (m1-08)
+
+Pojedyncze odczyty oraz zapisane odpowiedzi zapisu projektów, etykiet,
+statusów i sekcji zwracają ETag wersji zasobu, także po usunięciu lub
+archiwizacji. Kolekcje, błędy i dryRun pozostają bez ETag. Nagłówek trafia
+do zapisanego potwierdzenia idempotencji, więc replay zachowuje go bez
+odczytu nowszej wersji. Probe rejestrowy sprawdza zgodność ETag z polem
+`version`, `no-store`, brak 304 i deklarację nagłówków w OpenAPI.
+
+Decyzje podjęte za Ciebie: nowe odpowiedzi statusów i sekcji ujawniają
+`version`, ale dekodery i OpenAPI dopuszczają brak tego pola w starszych
+potwierdzeniach. Nie dopisujemy fikcyjnej wersji ani nagłówka do zapisanych
+bajtów. Cofnięcie: „cofnij zgodność starszych odpowiedzi katalogu”.

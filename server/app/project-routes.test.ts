@@ -39,6 +39,9 @@ describe('catalog HTTP contracts', () => {
       const applied = await f.request(route, input, id, '', { 'Idempotency-Key': key });
       expect(applied.status, key + ' ' + await applied.clone().text()).toBe(200);
       const replay = await f.request(route, input, id, '', { 'Idempotency-Key': key });
+      expect(applied.headers.get('etag')).toMatch(/^"[1-9][0-9]*"$/);
+      expect(replay.headers.get('etag')).toBe(applied.headers.get('etag'));
+      expect(replay.headers.get('cache-control')).toBe('no-store');
       expect(replay.headers.get('Idempotent-Replayed')).toBe('true');
       expect(await replay.text()).toBe(await applied.text());
     }
