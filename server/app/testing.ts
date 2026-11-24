@@ -24,7 +24,11 @@ export const baseDeps = (): AppDeps => ({
   authPort: { getAuthenticatedUser: async () => null },
   email: { sendMail: async () => {} },
   googleEnabled: false,
-  audit: { list: async () => [] },
+  audit: { list: async () => [], find: async () => null },
+  trash: { list: async () => [] },
+  maintenance: { purgeTrash: async () => ({ tasks: 0, projects: 0, labels: 0 }), purgeIdempotencyRecords: async () => {} },
+  jobs: { enqueue: async () => {}, schedule: async () => {} },
+  worker: { start: async () => {} },
   tasks: { find: async () => null, listPageByTenant: async () => ({ items: [], next: null }) },
   todos: {
     listByTenant: async () => [],

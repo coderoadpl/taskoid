@@ -69,9 +69,9 @@ afterAll(async () => {
 describe('v1 shared write pipeline with real Postgres', () => {
   it.each(Object.entries(API_ROUTES).filter(([, route]) => route.path.startsWith('/api/v1/') && route.method !== 'GET'))(
     'registry write %s replays three times byte-for-byte without repeating its resource delta or audit', async (name, route) => {
-      let projectId = '', statusId = '', sectionId = '', labelId = '', taskId = '';
+      let projectId = '', statusId = '', sectionId = '', labelId = '', taskId = '', eventId = '';
       let taskVersion = 1;
-      if (['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen'].includes(name)) {
+      if (['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore', 'auditRevert'].includes(name)) {
         const created = await app.request(API_ROUTES.tasksCreate.path, { method: 'POST', headers, body: JSON.stringify({ title: 'Base task' }) });
         const result = envelopeSchema(taskCreateOutputSchema).parse(await created.json());
         if (!result.ok) throw new Error('Task fixture failed');
@@ -81,10 +81,21 @@ describe('v1 shared write pipeline with real Postgres', () => {
           expect(completed.status).toBe(200);
           taskVersion = 2;
         }
+        if (name === 'taskRestore') {
+          expect((await app.request(API_ROUTES.taskDelete.path.replace(':id', taskId), { method: 'DELETE', headers, body: '{}' })).status).toBe(200);
+          taskVersion = 2;
+        }
+        if (name === 'auditRevert') {
+          expect((await app.request(API_ROUTES.taskUpdate.path.replace(':id', taskId), { method: 'PATCH', headers, body: JSON.stringify({ title: 'Changed' }) })).status).toBe(200);
+          const event = await pool.query("SELECT id FROM audit_events WHERE action='task.update' ORDER BY seq DESC LIMIT 1");
+          eventId = encodePublicId('aud', z.object({ id: z.string() }).parse(event.rows[0]).id) ?? '';
+          taskId = '';
+        }
       }
       if (name.startsWith('label')) {
         const created = await app.request(API_ROUTES.labelCreate.path, { method: 'POST', headers, body: JSON.stringify({ name: 'Base' }) });
         labelId = z.object({ data: z.object({ id: z.string() }) }).parse(await created.json()).data.id;
+        if (name === 'labelRestore') expect((await app.request(API_ROUTES.labelDelete.path.replace(':id', labelId), { method: 'DELETE', headers, body: '{}' })).status).toBe(200);
       }
       if (/^(project|status|section)/.test(name)) {
         const created = await app.request(API_ROUTES.projectCreate.path, { method: 'POST', headers, body: JSON.stringify({ key: 'BASE', name: 'Base' }) });
@@ -94,6 +105,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
         statusId = encodePublicId('sts', status.id) ?? '';
         const section = await app.request(API_ROUTES.sectionCreate.path, { method: 'POST', headers, body: JSON.stringify({ projectId, name: 'Base' }) });
         sectionId = z.object({ data: z.object({ id: z.string() }) }).parse(await section.json()).data.id;
+        if (name === 'projectRestore') expect((await app.request(API_ROUTES.projectDelete.path.replace(':id', projectId), { method: 'DELETE', headers, body: '{}' })).status).toBe(200);
       }
       const fixtures: Record<string, { input: unknown; action: string; table: string; added: number; events?: number }> = {
         taskUpdate: { input: { title: 'Updated task' }, action: 'task.update', table: 'tasks', added: 0 },
@@ -116,12 +128,18 @@ describe('v1 shared write pipeline with real Postgres', () => {
         sectionDelete: { input: {}, action: 'section.delete', table: 'sections', added: -1 },
         sectionArchive: { input: {}, action: 'section.archive', table: 'sections', added: 0 },
         tasksCreate: { input: { title: 'Registry replay' }, action: 'task.create', table: 'tasks', added: 1 },
+        taskDelete: { input: {}, action: 'task.delete', table: 'tasks', added: 0 },
+        taskRestore: { input: {}, action: 'task.restore', table: 'tasks', added: 0 },
+        tasksBulk: { input: { ops: [{ clientItemId: 'one', op: 'create', input: { title: 'Bulk replay' } }] }, action: 'task.create', table: 'tasks', added: 1 },
+        auditRevert: { input: {}, action: 'task.revert', table: 'tasks', added: 0 },
+        projectRestore: { input: {}, action: 'project.restore', table: 'projects', added: 0 },
+        labelRestore: { input: {}, action: 'label.restore', table: 'labels', added: 0 },
         workspaceUpdate: { input: { locale: 'pl' }, action: 'workspace.update', table: 'tenants', added: 0 },
       };
       const fixture = fixtures[name];
       if (!fixture) throw new Error('Add a registry write fixture for ' + name);
       const key = randomUUID();
-      const send = (suffix = '') => app.request(route.path.replace(':id', taskId || (name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId)) + suffix, { method: route.method, headers: { ...headers, ...(taskId ? { 'If-Match': `"${taskVersion}"` } : {}), 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(fixture.input) });
+      const send = (suffix = '') => app.request(route.path.replace(':id', eventId || taskId || (name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId)) + suffix, { method: route.method, headers: { ...headers, ...(taskId ? { 'If-Match': `"${taskVersion}"` } : {}), 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(fixture.input) });
       const before = await counts(fixture.table);
       const preview = await send('?dryRun=true');
       expect(preview.status).toBe(200);
@@ -129,7 +147,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
       expect(await counts(fixture.table)).toEqual(before);
       const first = await send();
       expect(first.status).toBe(200);
-      if (name !== 'workspaceUpdate') expect(first.headers.get('etag')).toMatch(/^"[1-9][0-9]*"$/);
+      if (!['workspaceUpdate', 'tasksBulk', 'auditRevert'].includes(name)) expect(first.headers.get('etag')).toMatch(/^"[1-9][0-9]*"$/);
       const body = await first.text();
       const firstCount = await counts(fixture.table);
       const baseline = z.object({ resources: z.number(), audit: z.number(), receipts: z.number() }).parse(before[0]);

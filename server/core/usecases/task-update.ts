@@ -4,10 +4,11 @@ import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import { catalogRank, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
 import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
+import type { JobRequest } from '../jobs.js';
 import { taskDescendants, validateTaskTree } from './task-tree.js';
 
-type Operation = 'update' | 'complete' | 'cancel' | 'reopen';
-const chooseStatus = (snapshot: CatalogSnapshot, projectId: string, category: Task['statusCategory'], preferDefault: boolean) => snapshot.statuses
+export type Operation = 'update' | 'complete' | 'cancel' | 'reopen';
+export const chooseStatus = (snapshot: CatalogSnapshot, projectId: string, category: Task['statusCategory'], preferDefault: boolean) => snapshot.statuses
   .filter((s) => s.projectId === projectId && s.deletedAt === null && s.archivedAt === null && s.category === category)
   .sort((a, b) => (preferDefault ? Number(b.isDefault) - Number(a.isDefault) : 0) || (a.rank < b.rank ? -1 : 1))[0];
 
@@ -59,68 +60,103 @@ const changedTask = (ctx: Ctx, current: Task, patch: TaskUpdateInput, snapshot: 
   return ok(next.data);
 };
 
+type TaskKey = { id: string } | { ref: string };
+export const taskKey = (idOrRef: string): Result<TaskKey, AppError> => {
+  const id = taskIdInputSchema.safeParse(idOrRef);
+  if (id.success) return ok({ id: id.data });
+  return /^[a-zA-Z]{2,6}-[1-9][0-9]*$/.test(idOrRef) ? ok({ ref: idOrRef.toUpperCase() }) : err(validation('Invalid task id or ref'));
+};
+export const matchesTask = (task: Task, key: TaskKey) => 'id' in key ? task.id === key.id : task.ref === key.ref;
+export const checkTaskVersion = (task: Task, ifMatch: string | undefined): Result<true, AppError> => {
+  if (ifMatch === undefined) return ok(true);
+  if (!ifMatchSchema.safeParse(ifMatch).success) return err(validation('Invalid If-Match validator'));
+  return ifMatch === `"${task.version}"` ? ok(true) : err(appError('precondition_failed', 'Task version has changed', { current: taskToWire(task) }));
+};
+export const liveActor = (ctx: Ctx, tenantId: string): Result<NonNullable<Ctx['identity']['actor']>, AppError> => {
+  const actor = ctx.identity.actor;
+  return !actor || actor.disabledAt !== null || actor.tenantId !== tenantId ? err(appError('forbidden', 'A live workspace actor is required')) : ok(actor);
+};
+export interface TaskPlan { rows: CatalogRow[]; before: CatalogRow[]; task: Task; action: string; jobs: JobRequest[] }
+const taskSelection = (operation: Operation, idOrRef: string, patch: TaskUpdateInput) => ({ taskWrite: { idOrRef, externalRefs: patch.externalRefs ?? [],
+  descendants: operation !== 'update' || patch.statusId !== undefined || patch.projectId !== undefined,
+  tree: patch.projectId !== undefined || patch.parentId !== undefined || patch.position !== undefined } });
+
+export const planTaskChange = (ctx: Ctx, operation: Operation, idOrRef: string, input: unknown, snapshot: CatalogSnapshot, at: string, ifMatch: string | undefined): Result<TaskPlan, AppError> => {
+  const scope = authorizeTenant(ctx, operation === 'update' ? 'task:update' : 'task:complete');
+  if (!scope.ok) return scope;
+  const actor = liveActor(ctx, scope.value);
+  if (!actor.ok) return actor;
+  const parsed = (operation === 'update' ? taskUpdateInputSchema : taskIntentInputSchema).safeParse(input);
+  if (!parsed.success) return err(validation('Invalid task update', validationDetails(parsed.error)));
+  const patch: TaskUpdateInput = parsed.data;
+  const key = taskKey(idOrRef);
+  if (!key.ok) return key;
+  const current = snapshot.tasks.find((t) => t.deletedAt === null && matchesTask(t, key.value));
+  if (!current) return err(appError('not_found', 'Task not found'));
+  const condition = checkTaskVersion(current, ifMatch);
+  if (!condition.ok) return condition;
+  const next = changedTask(ctx, current, parsed.data, snapshot, at, operation);
+  if (!next.ok) return next;
+  const descendants = taskDescendants(snapshot.cascadeTasks.filter((t) => t.deletedAt === null), current.id);
+  const completing = next.value.statusCategory === 'completed' && current.statusCategory !== 'completed';
+  if (parsed.data.cascade !== undefined && !completing) return err(validation('Cascade is only valid when completing a parent'));
+  const open = descendants.filter((t) => !isTerminalCategory(t.statusCategory));
+  if (completing && open.length > 0 && parsed.data.cascade === undefined) return err(appError('conflict', 'Task has open subtasks', { reason: 'open_subtasks' }));
+  const rows: CatalogRow[] = [{ kind: 'task', value: next.value }];
+  const before: CatalogRow[] = [{ kind: 'task', value: current }];
+  const moving = current.projectId !== next.value.projectId;
+  let nextRef = Number(next.value.ref.split('-')[1]) + 1;
+  let lastRank = next.value.rank;
+  for (const task of snapshot.taskTree) if (task.projectId === next.value.projectId && task.id !== current.id && task.rank > lastRank) lastRank = task.rank;
+  for (const child of descendants) {
+    const cascade = parsed.data.cascade !== undefined && !isTerminalCategory(child.statusCategory) ? parsed.data.cascade : 'update';
+    if (!moving && cascade === 'update') continue;
+    const category = cascade === 'complete' ? 'completed' : cascade === 'cancel' ? 'cancelled' : child.statusCategory;
+    const status = moving || cascade !== 'update' ? chooseStatus(snapshot, next.value.projectId, category, cascade === 'update') : snapshot.statuses.find((s) => s.id === child.statusId);
+    if (!status) return err(appError('not_found', 'Target project has no matching live status'));
+    const timestamps = cascade === 'update' ? ok({ completedAt: child.completedAt, cancelledAt: child.cancelledAt }) : taskTransition(child.statusCategory, cascade, at, status.category);
+    if (!timestamps.ok) return timestamps;
+    const rank = moving ? generateKeyBetween(lastRank, null) : child.rank;
+    lastRank = rank;
+    const updated = { ...child, ...timestamps.value, projectId: next.value.projectId, statusId: status.id, statusCategory: status.category,
+      sectionId: moving ? null : child.sectionId, rank, ref: moving ? next.value.ref.split('-')[0] + '-' + nextRef++ : child.ref,
+      updatedAt: at, updatedByActorId: actor.value.id, version: child.version + 1 };
+    rows.push({ kind: 'task-cascade', value: updated, advanceRefCounter: moving }); before.push({ kind: 'task-cascade', value: child });
+  }
+  const treeRows = new Map(snapshot.taskTree.map((t) => [t.id, t]));
+  for (const row of rows) if (row.kind === 'task' || row.kind === 'task-cascade') treeRows.set(row.value.id, row.value);
+  const tree = patch.parentId !== undefined || patch.projectId !== undefined ? validateTaskTree([...treeRows.values()]) : ok(true);
+  if (!tree.ok) return tree;
+  const action = operation === 'update' && current.statusCategory !== next.value.statusCategory ? taskStatusAction(current.statusCategory, next.value.statusCategory) : operation;
+  return ok({ rows, before, task: next.value, action, jobs: [] });
+};
+
+export const taskOutput = (row: CatalogRow) => {
+  if (row.kind !== 'task') throw new Error('Expected task plan');
+  return { task: taskToWire(row.value) };
+};
+
 export const writeTask = async (ctx: Ctx, operation: Operation, idOrRef: string, input: unknown, deps: CatalogDeps, request: WriteRequest,
   serialize: (data: { task: ReturnType<typeof taskToWire> }) => StoredResponse) => {
   const scope = authorizeTenant(ctx, operation === 'update' ? 'task:update' : 'task:complete');
   if (!scope.ok) return scope;
-  const actor = ctx.identity.actor;
-  if (!actor || actor.disabledAt !== null || actor.tenantId !== scope.value) return err(appError('forbidden', 'A live workspace actor is required'));
+  const actor = liveActor(ctx, scope.value);
+  if (!actor.ok) return actor;
   const parsed = (operation === 'update' ? taskUpdateInputSchema : taskIntentInputSchema).safeParse(input);
   if (!parsed.success) return err(validation('Invalid task update', validationDetails(parsed.error)));
-  const patch: TaskUpdateInput = parsed.data;
   const condition = ifMatchSchema.optional().safeParse(request.ifMatch);
   if (!condition.success) return err(validation('Invalid If-Match validator'));
-  const id = taskIdInputSchema.safeParse(idOrRef);
-  if (!id.success && !/^[a-zA-Z]{2,6}-[1-9][0-9]*$/.test(idOrRef)) return err(validation('Invalid task id or ref'));
+  const key = taskKey(idOrRef);
+  if (!key.ok) return key;
   for (let attempt = 0; attempt < 128; attempt++) {
-    const snapshot = await deps.catalog.snapshot(scope.value, { taskWrite: { idOrRef, externalRefs: patch.externalRefs ?? [],
-      descendants: operation !== 'update' || patch.statusId !== undefined || patch.projectId !== undefined,
-      tree: patch.projectId !== undefined || patch.parentId !== undefined || patch.position !== undefined } });
+    const snapshot = await deps.catalog.snapshot(scope.value, taskSelection(operation, idOrRef, parsed.data));
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
-    const current = snapshot.tasks.find((t) => t.deletedAt === null && (id.success ? t.id === id.data : t.ref === idOrRef.toUpperCase()));
-    if (!current) return err(appError('not_found', 'Task not found'));
-    if (condition.data !== undefined && condition.data !== `"${current.version}"`) return err(appError('precondition_failed', 'Task version has changed', { current: taskToWire(current) }));
-    const at = deps.clock.nowIso();
-    const next = changedTask(ctx, current, parsed.data, snapshot, at, operation);
-    if (!next.ok) return next;
-    const descendants = taskDescendants(snapshot.cascadeTasks, current.id);
-    const completing = next.value.statusCategory === 'completed' && current.statusCategory !== 'completed';
-    if (parsed.data.cascade !== undefined && !completing) return err(validation('Cascade is only valid when completing a parent'));
-    const open = descendants.filter((t) => !isTerminalCategory(t.statusCategory));
-    if (completing && open.length > 0 && parsed.data.cascade === undefined) return err(appError('conflict', 'Task has open subtasks', { reason: 'open_subtasks' }));
-    const rows: CatalogRow[] = [{ kind: 'task', value: next.value }];
-    const before: CatalogRow[] = [{ kind: 'task', value: current }];
-    const moving = current.projectId !== next.value.projectId;
-    let nextRef = Number(next.value.ref.split('-')[1]) + 1;
-    let lastRank = next.value.rank;
-    for (const task of snapshot.taskTree) if (task.projectId === next.value.projectId && task.id !== current.id && task.rank > lastRank) lastRank = task.rank;
-    for (const child of descendants) {
-      const cascade = parsed.data.cascade !== undefined && !isTerminalCategory(child.statusCategory) ? parsed.data.cascade : 'update';
-      if (!moving && cascade === 'update') continue;
-      const category = cascade === 'complete' ? 'completed' : cascade === 'cancel' ? 'cancelled' : child.statusCategory;
-      const status = moving || cascade !== 'update' ? chooseStatus(snapshot, next.value.projectId, category, cascade === 'update') : snapshot.statuses.find((s) => s.id === child.statusId);
-      if (!status) return err(appError('not_found', 'Target project has no matching live status'));
-      const timestamps = cascade === 'update' ? ok({ completedAt: child.completedAt, cancelledAt: child.cancelledAt }) : taskTransition(child.statusCategory, cascade, at, status.category);
-      if (!timestamps.ok) return timestamps;
-      const rank = moving ? generateKeyBetween(lastRank, null) : child.rank;
-      lastRank = rank;
-      const updated = { ...child, ...timestamps.value, projectId: next.value.projectId, statusId: status.id, statusCategory: status.category,
-        sectionId: moving ? null : child.sectionId, rank, ref: moving ? next.value.ref.split('-')[0] + '-' + nextRef++ : child.ref,
-        updatedAt: at, updatedByActorId: actor.id, version: child.version + 1 };
-      rows.push({ kind: 'task-cascade', value: updated, advanceRefCounter: moving }); before.push({ kind: 'task-cascade', value: child });
-    }
-    const treeRows = new Map(snapshot.taskTree.map((t) => [t.id, t]));
-    for (const row of rows) if (row.kind === 'task' || row.kind === 'task-cascade') treeRows.set(row.value.id, row.value);
-    const tree = patch.parentId !== undefined || patch.projectId !== undefined ? validateTaskTree([...treeRows.values()]) : ok(true);
-    if (!tree.ok) return tree;
-    const action = operation === 'update' && current.statusCategory !== next.value.statusCategory ? taskStatusAction(current.statusCategory, next.value.statusCategory) : operation;
-    const plan = planCatalog(scope.value, rows, before, action, deps);
-    const result = await executePlan(plan, request, (row) => {
-      if (row.kind !== 'task') throw new Error('Expected task plan');
-      return { task: taskToWire(row.value) };
-    }, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
+    const planned = planTaskChange(ctx, operation, idOrRef, parsed.data, snapshot, deps.clock.nowIso(), condition.data);
+    if (!planned.ok) return planned;
+    const plan = planCatalog(scope.value, planned.value.rows, planned.value.before, planned.value.action, deps);
+    const result = await executePlan(plan, request, taskOutput, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
     if (!isCatalogRetry(result)) return result;
   }
   return err(appError('conflict', 'Workspace is changing; retry the request'));

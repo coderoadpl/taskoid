@@ -42,6 +42,10 @@ import {
   getTask,
   addTask,
   writeTask,
+  trashTask,
+  bulkTasks,
+  listTrash,
+  revertAudit,
   listTasks,
   listAudit,
   checkDomain,
@@ -344,6 +348,44 @@ export const buildApp = (deps: AppDeps) => {
       return new Response(response.body, { status: response.status, headers: { ...response.headers, ...(replayed ? { 'Idempotent-Replayed': 'true' } : {}) } });
     });
   }
+
+  for (const [path, operation] of [[API_PATHS.taskDelete, 'delete'], [API_PATHS.taskRestore, 'restore']] as const) {
+    app.on(operation === 'delete' ? 'DELETE' : 'POST', path, async (c) => {
+      const body: unknown = await c.req.json().catch(() => null);
+      const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null }, requestContext(c.req).requestId);
+      if (!request.ok) return respond(c.req, request);
+      const result = await trashTask(ctxOf(c.get('identity')), operation, c.req.param('id'), body, deps, request.value, (data) => {
+        const response = storedResponse(c.req, ok(data));
+        response.headers['ETag'] = '"' + data.task.version + '"';
+        return response;
+      });
+      if (!result.ok) return respond(c.req, result);
+      if ('dryRun' in result.value) return respond(c.req, ok(result.value));
+      const { response, replayed } = result.value;
+      return new Response(response.body, { status: response.status, headers: { ...response.headers, ...(replayed ? { 'Idempotent-Replayed': 'true' } : {}) } });
+    });
+  }
+  app.post(API_PATHS.tasksBulk, async (c) => {
+    const body: unknown = await c.req.json().catch(() => null);
+    const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null }, requestContext(c.req).requestId);
+    if (!request.ok) return respond(c.req, request);
+    const result = await bulkTasks(ctxOf(c.get('identity')), body, deps, request.value, (data) => storedResponse(c.req, ok(data)));
+    if (!result.ok) return respond(c.req, result);
+    if ('dryRun' in result.value) return respond(c.req, ok(result.value));
+    const { response, replayed } = result.value;
+    return new Response(response.body, { status: response.status, headers: { ...response.headers, ...(replayed ? { 'Idempotent-Replayed': 'true' } : {}) } });
+  });
+  app.get(API_PATHS.trash, async (c) => respond(c.req, await listTrash(ctxOf(c.get('identity')), c.req.query(), deps)));
+  app.post(API_PATHS.auditRevert, async (c) => {
+    const body: unknown = await c.req.json().catch(() => null);
+    const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null }, requestContext(c.req).requestId);
+    if (!request.ok) return respond(c.req, request);
+    const result = await revertAudit(ctxOf(c.get('identity')), c.req.param('id'), body, deps, request.value, (data) => storedResponse(c.req, ok(data)));
+    if (!result.ok) return respond(c.req, result);
+    if ('dryRun' in result.value) return respond(c.req, ok(result.value));
+    const { response, replayed } = result.value;
+    return new Response(response.body, { status: response.status, headers: { ...response.headers, ...(replayed ? { 'Idempotent-Replayed': 'true' } : {}) } });
+  });
 
   app.post(API_PATHS.tasks, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);

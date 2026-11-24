@@ -71,8 +71,8 @@ export const buildOpenApiDocument = (
         parameters.push({ name: key, in: 'header', required: false, schema: z.toJSONSchema(value) });
       }
     }
-    const singleResource = ['taskGet', 'tasksCreate', 'taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen'].includes(name)
-      || /^(label|project|status|section)(Get|Create|Update|Delete|Archive|Unarchive)$/.test(name);
+    const singleResource = ['taskGet', 'tasksCreate', 'taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore'].includes(name)
+      || /^(label|project|status|section)(Get|Create|Update|Delete|Archive|Unarchive|Restore)$/.test(name);
     if (contract.errors.includes('precondition_failed')) parameters.push({ name: 'If-Match', in: 'header', required: false, schema: z.toJSONSchema(ifMatchSchema) });
     schemas[`${name}Response`] = responseSchema(contract.response === 'raw'
       ? contract.output

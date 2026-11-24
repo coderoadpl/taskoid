@@ -15,3 +15,6 @@ export * from './status.js';
 export * from './section.js';
 export * from './project-input.js';
 export * from './scopes.js';
+export * from './trash.js';
+export * from './bulk.js';
+export * from './revert.js';

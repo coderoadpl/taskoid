@@ -4,11 +4,17 @@ import type { AuditRepository } from '#core/index.js';
 import type { Db } from './client.js';
 import { auditEvents } from './schema.js';
 
+const readEvent = (row: typeof auditEvents.$inferSelect) => auditEventSchema.parse({ ...row, seq: row.seq.toString(), at: row.at.toISOString() });
+
 export const createAuditRepository = (db: Db): AuditRepository => ({
   list: async (tenantId, after, limit) => {
     const rows = await db.select().from(auditEvents)
       .where(and(eq(auditEvents.tenantId, tenantId), gt(auditEvents.seq, BigInt(after))))
       .orderBy(asc(auditEvents.seq)).limit(limit);
-    return rows.map((row) => auditEventSchema.parse({ ...row, seq: row.seq.toString(), at: row.at.toISOString() }));
+    return rows.map(readEvent);
+  },
+  find: async (tenantId, id) => {
+    const rows = await db.select().from(auditEvents).where(and(eq(auditEvents.tenantId, tenantId), eq(auditEvents.id, id))).limit(1);
+    return rows[0] ? readEvent(rows[0]) : null;
   },
 });

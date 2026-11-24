@@ -1,6 +1,7 @@
 export * from './context.js';
 export * from './ports.js';
 export * from './write.js';
+export * from './jobs.js';
 export * from './usecases/audit.js';
 export * from './authorize.js';
 export * from './usecases/resolve-identity.js';
@@ -25,3 +26,8 @@ export * from './usecases/project-children.js';
 
 export * from './usecases/labels.js';
 export { writeTask } from './usecases/task-update.js';
+export { trashTask } from './usecases/task-trash.js';
+export * from './usecases/trash.js';
+export * from './usecases/audit-revert.js';
+export * from './usecases/task-bulk.js';
+export * from './usecases/maintenance.js';

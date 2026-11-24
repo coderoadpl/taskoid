@@ -118,6 +118,22 @@ module.exports = {
       to: { path: external('nodemailer|@aws-sdk/[^/]+') },
     },
     {
+      name: 'queue-library-only-in-adapters-jobs',
+      severity: 'error',
+      comment:
+        'ADR-0011: any job-queue library lives only behind the JobsPort in server/adapters/jobs, so core, apps and the other adapters never name a queue vendor.',
+      from: { pathNot: '^server/adapters/jobs/' },
+      to: { path: external('pg-boss|bullmq|bull|bee-queue|graphile-worker|agenda|@trigger\\.dev/[^/]+|@temporalio/[^/]+') },
+    },
+    {
+      name: 'jobs-adapter-only-from-composition',
+      severity: 'error',
+      comment:
+        'ADR-0011: the queue code in server/adapters/jobs is reached only through the composition root and the write pipeline that commits the outbox row with its domain change.',
+      from: { pathNot: '^server/adapters/jobs/|^server/adapters/db/write-pipeline\\.ts$|^server/app/composition\\.ts$' },
+      to: { path: '^server/adapters/jobs/' },
+    },
+    {
       name: 'core-domain-only-zod',
       severity: 'error',
       comment:

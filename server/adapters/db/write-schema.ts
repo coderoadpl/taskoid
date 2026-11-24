@@ -17,9 +17,10 @@ export const auditEvents = pgTable('audit_events', {
   sessionId: text('session_id'), host: text('host'), source: text('source').notNull(),
   requestId: text('request_id').notNull(), idempotencyKey: text('idempotency_key'), planId: uuid('plan_id'),
   entityType: text('entity_type').notNull(), entityId: text('entity_id').notNull(),
-  action: text('action').notNull(), changes: jsonb('changes').notNull(),
+  action: text('action').notNull(), changes: jsonb('changes').notNull(), revertedEventId: uuid('reverted_event_id'),
 }, (t) => [
   uniqueIndex('audit_events_tenant_seq_uidx').on(t.tenantId, t.seq),
+  index('audit_events_entity_idx').on(t.tenantId, t.entityId, t.seq),
   check('audit_events_source_check', sql`${t.source} IN ('web','macos','ios','cli','mcp','api','hook','import','system')`),
 ]);
 

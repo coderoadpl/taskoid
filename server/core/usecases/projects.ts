@@ -27,24 +27,28 @@ export const getProject = async (ctx: Ctx, id: string, deps: CatalogDeps) => {
   return value ? ok(projectToWire(value)) : err(appError('not_found', 'Project not found'));
 };
 
-export const writeProject = async (ctx: Ctx, command: 'create' | 'update' | 'delete' | 'archive' | 'unarchive', id: string | null, input: unknown,
+export const writeProject = async (ctx: Ctx, command: 'create' | 'update' | 'delete' | 'restore' | 'archive' | 'unarchive', id: string | null, input: unknown,
   deps: CatalogDeps, request: WriteRequest, serialize: (data: ReturnType<typeof catalogWire>) => StoredResponse) => {
-  const scope = authorizeTenant(ctx, command === 'create' ? 'project:create' : command === 'delete' ? 'project:delete' : command === 'update' ? 'project:update' : 'project:archive');
+  const scope = authorizeTenant(ctx, command === 'create' ? 'project:create' : command === 'delete' || command === 'restore' ? 'project:delete' : command === 'update' ? 'project:update' : 'project:archive');
   if (!scope.ok) return scope;
   if (ctx.identity.actor?.kind === 'agent' && ['create', 'archive'].includes(command)) return err(appError('proposal_required', 'This action requires a human-approved proposal', { hint: 'Ask the workspace owner to create or archive the project; Plans arrive in M4.' }));
   const parsed = command === 'create' ? projectCreateInputSchema.safeParse(input) : command === 'update' ? projectUpdateInputSchema.safeParse(input) : emptyProjectInputSchema.safeParse(input);
   if (!parsed.success) return err(validation('Invalid project', validationDetails(parsed.error)));
   const patch = parsed.data;
-  if ((command === 'delete' || 'sensitivity' in patch) && (ctx.identity.actor?.kind !== 'human' || ctx.identity.actor.disabledAt !== null || !request.sessionId)) return err(appError('forbidden', 'Deletion and sensitivity changes require an active human session'));
+  if ((command === 'delete' || command === 'restore' || 'sensitivity' in patch) && (ctx.identity.actor?.kind !== 'human' || ctx.identity.actor.disabledAt !== null || !request.sessionId)) return err(appError('forbidden', 'Deletion and sensitivity changes require an active human session'));
   const uuid = id === null ? deps.ids.nextId() : decodePublicId('prj', id);
   if (!uuid) return err(validation('Invalid project id'));
   for (let attempt = 0; attempt < 4; attempt++) {
-    const snapshot = await deps.catalog.snapshot(scope.value, { reservedTaskKeys: true, ...(command === 'update' && 'key' in patch ? { taskProjectId: uuid } : {}) });
+    const snapshot = await deps.catalog.snapshot(scope.value, { reservedTaskKeys: true, ...(command === 'update' && 'key' in patch ? { taskProjectId: uuid } : {}), ...(command === 'restore' ? { trashedProjectId: uuid } : {}) });
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
-    const before = snapshot.projects.find((p) => p.id === uuid && p.deletedAt === null);
-    if (command !== 'create' && !before) return err(appError('not_found', 'Project not found'));
+    const before = snapshot.projects.find((p) => p.id === uuid && (command === 'restore' ? p.deletedAt !== null : p.deletedAt === null));
+    if (command !== 'create' && !before) return err(appError('not_found', command === 'restore' ? 'Project not found in the trash' : 'Project not found'));
+    if (command === 'restore' && before) {
+      if (snapshot.projects.some((p) => p.deletedAt === null && p.key === before.key)) return err(appError('conflict', 'Project key is used by a live project', { reason: 'key_taken' }));
+      if (before.parentId !== null && !snapshot.projects.some((p) => p.id === before.parentId && p.deletedAt === null)) return err(appError('conflict', 'The parent project is still in the trash; restore it first', { reason: 'parent_trashed' }));
+    }
     if (before) {
       const condition = checkCatalogCondition({ kind: 'project', value: before }, request);
       if (!condition.ok) return condition;

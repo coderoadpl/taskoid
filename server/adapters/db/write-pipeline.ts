@@ -2,6 +2,7 @@ import { sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { appError, err, ok, type AppError, type Result } from '@taskoid/domain';
 import type { AppliedWrite, PlannedWrite } from '#core/index.js';
+import { enqueueJobsSql } from '#adapters/jobs/outbox.js';
 import type { Db } from './client.js';
 
 const responseSchema = z.object({ status: z.number().int(), headers: z.record(z.string(), z.string()), body: z.string() });
@@ -34,7 +35,7 @@ export const applyWrite = async <T>(
       ON CONFLICT (tenant_id, principal, key) DO NOTHING RETURNING id
     ), eligible AS MATERIALIZED (
       SELECT 1 WHERE (SELECT satisfied FROM precondition) AND (${key}::text IS NULL OR EXISTS (SELECT 1 FROM claimed))
-    ), ${relatedWrites} written AS (
+    ), ${relatedWrites} ${enqueueJobsSql(plan.jobs ?? [], sql`EXISTS (SELECT 1 FROM eligible)`)} written AS (
       ${domainWrite}
     ), verified AS MATERIALIZED (
       SELECT taskoid_assert_write_count((SELECT count(*) FROM written), ${plan.rows.length}::bigint)
@@ -45,10 +46,10 @@ export const applyWrite = async <T>(
       ON CONFLICT (tenant_id) DO UPDATE SET seq = audit_counters.seq + EXCLUDED.seq RETURNING seq
     ), audited AS (
       INSERT INTO audit_events
-        (id, tenant_id, seq, at, actor_user_id, actor_id, session_id, host, source, request_id, idempotency_key, entity_type, entity_id, action, changes)
+        (id, tenant_id, seq, at, actor_user_id, actor_id, session_id, host, source, request_id, idempotency_key, entity_type, entity_id, action, changes, reverted_event_id)
       SELECT (e.value->>'id')::uuid, ${tenantId}, counter.seq - ${plan.audit.length} + e.ordinality,
         now(), ${request.actorUserId}, ${request.actorId ?? null}::uuid, ${request.sessionId}, ${request.host}, ${request.source},
-        ${request.requestId}, ${key}, e.value->>'entityType', e.value->>'entityId', e.value->>'action', e.value->'changes'
+        ${request.requestId}, ${key}, e.value->>'entityType', e.value->>'entityId', e.value->>'action', e.value->'changes', (e.value->>'revertedEventId')::uuid
       FROM counter, jsonb_array_elements(${JSON.stringify(plan.audit)}::jsonb) WITH ORDINALITY e
       RETURNING id
     )

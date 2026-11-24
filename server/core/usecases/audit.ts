@@ -4,7 +4,7 @@ import type { Ctx } from '../context.js';
 import type { AuditRepository } from '../ports.js';
 
 export const listAudit = async (
-  ctx: Ctx, after: string, limit: number, deps: { audit: AuditRepository },
+  ctx: Ctx, after: string, limit: number, deps: { audit: Pick<AuditRepository, 'list'> },
 ): Promise<Result<AuditEvent[], AppError>> => {
   const scope = authorizeTenant(ctx, 'audit:read');
   if (!scope.ok) return scope;

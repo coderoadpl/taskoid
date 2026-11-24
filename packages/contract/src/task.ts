@@ -18,7 +18,7 @@ export const taskCreateInputSchema = newTaskSchema.extend({
 export type TaskCreateInput = z.input<typeof taskCreateInputSchema>;
 export const tasksFilterSchema = pageQueryInputSchema.extend({ projectId: projectIdSchema.optional(), statusId: statusIdSchema.optional(), labelId: labelIdSchema.optional() }).strict();
 export type TasksFilter = z.input<typeof tasksFilterSchema>;
-export const taskWireSchema = taskSchema.omit({ deletedAt: true }).extend({
+export const taskWireSchema = taskSchema.omit({ deletedAt: true, deletionId: true }).extend({
   id: taskIdSchema, workspaceId: z.string().regex(/^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/), projectId: projectIdSchema, statusId: statusIdSchema,
   parentId: taskIdSchema.nullable().default(null).optional(), sectionId: sectionIdSchema.nullable(), labelIds: z.array(labelIdSchema), assigneeActorId: actorIdSchema.nullable(), createdByActorId: actorIdSchema, updatedByActorId: actorIdSchema,
 });

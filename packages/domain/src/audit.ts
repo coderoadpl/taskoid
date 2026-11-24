@@ -8,7 +8,7 @@ export const auditEventSchema = z.object({
   tokenId: z.string().nullable(), sessionId: z.string().nullable(), host: z.string().nullable(),
   source: auditSourceSchema, requestId: z.string(), idempotencyKey: z.string().nullable(),
   planId: z.string().nullable(), entityType: z.string(), entityId: z.string(), action: z.string(),
-  changes: z.array(fieldChangeSchema),
+  changes: z.array(fieldChangeSchema), revertedEventId: z.uuid().nullable().default(null),
 });
 export type AuditEvent = z.infer<typeof auditEventSchema>;
 export type AuditSource = z.infer<typeof auditSourceSchema>;
