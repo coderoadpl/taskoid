@@ -650,9 +650,9 @@ section.command('archive <id>').option('--dry-run')
 
 const task = program.command('task').description('Tasks in the active tenant');
 
-const resolveTaskProject = async (api: ApiClient, value: string | undefined) => {
+const resolveTaskProject = async (api: ApiClient, value: string | undefined, includeArchived = false) => {
   if (!value || value.startsWith('prj_')) return ok(value);
-  const projects = await collectPages((cursor) => api.projects(cursor ? { cursor } : {}));
+  const projects = await collectPages((cursor) => api.projects({ ...(cursor ? { cursor } : {}), ...(includeArchived ? { includeArchived: 'true' } : {}) }));
   if (!projects.ok) return projects;
   const project = projects.value.items.find((p) => p.key === value.toUpperCase());
   return project ? ok(project.id) : err(validation('Project key not found'));
@@ -665,14 +665,14 @@ task.command('list').description('List tasks, one page at a time')
     const ctx = cliCtx();
     const raw = parseArgs(z.object({ cursor: z.string().optional(), limit: z.string().optional(), all: z.boolean(), project: z.string().optional(), status: z.string().optional(), label: z.string().optional() }).strict(), options, ctx.json);
     if (!raw) return;
-    const project = await resolveTaskProject(ctx.api, raw.project);
+    const project = await resolveTaskProject(ctx.api, raw.project, true);
     if (!project.ok) { emit(project, ctx.json, () => ''); return; }
     const query = parseArgs(tasksFilterSchema, { cursor: raw.cursor, limit: raw.limit, projectId: project.value, statusId: raw.status, labelId: raw.label }, ctx.json);
     if (!query) return;
     const result = raw.all ? await collectPages((cursor) => ctx.api.listTasks({ ...query, ...(cursor ? { cursor } : {}) })) : await ctx.api.listTasks(query);
     emit(result, ctx.json, (data) => [
       ...(data.items.length === 0 ? ['no tasks'] : data.items.map((t) => `- ${t.ref} ${t.title} (${t.id})`)),
-      ...(data.nextCursor === null ? [] : [`more: taskoid task list --cursor ${data.nextCursor}`]),
+      ...(data.nextCursor === null ? [] : [['more: taskoid task list', ...(query.projectId ? ['--project', query.projectId] : []), ...(query.statusId ? ['--status', query.statusId] : []), ...(query.labelId ? ['--label', query.labelId] : []), ...(query.limit ? ['--limit', String(query.limit)] : []), '--cursor', data.nextCursor].join(' ')]),
     ].join('\n'));
   });
 

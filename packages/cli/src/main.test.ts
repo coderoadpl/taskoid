@@ -1511,6 +1511,27 @@ describe('task fields and label commands', () => {
     expect(h.api.addTask).toHaveBeenCalledWith(taskCreateInputSchema.parse({ title: 'Fields', projectId, statusId, sectionId, priority: 1, due: { kind: 'date', date: '2026-03-29' }, labelIds: [labelId], externalRefs: [{ source: 'source', id: 'one' }, { source: 'source', id: 'two' }] }));
     expect(process.exitCode).toBe(0);
   });
+  it('prints a continuation that preserves all validated filters and page size', async () => {
+    h.api.listTasks.mockResolvedValueOnce(ok({ items: [], nextCursor: 'next' })).mockResolvedValueOnce(ok({ items: [], nextCursor: null }));
+    await run('task', 'list', '--project', projectId, '--status', statusId, '--label', labelId, '--limit', '2');
+    const line = String(logSpy.mock.calls[0]?.[0]).split('\n').find((line) => line.startsWith('more: '));
+    expect(line).toBe(`more: taskoid task list --project ${projectId} --status ${statusId} --label ${labelId} --limit 2 --cursor next`);
+    await run(...(line ?? '').replace('more: taskoid ', '').split(' '));
+    expect(h.api.listTasks).toHaveBeenLastCalledWith({ projectId, statusId, labelId, limit: 2, cursor: 'next' });
+  });
+  it('resolves archived projects on every lookup page only for listing', async () => {
+    h.api.projects.mockResolvedValueOnce(ok({ items: [], nextCursor: 'next' })).mockResolvedValueOnce(ok({ items: [{ id: projectId, key: 'WORK', archivedAt: '2026-11-24T00:00:00Z' }], nextCursor: null }));
+    await run('task', 'list', '--project', 'work', '--json');
+    expect(h.api.projects).toHaveBeenNthCalledWith(1, { includeArchived: 'true' });
+    expect(h.api.projects).toHaveBeenNthCalledWith(2, { includeArchived: 'true', cursor: 'next' });
+    expect(h.api.listTasks).toHaveBeenLastCalledWith({ projectId });
+    await run('task', 'list', '--project', projectId, '--json');
+    expect(h.api.listTasks).toHaveBeenLastCalledWith({ projectId });
+    h.api.projects.mockResolvedValue(ok({ items: [], nextCursor: null }));
+    await run('task', 'add', 'Forbidden', '--project', 'work', '--json');
+    expect(h.api.projects).toHaveBeenLastCalledWith({});
+    expect(h.api.addTask).not.toHaveBeenCalled();
+  });
   it('preserves task filters across --all pages', async () => {
     h.api.listTasks.mockResolvedValueOnce(ok({ items: [], nextCursor: 'next' })).mockResolvedValueOnce(ok({ items: [], nextCursor: null }));
     await run('task', 'list', '--project', projectId, '--status', statusId, '--label', labelId, '--all', '--json');
