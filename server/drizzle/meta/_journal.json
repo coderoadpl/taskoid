@@ -113,6 +113,13 @@
       "when": 1795498597015,
       "tag": "0015_legacy_project_defaults",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1795498597016,
+      "tag": "0016_status_project_immutable",
+      "breakpoints": true
     }
   ]
 }

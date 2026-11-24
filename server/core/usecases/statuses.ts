@@ -38,7 +38,7 @@ export const writeStatus = async (ctx: Ctx, command: 'create' | 'update' | 'dele
       archivedAt: 'archived' in patch ? patch.archived ? at : null : before?.archivedAt ?? null,
       deletedAt: command === 'delete' ? at : null, createdAt: before?.createdAt ?? at, updatedAt: at, version: (before?.version ?? 0) + 1,
     };
-    const rows: CatalogRow[] = [{ kind: 'status', value }];
+    const rows: CatalogRow[] = [{ kind: 'status', value, ...(command === 'delete' ? { operation: 'delete' as const } : {}) }];
     const previous: CatalogRow[] = before ? [{ kind: 'status', value: before }] : [];
     if (value.isDefault && value.archivedAt === null && value.deletedAt === null) {
       for (const status of statuses.filter((s) => s.id !== uuid && s.isDefault && s.deletedAt === null)) {

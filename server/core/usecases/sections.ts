@@ -31,7 +31,7 @@ export const writeSection = async (ctx: Ctx, command: 'create' | 'update' | 'del
     const value: Section = { id: uuid, tenantId: scope.value, projectId, name: ('name' in patch ? patch.name : undefined) ?? before?.name ?? '', rank: rank.value,
       archivedAt: command === 'archive' ? at : before?.archivedAt ?? null, deletedAt: command === 'delete' ? at : null,
       createdAt: before?.createdAt ?? at, updatedAt: at, version: (before?.version ?? 0) + 1 };
-    const plan = planCatalog(scope.value, [{ kind: 'section', value }], before ? [{ kind: 'section', value: before }] : [], command, deps);
+    const plan = planCatalog(scope.value, [{ kind: 'section', value, ...(command === 'delete' ? { operation: 'delete' as const } : {}) }], before ? [{ kind: 'section', value: before }] : [], command, deps);
     const result = await applyCatalog(plan, snapshot, deps, request, serialize);
     if (!isCatalogRetry(result)) return result;
   }

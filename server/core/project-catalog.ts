@@ -9,8 +9,8 @@ import { executePlan, type AppliedWrite, type ChangeSet, type PlannedWrite, type
 
 const catalogRowSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('project'), value: projectSchema }),
-  z.object({ kind: z.literal('status'), value: statusSchema }),
-  z.object({ kind: z.literal('section'), value: sectionSchema }),
+  z.object({ kind: z.literal('status'), value: statusSchema, operation: z.literal('delete').optional() }),
+  z.object({ kind: z.literal('section'), value: sectionSchema, operation: z.literal('delete').optional() }),
 ]);
 export type CatalogRow = z.infer<typeof catalogRowSchema>;
 export const catalogSnapshotSchema = z.object({

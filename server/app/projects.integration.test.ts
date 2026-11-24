@@ -157,3 +157,39 @@ it('cookie mutations require the exact target Origin and reject missing, sibling
   expect((await app.request(path, { method: 'POST', headers: { cookie, 'x-tenant': tenant, origin: target } })).status).toBe(200);
   expect((await pool.query('SELECT archived_at FROM projects WHERE id=$1', [decodePublicId('prj', parsed.data.id)])).rows[0]?.archived_at).not.toBeNull();
 });
+
+it('status project ownership cannot change even when the destination set would remain valid', async () => {
+  const source = await project('SOURCE');
+  const destination = await project('DEST');
+  const completed = (await statuses(source.id)).find((s) => s.category === 'completed');
+  if (!completed) throw new Error('Missing completed status');
+  await expect(pool.query('UPDATE statuses SET project_id=$1, rank=$2 WHERE id=$3', [decodePublicId('prj', destination.id), 'zzV', decodePublicId('sts', completed.id)])).rejects.toMatchObject({ code: '23514', constraint: 'statuses_project_immutable' });
+  expect((await statuses(source.id)).some((s) => s.id === completed.id)).toBe(true);
+  expect(await statuses(destination.id)).toHaveLength(6);
+});
+
+it('status and section deletes remove rows atomically while archives retain rows and replay adds no audit', async () => {
+  const p = await project('HARD');
+  const review = (await statuses(p.id)).find((s) => s.name === 'Review');
+  if (!review) throw new Error('Missing Review');
+  const s = await section(p.id, 'Delete me');
+  for (const [collection, prefix, id] of [['statuses', 'sts', review.id], ['sections', 'sec', s.id]] as const) {
+    const path = '/api/v1/' + collection + '/' + id;
+    const archived = collection === 'statuses' ? await request(path, 'PATCH', { archived: true }) : await request(path + '/archive', 'POST', {});
+    expect(archived.status).toBe(200);
+    const persisted = collection === 'statuses' ? await pool.query('SELECT archived_at FROM statuses WHERE id=$1', [decodePublicId(prefix, id)]) : await pool.query('SELECT archived_at FROM sections WHERE id=$1', [decodePublicId(prefix, id)]);
+    expect(persisted.rows).toHaveLength(1);
+    expect(persisted.rows[0]?.archived_at).not.toBeNull();
+    const key = randomUUID();
+    expect((await request(path + '?dryRun=true', 'DELETE', {}, key)).status).toBe(200);
+    expect((await request(path)).status).toBe(200);
+    const removed = await request(path, 'DELETE', {}, key);
+    expect(removed.status).toBe(200);
+    const replay = await request(path, 'DELETE', {}, key);
+    expect(replay.headers.get('Idempotent-Replayed')).toBe('true');
+    expect(await replay.text()).toBe(await removed.text());
+    const rows = collection === 'statuses' ? await pool.query('SELECT id FROM statuses WHERE id=$1', [decodePublicId(prefix, id)]) : await pool.query('SELECT id FROM sections WHERE id=$1', [decodePublicId(prefix, id)]);
+    expect(rows.rows).toEqual([]);
+    expect((await pool.query('SELECT action FROM audit_events WHERE tenant_id=$1 AND idempotency_key=$2', [tenantId, key])).rows).toEqual([{ action: `${collection === 'statuses' ? 'status' : 'section'}.delete` }]);
+  }
+});

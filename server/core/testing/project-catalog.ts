@@ -20,8 +20,8 @@ export const catalogFixture = () => {
       if (revision !== state.revision) return err(appError('conflict', 'Stale catalog', { reason: 'workspace_changed' }));
       for (const row of plan.rows) {
         if (row.kind === 'project') state.projects = [...state.projects.filter((p) => p.id !== row.value.id), row.value];
-        if (row.kind === 'status') state.statuses = [...state.statuses.filter((p) => p.id !== row.value.id), row.value];
-        if (row.kind === 'section') state.sections = [...state.sections.filter((p) => p.id !== row.value.id), row.value];
+        if (row.kind === 'status') state.statuses = [...state.statuses.filter((p) => p.id !== row.value.id), ...(row.operation === 'delete' ? [] : [row.value])];
+        if (row.kind === 'section') state.sections = [...state.sections.filter((p) => p.id !== row.value.id), ...(row.operation === 'delete' ? [] : [row.value])];
       }
       state.revision++;
       writes.push(plan);

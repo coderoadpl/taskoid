@@ -33,9 +33,15 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
     }
     try {
       return await applyWrite(db, plan, sql`
-        SELECT id FROM written_project UNION ALL SELECT id FROM written_status UNION ALL SELECT id FROM written_section
+        SELECT id FROM written_project UNION ALL SELECT id FROM written_status UNION ALL SELECT id FROM written_section UNION ALL SELECT id FROM deleted_status UNION ALL SELECT id FROM deleted_section
       `, sql`
     catalog_revision AS (UPDATE tenants SET catalog_version = catalog_version + 1 WHERE id = ${plan.tenantId} AND EXISTS (SELECT 1 FROM eligible) RETURNING id),
+    deleted_status AS (
+      DELETE FROM statuses WHERE tenant_id = ${plan.tenantId} AND id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(plan.rows.filter((row) => row.kind === 'status' && row.operation === 'delete').map((row) => row.value.id))}::jsonb)) AND EXISTS (SELECT 1 FROM eligible) RETURNING id
+    ),
+    deleted_section AS (
+      DELETE FROM sections WHERE tenant_id = ${plan.tenantId} AND id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(plan.rows.filter((row) => row.kind === 'section' && row.operation === 'delete').map((row) => row.value.id))}::jsonb)) AND EXISTS (SELECT 1 FROM eligible) RETURNING id
+    ),
     written_project AS (
       INSERT INTO projects (id, tenant_id, name, archived_at, deleted_at, created_at, updated_at, version, parent_id, key, description, color, icon, sensitivity, is_inbox, estimate_scheme)
       SELECT r."id", ${plan.tenantId}, r."name", r."archivedAt", r."deletedAt", r."createdAt", r."updatedAt", r."version", r."parentId", r."key", r."description", r."color", r."icon", r."sensitivity", r."isInbox", r."estimateScheme" FROM jsonb_to_recordset(
@@ -47,7 +53,7 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
     written_status AS (
       INSERT INTO statuses (id, tenant_id, name, archived_at, deleted_at, created_at, updated_at, version, project_id, category, color, rank, is_default)
       SELECT r."id", ${plan.tenantId}, r."name", r."archivedAt", r."deletedAt", r."createdAt", r."updatedAt", r."version", r."projectId", r."category", r."color", r."rank", r."isDefault" FROM jsonb_to_recordset(
-        ${JSON.stringify(plan.rows.filter((row) => row.kind === 'status').map((row) => row.value))}::jsonb
+        ${JSON.stringify(plan.rows.filter((row) => row.kind === 'status' && row.operation !== 'delete').map((row) => row.value))}::jsonb
       ) AS r("id" uuid, "tenantId" text, "name" text, "archivedAt" timestamptz, "deletedAt" timestamptz, "createdAt" timestamptz, "updatedAt" timestamptz, "version" integer, "projectId" uuid, "category" text, "color" text, "rank" text, "isDefault" boolean), eligible
       ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, archived_at = EXCLUDED.archived_at, deleted_at = EXCLUDED.deleted_at, updated_at = EXCLUDED.updated_at, version = EXCLUDED.version, project_id = EXCLUDED.project_id, category = EXCLUDED.category, color = EXCLUDED.color, rank = EXCLUDED.rank, is_default = EXCLUDED.is_default
       WHERE statuses.tenant_id = EXCLUDED.tenant_id RETURNING id
@@ -55,7 +61,7 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
     written_section AS (
       INSERT INTO sections (id, tenant_id, name, archived_at, deleted_at, created_at, updated_at, version, project_id, rank)
       SELECT r."id", ${plan.tenantId}, r."name", r."archivedAt", r."deletedAt", r."createdAt", r."updatedAt", r."version", r."projectId", r."rank" FROM jsonb_to_recordset(
-        ${JSON.stringify(plan.rows.filter((row) => row.kind === 'section').map((row) => row.value))}::jsonb
+        ${JSON.stringify(plan.rows.filter((row) => row.kind === 'section' && row.operation !== 'delete').map((row) => row.value))}::jsonb
       ) AS r("id" uuid, "tenantId" text, "name" text, "archivedAt" timestamptz, "deletedAt" timestamptz, "createdAt" timestamptz, "updatedAt" timestamptz, "version" integer, "projectId" uuid, "rank" text), eligible
       ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, archived_at = EXCLUDED.archived_at, deleted_at = EXCLUDED.deleted_at, updated_at = EXCLUDED.updated_at, version = EXCLUDED.version, project_id = EXCLUDED.project_id, rank = EXCLUDED.rank
       WHERE sections.tenant_id = EXCLUDED.tenant_id RETURNING id

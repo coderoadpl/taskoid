@@ -73,7 +73,9 @@ Tworzenie przyjmuje `projectId` w JSON. Zmiana kolejności to `PATCH /{id}`
 z kotwicami `{before?, after?}` — bez nowego intentu, pozycji ani indeksu.
 `before` wskazuje poprzednika (dolną granicę), `after` następnika (górną
 granicę); przy kolizji serwer ponownie odczytuje sąsiadów. Archiwizacja
-statusu to `PATCH {archived: true}`; `DELETE` pozostaje jawnym soft delete.
+statusu to `PATCH {archived: true}`. Zgodnie z ADR-0005 `DELETE` projektu jest
+soft delete, natomiast `DELETE` statusu i sekcji fizycznie usuwa wiersz;
+archiwizacja zachowuje wiersz. Usunięcie, audyt i receipt są jedną operacją atomową.
 Nazwy scope'ów zapisuje `packages/contract/src/scopes.ts`; wydawanie tokenów
 i ich egzekwowanie pozostają w M4. Usunięcie projektu i zmiana wrażliwości
 wymagają aktywnej sesji człowieka już teraz.
