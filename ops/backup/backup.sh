@@ -64,7 +64,8 @@ run_once() {
   GNUPGHOME="${work}/gnupg"
   export GNUPGHOME
   mkdir -m 700 -- "$GNUPGHOME"
-  trap 'gpgconf --kill gpg-agent >/dev/null 2>&1 || true; rm -rf -- "$work"; rm -f -- "$partial" "$sidecar_partial"' EXIT
+  unpaired_sidecar=''
+  trap 'gpgconf --kill gpg-agent >/dev/null 2>&1 || true; rm -rf -- "$work"; rm -f -- "$partial" "$sidecar_partial"; [ -z "$unpaired_sidecar" ] || rm -f -- "$unpaired_sidecar"' EXIT
   trap 'exit 1' HUP INT TERM
 
   [ ! -e "$final" ] || die "refusing to overwrite an existing artifact: $artifact"
@@ -106,8 +107,10 @@ run_once() {
 
   digest="$(sha256sum <"$partial" | cut -d ' ' -f 1)"
   printf '%s  %s\n' "$digest" "$artifact" >"$sidecar_partial"
-  mv -- "$partial" "$final"
   mv -- "$sidecar_partial" "${final}.sha256"
+  unpaired_sidecar="${final}.sha256"
+  mv -- "$partial" "$final"
+  unpaired_sidecar=''
 
   find "$backup_dir" -maxdepth 1 -type f \
     \( -name "${prefix}-*.dump.gpg" -o -name "${prefix}-*.dump.gpg.sha256" \) \
@@ -125,12 +128,19 @@ if [ "$mode" = once ]; then
   exit 0
 fi
 
-trap 'log "stopping"; exit 0' INT TERM
-log "loop started: one run now, then one every ${interval_seconds}s"
+child=''
+trap 'log "stopping"; [ -z "$child" ] || kill "$child" 2>/dev/null || true; exit 0' INT TERM
+log "loop started: one run now, then one every ${interval_seconds}s measured from each run's start"
 while :; do
-  if ! (run_once) >/dev/null; then
-    log "backup run failed; the next attempt is in ${interval_seconds}s"
+  started="$(date +%s)"
+  sh "$0" once >/dev/null &
+  child="$!"
+  if ! wait "$child"; then
+    log "backup run failed; the next attempt starts ${interval_seconds}s after this one started"
   fi
-  sleep "$interval_seconds" &
+  child=''
+  pause=$((interval_seconds - ($(date +%s) - started)))
+  [ "$pause" -ge 1 ] || pause=1
+  sleep "$pause" &
   wait "$!" || true
 done

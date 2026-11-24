@@ -5,6 +5,13 @@ log() {
   printf '%s offsite: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2
 }
 
+is_count() {
+  case "$1" in
+    '' | *[!0-9]*) return 1 ;;
+    *) [ "$1" -ge 1 ] ;;
+  esac
+}
+
 backup_dir="${BACKUP_DIR:-/backups}"
 prefix="${BACKUP_PREFIX:-taskoid}"
 interval_seconds="${BACKUP_INTERVAL_SECONDS:-3600}"
@@ -19,9 +26,11 @@ fi
 case "$prefix" in
   '' | *[!A-Za-z0-9_-]*) log "BACKUP_PREFIX may contain only letters, digits, '_' and '-'"; exit 1 ;;
 esac
-case "$interval_seconds" in
-  '' | *[!0-9]*) log 'BACKUP_INTERVAL_SECONDS must be a whole number of seconds'; exit 1 ;;
-esac
+is_count "$interval_seconds" || { log 'BACKUP_INTERVAL_SECONDS must be a whole number of seconds, at least 1'; exit 1; }
+if [ -z "${RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID:-}" ] || [ -z "${RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY:-}" ]; then
+  log 'the S3 credentials are missing; put RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID and RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY in the offsite env file (BACKUP_S3_ENV_FILE)'
+  exit 1
+fi
 
 if [ -n "$remote_prefix" ]; then
   remote="offsite:${bucket}/${remote_prefix}"
