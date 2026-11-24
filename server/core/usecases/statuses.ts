@@ -67,6 +67,7 @@ export const writeStatus = async (ctx: Ctx, command: 'create' | 'update' | 'dele
     const valid = validateStatusSet(resultingStatuses);
     if (!valid.ok) return valid;
     if (command === 'delete' && await deps.catalog.statusReferences(scope.value, uuid) > 0 && !replacementId) return err(appError('conflict', 'In-use status requires replacementStatusId; archive it instead'));
+    const completingTaskIds = new Set<string>();
     if (command === 'delete' && replacementId) {
       const replacement = statuses.find((s) => s.id === replacementId);
       if (!replacement) return err(appError('not_found', 'Replacement status not found'));
@@ -75,6 +76,7 @@ export const writeStatus = async (ctx: Ctx, command: 'create' | 'update' | 'dele
         const transition = task.statusCategory === replacement.category ? ok({ completedAt: task.completedAt, cancelledAt: task.cancelledAt })
           : taskTransition(task.statusCategory, taskStatusAction(task.statusCategory, replacement.category), at, replacement.category);
         if (!transition.ok) return transition;
+        if (task.statusCategory !== 'completed' && replacement.category === 'completed') completingTaskIds.add(task.id);
         previous.push({ kind: 'task-cascade', value: task });
         rows.push({ kind: 'task-cascade', value: { ...task, statusId: replacementId, statusCategory: replacement.category,
           ...transition.value,
@@ -91,7 +93,7 @@ export const writeStatus = async (ctx: Ctx, command: 'create' | 'update' | 'dele
         parentId = finalTasks.get(parentId)?.parentId ?? null;
       }
     }
-    if (rows.some((row) => row.kind === 'task-cascade' && row.value.statusCategory === 'completed' && remainingOpenAncestors.has(row.value.id))) return err(appError('conflict', 'Task has open subtasks', { reason: 'open_subtasks' }));
+    if ([...completingTaskIds].some((id) => remainingOpenAncestors.has(id))) return err(appError('conflict', 'Task has open subtasks', { reason: 'open_subtasks' }));
     const plan = planCatalog(scope.value, rows, previous, command === 'update' && 'archived' in patch ? patch.archived ? 'archive' : 'unarchive' : command, deps);
     const result = await applyCatalog(plan, snapshot, deps, request, serialize);
     if (!isCatalogRetry(result)) return result;

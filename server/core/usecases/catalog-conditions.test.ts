@@ -6,6 +6,7 @@ import { writeStatus } from './statuses.js';
 import { writeSection } from './sections.js';
 import { writeLabel } from './labels.js';
 import { addTask } from './tasks.js';
+import { writeTask } from './task-update.js';
 
 it.each(['project', 'status', 'section', 'label'] as const)('%s compares current and stale If-Match on update and delete', async (kind) => {
   const f = taskCatalogFixture();
@@ -57,4 +58,24 @@ it.each(['status', 'section'] as const)('%s position anchors match task before a
   expect((await write(f.ctx, 'update', id(c.id), { after: id(a.id) }, f.deps, writeRequest, serializeTestWrite)).ok).toBe(true);
   expect((rows().find((r) => r.id === c.id)?.rank ?? '') < a.rank).toBe(true);
   expect((await write(f.ctx, 'update', id(c.id), { before: id(a.id), position: {} }, f.deps, writeRequest, serializeTestWrite)).ok).toBe(false);
+});
+
+it('replacing a completed status preserves completion with an open child', async () => {
+  const f = taskCatalogFixture();
+  expect((await addTask(f.ctx, { title: 'Parent' }, f.deps, writeRequest, serializeTestWrite)).ok).toBe(true);
+  const parentId = f.publicId('tsk', f.state.tasks[0]?.id);
+  expect((await writeTask(f.ctx, 'complete', parentId, {}, f.deps, writeRequest, serializeTestWrite)).ok).toBe(true);
+  const parent = f.state.tasks[0];
+  if (!parent) throw new Error('Missing parent');
+  expect(parent.completedAt).not.toBeNull();
+  expect((await addTask(f.ctx, { title: 'Child', parentId }, f.deps, writeRequest, serializeTestWrite)).ok).toBe(true);
+  const child = structuredClone(f.state.tasks[1]);
+  expect((await writeStatus(f.ctx, 'create', null, { projectId: f.publicId('prj', f.project.id), name: 'Also done', category: 'completed' }, f.deps, writeRequest, serializeTestWrite)).ok).toBe(true);
+  const replacement = f.state.statuses.find((s) => s.name === 'Also done');
+  if (!replacement) throw new Error('Missing replacement');
+  expect((await writeStatus(f.ctx, 'delete', f.publicId('sts', parent.statusId), { replacementStatusId: f.publicId('sts', replacement.id) }, f.deps, writeRequest, serializeTestWrite)).ok).toBe(true);
+  expect(f.state.tasks[0]).toEqual({ ...parent, statusId: replacement.id, version: parent.version + 1 });
+  expect(f.state.tasks[1]).toEqual(child);
+  expect(f.writes.at(-1)?.audit.filter((a) => a.entityType === 'task')).toHaveLength(1);
+  expect(f.writes.at(-1)?.audit.some((a) => a.action === 'task.completed')).toBe(false);
 });
