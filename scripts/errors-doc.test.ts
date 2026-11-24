@@ -28,7 +28,7 @@ describe('error taxonomy documentation', () => {
       expect(section).toContain(`- HTTP: ${HTTP_STATUS_BY_ERROR_CODE[code]}`);
       expect(section).toContain(`- CLI exit: ${EXIT_CODE_BY_ERROR_CODE[code]}`);
       expect(section).toContain(`- retryable: ${RETRYABLE_BY_ERROR_CODE[code]}`);
-      expect(section).toContain('- Znaczenie: ');
+      expect(section).toContain('- Meaning: ');
     }
   });
 });
