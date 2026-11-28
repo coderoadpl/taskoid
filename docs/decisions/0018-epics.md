@@ -71,18 +71,35 @@ date 12 December, and lists what is still open per project.
    `conflict` with `details.reason: "open_epic_tasks"` and `details.openCount`
    unless the body sets `openTasks: "keep"` (they stay linked and show as open
    in a closed epic) or `openTasks: "detach"` (their `epicId` is cleared in the
-   same statement).
+   same statement and recorded as a detach group, decision 9). Both reasons are
+   `details.reason` values of the existing `conflict` code, never new error
+   codes.
+   **Authorization of the open-task check.** The transition itself needs
+   `epic:write`. The `open_epic_tasks` check, `details.openCount` and the
+   `dryRun` list cover only the open tasks the principal may read (PRD §9.4);
+   `detach` clears `epicId` only on tasks the principal may also update, and
+   every other open task stays linked as with `keep` (a `dryRun` lists the
+   readable ones as kept). A token limited to some projects therefore never
+   learns about, nor changes, tasks in the projects it cannot reach.
 6. **Task link.** `task.epicId` is nullable; a task has at most one epic. It is
    writable only on a root task (`parentId` null): a subtask carries the epic of
    its root, and a write of `epicId` on a subtask returns 400 `validation`.
    Changing a root's epic rewrites the live subtree in the same statement, and
-   reparenting a task under another root gives its subtree that root's epic; each
-   affected task gets its own audit event and version, as label detaching does
-   (ADR-0005, m1-07). Linking needs the task's update permission and a live epic
-   in the same workspace; linking into a `completed` or `cancelled` epic returns
-   409 `conflict` with `details.reason: "epic_closed"`. Unlinking is always
-   allowed. `POST /tasks`, `PATCH /tasks/{id}` and the `POST /tasks/bulk`
-   operations accept `epicId`.
+   reparenting a task under another root gives its subtree that root's epic
+   (null when that root has none); a subtask promoted to a root keeps the epic
+   it carried. Each affected task gets its own audit event and version, as
+   label detaching does (ADR-0005, m1-07). An explicit `epicId` write needs a
+   live epic in the same workspace; writing the id of a `completed` or
+   `cancelled` epic returns 409 `conflict` with `details.reason:
+   "epic_closed"`. Inheritance is not such a write: creating a subtask under,
+   or reparenting a task under, a root whose epic is closed gives the subtree
+   that epic, because the root stays a member (with `openTasks: "keep"`) and
+   progress counts root tasks only. Unlinking is always allowed. `POST /tasks`,
+   `PATCH /tasks/{id}` and the `POST /tasks/bulk` operations accept `epicId`.
+   Setting it when creating a task needs only the create permission
+   (`tasks:create`, which already covers every field set at creation);
+   changing it on an existing task needs `tasks:update`; each bulk operation
+   follows the rule of its own kind.
 7. **Progress is a read model, never stored.** Epic reads (single and list)
    carry `progress {total, notStarted, started, completed, cancelled, percent,
    points}` over live **root** tasks linked to the epic, so a parent with five
@@ -91,30 +108,63 @@ date 12 December, and lists what is still open per project.
    §7.4), and `percent` is null when the denominator is 0. `points` is
    `{total, completed, unestimated}` over root tasks in projects whose
    `estimateScheme` is `points`, or null when there are none; minutes and points
-   are never summed together. Trashed tasks are excluded. Progress counts only
+   are never summed together; `estimateScheme: minutes` projects stay outside
+   `points`. Trashed tasks are excluded. Progress counts only
    tasks the principal may read (authorization is applied before aggregation,
    PRD §9.4), so a restricted token sees a smaller, never a leaked, total.
 8. **Versions stay narrow.** `version` and the ETag of an epic cover its own
    fields. Linking, unlinking or completing a task bumps the task's version, not
    the epic's, so agents moving tasks never invalidate an editor's `If-Match`
-   on the epic description. Epic `PATCH`, `DELETE` and the intent sub-resources
-   accept `If-Match` (ADR-0015); `Idempotency-Key` and `dryRun` apply to every
-   epic write (ADR-0006, PRD §8.1 rule 11); a `dryRun` of
-   `openTasks: "detach"` lists every task it would change.
-9. **Trash.** `DELETE /epics/{id}` soft-deletes the epic and detaches every task
-   linked to it, live or trashed, in one write that stores the detached task ids
-   under the epic's `deletion_id`. `POST /epics/{id}/restore` restores the epic
-   and re-attaches those tasks whose `epicId` is still null; a task linked
-   elsewhere in the meantime keeps its new epic. Each detach and re-attach is a
-   `task.update` event. `GET /trash?entityType=epic` lists trashed epics; the
-   purge job removes them after 30 days. An agent actor deleting an epic gets
-   403 `proposal_required` (PRD §23, Q12 ★A), because the delete fans out
-   across projects.
-10. **Audit.** Entity type `epic`; actions `epic.create`, `epic.update`,
-    `epic.started`, `epic.completed`, `epic.cancelled`, `epic.reopened`,
-    `epic.delete`, `epic.restore`, matching the task action names. Every write
-    takes the next per-workspace `seq`. `POST /audit/{id}/revert` covers epic
-    events under the existing stale-revert rule.
+   on the epic description. Following ADR-0015: single-epic reads and the
+   persisted responses of create, `PATCH`, `DELETE` and the intent
+   sub-resources carry a strong ETag; `PATCH`, `DELETE` and the intent
+   sub-resources (start, complete, cancel, reopen, restore) accept `If-Match`,
+   create does not (there is no version yet), and lists and `dryRun` responses
+   carry no ETag. `Idempotency-Key` and `dryRun` apply to every epic write
+   (ADR-0006, PRD §8.1 rule 11); a `dryRun` of `openTasks: "detach"` lists every
+   task it would change.
+9. **Trash and detach groups.** `DELETE /epics/{id}` soft-deletes the epic and
+   detaches every **live** task linked to it in one write. Trashed tasks keep
+   their `epicId`: they are invisible and outside progress, and a task restore
+   resolves the link (below). Detached task ids are stored in a table of their
+   own, `epic_detachments (workspace_id, epic_id, group_id, task_id)`, with one
+   `group_id` per detaching write; the same table records the group of a
+   `complete` or `cancel` with `openTasks: "detach"`. It never reuses
+   `tasks.deletion_id`, which stays the task trash group key of ADR-0005
+   (m1-09). The `epic.delete`, `epic.completed` and `epic.cancelled` events name
+   their `group_id`; purging the epic deletes its groups, and
+   `tasks.epic_id` references `epics` with `ON DELETE SET NULL`, so a trashed
+   task that still points at a purged epic loses the link.
+   **Re-attach rule** (used by `POST /epics/{id}/restore` and by the revert of
+   a detaching close): it is decided per root subtree, never task by task. For
+   each recorded task that is now a live root with `epicId` null, the epic is
+   set on the root and rewritten over its live subtree in the same statement;
+   a recorded task that is now a subtask is skipped (it carries its root's
+   epic), and so is one that is trashed or linked to another epic in the
+   meantime. Each detach and re-attach is a `task.update` event.
+   **Task restore** (`planTaskRestore`) keeps the invariant: every restored
+   subtask takes the epic of its live root at restore time, and a restored root
+   keeps its stored `epicId` only while that epic is live (any state), otherwise
+   it is cleared in the same restore event.
+   `GET /trash?entityType=epic` lists trashed epics; the purge job removes them
+   after 30 days. `DELETE` and `restore` change every linked task, so beside
+   `epic:write` they need update permission on each live linked task; when the
+   principal lacks it on any of them the call returns 403 `forbidden` and
+   discloses no count. An agent actor deleting an epic gets 403
+   `proposal_required` (PRD §23, Q12 ★A), because the delete fans out across
+   projects.
+10. **Audit and undo.** Entity type `epic`; actions `epic.create`,
+    `epic.update`, `epic.delete` and `epic.restore` follow the task names, and
+    the transitions get their own `epic.started`, `epic.completed`,
+    `epic.cancelled` and `epic.reopened` (a task transition stays a
+    `task.update` event). Every write takes the next per-workspace `seq`.
+    `POST /audit/{id}/revert` covers epic events under the existing
+    stale-revert rule, checked on the epic's own version. Reverting
+    `epic.delete` is the restore above. Reverting `epic.completed` or
+    `epic.cancelled` (the Undo toast, PRD §6.17) reopens the epic and, when the
+    event names a detach group, applies the re-attach rule to that group in the
+    same write; tasks changed since keep their current epic, and the response
+    lists the tasks it re-attached.
 11. **API** (all under `/api/v1`): `GET /epics` (`?state=`, cursor),
     `POST /epics`, `GET /epics/{id|ref}`, `PATCH /epics/{id}` (fields plus
     `before`/`after` rank anchors), `DELETE /epics/{id}`,
@@ -125,13 +175,15 @@ date 12 December, and lists what is still open per project.
 12. **CLI** (PRD §24.6): `epic list [--state] | get (show) | create (add) |
     update (edit) | start | complete (close) | cancel | reopen | delete |
     restore`, with `--open-tasks keep|detach` on `complete` and `cancel`;
-    `task add --epic`, `task update --epic <id|ref|none>`, a new `edit` alias of
+    `task add --epic`, `task update --epic <id|ref|null>` (`null` clears it, as
+    `--parent`, `--section` and `--assignee` already do), a new `edit` alias of
     `task update`, `task list --epic`, and `trash list --type epic`. Every
     command and alias gets a golden.
 13. **TQL** (US-054, M5): fields `epic` (ref, id or name resolved to an id at
     save time, `epic IS EMPTY`) and `epic.state`. Until then `GET /tasks`
     filters by `epicId`.
-14. **Web**: a sidebar entry **Epics** before Projects; an epics index grouped
+14. **Web**: a sidebar entry **Epics** between Filters & Labels and Agents (PRD
+    §16.2); an epics index grouped
     by state (active, planned, then collapsed completed and cancelled) with a
     progress bar and target-date chip per row; an epic page with header (ref,
     name, state, owner, dates), a segmented progress bar (completed, started,
@@ -193,20 +245,26 @@ other; an epic answers one question about one outcome for one owner.
 | Sprints with burndown and frozen velocity | US-059, US-060 | M5 |
 | Custom fields and saved views over TQL | US-054–057 | M5 |
 
-Recommended to pull forward (one): **task relations, FR-16** (`blocks`,
-`blocked_by`, `relates_to`, `duplicate_of`). FR-16 is in v1 scope but no user
-story implements it, so today it lands in no milestone. Epics surface exactly
-the cross-project ordering it solves ("the pricing page is blocked by the
-billing API"); it needs only the M1 write pipeline, so it can follow US-092 in
-M2 as its own story without waiting for tokens, TQL or sprints. This ADR does
-not add that story; the owner decides.
+Pulled forward (one): **task relations, FR-16** (`blocks`, `blocked_by`,
+`relates_to`, `duplicate_of`). FR-16 was in v1 scope but no user story
+implemented it, so it landed in no milestone. Epics surface exactly the
+cross-project ordering it solves ("the pricing page is blocked by the billing
+API"); it needs only the M1 write pipeline, so it follows US-092 in M2 as its
+own story, US-093, with its contract in PRD §6.19, without waiting for tokens,
+TQL or sprints. Task relations are not an epic feature and need no divergence
+of their own.
 
 ## Consequences
 
-- One new table `epics` (tenant cascade, partial unique index on
-  `(workspace_id, ref_number) WHERE deleted_at IS NULL`), a nullable
-  `tasks.epic_id` with an index on `(workspace_id, epic_id) WHERE deleted_at IS
-  NULL`, and `workspaces.next_epic_number`; the migration is expand-only.
+- Two new tables, `epics` (tenant cascade, partial unique index on
+  `(workspace_id, ref_number) WHERE deleted_at IS NULL`) and
+  `epic_detachments` (tenant and epic cascade, primary key
+  `(group_id, task_id)`), a nullable `tasks.epic_id` (`ON DELETE SET NULL`)
+  with an index on `(workspace_id, epic_id) WHERE deleted_at IS NULL`, and
+  `workspaces.next_epic_number`; the migration is expand-only.
+- The trash contract grows: `TRASH_ENTITY_TYPES` in `packages/contract` gains
+  `epic`, the trash item id pattern gains the `epc` prefix, and
+  `trash list --type` accepts `epic`.
 - The soft-delete probe (`config-regression/soft-delete.test.ts`) adds `epics`
   to its list of aggregates.
 - Progress costs one grouped aggregate per epic page; list reads compute it for
@@ -219,6 +277,6 @@ not add that story; the owner decides.
 | Milestone | Enforcer |
 |---|---|
 | M2 hygiene | ADR lint requires this indexed ADR, its Status and its Amends link into the foundation. |
-| M2 (US-092) | Domain tests: the epic transition table, `targetOn ≥ startOn`, and the progress function (root tasks only, cancelled outside the denominator, null percent on an empty denominator, points null without a points project). Contract tests: CRUD and intents with ETag, stale `If-Match` → 412, replay with `Idempotent-Replayed: true`, `dryRun` writes nothing, `open_epic_tasks` and `epic_closed` conflicts, `epicId` on a subtask → `validation`, delete detaches and restore re-attaches only still-unlinked tasks, one audit event per entity. The soft-delete probe covers `epics`. CLI goldens for every epic command and alias and for `task update --epic`. Playwright `epics.spec.ts`: create an epic, link tasks from two projects, complete one and see the progress bar and the board chip update. |
-| M4 | The generated scope test covers `epics:read` and `epics:write`; progress counts under a listed-project token exclude other projects. |
+| M2 (US-092) | Domain tests: the epic transition table, `targetOn ≥ startOn`, and the progress function (root tasks only, cancelled outside the denominator, null percent on an empty denominator, points null without a points project). Contract tests: CRUD and intents with ETag (none on `dryRun`), stale `If-Match` → 412, replay with `Idempotent-Replayed: true`, `dryRun` writes nothing, `conflict` with `open_epic_tasks` and `epic_closed`, `epicId` on a subtask → `validation`, delete detaches live tasks and restore re-attaches per root subtree, a restored subtask takes its root's epic, Undo of a detaching complete re-attaches its group, one audit event per entity. The soft-delete probe covers `epics`. CLI goldens for every epic command and alias, `task add|update|list --epic`, the `task edit` alias and `trash list --type epic`. Playwright `epics.spec.ts`: create an epic, link tasks from two projects, complete one and see the progress bar and the board chip update. |
+| M4 | The generated scope test covers `epics:read` and `epics:write`; progress counts, `openCount` and `detach` under a listed-project token exclude other projects. |
 | M5 | TQL corpus includes `epic` and `epic.state`; saved views group by epic. |
