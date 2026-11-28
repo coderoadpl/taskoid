@@ -123,6 +123,13 @@ export const createTaskoidTheme = (): Theme =>
           caption: ({ theme }) => ({ color: tk(theme).text.tertiary }),
         },
       },
+      MuiButtonBase: {
+        styleOverrides: {
+          root: ({ theme }) => ({
+            '&.Mui-focusVisible': { outline: `2px solid ${tk(theme).accent}`, outlineOffset: '2px' },
+          }),
+        },
+      },
       MuiButton: {
         defaultProps: { disableElevation: true, disableRipple: true },
         styleOverrides: {
@@ -135,22 +142,29 @@ export const createTaskoidTheme = (): Theme =>
             textTransform: 'none',
           },
           sizeSmall: { minHeight: 28, padding: '0 10px' },
-          contained: ({ theme }) => ({
-            fontWeight: 600,
-            '&:hover': { backgroundColor: tk(theme).accentHover },
-          }),
-          text: ({ theme }) => ({
-            color: tk(theme).text.secondary,
-            '&:hover': { backgroundColor: tk(theme).bg.hover, color: tk(theme).text.primary },
-          }),
-          outlined: ({ theme }) => ({
-            border: 'none',
-            color: tk(theme).text.primary,
-            boxShadow: `inset 0 0 0 1px ${tk(theme).border}`,
-            '&:hover': { border: 'none', backgroundColor: tk(theme).bg.hover },
-          }),
+          contained: { fontWeight: 600 },
         },
         variants: [
+          {
+            props: { color: 'primary', variant: 'contained' },
+            style: ({ theme }) => ({ '&:hover': { backgroundColor: tk(theme).accentHover } }),
+          },
+          {
+            props: { color: 'primary', variant: 'text' },
+            style: ({ theme }) => ({
+              color: tk(theme).text.secondary,
+              '&:hover': { backgroundColor: tk(theme).bg.hover, color: tk(theme).text.primary },
+            }),
+          },
+          {
+            props: { color: 'primary', variant: 'outlined' },
+            style: ({ theme }) => ({
+              border: 'none',
+              color: tk(theme).text.primary,
+              boxShadow: `inset 0 0 0 1px ${tk(theme).border}`,
+              '&:hover': { border: 'none', backgroundColor: tk(theme).bg.hover },
+            }),
+          },
           {
             props: { color: 'neutral', variant: 'contained' },
             style: ({ theme }) => ({
@@ -258,6 +272,7 @@ export const createTaskoidTheme = (): Theme =>
             fontSize: '13px',
             gap: 10,
             padding: '0 8px',
+            '&.Mui-focusVisible': { outlineOffset: '-2px' },
             '&.Mui-selected': { backgroundColor: tk(theme).bg.selected, color: tk(theme).accentInk },
             '&.Mui-selected:hover': { backgroundColor: tk(theme).bg.selected },
           }),
