@@ -35,6 +35,7 @@ test('adding a todo and a public-id task persists both in the UI', async ({ page
   await expect(page.getByText(SEEDED_TODO)).toBeVisible();
 
   const title = `e2e entry ${Date.now()}`;
+  await page.getByRole('button', { name: 'Add entry' }).click();
   await page.getByLabel('New todo title').fill(title);
   await page.getByRole('button', { name: /add/i }).click();
 
@@ -43,9 +44,10 @@ test('adding a todo and a public-id task persists both in the UI', async ({ page
   await page.goto('/app/tasks');
   await expect(page.getByRole('heading', { name: 'Tasks', exact: true })).toBeVisible();
   const taskTitle = `public-id task ${Date.now()}`;
+  await page.getByRole('button', { name: 'Add task', exact: true }).click();
   await page.getByLabel('New task title').fill(taskTitle);
   const created = page.waitForResponse((response) => response.url().endsWith('/api/v1/tasks') && response.request().method() === 'POST');
-  await page.getByRole('button', { name: 'add', exact: true }).click();
+  await page.getByRole('button', { name: 'Add task', exact: true }).click();
   const response = await created;
   expect(response.status()).toBe(200);
   const body: unknown = await response.json();

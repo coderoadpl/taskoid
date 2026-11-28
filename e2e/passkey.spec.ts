@@ -41,7 +41,9 @@ test('register a passkey in settings, then sign in with it (US-028a)', async ({ 
   await page.getByRole('button', { name: 'register a passkey' }).click();
   await expect(page.getByText('E2E Virtual Key')).toBeVisible();
 
-  await page.getByRole('button', { name: 'sign out' }).click();
+  await page.getByRole('button', { name: 'Switch tenant' }).click();
+  await page.getByRole('menuitem', { name: 'sign out' }).click();
+  await expect(page).toHaveURL(/\/login$/);
   await page.goto('/login');
 
   // No email or password is entered: the discoverable credential is what signs in.
