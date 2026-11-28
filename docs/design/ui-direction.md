@@ -116,7 +116,7 @@ augmentation of `Palette`/`PaletteOptions` in `web/src/theme/augment.d.ts`).
 | `text.disabled` | `#a2a7ad` | `#5d636a` | `text.disabled` |
 | `divider` (row and section rules) | `#e9e8e4` | `#2b2c30` | `divider` |
 | `border` (decorative: chips whose label identifies them, card rings) | `#dcdad5` | `#393b40` | `taskoid.border` |
-| `borderStrong` (input outline at rest, focused card) | `#8d939b` | `#6f767e` | `taskoid.borderStrong` |
+| `borderStrong` (input outline at rest, focused card; ≥ 3:1 on every surface, §9.1) | `#80868e` | `#6f767e` | `taskoid.borderStrong` |
 | `accent` | `#0d7466` | `#3fb3a3` | `primary.main` |
 | `accentHover` | `#0a6155` | `#4fc4b4` | `primary.dark` |
 | `accentInk` (accent-colored text) | `#0a5c51` | `#7fd8ca` | `taskoid.accentInk` |
@@ -551,7 +551,9 @@ All pairs checked by `contrast.ts` pass. Minimum 4.5:1 for text, 3:1 for
 non-text (rings, input boundaries, focus) on every surface the element sits on,
 including selected rows. The rows marked † were added after the review of this
 spec (the `gray` hue, the darker p4, input boundaries) and are computed with the
-same WCAG formula; `contrast.ts` gains them in PR 1. Selected numbers:
+same WCAG formula; `contrast.ts` gains them in PR 1, and PR 1 also moves the
+mockup's light `borderStrong` from `#8d939b` (2.77:1 on the board) to
+`#80868e`. Selected numbers:
 
 | Pair | Light | Dark |
 |---|---|---|
@@ -572,11 +574,15 @@ same WCAG formula; `contrast.ts` gains them in PR 1. Selected numbers:
 | agent Claude text on canvas / on its avatar wash | 5.83 / 5.13 | 9.53 / 7.17 |
 | tag hues on canvas (min of 9) / on tint (min of 9) | 5.25 / 4.58 | 6.73 / 5.20 |
 | † gray hue on canvas / on its tint | 5.80 / 5.08 | 6.83 / 5.21 |
-| † borderStrong on canvas / on `bg.input` (input outline, non-text) | 3.10 / 3.10 | 3.83 / 3.38 |
+| † borderStrong on canvas / `bg.input` (= `bg.raised`) / board / sidebar (input outline, non-text) | 3.67 / 3.67 / 3.28 / 3.40 | 3.83 / 3.38 / 4.01 / 3.54 |
 
 The `divider` (`#e9e8e4`, 1.23:1) and `border` (`#dcdad5`, 1.40:1) are
 decorative: no information depends on them, and no input uses `border` as its
-only boundary. Priority p4 is the quietest ring on purpose and still meets the
+only boundary. An input outline sits against its own fill and against the
+surface around it (the board's TQL field on `bg.board`, inputs on the canvas,
+the inspector and the raised menus), so `borderStrong` is checked on each of
+them; the lowest is 3.28:1, light, on the board. Priority p4 is the quietest
+ring on purpose and still meets the
 non-text minimum on every surface it sits on (lowest 3.13:1, dark, on a
 selected palette row).
 
@@ -627,7 +633,11 @@ leave `visual/__screenshots__/` untouched. The first dispatch with
 `update: true` after the move regenerates every baseline in its own PR,
 replacing the foundation-brand ones; from then on any PR that changes pixels on
 purpose dispatches it and commits the new PNGs in the same PR. PR 9 stages
-`approve-visuals.yml` the same way.
+`approve-visuals.yml` the same way. PRD §19 records the same exception for
+story acceptance: until the move, a UI story (US-024..030, US-092, US-093) is
+accepted on the required checks plus its Playwright and browser verification
+without committed PNGs, and the owner's approval of the M2 matrix stays in
+US-031 (PR 9).
 
 | # | PR | Stories | Contents | Done when |
 |---|---|---|---|---|
