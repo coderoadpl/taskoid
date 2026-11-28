@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from 'react';
-import { Box, Drawer, IconButton } from '@mui/material';
-import { styled } from '@mui/material/styles';
+import { useState, type MouseEvent, type ReactNode } from 'react';
+import { Box, Drawer, IconButton, useMediaQuery } from '@mui/material';
+import { styled, useTheme } from '@mui/material/styles';
 import { Menu as MenuIcon } from 'lucide-react';
 
 import { StatusView, type PageState } from './StatusView.js';
@@ -45,10 +45,14 @@ interface AppShellProps {
   children?: ReactNode;
 }
 
+const isLinkClick = (event: MouseEvent) => event.target instanceof Element && event.target.closest('a[href]') !== null;
+
 // The temporary drawer is open only for the location it was opened on, so a
-// navigation closes it without the layout reading the router.
+// navigation closes it without the layout reading the router; a link click
+// closes it too, because a link to the current location changes nothing.
 export const AppShell = ({ sidebar, topBar, location, fab, state, children }: AppShellProps) => {
   const [openAt, setOpenAt] = useState<string | null>(null);
+  const isDesktop = useMediaQuery(useTheme().breakpoints.up('md'), { noSsr: true });
 
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh' }}>
@@ -60,8 +64,11 @@ export const AppShell = ({ sidebar, topBar, location, fab, state, children }: Ap
       </SidebarDrawer>
       <SidebarDrawer
         variant="temporary"
-        open={openAt === location}
+        open={!isDesktop && openAt === location}
         onClose={() => setOpenAt(null)}
+        onClick={(event) => {
+          if (isLinkClick(event)) setOpenAt(null);
+        }}
         sx={{ display: { xs: 'block', md: 'none' } }}
       >
         {sidebar}

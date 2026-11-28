@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { act } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AppShell } from './AppShell.js';
 import { Sidebar, SidebarItem } from './Sidebar.js';
@@ -11,6 +12,33 @@ const sidebar = (
     <SidebarItem href="/tasks" label="Tasks" aria-current="page" />
   </Sidebar>
 );
+
+const hashSidebar = (
+  <Sidebar header={<span>workspace</span>} footer={null}>
+    <SidebarItem href="#tasks" label="Tasks" aria-current="page" />
+  </Sidebar>
+);
+
+const viewport = (initiallyDesktop: boolean) => {
+  let matches = initiallyDesktop;
+  const listeners = new Set<() => void>();
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    get matches() {
+      return matches;
+    },
+    media: query,
+    addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
+    removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
+  }));
+  return {
+    resize: (desktop: boolean) => {
+      matches = desktop;
+      act(() => listeners.forEach((listener) => listener()));
+    },
+  };
+};
+
+afterEach(() => vi.unstubAllGlobals());
 
 const renderShell = (props: Partial<Parameters<typeof AppShell>[0]> = {}) =>
   render(
@@ -58,5 +86,42 @@ describe('AppShell', () => {
     );
 
     await waitFor(() => expect(screen.queryByRole('presentation')).not.toBeInTheDocument());
+  });
+
+  it('closes the drawer when a link to the current location is chosen', async () => {
+    render(
+      <AppShell sidebar={hashSidebar} topBar={<TopBar crumbs={['Acme']} />} location="/tasks">
+        <p>page content</p>
+      </AppShell>,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Open sidebar' }));
+    const drawer = await screen.findByRole('presentation');
+    await userEvent.click(within(drawer).getByRole('link', { name: 'Tasks' }));
+
+    await waitFor(() => expect(screen.queryByRole('presentation')).not.toBeInTheDocument());
+  });
+
+  it('keeps the drawer open on a click that is not a link', async () => {
+    renderShell();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Open sidebar' }));
+    const drawer = await screen.findByRole('presentation');
+    await userEvent.click(within(drawer).getByText('workspace'));
+
+    expect(screen.getByRole('presentation')).toBeInTheDocument();
+  });
+
+  it('drops the phone drawer and its modal once the viewport reaches desktop width', async () => {
+    const screenSize = viewport(false);
+    renderShell();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Open sidebar' }));
+    expect(await screen.findByRole('presentation')).toBeInTheDocument();
+
+    screenSize.resize(true);
+
+    await waitFor(() => expect(screen.queryByRole('presentation')).not.toBeInTheDocument());
+    expect(document.body.style.overflow).not.toBe('hidden');
   });
 });
