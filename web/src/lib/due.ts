@@ -31,17 +31,23 @@ const timeOf = (spec: DueSpec): string | null =>
 
 const dateOf = (spec: DueSpec): string => (spec.kind === 'date' ? spec.date : civilDate(new Date(spec.at), spec.tz));
 
-const daysFromToday = (spec: DueSpec, now: Date): number => dayNumber(dateOf(spec)) - dayNumber(civilDate(now));
+const todayFor = (spec: DueSpec, now: Date): string =>
+  spec.kind === 'date' ? civilDate(now) : civilDate(now, spec.tz);
+
+const daysFromToday = (spec: DueSpec, now: Date): number => dayNumber(dateOf(spec)) - dayNumber(todayFor(spec, now));
+
+const hasPassed = (spec: DueSpec, now: Date): boolean =>
+  spec.kind === 'instant' && Date.parse(spec.at) < now.getTime();
 
 export const describeDue = (spec: DueSpec, now: Date): DueLabel => {
-  const today = civilDate(now);
+  const today = todayFor(spec, now);
   const date = dateOf(spec);
   const offset = daysFromToday(spec, now);
   const time = timeOf(spec);
   const withTime = (label: string) => (time === null ? label : `${label} ${time}`);
 
   if (offset < 0) return { urgency: 'overdue', label: shortDate(date, today) };
-  if (offset === 0) return { urgency: 'today', label: withTime('Today') };
+  if (offset === 0) return { urgency: hasPassed(spec, now) ? 'overdue' : 'today', label: withTime('Today') };
   if (offset === 1) return { urgency: 'tomorrow', label: withTime('Tomorrow') };
   if (offset <= 6) return { urgency: 'week', label: formatDay(date, { weekday: 'short', day: 'numeric', month: 'short' }) };
   return { urgency: 'later', label: shortDate(date, today) };

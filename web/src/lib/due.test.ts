@@ -25,6 +25,22 @@ describe('describeDue', () => {
 
     expect(describeDue({ kind: 'instant', at, tz }, NOW)).toEqual({ urgency: 'today', label: 'Today 18:00' });
   });
+
+  it('marks an instant that already passed today as overdue', () => {
+    const at = new Date(2026, 10, 28, 9, 30).toISOString();
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+    expect(describeDue({ kind: 'instant', at, tz }, NOW)).toEqual({ urgency: 'overdue', label: 'Today 09:30' });
+  });
+
+  it('counts the days of an instant in its own zone, whatever the browser zone', () => {
+    const now = new Date('2026-11-28T23:30:00Z');
+    const tokyoTomorrowMorning = { kind: 'instant' as const, at: '2026-11-29T00:00:00Z', tz: 'Asia/Tokyo' };
+    const honoluluToday = { kind: 'instant' as const, at: '2026-11-29T08:00:00Z', tz: 'Pacific/Honolulu' };
+
+    expect(describeDue(tokyoTomorrowMorning, now)).toEqual({ urgency: 'today', label: 'Today 09:00' });
+    expect(describeDue(honoluluToday, now)).toEqual({ urgency: 'today', label: 'Today 22:00' });
+  });
 });
 
 describe('describeDeadline', () => {
