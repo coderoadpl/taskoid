@@ -1,6 +1,6 @@
 import type { ComponentPropsWithRef, ReactNode } from 'react';
 import { styled } from '@mui/material/styles';
-import { Plus } from 'lucide-react';
+import { Diamond, Plus } from 'lucide-react';
 
 import { BuildStamp } from '../ui/BuildStamp.js';
 import { tk } from '../../theme/taskoid-theme.js';
@@ -104,9 +104,19 @@ interface SidebarItemProps extends ComponentPropsWithRef<'a'> {
   variant?: 'nav' | 'add';
 }
 
-/** A plain anchor, so the shell can wrap it with the router's `createLink` (layout may not import the router). */
-export const SidebarItem = ({ icon, label, count, variant = 'nav', ...anchor }: SidebarItemProps) => (
-  <ItemRoot {...anchor} data-variant={variant}>
+/**
+ * A plain anchor, so the shell can wrap it with the router's `createLink` (layout may not import the router).
+ * The add entry is an action, never the current page, so it drops the router's `aria-current`.
+ */
+export const SidebarItem = ({
+  icon,
+  label,
+  count,
+  variant = 'nav',
+  'aria-current': ariaCurrent,
+  ...anchor
+}: SidebarItemProps) => (
+  <ItemRoot {...anchor} aria-current={variant === 'add' ? undefined : ariaCurrent} data-variant={variant}>
     {variant === 'add' ? (
       <PlusDot>
         <Plus size={14} strokeWidth={2.2} aria-hidden />
@@ -118,3 +128,19 @@ export const SidebarItem = ({ icon, label, count, variant = 'nav', ...anchor }: 
     {count === undefined ? null : <span className="taskoid-nav-count">{count}</span>}
   </ItemRoot>
 );
+
+export interface EpicsSummary {
+  href: string;
+  openCount: number;
+}
+
+/** Renders nothing until the epics resource exists (spec §10): the shell passes `epics` once it has a route and a count. */
+export const EpicsEntry = ({ epics }: { epics?: EpicsSummary | null }) =>
+  epics ? (
+    <SidebarItem
+      href={epics.href}
+      icon={<Diamond size={18} strokeWidth={1.6} aria-hidden />}
+      label="Epics"
+      count={epics.openCount}
+    />
+  ) : null;

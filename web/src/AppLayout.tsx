@@ -11,7 +11,7 @@ import { actions } from './api.js';
 import { AppShell } from './components/layout/AppShell.js';
 import { BrandSplash } from './components/layout/BrandSplash.js';
 import { FocusCard } from './components/layout/FocusCard.js';
-import { Sidebar, SidebarItem } from './components/layout/Sidebar.js';
+import { EpicsEntry, Sidebar, SidebarItem } from './components/layout/Sidebar.js';
 import { StatusView, type PageState } from './components/layout/StatusView.js';
 import { TopBar } from './components/layout/TopBar.js';
 import { WorkspaceAvatar, WorkspaceMenu } from './components/layout/WorkspaceMenu.js';
@@ -132,6 +132,7 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
             icon={<NotebookPen {...ICON} />}
             label="Ledger"
           />
+          <EpicsEntry />
           <SidebarLink to="/app/board" icon={<SquareKanban {...ICON} />} label="Board" />
           <SidebarLink to="/app/team-board" icon={<Columns3 {...ICON} />} label="Team board" />
           {tenant?.staffRole ? (

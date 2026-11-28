@@ -4,7 +4,7 @@ import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AppShell } from './AppShell.js';
-import { Sidebar, SidebarItem } from './Sidebar.js';
+import { EpicsEntry, Sidebar, SidebarItem } from './Sidebar.js';
 import { TopBar } from './TopBar.js';
 
 const sidebar = (
@@ -123,5 +123,22 @@ describe('AppShell', () => {
 
     await waitFor(() => expect(screen.queryByRole('presentation')).not.toBeInTheDocument());
     expect(document.body.style.overflow).not.toBe('hidden');
+  });
+});
+
+describe('EpicsEntry', () => {
+  it('renders nothing until the shell has epics to show', () => {
+    const { container } = render(<EpicsEntry />);
+    expect(container).toBeEmptyDOMElement();
+    render(<EpicsEntry epics={null} />);
+    expect(screen.queryByRole('link', { name: /Epics/ })).not.toBeInTheDocument();
+  });
+
+  it('renders the Epics item with its open count once passed', () => {
+    render(<EpicsEntry epics={{ href: '/app/epics', openCount: 3 }} />);
+
+    const link = screen.getByRole('link', { name: /^Epics/ });
+    expect(link).toHaveAttribute('href', '/app/epics');
+    expect(link).toHaveTextContent('Epics3');
   });
 });

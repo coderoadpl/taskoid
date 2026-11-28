@@ -116,6 +116,17 @@ describe('AppLayout', () => {
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Acme Inc');
   });
 
+  it('marks only Tasks as the current page while the add editor is open', async () => {
+    server.use(...tenantHandlers());
+
+    await renderApp('/app/tasks#new-task');
+
+    expect(await screen.findByText('tasks page')).toBeInTheDocument();
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    expect(within(nav).getByRole('link', { name: 'Tasks' })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByRole('link', { name: 'Add task' })).not.toHaveAttribute('aria-current');
+  });
+
   it('hides members from a caller without a staff role and crumbs settings sub-pages', async () => {
     server.use(...tenantHandlers({ ...meAcme, tenant: { ...meAcme.tenant, staffRole: null } }));
 
