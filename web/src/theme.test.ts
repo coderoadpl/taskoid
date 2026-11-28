@@ -1,7 +1,7 @@
 import { createTheme } from '@mui/material/styles';
 import { describe, expect, it } from 'vitest';
 
-import { createAppTheme, createPlainTheme, createThemeForMode } from './theme.js';
+import { createAppTheme, createPlainTheme, createRootTheme, createThemeForMode, THEME_MODES } from './theme.js';
 
 describe('createPlainTheme', () => {
   it('carries the tenant accent as the primary color', () => {
@@ -54,5 +54,16 @@ describe('createAppTheme', () => {
 
     expect(theme.palette.primary.main).toBe('hsl(24 62% 42%)');
     expect(theme.palette.background.default).toBe('#f6f2ea');
+  });
+});
+
+describe('createRootTheme', () => {
+  it('builds every mode as a CSS-variables theme so the root provider never changes type', () => {
+    for (const mode of THEME_MODES) {
+      expect(createRootTheme(mode).colorSchemes.light).toBeDefined();
+    }
+    expect(createRootTheme('logbook').colorSchemes.light?.palette.background.default).toBe('#f6f2ea');
+    expect(createRootTheme('logbook').colorSchemes.dark).toBeUndefined();
+    expect(createRootTheme('material').colorSchemes.light?.palette.primary.main).toBe(createTheme().palette.primary.main);
   });
 });

@@ -1,8 +1,8 @@
 import type { ElementType } from 'react';
 import { Typography } from '@mui/material';
-import { createTheme, keyframes, styled, type Theme } from '@mui/material/styles';
+import { createTheme, keyframes, styled, type Theme, type ThemeOptions } from '@mui/material/styles';
 
-import { createTaskoidTheme } from './theme/taskoid-theme.js';
+import { createTaskoidTheme, TASKOID_SCHEME_ATTRIBUTE } from './theme/taskoid-theme.js';
 import { taskoidLight, type TaskoidTokens } from './theme/taskoid-tokens.js';
 
 /**
@@ -61,18 +61,19 @@ const materialTokens = (accentHue?: number): TaskoidTokens =>
  * primary color; h1/h2 are scaled down to page-title sizes (raw MUI h1 is a
  * 6rem display size and would break the layout), everything else is default.
  */
-export const createPlainTheme = (accentHue?: number): Theme =>
-  createTheme({
-    palette: {
-      taskoid: materialTokens(accentHue),
-      neutral: neutralFor(taskoidLight),
-      ...(accentHue === undefined ? {} : { primary: { main: `hsl(${accentHue} 62% 42%)` } }),
-    },
-    typography: {
-      h1: { fontSize: '2.125rem', fontWeight: 400 },
-      h2: { fontSize: '1.25rem', fontWeight: 500 },
-    },
-  });
+const plainThemeOptions = (accentHue?: number): ThemeOptions => ({
+  palette: {
+    taskoid: materialTokens(accentHue),
+    neutral: neutralFor(taskoidLight),
+    ...(accentHue === undefined ? {} : { primary: { main: `hsl(${accentHue} 62% 42%)` } }),
+  },
+  typography: {
+    h1: { fontSize: '2.125rem', fontWeight: 400 },
+    h2: { fontSize: '1.25rem', fontWeight: 500 },
+  },
+});
+
+export const createPlainTheme = (accentHue?: number): Theme => createTheme(plainThemeOptions(accentHue));
 
 export const createThemeForMode = (mode: ThemeMode, accentHue?: number): Theme => {
   switch (mode) {
@@ -82,6 +83,26 @@ export const createThemeForMode = (mode: ThemeMode, accentHue?: number): Theme =
       return createPlainTheme(accentHue);
     case 'logbook':
       return createAppTheme(accentHue);
+  }
+};
+
+const withCssVariables = ({ palette, ...options }: ThemeOptions): Theme =>
+  createTheme({
+    ...options,
+    cssVariables: { colorSchemeSelector: TASKOID_SCHEME_ATTRIBUTE },
+    colorSchemes: { light: palette === undefined ? true : { palette } },
+  });
+
+// Every mode is a CSS-variables theme at the root, so ThemeProvider renders the
+// same provider element for each and a mode switch never remounts the app.
+export const createRootTheme = (mode: ThemeMode): Theme => {
+  switch (mode) {
+    case 'taskoid':
+      return createTaskoidTheme();
+    case 'material':
+      return withCssVariables(plainThemeOptions());
+    case 'logbook':
+      return withCssVariables(appThemeOptions());
   }
 };
 
@@ -95,7 +116,7 @@ export const createThemeForMode = (mode: ThemeMode, accentHue?: number): Theme =
  */
 const GRID = 24;
 
-export const createAppTheme = (accentHue = 24): Theme => {
+const appThemeOptions = (accentHue = 24): ThemeOptions => {
   const accent = `hsl(${accentHue} 62% 42%)`;
   const accentInk = `hsl(${accentHue} 70% 28%)`;
   const accentWash = `hsl(${accentHue} 55% 50% / 0.09)`;
@@ -119,7 +140,7 @@ export const createAppTheme = (accentHue = 24): Theme => {
     onAccent: PAPER,
   };
 
-  return createTheme({
+  return {
     palette: {
       mode: 'light',
       taskoid: tokens,
@@ -348,8 +369,10 @@ export const createAppTheme = (accentHue = 24): Theme => {
         },
       },
     },
-  });
+  };
 };
+
+export const createAppTheme = (accentHue = 24): Theme => createTheme(appThemeOptions(accentHue));
 
 type AsElement = { component?: ElementType };
 

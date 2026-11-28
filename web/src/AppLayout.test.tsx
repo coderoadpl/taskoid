@@ -150,10 +150,10 @@ describe('AppLayout', () => {
 
     await userEvent.click(within(menu).getByRole('button', { name: 'Logbook' }));
     expect(JSON.parse(storage.get(THEME_STORAGE_KEY) ?? '')).toEqual({ mode: 'logbook', scheme: 'system' });
-    expect(await screen.findByText('ledger content')).toBeInTheDocument();
+    expect(screen.getByRole('menu')).toBe(menu);
+    expect(screen.getByText('ledger content')).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Switch tenant' }));
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Sign out' }));
 
     expect(await screen.findByText('login page')).toBeInTheDocument();
     expect(signedOut).toBe(true);

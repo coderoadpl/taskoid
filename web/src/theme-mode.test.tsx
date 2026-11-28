@@ -147,6 +147,36 @@ describe('ThemeModeProvider', () => {
     expect(document.documentElement).toHaveAttribute('data-taskoid-scheme', 'dark');
   });
 
+  it('keeps the app mounted across mode switches, so local state survives', async () => {
+    install(memoryStorage());
+    const Switcher = () => {
+      const { setMode } = useThemeMode();
+      return (
+        <>
+          {(['material', 'logbook', 'taskoid'] as const).map((mode) => (
+            <button key={mode} type="button" onClick={() => setMode(mode)}>
+              {`mode ${mode}`}
+            </button>
+          ))}
+        </>
+      );
+    };
+    render(
+      <ThemeModeProvider>
+        <Switcher />
+        <input aria-label="draft" />
+      </ThemeModeProvider>,
+    );
+    const draft = screen.getByLabelText('draft');
+    await userEvent.type(draft, 'half-typed');
+
+    for (const mode of ['material', 'logbook', 'taskoid']) {
+      await userEvent.click(screen.getByRole('button', { name: `mode ${mode}` }));
+      expect(screen.getByLabelText('draft')).toBe(draft);
+    }
+    expect(draft).toHaveValue('half-typed');
+  });
+
   it('falls back to the defaults when reading storage throws', () => {
     install({
       getItem: () => {

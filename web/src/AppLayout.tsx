@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { Box, Button, Divider, Fab, Link, MenuItem, Stack, ThemeProvider, Typography } from '@mui/material';
-import { styled } from '@mui/material/styles';
+import { styled, type Theme } from '@mui/material/styles';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createLink, Link as RouterLink, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import { Columns3, ListTodo, NotebookPen, Plus, Settings, SquareKanban, Users } from 'lucide-react';
@@ -88,6 +88,8 @@ interface ShellProps {
 
 const SidebarLink = createLink(SidebarItem);
 
+const keepOuterTheme = (outer: Theme) => outer;
+
 const ICON = { size: 18, strokeWidth: 1.6, 'aria-hidden': true } as const;
 
 const crumbsFor = (pathname: string, workspace: string): string[] =>
@@ -100,7 +102,7 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
   const slug = tenant?.slug ?? 'app';
   const hue = tenantHue(slug);
   const accentTheme = useMemo(
-    () => (mode === 'taskoid' ? null : createThemeForMode(mode, hue)),
+    () => (mode === 'taskoid' ? keepOuterTheme : createThemeForMode(mode, hue)),
     [mode, hue],
   );
   const workspaceName = tenant?.name ?? 'taskoid';
@@ -156,7 +158,7 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
     </AppShell>
   );
 
-  return accentTheme === null ? shell : <ThemeProvider theme={accentTheme}>{shell}</ThemeProvider>;
+  return <ThemeProvider theme={accentTheme}>{shell}</ThemeProvider>;
 };
 
 const TenantItems = ({ activeSlug, onPick }: { activeSlug: string | null; onPick: () => void }) => {

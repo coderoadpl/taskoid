@@ -4,7 +4,7 @@ import { createTheme, type Shadows, type Theme } from '@mui/material/styles';
 
 import { FONT_SANS, MOTION, taskoidDark, taskoidLight, type TaskoidTokens } from './taskoid-tokens.js';
 
-const TASKOID_SCHEME_ATTRIBUTE = 'data-taskoid-scheme';
+export const TASKOID_SCHEME_ATTRIBUTE = 'data-taskoid-scheme';
 
 const fontFace = (src: string, unicodeRange: string) => ({
   fontFamily: 'Inter Variable',

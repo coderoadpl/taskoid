@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { ThemeProvider, useColorScheme } from '@mui/material';
 import { z } from 'zod';
 
-import { createThemeForMode, THEME_MODES, type ThemeMode } from './theme.js';
+import { createRootTheme, THEME_MODES, type ThemeMode } from './theme.js';
 
 export const COLOR_SCHEMES = ['system', 'light', 'dark'] as const;
 export type ColorScheme = (typeof COLOR_SCHEMES)[number];
@@ -59,7 +59,6 @@ const SchemeSync = ({ scheme }: { scheme: ColorScheme }) => {
   return null;
 };
 
-/** Holds the theme choice (persisted on explicit change) and provides the root ThemeProvider. */
 export const ThemeModeProvider = ({ children }: { children: ReactNode }) => {
   const [preference, setPreference] = useState<ThemePreference>(loadPreference);
 
@@ -74,18 +73,15 @@ export const ThemeModeProvider = ({ children }: { children: ReactNode }) => {
       setScheme: (scheme) => update({ ...preference, scheme }),
     };
   }, [preference]);
-  const theme = useMemo(() => createThemeForMode(preference.mode), [preference.mode]);
+  const theme = useMemo(() => createRootTheme(preference.mode), [preference.mode]);
+  const scheme = preference.mode === 'taskoid' ? preference.scheme : 'light';
 
   return (
     <ThemeModeContext value={value}>
-      {preference.mode === 'taskoid' ? (
-        <ThemeProvider theme={theme} defaultMode={preference.scheme} storageManager={null}>
-          <SchemeSync scheme={preference.scheme} />
-          {children}
-        </ThemeProvider>
-      ) : (
-        <ThemeProvider theme={theme}>{children}</ThemeProvider>
-      )}
+      <ThemeProvider theme={theme} defaultMode={scheme} storageManager={null}>
+        <SchemeSync scheme={scheme} />
+        {children}
+      </ThemeProvider>
     </ThemeModeContext>
   );
 };
