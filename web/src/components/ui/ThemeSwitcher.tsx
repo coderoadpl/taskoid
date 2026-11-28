@@ -15,9 +15,9 @@ const Root = styled('div')({
 
 const Label = styled('span')(({ theme }) => ({ ...theme.typography.body2, fontWeight: 500 }));
 
-const MODE_LABELS: Record<ThemeMode, string> = { taskoid: 'Taskoid', logbook: 'Logbook', material: 'Material' };
-const SCHEME_LABELS: Record<ColorScheme, string> = { system: 'System', light: 'Light', dark: 'Dark' };
-const SCHEME_ICONS = { system: Monitor, light: Sun, dark: Moon } satisfies Record<ColorScheme, unknown>;
+export const MODE_LABELS: Record<ThemeMode, string> = { taskoid: 'Taskoid', logbook: 'Logbook', material: 'Material' };
+export const SCHEME_LABELS: Record<ColorScheme, string> = { system: 'System', light: 'Light', dark: 'Dark' };
+export const SCHEME_ICONS = { system: Monitor, light: Sun, dark: Moon } satisfies Record<ColorScheme, unknown>;
 
 const isMode = (value: unknown): value is ThemeMode => THEME_MODES.some((mode) => mode === value);
 const isScheme = (value: unknown): value is ColorScheme => COLOR_SCHEMES.some((scheme) => scheme === value);

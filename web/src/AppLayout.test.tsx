@@ -159,7 +159,7 @@ describe('AppLayout', () => {
     const menu = await screen.findByRole('menu');
     expect(within(menu).getByText('demo@taskoid.test')).toBeInTheDocument();
 
-    await userEvent.click(within(menu).getByRole('button', { name: 'Logbook' }));
+    await userEvent.click(within(menu).getByRole('menuitemradio', { name: 'Logbook' }));
     expect(JSON.parse(storage.get(THEME_STORAGE_KEY) ?? '')).toEqual({ mode: 'logbook', scheme: 'system' });
     expect(screen.getByRole('menu')).toBe(menu);
     expect(screen.getByText('ledger content')).toBeInTheDocument();
