@@ -6,16 +6,17 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router';
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { delay, http, HttpResponse } from 'msw';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { renderWithProviders } from './test/render.js';
 import { server } from './test/server.js';
 import { AppLayout } from './AppLayout.js';
 import { MembersPage } from './features/members/MembersPage.js';
+import { THEME_STORAGE_KEY, ThemeModeProvider } from './theme-mode.js';
 
 const meAcme = {
   userId: 'u1',
@@ -36,16 +37,31 @@ const renderApp = async (initial = '/app') => {
   const board = createRoute({ getParentRoute: () => layout, path: 'board', component: () => <p>board page</p> });
   const teamBoard = createRoute({ getParentRoute: () => layout, path: 'team-board', component: () => <p>team page</p> });
   const members = createRoute({ getParentRoute: () => layout, path: 'members', component: () => <p>members page</p> });
+  const tasks = createRoute({ getParentRoute: () => layout, path: 'tasks', component: () => <p>tasks page</p> });
+  const settingsStaff = createRoute({ getParentRoute: () => layout, path: 'settings/staff', component: () => <p>staff page</p> });
   const router = createRouter({
     routeTree: rootRoute.addChildren([
       loginRoute,
-      layout.addChildren([index, settings, board, teamBoard, members]),
+      layout.addChildren([index, settings, settingsStaff, board, teamBoard, members, tasks]),
     ]),
     history: createMemoryHistory({ initialEntries: [initial] }),
   });
   await router.load();
-  return renderWithProviders(<RouterProvider router={router} />);
+  return renderWithProviders(
+    <ThemeModeProvider>
+      <RouterProvider router={router} />
+    </ThemeModeProvider>,
+  );
 };
+
+const tenantHandlers = (me: unknown = meAcme) => [
+  http.get('/api/me', () => HttpResponse.json({ ok: true, data: me })),
+  http.get('/api/tenants', () =>
+    HttpResponse.json({ ok: true, data: { tenants: [acme, globex], canCreateTenant: true } }),
+  ),
+];
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe('AppLayout', () => {
   it('renders the boot splash and no navigation while the session is unresolved', async () => {
@@ -77,6 +93,70 @@ describe('AppLayout', () => {
     expect(await screen.findByText('ledger content')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Switch tenant' }));
     expect(await screen.findByText('Globex Inc')).toBeInTheDocument();
+  });
+
+  it('lists the existing routes in the sidebar and marks the active one', async () => {
+    server.use(...tenantHandlers());
+
+    await renderApp('/app/board');
+
+    expect(await screen.findByText('board page')).toBeInTheDocument();
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual([
+      'Add task',
+      'Tasks',
+      'Ledger',
+      'Board',
+      'Team board',
+      'Members',
+    ]);
+    expect(within(nav).getByRole('link', { name: 'Board' })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByRole('link', { name: 'Ledger' })).not.toHaveAttribute('aria-current');
+    expect(within(nav).getByRole('link', { name: 'Add task' })).toHaveAttribute('href', '/app/tasks#new-task');
+    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Acme Inc');
+  });
+
+  it('hides members from a caller without a staff role and crumbs settings sub-pages', async () => {
+    server.use(...tenantHandlers({ ...meAcme, tenant: { ...meAcme.tenant, staffRole: null } }));
+
+    await renderApp('/app/settings/staff');
+
+    expect(await screen.findByText('staff page')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Members' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Acme Inc/Settings/');
+  });
+
+  it('switches the appearance and signs out from the workspace menu', async () => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    });
+    let signedOut = false;
+    server.use(
+      ...tenantHandlers(),
+      http.post('*/sign-out', () => {
+        signedOut = true;
+        return HttpResponse.json({ success: true });
+      }),
+    );
+
+    await renderApp();
+    await screen.findByText('ledger content');
+    await userEvent.click(screen.getByRole('button', { name: 'Switch tenant' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getByText('demo@taskoid.test')).toBeInTheDocument();
+
+    await userEvent.click(within(menu).getByRole('button', { name: 'Logbook' }));
+    expect(JSON.parse(storage.get(THEME_STORAGE_KEY) ?? '')).toEqual({ mode: 'logbook', scheme: 'system' });
+    expect(await screen.findByText('ledger content')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Switch tenant' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
+
+    expect(await screen.findByText('login page')).toBeInTheDocument();
+    expect(signedOut).toBe(true);
   });
 
   it('shows the create-tenant onboarding when the caller has no tenant on this host', async () => {

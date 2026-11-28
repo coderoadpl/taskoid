@@ -33,8 +33,9 @@ describe('TasksPage', () => {
     );
     renderWithProviders(<TasksPage />);
     expect(await screen.findByText('First task')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Add task' }));
     await userEvent.type(screen.getByLabelText('New task title'), 'Second task');
-    await userEvent.click(screen.getByRole('button', { name: 'add' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add task' }));
     expect(await screen.findByText('Second task')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByLabelText('New task title')).toHaveValue(''));
   });
@@ -48,7 +49,7 @@ describe('TasksPage', () => {
         return HttpResponse.json({ ok: true, data: { task: makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', 'Unexpected') } });
       }),
     );
-    renderWithProviders(<TasksPage />);
+    renderWithProviders(<TasksPage addOpen />);
     const input = screen.getByLabelText('New task title');
     await userEvent.type(input, '   ');
     const form = input.closest('form');
@@ -74,6 +75,57 @@ describe('TasksPage', () => {
     expect(screen.getByRole('button', { name: 'next page' })).toBeDisabled();
     await userEvent.click(screen.getByRole('button', { name: 'previous page' }));
     expect(await screen.findByText('Task on page one')).toBeInTheDocument();
+  });
+
+  it('groups tasks by status category with priority, due and deadline meta', async () => {
+    const now = new Date();
+    const today = now.toISOString().slice(0, 10);
+    const yesterday = new Date(now.getTime() - 86_400_000).toISOString().slice(0, 10);
+    server.use(http.get('/api/v1/tasks', () => HttpResponse.json({
+      ok: true,
+      data: {
+        items: [
+          taskToWire(taskFixture({ id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', title: 'Urgent one', priority: 1, ref: 'INB-1', due: { kind: 'date', date: today }, deadline: { kind: 'date', date: yesterday } })),
+          taskToWire(taskFixture({ id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a02', title: 'Running one', statusCategory: 'started', ref: 'INB-2' })),
+          taskToWire(taskFixture({ id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a03', title: 'Finished one', statusCategory: 'completed', ref: 'INB-3', due: { kind: 'date', date: today } })),
+        ],
+        nextCursor: null,
+      },
+    })));
+    renderWithProviders(<TasksPage />);
+
+    expect(await screen.findByText('Urgent one')).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual([
+      'In progress',
+      'To do',
+      'Done',
+    ]);
+    expect(screen.getByRole('img', { name: 'Priority 1' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Priority 4, completed' })).toBeInTheDocument();
+    expect(screen.getByText('Today')).toBeInTheDocument();
+    expect(screen.getByText('Deadline')).toBeInTheDocument();
+    expect(screen.getByText('INB-2')).toBeInTheDocument();
+  });
+
+  it('shows the empty state for a workspace without tasks', async () => {
+    server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } })));
+    renderWithProviders(<TasksPage />);
+
+    expect(await screen.findByText('No tasks yet.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add task' })).toBeInTheDocument();
+  });
+
+  it('closes the editor on Cancel and on Escape', async () => {
+    server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } })));
+    renderWithProviders(<TasksPage addOpen />);
+
+    expect(screen.getByLabelText('New task title')).toHaveFocus();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByLabelText('New task title')).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Add task' }));
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByLabelText('New task title')).not.toBeInTheDocument();
   });
 
   it('shows no pager when everything fits on one page', async () => {

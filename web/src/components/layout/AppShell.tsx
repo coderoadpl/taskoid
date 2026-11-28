@@ -1,60 +1,89 @@
-import type { ReactNode } from 'react';
-import { AppBar, Box, Container, Divider, Stack, Toolbar } from '@mui/material';
+import { useState, type ReactNode } from 'react';
+import { Box, Drawer, IconButton } from '@mui/material';
+import { styled } from '@mui/material/styles';
+import { Menu as MenuIcon } from 'lucide-react';
 
 import { StatusView, type PageState } from './StatusView.js';
-import { BuildStamp } from '../ui/BuildStamp.js';
+import { tk } from '../../theme/taskoid-theme.js';
 
-const APP_CONTENT_WIDTH = '44rem';
+const SIDEBAR_WIDTH = 280;
+
+const SidebarDrawer = styled(Drawer)(({ theme }) => ({
+  '& .MuiDrawer-paper': {
+    width: SIDEBAR_WIDTH,
+    boxSizing: 'border-box',
+    padding: '0 12px 12px',
+    border: 'none',
+    borderRadius: 0,
+    backgroundColor: tk(theme).bg.sidebar,
+    boxShadow: 'none',
+  },
+}));
+
+const MobileBar = styled('div')(({ theme }) => ({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 2,
+  height: 52,
+  padding: '0 8px',
+  flex: 'none',
+  borderBottom: `1px solid ${tk(theme).divider}`,
+  backgroundColor: tk(theme).bg.canvas,
+  [theme.breakpoints.up('md')]: { display: 'none' },
+}));
+
+const DesktopOnly = styled('div')(({ theme }) => ({
+  [theme.breakpoints.down('md')]: { display: 'none' },
+}));
 
 interface AppShellProps {
-  brand: ReactNode;
-  context?: ReactNode;
-  meta?: ReactNode;
-  actions?: ReactNode;
-  navigation: ReactNode;
+  sidebar: ReactNode;
+  topBar: ReactNode;
+  location: string;
+  fab?: ReactNode;
   state?: PageState;
   children?: ReactNode;
 }
 
-export const AppShell = ({
-  brand,
-  context,
-  meta,
-  actions,
-  navigation,
-  state,
-  children,
-}: AppShellProps) => (
-  <>
-    <AppBar position="static" color="transparent" elevation={0}>
-      <Toolbar sx={{ gap: '1rem', flexWrap: 'wrap' }}>
-        {brand}
-        {context}
-        <Box sx={{ flex: 1 }} />
-        {meta}
-        {actions}
-      </Toolbar>
-      <Stack
-        component="nav"
-        direction="row"
-        useFlexGap
-        sx={{ flexWrap: 'wrap', columnGap: '1.2rem', rowGap: '0.3rem', px: '1.5rem', pb: '0.6rem' }}
+// The temporary drawer is open only for the location it was opened on, so a
+// navigation closes it without the layout reading the router.
+export const AppShell = ({ sidebar, topBar, location, fab, state, children }: AppShellProps) => {
+  const [openAt, setOpenAt] = useState<string | null>(null);
+
+  return (
+    <Box sx={{ display: 'flex', minHeight: '100vh' }}>
+      <SidebarDrawer
+        variant="permanent"
+        sx={{ display: { xs: 'none', md: 'block' }, width: SIDEBAR_WIDTH, flexShrink: 0 }}
       >
-        {navigation}
-      </Stack>
-    </AppBar>
-    <Divider />
-    <Box component="main">
-      {state === undefined ? (
-        children
-      ) : (
-        <Container data-testid="app-shell-status" sx={{ maxWidth: APP_CONTENT_WIDTH, py: 6 }}>
-          <StatusView state={state} />
-        </Container>
-      )}
+        {sidebar}
+      </SidebarDrawer>
+      <SidebarDrawer
+        variant="temporary"
+        open={openAt === location}
+        onClose={() => setOpenAt(null)}
+        sx={{ display: { xs: 'block', md: 'none' } }}
+      >
+        {sidebar}
+      </SidebarDrawer>
+      <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+        <MobileBar>
+          <IconButton aria-label="Open sidebar" onClick={() => setOpenAt(location)}>
+            <MenuIcon size={18} strokeWidth={1.6} aria-hidden />
+          </IconButton>
+        </MobileBar>
+        <DesktopOnly>{topBar}</DesktopOnly>
+        <Box component="main" sx={{ flex: 1, minWidth: 0 }}>
+          {state === undefined ? (
+            children
+          ) : (
+            <Box data-testid="app-shell-status" sx={{ maxWidth: 800, mx: 'auto', px: { xs: 2, md: 5 }, py: 6 }}>
+              <StatusView state={state} />
+            </Box>
+          )}
+        </Box>
+      </Box>
+      {fab}
     </Box>
-    <Box component="footer" sx={{ display: 'flex', justifyContent: 'flex-end', px: '1.5rem', py: '0.8rem' }}>
-      <BuildStamp />
-    </Box>
-  </>
-);
+  );
+};

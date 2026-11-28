@@ -1,51 +1,97 @@
-import { useState, type FormEvent } from 'react';
-import {
-  Alert,
-  Button,
-  Container,
-  InputBase,
-  List,
-  ListItem,
-  ListItemText,
-  Paper,
-  Stack,
-  Typography,
-} from '@mui/material';
+import { useState } from 'react';
+import { Alert, Button, Stack } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ListTodo } from 'lucide-react';
+import type { z } from 'zod';
+
+import type { taskListItemSchema } from '@taskoid/contract';
 
 import { actions } from '../../api.js';
+import { PageColumn } from '../../components/layout/PageColumn.js';
+import { EmptyState } from '../../components/ui/EmptyState.js';
+import { InlineAdd } from '../../components/ui/InlineAdd.js';
+import { Section, SectionHeader } from '../../components/ui/SectionHeader.js';
+import { DeadlineMeta, DueMeta, TaskMeta } from '../../components/ui/TaskMeta.js';
+import { TaskList, TaskRow } from '../../components/ui/TaskRow.js';
+import { LoadingLine } from '../../components/ui/LoadingLine.js';
 
-export const TasksPage = () => {
+type TaskItem = z.output<typeof taskListItemSchema>;
+
+const SECTIONS = [
+  { category: 'started', title: 'In progress' },
+  { category: 'unstarted', title: 'To do' },
+  { category: 'backlog', title: 'Backlog' },
+  { category: 'completed', title: 'Done' },
+  { category: 'cancelled', title: 'Cancelled' },
+] as const;
+
+const isClosed = (task: TaskItem) => task.statusCategory === 'completed' || task.statusCategory === 'cancelled';
+
+const TaskItemRow = ({ task, now }: { task: TaskItem; now: Date }) => {
+  const closed = isClosed(task);
+  const hasMeta = !closed && (task.due !== null || task.deadline !== null);
+  return (
+    <TaskRow
+      title={task.title}
+      priority={task.priority}
+      completed={closed}
+      taskRef={task.ref}
+      meta={
+        hasMeta ? (
+          <TaskMeta>
+            {task.due === null ? null : <DueMeta due={task.due} now={now} />}
+            {task.deadline === null ? null : <DeadlineMeta deadline={task.deadline} now={now} />}
+          </TaskMeta>
+        ) : null
+      }
+    />
+  );
+};
+
+export const TasksPage = ({ addOpen = false }: { addOpen?: boolean }) => {
   const queryClient = useQueryClient();
+  const [now] = useState(() => new Date());
   const [cursors, setCursors] = useState<readonly string[]>([]);
   const tasks = useQuery(actions.tasks(cursors.at(-1)));
-  const [title, setTitle] = useState('');
   const nextCursor = tasks.data?.nextCursor;
 
   const addTask = useMutation({
     ...actions.addTask,
-    onSuccess: () => setTitle(''),
     onSettled: () => queryClient.invalidateQueries(actions.addTaskInvalidates()),
   });
 
+  const items = tasks.data?.items ?? [];
+  const sections = SECTIONS.map((section) => ({
+    ...section,
+    tasks: items.filter((task) => task.statusCategory === section.category),
+  })).filter((section) => section.tasks.length > 0);
+
   return (
-    <Container sx={{ maxWidth: '44rem', py: '3rem' }}>
-      <Typography variant="h1" sx={{ mb: '1.5rem' }}>
-        Tasks
-      </Typography>
-      {tasks.isPending ? <Typography>loading…</Typography> : null}
+    <PageColumn title="Tasks">
+      {tasks.isPending ? <LoadingLine>Loading tasks…</LoadingLine> : null}
       {tasks.isError ? <Alert>{tasks.error.message}</Alert> : null}
-      {tasks.data ? (
-        <List disablePadding>
-          {tasks.data.items.map((row) => (
-            <ListItem key={row.id} disableGutters>
-              <ListItemText primary={row.title} />
-            </ListItem>
-          ))}
-        </List>
-      ) : null}
+      {tasks.data && items.length === 0 ? <EmptyState icon={ListTodo}>No tasks yet.</EmptyState> : null}
+      {sections.map((section) => (
+        <Section key={section.category}>
+          <SectionHeader title={section.title} count={section.tasks.length} />
+          <TaskList>
+            {section.tasks.map((task) => (
+              <TaskItemRow key={task.id} task={task} now={now} />
+            ))}
+          </TaskList>
+        </Section>
+      ))}
+      <InlineAdd
+        actionLabel="Add task"
+        inputLabel="New task title"
+        placeholder="Task name"
+        pending={addTask.isPending}
+        defaultOpen={addOpen}
+        onSubmit={(title, reset) => addTask.mutate({ title }, { onSuccess: reset })}
+      />
+      {addTask.isError ? <Alert>{addTask.error.message}</Alert> : null}
       {cursors.length > 0 || nextCursor ? (
-        <Stack direction="row" spacing={1} sx={{ mt: '0.75rem' }}>
+        <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
           <Button disabled={cursors.length === 0} onClick={() => setCursors(cursors.slice(0, -1))}>
             previous page
           </Button>
@@ -59,25 +105,6 @@ export const TasksPage = () => {
           </Button>
         </Stack>
       ) : null}
-      <Paper
-        component="form"
-        onSubmit={(event: FormEvent) => {
-          event.preventDefault();
-          if (title.trim()) addTask.mutate({ title });
-        }}
-        sx={{ mt: '1.5rem', display: 'flex' }}
-      >
-        <InputBase
-          value={title}
-          onChange={(event) => setTitle(event.target.value)}
-          placeholder="new task…"
-          inputProps={{ 'aria-label': 'New task title' }}
-          sx={{ flex: 1, '& input': { p: '11px 0.9rem' } }}
-        />
-        <Button type="submit" variant="contained" disabled={addTask.isPending}>
-          add
-        </Button>
-      </Paper>
-    </Container>
+    </PageColumn>
   );
 };

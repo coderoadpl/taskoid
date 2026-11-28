@@ -1,4 +1,5 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { RefreshSnackbar } from './RefreshSnackbar.js';
@@ -19,5 +20,14 @@ describe('RefreshSnackbar', () => {
     act(() => refreshToastStore.show('server exploded'));
 
     expect(await screen.findByText("couldn't refresh — server exploded")).toBeInTheDocument();
+  });
+
+  it('dismisses the notice from its close button', async () => {
+    render(<RefreshSnackbar />);
+    act(() => refreshToastStore.show('server exploded'));
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+
+    await waitFor(() => expect(screen.queryByText(/couldn't refresh/)).not.toBeInTheDocument());
   });
 });

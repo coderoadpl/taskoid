@@ -12,7 +12,6 @@ import {
 } from '@tanstack/react-router';
 
 import { ErrorBoundary } from './components/ui/ErrorBoundary.js';
-import { ThemeSwitcher } from './components/ui/ThemeSwitcher.js';
 import { initWebObservability, reportError } from './observability.js';
 import { queryClient } from './query-client.js';
 import { RefreshSnackbar } from './RefreshSnackbar.js';
@@ -40,14 +39,7 @@ const ReactQueryDevtools = lazy(() =>
   })),
 );
 
-const rootRoute = createRootRoute({
-  component: () => (
-    <>
-      <ThemeSwitcher />
-      <Outlet />
-    </>
-  ),
-});
+const rootRoute = createRootRoute({ component: Outlet });
 
 // The bare root redirects into the authenticated app; `/app` is the single
 // authenticated home (US-015). Keeping `/` as a redirect means any old bookmark

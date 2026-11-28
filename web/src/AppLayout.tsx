@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Box, Button, Chip, Container, Divider, Link, Menu, MenuItem, Stack, ThemeProvider, Typography } from '@mui/material';
+import { useEffect, useMemo } from 'react';
+import { Box, Button, Divider, Fab, Link, MenuItem, Stack, ThemeProvider, Typography } from '@mui/material';
+import { styled } from '@mui/material/styles';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link as RouterLink, Outlet, useNavigate } from '@tanstack/react-router';
+import { createLink, Link as RouterLink, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
+import { Columns3, ListTodo, NotebookPen, Plus, Settings, SquareKanban, Users } from 'lucide-react';
 
 import { ApiError } from '@taskoid/client';
 
@@ -9,12 +11,22 @@ import { actions } from './api.js';
 import { AppShell } from './components/layout/AppShell.js';
 import { BrandSplash } from './components/layout/BrandSplash.js';
 import { FocusCard } from './components/layout/FocusCard.js';
+import { Sidebar, SidebarItem } from './components/layout/Sidebar.js';
 import { StatusView, type PageState } from './components/layout/StatusView.js';
+import { TopBar } from './components/layout/TopBar.js';
+import { WorkspaceAvatar, WorkspaceMenu } from './components/layout/WorkspaceMenu.js';
 import { tenantHue, tenantUrl } from './lib/tenant.js';
 import { useThemeMode } from './theme-mode.js';
-import { createThemeForMode, TenantName, Wordmark } from './theme.js';
+import { createThemeForMode, Wordmark } from './theme.js';
+import { tk } from './theme/taskoid-theme.js';
 import { EmailVerificationBanner, type Account } from './features/auth/EmailVerificationBanner.js';
 import { CreateTenantForm } from './features/settings/CreateTenantForm.js';
+
+const RoleLabel = styled('span')(({ theme }) => ({
+  marginLeft: 'auto',
+  ...theme.typography.caption,
+  color: tk(theme).text.tertiary,
+}));
 
 const errorCodeOf = (error: unknown): string | null =>
   error instanceof ApiError ? error.appError.code : null;
@@ -74,114 +86,106 @@ interface ShellProps {
   state?: PageState;
 }
 
+const SidebarLink = createLink(SidebarItem);
+
+const ICON = { size: 18, strokeWidth: 1.6, 'aria-hidden': true } as const;
+
+const crumbsFor = (pathname: string, workspace: string): string[] =>
+  pathname.startsWith('/app/settings/') ? [workspace, 'Settings'] : [workspace];
+
 const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
   const { mode } = useThemeMode();
   const signOut = useSignOut();
+  const pathname = useRouterState({ select: (router) => router.location.pathname });
   const slug = tenant?.slug ?? 'app';
-  const theme = useMemo(() => createThemeForMode(mode, tenantHue(slug)), [mode, slug]);
+  const hue = tenantHue(slug);
+  const accentTheme = useMemo(
+    () => (mode === 'taskoid' ? null : createThemeForMode(mode, hue)),
+    [mode, hue],
+  );
+  const workspaceName = tenant?.name ?? 'taskoid';
 
-  const navigation = (
-    <>
-      <Link component={RouterLink} to="/app" variant="body2">
-        ledger
-      </Link>
-      <Link component={RouterLink} to="/app/board" variant="body2">
-        board
-      </Link>
-      <Link component={RouterLink} to="/app/team-board" variant="body2">
-        team board
-      </Link>
-      {tenant?.staffRole ? (
-        <Link component={RouterLink} to="/app/members" variant="body2">
-          members
-        </Link>
-      ) : null}
-      <Link component={RouterLink} to="/app/settings" variant="body2">
-        settings
-      </Link>
-    </>
+  const shell = (
+    <AppShell
+      location={pathname}
+      sidebar={
+        <Sidebar
+          header={
+            <WorkspaceMenu
+              name={workspaceName}
+              hue={hue}
+              email={account?.email ?? null}
+              signingOut={signOut.isPending}
+              onSignOut={() => signOut.mutate()}
+              renderItems={(close) => <TenantItems activeSlug={tenant?.slug ?? null} onPick={close} />}
+            />
+          }
+          footer={<SidebarLink to="/app/settings" icon={<Settings {...ICON} />} label="Settings" />}
+        >
+          <SidebarLink to="/app/tasks" hash="new-task" variant="add" label="Add task" />
+          <SidebarLink to="/app/tasks" icon={<ListTodo {...ICON} />} label="Tasks" />
+          <SidebarLink
+            to="/app"
+            activeOptions={{ exact: true }}
+            icon={<NotebookPen {...ICON} />}
+            label="Ledger"
+          />
+          <SidebarLink to="/app/board" icon={<SquareKanban {...ICON} />} label="Board" />
+          <SidebarLink to="/app/team-board" icon={<Columns3 {...ICON} />} label="Team board" />
+          {tenant?.staffRole ? (
+            <SidebarLink to="/app/members" icon={<Users {...ICON} />} label="Members" />
+          ) : null}
+        </Sidebar>
+      }
+      topBar={<TopBar crumbs={crumbsFor(pathname, workspaceName)} />}
+      fab={
+        <Fab
+          component={RouterLink}
+          to="/app/tasks"
+          hash="new-task"
+          aria-label="Add task"
+          sx={{ position: 'fixed', right: 16, bottom: 24, display: { xs: 'inline-flex', md: 'none' } }}
+        >
+          <Plus size={24} strokeWidth={2.2} aria-hidden />
+        </Fab>
+      }
+      {...(state === undefined ? {} : { state })}
+    >
+      <EmailVerificationBanner account={account} />
+      <Outlet />
+    </AppShell>
   );
 
-  return (
-    <ThemeProvider theme={theme}>
-      <AppShell
-        brand={
-          <RouterLink to="/app" style={{ textDecoration: 'none', color: 'inherit' }}>
-            <Wordmark variant="h2">taskoid</Wordmark>
-          </RouterLink>
-        }
-        context={tenant === null ? null : <TenantSwitcher activeSlug={tenant.slug} />}
-        meta={
-          <>
-            {tenant?.staffRole ? (
-              <Chip size="small" variant="outlined" label={tenant.staffRole} />
-            ) : null}
-            {account === null ? null : (
-              <Typography variant="caption" sx={{ display: { xs: 'none', sm: 'block' } }}>
-                {account.email}
-              </Typography>
-            )}
-          </>
-        }
-        actions={
-          <Button
-            variant="text"
-            size="small"
-            disabled={signOut.isPending}
-            onClick={() => signOut.mutate()}
-          >
-            sign out
-          </Button>
-        }
-        navigation={navigation}
-        {...(state === undefined ? {} : { state })}
-      >
-        <Container disableGutters sx={{ maxWidth: '44rem !important', px: '1.25rem' }}>
-          <EmailVerificationBanner account={account} />
-        </Container>
-        <Outlet />
-      </AppShell>
-    </ThemeProvider>
-  );
+  return accentTheme === null ? shell : <ThemeProvider theme={accentTheme}>{shell}</ThemeProvider>;
 };
 
-const TenantSwitcher = ({ activeSlug }: { activeSlug: string | null }) => {
+const TenantItems = ({ activeSlug, onPick }: { activeSlug: string | null; onPick: () => void }) => {
   const tenants = useQuery(actions.tenants);
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const active = tenants.data?.tenants.find((membership) => membership.tenant.slug === activeSlug);
 
   return (
     <>
-      <Button
-        variant="outlined"
-        size="small"
-        onClick={(event) => setAnchor(event.currentTarget)}
-        aria-haspopup="menu"
-        aria-label="Switch tenant"
-      >
-        {active ? active.tenant.name : (activeSlug ?? 'select tenant')} ▾
-      </Button>
-      <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
-        {tenants.data?.tenants.map((membership) => {
-          const url = tenantUrl(membership.tenant.slug);
-          return (
-            <MenuItem
-              key={membership.tenant.id}
-              selected={membership.tenant.slug === activeSlug}
-              disabled={url === null}
-              {...(url === null ? {} : { component: 'a', href: url })}
-              onClick={() => setAnchor(null)}
-            >
-              <TenantName>{membership.tenant.name}</TenantName>
-              <Chip size="small" variant="outlined" label={membership.staffRole} sx={{ ml: '0.6rem' }} />
-            </MenuItem>
-          );
-        })}
-        <Divider />
-        <MenuItem component={RouterLink} to="/app/settings" onClick={() => setAnchor(null)}>
-          + create / manage tenants
-        </MenuItem>
-      </Menu>
+      {tenants.data?.tenants.map((membership) => {
+        const url = tenantUrl(membership.tenant.slug);
+        return (
+          <MenuItem
+            key={membership.tenant.id}
+            selected={membership.tenant.slug === activeSlug}
+            disabled={url === null}
+            {...(url === null ? {} : { component: 'a', href: url })}
+            onClick={onPick}
+          >
+            <WorkspaceAvatar hue={tenantHue(membership.tenant.slug)} aria-hidden>
+              {membership.tenant.name.slice(0, 1).toUpperCase()}
+            </WorkspaceAvatar>
+            {membership.tenant.name}
+            <RoleLabel>{membership.staffRole}</RoleLabel>
+          </MenuItem>
+        );
+      })}
+      <MenuItem component={RouterLink} to="/app/settings" onClick={onPick}>
+        <Plus size={16} strokeWidth={1.6} aria-hidden />
+        Create or manage tenants
+      </MenuItem>
     </>
   );
 };

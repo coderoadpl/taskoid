@@ -1,0 +1,97 @@
+import type { ReactNode } from 'react';
+import { styled } from '@mui/material/styles';
+
+import { tk } from '../../theme/taskoid-theme.js';
+import { toPriority } from '../../theme/taskoid-tokens.js';
+import { TaskCheckbox } from './TaskCheckbox.js';
+
+export const TaskList = styled('ul')({ listStyle: 'none', margin: 0, padding: 0 });
+
+const RowRoot = styled('li')(({ theme }) => ({
+  position: 'relative',
+  display: 'flex',
+  alignItems: 'flex-start',
+  gap: 10,
+  minHeight: 44,
+  padding: '10px 0 9px',
+  borderBottom: `1px solid ${tk(theme).divider}`,
+}));
+
+const Body = styled('div')({ flex: 1, minWidth: 0 });
+
+const Title = styled('div', { shouldForwardProp: (prop) => prop !== 'completed' })<{ completed: boolean }>(
+  ({ theme, completed }) => ({
+    ...theme.typography.body1,
+    overflowWrap: 'anywhere',
+    color: completed ? tk(theme).text.tertiary : tk(theme).text.primary,
+    ...(completed ? { textDecoration: 'line-through', textDecorationColor: tk(theme).text.disabled } : {}),
+  }),
+);
+
+const Description = styled('div')(({ theme }) => ({
+  ...theme.typography.caption,
+  marginTop: 1,
+  color: tk(theme).text.secondary,
+  whiteSpace: 'nowrap',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+}));
+
+const Aside = styled('div')(({ theme }) => ({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 2,
+  minHeight: 24,
+  marginLeft: 8,
+  flex: 'none',
+  [theme.breakpoints.down('md')]: { display: 'none' },
+}));
+
+const Ref = styled('span')(({ theme }) => ({
+  ...theme.typography.caption,
+  lineHeight: '24px',
+  color: tk(theme).text.tertiary,
+  fontVariantNumeric: 'tabular-nums',
+}));
+
+interface TaskRowProps {
+  title: string;
+  priority?: number;
+  completed?: boolean;
+  description?: string;
+  meta?: ReactNode;
+  taskRef?: string;
+  aside?: ReactNode;
+  onToggle?: (completed: boolean) => void;
+}
+
+export const TaskRow = ({
+  title,
+  priority = 4,
+  completed = false,
+  description,
+  meta,
+  taskRef,
+  aside,
+  onToggle,
+}: TaskRowProps) => (
+  <RowRoot>
+    <TaskCheckbox
+      title={title}
+      priority={toPriority(priority)}
+      completed={completed}
+      {...(onToggle === undefined ? {} : { onChange: onToggle })}
+    />
+    <Body>
+      <Title completed={completed}>{title}</Title>
+      {description ? <Description>{description}</Description> : null}
+      {meta}
+    </Body>
+    {taskRef === undefined && aside === undefined ? null : (
+      <Aside>
+        {taskRef === undefined ? null : <Ref>{taskRef}</Ref>}
+        {aside}
+      </Aside>
+    )}
+  </RowRoot>
+);

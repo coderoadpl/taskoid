@@ -1,9 +1,7 @@
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react';
 import {
   Alert,
-  Box,
   Button,
-  Container,
   InputBase,
   Paper,
   Stack,
@@ -14,6 +12,7 @@ import { useNavigate } from '@tanstack/react-router';
 
 import { ApiError } from '@taskoid/client';
 
+import { PageColumn } from '../../components/layout/PageColumn.js';
 import { boardSelectors, send, subscribe, type BoardCard } from './index.web.js';
 
 /**
@@ -53,30 +52,32 @@ export const BoardPage = () => {
   if (unauthorized || tenantless) return null;
 
   return (
-    <Container disableGutters sx={{ maxWidth: '60rem !important', px: '1.25rem', py: '3rem' }}>
-      <Stack direction="row" useFlexGap sx={{ alignItems: 'baseline', columnGap: '1rem', mb: '1.5rem' }}>
-        <Typography variant="h1">Board</Typography>
-        <Box sx={{ flex: 1 }} />
-        {canUndo ? (
-          <Button variant="outlined" onClick={() => send({ type: 'undoRequested' })}>
-            undo
+    <PageColumn
+      wide
+      title="Board"
+      actions={
+        <>
+          {canUndo ? (
+            <Button variant="outlined" onClick={() => send({ type: 'undoRequested' })}>
+              undo
+            </Button>
+          ) : null}
+          <Button
+            variant="text"
+            onClick={() => {
+              send({ type: 'refreshRequested' });
+              void queryClient.invalidateQueries(boardSelectors.invalidates());
+            }}
+          >
+            refresh
           </Button>
-        ) : null}
-        <Button
-          variant="text"
-          onClick={() => {
-            send({ type: 'refreshRequested' });
-            void queryClient.invalidateQueries(boardSelectors.invalidates());
-          }}
-        >
-          refresh
-        </Button>
-      </Stack>
-
+        </>
+      }
+    >
       {cards.isPending ? <Typography>loading…</Typography> : null}
       {cards.isError ? <Alert>{cards.error.message}</Alert> : null}
 
-      <Stack direction="row" useFlexGap sx={{ gap: '1rem', alignItems: 'flex-start' }}>
+      <Stack direction="row" useFlexGap sx={{ gap: '1rem', alignItems: 'flex-start', overflowX: 'auto', pb: 1 }}>
         {columns.map((column, columnIndex) => {
           const leftColumn = columns[columnIndex - 1];
           const rightColumn = columns[columnIndex + 1];
@@ -86,7 +87,7 @@ export const BoardPage = () => {
               component="section"
               variant="outlined"
               aria-label={column}
-              sx={{ flex: 1, p: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}
+              sx={{ flex: '0 0 280px', p: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}
             >
               <Typography variant="overline" component="h2">
                 {column}
@@ -111,7 +112,7 @@ export const BoardPage = () => {
           );
         })}
       </Stack>
-    </Container>
+    </PageColumn>
   );
 };
 

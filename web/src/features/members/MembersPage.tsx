@@ -4,17 +4,16 @@ import {
   Box,
   Button,
   Chip,
-  Container,
   InputBase,
   List,
   ListItem,
   ListItemText,
   Paper,
-  Stack,
   Typography,
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { PageColumn } from '../../components/layout/PageColumn.js';
 import {
   ensureMember,
   ensureMemberInvalidates,
@@ -43,12 +42,10 @@ export const MembersPage = () => {
   });
 
   return (
-    <Container disableGutters sx={{ maxWidth: '44rem !important', px: '1.25rem', py: '3rem' }}>
-      <Stack direction="row" sx={{ alignItems: 'baseline', columnGap: '1rem', mb: '1.5rem' }}>
-        <Typography variant="h1">Members</Typography>
-        <Typography variant="overline">end customers of this tenant</Typography>
-      </Stack>
-
+    <PageColumn
+      title="Members"
+      subtitle="end customers of this tenant"
+    >
       {members.isPending ? (
         <Typography variant="h2" component="p" sx={{ py: 2 }}>
           reading the roster…
@@ -111,6 +108,6 @@ export const MembersPage = () => {
           ← back to the ledger
         </Button>
       </Box>
-    </Container>
+    </PageColumn>
   );
 };
