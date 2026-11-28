@@ -1,7 +1,7 @@
 # Taskoid decisions
 
 Taskoid's own ADR series. Each ADR records one divergence from the agentproofarch
-foundation (D1–D14 in [PRD §11.2](../PRD.md), D15 added here), names the foundation rule it amends
+foundation (D1–D14 in [PRD §11.2](../PRD.md), D15 onward added here), names the foundation rule it amends
 with a link into [docs/foundation/](../foundation/architecture.md), and says which
 enforcer changes in which milestone. The foundation's ADR-0001..0014 are a
 separate series in [docs/foundation/decisions/](../foundation/decisions/0004-no-exceptions-enforcement.md).
@@ -29,3 +29,4 @@ this index.
 | D15 | [0015 ETag and If-Match optimistic concurrency](0015-etag-if-match-concurrency.md) | no ETag on JSON; no-store and no 304 stay | M1 (US-017) |
 | D16 | [0016 Personal workspace at sign-up](0016-personal-workspace-provisioning.md) | explicit tenant creation; text id; no automatic Inbox or actor | M1 (US-007) |
 | D17 | [0017 esbuild CLI bundle and single-file Node SEA binary](0017-cli-bundle-and-single-file-binary.md) | CLI from source through `tsx`; smoke runs the CLI from source | M1 (US-021) |
+| D18 | [0018 Epics: one flat, cross-project task grouping](0018-epics.md) | hard delete default (epics join the D5 soft-delete list) | M2 (US-092) |
