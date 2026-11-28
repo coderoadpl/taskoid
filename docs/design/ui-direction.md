@@ -1,0 +1,610 @@
+# Taskoid UI direction — the `taskoid` theme (M2)
+
+Status: proposed for M2 (US-024..031). Scope: the web app shell, sidebar, list,
+board, task detail, quick add, command palette, empty states and toasts.
+Product contract: [PRD §7](../PRD.md#7-views-and-the-human-overview),
+[§7.10](../PRD.md#710-keyboard-first-and-command-palette),
+[§7.11](../PRD.md#711-quick-add-pl--en), [§16](../PRD.md#16-ux-and-visual-direction).
+Current theme code: [`web/src/theme.ts`](../../web/src/theme.ts),
+[`web/src/theme-mode.tsx`](../../web/src/theme-mode.tsx).
+
+Reference mockups (static HTML, kept outside the repository in the agent
+scratch area `claude-tmp/taskoid-m2-design/`) and their renders:
+
+- `mockups/{list,board,detail,palette}.html` — self-contained, `?theme=dark`
+  or the system scheme switches `data-theme`
+- `shots/*.png` — 1440×900 light and dark for every mockup, list at 390×844
+- `contrast.ts` — reads the tokens straight from the mockup stylesheet and
+  checks every pair in §9.1; `build.ts` and `shoot.mjs` rebuild and re-render
+
+## 1. Direction in one paragraph
+
+A calm, light personal task manager: a quiet warm-grey sidebar on the left, a white
+canvas with one centered reading column for lists, round checkboxes whose ring
+carries priority, a single small meta line under each title, and actions that
+appear only on hover or focus. Color is semantic (priority, due urgency, labels,
+agents). The only brand color is a deep **teal accent** used for the primary
+action, the selected navigation item, links and focus. Boards sit on a slightly
+darker neutral canvas so the white cards float. Dark mode is a first-class
+twin, not an inversion.
+
+Taskoid borrows the interaction patterns of mainstream personal task managers
+(layout, density, inline quick add, hover actions) and none of their brand: no
+third-party logo, wordmark, icon set or brand red. The accent is teal
+`#0d7466`; reds appear only as semantic colors (p1, overdue) and stay at least
+13° of hue away from the common task-manager brand reds `#db4c3f`, `#e44332`,
+`#dc4c3e` (those sit at hue ≈ 5°; Taskoid p1 `#cc2f55` is at 345°, overdue
+`#c1293f` at 351°).
+
+## 2. Principles
+
+1. **Content first, chrome quiet.** The sidebar and top bar use neutral greys;
+   the only saturated pixels on a list screen are checkbox rings, due dates,
+   labels and the one accent button.
+2. **One line of meta.** A task row is title + at most one meta line (+ an
+   optional one-line description). Anything more lives in the detail panel.
+3. **Reveal on intent.** Drag handles, row actions, section menus and column
+   menus are hidden until hover or keyboard focus; nothing is hidden from
+   keyboard or screen readers.
+4. **Color always has a second signal.** Priority = ring color + ring fill +
+   the `P1..P4` text in pickers; due urgency = color + words ("Today",
+   "Tomorrow", "26 Nov"); WIP over limit = amber + the text "Over the WIP limit
+   by 1".
+5. **Agents are visible, never loud.** Agent work shows as a rounded-square
+   monogram and a small pulsing dot in the agent-kind tint (PRD §16.4).
+6. **Motion only for state change** (PRD §7.1): 120–180 ms, honoring reduced
+   motion.
+
+### 2.1 Where this amends PRD §16
+
+| PRD §16 rule | This spec | Why |
+|---|---|---|
+| §16.4 type scale 12/13/15/18/24 | 12/13/14/16/20/26 (§4.3) | 14 px base is the density the owner asked for; 26 px page title gives the large-title look |
+| §16.6 comfortable row 36 px / compact 28 px | comfortable single-line row 44 px, two-line 62 px; compact 32 px | rows carry a meta line; 36 px leaves no air around it |
+| §16.5 "no centered single-column layouts on wide screens" | list views use a centered 800 px column inside the shell; board, table, calendar and Overview use the full width | the rule targets marketing-style single columns; a list beside a sidebar and an inspector is the reading pattern the owner asked for |
+| §16.2 sidebar order | Add task · Search · Overview · Inbox · Today · Upcoming · Filters & Labels · Epics · Agents · Projects · Saved views · Settings | adds Filters & Labels and Epics; keeps Overview and Agents |
+
+## 3. Theme modes
+
+- `ThemeMode` becomes `'taskoid' | 'logbook' | 'material'`; **`taskoid` is the
+  default** for every visitor with no explicit choice.
+- Color scheme (`light | dark | system`, default `system`) is a separate,
+  orthogonal setting. Only `taskoid` defines a dark scheme; `logbook` and
+  `material` stay light-only and ignore it.
+- The current `ThemeModeProvider` writes the mode to `localStorage` on every
+  mount, so every existing browser already holds `'logbook'` and would never
+  see the new default. The storage must move to a new key (`taskoid-theme`,
+  holding `{ mode, scheme }`) written **only** on an explicit change; the old
+  `taskoid-theme-mode` key is ignored.
+- The fixed top-right `ThemeSwitcher` collides with the new top bar. It moves
+  into the workspace menu as an **Appearance** section (Theme: Taskoid /
+  Logbook / Material; Color: System / Light / Dark) and onto the Settings
+  page. Its `aria-label="theme"` group and test ids carry over.
+- The shell layout (sidebar + main + inspector) is the same in all three
+  modes; a mode only changes tokens and component overrides.
+- The per-tenant accent hue (`tenantHue(slug)`) no longer drives `primary` in
+  `taskoid`; it colors the workspace avatar in the sidebar header
+  (`hsl(<hue> 42% 52%)`, white initial). `logbook` and `material` keep it as
+  their primary.
+
+## 4. Design tokens
+
+Tokens live in one object in `web/src/theme/taskoid-tokens.ts` (light and dark
+records with identical keys) and reach components through MUI's CSS-variables
+theme (`createTheme({ cssVariables: …, colorSchemes: { light, dark } })`), so a
+scheme switch is a CSS-variable swap with no React re-render of the tree.
+Every color below is also a key under a typed `palette.taskoid` (module
+augmentation of `Palette`/`PaletteOptions` in `web/src/theme/augment.d.ts`).
+
+### 4.1 Color — surfaces, text, lines, accent
+
+| Token | Light | Dark | MUI slot |
+|---|---|---|---|
+| `bg.canvas` | `#ffffff` | `#18191b` | `background.default` |
+| `bg.sidebar` | `#f7f6f3` | `#1f2023` | `taskoid.bg.sidebar` |
+| `bg.board` | `#f3f2ef` | `#131416` | `taskoid.bg.board` |
+| `bg.raised` (cards, menus, quick add, palette) | `#ffffff` | `#232427` | `background.paper` |
+| `bg.hover` | `rgba(31,35,40,.045)` | `rgba(255,255,255,.05)` | `action.hover` |
+| `bg.hoverStrong` (neutral button, active tab) | `rgba(31,35,40,.08)` | `rgba(255,255,255,.09)` | `taskoid.bg.hoverStrong` |
+| `bg.selected` (sidebar item, palette row) | `#e1f1ee` | `#1d3431` | `action.selected` |
+| `bg.rowSelected` (list row open in inspector) | `#eef7f5` | `#1b2826` | `taskoid.bg.rowSelected` |
+| `scrim` | `rgba(17,19,22,.32)` | `rgba(0,0,0,.5)` | `MuiBackdrop` |
+| `text.primary` | `#1f2328` | `#e7e8ea` | `text.primary` |
+| `text.secondary` | `#535a63` | `#a4a9b0` | `text.secondary` |
+| `text.tertiary` (meta, counts, refs) | `#666d75` | `#8b9199` | `taskoid.text.tertiary` |
+| `text.disabled` | `#a2a7ad` | `#5d636a` | `text.disabled` |
+| `divider` (row and section rules) | `#e9e8e4` | `#2b2c30` | `divider` |
+| `border` (chips, inputs at rest) | `#dcdad5` | `#393b40` | `taskoid.border` |
+| `borderStrong` (focused card, input contrast) | `#8d939b` | `#6f767e` | `taskoid.borderStrong` |
+| `accent` | `#0d7466` | `#3fb3a3` | `primary.main` |
+| `accentHover` | `#0a6155` | `#4fc4b4` | `primary.dark` |
+| `accentInk` (accent-colored text) | `#0a5c51` | `#7fd8ca` | `taskoid.accentInk` |
+| `accentSoft` | `#e1f1ee` | `#1d3431` | `primary.light` |
+| `onAccent` | `#ffffff` | `#06201c` | `primary.contrastText` |
+| `warn.text` / `warn.wash` / `warn.line` | `#8a4b00` / `#fdf1dc` / `#e9a23b` | `#f2b866` / `#33291a` / `#a8721f` | `warning.dark` / `warning.light` / `warning.main` |
+| `toast.bg` / `toast.text` / `toast.action` | `#25272b` / `#f3f4f6` / `#7fd8ca` | `#e9eaec` / `#1f2328` / `#0a5c51` | `MuiSnackbarContent` |
+
+### 4.2 Color — semantic
+
+**Priority** (checkbox ring, fill at 10 % light / 14 % dark, `-ink` for text on
+the fill):
+
+| | Ring light | Ring dark | Fill | Ink light | Ink dark |
+|---|---|---|---|---|---|
+| p1 | `#cc2f55` | `#f0607d` | ring @ 10 % / 14 % | `#b0224a` | `#f27d95` |
+| p2 | `#d9651a` | `#f2944e` | ring @ 10 % / 14 % | `#a24a0c` | `#f5a668` |
+| p3 | `#4763d6` | `#8199f2` | ring @ 10 % / 14 % | `#3651bd` | `#98abf5` |
+| p4 | `#8d939b` | `#6f767e` | none | — | — |
+
+**Due urgency** (text + calendar icon, no background in rows):
+
+| | Light | Dark | Rule |
+|---|---|---|---|
+| overdue | `#c1293f` | `#f2667c` | non-terminal and before today; also a passed deadline |
+| today | `#1d7a43` | `#4fc27f` | due today (time shown when set) |
+| tomorrow | `#a8560a` | `#eea04d` | due tomorrow |
+| this week | `#7046c2` | `#b399f0` | next 6 days, shown as `Wed 2 Dec` |
+| later | `#535a63` | `#a4a9b0` | anything later, shown as `12 Jan` |
+
+**Label / project / epic palette** (eight named hues; project dots use the
+hue, label text uses it directly, epic chips use it on a 10 % / 16 % tint):
+rose `#b4234f`/`#f27a9b`, orange `#b0500f`/`#f3a467`, amber `#8f6400`/`#e5bd4f`,
+green `#2f7a2f`/`#7fcf7f`, cyan `#0f6f86`/`#5fc6df`, blue `#3157c4`/`#8fa6f5`,
+violet `#7444c4`/`#bb9cf3`, slate `#56606b`/`#a9b1ba` (light/dark). The domain
+stores the hue name, never a hex.
+
+**Actors** (PRD §16.4): human = circle, `#e8e7e3` / `#3d434a` initials
+(dark `#34363b` / `#d4d6da`); agent = rounded square (radius 5 at 20 px, 7 at
+28 px) — Claude Code `#fbefd9`/`#915800` (dark `#3a2e1b`/`#f0b45a`), Codex
+`#e9e9fb`/`#4b4fc4` (dark `#2a2b45`/`#a3a6f5`), T3 Code `#ddf3f2`/`#0b6a67`
+(dark `#1b3534`/`#5fd0cb`), other agents slate.
+
+**Status categories** (column dots, status pill): backlog = dashed
+`text.disabled` ring, unstarted = `text.tertiary` ring, started = half-filled
+p3-blue ring, a review-type started status = half-filled due-week violet, completed =
+filled due-today green, cancelled = filled `text.disabled` with strikethrough
+title. Blocked is a red inset bar on cards and a lock + "Blocked by TSK-27" in
+meta, never a status color (PRD §16.4).
+
+### 4.3 Typography
+
+Font stack: `-apple-system, BlinkMacSystemFont, "Segoe UI Variable Text",
+"Segoe UI", "Inter Variable", Inter, Roboto, "Helvetica Neue", Arial,
+sans-serif`. macOS gets SF Pro, Windows Segoe UI; Linux and the CI runner (which
+renders the visual baselines) get **Inter Variable**, bundled as a latin +
+latin-ext woff2 (~133 KB, OFL) through `@fontsource-variable/inter`, loaded
+with `font-display: swap`. Monospace only for TQL and CLI commands:
+`ui-monospace, "SF Mono", Menlo, Consolas, monospace`. Numbers that line up
+(counts, refs, times) use `font-variant-numeric: tabular-nums`.
+
+| Role | Size / line | Weight | Tracking | MUI variant |
+|---|---|---|---|---|
+| Page title | 26 / 34 (24 / 32 under 900 px) | 600 | −0.015em | `h1` |
+| Detail title | 20 / 28 | 600 | −0.01em | `h2` |
+| Section header, column header, sidebar group | 14 / 20 | 600 | 0 | `h3` |
+| Mobile bar title, palette input, quick-add title | 16 / 24 (quick add 15 / 24, 500) | 500 | 0 | `subtitle1` |
+| Body, task title, sidebar item | 14 / 21 | 400 (active item 500) | 0 | `body1` |
+| Controls, secondary text, description in detail | 13 / 20 | 400–500 | 0 | `body2`, `button` |
+| Meta line, counts, refs, captions, kbd | 12 / 18 | 400–500 | 0 | `caption` |
+
+`button` has `textTransform: 'none'`. `overline` is not used in `taskoid`.
+
+### 4.4 Spacing, sizing, radii
+
+- Base grid 4 px. Layout spacing uses the PRD scale **4, 8, 12, 16, 24, 32,
+  48**; 2, 6 and 10 are allowed only inside a component for optical alignment
+  (row padding 10/9, card padding 10/12). `theme.spacing(n)` = `4n px`.
+- Control heights: 20 (kbd, epic chip), 24 (status pill), 28 (chips, small
+  icon buttons, segmented options), 32 (buttons, icon buttons), 34 (sidebar
+  items), 36 (section/column headers, inputs), 44 (single-line row, toast),
+  52 (top bar, palette input), 56 (FAB).
+- Radii: 4 (kbd, inline tokens), **6 (controls, default `shape.borderRadius`)**,
+  8 (segmented container, menus, toast, column header), **10 (cards, quick-add
+  card, WorkLog card)**, 12 (palette, sheets), 50 % (checkbox, human avatar).
+  PRD §16.4 radii 6/10/14 hold; 14 is used by the mobile bottom sheet.
+
+### 4.5 Elevation
+
+| Token | Light | Dark | Use / MUI `shadows[i]` |
+|---|---|---|---|
+| `shadow1` | `0 1px 2px rgba(17,19,22,.06), 0 0 0 1px rgba(17,19,22,.05)` | `0 1px 2px rgba(0,0,0,.4), 0 0 0 1px rgba(255,255,255,.06)` | board card, selected segment; `shadows[1]` |
+| `shadow2` | `0 4px 12px rgba(17,19,22,.08), 0 0 0 1px rgba(17,19,22,.06)` | `0 6px 16px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.07)` | hovered card, focused quick add; `shadows[2..7]` |
+| `shadow3` | `0 12px 32px rgba(17,19,22,.14), 0 0 0 1px rgba(17,19,22,.06)` | `0 16px 40px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.08)` | dragged card, menus, palette, toast, FAB; `shadows[8..24]` |
+| `shadowPanel` | `-8px 0 24px rgba(17,19,22,.06), -1px 0 0 rgba(17,19,22,.08)` | `-8px 0 24px rgba(0,0,0,.35), -1px 0 0 rgba(255,255,255,.07)` | right inspector |
+
+The 1 px ring inside each shadow replaces borders on raised surfaces, so dark
+mode keeps edges without a second border token.
+
+### 4.6 Motion
+
+| Token | Value | Use |
+|---|---|---|
+| `duration.fast` | 120 ms | hover/press color, reveal of row actions (opacity) |
+| `duration.base` | 150 ms | menus, palette open, quick add expand |
+| `duration.move` | 180 ms | card drop, row reorder, inspector slide (translateX 24 px → 0 + fade) |
+| `easing.standard` | `cubic-bezier(0.2, 0, 0, 1)` | everything |
+| complete | ring fills 120 ms, checkmark draws 120 ms, row collapses 180 ms after 300 ms hold | task completion |
+
+Map to `theme.transitions.duration.{shortest:120, shorter:150, short:180}` and
+`easing.easeOut`. Under `prefers-reduced-motion: reduce` every transform
+becomes an instant change; opacity fades stay at 120 ms; the agent pulse ring
+stops (static dot).
+
+## 5. Layout grid
+
+```
+┌──────────── 280 ───────────┬───────────────── fluid ─────────────────┬──── 560 ────┐
+│ sidebar (bg.sidebar)       │ top bar 52                               │ inspector   │
+│ header 56                  │ ┌──────── content max 800 ───────┐      │ (optional)  │
+│ nav items 34               │ │ page title 26/34, mt 12, mb 20 │      │             │
+│ groups mt 16               │ │ sections, rows                 │      │             │
+│ footer pinned              │ └────────────────────────────────┘      │             │
+└────────────────────────────┴──────────────────────────────────────────┴─────────────┘
+```
+
+- Sidebar 280 px, padding 0 12 12; resizable 220–360 px later (not in M2).
+- List content: `max-width: 800px; margin: 0 auto; padding: 4px 40px 96px`
+  (the 40 px gutter holds the drag handle at −48 px and the twist chevron at
+  −26 px). With the inspector open the column keeps 48 px left / 32 px right
+  padding and the list stays readable down to ~560 px.
+- Board: full width, `padding: 0 24px 24px`, columns 280 px with 8 px gaps
+  (PRD §16.3), horizontal scroll when wider than the viewport.
+- Breakpoints: `≥1200` sidebar + content + persistent inspector;
+  `900–1199` sidebar + content, inspector overlays with scrim;
+  `<900` sidebar becomes a temporary drawer (hamburger in a 52 px mobile bar),
+  content padding 16, detail is a full-screen dialog, quick add is a bottom
+  sheet opened by a 56 px FAB at right 16 / bottom 24. MUI breakpoints:
+  `sm: 600, md: 900, lg: 1200, xl: 1536` (stock values).
+
+## 6. Components
+
+Each entry: anatomy with exact values, then the MUI mapping —
+**[T]** theme override (palette/typography/`components`), **[N]** a new
+presentational component in `web/src/components/ui/` (styled from MUI
+primitives, no hand-rolled CSS files).
+
+### 6.1 Sidebar — **[N] `Sidebar`** on MUI `Drawer`
+
+- `Drawer variant="permanent"` ≥900 px, `variant="temporary"` below; paper
+  `bg.sidebar`, no border (the color step is the edge), width 280.
+- Header 56: workspace button (avatar 24 radius 6, name 14/600, chevron 14
+  tertiary; height 36, radius 6, hover `bg.hover`), spacer, notification and
+  collapse icon buttons 32.
+- Nav item: `ListItemButton` height 34, padding 0 8, radius 6, gap 10, icon 18
+  stroke 1.6 `text.secondary`, label 14/21, count 12 tabular `text.tertiary`
+  right-aligned. Selected: `bg.selected` background, `accentInk` label, icon
+  and count, weight 500. 1 px gap between items.
+- **Add task** item: accent-filled 22 px circle with a white plus, label
+  `accentInk` 14/600. **Search** item shows a `⌘K` kbd (20 high, radius 4,
+  12 px, inset 1 px `border`).
+- Fixed entries (PL in parentheses, for the i18n catalog): Add task (Dodaj
+  zadanie), Search (Szukaj), Overview (Przegląd), Inbox (Skrzynka), Today
+  (Dziś), Upcoming (Nadchodzące), Filters & Labels (Filtry i etykiety),
+  **Epics (Epiki)** with open-epic count, Agents (Agenci) with a live count in
+  the Claude amber + 6 px pulse dot.
+- Group header ("Projects", "Saved views"): height 32, 14/600
+  `text.secondary`, hover reveals add (+) and collapse buttons 24. Collapse
+  state persists per user (localStorage convenience).
+- Project row: same item metrics with an 18 px slot holding a 9 px color dot;
+  children indent 20 px (padding-left 28); count = open tasks.
+- Footer pinned: Settings item; the Appearance section lives in the workspace
+  menu (§3).
+- Only entries backed by a route render; unbuilt ones are omitted, not
+  disabled.
+
+### 6.2 Top bar — **[N] `TopBar`**
+
+- Height 52, padding 0 16 0 24, transparent over the canvas, no divider.
+- Left: breadcrumb (13–14 px `text.secondary`, separators `text.disabled`, each
+  crumb a 6 px-radius hover target). Right: view switcher, **Display** button
+  (opens grouping/sorting/density), overflow `⋯`.
+- View switcher: `ToggleButtonGroup` **[T]** — container `bg.hover`, padding 2,
+  radius 8; options height 28, padding 0 10, 13/500 `text.secondary`, icon 15;
+  selected option `bg.raised` + `shadow1`, `text.primary`.
+- Under 900 px: 52 px mobile bar with hamburger, spacer, search, display,
+  overflow (each 32 icon buttons) and a 1 px bottom `divider`.
+
+### 6.3 Task row — **[N] `TaskRow`** (+ **[N] `TaskCheckbox`**, **[N] `TaskMeta`**)
+
+- Container: flex, gap 10, padding 10 0 9, min-height 44, bottom rule 1 px
+  `divider`. Sub-task rows indent 32 px. Rows are not cards: no background
+  until hover, selection or keyboard cursor.
+- **Checkbox** = MUI `Checkbox` **[T]** with custom `icon`/`checkedIcon`
+  components: 18 px circle, 1.5 px ring in the priority color, priority fill
+  (p1–p3), margin-top 2; hover shows a 11 px checkmark in the ring color;
+  checked = solid fill + checkmark in `bg.canvas`. The hit area is 32 × 32
+  (padding 7) so the target meets WCAG 2.5.8. `aria-label="Complete <title>"`.
+- Title 14/21 `text.primary`, wraps (`overflow-wrap: anywhere`); completed =
+  `text.tertiary` + strikethrough in `text.disabled`.
+- Optional description: 12/18 `text.secondary`, one line, ellipsis.
+- Meta line: margin-top 3, 12/18 `text.tertiary`, items gap 12 (row-gap 2,
+  wraps on narrow screens), each item = 13 px icon + text with 4 px gap, in this
+  order: due (urgency color), deadline (target icon, overdue color when <3
+  days), recurrence, sub-task progress `1/3`, comments, attachments, labels
+  (tag icon + name in the label hue), **epic chip**, live agent ("Claude Code is
+  working" with pulse, agent amber 500).
+- **Epic chip**: height 20, padding 0 7 0 6, radius 6, 12/500, the epic hue on
+  its 10 %/16 % tint, a 7 px diamond (rotated square, radius 1.5) before the
+  name. Same chip on board cards and in the detail panel.
+- Right cluster (min-height 24, margin-left 8): the ref (`KAM-14`, 12
+  tabular `text.tertiary`) or the assignee avatar (20). On hover/focus the ref
+  is replaced by actions — edit, due date, comment, `⋯` — 28 px icon buttons in
+  `text.tertiary` (hover `text.primary`).
+- Drag handle: 22 × 24 at left −48, six-dot grip, visible on hover/focus only.
+  Twist chevron for rows with sub-tasks at left −26.
+- States: hover = actions + handle + checkmark preview (no background);
+  keyboard cursor (`j/k`) = `bg.hover` plus the focus ring (§9.2); selected
+  (open in inspector or multi-select `x`) = `bg.rowSelected` extended 12 px
+  each side; dragging = `shadow3`, `bg.raised`, radius 6, 2 px slot line in
+  `accent` where it will land.
+- Density `compact` (PRD §16.6): padding 6 0 5, min-height 32, description
+  hidden, meta inline after the title when it fits.
+
+### 6.4 Quick add — **[N] `QuickAdd`** (inline) and **[N] `QuickAddSheet`** (mobile)
+
+- Collapsed: the **+ Add task** row — height 40, 18 px accent plus, 14 px
+  `text.secondary`; hover turns the plus into a filled accent circle and the
+  label `accentInk`. `q` anywhere opens the editor in the current list.
+- Expanded editor card: radius 10, `bg.raised`, ring `0 0 0 1px border` +
+  soft `0 2px 8px` shadow; focused ring `borderStrong` + `shadow2`; margin 8 0 4.
+  - Body padding 12 14 10. Title line 15/24/500 is a single contenteditable /
+    `InputBase` with **live token highlighting**: date tokens on the due-today
+    tint, `#project` on `accentSoft` with `accentInk`, `p1..p4` on the priority
+    fill with priority ink, unrecognized recurrence on `warn.wash` with a wavy
+    `warn.line` underline (PRD §7.11). Radius 4, padding 1 3.
+  - Description placeholder 13/20 `text.disabled`.
+  - Preview chips row (margin-top 10, gap 6): chips height 28, padding 0 9,
+    radius 6, 13 px, 14 px icon. Set values are filled (due tint, priority
+    fill) with a 12 px × to clear; unset pickers are outlined (inset 1 px
+    `border`): Labels, Epic, Deadline, `⋯`. The not-recognized chip reads
+    **"Repeat not recognized"** on `warn.wash` (US-025).
+  - Footer: 1 px top `divider`, padding 10 12. Left: project / section picker
+    (color dot + "Kamper / Trasa: Bałkany" + chevron, 13/500, 28 high).
+    Right: **Cancel** (neutral, `bg.hoverStrong`) and **Add task** (primary,
+    accent, 600), both height 32.
+  - Keys: Enter adds and keeps the editor open for the next task, Esc closes,
+    Tab moves to chips, ⌘Enter adds and opens the detail.
+- MUI: `InputBase` **[T]** for the field, `Chip` **[T]** (`size="small"`,
+  variants `filled` / `outlined`, new color `warning`), `Button` **[T]**,
+  `Popover` for pickers. Mobile: `Drawer anchor="bottom"` radius 14 14 0 0,
+  same contents, keyboard-safe padding.
+
+### 6.5 Section header — **[N] `SectionHeader`**
+
+- Height 36, flex gap 8, bottom rule 1 px `divider`, margin-top 28 between
+  sections (0 for the first).
+- Name 14/20/600, count 12 tabular `text.tertiary`, `⋯` menu (28) on hover.
+- Collapse chevron 24 at left −30, 16 px icon, `text.tertiary`; collapsed
+  sections show only the header and its rule.
+- Each section ends with its own **+ Add task** row (§6.4).
+
+### 6.6 Board column and card — **[N] `BoardColumn`**, **[N] `BoardCard`**
+
+- Board canvas `bg.board` (light `#f3f2ef`, dark `#131416`) behind the top bar,
+  title and filters too.
+- Board header: page title row (title 26 + 14 px `text.tertiary` subtitle with
+  key, sprint and end date), then the filter row (gap 6, padding-bottom 14):
+  TQL field (width 340, height 28, radius 6, `bg.canvas`, inset border, 12 px
+  mono), filter chips (28), active chip `accentSoft`/`accentInk`, result count
+  12 px right-aligned ("10 of 12 open tasks").
+- Column: width 280, header height 36, padding 0 4 0 8, radius 8: status dot
+  10 px (§4.2), name 14/600, count 12 tabular, hover actions add (+) and `⋯`
+  (28). Cards stack with gap 8, padding-top 8. **+ Add task** at the end
+  (height 36, radius 8).
+- **WIP over limit** (US-026): header gets `warn.wash` + inset 1 px
+  `warn.line`; the count shows `visible / full · limit` (`4 / 4 · 3`) in
+  `warn.text` 600; a 12 px line under the header reads "Over the WIP limit by 1".
+  Nothing is blocked (PRD §7.3).
+- Done rail: collapsed completed/cancelled columns are a 48 px rail
+  (`bg.hover`, radius 10) with dot, count and the vertical name (PRD §7.3).
+- Card: `bg.raised`, radius 10, padding 10 12, `shadow1`; hover `shadow2`.
+  Top row: 16 px priority checkbox + title 14/20 (weight 450, wraps). Optional
+  2-line description 12/17 `text.secondary`. Meta line (§6.3) indented 24.
+  Footer (margin-top 8, indent 24): ref, sub-task progress bar (36 × 4, radius
+  2, accent) with `2/3`, comment count, spacer, live pulse, assignee avatar.
+  Blocked card: inset 3 px left bar in overdue red + lock line in meta.
+- Drag: the lifted card rotates 2°, `shadow3`, cursor grabbing; the drop slot is
+  a 1.5 px dashed `borderStrong` box with a 6 % accent wash at the card's
+  height. Drop animates 180 ms; one request writes status + rank (US-026).
+- MUI: `Card`/`Paper` **[T]** (`elevation={1}` → `shadow1`), `LinearProgress`
+  **[T]** (height 4, radius 2), `Avatar` **[T]**, `Chip` for epic.
+
+### 6.7 Task detail — **[N] `TaskInspector`** on MUI `Drawer`
+
+- ≥1200 px: `Drawer variant="persistent" anchor="right"`, width 560,
+  `bg.canvas`, `shadowPanel`; the list reflows beside it and the open row is
+  `bg.rowSelected`. 900–1199: `variant="temporary"` over a scrim. <900:
+  full-screen `Dialog`. PRD §16.2 "right-hand inspector"; no modal on modal.
+- Header 52 (1 px bottom `divider`, padding 0 12 0 20): location crumbs
+  (project dot 8 + project / section, 13 px), ref pill (12 px, `bg.hover`,
+  radius 4, padding 0 6), spacer, previous `k` / next `j` / `⋯` / close `Esc`
+  icon buttons 30.
+- Body (scrolls; padding 18 24 24): 20 px checkbox + title 20/28/600 (inline
+  edit); description 14/22 `text.secondary` indented 32 (Markdown).
+- Properties: definition grid at indent 32, columns `112px 1fr`, row 32: label
+  13 px `text.tertiary` with a 15 px icon; values are 28 px ghost buttons
+  (hover `bg.hover`, radius 6) opening pickers. Order: Status (pill: 24 high,
+  radius 12, 12/500, category color ink on its fill, status dot), Priority,
+  Due (+ recurrence), Deadline, Labels (+ add), **Epic** (epic chip + 48 × 4
+  progress in the epic hue + "4 / 9 · target 1 Apr"), Assignee (avatar + name),
+  Estimate, then custom fields.
+- Sub-tasks block (margin-top 22): header 32 (14/600, `1/3`, 64 × 4 progress),
+  rows 38 with 16 px checkboxes, bottom rules, ref or live agent on the right,
+  "+ Add sub-task" (36, 13 px).
+- Activity block: header with pill tabs All / Comments / History (MUI `Tabs`
+  **[T]**: height 26, padding 0 9, 12/500, indicator hidden, selected
+  `bg.hoverStrong`). Timeline (US-027) is chronological, oldest first, on a
+  1 px `divider` spine at x = 13:
+  - Comment: 28 px avatar, name 13/600 + time `text.tertiary`, body 14/21.
+  - Audit event: 8 px hollow dot on the spine, one 12 px line ("Claude Code set
+    due to Today 18:00 and 2 more fields · 1 h ago · Show"), collapsed by
+    default (PRD §16.3).
+  - WorkLog: agent avatar + "Claude Code · thinkcentre-m700 started a work
+    session", then a card (radius 10, inset 1 px `border`, padding 12 14):
+    status (pulse + "Active" in agent amber 600), duration, ref; summary
+    13/20; artifact chips (26); resume command row (32 high, `bg.hover`,
+    12 px mono, ellipsis, **Copy** button).
+- Composer pinned at the bottom (1 px top `divider`, padding 12 20 14): 28 px
+  avatar + 38 px field (radius 8, inset `border`) with attach button.
+
+### 6.8 Command palette — **[N] `CommandPalette`** on MUI `Dialog`
+
+- `⌘K` / `Ctrl+K` (and `/` focuses search scope). Dialog top 96 px, centered,
+  width 640 (max `100vw − 32`), radius 12, `bg.raised`, `shadow3`, scrim
+  `scrim`. Opens in 150 ms (fade + 4 px rise).
+- Input row 52: 18 px search icon, query 16 px, scope label right ("Everything"
+  / "Tasks" / "Commands", `Tab` cycles), 1 px bottom `divider`.
+- Results (padding 6, max-height 420): group labels 12/600 `text.tertiary`
+  (padding 10 10 4) — Tasks, Commands, Go to, Projects. Rows 38, padding 0 10,
+  radius 8, 16 px icon or priority checkbox, label with the match underlined
+  and 600, secondary text 12 px (`KAM-14 · Kamper`), shortcut kbds right.
+  Active row `bg.selected` / `accentInk` with an `↵` kbd.
+- Footer 40 (`bg.sidebar`, 1 px top `divider`, 12 px): ↑ ↓ navigate, ↵ open,
+  Tab scope, Esc close.
+- ARIA: `role="dialog"` + combobox input + `listbox`/`option`,
+  `aria-activedescendant` for the active row; focus returns to the invoker.
+
+### 6.9 Empty states — **[N] `EmptyState`**
+
+- One sentence + one primary action (PRD §16.6), centered in the content
+  column, 96 px from the title: 48 px line icon in `text.disabled`, sentence
+  14/21 `text.secondary` (max 360 px), action as a text button in `accentInk`
+  or the **+ Add task** row.
+- Copy (EN / PL): Inbox "Inbox zero. Capture with Q." / "Skrzynka pusta.
+  Zapisz coś klawiszem Q."; Today "Nothing due today." + Upcoming shortcut /
+  "Na dziś nic." ; project "No tasks yet." + Add task / "Brak zadań."; filter
+  "No tasks match this filter." + Edit filter / "Żadne zadanie nie pasuje do
+  filtra."; Agents "No agent is working. Connect one with `taskoid login
+  --agent claude-code`." / "Żaden agent teraz nie pracuje…".
+- No illustrations, no emoji (PRD §16.5).
+
+### 6.10 Toasts — `Snackbar` **[T]**
+
+- One at a time (PRD §16.5), bottom center of the main region, 24 px from the
+  bottom; height 44, padding 0 8 0 16, radius 8, `toast.bg`/`toast.text`
+  14 px, `shadow3`; action text button in `toast.action` 600 (height 30);
+  dismiss icon 28 at 70 % opacity.
+- Undo toasts stay 6 s and the timer pauses while the toast is hovered or
+  focused; `role="status"`, `aria-live="polite"`. `⌘Z` triggers the latest
+  Undo while its toast is visible.
+- The existing `RefreshSnackbar` adopts the same look.
+
+### 6.11 Small parts — theme overrides **[T]**
+
+| MUI component | Override |
+|---|---|
+| `MuiCssBaseline` | body `bg.canvas`, `text.primary`, 14/21, font smoothing antialiased; `color-scheme` per scheme |
+| `MuiButton` | `disableElevation`, `disableRipple`; height 32, padding 0 12, radius 6, 13/500, no uppercase; `contained` = accent / onAccent (hover `accentHover`); `text` = `text.secondary` with `bg.hover` hover; new `color="neutral"` = `bg.hoverStrong` |
+| `MuiIconButton` | 32 (size `small` 28), radius 6, `text.secondary`, hover `bg.hover` + `text.primary` |
+| `MuiChip` | height 28 (small 20), radius 6, 13 px (small 12/500); `outlined` = inset 1 px `border` |
+| `MuiOutlinedInput` | height 36, radius 6, `bg.input`, rest outline `border`, hover `borderStrong`, focused 2 px `accent` |
+| `MuiMenu` / `MuiPopover` | radius 8, `shadow3`, padding 4; `MuiMenuItem` height 32, radius 6, 13 px, gap 10, selected `bg.selected` |
+| `MuiTooltip` | `toast.bg` / `toast.text`, 12/18, padding 4 8, radius 6, delay 500 ms, shortcut kbd inside |
+| `MuiAvatar` | 20 / 28; circular = human, `variant="rounded"` = agent |
+| `MuiDivider` | `divider` |
+| `MuiLinearProgress` | height 4, radius 2, track `divider`, bar accent (or epic hue) |
+| `MuiBackdrop` | `scrim` |
+| `MuiFab` | 56, accent, `shadow3`, only under 900 px |
+
+## 7. Icons
+
+Line icons at 18 px (14/12 small), stroke 1.6, round caps and joins, drawn on a
+24 grid — Lucide's geometry ([PRD §16.5](../PRD.md#165-patterns-not-to-use)
+names Lucide). Use `lucide-react` (ISC) in `web/` only; the mockups inline
+hand-drawn equivalents. No emoji in chrome; no third-party product icons.
+
+## 8. Dark mode
+
+- Same layout and token keys; surfaces step up in lightness with elevation
+  (board `#131416` < canvas `#18191b` < sidebar `#1f2023` < raised `#232427`).
+- Semantic colors use lighter, less saturated twins (§4.2) and tints rise from
+  10 % to 16 % so chips stay visible.
+- Shadows get darker and every raised surface keeps a 1 px white 6–8 % ring.
+- The toast inverts (light toast on dark canvas) for contrast with the canvas.
+- `system` follows `prefers-color-scheme` live; a manual choice overrides it.
+
+## 9. Accessibility
+
+### 9.1 Contrast (WCAG 2.1 AA, computed by `contrast.ts` from the mockup tokens)
+
+All 112 pairs pass. Minimum 4.5:1 for text, 3:1 for non-text (rings, borders,
+focus). Selected numbers:
+
+| Pair | Light | Dark |
+|---|---|---|
+| text.primary on canvas | 15.80 | 14.35 |
+| text.secondary on canvas / sidebar | 6.98 / 6.45 | 7.44 / 6.89 |
+| text.tertiary on canvas / sidebar / board / card / selected row | 5.24 / 4.85 / 4.68 / 5.24 / 4.80 | 5.54 / 5.13 / 5.80 / 4.88 / 4.79 |
+| accentInk on canvas / on selected item | 7.89 / 6.77 | 10.54 / 7.92 |
+| onAccent on accent (primary button) | 5.66 | 6.65 |
+| accent on canvas (focus ring, non-text) | 5.66 | 6.86 |
+| p1 / p2 / p3 / p4 ring on canvas (non-text) | 5.12 / 3.60 / 5.22 / 3.10 | 5.59 / 7.64 / 6.51 / 3.83 |
+| p1 / p2 / p3 ink on its fill | 5.69 / 5.32 / 5.98 | 5.70 / 6.95 / 6.36 |
+| due overdue / today / tomorrow / week on canvas | 5.74 / 5.36 / 5.25 / 6.28 | 5.84 / 7.84 / 8.19 / 7.31 |
+| due overdue on card / selected row | 5.74 / 5.27 | 5.15 / 5.06 |
+| due today on its tint (quick-add chip) | 4.68 | 5.88 |
+| warn.text on warn.wash | 6.09 | 8.03 |
+| toast text / action | 13.59 / 8.96 | 13.12 / 6.55 |
+| agent Claude text on canvas / on its avatar wash | 5.83 / 5.13 | 9.53 / 7.17 |
+| tag hues on canvas (min of 8) / on tint (min of 8) | 5.25 / 4.58 | 6.73 / 5.20 |
+| borderStrong on canvas (input, non-text) | 3.10 | 3.83 |
+
+The `divider` (`#e9e8e4`, 1.23:1) is decorative: no information depends on it.
+Priority p4 ring sits at 3.10:1 on purpose (the lowest priority is the quiet
+one) and still meets the non-text minimum.
+
+### 9.2 Focus
+
+- `:focus-visible` everywhere: `outline: 2px solid accent; outline-offset: 2px`
+  on controls; rows and cards use an inset ring `box-shadow: inset 0 0 0 2px
+  accent` with radius 6 (rows) / 10 (cards) so it never clips in scroll
+  containers. Never `outline: none` without this replacement.
+- Revealed-on-hover controls (row actions, drag handle, section menu) also
+  appear on `:focus-within` of their row.
+- Dialogs (palette, mobile detail, quick-add sheet) trap focus and restore it
+  to the invoker on close; the persistent inspector does not trap focus —
+  `F6` cycles sidebar → content → inspector.
+
+### 9.3 Keyboard
+
+The shortcut table of PRD §7.10 is the source (`shortcuts.ts`); the visual
+contract: `j/k` moves a visible row cursor (§6.3 states) and scrolls it into
+view with 48 px margin; `Enter` opens the inspector; `e` completes with the
+checkbox animation and an Undo toast; `x` toggles selection; `?` opens a
+cheat-sheet dialog (two columns of kbd + label rows, 640 px). Every menu item
+shows its shortcut in a kbd on the right. Drag-and-drop has a keyboard path:
+`Space` lifts the focused card or row, arrows move, `Space` drops, `Esc`
+cancels, with live-region announcements.
+
+### 9.4 Other
+
+- Targets ≥ 24 × 24 (checkbox hit area 32, icon buttons 28–32).
+- `lang` follows the UI language (PL/EN); Polish strings are ~25 % longer —
+  sidebar items, chips and buttons never truncate at 280 px sidebar width
+  (longest: "Filtry i etykiety").
+- Status and priority are announced as text (`aria-label="Priority 1"`, column
+  header "In progress, 4 tasks, over WIP limit 3").
+- `prefers-reduced-motion` honored (§4.6); `forced-colors: active` keeps rings
+  and focus with system colors (`CanvasText`, `Highlight`).
+
+## 10. Implementation slicing (story-sized PRs)
+
+Each PR ships `check` + `smoke` + `e2e` green; any PR that changes pixels on
+purpose dispatches `visual-baselines` with `update: true` and commits the new
+PNGs in the same PR (CLAUDE.md §visual).
+
+| # | PR | Stories | Contents | Done when |
+|---|---|---|---|---|
+| 1 | **Theme tokens + app shell + list rows on existing routes** | US-024 (shell) | `taskoid-tokens.ts`, palette augmentation, CSS-variables theme with light/dark schemes, `ThemeMode` `taskoid` default + storage fix (§3), Appearance switcher in the workspace menu, Inter Variable fallback; new `AppShell` = `Sidebar` (routes that exist today: tasks/todos list, board, team board, members, settings) + `TopBar`; `TaskRow`, `TaskCheckbox`, `TaskMeta`, `SectionHeader`, `EmptyState`, toast restyle applied to the current `/app` and `/app/tasks` lists; logbook and material still selectable | the current routes render in the new look in light and dark; ThemeSwitcher, theme-mode and AppShell tests updated; visual baselines regenerated |
+| 2 | Sidebar data + i18n + mobile shell | US-024 (rest) | project tree with color dots and counts, collapse persistence, PL/EN strings for every shell string (no hard-coded strings lint), `<900` drawer + mobile bar | switching PL/EN changes all shell strings; 390 px layout has no horizontal scroll |
+| 3 | Quick add + Inbox / Today / Upcoming lists | US-025 | `QuickAdd` with token highlighting and preview chips (parser from the shared core), mobile sheet + FAB, Today/Inbox/Upcoming pages with due grouping and empty states | the two US-025 acceptance checks pass in Playwright |
+| 4 | Board | US-026 | `BoardColumn`, `BoardCard`, WIP header, done rail, drag visuals + keyboard drag, filter row (TQL field as display + builder entry), Undo toast | the two US-026 checks pass |
+| 5 | Task inspector | US-027 | `TaskInspector` responsive (persistent / overlay / full screen), properties grid, sub-tasks, activity timeline with comment / audit / WorkLog items, composer | US-027 timeline check passes |
+| 6 | Command palette + shortcuts + focus system | US-030 | `CommandPalette`, cheat sheet, row cursor, focus rings audit | every shortcut has an e2e test |
+| 7 | Live presence | US-028 | agent pulse in rows/cards/sidebar count, live insert animation (180 ms) | CLI write appears within 2 s, visibly |
+| 8 | Overview in the same language | US-029 | panels as sections with headers and rows from §6.3; no hero numbers | eight panels render in order |
+| 9 | Visual baseline matrix | US-031 | baselines for M2 screens × light/dark × PL/EN | approved via `/approve-visuals` |
+
+Epic chips (§6.3, §6.6, §6.7) and the Epics sidebar entry land with the epics
+resource; until then the components accept an optional `epic` prop and render
+nothing without it.
