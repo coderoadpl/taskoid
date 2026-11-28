@@ -4,7 +4,7 @@ import { toProblem } from '@taskoid/contract';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TasksPage } from './TasksPage.js';
 import { renderWithProviders } from '../../test/render.js';
@@ -77,34 +77,61 @@ describe('TasksPage', () => {
     expect(await screen.findByText('Task on page one')).toBeInTheDocument();
   });
 
-  it('groups tasks by status category with priority, due and deadline meta', async () => {
-    const now = new Date();
-    const today = now.toISOString().slice(0, 10);
-    const yesterday = new Date(now.getTime() - 86_400_000).toISOString().slice(0, 10);
-    server.use(http.get('/api/v1/tasks', () => HttpResponse.json({
-      ok: true,
-      data: {
-        items: [
-          taskToWire(taskFixture({ id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', title: 'Urgent one', priority: 1, ref: 'INB-1', due: { kind: 'date', date: today }, deadline: { kind: 'date', date: yesterday } })),
-          taskToWire(taskFixture({ id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a02', title: 'Running one', statusCategory: 'started', ref: 'INB-2' })),
-          taskToWire(taskFixture({ id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a03', title: 'Finished one', statusCategory: 'completed', ref: 'INB-3', due: { kind: 'date', date: today } })),
-        ],
-        nextCursor: null,
-      },
-    })));
-    renderWithProviders(<TasksPage />);
+  describe('with a pinned clock', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(2026, 10, 15, 12));
+    });
+    afterEach(() => vi.useRealTimers());
 
-    expect(await screen.findByText('Urgent one')).toBeInTheDocument();
-    expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual([
-      'In progress',
-      'To do',
-      'Done',
-    ]);
-    expect(screen.getByRole('img', { name: 'Priority 1' })).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: 'Priority 4, completed' })).toBeInTheDocument();
-    expect(screen.getByText('Today')).toBeInTheDocument();
-    expect(screen.getByText('Deadline')).toBeInTheDocument();
-    expect(screen.getByText('INB-2')).toBeInTheDocument();
+    it('groups tasks by status category with priority, due and deadline meta', async () => {
+      server.use(http.get('/api/v1/tasks', () => HttpResponse.json({
+        ok: true,
+        data: {
+          items: [
+            taskToWire(taskFixture({ id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', title: 'Urgent one', priority: 1, ref: 'INB-1', due: { kind: 'date', date: '2026-11-15' }, deadline: { kind: 'date', date: '2026-11-14' } })),
+            taskToWire(taskFixture({ id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a02', title: 'Running one', statusCategory: 'started', ref: 'INB-2' })),
+            taskToWire(taskFixture({ id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a03', title: 'Finished one', statusCategory: 'completed', ref: 'INB-3', due: { kind: 'date', date: '2026-11-15' } })),
+            taskToWire(taskFixture({ id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a04', title: 'Dropped one', priority: 2, statusCategory: 'cancelled', ref: 'INB-4' })),
+          ],
+          nextCursor: null,
+        },
+      })));
+      renderWithProviders(<TasksPage />);
+
+      expect(await screen.findByText('Urgent one')).toBeInTheDocument();
+      expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual([
+        'In progress',
+        'To do',
+        'Done',
+        'Cancelled',
+      ]);
+      expect(screen.getByRole('img', { name: 'Priority 1' })).toBeInTheDocument();
+      expect(screen.getByRole('img', { name: 'Priority 4, completed' })).toBeInTheDocument();
+      expect(screen.getByRole('img', { name: 'Priority 2, cancelled' })).toBeInTheDocument();
+      expect(screen.getByText('Dropped one')).toHaveStyle({ textDecoration: 'line-through' });
+      expect(screen.getByText('Today')).toBeInTheDocument();
+      expect(screen.getByText('Deadline')).toBeInTheDocument();
+      expect(screen.getByText('INB-2')).toBeInTheDocument();
+    });
+
+    it('labels dues against the time of the latest fetch, not the time of mount', async () => {
+      server.use(http.get('/api/v1/tasks', () => HttpResponse.json({
+        ok: true,
+        data: {
+          items: [taskToWire(taskFixture({ id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', title: 'Due once', due: { kind: 'date', date: '2026-11-15' } }))],
+          nextCursor: null,
+        },
+      })));
+      const { queryClient } = renderWithProviders(<TasksPage />);
+      expect(await screen.findByText('Today')).toBeInTheDocument();
+
+      vi.setSystemTime(new Date(2026, 10, 16, 0, 5));
+      await queryClient.invalidateQueries();
+
+      expect(await screen.findByText('15 Nov')).toBeInTheDocument();
+      expect(screen.queryByText('Today')).not.toBeInTheDocument();
+    });
   });
 
   it('shows the empty state for a workspace without tasks', async () => {

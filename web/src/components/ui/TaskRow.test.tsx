@@ -1,7 +1,10 @@
+import { createTheme, ThemeProvider } from '@mui/material/styles';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CalendarPlus } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
+
+import { taskoidDark, taskoidLight } from '../../theme/taskoid-tokens.js';
 
 import { EmptyState } from './EmptyState.js';
 import { EpicChip } from './EpicChip.js';
@@ -9,6 +12,12 @@ import { Section, SectionHeader } from './SectionHeader.js';
 import { TaskCheckbox } from './TaskCheckbox.js';
 import { MetaItem, TaskMeta } from './TaskMeta.js';
 import { TaskList, TaskRow } from './TaskRow.js';
+
+const ringOf = (name: string): HTMLElement => {
+  const ring = screen.getByRole('img', { name }).firstElementChild;
+  if (!(ring instanceof HTMLElement)) throw new Error(`no ring inside ${name}`);
+  return ring;
+};
 
 describe('TaskRow', () => {
   it('renders title, description, meta, ref and aside as one list item', () => {
@@ -57,13 +66,37 @@ describe('TaskRow', () => {
 describe('TaskCheckbox', () => {
   it('reflects a completed task and reports an uncheck', async () => {
     const onChange = vi.fn();
-    render(<TaskCheckbox title="Done thing" priority={1} completed onChange={onChange} />);
+    render(<TaskCheckbox title="Done thing" priority={1} state="completed" onChange={onChange} />);
 
     const box = screen.getByRole('checkbox', { name: 'Complete Done thing' });
     expect(box).toBeChecked();
     await userEvent.click(box);
 
     expect(onChange).toHaveBeenCalledWith(false);
+  });
+
+  it.each([1, 2, 3, 4] as const)('draws the p%i ring in its priority color', (priority) => {
+    render(<TaskCheckbox title="Ring" priority={priority} />);
+
+    expect(ringOf(`Priority ${priority}`)).toHaveStyle({ borderColor: taskoidLight.priority[`p${priority}`].ring });
+  });
+
+  it('takes the ring color from the active theme', () => {
+    render(
+      <ThemeProvider theme={createTheme({ palette: { taskoid: taskoidDark } })}>
+        <TaskCheckbox title="Ring" priority={1} />
+      </ThemeProvider>,
+    );
+
+    expect(ringOf('Priority 1')).toHaveStyle({ borderColor: taskoidDark.priority.p1.ring });
+  });
+
+  it('marks a cancelled task without the completed check', () => {
+    render(<TaskCheckbox title="Dropped" priority={2} state="cancelled" />);
+
+    const ring = ringOf('Priority 2, cancelled');
+    expect(ring).toHaveStyle({ borderColor: taskoidLight.text.disabled });
+    expect(ring.querySelector('.taskoid-check')).toHaveStyle({ opacity: '0' });
   });
 });
 
@@ -81,8 +114,8 @@ describe('EpicChip', () => {
       </>,
     );
 
-    expect(screen.getByText('Sezon 2027')).toBeInTheDocument();
-    expect(screen.getByText('Unknown hue')).toBeInTheDocument();
+    expect(screen.getByText('Sezon 2027')).toHaveStyle({ color: taskoidLight.hue.amber });
+    expect(screen.getByText('Unknown hue')).toHaveStyle({ color: taskoidLight.hue.gray });
   });
 });
 

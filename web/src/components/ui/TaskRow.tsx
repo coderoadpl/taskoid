@@ -3,7 +3,7 @@ import { styled } from '@mui/material/styles';
 
 import { tk } from '../../theme/taskoid-theme.js';
 import { toPriority } from '../../theme/taskoid-tokens.js';
-import { TaskCheckbox } from './TaskCheckbox.js';
+import { TaskCheckbox, type TaskState } from './TaskCheckbox.js';
 
 export const TaskList = styled('ul')({ listStyle: 'none', margin: 0, padding: 0 });
 
@@ -19,12 +19,14 @@ const RowRoot = styled('li')(({ theme }) => ({
 
 const Body = styled('div')({ flex: 1, minWidth: 0 });
 
-const Title = styled('div', { shouldForwardProp: (prop) => prop !== 'completed' })<{ completed: boolean }>(
-  ({ theme, completed }) => ({
+const TITLE_COLOR = { open: 'primary', completed: 'tertiary', cancelled: 'disabled' } as const;
+
+const Title = styled('div', { shouldForwardProp: (prop) => prop !== 'state' })<{ state: TaskState }>(
+  ({ theme, state }) => ({
     ...theme.typography.body1,
     overflowWrap: 'anywhere',
-    color: completed ? tk(theme).text.tertiary : tk(theme).text.primary,
-    ...(completed ? { textDecoration: 'line-through', textDecorationColor: tk(theme).text.disabled } : {}),
+    color: tk(theme).text[TITLE_COLOR[state]],
+    ...(state === 'open' ? {} : { textDecoration: 'line-through', textDecorationColor: tk(theme).text.disabled }),
   }),
 );
 
@@ -57,7 +59,7 @@ const Ref = styled('span')(({ theme }) => ({
 interface TaskRowProps {
   title: string;
   priority?: number;
-  completed?: boolean;
+  state?: TaskState;
   description?: string;
   meta?: ReactNode;
   taskRef?: string;
@@ -68,7 +70,7 @@ interface TaskRowProps {
 export const TaskRow = ({
   title,
   priority = 4,
-  completed = false,
+  state = 'open',
   description,
   meta,
   taskRef,
@@ -79,11 +81,11 @@ export const TaskRow = ({
     <TaskCheckbox
       title={title}
       priority={toPriority(priority)}
-      completed={completed}
+      state={state}
       {...(onToggle === undefined ? {} : { onChange: onToggle })}
     />
     <Body>
-      <Title completed={completed}>{title}</Title>
+      <Title state={state}>{title}</Title>
       {description ? <Description>{description}</Description> : null}
       {meta}
     </Body>

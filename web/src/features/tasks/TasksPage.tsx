@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Alert, Button, Stack } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ListTodo } from 'lucide-react';
@@ -12,6 +12,7 @@ import { EmptyState } from '../../components/ui/EmptyState.js';
 import { InlineAdd } from '../../components/ui/InlineAdd.js';
 import { Section, SectionHeader } from '../../components/ui/SectionHeader.js';
 import { DeadlineMeta, DueMeta, TaskMeta } from '../../components/ui/TaskMeta.js';
+import type { TaskState } from '../../components/ui/TaskCheckbox.js';
 import { TaskList, TaskRow } from '../../components/ui/TaskRow.js';
 import { LoadingLine } from '../../components/ui/LoadingLine.js';
 
@@ -25,16 +26,17 @@ const SECTIONS = [
   { category: 'cancelled', title: 'Cancelled' },
 ] as const;
 
-const isClosed = (task: TaskItem) => task.statusCategory === 'completed' || task.statusCategory === 'cancelled';
+const stateOf = (task: TaskItem): TaskState =>
+  task.statusCategory === 'completed' || task.statusCategory === 'cancelled' ? task.statusCategory : 'open';
 
 const TaskItemRow = ({ task, now }: { task: TaskItem; now: Date }) => {
-  const closed = isClosed(task);
-  const hasMeta = !closed && (task.due !== null || task.deadline !== null);
+  const state = stateOf(task);
+  const hasMeta = state === 'open' && (task.due !== null || task.deadline !== null);
   return (
     <TaskRow
       title={task.title}
       priority={task.priority}
-      completed={closed}
+      state={state}
       taskRef={task.ref}
       meta={
         hasMeta ? (
@@ -50,9 +52,9 @@ const TaskItemRow = ({ task, now }: { task: TaskItem; now: Date }) => {
 
 export const TasksPage = ({ addOpen = false }: { addOpen?: boolean }) => {
   const queryClient = useQueryClient();
-  const [now] = useState(() => new Date());
   const [cursors, setCursors] = useState<readonly string[]>([]);
   const tasks = useQuery(actions.tasks(cursors.at(-1)));
+  const now = useMemo(() => new Date(tasks.dataUpdatedAt), [tasks.dataUpdatedAt]);
   const nextCursor = tasks.data?.nextCursor;
 
   const addTask = useMutation({

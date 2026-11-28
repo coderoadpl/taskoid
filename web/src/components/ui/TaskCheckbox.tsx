@@ -5,15 +5,20 @@ import { Check } from 'lucide-react';
 import { tk } from '../../theme/taskoid-theme.js';
 import type { Priority } from '../../theme/taskoid-tokens.js';
 
+export type TaskState = 'open' | 'completed' | 'cancelled';
+
 interface RingProps {
   priority: Priority;
   checked: boolean;
+  cancelled?: boolean;
 }
 
 const RingRoot = styled('span', {
-  shouldForwardProp: (prop) => prop !== 'priority' && prop !== 'checked',
-})<RingProps>(({ theme, priority, checked }) => {
-  const tone = tk(theme).priority[`p${priority}`];
+  shouldForwardProp: (prop) => prop !== 'priority' && prop !== 'checked' && prop !== 'cancelled',
+})<RingProps>(({ theme, priority, checked, cancelled = false }) => {
+  const tone = cancelled
+    ? { ring: tk(theme).text.disabled, fill: 'transparent' }
+    : tk(theme).priority[`p${priority}`];
   return {
     width: 18,
     height: 18,
@@ -34,8 +39,8 @@ const RingRoot = styled('span', {
   };
 });
 
-const Ring = ({ priority, checked }: RingProps) => (
-  <RingRoot priority={priority} checked={checked}>
+const Ring = ({ priority, checked, cancelled = false }: RingProps) => (
+  <RingRoot priority={priority} checked={checked} cancelled={cancelled}>
     <Check className="taskoid-check" size={11} strokeWidth={2.6} aria-hidden />
   </RingRoot>
 );
@@ -53,24 +58,26 @@ const Static = styled('span')({ display: 'inline-flex', marginTop: 2, alignSelf:
 interface TaskCheckboxProps {
   title: string;
   priority: Priority;
-  completed?: boolean;
+  state?: TaskState;
   onChange?: (completed: boolean) => void;
 }
+
+const STATE_SUFFIX: Record<TaskState, string> = { open: '', completed: ', completed', cancelled: ', cancelled' };
 
 /**
  * Round priority checkbox. Without `onChange` it renders the ring as a
  * read-only status mark, so a list that cannot complete tasks yet never
  * offers a control that does nothing.
  */
-export const TaskCheckbox = ({ title, priority, completed = false, onChange }: TaskCheckboxProps) =>
+export const TaskCheckbox = ({ title, priority, state = 'open', onChange }: TaskCheckboxProps) =>
   onChange === undefined ? (
-    <Static role="img" aria-label={completed ? `Priority ${priority}, completed` : `Priority ${priority}`}>
-      <Ring priority={priority} checked={completed} />
+    <Static role="img" aria-label={`Priority ${priority}${STATE_SUFFIX[state]}`}>
+      <Ring priority={priority} checked={state === 'completed'} cancelled={state === 'cancelled'} />
     </Static>
   ) : (
     <HitArea
       disableRipple
-      checked={completed}
+      checked={state === 'completed'}
       onChange={(_event, checked) => onChange(checked)}
       icon={<Ring priority={priority} checked={false} />}
       checkedIcon={<Ring priority={priority} checked />}
