@@ -2,34 +2,42 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ThemeModeProvider, useThemeMode } from './theme-mode.js';
+import { THEME_STORAGE_KEY, ThemeModeProvider, useThemeMode } from './theme-mode.js';
 
-const STORAGE_KEY = 'taskoid-theme-mode';
+const LEGACY_KEY = 'taskoid-theme-mode';
 
 interface FakeStorage {
   getItem: (key: string) => string | null;
   setItem: (key: string, value: string) => void;
+  writes: string[];
 }
 
 const memoryStorage = (): FakeStorage => {
   const map = new Map<string, string>();
+  const writes: string[] = [];
   return {
+    writes,
     getItem: (key) => map.get(key) ?? null,
     setItem: (key, value) => {
+      writes.push(key);
       map.set(key, value);
     },
   };
 };
 
-const install = (storage: FakeStorage) => vi.stubGlobal('localStorage', storage);
+const install = (storage: Pick<FakeStorage, 'getItem' | 'setItem'>) => vi.stubGlobal('localStorage', storage);
 
 const Probe = () => {
-  const { mode, setMode } = useThemeMode();
+  const { mode, scheme, setMode, setScheme } = useThemeMode();
   return (
     <div>
       <span data-testid="mode">{mode}</span>
+      <span data-testid="scheme">{scheme}</span>
       <button type="button" onClick={() => setMode('material')}>
         to material
+      </button>
+      <button type="button" onClick={() => setScheme('dark')}>
+        to dark
       </button>
     </div>
   );
@@ -42,41 +50,104 @@ const renderInProvider = () =>
     </ThemeModeProvider>,
   );
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  document.documentElement.removeAttribute('data-taskoid-scheme');
+});
 
 describe('ThemeModeProvider', () => {
-  it('defaults to logbook and persists that choice', () => {
+  it('defaults to taskoid with the system scheme and writes nothing on mount', () => {
     const storage = memoryStorage();
     install(storage);
 
     renderInProvider();
 
-    expect(screen.getByTestId('mode')).toHaveTextContent('logbook');
-    expect(storage.getItem(STORAGE_KEY)).toBe('logbook');
+    expect(screen.getByTestId('mode')).toHaveTextContent('taskoid');
+    expect(screen.getByTestId('scheme')).toHaveTextContent('system');
+    expect(storage.writes).toEqual([]);
   });
 
-  it('restores a persisted material choice', () => {
+  it('ignores the legacy key that every old browser holds', () => {
     const storage = memoryStorage();
-    storage.setItem(STORAGE_KEY, 'material');
+    storage.setItem(LEGACY_KEY, 'logbook');
+    install(storage);
+
+    renderInProvider();
+
+    expect(screen.getByTestId('mode')).toHaveTextContent('taskoid');
+  });
+
+  it('restores a persisted explicit choice', () => {
+    const storage = memoryStorage();
+    storage.setItem(THEME_STORAGE_KEY, JSON.stringify({ mode: 'material', scheme: 'dark' }));
     install(storage);
 
     renderInProvider();
 
     expect(screen.getByTestId('mode')).toHaveTextContent('material');
+    expect(screen.getByTestId('scheme')).toHaveTextContent('dark');
   });
 
-  it('persists a mode change through the context setter', async () => {
+  it('keeps the valid half of a partly corrupt record', () => {
+    const storage = memoryStorage();
+    storage.setItem(THEME_STORAGE_KEY, JSON.stringify({ mode: 'neon', scheme: 'dark' }));
+    install(storage);
+
+    renderInProvider();
+
+    expect(screen.getByTestId('mode')).toHaveTextContent('taskoid');
+    expect(screen.getByTestId('scheme')).toHaveTextContent('dark');
+  });
+
+  it('falls back to the defaults for unreadable JSON', () => {
+    const storage = memoryStorage();
+    storage.setItem(THEME_STORAGE_KEY, '{not json');
+    install(storage);
+
+    renderInProvider();
+
+    expect(screen.getByTestId('mode')).toHaveTextContent('taskoid');
+    expect(screen.getByTestId('scheme')).toHaveTextContent('system');
+  });
+
+  it('falls back to the defaults for a non-object record', () => {
+    const storage = memoryStorage();
+    storage.setItem(THEME_STORAGE_KEY, '"dark"');
+    install(storage);
+
+    renderInProvider();
+
+    expect(screen.getByTestId('mode')).toHaveTextContent('taskoid');
+  });
+
+  it('persists both settings under the new key only on an explicit change', async () => {
     const storage = memoryStorage();
     install(storage);
 
     renderInProvider();
+    await userEvent.click(screen.getByRole('button', { name: 'to dark' }));
+
+    expect(screen.getByTestId('scheme')).toHaveTextContent('dark');
+    expect(storage.writes).toEqual([THEME_STORAGE_KEY]);
+    expect(JSON.parse(storage.getItem(THEME_STORAGE_KEY) ?? '')).toEqual({ mode: 'taskoid', scheme: 'dark' });
+
     await userEvent.click(screen.getByRole('button', { name: 'to material' }));
 
     expect(screen.getByTestId('mode')).toHaveTextContent('material');
-    expect(storage.getItem(STORAGE_KEY)).toBe('material');
+    expect(JSON.parse(storage.getItem(THEME_STORAGE_KEY) ?? '')).toEqual({ mode: 'material', scheme: 'dark' });
+    expect(storage.getItem(LEGACY_KEY)).toBeNull();
   });
 
-  it('falls back to logbook when reading storage throws', () => {
+  it('applies an explicit dark scheme to the document in taskoid mode', async () => {
+    install(memoryStorage());
+
+    renderInProvider();
+    await userEvent.click(screen.getByRole('button', { name: 'to dark' }));
+
+    expect(document.documentElement).toHaveAttribute('data-taskoid-scheme', 'dark');
+  });
+
+  it('falls back to the defaults when reading storage throws', () => {
     install({
       getItem: () => {
         throw new Error('storage blocked');
@@ -86,10 +157,10 @@ describe('ThemeModeProvider', () => {
 
     renderInProvider();
 
-    expect(screen.getByTestId('mode')).toHaveTextContent('logbook');
+    expect(screen.getByTestId('mode')).toHaveTextContent('taskoid');
   });
 
-  it('keeps working when writing storage throws', () => {
+  it('keeps working when writing storage throws', async () => {
     install({
       getItem: () => null,
       setItem: () => {
@@ -97,8 +168,10 @@ describe('ThemeModeProvider', () => {
       },
     });
 
-    expect(() => renderInProvider()).not.toThrow();
-    expect(screen.getByTestId('mode')).toHaveTextContent('logbook');
+    renderInProvider();
+    await userEvent.click(screen.getByRole('button', { name: 'to material' }));
+
+    expect(screen.getByTestId('mode')).toHaveTextContent('material');
   });
 });
 
@@ -107,10 +180,12 @@ describe('useThemeMode', () => {
     install(memoryStorage());
 
     render(<Probe />);
-    expect(screen.getByTestId('mode')).toHaveTextContent('logbook');
+    expect(screen.getByTestId('mode')).toHaveTextContent('taskoid');
 
     await userEvent.click(screen.getByRole('button', { name: 'to material' }));
+    await userEvent.click(screen.getByRole('button', { name: 'to dark' }));
 
-    expect(screen.getByTestId('mode')).toHaveTextContent('logbook');
+    expect(screen.getByTestId('mode')).toHaveTextContent('taskoid');
+    expect(screen.getByTestId('scheme')).toHaveTextContent('system');
   });
 });

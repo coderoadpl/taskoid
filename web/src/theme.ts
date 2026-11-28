@@ -2,6 +2,9 @@ import type { ElementType } from 'react';
 import { Typography } from '@mui/material';
 import { createTheme, keyframes, styled, type Theme } from '@mui/material/styles';
 
+import { createTaskoidTheme } from './theme/taskoid-theme.js';
+import { taskoidLight, type TaskoidTokens } from './theme/taskoid-tokens.js';
+
 /**
  * The entire "engineer's logbook" visual language lives in this theme:
  * colors, fonts and component overrides. Pages only use MUI components
@@ -24,7 +27,34 @@ const INK_SOFT = '#5c5348';
 const LINE = 'rgba(25, 21, 18, 0.14)';
 const LINE_STRONG = 'rgba(25, 21, 18, 0.55)';
 
-export type ThemeMode = 'logbook' | 'material';
+export const THEME_MODES = ['taskoid', 'logbook', 'material'] as const;
+export type ThemeMode = (typeof THEME_MODES)[number];
+
+const accentTokens = (base: TaskoidTokens, accent: string, accentInk: string, accentSoft: string): TaskoidTokens => ({
+  ...base,
+  bg: { ...base.bg, selected: accentSoft, rowSelected: accentSoft },
+  accent,
+  accentHover: accentInk,
+  accentInk,
+  accentSoft,
+});
+
+const neutralFor = (t: TaskoidTokens) => ({
+  main: t.bg.hoverStrong,
+  dark: t.bg.hoverStrong,
+  light: t.bg.hover,
+  contrastText: t.text.primary,
+});
+
+const materialTokens = (accentHue?: number): TaskoidTokens =>
+  accentHue === undefined
+    ? accentTokens(taskoidLight, '#1976d2', '#1565c0', 'rgba(25, 118, 210, 0.12)')
+    : accentTokens(
+        taskoidLight,
+        `hsl(${accentHue} 62% 42%)`,
+        `hsl(${accentHue} 70% 28%)`,
+        `hsl(${accentHue} 55% 50% / 0.12)`,
+      );
 
 /**
  * Stock Material UI look. Only the per-tenant accent carries over as the
@@ -33,17 +63,27 @@ export type ThemeMode = 'logbook' | 'material';
  */
 export const createPlainTheme = (accentHue?: number): Theme =>
   createTheme({
-    ...(accentHue === undefined
-      ? {}
-      : { palette: { primary: { main: `hsl(${accentHue} 62% 42%)` } } }),
+    palette: {
+      taskoid: materialTokens(accentHue),
+      neutral: neutralFor(taskoidLight),
+      ...(accentHue === undefined ? {} : { primary: { main: `hsl(${accentHue} 62% 42%)` } }),
+    },
     typography: {
       h1: { fontSize: '2.125rem', fontWeight: 400 },
       h2: { fontSize: '1.25rem', fontWeight: 500 },
     },
   });
 
-export const createThemeForMode = (mode: ThemeMode, accentHue?: number): Theme =>
-  mode === 'material' ? createPlainTheme(accentHue) : createAppTheme(accentHue);
+export const createThemeForMode = (mode: ThemeMode, accentHue?: number): Theme => {
+  switch (mode) {
+    case 'taskoid':
+      return createTaskoidTheme();
+    case 'material':
+      return createPlainTheme(accentHue);
+    case 'logbook':
+      return createAppTheme(accentHue);
+  }
+};
 
 /**
  * Baseline grid of the logbook theme. The ruled-paper background repeats
@@ -59,10 +99,31 @@ export const createAppTheme = (accentHue = 24): Theme => {
   const accent = `hsl(${accentHue} 62% 42%)`;
   const accentInk = `hsl(${accentHue} 70% 28%)`;
   const accentWash = `hsl(${accentHue} 55% 50% / 0.09)`;
+  const tokens: TaskoidTokens = {
+    ...accentTokens(taskoidLight, accent, accentInk, accentWash),
+    bg: {
+      canvas: PAPER,
+      sidebar: '#efe9de',
+      board: '#ece5d8',
+      raised: PAPER_RAISED,
+      hover: accentWash,
+      hoverStrong: 'rgba(25, 21, 18, 0.08)',
+      selected: accentWash,
+      rowSelected: accentWash,
+      input: PAPER,
+    },
+    text: { primary: INK, secondary: INK_SOFT, tertiary: INK_SOFT, disabled: 'rgba(25, 21, 18, 0.4)' },
+    divider: LINE,
+    border: LINE,
+    borderStrong: LINE_STRONG,
+    onAccent: PAPER,
+  };
 
   return createTheme({
     palette: {
       mode: 'light',
+      taskoid: tokens,
+      neutral: neutralFor(tokens),
       primary: { main: accent, dark: accentInk, contrastText: PAPER },
       background: { default: PAPER, paper: PAPER_RAISED },
       text: { primary: INK, secondary: INK_SOFT },
@@ -294,26 +355,13 @@ type AsElement = { component?: ElementType };
 
 const CardTitle = styled(Typography)({ fontSize: '1.6rem' });
 
-// Bold tenant name inside a ListItemText primary slot: the weight is a
-// typography decision, so it lives here in theme.ts rather than an inline sx.
-export const TenantName = styled('span')({ fontWeight: 700 });
-
 export const Wordmark = styled(CardTitle)({ letterSpacing: 'normal' });
 
 export const Eyebrow = styled(Typography)<AsElement>({ fontSize: '0.78rem' });
 
 export const FinePrint = styled(Typography)<AsElement>({ fontSize: '0.75rem' });
 
-export const EntryIndex = styled(Typography)(({ theme }) => ({
-  fontSize: '0.78rem',
-  color: theme.palette.primary.dark,
-}));
-
-export const EntryDate = styled(Typography)<AsElement & { dateTime?: string }>({
-  whiteSpace: 'nowrap',
-});
-
-export const DemoValue = styled('code')(({ theme }) => ({ color: theme.palette.primary.dark }));
+export const DemoValue = styled('code')(({ theme }) => ({ color: (theme.vars ?? theme).palette.primary.dark }));
 
 const bootSweep = keyframes({
   from: { transform: 'translateX(-100%)' },
@@ -330,7 +378,7 @@ export const BootIndicator = styled('div')(({ theme }) => ({
   width: '100%',
   height: '1px',
   overflow: 'hidden',
-  backgroundColor: theme.palette.divider,
+  backgroundColor: (theme.vars ?? theme).palette.divider,
   '&::after': {
     content: '""',
     position: 'absolute',
@@ -338,7 +386,7 @@ export const BootIndicator = styled('div')(({ theme }) => ({
     bottom: 0,
     left: 0,
     width: '20%',
-    backgroundColor: theme.palette.primary.dark,
+    backgroundColor: (theme.vars ?? theme).palette.primary.dark,
     animation: `${bootSweep} 1.6s ease-in-out infinite`,
   },
   '@media (prefers-reduced-motion: reduce)': {

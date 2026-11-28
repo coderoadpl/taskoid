@@ -18,6 +18,14 @@ describe('createPlainTheme', () => {
 });
 
 describe('createThemeForMode', () => {
+  it('returns the CSS-variables taskoid theme in taskoid mode, ignoring the tenant hue', () => {
+    const theme = createThemeForMode('taskoid', 200);
+
+    expect(theme.colorSchemes.light?.palette.primary.main).toBe('#0d7466');
+    expect(theme.colorSchemes.dark).toBeDefined();
+    expect(theme.shape.borderRadius).toBe(6);
+  });
+
   it('returns the stock Material theme in material mode', () => {
     const theme = createThemeForMode('material', 200);
 
@@ -30,6 +38,13 @@ describe('createThemeForMode', () => {
 
     expect(theme.palette.primary.main).toBe('hsl(200 62% 42%)');
     expect(theme.shape.borderRadius).toBe(0);
+    expect(theme.palette.taskoid.bg.canvas).toBe('#f6f2ea');
+    expect(theme.palette.taskoid.accent).toBe('hsl(200 62% 42%)');
+  });
+
+  it('gives the material theme the shared shell tokens tinted by the tenant accent', () => {
+    expect(createThemeForMode('material', 200).palette.taskoid.accentInk).toBe('hsl(200 70% 28%)');
+    expect(createThemeForMode('material').palette.taskoid.accent).toBe('#1976d2');
   });
 });
 
