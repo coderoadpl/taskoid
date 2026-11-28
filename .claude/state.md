@@ -61,3 +61,25 @@ Unanswered as of 2026-11-10; work proceeds on the ★ recommendations. Every ★
 - Apple builds: mac-pro-m1.
 - Owner decision 2026-11-18: build and test the whole web product (M0–M5) on elitedesk-800-g5 first; the macOS and iOS apps start on mac-pro-m1 only after that.
 - elitedesk-800-g5 (checked 2026-11-18): Node 24.22, pnpm 10.34, gh as chomamateusz-agent; no Docker and no passwordless sudo, so local Postgres runs rootless in user space and CI proves the Docker Compose path.
+
+## survive-limits run
+thread: mcp:launch:8d5f95cc92eb92394b4cc164bf126baad418e9332381ee8308bd9d630fee45fc (only a turn of this thread acts for the run)
+stop boundary: 71 (before any launch, resume or pending step: survive-limits Stop check)
+paused: no
+orchestrator family: claude
+tasks active:
+- claude | reset 2026-11-29T14:59:59Z | task scheduled-task:b22f6a4f-2bbd-4d6b-8788-f6e6baae1f55 | fires 2026-11-29T15:04:59Z
+- claude | reset 2026-11-29T14:59:59Z | task scheduled-task:06fa355b-de04-4838-8443-09758cc340e1 | fires 2026-11-29T15:34:59Z
+- claude | reset 2026-11-29T14:59:59Z | task scheduled-task:6c2b3685-7baf-4ee6-9f39-d9b79b95b10e | fires 2026-11-29T17:34:59Z
+- claude | reset 2026-11-30T05:00:00Z | task scheduled-task:d6363b68-d84d-4c45-a467-364ccab74804 | fires 2026-11-30T05:05:00Z
+- claude | reset 2026-11-30T05:00:00Z | task scheduled-task:24c2d9c1-39c1-457b-8387-e693b4dffb1a | fires 2026-11-30T05:35:00Z
+- claude | reset 2026-11-30T05:00:00Z | task scheduled-task:4a7ece65-11b6-4d57-b049-7f368596b810 | fires 2026-11-30T07:35:00Z
+- claude | reset 2026-11-30T18:59:59Z | task scheduled-task:15d8825b-b768-48c2-a6dc-80b9dd77d38b | fires 2026-11-30T19:04:59Z
+- claude | reset 2026-11-30T18:59:59Z | task scheduled-task:cdaa488d-64c3-4bf8-9b3c-bdb36c1ff952 | fires 2026-11-30T19:34:59Z
+- claude | reset 2026-11-30T18:59:59Z | task scheduled-task:4f2fa4c3-e0c6-48fb-847e-d60e536112cb | fires 2026-11-30T21:34:59Z
+tasks deleted:
+stopped:
+re-arm pending: no
+pending step: when m2-design completes: commit its files on docs/m2-design, build the owner deck with mockups, open PR m2-00, then launch PR m2-01 (theme + shell) via the story-PR workflow
+units:
+- m2-design | in flight | model opus | wf wf_9a71dfc0-3cc | script /home/chomamateusz-agent--dev/.claude/projects/-home-chomamateusz-agent--dev--t3-worktrees-taskoid-feat-m1-core-7bd1f024983358f1/f47d7c73-6d05-4e1d-8fd2-c09cfa1d1de4/workflows/scripts/taskoid-m2-design-wf_9a71dfc0-3cc.js | subagent node:provider:claudeAgent:native-item:task%3Awgwc2k4lr | position 835
