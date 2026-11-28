@@ -1,10 +1,3 @@
-import { useLocation } from '@tanstack/react-router';
+import { TasksScreen } from '../features/tasks/TasksScreen.js';
 
-import { TasksPage } from '../features/tasks/TasksPage.js';
-
-const NEW_TASK_HASH = 'new-task';
-
-export const TasksRoute = () => {
-  const hash = useLocation({ select: (location) => location.hash });
-  return <TasksPage key={hash} addOpen={hash === NEW_TASK_HASH} />;
-};
+export const TasksRoute = () => <TasksScreen />;

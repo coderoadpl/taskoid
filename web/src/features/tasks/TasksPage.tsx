@@ -50,7 +50,12 @@ const TaskItemRow = ({ task, now }: { task: TaskItem; now: Date }) => {
   );
 };
 
-export const TasksPage = ({ addOpen = false }: { addOpen?: boolean }) => {
+interface TasksPageProps {
+  addRequested?: boolean;
+  onAddClose?: () => void;
+}
+
+export const TasksPage = ({ addRequested = false, onAddClose }: TasksPageProps) => {
   const queryClient = useQueryClient();
   const [cursors, setCursors] = useState<readonly string[]>([]);
   const tasks = useQuery(actions.tasks(cursors.at(-1)));
@@ -88,7 +93,8 @@ export const TasksPage = ({ addOpen = false }: { addOpen?: boolean }) => {
         inputLabel="New task title"
         placeholder="Task name"
         pending={addTask.isPending}
-        defaultOpen={addOpen}
+        openRequested={addRequested}
+        {...(onAddClose === undefined ? {} : { onClose: onAddClose })}
         onSubmit={(title, reset) => addTask.mutate({ title }, { onSuccess: reset })}
       />
       {addTask.isError ? <Alert>{addTask.error.message}</Alert> : null}

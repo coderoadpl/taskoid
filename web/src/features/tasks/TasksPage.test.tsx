@@ -49,7 +49,7 @@ describe('TasksPage', () => {
         return HttpResponse.json({ ok: true, data: { task: makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', 'Unexpected') } });
       }),
     );
-    renderWithProviders(<TasksPage addOpen />);
+    renderWithProviders(<TasksPage addRequested />);
     const input = screen.getByLabelText('New task title');
     await userEvent.type(input, '   ');
     const form = input.closest('form');
@@ -144,15 +144,32 @@ describe('TasksPage', () => {
 
   it('closes the editor on Cancel and on Escape', async () => {
     server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } })));
-    renderWithProviders(<TasksPage addOpen />);
+    renderWithProviders(<TasksPage addRequested />);
 
     expect(screen.getByLabelText('New task title')).toHaveFocus();
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByLabelText('New task title')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add task' })).toHaveFocus();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Add task' }));
+    await userEvent.keyboard('{Enter}');
+    expect(screen.getByLabelText('New task title')).toHaveFocus();
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByLabelText('New task title')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add task' })).toHaveFocus();
+  });
+
+  it('leaves focus where the user moved it when the page re-renders', async () => {
+    server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } })));
+    const { queryClient } = renderWithProviders(<TasksPage addRequested />);
+    await screen.findByText('No tasks yet.');
+
+    await userEvent.type(screen.getByLabelText('New task title'), 'Half');
+    await userEvent.tab();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await queryClient.invalidateQueries();
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
   });
 
   it('shows no pager when everything fits on one page', async () => {

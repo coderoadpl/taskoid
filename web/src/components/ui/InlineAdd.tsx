@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button, InputBase } from '@mui/material';
 import { styled } from '@mui/material/styles';
 import { Plus } from 'lucide-react';
@@ -65,16 +65,45 @@ interface InlineAddProps {
   placeholder: string;
   pending: boolean;
   onSubmit: (title: string, reset: () => void) => void;
-  defaultOpen?: boolean;
+  openRequested?: boolean;
+  onClose?: () => void;
 }
 
-export const InlineAdd = ({ actionLabel, inputLabel, placeholder, pending, onSubmit, defaultOpen = false }: InlineAddProps) => {
-  const [open, setOpen] = useState(defaultOpen);
+export const InlineAdd = ({
+  actionLabel,
+  inputLabel,
+  placeholder,
+  pending,
+  onSubmit,
+  openRequested = false,
+  onClose,
+}: InlineAddProps) => {
+  const [open, setOpen] = useState(openRequested);
+  const [seenRequest, setSeenRequest] = useState(openRequested);
   const [title, setTitle] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+  const addRowRef = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(open);
+
+  if (openRequested !== seenRequest) {
+    setSeenRequest(openRequested);
+    if (openRequested) setOpen(true);
+  }
+
+  useEffect(() => {
+    if (open) inputRef.current?.focus();
+    else if (wasOpen.current) addRowRef.current?.focus();
+    wasOpen.current = open;
+  }, [open]);
+
+  const close = () => {
+    setOpen(false);
+    onClose?.();
+  };
 
   if (!open) {
     return (
-      <AddRow type="button" onClick={() => setOpen(true)}>
+      <AddRow ref={addRowRef} type="button" onClick={() => setOpen(true)}>
         <span className="taskoid-plus">
           <Plus size={16} strokeWidth={2} aria-hidden />
         </span>
@@ -92,18 +121,18 @@ export const InlineAdd = ({ actionLabel, inputLabel, placeholder, pending, onSub
     >
       <CardBody>
         <TitleInput
-          inputRef={(node: HTMLInputElement | null) => node?.focus()}
+          inputRef={inputRef}
           value={title}
           onChange={(event) => setTitle(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Escape') setOpen(false);
+            if (event.key === 'Escape') close();
           }}
           placeholder={placeholder}
           inputProps={{ 'aria-label': inputLabel }}
         />
       </CardBody>
       <Footer>
-        <Button variant="contained" color="neutral" onClick={() => setOpen(false)}>
+        <Button variant="contained" color="neutral" onClick={close}>
           Cancel
         </Button>
         <Button type="submit" variant="contained" disabled={pending}>
