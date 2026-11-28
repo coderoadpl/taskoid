@@ -5,7 +5,7 @@ Two targets share one backup format — a PostgreSQL 16 custom-format `pg_dump`,
 - **Docker Compose self-host** (`docker-compose.prod.yml`, PRD §12.6): the `backup` profile runs `backup.sh` hourly beside the stack; the optional `backup-offsite` profile copies the encrypted artifacts to an S3-compatible bucket. See [Docker Compose self-host](#docker-compose-self-host).
 - **Hosted (k3s CronJob)**: the manifests below back up the hosted Neon database from the owner's k3s VPS. See [k3s CronJob for the hosted database](#k3s-cronjob-for-the-hosted-database).
 
-The restore drill is timed against NFR-9 (restore < 30 min) three ways: `pnpm run dr:drill` on a dev host, the `dr-acceptance` workflow on a fresh compose stack in CI, and the quarterly checklist at the end of this file. Only the first has run so far: `dr-acceptance` is staged and has no green run yet (see [CI drill](#ci-drill-dr-acceptance)).
+The restore drill is timed against NFR-9 (restore < 30 min) three ways: `pnpm run dr:drill` on a dev host, the `dr-acceptance` workflow on a fresh compose stack in CI, and the quarterly checklist at the end of this file. The first two have green runs; the first `dr-acceptance` run took 80 s (see [CI drill](#ci-drill-dr-acceptance)).
 
 ## Docker Compose self-host
 
@@ -102,7 +102,7 @@ Measured on elitedesk-800-g5 (2026-11-24, PostgreSQL 16.15 server, 16.16 client)
 
 ### CI drill (`dr-acceptance`)
 
-**Status: staged, not yet run.** The workflow lives at `.github/workflows-staged/dr-acceptance.yml` until the owner moves it into `.github/workflows/` (see `.github/workflows-staged/README.md`). Until its first green run, the compose backup service and the restore into a fresh stack have no end-to-end evidence; the compose-mode tests of `restore.sh` stub Docker.
+**Status: active.** The workflow lives at `.github/workflows/dr-acceptance.yml`. Its first run on 2026-11-28 ([run 46187835846](https://github.com/coderoadpl/taskoid/actions/runs/46187835846)) went green: `Restore drill: 80s from destroy to a green smoke (NFR-9 limit 1800s)`. That run is the end-to-end evidence for the compose backup service and the restore into a fresh stack; the compose-mode tests of `restore.sh` still stub Docker.
 
 The `dr-acceptance` workflow (weekly, on demand, and on pull requests that touch `ops/backup/**`, the compose files, the `Dockerfile` or the drill scripts) builds the compose stack with demo data, writes the same CLI workload (`pnpm run dr:acceptance write`), stops the app, counts rows, runs the `backup` service once, destroys the stack with its volumes, restores into a fresh stack with `restore.sh`, compares the row counts, starts the app, checks the CLI answers (`dr:acceptance verify`), runs `pnpm run smoke:remote` against it and records the time from the destroy to a green smoke in the job summary, failing at 30 minutes.
 

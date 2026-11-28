@@ -239,10 +239,9 @@ from the CLI.
 This run used the native dev stack and `restore.sh` in direct mode; it says
 nothing yet about the compose stack.
 
-**Pending: the compose-stack drill has not run yet.** Its workflow,
-`dr-acceptance`, is staged at `.github/workflows-staged/dr-acceptance.yml`
-and runs only after the owner moves it into `.github/workflows/`
-([runbook](../ops/backup/README.md#ci-drill-dr-acceptance)). Until its first
-green run, the compose `backup` service (non-root, read-only), the restore
-into fresh volumes and the compose drill time are unverified; the unit tests
-of compose mode stub Docker.
+**The compose-stack drill is green.** Its workflow, `dr-acceptance`
+(`.github/workflows/dr-acceptance.yml`,
+[runbook](../ops/backup/README.md#ci-drill-dr-acceptance)), ran for the first
+time on 2026-11-28 ([run 46187835846](https://github.com/coderoadpl/taskoid/actions/runs/46187835846)): the compose `backup` service
+(non-root, read-only) and the restore into fresh volumes passed, 80 s from
+destroy to a green smoke against the 30-minute NFR-9 limit.
