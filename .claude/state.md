@@ -81,8 +81,9 @@ tasks active:
 tasks deleted:
 stopped:
 re-arm pending: no
-pending step: m2-00-fix completes → read the delta review, merge PR #20 on green CI, send the deck link, launch m2-01 (theme + shell) via the story-PR workflow
+pending step: m2-00-fix2 completes → push, merge PR #20 on green CI; m2-01 runs in parallel in ~/repositories/taskoid--wt-m2-01 (branch feat/m2-01-theme-shell from docs/m2-design), rebase onto main after #20 merges, open its PR, merge on green CI
 units:
 - m2-design | done | model opus | wf wf_9a71dfc0-3cc | script /home/chomamateusz-agent--dev/.claude/projects/-home-chomamateusz-agent--dev--t3-worktrees-taskoid-feat-m1-core-7bd1f024983358f1/f47d7c73-6d05-4e1d-8fd2-c09cfa1d1de4/workflows/scripts/taskoid-m2-design-wf_9a71dfc0-3cc.js | subagent node:provider:claudeAgent:native-item:task%3Awgwc2k4lr | position 835
 - m2-deck-review | done | model opus + gpt-6.2-sol | wf wf_78d20755-433 | script /home/chomamateusz-agent--dev/.claude/projects/-home-chomamateusz-agent--dev--t3-worktrees-taskoid-feat-m1-core-7bd1f024983358f1/f47d7c73-6d05-4e1d-8fd2-c09cfa1d1de4/workflows/scripts/taskoid-m2-deck-review-wf_78d20755-433.js | subagent node:provider:claudeAgent:native-item:task%3Aw0xhdwe3d | position 913
-- m2-00-fix | in flight | model opus + gpt-6.2-sol | wf wf_6cf10a54-0b9 | script /home/chomamateusz-agent--dev/.claude/projects/-home-chomamateusz-agent--dev--t3-worktrees-taskoid-feat-m1-core-7bd1f024983358f1/f47d7c73-6d05-4e1d-8fd2-c09cfa1d1de4/workflows/scripts/taskoid-m2-00-fix-wf_6cf10a54-0b9.js | subagent node:provider:claudeAgent:native-item:task%3Awspa83cvg | position 926
+- m2-00-fix | done | model opus + gpt-6.2-sol | wf wf_6cf10a54-0b9 | script /home/chomamateusz-agent--dev/.claude/projects/-home-chomamateusz-agent--dev--t3-worktrees-taskoid-feat-m1-core-7bd1f024983358f1/f47d7c73-6d05-4e1d-8fd2-c09cfa1d1de4/workflows/scripts/taskoid-m2-00-fix-wf_6cf10a54-0b9.js | subagent node:provider:claudeAgent:native-item:task%3Awspa83cvg | position 926
+  launching m2-00-fix2 | T3 run run:thread:mcp%3Alaunch%3A8d5f95cc92eb92394b4cc164bf126baad418e9332381ee8308bd9d630fee45fc:ordinal:75 | from 926 | not confirmed: before any launch or resume of m2-00-fix2, settle this line by survive-limits section 6
