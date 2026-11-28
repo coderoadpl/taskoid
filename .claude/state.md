@@ -32,6 +32,7 @@ Repo bootstrapped 2026-11-10 from the PRD topic (claude-tmp/taskoid-prd). Servic
 - [ ] M2 Web shell, list, board, task detail, live updates, Overview (US-024–031, US-083)
   - Started 2026-11-28 (thread on elitedesk-800-g5, session f47d7c73-6d05-4e1d-8fd2-c09cfa1d1de4). Owner asked: the look and feel should resemble Todoist (current logbook theme "looks bad"), and add enterprise features such as epics.
   - Plan: PR m2-00 `docs/m2-design` (worktree `~/repositories/taskoid--wt-m2`) = UI direction spec `docs/design/ui-direction.md` + ADR-0018 epics + PRD amendment (US-092 Epics in M2 after US-024); mockups and screenshots in `~/repositories/claude-tmp/taskoid-m2-design/`. Then story PRs: m2-01 theme tokens + shell/sidebar + list rows (US-024 visual part), m2-02 epics (US-092), then US-025..031, US-083 per the design spec slicing. Each PR via the story-PR workflow (implement sol, Opus + sol review, verify, fix, delta review), merged on green CI.
+  - Deck served 2026-11-28: https://elitedesk-800-g5.gazelle-copperhead.ts.net:8443/taskoid-m2-design/index.html (11 slides, built by wf_78d20755-433); review of PR #20: Opus 17 + gpt-6.2-sol 17 findings, sent to a verify-and-fix wave.
   - Design Workflow `wf_9a71dfc0-3cc` (Opus ×2: ui-direction, epics-design) launched 2026-11-28 ~20:25 UTC; resume with `resumeFromRunId`.
   - Decided for the owner: the Todoist-like look becomes a new default theme mode `taskoid`, logbook and material stay selectable ("cofnij motyw taskoid jako domyślny"); Taskoid keeps its own logo, name and accent color, copying layout and interaction patterns only, never the brand ("cofnij własna identyfikacja"); epics go into M2 as US-092 right after the shell ("cofnij epiki w M2").
   - dr-acceptance activation: the owner's `git push` ran in the agent worktree with the agent token and was rejected (no `workflow` scope, 2026-11-28); the rejected local commit was dropped; the owner gets a browser rename route instead. Done by the owner in the browser: `dce622f` on main moved it to `.github/workflows/dr-acceptance.yml`; first dispatch run 46187835846 (2026-11-28 20:42 UTC) green: `Restore drill: 80s from destroy to a green smoke (NFR-9 limit 1800s)`; docs updated in PR #20 (`f632ab2`).
@@ -64,7 +65,7 @@ Unanswered as of 2026-11-10; work proceeds on the ★ recommendations. Every ★
 
 ## survive-limits run
 thread: mcp:launch:8d5f95cc92eb92394b4cc164bf126baad418e9332381ee8308bd9d630fee45fc (only a turn of this thread acts for the run)
-stop boundary: 73 (before any launch, resume or pending step: survive-limits Stop check)
+stop boundary: 74 (before any launch, resume or pending step: survive-limits Stop check)
 paused: no
 orchestrator family: claude
 tasks active:
@@ -80,7 +81,8 @@ tasks active:
 tasks deleted:
 stopped:
 re-arm pending: no
-pending step: m2-deck-review completes → verify review findings, fix PR #20, merge on green CI, send the deck link, launch m2-01 (theme + shell) via the story-PR workflow
+pending step: m2-00-fix completes → read the delta review, merge PR #20 on green CI, send the deck link, launch m2-01 (theme + shell) via the story-PR workflow
 units:
 - m2-design | done | model opus | wf wf_9a71dfc0-3cc | script /home/chomamateusz-agent--dev/.claude/projects/-home-chomamateusz-agent--dev--t3-worktrees-taskoid-feat-m1-core-7bd1f024983358f1/f47d7c73-6d05-4e1d-8fd2-c09cfa1d1de4/workflows/scripts/taskoid-m2-design-wf_9a71dfc0-3cc.js | subagent node:provider:claudeAgent:native-item:task%3Awgwc2k4lr | position 835
-- m2-deck-review | in flight | model opus + gpt-6.2-sol | wf wf_78d20755-433 | script /home/chomamateusz-agent--dev/.claude/projects/-home-chomamateusz-agent--dev--t3-worktrees-taskoid-feat-m1-core-7bd1f024983358f1/f47d7c73-6d05-4e1d-8fd2-c09cfa1d1de4/workflows/scripts/taskoid-m2-deck-review-wf_78d20755-433.js | subagent node:provider:claudeAgent:native-item:task%3Aw0xhdwe3d | position 913
+- m2-deck-review | done | model opus + gpt-6.2-sol | wf wf_78d20755-433 | script /home/chomamateusz-agent--dev/.claude/projects/-home-chomamateusz-agent--dev--t3-worktrees-taskoid-feat-m1-core-7bd1f024983358f1/f47d7c73-6d05-4e1d-8fd2-c09cfa1d1de4/workflows/scripts/taskoid-m2-deck-review-wf_78d20755-433.js | subagent node:provider:claudeAgent:native-item:task%3Aw0xhdwe3d | position 913
+- m2-00-fix | in flight | model opus + gpt-6.2-sol | wf wf_6cf10a54-0b9 | script /home/chomamateusz-agent--dev/.claude/projects/-home-chomamateusz-agent--dev--t3-worktrees-taskoid-feat-m1-core-7bd1f024983358f1/f47d7c73-6d05-4e1d-8fd2-c09cfa1d1de4/workflows/scripts/taskoid-m2-00-fix-wf_6cf10a54-0b9.js | subagent node:provider:claudeAgent:native-item:task%3Awspa83cvg | position 926
