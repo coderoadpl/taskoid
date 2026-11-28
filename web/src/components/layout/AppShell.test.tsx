@@ -61,6 +61,7 @@ describe('AppShell', () => {
     expect(screen.getByRole('main')).toHaveTextContent('page content');
     expect(screen.getByRole('button', { name: 'fab' })).toBeInTheDocument();
     expect(screen.getByTestId('build-stamp')).toBeInTheDocument();
+    expect(document.head.textContent).toContain('--taskoid-sidebar-width:280px');
   });
 
   it('keeps a non-happy state inside the reading column', () => {

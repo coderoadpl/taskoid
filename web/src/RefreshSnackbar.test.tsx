@@ -30,4 +30,13 @@ describe('RefreshSnackbar', () => {
 
     await waitFor(() => expect(screen.queryByText(/couldn't refresh/)).not.toBeInTheDocument());
   });
+
+  it('sits 24 px above the bottom and centers on the main region beside the sidebar', async () => {
+    render(<RefreshSnackbar />);
+    act(() => refreshToastStore.show('server exploded'));
+
+    const toast = (await screen.findByRole('status')).parentElement;
+    expect(toast).toHaveStyle({ bottom: '24px' });
+    expect(document.head.textContent).toContain('left:calc(50% + var(--taskoid-sidebar-width, 0px) / 2)');
+  });
 });

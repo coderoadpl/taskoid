@@ -1,5 +1,5 @@
 import { useState, type MouseEvent, type ReactNode } from 'react';
-import { Box, Drawer, IconButton, useMediaQuery } from '@mui/material';
+import { Box, Drawer, GlobalStyles, IconButton, useMediaQuery } from '@mui/material';
 import { styled, useTheme } from '@mui/material/styles';
 import { Menu as MenuIcon } from 'lucide-react';
 
@@ -32,6 +32,16 @@ const MobileBar = styled('div')(({ theme }) => ({
   [theme.breakpoints.up('md')]: { display: 'none' },
 }));
 
+// Fixed-position overlays outside the shell (the refresh toast) center on the
+// main region through this variable instead of the viewport.
+const SIDEBAR_WIDTH_VARIABLE = (
+  <GlobalStyles
+    styles={(theme) => ({
+      [theme.breakpoints.up('md')]: { ':root': { '--taskoid-sidebar-width': `${SIDEBAR_WIDTH}px` } },
+    })}
+  />
+);
+
 const DesktopOnly = styled('div')(({ theme }) => ({
   [theme.breakpoints.down('md')]: { display: 'none' },
 }));
@@ -56,6 +66,7 @@ export const AppShell = ({ sidebar, topBar, location, fab, state, children }: Ap
 
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh' }}>
+      {SIDEBAR_WIDTH_VARIABLE}
       <SidebarDrawer
         variant="permanent"
         sx={{ display: { xs: 'none', md: 'block' }, width: SIDEBAR_WIDTH, flexShrink: 0 }}

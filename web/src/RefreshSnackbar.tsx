@@ -14,6 +14,7 @@ export const RefreshSnackbar = () => {
       autoHideDuration={6000}
       onClose={() => refreshToastStore.dismiss()}
       anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      sx={{ bottom: 24, left: { md: 'calc(50% + var(--taskoid-sidebar-width, 0px) / 2)' } }}
       message={toast === null ? '' : `couldn't refresh — ${toast.message}`}
       slotProps={{ content: { role: 'status', 'aria-live': 'polite' } }}
       action={
