@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
 import { previewFor, refuseQuickAdd } from './quick-add.fixture.js';
-import { useQuickAddRequest } from './quick-add-context.js';
+import { useQuickAddPage, useQuickAddRequest } from './quick-add-context.js';
 import { QuickAdd } from './QuickAdd.js';
 import { QuickAddHost } from './QuickAddHost.js';
 
@@ -119,6 +119,48 @@ describe('QuickAddHost', () => {
     await addFromSheet('Plain');
     await waitFor(() => expect(sent).toHaveLength(3));
     expect(sent.at(-1)).toMatchObject({ text: 'Plain', projectId: 'prj_route' });
+    expect(sent.at(-1)).not.toHaveProperty('epicId');
+  });
+
+  it('keeps the context of the page a draft was opened on after a navigation, while that page may still settle', async () => {
+    viewport(false);
+    const sent: unknown[] = [];
+    server.use(http.post('/api/v1/tasks/quick', async ({ request }) => {
+      const body = z.object({ text: z.string(), mode: z.string() }).loose().parse(await request.json());
+      if (body.mode === 'create') sent.push(body);
+      return HttpResponse.json({ ok: true, data: { mode: 'preview', preview: previewFor(body.text) } });
+    }));
+    const EpicPage = ({ epicId }: { epicId?: string }) => {
+      useQuickAddPage({ projectId: 'prj_epic', epicId }, undefined);
+      return null;
+    };
+    const page = (location: string, content: ReactNode) => (
+      <QuickAddHost projectId="prj_route" location={location}>
+        <Fab />
+        {content}
+      </QuickAddHost>
+    );
+    const { queryClient, rerender: rerenderBare } = renderWithProviders(<></>);
+    const rerender = (ui: ReactNode) => rerenderBare(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
+    rerender(page('/app/tasks?epic=E-1', <EpicPage />));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Fab' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Quick add' });
+    rerender(page('/app/tasks?epic=E-1', <EpicPage epicId="epc_settled" />));
+    await userEvent.type(within(sheet).getByLabelText('New task title'), 'Settled{Enter}');
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent.at(-1)).toMatchObject({ text: 'Settled', projectId: 'prj_epic', epicId: 'epc_settled' });
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    rerender(page('/app/tasks', null));
+    await userEvent.click(screen.getByRole('button', { name: 'Fab' }));
+    const draft = within(await screen.findByRole('dialog', { name: 'Quick add' })).getByLabelText('New task title');
+    await userEvent.type(draft, 'Drafted');
+    rerender(page('/app/tasks?epic=E-1', <EpicPage epicId="epc_other" />));
+    await userEvent.type(draft, '{Enter}');
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent.at(-1)).toMatchObject({ text: 'Drafted', projectId: 'prj_route' });
     expect(sent.at(-1)).not.toHaveProperty('epicId');
   });
 

@@ -18,20 +18,27 @@ const isPlainQ = (event: KeyboardEvent) =>
 
 interface QuickAddHostProps {
   projectId?: string | undefined;
+  location?: string | undefined;
   children: ReactNode;
 }
 
-export const QuickAddHost = ({ projectId, children }: QuickAddHostProps) => {
+export const QuickAddHost = ({ projectId, location, children }: QuickAddHostProps) => {
   const { t } = useI18n();
   const isDesktop = useMediaQuery(useTheme().breakpoints.up('md'), { noSsr: true });
-  const [open, setOpen] = useState(false);
+  const [openedAt, setOpenedAt] = useState<{ location: string | undefined } | null>(null);
   const [pages, setPages] = useState<readonly QuickAddPage[]>([]);
+  const [kept, setKept] = useState<QuickAddPage | null>(null);
   const inlines = useRef<(() => void)[]>([]);
+  const currentLocation = useRef(location);
+
+  useEffect(() => {
+    currentLocation.current = location;
+  }, [location]);
 
   const request = useCallback((kind: QuickAddSurfaceKind = 'nearest') => {
     const inline = inlines.current.at(-1);
     if (kind === 'nearest' && isDesktop && inline !== undefined) inline();
-    else setOpen(true);
+    else setOpenedAt({ location: currentLocation.current });
   }, [isDesktop]);
   const registerPage = useCallback((page: QuickAddPage) => {
     setPages((current) => [...current, page]);
@@ -55,9 +62,17 @@ export const QuickAddHost = ({ projectId, children }: QuickAddHostProps) => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [request]);
 
-  const close = () => setOpen(false);
-  // The page's context wins over the route: it alone knows a Today default due or an epic filter, and it may settle while the surface is open.
-  const page = pages.at(-1) ?? { defaults: { projectId }, defaultDue: undefined, notice: undefined };
+  const routePage = useMemo<QuickAddPage>(() => ({ defaults: { projectId }, defaultDue: undefined, notice: undefined }), [projectId]);
+  // The page's context wins over the route: it alone knows a Today default due or an epic filter. It may settle while the surface is open,
+  // never swap after a navigation: the draft was written for the page it was opened on.
+  const live = pages.at(-1) ?? routePage;
+  const onOpenedPage = openedAt !== null && openedAt.location === location;
+  useEffect(() => {
+    if (onOpenedPage) setKept(live);
+  }, [onOpenedPage, live]);
+  const page = onOpenedPage ? live : kept ?? live;
+  const open = openedAt !== null;
+  const close = () => setOpenedAt(null);
   const editor = open ? <QuickAddEditor flat defaults={page.defaults} defaultDue={page.defaultDue} notice={page.notice} onClose={close} /> : null;
 
   return (
