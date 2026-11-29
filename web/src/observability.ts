@@ -26,6 +26,18 @@ const sanitizeRequest = <T extends Sentry.Event>(event: T): T => {
   };
 };
 
+const sanitizeEvent = <T extends Sentry.Event>(event: T): T => {
+  const sanitized = sanitizeRequest(event);
+  const contexts = sanitized.contexts;
+  const traceContext = contexts?.trace;
+  if (!traceContext?.data) return sanitized;
+  const data: Record<string, unknown> = { ...traceContext.data };
+  const url = data['url.full'];
+  if (typeof url === 'string') data['url.full'] = stripQueryAndFragment(url);
+  delete data['http.request.header.referer'];
+  return { ...sanitized, contexts: { ...contexts, trace: { ...traceContext, data } } };
+};
+
 const sanitizeBreadcrumb = (breadcrumb: Sentry.Breadcrumb): Sentry.Breadcrumb => {
   if (!breadcrumb.data) return breadcrumb;
   const data = { ...breadcrumb.data };
@@ -49,8 +61,8 @@ export const initWebObservability = (): void => {
     environment: import.meta.env.MODE,
     tracesSampleRate: 1,
     integrations: [Sentry.browserTracingIntegration()],
-    beforeSend: sanitizeRequest,
-    beforeSendTransaction: sanitizeRequest,
+    beforeSend: sanitizeEvent,
+    beforeSendTransaction: sanitizeEvent,
     beforeBreadcrumb: sanitizeBreadcrumb,
   });
 };

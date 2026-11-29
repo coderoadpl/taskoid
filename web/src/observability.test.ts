@@ -116,6 +116,40 @@ describe('initWebObservability', () => {
     expect(transaction?.request).toEqual(safeRequest);
   });
 
+  it('omits reset credentials from trace data even without request context', async () => {
+    vi.stubEnv('VITE_SENTRY_DSN', 'https://key@example.ingest.sentry.io/1');
+    initWebObservability();
+    const options = h.sentry.init.mock.calls[0]?.[0];
+    const url = 'https://taskoid.test/reset-password?token=synthetic-token#private-fragment';
+    const trace = {
+      trace_id: 'page-trace',
+      span_id: 'page-span',
+      op: 'pageload',
+      data: {
+        'url.full': url,
+        'http.request.header.referer': url,
+        'http.request.header.user_agent': 'test-browser',
+      },
+    };
+    const contexts = { trace, browser: { name: 'test-browser' } };
+    const safeContexts = {
+      ...contexts,
+      trace: {
+        ...trace,
+        data: {
+          'url.full': 'https://taskoid.test/reset-password',
+          'http.request.header.user_agent': 'test-browser',
+        },
+      },
+    };
+    const error = await options?.beforeSend?.({ type: undefined, contexts }, {});
+    const transaction = await options?.beforeSendTransaction?.({ type: 'transaction', contexts }, {});
+
+    expect(error?.contexts).toEqual(safeContexts);
+    expect(transaction?.contexts).toEqual(safeContexts);
+    expect(contexts.trace.data['url.full']).toBe(url);
+  });
+
   it('omits query and fragment data from retained navigation and request breadcrumbs', () => {
     vi.stubEnv('VITE_SENTRY_DSN', 'https://key@example.ingest.sentry.io/1');
     initWebObservability();
