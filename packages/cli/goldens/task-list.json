@@ -47,7 +47,9 @@
           "updatedAt": "<timestamp>",
           "completedAt": null,
           "cancelledAt": null,
-          "version": 1
+          "version": 1,
+          "openBlockerCount": 0,
+          "openBlockerRef": null
         },
         {
           "title": "Draft the hero section",
@@ -80,7 +82,9 @@
           "updatedAt": "<timestamp>",
           "completedAt": null,
           "cancelledAt": null,
-          "version": 1
+          "version": 1,
+          "openBlockerCount": 0,
+          "openBlockerRef": null
         }
       ],
       "nextCursor": null

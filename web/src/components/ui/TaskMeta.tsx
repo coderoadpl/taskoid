@@ -1,7 +1,7 @@
 import { useI18n } from '../../i18n/locale.js';
 import type { ReactNode } from 'react';
 import { styled } from '@mui/material/styles';
-import { Calendar, Target, type LucideIcon } from 'lucide-react';
+import { Calendar, Link2, LockKeyhole, Target, type LucideIcon } from 'lucide-react';
 
 import { describeDeadline, describeDue, type DueSpec } from '../../lib/due.js';
 import { tk } from '../../theme/taskoid-theme.js';
@@ -71,6 +71,20 @@ export const DeadlineMeta = ({ deadline, now }: { deadline: DueSpec; now: Date }
       {label}
     </MetaItem>
   );
+};
+
+const ManualBlockRoot = styled('span')(({ theme }) => ({
+  display: 'inline-flex', alignItems: 'baseline', gap: 4, minWidth: 0,
+  overflowWrap: 'anywhere', color: tk(theme).due.overdue,
+  '& svg': { flex: 'none', alignSelf: 'center' },
+}));
+
+export const TaskBlockingMeta = ({ blockerRef, manual, reason }: { blockerRef: string | null; manual: boolean; reason: string | null }) => {
+  const { t, f } = useI18n();
+  return <>
+    {manual ? <ManualBlockRoot><LockKeyhole size={13} strokeWidth={1.9} aria-hidden /><span>{reason ? f.blocked(reason) : t('taskManuallyBlocked')}</span></ManualBlockRoot> : null}
+    {blockerRef ? <MetaItem icon={Link2} tone="overdue">{f.blockedBy(blockerRef)}</MetaItem> : null}
+  </>;
 };
 
 const ProjectDot = styled('span', { shouldForwardProp: (prop) => prop !== 'hue' })<{ hue: Hue }>(({ theme, hue }) => ({

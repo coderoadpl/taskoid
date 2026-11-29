@@ -43,6 +43,7 @@ const violations = (name: string, method: string, path: string): string[] => {
   if (path === '/api/v1/workspaces/current' && method === 'PATCH') return [];
   if (LEGACY_ROUTES.includes(`${name} ${method} ${path}`)) return [];
   if (NON_COLLECTION_V1_INTENTS.includes(`${method} ${path}`)) return [];
+  if (method === 'DELETE' && path === '/api/v1/tasks/:id/relations/:relationId') return [];
   const errors: string[] = [];
   if (!METHODS.includes(method)) errors.push('method');
   const collectionIntent = COLLECTION_INTENT_PATH.exec(path);

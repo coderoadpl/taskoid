@@ -5,6 +5,7 @@ import { catalogSnapshotSchema, type ProjectCatalog } from '#core/index.js';
 import { labelRecord, readLabelRow } from './label-storage.js';
 import { taskCascadeRecord, taskRecord, taskWrites } from './task-storage.js';
 import { epicRecord, epicWrites, nextEpicNumber } from './epic-storage.js';
+import { relationSelection, relationWrites } from './task-relation-storage.js';
 import { applyWrite } from './write-pipeline.js';
 import { findWriteReceipt } from './write-receipt.js';
 import type { Db } from './client.js';
@@ -123,6 +124,7 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
       : selection.taskLabelId ? sql`label_ids @> ${JSON.stringify([selection.taskLabelId])}::jsonb`
       : create?.externalRefs.length ? sql`id IN (SELECT e.task_id FROM task_external_refs e JOIN jsonb_to_recordset(${JSON.stringify(create.externalRefs)}::jsonb) AS r(source text, id text) ON e.source = r.source AND e.external_id = r.id WHERE e.tenant_id = ${tenantId})` : sql`false`;
     const result = await db.execute(sql`SELECT catalog_version AS revision, public_id AS "workspaceId",
+      ${relationSelection(tenantId, selection.relationWrite)},
       COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id,'parentId',parent_id,'projectId',project_id,'tenantId',tenant_id,'rank',rank,'statusCategory',status_category,'deletedAt',deleted_at,'ref',ref,'epicId',epic_id)) FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND ${tree ? sql`true` : sql`false`}), '[]'::jsonb) AS "taskTree",
       COALESCE((SELECT jsonb_agg(jsonb_build_object('taskId',e.task_id,'source',e.source,'id',e.external_id)) FROM task_external_refs e JOIN jsonb_to_recordset(${JSON.stringify(write?.externalRefs ?? bulk?.externalRefs ?? create?.externalRefs ?? [])}::jsonb) r(source text,id text) ON e.source=r.source AND e.external_id=r.id WHERE e.tenant_id=${tenantId}), '[]'::jsonb) AS "externalRefOwners",
       COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'state', state, 'deletedAt', deleted_at)) FROM epics WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND ${epicStates ? sql`true` : sql`false`}), '[]'::jsonb) AS "epicStates",
@@ -150,10 +152,11 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
   apply: async (plan, revision) => {
     try {
       return await applyWrite(db, plan, sql`
-        SELECT id FROM written_task UNION ALL SELECT id FROM updated_task UNION ALL SELECT id FROM written_epic UNION ALL SELECT id FROM written_label UNION ALL SELECT id FROM written_project UNION ALL SELECT id FROM written_status UNION ALL SELECT id FROM written_section UNION ALL SELECT id FROM deleted_status UNION ALL SELECT id FROM deleted_section
+        SELECT id FROM written_task UNION ALL SELECT id FROM updated_task UNION ALL SELECT id FROM written_epic UNION ALL SELECT id FROM written_label UNION ALL SELECT id FROM written_project UNION ALL SELECT id FROM written_status UNION ALL SELECT id FROM written_section UNION ALL SELECT id FROM deleted_status UNION ALL SELECT id FROM deleted_section UNION ALL SELECT id FROM written_relation UNION ALL SELECT id FROM deleted_relation
       `, sql`
     ${taskWrites(plan)}
     ${epicWrites(plan)}
+    ${relationWrites(plan)}
     written_label AS (
       INSERT INTO labels(id,tenant_id,workspace_id,name,color,rank,created_at,updated_at,deleted_at,version)
       SELECT r.id,${plan.tenantId},r."workspaceId",r.name,r.color,r.rank,r."createdAt",r."updatedAt",r."deletedAt",r.version

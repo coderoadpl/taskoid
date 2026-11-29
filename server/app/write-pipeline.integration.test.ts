@@ -13,7 +13,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { API_ROUTES, auditPageSchema, envelopeSchema, taskCreateOutputSchema } from '@taskoid/contract';
+import { API_ROUTES, auditPageSchema, envelopeSchema, taskCreateOutputSchema, taskRelationWriteResultSchema } from '@taskoid/contract';
 import { buildApp } from './app.js';
 import { baseDeps } from './testing.js';
 import { createTaskRepository } from '#adapters/db/tasks-repository.js';
@@ -69,13 +69,25 @@ afterAll(async () => {
 describe('v1 shared write pipeline with real Postgres', () => {
   it.each(Object.entries(API_ROUTES).filter(([, route]) => route.path.startsWith('/api/v1/') && route.method !== 'GET'))(
     'registry write %s replays three times byte-for-byte without repeating its resource delta or audit', async (name, route) => {
-      let projectId = '', statusId = '', sectionId = '', labelId = '', taskId = '', eventId = '', epicId = '';
+      let projectId = '', statusId = '', sectionId = '', labelId = '', taskId = '', eventId = '', epicId = '', relatedTaskId = '', relationId = '';
       let taskVersion = 1;
-      if (['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore', 'auditRevert'].includes(name)) {
+      if (['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore', 'auditRevert', 'taskRelationCreate', 'taskRelationDelete'].includes(name)) {
         const created = await app.request(API_ROUTES.tasksCreate.path, { method: 'POST', headers, body: JSON.stringify({ title: 'Base task' }) });
         const result = envelopeSchema(taskCreateOutputSchema).parse(await created.json());
         if (!result.ok) throw new Error('Task fixture failed');
         taskId = result.data.task.id;
+        if (name.startsWith('taskRelation')) {
+          const other = await app.request(API_ROUTES.tasksCreate.path, { method: 'POST', headers, body: JSON.stringify({ title: 'Other task' }) });
+          const parsed = envelopeSchema(taskCreateOutputSchema).parse(await other.json());
+          if (!parsed.ok) throw new Error('Relation target fixture failed');
+          relatedTaskId = parsed.data.task.id;
+          if (name === 'taskRelationDelete') {
+            const linked = await app.request(API_ROUTES.taskRelationCreate.path.replace(':id', taskId), { method: 'POST', headers, body: JSON.stringify({ kind: 'blocks', taskId: relatedTaskId }) });
+            const edge = envelopeSchema(taskRelationWriteResultSchema).parse(await linked.json());
+            if (!edge.ok) throw new Error('Relation fixture failed');
+            relationId = edge.data.relation.id;
+          }
+        }
         if (name === 'taskReopen') {
           const completed = await app.request(API_ROUTES.taskComplete.path.replace(':id', taskId), { method: 'POST', headers, body: '{}' });
           expect(completed.status).toBe(200);
@@ -134,6 +146,8 @@ describe('v1 shared write pipeline with real Postgres', () => {
         sectionDelete: { input: {}, action: 'section.delete', table: 'sections', added: -1 },
         sectionArchive: { input: {}, action: 'section.archive', table: 'sections', added: 0 },
         tasksCreate: { input: { title: 'Registry replay' }, action: 'task.create', table: 'tasks', added: 1 },
+        taskRelationCreate: { input: { kind: 'blocks', taskId: relatedTaskId }, action: 'task_relation.create', table: 'task_relations', added: 1 },
+        taskRelationDelete: { input: {}, action: 'task_relation.delete', table: 'task_relations', added: -1 },
         taskDelete: { input: {}, action: 'task.delete', table: 'tasks', added: 0 },
         taskRestore: { input: {}, action: 'task.restore', table: 'tasks', added: 0 },
         tasksBulk: { input: { ops: [{ clientItemId: 'one', op: 'create', input: { title: 'Bulk replay' } }] }, action: 'task.create', table: 'tasks', added: 1 },
@@ -153,7 +167,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
       const fixture = fixtures[name];
       if (!fixture) throw new Error('Add a registry write fixture for ' + name);
       const key = randomUUID();
-      const send = (suffix = '') => app.request(route.path.replace(':id', eventId || taskId || epicId || (name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId)) + suffix, { method: route.method, headers: { ...headers, ...(taskId ? { 'If-Match': `"${taskVersion}"` } : {}), 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(fixture.input) });
+      const send = (suffix = '') => app.request(route.path.replace(':id', eventId || taskId || epicId || (name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId)).replace(':relationId', relationId) + suffix, { method: route.method, headers: { ...headers, ...(taskId && !name.startsWith('taskRelation') ? { 'If-Match': `"${taskVersion}"` } : {}), 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(fixture.input) });
       const before = await counts(fixture.table);
       const preview = await send('?dryRun=true');
       expect(preview.status).toBe(200);
@@ -161,7 +175,8 @@ describe('v1 shared write pipeline with real Postgres', () => {
       expect(await counts(fixture.table)).toEqual(before);
       const first = await send();
       expect(first.status).toBe(200);
-      if (!['workspaceUpdate', 'tasksBulk', 'auditRevert'].includes(name)) expect(first.headers.get('etag')).toMatch(/^"[1-9][0-9]*"$/);
+      if (['workspaceUpdate', 'tasksBulk', 'auditRevert', 'taskRelationCreate', 'taskRelationDelete'].includes(name)) expect(first.headers.get('etag')).toBeNull();
+      else expect(first.headers.get('etag')).toMatch(/^"[1-9][0-9]*"$/);
       const body = await first.text();
       const firstCount = await counts(fixture.table);
       const baseline = z.object({ resources: z.number(), audit: z.number(), receipts: z.number() }).parse(before[0]);

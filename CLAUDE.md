@@ -65,7 +65,7 @@ rejected.)
 - `pnpm run e2e` = the **browser** gate: Playwright drives a real Chromium over
   the real stack (isolated `taskoid_e2e` DB, `localhost` registered as a
   single-tenant custom domain, `entry.node.ts` serving the built bundle) across
-  <!--count:e2e-specs-->9<!--/count--> spec files (<!--count:e2e-tests-->20<!--/count--> tests): `app.spec.ts` (login → seeded todos → add-todo →
+  <!--count:e2e-specs-->10<!--/count--> spec files (<!--count:e2e-tests-->21<!--/count--> tests): `app.spec.ts` (login → seeded todos → add-todo →
   failed-login → cache headers → liveness/readiness → anonymous redirect to
   login), `board.spec.ts` (the personal board: add,
   reorder, persist across reload, move across columns, undo) and

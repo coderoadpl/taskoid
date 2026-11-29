@@ -1,9 +1,9 @@
 import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
 import { useState, type ReactNode } from 'react';
-import { Alert, Button, Stack, Typography } from '@mui/material';
+import { Alert, Button, IconButton, Stack, Typography } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ListTodo } from 'lucide-react';
+import { Link2, ListTodo } from 'lucide-react';
 import type { z } from 'zod';
 
 import type { epicWireSchema, taskListItemSchema } from '@taskoid/contract';
@@ -16,11 +16,12 @@ import { EpicChip } from '../../components/ui/EpicChip.js';
 import { EpicMenu } from '../../components/ui/EpicMenu.js';
 import { InlineAdd } from '../../components/ui/InlineAdd.js';
 import { Section, SectionHeader } from '../../components/ui/SectionHeader.js';
-import { DeadlineMeta, DueMeta, TaskMeta } from '../../components/ui/TaskMeta.js';
+import { DeadlineMeta, DueMeta, TaskBlockingMeta, TaskMeta } from '../../components/ui/TaskMeta.js';
 import type { TaskState } from '../../components/ui/TaskCheckbox.js';
 import { TaskList, TaskRow } from '../../components/ui/TaskRow.js';
 import { LoadingLine } from '../../components/ui/LoadingLine.js';
 import { isOpenEpic } from '../../lib/epic.js';
+import { TaskRelationsDialog } from './TaskRelationsDialog.js';
 import type { TasksView } from './tasks-search.js';
 import { useMinuteClock } from '../../components/ui/useMinuteClock.js';
 
@@ -49,12 +50,14 @@ const taskMeta = ({ task, now, epic, renderEpic }: Pick<TaskViewProps, 'task' | 
   const open = stateOf(task) === 'open';
   const due = open && task.due !== null;
   const deadline = open && task.deadline !== null;
-  if (!due && !deadline && epic === undefined) return null;
+  const blockerRef = task.openBlockerRef ?? null;
+  if (!due && !deadline && epic === undefined && !task.blocked && blockerRef === null) return null;
   return (
     <TaskMeta>
       {due && task.due !== null ? <DueMeta due={task.due} now={now} /> : null}
       {deadline && task.deadline !== null ? <DeadlineMeta deadline={task.deadline} now={now} /> : null}
       {epic === undefined ? null : renderEpic(epic)}
+      <TaskBlockingMeta blockerRef={blockerRef} manual={task.blocked} reason={task.blockedReason} />
     </TaskMeta>
   );
 };
@@ -74,6 +77,7 @@ const TaskItemRow = ({ task, actions: rowActions, onToggle, ...meta }: TaskViewP
 const TaskCard = ({ task, actions: cardActions, onToggle, ...meta }: TaskViewProps) => (
   <BoardCard
     title={task.title}
+    blocked={task.blocked || (task.openBlockerCount ?? 0) > 0}
     priority={task.priority}
     state={stateOf(task)}
     taskRef={task.ref}
@@ -104,6 +108,7 @@ export const TasksPage = ({
 }: TasksPageProps) => {
   const { t, f } = useI18n();
   const queryClient = useQueryClient();
+  const [relationsTask, setRelationsTask] = useState<Pick<TaskItem, 'id' | 'ref' | 'title'> | null>(null);
   const [cursors, setCursors] = useState<readonly string[]>([]);
   const tasks = useQuery(actions.tasks(cursors.at(-1), { projectId, epicId }));
   const projects = useQuery({ ...actions.projects, enabled: projectId !== undefined });
@@ -141,15 +146,18 @@ export const TasksPage = ({
       epic: linked,
       renderEpic,
       onToggle: task.statusCategory === 'cancelled' ? undefined : (completed) => (completed ? complete : reopen).mutate({ taskId: task.id }),
-      actions: task.parentId === null || task.parentId === undefined ? (
-        <EpicMenu
+      actions: <>
+        <IconButton size="small" aria-label={f.relationsFor(task.title)} aria-haspopup="dialog" onClick={() => setRelationsTask(task)}>
+          <Link2 size={16} strokeWidth={1.8} aria-hidden />
+        </IconButton>
+        {task.parentId ? null : <EpicMenu
           label={f.setEpicFor(task.title)}
           options={options}
           value={current}
           disabled={setEpic.isPending}
           onPick={(next) => setEpic.mutate({ taskId: task.id, epicId: next })}
-        />
-      ) : null,
+        />}
+      </>,
     };
   };
 
@@ -190,6 +198,7 @@ export const TasksPage = ({
       {writeError ? <Alert>{t(errorMessage(writeError))}</Alert> : null}
       {tasks.data && items.length === 0 ? <EmptyState icon={ListTodo}>{t('noTasks')}</EmptyState> : null}
       {items.length === 0 ? null : content}
+      {relationsTask ? <TaskRelationsDialog key={relationsTask.id} task={relationsTask} onClose={() => setRelationsTask(null)} /> : null}
       {view === 'board' || addBlocked ? null : (
         <InlineAdd
           actionLabel={t('addTask')}

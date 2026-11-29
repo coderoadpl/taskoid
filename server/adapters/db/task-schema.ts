@@ -51,6 +51,7 @@ export const tasks = pgTable(
     index('tasks_live_epic_idx').on(table.tenantId, table.epicId).where(sql`${table.deletedAt} IS NULL`),
     index('tasks_tenantId_createdAt_id_idx').on(table.tenantId, table.createdAt, table.id),
     foreignKey({ name: 'tasks_project_workspace_fk', columns: [table.tenantId, table.projectId], foreignColumns: [projects.tenantId, projects.id] }),
+    unique('tasks_workspace_id_id_key').on(table.workspaceId, table.id),
     uniqueIndex('tasks_live_ref_uidx').on(table.tenantId, table.ref).where(sql`${table.deletedAt} IS NULL`),
     uniqueIndex('tasks_live_rank_uidx').on(table.projectId, table.rank).where(sql`${table.deletedAt} IS NULL`),
     check('tasks_fields_check', sql`length(${table.title}) BETWEEN 1 AND 500 AND octet_length(${table.description})<=32768 AND ${table.priority} BETWEEN 1 AND 4 AND jsonb_array_length(${table.labelIds})<=100 AND (${table.durationMinutes} IS NULL OR ${table.durationMinutes} BETWEEN 1 AND 100000) AND ${table.version}>0 AND ${table.rank} ~ '^[0-9A-Za-z]*[1-9A-Za-z]$'`),

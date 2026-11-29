@@ -561,6 +561,7 @@ describe('buildApp routes', () => {
     deps.catalog.apply = async (plan) => { for (const row of plan.rows) if (row.kind === 'task') rows.push(row.value); return { ok: true, value: { response: plan.response, replayed: false } }; };
     const pages: PageRequest[] = [];
     deps.tasks = {
+      relations: async () => [],
       find: async () => null,
       listPageByTenant: async (tenantId, page) => {
         pages.push(page);
@@ -581,7 +582,7 @@ describe('buildApp routes', () => {
     } } });
     const listed = await app.request(API_PATHS.tasks, { headers: { [TENANT_HEADER]: 'acme' } });
     expect(listed.status).toBe(200);
-    expect(await listed.json()).toEqual({ ok: true, data: { items: rows.map(taskListItem), nextCursor: null } });
+    expect(await listed.json()).toEqual({ ok: true, data: { items: rows.map((task) => ({ ...taskListItem(task), openBlockerCount: 0, openBlockerRef: null })), nextCursor: null } });
     expect(listed.headers.get('cache-control')).toBe('no-store');
     expect(pages).toEqual([{ after: null, limit: PAGE_LIMIT_DEFAULT }]);
   });
@@ -591,6 +592,7 @@ describe('buildApp routes', () => {
     const key = { createdAt: '2026-07-15T00:00:00.000Z', id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01' };
     const pages: PageRequest[] = [];
     deps.tasks = {
+      relations: async () => [],
       find: async () => null,
       listPageByTenant: async (_tenantId, page) => {
         pages.push(page);

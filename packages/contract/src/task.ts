@@ -22,7 +22,10 @@ export const taskWireSchema = taskSchema.omit({ deletedAt: true, deletionId: tru
   id: taskIdSchema, workspaceId: z.string().regex(/^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/), projectId: projectIdSchema, statusId: statusIdSchema,
   parentId: taskIdSchema.nullable().default(null).optional(), sectionId: sectionIdSchema.nullable(), epicId: epicIdSchema.nullable().default(null).optional(), labelIds: z.array(labelIdSchema), assigneeActorId: actorIdSchema.nullable(), createdByActorId: actorIdSchema, updatedByActorId: actorIdSchema,
 });
-export const taskListItemSchema = taskWireSchema.omit({ description: true });
+export const taskListItemSchema = taskWireSchema.omit({ description: true }).extend({
+  openBlockerCount: z.number().int().nonnegative().optional(),
+  openBlockerRef: z.string().nullable().optional(),
+});
 export const taskToWire = (task: Task) => taskWireSchema.parse({ ...task,
   id: encodePublicId('tsk', task.id), parentId: task.parentId === null ? null : encodePublicId('tsk', task.parentId), workspaceId: encodePublicId('wsp', task.workspaceId), projectId: encodePublicId('prj', task.projectId), statusId: encodePublicId('sts', task.statusId),
   sectionId: task.sectionId === null ? null : encodePublicId('sec', task.sectionId), labelIds: task.labelIds.map((id) => encodePublicId('lbl', id)),

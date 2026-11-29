@@ -1,0 +1,25 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "link",
+    "WEB-1",
+    "--relates-to",
+    "WEB-2"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "relation": {
+        "id": "<rel#2>",
+        "workspaceId": "<wsp#1>",
+        "kind": "relates_to",
+        "fromTaskId": "<tsk#1>",
+        "toTaskId": "<tsk#3>",
+        "createdByActorId": "<act#1>",
+        "createdAt": "<timestamp>"
+      }
+    }
+  }
+}

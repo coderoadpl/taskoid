@@ -1,0 +1,22 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "link",
+    "WEB-1",
+    "--blocks",
+    "WEB-1"
+  ],
+  "exitCode": 2,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#validation",
+    "title": "validation",
+    "status": 400,
+    "detail": "A task cannot be related to itself",
+    "instance": "/api/v1/tasks/WEB-1/relations",
+    "ok": false,
+    "code": "validation",
+    "requestId": "<request-id>",
+    "retryable": false
+  }
+}

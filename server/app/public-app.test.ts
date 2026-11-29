@@ -44,7 +44,7 @@ const depsWith = (findBySlug: AppDeps['tenants']['findBySlug']): AppDeps => ({
   maintenance: { purgeTrash: async () => ({ tasks: 0, projects: 0, labels: 0, epics: 0 }), purgeIdempotencyRecords: async () => {} },
   jobs: { enqueue: async () => {}, schedule: async () => {} },
   worker: { start: async () => {} },
-  tasks: { find: async () => null, listPageByTenant: async () => ({ items: [], next: null }) },
+  tasks: { relations: async () => [], find: async () => null, listPageByTenant: async () => ({ items: [], next: null }) },
   epics: { list: async () => [], find: async () => null, progress: async () => [] },
   todos: { listByTenant: async () => [], create: async () => {} },
   cards: { listByTenant: async () => [], create: async () => {}, updatePositions: async () => {} },

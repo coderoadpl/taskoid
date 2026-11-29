@@ -1,0 +1,25 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "link",
+    "WEB-2",
+    "--blocks",
+    "WEB-1"
+  ],
+  "exitCode": 6,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#conflict",
+    "title": "conflict",
+    "status": 409,
+    "detail": "The blockers would form a cycle",
+    "instance": "/api/v1/tasks/WEB-2/relations",
+    "ok": false,
+    "code": "conflict",
+    "requestId": "<request-id>",
+    "retryable": false,
+    "details": {
+      "reason": "relation_cycle"
+    }
+  }
+}

@@ -12,6 +12,7 @@ import { labelWireSchema, labelWriteOutputSchema } from './label.js';
 import { trashPageSchema, trashQuerySchema } from './trash.js';
 import { epicCloseInputSchema, epicCreateInputSchema, epicListQuerySchema, epicsListOutputSchema, epicUpdateInputSchema, epicWireSchema, epicWriteOutputSchema } from './epic.js';
 import { taskBulkInputSchema, taskBulkWriteOutputSchema } from './bulk.js';
+import { taskRelationCreateInputSchema, taskRelationsOutputSchema, taskRelationWriteOutputSchema } from './task-relation.js';
 import { auditRevertWriteOutputSchema } from './revert.js';
 import { newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
 
@@ -143,7 +144,7 @@ export const taskCreateOutputSchema = z.object({
   task: taskWireSchema,
 });
 
-export const taskGetOutputSchema = taskCreateOutputSchema.extend({ labels: z.array(labelWireSchema) });
+export const taskGetOutputSchema = taskRelationsOutputSchema.extend({ labels: z.array(labelWireSchema), task: taskWireSchema.extend({ openBlockerCount: z.number().int().nonnegative(), openBlockerRef: z.string().nullable() }) });
 
 export const taskWriteOutputSchema = z.union([taskCreateOutputSchema, dryRunSchema(taskCreateOutputSchema)]);
 
@@ -322,7 +323,7 @@ export const API_ITEM_INTENTS = Object.freeze([
   'complete', 'reopen', 'cancel', 'restore', 'archive', 'unarchive',
   'decide', 'apply', 'revert', 'test', 'rotate', 'revoke', 'route', 'events',
   'start', 'close',
-  'comments', 'attachments', 'statuses', 'sections', 'reminders',
+  'comments', 'attachments', 'statuses', 'sections', 'reminders', 'relations',
   'skip', 'pause', 'resume', 'stop',
 ] as const);
 
@@ -392,6 +393,9 @@ export const API_ROUTES = {
   tasksBulk: { method: 'POST', path: '/api/v1/tasks/bulk', contract: { input: taskBulkInputSchema, output: taskBulkWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'precondition_failed', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   trash: { method: 'GET', path: '/api/v1/trash', contract: { output: trashPageSchema, query: trashQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'] } },
   auditRevert: { method: 'POST', path: '/api/v1/audit/:id/revert', contract: { input: emptyProjectInputSchema, output: auditRevertWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  taskRelations: { method: 'GET', path: '/api/v1/tasks/:id/relations', contract: { output: taskRelationsOutputSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'payload_too_large', 'internal'] } },
+  taskRelationCreate: { method: 'POST', path: '/api/v1/tasks/:id/relations', contract: { input: taskRelationCreateInputSchema, output: taskRelationWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  taskRelationDelete: { method: 'DELETE', path: '/api/v1/tasks/:id/relations/:relationId', contract: { output: taskRelationWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   taskGet: { method: 'GET', path: '/api/v1/tasks/:id', contract: { output: taskGetOutputSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   labels: { method: 'GET', path: '/api/v1/labels', contract: { output: labelsListOutputSchema, query: pageQueryInputSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   labelGet: { method: 'GET', path: '/api/v1/labels/:id', contract: { output: labelWireSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
@@ -487,6 +491,9 @@ export const API_PATHS = {
   taskCancel: API_ROUTES.taskCancel.path,
   taskReopen: API_ROUTES.taskReopen.path,
   taskGet: API_ROUTES.taskGet.path,
+  taskRelations: API_ROUTES.taskRelations.path,
+  taskRelationCreate: API_ROUTES.taskRelationCreate.path,
+  taskRelationDelete: API_ROUTES.taskRelationDelete.path,
   labels: API_ROUTES.labels.path,
   labelGet: API_ROUTES.labelGet.path,
   labelCreate: API_ROUTES.labelCreate.path,

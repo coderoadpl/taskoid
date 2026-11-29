@@ -4,9 +4,10 @@ import {
   appError, decodePublicId, err, generateKeyBetween, newTaskSchema, ok, taskSchema, validation, validationDetails,
   type AppError, type Result, type Task,
 } from '@taskoid/domain';
-import { labelToWire, encodeCursor, pageQuerySchema, taskCreateInputSchema, taskIdInputSchema, taskListItem, tasksFilterSchema, taskToWire } from '@taskoid/contract';
+import { labelToWire, encodeCursor, pageQuerySchema, taskCreateInputSchema, taskListItem, tasksFilterSchema, taskToWire } from '@taskoid/contract';
 import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
 import { authorizeTenant } from '../authorize.js';
+import { readTaskWithRelations, summarizeBlockers, taskBlockers } from './task-relations.js';
 import type { Ctx } from '../context.js';
 import type { TaskRepository } from '../ports.js';
 import { isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
@@ -15,25 +16,28 @@ interface TaskDeps extends CatalogDeps { tasks: TaskRepository }
 export const listTasks = async (ctx: Ctx, input: unknown, deps: TaskDeps) => {
   const scope = authorizeTenant(ctx, 'task:read');
   if (!scope.ok) return scope;
+  if (ctx.identity.scopes?.includes('tasks:read') === false) return err(appError('forbidden', 'The token cannot read tasks'));
+  const projectAccess = ctx.identity.projectAccess;
   const query = tasksFilterSchema.safeParse(input);
   const page = pageQuerySchema.safeParse(input);
   if (!query.success || !page.success) return err(validation('Invalid task query'));
   const result = await deps.tasks.listPageByTenant(scope.value, { ...page.data,
+    ...(projectAccess?.mode === 'listed' ? { allowedProjectIds: projectAccess.projectIds } : {}),
     projectId: query.data.projectId ? decodePublicId('prj', query.data.projectId) ?? undefined : undefined,
     epicId: query.data.epicId ? decodePublicId('epc', query.data.epicId) ?? undefined : undefined,
     statusId: query.data.statusId ? decodePublicId('sts', query.data.statusId) ?? undefined : undefined,
     labelId: query.data.labelId ? decodePublicId('lbl', query.data.labelId) ?? undefined : undefined,
   });
-  return ok({ items: result.items.map(taskListItem), nextCursor: result.next === null ? null : encodeCursor(result.next) });
+  const blockers = await taskBlockers(ctx, scope.value, result.items.map((task) => task.id), deps.tasks);
+  return ok({ items: result.items.map((task) => ({ ...taskListItem(task), ...(blockers.get(task.id) ?? { openBlockerCount: 0, openBlockerRef: null }) })), nextCursor: result.next === null ? null : encodeCursor(result.next) });
 };
 export const getTask = async (ctx: Ctx, idOrRef: string, deps: TaskDeps) => {
   const scope = authorizeTenant(ctx, 'task:read');
   if (!scope.ok) return scope;
-  const id = taskIdInputSchema.safeParse(idOrRef);
-  if (!id.success && !/^[a-zA-Z]{2,6}-[1-9][0-9]*$/.test(idOrRef)) return err(validation('Invalid task id or ref'));
-  const found = await deps.tasks.find(scope.value, id.success ? { id: id.data } : { ref: idOrRef.toUpperCase() });
-  if (!found) return err(appError('not_found', 'Task not found'));
-  return ok({ task: taskToWire(found.task), labels: found.labels.map(labelToWire) });
+  const found = await readTaskWithRelations(scope.value, ctx, idOrRef, deps.tasks);
+  if (!found.ok) return found;
+  const { task, labels, relations } = found.value;
+  return ok({ task: { ...taskToWire(task), ...summarizeBlockers(relations) }, labels: labels.map(labelToWire), relations });
 };
 export const matchExternalRefs = (snapshot: CatalogSnapshot, refs: readonly { source: string; id: string }[]): Result<Task | null, AppError> => {
   const named = (ref: { source: string; id: string }) => refs.some((r) => r.source === ref.source && r.id === ref.id);

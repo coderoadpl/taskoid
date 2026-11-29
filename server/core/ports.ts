@@ -1,4 +1,4 @@
-import type { Actor, Epic, EpicProgressBucket, EpicState, Label, Inbox, Status, Workspace, WorkspaceUpdate, BoardId, Card, Member, Membership, Page, PageRequest, StaffMember, StaffRole, Tenant, TenantDomain, Task, Todo } from '@taskoid/domain';
+import type { Actor, Epic, EpicProgressBucket, EpicState, Label, Inbox, Status, Workspace, WorkspaceUpdate, BoardId, Card, Member, Membership, Page, PageRequest, StaffMember, StaffRole, Tenant, TenantDomain, Task, TaskRelation, RelationTask, Todo } from '@taskoid/domain';
 
 /**
  * Ports: interfaces the core depends on, implemented in `adapters/`.
@@ -48,8 +48,9 @@ export interface MaintenancePort {
 }
 
 export interface TaskRepository {
+  relations(tenantId: string, taskIds: readonly string[], blockersOnly?: boolean): Promise<{ taskId: string; relation: TaskRelation; other: RelationTask }[]>;
   find(tenantId: string, key: { id: string } | { ref: string }): Promise<{ task: Task; labels: Label[] } | null>;
-  listPageByTenant(tenantId: string, page: PageRequest & { projectId?: string | undefined; statusId?: string | undefined; labelId?: string | undefined; epicId?: string | undefined }): Promise<Page<Task>>;
+  listPageByTenant(tenantId: string, page: PageRequest & { projectId?: string | undefined; statusId?: string | undefined; labelId?: string | undefined; epicId?: string | undefined; allowedProjectIds?: readonly string[] }): Promise<Page<Task>>;
 }
 
 export interface EpicRepository {

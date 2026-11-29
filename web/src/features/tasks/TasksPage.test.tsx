@@ -396,3 +396,51 @@ describe('TasksPage', () => {
     });
   });
 });
+
+it('shows both block signals and keeps the relation editor usable after a cycle error', async () => {
+  const target = { ...makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', 'Ship the release'), blocked: true, blockedReason: 'Release window', openBlockerRef: 'REL-17', openBlockerCount: 1 };
+  const blocker = { ...makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a02', 'Release notes'), ref: 'REL-17' };
+  const relation = { id: 'rel_01j0000000e008000000000000', kind: 'blocks', fromTaskId: blocker.id, toTaskId: target.id, workspaceId: target.workspaceId, createdByActorId: target.createdByActorId, createdAt: target.createdAt };
+  const view = { id: relation.id, kind: 'blocked_by', direction: 'incoming', task: { id: blocker.id, title: blocker.title, ref: blocker.ref, statusCategory: 'started' } };
+  let linked = true;
+  let cycle = false;
+  server.use(
+    http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [{ ...target, openBlockerRef: linked ? blocker.ref : null, openBlockerCount: linked ? 1 : 0 }], nextCursor: null } })),
+    http.get('/api/v1/tasks/:id', () => HttpResponse.json({ ok: true, data: { task: { ...blocker, openBlockerRef: null, openBlockerCount: 0 }, labels: [], relations: [] } })),
+    http.get('/api/v1/tasks/:id/relations', () => HttpResponse.json({ ok: true, data: { relations: linked ? [view] : [] } })),
+    http.delete('/api/v1/tasks/:id/relations/:relationId', () => {
+      linked = false;
+      return HttpResponse.json({ ok: true, data: { relation } });
+    }),
+    http.post('/api/v1/tasks/:id/relations', async ({ request }) => {
+      expect(await request.json()).toEqual({ kind: 'blocked_by', taskId: blocker.id });
+      if (cycle) return HttpResponse.json(toProblem({ code: 'conflict', message: 'Cycle', details: { reason: 'relation_cycle' } }, { instance: '/api/test', requestId: 'test' }), { status: 409, headers: { 'content-type': 'application/problem+json' } });
+      linked = true;
+      return HttpResponse.json({ ok: true, data: { relation } });
+    }),
+  );
+  renderWithProviders(<TasksPage view="board" />);
+  expect(await screen.findByText(`Blocked by ${blocker.ref}`)).toBeVisible();
+  expect(screen.getByText(/Release window/)).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: `Relations for ${target.title}` }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Task relations' }));
+  expect(await dialog.findByText(`${blocker.ref} · ${blocker.title}`)).toBeVisible();
+  expect(dialog.getByText('Blocked by · In progress')).toBeVisible();
+  await userEvent.click(dialog.getByRole('button', { name: `Remove relation to ${blocker.ref}: Blocked by` }));
+  expect(await dialog.findByText('No relations yet')).toBeVisible();
+  const choice = dialog.getByRole('combobox', { name: 'Relation type' });
+  await userEvent.click(choice);
+  await userEvent.click(screen.getByRole('option', { name: 'Blocked by' }));
+  const ref = dialog.getByRole('textbox', { name: 'Task reference' });
+  await userEvent.type(ref, blocker.ref);
+  cycle = true;
+  await userEvent.click(dialog.getByRole('button', { name: 'Add relation' }));
+  expect(await dialog.findByText('These tasks would block each other in a cycle.')).toBeVisible();
+  expect(ref).toHaveValue(blocker.ref);
+  cycle = false;
+  await userEvent.click(dialog.getByRole('button', { name: 'Add relation' }));
+  expect(await dialog.findByText(`${blocker.ref} · ${blocker.title}`)).toBeVisible();
+  expect(ref).toHaveValue('');
+  await userEvent.click(dialog.getByRole('button', { name: 'Close' }));
+  expect(screen.getByText(`Blocked by ${blocker.ref}`)).toBeVisible();
+});
