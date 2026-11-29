@@ -79,7 +79,6 @@ export const TaskCard = ({ task, actions: cardActions, onToggle, ...meta }: Task
   );
 };
 
-/** Row wiring every task list shares: complete/reopen, the epic menu and the relations dialog. */
 export const useTaskRows = (now: Date, renderEpic: (epic: EpicSummary) => ReactNode = defaultRenderEpic) => {
   const { f } = useI18n();
   const queryClient = useQueryClient();

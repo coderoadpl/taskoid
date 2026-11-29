@@ -117,7 +117,6 @@ export interface TasksPageFilter {
   epicId?: string | undefined;
 }
 
-/** Local days (`YYYY-MM-DD`) a day view asks `GET /tasks` for; `open: 'true'` drops completed and cancelled tasks. */
 export interface TaskDayFilter {
   dueFrom?: string | undefined;
   dueTo?: string | undefined;
@@ -270,7 +269,6 @@ export const tasksQuery = (api: ApiClient, cursor?: string, filter: TasksPageFil
     }, signal),
   });
 
-/** Every task of a day view, all pages: Today and Upcoming group them by local day client-side. */
 export const tasksByDayQuery = (api: ApiClient, filter: TaskDayFilter) =>
   defineQuery({
     queryKey: tasksScopes.days(filter),

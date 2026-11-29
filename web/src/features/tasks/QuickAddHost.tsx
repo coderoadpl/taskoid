@@ -21,7 +21,6 @@ interface QuickAddHostProps {
   children: ReactNode;
 }
 
-/** Owns the `q` shortcut and the shell-level surface: a dialog at 900 px and up, a bottom sheet below. */
 export const QuickAddHost = ({ defaults, children }: QuickAddHostProps) => {
   const { t } = useI18n();
   const isDesktop = useMediaQuery(useTheme().breakpoints.up('md'), { noSsr: true });
