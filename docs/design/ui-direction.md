@@ -664,11 +664,16 @@ sidebar entry and `q` where no list editor is on screen, and in the bottom sheet
 behind the FAB under 900 px. The browser runs the domain parser for instant
 highlighting; the server preview (`POST /tasks/quick`, `mode: preview`) is the
 truth for chips and blockers, and the footer picker sends the list's project,
-section and epic as the request's default destination. What waits: the
+section and epic as the request's default destination; Today's editor (and the
+dialog or sheet opened from Today) adds "today" to the request only when the
+text names no date of its own. What waits: the
 description line (the quick-add API takes text only), the Epic and `⋯` pickers
 (US-027 inspector), ⌘Enter opening the detail (US-027), dragging a task onto an
-Upcoming day (US-026 drag) and Upcoming's unscheduled-with-deadline column. The
-Inbox is a fixed sidebar entry, so the Projects group no longer lists it; the
+Upcoming day (US-026 drag), Upcoming's unscheduled-with-deadline column, and
+Today's human scope, manual day order and planned-minutes total against capacity
+(PRD §7.2; US-058, FR-37 "Today (with capacity)"): the web has no actor
+directory to tell an agent assignee apart yet, so Today lists every open task
+due today, overdue or with a deadline today. The Inbox is a fixed sidebar entry, so the Projects group no longer lists it; the
 fixed entries render as Add task, Inbox, Today, Upcoming, Epics, then the
 pre-M2 Tasks, Ledger, Board, Team board and Members.
 
