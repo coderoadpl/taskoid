@@ -398,6 +398,18 @@ describe('TasksPage', () => {
   });
 });
 
+it.each(['list', 'board'] as const)('hides both blocking indicators on closed tasks in the %s view', async (view) => {
+  const cancelled = { ...makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', 'Cancelled release'), statusCategory: 'cancelled', openBlockerRef: 'REL-17', openBlockerCount: 1 };
+  const completed = { ...makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a02', 'Finished release'), statusCategory: 'completed', blocked: true, blockedReason: 'Release window', openBlockerRef: 'REL-17', openBlockerCount: 1 };
+  server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [cancelled, completed], nextCursor: null } })));
+  renderWithProviders(<TasksPage view={view} />);
+  await screen.findByText(cancelled.title);
+  expect(screen.getByText(completed.title)).toBeVisible();
+  expect(screen.queryByText('Blocked by REL-17')).not.toBeInTheDocument();
+  expect(screen.queryByText('Blocked: Release window')).not.toBeInTheDocument();
+  for (const cardOrRow of screen.getAllByRole('listitem')) expect(cardOrRow).not.toHaveAttribute('data-blocked');
+});
+
 it('renders the manual lock reason as task metadata in Polish', async () => {
   const task = { ...makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', 'Publikacja'), blocked: true, blockedReason: 'Czekamy na zgodę' };
   server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [task], nextCursor: null } })));

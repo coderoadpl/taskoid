@@ -50,14 +50,15 @@ const taskMeta = ({ task, now, epic, renderEpic }: Pick<TaskViewProps, 'task' | 
   const open = stateOf(task) === 'open';
   const due = open && task.due !== null;
   const deadline = open && task.deadline !== null;
-  const blockerRef = task.openBlockerRef ?? null;
-  if (!due && !deadline && epic === undefined && !task.blocked && blockerRef === null) return null;
+  const blockerRef = open ? task.openBlockerRef ?? null : null;
+  const manualBlock = open && task.blocked;
+  if (!due && !deadline && epic === undefined && !manualBlock && blockerRef === null) return null;
   return (
     <TaskMeta>
       {due && task.due !== null ? <DueMeta due={task.due} now={now} /> : null}
       {deadline && task.deadline !== null ? <DeadlineMeta deadline={task.deadline} now={now} /> : null}
       {epic === undefined ? null : renderEpic(epic)}
-      <TaskBlockingMeta blockerRef={blockerRef} manual={task.blocked} reason={task.blockedReason} />
+      <TaskBlockingMeta blockerRef={blockerRef} manual={manualBlock} reason={task.blockedReason} />
     </TaskMeta>
   );
 };
@@ -74,18 +75,21 @@ const TaskItemRow = ({ task, actions: rowActions, onToggle, ...meta }: TaskViewP
   />
 );
 
-const TaskCard = ({ task, actions: cardActions, onToggle, ...meta }: TaskViewProps) => (
-  <BoardCard
-    title={task.title}
-    blocked={task.blocked || (task.openBlockerCount ?? 0) > 0}
-    priority={task.priority}
-    state={stateOf(task)}
-    taskRef={task.ref}
-    meta={taskMeta({ task, ...meta })}
-    actions={cardActions}
-    {...(onToggle === undefined ? {} : { onToggle })}
-  />
-);
+const TaskCard = ({ task, actions: cardActions, onToggle, ...meta }: TaskViewProps) => {
+  const state = stateOf(task);
+  return (
+    <BoardCard
+      title={task.title}
+      blocked={state === 'open' && (task.blocked || (task.openBlockerCount ?? 0) > 0)}
+      priority={task.priority}
+      state={state}
+      taskRef={task.ref}
+      meta={taskMeta({ task, ...meta })}
+      actions={cardActions}
+      {...(onToggle === undefined ? {} : { onToggle })}
+    />
+  );
+};
 
 interface TasksPageProps {
   projectId?: string | undefined;
