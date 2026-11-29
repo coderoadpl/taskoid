@@ -82,7 +82,7 @@ const numericDate = (words: readonly Word[], index: number, run: number, ctx: Da
   if (!dotted) return null;
   const year = dotted[3] === undefined ? undefined : Number(dotted[3]);
   if (year === undefined) {
-    if (isMeasure(wordAt(words, index + 1, run)?.fold ?? '')) return null;
+    if (!prefixed && isMeasure(wordAt(words, index + 1, run)?.fold ?? '')) return null;
     if (!prefixed && (dotted[2] ?? '').length < 2 && matchTime(words, index + 1, run) === null) return null;
   }
   return explicitOrUpcoming(ctx, Number(dotted[2]), Number(dotted[1]), year);

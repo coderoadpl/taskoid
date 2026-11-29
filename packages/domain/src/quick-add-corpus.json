@@ -1738,6 +1738,17 @@
      "date": "2026-12-12"
     }
    }
+  },
+  {
+   "text": "due:1.05 Can we ship the release?",
+   "locale": "en",
+   "expect": {
+    "title": "Can we ship the release?",
+    "due": {
+     "kind": "date",
+     "date": "2027-05-01"
+    }
+   }
   }
  ]
 }
