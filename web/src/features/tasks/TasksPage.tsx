@@ -18,7 +18,6 @@ import { defaultRenderEpic, TaskCard, TaskItemRow, useTaskRows, type EpicSummary
 import type { TasksView } from './tasks-search.js';
 import { useMinuteClock } from '../../components/ui/useMinuteClock.js';
 
-export type { EpicSummary } from './task-rows.js';
 
 const SECTIONS = ['started', 'unstarted', 'backlog', 'completed', 'cancelled'] as const;
 const BOARD_COLUMNS = ['backlog', 'unstarted', 'started', 'completed', 'cancelled'] as const;

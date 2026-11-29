@@ -5,9 +5,9 @@ import { ChevronDown, Plus, X, type LucideIcon } from 'lucide-react';
 import { tk } from '../../theme/taskoid-theme.js';
 import { hueOf, toPriority } from '../../theme/taskoid-tokens.js';
 
-export type TokenTone = 'time' | 'name' | 'priority' | 'warn';
+type TokenTone = 'time' | 'name' | 'priority' | 'warn';
 
-export interface EditorSegment {
+interface EditorSegment {
   start: number;
   text: string;
   tone: TokenTone | null;

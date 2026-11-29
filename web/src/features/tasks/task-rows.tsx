@@ -20,7 +20,7 @@ import { TaskRelationsDialog } from './TaskRelationsDialog.js';
 export type TaskItem = z.output<typeof taskListItemSchema>;
 export type EpicSummary = Pick<z.output<typeof epicWireSchema>, 'id' | 'ref' | 'name' | 'color' | 'state'>;
 
-export const stateOf = (task: TaskItem): TaskState =>
+const stateOf = (task: TaskItem): TaskState =>
   task.statusCategory === 'completed' || task.statusCategory === 'cancelled' ? task.statusCategory : 'open';
 
 export const defaultRenderEpic = (epic: EpicSummary) => <EpicChip epic={epic} />;

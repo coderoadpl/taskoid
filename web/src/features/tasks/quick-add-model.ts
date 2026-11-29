@@ -3,9 +3,9 @@ import { z } from 'zod';
 import type { QuickAddOutput, QuickAddPreview } from '@taskoid/contract';
 import { parseQuickAdd, quickAddBlockerCodeSchema, type QuickAddParse, type QuickAddToken } from '@taskoid/domain';
 
-export type TokenTone = 'time' | 'name' | 'priority' | 'warn';
+type TokenTone = 'time' | 'name' | 'priority' | 'warn';
 
-export interface Segment {
+interface Segment {
   start: number;
   text: string;
   tone: TokenTone | null;
