@@ -66,6 +66,16 @@ type DomainCheck = {
 
 type Workspace = { id: string; name: string; locale: string };
 interface FakeApi {
+  listEpics: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  getEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  createEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  updateEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  deleteEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  startEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  completeEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  cancelEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  reopenEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  restoreEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   updateTask: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   completeTask: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   cancelTask: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
