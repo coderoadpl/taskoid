@@ -7,6 +7,21 @@ const englishMark = { open: '', completed: ', completed', cancelled: ', cancelle
 const polishMark = { open: '', completed: ', ukończone', cancelled: ', anulowane' };
 const polishDirection = { left: 'w lewo', right: 'w prawo', up: 'w górę', down: 'w dół' };
 
+type HueName = 'gray' | 'rose' | 'orange' | 'amber' | 'green' | 'cyan' | 'blue' | 'violet' | 'slate';
+const englishHue: Record<HueName, string> = {
+  gray: 'Gray', rose: 'Rose', orange: 'Orange', amber: 'Amber', green: 'Green', cyan: 'Cyan', blue: 'Blue', violet: 'Violet', slate: 'Slate',
+};
+const polishHue: Record<HueName, string> = {
+  gray: 'Szary', rose: 'Różowy', orange: 'Pomarańczowy', amber: 'Bursztynowy', green: 'Zielony', cyan: 'Turkusowy', blue: 'Niebieski', violet: 'Fioletowy', slate: 'Grafitowy',
+};
+
+const polishPlural = (count: number, one: string, few: string, many: string) => {
+  if (count === 1) return one;
+  const tens = count % 100;
+  const units = count % 10;
+  return units >= 2 && units <= 4 && (tens < 12 || tens > 14) ? few : many;
+};
+
 const en = {
   refreshFailure: (detail: string) => `couldn't refresh — ${detail}`,
   cliWorkspace: (slug: string) => `open via the CLI (--tenant ${slug})`,
@@ -36,6 +51,23 @@ const en = {
   expand: (name: string) => `Expand ${name}`,
   collapse: (name: string) => `Collapse ${name}`,
   openTaskCount: (count: number) => `Open tasks: ${new Intl.NumberFormat('en').format(count)}`,
+  openEpicCount: (count: number) => `Open epics: ${new Intl.NumberFormat('en').format(count)}`,
+  epicProgressLabel: (completed: number, scope: number) => `Progress: ${completed} of ${scope} tasks done`,
+  epicProgressValue: (completed: number, scope: number, percent: number | null) =>
+    percent === null ? 'No tasks counted yet' : `${percent}% — ${completed} of ${scope} tasks done`,
+  epicProgressCount: (completed: number, scope: number) => `${completed} / ${scope}`,
+  percent: (value: number) => `${value}%`,
+  epicPoints: (completed: number, total: number) => `${completed} / ${total} pts`,
+  cancelledCount: (count: number) => `${count} cancelled`,
+  hueName: (hue: HueName) => englishHue[hue],
+  openTasksQuestion: (count: number) => count === 1 ? '1 task in this epic is still open.' : `${count} tasks in this epic are still open.`,
+  closeEpicTitle: (intent: 'complete' | 'cancel', name: string) => `${intent === 'complete' ? 'Complete' : 'Cancel'} “${name}”?`,
+  epicDeleted: (name: string) => `Deleted “${name}”`,
+  setEpicFor: (title: string) => `Set epic for ${title}`,
+  epicTarget: (date: string) => `target ${date}`,
+  epicStarts: (date: string) => `starts ${date}`,
+  tasksInEpic: (ref: string) => `Tasks in ${ref}`,
+  epicLink: (name: string) => `Epic: ${name}`,
 };
 
 const pl: typeof en = {
@@ -67,6 +99,24 @@ const pl: typeof en = {
   expand: (name) => `Rozwiń: ${name}`,
   collapse: (name) => `Zwiń: ${name}`,
   openTaskCount: (count) => `Otwarte zadania: ${new Intl.NumberFormat('pl').format(count)}`,
+  openEpicCount: (count) => `Otwarte epiki: ${new Intl.NumberFormat('pl').format(count)}`,
+  epicProgressLabel: (completed, scope) => `Postęp: ukończono ${completed} z ${scope} zadań`,
+  epicProgressValue: (completed, scope, percent) =>
+    percent === null ? 'Brak zadań do policzenia' : `${percent}% — ukończono ${completed} z ${scope} zadań`,
+  epicProgressCount: (completed, scope) => `${completed} / ${scope}`,
+  percent: (value) => `${value}%`,
+  epicPoints: (completed, total) => `${completed} / ${total} pkt`,
+  cancelledCount: (count) => `anulowane: ${count}`,
+  hueName: (hue) => polishHue[hue],
+  openTasksQuestion: (count) =>
+    `${count} ${polishPlural(count, 'zadanie w tym epiku jest', 'zadania w tym epiku są', 'zadań w tym epiku jest')} wciąż ${polishPlural(count, 'otwarte', 'otwarte', 'otwartych')}.`,
+  closeEpicTitle: (intent, name) => `${intent === 'complete' ? 'Zakończyć' : 'Anulować'} epik „${name}”?`,
+  epicDeleted: (name) => `Usunięto epik „${name}”`,
+  setEpicFor: (title) => `Ustaw epik zadania „${title}”`,
+  epicTarget: (date) => `termin ${date}`,
+  epicStarts: (date) => `od ${date}`,
+  tasksInEpic: (ref) => `Zadania w ${ref}`,
+  epicLink: (name) => `Epik: ${name}`,
 };
 
 const phrases = { en, pl };

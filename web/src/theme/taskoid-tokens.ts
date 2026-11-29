@@ -3,7 +3,7 @@ export type Priority = (typeof PRIORITIES)[number];
 
 export const toPriority = (value: number): Priority => PRIORITIES.find((priority) => priority === value) ?? 4;
 
-const HUES = ['gray', 'rose', 'orange', 'amber', 'green', 'cyan', 'blue', 'violet', 'slate'] as const;
+export const HUES = ['gray', 'rose', 'orange', 'amber', 'green', 'cyan', 'blue', 'violet', 'slate'] as const;
 export type Hue = (typeof HUES)[number];
 
 export type DueUrgency = 'overdue' | 'today' | 'tomorrow' | 'week' | 'later';

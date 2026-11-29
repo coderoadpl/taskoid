@@ -50,6 +50,7 @@ const Description = styled('div')(({ theme }) => ({
 }));
 
 const Aside = styled('div')(({ theme }) => ({
+  position: 'relative',
   display: 'flex',
   alignItems: 'center',
   gap: 2,
@@ -57,7 +58,8 @@ const Aside = styled('div')(({ theme }) => ({
   '[data-density="compact"] &': { minHeight: 20 },
   marginLeft: 8,
   flex: 'none',
-  [theme.breakpoints.down('md')]: { display: 'none' },
+  'li:hover &[data-actions] > .taskoid-row-ref, li:focus-within &[data-actions] > .taskoid-row-ref': { visibility: 'hidden' },
+  [theme.breakpoints.down('md')]: { '& > :not(.taskoid-row-actions)': { display: 'none' } },
 }));
 
 const Ref = styled('span')(({ theme }) => ({
@@ -68,6 +70,20 @@ const Ref = styled('span')(({ theme }) => ({
   fontVariantNumeric: 'tabular-nums',
 }));
 
+const Actions = styled('div')(({ theme }) => ({
+  position: 'absolute',
+  right: 0,
+  top: '50%',
+  transform: 'translateY(-50%)',
+  display: 'flex',
+  alignItems: 'center',
+  gap: 2,
+  opacity: 0,
+  transition: `opacity ${theme.transitions.duration.shortest}ms`,
+  'li:hover &, li:focus-within &': { opacity: 1 },
+  [theme.breakpoints.down('md')]: { position: 'static', transform: 'none', opacity: 1 },
+}));
+
 interface TaskRowProps {
   title: string;
   priority?: number;
@@ -76,6 +92,7 @@ interface TaskRowProps {
   meta?: ReactNode;
   taskRef?: string;
   aside?: ReactNode;
+  actions?: ReactNode;
   onToggle?: (completed: boolean) => void;
 }
 
@@ -87,6 +104,7 @@ export const TaskRow = ({
   meta,
   taskRef,
   aside,
+  actions,
   onToggle,
 }: TaskRowProps) => {
   const { density } = useThemeMode();
@@ -105,10 +123,11 @@ export const TaskRow = ({
         {!compact && description ? <Description>{description}</Description> : null}
         {compact && meta ? <CompactMeta>{meta}</CompactMeta> : meta}
       </Content>
-      {taskRef === undefined && aside === undefined ? null : (
-        <Aside>
-          {taskRef === undefined ? null : <Ref>{taskRef}</Ref>}
+      {taskRef === undefined && aside === undefined && actions === undefined ? null : (
+        <Aside {...(actions === undefined ? {} : { 'data-actions': '' })}>
+          {taskRef === undefined ? null : <Ref className="taskoid-row-ref">{taskRef}</Ref>}
           {aside}
+          {actions === undefined ? null : <Actions className="taskoid-row-actions">{actions}</Actions>}
         </Aside>
       )}
     </RowRoot>

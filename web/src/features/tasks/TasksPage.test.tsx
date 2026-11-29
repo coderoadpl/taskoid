@@ -1,7 +1,10 @@
+import { epicToWire } from '@taskoid/contract';
+import { epicProgress, type Epic, type EpicProgress } from '@taskoid/domain';
+import { epicFixture } from '@taskoid/domain/epic-fixture.js';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { taskToWire } from '@taskoid/contract';
 import { toProblem } from '@taskoid/contract';
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,6 +15,9 @@ import type { DueSpec } from '../../lib/due.js';
 import { taskoidLight } from '../../theme/taskoid-tokens.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
+
+const epicWire = (number: number, patch: Partial<Epic> = {}, progress: EpicProgress = epicProgress([])) => epicToWire(epicFixture(number, patch), progress);
+
 
 const makeTask = (id: string, title: string) => taskToWire(taskFixture({ id, title }));
 
@@ -161,8 +167,8 @@ describe('TasksPage', () => {
         'Done',
         'Cancelled',
       ]);
-      expect(screen.getByRole('img', { name: 'Priority 1' })).toBeInTheDocument();
-      expect(screen.getByRole('img', { name: 'Priority 4, completed' })).toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: 'Complete Urgent one' })).not.toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'Complete Finished one' })).toBeChecked();
       expect(screen.getByRole('img', { name: 'Priority 2, cancelled' })).toBeInTheDocument();
       expect(screen.getByText('Dropped one')).toHaveStyle({ textDecoration: 'line-through' });
       expect(screen.getByText('Today')).toBeInTheDocument();
@@ -284,5 +290,81 @@ describe('TasksPage', () => {
     renderWithProviders(<TasksPage />);
     expect(await screen.findByText('Only task')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'next page' })).not.toBeInTheDocument();
+  });
+
+  describe('epics', () => {
+    const epicUuid = '018f1234-5678-7000-8000-000000000101';
+    const linkedTask = () => taskToWire(taskFixture({ id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', title: 'Linked task', epicId: epicUuid }));
+    const epicsPage = () => HttpResponse.json({ ok: true, data: { items: [
+      epicWire(1, { name: 'Launch', state: 'active' }), epicWire(2, { name: 'Docs' }), epicWire(3, { name: 'Old', state: 'completed' }),
+    ], nextCursor: null } });
+
+    it('shows the epic chip of a linked task and links an unlinked one through its epic menu', async () => {
+      const patches: unknown[] = [];
+      const plain = makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a02', 'Plain task');
+      server.use(
+        http.get('/api/v1/epics', epicsPage),
+        http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [linkedTask(), plain], nextCursor: null } })),
+        http.patch('/api/v1/tasks/:id', async ({ request, params }) => {
+          patches.push([params['id'], await request.json()]);
+          return HttpResponse.json({ ok: true, data: { task: plain } });
+        }),
+      );
+      renderWithProviders(<TasksPage />);
+
+      expect(await screen.findByText('Launch')).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Set epic for Plain task' }));
+      expect(screen.queryByRole('menuitem', { name: /Old/ })).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole('menuitem', { name: /Docs/ }));
+      await waitFor(() => expect(patches).toEqual([[plain.id, { epicId: epicWire(2).id }]]));
+    });
+
+    it('filters by epic, names the page after it and adds new tasks to it', async () => {
+      const queries: (string | null)[] = [];
+      const bodies: unknown[] = [];
+      server.use(
+        http.get('/api/v1/epics', epicsPage),
+        http.get('/api/v1/tasks', ({ request }) => {
+          queries.push(new URL(request.url).searchParams.get('epicId'));
+          return HttpResponse.json({ ok: true, data: { items: [linkedTask()], nextCursor: null } });
+        }),
+        http.post('/api/v1/tasks', async ({ request }) => {
+          bodies.push(await request.json());
+          return HttpResponse.json({ ok: true, data: { task: linkedTask() } });
+        }),
+      );
+      renderWithProviders(<TasksPage epicId={epicWire(1).id} addRequested />);
+
+      expect(await screen.findByRole('heading', { name: 'Launch', level: 1 })).toBeInTheDocument();
+      expect(screen.getByText('Tasks in E-1')).toBeInTheDocument();
+      await userEvent.type(screen.getByLabelText('New task title'), 'Inside');
+      await userEvent.click(screen.getByRole('button', { name: 'Add task' }));
+      await waitFor(() => expect(bodies).toEqual([{ title: 'Inside', epicId: epicWire(1).id }]));
+      expect(queries[0]).toBe(epicWire(1).id);
+    });
+
+    it('lays tasks out as board cards by status category and completes one from its card', async () => {
+      const completed: unknown[] = [];
+      server.use(
+        http.get('/api/v1/epics', epicsPage),
+        http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [
+          linkedTask(),
+          taskToWire(taskFixture({ id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a03', title: 'Dropped', statusCategory: 'cancelled' })),
+        ], nextCursor: null } })),
+        http.post('/api/v1/tasks/:id/complete', ({ params }) => {
+          completed.push(params['id']);
+          return HttpResponse.json({ ok: true, data: { task: linkedTask() } });
+        }),
+      );
+      renderWithProviders(<TasksPage view="board" />);
+
+      const todo = await screen.findByRole('region', { name: 'To do' });
+      expect(within(todo).getByText('Linked task')).toBeInTheDocument();
+      expect(within(todo).getByText('Launch')).toBeInTheDocument();
+      expect(screen.getAllByRole('region').map((region) => region.getAttribute('aria-label'))).toEqual(['Backlog', 'To do', 'In progress', 'Done', 'Cancelled']);
+      expect(screen.queryByRole('button', { name: 'Add task' })).not.toBeInTheDocument();
+      await userEvent.click(within(todo).getByRole('checkbox', { name: 'Complete Linked task' }));
+      await waitFor(() => expect(completed).toEqual([linkedTask().id]));
+    });
   });
 });

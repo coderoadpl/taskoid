@@ -1,0 +1,104 @@
+import { epicToWire } from '@taskoid/contract';
+import { epicProgress, type Epic, type EpicProgress } from '@taskoid/domain';
+import { epicFixture } from '@taskoid/domain/epic-fixture.js';
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { renderWithProviders } from '../../test/render.js';
+import { server } from '../../test/server.js';
+import { deletedEpicStore } from './deleted-epic.js';
+import { EpicsPage } from './EpicsPage.js';
+
+const epicWire = (number: number, patch: Partial<Epic> = {}, progress: EpicProgress = epicProgress([])) => epicToWire(epicFixture(number, patch), progress);
+
+
+const renderEpics = async () => {
+  const rootRoute = createRootRoute({ component: Outlet });
+  const epicsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/app/epics', component: EpicsPage });
+  const epicRoute = createRoute({ getParentRoute: () => rootRoute, path: '/app/epics/$epicRef', component: () => <p>epic page</p> });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([epicsRoute, epicRoute]),
+    history: createMemoryHistory({ initialEntries: ['/app/epics'] }),
+  });
+  await router.load();
+  renderWithProviders(<RouterProvider router={router} />);
+  return router;
+};
+
+const page = (items: unknown[]) => HttpResponse.json({ ok: true, data: { items, nextCursor: null } });
+
+afterEach(() => deletedEpicStore.dismiss());
+
+describe('EpicsPage', () => {
+  it('groups epics by state with closed groups collapsed and links each row to its page', async () => {
+    server.use(http.get('/api/v1/epics', () => page([
+      epicWire(1, { state: 'completed', name: 'Shipped beta' }),
+      epicWire(2, { state: 'active', name: 'Launch hosted beta', targetOn: '2020-01-01' }, {
+        total: 4, notStarted: 1, started: 1, completed: 2, cancelled: 0, percent: 50, points: null,
+      }),
+      epicWire(3, { name: 'Docs site', targetOn: '2999-01-01' }),
+    ])));
+    const router = await renderEpics();
+
+    expect(await screen.findByText('Launch hosted beta')).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual(['Active', 'Planned', 'Completed']);
+    expect(screen.queryByText('Shipped beta')).not.toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'Progress: 2 of 4 tasks done' })).toHaveAttribute('aria-valuenow', '50');
+    expect(screen.getByText('target 1 Jan 2020')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Expand Completed' }));
+    expect(screen.getByText('Shipped beta')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Collapse Active' }));
+    expect(screen.queryByText('Launch hosted beta')).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('link', { name: 'Docs site' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/app/epics/E-3'));
+  });
+
+  it('shows the empty state and creates an epic with its color and dates', async () => {
+    const bodies: unknown[] = [];
+    let created = false;
+    server.use(
+      http.get('/api/v1/epics', () => page(created ? [epicWire(1, { name: 'Launch', color: 'violet' })] : [])),
+      http.post('/api/v1/epics', async ({ request }) => {
+        bodies.push(await request.json());
+        created = true;
+        return HttpResponse.json({ ok: true, data: { epic: epicWire(1, { name: 'Launch' }), tasks: [] } });
+      }),
+    );
+    await renderEpics();
+
+    expect(await screen.findByText(/No epics yet/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'New epic' }));
+    await userEvent.type(screen.getByLabelText('Epic name'), 'Launch');
+    await userEvent.click(screen.getByRole('radio', { name: 'Violet' }));
+    await userEvent.type(screen.getByLabelText('Target'), '2026-12-12');
+    await userEvent.click(screen.getByRole('button', { name: 'New epic' }));
+
+    expect(await screen.findByRole('link', { name: 'Launch' })).toBeInTheDocument();
+    expect(bodies).toEqual([{ name: 'Launch', color: 'violet', startOn: null, targetOn: '2026-12-12' }]);
+    await waitFor(() => expect(screen.getByLabelText('Epic name')).toHaveValue(''));
+  });
+
+  it('restores a deleted epic from the Undo toast', async () => {
+    let restored = false;
+    server.use(
+      http.get('/api/v1/epics', () => page(restored ? [epicWire(4, { name: 'Back again' })] : [])),
+      http.post('/api/v1/epics/:id/restore', () => {
+        restored = true;
+        return HttpResponse.json({ ok: true, data: { epic: epicWire(4, { name: 'Back again' }), tasks: [] } });
+      }),
+    );
+    await renderEpics();
+    act(() => deletedEpicStore.show({ id: epicWire(4).id, name: 'Back again' }));
+
+    const toast = await screen.findByRole('status');
+    expect(toast).toHaveTextContent('Deleted “Back again”');
+    await userEvent.click(within(toast.parentElement ?? toast).getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByRole('link', { name: 'Back again' })).toBeInTheDocument();
+    await waitFor(() => expect(deletedEpicStore.snapshot()).toBeNull());
+  });
+});

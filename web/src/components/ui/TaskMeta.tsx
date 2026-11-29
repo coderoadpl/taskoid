@@ -5,7 +5,7 @@ import { Calendar, Target, type LucideIcon } from 'lucide-react';
 
 import { describeDeadline, describeDue, type DueSpec } from '../../lib/due.js';
 import { tk } from '../../theme/taskoid-theme.js';
-import type { DueUrgency } from '../../theme/taskoid-tokens.js';
+import { hueOf, type DueUrgency, type Hue } from '../../theme/taskoid-tokens.js';
 
 export const TaskMeta = styled('div')(({ theme }) => ({
   display: 'flex',
@@ -29,7 +29,7 @@ const ItemRoot = styled('span', { shouldForwardProp: (prop) => prop !== 'tone' }
   }),
 );
 
-const SrOnly = styled('span')({
+export const SrOnly = styled('span')({
   position: 'absolute',
   width: 1,
   height: 1,
@@ -72,3 +72,20 @@ export const DeadlineMeta = ({ deadline, now }: { deadline: DueSpec; now: Date }
     </MetaItem>
   );
 };
+
+const ProjectDot = styled('span', { shouldForwardProp: (prop) => prop !== 'hue' })<{ hue: Hue }>(({ theme, hue }) => ({
+  width: 8,
+  height: 8,
+  flex: 'none',
+  borderRadius: '50%',
+  backgroundColor: tk(theme).hue[hue],
+}));
+
+const ProjectRoot = styled('span')({ display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' });
+
+export const ProjectTag = ({ name, color }: { name: string; color: string }) => (
+  <ProjectRoot>
+    <ProjectDot hue={hueOf(color)} aria-hidden />
+    {name}
+  </ProjectRoot>
+);

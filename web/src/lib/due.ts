@@ -60,3 +60,8 @@ export const describeDeadline = (spec: DueSpec, now: Date, locale: Locale = 'en'
   urgent: daysFromToday(spec, now) < 3,
   label: describeDue(spec, now, locale).label,
 });
+
+export const localDate = (now: Date): string => civilDate(now);
+
+export const formatCalendarDate = (isoDate: string, now: Date, locale: Locale = 'en'): string =>
+  shortDate(locale, isoDate, civilDate(now));
