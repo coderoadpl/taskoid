@@ -68,14 +68,15 @@ const ChipView = ({ chip, now, onRemove }: ChipViewProps) => {
 
 interface QuickAddEditorProps {
   defaults?: QuickAddDefaults;
-  initialText?: string;
+  trailingText?: string;
   flat?: boolean;
   onClose: () => void;
 }
 
 const ENTER_SUBMITS = (event: KeyboardEvent) => event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing;
 
-export const QuickAddEditor = ({ defaults = {}, initialText = '', flat = false, onClose }: QuickAddEditorProps) => {
+export const QuickAddEditor = ({ defaults = {}, trailingText, flat = false, onClose }: QuickAddEditorProps) => {
+  const initialText = trailingText === undefined ? '' : ` ${trailingText}`;
   const { t, locale } = useI18n();
   const queryClient = useQueryClient();
   const fieldRef = useRef<HTMLTextAreaElement>(null);
@@ -91,6 +92,7 @@ export const QuickAddEditor = ({ defaults = {}, initialText = '', flat = false, 
   const create = useMutation({
     ...actions.quickAddCreate,
     onSuccess: () => {
+      caretRef.current = 0;
       setText(initialText);
       setChosen(null);
       setRefusal(null);
@@ -102,7 +104,9 @@ export const QuickAddEditor = ({ defaults = {}, initialText = '', flat = false, 
   const now = new Date();
   const timezone = browserTimezone();
   const weekStart = workspace.data?.weekStart ?? 1;
-  const view = quickAddView(text, parseLocally(text, { now, timezone, locale, weekStart }), previewOf(preview.data));
+  const local = parseLocally(text, { now, timezone, locale, weekStart });
+  const view = quickAddView(text, local, previewOf(preview.data));
+  const blank = local === null || local.title === '';
   const projectList = projects.data?.items ?? [];
   const inbox = projectList.find((project) => project.isInbox);
   const destination: Destination | null = chosen ?? (defaults.projectId === undefined ? inbox === undefined ? null : { projectId: inbox.id, sectionId: undefined }
@@ -114,7 +118,9 @@ export const QuickAddEditor = ({ defaults = {}, initialText = '', flat = false, 
   const previewMutate = preview.mutate;
 
   useEffect(() => {
-    fieldRef.current?.focus();
+    const field = fieldRef.current;
+    field?.focus();
+    field?.setSelectionRange(0, 0);
   }, []);
 
   useEffect(() => {
@@ -135,7 +141,7 @@ export const QuickAddEditor = ({ defaults = {}, initialText = '', flat = false, 
   }, [text, timezone, locale, projectId, sectionId, previewMutate]);
 
   const submit = (acceptOneOff: boolean) => {
-    if (text.trim() === '' || create.isPending) return;
+    if (blank || create.isPending) return;
     create.mutate({
       ...quickAddRequest({ text, now: new Date(), timezone, locale, projectId, sectionId }),
       acceptOneOff,
@@ -258,7 +264,7 @@ export const QuickAddEditor = ({ defaults = {}, initialText = '', flat = false, 
         </Menu>
         <Spacer />
         <Button variant="contained" color="neutral" onClick={onClose}>{t('cancel')}</Button>
-        <Button type="submit" variant="contained" disabled={create.isPending || text.trim() === ''}>{t('addTask')}</Button>
+        <Button type="submit" variant="contained" disabled={create.isPending || blank}>{t('addTask')}</Button>
       </QuickAddFooter>
     </QuickAddFrame>
   );
@@ -266,11 +272,11 @@ export const QuickAddEditor = ({ defaults = {}, initialText = '', flat = false, 
 
 interface QuickAddProps {
   defaults?: QuickAddDefaults;
-  initialText?: string;
+  trailingText?: string;
 }
 
 /** The inline "+ Add task" row of a list; the global `q` and the sidebar entry open this one when it is on screen. */
-export const QuickAdd = ({ defaults, initialText }: QuickAddProps) => {
+export const QuickAdd = ({ defaults, trailingText }: QuickAddProps) => {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const rowRef = useRef<HTMLButtonElement>(null);
@@ -292,7 +298,7 @@ export const QuickAdd = ({ defaults, initialText }: QuickAddProps) => {
   return (
     <QuickAddEditor
       {...(defaults === undefined ? {} : { defaults })}
-      {...(initialText === undefined ? {} : { initialText })}
+      {...(trailingText === undefined ? {} : { trailingText })}
       onClose={() => {
         restoreFocus.current = true;
         setOpen(false);

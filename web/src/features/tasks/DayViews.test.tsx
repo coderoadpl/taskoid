@@ -78,7 +78,9 @@ describe('TodayPage', () => {
 
     expect(await screen.findByText('Nothing due today.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Add task' }));
-    expect(screen.getByLabelText('New task title')).toHaveValue('today ');
+    expect(screen.getByLabelText('New task title')).toHaveValue(' today');
+    expect(screen.getByLabelText('New task title')).toHaveProperty('selectionStart', 0);
+    expect(screen.getByRole('button', { name: 'Add task' })).toBeDisabled();
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await userEvent.click(screen.getByRole('link', { name: 'See upcoming' }));
     expect(router.state.location.pathname).toBe('/app/upcoming');

@@ -81,7 +81,7 @@ export const TodayPage = () => {
           {t('todayEmpty')}
         </EmptyState>
       ) : null}
-      <QuickAdd initialText={`${t('quickAddTodayToken')} `} />
+      <QuickAdd trailingText={t('quickAddTodayToken')} />
     </DayPage>
   );
 };
