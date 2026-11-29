@@ -67,7 +67,7 @@ export const taskoidLight: TaskoidTokens = {
   text: { primary: '#1f2328', secondary: '#535a63', tertiary: '#666d75', disabled: '#a2a7ad' },
   divider: '#e9e8e4',
   border: '#dcdad5',
-  borderStrong: '#8d939b',
+  borderStrong: '#80868e',
   accent: '#0d7466',
   accentHover: '#0a6155',
   accentInk: '#0a5c51',
