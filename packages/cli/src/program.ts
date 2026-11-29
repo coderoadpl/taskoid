@@ -883,13 +883,20 @@ for (const verb of ['link', 'unlink'] as const) {
   });
 }
 
+const quickDateText = (spec: NonNullable<QuickAddPreview['task']['due']>) => spec.kind === 'date' ? spec.date : `${spec.at} ${spec.tz}`;
 const quickLines = (value: QuickAddPreview): string => [
   'title: ' + value.task.title,
   ...value.tokens.map((token) => {
     const resolution = value.resolutions.find((entry) => entry.start === token.start && entry.end === token.end);
     const recurrence = token.kind === 'recurrence' && !token.recognized ? ' (not recognized)' : '';
-    return `  [${token.kind}] ${token.text}${recurrence}${resolution ? ' -> ' + (resolution.id ?? resolution.status) : ''}`;
+    const date = token.kind === 'date' ? ` = ${token.field} ${quickDateText(token.value)}` : '';
+    return `  [${token.kind}] ${token.text}${recurrence}${date}${resolution ? ' -> ' + (resolution.id ?? resolution.status) : ''}`;
   }),
+  ...(['due', 'deadline', 'start'] as const).flatMap((field) => {
+    const spec = value.task[field];
+    return spec !== null && !value.tokens.some((token) => token.kind === 'date' && token.field === field) ? [`  ${field}: ${quickDateText(spec)}`] : [];
+  }),
+  ...value.warnings.map((warning) => `  ~ ${warning.code}: ${warning.text}`),
   ...value.blockers.map((blocker) => `  ! ${blocker.code}: ${blocker.text}`),
 ].join('\n');
 
