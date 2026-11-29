@@ -11,8 +11,12 @@ export const catalogFixture = () => {
   const state: CatalogSnapshot = catalogSnapshotSchema.parse({ revision: 0, projects: [], statuses: [], sections: [], workspaceId: ids.nextId(), actors: [{ id: identity.actor?.id, disabledAt: null }] });
   const writes: PlannedWrite<CatalogRow>[] = [];
   let seq = 0n;
-  const linkSeq = (before: { epicId: string | null; epicLinkSeq: string | null } | undefined, epicId: string | null, at: bigint) =>
-    before === undefined ? epicId === null ? null : String(at) : before.epicId !== epicId ? String(at) : before.epicLinkSeq;
+  type Linked = { epicId: string | null; epicLinkSeq: string | null; parentId: string | null; deletedAt: string | null };
+  const linkSeq = (before: Linked | undefined, next: Omit<Linked, 'epicLinkSeq'>, at: bigint) => {
+    if (before === undefined) return next.epicId === null ? null : String(at);
+    if (before.deletedAt !== null && next.deletedAt === null && before.parentId === next.parentId) return before.epicLinkSeq;
+    return before.epicId !== next.epicId || before.parentId !== next.parentId ? String(at) : before.epicLinkSeq;
+  };
   const liveProjects = (tenantId: string) => state.projects.filter((p) => p.tenantId === tenantId && p.deletedAt === null);
   const children = (tenantId: string, kind: 'status' | 'section') => (kind === 'status' ? state.statuses.map((value) => ({ kind, value })) : state.sections.map((value) => ({ kind, value })))
     .filter((row) => row.value.tenantId === tenantId && row.value.deletedAt === null && liveProjects(tenantId).some((p) => p.id === row.value.projectId));
@@ -62,8 +66,8 @@ export const catalogFixture = () => {
           const group = row.detachGroup;
           if (group) state.epicDetachments.push(...group.taskIds.map((taskId) => ({ groupId: group.groupId, taskId, linkSeq: String(seq + BigInt(plan.rows.findIndex((r) => r.kind !== 'epic' && r.value.id === taskId)) + 1n) })));
         }
-        if (row.kind === 'task-cascade') state.tasks = state.tasks.map((task) => task.id === row.value.id ? { ...task, ...row.value, epicLinkSeq: linkSeq(task, row.value.epicId, at) } : task);
-        if (row.kind === 'task') { state.tasks = [...state.tasks.filter((t) => t.id !== row.value.id), { ...row.value, epicLinkSeq: linkSeq(prior, row.value.epicId, at) }]; state.refNumbers[row.value.projectId] = Math.max(state.refNumbers[row.value.projectId] ?? 1, Number(row.value.ref.split('-')[1]) + 1); }
+        if (row.kind === 'task-cascade') state.tasks = state.tasks.map((task) => task.id === row.value.id ? { ...task, ...row.value, parentId: task.parentId, epicLinkSeq: linkSeq(task, { ...task, epicId: row.value.epicId }, at) } : task);
+        if (row.kind === 'task') { state.tasks = [...state.tasks.filter((t) => t.id !== row.value.id), { ...row.value, epicLinkSeq: linkSeq(prior, row.value, at) }]; state.refNumbers[row.value.projectId] = Math.max(state.refNumbers[row.value.projectId] ?? 1, Number(row.value.ref.split('-')[1]) + 1); }
         if (row.kind === 'label') state.labels = [...state.labels.filter((l) => l.id !== row.value.id), row.value];
         if (row.kind === 'project') state.projects = [...state.projects.filter((p) => p.id !== row.value.id), row.value];
         if (row.kind === 'status') state.statuses = [...state.statuses.filter((p) => p.id !== row.value.id), ...(row.operation === 'delete' ? [] : [row.value])];

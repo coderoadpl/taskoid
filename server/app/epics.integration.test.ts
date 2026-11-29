@@ -301,6 +301,32 @@ describe('US-092 epics API', () => {
     expect([await epicOf(root.id), await epicOf(sub.id), await epicOf(plain.id), await epicOf(fresh.id)]).toEqual([null, null, epic.id, epic.id]);
   });
 
+  it('keeps a subtree unlinked on restore when an unlinked task was moved under its root since the detach', async () => {
+    const tkd = await project('TKD');
+    const epic = await createEpic();
+    const root = await task({ title: 'Root', projectId: tkd.id, epicId: epic.id });
+    const loose = await task({ title: 'Loose', projectId: tkd.id });
+    expect((await epicWrite(API_ROUTES.epicDelete, epic.id, {}, {}, 'DELETE')).status).toBe(200);
+    expect((await patchTask(loose.id, { parentId: root.id })).status).toBe(200);
+    const restored = await data(await epicWrite(API_ROUTES.epicRestore, epic.id), epicWriteResultSchema);
+    expect(restored.tasks).toEqual([]);
+    expect([await epicOf(root.id), await epicOf(loose.id)]).toEqual([null, null]);
+  });
+
+  it('re-attaches a subtree whose subtask was trashed before the delete and restored since', async () => {
+    const tkd = await project('TKD');
+    const epic = await createEpic();
+    const root = await task({ title: 'Root', projectId: tkd.id, epicId: epic.id });
+    const kept = await task({ title: 'S1', projectId: tkd.id, parentId: root.id });
+    const trashed = await task({ title: 'S2', projectId: tkd.id, parentId: root.id });
+    expect((await request(at(API_ROUTES.taskDelete, trashed.id), 'DELETE', {})).status).toBe(200);
+    expect((await epicWrite(API_ROUTES.epicDelete, epic.id, {}, {}, 'DELETE')).status).toBe(200);
+    expect((await data(await request(at(API_ROUTES.taskRestore, trashed.id), 'POST', {}), taskCreateOutputSchema)).task.epicId).toBeNull();
+    const restored = await data(await epicWrite(API_ROUTES.epicRestore, epic.id), epicWriteResultSchema);
+    expect(restored.tasks.map((t) => t.id).sort()).toEqual([root.id, kept.id, trashed.id].sort());
+    expect([await epicOf(root.id), await epicOf(kept.id), await epicOf(trashed.id)]).toEqual([epic.id, epic.id, epic.id]);
+  });
+
   it('refuses restore and Undo with 403 when a subtree lies outside the update permission, and filters responses by read permission', async () => {
     const [tkd, web] = [await project('TKD'), await project('WEB')];
     const epic = await createEpic();

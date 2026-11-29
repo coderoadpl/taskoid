@@ -209,6 +209,28 @@ describe('epic use-cases', () => {
     expect(f.body(await f.write('restore', empty.id)).epic).toMatchObject({ ref: empty.ref });
   });
 
+  it('counts a move under a detached root as a link change, but not the epic a restored subtask takes from its root', async () => {
+    const f = setup();
+    const e = await f.epic();
+    const root = await f.task({ epicId: e.id });
+    const loose = await f.task();
+    await f.write('delete', e.id);
+    await writeTask(f.ctx, 'update', loose.id, { parentId: root.id }, f.deps, writeRequest, serializeTestWrite);
+    expect(f.body(await f.write('restore', e.id)).tasks).toEqual([]);
+    expect([f.row(root.uuid)?.epicId, f.row(loose.uuid)?.epicId]).toEqual([null, null]);
+
+    const g = setup();
+    const epic = await g.epic();
+    const parent = await g.task({ epicId: epic.id });
+    const kept = await g.task({ parentId: parent.id });
+    const trashed = await g.task({ parentId: parent.id });
+    await trashTask(g.ctx, 'delete', trashed.id, {}, g.deps, writeRequest, serializeTestWrite);
+    await g.write('delete', epic.id);
+    await trashTask(g.ctx, 'restore', trashed.id, {}, g.deps, writeRequest, serializeTestWrite);
+    expect(g.row(trashed.uuid)?.epicId).toBeNull();
+    expect(g.body(await g.write('restore', epic.id)).tasks.map((t) => t.id).sort()).toEqual([parent.id, kept.id, trashed.id].sort());
+  });
+
   it('links on task writes: subtasks inherit, closed and missing epics are refused, reparent and restore follow the root', async () => {
     const f = setup();
     const e = await f.epic();

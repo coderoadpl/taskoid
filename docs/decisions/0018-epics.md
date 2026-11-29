@@ -256,14 +256,22 @@ left open and fixed a few choices the text above did not make precise.
   because that op set the `epicId` the task ends with.
 - **B. Re-attach is qualified per task over the whole subtree (decisions 9,
   10).** `tasks.epic_link_seq` is the audit `seq` of the event that last changed
-  the task's `epicId`, computed in the same statement as the change, and each
+  the task's `epicId` or its `parentId`, computed in the same statement as the
+  change, so a task moved under an unlinked root counts as a link change even
+  though its `epicId` stays null. A task restore that keeps the task's parent
+  leaves `epic_link_seq` as it was: the epic it takes from its root, or the
+  link it loses to a trashed epic, follows the invariant and is no link change
+  (this narrows the list in decision 9). Each
   `epic_detachments.link_seq` is the `seq` of that task's detach event. A
   recorded root is re-attached only when it is still a live, unlinked root with
   its recorded `link_seq` **and** no live task of its current subtree has an
   `epic_link_seq` above the group's detach `seq`. A subtask relinked elsewhere
   and back, or a task moved into the subtree since, keeps the whole subtree on
   its current link, so the subtask-inherits-root invariant holds. A task created
-  later under an unlinked root has no `epic_link_seq` and does not block.
+  later under an unlinked root has no `epic_link_seq` and does not block, and
+  neither does a subtask trashed before the detach and restored since. A
+  recorded subtask promoted to a root since the detach has a moved
+  `epic_link_seq` and stays unlinked.
 - **C. Restore and Undo respond only with what the caller may read (PRD §9.3,
   §9.4).** The `tasks` list of every epic write response and of an epic revert
   holds only the changed tasks the principal may read; a `dryRun` omits the
