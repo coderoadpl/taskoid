@@ -1,12 +1,14 @@
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { taskToWire } from '@taskoid/contract';
 import { toProblem } from '@taskoid/contract';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TasksPage } from './TasksPage.js';
+import type { DueSpec } from '../../lib/due.js';
+import { taskoidLight } from '../../theme/taskoid-tokens.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
 
@@ -131,6 +133,55 @@ describe('TasksPage', () => {
 
       expect(await screen.findByText('15 Nov')).toBeInTheDocument();
       expect(screen.queryByText('Today')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('with a running clock and no refetch', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    });
+    afterEach(() => vi.useRealTimers());
+
+    const serveOnce = (due: DueSpec) => {
+      let reads = 0;
+      server.use(http.get('/api/v1/tasks', () => {
+        reads += 1;
+        return HttpResponse.json({
+          ok: true,
+          data: { items: [taskToWire(taskFixture({ id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', title: 'Due once', due }))], nextCursor: null },
+        });
+      }));
+      return () => reads;
+    };
+
+    it('relabels a date due today once midnight passes', async () => {
+      vi.setSystemTime(new Date(2026, 10, 15, 23, 59, 30));
+      const reads = serveOnce({ kind: 'date', date: '2026-11-15' });
+      renderWithProviders(<TasksPage />);
+      expect(await screen.findByText('Today')).toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+      expect(screen.getByText('15 Nov')).toBeInTheDocument();
+      expect(screen.queryByText('Today')).not.toBeInTheDocument();
+      expect(reads()).toBe(1);
+    });
+
+    it('turns a timed due overdue once its minute passes', async () => {
+      vi.setSystemTime(new Date(2026, 10, 15, 12, 0, 10));
+      const reads = serveOnce({
+        kind: 'instant',
+        at: new Date(2026, 10, 15, 12, 1).toISOString(),
+        tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      });
+      renderWithProviders(<TasksPage />);
+      const label = await screen.findByText('Today 12:01');
+      expect(label.closest('span')).toHaveStyle({ color: taskoidLight.due.today });
+
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+      expect(screen.getByText('Today 12:01').closest('span')).toHaveStyle({ color: taskoidLight.due.overdue });
+      expect(reads()).toBe(1);
     });
   });
 

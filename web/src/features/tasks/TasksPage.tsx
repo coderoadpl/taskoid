@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Alert, Button, Stack } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ListTodo } from 'lucide-react';
@@ -15,6 +15,7 @@ import { DeadlineMeta, DueMeta, TaskMeta } from '../../components/ui/TaskMeta.js
 import type { TaskState } from '../../components/ui/TaskCheckbox.js';
 import { TaskList, TaskRow } from '../../components/ui/TaskRow.js';
 import { LoadingLine } from '../../components/ui/LoadingLine.js';
+import { useMinuteClock } from './useMinuteClock.js';
 
 type TaskItem = z.output<typeof taskListItemSchema>;
 
@@ -59,7 +60,7 @@ export const TasksPage = ({ addRequested = false, onAddClose }: TasksPageProps) 
   const queryClient = useQueryClient();
   const [cursors, setCursors] = useState<readonly string[]>([]);
   const tasks = useQuery(actions.tasks(cursors.at(-1)));
-  const now = useMemo(() => new Date(tasks.dataUpdatedAt), [tasks.dataUpdatedAt]);
+  const now = useMinuteClock(tasks.dataUpdatedAt);
   const nextCursor = tasks.data?.nextCursor;
 
   const addTask = useMutation({
