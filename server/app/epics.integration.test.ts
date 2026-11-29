@@ -462,6 +462,25 @@ describe('US-092 epics API', () => {
     expect(await json(await revert(grandEvent.id))).toMatchObject({ code: 'conflict', details: { reason: 'revert_unsupported', revertEventId: move.id } });
   });
 
+  it('purges a trashed epic with its detach groups, and a trashed task that still points at it loses the link', async () => {
+    const tkd = await project('TKD');
+    const epic = await createEpic();
+    const live = await task({ title: 'Live', projectId: tkd.id, epicId: epic.id });
+    const aged = await task({ title: 'Aged', projectId: tkd.id, epicId: epic.id });
+    const recent = await task({ title: 'Recent', projectId: tkd.id, epicId: epic.id });
+    for (const t of [aged, recent]) expect((await request(at(API_ROUTES.taskDelete, t.id), 'DELETE', {})).status).toBe(200);
+    expect((await epicWrite(API_ROUTES.epicDelete, epic.id, {}, {}, 'DELETE')).status).toBe(200);
+    expect((await counts()).groups).toBe(1);
+    const uuid = (id: string) => decodePublicId('tsk', id);
+    await pool.query("UPDATE epics SET deleted_at = now() - interval '31 days' WHERE id = $1", [decodePublicId('epc', epic.id)]);
+    await pool.query("UPDATE tasks SET deleted_at = now() - interval '31 days' WHERE id = $1", [uuid(aged.id)]);
+    expect(await deps.maintenance.purgeTrash(new Date(Date.now() - 30 * 86_400_000).toISOString())).toEqual({ tasks: 1, projects: 0, labels: 0, epics: 1 });
+    expect(await counts()).toMatchObject({ epics: 0, groups: 0, linked: 0 });
+    const rows = await pool.query('SELECT id, epic_id, deleted_at IS NOT NULL AS trashed FROM tasks WHERE id = ANY($1) ORDER BY title', [[uuid(live.id), uuid(aged.id), uuid(recent.id)]]);
+    expect(rows.rows).toEqual([{ id: uuid(live.id), epic_id: null, trashed: false }, { id: uuid(recent.id), epic_id: null, trashed: true }]);
+    expect((await data(await request(at(API_ROUTES.taskRestore, recent.id), 'POST', {}), taskCreateOutputSchema)).task.epicId).toBeNull();
+  });
+
   it('isolates epics per workspace and records one audit event per entity', async () => {
     const epic = await createEpic();
     const foreign = { ...headers, 'x-tenant': otherTenant };
