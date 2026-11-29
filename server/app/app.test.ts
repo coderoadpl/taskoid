@@ -356,7 +356,7 @@ describe('buildApp routes', () => {
     if (name === 'tasksCreate') fixture.state.projects = fixture.state.projects.map((p) => ({ ...p, isInbox: true }));
     await writeLabel(fixture.ctx, 'create', null, { name: 'Base' }, fixture.deps, writeRequest, serializeTestWrite);
     const labelId = fixture.publicId('lbl', fixture.state.labels[0]?.id);
-    await writeEpic(fixture.ctx, 'create', null, { name: 'Base' }, fixture.deps, writeRequest, serializeTestWrite);
+    await writeEpic(fixture.ctx, 'create', null, { name: 'Base' }, { ...fixture.deps, epics: deps.epics }, writeRequest, serializeTestWrite);
     const epicId = fixture.publicId('epc', fixture.state.epics[0]?.id);
     if (name === 'epicRestore') fixture.state.epics = fixture.state.epics.map((e) => ({ ...e, deletedAt: '2026-11-23T00:00:00.000Z' }));
     if (name === 'epicReopen') fixture.state.epics = fixture.state.epics.map((e) => ({ ...e, state: 'completed', completedAt: '2026-11-23T00:00:00.000Z' }));

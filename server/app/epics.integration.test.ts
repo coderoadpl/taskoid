@@ -490,7 +490,7 @@ describe('US-092 epics API', () => {
     expect(await json(await app.request(API_ROUTES.epics.path, { headers: foreign }))).toMatchObject({ ok: true, data: { items: [] } });
     expect((await getEpic(epic.id)).name).toBe('Launch hosted beta');
     const t = await task({ title: 'Linked', epicId: epic.id });
-    expect((await data(await epicWrite(API_ROUTES.epicStart, epic.id), epicWriteResultSchema)).epic).toMatchObject({ state: 'active', startedAt: expect.any(String) });
+    expect((await data(await epicWrite(API_ROUTES.epicStart, epic.id), epicWriteResultSchema)).epic).toMatchObject({ state: 'active', startedAt: expect.any(String), progress: { total: 1, notStarted: 1 } });
     const epicEvents = await eventsFor(epic.id);
     expect(epicEvents.map((e) => e.action)).toEqual(['epic.create', 'epic.started']);
     expect(epicEvents.map((e) => e.entityType)).toEqual(['epic', 'epic']);

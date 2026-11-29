@@ -204,19 +204,20 @@ const planEpicChange = (ctx: Ctx, command: EpicCommand, key: EpicKey | null, inp
   }
 };
 
-const epicOutput = (ctx: Ctx, snapshot: CatalogSnapshot, planned: Pick<EpicPlan, 'epic' | 'changed'>): EpicWriteResult => {
+const epicOutput = (ctx: Ctx, snapshot: CatalogSnapshot, planned: Pick<EpicPlan, 'epic' | 'changed'>, progress: EpicProgress | null): EpicWriteResult => {
   const changed = new Map(planned.changed.map((task) => [task.id, task]));
   const tasks = snapshot.tasks.map((task) => changed.get(task.id) ?? task);
   return {
-    epic: epicToWire(planned.epic, snapshotProgress(ctx, snapshot, tasks, planned.epic.id)),
+    epic: epicToWire(planned.epic, progress ?? snapshotProgress(ctx, snapshot, tasks, planned.epic.id)),
     tasks: planned.changed.filter((task) => mayOnProject(ctx, 'task:read', task.projectId)).map(taskListItem),
   };
 };
 export const concealedTasks = (ctx: Ctx, changed: readonly Task[]) => changed.filter((task) => !mayOnProject(ctx, 'task:read', task.projectId)).map((task) => encodePublicId('tsk', task.id) ?? '');
 
-export const epicSelection = (idOrRef: string | null, groups: string[] = [], deletionGroup = false) => ({ epicWrite: { idOrRef, tasks: true, groups, deletionGroup } });
+export const epicSelection = (idOrRef: string | null, groups: string[] = [], deletionGroup = false, tasks = true) => ({ epicWrite: { idOrRef, tasks, groups, deletionGroup } });
+const TASK_WRITING_COMMANDS: ReadonlySet<EpicCommand> = new Set(['delete', 'restore', 'complete', 'cancel']);
 
-export const writeEpic = async (ctx: Ctx, command: EpicCommand, idOrRef: string | null, input: unknown, deps: CatalogDeps, request: WriteRequest,
+export const writeEpic = async (ctx: Ctx, command: EpicCommand, idOrRef: string | null, input: unknown, deps: CatalogDeps & { epics: EpicRepository }, request: WriteRequest,
   serialize: (data: EpicWriteResult) => StoredResponse) => {
   const scope = authorizeTenant(ctx, 'epic:write');
   if (!scope.ok) return scope;
@@ -227,15 +228,18 @@ export const writeEpic = async (ctx: Ctx, command: EpicCommand, idOrRef: string 
   if (!parsed.success) return err(validation('Invalid epic', validationDetails(parsed.error)));
   const key = idOrRef === null ? ok(null) : epicKey(idOrRef);
   if (!key.ok) return key;
+  const writesTasks = TASK_WRITING_COMMANDS.has(command);
   for (let attempt = 0; attempt < 32; attempt++) {
-    const snapshot = await deps.catalog.snapshot(scope.value, epicSelection(idOrRef, [], command === 'restore'));
+    const snapshot = await deps.catalog.snapshot(scope.value, epicSelection(idOrRef, [], command === 'restore', writesTasks));
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
     const planned = planEpicChange(ctx, command, key.value, parsed.data, snapshot, { at: deps.clock.nowIso(), nextId: () => deps.ids.nextId(), ifMatch: request.ifMatch });
     if (!planned.ok) return planned;
+    const epic = planned.value.epic;
+    const progress = writesTasks || command === 'create' ? null : (await progressFor(ctx, scope.value, [epic], deps))(epic.id);
     const plan = { ...planCatalog(scope.value, planned.value.rows, planned.value.before, planned.value.action, deps), warnings: planned.value.warnings, concealed: concealedTasks(ctx, planned.value.changed) };
-    const result = await executePlan(plan, request, () => epicOutput(ctx, snapshot, planned.value), serialize, (write) => deps.catalog.apply(write, snapshot.revision));
+    const result = await executePlan(plan, request, () => epicOutput(ctx, snapshot, planned.value, progress), serialize, (write) => deps.catalog.apply(write, snapshot.revision));
     if (!isCatalogRetry(result)) return result;
   }
   return err(appError('conflict', 'Workspace is changing; retry the request'));

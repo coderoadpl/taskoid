@@ -333,6 +333,23 @@ describe('epic use-cases', () => {
     expect(f.state.epics.find((x) => x.id === fresh.uuid)?.deletedAt).not.toBeNull();
   });
 
+  it('loads linked tasks only for the writes that change them and takes other progress from the aggregate', async () => {
+    const f = setup();
+    const e = await f.epic();
+    await f.task({ epicId: e.id });
+    const tasksLoaded: (boolean | undefined)[] = [];
+    const snapshot = f.deps.catalog.snapshot;
+    const deps = { ...f.deps, catalog: { ...f.deps.catalog, snapshot: (tenantId: string, selection?: Parameters<typeof snapshot>[1]) => {
+      tasksLoaded.push(selection?.epicWrite?.tasks);
+      return snapshot(tenantId, selection);
+    } } };
+    const commands: [EpicCommand, unknown][] = [['update', { name: 'Renamed' }], ['start', {}], ['complete', { openTasks: 'keep' }], ['reopen', {}]];
+    for (const [command, input] of commands) expect(f.body(await writeEpic(f.ctx, command, e.id, input, deps, writeRequest, serializeTestWrite)).epic.progress).toMatchObject({ total: 1, notStarted: 1 });
+    expect(tasksLoaded).toEqual([false, false, true, false]);
+    const hidden = await writeEpic(f.as({ projectAccess: { mode: 'listed', projectIds: [] } }), 'update', e.id, { name: 'Again' }, deps, writeRequest, serializeTestWrite);
+    expect(f.body(hidden).epic.progress.total).toBe(0);
+  });
+
   it('computes progress over readable root tasks only', async () => {
     const f = setup();
     const e = await f.epic();

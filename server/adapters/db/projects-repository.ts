@@ -109,7 +109,7 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
     const epicTarget = epic ? sql`SELECT id, deletion_id FROM epics WHERE tenant_id=${tenantId} AND (deleted_at IS NULL) = ${epic.deletionGroup ? sql`false` : sql`true`}
       AND (id=${decodePublicId('epc', epicKey)}::uuid OR 'E-' || ref_number = ${epicKey.toUpperCase()})` : sql`SELECT NULL::uuid AS id, NULL::uuid AS deletion_id WHERE false`;
     const epicGroups = sql`(SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(epic?.groups ?? [])}::jsonb) UNION SELECT deletion_id FROM (${epicTarget}) target WHERE ${epic?.deletionGroup ? sql`true` : sql`false`} AND deletion_id IS NOT NULL)`;
-    const epicTasks = epic ? sql`(WITH RECURSIVE epic_tree AS (
+    const epicTasks = epic?.tasks ? sql`(WITH RECURSIVE epic_tree AS (
       SELECT id FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND (epic_id IN (SELECT id FROM (${epicTarget}) target)
         OR id IN (SELECT task_id FROM epic_detachments WHERE tenant_id=${tenantId} AND group_id IN ${epicGroups}))
       UNION SELECT t.id FROM epic_tree s CROSS JOIN LATERAL (SELECT id, tenant_id, deleted_at FROM tasks WHERE parent_id=s.id OFFSET 0) t WHERE t.tenant_id=${tenantId} AND t.deleted_at IS NULL
