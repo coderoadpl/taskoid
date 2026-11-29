@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { encodePublicId, epicProgress, type AuditEvent, type Identity } from '@taskoid/domain';
+import { defaultStatuses, encodePublicId, epicProgress, projectSchema, type AuditEvent, type Identity } from '@taskoid/domain';
 import type { EpicWriteResult } from '@taskoid/contract';
 import { taskCatalogFixture } from '../testing/task-catalog.js';
 import { serializeTestWrite, writeRequest } from '../testing/write.js';
@@ -28,7 +28,7 @@ const setup = () => {
     list: async (tenantId, page) => f.state.epics.filter((e) => e.tenantId === tenantId && e.deletedAt === null && (page.state === undefined || e.state === page.state)
       && (page.after === null || e.rank > page.after.rank)).sort((a, b) => a.rank < b.rank ? -1 : 1).slice(0, page.limit),
     find: async (tenantId, key) => f.state.epics.find((e) => e.tenantId === tenantId && e.deletedAt === null && ('id' in key ? e.id === key.id : e.ref === `E-${key.refNumber}`)) ?? null,
-    progress: async (tenantId, ids, projects) => ids.flatMap((epicId) => f.state.tasks.filter((t) => t.tenantId === tenantId && t.epicId === epicId && t.deletedAt === null && (projects === null || projects.includes(t.projectId)))
+    progress: async (tenantId, ids, projects) => ids.flatMap((epicId) => f.state.tasks.filter((t) => t.tenantId === tenantId && t.epicId === epicId && t.deletedAt === null && f.state.projects.some((p) => p.id === t.projectId && p.deletedAt === null) && (projects === null || projects.includes(t.projectId)))
       .map((t) => ({ epicId, root: t.parentId === null, statusCategory: t.statusCategory, pointsScheme: false, count: 1, estimate: 0, unestimated: 1 }))),
   };
   const deps = { ...f.deps, epics, audit: { list: async () => [], find: async (_tenantId: string, id: string) => { record(); return events.get(id) ?? null; }, latestFor: async () => null } };
@@ -47,6 +47,14 @@ const setup = () => {
     if (!created) throw new Error('Missing task');
     return { uuid: created.id, id: f.publicId('tsk', created.id) };
   };
+  const project = (key: string) => {
+    const at = f.deps.clock.nowIso();
+    const value = projectSchema.parse({ ...f.project, id: f.deps.ids.nextId(), name: key, key, isInbox: false, createdAt: at, updatedAt: at });
+    f.state.projects.push(value);
+    f.state.statuses.push(...defaultStatuses(value.id, 'tenant', at, f.deps.ids.nextId));
+    f.state.refNumbers[value.id] = 1;
+    return { uuid: value.id, id: f.publicId('prj', value.id), trash: () => { f.state.projects = f.state.projects.map((p) => p.id === value.id ? { ...p, deletedAt: at } : p); } };
+  };
   const row = (uuid: string) => f.state.tasks.find((t) => t.id === uuid);
   const as = (patch: Partial<Identity>): Ctx => ({ ...f.ctx, identity: { ...f.ctx.identity, ...patch } });
   const body = (result: { ok: boolean }): EpicWriteResult => {
@@ -62,7 +70,7 @@ const setup = () => {
     return found;
   };
   const revert = (event: AuditEvent, ctx: Ctx = f.ctx) => revertAudit(ctx, encodePublicId('aud', event.id) ?? '', {}, deps, writeRequest, serializeTestWrite);
-  return { ...f, deps, write, epic, task, row, as, body, eventOf, revert };
+  return { ...f, deps, write, epic, task, project, row, as, body, eventOf, revert };
 };
 
 describe('epic use-cases', () => {
@@ -151,6 +159,24 @@ describe('epic use-cases', () => {
     expect(f.state.epicDetachments.map((d) => d.taskId).sort()).toEqual([root.uuid, child.uuid].sort());
     const audit = f.writes.at(-1)?.audit ?? [];
     expect(audit.filter((a) => a.entityType === 'task').every((a) => a.causeEventId === audit[0]?.id)).toBe(true);
+  });
+
+  it('leaves roots in trashed projects out of the open-task check, as progress does, and still detaches them on delete', async () => {
+    const f = setup();
+    const e = await f.epic();
+    const ops = f.project('OPS');
+    const hidden = await f.task({ epicId: e.id, projectId: ops.id });
+    await writeTask(f.ctx, 'complete', (await f.task({ epicId: e.id })).id, {}, f.deps, writeRequest, serializeTestWrite);
+    ops.trash();
+    expect(await getEpic(f.ctx, e.id, f.deps)).toMatchObject({ ok: true, value: { progress: { total: 1, percent: 100 } } });
+    const preview = await f.write('complete', e.id, { openTasks: 'detach' }, { ...writeRequest, dryRun: true });
+    expect(preview).toMatchObject({ ok: true, value: { dryRun: true, result: { tasks: [], epic: { progress: { total: 1, percent: 100 } } } } });
+    expect(preview.ok && 'dryRun' in preview.value ? preview.value.changes.some((c) => c.id === hidden.id) : true).toBe(false);
+    expect(f.body(await f.write('complete', e.id)).epic).toMatchObject({ state: 'completed', progress: { percent: 100 } });
+    expect(f.row(hidden.uuid)?.epicId).toBe(e.uuid);
+    await f.write('reopen', e.id);
+    expect(f.body(await f.write('delete', e.id)).tasks.map((t) => t.id)).toContain(hidden.id);
+    expect(f.row(hidden.uuid)?.epicId).toBeNull();
   });
 
   it('warns about readable open roots it keeps linked', async () => {

@@ -207,6 +207,22 @@ describe('US-092 epics API', () => {
     expect((await data(await epicWrite(API_ROUTES.epicReopen, epic.id), epicWriteResultSchema)).epic.state).toBe('planned');
   });
 
+  it('leaves an open root in a trashed project out of the open-task check, exactly as progress does', async () => {
+    const [tkd, ops] = [await project('TKD'), await project('OPS')];
+    const epic = await createEpic();
+    const hidden = await task({ title: 'Backups', projectId: ops.id, epicId: epic.id });
+    const done = await task({ title: 'Done', projectId: tkd.id, epicId: epic.id });
+    expect((await request(at(API_ROUTES.taskComplete, done.id), 'POST', {})).status).toBe(200);
+    expect((await request(at(API_ROUTES.projectDelete, ops.id), 'DELETE', {})).status).toBe(200);
+    expect((await getEpic(epic.id)).progress).toMatchObject({ total: 1, completed: 1, percent: 100 });
+    const preview = z.object({ data: z.object({ changes: z.array(z.object({ id: z.string() })) }) }).parse(await json(await request(at(API_ROUTES.epicComplete, epic.id) + '?dryRun=true', 'POST', { openTasks: 'detach' })));
+    expect(preview.data.changes.map((c) => c.id)).not.toContain(hidden.id);
+    const completed = await data(await epicWrite(API_ROUTES.epicComplete, epic.id), epicWriteResultSchema);
+    expect(completed.epic).toMatchObject({ state: 'completed', progress: { percent: 100 } });
+    expect(completed.tasks).toEqual([]);
+    expect((await pool.query('SELECT epic_id FROM tasks WHERE id=$1', [decodePublicId('tsk', hidden.id)])).rows[0]).toEqual({ epic_id: decodePublicId('epc', epic.id) });
+  });
+
   it('unlinks a closed subtask with its open root, and Undo re-attaches the group but skips a root relinked and unlinked since', async () => {
     const tkd = await project('TKD');
     const epic = await createEpic();

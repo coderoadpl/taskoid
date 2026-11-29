@@ -71,11 +71,14 @@ export const getEpic = async (ctx: Ctx, idOrRef: string, deps: { epics: EpicRepo
   return ok(epicToWire(epic, (await progressFor(ctx, scope.value, [epic], deps))(epic.id)));
 };
 
+const countedRoots = (ctx: Ctx, snapshot: CatalogSnapshot, tasks: readonly Task[], epicId: string) => {
+  const live = new Set(snapshot.projects.filter((p) => p.deletedAt === null).map((p) => p.id));
+  return tasks.filter((t) => t.deletedAt === null && t.parentId === null && t.epicId === epicId && live.has(t.projectId) && mayOnProject(ctx, 'task:read', t.projectId));
+};
 const snapshotProgress = (ctx: Ctx, snapshot: CatalogSnapshot, tasks: readonly Task[], epicId: string): EpicProgress => {
   const points = new Set(snapshot.projects.filter((p) => p.estimateScheme === 'points').map((p) => p.id));
-  const live = new Set(snapshot.projects.filter((p) => p.deletedAt === null).map((p) => p.id));
-  return epicProgress(tasks.filter((t) => t.deletedAt === null && t.epicId === epicId && live.has(t.projectId) && mayOnProject(ctx, 'task:read', t.projectId)).map((t) => ({
-    root: t.parentId === null, statusCategory: t.statusCategory, pointsScheme: points.has(t.projectId), count: 1, estimate: t.estimate ?? 0, unestimated: t.estimate === null ? 1 : 0,
+  return epicProgress(countedRoots(ctx, snapshot, tasks, epicId).map((t) => ({
+    root: true, statusCategory: t.statusCategory, pointsScheme: points.has(t.projectId), count: 1, estimate: t.estimate ?? 0, unestimated: t.estimate === null ? 1 : 0,
   })));
 };
 
@@ -102,7 +105,7 @@ const planReattach = (ctx: Ctx, snapshot: CatalogSnapshot, epicId: string, group
 
 const closePlan = (ctx: Ctx, snapshot: CatalogSnapshot, epic: Epic, openTasks: 'keep' | 'detach' | undefined, at: string, actorId: string) => {
   const live = snapshot.tasks.filter((t) => t.deletedAt === null);
-  const open = live.filter((t) => t.epicId === epic.id && t.parentId === null && !isTerminalCategory(t.statusCategory) && mayOnProject(ctx, 'task:read', t.projectId));
+  const open = countedRoots(ctx, snapshot, live, epic.id).filter((t) => !isTerminalCategory(t.statusCategory));
   if (open.length > 0 && openTasks === undefined) return err(appError('conflict', 'The epic has open tasks; send openTasks: "keep" or "detach"', { reason: 'open_epic_tasks', openCount: open.length }));
   const detachable = openTasks === 'detach' ? open.filter((t) => mayOnProject(ctx, 'task:update', t.projectId)) : [];
   const kept = open.filter((t) => !detachable.includes(t));

@@ -270,6 +270,15 @@ left open and fixed a few choices the text above did not make precise.
   per-task check combines the capability, the token scope (`tasks:read`,
   `tasks:update`) and the project access of the principal; until M4 tokens
   exist, sessions carry neither and see every project.
+- **D. Roots in trashed projects (decisions 5, 7, 9).** Deleting a project does
+  not trash its tasks, so a live task can sit in a trashed project. The counted
+  set of decision 5 is exactly the set progress counts: live roots linked to the
+  epic, in a live project, readable by the principal; a root in a trashed
+  project is neither counted, nor in `openCount`, nor detached by `detach`, and
+  it stays linked. `DELETE /epics/{id}` still detaches every live linked task,
+  also in a trashed project, so a later project restore never brings back a
+  task that points at a trashed epic; epic restore re-attaches it under the
+  rule of decision 9.
 - **Precise choices.** Epic writes return `{epic, tasks}`, the epic with its
   progress and the tasks the write changed; `GET /epics/{id|ref}` returns the
   epic. Every epic path accepts the id or the `E-n` ref. An invalid transition
