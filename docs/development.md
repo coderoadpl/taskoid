@@ -243,7 +243,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
-  **<!--count:test-files-->196<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->202<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
@@ -257,11 +257,13 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
 
 Two more levels run outside `check` (browser + Postgres) —
 <!--count:integration-tests-->220<!--/count--> integration tests against a real
-Postgres and <!--count:e2e-tests-->21<!--/count--> Playwright tests across
-<!--count:e2e-specs-->10<!--/count--> spec files. `task-relations.spec.ts`
+Postgres and <!--count:e2e-tests-->24<!--/count--> Playwright tests across
+<!--count:e2e-specs-->12<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and
 board, and verifies that unlinking clears relation-only blocking without
-removing an independent manual lock.
+removing an independent manual lock. `quick-add.spec.ts` runs the two US-025
+checks against a pinned browser clock (`page.clock`), and `day-views.spec.ts`
+renders Today and Upcoming from tasks created on fixed days.
 
 ```bash
 pnpm run test:integration   # repositories, against a real Postgres

@@ -659,6 +659,19 @@ row's hover actions (always visible under 900 px). The tasks page carries a
 List / Board switch whose board groups tasks by status category; the board of
 US-026 replaces it.
 
+Row 3 (US-025, m2-05b) ships `QuickAdd` on every task list, in a dialog for the
+sidebar entry and `q` where no list editor is on screen, and in the bottom sheet
+behind the FAB under 900 px. The browser runs the domain parser for instant
+highlighting; the server preview (`POST /tasks/quick`, `mode: preview`) is the
+truth for chips and blockers, and the footer picker sends the list's project,
+section and epic as the request's default destination. What waits: the
+description line (the quick-add API takes text only), the Epic and `⋯` pickers
+(US-027 inspector), ⌘Enter opening the detail (US-027), dragging a task onto an
+Upcoming day (US-026 drag) and Upcoming's unscheduled-with-deadline column. The
+Inbox is a fixed sidebar entry, so the Projects group no longer lists it; the
+fixed entries render as Add task, Inbox, Today, Upcoming, Epics, then the
+pre-M2 Tasks, Ledger, Board, Team board and Members.
+
 On the epic page, "Add task to this epic" carries a project picker (PRD §7.12)
 that starts on the project most of the epic's linked tasks belong to, or the
 Inbox when the epic has none. A deleted epic's Undo lives in the `epics` island

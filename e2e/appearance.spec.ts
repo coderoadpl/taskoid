@@ -15,7 +15,7 @@ test('changes the shell and pages between English and Polish and restores appear
   await page.getByRole('menuitemradio', { name: 'Kompaktowy', exact: true }).check();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('heading', { name: 'Zadania', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Dodaj zadanie', exact: true })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('button', { name: 'Dodaj zadanie', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Ustawienia', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Ustawienia', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Wygląd', exact: true })).toBeVisible();
@@ -45,15 +45,23 @@ test('the mobile drawer opens the project list and every authenticated page fits
   const nav = page.getByRole('navigation', { name: 'Main', exact: true });
   await expect(nav.getByRole('button', { name: 'Projects', exact: true })).toBeVisible();
   const inbox = nav.getByRole('link', { name: /^Inbox\b/i });
-  await expect(inbox).toHaveAttribute('href', /\/app\/tasks\?project=prj_/);
+  await expect(inbox).toHaveAttribute('href', '/app/inbox');
   await inbox.click();
   await expect(page.getByRole('heading', { name: 'Inbox', exact: true })).toBeVisible();
   await expect(nav).toBeHidden();
-  for (const route of ['/app', '/app/tasks', '/app/board', '/app/team-board', '/app/members', '/app/settings', '/app/settings/domains', '/app/settings/staff']) {
+  for (const route of ['/app', '/app/tasks', '/app/inbox', '/app/today', '/app/upcoming', '/app/board', '/app/team-board', '/app/members', '/app/settings', '/app/settings/domains', '/app/settings/staff']) {
     await page.goto(route);
     await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     if (route === '/app/settings') await expect(page.getByRole('button', { name: 'Add task', exact: true })).toHaveCount(0);
+    if (route === '/app/today') {
+      await page.getByRole('button', { name: 'Add task', exact: true }).last().click();
+      const sheet = page.getByRole('dialog', { name: 'Quick add' });
+      await expect(sheet.getByLabel('New task title')).toBeFocused();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+      await page.keyboard.press('Escape');
+      await expect(sheet).toBeHidden();
+    }
   }
   await expectLongProjectListToFit(page);
 });
