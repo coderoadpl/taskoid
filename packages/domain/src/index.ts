@@ -24,3 +24,6 @@ export * from './rank.js';
 export * from './catalog-validation.js';
 export * from './task-transition.js';
 export * from './task-relation.js';
+export * from './calendar.js';
+export * from './quick-add.js';
+export * from './quick-add-resolve.js';

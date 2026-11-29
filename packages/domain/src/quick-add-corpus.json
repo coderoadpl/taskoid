@@ -1,0 +1,1455 @@
+{
+ "defaults": {
+  "referenceInstant": "2026-11-25T09:00:00Z",
+  "timezone": "Europe/Warsaw",
+  "locale": "pl"
+ },
+ "cases": [
+  {
+   "text": "Kupić uszczelkę jutro o 10 #Kamper p2",
+   "expect": {
+    "title": "Kupić uszczelkę",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-26T09:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    },
+    "priority": 2,
+    "project": "Kamper"
+   }
+  },
+  {
+   "text": "Zadzwonić do mamy dziś",
+   "expect": {
+    "title": "Zadzwonić do mamy",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-25"
+    }
+   }
+  },
+  {
+   "text": "Zadzwonić do mamy dzisiaj o 18:00",
+   "expect": {
+    "title": "Zadzwonić do mamy",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-25T17:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Wymienić olej pojutrze",
+   "expect": {
+    "title": "Wymienić olej",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-27"
+    }
+   }
+  },
+  {
+   "text": "Raport za 3 dni",
+   "expect": {
+    "title": "Raport",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-28"
+    }
+   }
+  },
+  {
+   "text": "Raport za 1 dzień",
+   "expect": {
+    "title": "Raport",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-26"
+    }
+   }
+  },
+  {
+   "text": "Przegląd za tydzień",
+   "expect": {
+    "title": "Przegląd",
+    "due": {
+     "kind": "date",
+     "date": "2026-12-02"
+    }
+   }
+  },
+  {
+   "text": "Przegląd za 2 tygodnie",
+   "expect": {
+    "title": "Przegląd",
+    "due": {
+     "kind": "date",
+     "date": "2026-12-09"
+    }
+   }
+  },
+  {
+   "text": "Przegląd za dwa tygodnie",
+   "expect": {
+    "title": "Przegląd",
+    "due": {
+     "kind": "date",
+     "date": "2026-12-09"
+    }
+   }
+  },
+  {
+   "text": "Faktura za 5 tygodni",
+   "expect": {
+    "title": "Faktura",
+    "due": {
+     "kind": "date",
+     "date": "2026-12-30"
+    }
+   }
+  },
+  {
+   "text": "Ubezpieczenie za miesiąc",
+   "expect": {
+    "title": "Ubezpieczenie",
+    "due": {
+     "kind": "date",
+     "date": "2026-12-25"
+    }
+   }
+  },
+  {
+   "text": "Ubezpieczenie za miesiąc",
+   "referenceInstant": "2027-01-31T10:00:00Z",
+   "expect": {
+    "title": "Ubezpieczenie",
+    "due": {
+     "kind": "date",
+     "date": "2027-02-28"
+    }
+   }
+  },
+  {
+   "text": "Spotkanie w poniedziałek",
+   "expect": {
+    "title": "Spotkanie",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-30"
+    }
+   }
+  },
+  {
+   "text": "Spotkanie we wtorek o 9",
+   "expect": {
+    "title": "Spotkanie",
+    "due": {
+     "kind": "instant",
+     "at": "2026-12-01T08:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Spotkanie w środę",
+   "expect": {
+    "title": "Spotkanie",
+    "due": {
+     "kind": "date",
+     "date": "2026-12-02"
+    }
+   }
+  },
+  {
+   "text": "Spotkanie w czwartek o 14:30",
+   "expect": {
+    "title": "Spotkanie",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-26T13:30:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Spotkanie w piątek",
+   "expect": {
+    "title": "Spotkanie",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-27"
+    }
+   }
+  },
+  {
+   "text": "Basen w sobotę",
+   "expect": {
+    "title": "Basen",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-28"
+    }
+   }
+  },
+  {
+   "text": "Obiad w niedzielę o 13",
+   "expect": {
+    "title": "Obiad",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-29T12:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Pranie w śr",
+   "expect": {
+    "title": "Pranie",
+    "due": {
+     "kind": "date",
+     "date": "2026-12-02"
+    }
+   }
+  },
+  {
+   "text": "Notatka środa",
+   "expect": {
+    "title": "Notatka",
+    "due": {
+     "kind": "date",
+     "date": "2026-12-02"
+    }
+   }
+  },
+  {
+   "text": "Wyjazd w najbliższy piątek",
+   "expect": {
+    "title": "Wyjazd",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-27"
+    }
+   }
+  },
+  {
+   "text": "Wyjazd w najbliższą sobotę",
+   "expect": {
+    "title": "Wyjazd",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-28"
+    }
+   }
+  },
+  {
+   "text": "Wyjazd w najbliższą środę",
+   "expect": {
+    "title": "Wyjazd",
+    "due": {
+     "kind": "date",
+     "date": "2026-12-02"
+    }
+   }
+  },
+  {
+   "text": "Wyjazd w przyszły wtorek",
+   "expect": {
+    "title": "Wyjazd",
+    "due": {
+     "kind": "date",
+     "date": "2026-12-01"
+    }
+   }
+  },
+  {
+   "text": "Wyjazd w przyszłą niedzielę",
+   "expect": {
+    "title": "Wyjazd",
+    "due": {
+     "kind": "date",
+     "date": "2026-12-06"
+    }
+   }
+  },
+  {
+   "text": "Plan w przyszłym tygodniu",
+   "expect": {
+    "title": "Plan",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-30"
+    }
+   }
+  },
+  {
+   "text": "Urodziny 12.12",
+   "expect": {
+    "title": "Urodziny",
+    "due": {
+     "kind": "date",
+     "date": "2026-12-12"
+    }
+   }
+  },
+  {
+   "text": "Urodziny 01.02.2027",
+   "expect": {
+    "title": "Urodziny",
+    "due": {
+     "kind": "date",
+     "date": "2027-02-01"
+    }
+   }
+  },
+  {
+   "text": "Urodziny 1.2 o 9.30",
+   "expect": {
+    "title": "Urodziny",
+    "due": {
+     "kind": "instant",
+     "at": "2027-02-01T08:30:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Rocznica 20.11",
+   "expect": {
+    "title": "Rocznica",
+    "due": {
+     "kind": "date",
+     "date": "2027-11-20"
+    }
+   }
+  },
+  {
+   "text": "Dzień przestępny 29.02",
+   "referenceInstant": "2027-03-01T10:00:00Z",
+   "expect": {
+    "title": "Dzień przestępny",
+    "due": {
+     "kind": "date",
+     "date": "2028-02-29"
+    }
+   }
+  },
+  {
+   "text": "Nie data 29.02.2027",
+   "expect": {
+    "title": "Nie data 29.02.2027"
+   }
+  },
+  {
+   "text": "Nie data 31.04",
+   "expect": {
+    "title": "Nie data 31.04"
+   }
+  },
+  {
+   "text": "Wigilia 2026-12-24 o 9",
+   "expect": {
+    "title": "Wigilia",
+    "due": {
+     "kind": "instant",
+     "at": "2026-12-24T08:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Wizyta 5 maja",
+   "expect": {
+    "title": "Wizyta",
+    "due": {
+     "kind": "date",
+     "date": "2027-05-05"
+    }
+   }
+  },
+  {
+   "text": "Wizyta 5 maja 2027 o 16",
+   "expect": {
+    "title": "Wizyta",
+    "due": {
+     "kind": "instant",
+     "at": "2027-05-05T14:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Kawa o 14:30",
+   "expect": {
+    "title": "Kawa",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-25T13:30:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Kawa o 8",
+   "expect": {
+    "title": "Kawa",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-26T07:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Kawa o godz. 15",
+   "expect": {
+    "title": "Kawa",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-25T14:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Zmiana czasu jutro o 2:30",
+   "referenceInstant": "2027-03-27T12:00:00Z",
+   "expect": {
+    "title": "Zmiana czasu",
+    "due": {
+     "kind": "instant",
+     "at": "2027-03-28T01:30:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Cofnięcie czasu jutro o 2:30",
+   "referenceInstant": "2026-10-24T12:00:00Z",
+   "expect": {
+    "title": "Cofnięcie czasu",
+    "due": {
+     "kind": "instant",
+     "at": "2026-10-25T00:30:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Call mom tomorrow at 5pm",
+   "locale": "en",
+   "expect": {
+    "title": "Call mom",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-26T16:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Call mom today",
+   "locale": "en",
+   "expect": {
+    "title": "Call mom",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-25"
+    }
+   }
+  },
+  {
+   "text": "Pay rent next friday",
+   "locale": "en",
+   "expect": {
+    "title": "Pay rent",
+    "due": {
+     "kind": "date",
+     "date": "2026-12-04"
+    }
+   }
+  },
+  {
+   "text": "Pay rent on monday at 9am",
+   "locale": "en",
+   "expect": {
+    "title": "Pay rent",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-30T08:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Pay rent this saturday",
+   "locale": "en",
+   "expect": {
+    "title": "Pay rent",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-28"
+    }
+   }
+  },
+  {
+   "text": "Sprint review next week",
+   "locale": "en",
+   "expect": {
+    "title": "Sprint review",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-30"
+    }
+   }
+  },
+  {
+   "text": "Book flights next month",
+   "locale": "en",
+   "expect": {
+    "title": "Book flights",
+    "due": {
+     "kind": "date",
+     "date": "2026-12-01"
+    }
+   }
+  },
+  {
+   "text": "Renew passport in 3 days",
+   "locale": "en",
+   "expect": {
+    "title": "Renew passport",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-28"
+    }
+   }
+  },
+  {
+   "text": "Renew passport in a week",
+   "locale": "en",
+   "expect": {
+    "title": "Renew passport",
+    "due": {
+     "kind": "date",
+     "date": "2026-12-02"
+    }
+   }
+  },
+  {
+   "text": "Renew passport in two weeks",
+   "locale": "en",
+   "expect": {
+    "title": "Renew passport",
+    "due": {
+     "kind": "date",
+     "date": "2026-12-09"
+    }
+   }
+  },
+  {
+   "text": "Dentist December 5",
+   "locale": "en",
+   "expect": {
+    "title": "Dentist",
+    "due": {
+     "kind": "date",
+     "date": "2026-12-05"
+    }
+   }
+  },
+  {
+   "text": "Dentist 5th of May 2027 at 3:30pm",
+   "locale": "en",
+   "expect": {
+    "title": "Dentist",
+    "due": {
+     "kind": "instant",
+     "at": "2027-05-05T13:30:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Lunch at noon",
+   "locale": "en",
+   "expect": {
+    "title": "Lunch",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-25T11:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Deploy at 14:00",
+   "locale": "en",
+   "expect": {
+    "title": "Deploy",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-25T13:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Deploy day after tomorrow",
+   "locale": "en",
+   "expect": {
+    "title": "Deploy",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-27"
+    }
+   }
+  },
+  {
+   "text": "Napisać raport p1",
+   "expect": {
+    "title": "Napisać raport",
+    "priority": 1
+   }
+  },
+  {
+   "text": "Napisać raport P4",
+   "expect": {
+    "title": "Napisać raport",
+    "priority": 4
+   }
+  },
+  {
+   "text": "Kupić mleko #Zakupy",
+   "expect": {
+    "title": "Kupić mleko",
+    "project": "Zakupy"
+   }
+  },
+  {
+   "text": "Kupić mleko #\"Dom i ogród\"",
+   "expect": {
+    "title": "Kupić mleko",
+    "project": "Dom i ogród"
+   }
+  },
+  {
+   "text": "Kupić mleko #„Dom i ogród”",
+   "expect": {
+    "title": "Kupić mleko",
+    "project": "Dom i ogród"
+   }
+  },
+  {
+   "text": "Kupić mleko #Zakupy /Nabiał",
+   "expect": {
+    "title": "Kupić mleko",
+    "project": "Zakupy",
+    "section": "Nabiał"
+   }
+  },
+  {
+   "text": "Kupić mleko @sklep %pilne",
+   "expect": {
+    "title": "Kupić mleko",
+    "labels": [
+     "sklep",
+     "pilne"
+    ]
+   }
+  },
+  {
+   "text": "Kupić mleko @sklep @Sklep",
+   "expect": {
+    "title": "Kupić mleko",
+    "labels": [
+     "sklep"
+    ]
+   }
+  },
+  {
+   "text": "Release {piątek}",
+   "expect": {
+    "title": "Release",
+    "deadline": {
+     "kind": "date",
+     "date": "2026-11-27"
+    }
+   }
+  },
+  {
+   "text": "Release {w przyszły wtorek o 12}",
+   "expect": {
+    "title": "Release",
+    "deadline": {
+     "kind": "instant",
+     "at": "2026-12-01T11:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Release deadline:2026-12-01",
+   "expect": {
+    "title": "Release",
+    "deadline": {
+     "kind": "date",
+     "date": "2026-12-01"
+    }
+   }
+  },
+  {
+   "text": "Release deadline: jutro",
+   "expect": {
+    "title": "Release",
+    "deadline": {
+     "kind": "date",
+     "date": "2026-11-26"
+    }
+   }
+  },
+  {
+   "text": "Release due:pojutrze start:jutro",
+   "expect": {
+    "title": "Release",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-27"
+    },
+    "start": {
+     "kind": "date",
+     "date": "2026-11-26"
+    }
+   }
+  },
+  {
+   "text": "Release due:kiedyś",
+   "expect": {
+    "title": "Release due:kiedyś",
+    "warnings": [
+     "date_not_recognized"
+    ]
+   }
+  },
+  {
+   "text": "Przegląd kodu for 45m",
+   "expect": {
+    "title": "Przegląd kodu",
+    "durationMinutes": 45
+   }
+  },
+  {
+   "text": "Przegląd kodu na 45 min",
+   "expect": {
+    "title": "Przegląd kodu",
+    "durationMinutes": 45
+   }
+  },
+  {
+   "text": "Przegląd kodu na 2h",
+   "expect": {
+    "title": "Przegląd kodu",
+    "durationMinutes": 120
+   }
+  },
+  {
+   "text": "Przegląd kodu na 1,5 godz",
+   "expect": {
+    "title": "Przegląd kodu",
+    "durationMinutes": 90
+   }
+  },
+  {
+   "text": "Review for an hour",
+   "locale": "en",
+   "expect": {
+    "title": "Review",
+    "durationMinutes": 60
+   }
+  },
+  {
+   "text": "Review for 1h30m",
+   "locale": "en",
+   "expect": {
+    "title": "Review",
+    "durationMinutes": 90
+   }
+  },
+  {
+   "text": "Sprawdzić logi assign:me",
+   "expect": {
+    "title": "Sprawdzić logi",
+    "assignee": {
+     "kind": "me"
+    }
+   }
+  },
+  {
+   "text": "Sprawdzić logi assign:agent:claude-code",
+   "expect": {
+    "title": "Sprawdzić logi",
+    "assignee": {
+     "kind": "agent",
+     "name": "claude-code"
+    }
+   }
+  },
+  {
+   "text": "Sprawdzić logi assign:somebody",
+   "expect": {
+    "title": "Sprawdzić logi assign:somebody",
+    "warnings": [
+     "assignee_not_recognized"
+    ]
+   }
+  },
+  {
+   "text": "Podlać kwiaty codziennie",
+   "expect": {
+    "title": "Podlać kwiaty",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-25"
+    },
+    "recurrence": {
+     "recognized": true,
+     "text": "codziennie",
+     "rule": {
+      "freq": "day",
+      "interval": 1,
+      "byWeekday": [],
+      "time": null,
+      "basis": "schedule"
+     }
+    }
+   }
+  },
+  {
+   "text": "Podlać kwiaty codziennie o 8",
+   "expect": {
+    "title": "Podlać kwiaty",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-26T07:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    },
+    "recurrence": {
+     "recognized": true,
+     "text": "codziennie o 8",
+     "rule": {
+      "freq": "day",
+      "interval": 1,
+      "byWeekday": [],
+      "time": "08:00",
+      "basis": "schedule"
+     }
+    }
+   }
+  },
+  {
+   "text": "Śmieci co tydzień",
+   "expect": {
+    "title": "Śmieci",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-25"
+    },
+    "recurrence": {
+     "recognized": true,
+     "text": "co tydzień",
+     "rule": {
+      "freq": "week",
+      "interval": 1,
+      "byWeekday": [],
+      "time": null,
+      "basis": "schedule"
+     }
+    }
+   }
+  },
+  {
+   "text": "Śmieci co 2 tygodnie",
+   "expect": {
+    "title": "Śmieci",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-25"
+    },
+    "recurrence": {
+     "recognized": true,
+     "text": "co 2 tygodnie",
+     "rule": {
+      "freq": "week",
+      "interval": 2,
+      "byWeekday": [],
+      "time": null,
+      "basis": "schedule"
+     }
+    }
+   }
+  },
+  {
+   "text": "Śmieci co drugi dzień",
+   "expect": {
+    "title": "Śmieci",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-25"
+    },
+    "recurrence": {
+     "recognized": true,
+     "text": "co drugi dzień",
+     "rule": {
+      "freq": "day",
+      "interval": 2,
+      "byWeekday": [],
+      "time": null,
+      "basis": "schedule"
+     }
+    }
+   }
+  },
+  {
+   "text": "Czynsz co miesiąc",
+   "expect": {
+    "title": "Czynsz",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-25"
+    },
+    "recurrence": {
+     "recognized": true,
+     "text": "co miesiąc",
+     "rule": {
+      "freq": "month",
+      "interval": 1,
+      "byWeekday": [],
+      "time": null,
+      "basis": "schedule"
+     }
+    }
+   }
+  },
+  {
+   "text": "Przegląd co rok",
+   "expect": {
+    "title": "Przegląd",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-25"
+    },
+    "recurrence": {
+     "recognized": true,
+     "text": "co rok",
+     "rule": {
+      "freq": "year",
+      "interval": 1,
+      "byWeekday": [],
+      "time": null,
+      "basis": "schedule"
+     }
+    }
+   }
+  },
+  {
+   "text": "Joga w każdy poniedziałek",
+   "expect": {
+    "title": "Joga",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-30"
+    },
+    "recurrence": {
+     "recognized": true,
+     "text": "w każdy poniedziałek",
+     "rule": {
+      "freq": "week",
+      "interval": 1,
+      "byWeekday": [
+       1
+      ],
+      "time": null,
+      "basis": "schedule"
+     }
+    }
+   }
+  },
+  {
+   "text": "Joga w każdą środę o 18",
+   "expect": {
+    "title": "Joga",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-25T17:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    },
+    "recurrence": {
+     "recognized": true,
+     "text": "w każdą środę o 18",
+     "rule": {
+      "freq": "week",
+      "interval": 1,
+      "byWeekday": [
+       3
+      ],
+      "time": "18:00",
+      "basis": "schedule"
+     }
+    }
+   }
+  },
+  {
+   "text": "Joga każdy wtorek i czwartek",
+   "expect": {
+    "title": "Joga",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-26"
+    },
+    "recurrence": {
+     "recognized": true,
+     "text": "każdy wtorek i czwartek",
+     "rule": {
+      "freq": "week",
+      "interval": 1,
+      "byWeekday": [
+       2,
+       4
+      ],
+      "time": null,
+      "basis": "schedule"
+     }
+    }
+   }
+  },
+  {
+   "text": "Joga co poniedziałek",
+   "expect": {
+    "title": "Joga",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-30"
+    },
+    "recurrence": {
+     "recognized": true,
+     "text": "co poniedziałek",
+     "rule": {
+      "freq": "week",
+      "interval": 1,
+      "byWeekday": [
+       1
+      ],
+      "time": null,
+      "basis": "schedule"
+     }
+    }
+   }
+  },
+  {
+   "text": "Filtr co! tydzień",
+   "expect": {
+    "title": "Filtr",
+    "recurrence": {
+     "recognized": true,
+     "text": "co! tydzień",
+     "rule": {
+      "freq": "week",
+      "interval": 1,
+      "byWeekday": [],
+      "time": null,
+      "basis": "completion"
+     }
+    }
+   }
+  },
+  {
+   "text": "Filtr 3 dni po ukończeniu",
+   "expect": {
+    "title": "Filtr",
+    "recurrence": {
+     "recognized": true,
+     "text": "3 dni po ukończeniu",
+     "rule": {
+      "freq": "day",
+      "interval": 3,
+      "byWeekday": [],
+      "time": null,
+      "basis": "completion"
+     }
+    }
+   }
+  },
+  {
+   "text": "Water plants every day",
+   "locale": "en",
+   "expect": {
+    "title": "Water plants",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-25"
+    },
+    "recurrence": {
+     "recognized": true,
+     "text": "every day",
+     "rule": {
+      "freq": "day",
+      "interval": 1,
+      "byWeekday": [],
+      "time": null,
+      "basis": "schedule"
+     }
+    }
+   }
+  },
+  {
+   "text": "Water plants every 3 days at 7am",
+   "locale": "en",
+   "expect": {
+    "title": "Water plants",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-26T06:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    },
+    "recurrence": {
+     "recognized": true,
+     "text": "every 3 days at 7am",
+     "rule": {
+      "freq": "day",
+      "interval": 3,
+      "byWeekday": [],
+      "time": "07:00",
+      "basis": "schedule"
+     }
+    }
+   }
+  },
+  {
+   "text": "Standup every weekday at 9",
+   "locale": "en",
+   "expect": {
+    "title": "Standup",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-26T08:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    },
+    "recurrence": {
+     "recognized": true,
+     "text": "every weekday at 9",
+     "rule": {
+      "freq": "week",
+      "interval": 1,
+      "byWeekday": [
+       1,
+       2,
+       3,
+       4,
+       5
+      ],
+      "time": "09:00",
+      "basis": "schedule"
+     }
+    }
+   }
+  },
+  {
+   "text": "Standup every monday and wednesday",
+   "locale": "en",
+   "expect": {
+    "title": "Standup",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-25"
+    },
+    "recurrence": {
+     "recognized": true,
+     "text": "every monday and wednesday",
+     "rule": {
+      "freq": "week",
+      "interval": 1,
+      "byWeekday": [
+       1,
+       3
+      ],
+      "time": null,
+      "basis": "schedule"
+     }
+    }
+   }
+  },
+  {
+   "text": "Backup every other week",
+   "locale": "en",
+   "expect": {
+    "title": "Backup",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-25"
+    },
+    "recurrence": {
+     "recognized": true,
+     "text": "every other week",
+     "rule": {
+      "freq": "week",
+      "interval": 2,
+      "byWeekday": [],
+      "time": null,
+      "basis": "schedule"
+     }
+    }
+   }
+  },
+  {
+   "text": "Change filter every! 2 weeks",
+   "locale": "en",
+   "expect": {
+    "title": "Change filter",
+    "recurrence": {
+     "recognized": true,
+     "text": "every! 2 weeks",
+     "rule": {
+      "freq": "week",
+      "interval": 2,
+      "byWeekday": [],
+      "time": null,
+      "basis": "completion"
+     }
+    }
+   }
+  },
+  {
+   "text": "Spotkanie co drugi czwartek miesiąca",
+   "expect": {
+    "title": "Spotkanie co drugi czwartek miesiąca",
+    "recurrence": {
+     "recognized": false,
+     "text": "co drugi czwartek miesiąca",
+     "rule": null
+    }
+   }
+  },
+  {
+   "text": "Pay bills every first monday of the month",
+   "locale": "en",
+   "expect": {
+    "title": "Pay bills every first monday of the month",
+    "recurrence": {
+     "recognized": false,
+     "text": "every first monday of the month",
+     "rule": null
+    }
+   }
+  },
+  {
+   "text": "Ćwiczyć co 5 minut",
+   "expect": {
+    "title": "Ćwiczyć co 5 minut",
+    "recurrence": {
+     "recognized": false,
+     "text": "co 5 minut",
+     "rule": null
+    }
+   }
+  },
+  {
+   "text": "Report every day until june",
+   "locale": "en",
+   "expect": {
+    "title": "Report every day until june",
+    "recurrence": {
+     "recognized": false,
+     "text": "every day until june",
+     "rule": null
+    }
+   }
+  },
+  {
+   "text": "Przeczytać \"jutro\" Kinga",
+   "expect": {
+    "title": "Przeczytać \"jutro\" Kinga"
+   }
+  },
+  {
+   "text": "Sprawdzić https://example.com/#jutro p3",
+   "expect": {
+    "title": "Sprawdzić https://example.com/#jutro",
+    "priority": 3
+   }
+  },
+  {
+   "text": "Napisać do jan@example.com jutro",
+   "expect": {
+    "title": "Napisać do jan@example.com",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-26"
+    }
+   }
+  },
+  {
+   "text": "Kupić \\#hashtag i \\p1",
+   "expect": {
+    "title": "Kupić #hashtag i p1"
+   }
+  },
+  {
+   "text": "Co to jest?",
+   "expect": {
+    "title": "Co to jest?"
+   }
+  },
+  {
+   "text": "Każdy ma swoje",
+   "expect": {
+    "title": "Każdy ma swoje"
+   }
+  },
+  {
+   "text": "Tak, p2, jutro.",
+   "expect": {
+    "title": "Tak.",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-26"
+    },
+    "priority": 2
+   }
+  },
+  {
+   "text": "p1 p3 Duplikat",
+   "expect": {
+    "title": "p3 Duplikat",
+    "priority": 1,
+    "warnings": [
+     "duplicate"
+    ]
+   }
+  },
+  {
+   "text": "jutro",
+   "expect": {
+    "title": "",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-26"
+    },
+    "warnings": [
+     "empty_title"
+    ]
+   }
+  },
+  {
+   "text": "100% gotowe",
+   "expect": {
+    "title": "100% gotowe"
+   }
+  },
+  {
+   "text": "Kupić 2 kg jabłek",
+   "expect": {
+    "title": "Kupić 2 kg jabłek"
+   }
+  },
+  {
+   "text": "a/b test",
+   "expect": {
+    "title": "a/b test"
+   }
+  },
+  {
+   "text": "Kupić mleko o 8",
+   "referenceInstant": "2026-11-25T08:00:00Z",
+   "expect": {
+    "title": "Kupić mleko",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-26T07:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Lunch at 9",
+   "timezone": "America/New_York",
+   "locale": "en",
+   "expect": {
+    "title": "Lunch",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-25T14:00:00.000Z",
+     "tz": "America/New_York"
+    }
+   }
+  },
+  {
+   "text": "Kupić prezent 24 grudnia o 18",
+   "expect": {
+    "title": "Kupić prezent",
+    "due": {
+     "kind": "instant",
+     "at": "2026-12-24T17:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Mail do klienta @praca p3 jutro #Firma /Sprawy",
+   "expect": {
+    "title": "Mail do klienta",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-26"
+    },
+    "priority": 3,
+    "project": "Firma",
+    "section": "Sprawy",
+    "labels": [
+     "praca"
+    ]
+   }
+  },
+  {
+   "text": "Wizyta w pon o 8:15",
+   "expect": {
+    "title": "Wizyta",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-30T07:15:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Zrobić to: jutro",
+   "expect": {
+    "title": "Zrobić to",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-26"
+    }
+   }
+  },
+  {
+   "text": "Kupić mleko, jajka jutro",
+   "expect": {
+    "title": "Kupić mleko, jajka",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-26"
+    }
+   }
+  },
+  {
+   "text": "Wizyta 1 grudnia",
+   "expect": {
+    "title": "Wizyta",
+    "due": {
+     "kind": "date",
+     "date": "2026-12-01"
+    }
+   }
+  }
+ ]
+}
