@@ -61,13 +61,14 @@ export interface QuickAddParse extends QuickAddMetadata {
 
 const BANG = /^(?:every|co)!$/iu;
 const TRAILING_PUNCTUATION = /[,;.!?)\]]+$/u;
-const SIGIL_TOKEN = /^([#@%/])(?:"([^"]+)"|„([^”"]+)[”"]|“([^”]+)”|([\p{L}\p{N}][\p{L}\p{N}_\-.]*))$/u;
+const SIGIL_TOKEN = /^([#@%/])(?:"((?:[^"\\]|\\.)+)"|„((?:[^”"\\]|\\.)+)[”"]|“((?:[^”\\]|\\.)+)”|([\p{L}\p{N}][\p{L}\p{N}_\-.]*))$/su;
 const FIELD_PREFIX = /^(due|deadline|start|assign):/iu;
 
 const sigilToken = (core: string) => {
   const match = SIGIL_TOKEN.exec(core);
   const sigil = match?.[1];
-  const name = (match?.[2] ?? match?.[3] ?? match?.[4] ?? match?.[5]?.replace(/\.+$/u, '') ?? '').trim();
+  const quoted = match?.[2] ?? match?.[3] ?? match?.[4];
+  const name = (quoted === undefined ? match?.[5]?.replace(/\.+$/u, '') ?? '' : unescapeQuoted(quoted)).trim();
   if (!sigil || name === '' || (sigil === '%' && !/^\p{L}/u.test(name))) return null;
   return { kind: sigil === '#' ? 'project' : sigil === '/' ? 'section' : 'label', name } as const;
 };

@@ -158,6 +158,13 @@ describe('quick-add name resolution', () => {
     expect(pick('Coś #Kamper.')).toBe(ids.kamper);
     expect(pick('Coś #"Kamper"')).toBe(ids.kamper);
   });
+  it('unescapes quotes inside a quoted name and resolves it instead of falling back to Inbox', () => {
+    const quotedId = '018f0000-0000-7000-8000-00000000000a';
+    const withQuotes: QuickAddDirectory = { ...directory, projects: [...directory.projects, { id: quotedId, name: 'A "B"', key: 'AB', isInbox: false }] };
+    const parse = parseQuickAdd('Write #"A \\"B\\"" @„Pilne \\„x\\”"', options());
+    expect(parse).toMatchObject({ title: 'Write', projectName: 'A "B"', labelNames: ['Pilne „x”'] });
+    expect(resolveQuickAdd(parse, withQuotes, ids.me)).toMatchObject({ projectId: quotedId, blockers: [{ code: 'unknown_name', text: '@„Pilne \\„x\\”"' }] });
+  });
   it('asks for a project when no Inbox is reachable and none is named', () => {
     const noInbox: QuickAddDirectory = { ...directory, projects: directory.projects.filter((candidate) => !candidate.isInbox) };
     expect(resolveQuickAdd(parseQuickAdd('Coś', options()), noInbox, ids.me).blockers.map((b) => b.code)).toEqual(['project_required']);
