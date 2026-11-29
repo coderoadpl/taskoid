@@ -124,6 +124,20 @@ describe('quick add use-case', () => {
     expect(await run([inbox?.id ?? ''], 'Zadanie', 'create')).toMatchObject({ ok: true });
     expect(f.state.tasks.map((task) => task.projectId)).toEqual([kamper?.id, inbox?.id]);
   });
+  it('lands a text without #project in the default project and section, and a typed #project wins over them', async () => {
+    const { f, quick, kamper } = await setup();
+    const projectId = f.publicId('prj', kamper?.id);
+    const sectionId = f.publicId('sec', f.state.sections[0]?.id);
+    expect(await quick({ text: 'Olej jutro', projectId, sectionId })).toMatchObject({ ok: true, value: { preview: { preview: { task: { projectId, sectionId }, blockers: [] } } } });
+    expect(await quick({ text: 'Olej', projectId, sectionId, mode: 'create' })).toMatchObject({ ok: true });
+    expect(f.state.tasks[0]).toMatchObject({ projectId: kamper?.id, sectionId: f.state.sections[0]?.id });
+    const inbox = f.state.projects.find((p) => p.isInbox);
+    expect(await quick({ text: 'Olej #Inbox', projectId, sectionId })).toMatchObject({ ok: true, value: { preview: { preview: { task: { projectId: f.publicId('prj', inbox?.id), sectionId: null } } } } });
+    expect(await quick({ text: 'Olej', sectionId })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(await quick({ text: 'Olej', projectId: f.publicId('prj', '019b0000-0000-7000-8000-00000000abcd') })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(await quick({ text: 'Olej', mode: 'create', epicId: f.publicId('epc', '019b0000-0000-7000-8000-00000000abcd') })).toMatchObject({ ok: false });
+    expect(f.state.tasks).toHaveLength(1);
+  });
   it('reports a title over the task limit as a blocker instead of a bare validation error', async () => {
     const { f, quick } = await setup();
     const text = `${'x'.repeat(501)} jutro`;

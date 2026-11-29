@@ -3,7 +3,7 @@ import {
   catalogTextSchema, dateSpecSchema, encodePublicId, quickAddBlockerCodeSchema, quickAddLocaleSchema, quickAddMetadataSchema, quickAddReferenceInstantSchema, quickAddTokenSchema, quickAddWarningSchema,
   QUICK_ADD_TEXT_MAX, timezoneSchema, type QuickAddParse, type QuickAddResolved,
 } from '@taskoid/domain';
-import { actorIdSchema } from './epic-id.js';
+import { actorIdSchema, epicIdSchema } from './epic-id.js';
 import { labelIdSchema } from './label.js';
 import { projectIdSchema } from './project.js';
 import { sectionIdSchema } from './section.js';
@@ -17,6 +17,9 @@ export const quickAddInputSchema = z.object({
   timezone: timezoneSchema.optional().meta({ description: 'IANA zone for relative dates and times; defaults to the workspace timezone.' }),
   locale: quickAddLocaleSchema.optional().meta({ description: 'Recorded with the parse; both grammars always run. Defaults to the workspace locale.' }),
   acceptOneOff: z.boolean().default(false).meta({ description: 'Confirms that a recurrence (recognized or not) is created as a one-off task until recurring series ship.' }),
+  projectId: projectIdSchema.optional().meta({ description: 'The project the task lands in when the text names no #project; defaults to the Inbox.' }),
+  sectionId: sectionIdSchema.optional().meta({ description: 'The section of that default project when the text names neither #project nor /section.' }),
+  epicId: epicIdSchema.optional().meta({ description: 'Links the created task to this open epic.' }),
 }).strict();
 export type QuickAddInput = z.input<typeof quickAddInputSchema>;
 

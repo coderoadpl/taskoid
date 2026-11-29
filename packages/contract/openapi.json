@@ -47185,6 +47185,21 @@
             "default": false,
             "description": "Confirms that a recurrence (recognized or not) is created as a one-off task until recurring series ship.",
             "type": "boolean"
+          },
+          "projectId": {
+            "description": "The project the task lands in when the text names no #project; defaults to the Inbox.",
+            "type": "string",
+            "pattern": "^prj_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+          },
+          "sectionId": {
+            "description": "The section of that default project when the text names neither #project nor /section.",
+            "type": "string",
+            "pattern": "^sec_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+          },
+          "epicId": {
+            "description": "Links the created task to this open epic.",
+            "type": "string",
+            "pattern": "^epc_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
           }
         },
         "required": [
