@@ -6,7 +6,6 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
-  Link,
   Outlet,
   RouterProvider,
 } from '@tanstack/react-router';
@@ -15,25 +14,34 @@ import { taskToWire } from '@taskoid/contract';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
 import { TasksScreen } from './TasksScreen.js';
+import { useQuickAddRequest } from './quick-add-context.js';
+import { QuickAddHost } from './QuickAddHost.js';
 
 const epicWire = (number: number, patch: Partial<Epic> = {}, progress: EpicProgress = epicProgress([])) => epicToWire(epicFixture(number, patch), progress);
 
 
+const ShellEntry = () => {
+  const request = useQuickAddRequest();
+  return <button type="button" onClick={() => request()}>Shell add entry</button>;
+};
+
+const desktop = () => vi.stubGlobal('matchMedia', (query: string) => ({
+  matches: true, media: query, addEventListener: () => undefined, removeEventListener: () => undefined,
+}));
+afterEach(() => vi.unstubAllGlobals());
+
 const renderTasksScreen = async (initial = '/app/tasks') => {
   const rootRoute = createRootRoute({
     component: () => (
-      <>
-        <Link to="/app/tasks" hash="new-task">
-          Add task link
-        </Link>
-        <Link to="/app/tasks">Tasks link</Link>
+      <QuickAddHost>
+        <ShellEntry />
         <Outlet />
-      </>
+      </QuickAddHost>
     ),
   });
   const tasksRoute = createRoute({ getParentRoute: () => rootRoute, path: '/app/tasks', component: TasksScreen });
@@ -47,44 +55,25 @@ const renderTasksScreen = async (initial = '/app/tasks') => {
 };
 
 describe('TasksScreen', () => {
-  it('opens the editor from the add link every time, also after it was closed', async () => {
+  it('opens the inline editor from the shell entry and from q, every time, also after it was closed', async () => {
     server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } })));
-    const router = await renderTasksScreen();
+    desktop();
+    await renderTasksScreen();
     await screen.findByText('No tasks yet.');
 
-    await userEvent.click(screen.getByRole('link', { name: 'Add task link' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Shell add entry' }));
     expect(await screen.findByLabelText('New task title')).toHaveFocus();
-
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByLabelText('New task title')).not.toBeInTheDocument();
-    await expect.poll(() => router.state.location.hash).toBe('');
 
-    await userEvent.click(screen.getByRole('link', { name: 'Add task link' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Shell add entry' }));
     expect(await screen.findByLabelText('New task title')).toHaveFocus();
-
     await userEvent.keyboard('{Escape}');
-    await expect.poll(() => router.state.location.hash).toBe('');
-    await userEvent.click(screen.getByRole('link', { name: 'Add task link' }));
-    expect(await screen.findByLabelText('New task title')).toBeInTheDocument();
-  });
+    expect(screen.queryByLabelText('New task title')).not.toBeInTheDocument();
 
-  it('closes the editor when navigation drops the add hash', async () => {
-    server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } })));
-    const router = await renderTasksScreen();
-    await screen.findByText('No tasks yet.');
-
-    await userEvent.click(screen.getByRole('link', { name: 'Add task link' }));
-    expect(await screen.findByLabelText('New task title')).toBeInTheDocument();
-    router.history.back();
-    await expect.poll(() => router.state.location.hash).toBe('');
-    await waitFor(() => expect(screen.queryByLabelText('New task title')).not.toBeInTheDocument());
-    expect(screen.getByRole('button', { name: 'Add task' })).not.toHaveFocus();
-
-    await userEvent.click(screen.getByRole('link', { name: 'Add task link' }));
-    expect(await screen.findByLabelText('New task title')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('link', { name: 'Tasks link' }));
-    await waitFor(() => expect(screen.queryByLabelText('New task title')).not.toBeInTheDocument());
-    expect(screen.getByRole('link', { name: 'Tasks link' })).toHaveFocus();
+    await userEvent.keyboard('q');
+    expect(await screen.findByLabelText('New task title')).toHaveFocus();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('links epic chips to the epic page, switches to the board and clears the epic filter', async () => {

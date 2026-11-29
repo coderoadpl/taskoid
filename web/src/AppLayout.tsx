@@ -4,7 +4,7 @@ import { Box, Button, Divider, Fab, Link, MenuItem, Stack, ThemeProvider, Typogr
 import { styled, type Theme } from '@mui/material/styles';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createLink, Link as RouterLink, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
-import { Columns3, ListTodo, NotebookPen, Plus, Settings, SquareKanban, Users } from 'lucide-react';
+import { Calendar, CalendarDays, Columns3, Inbox, ListTodo, NotebookPen, Plus, Settings, SquareKanban, Users } from 'lucide-react';
 
 import { ApiError } from '@taskoid/client';
 import { z } from 'zod';
@@ -19,7 +19,7 @@ import { readBrowserPreference, writeBrowserPreference } from './lib/browser-sto
 import { RefreshSnackbar } from './RefreshSnackbar.js';
 import { BrandSplash } from './components/layout/BrandSplash.js';
 import { FocusCard } from './components/layout/FocusCard.js';
-import { EpicsEntry, Sidebar, SidebarItem } from './components/layout/Sidebar.js';
+import { EpicsEntry, Sidebar, SidebarAddAction, SidebarItem } from './components/layout/Sidebar.js';
 import { StatusView, type PageState } from './components/layout/StatusView.js';
 import { TopBar } from './components/layout/TopBar.js';
 import { WorkspaceAvatar, WorkspaceMenu } from './components/layout/WorkspaceMenu.js';
@@ -30,6 +30,10 @@ import { tk } from './theme/taskoid-theme.js';
 import { EmailVerificationBanner, type Account } from './features/auth/EmailVerificationBanner.js';
 import { CreateTenantForm } from './features/settings/CreateTenantForm.js';
 import { EpicRestoreSync } from './features/epics/EpicRestoreSync.js';
+import { QuickAddHost } from './features/tasks/QuickAddHost.js';
+import { useQuickAddRequest } from './features/tasks/quick-add-context.js';
+import { groupToday, mergeById } from './lib/day-groups.js';
+import { localDate } from './lib/due.js';
 
 const RoleLabel = styled('span')(({ theme }) => ({
   marginLeft: 'auto',
@@ -138,10 +142,11 @@ const WorkspaceProjects = ({ collapsed, toggle }: ReturnType<typeof useCollapsed
   const { t, f, locale } = useI18n();
   const projects = useQuery(actions.projects);
   const number = new Intl.NumberFormat(intlLocale(locale));
+  const listed = (projects.data?.items ?? []).filter((project) => !project.isInbox);
   const notice = projects.isPending ? t('loadingProjects') : projects.isError ? t(errorMessage(projects.error)) :
-    projects.data.items.length === 0 ? t('noProjects') : undefined;
+    listed.length === 0 ? t('noProjects') : undefined;
   return (
-    <ProjectsNav projects={projects.data?.items ?? []} collapsed={collapsed} notice={notice}
+    <ProjectsNav projects={listed} collapsed={collapsed} notice={notice}
       toggle={toggle}
       renderLink={(project, dot) => {
         const open = project.openTaskCount;
@@ -155,6 +160,48 @@ const WorkspaceProjects = ({ collapsed, toggle }: ReturnType<typeof useCollapsed
   );
 };
 
+const countLabel = (count: number | undefined, label: (count: number) => string) =>
+  count === undefined || count === 0 ? undefined : <span aria-label={label(count)}>{count}</span>;
+
+const InboxEntry = () => {
+  const { t, f } = useI18n();
+  const projects = useQuery(actions.projects);
+  const inbox = projects.data?.items.find((project) => project.isInbox);
+  return <SidebarLink to="/app/inbox" icon={<Inbox {...ICON} />} label={t('inbox')} count={countLabel(inbox?.openTaskCount, f.openTaskCount)} />;
+};
+
+const TodayEntry = () => {
+  const { t, f } = useI18n();
+  const today = localDate(new Date());
+  const due = useQuery(actions.tasksByDay({ dueTo: today, open: 'true' }));
+  const deadline = useQuery(actions.tasksByDay({ deadlineFrom: today, deadlineTo: today, open: 'true' }));
+  const groups = due.data === undefined || deadline.data === undefined ? undefined : groupToday(mergeById(due.data.items, deadline.data.items), today);
+  const count = groups === undefined ? undefined : groups.overdue.length + groups.today.length;
+  return <SidebarLink to="/app/today" icon={<Calendar {...ICON} />} label={t('today')} count={countLabel(count, f.openTaskCount)} />;
+};
+
+const AddTaskEntry = () => {
+  const { t } = useI18n();
+  const request = useQuickAddRequest();
+  return <SidebarAddAction label={t('addTask')} onClick={() => request()} />;
+};
+
+const QuickAddFab = () => {
+  const { t } = useI18n();
+  const request = useQuickAddRequest();
+  return (
+    <Fab
+      onClick={() => request('sheet')}
+      aria-label={t('addTask')}
+      sx={{ position: 'fixed', right: 16, bottom: 24, display: { xs: 'inline-flex', md: 'none' } }}
+    >
+      <Plus size={24} strokeWidth={2.2} aria-hidden />
+    </Fab>
+  );
+};
+
+const LIST_PAGES: ReadonlySet<string> = new Set(['/app', '/app/', '/app/tasks', '/app/inbox', '/app/today', '/app/upcoming']);
+
 const WorkspaceEpics = () => {
   const epics = useQuery(actions.epics);
   return <EpicsLink to="/app/epics" openCount={epics.data === undefined ? undefined : openEpicCount(epics.data.items)} />;
@@ -163,8 +210,8 @@ const WorkspaceEpics = () => {
 const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
   const { t } = useI18n();
   const { mode } = useThemeMode();
-  const navigate = useNavigate();
   const signOut = useSignOut();
+  const tenants = useQuery({ ...actions.tenants, enabled: tenant !== null });
   const { href, pathname, search } = useRouterState({ select: (router) => router.location });
   const project = pathname === '/app/tasks' && typeof search.project === 'string' ? search.project : undefined;
   const slug = tenant?.slug ?? 'app';
@@ -188,12 +235,19 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
               email={account?.email ?? null}
               signingOut={signOut.isPending}
               onSignOut={() => signOut.mutate()}
+              ready={tenant === null || !tenants.isPending}
               renderItems={(close) => <TenantItems activeSlug={tenant?.slug ?? null} onPick={close} />}
             />
           }
           footer={<SidebarLink to="/app/settings" icon={<Settings {...ICON} />} label={t('settings')} />}
         >
-          <SidebarLink to="/app/tasks" search={{ project }} hash="new-task" variant="add" label={t('addTask')} />
+          <AddTaskEntry />
+          {tenant === null ? null : <>
+            <InboxEntry />
+            <TodayEntry />
+            <SidebarLink to="/app/upcoming" icon={<CalendarDays {...ICON} />} label={t('upcoming')} />
+            <WorkspaceEpics />
+          </>}
           <SidebarLink to="/app/tasks" activeOptions={{ exact: true }} search={{}} icon={<ListTodo {...ICON} />} label={t('tasks')} />
           <SidebarLink
             to="/app"
@@ -201,7 +255,6 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
             icon={<NotebookPen {...ICON} />}
             label={t('ledger')}
           />
-          {tenant === null ? null : <WorkspaceEpics />}
           <SidebarLink to="/app/board" icon={<SquareKanban {...ICON} />} label={t('board')} />
           <SidebarLink to="/app/team-board" icon={<Columns3 {...ICON} />} label={t('teamBoard')} />
           {tenant?.staffRole ? (
@@ -211,15 +264,7 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
         </Sidebar>
       }
       topBar={<TopBar crumbs={pathname.startsWith('/app/settings/') ? [workspaceName, t('settings')] : pathname.startsWith('/app/epics/') ? [workspaceName, t('epics')] : [workspaceName]} />}
-      fab={pathname === '/app' || pathname === '/app/' || pathname === '/app/tasks' ? (
-        <Fab
-          onClick={() => { void navigate({ to: '/app/tasks', search: { project }, hash: 'new-task' }); }}
-          aria-label={t('addTask')}
-          sx={{ position: 'fixed', right: 16, bottom: 24, display: { xs: 'inline-flex', md: 'none' } }}
-        >
-          <Plus size={24} strokeWidth={2.2} aria-hidden />
-        </Fab>
-      ) : null}
+      fab={LIST_PAGES.has(pathname) ? <QuickAddFab /> : null}
       {...(state === undefined ? {} : { state })}
     >
       <EmailVerificationBanner account={account} />
@@ -229,7 +274,11 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
     </AppShell>
   );
 
-  return <ThemeProvider theme={accentTheme}>{shell}</ThemeProvider>;
+  return (
+    <ThemeProvider theme={accentTheme}>
+      <QuickAddHost projectId={project} location={href}>{shell}</QuickAddHost>
+    </ThemeProvider>
+  );
 };
 
 const TenantItems = ({ activeSlug, onPick }: { activeSlug: string | null; onPick: () => void }) => {

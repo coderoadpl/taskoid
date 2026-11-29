@@ -26,7 +26,8 @@ export interface BindMemberInput {
  * system step gated by an established session, not a tenant-staff action.
  *
  * Idempotent and safe: once bound, `findMember(userId)` upstream finds the row so
- * this never runs again for that account; a member already bound to a DIFFERENT
+ * this rarely runs again for that account, and when a concurrent first request bound
+ * it in between, the row is returned as this account's; a member already bound to a DIFFERENT
  * account is left untouched and NOT granted (returns null), so an email collision
  * can never hand one user another's provisioned membership.
  */
@@ -35,6 +36,7 @@ export const bindMemberOnSignIn = async (
   deps: BindMemberDeps,
 ): Promise<Member | null> => {
   const member = await deps.members.findByEmail(input.tenantId, input.email);
+  if (member?.userId === input.userId) return member;
   if (!member || member.userId !== null) return null;
   const actor = await ensureHumanActor(input.tenantId, { userId: input.userId, name: member.displayName ?? input.email.split('@')[0] ?? input.userId }, deps);
   if (!actor.ok) return null;

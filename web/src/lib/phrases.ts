@@ -22,6 +22,12 @@ const polishPlural = (count: number, one: string, few: string, many: string) => 
   return units >= 2 && units <= 4 && (tens < 12 || tens > 14) ? few : many;
 };
 
+const durationText = (minutes: number) => {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return hours === 0 ? `${rest} min` : rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
+};
+
 const en = {
   refreshFailure: (detail: string) => `couldn't refresh — ${detail}`,
   cliWorkspace: (slug: string) => `open via the CLI (--tenant ${slug})`,
@@ -70,6 +76,15 @@ const en = {
   setEpicFor: (title: string) => `Set epic for ${title}`,
   epicTarget: (date: string) => `target ${date}`,
   tasksInEpic: (ref: string) => `Tasks in ${ref}`,
+  removeToken: (label: string) => `Remove ${label}`,
+  unknownName: (text: string) => `${text} not found`,
+  ambiguousName: (text: string, count: number) => `${text} matches ${count}`,
+  dateNotRecognized: (text: string) => `Date not recognized: ${text}`,
+  assigneeNotRecognized: (text: string) => `Assignee not recognized: ${text}`,
+  duplicateToken: (text: string) => `Ignored: ${text}`,
+  repeats: (text: string) => `Repeats ${text}`,
+  durationChip: (minutes: number) => durationText(minutes),
+  priorityChip: (priority: number) => `P${priority}`,
 };
 
 const pl: typeof en = {
@@ -121,6 +136,15 @@ const pl: typeof en = {
   setEpicFor: (title) => `Ustaw epik zadania „${title}”`,
   epicTarget: (date) => `termin ${date}`,
   tasksInEpic: (ref) => `Zadania w ${ref}`,
+  removeToken: (label) => `Usuń: ${label}`,
+  unknownName: (text) => `Nie znaleziono: ${text}`,
+  ambiguousName: (text, count) => `${text} pasuje do ${count}`,
+  dateNotRecognized: (text) => `Nie rozpoznano daty: ${text}`,
+  assigneeNotRecognized: (text) => `Nie rozpoznano osoby: ${text}`,
+  duplicateToken: (text) => `Pominięto: ${text}`,
+  repeats: (text) => `Powtarza się: ${text}`,
+  durationChip: (minutes) => durationText(minutes),
+  priorityChip: (priority) => `P${priority}`,
 };
 
 const phrases = { en, pl };

@@ -3,7 +3,7 @@ import { styled } from '@mui/material/styles';
 
 import { tk } from '../../theme/taskoid-theme.js';
 
-export const FieldShell = styled('label')(({ theme }) => ({
+const FieldShell = styled('label')(({ theme }) => ({
   display: 'inline-flex',
   alignItems: 'center',
   gap: 6,

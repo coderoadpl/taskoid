@@ -10,7 +10,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { delay, http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -150,17 +150,20 @@ describe('AppLayout', () => {
     expect(await screen.findByText('board page')).toBeInTheDocument();
     const nav = screen.getByRole('navigation', { name: 'Main' });
     expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual([
-      'Add task',
+      'Inbox',
+      'Today',
+      'Upcoming',
+      'Epics',
       'Tasks',
       'Ledger',
-      'Epics',
       'Board',
       'Team board',
       'Members',
     ]);
     expect(within(nav).getByRole('link', { name: 'Board' })).toHaveAttribute('aria-current', 'page');
     expect(within(nav).getByRole('link', { name: 'Ledger' })).not.toHaveAttribute('aria-current');
-    expect(within(nav).getByRole('link', { name: 'Add task' })).toHaveAttribute('href', '/app/tasks#new-task');
+    expect(within(nav).getByRole('link', { name: 'Today' })).toHaveAttribute('href', '/app/today');
+    expect(within(nav).getByRole('button', { name: 'Add task' })).toBeInTheDocument();
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Acme Inc');
   });
 
@@ -179,15 +182,17 @@ describe('AppLayout', () => {
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Acme Inc/Epics/');
   });
 
-  it('marks only Tasks as the current page while the add editor is open', async () => {
+  it('opens quick add from the sidebar entry where no list editor is on screen', async () => {
     server.use(...tenantHandlers());
 
-    await renderApp('/app/tasks#new-task');
+    await renderApp('/app/board');
 
-    expect(await screen.findByText('tasks page')).toBeInTheDocument();
-    const nav = screen.getByRole('navigation', { name: 'Main' });
-    expect(within(nav).getByRole('link', { name: 'Tasks' })).toHaveAttribute('aria-current', 'page');
-    expect(within(nav).getByRole('link', { name: 'Add task' })).not.toHaveAttribute('aria-current');
+    expect(await screen.findByText('board page')).toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('button', { name: 'Add task' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Quick add' });
+    expect(within(dialog).getByLabelText('New task title')).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Quick add' })).not.toBeInTheDocument());
   });
 
   it('hides members from a caller without a staff role and crumbs settings sub-pages', async () => {

@@ -2,36 +2,9 @@ import { useI18n } from '../../i18n/locale.js';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button, InputBase } from '@mui/material';
 import { styled } from '@mui/material/styles';
-import { Plus } from 'lucide-react';
 
 import { tk } from '../../theme/taskoid-theme.js';
-
-const AddRow = styled('button')(({ theme }) => ({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 10,
-  width: '100%',
-  height: 40,
-  padding: 0,
-  border: 'none',
-  background: 'none',
-  cursor: 'pointer',
-  font: 'inherit',
-  ...theme.typography.body1,
-  color: tk(theme).text.secondary,
-  '& .taskoid-plus': {
-    width: 18,
-    height: 18,
-    display: 'grid',
-    placeItems: 'center',
-    borderRadius: '50%',
-    color: tk(theme).accent,
-  },
-  '&:hover, &:focus-visible': {
-    color: tk(theme).accentInk,
-    '& .taskoid-plus': { backgroundColor: tk(theme).accent, color: tk(theme).onAccent },
-  },
-}));
+import { AddTaskRow, AddTaskRowContent } from './QuickAddParts.js';
 
 const Card = styled('form')(({ theme }) => ({
   margin: '8px 0 4px',
@@ -68,8 +41,6 @@ interface InlineAddProps {
   placeholder: string;
   pending: boolean;
   onSubmit: (title: string, reset: () => void) => void;
-  openRequested?: boolean;
-  onClose?: () => void;
   extra?: ReactNode;
 }
 
@@ -79,22 +50,14 @@ export const InlineAdd = ({
   placeholder,
   pending,
   onSubmit,
-  openRequested = false,
-  onClose,
   extra,
 }: InlineAddProps) => {
   const { t } = useI18n();
-  const [open, setOpen] = useState(openRequested);
-  const [seenRequest, setSeenRequest] = useState(openRequested);
+  const [open, setOpen] = useState(false);
   const [title, setTitle] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const addRowRef = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
-
-  if (openRequested !== seenRequest) {
-    setSeenRequest(openRequested);
-    setOpen(openRequested);
-  }
 
   useEffect(() => {
     if (open) inputRef.current?.focus();
@@ -105,17 +68,13 @@ export const InlineAdd = ({
   const close = () => {
     restoreFocus.current = true;
     setOpen(false);
-    onClose?.();
   };
 
   if (!open) {
     return (
-      <AddRow ref={addRowRef} type="button" onClick={() => setOpen(true)}>
-        <span className="taskoid-plus">
-          <Plus size={16} strokeWidth={2} aria-hidden />
-        </span>
-        {actionLabel}
-      </AddRow>
+      <AddTaskRow ref={addRowRef} type="button" onClick={() => setOpen(true)}>
+        <AddTaskRowContent label={actionLabel} />
+      </AddTaskRow>
     );
   }
 

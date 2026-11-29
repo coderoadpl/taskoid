@@ -39,10 +39,10 @@ const resolution = (token: Named | Assignee, matches: readonly QuickAddCandidate
     candidates: status === 'ambiguous' ? [...matches] : [] };
 };
 
-const resolveSection = (token: Named, project: QuickAddResolution | null, projectMatches: QuickAddDirectory['projects'], directory: QuickAddDirectory): QuickAddResolution => {
+const resolveSection = (token: Named, project: QuickAddResolution | null, projectMatches: QuickAddDirectory['projects'], directory: QuickAddDirectory, fallbackProjectId: string | null): QuickAddResolution => {
   const named = directory.sections.filter((candidate) => same(candidate.name, token.name));
   if (project === null || project.status === 'resolved') {
-    const projectId = project ? project.id : directory.projects.find((candidate) => candidate.isInbox)?.id ?? null;
+    const projectId = project ? project.id : fallbackProjectId;
     return resolution(token, named.filter((candidate) => candidate.projectId === projectId));
   }
   const scope = project.status === 'ambiguous' ? projectMatches.map((candidate) => candidate.id) : directory.projects.map((candidate) => candidate.id);
@@ -54,14 +54,20 @@ const agentMatches = (directory: QuickAddDirectory, name: string) => directory.a
   && [actor.displayName, actor.hostLabel, actor.agentKind, actor.agentKind && actor.hostLabel ? `${actor.agentKind}@${actor.hostLabel}` : null]
     .some((candidate) => candidate !== null && same(candidate, name)));
 
-export const resolveQuickAdd = (parse: QuickAddParse, directory: QuickAddDirectory, selfActorId: string): QuickAddResolved => {
+export interface QuickAddDefaults { projectId?: string | null; sectionId?: string | null }
+
+export const resolveQuickAdd = (parse: QuickAddParse, directory: QuickAddDirectory, selfActorId: string, defaults: QuickAddDefaults = {}): QuickAddResolved => {
   const resolutions: QuickAddResolution[] = [];
   const projectToken = parse.tokens.find((token): token is Named => token.kind === 'project');
   const projectMatches = projectToken ? directory.projects.filter((project) => same(project.name, projectToken.name) || project.key === projectToken.name.toUpperCase()) : [];
   const project = projectToken ? resolution(projectToken, projectMatches.map(({ id, name }) => ({ id, name }))) : null;
   if (project) resolutions.push(project);
+  const defaultProjectId = projectToken ? null : directory.projects.find((candidate) => candidate.id === defaults.projectId)?.id ?? null;
+  const fallbackProjectId = defaultProjectId ?? directory.projects.find((candidate) => candidate.isInbox)?.id ?? null;
   const sectionToken = parse.tokens.find((token): token is Named => token.kind === 'section');
-  const section = sectionToken ? resolveSection(sectionToken, project, projectMatches, directory) : null;
+  const section = sectionToken ? resolveSection(sectionToken, project, projectMatches, directory, fallbackProjectId) : null;
+  const defaultSectionId = projectToken || sectionToken ? null
+    : directory.sections.find((candidate) => candidate.id === defaults.sectionId && candidate.projectId === fallbackProjectId)?.id ?? null;
   if (section) resolutions.push(section);
   const labelIds: string[] = [];
   for (const token of parse.tokens) {
@@ -82,8 +88,8 @@ export const resolveQuickAdd = (parse: QuickAddParse, directory: QuickAddDirecto
   const whole = { start: 0, end: parse.originalText.length, text: parse.originalText };
   if (parse.title === '') blockers.push({ code: 'empty_title', ...whole });
   if (parse.title.length > TASK_TITLE_MAX) blockers.push({ code: 'title_too_long', ...whole });
-  if (!projectToken && !directory.projects.some((candidate) => candidate.isInbox)) blockers.push({ code: 'project_required', ...whole });
-  return { resolutions, blockers: blockers.sort((a, b) => a.start - b.start), projectId: project?.id ?? null, sectionId: section?.id ?? null, labelIds, assigneeActorId: assignee?.id ?? null };
+  if (!projectToken && fallbackProjectId === null) blockers.push({ code: 'project_required', ...whole });
+  return { resolutions, blockers: blockers.sort((a, b) => a.start - b.start), projectId: project?.id ?? defaultProjectId, sectionId: section?.id ?? defaultSectionId, labelIds, assigneeActorId: assignee?.id ?? null };
 };
 
 export const isOneOffBlocker = (code: QuickAddBlockerCode) => code === 'recurrence_recognized' || code === 'recurrence_not_recognized';

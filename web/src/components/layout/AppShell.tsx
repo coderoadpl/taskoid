@@ -58,7 +58,7 @@ interface AppShellProps {
   children?: ReactNode;
 }
 
-const isLinkClick = (event: MouseEvent) => event.target instanceof Element && event.target.closest('a[href]') !== null;
+const isLinkClick = (event: MouseEvent) => event.target instanceof Element && event.target.closest('a[href], [data-closes-drawer]') !== null;
 
 // The temporary drawer is open only for the location it was opened on, so a
 // navigation closes it without the layout reading the router; a link click

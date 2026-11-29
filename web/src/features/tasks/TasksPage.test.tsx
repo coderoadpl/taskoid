@@ -8,8 +8,12 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import { TasksPage } from './TasksPage.js';
+import { useQuickAddRequest } from './quick-add-context.js';
+import { QuickAddHost } from './QuickAddHost.js';
+import { previewFor } from './quick-add.fixture.js';
 import { actions } from '../../api.js';
 import { LocaleProvider } from '../../i18n/locale.js';
 import type { DueSpec } from '../../lib/due.js';
@@ -21,6 +25,8 @@ const epicWire = (number: number, patch: Partial<Epic> = {}, progress: EpicProgr
 
 
 const makeTask = (id: string, title: string) => taskToWire(taskFixture({ id, title }));
+const created = (task: ReturnType<typeof makeTask>) => HttpResponse.json({ ok: true, data: { mode: 'create', task, preview: previewFor(task.title) } });
+const openEditor = async () => userEvent.click(await screen.findByRole('button', { name: 'Add task' }));
 
 describe('TasksPage', () => {
   it('surfaces a failed task read', async () => {
@@ -46,19 +52,20 @@ describe('TasksPage', () => {
     const tasks = [makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', 'First task')];
     server.use(
       http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: tasks, nextCursor: null } })),
-      http.post('/api/v1/tasks', async ({ request }) => {
+      http.post('/api/v1/tasks/quick', async ({ request }) => {
         expect(request.headers.get('Taskoid-Source')).toBe('web');
-        expect(await request.json()).toEqual({ title: 'Second task' });
+        const body = z.object({ text: z.string(), mode: z.string() }).parse(await request.json());
+        if (body.mode === 'preview') return HttpResponse.json({ ok: true, data: { mode: 'preview', preview: previewFor(body.text) } });
+        expect(body.text).toBe('Second task');
         const task = makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a02', 'Second task');
         tasks.push(task);
-        return HttpResponse.json({ ok: true, data: { task } });
+        return created(task);
       }),
     );
     renderWithProviders(<TasksPage />);
     expect(await screen.findByText('First task')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Add task' }));
-    await userEvent.type(screen.getByLabelText('New task title'), 'Second task');
-    await userEvent.click(screen.getByRole('button', { name: 'Add task' }));
+    await openEditor();
+    await userEvent.type(screen.getByLabelText('New task title'), 'Second task{Enter}');
     expect(await screen.findByText('Second task')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByLabelText('New task title')).toHaveValue(''));
   });
@@ -70,30 +77,35 @@ describe('TasksPage', () => {
       releaseRefresh = resolve;
     });
     let projectReads = 0;
-    let created = false;
+    let isCreated = false;
     server.use(
       http.get('/api/v1/projects', async () => {
         projectReads += 1;
         if (projectReads > 1) await refresh;
         return HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } });
       }),
-      http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: created ? [task] : [], nextCursor: null } })),
-      http.post('/api/v1/tasks', () => {
-        created = true;
-        return HttpResponse.json({ ok: true, data: { task } });
+      http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: isCreated ? [task] : [], nextCursor: null } })),
+      http.post('/api/v1/tasks/quick', async ({ request }) => {
+        const body = z.object({ mode: z.string(), projectId: z.string() }).parse(await request.json());
+        expect(body.projectId).toBe(task.projectId);
+        if (body.mode === 'preview') return HttpResponse.json({ ok: true, data: { mode: 'preview', preview: previewFor(task.title) } });
+        isCreated = true;
+        return created(task);
       }),
     );
-    const { queryClient } = renderWithProviders(<TasksPage projectId={task.projectId} addRequested />);
+    const { queryClient } = renderWithProviders(<TasksPage projectId={task.projectId} />);
+    await openEditor();
     const projectQueryState = () => queryClient.getQueryState(actions.projects.queryKey);
     try {
       await waitFor(() => expect(projectQueryState()?.status).toBe('success'));
       await userEvent.type(screen.getByLabelText('New task title'), task.title);
       const submit = screen.getByRole('button', { name: 'Add task' });
       await userEvent.click(submit);
-      await waitFor(() => expect(projectReads).toBe(2));
+      await waitFor(() => expect(projectReads).toBeGreaterThanOrEqual(2));
 
       expect(await screen.findByText(task.title)).toBeInTheDocument();
       await waitFor(() => expect(screen.getByLabelText('New task title')).toHaveValue(''));
+      await userEvent.type(screen.getByLabelText('New task title'), 'Next');
       expect(submit).toBeEnabled();
       expect(projectQueryState()?.fetchStatus).toBe('fetching');
     } finally {
@@ -106,12 +118,13 @@ describe('TasksPage', () => {
     let writes = 0;
     server.use(
       http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } })),
-      http.post('/api/v1/tasks', () => {
+      http.post('/api/v1/tasks/quick', () => {
         writes += 1;
-        return HttpResponse.json({ ok: true, data: { task: makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', 'Unexpected') } });
+        return created(makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', 'Unexpected'));
       }),
     );
-    renderWithProviders(<TasksPage addRequested />);
+    renderWithProviders(<TasksPage />);
+    await openEditor();
     const input = screen.getByLabelText('New task title');
     await userEvent.type(input, '   ');
     const form = input.closest('form');
@@ -255,7 +268,8 @@ describe('TasksPage', () => {
 
   it('closes the editor on Cancel and on Escape', async () => {
     server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } })));
-    renderWithProviders(<TasksPage addRequested />);
+    renderWithProviders(<TasksPage />);
+    await openEditor();
 
     expect(screen.getByLabelText('New task title')).toHaveFocus();
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -271,16 +285,18 @@ describe('TasksPage', () => {
 
   it('leaves focus where the user moved it when the page re-renders', async () => {
     server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } })));
-    const { queryClient } = renderWithProviders(<TasksPage addRequested />);
+    server.use(http.post('/api/v1/tasks/quick', () => HttpResponse.json({ ok: true, data: { mode: 'preview', preview: previewFor('Half') } })));
+    const { queryClient } = renderWithProviders(<TasksPage />);
     await screen.findByText('No tasks yet.');
+    await openEditor();
 
     await userEvent.type(screen.getByLabelText('New task title'), 'Half');
     await userEvent.tab();
-    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Labels' })).toHaveFocus();
     await queryClient.invalidateQueries();
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
 
-    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Labels' })).toHaveFocus();
   });
 
   it('shows no pager when everything fits on one page', async () => {
@@ -329,19 +345,65 @@ describe('TasksPage', () => {
           queries.push(new URL(request.url).searchParams.get('epicId'));
           return HttpResponse.json({ ok: true, data: { items: [linkedTask()], nextCursor: null } });
         }),
-        http.post('/api/v1/tasks', async ({ request }) => {
-          bodies.push(await request.json());
-          return HttpResponse.json({ ok: true, data: { task: linkedTask() } });
+        http.post('/api/v1/tasks/quick', async ({ request }) => {
+          const body = z.object({ mode: z.string() }).loose().parse(await request.json());
+          if (body.mode === 'preview') return HttpResponse.json({ ok: true, data: { mode: 'preview', preview: previewFor('Inside') } });
+          bodies.push(body);
+          return HttpResponse.json({ ok: true, data: { mode: 'create', task: linkedTask(), preview: previewFor('Inside') } });
         }),
       );
-      renderWithProviders(<TasksPage epicId={epicWire(1).id} addRequested />);
+      renderWithProviders(<TasksPage epicId={epicWire(1).id} />);
 
       expect(await screen.findByRole('heading', { name: 'Launch', level: 1 })).toBeInTheDocument();
       expect(screen.getByText('Tasks in E-1')).toBeInTheDocument();
+      await openEditor();
       await userEvent.type(screen.getByLabelText('New task title'), 'Inside');
       await userEvent.click(screen.getByRole('button', { name: 'Add task' }));
-      await waitFor(() => expect(bodies).toEqual([{ title: 'Inside', epicId: epicWire(1).id }]));
+      await waitFor(() => expect(bodies).toEqual([expect.objectContaining({ text: 'Inside', epicId: epicWire(1).id, mode: 'create', acceptOneOff: false })]));
       expect(queries[0]).toBe(epicWire(1).id);
+    });
+
+    it.each([
+      ['q on a board', true, 'board'],
+      ['the FAB before the epic has loaded', false, 'list'],
+    ] as const)('adds into the filter epic from %s, where no list editor is mounted', async (_case, desktop, view) => {
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: desktop, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
+      let releaseEpics: () => void = () => undefined;
+      const epicsReady = new Promise<void>((resolve) => {
+        releaseEpics = resolve;
+      });
+      const bodies: unknown[] = [];
+      server.use(
+        http.get('/api/v1/epics', async () => {
+          await epicsReady;
+          return epicsPage();
+        }),
+        http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [linkedTask()], nextCursor: null } })),
+        http.post('/api/v1/tasks/quick', async ({ request }) => {
+          const body = z.object({ mode: z.string(), text: z.string() }).loose().parse(await request.json());
+          if (body.mode === 'preview') return HttpResponse.json({ ok: true, data: { mode: 'preview', preview: previewFor(body.text) } });
+          bodies.push(body);
+          return HttpResponse.json({ ok: true, data: { mode: 'create', task: linkedTask(), preview: previewFor(body.text) } });
+        }),
+      );
+      const Fab = () => {
+        const request = useQuickAddRequest();
+        return <button type="button" onClick={() => request('sheet')}>Fab</button>;
+      };
+      try {
+        renderWithProviders(<QuickAddHost projectId="prj_route"><Fab /><TasksPage epicId={epicWire(1).id} view={view} /></QuickAddHost>);
+        expect(await screen.findByText('Linked task')).toBeInTheDocument();
+        if (desktop) await userEvent.keyboard('q');
+        else await userEvent.click(screen.getByRole('button', { name: 'Fab' }));
+        const surface = await screen.findByRole('dialog', { name: 'Quick add' });
+        releaseEpics();
+        expect(await screen.findByRole('heading', { name: 'Launch', level: 1, hidden: true })).toBeInTheDocument();
+        await userEvent.type(within(surface).getByLabelText('New task title'), 'Inside{Enter}');
+        await waitFor(() => expect(bodies).toEqual([expect.objectContaining({ text: 'Inside', epicId: epicWire(1).id, mode: 'create' })]));
+        expect(bodies[0]).not.toHaveProperty('projectId');
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
 
     it('offers no add under a closed epic filter, or before the filter epic has loaded', async () => {
@@ -356,9 +418,9 @@ describe('TasksPage', () => {
           return epicsPage();
         }),
         http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [linkedTask()], nextCursor: null } })),
-        http.post('/api/v1/tasks', async ({ request }) => {
+        http.post('/api/v1/tasks/quick', async ({ request }) => {
           bodies.push(await request.json());
-          return HttpResponse.json({ ok: true, data: { task: linkedTask() } });
+          return HttpResponse.json({ ok: true, data: { mode: 'create', task: linkedTask(), preview: previewFor('Never') } });
         }),
       );
       renderWithProviders(<TasksPage epicId={epicWire(3).id} />);
@@ -370,6 +432,50 @@ describe('TasksPage', () => {
       expect(screen.getByText('This epic is closed. Reopen it to add tasks.')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Add task' })).not.toBeInTheDocument();
       expect(bodies).toEqual([]);
+    });
+
+    it.each([
+      ['q', true],
+      ['the FAB', false],
+    ] as const)('adds without a closed filter epic from %s once the epic has loaded, and says so', async (_opener, desktop) => {
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: desktop, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
+      let releaseEpics: () => void = () => undefined;
+      const epicsReady = new Promise<void>((resolve) => {
+        releaseEpics = resolve;
+      });
+      const bodies: unknown[] = [];
+      server.use(
+        http.get('/api/v1/epics', async () => {
+          await epicsReady;
+          return epicsPage();
+        }),
+        http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [linkedTask()], nextCursor: null } })),
+        http.post('/api/v1/tasks/quick', async ({ request }) => {
+          const body = z.object({ mode: z.string(), text: z.string() }).loose().parse(await request.json());
+          if (body.mode === 'preview') return HttpResponse.json({ ok: true, data: { mode: 'preview', preview: previewFor(body.text) } });
+          bodies.push(body);
+          return HttpResponse.json({ ok: true, data: { mode: 'create', task: linkedTask(), preview: previewFor(body.text) } });
+        }),
+      );
+      const Fab = () => {
+        const request = useQuickAddRequest();
+        return <button type="button" onClick={() => request('sheet')}>Fab</button>;
+      };
+      try {
+        renderWithProviders(<QuickAddHost projectId="prj_route"><Fab /><TasksPage epicId={epicWire(3).id} /></QuickAddHost>);
+        expect(await screen.findByText('Linked task')).toBeInTheDocument();
+        if (desktop) await userEvent.keyboard('q');
+        else await userEvent.click(screen.getByRole('button', { name: 'Fab' }));
+        const surface = await screen.findByRole('dialog', { name: 'Quick add' });
+        expect(within(surface).queryByText('This epic is closed, so the task is added without it.')).not.toBeInTheDocument();
+        releaseEpics();
+        expect(await within(surface).findByText('This epic is closed, so the task is added without it.')).toBeInTheDocument();
+        await userEvent.type(within(surface).getByLabelText('New task title'), 'Outside{Enter}');
+        await waitFor(() => expect(bodies).toEqual([expect.objectContaining({ text: 'Outside', mode: 'create' })]));
+        expect(bodies[0]).not.toHaveProperty('epicId');
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
 
     it('lays tasks out as board cards by status category and completes one from its card', async () => {

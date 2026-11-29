@@ -17,6 +17,7 @@ import type {
   StaffGrantInput,
   StaffRevokeInput,
   TenantCreateInput,
+  QuickAddInput,
   TaskCreateInput,
   TaskRelationCreateInput,
   EpicCloseInput,
@@ -116,13 +117,27 @@ export interface TasksPageFilter {
   epicId?: string | undefined;
 }
 
+export interface TaskDayFilter {
+  dueFrom?: string | undefined;
+  dueTo?: string | undefined;
+  deadlineFrom?: string | undefined;
+  deadlineTo?: string | undefined;
+  open?: 'true' | 'false' | undefined;
+}
+
 export const tasksScopes = {
   all: () => ['tasks'] as const,
   lists: () => ['tasks', 'list'] as const,
+  days: (filter: TaskDayFilter) => ['tasks', 'list', 'days', filter.dueFrom ?? null, filter.dueTo ?? null, filter.deadlineFrom ?? null, filter.deadlineTo ?? null, filter.open ?? null] as const,
   page: (cursor?: string, filter: TasksPageFilter = {}) => ['tasks', 'list', cursor ?? null, ...(filter.projectId === undefined ? [] : [filter.projectId]), ...(filter.epicId === undefined ? [] : [filter.epicId])] as const,
   relations: () => ['tasks', 'relations'] as const,
   relationList: (id: string) => ['tasks', 'relations', id] as const,
   epic: (epicId: string) => ['tasks', 'list', 'epic', epicId] as const,
+};
+
+export const sectionsScopes = {
+  all: () => ['sections'] as const,
+  project: (projectId: string) => ['sections', projectId] as const,
 };
 
 export const epicsScopes = {
@@ -252,6 +267,37 @@ export const tasksQuery = (api: ApiClient, cursor?: string, filter: TasksPageFil
       ...(filter.projectId === undefined ? {} : { projectId: filter.projectId }),
       ...(filter.epicId === undefined ? {} : { epicId: filter.epicId }),
     }, signal),
+  });
+
+export const tasksByDayQuery = (api: ApiClient, filter: TaskDayFilter) =>
+  defineQuery({
+    queryKey: tasksScopes.days(filter),
+    call: ({ signal }) => collectPages((cursor) => api.listTasks({
+      limit: PAGE_LIMIT_MAX,
+      ...(cursor === undefined ? {} : { cursor }),
+      ...Object.fromEntries(Object.entries(filter).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+    }, signal)),
+  });
+
+export const sectionsQuery = (api: ApiClient, projectId: string) =>
+  defineQuery({
+    queryKey: sectionsScopes.project(projectId),
+    call: ({ signal }) => collectPages((cursor) => api.sections({ projectId, limit: PAGE_LIMIT_MAX, ...(cursor === undefined ? {} : { cursor }) }, signal)),
+  });
+
+type QuickAddRequest = Omit<QuickAddInput, 'mode'>;
+
+/** A preview never writes, but `POST /tasks/quick` is a write route, so it is a mutation the editor fires as the text settles. */
+export const quickAddPreviewMutation = (api: ApiClient) =>
+  defineMutation({
+    mutationKey: [...tasksScopes.all(), 'quick', 'preview'],
+    call: (input: QuickAddRequest) => api.quickAddTask({ ...input, mode: 'preview' }),
+  });
+
+export const quickAddCreateMutation = (api: ApiClient) =>
+  defineMutation({
+    mutationKey: [...tasksScopes.all(), 'quick', 'create'],
+    call: (input: QuickAddRequest) => api.quickAddTask({ ...input, mode: 'create' }),
   });
 
 /** Every linked task of one epic, all pages: the epic page groups and counts them client-side. */

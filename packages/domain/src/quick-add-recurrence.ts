@@ -74,10 +74,11 @@ const startsDate = (words: readonly Word[], index: number, ctx: DateContext) => 
   return match !== null && !onlyFollowers(words, index, match.next);
 };
 const RULE_BOUNDS = new Set(['until', 'do', 'od', 'from', 'starting', 'except', 'oprocz', 'ending', 'before', 'przed', 'after', 'po']);
+const RULE_ANCHORS = new Set(['on']);
 const unrecognized = (words: readonly Word[], index: number, run: number, ctx: DateContext, body = index + 1): RecurrenceMatch => {
   let next = index + 1;
   while (wordAt(words, next, run)) {
-    if (next === body || RULE_BOUNDS.has(words[next - 1]?.fold ?? '')) next = Math.max(next + 1, matchDatePhrase(words, next, ctx)?.next ?? 0);
+    if (next === body || RULE_BOUNDS.has(words[next - 1]?.fold ?? '') || RULE_ANCHORS.has(words[next]?.fold ?? '')) next = Math.max(next + 1, matchDatePhrase(words, next, ctx)?.next ?? 0);
     else if (startsDate(words, next, ctx)) break;
     else next++;
   }

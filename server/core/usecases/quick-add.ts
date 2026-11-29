@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { allowsProject, appError, decodePublicId, err, forbidden, isOneOffBlocker, ok, parseQuickAdd, quickAddMetadata, resolveQuickAdd, validation, validationDetails } from '@taskoid/domain';
+import { allowsProject, appError, decodePublicId, err, forbidden, isOneOffBlocker, notFound, ok, parseQuickAdd, quickAddMetadata, resolveQuickAdd, validation, validationDetails } from '@taskoid/domain';
 import { quickAddInputSchema, quickAddPreviewToWire, type QuickAddOutput, type QuickAddPreview } from '@taskoid/contract';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
@@ -43,8 +43,13 @@ export const quickAddTask = async (ctx: Ctx, input: unknown, deps: QuickAddDeps,
   });
   const directory = await deps.tasks.quickAddDirectory(scope.value);
   const access = ctx.identity.projectAccess;
-  const resolved = resolveQuickAdd(parse, { ...directory, projects: directory.projects.filter((project) => allowsProject(access, project.id)),
-    sections: directory.sections.filter((section) => allowsProject(access, section.projectId)) }, actor.id);
+  const reachable = { ...directory, projects: directory.projects.filter((project) => allowsProject(access, project.id)),
+    sections: directory.sections.filter((section) => allowsProject(access, section.projectId)) };
+  const defaults = { projectId: body.projectId === undefined ? null : decodePublicId('prj', body.projectId), sectionId: body.sectionId === undefined ? null : decodePublicId('sec', body.sectionId) };
+  if (defaults.projectId !== null && !reachable.projects.some((project) => project.id === defaults.projectId)) return err(notFound('Project not found'));
+  const home = defaults.projectId ?? reachable.projects.find((project) => project.isInbox)?.id ?? null;
+  if (defaults.sectionId !== null && !reachable.sections.some((section) => section.id === defaults.sectionId && section.projectId === home)) return err(notFound('Section not found in that project'));
+  const resolved = resolveQuickAdd(parse, reachable, actor.id, defaults);
   const preview: QuickAddPreview = quickAddPreviewToWire(parse, resolved);
   if (body.mode === 'preview') return ok({ preview: { mode: 'preview' as const, preview } });
   const open = resolved.blockers.filter((blocker) => !(body.acceptOneOff && isOneOffBlocker(blocker.code)));
@@ -53,6 +58,7 @@ export const quickAddTask = async (ctx: Ctx, input: unknown, deps: QuickAddDeps,
   const created = await addTask(ctx, {
     title: task.title, ...(task.projectId === null ? {} : { projectId: task.projectId }), sectionId: task.sectionId, labelIds: task.labelIds, priority: task.priority,
     due: task.due, deadline: task.deadline, start: task.start, durationMinutes: task.durationMinutes, assigneeActorId: task.assigneeActorId,
+    ...(body.epicId === undefined ? {} : { epicId: body.epicId }),
   }, deps, request, (data) => serialize({ mode: 'create', task: data.task, preview }), quickAddMetadata(parse));
   if (!created.ok) return created;
   if (!('dryRun' in created.value)) return created.value.replayed ? reachableReplay(ctx, created.value) : created;

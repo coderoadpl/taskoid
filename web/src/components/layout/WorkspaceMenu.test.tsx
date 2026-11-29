@@ -7,20 +7,21 @@ import { WorkspaceMenu } from './WorkspaceMenu.js';
 
 const Mode = () => <span data-testid="mode">{useThemeMode().mode}</span>;
 
-const renderMenu = () =>
-  render(
-    <ThemeModeProvider>
-      <WorkspaceMenu
-        name="Acme"
-        hue={200}
-        email="demo@taskoid.test"
-        signingOut={false}
-        onSignOut={() => undefined}
-        renderItems={() => null}
-      />
-      <Mode />
-    </ThemeModeProvider>,
-  );
+const menuTree = (ready = true) => (
+  <ThemeModeProvider>
+    <WorkspaceMenu
+      name="Acme"
+      hue={200}
+      email="demo@taskoid.test"
+      signingOut={false}
+      onSignOut={() => undefined}
+      ready={ready}
+      renderItems={() => null}
+    />
+    <Mode />
+  </ThemeModeProvider>
+);
+const renderMenu = (ready = true) => render(menuTree(ready));
 
 beforeEach(() => {
   const storage = new Map<string, string>();
@@ -64,5 +65,20 @@ describe('WorkspaceMenu appearance', () => {
     await userEvent.click(within(menu).getByRole('menuitemradio', { name: 'Dark' }));
     expect(within(menu).getByRole('menuitemradio', { name: 'Dark' })).toHaveAttribute('aria-checked', 'true');
     expect(within(menu).getByRole('group', { name: 'Color' })).toBeInTheDocument();
+  });
+});
+
+describe('WorkspaceMenu readiness', () => {
+  it('holds a requested open until its rows have settled, so no choice shifts under the pointer', async () => {
+    const view = renderMenu(false);
+    const trigger = screen.getByRole('button', { name: 'Switch tenant' });
+
+    await userEvent.click(trigger);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+    view.rerender(menuTree(true));
+    expect(await screen.findByRole('menu')).toBeInTheDocument();
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
   });
 });

@@ -37,23 +37,24 @@ test('adding a todo and a public-id task persists both in the UI', async ({ page
   const title = `e2e entry ${Date.now()}`;
   await page.getByRole('button', { name: 'Add entry' }).click();
   await page.getByLabel('New todo title').fill(title);
-  await page.getByRole('button', { name: /add/i }).click();
+  await page.getByRole('main').getByRole('button', { name: /add/i }).click();
 
   await expect(page.getByText(title)).toBeVisible();
 
   await page.goto('/app/tasks');
   await expect(page.getByRole('heading', { name: 'Tasks', exact: true })).toBeVisible();
   const taskTitle = `public-id task ${Date.now()}`;
-  await page.getByRole('button', { name: 'Add task', exact: true }).click();
+  await page.getByRole('main').getByRole('button', { name: 'Add task', exact: true }).click();
   await page.getByLabel('New task title').fill(taskTitle);
-  const created = page.waitForResponse((response) => response.url().endsWith('/api/v1/tasks') && response.request().method() === 'POST');
-  await page.getByRole('button', { name: 'Add task', exact: true }).click();
+  const created = page.waitForResponse((response) => response.url().endsWith('/api/v1/tasks/quick')
+    && JSON.stringify(response.request().postDataJSON()).includes('"mode":"create"'));
+  await page.getByRole('main').getByRole('button', { name: 'Add task', exact: true }).click();
   const response = await created;
   expect(response.status()).toBe(200);
   const body: unknown = await response.json();
   expect(body).toMatchObject({
     ok: true,
-    data: { task: { id: expect.stringMatching(/^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/), title: taskTitle } },
+    data: { mode: 'create', task: { id: expect.stringMatching(/^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/), title: taskTitle } },
   });
   await expect(page.getByText(taskTitle, { exact: true })).toBeVisible();
   await page.reload();

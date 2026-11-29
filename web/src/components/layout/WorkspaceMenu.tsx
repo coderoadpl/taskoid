@@ -126,19 +126,22 @@ interface WorkspaceMenuProps {
   renderItems: (close: () => void) => ReactNode;
   onSignOut: () => void;
   signingOut: boolean;
+  /** The menu opens only once `renderItems` has its final rows, so no choice moves under a pointer that is pressing it. */
+  ready?: boolean;
 }
 
-export const WorkspaceMenu = ({ name, hue, email, renderItems, onSignOut, signingOut }: WorkspaceMenuProps) => {
+export const WorkspaceMenu = ({ name, hue, email, renderItems, onSignOut, signingOut, ready = true }: WorkspaceMenuProps) => {
   const { t } = useI18n();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const close = () => setAnchor(null);
+  const open = anchor !== null && ready;
 
   return (
     <>
       <Trigger
         type="button"
         aria-haspopup="menu"
-        aria-expanded={anchor !== null}
+        aria-expanded={open}
         aria-label={t('switchTenant')}
         onClick={(event) => setAnchor(event.currentTarget)}
       >
@@ -150,7 +153,7 @@ export const WorkspaceMenu = ({ name, hue, email, renderItems, onSignOut, signin
       </Trigger>
       <Menu
         anchorEl={anchor}
-        open={anchor !== null}
+        open={open}
         onClose={close}
         slotProps={{ paper: { sx: { width: 340 } } }}
       >
