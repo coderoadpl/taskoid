@@ -1,3 +1,5 @@
+import { errorMessage } from '../../i18n/errors.js';
+import { useI18n } from '../../i18n/locale.js';
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react';
 import {
   Alert,
@@ -14,8 +16,9 @@ import { useNavigate } from '@tanstack/react-router';
 
 import { ApiError } from '@taskoid/client';
 import { TEAM_BOARD_ENTRY_COLUMN } from '@taskoid/domain';
-import type { Card, MoveVerdict, TeamColumn } from '@taskoid/domain';
+import type { Card, MoveVerdict, RuleId, TeamColumn } from '@taskoid/domain';
 
+import type { Message } from '../../lib/copy.js';
 import { PageColumn } from '../../components/layout/PageColumn.js';
 import { send, subscribe, teamBoardSelectors, type TeamCard } from './index.web.js';
 
@@ -29,7 +32,11 @@ import { send, subscribe, teamBoardSelectors, type TeamCard } from './index.web.
  * rule as its accessible label, tooltip and a visible caption. WIP counters show
  * each bounded column's occupancy against its limit (e.g. "2/3").
  */
+const columnCopy = { todo: 'boardTodo', 'in-dev': 'boardInDev', review: 'boardReview', done: 'boardDone' } satisfies Record<TeamColumn, Message>;
+const ruleCopy = { 'wip-limit': 'ruleWip', 'review-requires-in-dev': 'ruleReview', 'done-only-from-review': 'ruleDone', 'unknown-card': 'ruleUnknown' } satisfies Record<RuleId, Message>;
+
 export const TeamBoardPage = () => {
+  const { t, f } = useI18n();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const cards = useQuery(teamBoardSelectors.list);
@@ -62,7 +69,7 @@ export const TeamBoardPage = () => {
   return (
     <PageColumn
       wide
-      title="Team board"
+      title={t('teamBoard')}
       actions={
         <>
           <Button
@@ -72,16 +79,16 @@ export const TeamBoardPage = () => {
               void queryClient.invalidateQueries(teamBoardSelectors.invalidates());
             }}
           >
-            refresh
+            {t('refresh')}
           </Button>
         </>
       }
     >
-      {cards.isPending ? <Typography>loading…</Typography> : null}
-      {cards.isError ? <Alert severity="error">{cards.error.message}</Alert> : null}
+      {cards.isPending ? <Typography>{t('loading')}</Typography> : null}
+      {cards.isError ? <Alert severity="error">{t(errorMessage(cards.error))}</Alert> : null}
       {rejection ? (
         <Alert severity="warning" sx={{ mb: '1rem' }} role="status">
-          Move blocked by rule "{rejection.rule}".
+          {f.ruleBlocked(t(ruleCopy[rejection.rule]))}
         </Alert>
       ) : null}
 
@@ -95,18 +102,18 @@ export const TeamBoardPage = () => {
               key={column}
               component="section"
               variant="outlined"
-              aria-label={column}
+              aria-label={t(columnCopy[column])}
               sx={{ flex: '0 0 280px', p: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}
             >
               <Stack direction="row" useFlexGap sx={{ alignItems: 'baseline', columnGap: '0.5rem' }}>
                 <Typography variant="overline" component="h2">
-                  {column}
+                  {t(columnCopy[column])}
                 </Typography>
                 <Box sx={{ flex: 1 }} />
                 <Typography
                   variant="caption"
                   color={over ? 'error' : 'text.secondary'}
-                  aria-label={`${column} work-in-progress ${occupancy}${limit === undefined ? '' : ` of ${limit}`}`}
+                  aria-label={f.wip(t(columnCopy[column]), occupancy, limit)}
                   sx={{ fontVariantNumeric: 'tabular-nums' }}
                 >
                   {limit === undefined ? occupancy : `${occupancy}/${limit}`}
@@ -146,6 +153,7 @@ const MoveButton = ({
   direction: '◀' | '▶';
   board: readonly Card[];
 }) => {
+  const { t, f } = useI18n();
   if (toColumn === undefined) {
     return (
       <Button size="small" disabled aria-hidden>
@@ -155,16 +163,13 @@ const MoveButton = ({
   }
   const verdict: MoveVerdict = teamBoardSelectors.verdict(board, card.id, toColumn);
   const blocked = !verdict.allowed;
-  const reason = verdict.allowed ? undefined : verdict.rule;
+  const reason = verdict.allowed ? undefined : t(ruleCopy[verdict.rule]);
   // A pending card's id/column are not yet server-confirmed: a move fired now
   // targets an id the server may not know (404) or a stale column (rule
   // rejection), then rolls back. The seam refuses moves until the op settles.
   const saving = !blocked && card.pending;
-  const label = blocked
-    ? `Move ${card.title} to ${toColumn} (blocked: ${reason})`
-    : saving
-      ? `Move ${card.title} to ${toColumn} (saving)`
-      : `Move ${card.title} to ${toColumn}`;
+  const column = t(columnCopy[toColumn]);
+  const label = f.moveCardTo(card.title, column, saving, reason);
   const button = (
     <Button
       size="small"
@@ -180,11 +185,11 @@ const MoveButton = ({
         })
       }
     >
-      {direction} {toColumn}
+      {direction} {column}
     </Button>
   );
-  return blocked ? (
-    <Tooltip title={`blocked: ${reason}`}>
+  return reason !== undefined ? (
+    <Tooltip title={f.blocked(reason)}>
       <Box component="span">{button}</Box>
     </Tooltip>
   ) : (
@@ -205,6 +210,7 @@ const CardRow = ({
   rightColumn: TeamColumn | undefined;
   board: readonly Card[];
 }) => {
+  const { t, f } = useI18n();
   const leftVerdict = leftColumn === undefined ? undefined : teamBoardSelectors.verdict(board, card.id, leftColumn);
   const rightVerdict =
     rightColumn === undefined ? undefined : teamBoardSelectors.verdict(board, card.id, rightColumn);
@@ -226,7 +232,7 @@ const CardRow = ({
       </Stack>
       {blockedReasons.length > 0 ? (
         <Typography variant="caption" color="text.secondary">
-          blocked: {Array.from(new Set(blockedReasons)).join(', ')}
+          {f.blocked([...new Set(blockedReasons)].map((rule) => t(ruleCopy[rule])).join(', '))}
         </Typography>
       ) : null}
     </Paper>
@@ -234,6 +240,7 @@ const CardRow = ({
 };
 
 const AddCardForm = ({ column }: { column: TeamColumn }) => {
+  const { t, f } = useI18n();
   const [title, setTitle] = useState('');
   return (
     <Paper
@@ -251,12 +258,12 @@ const AddCardForm = ({ column }: { column: TeamColumn }) => {
       <InputBase
         value={title}
         onChange={(event) => setTitle(event.target.value)}
-        placeholder="new card…"
-        inputProps={{ 'aria-label': `New card in ${column}` }}
-        sx={{ flex: 1, '& input': { p: '0.4rem 0.6rem' } }}
+        placeholder={t('newCard')}
+        inputProps={{ 'aria-label': f.newCardIn(t(columnCopy[column])) }}
+        sx={{ flex: 1, minWidth: 0, '& input': { p: '0.4rem 0.6rem' } }}
       />
       <Button type="submit" size="small" variant="contained">
-        add
+        {t('add')}
       </Button>
     </Paper>
   );

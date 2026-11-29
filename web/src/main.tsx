@@ -14,7 +14,7 @@ import {
 import { ErrorBoundary } from './components/ui/ErrorBoundary.js';
 import { initWebObservability, reportError } from './observability.js';
 import { queryClient } from './query-client.js';
-import { RefreshSnackbar } from './RefreshSnackbar.js';
+import { initializeDocumentLocale, LocaleProvider } from './i18n/locale.js';
 import { renderRootErrorFallback } from './RootErrorFallback.js';
 import { BoardRoute } from './routes/board.js';
 import { ForgotPasswordRoute } from './routes/forgot-password.js';
@@ -29,7 +29,7 @@ import { StaffSettingsRoute } from './routes/settings-staff.js';
 import { SettingsRoute } from './routes/settings.js';
 import { TeamBoardRoute } from './routes/team-board.js';
 import { TodosRoute } from './routes/todos.js';
-import { TasksRoute } from './routes/tasks.js';
+import { TasksRoute, tasksSearchSchema } from './routes/tasks.js';
 import { ThemeModeProvider } from './theme-mode.js';
 
 /** Dev-only, lazy so the devtools chunk never reaches the production bundle. */
@@ -123,6 +123,7 @@ const tasksRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
   path: 'tasks',
   component: TasksRoute,
+  validateSearch: tasksSearchSchema,
 });
 
 const router = createRouter({
@@ -153,6 +154,7 @@ declare module '@tanstack/react-router' {
 
 console.info(buildBannerLine());
 initWebObservability();
+initializeDocumentLocale();
 
 const container = document.getElementById('root');
 if (!container) throw new Error('Missing #root element');
@@ -161,17 +163,18 @@ createRoot(container).render(
   <StrictMode>
     <ThemeModeProvider>
       <CssBaseline />
-      <ErrorBoundary fallback={renderRootErrorFallback} onError={reportError}>
-        <QueryClientProvider client={queryClient}>
-          <RefreshSnackbar />
-          <RouterProvider router={router} />
-          {import.meta.env.DEV ? (
-            <Suspense fallback={null}>
-              <ReactQueryDevtools />
-            </Suspense>
-          ) : null}
-        </QueryClientProvider>
-      </ErrorBoundary>
+      <LocaleProvider>
+        <ErrorBoundary fallback={renderRootErrorFallback} onError={reportError}>
+          <QueryClientProvider client={queryClient}>
+            <RouterProvider router={router} />
+            {import.meta.env.DEV ? (
+              <Suspense fallback={null}>
+                <ReactQueryDevtools />
+              </Suspense>
+            ) : null}
+          </QueryClientProvider>
+        </ErrorBoundary>
+      </LocaleProvider>
     </ThemeModeProvider>
   </StrictMode>,
 );

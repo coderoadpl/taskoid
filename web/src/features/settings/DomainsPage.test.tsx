@@ -137,7 +137,7 @@ describe('DomainsPage', () => {
 
     await userEvent.type(screen.getByLabelText('New domain'), 'other.acme.com');
     await userEvent.click(screen.getByRole('button', { name: 'add domain' }));
-    expect(await screen.findByText('already attached')).toBeInTheDocument();
+    expect(await screen.findByText('This domain is already attached')).toBeInTheDocument();
   });
 
   it('gates remove behind a confirmation dialog', async () => {

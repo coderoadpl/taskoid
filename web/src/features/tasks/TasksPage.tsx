@@ -1,3 +1,5 @@
+import { errorMessage } from '../../i18n/errors.js';
+import { useI18n } from '../../i18n/locale.js';
 import { useState } from 'react';
 import { Alert, Button, Stack } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -19,13 +21,7 @@ import { useMinuteClock } from './useMinuteClock.js';
 
 type TaskItem = z.output<typeof taskListItemSchema>;
 
-const SECTIONS = [
-  { category: 'started', title: 'In progress' },
-  { category: 'unstarted', title: 'To do' },
-  { category: 'backlog', title: 'Backlog' },
-  { category: 'completed', title: 'Done' },
-  { category: 'cancelled', title: 'Cancelled' },
-] as const;
+const SECTIONS = ['started', 'unstarted', 'backlog', 'completed', 'cancelled'] as const;
 
 const stateOf = (task: TaskItem): TaskState =>
   task.statusCategory === 'completed' || task.statusCategory === 'cancelled' ? task.statusCategory : 'open';
@@ -52,14 +48,18 @@ const TaskItemRow = ({ task, now }: { task: TaskItem; now: Date }) => {
 };
 
 interface TasksPageProps {
+  projectId?: string | undefined;
   addRequested?: boolean;
   onAddClose?: () => void;
 }
 
-export const TasksPage = ({ addRequested = false, onAddClose }: TasksPageProps) => {
+export const TasksPage = ({ projectId, addRequested = false, onAddClose }: TasksPageProps) => {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const [cursors, setCursors] = useState<readonly string[]>([]);
-  const tasks = useQuery(actions.tasks(cursors.at(-1)));
+  const tasks = useQuery(actions.tasks(cursors.at(-1), projectId));
+  const projects = useQuery({ ...actions.projects, enabled: projectId !== undefined });
+  const name = projects.data?.items.find((project) => project.id === projectId)?.name;
   const now = useMinuteClock(tasks.dataUpdatedAt);
   const nextCursor = tasks.data?.nextCursor;
 
@@ -69,19 +69,19 @@ export const TasksPage = ({ addRequested = false, onAddClose }: TasksPageProps) 
   });
 
   const items = tasks.data?.items ?? [];
-  const sections = SECTIONS.map((section) => ({
-    ...section,
-    tasks: items.filter((task) => task.statusCategory === section.category),
+  const sections = SECTIONS.map((category) => ({
+    category,
+    tasks: items.filter((task) => task.statusCategory === category),
   })).filter((section) => section.tasks.length > 0);
 
   return (
-    <PageColumn title="Tasks">
-      {tasks.isPending ? <LoadingLine>Loading tasks…</LoadingLine> : null}
-      {tasks.isError ? <Alert>{tasks.error.message}</Alert> : null}
-      {tasks.data && items.length === 0 ? <EmptyState icon={ListTodo}>No tasks yet.</EmptyState> : null}
+    <PageColumn title={name ?? t('tasks')}>
+      {tasks.isPending ? <LoadingLine>{t('loadingTasks')}</LoadingLine> : null}
+      {tasks.isError ? <Alert>{t(errorMessage(tasks.error))}</Alert> : null}
+      {tasks.data && items.length === 0 ? <EmptyState icon={ListTodo}>{t('noTasks')}</EmptyState> : null}
       {sections.map((section) => (
         <Section key={section.category}>
-          <SectionHeader title={section.title} count={section.tasks.length} />
+          <SectionHeader title={t(section.category)} count={section.tasks.length} />
           <TaskList>
             {section.tasks.map((task) => (
               <TaskItemRow key={task.id} task={task} now={now} />
@@ -90,19 +90,19 @@ export const TasksPage = ({ addRequested = false, onAddClose }: TasksPageProps) 
         </Section>
       ))}
       <InlineAdd
-        actionLabel="Add task"
-        inputLabel="New task title"
-        placeholder="Task name"
+        actionLabel={t('addTask')}
+        inputLabel={t('newTaskTitle')}
+        placeholder={t('taskName')}
         pending={addTask.isPending}
         openRequested={addRequested}
         {...(onAddClose === undefined ? {} : { onClose: onAddClose })}
-        onSubmit={(title, reset) => addTask.mutate({ title }, { onSuccess: reset })}
+        onSubmit={(title, reset) => addTask.mutate({ title, projectId }, { onSuccess: reset })}
       />
-      {addTask.isError ? <Alert>{addTask.error.message}</Alert> : null}
+      {addTask.isError ? <Alert>{t(errorMessage(addTask.error))}</Alert> : null}
       {cursors.length > 0 || nextCursor ? (
         <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
           <Button disabled={cursors.length === 0} onClick={() => setCursors(cursors.slice(0, -1))}>
-            previous page
+            {t('previousPage')}
           </Button>
           <Button
             disabled={!nextCursor}
@@ -110,7 +110,7 @@ export const TasksPage = ({ addRequested = false, onAddClose }: TasksPageProps) 
               if (nextCursor) setCursors([...cursors, nextCursor]);
             }}
           >
-            next page
+            {t('nextPage')}
           </Button>
         </Stack>
       ) : null}

@@ -1,3 +1,4 @@
+import { useI18n } from '../../i18n/locale.js';
 import { Checkbox } from '@mui/material';
 import { styled } from '@mui/material/styles';
 import { Check } from 'lucide-react';
@@ -62,25 +63,24 @@ interface TaskCheckboxProps {
   onChange?: (completed: boolean) => void;
 }
 
-const STATE_SUFFIX: Record<TaskState, string> = { open: '', completed: ', completed', cancelled: ', cancelled' };
-
 /**
  * Round priority checkbox. Without `onChange` it renders the ring as a
  * read-only status mark, so a list that cannot complete tasks yet never
  * offers a control that does nothing.
  */
-export const TaskCheckbox = ({ title, priority, state = 'open', onChange }: TaskCheckboxProps) =>
-  onChange === undefined ? (
-    <Static role="img" aria-label={`Priority ${priority}${STATE_SUFFIX[state]}`}>
+export const TaskCheckbox = ({ title, priority, state = 'open', onChange }: TaskCheckboxProps) => {
+  const { f } = useI18n();
+  return onChange === undefined ? (
+    <Static role="img" aria-label={f.priorityMark(priority, state)}>
       <Ring priority={priority} checked={state === 'completed'} cancelled={state === 'cancelled'} />
     </Static>
-  ) : (
-    <HitArea
+  ) : (    <HitArea
       disableRipple
       checked={state === 'completed'}
       onChange={(_event, checked) => onChange(checked)}
       icon={<Ring priority={priority} checked={false} />}
       checkedIcon={<Ring priority={priority} checked />}
-      slotProps={{ input: { 'aria-label': `Complete ${title}` } }}
+      slotProps={{ input: { 'aria-label': f.complete(title) } }}
     />
   );
+};

@@ -10,6 +10,11 @@ import pkg from '../../../package.json' with { type: 'json' };
  * this with its own `server.use(...)`.
  */
 export const server = setupServer(
+  http.get('*/api/v1/projects', () => HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } })),
+  http.get('*/api/v1/workspaces/current', () => HttpResponse.json({ ok: true, data: {
+    id: 'wsp_01kc000000e008000000000001', name: 'Acme', slug: 'acme', timezone: 'UTC', weekStart: 1, locale: 'en',
+    createdAt: '2026-11-24T00:00:00.000Z',
+  } })),
   http.get('*/api/config', () => HttpResponse.json({ ok: true, data: { googleEnabled: false } })),
   http.get('*/api/health', () =>
     HttpResponse.json({

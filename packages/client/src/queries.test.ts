@@ -39,6 +39,7 @@ import {
   todosScopes,
   tasksScopes,
   tasksQuery,
+  openTaskCountsQuery,
   addTaskMutation,
   addTaskInvalidates,
 } from './queries.js';
@@ -236,8 +237,35 @@ describe('task descriptors', () => {
     };
     await client.fetchQuery(tasksQuery(spyApi));
     await client.fetchQuery(tasksQuery(spyApi, 'c1'));
-    expect(seen).toEqual([{}, { cursor: 'c1' }]);
+    const projectId = taskListItem(taskFixture()).projectId;
+    await client.fetchQuery(tasksQuery(spyApi, undefined, projectId));
+    expect(seen).toEqual([{}, { cursor: 'c1' }, { projectId }]);
     await expect(new MutationObserver(client, addTaskMutation(sadApi)).mutate({ title: 'Denied' })).rejects.toBeInstanceOf(ApiError);
+    client.clear();
+  });
+});
+
+describe('project sidebar counts', () => {
+  it('counts every open task across pages, ignores terminal tasks, and shares list invalidation', async () => {
+    const client = newClient();
+    const open = taskListItem(taskFixture());
+    const completed = taskListItem(taskFixture({ statusCategory: 'completed' }));
+    const cancelled = taskListItem(taskFixture({ statusCategory: 'cancelled' }));
+    const seen: unknown[] = [];
+    const api: ApiClient = {
+      ...happyApi,
+      listTasks: async (filter) => {
+        seen.push(filter?.cursor);
+        return filter?.cursor === undefined
+          ? ok({ items: [open, cancelled], nextCursor: 'next' })
+          : ok({ items: [open, completed], nextCursor: null });
+      },
+    };
+    const query = openTaskCountsQuery(api);
+    expect(await client.fetchQuery(query)).toEqual({ [open.projectId]: 2 });
+    expect(seen).toEqual([undefined, 'next']);
+    await client.invalidateQueries(addTaskInvalidates());
+    expect(client.getQueryState(query.queryKey)?.isInvalidated).toBe(true);
     client.clear();
   });
 });

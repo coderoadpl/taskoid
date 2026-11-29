@@ -20,9 +20,11 @@ const toResult = <T>(value: T, error: { message?: string | undefined; status: nu
       ? 'unauthorized'
       : error.status === 403
         ? 'forbidden'
-        : error.status === 400 || error.status === 422
-          ? 'validation'
-          : 'internal';
+        : error.status === 429
+          ? 'rate_limited'
+          : error.status === 400 || error.status === 422
+            ? 'validation'
+            : 'internal';
   return err(appError(code, error.message ?? 'Authentication failed'));
 };
 

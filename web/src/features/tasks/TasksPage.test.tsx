@@ -18,7 +18,7 @@ describe('TasksPage', () => {
   it('surfaces a failed task read', async () => {
     server.use(http.get('/api/v1/tasks', () => HttpResponse.json(toProblem({ code: 'forbidden', message: 'Task access denied' }, { instance: '/api/test', requestId: 'test-request' }), { ...{ status: 403 }, headers: { 'content-type': 'application/problem+json' } })));
     renderWithProviders(<TasksPage />);
-    expect(await screen.findByText('Task access denied')).toBeInTheDocument();
+    expect(await screen.findByText('You do not have access')).toBeInTheDocument();
   });
 
   it('creates a task, clears the input and invalidates the task list', async () => {

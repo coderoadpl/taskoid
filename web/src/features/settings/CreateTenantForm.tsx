@@ -1,3 +1,5 @@
+import { errorMessage } from '../../i18n/errors.js';
+import { useI18n } from '../../i18n/locale.js';
 import { useState, type FormEvent } from 'react';
 import { Alert, Box, Button, FormControl, FormLabel, OutlinedInput, Stack, Typography } from '@mui/material';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -14,6 +16,7 @@ import { actions } from '../../api.js';
  * reflect the new owner row immediately.
  */
 export const CreateTenantForm = ({ onCreated }: { onCreated?: (slug: string) => void }) => {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const [name, setName] = useState('');
   const slug = normalizeSlug(name);
@@ -38,23 +41,23 @@ export const CreateTenantForm = ({ onCreated }: { onCreated?: (slug: string) => 
     >
       <Stack useFlexGap spacing="0.75rem">
         <FormControl fullWidth>
-          <FormLabel htmlFor="create-tenant-name">tenant name</FormLabel>
+          <FormLabel htmlFor="create-tenant-name">{t('tenantName')}</FormLabel>
           <OutlinedInput
             id="create-tenant-name"
             value={name}
             onChange={(event) => setName(event.target.value)}
-            placeholder="Acme Sp. z o.o."
-            inputProps={{ 'aria-label': 'New tenant name' }}
+            placeholder={t('exampleWorkspace')}
+            inputProps={{ 'aria-label': t('newTenantName') }}
           />
         </FormControl>
         <Typography variant="caption" data-testid="slug-preview">
-          slug: <strong>{slug || '—'}</strong>
+          {t('slug')} <strong>{slug || '—'}</strong>
         </Typography>
         <Button type="submit" variant="contained" disabled={create.isPending || slug.length === 0}>
-          {create.isPending ? 'creating…' : 'create tenant'}
+          {create.isPending ? t('creating') : t('createTenant')}
         </Button>
       </Stack>
-      {create.isError ? <Alert sx={{ mt: '0.6rem' }}>{create.error.message}</Alert> : null}
+      {create.isError ? <Alert sx={{ mt: '0.6rem' }}>{t(errorMessage(create.error, { conflict: 'workspaceExists' }))}</Alert> : null}
     </Box>
   );
 };

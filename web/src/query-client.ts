@@ -2,6 +2,7 @@ import { QueryCache, QueryClient } from '@tanstack/react-query';
 
 import { ApiError } from '@taskoid/client';
 
+import { errorMessage } from './i18n/errors.js';
 import { reportError } from './observability.js';
 import { refreshToastStore } from './refresh-toast.js';
 
@@ -18,8 +19,7 @@ const queryCache = new QueryCache({
   onError: (error, query) => {
     reportError(error);
     if (query.state.data === undefined) return;
-    const message = error instanceof ApiError ? error.detail : 'Could not refresh data';
-    refreshToastStore.show(message);
+    refreshToastStore.show(errorMessage(error));
   },
 });
 

@@ -1,3 +1,5 @@
+import { errorMessage } from '../../i18n/errors.js';
+import { useI18n } from '../../i18n/locale.js';
 import { useState, type FormEvent } from 'react';
 import {
   Alert,
@@ -15,16 +17,15 @@ import {
 import { useMutation } from '@tanstack/react-query';
 import { z } from 'zod';
 
-import { ApiError } from '@taskoid/client';
-
 import { actions } from '../../api.js';
 import { Eyebrow, FinePrint, Wordmark } from '../../theme.js';
 
-const emailSchema = z.string().trim().pipe(z.email('Enter a valid email'));
+const emailSchema = z.string().trim().pipe(z.email());
 
 export const ForgotPasswordPage = () => {
+  const { t, f } = useI18n();
   const [email, setEmail] = useState('');
-  const [emailError, setEmailError] = useState<string | undefined>(undefined);
+  const [emailError, setEmailError] = useState(false);
 
   const requestReset = useMutation(actions.requestPasswordReset);
 
@@ -32,10 +33,10 @@ export const ForgotPasswordPage = () => {
     event.preventDefault();
     const parsed = emailSchema.safeParse(email);
     if (!parsed.success) {
-      setEmailError(parsed.error.issues[0]?.message ?? 'Enter a valid email');
+      setEmailError(true);
       return;
     }
-    setEmailError(undefined);
+    setEmailError(false);
     requestReset.mutate({
       email: parsed.data,
       redirectTo: `${window.location.origin}/reset-password`,
@@ -62,11 +63,11 @@ export const ForgotPasswordPage = () => {
           taskoid
         </Wordmark>
         <Eyebrow variant="overline" component="p" sx={{ mb: '1.6rem' }}>
-          reset password · tenant {window.location.hostname}
+          {f.resetForHost(window.location.hostname)}
         </Eyebrow>
         <Stack useFlexGap spacing="1rem">
           <FormControl fullWidth error={Boolean(emailError)}>
-            <FormLabel htmlFor="forgot-email">email</FormLabel>
+            <FormLabel htmlFor="forgot-email">{t('email')}</FormLabel>
             <OutlinedInput
               id="forgot-email"
               type="email"
@@ -74,7 +75,7 @@ export const ForgotPasswordPage = () => {
               onChange={(event) => setEmail(event.target.value)}
               autoComplete="email"
             />
-            {emailError ? <FormHelperText>{emailError}</FormHelperText> : null}
+            {emailError ? <FormHelperText>{t('validEmail')}</FormHelperText> : null}
           </FormControl>
           <Button
             type="submit"
@@ -83,28 +84,25 @@ export const ForgotPasswordPage = () => {
             disabled={requestReset.isPending}
             sx={{ mt: '0.4rem' }}
           >
-            {requestReset.isPending ? 'sending link…' : 'email me a reset link'}
+            {requestReset.isPending ? t('sendingLink') : t('sendResetLink')}
           </Button>
         </Stack>
         {requestReset.isSuccess ? (
           <Alert severity="success" sx={{ mt: '0.6rem' }}>
-            If that address has an account, a reset link is on its way. In dev the send is captured
-            by Mailpit — open its inbox to follow the link.
+            {t('resetLinkSent')}
           </Alert>
         ) : null}
         {requestReset.isError ? (
           <Alert sx={{ mt: '0.6rem' }}>
-            {requestReset.error instanceof ApiError
-              ? requestReset.error.detail
-              : requestReset.error.message}
+            {t(errorMessage(requestReset.error))}
           </Alert>
         ) : null}
         <Divider sx={{ mt: '1.4rem', mb: '0.9rem' }} />
         <FinePrint variant="caption" component="p">
-          the link expires in an hour and can be used once.
+          {t('resetExpiry')}
         </FinePrint>
         <Eyebrow variant="caption" component="p" sx={{ mt: '0.9rem' }}>
-          remembered it? <Link href="/login">sign in</Link>
+          {t('remembered')} <Link href="/login">{t('signIn')}</Link>
         </Eyebrow>
       </Paper>
     </Box>

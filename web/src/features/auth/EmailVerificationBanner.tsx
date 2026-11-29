@@ -1,7 +1,7 @@
+import { errorMessage } from '../../i18n/errors.js';
+import { useI18n } from '../../i18n/locale.js';
 import { Alert, Button } from '@mui/material';
 import { useMutation } from '@tanstack/react-query';
-
-import { ApiError } from '@taskoid/client';
 
 import { actions } from '../../api.js';
 import { FinePrint } from '../../theme.js';
@@ -10,13 +10,6 @@ export interface Account {
   email: string;
   emailVerified: boolean;
 }
-
-const errorText = (error: unknown): string =>
-  error instanceof ApiError
-    ? error.detail
-    : error instanceof Error
-      ? error.message
-      : 'Could not send the link';
 
 /**
  * Soft email verification made visible: an unconfirmed account is fully usable,
@@ -30,6 +23,7 @@ const errorText = (error: unknown): string =>
  * over — an endless boot splash on a forbidden tenant host.
  */
 export const EmailVerificationBanner = ({ account }: { account: Account | null }) => {
+  const { t, f } = useI18n();
   const resend = useMutation(actions.sendVerificationEmail);
 
   if (account === null || account.emailVerified) return null;
@@ -52,22 +46,21 @@ export const EmailVerificationBanner = ({ account }: { account: Account | null }
             })
           }
         >
-          {resend.isPending ? 'sending…' : 'resend link'}
+          {resend.isPending ? t('sending') : t('resendLink')}
         </Button>
       }
     >
       <FinePrint variant="caption" component="p">
-        {account.email} is not confirmed yet. Everything here works without it — confirming only
-        unlocks creating your own tenant.
+        {f.unverifiedEmail(account.email)}
       </FinePrint>
       {resend.isSuccess ? (
         <FinePrint variant="caption" component="p" sx={{ mt: '0.4rem' }}>
-          Link sent. In dev the send is captured by Mailpit — open its inbox to follow it.
+          {t('verificationSent')}
         </FinePrint>
       ) : null}
       {resend.isError ? (
         <FinePrint variant="caption" component="p" sx={{ mt: '0.4rem' }}>
-          {errorText(resend.error)}
+          {t(errorMessage(resend.error))}
         </FinePrint>
       ) : null}
     </Alert>

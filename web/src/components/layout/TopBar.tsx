@@ -1,3 +1,4 @@
+import { useI18n } from '../../i18n/locale.js';
 import { Fragment, type ReactNode } from 'react';
 import { styled } from '@mui/material/styles';
 
@@ -27,18 +28,21 @@ interface TopBarProps {
   actions?: ReactNode;
 }
 
-export const TopBar = ({ crumbs, actions }: TopBarProps) => (
-  <Root>
-    <Crumbs aria-label="Breadcrumb">
-      {crumbs.map((crumb, index) => (
-        <Fragment key={`${index}-${crumb}`}>
-          <span>{crumb}</span>
-          <span className="taskoid-crumb-sep" aria-hidden>
-            /
-          </span>
-        </Fragment>
-      ))}
-    </Crumbs>
-    {actions}
-  </Root>
-);
+export const TopBar = ({ crumbs, actions }: TopBarProps) => {
+  const { t } = useI18n();
+  return (
+    <Root>
+      <Crumbs aria-label={t('breadcrumb')}>
+        {crumbs.map((crumb, index) => (
+          <Fragment key={`${index}-${crumb}`}>
+            <span>{crumb}</span>
+            <span className="taskoid-crumb-sep" aria-hidden>
+              /
+            </span>
+          </Fragment>
+        ))}
+      </Crumbs>
+      {actions}
+    </Root>
+  );
+};

@@ -1,3 +1,5 @@
+import { errorMessage } from '../../i18n/errors.js';
+import { useI18n } from '../../i18n/locale.js';
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react';
 import {
   Alert,
@@ -11,6 +13,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 
 import { ApiError } from '@taskoid/client';
+import type { PersonalColumn } from '@taskoid/domain';
+import type { Message } from '../../lib/copy.js';
 
 import { PageColumn } from '../../components/layout/PageColumn.js';
 import { boardSelectors, send, subscribe, type BoardCard } from './index.web.js';
@@ -22,7 +26,10 @@ import { boardSelectors, send, subscribe, type BoardCard } from './index.web.js'
  * graduate rungs without touching this file. Card movement is driven by accessible
  * buttons (the primary, dependency-free mechanism).
  */
+const columnCopy = { todo: 'boardTodo', doing: 'boardDoing', done: 'boardDone' } satisfies Record<PersonalColumn, Message>;
+
 export const BoardPage = () => {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const cards = useQuery(boardSelectors.list);
@@ -54,12 +61,12 @@ export const BoardPage = () => {
   return (
     <PageColumn
       wide
-      title="Board"
+      title={t('board')}
       actions={
         <>
           {canUndo ? (
             <Button variant="outlined" onClick={() => send({ type: 'undoRequested' })}>
-              undo
+              {t('undo')}
             </Button>
           ) : null}
           <Button
@@ -69,13 +76,13 @@ export const BoardPage = () => {
               void queryClient.invalidateQueries(boardSelectors.invalidates());
             }}
           >
-            refresh
+            {t('refresh')}
           </Button>
         </>
       }
     >
-      {cards.isPending ? <Typography>loading…</Typography> : null}
-      {cards.isError ? <Alert>{cards.error.message}</Alert> : null}
+      {cards.isPending ? <Typography>{t('loading')}</Typography> : null}
+      {cards.isError ? <Alert>{t(errorMessage(cards.error))}</Alert> : null}
 
       <Stack direction="row" useFlexGap sx={{ gap: '1rem', alignItems: 'flex-start', overflowX: 'auto', pb: 1 }}>
         {columns.map((column, columnIndex) => {
@@ -86,11 +93,11 @@ export const BoardPage = () => {
               key={column}
               component="section"
               variant="outlined"
-              aria-label={column}
+              aria-label={t(columnCopy[column])}
               sx={{ flex: '0 0 280px', p: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}
             >
               <Typography variant="overline" component="h2">
-                {column}
+                {t(columnCopy[column])}
               </Typography>
               <Stack useFlexGap sx={{ gap: '0.5rem' }}>
                 {board[column].map((card, cardIndex) => (
@@ -139,7 +146,7 @@ const CardRow = ({
   // an id the server may not know and rolls back. The seam refuses moves until
   // the op settles (same rule as the team board).
   const saving = card.pending;
-  const savingSuffix = saving ? ' (saving)' : '';
+  const { f } = useI18n();
   return (
   <Paper
     variant="outlined"
@@ -151,7 +158,7 @@ const CardRow = ({
     <Stack direction="row" useFlexGap sx={{ gap: '0.25rem' }}>
       <Button
         size="small"
-        aria-label={`Move ${card.title} left${savingSuffix}`}
+        aria-label={f.moveCard(card.title, 'left', saving)}
         disabled={saving || leftColumn === undefined}
         onClick={() =>
           leftColumn === undefined
@@ -171,7 +178,7 @@ const CardRow = ({
       </Button>
       <Button
         size="small"
-        aria-label={`Move ${card.title} up${savingSuffix}`}
+        aria-label={f.moveCard(card.title, 'up', saving)}
         disabled={saving || cardIndex === 0}
         onClick={() =>
           send({
@@ -189,7 +196,7 @@ const CardRow = ({
       </Button>
       <Button
         size="small"
-        aria-label={`Move ${card.title} down${savingSuffix}`}
+        aria-label={f.moveCard(card.title, 'down', saving)}
         disabled={saving || cardIndex === columnCount - 1}
         onClick={() =>
           send({
@@ -207,7 +214,7 @@ const CardRow = ({
       </Button>
       <Button
         size="small"
-        aria-label={`Move ${card.title} right${savingSuffix}`}
+        aria-label={f.moveCard(card.title, 'right', saving)}
         disabled={saving || rightColumn === undefined}
         onClick={() =>
           rightColumn === undefined
@@ -230,7 +237,8 @@ const CardRow = ({
   );
 };
 
-const AddCardForm = ({ column }: { column: string }) => {
+const AddCardForm = ({ column }: { column: PersonalColumn }) => {
+  const { t, f } = useI18n();
   const [title, setTitle] = useState('');
   return (
     <Paper
@@ -248,12 +256,12 @@ const AddCardForm = ({ column }: { column: string }) => {
       <InputBase
         value={title}
         onChange={(event) => setTitle(event.target.value)}
-        placeholder="new card…"
-        inputProps={{ 'aria-label': `New card in ${column}` }}
-        sx={{ flex: 1, '& input': { p: '0.4rem 0.6rem' } }}
+        placeholder={t('newCard')}
+        inputProps={{ 'aria-label': f.newCardIn(t(columnCopy[column])) }}
+        sx={{ flex: 1, minWidth: 0, '& input': { p: '0.4rem 0.6rem' } }}
       />
       <Button type="submit" size="small" variant="contained">
-        add
+        {t('add')}
       </Button>
     </Paper>
   );

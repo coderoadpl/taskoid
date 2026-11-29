@@ -243,7 +243,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
-  **<!--count:test-files-->179<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->181<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
@@ -257,8 +257,8 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
 
 Two more levels run outside `check` (browser + Postgres) —
 <!--count:integration-tests-->185<!--/count--> integration tests against a real
-Postgres and <!--count:e2e-tests-->17<!--/count--> Playwright tests across
-<!--count:e2e-specs-->7<!--/count--> spec files:
+Postgres and <!--count:e2e-tests-->19<!--/count--> Playwright tests across
+<!--count:e2e-specs-->8<!--/count--> spec files:
 
 ```bash
 pnpm run test:integration   # repositories, against a real Postgres
@@ -269,6 +269,12 @@ pnpm run e2e                # real Chromium over the real stack
 boundary (the license boundary between `packages/` and `server/` included), license allow-list, island-core and migration rules — most feed a violating fixture and
 assert the gate still goes red
 ([ADR-0004](foundation/decisions/0004-no-exceptions-enforcement.md)).
+
+## Web language and appearance
+
+Keep product copy in `web/src/lib/copy.ts` and interpolated messages in `web/src/lib/phrases.ts`. `no-literal-ui-copy` checks JSX text and user-facing props, including nested input accessibility labels; its allowlist is limited to shared product references and demo data. API errors are presented using translated error categories; diagnostics are sent to observability instead of being shown as untranslated server prose.
+
+Language defaults to the current workspace locale, or to the first supported browser language before a workspace is resolved. The explicit override is stored per user in the browser. Theme, color scheme and density share the existing appearance record. Sidebar collapse state is scoped to the workspace on that browser.
 
 ## Adding a resource
 

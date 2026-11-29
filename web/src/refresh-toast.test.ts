@@ -24,8 +24,8 @@ describe('refreshToastStore', () => {
     const listener = vi.fn();
     const unsubscribe = refreshToastStore.subscribe(listener);
 
-    refreshToastStore.show('stale');
-    expect(refreshToastStore.snapshot()).toEqual({ message: 'stale' });
+    refreshToastStore.show('unexpected');
+    expect(refreshToastStore.snapshot()).toEqual({ message: 'unexpected' });
     expect(listener).toHaveBeenCalledTimes(1);
 
     refreshToastStore.dismiss();
@@ -33,7 +33,7 @@ describe('refreshToastStore', () => {
     expect(listener).toHaveBeenCalledTimes(2);
 
     unsubscribe();
-    refreshToastStore.show('again');
+    refreshToastStore.show('conflictError');
     expect(listener).toHaveBeenCalledTimes(2);
   });
 
@@ -89,7 +89,7 @@ describe('queryClient error policy', () => {
       }),
     ).rejects.toThrow('Refresh rejected');
 
-    expect(refreshToastStore.snapshot()).toEqual({ message: 'Refresh rejected' });
+    expect(refreshToastStore.snapshot()).toEqual({ message: 'validationError' });
     expect(listener).toHaveBeenCalledTimes(1);
     unsubscribe();
   });

@@ -29,6 +29,7 @@ const acme = { tenant: { id: 't1', slug: 'acme', name: 'Acme Inc' }, staffRole: 
 const globex = { tenant: { id: 't2', slug: 'globex', name: 'Globex Inc' }, staffRole: 'admin' };
 
 const renderApp = async (initial = '/app') => {
+  server.use(emptyTasks);
   const rootRoute = createRootRoute({});
   const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: '/login', component: () => <p>login page</p> });
   const layout = createRoute({ getParentRoute: () => rootRoute, path: '/app', component: AppLayout });
@@ -53,6 +54,8 @@ const renderApp = async (initial = '/app') => {
     </ThemeModeProvider>,
   );
 };
+
+const emptyTasks = http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } }));
 
 const tenantHandlers = (me: unknown = meAcme) => [
   http.get('/api/me', () => HttpResponse.json({ ok: true, data: me })),
@@ -160,7 +163,7 @@ describe('AppLayout', () => {
     expect(within(menu).getByText('demo@taskoid.test')).toBeInTheDocument();
 
     await userEvent.click(within(menu).getByRole('menuitemradio', { name: 'Logbook' }));
-    expect(JSON.parse(storage.get(THEME_STORAGE_KEY) ?? '')).toEqual({ mode: 'logbook', scheme: 'system' });
+    expect(JSON.parse(storage.get(THEME_STORAGE_KEY) ?? '')).toEqual({ mode: 'logbook', scheme: 'system', density: 'comfortable' });
     expect(screen.getByRole('menu')).toBe(menu);
     expect(screen.getByText('ledger content')).toBeInTheDocument();
 
@@ -236,7 +239,7 @@ describe('AppLayout', () => {
 
     await renderApp();
 
-    expect(await screen.findByText('boom')).toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
     expect(screen.queryByLabelText('New tenant name')).not.toBeInTheDocument();
   });
 
@@ -308,7 +311,7 @@ describe('MembersPage states and mutations', () => {
 
     renderWithProviders(<MembersPage />);
 
-    expect(await screen.findByText('Roster unavailable')).toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
   });
 
   it('renders empty and populated rosters', async () => {
@@ -389,7 +392,7 @@ describe('MembersPage states and mutations', () => {
     await userEvent.type(name, 'Still Here');
     await userEvent.click(screen.getByRole('button', { name: 'ensure ↵' }));
 
-    expect(await screen.findByText('Email is rejected')).toBeInTheDocument();
+    expect(await screen.findByText('That request was invalid')).toBeInTheDocument();
     expect(email).toHaveValue('bad@example.com');
     expect(name).toHaveValue('Still Here');
     expect(listCalls).toBe(2);

@@ -1,11 +1,10 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useI18n } from '../../i18n/locale.js';
+import { useState, type ReactNode } from 'react';
 import { Divider, ListSubheader, Menu, MenuItem } from '@mui/material';
 import { styled } from '@mui/material/styles';
 import { ChevronDown, LogOut } from 'lucide-react';
 
-import { MODE_LABELS, SCHEME_ICONS, SCHEME_LABELS } from '../ui/ThemeSwitcher.js';
-import { COLOR_SCHEMES, useThemeMode } from '../../theme-mode.js';
-import { THEME_MODES } from '../../theme.js';
+import { AppearanceChoiceLabel, useAppearanceControls } from '../ui/ThemeSwitcher.js';
 import { tk } from '../../theme/taskoid-theme.js';
 
 const Trigger = styled('button')(({ theme }) => ({
@@ -56,7 +55,7 @@ const Subheader = styled(ListSubheader)(({ theme }) => ({
 
 const AppearanceRow = styled('div')(({ theme }) => ({
   display: 'grid',
-  gridTemplateColumns: '48px auto',
+  gridTemplateColumns: '52px minmax(0, 1fr)',
   alignItems: 'center',
   justifyItems: 'start',
   columnGap: 8,
@@ -67,6 +66,8 @@ const AppearanceRow = styled('div')(({ theme }) => ({
 
 const Segments = styled('div')(({ theme }) => ({
   display: 'inline-flex',
+  flexWrap: 'wrap',
+  maxWidth: '100%',
   gap: 2,
   padding: 2,
   borderRadius: 8,
@@ -77,7 +78,7 @@ const Segment = styled(MenuItem)(({ theme }) => ({
   minHeight: 28,
   height: 28,
   [theme.breakpoints.up('sm')]: { minHeight: 28 },
-  padding: '0 10px',
+  padding: '0 6px',
   gap: 6,
   fontWeight: 500,
   color: tk(theme).text.secondary,
@@ -90,49 +91,22 @@ const Segment = styled(MenuItem)(({ theme }) => ({
 }));
 
 const AppearanceItems = () => {
-  const { mode, setMode, scheme, setScheme } = useThemeMode();
-  const schemeAvailable = mode === 'taskoid';
-  const activeScheme = schemeAvailable ? scheme : 'light';
-  const themeLabel = useId();
-  const colorLabel = useId();
-
+  const controls = useAppearanceControls();
   return (
     <>
-      <AppearanceRow>
-        <span id={themeLabel}>Theme</span>
-        <Segments role="group" aria-labelledby={themeLabel}>
-          {THEME_MODES.map((option) => (
-            <Segment
-              key={option}
-              role="menuitemradio"
-              aria-checked={mode === option}
-              onClick={() => setMode(option)}
-            >
-              {MODE_LABELS[option]}
-            </Segment>
-          ))}
-        </Segments>
-      </AppearanceRow>
-      <AppearanceRow>
-        <span id={colorLabel}>Color</span>
-        <Segments role="group" aria-labelledby={colorLabel}>
-          {COLOR_SCHEMES.map((option) => {
-            const Icon = SCHEME_ICONS[option];
-            return (
-              <Segment
-                key={option}
-                role="menuitemradio"
-                aria-checked={activeScheme === option}
-                disabled={!schemeAvailable}
-                onClick={() => setScheme(option)}
-              >
-                <Icon size={15} strokeWidth={1.6} aria-hidden />
-                {SCHEME_LABELS[option]}
+      {controls.map(({ id, label, options }) => (
+        <AppearanceRow key={id}>
+          <span>{label}</span>
+          <Segments role="group" aria-label={label}>
+            {options.map((option) => (
+              <Segment key={option.id} role="menuitemradio" aria-checked={option.selected}
+                disabled={'disabled' in option && option.disabled === true} onClick={option.pick}>
+                <AppearanceChoiceLabel {...option} />
               </Segment>
-            );
-          })}
-        </Segments>
-      </AppearanceRow>
+            ))}
+          </Segments>
+        </AppearanceRow>
+      ))}
     </>
   );
 };
@@ -155,6 +129,7 @@ interface WorkspaceMenuProps {
 }
 
 export const WorkspaceMenu = ({ name, hue, email, renderItems, onSignOut, signingOut }: WorkspaceMenuProps) => {
+  const { t } = useI18n();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const close = () => setAnchor(null);
 
@@ -164,7 +139,7 @@ export const WorkspaceMenu = ({ name, hue, email, renderItems, onSignOut, signin
         type="button"
         aria-haspopup="menu"
         aria-expanded={anchor !== null}
-        aria-label="Switch tenant"
+        aria-label={t('switchTenant')}
         onClick={(event) => setAnchor(event.currentTarget)}
       >
         <WorkspaceAvatar hue={hue} aria-hidden>
@@ -179,16 +154,16 @@ export const WorkspaceMenu = ({ name, hue, email, renderItems, onSignOut, signin
         onClose={close}
         slotProps={{ paper: { sx: { width: 340 } } }}
       >
-        <Subheader>Workspaces</Subheader>
+        <Subheader>{t('workspaces')}</Subheader>
         {renderItems(close)}
         <Divider />
-        <Subheader>Appearance</Subheader>
+        <Subheader>{t('appearance')}</Subheader>
         <AppearanceItems />
         <Divider />
         {email === null ? null : <Account>{email}</Account>}
         <MenuItem disabled={signingOut} onClick={onSignOut}>
           <LogOut size={16} strokeWidth={1.6} aria-hidden />
-          Sign out
+          {t('signOutMenu')}
         </MenuItem>
       </Menu>
     </>

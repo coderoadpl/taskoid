@@ -1,3 +1,4 @@
+import { useI18n } from '../../i18n/locale.js';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button, InputBase } from '@mui/material';
 import { styled } from '@mui/material/styles';
@@ -78,6 +79,7 @@ export const InlineAdd = ({
   openRequested = false,
   onClose,
 }: InlineAddProps) => {
+  const { t } = useI18n();
   const [open, setOpen] = useState(openRequested);
   const [seenRequest, setSeenRequest] = useState(openRequested);
   const [title, setTitle] = useState('');
@@ -134,7 +136,7 @@ export const InlineAdd = ({
       </CardBody>
       <Footer>
         <Button variant="contained" color="neutral" onClick={close}>
-          Cancel
+          {t('cancel')}
         </Button>
         <Button type="submit" variant="contained" disabled={pending}>
           {actionLabel}

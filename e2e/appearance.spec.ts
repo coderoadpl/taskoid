@@ -1,0 +1,52 @@
+import { expect, test } from '@playwright/test';
+
+test('changes the shell and pages between English and Polish and restores appearance after reload', async ({ page }) => {
+  await page.goto('/login');
+  await page.getByLabel('email').fill('demo@taskoid.test');
+  await page.getByLabel('password').fill('demo-taskoid-1234');
+  await page.getByRole('button', { name: 'sign in', exact: true }).click();
+  await page.getByRole('link', { name: 'Tasks', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Tasks', exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Switch tenant' }).click();
+  await page.getByRole('menuitemradio', { name: 'Polski', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: 'Kompaktowy', exact: true }).click();
+  await expect(page.getByRole('menuitemradio', { name: 'Kompaktowy', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('heading', { name: 'Zadania', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Dodaj zadanie', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Ustawienia', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Ustawienia', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Wygląd', exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'pl');
+  await expect(page.getByRole('button', { name: 'Kompaktowy', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'English', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Main', exact: true })).toBeVisible();
+});
+
+test('the mobile drawer opens the project list and every authenticated page fits a 390px viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const route of ['/register', '/forgot-password', '/reset-password', '/login']) {
+    await page.goto(route);
+    await expect(page.getByRole('heading', { name: 'taskoid', exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  }
+  await page.getByLabel('email').fill('demo@taskoid.test');
+  await page.getByLabel('password').fill('demo-taskoid-1234');
+  await page.getByRole('button', { name: 'sign in', exact: true }).click();
+  await page.getByRole('button', { name: 'Open sidebar', exact: true }).click();
+  const nav = page.getByRole('navigation', { name: 'Main', exact: true });
+  await expect(nav.getByRole('button', { name: 'Projects', exact: true })).toBeVisible();
+  const inbox = nav.getByRole('link', { name: /^Inbox\b/i });
+  await expect(inbox).toHaveAttribute('href', /\/app\/tasks\?project=prj_/);
+  await inbox.click();
+  await expect(page.getByRole('heading', { name: 'Inbox', exact: true })).toBeVisible();
+  await expect(nav).toBeHidden();
+  for (const route of ['/app', '/app/tasks', '/app/board', '/app/team-board', '/app/members', '/app/settings', '/app/settings/domains', '/app/settings/staff']) {
+    await page.goto(route);
+    await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  }
+});

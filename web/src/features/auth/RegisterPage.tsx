@@ -1,3 +1,5 @@
+import { errorMessage } from '../../i18n/errors.js';
+import { useI18n } from '../../i18n/locale.js';
 import { useState, type FormEvent } from 'react';
 import {
   Alert,
@@ -17,20 +19,20 @@ import { useNavigate } from '@tanstack/react-router';
 import { z } from 'zod';
 
 import { ApiError } from '@taskoid/client';
-import { passwordSchema } from '@taskoid/domain';
+import { PASSWORD_MIN_LENGTH, passwordSchema } from '@taskoid/domain';
 
 import { actions } from '../../api.js';
 import { Eyebrow, Wordmark } from '../../theme.js';
 
 const registerSchema = z.object({
-  name: z.string().trim().min(1, 'Enter your name'),
-  email: z.string().trim().pipe(z.email('Enter a valid email')),
+  name: z.string().trim().min(1),
+  email: z.string().trim().pipe(z.email()),
   password: passwordSchema,
 });
 
 type Field = 'name' | 'email' | 'password';
-type FieldErrors = Record<Field, string | undefined>;
-const NO_FIELD_ERRORS: FieldErrors = { name: undefined, email: undefined, password: undefined };
+type FieldErrors = Record<Field, boolean>;
+const NO_FIELD_ERRORS: FieldErrors = { name: false, email: false, password: false };
 
 /**
  * Reads per-field messages off an `AppError.details` payload shaped like a zod
@@ -44,11 +46,12 @@ const serverFieldErrors = (error: unknown): FieldErrors => {
     .object({ fieldErrors: z.record(z.string(), z.array(z.string())) })
     .safeParse(error.appError.details);
   if (!parsed.success) return NO_FIELD_ERRORS;
-  const pick = (key: Field): string | undefined => parsed.data.fieldErrors[key]?.[0];
+  const pick = (key: Field) => Boolean(parsed.data.fieldErrors[key]?.length);
   return { name: pick('name'), email: pick('email'), password: pick('password') };
 };
 
 export const RegisterPage = () => {
+  const { t, f } = useI18n();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -70,9 +73,9 @@ export const RegisterPage = () => {
     if (!parsed.success) {
       const flat = parsed.error.flatten().fieldErrors;
       setClientErrors({
-        name: flat.name?.[0],
-        email: flat.email?.[0],
-        password: flat.password?.[0],
+        name: Boolean(flat.name?.length),
+        email: Boolean(flat.email?.length),
+        password: Boolean(flat.password?.length),
       });
       return;
     }
@@ -80,11 +83,14 @@ export const RegisterPage = () => {
     signUp.mutate(parsed.data);
   };
 
-  const fieldErrors: FieldErrors = { ...serverFieldErrors(signUp.error), ...clientErrors };
+  const serverErrors = serverFieldErrors(signUp.error);
+  const fieldErrors: FieldErrors = {
+    name: clientErrors.name || serverErrors.name,
+    email: clientErrors.email || serverErrors.email,
+    password: clientErrors.password || serverErrors.password,
+  };
   const formError = signUp.isError
-    ? signUp.error instanceof ApiError
-      ? signUp.error.detail
-      : signUp.error.message
+    ? t(errorMessage(signUp.error))
     : null;
 
   return (
@@ -100,21 +106,21 @@ export const RegisterPage = () => {
           taskoid
         </Wordmark>
         <Eyebrow variant="overline" component="p" sx={{ mb: '1.6rem' }}>
-          create your account
+          {t('createYourAccount')}
         </Eyebrow>
         <Stack useFlexGap spacing="1rem">
           <FormControl fullWidth error={Boolean(fieldErrors.name)}>
-            <FormLabel htmlFor="register-name">name</FormLabel>
+            <FormLabel htmlFor="register-name">{t('name')}</FormLabel>
             <OutlinedInput
               id="register-name"
               value={name}
               onChange={(event) => setName(event.target.value)}
               autoComplete="name"
             />
-            {fieldErrors.name ? <FormHelperText>{fieldErrors.name}</FormHelperText> : null}
+            {fieldErrors.name ? <FormHelperText>{t('validName')}</FormHelperText> : null}
           </FormControl>
           <FormControl fullWidth error={Boolean(fieldErrors.email)}>
-            <FormLabel htmlFor="register-email">email</FormLabel>
+            <FormLabel htmlFor="register-email">{t('email')}</FormLabel>
             <OutlinedInput
               id="register-email"
               type="email"
@@ -122,10 +128,10 @@ export const RegisterPage = () => {
               onChange={(event) => setEmail(event.target.value)}
               autoComplete="email"
             />
-            {fieldErrors.email ? <FormHelperText>{fieldErrors.email}</FormHelperText> : null}
+            {fieldErrors.email ? <FormHelperText>{t('validEmail')}</FormHelperText> : null}
           </FormControl>
           <FormControl fullWidth error={Boolean(fieldErrors.password)}>
-            <FormLabel htmlFor="register-password">password</FormLabel>
+            <FormLabel htmlFor="register-password">{t('password')}</FormLabel>
             <OutlinedInput
               id="register-password"
               type="password"
@@ -133,16 +139,16 @@ export const RegisterPage = () => {
               onChange={(event) => setPassword(event.target.value)}
               autoComplete="new-password"
             />
-            {fieldErrors.password ? <FormHelperText>{fieldErrors.password}</FormHelperText> : null}
+            {fieldErrors.password ? <FormHelperText>{f.passwordLength(PASSWORD_MIN_LENGTH)}</FormHelperText> : null}
           </FormControl>
           <Button type="submit" variant="contained" fullWidth disabled={signUp.isPending} sx={{ mt: '0.4rem' }}>
-            {signUp.isPending ? 'creating…' : 'create account'}
+            {signUp.isPending ? t('creating') : t('createAccount')}
           </Button>
         </Stack>
         {formError ? <Alert sx={{ mt: '0.6rem' }}>{formError}</Alert> : null}
         <Divider sx={{ mt: '1.4rem', mb: '0.9rem' }} />
         <Eyebrow variant="caption" component="p">
-          already have an account? <Link href="/login">sign in</Link>
+          {t('haveAccount')} <Link href="/login">{t('signIn')}</Link>
         </Eyebrow>
       </Paper>
     </Box>

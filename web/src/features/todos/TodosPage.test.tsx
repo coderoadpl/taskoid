@@ -55,7 +55,7 @@ describe('TodosPage', () => {
 
     await renderTodosPage();
 
-    expect(await screen.findByText('Please sign in again')).toBeInTheDocument();
+    expect(await screen.findByText('Your session has ended')).toBeInTheDocument();
   });
 
   it('refetches the list after an add-todo mutation settles', async () => {
@@ -115,7 +115,7 @@ describe('TodosPage', () => {
     await userEvent.type(screen.getByLabelText('New todo title'), 'rejected entry');
     await userEvent.click(screen.getByRole('button', { name: 'Add entry' }));
 
-    expect(await screen.findByText('Title rejected')).toBeInTheDocument();
+    expect(await screen.findByText('That request was invalid')).toBeInTheDocument();
     expect(screen.getByLabelText('New todo title')).toHaveValue('rejected entry');
   });
 });

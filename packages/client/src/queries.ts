@@ -17,8 +17,10 @@ import type {
   StaffGrantInput,
   StaffRevokeInput,
   TenantCreateInput,
+  TaskCreateInput,
 } from '@taskoid/contract';
-import type { BoardId, CardMove, NewCard, NewTodo, NewTask } from '@taskoid/domain';
+import { ok, type BoardId, type CardMove, type NewCard, type NewTodo } from '@taskoid/domain';
+import { PAGE_LIMIT_MAX } from '@taskoid/contract';
 
 import type {
   AuthClientPort,
@@ -30,6 +32,7 @@ import type {
   SocialSignInInput,
   VerificationEmailRequest,
 } from './auth-port.js';
+import { collectPages } from './pages.js';
 import { unwrap, type ApiClient, type ReadResult, type WriteResult } from './http.js';
 
 /**
@@ -106,7 +109,8 @@ export const meInvalidates = () => ({ queryKey: meScopes.all() });
 export const tasksScopes = {
   all: () => ['tasks'] as const,
   lists: () => ['tasks', 'list'] as const,
-  page: (cursor?: string) => ['tasks', 'list', cursor ?? null] as const,
+  page: (cursor?: string, projectId?: string) => ['tasks', 'list', cursor ?? null, ...(projectId === undefined ? [] : [projectId])] as const,
+  openCounts: () => ['tasks', 'list', 'open-counts'] as const,
 };
 
 export const todosScopes = {
@@ -206,16 +210,41 @@ export const addTodoMutation = (api: ApiClient) =>
 /** The invalidation filter `addTodoMutation` applies after it settles. */
 export const addTodoInvalidates = () => ({ queryKey: todosScopes.lists() });
 
-export const tasksQuery = (api: ApiClient, cursor?: string) =>
+export const workspaceQuery = (api: ApiClient) =>
+  defineQuery({ queryKey: ['workspace'], call: ({ signal }) => api.workspace(signal) });
+
+export const projectsQuery = (api: ApiClient) =>
   defineQuery({
-    queryKey: tasksScopes.page(cursor),
-    call: ({ signal }) => api.listTasks(cursor === undefined ? {} : { cursor }, signal),
+    queryKey: ['projects', 'all'],
+    call: ({ signal }) => collectPages((cursor) => api.projects({ cursor, limit: PAGE_LIMIT_MAX }, signal)),
+  });
+
+export const openTaskCountsQuery = (api: ApiClient) =>
+  defineQuery({
+    queryKey: tasksScopes.openCounts(),
+    call: async ({ signal }) => {
+      const result = await collectPages((cursor) => api.listTasks({ cursor, limit: PAGE_LIMIT_MAX }, signal));
+      if (!result.ok) return result;
+      const counts: Record<string, number> = {};
+      for (const task of result.value.items) {
+        if (task.statusCategory !== 'completed' && task.statusCategory !== 'cancelled') {
+          counts[task.projectId] = (counts[task.projectId] ?? 0) + 1;
+        }
+      }
+      return ok(counts);
+    },
+  });
+
+export const tasksQuery = (api: ApiClient, cursor?: string, projectId?: string) =>
+  defineQuery({
+    queryKey: tasksScopes.page(cursor, projectId),
+    call: ({ signal }) => api.listTasks({ ...(cursor === undefined ? {} : { cursor }), ...(projectId === undefined ? {} : { projectId }) }, signal),
   });
 
 export const addTaskMutation = (api: ApiClient) =>
   defineMutation({
     mutationKey: [...tasksScopes.all(), 'create'],
-    call: (input: NewTask) => api.addTask(input),
+    call: (input: TaskCreateInput) => api.addTask(input),
   });
 
 export const addTaskInvalidates = () => ({ queryKey: tasksScopes.lists() });

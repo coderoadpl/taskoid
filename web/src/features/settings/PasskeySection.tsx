@@ -1,3 +1,5 @@
+import { errorMessage } from '../../i18n/errors.js';
+import { useI18n } from '../../i18n/locale.js';
 import { useState } from 'react';
 import {
   Alert,
@@ -15,12 +17,8 @@ import {
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { ApiError } from '@taskoid/client';
-
+import { intlLocale } from '../../lib/copy.js';
 import { actions } from '../../api.js';
-
-const errorText = (error: unknown): string =>
-  error instanceof ApiError ? error.detail : error instanceof Error ? error.message : 'Something went wrong';
 
 /**
  * US-028a passkeys settings (web). Register a passkey under a display name (the
@@ -29,6 +27,7 @@ const errorText = (error: unknown): string =>
  * call goes through `AuthClientPort`, so this component names no auth route or SDK.
  */
 export const PasskeySection = () => {
+  const { t, f, locale } = useI18n();
   const queryClient = useQueryClient();
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
@@ -58,23 +57,23 @@ export const PasskeySection = () => {
 
   return (
     <Paper variant="outlined" sx={{ p: '1.25rem', mt: '1.5rem' }}>
-      <Typography variant="overline">passkeys</Typography>
+      <Typography variant="overline">{t('passkeys')}</Typography>
       <Typography variant="body2" sx={{ mt: '0.3rem', mb: '0.8rem' }}>
-        Register a device or security key to sign in without a password.
+        {t('passkeyExplanation')}
       </Typography>
 
       <Stack useFlexGap spacing="0.8rem">
         <FormControl>
-          <FormLabel htmlFor="passkey-name">passkey name</FormLabel>
+          <FormLabel htmlFor="passkey-name">{t('passkeyName')}</FormLabel>
           <OutlinedInput
             id="passkey-name"
             value={name}
             onChange={(event) => setName(event.target.value)}
-            placeholder="e.g. MacBook Touch ID"
+            placeholder={t('passkeyExample')}
           />
         </FormControl>
         <FormControl>
-          <FormLabel htmlFor="passkey-password">account password</FormLabel>
+          <FormLabel htmlFor="passkey-password">{t('accountPassword')}</FormLabel>
           <OutlinedInput
             id="passkey-password"
             type="password"
@@ -89,10 +88,10 @@ export const PasskeySection = () => {
             disabled={register.isPending || name.trim().length === 0 || password.length === 0}
             onClick={() => register.mutate({ name: name.trim(), password })}
           >
-            {register.isPending ? 'registering…' : 'register a passkey'}
+            {register.isPending ? t('registering') : t('registerPasskey')}
           </Button>
         </Box>
-        {register.isError ? <Alert>{errorText(register.error)}</Alert> : null}
+        {register.isError ? <Alert>{t(errorMessage(register.error))}</Alert> : null}
       </Stack>
 
       {rows.length > 0 ? (
@@ -111,32 +110,32 @@ export const PasskeySection = () => {
                       disabled={remove.isPending || password.length === 0}
                       onClick={() => remove.mutate({ id: passkey.id, password })}
                     >
-                      confirm remove
+                      {t('confirmRemove')}
                     </Button>
                     <Button size="small" variant="text" onClick={() => setConfirmingId(null)}>
-                      cancel
+                      {t('cancelLower')}
                     </Button>
                   </Stack>
                 ) : (
                   <Button size="small" color="error" variant="text" onClick={() => setConfirmingId(passkey.id)}>
-                    remove
+                    {t('remove')}
                   </Button>
                 )
               }
             >
               <ListItemText
-                primary={passkey.name.length > 0 ? passkey.name : 'unnamed passkey'}
-                secondary={`added ${new Date(passkey.createdAt).toLocaleDateString()}`}
+                primary={passkey.name.length > 0 ? passkey.name : t('unnamedPasskey')}
+                secondary={f.addedOn(new Date(passkey.createdAt).toLocaleDateString(intlLocale(locale)))}
               />
             </ListItem>
           ))}
         </List>
       ) : (
         <Typography variant="body2" sx={{ mt: '0.8rem' }}>
-          No passkeys registered yet.
+          {t('noPasskeys')}
         </Typography>
       )}
-      {remove.isError ? <Alert>{errorText(remove.error)}</Alert> : null}
+      {remove.isError ? <Alert>{t(errorMessage(remove.error))}</Alert> : null}
     </Paper>
   );
 };

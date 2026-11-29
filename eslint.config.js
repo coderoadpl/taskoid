@@ -86,7 +86,7 @@ const HTTP_GLOBALS = ['fetch', 'XMLHttpRequest', 'EventSource', 'WebSocket'].map
 }));
 
 const STORAGE_MESSAGE =
-  'localStorage/sessionStorage are banned outside the designated persistence helper (theme-mode.tsx).';
+  'localStorage/sessionStorage are banned outside the designated persistence helper (lib/browser-storage.ts).';
 const STORAGE_GLOBALS = ['localStorage', 'sessionStorage'].map((name) => ({
   name,
   message: STORAGE_MESSAGE,
@@ -228,6 +228,7 @@ const WEB_ELEMENTS = [
   'web-ui',
   'web-layout',
   'web-lib',
+  'web-i18n',
   'web-test',
   'web-theme',
   'app-web',
@@ -265,7 +266,7 @@ const BOUNDARY_SETTINGS = {
     // ADR-0011 Decision 4: the shell is split — the chrome skeleton lives in
     // components/layout/AppShell.tsx; this is its thin stateful composition
     // beside main.tsx, a single-file element like web-api above.
-    { type: 'web-shell', pattern: 'web/src/AppLayout?(.test).tsx', mode: 'full' },
+    { type: 'web-shell', pattern: ['web/src/AppLayout?(.test).tsx', 'web/src/RefreshSnackbar?(.test).tsx', 'web/src/refresh-toast?(.test).ts'], mode: 'full' },
     { type: 'web-routes', pattern: 'web/src/routes/**', mode: 'full' },
     {
       type: 'web-features',
@@ -275,6 +276,7 @@ const BOUNDARY_SETTINGS = {
     },
     { type: 'web-ui', pattern: 'web/src/components/ui/**', mode: 'full' },
     { type: 'web-layout', pattern: 'web/src/components/layout/**', mode: 'full' },
+    { type: 'web-i18n', pattern: 'web/src/i18n/**', mode: 'full' },
     { type: 'web-lib', pattern: 'web/src/lib/**', mode: 'full' },
     { type: 'web-test', pattern: 'web/src/test/**', mode: 'full' },
     { type: 'web-theme', pattern: ['web/src/theme*', 'web/src/theme/**'], mode: 'full' },
@@ -336,7 +338,7 @@ const BOUNDARY_RULES = {
         },
         {
           from: ['app-web'],
-          allow: ['core-domain', 'core-contract', 'core-client', 'adapter-auth-client', 'app-web'],
+          allow: ['core-domain', 'core-contract', 'core-client', 'adapter-auth-client', 'app-web', 'web-i18n', 'web-shell'],
         },
         {
           from: ['web-main'],
@@ -349,6 +351,7 @@ const BOUNDARY_RULES = {
             'web-ui',
             'web-layout',
             'web-lib',
+            'web-i18n',
             'web-theme',
             'app-web',
             'core-domain',
@@ -369,6 +372,7 @@ const BOUNDARY_RULES = {
             'web-features',
             'web-layout',
             'web-lib',
+            'web-i18n',
             'web-theme',
             'web-test',
             'core-domain',
@@ -388,6 +392,7 @@ const BOUNDARY_RULES = {
             'web-ui',
             'web-layout',
             'web-lib',
+            'web-i18n',
             'web-theme',
             'web-test',
             'core-domain',
@@ -396,16 +401,20 @@ const BOUNDARY_RULES = {
           ],
         },
         {
+          from: ['web-i18n'],
+          allow: ['web-i18n', 'web-lib', 'core-client', 'core-domain'],
+        },
+        {
           from: ['web-test'],
           allow: ['web-test'],
         },
         {
           from: ['web-ui'],
-          allow: ['web-ui', 'web-lib', 'web-theme'],
+          allow: ['web-ui', 'web-lib', 'web-theme', 'web-i18n'],
         },
         {
           from: ['web-layout'],
-          allow: ['web-layout', 'web-ui', 'web-lib', 'web-theme'],
+          allow: ['web-layout', 'web-ui', 'web-lib', 'web-theme', 'web-i18n'],
         },
         {
           from: ['web-lib'],
@@ -413,7 +422,7 @@ const BOUNDARY_RULES = {
         },
         {
           from: ['web-theme'],
-          allow: ['web-theme'],
+          allow: ['web-theme', 'web-lib'],
         },
         {
           from: ['app-cli'],
@@ -656,7 +665,12 @@ export default tseslint.config(
     },
   },
   {
-    files: ['web/src/theme-mode.tsx'],
+    files: ['web/src/**/*.tsx'],
+    ignores: ['web/src/**/*.test.tsx', 'web/src/test/**'],
+    rules: { 'agentproofarch/no-literal-ui-copy': 'error' },
+  },
+  {
+    files: ['web/src/lib/browser-storage.ts'],
     rules: {
       'no-restricted-globals': ['error', ...HTTP_GLOBALS],
     },
