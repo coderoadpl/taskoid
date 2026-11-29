@@ -1749,6 +1749,38 @@
      "date": "2027-05-01"
     }
    }
+  },
+  {
+   "text": "Buy 1.05 milliliters tomorrow",
+   "locale": "en",
+   "expect": {
+    "title": "Buy 1.05 milliliters",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-26"
+    }
+   }
+  },
+  {
+   "text": "Kupić 1.05 mililitra jutro",
+   "expect": {
+    "title": "Kupić 1.05 mililitra",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-26"
+    }
+   }
+  },
+  {
+   "text": "Ride 1.05 kilometers tomorrow",
+   "locale": "en",
+   "expect": {
+    "title": "Ride 1.05 kilometers",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-26"
+    }
+   }
   }
  ]
 }

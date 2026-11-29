@@ -69,9 +69,10 @@ const MEASURES = new Set(['kg', 'dag', 'g', 'mg', 't', 'l', 'ml', 'dl', 'cl', 'm
   'mila', 'mile', 'mil', 'miles', 'cent', 'centy', 'centow', 'cents', 'euro', 'proc', 'percent', 'zloty', 'zlote', 'zlotych', 'zlotego', 'zlotowki', 'zlotowek',
   'hour', 'hours', 'minute', 'minutes', 'second', 'seconds', 'day', 'days', 'dzien', 'dni', 'dnia', 'week', 'weeks', 'month', 'months', 'year', 'years', 'rok', 'roku', 'lat', 'lata',
   'cup', 'cups', 'can', 'cans', 'pack', 'packs', 'piece', 'pieces', 'bottle', 'bottles', 'serving', 'servings', 'spoon', 'spoons', 'tablespoons', 'teaspoons']);
-const MEASURE_STEMS = ['centymetr', 'milimetr', 'kilometr', 'kilogram', 'dekagram', 'godzin', 'minut', 'sekund', 'tygodni', 'miesiac', 'miesiec',
+const METRIC_PREFIXED = /^(?:mill?i|cent[iy]|dec[iy]|kilo|dek[ae]|deca|hekto|hecto)(?:litr|liter|litre|metr|meter|metre|gram)/u;
+const MEASURE_STEMS = ['godzin', 'minut', 'sekund', 'tygodni', 'miesiac', 'miesiec',
   'szklan', 'lyzk', 'tablet', 'kapsul', 'porcj', 'opakow', 'butel', 'puszk', 'sztuk', 'procent', 'dolar', 'dollar', 'grosz', 'funt', 'pound', 'ounce', 'uncj'];
-const isMeasure = (fold: string) => MEASURES.has(fold) || MEASURE_STEMS.some((stem) => fold.startsWith(stem));
+const isMeasure = (fold: string) => MEASURES.has(fold) || METRIC_PREFIXED.test(fold) || MEASURE_STEMS.some((stem) => fold.startsWith(stem));
 
 const numericDate = (words: readonly Word[], index: number, run: number, ctx: DateContext, prefixed: boolean): PlainDate | null => {
   const word = wordAt(words, index, run);
