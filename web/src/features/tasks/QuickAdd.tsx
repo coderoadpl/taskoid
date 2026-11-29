@@ -108,8 +108,8 @@ export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClos
   const weekStart = workspace.data?.weekStart ?? 1;
   const context = { now, timezone, locale, weekStart };
   const local = parseLocally(text, context);
-  const sent = withDefaultDue(text, local, defaultDue);
-  const view = quickAddView(sent, sent === text ? local : parseLocally(sent, context), previewOf(preview.data), text);
+  const { sent, parse } = withDefaultDue(text, local, defaultDue, context);
+  const view = quickAddView(sent, parse, previewOf(preview.data), text);
   const blank = local === null || local.title === '';
   const projectList = projects.data?.items ?? [];
   const inbox = projectList.find((project) => project.isInbox);

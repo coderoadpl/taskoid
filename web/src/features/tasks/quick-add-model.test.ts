@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { appendToken, createRefusal, parseLocally, previewOf, quickAddRequest, quickAddView, removeSpan } from './quick-add-model.js';
+import { appendToken, createRefusal, parseLocally, previewOf, quickAddRequest, quickAddView, removeSpan, withDefaultDue } from './quick-add-model.js';
 import { FIXTURE_REFERENCE, previewFor } from './quick-add.fixture.js';
 
 const context = { now: new Date(FIXTURE_REFERENCE), timezone: 'Europe/Warsaw', locale: 'pl' as const, weekStart: 1 };
@@ -85,5 +85,36 @@ describe('server answers', () => {
       .toEqual({ text: 'x', referenceInstant: '2026-11-29T17:30:00.000Z', timezone: 'UTC', locale: 'en' });
     expect(quickAddRequest({ text: 'x', now: new Date(FIXTURE_REFERENCE), timezone: 'UTC', locale: 'pl', projectId: 'prj_1', sectionId: 'sec_1' }))
       .toMatchObject({ projectId: 'prj_1', sectionId: 'sec_1' });
+  });
+});
+
+describe('withDefaultDue', () => {
+  const en = { ...context, locale: 'en' as const };
+  const dated = (text: string, token: string, at = en) => {
+    const { sent, parse } = withDefaultDue(text, parseLocally(text, at), token, at);
+    return { sent, title: parse?.title, due: parse?.due, start: parse?.start ?? null, recurrence: parse?.recurrence?.recognized ?? null };
+  };
+  const today = { kind: 'date', date: '2026-11-29' };
+
+  it('keeps a text whose own words already set a due, including a recognized recurrence', () => {
+    expect(dated('Call Sam tomorrow', 'today')).toMatchObject({ sent: 'Call Sam tomorrow', due: { kind: 'date', date: '2026-11-30' } });
+    expect(dated('Yoga every day', 'today').sent).toBe('Yoga every day');
+  });
+
+  it('dates a plain text and an unrecognized recurrence today', () => {
+    expect(dated('Call Sam ', 'today')).toEqual({ sent: 'Call Sam today', title: 'Call Sam', due: today, start: null, recurrence: null });
+    expect(dated('Spotkanie co drugi czwartek miesiąca', 'dziś', context))
+      .toEqual({ sent: 'Spotkanie co drugi czwartek miesiąca dziś', title: 'Spotkanie co drugi czwartek miesiąca', due: today, start: null, recurrence: false });
+  });
+
+  it('falls back to the explicit due field when the bare token would set another field or eat a typed word', () => {
+    expect(dated('Call Sam start:', 'today')).toEqual({ sent: 'Call Sam start: due:today', title: 'Call Sam start', due: today, start: null, recurrence: null });
+    expect(dated('Call on', 'today')).toMatchObject({ sent: 'Call on due:today', title: 'Call on', due: today });
+    expect(dated('Zadzwoń start:', 'dziś', context)).toMatchObject({ sent: 'Zadzwoń start: due:dziś', due: today, start: null });
+  });
+
+  it('sends the text untouched without a default or with a blank text', () => {
+    expect(withDefaultDue('Call', parseLocally('Call', en), undefined, en).sent).toBe('Call');
+    expect(withDefaultDue('', null, 'today', en)).toEqual({ sent: '', parse: null });
   });
 });

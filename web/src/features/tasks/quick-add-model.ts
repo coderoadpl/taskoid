@@ -71,16 +71,33 @@ export const quickAddRequest = ({ text, now, timezone, locale, projectId, sectio
   ...(sectionId === undefined ? {} : { sectionId }),
 });
 
-export const withDefaultDue = (text: string, local: QuickAddParse | null, defaultDue: string | undefined): string => {
-  if (defaultDue === undefined || local === null) return text;
-  const dated = local.tokens.some((token) => (token.kind === 'date' && token.field === 'due') || token.kind === 'recurrence');
-  return dated ? text : `${text.replace(/\s+$/u, '')} ${defaultDue}`;
-};
-
 export const parseLocally = (text: string, context: ParseContext): QuickAddParse | null =>
   text.trim() === '' ? null : parseQuickAdd(text, {
     referenceInstant: context.now.toISOString(), timezone: context.timezone, locale: context.locale, weekStart: context.weekStart,
   });
+
+const sameSpec = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+const onlyAddsDue = (typed: QuickAddParse, dated: QuickAddParse) =>
+  dated.due !== null && dated.title === typed.title && sameSpec(dated.start, typed.start) && sameSpec(dated.deadline, typed.deadline)
+  && dated.recurrence?.text === typed.recurrence?.text && dated.recurrence?.recognized === typed.recurrence?.recognized;
+
+interface Dated {
+  sent: string;
+  parse: QuickAddParse | null;
+}
+
+/** A trailing word such as `start:` or `on` can capture the bare token, so the explicit `due:` form is the fallback. */
+export const withDefaultDue = (text: string, local: QuickAddParse | null, defaultDue: string | undefined, context: ParseContext): Dated => {
+  if (defaultDue === undefined || local === null || local.due !== null) return { sent: text, parse: local };
+  const trimmed = text.replace(/\s+$/u, '');
+  for (const token of [defaultDue, `due:${defaultDue}`]) {
+    const sent = `${trimmed} ${token}`;
+    const parse = parseLocally(sent, context);
+    if (parse !== null && onlyAddsDue(local, parse)) return { sent, parse };
+  }
+  return { sent: text, parse: local };
+};
 
 const isWarnToken = (token: QuickAddToken, statusAt: (token: QuickAddToken) => NameStatus) => {
   if (token.kind === 'recurrence') return !token.recognized;

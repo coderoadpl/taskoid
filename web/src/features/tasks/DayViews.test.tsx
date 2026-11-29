@@ -122,6 +122,12 @@ describe('TodayPage', () => {
     expect(screen.queryByRole('button', { name: 'Remove Today' })).not.toBeInTheDocument();
     await userEvent.keyboard('{Enter}');
     await waitFor(() => expect(sent.at(-1)).toMatchObject({ mode: 'create', text: 'Call today' }));
+
+    await userEvent.clear(screen.getByLabelText('New task title'));
+    await userEvent.type(screen.getByLabelText('New task title'), 'Call Sam start:');
+    expect(within(screen.getByRole('group', { name: 'Recognized details' })).getByText('Today')).toBeInTheDocument();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(sent.at(-1)).toMatchObject({ mode: 'create', text: 'Call Sam start: due:today' }));
   });
 });
 
