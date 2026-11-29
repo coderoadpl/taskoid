@@ -823,6 +823,7 @@ task.command('list').description('List tasks, one page at a time')
     if (!raw) return;
     const scoped = await resolveProject(ctx.api, raw.project, true);
     if (!scoped.ok) { emit(scoped, ctx.output, () => ''); return; }
+    if (raw.epic === 'null') { emit(err(validation('task list --epic takes an epic id or ref; null is not a filter')), ctx.output, () => ''); return; }
     const epic = await resolveEpic(ctx.api, raw.epic);
     if (!epic.ok) { emit(epic, ctx.output, () => ''); return; }
     const query = parseArgs(tasksFilterSchema, { cursor: raw.cursor, limit: raw.limit, projectId: scoped.value, statusId: raw.status, labelId: raw.label, epicId: epic.value ?? undefined }, ctx.output);
@@ -957,8 +958,9 @@ const epicIfMatch = (ctx: CliCtx, raw: Record<string, unknown>): string | undefi
 };
 const epicFields = (command: Command): Command => command.option('--description <markdown>').option('--owner <act_|null>').option('--start-on <YYYY-MM-DD|null>')
   .option('--target-on <YYYY-MM-DD|null>').option('--color <token>');
+const NULLABLE_EPIC_FIELDS = new Set(['ownerActorId', 'startOn', 'targetOn']);
 const epicInput = (raw: Record<string, unknown>) => Object.fromEntries(Object.entries({ name: raw['name'], description: raw['description'], ownerActorId: raw['owner'], startOn: raw['startOn'], targetOn: raw['targetOn'], color: raw['color'] })
-  .filter(([, value]) => value !== undefined).map(([key, value]) => [key, value === 'null' ? null : value]));
+  .filter(([, value]) => value !== undefined).map(([key, value]) => [key, value === 'null' && NULLABLE_EPIC_FIELDS.has(key) ? null : value]));
 
 const epic = program.command('epic').description('Epics: cross-project outcomes with progress');
 epic.command('list').description('List epics in workspace order, one page at a time').option('--state <planned|active|completed|cancelled>').option('--cursor <cursor>').option('--limit <n>').option('--all', 'follow every page', false)

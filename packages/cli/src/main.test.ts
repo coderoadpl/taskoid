@@ -1644,6 +1644,23 @@ describe('epic commands', () => {
     await run('epic', 'list', '--state', 'gone', '--json');
     expect(process.exitCode).toBe(2);
   });
+  it('sends null only for the nullable epic fields and the literal text for the others', async () => {
+    h.api.createEpic.mockReset().mockResolvedValue(written);
+    h.api.updateEpic.mockReset().mockResolvedValue(written);
+    process.exitCode = undefined;
+    await run('epic', 'create', 'null', '--description', 'null', '--color', 'gray', '--json');
+    expect(process.exitCode).toBeUndefined();
+    expect(h.api.createEpic).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'null', description: 'null' }), false);
+    await run('epic', 'update', 'E-1', '--description', 'null', '--owner', 'null', '--start-on', 'null', '--target-on', 'null', '--json');
+    expect(process.exitCode).toBeUndefined();
+    expect(h.api.updateEpic).toHaveBeenLastCalledWith('E-1', { description: 'null', ownerActorId: null, startOn: null, targetOn: null }, undefined, false);
+  });
+  it('rejects task list --epic null instead of listing every task', async () => {
+    h.api.listTasks.mockReset().mockResolvedValue(ok({ items: [], nextCursor: null }));
+    await run('task', 'list', '--epic', 'null', '--json');
+    expect(process.exitCode).toBe(2);
+    expect(h.api.listTasks).not.toHaveBeenCalled();
+  });
   it('resolves E-n refs on task flags and clears with null', async () => {
     h.api.getEpic.mockReset().mockResolvedValue(ok(epic));
     h.api.createTask.mockResolvedValue(ok({ task: { ref: 'INB-1', title: 'T', id: 'tsk' } }));
