@@ -243,7 +243,7 @@ describe('task descriptors', () => {
     await client.fetchQuery(tasksQuery(spyApi));
     await client.fetchQuery(tasksQuery(spyApi, 'c1'));
     const projectId = taskListItem(taskFixture()).projectId;
-    await client.fetchQuery(tasksQuery(spyApi, undefined, projectId));
+    await client.fetchQuery(tasksQuery(spyApi, undefined, { projectId }));
     expect(seen).toEqual([{}, { cursor: 'c1' }, { projectId }]);
     await expect(new MutationObserver(client, addTaskMutation(sadApi)).mutate({ title: 'Denied' })).rejects.toBeInstanceOf(ApiError);
     client.clear();

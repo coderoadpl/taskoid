@@ -14,6 +14,7 @@ import { AppShell } from './components/layout/AppShell.js';
 import { ProjectsNav } from './components/layout/ProjectsNav.js';
 import { errorMessage } from './i18n/errors.js';
 import { intlLocale } from './lib/copy.js';
+import { openEpicCount } from './lib/epic.js';
 import { readBrowserPreference, writeBrowserPreference } from './lib/browser-storage.js';
 import { RefreshSnackbar } from './RefreshSnackbar.js';
 import { BrandSplash } from './components/layout/BrandSplash.js';
@@ -28,6 +29,7 @@ import { createThemeForMode, Wordmark } from './theme.js';
 import { tk } from './theme/taskoid-theme.js';
 import { EmailVerificationBanner, type Account } from './features/auth/EmailVerificationBanner.js';
 import { CreateTenantForm } from './features/settings/CreateTenantForm.js';
+import { EpicRestoreSync } from './features/epics/EpicRestoreSync.js';
 
 const RoleLabel = styled('span')(({ theme }) => ({
   marginLeft: 'auto',
@@ -102,6 +104,7 @@ interface ShellProps {
 }
 
 const SidebarLink = createLink(SidebarItem);
+const EpicsLink = createLink(EpicsEntry);
 
 const keepOuterTheme = (outer: Theme) => outer;
 
@@ -152,6 +155,11 @@ const WorkspaceProjects = ({ collapsed, toggle }: ReturnType<typeof useCollapsed
   );
 };
 
+const WorkspaceEpics = () => {
+  const epics = useQuery(actions.epics);
+  return <EpicsLink to="/app/epics" openCount={epics.data === undefined ? undefined : openEpicCount(epics.data.items)} />;
+};
+
 const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
   const { t } = useI18n();
   const { mode } = useThemeMode();
@@ -193,7 +201,7 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
             icon={<NotebookPen {...ICON} />}
             label={t('ledger')}
           />
-          <EpicsEntry />
+          {tenant === null ? null : <WorkspaceEpics />}
           <SidebarLink to="/app/board" icon={<SquareKanban {...ICON} />} label={t('board')} />
           <SidebarLink to="/app/team-board" icon={<Columns3 {...ICON} />} label={t('teamBoard')} />
           {tenant?.staffRole ? (
@@ -202,7 +210,7 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
           {tenant === null ? null : <WorkspaceProjects {...projectCollapse} />}
         </Sidebar>
       }
-      topBar={<TopBar crumbs={pathname.startsWith('/app/settings/') ? [workspaceName, t('settings')] : [workspaceName]} />}
+      topBar={<TopBar crumbs={pathname.startsWith('/app/settings/') ? [workspaceName, t('settings')] : pathname.startsWith('/app/epics/') ? [workspaceName, t('epics')] : [workspaceName]} />}
       fab={pathname === '/app' || pathname === '/app/' || pathname === '/app/tasks' ? (
         <Fab
           onClick={() => { void navigate({ to: '/app/tasks', search: { project }, hash: 'new-task' }); }}
@@ -217,6 +225,7 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
       <EmailVerificationBanner account={account} />
       <Outlet />
       <RefreshSnackbar />
+      <EpicRestoreSync />
     </AppShell>
   );
 

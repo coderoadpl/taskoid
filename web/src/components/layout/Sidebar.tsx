@@ -145,20 +145,19 @@ export const SidebarItem = ({
   </ItemRoot>
 );
 
-export interface EpicsSummary {
-  href: string;
-  openCount: number;
+interface EpicsEntryProps extends Omit<ComponentPropsWithRef<'a'>, 'children'> {
+  openCount?: number | undefined;
 }
 
-/** Renders nothing until the epics resource exists (spec §10): the shell passes `epics` once it has a route and a count. */
-export const EpicsEntry = ({ epics }: { epics?: EpicsSummary | null }) => {
-  const { t } = useI18n();
-  return epics ? (
+/** A plain anchor like `SidebarItem`, so the shell wraps it with the router's `createLink`. */
+export const EpicsEntry = ({ openCount, ...anchor }: EpicsEntryProps) => {
+  const { t, f } = useI18n();
+  return (
     <SidebarItem
-      href={epics.href}
+      {...anchor}
       icon={<Diamond size={18} strokeWidth={1.6} aria-hidden />}
       label={t('epics')}
-      count={epics.openCount}
+      {...(openCount === undefined ? {} : { count: <span aria-label={f.openEpicCount(openCount)}>{openCount}</span> })}
     />
-  ) : null;
+  );
 };

@@ -19,6 +19,8 @@ import { queryClient } from './query-client.js';
 import { initializeDocumentLocale, LocaleProvider, useI18n } from './i18n/locale.js';
 import { renderRootErrorFallback, RouteErrorFallback } from './RootErrorFallback.js';
 import { BoardRoute } from './routes/board.js';
+import { EpicRoute } from './routes/epic.js';
+import { EpicsRoute } from './routes/epics.js';
 import { ForgotPasswordRoute } from './routes/forgot-password.js';
 import { LoginRoute } from './routes/login.js';
 import { buildBannerLine } from './lib/build-info.js';
@@ -128,6 +130,18 @@ const tasksRoute = createRoute({
   validateSearch: tasksSearchSchema,
 });
 
+const epicsRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: 'epics',
+  component: EpicsRoute,
+});
+
+const epicRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: 'epics/$epicRef',
+  component: EpicRoute,
+});
+
 const RouteNotFound = () => {
   const { t } = useI18n();
   return (
@@ -149,6 +163,8 @@ const router = createRouter({
     appLayoutRoute.addChildren([
       appIndexRoute,
       tasksRoute,
+      epicsRoute,
+      epicRoute,
       boardRoute,
       teamBoardRoute,
       membersRoute,

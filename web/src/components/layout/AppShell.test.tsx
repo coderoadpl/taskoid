@@ -140,18 +140,17 @@ describe('AppShell', () => {
 });
 
 describe('EpicsEntry', () => {
-  it('renders nothing until the shell has epics to show', () => {
-    const { container } = render(<EpicsEntry />);
-    expect(container).toBeEmptyDOMElement();
-    render(<EpicsEntry epics={null} />);
-    expect(screen.queryByRole('link', { name: /Epics/ })).not.toBeInTheDocument();
+  it('renders the Epics item without a count while the count is unknown', () => {
+    render(<EpicsEntry href="/app/epics" />);
+    const link = screen.getByRole('link', { name: 'Epics' });
+    expect(link).toHaveAttribute('href', '/app/epics');
   });
 
-  it('renders the Epics item with its open count once passed', () => {
-    render(<EpicsEntry epics={{ href: '/app/epics', openCount: 3 }} />);
+  it('renders the open-epic count with an accessible label', () => {
+    render(<EpicsEntry href="/app/epics" openCount={3} />);
 
     const link = screen.getByRole('link', { name: /^Epics/ });
-    expect(link).toHaveAttribute('href', '/app/epics');
     expect(link).toHaveTextContent('Epics3');
+    expect(screen.getByLabelText('Open epics: 3')).toHaveTextContent('3');
   });
 });

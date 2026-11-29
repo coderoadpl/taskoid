@@ -11,6 +11,7 @@ import pkg from '../../../package.json' with { type: 'json' };
  */
 export const server = setupServer(
   http.get('*/api/v1/projects', () => HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } })),
+  http.get('*/api/v1/epics', () => HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } })),
   http.get('*/api/v1/workspaces/current', () => HttpResponse.json({ ok: true, data: {
     id: 'wsp_01kc000000e008000000000001', name: 'Acme', slug: 'acme', timezone: 'UTC', weekStart: 1, locale: 'en',
     createdAt: '2026-11-24T00:00:00.000Z',

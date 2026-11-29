@@ -1,5 +1,5 @@
 import { useI18n } from '../../i18n/locale.js';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button, InputBase } from '@mui/material';
 import { styled } from '@mui/material/styles';
 import { Plus } from 'lucide-react';
@@ -43,6 +43,8 @@ const Card = styled('form')(({ theme }) => ({
 
 const CardBody = styled('div')({ padding: '12px 14px 10px' });
 
+const Extra = styled('div')({ marginTop: 10, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 });
+
 const TitleInput = styled(InputBase)({
   width: '100%',
   fontSize: '15px',
@@ -68,6 +70,7 @@ interface InlineAddProps {
   onSubmit: (title: string, reset: () => void) => void;
   openRequested?: boolean;
   onClose?: () => void;
+  extra?: ReactNode;
 }
 
 export const InlineAdd = ({
@@ -78,6 +81,7 @@ export const InlineAdd = ({
   onSubmit,
   openRequested = false,
   onClose,
+  extra,
 }: InlineAddProps) => {
   const { t } = useI18n();
   const [open, setOpen] = useState(openRequested);
@@ -133,6 +137,7 @@ export const InlineAdd = ({
           placeholder={placeholder}
           inputProps={{ 'aria-label': inputLabel }}
         />
+        {extra === undefined ? null : <Extra>{extra}</Extra>}
       </CardBody>
       <Footer>
         <Button variant="contained" color="neutral" onClick={close}>

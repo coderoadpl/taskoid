@@ -50,6 +50,18 @@ describe('TaskRow', () => {
     expect(screen.getByRole('img', { name: 'Priority 2' })).toBeInTheDocument();
   });
 
+  it('keeps the ref visible when actions is null, as for a subtask', () => {
+    render(
+      <TaskList>
+        <TaskRow title="Subtask" taskRef="KAM-15" actions={null} />
+      </TaskList>,
+    );
+
+    const ref = screen.getByText('KAM-15');
+    expect(ref.parentElement).not.toHaveAttribute('data-actions');
+    expect(ref.parentElement?.querySelector('.taskoid-row-actions')).toBeNull();
+  });
+
   it('hides the description but keeps metadata in compact mode', () => {
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => key === THEME_STORAGE_KEY ? JSON.stringify({ density: 'compact' }) : null,

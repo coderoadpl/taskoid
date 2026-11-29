@@ -1,3 +1,6 @@
+import { epicToWire } from '@taskoid/contract';
+import { epicProgress, type Epic, type EpicProgress } from '@taskoid/domain';
+import { epicFixture } from '@taskoid/domain/epic-fixture.js';
 import { projectListItemToWire, projectToWire, toProblem } from '@taskoid/contract';
 import { projectSchema } from '@taskoid/domain';
 import {
@@ -18,6 +21,9 @@ import { server } from './test/server.js';
 import { AppLayout } from './AppLayout.js';
 import { MembersPage } from './features/members/MembersPage.js';
 import { THEME_STORAGE_KEY, ThemeModeProvider } from './theme-mode.js';
+
+const epicWire = (number: number, patch: Partial<Epic> = {}, progress: EpicProgress = epicProgress([])) => epicToWire(epicFixture(number, patch), progress);
+
 
 const meAcme = {
   userId: 'u1',
@@ -40,11 +46,13 @@ const renderApp = async (initial = '/app', taskHandler = emptyTasks) => {
   const teamBoard = createRoute({ getParentRoute: () => layout, path: 'team-board', component: () => <p>team page</p> });
   const members = createRoute({ getParentRoute: () => layout, path: 'members', component: () => <p>members page</p> });
   const tasks = createRoute({ getParentRoute: () => layout, path: 'tasks', component: () => <p>tasks page</p> });
+  const epics = createRoute({ getParentRoute: () => layout, path: 'epics', component: () => <p>epics page</p> });
+  const epic = createRoute({ getParentRoute: () => layout, path: 'epics/$epicRef', component: () => <p>epic page</p> });
   const settingsStaff = createRoute({ getParentRoute: () => layout, path: 'settings/staff', component: () => <p>staff page</p> });
   const router = createRouter({
     routeTree: rootRoute.addChildren([
       loginRoute,
-      layout.addChildren([index, settings, settingsStaff, board, teamBoard, members, tasks]),
+      layout.addChildren([index, settings, settingsStaff, board, teamBoard, members, tasks, epics, epic]),
     ]),
     history: createMemoryHistory({ initialEntries: [initial] }),
   });
@@ -145,6 +153,7 @@ describe('AppLayout', () => {
       'Add task',
       'Tasks',
       'Ledger',
+      'Epics',
       'Board',
       'Team board',
       'Members',
@@ -153,6 +162,21 @@ describe('AppLayout', () => {
     expect(within(nav).getByRole('link', { name: 'Ledger' })).not.toHaveAttribute('aria-current');
     expect(within(nav).getByRole('link', { name: 'Add task' })).toHaveAttribute('href', '/app/tasks#new-task');
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Acme Inc');
+  });
+
+  it('shows the open-epic count on the Epics entry and crumbs an epic page', async () => {
+    server.use(...tenantHandlers(), http.get('/api/v1/epics', () => HttpResponse.json({ ok: true, data: {
+      items: [epicWire(1, { state: 'active' }), epicWire(2), epicWire(3, { state: 'completed' })],
+      nextCursor: null,
+    } })));
+
+    await renderApp('/app/epics/E-1');
+
+    expect(await screen.findByText('epic page')).toBeInTheDocument();
+    const link = within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: /^Epics/ });
+    expect(link).toHaveAttribute('href', '/app/epics');
+    expect(await within(link).findByLabelText('Open epics: 2')).toHaveTextContent('2');
+    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Acme Inc/Epics/');
   });
 
   it('marks only Tasks as the current page while the add editor is open', async () => {
