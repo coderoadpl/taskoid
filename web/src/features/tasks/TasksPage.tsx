@@ -1,7 +1,7 @@
 import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
 import { useState, type ReactNode } from 'react';
-import { Alert, Button, Stack } from '@mui/material';
+import { Alert, Button, Stack, Typography } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ListTodo } from 'lucide-react';
 import type { z } from 'zod';
@@ -114,6 +114,7 @@ export const TasksPage = ({
   const epicById = new Map((epics.data?.items ?? []).map((epic) => [epic.id, epic]));
   const filterEpic = epicId === undefined ? undefined : epicById.get(epicId);
   const openEpics = (epics.data?.items ?? []).filter((epic) => isOpenEpic(epic.state));
+  const addBlocked = epicId !== undefined && (filterEpic === undefined || !isOpenEpic(filterEpic.state));
 
   const refreshAfterTaskWrite = () => {
     for (const filter of actions.taskWriteInvalidates()) void queryClient.invalidateQueries(filter);
@@ -190,7 +191,7 @@ export const TasksPage = ({
       {writeError ? <Alert>{t(errorMessage(writeError))}</Alert> : null}
       {tasks.data && items.length === 0 ? <EmptyState icon={ListTodo}>{t('noTasks')}</EmptyState> : null}
       {items.length === 0 ? null : content}
-      {view === 'board' ? null : (
+      {view === 'board' || addBlocked ? null : (
         <InlineAdd
           actionLabel={t('addTask')}
           inputLabel={t('newTaskTitle')}
@@ -199,11 +200,14 @@ export const TasksPage = ({
           openRequested={addRequested}
           {...(onAddClose === undefined ? {} : { onClose: onAddClose })}
           onSubmit={(taskTitle, reset) => addTask.mutate(
-            { title: taskTitle, projectId, ...(filterEpic !== undefined && isOpenEpic(filterEpic.state) ? { epicId: filterEpic.id } : {}) },
+            { title: taskTitle, projectId, ...(filterEpic === undefined ? {} : { epicId: filterEpic.id }) },
             { onSuccess: reset },
           )}
         />
       )}
+      {view !== 'board' && filterEpic !== undefined && !isOpenEpic(filterEpic.state) ? (
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{t('closedEpicAddHint')}</Typography>
+      ) : null}
       {addTask.isError ? <Alert>{t(errorMessage(addTask.error))}</Alert> : null}
       {cursors.length > 0 || nextCursor ? (
         <Stack direction="row" spacing={1} sx={{ mt: 2 }}>

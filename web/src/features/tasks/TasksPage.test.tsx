@@ -343,6 +343,34 @@ describe('TasksPage', () => {
       expect(queries[0]).toBe(epicWire(1).id);
     });
 
+    it('offers no add under a closed epic filter, or before the filter epic has loaded', async () => {
+      let releaseEpics: () => void = () => undefined;
+      const epicsReady = new Promise<void>((resolve) => {
+        releaseEpics = resolve;
+      });
+      const bodies: unknown[] = [];
+      server.use(
+        http.get('/api/v1/epics', async () => {
+          await epicsReady;
+          return epicsPage();
+        }),
+        http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [linkedTask()], nextCursor: null } })),
+        http.post('/api/v1/tasks', async ({ request }) => {
+          bodies.push(await request.json());
+          return HttpResponse.json({ ok: true, data: { task: linkedTask() } });
+        }),
+      );
+      renderWithProviders(<TasksPage epicId={epicWire(3).id} />);
+
+      expect(await screen.findByText('Linked task')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Add task' })).not.toBeInTheDocument();
+      releaseEpics();
+      expect(await screen.findByRole('heading', { name: 'Old', level: 1 })).toBeInTheDocument();
+      expect(screen.getByText('This epic is closed. Reopen it to add tasks.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Add task' })).not.toBeInTheDocument();
+      expect(bodies).toEqual([]);
+    });
+
     it('lays tasks out as board cards by status category and completes one from its card', async () => {
       const completed: unknown[] = [];
       server.use(

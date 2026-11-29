@@ -282,6 +282,8 @@ const en = {
   viewSwitcher: "View",
   epicName404: "This epic does not exist or was deleted.",
   addTaskToEpic: "Add task to this epic",
+  closedEpicAddHint: "This epic is closed. Reopen it to add tasks.",
+  taskProject: "Project",
 };
 
 export type Message = keyof typeof en;
@@ -570,6 +572,8 @@ const pl: Record<Message, string> = {
   viewSwitcher: "Widok",
   epicName404: "Ten epik nie istnieje albo został usunięty.",
   addTaskToEpic: "Dodaj zadanie do tego epiku",
+  closedEpicAddHint: "Ten epik jest zamknięty. Wznów go, żeby dodać zadania.",
+  taskProject: "Projekt",
 };
 
 export type Locale = 'en' | 'pl';
