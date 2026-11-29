@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { appendToken, createRefusal, parseLocally, previewOf, quickAddRequest, quickAddView, removeSpan, withDefaultDue, type ParseContext } from './quick-add-model.js';
+import { appendToken, createRefusal, isAddedChip, parseLocally, previewOf, quickAddRequest, quickAddView, removeSpan, withDefaultDue, type ParseContext } from './quick-add-model.js';
 import { FIXTURE_REFERENCE, previewFor } from './quick-add.fixture.js';
 
 const context = { now: new Date(FIXTURE_REFERENCE), timezone: 'Europe/Warsaw', locale: 'pl' as const, weekStart: 1 };
@@ -111,6 +111,17 @@ describe('withDefaultDue', () => {
     expect(dated('Call Sam start:', 'today')).toEqual({ sent: 'Call Sam start: due:today', title: 'Call Sam start', due: today, start: null, recurrence: null });
     expect(dated('Call on', 'today')).toMatchObject({ sent: 'Call on due:today', title: 'Call on', due: today });
     expect(dated('Zadzwoń start:', 'dziś', context)).toMatchObject({ sent: 'Zadzwoń start: due:dziś', due: today, start: null });
+  });
+
+  it('tells the added default due from a typed token, whatever whitespace trails the draft', () => {
+    for (const typed of ['Call Sam', 'Call Sam ', 'Call Sam  ', 'Call Sam\t \n']) {
+      const { sent, parse } = withDefaultDue(typed, parseLocally(typed, en), 'today', en);
+      const due = quickAddView(sent, parse, null, typed).chips.find((chip) => chip.kind === 'date');
+      expect(due === undefined ? null : isAddedChip(typed, due)).toBe(true);
+    }
+    const typed = 'Call Sam today  ';
+    const own = quickAddView(typed, parseLocally(typed, en), null).chips.find((chip) => chip.kind === 'date');
+    expect(own === undefined ? null : isAddedChip(typed, own)).toBe(false);
   });
 
   it('sends the text untouched without a default or with a blank text', () => {

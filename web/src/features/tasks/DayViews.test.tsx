@@ -148,6 +148,20 @@ describe('TodayPage', () => {
     await userEvent.type(screen.getByLabelText('New task title'), 'Next');
     expect(within(screen.getByRole('group', { name: 'Recognized details' })).getByText('Today')).toBeInTheDocument();
   });
+
+  it('removes the default due chip of a draft that ends in several spaces, keeping the typed text', async () => {
+    serveTasks(() => []);
+    const sent = serveQuickAdd();
+    await renderAt('/app/today');
+    await userEvent.click(await screen.findByRole('button', { name: 'Add task' }));
+
+    await userEvent.type(screen.getByLabelText('New task title'), 'Call Sam  ');
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Today' }));
+    expect(within(screen.getByRole('group', { name: 'Recognized details' })).queryByText('Today')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('New task title')).toHaveValue('Call Sam  ');
+    await userEvent.type(screen.getByLabelText('New task title'), '{Enter}');
+    await waitFor(() => expect(sent.at(-1)).toMatchObject({ mode: 'create', text: 'Call Sam  ' }));
+  });
 });
 
 describe('UpcomingPage', () => {

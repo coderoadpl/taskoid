@@ -99,6 +99,8 @@ export const withDefaultDue = (text: string, local: QuickAddParse | null, defaul
   return { sent: text, parse: local };
 };
 
+export const isAddedChip = (typed: string, chip: { start: number }) => chip.start >= typed.trimEnd().length;
+
 const isWarnToken = (token: QuickAddToken, statusAt: (token: QuickAddToken) => NameStatus) => {
   if (token.kind === 'recurrence') return !token.recognized;
   if (token.kind === 'project' || token.kind === 'section' || token.kind === 'label' || token.kind === 'assignee') {

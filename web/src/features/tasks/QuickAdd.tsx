@@ -15,7 +15,7 @@ import { useI18n } from '../../i18n/locale.js';
 import { describeDue } from '../../lib/due.js';
 import { useQuickAddInline, useQuickAddPage } from './quick-add-context.js';
 import {
-  appendToken, browserTimezone, createRefusal, parseLocally, previewOf, quickAddRequest, quickAddView, removeSpan, typedDestination, withDefaultDue,
+  appendToken, browserTimezone, createRefusal, isAddedChip, parseLocally, previewOf, quickAddRequest, quickAddView, removeSpan, typedDestination, withDefaultDue,
   type Chip, type CreateRefusal, type Destination, type QuickAddDefaults,
 } from './quick-add-model.js';
 
@@ -241,7 +241,7 @@ export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClos
           <ChipRow aria-label={t('quickAddDetails')} role="group">
             {view.chips.map((chip) => (
               <ChipView key={`${chip.kind}:${chip.start}`} chip={chip} now={now}
-                onRemove={chip.start >= text.length ? () => setDueCleared(true) : () => edit(removeSpan(text, chip.start, chip.end))} />
+                onRemove={isAddedChip(text, chip) ? () => setDueCleared(true) : () => edit(removeSpan(text, chip.start, chip.end))} />
             ))}
             {view.problems.map((problem) => (
               <PreviewChip key={problem} tone="warn" icon={TriangleAlert}
