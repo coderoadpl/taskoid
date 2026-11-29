@@ -1781,6 +1781,45 @@
      "date": "2026-11-26"
     }
    }
+  },
+  {
+   "text": "Call every 12 December",
+   "locale": "en",
+   "expect": {
+    "title": "Call every 12 December",
+    "recurrence": {
+     "recognized": false,
+     "text": "every 12 December",
+     "rule": null
+    }
+   }
+  },
+  {
+   "text": "Call every 12 December tomorrow",
+   "locale": "en",
+   "expect": {
+    "title": "Call every 12 December",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-26"
+    },
+    "recurrence": {
+     "recognized": false,
+     "text": "every 12 December",
+     "rule": null
+    }
+   }
+  },
+  {
+   "text": "Spotkanie co drugi czwartek miesiąca do 12 grudnia",
+   "expect": {
+    "title": "Spotkanie co drugi czwartek miesiąca do 12 grudnia",
+    "recurrence": {
+     "recognized": false,
+     "text": "co drugi czwartek miesiąca do 12 grudnia",
+     "rule": null
+    }
+   }
   }
  ]
 }

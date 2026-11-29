@@ -73,17 +73,22 @@ const startsDate = (words: readonly Word[], index: number, ctx: DateContext) => 
   const match = matchDatePhrase(words, index, ctx);
   return match !== null && !onlyFollowers(words, index, match.next);
 };
-const unrecognized = (words: readonly Word[], index: number, run: number, ctx: DateContext): RecurrenceMatch => {
+const RULE_BOUNDS = new Set(['until', 'do', 'od', 'from', 'starting', 'except', 'oprocz', 'ending', 'before', 'przed', 'after', 'po']);
+const unrecognized = (words: readonly Word[], index: number, run: number, ctx: DateContext, body = index + 1): RecurrenceMatch => {
   let next = index + 1;
-  while (wordAt(words, next, run) && !startsDate(words, next, ctx)) next++;
+  while (wordAt(words, next, run)) {
+    if (next === body || RULE_BOUNDS.has(words[next - 1]?.fold ?? '')) next = Math.max(next + 1, matchDatePhrase(words, next, ctx)?.next ?? 0);
+    else if (startsDate(words, next, ctx)) break;
+    else next++;
+  }
   return { next, rule: null };
 };
 
-const finish = (words: readonly Word[], body: Body, basis: RecurrenceRule['basis'], start: number, run: number, ctx: DateContext): RecurrenceMatch => {
+const finish = (words: readonly Word[], body: Body, basis: RecurrenceRule['basis'], start: number, bodyStart: number, run: number, ctx: DateContext): RecurrenceMatch => {
   const time = matchTime(words, body.next, run);
   const next = time?.next ?? body.next;
   const after = wordAt(words, next, run)?.fold;
-  if (after !== undefined && (CONTINUATIONS.has(after) || isFollower(after))) return unrecognized(words, start, run, ctx);
+  if (after !== undefined && (CONTINUATIONS.has(after) || isFollower(after))) return unrecognized(words, start, run, ctx, bodyStart);
   const clock = time ? `${String(time.time.hour).padStart(2, '0')}:${String(time.time.minute).padStart(2, '0')}` : null;
   return { next, rule: { freq: body.freq, interval: body.interval, byWeekday: body.byWeekday, time: clock, basis } };
 };
@@ -91,11 +96,11 @@ const finish = (words: readonly Word[], body: Body, basis: RecurrenceRule['basis
 export const matchRecurrence = (words: readonly Word[], index: number, ctx: DateContext): RecurrenceMatch | null => {
   const run = words[index]?.run ?? -1;
   const completion = completionAt(words, index, run);
-  if (completion) return finish(words, completion, 'completion', index, run, ctx);
+  if (completion) return finish(words, completion, 'completion', index, index, run, ctx);
   if (wordAt(words, index, run)?.fold === 'po' && wordAt(words, index + 1, run)?.fold === 'ukonczeniu') return unrecognized(words, index, run, ctx);
   const lead = leadAt(words, index, run);
   if (lead === null) return null;
-  if (lead === 'daily') return finish(words, { next: index + 1, freq: 'day', interval: 1, byWeekday: [] }, 'schedule', index, run, ctx);
+  if (lead === 'daily') return finish(words, { next: index + 1, freq: 'day', interval: 1, byWeekday: [] }, 'schedule', index, index + 1, run, ctx);
   const body = bodyAt(words, lead.body, run);
-  return body ? finish(words, body, lead.basis, index, run, ctx) : unrecognized(words, index, run, ctx);
+  return body ? finish(words, body, lead.basis, index, lead.body, run, ctx) : unrecognized(words, index, run, ctx, lead.body);
 };
