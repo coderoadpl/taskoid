@@ -85,9 +85,14 @@ describe('ResetPasswordPage', () => {
   it('rejects passwords longer than the provider limit before submitting', async () => {
     await renderResetPasswordPage('?token=reset-token');
     const tooLong = 'a'.repeat(129);
-    await submitPasswords(tooLong, tooLong);
+    const user = userEvent.setup();
+    await user.click(screen.getByLabelText('new password'));
+    await user.paste(tooLong);
+    await user.click(screen.getByLabelText('repeat password'));
+    await user.paste(tooLong);
+    await user.click(screen.getByRole('button', { name: 'set new password' }));
 
-    expect(screen.getByText('Use no more than 128 characters')).toBeInTheDocument();
+    expect(await screen.findByText('Use no more than 128 characters')).toBeInTheDocument();
   });
 
   it('flags a mismatched repeat without calling the server', async () => {
