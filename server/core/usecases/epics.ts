@@ -37,7 +37,7 @@ export const epicKey = (idOrRef: string): Result<EpicKey, AppError> => {
 };
 const matchesEpic = (epic: Epic, key: EpicKey) => 'id' in key ? epic.id === key.id : epic.ref === key.ref;
 const readableProjects = (ctx: Ctx): readonly string[] | null => {
-  if (authorize(ctx, 'task:read') !== null) return [];
+  if (authorize(ctx, 'task:read') !== null || ctx.identity.scopes?.includes('tasks:read') === false) return [];
   const access = ctx.identity.projectAccess;
   return access?.mode === 'listed' ? access.projectIds : null;
 };
@@ -74,7 +74,8 @@ export const getEpic = async (ctx: Ctx, idOrRef: string, deps: { epics: EpicRepo
 
 export const snapshotProgress = (ctx: Ctx, snapshot: CatalogSnapshot, tasks: readonly Task[], epicId: string): EpicProgress => {
   const points = new Set(snapshot.projects.filter((p) => p.estimateScheme === 'points').map((p) => p.id));
-  return epicProgress(tasks.filter((t) => t.deletedAt === null && t.epicId === epicId && mayOnProject(ctx, 'task:read', t.projectId)).map((t) => ({
+  const live = new Set(snapshot.projects.filter((p) => p.deletedAt === null).map((p) => p.id));
+  return epicProgress(tasks.filter((t) => t.deletedAt === null && t.epicId === epicId && live.has(t.projectId) && mayOnProject(ctx, 'task:read', t.projectId)).map((t) => ({
     root: t.parentId === null, statusCategory: t.statusCategory, pointsScheme: points.has(t.projectId), count: 1, estimate: t.estimate ?? 0, unestimated: t.estimate === null ? 1 : 0,
   })));
 };

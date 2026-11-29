@@ -22,4 +22,5 @@ export interface Identity {
   staffRole: StaffRole | null;
   memberId: string | null;
   projectAccess?: ProjectAccess;
+  scopes?: readonly string[];
 }
