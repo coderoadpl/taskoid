@@ -72,7 +72,7 @@ describe('quick add use-case', () => {
     expect(f.state.tasks).toHaveLength(1);
   });
   it('requires the tasks:create token scope in both modes and on POST /tasks', async () => {
-    const { f, deps, quick } = await setup();
+    const { f, deps } = await setup();
     const reader = { ...f.ctx, identity: { ...f.ctx.identity, scopes: ['tasks:read'] } };
     for (const mode of ['preview', 'create']) {
       expect(await quickAddTask(reader, { text: 'Zadanie jutro', mode, referenceInstant: REFERENCE }, deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
