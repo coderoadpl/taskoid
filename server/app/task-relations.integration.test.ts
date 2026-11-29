@@ -2,7 +2,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Hono } from 'hono';
 import pg from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_ROUTES, auditPageSchema, auditRevertOutputSchema, envelopeSchema, projectWireSchema, taskCreateOutputSchema,
   taskGetOutputSchema, taskRelationsOutputSchema, taskRelationWriteResultSchema, tasksListOutputSchema } from '@taskoid/contract';
 import { decodePublicId, type Identity } from '@taskoid/domain';
@@ -60,7 +60,7 @@ const event = async (id: string, action: string) => {
   if (!found) throw new Error('Missing relation audit event');
   return found.id;
 };
-const revert = (id: string) => request('/api/v1/audit/' + id + '/revert', 'POST', {});
+const revert = (id: string, headers?: Record<string, string>) => request('/api/v1/audit/' + id + '/revert', 'POST', {}, headers);
 
 beforeAll(async () => {
   await admin.connect();
@@ -152,6 +152,32 @@ describe('US-093 task relations API', () => {
     expect(restored).toMatchObject({ revertedEventId: deletion, entityType: 'task_relation', entity: { fromTaskId: a.id, toTaskId: b.id } });
     expect(restored.entity.id).toBe(ab.id);
     expect(await (await revert(deletion)).json()).toMatchObject({ details: { reason: 'stale_revert' } });
+  });
+
+  it('replays a concurrent keyed deletion revert committed after the initial receipt lookup', async () => {
+    const a = await create('A');
+    const b = await create('B');
+    const edge = await link(a.id, b.id);
+    expect((await unlink(a.id, edge.id)).status).toBe(200);
+    const deletion = await event(edge.id, 'delete');
+    const keyedRevert = () => revert(deletion, { 'Idempotency-Key': 'concurrent-relation-revert' });
+    const latestFor = deps.audit.latestFor;
+    let committedBody = '';
+    const latest = vi.spyOn(deps.audit, 'latestFor').mockImplementationOnce(async (...args) => {
+      const committed = await keyedRevert();
+      expect(committed.status).toBe(200);
+      expect(committed.headers.get('Idempotent-Replayed')).toBeNull();
+      committedBody = await committed.text();
+      return latestFor(...args);
+    });
+    try {
+      const replayed = await keyedRevert();
+      expect(replayed.status).toBe(200);
+      expect(replayed.headers.get('Idempotent-Replayed')).toBe('true');
+      expect(await replayed.text()).toBe(committedBody);
+      expect(await list(a.id)).toEqual([expect.objectContaining({ id: edge.id })]);
+      expect((await audit()).map((item) => item.action)).toEqual(['task_relation.create', 'task_relation.delete', 'task_relation.revert']);
+    } finally { latest.mockRestore(); }
   });
 
   it('preserves the edge identity and refuses to revert an older deletion after undoing the original creation', async () => {

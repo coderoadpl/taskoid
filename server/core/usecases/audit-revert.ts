@@ -279,6 +279,9 @@ export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, dep
     const hardDelete = kind.data === 'task_relation' ? event.action === 'task_relation.delete'
       : (kind.data === 'status' || kind.data === 'section') && lifecycleOf(event).hardDeleted;
     if (hardDelete && (await deps.audit.latestFor(scope.value, event.entityId)) !== event.id) {
+      const concurrentReplay = await deps.catalog.replay(scope.value, request);
+      if (!concurrentReplay.ok) return concurrentReplay;
+      if (concurrentReplay.value) return ok(concurrentReplay.value);
       const entity = kind.data === 'task_relation' ? 'task relation' : kind.data;
       return stale(`The ${entity} changed after this event`);
     }
