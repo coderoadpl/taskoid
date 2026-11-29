@@ -16,6 +16,7 @@
       "color": "gray",
       "rank": "V7V",
       "isDefault": false,
+      "wipLimit": null,
       "archivedAt": null,
       "version": 1
     }
