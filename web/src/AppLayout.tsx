@@ -204,7 +204,7 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
         </Sidebar>
       }
       topBar={<TopBar crumbs={pathname.startsWith('/app/settings/') ? [workspaceName, t('settings')] : [workspaceName]} />}
-      fab={
+      fab={pathname === '/app' || pathname === '/app/' || pathname === '/app/tasks' ? (
         <Fab
           onClick={() => { void navigate({ to: '/app/tasks', search: { project }, hash: 'new-task' }); }}
           aria-label={t('addTask')}
@@ -212,7 +212,7 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
         >
           <Plus size={24} strokeWidth={2.2} aria-hidden />
         </Fab>
-      }
+      ) : null}
       {...(state === undefined ? {} : { state })}
     >
       <EmailVerificationBanner account={account} />

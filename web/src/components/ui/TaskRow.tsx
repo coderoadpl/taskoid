@@ -54,6 +54,7 @@ const Aside = styled('div')(({ theme }) => ({
   alignItems: 'center',
   gap: 2,
   minHeight: 24,
+  '[data-density="compact"] &': { minHeight: 20 },
   marginLeft: 8,
   flex: 'none',
   [theme.breakpoints.down('md')]: { display: 'none' },
@@ -62,6 +63,7 @@ const Aside = styled('div')(({ theme }) => ({
 const Ref = styled('span')(({ theme }) => ({
   ...theme.typography.caption,
   lineHeight: '24px',
+  '[data-density="compact"] &': { lineHeight: '20px' },
   color: tk(theme).text.tertiary,
   fontVariantNumeric: 'tabular-nums',
 }));

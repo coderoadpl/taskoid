@@ -48,5 +48,6 @@ test('the mobile drawer opens the project list and every authenticated page fits
     await page.goto(route);
     await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    if (route === '/app/settings') await expect(page.getByRole('button', { name: 'Add task', exact: true })).toHaveCount(0);
   }
 });

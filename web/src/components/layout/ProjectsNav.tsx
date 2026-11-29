@@ -29,10 +29,10 @@ const Heading = styled('button')(({ theme }) => ({
 
 const List = styled('ul')({ listStyle: 'none', margin: 0, padding: 0 });
 const Line = styled('div')({
-  display: 'flex',
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr) 28px',
   alignItems: 'center',
   gap: 2,
-  '& a': { flex: 1, minWidth: 0 },
 });
 const Row = styled('li')({ '& ul': { paddingLeft: 20 } });
 const Notice = styled('p')(({ theme }) => ({
