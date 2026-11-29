@@ -14,6 +14,7 @@ const SidebarDrawer = styled(Drawer)(({ theme }) => ({
   '& .MuiDrawer-paper': {
     width: SIDEBAR_WIDTH,
     boxSizing: 'border-box',
+    overflow: 'hidden',
     padding: '0 12px 12px',
     border: 'none',
     borderRadius: 0,

@@ -21,6 +21,19 @@ describe('TasksPage', () => {
     expect(await screen.findByText('You do not have access')).toBeInTheDocument();
   });
 
+  it('requests the selected project instead of the unfiltered task list', async () => {
+    const task = makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', 'Task in the selected project');
+    const requestedProjectIds: (string | null)[] = [];
+    server.use(http.get('/api/v1/tasks', ({ request }) => {
+      requestedProjectIds.push(new URL(request.url).searchParams.get('projectId'));
+      return HttpResponse.json({ ok: true, data: { items: [task], nextCursor: null } });
+    }));
+    renderWithProviders(<TasksPage projectId={task.projectId} />);
+
+    expect(await screen.findByText(task.title)).toBeInTheDocument();
+    expect(requestedProjectIds).toEqual([task.projectId]);
+  });
+
   it('creates a task, clears the input and invalidates the task list', async () => {
     const tasks = [makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', 'First task')];
     server.use(

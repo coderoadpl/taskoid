@@ -10,6 +10,8 @@ const Root = styled('div')({
   display: 'flex',
   flexDirection: 'column',
   flex: 1,
+  height: '100%',
+  minHeight: 0,
 });
 
 const Header = styled('div')({
@@ -23,7 +25,16 @@ const Header = styled('div')({
 
 const Nav = styled('nav')({ display: 'flex', flexDirection: 'column', gap: 1 });
 
+const ScrollableNav = styled(Nav)({
+  flex: '1 1 auto',
+  minHeight: 0,
+  overflowY: 'auto',
+  scrollbarWidth: 'thin',
+  '& > *': { flexShrink: 0 },
+});
+
 const Footer = styled('div')({
+  flex: 'none',
   marginTop: 'auto',
   paddingTop: 12,
   display: 'flex',
@@ -44,7 +55,7 @@ export const Sidebar = ({ header, children, footer }: SidebarProps) => {
   return (
     <Root>
       <Header>{header}</Header>
-      <Nav aria-label={t('mainNav')}>{children}</Nav>
+      <ScrollableNav aria-label={t('mainNav')}>{children}</ScrollableNav>
       <Footer>
         <Nav aria-label={t('workspaceNav')}>{footer}</Nav>
         <Stamp>

@@ -3,7 +3,10 @@ import { Box, Button, Paper, Typography } from '@mui/material';
 
 import { errorHeading } from './i18n/errors.js';
 
-import { activeTraceId } from './observability.js';
+import { useEffect } from 'react';
+import type { ErrorComponentProps } from '@tanstack/react-router';
+
+import { activeTraceId, reportError } from './observability.js';
 
 interface RootErrorFallbackProps {
   error: unknown;
@@ -48,3 +51,8 @@ export const RootErrorFallback = ({ error, traceId }: RootErrorFallbackProps) =>
 export const renderRootErrorFallback = (error: unknown) => (
   <RootErrorFallback error={error} traceId={activeTraceId()} />
 );
+
+export const RouteErrorFallback = ({ error }: ErrorComponentProps) => {
+  useEffect(() => reportError(error), [error]);
+  return renderRootErrorFallback(error);
+};

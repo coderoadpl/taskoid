@@ -40,7 +40,7 @@ interface PageColumnProps {
 export const PageColumn = ({ title, subtitle, actions, wide = false, children }: PageColumnProps) => (
   <Column wide={wide}>
     <TitleRow>
-      <Typography variant="h1">{title}</Typography>
+      <Typography variant="h1" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{title}</Typography>
       {subtitle === undefined ? null : <Subtitle>{subtitle}</Subtitle>}
       {actions === undefined ? null : <Actions>{actions}</Actions>}
     </TitleRow>

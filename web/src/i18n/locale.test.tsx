@@ -47,6 +47,29 @@ describe('web locale preferences', () => {
     expect(screen.getByRole('button', { name: 'Tasks' })).toBeInTheDocument();
   });
 
+  it('uses the cached workspace locale from the first render while the workspace is unresolved', () => {
+    vi.spyOn(window.navigator, 'languages', 'get').mockReturnValue(['en-US']);
+    const initial = render(<LocaleProvider userId="alice" workspaceId="polish" workspaceLocale="pl"><Probe /></LocaleProvider>);
+    initial.unmount();
+
+    const frames: string[] = [];
+    const RecordLocale = () => {
+      const { t } = useI18n();
+      frames.push(t('tasks'));
+      return <Probe />;
+    };
+    const reload = render(<LocaleProvider userId="alice" workspaceId="polish"><RecordLocale /></LocaleProvider>);
+    expect(frames).toEqual(['Zadania']);
+    expect(document.documentElement).toHaveAttribute('lang', 'pl');
+    reload.unmount();
+
+    const otherWorkspace = render(<LocaleProvider userId="alice" workspaceId="english"><Probe /></LocaleProvider>);
+    expect(screen.getByRole('button', { name: 'Tasks' })).toBeInTheDocument();
+    otherWorkspace.unmount();
+    render(<LocaleProvider userId="bob" workspaceId="polish"><Probe /></LocaleProvider>);
+    expect(screen.getByRole('button', { name: 'Tasks' })).toBeInTheDocument();
+  });
+
   it('falls back to a supported browser language and switches with storage blocked', async () => {
     vi.spyOn(window.navigator, 'languages', 'get').mockReturnValue(['de-DE', 'pl-PL']);
     const blocked = () => { throw new Error('Blocked'); };

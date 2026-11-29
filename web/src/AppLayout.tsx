@@ -110,7 +110,7 @@ const ICON = { size: 18, strokeWidth: 1.6, 'aria-hidden': true } as const;
 const WorkspaceShell = ({ tenant, account }: { tenant: Tenant | null; account: Account & { userId: string } }) => {
   const workspace = useQuery({ ...actions.workspace, enabled: tenant !== null });
   return (
-    <LocaleProvider userId={account.userId} workspaceLocale={workspace.data?.locale}>
+    <LocaleProvider userId={account.userId} {...(tenant === null ? {} : { workspaceId: tenant.id })} workspaceLocale={workspace.data?.locale}>
       <Shell tenant={tenant} account={account} />
     </LocaleProvider>
   );
