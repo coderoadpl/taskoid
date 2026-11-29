@@ -2,9 +2,11 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
+import { previewFor, refuseQuickAdd } from './quick-add.fixture.js';
 import { useQuickAddRequest } from './quick-add-context.js';
 import { QuickAdd } from './QuickAdd.js';
 import { QuickAddHost } from './QuickAddHost.js';
@@ -30,7 +32,44 @@ const renderHost = (withInline: boolean) => {
   );
 };
 
+const refuseAsOneOff = () => server.use(http.post('/api/v1/tasks/quick', async ({ request }) => {
+  const body = z.object({ text: z.string(), mode: z.string() }).loose().parse(await request.json());
+  if (body.mode === 'preview') return HttpResponse.json({ ok: true, data: { mode: 'preview', preview: previewFor(body.text) } });
+  return refuseQuickAdd([{ code: 'recurrence_recognized', start: 5, end: 15, text: 'every day' }]);
+}));
+
 describe('QuickAddHost', () => {
+  it.each([
+    ['dialog', true, 'q'],
+    ['sheet', false, 'Fab'],
+  ] as const)('keeps the %s and its text when Escape only dismisses a one-off notice', async (_surface, desktop, opener) => {
+    viewport(desktop);
+    renderHost(false);
+    refuseAsOneOff();
+    if (opener === 'q') await userEvent.keyboard('q');
+    else await userEvent.click(screen.getByRole('button', { name: 'Fab' }));
+    const surface = await screen.findByRole('dialog', { name: 'Quick add' });
+    const field = within(surface).getByLabelText('New task title');
+    await userEvent.type(field, 'Yoga every day{Enter}');
+
+    expect(within(await within(surface).findByRole('alert')).getByRole('button', { name: 'Add once' })).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    expect(within(surface).queryByRole('alert')).not.toBeInTheDocument();
+    expect(field).toHaveFocus();
+    expect(screen.getByRole('dialog', { name: 'Quick add' })).toBeInTheDocument();
+
+    await userEvent.keyboard('{Enter}');
+    await within(surface).findByRole('alert');
+    await userEvent.click(field);
+    await userEvent.keyboard('{Escape}');
+    expect(within(surface).queryByRole('alert')).not.toBeInTheDocument();
+    expect(field).toHaveValue('Yoga every day');
+    expect(screen.getByRole('dialog', { name: 'Quick add' })).toBeInTheDocument();
+
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
   it('opens the bottom sheet from the FAB on a phone, even with a list editor on the page', async () => {
     viewport(false);
     renderHost(true);

@@ -1,5 +1,5 @@
-import { projectListItemToWire, sectionToWire, taskToWire, toProblem } from '@taskoid/contract';
-import { projectSchema, validation, type QuickAddDirectory } from '@taskoid/domain';
+import { projectListItemToWire, sectionToWire, taskToWire } from '@taskoid/contract';
+import { projectSchema, type QuickAddDirectory } from '@taskoid/domain';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -9,7 +9,7 @@ import { z } from 'zod';
 
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
-import { previewFor } from './quick-add.fixture.js';
+import { previewFor, refuseQuickAdd } from './quick-add.fixture.js';
 import { QuickAdd, QuickAddEditor } from './QuickAdd.js';
 
 const project = (id: string, key: string, name: string, color: string, isInbox = false) => projectSchema.parse({
@@ -30,10 +30,6 @@ const route = sectionToWire({
 const bodySchema = z.object({ text: z.string(), mode: z.enum(['preview', 'create']), referenceInstant: z.string(), acceptOneOff: z.boolean().optional() }).loose();
 type Body = z.infer<typeof bodySchema>;
 
-const refuse = (blockers: { code: string; start: number; end: number; text: string }[]) => HttpResponse.json(
-  toProblem(validation('Quick add has unresolved tokens', { reason: 'quick_add_unresolved', blockers }), { instance: '/api/v1/tasks/quick', requestId: 'test' }),
-  { status: 400, headers: { 'content-type': 'application/problem+json' } },
-);
 
 const serve = (onCreate: (body: Body) => Response | undefined = () => undefined) => {
   const creates: Body[] = [];
@@ -88,7 +84,7 @@ describe('QuickAddEditor', () => {
 
   it('keeps an unrecognized recurrence in the title and creates it only after the one-off is confirmed', async () => {
     const creates = serve((body) => body.acceptOneOff === true ? undefined
-      : refuse([{ code: 'recurrence_not_recognized', start: 10, end: 36, text: 'co drugi czwartek miesiąca' }]));
+      : refuseQuickAdd([{ code: 'recurrence_not_recognized', start: 10, end: 36, text: 'co drugi czwartek miesiąca' }]));
     renderWithProviders(<QuickAddEditor onClose={() => undefined} />);
     await userEvent.type(field(), 'Spotkanie co drugi czwartek miesiąca');
     expect(screen.getByText('Repeat not recognized')).toBeInTheDocument();
@@ -112,7 +108,7 @@ describe('QuickAddEditor', () => {
   });
 
   it('warns about an unknown name and refuses to create it instead of offering a one-off', async () => {
-    const creates = serve(() => refuse([{ code: 'unknown_name', start: 5, end: 11, text: '#Garaż' }]));
+    const creates = serve(() => refuseQuickAdd([{ code: 'unknown_name', start: 5, end: 11, text: '#Garaż' }]));
     renderWithProviders(<QuickAddEditor onClose={() => undefined} />);
     await userEvent.type(field(), 'Olej #Garaż');
     expect(await screen.findByText('#Garaż not found')).toBeInTheDocument();
@@ -172,6 +168,22 @@ describe('QuickAddEditor', () => {
 });
 
 describe('QuickAdd', () => {
+  it('dismisses a one-off notice on Escape from its button and closes on the next Escape', async () => {
+    serve(() => refuseQuickAdd([{ code: 'recurrence_recognized', start: 5, end: 14, text: 'every day' }]));
+    renderWithProviders(<QuickAdd />);
+    await userEvent.click(screen.getByRole('button', { name: 'Add task' }));
+    await userEvent.type(field(), 'Yoga every day{Enter}');
+    expect(within(await screen.findByRole('alert')).getByRole('button', { name: 'Add once' })).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(field()).toHaveFocus();
+    expect(field()).toHaveValue('Yoga every day');
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByLabelText('New task title')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add task' })).toHaveFocus();
+  });
+
+
   it('opens from its add row and returns focus to it when closed', async () => {
     serve();
     renderWithProviders(<QuickAdd />);

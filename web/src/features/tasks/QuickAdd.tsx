@@ -183,6 +183,17 @@ export const QuickAddEditor = ({ defaults = {}, trailingText, flat = false, onCl
     <QuickAddFrame
       flat={flat}
       aria-label={t('quickAdd')}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.nativeEvent.isComposing || pickerAnchor !== null) return;
+        event.preventDefault();
+        if (refusal === null) {
+          onClose();
+          return;
+        }
+        event.stopPropagation();
+        setRefusal(null);
+        fieldRef.current?.focus();
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         submit(false);
@@ -197,14 +208,9 @@ export const QuickAddEditor = ({ defaults = {}, trailingText, flat = false, onCl
           placeholder={t('taskName')}
           onChange={(event) => edit(event.target.value)}
           onKeyDown={(event) => {
-            if (ENTER_SUBMITS(event)) {
-              event.preventDefault();
-              submit(false);
-            } else if (event.key === 'Escape') {
-              event.preventDefault();
-              if (refusal === null) onClose();
-              else setRefusal(null);
-            }
+            if (!ENTER_SUBMITS(event)) return;
+            event.preventDefault();
+            submit(false);
           }}
         />
         {text.trim() === '' ? null : (
