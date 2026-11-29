@@ -94,6 +94,10 @@ describe('epic use-cases', () => {
     expect(await getEpic(f.ctx, 'e-2', f.deps)).toMatchObject({ ok: true, value: { id: b.id, progress: { total: 0, percent: null } } });
     expect(await getEpic(f.ctx, 'nope', f.deps)).toMatchObject({ ok: false, error: { code: 'validation' } });
     expect(await getEpic(f.ctx, 'E-9', f.deps)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    for (const ref of ['E-2147483648', 'E-' + '9'.repeat(30)]) {
+      expect(await getEpic(f.ctx, ref, f.deps)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+      expect(await f.write('update', ref, { name: 'x' })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    }
     expect(await f.write('update', b.id, { position: { before: a.id } })).toMatchObject({ ok: true });
     const listed = await listEpics(f.ctx, { limit: '1' }, f.deps);
     expect(listed).toMatchObject({ ok: true, value: { items: [{ ref: 'E-2' }], nextCursor: expect.any(String) } });

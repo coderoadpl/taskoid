@@ -29,10 +29,12 @@ const INPUT: Record<EpicCommand, z.ZodType<Parsed>> = {
   delete: emptyProjectInputSchema, restore: emptyProjectInputSchema, start: emptyProjectInputSchema, reopen: emptyProjectInputSchema,
 };
 
+const MAX_EPIC_REF_NUMBER = 2_147_483_647;
 const epicKey = (idOrRef: string): Result<EpicKey, AppError> => {
   const id = decodePublicId('epc', idOrRef);
   if (id !== null) return ok({ id });
-  return /^[eE]-[1-9][0-9]*$/.test(idOrRef) ? ok({ ref: idOrRef.toUpperCase() }) : err(validation('Invalid epic id or ref'));
+  if (!/^[eE]-[1-9][0-9]*$/.test(idOrRef)) return err(validation('Invalid epic id or ref'));
+  return Number(idOrRef.slice(2)) > MAX_EPIC_REF_NUMBER ? err(appError('not_found', 'Epic not found')) : ok({ ref: idOrRef.toUpperCase() });
 };
 const matchesEpic = (epic: Epic, key: EpicKey) => 'id' in key ? epic.id === key.id : epic.ref === key.ref;
 const readableProjects = (ctx: Ctx): readonly string[] | null => {

@@ -112,6 +112,7 @@ describe('US-092 epics API', () => {
     expect((await data(replay, epicWriteResultSchema)).epic.id).toBe(first.epic.id);
     expect((await counts()).epics).toBe(1);
     expect(await getEpic('e-1')).toMatchObject({ id: first.epic.id, ref: 'E-1' });
+    for (const ref of ['E-2147483647', 'E-2147483648', 'E-' + '9'.repeat(30)]) expect(await json(await request(at(API_ROUTES.epicGet, ref)))).toMatchObject({ code: 'not_found' });
     expect((await request(at(API_ROUTES.epicGet, first.epic.id))).headers.get('etag')).toBe('"1"');
 
     const stale = await epicWrite(API_ROUTES.epicUpdate, first.epic.id, { name: 'Renamed' }, { 'If-Match': '"9"' }, 'PATCH');
