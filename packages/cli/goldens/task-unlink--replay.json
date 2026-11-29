@@ -1,0 +1,28 @@
+{
+  "argv": [
+    "--json",
+    "--idempotency-key",
+    "golden-unlink-retry",
+    "task",
+    "unlink",
+    "WEB-1",
+    "--relation",
+    "{{blockEdge}}"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "relation": {
+        "id": "<rel#1>",
+        "workspaceId": "<wsp#1>",
+        "kind": "blocks",
+        "fromTaskId": "<tsk#1>",
+        "toTaskId": "<tsk#3>",
+        "createdByActorId": "<act#1>",
+        "createdAt": "<timestamp>"
+      }
+    },
+    "idempotentReplayed": true
+  }
+}

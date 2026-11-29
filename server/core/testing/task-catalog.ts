@@ -11,11 +11,13 @@ export const taskCatalogFixture = () => {
   f.state.statuses.push(...defaultStatuses(project.id, 'tenant', at, f.deps.ids.nextId));
   f.state.refNumbers[project.id] = 1;
   const tasks: TaskRepository = {
+    relations: async () => [],
     find: async (tenantId, key) => {
       const task = f.state.tasks.find((t) => t.tenantId === tenantId && t.deletedAt === null && ('id' in key ? t.id === key.id : t.ref === key.ref));
       return task ? { task, labels: f.state.labels.filter((l) => l.tenantId === tenantId && l.deletedAt === null && task.labelIds.includes(l.id)) } : null;
     },
     listPageByTenant: async (tenantId, page) => ({ items: f.state.tasks.filter((t) => t.tenantId === tenantId && t.deletedAt === null
+      && (page.allowedProjectIds === undefined || page.allowedProjectIds.includes(t.projectId))
       && (!page.projectId || t.projectId === page.projectId) && (!page.statusId || t.statusId === page.statusId) && (!page.labelId || t.labelIds.includes(page.labelId))), next: null }),
   };
   return { ...f, deps: { ...f.deps, tasks }, project };

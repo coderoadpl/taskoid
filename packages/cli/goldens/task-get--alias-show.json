@@ -9,6 +9,8 @@
   "stdout": {
     "ok": true,
     "data": {
+      "relations": [],
+      "labels": [],
       "task": {
         "title": "Draft the hero section",
         "description": "",
@@ -41,9 +43,10 @@
         "updatedAt": "<timestamp>",
         "completedAt": null,
         "cancelledAt": null,
-        "version": 1
-      },
-      "labels": []
+        "version": 1,
+        "openBlockerCount": 0,
+        "openBlockerRef": null
+      }
     }
   }
 }

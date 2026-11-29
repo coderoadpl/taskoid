@@ -55,7 +55,7 @@ foundation's own trigger for URL versioning (ADR-0014 of the foundation; PRD
 | Milestone | Enforcer |
 |---|---|
 | M0 | The first v1 routes, `GET` and `POST /api/v1/tasks`, ship with the `task` resource; the list follows the cursor grammar of [architecture.md §Data conventions](../foundation/architecture.md#data-conventions) (`?cursor=&limit=`, default 50, max 200, `{items, nextCursor}`). Contract tests pin both paths (`packages/contract/src/routes.test.ts`) and the shared page schema (`pagination.test.ts`); the registry-wide v1 path test is M1. |
-| M1 (US-006, US-011) | A contract-registry test: every v1 path matches `/api/v1/<plural>[/{id}[/<sub-resource>]]`, uses one of the five methods, and a `POST` to a sub-resource names an intent from the closed list. The explicit closed GET-only non-collection list in `route-policy.test.ts` contains exactly `/api/v1/openapi.json` (US-020); later singleton routes, including `/api/v1/me`, must append to this list rather than weaken the plural-path grammar. The client read/write tags must match the methods. The OpenAPI drift check (ADR-0001) makes every shape change visible. |
+| M1 (US-006, US-011) | A contract-registry test: a v1 path matches `/api/v1/<plural>[/{id}[/<sub-resource>]]` unless a closed exception below applies. It uses one of the five methods, and a `POST` to a sub-resource names an intent from the closed list unless it has an exact exception. The explicit closed GET-only non-collection list in `route-policy.test.ts` contains exactly `/api/v1/openapi.json` (US-020); later singleton routes, including `/api/v1/me`, must append to this list rather than weaken the plural-path grammar. The client read/write tags must match the methods. The OpenAPI drift check (ADR-0001) makes every shape change visible. |
 
 US-006 uses the existing registry-wide policy tests in
 `packages/contract/src/route-policy.test.ts`. The v1 task id is converted by
@@ -95,8 +95,16 @@ unchanged.
 ## Trash, revert, and bulk (m1-09)
 
 `GET /api/v1/trash` joins the closed GET singleton list, and
-`POST /api/v1/audit/{id}/revert` is the only exact method-and-path pair outside
+`POST /api/v1/audit/{id}/revert` adds an exact method-and-path pair outside
 the plural-path grammar (PRD §8.2 names the collection `audit`). Both lists
 are maintained in `route-policy.test.ts` and may grow only through deliberate
 additions; `restore`, `revert`, and `bulk` come from the existing closed intent
 lists.
+
+## Task relation deletion (US-093, m2-04)
+
+Task relations are hard-deleted and addressed through a task, not through a
+standalone collection. Only `DELETE /api/v1/tasks/{id}/relations/{relationId}`
+may include one nested child id. The exact method and path are recorded in
+`NESTED_V1_ITEM_ROUTES` in `route-policy.test.ts`; the grammar stays closed for
+all other nested paths and methods.

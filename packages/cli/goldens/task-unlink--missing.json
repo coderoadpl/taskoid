@@ -1,0 +1,22 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "unlink",
+    "WEB-1",
+    "--blocks",
+    "WEB-2"
+  ],
+  "exitCode": 5,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#not_found",
+    "title": "not found",
+    "status": 404,
+    "detail": "Task relation not found. To retry a prior unlink, use --relation <rel_> with the original --idempotency-key.",
+    "instance": "urn:taskoid:cli",
+    "ok": false,
+    "code": "not_found",
+    "requestId": "<request-id>",
+    "retryable": false
+  }
+}

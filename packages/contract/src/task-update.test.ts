@@ -24,12 +24,16 @@ it('registry task mutations describe If-Match, 412 and no-store ETags without 30
   const document = buildOpenApiDocument('test');
   for (const [name, route] of Object.entries(API_ROUTES)) {
     if (!route.path.startsWith('/api/v1/tasks')) continue;
-    const operation = document.paths[route.path.replace(':id', '{id}')]?.[route.method.toLowerCase()];
+    const operation = document.paths[route.path.replace(':id', '{id}').replace(':relationId', '{relationId}')]?.[route.method.toLowerCase()];
     expect(operation).toBeDefined();
     expect(operation?.responses).not.toHaveProperty('304');
     expect(operation?.parameters.some((p) => p.name === 'If-None-Match')).toBe(false);
-    if (name === 'tasksBulk') expect(operation?.parameters.some((p) => p.name === 'If-Match')).toBe(false);
-    if (name === 'tasks' || name === 'tasksBulk') { expect(operation?.responses['200']?.headers ?? {}).not.toHaveProperty('ETag'); continue; }
+    if (name === 'tasks' || name === 'tasksBulk' || name.startsWith('taskRelation')) {
+      expect(operation?.parameters.some((p) => p.name === 'If-Match')).toBe(false);
+      expect(operation?.responses['200']?.headers ?? {}).not.toHaveProperty('ETag');
+      if (name.startsWith('taskRelation')) expect(operation?.responses).not.toHaveProperty('412');
+      continue;
+    }
     expect(operation?.responses['200']?.headers).toMatchObject({ ETag: { schema: { type: 'string' } }, 'Cache-Control': { schema: { const: 'no-store' } } });
     if (name !== 'tasksCreate' && name !== 'taskGet') {
       expect(operation?.parameters).toContainEqual(expect.objectContaining({ name: 'If-Match', in: 'header', required: false }));

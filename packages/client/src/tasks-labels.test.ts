@@ -9,7 +9,7 @@ describe('task and label client contract', () => {
   it('uses registered paths, encoded refs, filters and label write previews', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       const url = new URL(String(input));
-      const data = url.pathname.includes('/tasks/') ? { task, labels: [label] }
+      const data = url.pathname.includes('/tasks/') ? { task: { ...task, openBlockerCount: 0, openBlockerRef: null }, labels: [label], relations: [] }
         : url.pathname === '/api/v1/tasks' ? { items: [task], nextCursor: null }
         : url.pathname === '/api/v1/labels' && init?.method === 'GET' ? { items: [label], nextCursor: null }
         : url.searchParams.has('dryRun') ? { dryRun: true, result: label, changes: [], warnings: [] } : label;
@@ -40,4 +40,16 @@ it('forwards mutation fields, intent bodies, headers and If-Match through the sh
     expect(fetchImpl.mock.calls.at(-1)?.[1]?.headers).not.toHaveProperty('If-Match');
   }
   expect((await api.updateTask(task.id, {})).ok).toBe(true);
+});
+
+it('uses the registered relation paths and version-free writes', async () => {
+  const relation = { id: 'rel_01j0000000e008000000000000', kind: 'blocks', fromTaskId: task.id, toTaskId: 'tsk_01j0000000e008000000000000',
+    workspaceId: task.workspaceId, createdAt: task.createdAt, createdByActorId: task.createdByActorId };
+  const fetchImpl = vi.fn<typeof fetch>(async (_, init) => new Response(JSON.stringify({ ok: true, data: init?.method === 'GET' ? { relations: [] } : { relation } }), { headers: { 'content-type': 'application/json' } }));
+  const api = createApiClient({ baseUrl: 'https://example.test', fetchImpl, headers: () => ({ 'Idempotency-Key': 'edge-write' }) });
+  expect(await api.listTaskRelations(task.id)).toMatchObject({ ok: true, value: { relations: [] } });
+  expect(await api.addTaskRelation('INB-1', { kind: 'blocks', taskId: relation.toTaskId })).toMatchObject({ ok: true, value: { relation } });
+  expect(await api.deleteTaskRelation('INB-2', relation.id, true)).toMatchObject({ ok: true });
+  expect(fetchImpl.mock.calls[1]).toMatchObject([`https://example.test/api/v1/tasks/INB-1/relations`, { method: 'POST', headers: { 'Idempotency-Key': 'edge-write' } }]);
+  expect(fetchImpl.mock.calls[2]).toMatchObject([`https://example.test/api/v1/tasks/INB-2/relations/${relation.id}?dryRun=true`, { method: 'DELETE' }]);
 });

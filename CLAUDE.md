@@ -65,16 +65,17 @@ rejected.)
 - `pnpm run e2e` = the **browser** gate: Playwright drives a real Chromium over
   the real stack (isolated `taskoid_e2e` DB, `localhost` registered as a
   single-tenant custom domain, `entry.node.ts` serving the built bundle) across
-  <!--count:e2e-specs-->9<!--/count--> spec files (<!--count:e2e-tests-->20<!--/count--> tests): `app.spec.ts` (login → seeded todos → add-todo →
+  <!--count:e2e-specs-->10<!--/count--> spec files (<!--count:e2e-tests-->21<!--/count--> tests): `app.spec.ts` (login → seeded todos → add-todo →
   failed-login → cache headers → liveness/readiness → anonymous redirect to
   login), `board.spec.ts` (the personal board: add,
   reorder, persist across reload, move across columns, undo) and
   `team-board.spec.ts` (the team board: entry-column-only, the WIP guard
   blocking and releasing, and a legal chain persisting), `magic-link.spec.ts`, `passkey.spec.ts`,
   `password-reset.spec.ts`, `settings.spec.ts` (auth recovery and tenant
-  administration), `appearance.spec.ts` (language, density, project navigation and mobile layout) and
+  administration), `appearance.spec.ts` (language, density, project navigation and mobile layout),
   `epics.spec.ts` (create an epic, link tasks from two projects, complete one: the progress bar moves
-  from 0% to 50% and the epic chip shows on its board card). The harness boots the
+  from 0% to 50% and the epic chip shows on its board card) and `task-relations.spec.ts` (link and unlink
+  from the row editor, the "Blocked by" marker on the list and board, the manual lock kept). The harness boots the
   server with `AUTH_RATE_LIMIT: 'off'` (`scripts/e2e-server.ts`) — the baseline
   is on (including dev), but the specs replay many logins that would otherwise
   trip the limiter and flake the run. It needs a browser and Postgres, so it is

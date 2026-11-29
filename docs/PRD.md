@@ -510,9 +510,9 @@ FR-16, US-093. A relation is a typed edge between two tasks of one workspace, in
 | `fromTaskId`, `toTaskId` | id, id | Distinct tasks in the same workspace (otherwise `validation`, or `not_found` when the other task is outside the workspace or not readable). `relates_to` is symmetric and stored once with the lower id first; `blocks` and `duplicate_of` are directed. |
 | `createdByActorId`, `createdAt` | | Edges are created and deleted, never edited, so they carry no `version`. |
 
-- Storage: table `task_relations`, unique on `(workspace_id, kind, from_task_id, to_task_id)`; adding an existing edge returns it (200, no new audit event). A `blocks` edge that would close a cycle returns 409 `conflict` with `details.reason: "relation_cycle"`. Edges are hard-deleted; the audit log keeps them (entity type `task_relation`, actions `task_relation.create` and `task_relation.delete`, revertible within 7 days by the actor or the owner, under the permissions of an add or a remove). Reverting a create deletes the edge if it still exists, otherwise `stale_revert`. Reverting a delete adds the edge again through the same validation as `POST`: both tasks live, readable and in one workspace (otherwise `stale_revert`), an equal edge already present gives `stale_revert`, and a `blocks` edge that would now close a cycle returns 409 `conflict` with `details.reason: "relation_cycle"`; the graph is checked at revert time, never assumed unchanged. Edges of a trashed task are hidden and return with its restore; purging a task deletes its edges.
+- Storage: table `task_relations`, unique on `(workspace_id, kind, from_task_id, to_task_id)`; adding an existing edge returns it (200, no new audit event). A `blocks` edge that would close a cycle returns 409 `conflict` with `details.reason: "relation_cycle"`. Edges are hard-deleted; the audit log keeps them (entity type `task_relation`, actions `task_relation.create` and `task_relation.delete`, revertible within 7 days by the actor or the owner, under the permissions of an add or a remove). Reverting a create deletes the edge if it still exists, otherwise `stale_revert`. Reverting a delete restores the same relation ID after the same validation as `POST`: both tasks live, readable and in one workspace (otherwise `stale_revert`), an equal edge already present gives `stale_revert`, and a `blocks` edge that would now close a cycle returns 409 `conflict` with `details.reason: "relation_cycle"`; the graph is checked at revert time, never assumed unchanged. Only create and delete events can be reverted; a `task_relation.revert` event returns `409 conflict/revert_unsupported`. Edges of a trashed task are hidden and return with its restore; purging a task deletes its edges.
 - Reads: `GET /tasks/{id}` carries `relations: [{id, kind, direction, task: {id, ref, title, statusCategory}}]` over the tasks the principal may read. Like epic progress it is a read model outside the task `version`, so adding or removing an edge changes no task ETag.
-- Blocked: the stored `blocked` and `blockedReason` fields stay a manual flag that relations never write. Reads add the derived `openBlockerCount` (blockers whose status category is not completed or cancelled). The Overview "Stalled and blocked" panel (US-029, M2) reads the same predicate, `blocked = true OR openBlockerCount > 0`, without TQL, and the TQL field `blocked` (US-054, M5) matches it once the engine exists; the web shows "Blocked by <ref>" for an open blocker and the lock with `blockedReason` for the manual flag.
+- Blocked: the stored `blocked` and `blockedReason` fields stay a manual flag that relations never write. Reads add the derived `openBlockerCount` (blockers whose status category is not completed or cancelled). The Overview "Stalled and blocked" panel (US-029, M2) reads the same predicate, `blocked = true OR openBlockerCount > 0`, without TQL, and the TQL field `blocked` (US-054, M5) matches it once the engine exists; on active tasks the web shows "Blocked by <ref>" for an open blocker and the lock with `blockedReason` for the manual flag. Completed and cancelled tasks show neither indicator on list rows or board cards; closing a task does not change its flag or relations.
 - Permissions: adding or removing an edge needs `tasks:update` on the `from` task and read access to the other; agents write edges directly (not destructive). Writes honour `Idempotency-Key` and `dryRun`.
 
 ## 7. Views and the human overview
@@ -767,7 +767,7 @@ Past failures cannot recur: hooks, not MCP, record sessions; errors separate dis
 - Credentials: OS keychain on macOS (Keychain Services), libsecret on Linux, a `0600` file fallback only when no secret service exists, with a warning. No `TASKOID_TOKEN` env variable for interactive use (ADR-0012 rationale); CI may pass `--token-file` (divergence D10, narrow).
 - Login: `taskoid login --agent <kind>` uses authorization code + PKCE with a local browser, or the device flow on headless machines, and mints a PAT for this machine × agent kind (§9.5).
 - Epics (§6.18): `taskoid epic list|get|create|update|start|complete|cancel|reopen|delete|restore` (aliases `show`, `add`, `edit`, `close`) and `task add|update|list --epic <epc_…|E-n>` (`--epic null` clears it on `update`, like `--parent null`; `update` gains the alias `edit`); `trash list --type epic`.
-- Task relations (§6.19): `taskoid task link <ref> --blocks|--blocked-by|--relates-to|--duplicate-of <ref>` and `task unlink` with the same flags.
+- Task relations (§6.19): `taskoid task link <ref> --blocks|--blocked-by|--relates-to|--duplicate-of <ref>` and `task unlink` with the same flags or `--relation <rel_>`. To retry an unlink after a lost response, use the same task identifier, relation ID and `--idempotency-key`. The relation ID is printed by `task link` and `task get`.
 - Full command tree in §24.6. Golden-output tests for every command (NFR-17).
 
 ### 8.6 Claude Code integration (plugin)
@@ -1523,6 +1523,8 @@ Contract: §6.19 (domain, storage, audit, blocked semantics), §8.2 relation row
 - [ ] CLI: goldens cover `task link <ref> --blocks|--blocked-by|--relates-to|--duplicate-of <ref>` and `task unlink`, including exit codes 0, 2 (self-relation), 5 (other task in another workspace) and 6 (`relation_cycle`).
 - [ ] Web: a task with an open blocker shows the "Blocked by <ref>" marker on its list row and board card and appears in the Overview "Stalled and blocked" panel, a manually blocked task keeps its lock and reason, and task detail lists and edits relations (Playwright).
 
+Delivery split: US-093 exposes `openBlockerCount` in the task read model. US-029 delivers the Overview panel and uses `blocked = true OR openBlockerCount > 0` to identify blocked tasks. Revert phrase: “cofnij przypisanie panelu blokad do US-029”.
+
 **US-025 List view and quick add.** FR-33, FR-43.
 - [ ] "Kupić uszczelkę jutro o 10 #Kamper p2" previews due tomorrow 10:00 Europe/Warsaw, project, p2.
 - [ ] Unrecognized recurrence shows a "not recognized" chip.
@@ -1981,6 +1983,7 @@ taskoid
   section list|create|update|delete --project <id>
   task list [--query <rql>] [--epic <id|ref>] | get (show) | add [--quick "<text>"] [--epic <id|ref>] | update (edit) [--epic <id|ref|null>] | move | complete | reopen | cancel | delete | restore | bulk --file
   task link|unlink <ref> --blocks|--blocked-by|--relates-to|--duplicate-of <ref>
+  task unlink <ref> --relation <rel_>
   comment list|add|edit|delete
   attach file|url|path
   label list|create|update|delete

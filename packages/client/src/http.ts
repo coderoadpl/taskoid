@@ -56,6 +56,7 @@ import {
   type StaffGrantInput,
   type StaffRevokeInput,
   type TenantCreateInput,
+  type TaskRelationCreateInput,
   type WriteMethod,
 } from '@taskoid/contract';
 import {
@@ -236,6 +237,9 @@ export const createApiClient = (options: ApiClientOptions) => ({
   cancelTask: (id: string, input: TaskIntentInput, ifMatch?: string, signal?: AbortSignal, dryRun = false) => request({ ...options, headers: () => ({ ...options.headers?.(), ...(ifMatch === undefined ? {} : { 'If-Match': ifMatch }) }) }, API_ROUTES.taskCancel.method, API_ROUTES.taskCancel.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.taskCancel.contract.output, input, signal),
   reopenTask: (id: string, input: TaskIntentInput, ifMatch?: string, signal?: AbortSignal, dryRun = false) => request({ ...options, headers: () => ({ ...options.headers?.(), ...(ifMatch === undefined ? {} : { 'If-Match': ifMatch }) }) }, API_ROUTES.taskReopen.method, API_ROUTES.taskReopen.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.taskReopen.contract.output, input, signal),
   getTask: (id: string, signal?: AbortSignal) => request(options, API_ROUTES.taskGet.method, API_ROUTES.taskGet.path.replace(':id', encodeURIComponent(id)), taskGetOutputSchema, undefined, signal),
+  listTaskRelations: (id: string, signal?: AbortSignal) => request(options, API_ROUTES.taskRelations.method, API_ROUTES.taskRelations.path.replace(':id', encodeURIComponent(id)), API_ROUTES.taskRelations.contract.output, undefined, signal),
+  addTaskRelation: (id: string, input: TaskRelationCreateInput, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.taskRelationCreate.method, API_ROUTES.taskRelationCreate.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.taskRelationCreate.contract.output, input, signal),
+  deleteTaskRelation: (id: string, relationId: string, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.taskRelationDelete.method, API_ROUTES.taskRelationDelete.path.replace(':id', encodeURIComponent(id)).replace(':relationId', encodeURIComponent(relationId)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.taskRelationDelete.contract.output, undefined, signal),
   listLabels: (query: PageQuery = {}, signal?: AbortSignal) => request(options, API_ROUTES.labels.method, API_ROUTES.labels.path + pageQueryString(query), labelsListOutputSchema, undefined, signal),
   getLabel: (id: string, signal?: AbortSignal) => request(options, API_ROUTES.labelGet.method, API_ROUTES.labelGet.path.replace(':id', encodeURIComponent(id)), labelWireSchema, undefined, signal),
   addLabel: (input: NewLabel, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.labelCreate.method, API_ROUTES.labelCreate.path + (dryRun ? '?dryRun=true' : ''), labelWriteOutputSchema, input, signal),

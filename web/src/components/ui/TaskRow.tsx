@@ -51,7 +51,9 @@ const Description = styled('div')(({ theme }) => ({
 
 const Aside = styled('div')(({ theme }) => ({
   position: 'relative',
-  display: 'flex',
+  display: 'grid',
+  gridAutoFlow: 'column',
+  justifyItems: 'end',
   alignItems: 'center',
   gap: 2,
   minHeight: 24,
@@ -63,6 +65,7 @@ const Aside = styled('div')(({ theme }) => ({
 }));
 
 const Ref = styled('span')(({ theme }) => ({
+  gridArea: '1 / 1',
   ...theme.typography.caption,
   lineHeight: '24px',
   '[data-density="compact"] &': { lineHeight: '20px' },
@@ -71,17 +74,14 @@ const Ref = styled('span')(({ theme }) => ({
 }));
 
 const Actions = styled('div')(({ theme }) => ({
-  position: 'absolute',
-  right: 0,
-  top: '50%',
-  transform: 'translateY(-50%)',
+  gridArea: '1 / 1',
   display: 'flex',
   alignItems: 'center',
   gap: 2,
   opacity: 0,
   transition: `opacity ${theme.transitions.duration.shortest}ms`,
   'li:hover &, li:focus-within &': { opacity: 1 },
-  [theme.breakpoints.down('md')]: { position: 'static', transform: 'none', opacity: 1 },
+  [theme.breakpoints.down('md')]: { opacity: 1 },
 }));
 
 interface TaskRowProps {

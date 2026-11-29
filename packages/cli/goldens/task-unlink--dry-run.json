@@ -1,0 +1,23 @@
+{
+  "argv": [
+    "--json",
+    "--dry-run",
+    "task",
+    "unlink",
+    "WEB-1",
+    "--blocks",
+    "WEB-2"
+  ],
+  "exitCode": 2,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#validation",
+    "title": "validation",
+    "status": 400,
+    "detail": "--dry-run is not supported by \"task unlink\"; nothing was sent",
+    "instance": "urn:taskoid:cli",
+    "ok": false,
+    "code": "validation",
+    "requestId": "<request-id>",
+    "retryable": false
+  }
+}

@@ -7939,6 +7939,457 @@
         }
       }
     },
+    "/api/v1/tasks/{id}/relations": {
+      "post": {
+        "operationId": "taskRelationCreate",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "pattern": "^[\\x21-\\x7e]+$"
+            }
+          },
+          {
+            "name": "Taskoid-Source",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "enum": [
+                "web",
+                "macos",
+                "ios",
+                "cli",
+                "mcp",
+                "api",
+                "hook",
+                "import",
+                "system"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Host",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "pattern": "^[\\x21-\\x7e]+$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Idempotent-Replayed": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "true"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/taskRelationCreateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/taskRelationCreateRequest"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "taskRelations",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/taskRelationsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{id}/relations/{relationId}": {
+      "delete": {
+        "operationId": "taskRelationDelete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "relationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "pattern": "^[\\x21-\\x7e]+$"
+            }
+          },
+          {
+            "name": "Taskoid-Source",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "enum": [
+                "web",
+                "macos",
+                "ios",
+                "cli",
+                "mcp",
+                "api",
+                "hook",
+                "import",
+                "system"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Host",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "pattern": "^[\\x21-\\x7e]+$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Idempotent-Replayed": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "true"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/taskRelationDeleteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tasks/{id}/reopen": {
       "post": {
         "operationId": "taskReopen",
@@ -9652,7 +10103,8 @@
                       "label",
                       "status",
                       "section",
-                      "epic"
+                      "epic",
+                      "task_relation"
                     ]
                   },
                   "entity": {
@@ -10503,6 +10955,53 @@
                           "updatedAt",
                           "version"
                         ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "pattern": "^rel_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                          },
+                          "workspaceId": {
+                            "type": "string",
+                            "pattern": "^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "blocks",
+                              "relates_to",
+                              "duplicate_of"
+                            ]
+                          },
+                          "fromTaskId": {
+                            "type": "string",
+                            "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                          },
+                          "toTaskId": {
+                            "type": "string",
+                            "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                          },
+                          "createdByActorId": {
+                            "type": "string",
+                            "pattern": "^act_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "workspaceId",
+                          "kind",
+                          "fromTaskId",
+                          "toTaskId",
+                          "createdByActorId",
+                          "createdAt"
+                        ]
                       }
                     ]
                   },
@@ -10886,6 +11385,21 @@
                           "type": "integer",
                           "exclusiveMinimum": 0,
                           "maximum": 9007199254740991
+                        },
+                        "openBlockerCount": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "openBlockerRef": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -10950,7 +11464,8 @@
                           "label",
                           "status",
                           "section",
-                          "epic"
+                          "epic",
+                          "task_relation"
                         ]
                       },
                       "entity": {
@@ -11801,6 +12316,53 @@
                               "updatedAt",
                               "version"
                             ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "pattern": "^rel_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                              },
+                              "workspaceId": {
+                                "type": "string",
+                                "pattern": "^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "blocks",
+                                  "relates_to",
+                                  "duplicate_of"
+                                ]
+                              },
+                              "fromTaskId": {
+                                "type": "string",
+                                "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                              },
+                              "toTaskId": {
+                                "type": "string",
+                                "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                              },
+                              "createdByActorId": {
+                                "type": "string",
+                                "pattern": "^act_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "workspaceId",
+                              "kind",
+                              "fromTaskId",
+                              "toTaskId",
+                              "createdByActorId",
+                              "createdAt"
+                            ]
                           }
                         ]
                       },
@@ -12184,6 +12746,21 @@
                               "type": "integer",
                               "exclusiveMinimum": 0,
                               "maximum": 9007199254740991
+                            },
+                            "openBlockerCount": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "openBlockerRef": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
                             }
                           },
                           "required": [
@@ -13108,6 +13685,21 @@
                           "type": "integer",
                           "exclusiveMinimum": 0,
                           "maximum": 9007199254740991
+                        },
+                        "openBlockerCount": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "openBlockerRef": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -13778,6 +14370,21 @@
                               "type": "integer",
                               "exclusiveMinimum": 0,
                               "maximum": 9007199254740991
+                            },
+                            "openBlockerCount": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "openBlockerRef": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
                             }
                           },
                           "required": [
@@ -14581,6 +15188,21 @@
                           "type": "integer",
                           "exclusiveMinimum": 0,
                           "maximum": 9007199254740991
+                        },
+                        "openBlockerCount": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "openBlockerRef": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -15251,6 +15873,21 @@
                               "type": "integer",
                               "exclusiveMinimum": 0,
                               "maximum": 9007199254740991
+                            },
+                            "openBlockerCount": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "openBlockerRef": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
                             }
                           },
                           "required": [
@@ -16054,6 +16691,21 @@
                           "type": "integer",
                           "exclusiveMinimum": 0,
                           "maximum": 9007199254740991
+                        },
+                        "openBlockerCount": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "openBlockerRef": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -16724,6 +17376,21 @@
                               "type": "integer",
                               "exclusiveMinimum": 0,
                               "maximum": 9007199254740991
+                            },
+                            "openBlockerCount": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "openBlockerRef": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
                             }
                           },
                           "required": [
@@ -17575,6 +18242,21 @@
                           "type": "integer",
                           "exclusiveMinimum": 0,
                           "maximum": 9007199254740991
+                        },
+                        "openBlockerCount": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "openBlockerRef": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -18245,6 +18927,21 @@
                               "type": "integer",
                               "exclusiveMinimum": 0,
                               "maximum": 9007199254740991
+                            },
+                            "openBlockerCount": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "openBlockerRef": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
                             }
                           },
                           "required": [
@@ -19293,6 +19990,21 @@
                           "type": "integer",
                           "exclusiveMinimum": 0,
                           "maximum": 9007199254740991
+                        },
+                        "openBlockerCount": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "openBlockerRef": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -19963,6 +20675,21 @@
                               "type": "integer",
                               "exclusiveMinimum": 0,
                               "maximum": 9007199254740991
+                            },
+                            "openBlockerCount": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "openBlockerRef": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
                             }
                           },
                           "required": [
@@ -20758,6 +21485,21 @@
                           "type": "integer",
                           "exclusiveMinimum": 0,
                           "maximum": 9007199254740991
+                        },
+                        "openBlockerCount": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "openBlockerRef": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -21428,6 +22170,21 @@
                               "type": "integer",
                               "exclusiveMinimum": 0,
                               "maximum": 9007199254740991
+                            },
+                            "openBlockerCount": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "openBlockerRef": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
                             }
                           },
                           "required": [
@@ -22499,6 +23256,21 @@
                           "type": "integer",
                           "exclusiveMinimum": 0,
                           "maximum": 9007199254740991
+                        },
+                        "openBlockerCount": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "openBlockerRef": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -23169,6 +23941,21 @@
                               "type": "integer",
                               "exclusiveMinimum": 0,
                               "maximum": 9007199254740991
+                            },
+                            "openBlockerCount": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "openBlockerRef": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
                             }
                           },
                           "required": [
@@ -23964,6 +24751,21 @@
                           "type": "integer",
                           "exclusiveMinimum": 0,
                           "maximum": 9007199254740991
+                        },
+                        "openBlockerCount": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "openBlockerRef": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -24634,6 +25436,21 @@
                               "type": "integer",
                               "exclusiveMinimum": 0,
                               "maximum": 9007199254740991
+                            },
+                            "openBlockerCount": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "openBlockerRef": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
                             }
                           },
                           "required": [
@@ -33818,6 +34635,127 @@
           "data": {
             "type": "object",
             "properties": {
+              "relations": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^rel_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "blocks",
+                        "blocked_by",
+                        "relates_to",
+                        "duplicate_of"
+                      ]
+                    },
+                    "direction": {
+                      "type": "string",
+                      "enum": [
+                        "incoming",
+                        "outgoing",
+                        "symmetric"
+                      ]
+                    },
+                    "task": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                        },
+                        "ref": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "statusCategory": {
+                          "type": "string",
+                          "enum": [
+                            "backlog",
+                            "unstarted",
+                            "started",
+                            "completed",
+                            "cancelled"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "ref",
+                        "title",
+                        "statusCategory"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "kind",
+                    "direction",
+                    "task"
+                  ]
+                }
+              },
+              "labels": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60
+                    },
+                    "color": {
+                      "default": "gray",
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,39}$"
+                    },
+                    "id": {
+                      "type": "string",
+                      "pattern": "^lbl_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                    },
+                    "workspaceId": {
+                      "type": "string",
+                      "pattern": "^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                    },
+                    "rank": {
+                      "type": "string",
+                      "pattern": "^[0-9A-Za-z]*[1-9A-Za-z]$"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+                    },
+                    "version": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "color",
+                    "id",
+                    "workspaceId",
+                    "rank",
+                    "createdAt",
+                    "updatedAt",
+                    "version"
+                  ]
+                }
+              },
               "task": {
                 "type": "object",
                 "properties": {
@@ -34200,6 +35138,21 @@
                     "type": "integer",
                     "exclusiveMinimum": 0,
                     "maximum": 9007199254740991
+                  },
+                  "openBlockerCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "openBlockerRef": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -34232,68 +35185,614 @@
                   "updatedAt",
                   "completedAt",
                   "cancelledAt",
-                  "version"
+                  "version",
+                  "openBlockerCount",
+                  "openBlockerRef"
+                ]
+              }
+            },
+            "required": [
+              "relations",
+              "labels",
+              "task"
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ]
+      },
+      "taskRelationCreateResponse": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          },
+          "data": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "relation": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^rel_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                      },
+                      "workspaceId": {
+                        "type": "string",
+                        "pattern": "^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "blocks",
+                          "relates_to",
+                          "duplicate_of"
+                        ]
+                      },
+                      "fromTaskId": {
+                        "type": "string",
+                        "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                      },
+                      "toTaskId": {
+                        "type": "string",
+                        "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                      },
+                      "createdByActorId": {
+                        "type": "string",
+                        "pattern": "^act_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                      },
+                      "createdAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "workspaceId",
+                      "kind",
+                      "fromTaskId",
+                      "toTaskId",
+                      "createdByActorId",
+                      "createdAt"
+                    ]
+                  }
+                },
+                "required": [
+                  "relation"
                 ]
               },
-              "labels": {
+              {
+                "type": "object",
+                "properties": {
+                  "dryRun": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "result": {
+                    "type": "object",
+                    "properties": {
+                      "relation": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "pattern": "^rel_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                          },
+                          "workspaceId": {
+                            "type": "string",
+                            "pattern": "^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "blocks",
+                              "relates_to",
+                              "duplicate_of"
+                            ]
+                          },
+                          "fromTaskId": {
+                            "type": "string",
+                            "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                          },
+                          "toTaskId": {
+                            "type": "string",
+                            "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                          },
+                          "createdByActorId": {
+                            "type": "string",
+                            "pattern": "^act_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "workspaceId",
+                          "kind",
+                          "fromTaskId",
+                          "toTaskId",
+                          "createdByActorId",
+                          "createdAt"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "relation"
+                    ]
+                  },
+                  "changes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string"
+                        },
+                        "before": {
+                          "$ref": "#/components/schemas/taskRelationCreateResponse/$defs/__schema0"
+                        },
+                        "after": {
+                          "$ref": "#/components/schemas/taskRelationCreateResponse/$defs/__schema1"
+                        },
+                        "entity": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "before",
+                        "after",
+                        "entity",
+                        "id"
+                      ]
+                    }
+                  },
+                  "warnings": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "dryRun",
+                  "result",
+                  "changes",
+                  "warnings"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "$defs": {
+          "__schema0": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/taskRelationCreateResponse/$defs/__schema0"
+                }
+              },
+              {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/taskRelationCreateResponse/$defs/__schema0"
+                }
+              }
+            ]
+          },
+          "__schema1": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/taskRelationCreateResponse/$defs/__schema1"
+                }
+              },
+              {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/taskRelationCreateResponse/$defs/__schema1"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "taskRelationCreateRequest": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "blocks",
+              "blocked_by",
+              "relates_to",
+              "duplicate_of"
+            ]
+          },
+          "taskId": {
+            "type": "string",
+            "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+          }
+        },
+        "required": [
+          "kind",
+          "taskId"
+        ],
+        "additionalProperties": false
+      },
+      "taskRelationDeleteResponse": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          },
+          "data": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "relation": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^rel_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                      },
+                      "workspaceId": {
+                        "type": "string",
+                        "pattern": "^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "blocks",
+                          "relates_to",
+                          "duplicate_of"
+                        ]
+                      },
+                      "fromTaskId": {
+                        "type": "string",
+                        "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                      },
+                      "toTaskId": {
+                        "type": "string",
+                        "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                      },
+                      "createdByActorId": {
+                        "type": "string",
+                        "pattern": "^act_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                      },
+                      "createdAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "workspaceId",
+                      "kind",
+                      "fromTaskId",
+                      "toTaskId",
+                      "createdByActorId",
+                      "createdAt"
+                    ]
+                  }
+                },
+                "required": [
+                  "relation"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "dryRun": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "result": {
+                    "type": "object",
+                    "properties": {
+                      "relation": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "pattern": "^rel_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                          },
+                          "workspaceId": {
+                            "type": "string",
+                            "pattern": "^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "blocks",
+                              "relates_to",
+                              "duplicate_of"
+                            ]
+                          },
+                          "fromTaskId": {
+                            "type": "string",
+                            "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                          },
+                          "toTaskId": {
+                            "type": "string",
+                            "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                          },
+                          "createdByActorId": {
+                            "type": "string",
+                            "pattern": "^act_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "workspaceId",
+                          "kind",
+                          "fromTaskId",
+                          "toTaskId",
+                          "createdByActorId",
+                          "createdAt"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "relation"
+                    ]
+                  },
+                  "changes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string"
+                        },
+                        "before": {
+                          "$ref": "#/components/schemas/taskRelationDeleteResponse/$defs/__schema0"
+                        },
+                        "after": {
+                          "$ref": "#/components/schemas/taskRelationDeleteResponse/$defs/__schema1"
+                        },
+                        "entity": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "before",
+                        "after",
+                        "entity",
+                        "id"
+                      ]
+                    }
+                  },
+                  "warnings": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "dryRun",
+                  "result",
+                  "changes",
+                  "warnings"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "$defs": {
+          "__schema0": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/taskRelationDeleteResponse/$defs/__schema0"
+                }
+              },
+              {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/taskRelationDeleteResponse/$defs/__schema0"
+                }
+              }
+            ]
+          },
+          "__schema1": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/taskRelationDeleteResponse/$defs/__schema1"
+                }
+              },
+              {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/taskRelationDeleteResponse/$defs/__schema1"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "taskRelationsResponse": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "relations": {
                 "type": "array",
                 "items": {
                   "type": "object",
                   "properties": {
-                    "name": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 60
-                    },
-                    "color": {
-                      "default": "gray",
-                      "type": "string",
-                      "pattern": "^[a-z][a-z0-9-]{0,39}$"
-                    },
                     "id": {
                       "type": "string",
-                      "pattern": "^lbl_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                      "pattern": "^rel_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
                     },
-                    "workspaceId": {
+                    "kind": {
                       "type": "string",
-                      "pattern": "^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                      "enum": [
+                        "blocks",
+                        "blocked_by",
+                        "relates_to",
+                        "duplicate_of"
+                      ]
                     },
-                    "rank": {
+                    "direction": {
                       "type": "string",
-                      "pattern": "^[0-9A-Za-z]*[1-9A-Za-z]$"
+                      "enum": [
+                        "incoming",
+                        "outgoing",
+                        "symmetric"
+                      ]
                     },
-                    "createdAt": {
-                      "type": "string",
-                      "format": "date-time",
-                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
-                    },
-                    "updatedAt": {
-                      "type": "string",
-                      "format": "date-time",
-                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
-                    },
-                    "version": {
-                      "type": "integer",
-                      "exclusiveMinimum": 0,
-                      "maximum": 9007199254740991
+                    "task": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                        },
+                        "ref": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "statusCategory": {
+                          "type": "string",
+                          "enum": [
+                            "backlog",
+                            "unstarted",
+                            "started",
+                            "completed",
+                            "cancelled"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "ref",
+                        "title",
+                        "statusCategory"
+                      ]
                     }
                   },
                   "required": [
-                    "name",
-                    "color",
                     "id",
-                    "workspaceId",
-                    "rank",
-                    "createdAt",
-                    "updatedAt",
-                    "version"
+                    "kind",
+                    "direction",
+                    "task"
                   ]
                 }
               }
             },
             "required": [
-              "task",
-              "labels"
+              "relations"
             ]
           }
         },
@@ -36683,6 +38182,21 @@
                       "type": "integer",
                       "exclusiveMinimum": 0,
                       "maximum": 9007199254740991
+                    },
+                    "openBlockerCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "openBlockerRef": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [

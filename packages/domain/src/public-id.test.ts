@@ -22,7 +22,7 @@ describe('public id codec', () => {
   it('pins the closed PRD 6.1 prefix list', () => {
     expect(PUBLIC_ID_PREFIXES).toEqual([
       'wsp', 'prj', 'sts', 'sec', 'tsk', 'lbl', 'fld', 'cmt', 'att', 'act', 'wl', 'rem',
-      'rec', 'tpl', 'viw', 'spr', 'epc', 'opt', 'pln', 'tok', 'aud', 'whk', 'usr', 'ins', 'grt',
+      'rec', 'tpl', 'viw', 'spr', 'epc', 'rel', 'opt', 'pln', 'tok', 'aud', 'whk', 'usr', 'ins', 'grt',
     ]);
     expect(decodePublicId('foo', `foo_${'0'.repeat(26)}`)).toBeNull();
   });

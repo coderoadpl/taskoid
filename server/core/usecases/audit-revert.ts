@@ -3,7 +3,7 @@ import {
   validateProjectTree, validateStatusSet, validation, validationDetails,
   type AppError, type AuditEvent, type FieldChange, type PublicIdPrefix, type Result, type Task,
 } from '@taskoid/domain';
-import { auditRevertOutputSchema, emptyProjectInputSchema, REVERTIBLE_ENTITY_TYPES, taskListItem, type AuditRevertOutput } from '@taskoid/contract';
+import { auditRevertOutputSchema, emptyProjectInputSchema, REVERTIBLE_ENTITY_TYPES, taskListItem, taskRelationToWire, type AuditRevertOutput } from '@taskoid/contract';
 import { z } from 'zod';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
@@ -16,11 +16,12 @@ import { advanceSnapshot } from './task-bulk.js';
 import { chooseStatus, inheritEpic, liveActor } from './task-update.js';
 import { rootOf, taskDescendants, validateTaskTree } from './task-tree.js';
 import { concealedTasks, detachGroupOf, epicSelection, planEpicRevert, type EpicPlan } from './epics.js';
+import { planTaskRelationRevert, taskRelationRevertSelection } from './task-relations.js';
 import { mayOnProject } from '../authorize.js';
 
 const REVERT_WINDOW_DAYS = 7;
 type RevertKind = (typeof REVERTIBLE_ENTITY_TYPES)[number];
-const KIND_PREFIX: Record<RevertKind, PublicIdPrefix> = { task: 'tsk', project: 'prj', label: 'lbl', status: 'sts', section: 'sec', epic: 'epc' };
+const KIND_PREFIX: Record<RevertKind, PublicIdPrefix> = { task: 'tsk', project: 'prj', label: 'lbl', status: 'sts', section: 'sec', epic: 'epc', task_relation: 'rel' };
 const FIELD_PREFIX: Record<string, PublicIdPrefix> = {
   projectId: 'prj', statusId: 'sts', sectionId: 'sec', workspaceId: 'wsp', assigneeActorId: 'act', createdByActorId: 'act', updatedByActorId: 'act',
 };
@@ -54,7 +55,7 @@ const fromTaskPlan = (planned: Result<{ rows: CatalogRow[]; before: CatalogRow[]
   return planned.error.code === 'conflict' || planned.error.code === 'not_found' ? stale(planned.error.message) : planned;
 };
 
-interface RevertInput { ctx: Ctx; event: AuditEvent; entityId: string; snapshot: CatalogSnapshot; at: string; actorId: string; deletionId: string; human: boolean; latestEventId: string | null }
+interface RevertInput { ctx: Ctx; event: AuditEvent; entityId: string; snapshot: CatalogSnapshot; at: string; actorId: string; deletionId: string; human: boolean }
 const lifecycleOf = (event: AuditEvent) => {
   const field = (name: string) => event.changes.find((change) => change.field === name);
   const version = field('version');
@@ -205,10 +206,9 @@ const revertLabel = ({ ctx, event, entityId, snapshot, at, actorId }: RevertInpu
   return single([{ kind: 'label', value: { ...value, rank } }], [{ kind: 'label', value: current }]);
 };
 
-const revertChild = (kind: 'status' | 'section', { ctx, event, entityId, snapshot, at, latestEventId }: RevertInput): Revert => {
+const revertChild = (kind: 'status' | 'section', { ctx, event, entityId, snapshot, at }: RevertInput): Revert => {
   const change = lifecycleOf(event);
   if (kind === 'status' && change.created && ctx.identity.actor?.kind === 'agent') return err(appError('proposal_required', 'Deleting a status requires a human-approved proposal'));
-  if (change.hardDeleted && latestEventId !== event.id) return stale(`The ${kind} changed after this event`);
   const siblings = kind === 'status' ? snapshot.statuses : snapshot.sections;
   const current = siblings.find((s) => s.id === entityId);
   if (change.hardDeleted ? current !== undefined : !current || current.version !== change.version?.after) return stale(`The ${kind} changed after this event`);
@@ -240,6 +240,7 @@ const revertChild = (kind: 'status' | 'section', { ctx, event, entityId, snapsho
 const selectionFor = (kind: RevertKind, entityId: string, event: AuditEvent) => {
   const publicId = encodePublicId(KIND_PREFIX[kind], entityId) ?? '';
   switch (kind) {
+    case 'task_relation': return taskRelationRevertSelection(event, entityId);
     case 'task': return { taskBulk: { live: [publicId], trashed: [publicId], externalRefs: eventExternalRefs(event) } };
     case 'project': return { reservedTaskKeys: true, taskProjectId: entityId, trashedProjectId: entityId };
     case 'label': return { trashedLabelId: entityId, taskLabelId: entityId };
@@ -272,17 +273,26 @@ export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, dep
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
+    if (event.action === 'task_relation.revert') return unsupported('A task relation revert event cannot itself be reverted');
     const at = deps.clock.nowIso();
     if (Date.parse(event.at) < Date.parse(at) - REVERT_WINDOW_DAYS * 86_400_000) return stale('The event is older than seven days');
-    const latestEventId = kind.data === 'status' || kind.data === 'section' ? await deps.audit.latestFor(scope.value, event.entityId) : null;
-    const revert: RevertInput = { ctx, event, entityId, snapshot, at, actorId: actor.value.id, deletionId: deps.ids.nextId(), human: actor.value.kind === 'human' && request.sessionId !== null, latestEventId };
+    const hardDelete = kind.data === 'task_relation' ? event.action === 'task_relation.delete'
+      : (kind.data === 'status' || kind.data === 'section') && lifecycleOf(event).hardDeleted;
+    if (hardDelete && (await deps.audit.latestFor(scope.value, event.entityId)) !== event.id) {
+      const concurrentReplay = await deps.catalog.replay(scope.value, request);
+      if (!concurrentReplay.ok) return concurrentReplay;
+      if (concurrentReplay.value) return ok(concurrentReplay.value);
+      const entity = kind.data === 'task_relation' ? 'task relation' : kind.data;
+      return stale(`The ${entity} changed after this event`);
+    }
+    const revert: RevertInput = { ctx, event, entityId, snapshot, at, actorId: actor.value.id, deletionId: deps.ids.nextId(), human: actor.value.kind === 'human' && request.sessionId !== null };
     const epicPlan = kind.data === 'epic' ? planEpicRevert(ctx, event, entityId, snapshot, { at, nextId: () => deps.ids.nextId() }) : null;
-    const planned = epicPlan ? fromEpicPlan(epicPlan) : kind.data === 'task' ? revertTask(revert) : kind.data === 'project' ? revertProject(revert) : kind.data === 'label' ? revertLabel(revert)
+    const planned = kind.data === 'task_relation' ? planTaskRelationRevert(ctx, event, entityId, snapshot, { createdByActorId: actor.value.id, createdAt: at }) : epicPlan ? fromEpicPlan(epicPlan) : kind.data === 'task' ? revertTask(revert) : kind.data === 'project' ? revertProject(revert) : kind.data === 'label' ? revertLabel(revert)
       : kind.data === 'epic' ? err(validation('Unexpected epic revert')) : revertChild(kind.data, revert);
     if (!planned.ok) return planned;
     const changed = epicPlan?.ok ? epicPlan.value.changed : [];
     const plan = { ...planCatalog(scope.value, planned.value.rows, planned.value.before, 'revert', deps, event.id), jobs: planned.value.jobs, concealed: concealedTasks(ctx, changed) };
-    const output = (row: CatalogRow): AuditRevertOutput => ({ revertedEventId: eventId, entityType: kind.data, entity: auditRevertOutputSchema.shape.entity.parse(catalogWire(row)),
+    const output = (row: CatalogRow): AuditRevertOutput => ({ revertedEventId: eventId, entityType: kind.data, entity: auditRevertOutputSchema.shape.entity.parse(row.kind === 'task_relation' ? taskRelationToWire(row.value) : catalogWire(row)),
       ...(kind.data === 'epic' ? { tasks: changed.filter((task) => mayOnProject(ctx, 'task:read', task.projectId)).map(taskListItem) } : {}) });
     const result = await executePlan(plan, request, output, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
     if (!isCatalogRetry(result)) return result;

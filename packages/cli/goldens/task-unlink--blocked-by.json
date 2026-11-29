@@ -1,0 +1,25 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "unlink",
+    "WEB-1",
+    "--blocked-by",
+    "WEB-2"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "relation": {
+        "id": "<rel#4>",
+        "workspaceId": "<wsp#1>",
+        "kind": "blocks",
+        "fromTaskId": "<tsk#3>",
+        "toTaskId": "<tsk#1>",
+        "createdByActorId": "<act#1>",
+        "createdAt": "<timestamp>"
+      }
+    }
+  }
+}

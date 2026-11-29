@@ -34,6 +34,7 @@ const clientMethods = {
   todos: 'listTodos',
   todosCreate: 'addTodo',
   taskGet: 'getTask', labels: 'listLabels', labelGet: 'getLabel', labelCreate: 'addLabel', labelUpdate: 'updateLabel', labelDelete: 'deleteLabel', labelRestore: 'restoreLabel', taskDelete: 'deleteTask', taskRestore: 'restoreTask', tasksBulk: 'bulkTasks', trash: 'listTrash', auditRevert: 'revertAudit',
+  taskRelations: 'listTaskRelations', taskRelationCreate: 'addTaskRelation', taskRelationDelete: 'deleteTaskRelation',
   taskUpdate: 'updateTask', taskComplete: 'completeTask', taskCancel: 'cancelTask', taskReopen: 'reopenTask',
   tasks: 'listTasks',
   epics: 'listEpics', epicGet: 'getEpic', epicCreate: 'createEpic', epicUpdate: 'updateEpic', epicDelete: 'deleteEpic',

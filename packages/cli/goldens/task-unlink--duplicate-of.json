@@ -1,0 +1,25 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "unlink",
+    "WEB-1",
+    "--duplicate-of",
+    "WEB-2"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "relation": {
+        "id": "<rel#3>",
+        "workspaceId": "<wsp#1>",
+        "kind": "duplicate_of",
+        "fromTaskId": "<tsk#1>",
+        "toTaskId": "<tsk#3>",
+        "createdByActorId": "<act#1>",
+        "createdAt": "<timestamp>"
+      }
+    }
+  }
+}

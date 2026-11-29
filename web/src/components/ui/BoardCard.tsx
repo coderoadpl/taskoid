@@ -65,6 +65,8 @@ const CardRoot = styled('li')(({ theme }) => ({
   boxShadow: tk(theme).shadow.s1,
   transition: `box-shadow ${theme.transitions.duration.shortest}ms`,
   '&:hover': { boxShadow: tk(theme).shadow.s2 },
+  '&[data-blocked]': { boxShadow: `inset 3px 0 ${tk(theme).due.overdue}, ${tk(theme).shadow.s1}` },
+  '&[data-blocked]:hover': { boxShadow: `inset 3px 0 ${tk(theme).due.overdue}, ${tk(theme).shadow.s2}` },
 }));
 
 const Top = styled('div')({ display: 'flex', alignItems: 'flex-start', gap: 8 });
@@ -94,7 +96,7 @@ const Footer = styled('div')(({ theme }) => ({
   ...theme.typography.caption,
   color: tk(theme).text.tertiary,
   fontVariantNumeric: 'tabular-nums',
-  '& > .taskoid-card-actions': { marginLeft: 'auto', opacity: 0, transition: `opacity ${theme.transitions.duration.shortest}ms` },
+  '& > .taskoid-card-actions': { display: 'inline-flex', gap: 2, marginLeft: 'auto', opacity: 0, transition: `opacity ${theme.transitions.duration.shortest}ms` },
   'li:hover & > .taskoid-card-actions, li:focus-within & > .taskoid-card-actions': { opacity: 1 },
   [theme.breakpoints.down('md')]: { '& > .taskoid-card-actions': { opacity: 1 } },
 }));
@@ -103,14 +105,15 @@ interface BoardCardProps {
   title: string;
   priority?: number;
   state?: TaskState;
+  blocked?: boolean;
   meta?: ReactNode;
   taskRef?: string;
   actions?: ReactNode;
   onToggle?: (completed: boolean) => void;
 }
 
-export const BoardCard = ({ title, priority = 4, state = 'open', meta, taskRef, actions, onToggle }: BoardCardProps) => (
-  <CardRoot>
+export const BoardCard = ({ title, priority = 4, state = 'open', blocked = false, meta, taskRef, actions, onToggle }: BoardCardProps) => (
+  <CardRoot data-blocked={blocked ? '' : undefined}>
     <Top>
       <TaskCheckbox
         title={title}

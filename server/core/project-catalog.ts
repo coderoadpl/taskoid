@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import {
-  epicSchema, epicStateSchema, labelSchema, taskSchema, taskStatusAction, encodePublicId, appError, err, fieldChangeSchema, generateKeyBetween, ok, projectSchema, sectionSchema, statusSchema,
+  epicSchema, epicStateSchema, labelSchema, taskRelationSchema, taskSchema, taskStatusAction, encodePublicId, appError, err, fieldChangeSchema, generateKeyBetween, ok, projectSchema, sectionSchema, statusSchema,
   type AppError, type Result, type Project, type ProjectListItem, type PageRequest, type Label,
 } from '@taskoid/domain';
-import { epicRecordToWire, ifMatchSchema, labelToWire, taskToWire, taskWireSchema, projectToWire, sectionToWire, statusToWire } from '@taskoid/contract';
+import { epicRecordToWire, taskRelationToWire, ifMatchSchema, labelToWire, taskToWire, taskWireSchema, projectToWire, sectionToWire, statusToWire } from '@taskoid/contract';
 import type { Clock, IdGenerator } from './ports.js';
 import { executePlan, type AppliedWrite, type ChangeSet, type PlannedWrite, type StoredResponse, type WriteRequest } from './write.js';
 
@@ -24,6 +24,7 @@ export type CascadeTask = z.infer<typeof taskCascadeSchema>;
 const causeSchema = z.object({ kind: z.enum(['task', 'epic']), id: z.uuid() }).optional();
 const detachGroupSchema = z.object({ groupId: z.uuid(), taskIds: z.array(z.uuid()) });
 const catalogRowSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('task_relation'), value: taskRelationSchema, operation: z.literal('delete').optional() }),
   z.object({ kind: z.literal('task'), value: taskSchema, causedBy: causeSchema, epicLink: z.enum(['keep', 'advance']).optional() }),
   z.object({ kind: z.literal('task-cascade'), value: taskCascadeSchema, advanceRefCounter: z.boolean().optional(), causedBy: causeSchema }),
   z.object({ kind: z.literal('epic'), value: epicSchema, detachGroup: detachGroupSchema.optional(), advanceEpicCounter: z.boolean().optional() }),
@@ -42,6 +43,8 @@ export const catalogSnapshotSchema = z.object({
   epics: z.array(epicSchema).default([]), nextEpicNumber: z.number().int().positive().default(1),
   epicDetachments: z.array(z.object({ groupId: z.uuid(), taskId: z.uuid(), linkSeq: z.string().regex(/^[1-9][0-9]*$/) })).default([]),
   externalRefOwners: z.array(z.object({ taskId: z.uuid(), source: z.string(), id: z.string() })).default([]),
+  relations: z.array(taskRelationSchema).default([]),
+  relationEndpoints: z.array(taskSchema.pick({ id: true, projectId: true, ref: true, deletedAt: true })).default([]),
   cascadeTasks: z.array(taskCascadeSchema).default([]),
   tasks: z.array(taskSchema).default([]), labels: z.array(labelSchema).default([]), refNumbers: z.record(z.string(), z.number().int().positive()).default({}),
   revision: z.number().int().nonnegative(), projects: z.array(projectSchema), statuses: z.array(statusSchema), sections: z.array(sectionSchema),
@@ -50,6 +53,7 @@ export type CatalogSnapshot = z.infer<typeof catalogSnapshotSchema>;
 type CatalogChild = Extract<CatalogRow, { kind: 'status' | 'section' }>;
 interface CatalogChildPage { after: { rank: string; id: string } | null; limit: number; includeArchived: boolean }
 interface CatalogSelection {
+  relationWrite?: { keys: readonly ({ id: string } | { ref: string })[]; relationId?: string; checkGraph?: boolean; includeTrashed?: boolean };
   taskWrite?: { descendants?: boolean; tree?: boolean; idOrRef: string; externalRefs: { source: string; id: string }[] };
   taskTree?: boolean;
   reservedTaskKeys?: boolean;
@@ -80,7 +84,8 @@ export interface ProjectCatalog {
 }
 export interface CatalogDeps { catalog: ProjectCatalog; ids: IdGenerator; clock: Clock }
 
-export const catalogWire = (row: CatalogRow) => {
+type VersionedCatalogRow = Exclude<CatalogRow, { kind: 'task_relation' }>;
+export const catalogWire = (row: VersionedCatalogRow) => {
   switch (row.kind) {
     case 'task': return taskToWire(row.value);
     case 'task-cascade': return taskCascadeWire(row.value);
@@ -91,12 +96,12 @@ export const catalogWire = (row: CatalogRow) => {
     case 'epic': return epicRecordToWire(row.value);
   }
 };
-const catalogAuditState = (row: CatalogRow) => ({
+const catalogAuditState = (row: CatalogRow) => row.kind === 'task_relation' ? taskRelationToWire(row.value) : ({
   ...catalogWire(row), deletedAt: row.value.deletedAt,
   createdAt: row.value.createdAt, updatedAt: row.value.updatedAt, version: row.value.version,
   ...(row.kind === 'epic' ? { detachGroupId: row.detachGroup?.groupId ?? null } : {}),
 });
-const lifecycle = (previous: CatalogRow | undefined, row: CatalogRow) => previous === undefined ? null
+const lifecycle = (previous: CatalogRow | undefined, row: CatalogRow) => previous === undefined || previous.kind === 'task_relation' || row.kind === 'task_relation' ? null
   : previous.value.deletedAt === null && row.value.deletedAt !== null ? 'delete'
   : previous.value.deletedAt !== null && row.value.deletedAt === null ? 'restore' : null;
 export const planCatalog = (tenantId: string, rows: CatalogRow[], before: CatalogRow[], action: string, deps: Pick<CatalogDeps, 'ids'>, revertedEventId?: string): ChangeSet<CatalogRow> => {
@@ -109,17 +114,18 @@ export const planCatalog = (tenantId: string, rows: CatalogRow[], before: Catalo
   return { tenantId, result, rows, audit: rows.map((row, index) => {
     const previous = previousRows.get(row.kind + ':' + row.value.id);
     const entityType = row.kind === 'task-cascade' ? 'task' : row.kind;
+    const state = catalogAuditState(row);
     const old = previous ? Object.fromEntries(Object.entries(catalogAuditState(previous))) : {};
     const changes = 'operation' in row && row.operation === 'delete'
       ? Object.entries(old).map(([field, before]) => ({ field, before, after: null }))
-      : Object.entries(catalogAuditState(row)).filter(([field, value]) => JSON.stringify(old[field]) !== JSON.stringify(value)).map(([field, after]) => ({ field, before: old[field] ?? null, after }));
+      : Object.entries(state).filter(([field, value]) => JSON.stringify(old[field]) !== JSON.stringify(value)).map(([field, after]) => ({ field, before: old[field] ?? null, after }));
     const transition = (row.kind === 'task' || row.kind === 'task-cascade') && (previous?.kind === 'task' || previous?.kind === 'task-cascade') && row.value.statusCategory !== previous.value.statusCategory
       ? taskStatusAction(previous.value.statusCategory, row.value.statusCategory) : null;
     const taskAction = transition === 'complete' ? 'completed' : transition === 'cancel' ? 'cancelled' : transition === 'reopen' ? 'reopened' : 'update';
     const reverting = revertedEventId !== undefined && row === result;
     const change = lifecycle(previous, row);
     const causeEventId = 'causedBy' in row && row.causedBy ? eventOf(row.causedBy) : undefined;
-    return { id: eventIds[index] ?? deps.ids.nextId(), entityType, entityId: catalogWire(row).id,
+    return { id: eventIds[index] ?? deps.ids.nextId(), entityType, entityId: state.id,
       action: reverting ? `${entityType}.revert` : change ? `${entityType}.${change}`
         : entityType === 'task' && previous ? 'task.' + taskAction : `${entityType}.${previous ? row === result ? action : 'update' : 'create'}`,
       changes: fieldChangesSchema.parse(changes),
@@ -128,14 +134,17 @@ export const planCatalog = (tenantId: string, rows: CatalogRow[], before: Catalo
     };
   }) };
 };
-export const checkCatalogCondition = (row: CatalogRow, request: WriteRequest): Result<true, AppError> => {
+export const checkCatalogCondition = (row: VersionedCatalogRow, request: WriteRequest): Result<true, AppError> => {
   if (request.ifMatch === undefined) return ok(true);
   if (!ifMatchSchema.safeParse(request.ifMatch).success) return err(appError('validation', 'Invalid If-Match validator'));
   return request.ifMatch === '"' + row.value.version + '"' ? ok(true) : err(appError('precondition_failed', 'Resource version has changed', { current: catalogWire(row) }));
 };
 export const applyCatalog = (plan: ChangeSet<CatalogRow>, snapshot: CatalogSnapshot, deps: CatalogDeps, request: WriteRequest,
   serialize: (data: ReturnType<typeof catalogWire>) => StoredResponse) =>
-  executePlan(plan, request, catalogWire, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
+  executePlan(plan, request, (row) => {
+    if (row.kind === 'task_relation') throw new Error('Expected a versioned catalog write');
+    return catalogWire(row);
+  }, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
 
 export const isCatalogRetry = (result: Result<unknown, AppError>) => !result.ok && result.error.code === 'conflict'
   && typeof result.error.details === 'object' && result.error.details !== null && 'reason' in result.error.details

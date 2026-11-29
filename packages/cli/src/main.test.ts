@@ -81,6 +81,8 @@ interface FakeApi {
   cancelTask: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   reopenTask: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   getTask: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  listTaskRelations: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  deleteTaskRelation: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   listLabels: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   getLabel: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   addLabel: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
@@ -174,6 +176,8 @@ const h = vi.hoisted(
       cancelTask: vi.fn(),
       reopenTask: vi.fn(),
       getTask: vi.fn(),
+      listTaskRelations: vi.fn(),
+      deleteTaskRelation: vi.fn(),
       listLabels: vi.fn(),
       getLabel: vi.fn(),
       addLabel: vi.fn(),
@@ -351,6 +355,8 @@ beforeEach(() => {
     h.api.createTenant,
     h.api.listAudit,
     h.api.listTasks,
+    h.api.listTaskRelations,
+    h.api.deleteTaskRelation,
     h.api.createTask,
     h.api.listTodos,
     h.api.addTodo,
@@ -669,6 +675,36 @@ describe('task commands', () => {
     h.api.createTask.mockResolvedValue(ok({ task: second }));
     await run('task', 'add', 'Drugie', 'zadanie');
     expect(logSpy).toHaveBeenCalledExactlyOnceWith(`added: ${second.ref} ${second.title} (${second.id})`);
+  });
+});
+
+describe('task relation commands', () => {
+  it('retries a lost unlink response by relation id without looking up the deleted edge', async () => {
+    const relationId = 'rel_' + '1'.repeat(26);
+    const taskId = 'tsk_' + '2'.repeat(26);
+    const edge = { id: relationId, kind: 'blocks', task: { id: taskId } };
+    h.api.listTaskRelations.mockResolvedValueOnce(ok({ relations: [edge] })).mockResolvedValue(ok({ relations: [] }));
+    h.api.deleteTaskRelation.mockResolvedValueOnce(err(appError('internal', 'Response lost'))).mockResolvedValue(ok({ relation: edge }));
+    const args = ['--idempotency-key', 'unlink-retry', 'task', 'unlink', 'INB-1'];
+    const currentKey = () => h.apiOptions?.headers?.()['Idempotency-Key'];
+    await run(...args, '--blocks', taskId);
+    expect(process.exitCode).not.toBe(0);
+    expect(currentKey()).toBe('unlink-retry');
+    process.exitCode = 0;
+    h.apiOptions = null;
+    await run(...args, '--relation', relationId);
+    expect(currentKey()).toBe('unlink-retry');
+    expect(h.api.listTaskRelations).toHaveBeenCalledExactlyOnceWith('INB-1');
+    expect(h.api.deleteTaskRelation.mock.calls).toEqual([['INB-1', relationId, false], ['INB-1', relationId, false]]);
+    expect(logSpy).toHaveBeenCalledExactlyOnceWith('unlinked: ' + relationId + ' blocks');
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('rejects combining a relation id with a kind flag', async () => {
+    await run('--json', 'task', 'unlink', 'INB-1', '--relation', 'rel_' + '1'.repeat(26), '--blocks', 'INB-2');
+    expect(soleJson()).toMatchObject({ code: 'validation' });
+    expect(h.api.listTaskRelations).not.toHaveBeenCalled();
+    expect(h.api.deleteTaskRelation).not.toHaveBeenCalled();
   });
 });
 
@@ -1587,10 +1623,11 @@ describe('task fields and label commands', () => {
     await run('task', 'add', 'Bad', '--external', 'missing-colon', '--json');
     expect(process.exitCode).toBe(2);
   });
-  it('shows task labels from the single-read response and handles read failures', async () => {
-    h.api.getTask.mockResolvedValue(ok({ task: { ref: 'INB-1', title: 'Task', description: 'Description', due: null }, labels: [{ name: 'Renamed' }] }));
+  it('shows task labels and relation ids from the single-read response and handles read failures', async () => {
+    const relationId = 'rel_' + '1'.repeat(26);
+    h.api.getTask.mockResolvedValue(ok({ task: { ref: 'INB-1', title: 'Task', description: 'Description', due: null }, labels: [{ name: 'Renamed' }], relations: [{ id: relationId, kind: 'blocked_by', direction: 'incoming', task: { ref: 'INB-2', title: 'Blocker' } }] }));
     await run('task', 'show', 'inb-1');
-    expect(logSpy).toHaveBeenCalledWith('INB-1 Task\nDescription\nlabels: Renamed\ndue: null');
+    expect(logSpy).toHaveBeenCalledWith('INB-1 Task\nDescription\nlabels: Renamed\ndue: null\nblocked_by (incoming): INB-2 Blocker (' + relationId + ')');
     h.api.getTask.mockResolvedValue(err(appError('not_found', 'Missing')));
     await run('task', 'show', 'INB-9', '--json');
     expect(process.exitCode).toBe(5);

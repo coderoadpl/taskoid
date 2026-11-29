@@ -363,13 +363,24 @@ describe('buildApp routes', () => {
     deps.epics = { list: async () => fixture.state.epics.filter((e) => e.deletedAt === null), find: async () => fixture.state.epics[0] ?? null, progress: async () => [] };
     deps.catalog = fixture.deps.catalog;
     deps.ids = fixture.deps.ids;
-    if (['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore', 'tasksBulk', 'auditRevert'].includes(name)) {
+    if (['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore', 'tasksBulk', 'auditRevert', 'taskRelationCreate', 'taskRelationDelete'].includes(name)) {
       const project = fixture.state.projects[0];
       const status = fixture.state.statuses.find((s) => s.category === (name === 'taskReopen' ? 'completed' : 'unstarted'));
       if (!project || !status) throw new Error('Missing task catalog');
       fixture.state.tasks.push(taskFixture({ projectId: project.id, statusId: status.id, statusCategory: status.category, tenantId: acme.id,
         ...(name === 'taskRestore' ? { deletedAt: '2026-11-23T00:00:00.000Z', deletionId: '018f1234-5678-7000-8000-00000000d001' } : {}),
         ...(name === 'auditRevert' ? { title: 'Changed', version: 2 } : {}) }));
+    }
+    const otherTaskId = fixture.deps.ids.nextId();
+    const relationId = fixture.deps.ids.nextId();
+    if (name.startsWith('taskRelation')) {
+      const workspaceId = fixture.state.workspaceId;
+      const base = fixture.state.tasks[0] ?? storedTask;
+      if (!workspaceId) throw new Error('Missing workspace');
+      fixture.state.tasks.push({ ...base, workspaceId, id: otherTaskId, ref: 'INB-2' });
+      const relation = { id: relationId, kind: 'blocks' as const, fromTaskId: base.id, toTaskId: otherTaskId, workspaceId, createdByActorId: base.createdByActorId, createdAt: base.createdAt };
+      fixture.state.relations = name === 'taskRelationCreate' ? [] : [relation];
+      deps.tasks.relations = async () => fixture.state.relations.map((edge) => ({ taskId: base.id, relation: edge, other: fixture.state.tasks[fixture.state.tasks.length - 1] ?? base }));
     }
     if (name === 'projectRestore') fixture.state.projects = fixture.state.projects.map((p) => ({ ...p, deletedAt: '2026-11-23T00:00:00.000Z' }));
     if (name === 'labelRestore') fixture.state.labels = fixture.state.labels.map((l) => ({ ...l, deletedAt: '2026-11-23T00:00:00.000Z' }));
@@ -383,6 +394,7 @@ describe('buildApp routes', () => {
     });
     const catalogInputs: Record<string, unknown> = {
       taskUpdate: { title: 'Updated' }, taskComplete: {}, taskCancel: {}, taskReopen: {},
+      taskRelationCreate: { kind: 'blocks', taskId: fixture.publicId('tsk', otherTaskId) }, taskRelationDelete: {},
       labelCreate: { name: 'New' }, labelUpdate: { name: 'Updated' }, labelDelete: {},
       projectCreate: { key: 'NEW', name: 'New' }, projectUpdate: { name: 'Updated' }, projectDelete: {}, projectArchive: {}, projectUnarchive: {}, projectRestore: {}, labelRestore: {},
       taskDelete: {}, taskRestore: {}, auditRevert: {}, tasksBulk: { ops: [{ clientItemId: 'first', op: 'update', id: 'INB-1', input: { title: 'Bulk' } }] },
@@ -458,7 +470,7 @@ describe('buildApp routes', () => {
     };
     const path = name === 'tasks'
       ? `${route.path}?limit=1&cursor=${encodeCursor({ createdAt: '2026-07-15T00:00:00.000Z', id: '018f1234-5678-7000-8000-000000000001' })}`
-      : route.path.replace(':id', catalogId) + (['statuses', 'sections'].includes(name) ? '?projectId=' + projectId : '');
+      : route.path.replace(':id', catalogId).replace(':relationId', fixture.publicId('rel', relationId)) + (['statuses', 'sections'].includes(name) ? '?projectId=' + projectId : '');
     const state = structuredClone(fixture.state);
     const response = await request(buildApp(deps), path, init);
     const etag = response.headers.get('etag');
@@ -487,7 +499,8 @@ describe('buildApp routes', () => {
       await check(await request(buildApp(brokenRead), path, init), 500);
       await check(await request(buildApp(baseDeps()), path, init), 401);
       await check(await request(buildApp(deps), path, { ...init, headers: { 'content-type': 'application/json' } }), 403);
-      if (route.method !== 'GET' || ('contract' in route && 'query' in route.contract)) await check(await request(buildApp(deps), route.path + (route.method === 'GET' ? '?limit=0' : ''), {
+      if (name === 'taskRelationDelete') await check(await request(buildApp(deps), path, { ...init, body: JSON.stringify({ extra: true }) }), 400);
+      else if (route.method !== 'GET' || ('contract' in route && 'query' in route.contract)) await check(await request(buildApp(deps), route.path + (route.method === 'GET' ? '?limit=0' : ''), {
         ...init, ...(route.method === 'GET' ? {} : { body: JSON.stringify({ title: '' }) }),
       }, false), 400);
       if (name === 'tasksCreate') {
@@ -561,6 +574,7 @@ describe('buildApp routes', () => {
     deps.catalog.apply = async (plan) => { for (const row of plan.rows) if (row.kind === 'task') rows.push(row.value); return { ok: true, value: { response: plan.response, replayed: false } }; };
     const pages: PageRequest[] = [];
     deps.tasks = {
+      relations: async () => [],
       find: async () => null,
       listPageByTenant: async (tenantId, page) => {
         pages.push(page);
@@ -581,7 +595,7 @@ describe('buildApp routes', () => {
     } } });
     const listed = await app.request(API_PATHS.tasks, { headers: { [TENANT_HEADER]: 'acme' } });
     expect(listed.status).toBe(200);
-    expect(await listed.json()).toEqual({ ok: true, data: { items: rows.map(taskListItem), nextCursor: null } });
+    expect(await listed.json()).toEqual({ ok: true, data: { items: rows.map((task) => ({ ...taskListItem(task), openBlockerCount: 0, openBlockerRef: null })), nextCursor: null } });
     expect(listed.headers.get('cache-control')).toBe('no-store');
     expect(pages).toEqual([{ after: null, limit: PAGE_LIMIT_DEFAULT }]);
   });
@@ -591,6 +605,7 @@ describe('buildApp routes', () => {
     const key = { createdAt: '2026-07-15T00:00:00.000Z', id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01' };
     const pages: PageRequest[] = [];
     deps.tasks = {
+      relations: async () => [],
       find: async () => null,
       listPageByTenant: async (_tenantId, page) => {
         pages.push(page);

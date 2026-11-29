@@ -68,7 +68,7 @@ describe('epic descriptors', () => {
     expect(currentMeQuery(api).queryKey).toEqual(['me', 'current']);
     expect(epicsInvalidates()).toEqual({ queryKey: ['epics'] });
     expect(epicWriteInvalidates()).toEqual([{ queryKey: ['epics'] }, { queryKey: ['tasks', 'list'] }]);
-    expect(taskWriteInvalidates()).toEqual([{ queryKey: ['tasks', 'list'] }, { queryKey: ['epics'] }, projectCountsInvalidates()]);
+    expect(taskWriteInvalidates()).toEqual([{ queryKey: ['tasks'] }, { queryKey: ['epics'] }, projectCountsInvalidates()]);
   });
 
   it('reads every page of an epic and its linked tasks, and filters the task list by epic', async () => {
