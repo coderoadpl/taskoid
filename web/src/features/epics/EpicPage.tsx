@@ -127,12 +127,19 @@ const useTaskWrites = () => {
   };
 };
 
+type EpicField = keyof EpicFields;
+
+const EPIC_FIELDS = ['name', 'description', 'color', 'startOn', 'targetOn'] as const satisfies readonly EpicField[];
+
 const useEpicWrites = (epic: EpicItem) => {
   const queryClient = useQueryClient();
   const version = useRef(epic.version);
+  const ownWrites = useRef(new Map<number, number>());
+  const editBases = useRef(new Map<EpicField, number>());
   const tail = useRef<Promise<unknown>>(Promise.resolve());
   const queued = useRef(0);
   const [overlay, setOverlay] = useState<EpicFields>({});
+  const [failure, setFailure] = useState<unknown>(null);
 
   useEffect(() => {
     version.current = Math.max(version.current, epic.version);
@@ -142,18 +149,36 @@ const useEpicWrites = (epic: EpicItem) => {
     Promise.all(actions.epicWriteInvalidates().map((filter) => queryClient.invalidateQueries(filter))).finally(() => {
       if (queued.current === 0) setOverlay({});
     });
-  const learn = (data: { epic: EpicItem } | { result: { epic: EpicItem } }) => {
-    version.current = Math.max(version.current, 'result' in data ? data.result.epic.version : data.epic.version);
+  const learn = (data: { epic: EpicItem } | { result: { epic: EpicItem } }, variables: { version: number }) => {
+    const next = 'result' in data ? data.result.epic.version : data.epic.version;
+    ownWrites.current.set(variables.version, next);
+    version.current = Math.max(version.current, next);
   };
-  const enqueue = (step: (ifMatch: number) => Promise<unknown>) => {
+  const throughOwnWrites = (base: number) => {
+    let current = base;
+    for (let next = ownWrites.current.get(current); next !== undefined; next = ownWrites.current.get(current)) current = next;
+    return current;
+  };
+  const enqueue = (step: (ifMatch: number) => Promise<unknown>, base = version.current) => {
     queued.current += 1;
+    setFailure(null);
     tail.current = tail.current
-      .then(() => step(version.current))
-      .catch(() => undefined)
+      .then(() => step(throughOwnWrites(base)))
+      .catch((error: unknown) => {
+        if (openTasksOf(error) === null) setFailure(error);
+      })
       .finally(() => {
         queued.current -= 1;
         if (queued.current === 0) void refresh();
       });
+  };
+  const baseOf = (fields: EpicFields) => {
+    const bases = EPIC_FIELDS.filter((key) => key in fields).flatMap((key) => {
+      const base = editBases.current.get(key);
+      editBases.current.delete(key);
+      return base === undefined ? [] : [base];
+    });
+    return Math.min(version.current, ...bases);
   };
 
   const update = useMutation({ ...actions.updateEpic, onSuccess: learn });
@@ -162,12 +187,18 @@ const useEpicWrites = (epic: EpicItem) => {
 
   return {
     shown: { ...epic, ...overlay },
-    update,
-    transition,
-    deletion,
+    pending: transition.isPending || deletion.isPending,
+    failure,
+    dismissFailure: () => setFailure(null),
+    edit: (field: EpicField) => {
+      editBases.current.set(field, version.current);
+    },
+    discard: (field: EpicField) => {
+      editBases.current.delete(field);
+    },
     save: (fields: EpicFields) => {
       setOverlay((current) => ({ ...current, ...fields }));
-      enqueue((ifMatch) => update.mutateAsync({ id: epic.id, version: ifMatch, input: fields }));
+      enqueue((ifMatch) => update.mutateAsync({ id: epic.id, version: ifMatch, input: fields }), baseOf(fields));
     },
     run: (intent: EpicIntent, openTasks: 'keep' | 'detach' | undefined, options: { onSuccess: () => void; onError: (error: unknown) => void }) =>
       enqueue((ifMatch) => transition.mutateAsync(
@@ -230,6 +261,7 @@ const LinkedTasks = ({ epic }: { epic: EpicItem }) => {
   const defaultProjectId = mostCommon(roots.map((task) => task.projectId).filter((id) => projectOptions.some((project) => project.id === id)))
     ?? projectOptions.find((project) => project.isInbox)?.id
     ?? projectOptions[0]?.id;
+  const canAdd = isOpenEpic(epic.state);
   const projectId = pickedProjectId !== null && projectOptions.some((project) => project.id === pickedProjectId) ? pickedProjectId : defaultProjectId;
 
   return (
@@ -261,26 +293,23 @@ const LinkedTasks = ({ epic }: { epic: EpicItem }) => {
           </TaskList>
         </Section>
       ))}
-      {isOpenEpic(epic.state) ? (
+      {canAdd && projects.isPending ? <LoadingLine>{t('loadingProjects')}</LoadingLine> : null}
+      {canAdd && projects.isError && projects.data === undefined ? <Alert>{t(errorMessage(projects.error))}</Alert> : null}
+      {canAdd && projectId !== undefined ? (
         <InlineAdd
           actionLabel={t('addTaskToEpic')}
           inputLabel={t('newTaskTitle')}
           placeholder={t('taskName')}
           pending={writes.addTask.isPending}
-          {...(projectId === undefined ? {} : {
-            extra: (
-              <SelectField
-                label={t('taskProject')}
-                value={projectId}
-                options={projectOptions.map((project) => ({ value: project.id, label: project.name }))}
-                onChange={setPickedProjectId}
-              />
-            ),
-          })}
-          onSubmit={(title, reset) => writes.addTask.mutate(
-            { title, epicId: epic.id, ...(projectId === undefined ? {} : { projectId }) },
-            { onSuccess: reset },
-          )}
+          extra={
+            <SelectField
+              label={t('taskProject')}
+              value={projectId}
+              options={projectOptions.map((project) => ({ value: project.id, label: project.name }))}
+              onChange={setPickedProjectId}
+            />
+          }
+          onSubmit={(title, reset) => writes.addTask.mutate({ title, epicId: epic.id, projectId }, { onSuccess: reset })}
         />
       ) : null}
     </>
@@ -310,9 +339,7 @@ const EpicView = ({ epic: server }: { epic: EpicItem }) => {
       return navigate({ to: '/app/epics' });
     });
 
-  const transitionError = writes.transition.error !== null && openTasksOf(writes.transition.error) === null ? writes.transition.error : null;
-  const error = writes.update.error ?? transitionError ?? writes.deletion.error;
-  const pending = writes.transition.isPending || writes.deletion.isPending;
+  const { pending } = writes;
   const open = isOpenEpic(epic.state);
 
   return (
@@ -327,15 +354,22 @@ const EpicView = ({ epic: server }: { epic: EpicItem }) => {
         <NameInput
           value={nameDraft ?? epic.name}
           inputProps={{ 'aria-label': t('epicName'), maxLength: 120 }}
-          onChange={(event) => setNameDraft(event.target.value)}
+          onChange={(event) => {
+            if (nameDraft === null) writes.edit('name');
+            setNameDraft(event.target.value);
+          }}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.target.blur();
-            if (event.key === 'Escape') setNameDraft(null);
+            if (event.key === 'Escape') {
+              setNameDraft(null);
+              writes.discard('name');
+            }
           }}
           onBlur={() => {
             const next = nameDraft?.trim() ?? '';
             setNameDraft(null);
             if (next !== '' && next !== epic.name) writes.save({ name: next });
+            else writes.discard('name');
           }}
         />
         <StatePill state={epic.state} />
@@ -349,14 +383,28 @@ const EpicView = ({ epic: server }: { epic: EpicItem }) => {
           {t('deleteEpic')}
         </Button>
       </ActionsRow>
-      {error ? <Alert sx={{ mb: 2 }}>{t(errorMessage(error))}</Alert> : null}
+      {writes.failure === null ? null : (
+        <Alert sx={{ mb: 2 }} closeText={t('dismiss')} onClose={writes.dismissFailure}>{t(errorMessage(writes.failure))}</Alert>
+      )}
       <Grid>
         <dt>{t('epicProgress')}</dt>
         <dd><EpicProgress progress={epic.progress} color={epic.color} size="full" /></dd>
         <dt>{t('epicDates')}</dt>
         <dd>
-          <DateField label={t('epicStartOn')} value={epic.startOn} max={epic.targetOn ?? undefined} onCommit={(startOn) => writes.save({ startOn })} />
-          <DateField label={t('epicTargetOn')} value={epic.targetOn} min={epic.startOn ?? undefined} onCommit={(targetOn) => writes.save({ targetOn })} />
+          <DateField
+            label={t('epicStartOn')}
+            value={epic.startOn}
+            max={epic.targetOn ?? undefined}
+            onEditStart={() => writes.edit('startOn')}
+            onCommit={(startOn) => writes.save({ startOn })}
+          />
+          <DateField
+            label={t('epicTargetOn')}
+            value={epic.targetOn}
+            min={epic.startOn ?? undefined}
+            onEditStart={() => writes.edit('targetOn')}
+            onCommit={(targetOn) => writes.save({ targetOn })}
+          />
         </dd>
         <dt>{t('epicColor')}</dt>
         <dd><HuePicker label={t('epicColor')} value={epic.color} onChange={(color) => writes.save({ color })} /></dd>
@@ -372,10 +420,14 @@ const EpicView = ({ epic: server }: { epic: EpicItem }) => {
         value={descriptionDraft ?? epic.description}
         placeholder={t('epicDescriptionPlaceholder')}
         inputProps={{ 'aria-label': t('epicDescription') }}
-        onChange={(event) => setDescriptionDraft(event.target.value)}
+        onChange={(event) => {
+          if (descriptionDraft === null) writes.edit('description');
+          setDescriptionDraft(event.target.value);
+        }}
         onBlur={() => {
           setDescriptionDraft(null);
           if (descriptionDraft !== null && descriptionDraft !== epic.description) writes.save({ description: descriptionDraft });
+          else writes.discard('description');
         }}
       />
       <LinkedTasks epic={epic} />
@@ -384,7 +436,7 @@ const EpicView = ({ epic: server }: { epic: EpicItem }) => {
           intent={closing.intent}
           name={epic.name}
           openCount={closing.openCount}
-          pending={writes.transition.isPending}
+          pending={pending}
           onClose={() => setClosing(null)}
           onPick={(openTasks) => run(closing.intent, openTasks)}
         />
@@ -397,13 +449,11 @@ export const EpicPage = ({ epicRef }: { epicRef: string }) => {
   const { t } = useI18n();
   const epic = useQuery(actions.epic(epicRef));
   if (epic.isPending) return <Column><LoadingLine>{t('loadingEpic')}</LoadingLine></Column>;
-  if (epic.isError) {
-    const missing = epic.error instanceof ApiError && epic.error.code === 'not_found';
-    return (
-      <Column>
-        {missing ? <EmptyState icon={Trash2}>{t('epicName404')}</EmptyState> : <Alert>{t(errorMessage(epic.error))}</Alert>}
-      </Column>
-    );
-  }
-  return <EpicView key={epic.data.id} epic={epic.data} />;
+  const missing = epic.error instanceof ApiError && epic.error.code === 'not_found';
+  if (epic.data !== undefined && !missing) return <EpicView key={epic.data.id} epic={epic.data} />;
+  return (
+    <Column>
+      {missing ? <EmptyState icon={Trash2}>{t('epicName404')}</EmptyState> : <Alert>{t(errorMessage(epic.error))}</Alert>}
+    </Column>
+  );
 };

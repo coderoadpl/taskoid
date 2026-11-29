@@ -2,14 +2,15 @@ import { epicToWire } from '@taskoid/contract';
 import { epicProgress, type Epic, type EpicProgress } from '@taskoid/domain';
 import { epicFixture } from '@taskoid/domain/epic-fixture.js';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useParams } from '@tanstack/react-router';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { http, HttpResponse } from 'msw';
+import { delay, http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { projectListItemToWire, taskListItem, toProblem } from '@taskoid/contract';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 
+import { actions } from '../../api.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
 import { epicsSelectors, send } from './index.web.js';
@@ -32,12 +33,12 @@ const renderEpic = async (ref = 'E-1') => {
     history: createMemoryHistory({ initialEntries: [`/app/epics/${ref}`] }),
   });
   await router.load();
-  renderWithProviders(<RouterProvider router={router} />);
-  return router;
+  const { queryClient } = renderWithProviders(<RouterProvider router={router} />);
+  return { router, queryClient };
 };
 
 const ok = (data: unknown, init?: ResponseInit) => HttpResponse.json({ ok: true, data }, init);
-const STATUS = { conflict: 409, not_found: 404, precondition_failed: 412 } as const;
+const STATUS = { validation: 400, conflict: 409, not_found: 404, precondition_failed: 412 } as const;
 const problem = (code: keyof typeof STATUS, details?: Record<string, unknown>) =>
   HttpResponse.json(
     toProblem({ code, message: code, ...(details === undefined ? {} : { details }) }, { instance: '/api/test', requestId: 'test-request' }),
@@ -128,7 +129,7 @@ describe('EpicPage', () => {
       }),
       http.delete('/api/v1/epics/:id', () => ok({ epic: epicWire(1, { version }), tasks: [] })),
     );
-    const router = await renderEpic();
+    const { router } = await renderEpic();
 
     const name = await screen.findByLabelText('Epic name');
     await userEvent.clear(name);
@@ -204,6 +205,115 @@ describe('EpicPage', () => {
     await waitFor(() => expect(screen.getByRole('radio', { name: 'Rose' })).not.toBeChecked());
     expect(alert).toBeInTheDocument();
     expect(screen.getByRole('alert')).toBe(alert);
+  });
+
+  it('sends a draft with the version it was started from, so an outside edit refetched meanwhile surfaces as a conflict', async () => {
+    const patches: unknown[] = [];
+    let reads = 0;
+    let version = 1;
+    let description = '';
+    server.use(
+      http.get('/api/v1/epics/:id', () => {
+        reads += 1;
+        return ok(epicWire(1, { name: 'Shared', description, version }));
+      }),
+      http.get('/api/v1/tasks', () => ok({ items: [], nextCursor: null })),
+      http.patch('/api/v1/epics/:id', async ({ request }) => {
+        patches.push([request.headers.get('If-Match'), await request.json()]);
+        return problem('precondition_failed');
+      }),
+    );
+    const { queryClient } = await renderEpic();
+
+    const field = await screen.findByLabelText('Description');
+    await userEvent.type(field, 'Mine');
+    version = 2;
+    description = 'Theirs';
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() => expect(reads).toBe(2));
+    expect(field).toHaveValue('Mine');
+    fireEvent.blur(field);
+
+    await waitFor(() => expect(patches).toEqual([['"1"', { description: 'Mine' }]]));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+  });
+
+  it('keeps an earlier save failure on screen when a queued save after it succeeds', async () => {
+    const patches: unknown[] = [];
+    let version = 1;
+    let releaseDate: () => void = () => undefined;
+    const dateHeld = new Promise<void>((resolve) => {
+      releaseDate = resolve;
+    });
+    server.use(
+      http.get('/api/v1/epics/:id', () => ok(epicWire(1, { name: 'Dated', startOn: '2026-12-10', version }))),
+      http.get('/api/v1/tasks', () => ok({ items: [], nextCursor: null })),
+      http.patch('/api/v1/epics/:id', async ({ request }) => {
+        const body = await request.json();
+        patches.push(body);
+        if (patches.length === 1) {
+          await dateHeld;
+          return problem('validation');
+        }
+        version += 1;
+        return ok({ epic: epicWire(1, { name: 'Renamed', startOn: '2026-12-10', version }), tasks: [] });
+      }),
+    );
+    await renderEpic();
+
+    const target = await screen.findByLabelText('Target');
+    fireEvent.change(target, { target: { value: '2026-12-01' } });
+    fireEvent.blur(target);
+    const nameInput = screen.getByLabelText('Epic name');
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, 'Renamed{Enter}');
+    releaseDate();
+
+    await waitFor(() => expect(patches).toEqual([{ targetOn: '2026-12-01' }, { name: 'Renamed' }]));
+    await waitFor(() => expect(version).toBe(2));
+    await waitFor(() => expect(screen.getByLabelText('Target')).toHaveValue(''));
+    expect(screen.getByRole('alert')).toHaveTextContent('That request was invalid');
+    await userEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('keeps the editor and its draft when a background refetch of the epic fails', async () => {
+    let failing = false;
+    server.use(
+      http.get('/api/v1/epics/:id', () => (failing ? problem('conflict') : ok(epicWire(1, { name: 'Steady' })))),
+      http.get('/api/v1/tasks', () => ok({ items: [], nextCursor: null })),
+    );
+    const { queryClient } = await renderEpic();
+
+    const field = await screen.findByLabelText('Description');
+    await userEvent.type(field, 'Half typed');
+    failing = true;
+    await act(() => queryClient.invalidateQueries());
+
+    await waitFor(() => expect(queryClient.getQueryCache().findAll({ predicate: (query) => query.state.status === 'error' })).not.toHaveLength(0));
+    expect(screen.getByLabelText('Description')).toHaveValue('Half typed');
+    expect(screen.getByLabelText('Epic name')).toHaveValue('Steady');
+  });
+
+  it('offers no add-task form until the projects are known, and shows why when they cannot load', async () => {
+    let fail = false;
+    server.use(
+      http.get('/api/v1/epics/:id', () => ok(epicWire(1, { name: 'Launch', state: 'active' }))),
+      http.get('/api/v1/tasks', () => ok({ items: [], nextCursor: null })),
+      http.get('/api/v1/projects', async () => {
+        if (fail) return problem('conflict');
+        await delay('infinite');
+        return ok({ items: [project], nextCursor: null });
+      }),
+    );
+    const { queryClient } = await renderEpic();
+
+    expect(await screen.findByText('Loading projects…')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add task to this epic' })).not.toBeInTheDocument();
+    fail = true;
+    await act(() => queryClient.resetQueries({ queryKey: actions.projects.queryKey }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add task to this epic' })).not.toBeInTheDocument();
   });
 
   it('saves a typed date once on blur, not on every keystroke', async () => {
