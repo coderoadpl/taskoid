@@ -84,7 +84,7 @@ export const EpicProgress = ({ progress, color, size = 'compact' }: EpicProgress
       <span>
         <Strong>{f.epicProgressCount(progress.completed, scope)}</Strong>
         {percent === null ? null : ` · ${f.percent(percent)}`}
-        {size === 'full' && progress.points !== null ? ` · ${f.epicPoints(progress.points.completed, progress.points.total)}` : null}
+        {progress.points !== null ? ` · ${f.epicPoints(progress.points.completed, progress.points.total)}` : null}
         {size === 'full' && progress.cancelled > 0 ? ` · ${f.cancelledCount(progress.cancelled)}` : null}
       </span>
     </Root>

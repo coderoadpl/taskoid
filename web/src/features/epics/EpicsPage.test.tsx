@@ -58,6 +58,18 @@ describe('EpicsPage', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/app/epics/E-3'));
   });
 
+  it('shows completed over total points on an index row when the epic is estimated', async () => {
+    server.use(http.get('/api/v1/epics', () => page([
+      epicWire(1, { state: 'active', name: 'Estimated epic' }, {
+        total: 3, notStarted: 1, started: 0, completed: 2, cancelled: 0, percent: 67, points: { total: 8, completed: 5, unestimated: 0 },
+      }),
+    ])));
+    await renderEpics();
+
+    const bar = await screen.findByRole('progressbar', { name: 'Progress: 2 of 3 tasks done' });
+    expect(bar.parentElement).toHaveTextContent('5 / 8 pts');
+  });
+
   it('shows the empty state and creates an epic with its color and dates', async () => {
     const bodies: unknown[] = [];
     let created = false;

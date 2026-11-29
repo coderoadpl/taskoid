@@ -20,10 +20,11 @@ describe('EpicProgress', () => {
     expect(bar).toHaveAttribute('aria-valuenow', '50');
     expect(bar).toHaveAttribute('aria-valuetext', '50% — 2 of 4 tasks done');
     expect(screen.getByText('2 / 4')).toBeInTheDocument();
-    expect(screen.queryByText(/pts/)).not.toBeInTheDocument();
+    expect(screen.getByText(/3 \/ 8 pts/)).toBeInTheDocument();
+    expect(screen.queryByText(/cancelled/)).not.toBeInTheDocument();
   });
 
-  it('adds points and the cancelled count in the full size, and no value without a scope', () => {
+  it('adds the cancelled count in the full size, and no value without a scope', () => {
     const { rerender } = render(<EpicProgress progress={progress} color="green" size="full" />);
     expect(screen.getByText(/3 \/ 8 pts/)).toBeInTheDocument();
     expect(screen.getByText(/1 cancelled/)).toBeInTheDocument();
