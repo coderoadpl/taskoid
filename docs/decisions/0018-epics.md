@@ -238,7 +238,8 @@ date 12 December, and lists what is still open per project.
 ## Amendments (m2-03a, 2026-11-29)
 
 The backend and CLI half of US-092 settled three edge cases the design review
-left open and fixed a few choices the text above did not make precise.
+left open (A–C), one the review of this half found (D), and fixed a few choices
+the text above did not make precise.
 
 - **A. Cascade events are marked at write time (decision 10).** A write cannot
   tell cascade-only events apart after the fact: a bulk write folds every op on
