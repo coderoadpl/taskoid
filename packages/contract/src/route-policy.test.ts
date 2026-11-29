@@ -33,6 +33,7 @@ const LEGACY_ROUTES: readonly string[] = Object.freeze([
 
 const NON_COLLECTION_V1_PATHS: readonly string[] = ['/api/v1/openapi.json', '/api/v1/audit', '/api/v1/me', '/api/v1/workspaces/current', '/api/v1/trash'];
 const NON_COLLECTION_V1_INTENTS: readonly string[] = ['POST /api/v1/audit/:id/revert'];
+const NESTED_V1_ITEM_ROUTES: readonly string[] = ['DELETE /api/v1/tasks/:id/relations/:relationId'];
 
 const METHODS = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'];
 const intents: readonly string[] = API_ITEM_INTENTS;
@@ -43,7 +44,7 @@ const violations = (name: string, method: string, path: string): string[] => {
   if (path === '/api/v1/workspaces/current' && method === 'PATCH') return [];
   if (LEGACY_ROUTES.includes(`${name} ${method} ${path}`)) return [];
   if (NON_COLLECTION_V1_INTENTS.includes(`${method} ${path}`)) return [];
-  if (method === 'DELETE' && path === '/api/v1/tasks/:id/relations/:relationId') return [];
+  if (NESTED_V1_ITEM_ROUTES.includes(`${method} ${path}`)) return [];
   const errors: string[] = [];
   if (!METHODS.includes(method)) errors.push('method');
   const collectionIntent = COLLECTION_INTENT_PATH.exec(path);
@@ -116,6 +117,17 @@ describe('ADR-0009 registry-wide route policy', () => {
     }
     expect(violations('intent', 'POST', '/api/v1/tasks/self-issue')).toContain('path');
     expect(new Set(API_ITEM_INTENTS).size).toBe(API_ITEM_INTENTS.length);
+  });
+
+  it('allows a nested id only for the task relation DELETE exception', () => {
+    const path = '/api/v1/tasks/:id/relations/:relationId';
+    expect(violations('relation', 'DELETE', path)).toEqual([]);
+    for (const method of METHODS.filter((verb) => verb !== 'DELETE')) {
+      expect(violations('relation', method, path)).toContain('path');
+    }
+    for (const unrelated of ['/api/v1/projects/:id/relations/:relationId', '/api/v1/tasks/:id/labels/:labelId', path + '/restore']) {
+      expect(violations('invalid', 'DELETE', unrelated)).toContain('path');
+    }
   });
 
   it('rejects singular resources, noncanonical shapes, unsupported methods and open-ended intents', () => {
