@@ -1,0 +1,81 @@
+{
+  "argv": [
+    "--json",
+    "epic",
+    "cancel",
+    "E-1",
+    "--open-tasks",
+    "detach"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "epic": {
+        "name": "Launch hosted beta",
+        "description": "Server, pricing page and backups",
+        "ownerActorId": null,
+        "startOn": null,
+        "targetOn": "2026-12-12",
+        "color": "gray",
+        "id": "<epc#1>",
+        "workspaceId": "<wsp#1>",
+        "ref": "E-1",
+        "state": "cancelled",
+        "rank": "V0V",
+        "startedAt": "<timestamp>",
+        "completedAt": null,
+        "cancelledAt": "<timestamp>",
+        "createdByActorId": "<act#1>",
+        "updatedByActorId": "<act#1>",
+        "createdAt": "<timestamp>",
+        "updatedAt": "<timestamp>",
+        "version": 6,
+        "progress": {
+          "total": 0,
+          "notStarted": 0,
+          "started": 0,
+          "completed": 0,
+          "cancelled": 0,
+          "percent": null,
+          "points": null
+        }
+      },
+      "tasks": [
+        {
+          "title": "Pricing page",
+          "parentId": null,
+          "epicId": null,
+          "projectId": "<prj#2>",
+          "statusId": "<sts#8>",
+          "sectionId": null,
+          "priority": 4,
+          "labelIds": [],
+          "due": null,
+          "deadline": null,
+          "start": null,
+          "durationMinutes": null,
+          "estimate": null,
+          "blocked": false,
+          "blockedReason": null,
+          "assigneeActorId": null,
+          "externalRefs": [],
+          "id": "<tsk#6>",
+          "tenantId": "tenant-acme",
+          "workspaceId": "<wsp#1>",
+          "ref": "WEB-5",
+          "statusCategory": "unstarted",
+          "rank": "V4V",
+          "createdBy": "<auth-id#1>",
+          "createdByActorId": "<act#1>",
+          "updatedByActorId": "<act#1>",
+          "createdAt": "<timestamp>",
+          "updatedAt": "<timestamp>",
+          "completedAt": null,
+          "cancelledAt": null,
+          "version": 2
+        }
+      ]
+    }
+  }
+}

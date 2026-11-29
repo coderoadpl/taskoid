@@ -35,7 +35,8 @@
               "after": "Europe/Warsaw"
             }
           ],
-          "revertedEventId": null
+          "revertedEventId": null,
+          "causeEventId": null
         },
         {
           "id": "<aud#2>",
@@ -131,7 +132,8 @@
               "after": null
             }
           ],
-          "revertedEventId": null
+          "revertedEventId": null,
+          "causeEventId": null
         },
         {
           "id": "<aud#3>",
@@ -212,7 +214,8 @@
               "after": "<timestamp>"
             }
           ],
-          "revertedEventId": null
+          "revertedEventId": null,
+          "causeEventId": null
         }
       ],
       "nextCursor": "<cursor>"

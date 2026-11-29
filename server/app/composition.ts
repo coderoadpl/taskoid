@@ -11,6 +11,7 @@ import { createPostgresJobQueue } from '#adapters/jobs/queue.js';
 import { runJobWorker } from '#adapters/jobs/worker.js';
 import { runJob, scheduleMaintenance, type JobsPort, type MaintenancePort, type TrashRepository } from '#core/index.js';
 import { createTaskRepository } from '#adapters/db/tasks-repository.js';
+import { createEpicRepository } from '#adapters/db/epics-repository.js';
 import { createCardRepository } from '#adapters/db/cards-repository.js';
 import { createMemberRepository } from '#adapters/db/members-repository.js';
 import { createStaffRepository, createUserDirectory } from '#adapters/db/staff-repository.js';
@@ -45,6 +46,7 @@ import type {
   TenantRepository,
   TodoRepository,
   TaskRepository,
+  EpicRepository,
   UserDirectory,
 } from '#core/index.js';
 
@@ -58,6 +60,7 @@ export interface AppDeps {
   authPort: AuthPort;
   todos: TodoRepository;
   tasks: TaskRepository;
+  epics: EpicRepository;
   audit: AuditRepository;
   trash: TrashRepository;
   maintenance: MaintenancePort;
@@ -236,6 +239,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort } =
     authPort: createAuthPort(auth, ensureWorkspace),
     todos: createTodoRepository(db),
     tasks: createTaskRepository(db),
+    epics: createEpicRepository(db),
     audit: createAuditRepository(db),
     cards: createCardRepository(db),
     members: createMemberRepository(db),

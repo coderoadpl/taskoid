@@ -222,7 +222,7 @@ describe('US-019 trash', () => {
     const auditBefore = (await events()).length;
     const version = async () => z.object({ v: z.number() }).parse((await pool.query('SELECT catalog_version AS v FROM tenants WHERE id=$1', [tenantId])).rows[0]).v;
     const revision = await version();
-    expect(await purge()).toEqual({ tasks: 1, projects: 1, labels: 1 });
+    expect(await purge()).toEqual({ tasks: 1, projects: 1, labels: 1, epics: 0 });
     expect(await version()).toBe(revision + 1);
     expect((await pool.query('SELECT count(*)::int AS count FROM task_external_refs WHERE tenant_id=$1', [tenantId])).rows).toEqual([{ count: 0 }]);
     expect((await pool.query('SELECT count(*)::int AS count FROM statuses WHERE project_id=$1', [decodePublicId('prj', project.id)])).rows).toEqual([{ count: 0 }]);
@@ -238,9 +238,9 @@ describe('US-019 trash', () => {
     expect((await request(at(API_ROUTES.taskDelete, child.id), 'DELETE', {})).status).toBe(200);
     expect((await request(at(API_ROUTES.taskDelete, parent.id), 'DELETE', {})).status).toBe(200);
     await pool.query("UPDATE tasks SET deleted_at = now() - interval '40 days' WHERE id = $1", [decodePublicId('tsk', parent.id)]);
-    expect(await purge()).toEqual({ tasks: 0, projects: 0, labels: 0 });
+    expect(await purge()).toEqual({ tasks: 0, projects: 0, labels: 0, epics: 0 });
     await pool.query("UPDATE tasks SET deleted_at = now() - interval '35 days' WHERE id = $1", [decodePublicId('tsk', child.id)]);
-    expect(await purge()).toEqual({ tasks: 2, projects: 0, labels: 0 });
+    expect(await purge()).toEqual({ tasks: 2, projects: 0, labels: 0, epics: 0 });
   });
 });
 

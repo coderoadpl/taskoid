@@ -12,7 +12,7 @@ const externalRefSchema = z.object({ source: catalogTextSchema.min(1).max(100), 
 export const newTaskSchema = z.object({
   title: catalogTextSchema.trim().min(1).max(500),
   description: catalogTextSchema.refine((s) => new TextEncoder().encode(s).length <= 32768, 'Description exceeds 32 KiB').default(''),
-  parentId: z.uuid().nullable().default(null),
+  parentId: z.uuid().nullable().default(null), epicId: z.uuid().nullable().default(null),
   projectId: z.uuid().optional(), statusId: z.uuid().optional(), sectionId: z.uuid().nullable().default(null),
   priority: z.number().int().min(1).max(4).default(4), labelIds: z.array(z.uuid()).max(100).refine((ids) => new Set(ids).size === ids.length, 'Duplicate labels').default([]),
   due: dateSpecSchema.nullable().default(null), deadline: dateSpecSchema.nullable().default(null), start: dateSpecSchema.nullable().default(null),
@@ -29,7 +29,7 @@ export const taskSchema = newTaskSchema.omit({ allowTerminal: true }).extend({
   createdBy: z.string(), createdByActorId: z.uuid(), updatedByActorId: z.uuid(),
   createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(), deletedAt: z.iso.datetime().nullable(),
   completedAt: z.iso.datetime().nullable(), cancelledAt: z.iso.datetime().nullable(), version: z.number().int().positive(),
-  deletionId: z.uuid().nullable().default(null),
+  deletionId: z.uuid().nullable().default(null), epicLinkSeq: z.string().regex(/^[1-9][0-9]*$/).nullable().default(null),
 }).strip();
 export type Task = z.infer<typeof taskSchema>;
 export type NewTask = z.input<typeof newTaskSchema>;

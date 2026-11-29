@@ -1,0 +1,50 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "update",
+    "{{epicTask2}}",
+    "--epic",
+    "E-2"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "task": {
+        "title": "Nightly backups",
+        "description": "",
+        "parentId": null,
+        "epicId": "<epc#2>",
+        "projectId": "<prj#1>",
+        "statusId": "<sts#15>",
+        "sectionId": null,
+        "priority": 4,
+        "labelIds": [],
+        "due": null,
+        "deadline": null,
+        "start": null,
+        "durationMinutes": null,
+        "estimate": null,
+        "blocked": false,
+        "blockedReason": null,
+        "assigneeActorId": null,
+        "externalRefs": [],
+        "id": "<tsk#7>",
+        "tenantId": "tenant-acme",
+        "workspaceId": "<wsp#1>",
+        "ref": "INB-1",
+        "statusCategory": "unstarted",
+        "rank": "V0V",
+        "createdBy": "<auth-id#1>",
+        "createdByActorId": "<act#1>",
+        "updatedByActorId": "<act#1>",
+        "createdAt": "<timestamp>",
+        "updatedAt": "<timestamp>",
+        "completedAt": null,
+        "cancelledAt": null,
+        "version": 2
+      }
+    }
+  }
+}

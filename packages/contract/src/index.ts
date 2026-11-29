@@ -8,6 +8,8 @@ export * from './http-status.js';
 export * from './routes.js';
 export * from './task.js';
 export * from './label.js';
+export * from './epic-id.js';
+export * from './epic.js';
 export * from './write.js';
 export * from './workspace.js';
 export * from './project.js';

@@ -2,7 +2,7 @@ import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { taskCatalogFixture } from '#core/testing/task-catalog.js';
 import { taskListItem } from '@taskoid/contract';
 import { catalogFixture } from '#core/testing/project-catalog.js';
-import { writeLabel, writeProject, writeSection } from '#core/index.js';
+import { writeEpic, writeLabel, writeProject, writeSection } from '#core/index.js';
 import { writeRequest, serializeTestWrite } from '#core/testing/write.js';
 import { baseDeps } from './testing.js';
 import { readFileSync } from 'node:fs';
@@ -356,6 +356,11 @@ describe('buildApp routes', () => {
     if (name === 'tasksCreate') fixture.state.projects = fixture.state.projects.map((p) => ({ ...p, isInbox: true }));
     await writeLabel(fixture.ctx, 'create', null, { name: 'Base' }, fixture.deps, writeRequest, serializeTestWrite);
     const labelId = fixture.publicId('lbl', fixture.state.labels[0]?.id);
+    await writeEpic(fixture.ctx, 'create', null, { name: 'Base' }, { ...fixture.deps, epics: deps.epics }, writeRequest, serializeTestWrite);
+    const epicId = fixture.publicId('epc', fixture.state.epics[0]?.id);
+    if (name === 'epicRestore') fixture.state.epics = fixture.state.epics.map((e) => ({ ...e, deletedAt: '2026-11-23T00:00:00.000Z' }));
+    if (name === 'epicReopen') fixture.state.epics = fixture.state.epics.map((e) => ({ ...e, state: 'completed', completedAt: '2026-11-23T00:00:00.000Z' }));
+    deps.epics = { list: async () => fixture.state.epics.filter((e) => e.deletedAt === null), find: async () => fixture.state.epics[0] ?? null, progress: async () => [] };
     deps.catalog = fixture.deps.catalog;
     deps.ids = fixture.deps.ids;
     if (['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore', 'tasksBulk', 'auditRevert'].includes(name)) {
@@ -383,12 +388,13 @@ describe('buildApp routes', () => {
       taskDelete: {}, taskRestore: {}, auditRevert: {}, tasksBulk: { ops: [{ clientItemId: 'first', op: 'update', id: 'INB-1', input: { title: 'Bulk' } }] },
       statusCreate: { projectId, name: 'New', category: 'started' }, statusUpdate: { name: 'Updated' }, statusDelete: {},
       sectionCreate: { projectId, name: 'New' }, sectionUpdate: { name: 'Updated' }, sectionDelete: {}, sectionArchive: {},
+      epicCreate: { name: 'New' }, epicUpdate: { name: 'Updated' }, epicDelete: {}, epicStart: {}, epicComplete: {}, epicCancel: {}, epicReopen: {}, epicRestore: {},
     };
-    const catalogId = name === 'auditRevert' ? encodePublicId('aud', auditEventId) ?? '' : name.startsWith('task') ? 'INB-1' : name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
+    const catalogId = name === 'auditRevert' ? encodePublicId('aud', auditEventId) ?? '' : name.startsWith('task') ? 'INB-1' : name.startsWith('label') ? labelId : name.startsWith('epic') ? epicId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
     const operation = openApiDocument.paths[route.path.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, '{$1}')]?.[route.method.toLowerCase()];
     expect(operation?.operationId).toBe(name);
     const singleResource = ['taskGet', 'tasksCreate', 'taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore'].includes(name)
-      || /^(label|project|status|section)(Get|Create|Update|Delete|Archive|Unarchive|Restore)$/.test(name);
+      || /^(label|project|status|section|epic)(Get|Create|Update|Delete|Archive|Unarchive|Restore|Start|Complete|Cancel|Reopen)$/.test(name);
     const check = async (response: Response, status: number, preview = false) => {
       expect(response.status).toBe(status);
       const mediaType = response.headers.get('content-type')?.split(';')[0] ?? '';
@@ -415,8 +421,8 @@ describe('buildApp routes', () => {
       expect(validate({ unexpected: true })).toBe(false);
       if (name !== 'openapi' || status >= 400) expect(response.headers.get('cache-control')).toBe('no-store');
       if (status === 200 && singleResource && !preview) {
-        const version = z.union([z.object({ version: z.number() }), z.object({ task: z.object({ version: z.number() }) })]).parse(object['data']);
-        expect(response.headers.get('etag')).toBe('"' + ('version' in version ? version.version : version.task.version) + '"');
+        const version = z.union([z.object({ version: z.number() }), z.object({ task: z.object({ version: z.number() }) }), z.object({ epic: z.object({ version: z.number() }) })]).parse(object['data']);
+        expect(response.headers.get('etag')).toBe('"' + ('version' in version ? version.version : 'task' in version ? version.task.version : version.epic.version) + '"');
         expect(operation?.responses['200']?.headers).toHaveProperty('ETag');
         expect(operation?.responses['200']?.headers).toHaveProperty('Cache-Control');
       }

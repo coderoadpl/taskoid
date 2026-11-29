@@ -1,0 +1,144 @@
+{
+  "argv": [
+    "--json",
+    "--dry-run",
+    "epic",
+    "complete",
+    "E-1",
+    "--open-tasks",
+    "detach"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "dryRun": true,
+      "result": {
+        "epic": {
+          "name": "Launch hosted beta",
+          "description": "Server, pricing page and backups",
+          "ownerActorId": null,
+          "startOn": null,
+          "targetOn": "2026-12-12",
+          "color": "gray",
+          "id": "<epc#1>",
+          "workspaceId": "<wsp#1>",
+          "ref": "E-1",
+          "state": "completed",
+          "rank": "V0V",
+          "startedAt": "<timestamp>",
+          "completedAt": "<timestamp>",
+          "cancelledAt": null,
+          "createdByActorId": "<act#1>",
+          "updatedByActorId": "<act#1>",
+          "createdAt": "<timestamp>",
+          "updatedAt": "<timestamp>",
+          "version": 4,
+          "progress": {
+            "total": 0,
+            "notStarted": 0,
+            "started": 0,
+            "completed": 0,
+            "cancelled": 0,
+            "percent": null,
+            "points": null
+          }
+        },
+        "tasks": [
+          {
+            "title": "Pricing page",
+            "parentId": null,
+            "epicId": null,
+            "projectId": "<prj#2>",
+            "statusId": "<sts#8>",
+            "sectionId": null,
+            "priority": 4,
+            "labelIds": [],
+            "due": null,
+            "deadline": null,
+            "start": null,
+            "durationMinutes": null,
+            "estimate": null,
+            "blocked": false,
+            "blockedReason": null,
+            "assigneeActorId": null,
+            "externalRefs": [],
+            "id": "<tsk#6>",
+            "tenantId": "tenant-acme",
+            "workspaceId": "<wsp#1>",
+            "ref": "WEB-5",
+            "statusCategory": "unstarted",
+            "rank": "V4V",
+            "createdBy": "<auth-id#1>",
+            "createdByActorId": "<act#1>",
+            "updatedByActorId": "<act#1>",
+            "createdAt": "<timestamp>",
+            "updatedAt": "<timestamp>",
+            "completedAt": null,
+            "cancelledAt": null,
+            "version": 2
+          }
+        ]
+      },
+      "changes": [
+        {
+          "field": "state",
+          "before": "active",
+          "after": "completed",
+          "entity": "epic",
+          "id": "<epc#1>"
+        },
+        {
+          "field": "completedAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "epic",
+          "id": "<epc#1>"
+        },
+        {
+          "field": "updatedAt",
+          "before": "<timestamp>",
+          "after": "<timestamp>",
+          "entity": "epic",
+          "id": "<epc#1>"
+        },
+        {
+          "field": "version",
+          "before": 3,
+          "after": 4,
+          "entity": "epic",
+          "id": "<epc#1>"
+        },
+        {
+          "field": "detachGroupId",
+          "before": null,
+          "after": "<uuid#3>",
+          "entity": "epic",
+          "id": "<epc#1>"
+        },
+        {
+          "field": "updatedAt",
+          "before": "<timestamp>",
+          "after": "<timestamp>",
+          "entity": "task",
+          "id": "<tsk#6>"
+        },
+        {
+          "field": "version",
+          "before": 1,
+          "after": 2,
+          "entity": "task",
+          "id": "<tsk#6>"
+        },
+        {
+          "field": "epicId",
+          "before": "<epc#1>",
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#6>"
+        }
+      ],
+      "warnings": []
+    }
+  }
+}

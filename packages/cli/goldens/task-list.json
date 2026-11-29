@@ -14,6 +14,7 @@
         {
           "title": "Write homepage copy",
           "parentId": null,
+          "epicId": null,
           "projectId": "<prj#2>",
           "statusId": "<sts#8>",
           "sectionId": null,
@@ -51,6 +52,7 @@
         {
           "title": "Draft the hero section",
           "parentId": "<tsk#1>",
+          "epicId": null,
           "projectId": "<prj#2>",
           "statusId": "<sts#8>",
           "sectionId": null,

@@ -1,4 +1,5 @@
 import {
+  allowsProject,
   decide,
   err,
   forbidden,
@@ -37,4 +38,11 @@ export const authorizeTenant = (ctx: Ctx, capability: Capability): Result<string
   return ctx.identity.tenantId === null
     ? err(workspaceNotFound('Select a tenant'))
     : ok(ctx.identity.tenantId);
+};
+
+const TASK_SCOPES: Partial<Record<Capability, string>> = { 'task:read': 'tasks:read', 'task:update': 'tasks:update' };
+export const mayOnProject = (ctx: Ctx, capability: Capability, projectId: string): boolean => {
+  const scope = TASK_SCOPES[capability];
+  const scoped = ctx.identity.scopes === undefined || scope === undefined || ctx.identity.scopes.includes(scope);
+  return scoped && authorize(ctx, capability) === null && allowsProject(ctx.identity.projectAccess, projectId);
 };

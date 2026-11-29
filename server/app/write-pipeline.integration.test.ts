@@ -69,7 +69,7 @@ afterAll(async () => {
 describe('v1 shared write pipeline with real Postgres', () => {
   it.each(Object.entries(API_ROUTES).filter(([, route]) => route.path.startsWith('/api/v1/') && route.method !== 'GET'))(
     'registry write %s replays three times byte-for-byte without repeating its resource delta or audit', async (name, route) => {
-      let projectId = '', statusId = '', sectionId = '', labelId = '', taskId = '', eventId = '';
+      let projectId = '', statusId = '', sectionId = '', labelId = '', taskId = '', eventId = '', epicId = '';
       let taskVersion = 1;
       if (['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore', 'auditRevert'].includes(name)) {
         const created = await app.request(API_ROUTES.tasksCreate.path, { method: 'POST', headers, body: JSON.stringify({ title: 'Base task' }) });
@@ -96,6 +96,12 @@ describe('v1 shared write pipeline with real Postgres', () => {
         const created = await app.request(API_ROUTES.labelCreate.path, { method: 'POST', headers, body: JSON.stringify({ name: 'Base' }) });
         labelId = z.object({ data: z.object({ id: z.string() }) }).parse(await created.json()).data.id;
         if (name === 'labelRestore') expect((await app.request(API_ROUTES.labelDelete.path.replace(':id', labelId), { method: 'DELETE', headers, body: '{}' })).status).toBe(200);
+      }
+      if (name.startsWith('epic') && name !== 'epicCreate') {
+        const created = await app.request(API_ROUTES.epicCreate.path, { method: 'POST', headers, body: JSON.stringify({ name: 'Base' }) });
+        epicId = z.object({ data: z.object({ epic: z.object({ id: z.string() }) }) }).parse(await created.json()).data.epic.id;
+        if (name === 'epicRestore') expect((await app.request(API_ROUTES.epicDelete.path.replace(':id', epicId), { method: 'DELETE', headers, body: '{}' })).status).toBe(200);
+        if (name === 'epicReopen') expect((await app.request(API_ROUTES.epicComplete.path.replace(':id', epicId), { method: 'POST', headers, body: '{}' })).status).toBe(200);
       }
       if (/^(project|status|section)/.test(name)) {
         const created = await app.request(API_ROUTES.projectCreate.path, { method: 'POST', headers, body: JSON.stringify({ key: 'BASE', name: 'Base' }) });
@@ -135,11 +141,19 @@ describe('v1 shared write pipeline with real Postgres', () => {
         projectRestore: { input: {}, action: 'project.restore', table: 'projects', added: 0 },
         labelRestore: { input: {}, action: 'label.restore', table: 'labels', added: 0 },
         workspaceUpdate: { input: { locale: 'pl' }, action: 'workspace.update', table: 'tenants', added: 0 },
+        epicCreate: { input: { name: 'New' }, action: 'epic.create', table: 'epics', added: 1 },
+        epicUpdate: { input: { name: 'Renamed' }, action: 'epic.update', table: 'epics', added: 0 },
+        epicDelete: { input: {}, action: 'epic.delete', table: 'epics', added: 0 },
+        epicStart: { input: {}, action: 'epic.started', table: 'epics', added: 0 },
+        epicComplete: { input: {}, action: 'epic.completed', table: 'epics', added: 0 },
+        epicCancel: { input: {}, action: 'epic.cancelled', table: 'epics', added: 0 },
+        epicReopen: { input: {}, action: 'epic.reopened', table: 'epics', added: 0 },
+        epicRestore: { input: {}, action: 'epic.restore', table: 'epics', added: 0 },
       };
       const fixture = fixtures[name];
       if (!fixture) throw new Error('Add a registry write fixture for ' + name);
       const key = randomUUID();
-      const send = (suffix = '') => app.request(route.path.replace(':id', eventId || taskId || (name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId)) + suffix, { method: route.method, headers: { ...headers, ...(taskId ? { 'If-Match': `"${taskVersion}"` } : {}), 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(fixture.input) });
+      const send = (suffix = '') => app.request(route.path.replace(':id', eventId || taskId || epicId || (name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId)) + suffix, { method: route.method, headers: { ...headers, ...(taskId ? { 'If-Match': `"${taskVersion}"` } : {}), 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(fixture.input) });
       const before = await counts(fixture.table);
       const preview = await send('?dryRun=true');
       expect(preview.status).toBe(200);

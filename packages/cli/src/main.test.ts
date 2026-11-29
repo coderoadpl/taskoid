@@ -66,6 +66,16 @@ type DomainCheck = {
 
 type Workspace = { id: string; name: string; locale: string };
 interface FakeApi {
+  listEpics: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  getEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  createEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  updateEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  deleteEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  startEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  completeEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  cancelEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  reopenEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  restoreEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   updateTask: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   completeTask: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   cancelTask: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
@@ -157,6 +167,8 @@ const h = vi.hoisted(
     authBaseUrl: null,
     onToken: null,
     api: {
+      listEpics: vi.fn(), getEpic: vi.fn(), createEpic: vi.fn(), updateEpic: vi.fn(), deleteEpic: vi.fn(),
+      startEpic: vi.fn(), completeEpic: vi.fn(), cancelEpic: vi.fn(), reopenEpic: vi.fn(), restoreEpic: vi.fn(),
       updateTask: vi.fn(),
       completeTask: vi.fn(),
       cancelTask: vi.fn(),
@@ -1593,6 +1605,80 @@ describe('task fields and label commands', () => {
     expect(h.api.updateLabel).toHaveBeenCalledWith(labelId, { name: 'Renamed' }, false);
     await run('label', 'delete', labelId, '--dry-run', '--json');
     expect(h.api.deleteLabel).toHaveBeenCalledWith(labelId, true);
+  });
+});
+
+describe('epic commands', () => {
+  const epicId = 'epc_01hw938nkre008000000000010';
+  const epic = { id: epicId, ref: 'E-1', name: 'Launch', state: 'active', description: 'Scope', progress: { total: 2, completed: 1, cancelled: 0, percent: 50 } };
+  const written = ok({ epic, tasks: [{ ref: 'INB-1' }] });
+  it('lists, shows and writes epics with human lines, If-Match and close options', async () => {
+    h.api.listEpics.mockReset().mockResolvedValueOnce(ok({ items: [epic], nextCursor: 'next' }));
+    await run('epic', 'list', '--state', 'active', '--limit', '1');
+    expect(String(logSpy.mock.calls.at(-1)?.[0])).toContain(`E-1\tLaunch\t[active]\t1/2 (50%)\t(${epicId})`);
+    h.api.listEpics.mockResolvedValueOnce(ok({ items: [epic], nextCursor: 'next' })).mockResolvedValueOnce(ok({ items: [epic], nextCursor: null }));
+    await run('epic', 'list', '--all', '--json');
+    expect(h.api.listEpics).toHaveBeenLastCalledWith({ cursor: 'next' });
+    h.api.getEpic.mockReset().mockResolvedValue(ok(epic));
+    await run('epic', 'show', 'E-1');
+    expect(logSpy).toHaveBeenLastCalledWith(`E-1\tLaunch\t[active]\t1/2 (50%)\t(${epicId})\nScope`);
+    for (const fn of [h.api.createEpic, h.api.updateEpic, h.api.startEpic, h.api.reopenEpic, h.api.deleteEpic, h.api.restoreEpic, h.api.completeEpic, h.api.cancelEpic]) fn.mockReset().mockResolvedValue(written);
+    await run('epic', 'add', 'Launch', 'beta', '--target-on', '2026-12-12', '--owner', 'null');
+    expect(h.api.createEpic).toHaveBeenLastCalledWith({ name: 'Launch beta', description: '', ownerActorId: null, startOn: null, targetOn: '2026-12-12', color: 'gray' }, false);
+    expect(logSpy).toHaveBeenLastCalledWith(`created: E-1\tLaunch\t[active]\t1/2 (50%)\t(${epicId})\n  task INB-1`);
+    await run('epic', 'edit', 'E-1', '--name', 'Renamed', '--after', epicId, '--if-match', '"2"', '--json');
+    expect(h.api.updateEpic).toHaveBeenLastCalledWith('E-1', { name: 'Renamed', position: { after: epicId } }, '"2"', false);
+    await run('epic', 'start', 'E-1', '--json');
+    expect(h.api.startEpic).toHaveBeenLastCalledWith('E-1', undefined, false);
+    await run('epic', 'close', 'E-1', '--open-tasks', 'detach', '--dry-run', '--json');
+    expect(h.api.completeEpic).toHaveBeenLastCalledWith('E-1', { openTasks: 'detach' }, undefined, true);
+    await run('epic', 'cancel', 'E-1', '--json');
+    expect(h.api.cancelEpic).toHaveBeenLastCalledWith('E-1', {}, undefined, false);
+    await run('epic', 'delete', 'E-1', '--if-match', 'bad', '--json');
+    expect(process.exitCode).toBe(2);
+    expect(h.api.deleteEpic).not.toHaveBeenCalled();
+    await run('epic', 'complete', 'E-1', '--if-match', 'bad', '--json');
+    expect(process.exitCode).toBe(2);
+    await run('epic', 'complete', 'E-1', '--open-tasks', 'drop', '--json');
+    expect(process.exitCode).toBe(2);
+    await run('epic', 'list', '--state', 'gone', '--json');
+    expect(process.exitCode).toBe(2);
+  });
+  it('sends null only for the nullable epic fields and the literal text for the others', async () => {
+    h.api.createEpic.mockReset().mockResolvedValue(written);
+    h.api.updateEpic.mockReset().mockResolvedValue(written);
+    process.exitCode = undefined;
+    await run('epic', 'create', 'null', '--description', 'null', '--color', 'gray', '--json');
+    expect(process.exitCode).toBeUndefined();
+    expect(h.api.createEpic).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'null', description: 'null' }), false);
+    await run('epic', 'update', 'E-1', '--description', 'null', '--owner', 'null', '--start-on', 'null', '--target-on', 'null', '--json');
+    expect(process.exitCode).toBeUndefined();
+    expect(h.api.updateEpic).toHaveBeenLastCalledWith('E-1', { description: 'null', ownerActorId: null, startOn: null, targetOn: null }, undefined, false);
+  });
+  it('rejects task list --epic null instead of listing every task', async () => {
+    h.api.listTasks.mockReset().mockResolvedValue(ok({ items: [], nextCursor: null }));
+    await run('task', 'list', '--epic', 'null', '--json');
+    expect(process.exitCode).toBe(2);
+    expect(h.api.listTasks).not.toHaveBeenCalled();
+  });
+  it('resolves E-n refs on task flags and clears with null', async () => {
+    h.api.getEpic.mockReset().mockResolvedValue(ok(epic));
+    h.api.createTask.mockResolvedValue(ok({ task: { ref: 'INB-1', title: 'T', id: 'tsk' } }));
+    await run('task', 'add', 'Linked', '--epic', 'E-1', '--json');
+    expect(h.api.createTask).toHaveBeenLastCalledWith(taskCreateInputSchema.parse({ title: 'Linked', epicId }), false);
+    h.api.listTasks.mockResolvedValue(ok({ items: [], nextCursor: null }));
+    await run('task', 'list', '--epic', 'e-1', '--json');
+    expect(h.api.listTasks).toHaveBeenLastCalledWith({ epicId });
+    h.api.updateTask.mockReset().mockResolvedValue(ok({ task: { ref: 'INB-1' } }));
+    await run('task', 'edit', 'INB-1', '--epic', 'null', '--json');
+    expect(h.api.updateTask).toHaveBeenLastCalledWith('INB-1', { epicId: null }, undefined, undefined, false);
+    await run('task', 'update', 'INB-1', '--epic', epicId, '--json');
+    expect(h.api.updateTask).toHaveBeenLastCalledWith('INB-1', { epicId }, undefined, undefined, false);
+    h.api.getEpic.mockResolvedValue(err(appError('not_found', 'Epic not found')));
+    for (const argv of [['task', 'add', 'Lost', '--epic', 'E-9'], ['task', 'list', '--epic', 'E-9'], ['task', 'update', 'INB-1', '--epic', 'E-9']]) {
+      await run(...argv, '--json');
+      expect(process.exitCode).toBe(5);
+    }
   });
 });
 

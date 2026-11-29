@@ -1,0 +1,47 @@
+{
+  "argv": [
+    "--json",
+    "epic",
+    "update",
+    "E-1",
+    "--description",
+    "Server, pricing page and backups"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "epic": {
+        "name": "Launch hosted beta",
+        "description": "Server, pricing page and backups",
+        "ownerActorId": null,
+        "startOn": null,
+        "targetOn": "2026-12-12",
+        "color": "gray",
+        "id": "<epc#1>",
+        "workspaceId": "<wsp#1>",
+        "ref": "E-1",
+        "state": "planned",
+        "rank": "V0V",
+        "startedAt": null,
+        "completedAt": null,
+        "cancelledAt": null,
+        "createdByActorId": "<act#1>",
+        "updatedByActorId": "<act#1>",
+        "createdAt": "<timestamp>",
+        "updatedAt": "<timestamp>",
+        "version": 2,
+        "progress": {
+          "total": 0,
+          "notStarted": 0,
+          "started": 0,
+          "completed": 0,
+          "cancelled": 0,
+          "percent": null,
+          "points": null
+        }
+      },
+      "tasks": []
+    }
+  }
+}

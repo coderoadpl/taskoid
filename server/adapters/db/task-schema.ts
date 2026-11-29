@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, check, customType, doublePrecision, foreignKey, index, integer, jsonb, pgTable, unique, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, customType, doublePrecision, foreignKey, index, integer, jsonb, pgTable, unique, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { tenants } from './app-schema.js';
 import { projects } from './workspace-schema.js';
 
@@ -35,6 +35,8 @@ export const tasks = pgTable(
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
     version: integer('version').notNull().default(sql`1`),
     deletionId: uuid('deletion_id'),
+    epicId: uuid('epic_id'),
+    epicLinkSeq: bigint('epic_link_seq', { mode: 'bigint' }),
     id: uuid('id').primaryKey(),
     tenantId: text('tenant_id')
       .notNull()
@@ -46,6 +48,7 @@ export const tasks = pgTable(
   (table) => [
     foreignKey({ name: 'tasks_parent_fk', columns: [table.parentId], foreignColumns: [table.id] }),
     index('tasks_parent_idx').on(table.parentId),
+    index('tasks_live_epic_idx').on(table.tenantId, table.epicId).where(sql`${table.deletedAt} IS NULL`),
     index('tasks_tenantId_createdAt_id_idx').on(table.tenantId, table.createdAt, table.id),
     foreignKey({ name: 'tasks_project_workspace_fk', columns: [table.tenantId, table.projectId], foreignColumns: [projects.tenantId, projects.id] }),
     uniqueIndex('tasks_live_ref_uidx').on(table.tenantId, table.ref).where(sql`${table.deletedAt} IS NULL`),

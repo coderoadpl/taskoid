@@ -1,0 +1,42 @@
+{
+  "argv": [
+    "--json",
+    "epic",
+    "show",
+    "{{epic2}}"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "name": "Docs refresh",
+      "description": "",
+      "ownerActorId": null,
+      "startOn": null,
+      "targetOn": null,
+      "color": "gray",
+      "id": "<epc#2>",
+      "workspaceId": "<wsp#1>",
+      "ref": "E-2",
+      "state": "planned",
+      "rank": "V1V",
+      "startedAt": null,
+      "completedAt": null,
+      "cancelledAt": null,
+      "createdByActorId": "<act#1>",
+      "updatedByActorId": "<act#1>",
+      "createdAt": "<timestamp>",
+      "updatedAt": "<timestamp>",
+      "version": 1,
+      "progress": {
+        "total": 0,
+        "notStarted": 0,
+        "started": 0,
+        "completed": 0,
+        "cancelled": 0,
+        "percent": null,
+        "points": null
+      }
+    }
+  }
+}

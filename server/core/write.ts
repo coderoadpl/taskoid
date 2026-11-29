@@ -8,6 +8,7 @@ interface AuditEntry {
   action: string;
   changes: FieldChange[];
   revertedEventId?: string;
+  causeEventId?: string;
 }
 export interface ChangeSet<T> {
   tenantId: string;
@@ -15,6 +16,8 @@ export interface ChangeSet<T> {
   rows: T[];
   audit: AuditEntry[];
   jobs?: JobRequest[];
+  warnings?: string[];
+  concealed?: readonly string[];
 }
 export interface WriteRequest {
   ifMatch?: string | undefined;
@@ -58,8 +61,9 @@ export const executePlan = async <T, O>(
   const result = output(plan.result);
   if (request.dryRun) return ok({
     dryRun: true, result,
-    changes: plan.audit.flatMap((event) => event.changes.map((change) => ({ entity: event.entityType, id: event.entityId, ...change }))),
-    warnings: [],
+    changes: plan.audit.filter((event) => !plan.concealed?.includes(event.entityId))
+      .flatMap((event) => event.changes.map((change) => ({ entity: event.entityType, id: event.entityId, ...change }))),
+    warnings: plan.warnings ?? [],
   });
   return apply({ ...plan, request, response: serialize(result) });
 };

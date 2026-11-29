@@ -6,7 +6,7 @@ import { trashPurgeJob } from '../jobs.js';
 import { isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
 import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
 import { checkTaskVersion, chooseStatus, liveActor, matchesTask, taskKey, taskOutput, type TaskPlan } from './task-update.js';
-import { taskDescendants, validateTaskTree } from './task-tree.js';
+import { rootOf, taskDescendants, validateTaskTree } from './task-tree.js';
 
 export const planTaskDelete = (ctx: Ctx, idOrRef: string, snapshot: CatalogSnapshot, at: string, ifMatch: string | undefined, deletionId: string): Result<TaskPlan, AppError> => {
   const scope = authorizeTenant(ctx, 'task:delete');
@@ -57,6 +57,8 @@ export const planTaskRestore = (ctx: Ctx, idOrRef: string, snapshot: CatalogSnap
   let lastRank = [...takenRanks].sort().at(-1) ?? null;
   let nextRef = snapshot.refNumbers[project.id] ?? 1;
   const labels = new Set(snapshot.labels.filter((l) => l.deletedAt === null).map((l) => l.id));
+  const groupEpic = target.parentId !== null ? rootOf(snapshot.taskTree, target.parentId)?.epicId ?? null
+    : target.epicId !== null && snapshot.epicStates.some((e) => e.id === target.epicId && e.deletedAt === null) ? target.epicId : null;
   const restored: Task[] = [];
   for (const task of group) {
     const status = restoredStatus(snapshot, task);
@@ -71,7 +73,7 @@ export const planTaskRestore = (ctx: Ctx, idOrRef: string, snapshot: CatalogSnap
       completedAt: sameCategory ? task.completedAt : status.category === 'completed' ? at : null,
       cancelledAt: sameCategory ? task.cancelledAt : status.category === 'cancelled' ? at : null,
       sectionId: task.sectionId !== null && snapshot.sections.some((s) => s.id === task.sectionId && s.projectId === project.id && s.deletedAt === null) ? task.sectionId : null,
-      labelIds: task.labelIds.filter((id) => labels.has(id)), ref, rank,
+      labelIds: task.labelIds.filter((id) => labels.has(id)), ref, rank, epicId: groupEpic,
       deletedAt: null, deletionId: null, updatedAt: at, updatedByActorId: actor.value.id, version: task.version + 1 });
     if (!value.success) return err(validation('Task cannot be restored', validationDetails(value.error)));
     restored.push(value.data);
@@ -80,7 +82,7 @@ export const planTaskRestore = (ctx: Ctx, idOrRef: string, snapshot: CatalogSnap
   if (!tree.ok) return tree;
   const result = restored[0];
   if (!result) return err(appError('not_found', 'Task not found in the trash'));
-  return ok({ rows: restored.map((value) => ({ kind: 'task', value })), before: group.map((value) => ({ kind: 'task', value })), task: result, action: 'restore', jobs: [] });
+  return ok({ rows: restored.map((value) => ({ kind: 'task', value, epicLink: 'keep' })), before: group.map((value) => ({ kind: 'task', value })), task: result, action: 'restore', jobs: [] });
 };
 
 type TrashOperation = 'delete' | 'restore';

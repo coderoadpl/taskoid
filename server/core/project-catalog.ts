@@ -1,28 +1,32 @@
 import { z } from 'zod';
 import {
-  labelSchema, taskSchema, taskStatusAction, encodePublicId, appError, err, fieldChangeSchema, generateKeyBetween, ok, projectSchema, sectionSchema, statusSchema,
+  epicSchema, epicStateSchema, labelSchema, taskSchema, taskStatusAction, encodePublicId, appError, err, fieldChangeSchema, generateKeyBetween, ok, projectSchema, sectionSchema, statusSchema,
   type AppError, type Result, type Project, type ProjectListItem, type PageRequest, type Label,
 } from '@taskoid/domain';
-import { ifMatchSchema, labelToWire, taskToWire, taskWireSchema, projectToWire, sectionToWire, statusToWire } from '@taskoid/contract';
+import { epicRecordToWire, ifMatchSchema, labelToWire, taskToWire, taskWireSchema, projectToWire, sectionToWire, statusToWire } from '@taskoid/contract';
 import type { Clock, IdGenerator } from './ports.js';
 import { executePlan, type AppliedWrite, type ChangeSet, type PlannedWrite, type StoredResponse, type WriteRequest } from './write.js';
 
 export const taskCascadeSchema = taskSchema.pick({
   id: true, tenantId: true, parentId: true, rank: true, projectId: true, statusId: true, statusCategory: true, sectionId: true, ref: true, labelIds: true,
-  createdAt: true, updatedAt: true, updatedByActorId: true, deletedAt: true, completedAt: true, cancelledAt: true, version: true,
+  createdAt: true, updatedAt: true, updatedByActorId: true, deletedAt: true, completedAt: true, cancelledAt: true, version: true, epicId: true, epicLinkSeq: true,
 });
 const taskCascadeWireSchema = taskWireSchema.pick({
   id: true, tenantId: true, parentId: true, rank: true, projectId: true, statusId: true, statusCategory: true, sectionId: true, ref: true, labelIds: true,
-  createdAt: true, updatedAt: true, updatedByActorId: true, completedAt: true, cancelledAt: true, version: true,
+  createdAt: true, updatedAt: true, updatedByActorId: true, completedAt: true, cancelledAt: true, version: true, epicId: true,
 });
 const taskCascadeWire = (task: z.infer<typeof taskCascadeSchema>) => taskCascadeWireSchema.parse({ ...task,
   id: encodePublicId('tsk', task.id), parentId: task.parentId === null ? null : encodePublicId('tsk', task.parentId), projectId: encodePublicId('prj', task.projectId), statusId: encodePublicId('sts', task.statusId),
   sectionId: task.sectionId === null ? null : encodePublicId('sec', task.sectionId), labelIds: task.labelIds.map((id) => encodePublicId('lbl', id)),
-  updatedByActorId: encodePublicId('act', task.updatedByActorId),
+  updatedByActorId: encodePublicId('act', task.updatedByActorId), epicId: task.epicId === null ? null : encodePublicId('epc', task.epicId),
 });
+export type CascadeTask = z.infer<typeof taskCascadeSchema>;
+const causeSchema = z.object({ kind: z.enum(['task', 'epic']), id: z.uuid() }).optional();
+const detachGroupSchema = z.object({ groupId: z.uuid(), taskIds: z.array(z.uuid()) });
 const catalogRowSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('task'), value: taskSchema }),
-  z.object({ kind: z.literal('task-cascade'), value: taskCascadeSchema, advanceRefCounter: z.boolean().optional() }),
+  z.object({ kind: z.literal('task'), value: taskSchema, causedBy: causeSchema, epicLink: z.enum(['keep', 'advance']).optional() }),
+  z.object({ kind: z.literal('task-cascade'), value: taskCascadeSchema, advanceRefCounter: z.boolean().optional(), causedBy: causeSchema }),
+  z.object({ kind: z.literal('epic'), value: epicSchema, detachGroup: detachGroupSchema.optional(), advanceEpicCounter: z.boolean().optional() }),
   z.object({ kind: z.literal('label'), value: labelSchema }),
   z.object({ kind: z.literal('project'), value: projectSchema }),
   z.object({ kind: z.literal('status'), value: statusSchema, operation: z.literal('delete').optional() }),
@@ -33,7 +37,10 @@ const fieldChangesSchema = fieldChangeSchema.array();
 export const catalogSnapshotSchema = z.object({
   workspaceId: z.uuid().nullable().default(null), actors: z.array(z.object({ id: z.uuid(), disabledAt: z.string().nullable() })).default([]),
   lastTaskRanks: z.record(z.string(), z.string()).default({}), reservedTaskKeys: z.array(z.string()).default([]),
-  taskTree: z.array(taskSchema.pick({ id: true, parentId: true, projectId: true, tenantId: true, rank: true, statusCategory: true, deletedAt: true }).extend({ ref: taskSchema.shape.ref.optional() })).default([]),
+  taskTree: z.array(taskSchema.pick({ id: true, parentId: true, projectId: true, tenantId: true, rank: true, statusCategory: true, deletedAt: true, epicId: true }).extend({ ref: taskSchema.shape.ref.optional() })).default([]),
+  epicStates: z.array(z.object({ id: z.uuid(), state: epicStateSchema, deletedAt: z.string().nullable() })).default([]),
+  epics: z.array(epicSchema).default([]), nextEpicNumber: z.number().int().positive().default(1),
+  epicDetachments: z.array(z.object({ groupId: z.uuid(), taskId: z.uuid(), linkSeq: z.string().regex(/^[1-9][0-9]*$/) })).default([]),
   externalRefOwners: z.array(z.object({ taskId: z.uuid(), source: z.string(), id: z.string() })).default([]),
   cascadeTasks: z.array(taskCascadeSchema).default([]),
   tasks: z.array(taskSchema).default([]), labels: z.array(labelSchema).default([]), refNumbers: z.record(z.string(), z.number().int().positive()).default({}),
@@ -54,6 +61,8 @@ interface CatalogSelection {
   taskBulk?: { live: string[]; trashed: string[]; externalRefs: { source: string; id: string }[] };
   trashedProjectId?: string;
   trashedLabelId?: string;
+  epicStates?: boolean;
+  epicWrite?: { idOrRef: string | null; tasks: boolean; groups: string[]; deletionGroup: boolean };
 }
 export interface ProjectCatalog {
   findLabel(tenantId: string, id: string): Promise<Label | null>;
@@ -79,11 +88,13 @@ export const catalogWire = (row: CatalogRow) => {
     case 'project': return projectToWire(row.value);
     case 'status': return statusToWire(row.value);
     case 'section': return sectionToWire(row.value);
+    case 'epic': return epicRecordToWire(row.value);
   }
 };
 const catalogAuditState = (row: CatalogRow) => ({
   ...catalogWire(row), deletedAt: row.value.deletedAt,
   createdAt: row.value.createdAt, updatedAt: row.value.updatedAt, version: row.value.version,
+  ...(row.kind === 'epic' ? { detachGroupId: row.detachGroup?.groupId ?? null } : {}),
 });
 const lifecycle = (previous: CatalogRow | undefined, row: CatalogRow) => previous === undefined ? null
   : previous.value.deletedAt === null && row.value.deletedAt !== null ? 'delete'
@@ -93,7 +104,9 @@ export const planCatalog = (tenantId: string, rows: CatalogRow[], before: Catalo
   const result = rows[0];
   if (!result) throw new Error('A catalog plan needs a result');
   const previousRows = new Map(before.map((row) => [row.kind + ':' + row.value.id, row]));
-  return { tenantId, result, rows, audit: rows.map((row) => {
+  const eventIds = rows.map(() => deps.ids.nextId());
+  const eventOf = (cause: { kind: 'task' | 'epic'; id: string }) => eventIds[rows.findIndex((row) => row.value.id === cause.id && (cause.kind === 'epic') === (row.kind === 'epic'))];
+  return { tenantId, result, rows, audit: rows.map((row, index) => {
     const previous = previousRows.get(row.kind + ':' + row.value.id);
     const entityType = row.kind === 'task-cascade' ? 'task' : row.kind;
     const old = previous ? Object.fromEntries(Object.entries(catalogAuditState(previous))) : {};
@@ -105,11 +118,13 @@ export const planCatalog = (tenantId: string, rows: CatalogRow[], before: Catalo
     const taskAction = transition === 'complete' ? 'completed' : transition === 'cancel' ? 'cancelled' : transition === 'reopen' ? 'reopened' : 'update';
     const reverting = revertedEventId !== undefined && row === result;
     const change = lifecycle(previous, row);
-    return { id: deps.ids.nextId(), entityType, entityId: catalogWire(row).id,
+    const causeEventId = 'causedBy' in row && row.causedBy ? eventOf(row.causedBy) : undefined;
+    return { id: eventIds[index] ?? deps.ids.nextId(), entityType, entityId: catalogWire(row).id,
       action: reverting ? `${entityType}.revert` : change ? `${entityType}.${change}`
         : entityType === 'task' && previous ? 'task.' + taskAction : `${entityType}.${previous ? row === result ? action : 'update' : 'create'}`,
       changes: fieldChangesSchema.parse(changes),
       ...(reverting ? { revertedEventId } : {}),
+      ...(causeEventId === undefined ? {} : { causeEventId }),
     };
   }) };
 };

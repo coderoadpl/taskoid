@@ -77,6 +77,8 @@ const EXPECTED: Record<Capability, Record<Principal, boolean>> = {
   'audit:read': { owner: true, admin: true, member: false, visitor: false },
   'label:read': { owner: true, admin: true, member: true, visitor: false },
   'label:write': { owner: true, admin: true, member: true, visitor: false },
+  'epic:read': { owner: true, admin: true, member: true, visitor: false },
+  'epic:write': { owner: true, admin: true, member: true, visitor: false },
   'task:read': { owner: true, admin: true, member: true, visitor: false },
   'task:update': { owner: true, admin: true, member: true, visitor: false },
   'task:complete': { owner: true, admin: true, member: true, visitor: false },

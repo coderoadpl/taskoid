@@ -10,7 +10,7 @@
     "ok": true,
     "data": {
       "domain": {
-        "id": "<uuid#9>",
+        "id": "<uuid#10>",
         "tenantId": "tenant-acme",
         "domain": "golden.example",
         "kind": "custom",

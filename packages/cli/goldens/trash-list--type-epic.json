@@ -1,0 +1,28 @@
+{
+  "argv": [
+    "--json",
+    "trash",
+    "list",
+    "--type",
+    "epic"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "items": [
+        {
+          "entityType": "epic",
+          "id": "<epc#2>",
+          "name": "Docs refresh",
+          "ref": "E-2",
+          "projectId": null,
+          "deletedAt": "<timestamp>",
+          "deletedByActorId": "<act#1>",
+          "version": 4
+        }
+      ],
+      "nextCursor": null
+    }
+  }
+}

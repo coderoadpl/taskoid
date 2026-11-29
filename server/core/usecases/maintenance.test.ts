@@ -3,7 +3,7 @@ import { dailyJob, trashPurgeJob, type JobRequest } from '../jobs.js';
 import { runJob, scheduleMaintenance } from './maintenance.js';
 
 const setup = () => {
-  const maintenance = { purgeTrash: vi.fn(async () => ({ tasks: 1, projects: 0, labels: 0 })), purgeIdempotencyRecords: vi.fn(async () => {}) };
+  const maintenance = { purgeTrash: vi.fn(async () => ({ tasks: 1, projects: 0, labels: 0, epics: 0 })), purgeIdempotencyRecords: vi.fn(async () => {}) };
   const jobs = { enqueue: vi.fn<(job: JobRequest) => Promise<void>>(async () => {}), schedule: vi.fn<(job: JobRequest & { runAt: string }) => Promise<void>>(async () => {}) };
   const clock = { nowIso: () => '2026-11-24T12:00:00.000Z' };
   return { maintenance, jobs, clock };

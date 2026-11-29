@@ -2,10 +2,11 @@ import { appError, decodePublicId, generateKeyBetween, err, isTerminalCategory, 
 import { ifMatchSchema, taskIdInputSchema, taskIntentInputSchema, taskToWire, taskUpdateInputSchema, type TaskUpdateInput } from '@taskoid/contract';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
-import { catalogRank, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
+import { catalogRank, isCatalogRetry, planCatalog, taskCascadeSchema, type CascadeTask, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
 import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
 import type { JobRequest } from '../jobs.js';
-import { taskDescendants, validateTaskTree } from './task-tree.js';
+import { rootOf, taskDescendants, validateTaskTree } from './task-tree.js';
+import { checkEpicLink, subtaskEpicError } from './epic-links.js';
 
 export type Operation = 'update' | 'complete' | 'cancel' | 'reopen';
 export const chooseStatus = (snapshot: CatalogSnapshot, projectId: string, category: Task['statusCategory'], preferDefault: boolean) => snapshot.statuses
@@ -46,6 +47,8 @@ const changedTask = (ctx: Ctx, current: Task, patch: TaskUpdateInput, snapshot: 
   const assigneeActorId = patch.assigneeActorId === undefined ? current.assigneeActorId : patch.assigneeActorId === null ? null : decodePublicId('act', patch.assigneeActorId);
   if (patch.assigneeActorId != null && !snapshot.actors.some((a) => a.id === assigneeActorId && a.disabledAt === null)) return err(appError('not_found', 'Assignee not found'));
   const parentId = patch.parentId === undefined ? current.parentId : patch.parentId === null ? null : decodePublicId('tsk', patch.parentId);
+  const epicId = nextEpicId(current, patch, parentId, snapshot);
+  if (!epicId.ok) return epicId;
   const position = patch.position;
   const rank = position !== undefined || moving ? catalogRank(snapshot.taskTree.filter((t) => t.projectId === project.id), current.id, {
     lower: position?.after === undefined ? undefined : decodePublicId('tsk', position.after) ?? undefined,
@@ -53,11 +56,34 @@ const changedTask = (ctx: Ctx, current: Task, patch: TaskUpdateInput, snapshot: 
   }) : ok(current.rank);
   if (!rank.ok) return rank;
   const next = taskSchema.safeParse({ ...current, ...patch, ...timestamps, projectId: project.id, statusId: status.id, statusCategory: status.category,
-    sectionId, parentId, labelIds, assigneeActorId, rank: rank.value, ref: moving ? `${project.key}-${snapshot.refNumbers[project.id] ?? 1}` : current.ref,
+    sectionId, parentId, labelIds, assigneeActorId, epicId: epicId.value, rank: rank.value, ref: moving ? `${project.key}-${snapshot.refNumbers[project.id] ?? 1}` : current.ref,
     updatedAt: at, updatedByActorId: ctx.identity.actor?.id, version: current.version + 1 });
   if (!next.success) return err(validation('Invalid task update', validationDetails(next.error)));
   if (next.data.externalRefs.some((ref) => snapshot.externalRefOwners.some((r) => r.taskId !== current.id && r.source === ref.source && r.id === ref.id))) return err(appError('conflict', 'External reference belongs to another task'));
   return ok(next.data);
+};
+
+const nextEpicId = (current: Task, patch: TaskUpdateInput, parentId: string | null, snapshot: CatalogSnapshot): Result<string | null, AppError> => {
+  if (patch.epicId !== undefined) {
+    if (parentId !== null) return err(subtaskEpicError());
+    const explicit = patch.epicId === null ? null : decodePublicId('epc', patch.epicId);
+    if (explicit === null) return ok(null);
+    const link = checkEpicLink(snapshot, explicit);
+    return link.ok ? ok(explicit) : link;
+  }
+  if (parentId === null || parentId === current.parentId) return ok(current.epicId);
+  return ok(rootOf(snapshot.taskTree, parentId)?.epicId ?? null);
+};
+export const inheritEpic = (rows: CatalogRow[], before: CatalogRow[], descendants: readonly CascadeTask[], owner: { id: string; epicId: string | null }, at: string, actorId: string) => {
+  for (const child of descendants) {
+    if (child.epicId === owner.epicId) continue;
+    const index = rows.findIndex((row) => row.value.id === child.id);
+    const existing = rows[index];
+    if (existing?.kind === 'task') { rows[index] = { kind: 'task', value: { ...existing.value, epicId: owner.epicId }, causedBy: { kind: 'task', id: owner.id } }; continue; }
+    if (existing?.kind === 'task-cascade') { rows[index] = { ...existing, value: { ...existing.value, epicId: owner.epicId }, causedBy: { kind: 'task', id: owner.id } }; continue; }
+    rows.push({ kind: 'task-cascade', value: { ...taskCascadeSchema.parse(child), epicId: owner.epicId, updatedAt: at, updatedByActorId: actorId, version: child.version + 1 }, causedBy: { kind: 'task', id: owner.id } });
+    before.push({ kind: 'task-cascade', value: taskCascadeSchema.parse(child) });
+  }
 };
 
 type TaskKey = { id: string } | { ref: string };
@@ -78,7 +104,7 @@ export const liveActor = (ctx: Ctx, tenantId: string): Result<NonNullable<Ctx['i
 };
 export interface TaskPlan { rows: CatalogRow[]; before: CatalogRow[]; task: Task; action: string; jobs: JobRequest[] }
 const taskSelection = (operation: Operation, idOrRef: string, patch: TaskUpdateInput) => ({ taskWrite: { idOrRef, externalRefs: patch.externalRefs ?? [],
-  descendants: operation !== 'update' || patch.statusId !== undefined || patch.projectId !== undefined,
+  descendants: operation !== 'update' || patch.statusId !== undefined || patch.projectId !== undefined || patch.epicId !== undefined || patch.parentId !== undefined,
   tree: patch.projectId !== undefined || patch.parentId !== undefined || patch.position !== undefined } });
 
 export const planTaskChange = (ctx: Ctx, operation: Operation, idOrRef: string, input: unknown, snapshot: CatalogSnapshot, at: string, ifMatch: string | undefined): Result<TaskPlan, AppError> => {
@@ -123,6 +149,7 @@ export const planTaskChange = (ctx: Ctx, operation: Operation, idOrRef: string, 
       updatedAt: at, updatedByActorId: actor.value.id, version: child.version + 1 };
     rows.push({ kind: 'task-cascade', value: updated, advanceRefCounter: moving }); before.push({ kind: 'task-cascade', value: child });
   }
+  if (next.value.epicId !== current.epicId || next.value.parentId !== current.parentId) inheritEpic(rows, before, descendants, next.value, at, actor.value.id);
   const treeRows = new Map(snapshot.taskTree.map((t) => [t.id, t]));
   for (const row of rows) if (row.kind === 'task' || row.kind === 'task-cascade') treeRows.set(row.value.id, row.value);
   const tree = patch.parentId !== undefined || patch.projectId !== undefined ? validateTaskTree([...treeRows.values()]) : ok(true);

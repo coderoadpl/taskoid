@@ -1,0 +1,25 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "update",
+    "{{epicTask2}}",
+    "--epic",
+    "E-1"
+  ],
+  "exitCode": 6,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#conflict",
+    "title": "conflict",
+    "status": 409,
+    "detail": "The epic is closed; reopen it before linking tasks",
+    "instance": "/api/v1/tasks/<tsk#7>",
+    "ok": false,
+    "code": "conflict",
+    "requestId": "<request-id>",
+    "retryable": false,
+    "details": {
+      "reason": "epic_closed"
+    }
+  }
+}

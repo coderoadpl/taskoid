@@ -20,7 +20,7 @@
         {
           "tenant": {
             "id": "personal-<auth-id#1>",
-            "slug": "demo-user-<uuid#3>",
+            "slug": "demo-user-<uuid#4>",
             "name": "Demo User"
           },
           "staffRole": "owner"

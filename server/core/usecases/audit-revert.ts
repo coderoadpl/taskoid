@@ -1,9 +1,9 @@
 import {
-  appError, decodePublicId, encodePublicId, err, generateKeyBetween, isTerminalCategory, labelSchema, ok, projectSchema, sectionSchema, statusSchema, taskSchema,
+  appError, decodePublicId, encodePublicId, err, generateKeyBetween, isClosedEpicState, isTerminalCategory, labelSchema, ok, projectSchema, sectionSchema, statusSchema, taskSchema,
   validateProjectTree, validateStatusSet, validation, validationDetails,
   type AppError, type AuditEvent, type FieldChange, type PublicIdPrefix, type Result, type Task,
 } from '@taskoid/domain';
-import { auditRevertOutputSchema, emptyProjectInputSchema, REVERTIBLE_ENTITY_TYPES, type AuditRevertOutput } from '@taskoid/contract';
+import { auditRevertOutputSchema, emptyProjectInputSchema, REVERTIBLE_ENTITY_TYPES, taskListItem, type AuditRevertOutput } from '@taskoid/contract';
 import { z } from 'zod';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
@@ -13,12 +13,14 @@ import { catalogWire, isCatalogRetry, planCatalog, taskCascadeSchema, type Catal
 import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
 import { planTaskDelete, planTaskRestore } from './task-trash.js';
 import { advanceSnapshot } from './task-bulk.js';
-import { chooseStatus, liveActor } from './task-update.js';
-import { taskDescendants, validateTaskTree } from './task-tree.js';
+import { chooseStatus, inheritEpic, liveActor } from './task-update.js';
+import { rootOf, taskDescendants, validateTaskTree } from './task-tree.js';
+import { concealedTasks, detachGroupOf, epicSelection, planEpicRevert, type EpicPlan } from './epics.js';
+import { mayOnProject } from '../authorize.js';
 
 const REVERT_WINDOW_DAYS = 7;
 type RevertKind = (typeof REVERTIBLE_ENTITY_TYPES)[number];
-const KIND_PREFIX: Record<RevertKind, PublicIdPrefix> = { task: 'tsk', project: 'prj', label: 'lbl', status: 'sts', section: 'sec' };
+const KIND_PREFIX: Record<RevertKind, PublicIdPrefix> = { task: 'tsk', project: 'prj', label: 'lbl', status: 'sts', section: 'sec', epic: 'epc' };
 const FIELD_PREFIX: Record<string, PublicIdPrefix> = {
   projectId: 'prj', statusId: 'sts', sectionId: 'sec', workspaceId: 'wsp', assigneeActorId: 'act', createdByActorId: 'act', updatedByActorId: 'act',
 };
@@ -29,7 +31,7 @@ interface RevertPlan { rows: CatalogRow[]; before: CatalogRow[]; jobs: JobReques
 type Revert = Result<RevertPlan, AppError>;
 
 const stale = (message: string) => err(appError('conflict', message, { reason: 'stale_revert' }));
-const unsupported = (message: string) => err(appError('conflict', message, { reason: 'revert_unsupported' }));
+const unsupported = (message: string, revertEventId?: string | null) => err(appError('conflict', message, { reason: 'revert_unsupported', ...(revertEventId ? { revertEventId } : {}) }));
 
 const decodeField = (kind: RevertKind, field: string, value: FieldChange['before']): unknown => {
   if (value === null) return null;
@@ -41,10 +43,12 @@ const decodeField = (kind: RevertKind, field: string, value: FieldChange['before
 };
 const overlay = (kind: RevertKind, current: object, changes: readonly FieldChange[]) => {
   const next: Record<string, unknown> = { ...current };
-  for (const change of changes) if (!BOOKKEEPING.has(change.field) && change.field !== 'deletedAt') next[change.field] = decodeField(kind, change.field, change.before);
+  for (const change of changes) if (!BOOKKEEPING.has(change.field) && change.field !== 'deletedAt' && !(kind === 'task' && change.field === 'epicId')) next[change.field] = decodeField(kind, change.field, change.before);
   return next;
 };
 const single = (rows: CatalogRow[], before: CatalogRow[]): Revert => ok({ rows, before, jobs: [] });
+const fromEpicPlan = (planned: Result<EpicPlan, AppError>): Revert => planned.ok ? single(planned.value.rows, planned.value.before)
+  : planned.error.code === 'not_found' ? stale(planned.error.message) : planned;
 const fromTaskPlan = (planned: Result<{ rows: CatalogRow[]; before: CatalogRow[]; jobs: JobRequest[] }, AppError>): Revert => {
   if (planned.ok) return ok(planned.value);
   return planned.error.code === 'conflict' || planned.error.code === 'not_found' ? stale(planned.error.message) : planned;
@@ -68,10 +72,23 @@ const revertedFields = (event: AuditEvent) => event.changes.filter((change) => !
 const externalRefsSchema = z.array(z.object({ source: z.string(), id: z.string() })).catch([]);
 const eventExternalRefs = (event: AuditEvent) => externalRefsSchema.parse(event.changes.find((change) => change.field === 'externalRefs')?.before ?? []);
 
+const revertedEpic = (event: AuditEvent, snapshot: CatalogSnapshot, value: Task): Result<string | null, AppError> => {
+  if (value.parentId !== null) return ok(rootOf(snapshot.taskTree, value.parentId)?.epicId ?? null);
+  const change = event.changes.find((c) => c.field === 'epicId');
+  if (!change) return ok(value.epicId);
+  const before = typeof change.before === 'string' ? decodePublicId('epc', change.before) : null;
+  if (before === null) return ok(null);
+  const epic = snapshot.epicStates.find((e) => e.id === before);
+  if (!epic || epic.deletedAt !== null) return stale('The previous epic is no longer available');
+  return isClosedEpicState(epic.state) ? err(appError('conflict', 'The previous epic is closed; reopen it first', { reason: 'epic_closed' })) : ok(before);
+};
+
 const revertTaskFields = ({ event, entityId, snapshot, at, actorId }: RevertInput, base: Task, version: number): Revert => {
   const next = taskSchema.safeParse({ ...overlay('task', base, revertedFields(event)), updatedAt: at, updatedByActorId: actorId, version });
   if (!next.success) return stale('The task can no longer hold these values');
-  const value = next.data;
+  const epicId = revertedEpic(event, snapshot, next.data);
+  if (!epicId.ok) return epicId;
+  const value = { ...next.data, epicId: epicId.value };
   const project = snapshot.projects.find((p) => p.id === value.projectId && p.deletedAt === null && p.archivedAt === null);
   if (!project) return stale('The task project no longer accepts tasks');
   const usable = (row: { projectId: string; deletedAt: string | null; archivedAt: string | null }, changed: boolean) => row.projectId === project.id && row.deletedAt === null && (!changed || row.archivedAt === null);
@@ -91,7 +108,7 @@ const revertTaskFields = ({ event, entityId, snapshot, at, actorId }: RevertInpu
   let lastRank = ranks.at(-1) ?? null;
   const rank = ranks.includes(value.rank) ? generateKeyBetween(lastRank, null) : value.rank;
   if (lastRank === null || rank > lastRank) lastRank = rank;
-  const rows: Extract<CatalogRow, { kind: 'task' | 'task-cascade' }>[] = [{ kind: 'task', value: { ...value, ref, rank } }];
+  const rows: CatalogRow[] = [{ kind: 'task', value: { ...value, ref, rank } }];
   const before: CatalogRow[] = [{ kind: 'task', value: base }];
   if (moving) for (const child of descendants) {
     const status = chooseStatus(snapshot, project.id, child.statusCategory, true);
@@ -101,8 +118,9 @@ const revertTaskFields = ({ event, entityId, snapshot, at, actorId }: RevertInpu
       sectionId: null, rank: lastRank, ref: `${project.key}-${nextRef++}`, updatedAt: at, updatedByActorId: actorId, version: child.version + 1 } });
     before.push({ kind: 'task-cascade', value: taskCascadeSchema.parse(child) });
   }
+  if (value.epicId !== base.epicId || value.parentId !== base.parentId) inheritEpic(rows, before, descendants.map((d) => taskCascadeSchema.parse(d)), value, at, actorId);
   const tree = new Map(snapshot.taskTree.map((t) => [t.id, t]));
-  for (const row of rows) tree.set(row.value.id, row.value);
+  for (const row of rows) if (row.kind === 'task' || row.kind === 'task-cascade') tree.set(row.value.id, row.value);
   if (!validateTaskTree([...tree.values()]).ok) return stale('The previous parent no longer fits the task tree');
   return single(rows, before);
 };
@@ -128,7 +146,10 @@ const revertTask = (input: RevertInput): Revert => {
   const merged = new Map(restore.value.rows.map((row) => [row.value.id, row]));
   for (const row of fields.value.rows) {
     const prior = merged.get(row.value.id);
-    merged.set(row.value.id, prior?.kind === 'task' ? { kind: 'task', value: { ...prior.value, ...row.value, version: prior.value.version } } : row);
+    if (prior?.kind !== 'task') { merged.set(row.value.id, row); continue; }
+    const value = { ...prior.value, ...row.value, version: prior.value.version };
+    const keep = prior.epicLink === 'keep' && value.epicId === prior.value.epicId && value.parentId === prior.value.parentId;
+    merged.set(row.value.id, { kind: 'task', value, ...(keep ? { epicLink: 'keep' as const } : {}) });
   }
   return single([...merged.values()], before);
 };
@@ -224,6 +245,7 @@ const selectionFor = (kind: RevertKind, entityId: string, event: AuditEvent) => 
     case 'label': return { trashedLabelId: entityId, taskLabelId: entityId };
     case 'status': return { taskStatusId: entityId };
     case 'section': return { taskSectionId: entityId };
+    case 'epic': return epicSelection(publicId, [detachGroupOf(event) ?? []].flat(), event.changes.some((c) => c.field === 'deletedAt' && c.before === null && c.after !== null));
   }
 };
 
@@ -244,6 +266,7 @@ export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, dep
   if (!kind.success) return err(validation('Events of this entity type cannot be reverted'));
   const entityId = decodePublicId(KIND_PREFIX[kind.data], event.entityId);
   if (!entityId) return err(validation('The audit event names no revertible entity'));
+  if (event.causeEventId) return unsupported('This change belongs to another write; revert the event that owns it', encodePublicId('aud', event.causeEventId));
   for (let attempt = 0; attempt < 32; attempt++) {
     const snapshot = await deps.catalog.snapshot(scope.value, selectionFor(kind.data, entityId, event));
     const replay = await deps.catalog.replay(scope.value, request);
@@ -253,10 +276,14 @@ export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, dep
     if (Date.parse(event.at) < Date.parse(at) - REVERT_WINDOW_DAYS * 86_400_000) return stale('The event is older than seven days');
     const latestEventId = kind.data === 'status' || kind.data === 'section' ? await deps.audit.latestFor(scope.value, event.entityId) : null;
     const revert: RevertInput = { ctx, event, entityId, snapshot, at, actorId: actor.value.id, deletionId: deps.ids.nextId(), human: actor.value.kind === 'human' && request.sessionId !== null, latestEventId };
-    const planned = kind.data === 'task' ? revertTask(revert) : kind.data === 'project' ? revertProject(revert) : kind.data === 'label' ? revertLabel(revert) : revertChild(kind.data, revert);
+    const epicPlan = kind.data === 'epic' ? planEpicRevert(ctx, event, entityId, snapshot, { at, nextId: () => deps.ids.nextId() }) : null;
+    const planned = epicPlan ? fromEpicPlan(epicPlan) : kind.data === 'task' ? revertTask(revert) : kind.data === 'project' ? revertProject(revert) : kind.data === 'label' ? revertLabel(revert)
+      : kind.data === 'epic' ? err(validation('Unexpected epic revert')) : revertChild(kind.data, revert);
     if (!planned.ok) return planned;
-    const plan = { ...planCatalog(scope.value, planned.value.rows, planned.value.before, 'revert', deps, event.id), jobs: planned.value.jobs };
-    const output = (row: CatalogRow): AuditRevertOutput => ({ revertedEventId: eventId, entityType: kind.data, entity: auditRevertOutputSchema.shape.entity.parse(catalogWire(row)) });
+    const changed = epicPlan?.ok ? epicPlan.value.changed : [];
+    const plan = { ...planCatalog(scope.value, planned.value.rows, planned.value.before, 'revert', deps, event.id), jobs: planned.value.jobs, concealed: concealedTasks(ctx, changed) };
+    const output = (row: CatalogRow): AuditRevertOutput => ({ revertedEventId: eventId, entityType: kind.data, entity: auditRevertOutputSchema.shape.entity.parse(catalogWire(row)),
+      ...(kind.data === 'epic' ? { tasks: changed.filter((task) => mayOnProject(ctx, 'task:read', task.projectId)).map(taskListItem) } : {}) });
     const result = await executePlan(plan, request, output, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
     if (!isCatalogRetry(result)) return result;
   }

@@ -10,7 +10,7 @@
     "ok": true,
     "data": {
       "staff": {
-        "id": "<uuid#8>",
+        "id": "<uuid#9>",
         "userId": "<auth-id#3>",
         "email": "golden-member@taskoid.test",
         "name": "Golden Member",

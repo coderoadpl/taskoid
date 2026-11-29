@@ -10,6 +10,14 @@ export const catalogFixture = () => {
     actor: { id: ids.nextId(), tenantId: 'tenant', kind: 'human', displayName: 'User', userId: 'user', agentKind: null, hostLabel: null, color: 'gray', disabledAt: null } };
   const state: CatalogSnapshot = catalogSnapshotSchema.parse({ revision: 0, projects: [], statuses: [], sections: [], workspaceId: ids.nextId(), actors: [{ id: identity.actor?.id, disabledAt: null }] });
   const writes: PlannedWrite<CatalogRow>[] = [];
+  let seq = 0n;
+  type Linked = { epicId: string | null; epicLinkSeq: string | null; parentId: string | null; deletedAt: string | null };
+  const linkSeq = (before: Linked | undefined, next: Omit<Linked, 'epicLinkSeq'>, at: bigint, link?: 'keep' | 'advance') => {
+    if (link === 'advance') return String(at);
+    if (before === undefined) return next.epicId === null ? null : String(at);
+    if (link === 'keep' && before.deletedAt !== null && next.deletedAt === null && before.parentId === next.parentId) return before.epicLinkSeq;
+    return before.epicId !== next.epicId || before.parentId !== next.parentId ? String(at) : before.epicLinkSeq;
+  };
   const liveProjects = (tenantId: string) => state.projects.filter((p) => p.tenantId === tenantId && p.deletedAt === null);
   const children = (tenantId: string, kind: 'status' | 'section') => (kind === 'status' ? state.statuses.map((value) => ({ kind, value })) : state.sections.map((value) => ({ kind, value })))
     .filter((row) => row.value.tenantId === tenantId && row.value.deletedAt === null && liveProjects(tenantId).some((p) => p.id === row.value.projectId));
@@ -45,14 +53,22 @@ export const catalogFixture = () => {
       .filter(({ value }) => value.projectId === projectId && (page.includeArchived || value.archivedAt === null))
       .filter(({ value }) => page.after === null || value.rank > page.after.rank || (value.rank === page.after.rank && value.id > page.after.id))
       .sort((a, b) => a.value.rank < b.value.rank ? -1 : a.value.rank > b.value.rank ? 1 : a.value.id < b.value.id ? -1 : 1).slice(0, page.limit + 1),
-    snapshot: async (tenantId) => structuredClone({ ...state, taskTree: state.tasks.filter((t) => t.tenantId === tenantId && t.deletedAt === null), externalRefOwners: state.tasks.flatMap((t) => t.externalRefs.map((r) => ({ ...r, taskId: t.id }))), cascadeTasks: state.tasks.map((task) => taskCascadeSchema.parse(task)), projects: state.projects.filter((p) => p.tenantId === tenantId), statuses: state.statuses.filter((p) => p.tenantId === tenantId), sections: state.sections.filter((p) => p.tenantId === tenantId) }),
+    snapshot: async (tenantId) => structuredClone({ ...state, epicStates: state.epics.filter((e) => e.tenantId === tenantId && e.deletedAt === null).map((e) => ({ id: e.id, state: e.state, deletedAt: e.deletedAt })), taskTree: state.tasks.filter((t) => t.tenantId === tenantId && t.deletedAt === null), externalRefOwners: state.tasks.flatMap((t) => t.externalRefs.map((r) => ({ ...r, taskId: t.id }))), cascadeTasks: state.tasks.map((task) => taskCascadeSchema.parse(task)), projects: state.projects.filter((p) => p.tenantId === tenantId), statuses: state.statuses.filter((p) => p.tenantId === tenantId), sections: state.sections.filter((p) => p.tenantId === tenantId) }),
     replay: async (tenantId, request) => receipt(tenantId, request),
     statusReferences: async (tenantId, statusId) => state.tasks.filter((t) => t.tenantId === tenantId && t.statusId === statusId && t.deletedAt === null).length,
     apply: async (plan, revision) => {
       if (revision !== state.revision) return err(appError('conflict', 'Stale catalog', { reason: 'workspace_changed' }));
-      for (const row of plan.rows) {
-        if (row.kind === 'task') { state.tasks = [...state.tasks.filter((t) => t.id !== row.value.id), row.value]; state.refNumbers[row.value.projectId] = Math.max(state.refNumbers[row.value.projectId] ?? 1, Number(row.value.ref.split('-')[1]) + 1); }
-        if (row.kind === 'task-cascade') state.tasks = state.tasks.map((task) => task.id === row.value.id ? { ...task, ...row.value } : task);
+      for (const [index, row] of plan.rows.entries()) {
+        const at = seq + BigInt(index) + 1n;
+        const prior = state.tasks.find((t) => t.id === row.value.id);
+        if (row.kind === 'epic') {
+          state.epics = [...state.epics.filter((e) => e.id !== row.value.id), row.value];
+          if (row.advanceEpicCounter) state.nextEpicNumber = Math.max(state.nextEpicNumber, Number(row.value.ref.slice(2)) + 1);
+          const group = row.detachGroup;
+          if (group) state.epicDetachments.push(...group.taskIds.map((taskId) => ({ groupId: group.groupId, taskId, linkSeq: String(seq + BigInt(plan.rows.findIndex((r) => r.kind !== 'epic' && r.value.id === taskId)) + 1n) })));
+        }
+        if (row.kind === 'task-cascade') state.tasks = state.tasks.map((task) => task.id === row.value.id ? { ...task, ...row.value, parentId: task.parentId, epicLinkSeq: linkSeq(task, { ...task, epicId: row.value.epicId }, at) } : task);
+        if (row.kind === 'task') { state.tasks = [...state.tasks.filter((t) => t.id !== row.value.id), { ...row.value, epicLinkSeq: linkSeq(prior, row.value, at, row.epicLink) }]; state.refNumbers[row.value.projectId] = Math.max(state.refNumbers[row.value.projectId] ?? 1, Number(row.value.ref.split('-')[1]) + 1); }
         if (row.kind === 'label') state.labels = [...state.labels.filter((l) => l.id !== row.value.id), row.value];
         if (row.kind === 'project') state.projects = [...state.projects.filter((p) => p.id !== row.value.id), row.value];
         if (row.kind === 'status') state.statuses = [...state.statuses.filter((p) => p.id !== row.value.id), ...(row.operation === 'delete' ? [] : [row.value])];
@@ -63,6 +79,7 @@ export const catalogFixture = () => {
         return rank ? [[p.id, rank]] : [];
       }));
       state.reservedTaskKeys = [...new Set(state.tasks.filter((t) => t.deletedAt === null).map((t) => t.ref.split('-')[0] ?? ''))];
+      seq += BigInt(plan.audit.length);
       state.revision++;
       writes.push(plan);
       return ok({ response: plan.response, replayed: false });
@@ -70,7 +87,7 @@ export const catalogFixture = () => {
   };
   const deps: CatalogDeps = { catalog, ids, clock: { nowIso: () => '2026-11-24T00:00:00.000Z' } };
   const ctx = { identity, tenantCreationMode: 'closed' as const };
-  const publicId = (kind: 'prj' | 'sts' | 'sec' | 'tsk' | 'lbl' | 'act', id: string | undefined) => {
+  const publicId = (kind: 'prj' | 'sts' | 'sec' | 'tsk' | 'lbl' | 'act' | 'epc' | 'aud', id: string | undefined) => {
     const value = encodePublicId(kind, id);
     if (!value) throw new Error('Missing fixture id');
     return value;

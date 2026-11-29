@@ -4,6 +4,7 @@ import { appError, decodePublicId, err, projectSchema, sectionSchema, statusSche
 import { catalogSnapshotSchema, type ProjectCatalog } from '#core/index.js';
 import { labelRecord, readLabelRow } from './label-storage.js';
 import { taskCascadeRecord, taskRecord, taskWrites } from './task-storage.js';
+import { epicRecord, epicWrites, nextEpicNumber } from './epic-storage.js';
 import { applyWrite } from './write-pipeline.js';
 import { findWriteReceipt } from './write-receipt.js';
 import type { Db } from './client.js';
@@ -103,6 +104,17 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
       SELECT id, deletion_id FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NOT NULL AND ${keys(bulk.trashed)}
     ) SELECT jsonb_agg(${taskRecord}) FROM tasks WHERE tenant_id=${tenantId} AND (deleted_at IS NULL AND id IN (SELECT id FROM live_tree)
       OR deleted_at IS NOT NULL AND (id IN (SELECT id FROM trash_seed) OR deletion_id IN (SELECT deletion_id FROM trash_seed WHERE deletion_id IS NOT NULL))))` : null;
+    const epic = selection.epicWrite;
+    const epicKey = epic?.idOrRef ?? '';
+    const epicTarget = epic ? sql`SELECT id, deletion_id FROM epics WHERE tenant_id=${tenantId} AND (deleted_at IS NULL) = ${epic.deletionGroup ? sql`false` : sql`true`}
+      AND (id=${decodePublicId('epc', epicKey)}::uuid OR 'E-' || ref_number = ${epicKey.toUpperCase()})` : sql`SELECT NULL::uuid AS id, NULL::uuid AS deletion_id WHERE false`;
+    const epicGroups = sql`(SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(epic?.groups ?? [])}::jsonb) UNION SELECT deletion_id FROM (${epicTarget}) target WHERE ${epic?.deletionGroup ? sql`true` : sql`false`} AND deletion_id IS NOT NULL)`;
+    const epicTasks = epic?.tasks ? sql`(WITH RECURSIVE epic_tree AS (
+      SELECT id FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND (epic_id IN (SELECT id FROM (${epicTarget}) target)
+        OR id IN (SELECT task_id FROM epic_detachments WHERE tenant_id=${tenantId} AND group_id IN ${epicGroups}))
+      UNION SELECT t.id FROM epic_tree s CROSS JOIN LATERAL (SELECT id, tenant_id, deleted_at FROM tasks WHERE parent_id=s.id OFFSET 0) t WHERE t.tenant_id=${tenantId} AND t.deleted_at IS NULL
+    ) SELECT jsonb_agg(${taskRecord}) FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND id IN (SELECT id FROM epic_tree))` : null;
+    const epicStates = Boolean(create || write || bulk || epic || selection.epicStates);
     const projectFilter = create ? create.projectId ? sql`id = ${create.projectId}::uuid` : sql`is_inbox` : sql`true`;
     const childFilter = create ? sql`project_id IN (SELECT id FROM projects WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${projectFilter})` : sql`true`;
     const taskFilter = selection.taskProjectId ? sql`project_id = ${selection.taskProjectId}::uuid`
@@ -111,11 +123,15 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
       : selection.taskLabelId ? sql`label_ids @> ${JSON.stringify([selection.taskLabelId])}::jsonb`
       : create?.externalRefs.length ? sql`id IN (SELECT e.task_id FROM task_external_refs e JOIN jsonb_to_recordset(${JSON.stringify(create.externalRefs)}::jsonb) AS r(source text, id text) ON e.source = r.source AND e.external_id = r.id WHERE e.tenant_id = ${tenantId})` : sql`false`;
     const result = await db.execute(sql`SELECT catalog_version AS revision, public_id AS "workspaceId",
-      COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id,'parentId',parent_id,'projectId',project_id,'tenantId',tenant_id,'rank',rank,'statusCategory',status_category,'deletedAt',deleted_at,'ref',ref)) FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND ${tree ? sql`true` : sql`false`}), '[]'::jsonb) AS "taskTree",
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id,'parentId',parent_id,'projectId',project_id,'tenantId',tenant_id,'rank',rank,'statusCategory',status_category,'deletedAt',deleted_at,'ref',ref,'epicId',epic_id)) FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND ${tree ? sql`true` : sql`false`}), '[]'::jsonb) AS "taskTree",
       COALESCE((SELECT jsonb_agg(jsonb_build_object('taskId',e.task_id,'source',e.source,'id',e.external_id)) FROM task_external_refs e JOIN jsonb_to_recordset(${JSON.stringify(write?.externalRefs ?? bulk?.externalRefs ?? create?.externalRefs ?? [])}::jsonb) r(source text,id text) ON e.source=r.source AND e.external_id=r.id WHERE e.tenant_id=${tenantId}), '[]'::jsonb) AS "externalRefOwners",
-      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'disabledAt', disabled_at)) FROM actors WHERE tenant_id = ${tenantId} AND ${selection.taskWrite || bulk ? sql`true` : create?.assigneeActorId ? sql`id = ${create.assigneeActorId}::uuid` : sql`false`}), '[]'::jsonb) AS actors,
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'state', state, 'deletedAt', deleted_at)) FROM epics WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND ${epicStates ? sql`true` : sql`false`}), '[]'::jsonb) AS "epicStates",
+      COALESCE((SELECT jsonb_agg(${epicRecord}) FROM epics WHERE tenant_id=${tenantId} AND (deleted_at IS NULL OR id IN (SELECT id FROM (${epicTarget}) target)) AND ${epic ? sql`true` : sql`false`}), '[]'::jsonb) AS epics,
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('groupId', group_id, 'taskId', task_id, 'linkSeq', link_seq::text)) FROM epic_detachments WHERE tenant_id=${tenantId} AND group_id IN ${epicGroups}), '[]'::jsonb) AS "epicDetachments",
+      next_epic_number AS "nextEpicNumber",
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'disabledAt', disabled_at)) FROM actors WHERE tenant_id = ${tenantId} AND ${selection.taskWrite || bulk || epic ? sql`true` : create?.assigneeActorId ? sql`id = ${create.assigneeActorId}::uuid` : sql`false`}), '[]'::jsonb) AS actors,
       COALESCE((SELECT jsonb_object_agg(id::text, next_ref_number) FROM projects WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${projectFilter}), '{}'::jsonb) AS "refNumbers",
-      COALESCE(${bulkTasks ?? sql`(SELECT jsonb_agg(${taskRecord}) FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${write ? sql`(id=${decodePublicId('tsk', write.idOrRef)}::uuid OR ref=${write.idOrRef.toUpperCase()})` : create ? taskFilter : sql`false`})`}, '[]'::jsonb) AS tasks,
+      COALESCE(${bulkTasks ?? epicTasks ?? sql`(SELECT jsonb_agg(${taskRecord}) FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${write ? sql`(id=${decodePublicId('tsk', write.idOrRef)}::uuid OR ref=${write.idOrRef.toUpperCase()})` : create ? taskFilter : sql`false`})`}, '[]'::jsonb) AS tasks,
       COALESCE(${write ? taskWriteCascade : sql`(SELECT jsonb_agg(${taskCascadeRecord}) FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${create || bulk ? sql`false` : taskFilter})`}, '[]'::jsonb) AS "cascadeTasks",
       ${create || bulk ? sql`COALESCE((SELECT jsonb_object_agg(p.id::text, (SELECT max(rank) FROM tasks WHERE tenant_id = ${tenantId} AND project_id = p.id AND deleted_at IS NULL)) FROM projects p WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${projectFilter} AND EXISTS (SELECT 1 FROM tasks WHERE project_id = p.id AND deleted_at IS NULL)), '{}'::jsonb)` : sql`'{}'::jsonb`} AS "lastTaskRanks",
       ${selection.reservedTaskKeys ? sql`COALESCE((SELECT jsonb_agg(k) FROM (SELECT DISTINCT split_part(ref, '-', 1) AS k FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL) keys), '[]'::jsonb)` : sql`'[]'::jsonb`} AS "reservedTaskKeys",
@@ -134,9 +150,10 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
   apply: async (plan, revision) => {
     try {
       return await applyWrite(db, plan, sql`
-        SELECT id FROM written_task UNION ALL SELECT id FROM updated_task UNION ALL SELECT id FROM written_label UNION ALL SELECT id FROM written_project UNION ALL SELECT id FROM written_status UNION ALL SELECT id FROM written_section UNION ALL SELECT id FROM deleted_status UNION ALL SELECT id FROM deleted_section
+        SELECT id FROM written_task UNION ALL SELECT id FROM updated_task UNION ALL SELECT id FROM written_epic UNION ALL SELECT id FROM written_label UNION ALL SELECT id FROM written_project UNION ALL SELECT id FROM written_status UNION ALL SELECT id FROM written_section UNION ALL SELECT id FROM deleted_status UNION ALL SELECT id FROM deleted_section
       `, sql`
     ${taskWrites(plan)}
+    ${epicWrites(plan)}
     written_label AS (
       INSERT INTO labels(id,tenant_id,workspace_id,name,color,rank,created_at,updated_at,deleted_at,version)
       SELECT r.id,${plan.tenantId},r."workspaceId",r.name,r.color,r.rank,r."createdAt",r."updatedAt",r."deletedAt",r.version
@@ -145,7 +162,7 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
       ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,color=EXCLUDED.color,rank=EXCLUDED.rank,updated_at=EXCLUDED.updated_at,deleted_at=EXCLUDED.deleted_at,version=EXCLUDED.version
       WHERE labels.tenant_id=EXCLUDED.tenant_id RETURNING id
     ),
-    catalog_revision AS (UPDATE tenants SET catalog_version = catalog_version + 1 WHERE id = ${plan.tenantId} AND EXISTS (SELECT 1 FROM eligible) RETURNING id),
+    catalog_revision AS (UPDATE tenants SET catalog_version = catalog_version + 1, next_epic_number = greatest(next_epic_number, ${nextEpicNumber(plan)}) WHERE id = ${plan.tenantId} AND EXISTS (SELECT 1 FROM eligible) RETURNING id),
     deleted_status AS (
       DELETE FROM statuses WHERE tenant_id = ${plan.tenantId} AND id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(plan.rows.filter((row) => row.kind === 'status' && row.operation === 'delete').map((row) => row.value.id))}::jsonb)) AND EXISTS (SELECT 1 FROM eligible) RETURNING id
     ),
@@ -179,7 +196,7 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
       `, sql`EXISTS (SELECT 1 FROM tenants WHERE id = ${plan.tenantId} AND catalog_version = ${revision} FOR UPDATE)`);
     } catch (error) {
       if (isConstraint(error, ['labels_live_name_uidx'])) return err(appError('conflict', 'Label name is already in use'));
-      if (isConstraint(error, ['statuses_project_rank_uidx', 'sections_project_rank_uidx', 'labels_live_rank_uidx', 'tasks_live_rank_uidx'])) return err(appError('conflict', 'Rank collision; refresh anchors', { reason: 'rank_collision' }));
+      if (isConstraint(error, ['statuses_project_rank_uidx', 'sections_project_rank_uidx', 'labels_live_rank_uidx', 'tasks_live_rank_uidx', 'epics_live_rank_uidx'])) return err(appError('conflict', 'Rank collision; refresh anchors', { reason: 'rank_collision' }));
       throw error;
     }
   },

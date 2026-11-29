@@ -1,0 +1,200 @@
+{
+  "argv": [
+    "--json",
+    "--dry-run",
+    "epic",
+    "create",
+    "Preview",
+    "only"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "dryRun": true,
+      "result": {
+        "epic": {
+          "name": "Preview only",
+          "description": "",
+          "ownerActorId": null,
+          "startOn": null,
+          "targetOn": null,
+          "color": "gray",
+          "id": "<epc#3>",
+          "workspaceId": "<wsp#1>",
+          "ref": "E-3",
+          "state": "planned",
+          "rank": "V2V",
+          "startedAt": null,
+          "completedAt": null,
+          "cancelledAt": null,
+          "createdByActorId": "<act#1>",
+          "updatedByActorId": "<act#1>",
+          "createdAt": "<timestamp>",
+          "updatedAt": "<timestamp>",
+          "version": 1,
+          "progress": {
+            "total": 0,
+            "notStarted": 0,
+            "started": 0,
+            "completed": 0,
+            "cancelled": 0,
+            "percent": null,
+            "points": null
+          }
+        },
+        "tasks": []
+      },
+      "changes": [
+        {
+          "field": "name",
+          "before": null,
+          "after": "Preview only",
+          "entity": "epic",
+          "id": "<epc#3>"
+        },
+        {
+          "field": "description",
+          "before": null,
+          "after": "",
+          "entity": "epic",
+          "id": "<epc#3>"
+        },
+        {
+          "field": "ownerActorId",
+          "before": null,
+          "after": null,
+          "entity": "epic",
+          "id": "<epc#3>"
+        },
+        {
+          "field": "startOn",
+          "before": null,
+          "after": null,
+          "entity": "epic",
+          "id": "<epc#3>"
+        },
+        {
+          "field": "targetOn",
+          "before": null,
+          "after": null,
+          "entity": "epic",
+          "id": "<epc#3>"
+        },
+        {
+          "field": "color",
+          "before": null,
+          "after": "gray",
+          "entity": "epic",
+          "id": "<epc#3>"
+        },
+        {
+          "field": "id",
+          "before": null,
+          "after": "<epc#3>",
+          "entity": "epic",
+          "id": "<epc#3>"
+        },
+        {
+          "field": "workspaceId",
+          "before": null,
+          "after": "<wsp#1>",
+          "entity": "epic",
+          "id": "<epc#3>"
+        },
+        {
+          "field": "ref",
+          "before": null,
+          "after": "E-3",
+          "entity": "epic",
+          "id": "<epc#3>"
+        },
+        {
+          "field": "state",
+          "before": null,
+          "after": "planned",
+          "entity": "epic",
+          "id": "<epc#3>"
+        },
+        {
+          "field": "rank",
+          "before": null,
+          "after": "V2V",
+          "entity": "epic",
+          "id": "<epc#3>"
+        },
+        {
+          "field": "startedAt",
+          "before": null,
+          "after": null,
+          "entity": "epic",
+          "id": "<epc#3>"
+        },
+        {
+          "field": "completedAt",
+          "before": null,
+          "after": null,
+          "entity": "epic",
+          "id": "<epc#3>"
+        },
+        {
+          "field": "cancelledAt",
+          "before": null,
+          "after": null,
+          "entity": "epic",
+          "id": "<epc#3>"
+        },
+        {
+          "field": "createdByActorId",
+          "before": null,
+          "after": "<act#1>",
+          "entity": "epic",
+          "id": "<epc#3>"
+        },
+        {
+          "field": "updatedByActorId",
+          "before": null,
+          "after": "<act#1>",
+          "entity": "epic",
+          "id": "<epc#3>"
+        },
+        {
+          "field": "createdAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "epic",
+          "id": "<epc#3>"
+        },
+        {
+          "field": "updatedAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "epic",
+          "id": "<epc#3>"
+        },
+        {
+          "field": "version",
+          "before": null,
+          "after": 1,
+          "entity": "epic",
+          "id": "<epc#3>"
+        },
+        {
+          "field": "deletedAt",
+          "before": null,
+          "after": null,
+          "entity": "epic",
+          "id": "<epc#3>"
+        },
+        {
+          "field": "detachGroupId",
+          "before": null,
+          "after": null,
+          "entity": "epic",
+          "id": "<epc#3>"
+        }
+      ],
+      "warnings": []
+    }
+  }
+}

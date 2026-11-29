@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
  */
 
 const root = join(import.meta.dirname, '..');
-const SOFT_DELETED = ['tasks', 'projects', 'labels'] as const;
+const SOFT_DELETED = ['tasks', 'projects', 'labels', 'epics'] as const;
 const adaptersDir = join(root, 'server', 'adapters', 'db');
 const migrationsDir = join(root, 'server', 'drizzle');
 
@@ -84,11 +84,11 @@ const migrations = readdirSync(migrationsDir).filter((file) => file.endsWith('.s
 describe('ADR-0005 soft-delete probe', () => {
   it('finds the reads of the soft-deleted repositories (guards against a vacuous scan)', () => {
     const files = new Set(adapterSources.filter(({ source }) => [...source.matchAll(READ)].length > 0).map(({ file }) => file));
-    for (const file of ['tasks-repository.ts', 'projects-repository.ts', 'trash-repository.ts', 'workspace-repository.ts']) expect(files.has(file)).toBe(true);
+    for (const file of ['tasks-repository.ts', 'projects-repository.ts', 'trash-repository.ts', 'workspace-repository.ts', 'epics-repository.ts']) expect(files.has(file)).toBe(true);
     expect(adapterSources.reduce((count, { source }) => count + [...source.matchAll(READ)].length, 0)).toBeGreaterThan(30);
   });
 
-  it('every read of tasks, projects and labels states its liveness', () => {
+  it('every read of tasks, projects, labels and epics states its liveness', () => {
     expect(adapterSources.flatMap(({ file, source }) => unfilteredReads(source).map((problem) => `${file} ${problem}`))).toEqual([]);
   });
 
@@ -110,7 +110,7 @@ describe('ADR-0005 soft-delete probe', () => {
 
   it('every natural-key unique index on the soft-deleted tables is partial on deleted_at IS NULL', () => {
     const indexes = migrations.flatMap(({ sql }) => [...sql.matchAll(UNIQUE_INDEX)].map((match) => match[1]));
-    for (const name of ['tasks_live_ref_uidx', 'tasks_live_rank_uidx', 'labels_live_name_uidx', 'labels_live_rank_uidx', 'projects_tenant_key_uidx', 'projects_live_inbox_uidx']) expect(indexes).toContain(name);
+    for (const name of ['tasks_live_ref_uidx', 'tasks_live_rank_uidx', 'labels_live_name_uidx', 'labels_live_rank_uidx', 'projects_tenant_key_uidx', 'projects_live_inbox_uidx', 'epics_live_ref_uidx', 'epics_live_rank_uidx']) expect(indexes).toContain(name);
     expect(migrations.flatMap(({ file, sql }) => nonPartialNaturalKeys(sql).map((problem) => `${file} ${problem}`))).toEqual([]);
   });
 

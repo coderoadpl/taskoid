@@ -235,6 +235,81 @@ date 12 December, and lists what is still open per project.
     amber. Board swimlanes and saved-view grouping by epic land with saved
     views (US-055, M5).
 
+## Amendments (m2-03a, 2026-11-29)
+
+The backend and CLI half of US-092 settled three edge cases the design review
+left open (A–C), one the review of this half found (D), and fixed a few choices
+the text above did not make precise.
+
+- **A. Cascade events are marked at write time (decision 10).** A write cannot
+  tell cascade-only events apart after the fact: a bulk write folds every op on
+  one task into one event, so the same event of a subtask may carry a direct
+  title change and an inherited `epicId`. Each cascade-only event therefore
+  names its owner in `causeEventId` (column `audit_events.cause_event_id`, also
+  on the audit wire): the epic's own event for a detach or re-attach, and the
+  targeted task's event for a subtree rewrite, also when that targeted task is a
+  subtask being reparented. An event of a task that any op of the write targeted
+  directly carries no `causeEventId` and reverts normally, with `epicId` taken
+  from the tree, never field by field. Reverting an event with a `causeEventId`
+  returns 409 `conflict` with `revert_unsupported` and
+  `details.revertEventId: causeEventId`, before any stale check. When several
+  ops of one bulk rewrite the same descendant, the last of them owns its event,
+  because that op set the `epicId` the task ends with.
+- **B. Re-attach is qualified per task over the whole subtree (decisions 9,
+  10).** `tasks.epic_link_seq` is the audit `seq` of the event that last changed
+  the task's `epicId` or its `parentId`, computed in the same statement as the
+  change, so a task moved under an unlinked root counts as a link change even
+  though its `epicId` stays null. A task restore that keeps the task's parent
+  leaves `epic_link_seq` as it was: the epic it takes from its root, or the
+  link it loses to a trashed epic, follows the invariant and is no link change
+  (this narrows the list in decision 9). The exception covers the restore
+  alone: when a bulk write folds a restore together with an op that changes
+  the same task's `epicId` or `parentId` (directly or as the cascade of its
+  root's change), the task's one stored row counts as a link change. So does
+  the row of any task whose link one op of a bulk changes, even when a later op
+  of the same bulk changes it back and the stored row ends with the link it
+  started with: the bulk tells the storage so per row. Each
+  `epic_detachments.link_seq` is the `seq` of that task's detach event. A
+  recorded root is re-attached only when it is still a live, unlinked root with
+  its recorded `link_seq` **and** no live task of its current subtree has an
+  `epic_link_seq` above the group's detach `seq`. A subtask relinked elsewhere
+  and back, or a task moved into the subtree since, keeps the whole subtree on
+  its current link, so the subtask-inherits-root invariant holds. A task created
+  later under an unlinked root has no `epic_link_seq` and does not block, and
+  neither does a subtask trashed before the detach and restored since. A
+  recorded subtask promoted to a root since the detach has a moved
+  `epic_link_seq` and stays unlinked.
+- **C. Restore and Undo respond only with what the caller may read (PRD §9.3,
+  §9.4).** The `tasks` list of every epic write response and of an epic revert
+  holds only the changed tasks the principal may read; a `dryRun` omits the
+  changes of unreadable tasks and names each readable open root a detaching
+  close keeps as a warning. Progress counts readable root tasks only. The
+  per-task check combines the capability, the token scope (`tasks:read`,
+  `tasks:update`) and the project access of the principal; until M4 tokens
+  exist, sessions carry neither and see every project.
+- **D. Roots in trashed projects (decisions 5, 7, 9).** Deleting a project does
+  not trash its tasks, so a live task can sit in a trashed project. The counted
+  set of decision 5 is exactly the set progress counts: live roots linked to the
+  epic, in a live project, readable by the principal; a root in a trashed
+  project is neither counted, nor in `openCount`, nor detached by `detach`, and
+  it stays linked. `DELETE /epics/{id}` still detaches every live linked task,
+  also in a trashed project, so a later project restore never brings back a
+  task that points at a trashed epic; epic restore re-attaches it under the
+  rule of decision 9.
+- **Precise choices.** Epic writes return `{epic, tasks}`, the epic with its
+  progress and the tasks the write changed; `GET /epics/{id|ref}` returns the
+  epic. Every epic path accepts the id or the `E-n` ref. An invalid transition
+  is `conflict` with `details.reason: "invalid_transition"`. `GET /epics` pages
+  in rank order. `points.total` and `points.completed` leave cancelled roots out,
+  as the percentage does. The revert of `epic.create` is a delete (an agent gets
+  `proposal_required`), the revert of `epic.delete` is a restore, and the revert
+  of `epic.completed` or `epic.cancelled` restores the earlier state fields and
+  re-attaches the group the event names in its `detachGroupId` change. The purge
+  job reports purged epics beside tasks, projects and labels. Any `epicId` in
+  the body of a subtask create (`POST /tasks` or a bulk `create`), `null`
+  included, is the subtask write of decision 6 and returns 400 `validation`;
+  leaving the field out lets the subtask inherit its root's epic.
+
 ## Alternatives considered
 
 - **Epic as a task type or a "parent task across projects"**: rejected by

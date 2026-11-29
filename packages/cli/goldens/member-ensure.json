@@ -12,7 +12,7 @@
     "ok": true,
     "data": {
       "member": {
-        "id": "<uuid#7>",
+        "id": "<uuid#8>",
         "tenantId": "tenant-acme",
         "userId": null,
         "email": "golden-customer@example.com",

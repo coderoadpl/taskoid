@@ -12,7 +12,7 @@
     "ok": true,
     "data": {
       "card": {
-        "id": "<uuid#6>",
+        "id": "<uuid#7>",
         "tenantId": "tenant-acme",
         "title": "Ship it",
         "board": "personal",

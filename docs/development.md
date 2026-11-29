@@ -243,7 +243,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
-  **<!--count:test-files-->182<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->185<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
@@ -256,7 +256,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   `check` green AND `smoke` green.**
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->186<!--/count--> integration tests against a real
+<!--count:integration-tests-->203<!--/count--> integration tests against a real
 Postgres and <!--count:e2e-tests-->19<!--/count--> Playwright tests across
 <!--count:e2e-specs-->8<!--/count--> spec files:
 
