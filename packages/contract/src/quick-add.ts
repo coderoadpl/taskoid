@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  catalogTextSchema, dateSpecSchema, encodePublicId, quickAddBlockerCodeSchema, quickAddLocaleSchema, quickAddMetadataSchema, quickAddTokenSchema, quickAddWarningSchema,
+  catalogTextSchema, dateSpecSchema, encodePublicId, quickAddBlockerCodeSchema, quickAddLocaleSchema, quickAddMetadataSchema, quickAddReferenceInstantSchema, quickAddTokenSchema, quickAddWarningSchema,
   QUICK_ADD_TEXT_MAX, timezoneSchema, type QuickAddParse, type QuickAddResolved,
 } from '@taskoid/domain';
 import { actorIdSchema } from './epic-id.js';
@@ -13,7 +13,7 @@ import { dryRunSchema } from './write.js';
 export const quickAddInputSchema = z.object({
   text: catalogTextSchema.min(1).max(QUICK_ADD_TEXT_MAX).refine((text) => text.trim() !== '', 'Text must not be blank').meta({ pattern: '\\S' }),
   mode: z.enum(['preview', 'create']).default('preview'),
-  referenceInstant: z.iso.datetime({ offset: true }).optional().meta({ description: 'The instant relative dates are read from; defaults to the server clock.' }),
+  referenceInstant: quickAddReferenceInstantSchema.optional().meta({ description: 'The instant relative dates are read from; defaults to the server clock.' }),
   timezone: timezoneSchema.optional().meta({ description: 'IANA zone for relative dates and times; defaults to the workspace timezone.' }),
   locale: quickAddLocaleSchema.optional().meta({ description: 'Recorded with the parse; both grammars always run. Defaults to the workspace locale.' }),
   acceptOneOff: z.boolean().default(false).meta({ description: 'Confirms that a recurrence (recognized or not) is created as a one-off task until recurring series ship.' }),
@@ -22,7 +22,7 @@ export type QuickAddInput = z.input<typeof quickAddInputSchema>;
 
 const spanFields = { start: z.number().int().nonnegative(), end: z.number().int().nonnegative(), text: z.string() };
 const quickAddResolutionSchema = z.object({
-  kind: z.enum(['project', 'section', 'label', 'assignee']), ...spanFields, status: z.enum(['resolved', 'unknown', 'ambiguous']),
+  kind: z.enum(['project', 'section', 'label', 'assignee']), ...spanFields, status: z.enum(['resolved', 'unknown', 'ambiguous', 'pending']).meta({ description: 'pending: the section exists in a candidate project and waits for the project to resolve.' }),
   id: z.string().nullable(), name: z.string().nullable(), candidates: z.array(z.object({ id: z.string(), name: z.string() })),
 });
 const quickAddDraftSchema = z.object({

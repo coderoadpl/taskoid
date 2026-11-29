@@ -1,4 +1,4 @@
-import { appError, err, isOneOffBlocker, ok, parseQuickAdd, quickAddMetadata, resolveQuickAdd, validation, validationDetails } from '@taskoid/domain';
+import { allowsProject, appError, err, isOneOffBlocker, ok, parseQuickAdd, quickAddMetadata, resolveQuickAdd, validation, validationDetails } from '@taskoid/domain';
 import { quickAddInputSchema, quickAddPreviewToWire, type QuickAddOutput, type QuickAddPreview } from '@taskoid/contract';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
@@ -12,6 +12,7 @@ type Created = Extract<QuickAddOutput, { mode: 'create' }>;
 export const quickAddTask = async (ctx: Ctx, input: unknown, deps: QuickAddDeps, request: WriteRequest, serialize: (data: Created) => StoredResponse) => {
   const scope = authorizeTenant(ctx, 'task:write');
   if (!scope.ok) return scope;
+  if (ctx.identity.scopes?.includes('tasks:create') === false) return err(appError('forbidden', 'The token cannot create tasks'));
   const actor = ctx.identity.actor;
   if (!actor || actor.disabledAt !== null || actor.tenantId !== scope.value) return err(appError('forbidden', 'A live workspace actor is required'));
   const parsed = quickAddInputSchema.safeParse(input);
@@ -27,7 +28,10 @@ export const quickAddTask = async (ctx: Ctx, input: unknown, deps: QuickAddDeps,
     referenceInstant: body.referenceInstant ?? deps.clock.nowIso(), timezone: body.timezone ?? workspace?.timezone ?? 'UTC',
     locale: body.locale ?? workspace?.locale ?? 'en', weekStart: workspace?.weekStart ?? 1,
   });
-  const resolved = resolveQuickAdd(parse, await deps.tasks.quickAddDirectory(scope.value), actor.id);
+  const directory = await deps.tasks.quickAddDirectory(scope.value);
+  const access = ctx.identity.projectAccess;
+  const resolved = resolveQuickAdd(parse, { ...directory, projects: directory.projects.filter((project) => allowsProject(access, project.id)),
+    sections: directory.sections.filter((section) => allowsProject(access, section.projectId)) }, actor.id);
   const preview: QuickAddPreview = quickAddPreviewToWire(parse, resolved);
   if (body.mode === 'preview') return ok({ preview: { mode: 'preview' as const, preview } });
   const open = resolved.blockers.filter((blocker) => !(body.acceptOneOff && isOneOffBlocker(blocker.code)));

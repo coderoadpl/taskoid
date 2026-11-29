@@ -6,7 +6,7 @@ import { writeLabel } from './labels.js';
 import { writeProject } from './projects.js';
 import { writeSection } from './sections.js';
 import { quickAddTask } from './quick-add.js';
-import { listTasks } from './tasks.js';
+import { addTask, listTasks } from './tasks.js';
 
 const workspace: Workspace = { id: '019b0000-0000-7000-8000-0000000000ff', tenantId: 'tenant', slug: 'tenant', name: 'Tenant', timezone: 'Europe/Warsaw', weekStart: 1, locale: 'pl', createdAt: '2026-01-01T00:00:00.000Z' };
 const REFERENCE = '2026-11-29T18:30:00+01:00';
@@ -71,6 +71,38 @@ describe('quick add use-case', () => {
     expect(await quick({ text: 'Raz #Kamper', mode: 'create' }, keyed)).toMatchObject({ ok: true, value: { replayed: true } });
     expect(f.state.tasks).toHaveLength(1);
   });
+  it('requires the tasks:create token scope in both modes and on POST /tasks', async () => {
+    const { f, deps, quick } = await setup();
+    const reader = { ...f.ctx, identity: { ...f.ctx.identity, scopes: ['tasks:read'] } };
+    for (const mode of ['preview', 'create']) {
+      expect(await quickAddTask(reader, { text: 'Zadanie jutro', mode, referenceInstant: REFERENCE }, deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    }
+    expect(await addTask(reader, { title: 'Zadanie' }, deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(f.state.tasks).toEqual([]);
+    const creator = { ...f.ctx, identity: { ...f.ctx.identity, scopes: ['tasks:create'] } };
+    expect(await quickAddTask(creator, { text: 'Zadanie', mode: 'create', referenceInstant: REFERENCE }, deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+  });
+  it('hides projects outside the token project allowlist as unknown names', async () => {
+    const { f, deps, kamper } = await setup();
+    await writeProject(f.ctx, 'create', null, { key: 'GRZ', name: 'Garaż' }, f.deps, writeRequest, serializeTestWrite);
+    const inbox = f.state.projects.find((p) => p.isInbox);
+    const listed = (projectIds: string[]) => ({ ...f.ctx, identity: { ...f.ctx.identity, projectAccess: { mode: 'listed' as const, projectIds } } });
+    const run = (projectIds: string[], text: string, mode = 'preview') => quickAddTask(listed(projectIds), { text, mode, referenceInstant: REFERENCE }, deps, writeRequest, serializeTestWrite);
+    expect(await run([kamper?.id ?? ''], 'Zadanie #Garaż /Części')).toMatchObject({ ok: true, value: { preview: { preview: { task: { projectId: null },
+      blockers: [{ code: 'unknown_name', text: '#Garaż' }], resolutions: [{ kind: 'project', status: 'unknown', candidates: [] }, { kind: 'section', status: 'pending' }] } } } });
+    expect(await run([kamper?.id ?? ''], 'Zadanie', 'create')).toMatchObject({ ok: false, error: { details: { blockers: [{ code: 'project_required' }] } } });
+    expect(await run([kamper?.id ?? ''], 'Zadanie #Garaż', 'create')).toMatchObject({ ok: false, error: { details: { reason: 'quick_add_unresolved' } } });
+    expect(await run([kamper?.id ?? ''], 'Zadanie #Kamper /Części', 'create')).toMatchObject({ ok: true });
+    expect(await run([inbox?.id ?? ''], 'Zadanie', 'create')).toMatchObject({ ok: true });
+    expect(f.state.tasks.map((task) => task.projectId)).toEqual([kamper?.id, inbox?.id]);
+  });
+  it('reports a title over the task limit as a blocker instead of a bare validation error', async () => {
+    const { f, quick } = await setup();
+    const text = `${'x'.repeat(501)} jutro`;
+    expect(await quick({ text })).toMatchObject({ ok: true, value: { preview: { preview: { blockers: [{ code: 'title_too_long' }] } } } });
+    expect(await quick({ text, mode: 'create' })).toMatchObject({ ok: false, error: { code: 'validation', details: { reason: 'quick_add_unresolved', blockers: [{ code: 'title_too_long' }] } } });
+    expect(f.state.tasks).toEqual([]);
+  });
   it('rejects invalid input and unauthorized principals before reading anything', async () => {
     const { f, deps, quick } = await setup();
     expect(await quick({ text: '   ' })).toMatchObject({ ok: false, error: { code: 'validation' } });
@@ -95,6 +127,11 @@ describe('task list day filters for Inbox, Today and Upcoming', () => {
     expect(await titles({ dueTo: '2026-11-28', open: 'true' })).toEqual(['Zaległe']);
     expect(await titles({ deadlineFrom: '2026-11-30', deadlineTo: '2026-11-30', hasDue: 'false' })).toEqual(['Termin']);
     expect(await titles({ hasDue: 'false' })).toEqual(['Termin', 'Bez daty']);
+    expect(await titles({ open: 'false' })).toEqual([]);
+    f.state.tasks = f.state.tasks.map((task) => task.title === 'Bez daty' ? { ...task, statusCategory: 'completed' } : task);
+    expect(await titles({ open: 'false' })).toEqual(['Bez daty']);
+    expect(await titles({ hasDue: 'false', open: 'true' })).toEqual(['Termin']);
+    expect(await titles({ dueFrom: '0000-01-01' })).toBe('validation');
     expect(await titles({ dueFrom: 'yesterday' })).toBe('validation');
   });
 });

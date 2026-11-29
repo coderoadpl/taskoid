@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { localDateOf, zonedEpochMs } from './calendar.js';
+import { dateSpecSchema } from './task.js';
 import { parseQuickAdd, quickAddMetadata, quickAddMetadataSchema, type QuickAddParse } from './quick-add.js';
 import { scanQuickAdd } from './quick-add-scan.js';
 import { isOneOffBlocker, resolveQuickAdd, type QuickAddDirectory } from './quick-add-resolve.js';
@@ -101,10 +102,21 @@ describe('tokenizer properties', () => {
   it('never tokenizes inside quotes, URLs, e-mails or escaped words', () => {
     const text = 'x "jutro p1" https://a.pl/#b?p=1 ja@p1.pl \\#nie \\jutro';
     expect(parseQuickAdd(text, options()).tokens).toEqual([]);
+    expect(scanQuickAdd('"a \\" b" c').map((token) => [token.kind, token.text])).toEqual([['quoted', '"a \\" b"'], ['space', ' '], ['word', 'c']]);
+    expect(scanQuickAdd('"a \\\\" b').map((token) => token.kind)).toEqual(['quoted', 'space', 'word']);
   });
 });
 
 describe('calendar and metadata', () => {
+  it('stores only years 0001-9999 and canonical zones in a date spec', () => {
+    expect(dateSpecSchema.safeParse({ kind: 'date', date: '0000-01-01' }).success).toBe(false);
+    expect(dateSpecSchema.safeParse({ kind: 'instant', at: '0000-01-01T00:00:00Z', tz: 'UTC' }).success).toBe(false);
+    expect(dateSpecSchema.parse({ kind: 'instant', at: '0001-01-01T00:00:00Z', tz: 'PST' })).toEqual({ kind: 'instant', at: '0001-01-01T00:00:00Z', tz: 'America/Los_Angeles' });
+  });
+  it('refuses reference instants outside 1970-9999', () => {
+    expect(() => parseQuickAdd('x', { ...options(), referenceInstant: '9999-12-31T23:00:00-05:00' })).toThrow();
+    expect(() => parseQuickAdd('x', { ...options(), referenceInstant: '1969-12-31T23:00:00Z' })).toThrow();
+  });
   it('resolves DST gaps forward and repeated hours to their first instant', () => {
     expect(new Date(zonedEpochMs({ date: { year: 2027, month: 3, day: 28 }, hour: 2, minute: 30 }, 'Europe/Warsaw')).toISOString()).toBe('2027-03-28T01:30:00.000Z');
     expect(new Date(zonedEpochMs({ date: { year: 2026, month: 10, day: 25 }, hour: 2, minute: 30 }, 'Europe/Warsaw')).toISOString()).toBe('2026-10-25T00:30:00.000Z');
@@ -131,6 +143,19 @@ const directory: QuickAddDirectory = {
 const resolve = (text: string) => resolveQuickAdd(parseQuickAdd(text, options()), directory, ids.me);
 
 describe('quick-add name resolution', () => {
+  it('keeps a quoted name exact, trailing dots included', () => {
+    const dotted = '018f0000-0000-7000-8000-000000000009';
+    const withDot: QuickAddDirectory = { ...directory, projects: [...directory.projects, { id: dotted, name: 'Kamper.', key: 'KMD', isInbox: false }] };
+    const pick = (text: string) => resolveQuickAdd(parseQuickAdd(text, options()), withDot, ids.me).projectId;
+    expect(pick('Coś #"Kamper."')).toBe(dotted);
+    expect(pick('Coś #Kamper.')).toBe(ids.kamper);
+    expect(pick('Coś #"Kamper"')).toBe(ids.kamper);
+  });
+  it('asks for a project when no Inbox is reachable and none is named', () => {
+    const noInbox: QuickAddDirectory = { ...directory, projects: directory.projects.filter((candidate) => !candidate.isInbox) };
+    expect(resolveQuickAdd(parseQuickAdd('Coś', options()), noInbox, ids.me).blockers.map((b) => b.code)).toEqual(['project_required']);
+    expect(resolveQuickAdd(parseQuickAdd('Coś #Kamper', options()), noInbox, ids.me).blockers).toEqual([]);
+  });
   it('resolves project names case- and diacritic-insensitively, keys, sections in that project and labels', () => {
     expect(resolve('Uszczelka #kamper /czesci @pilne %PILNE assign:agent:claude-code@elitedesk')).toMatchObject({ projectId: ids.kamper, sectionId: ids.section, labelIds: [ids.label], assigneeActorId: ids.agent, blockers: [] });
     expect(resolve('Uszczelka #KMP assign:me')).toMatchObject({ projectId: ids.kamper, assigneeActorId: ids.me, blockers: [] });
@@ -138,7 +163,10 @@ describe('quick-add name resolution', () => {
   it('reports unknown and ambiguous names instead of creating them', () => {
     const resolved = resolve('Coś #Garaż /Części @nowa #Dom');
     expect(resolved.projectId).toBeNull();
-    expect(resolved.blockers.map((blocker) => [blocker.code, blocker.text])).toEqual([['unknown_name', '#Garaż'], ['unknown_name', '/Części'], ['unknown_name', '@nowa']]);
+    expect(resolved.blockers.map((blocker) => [blocker.code, blocker.text])).toEqual([['unknown_name', '#Garaż'], ['unknown_name', '@nowa']]);
+    expect(resolved.resolutions[1]).toMatchObject({ kind: 'section', status: 'pending', id: null, candidates: [{ id: ids.section, name: 'Części' }] });
+    expect(resolve('Coś #Garaż /Brak').blockers.map((blocker) => [blocker.code, blocker.text])).toEqual([['unknown_name', '#Garaż'], ['unknown_name', '/Brak']]);
+    expect(resolve('Coś #dom /Części').blockers.map((blocker) => [blocker.code, blocker.text])).toEqual([['ambiguous_name', '#dom'], ['unknown_name', '/Części']]);
     expect(resolve('Coś #dom').resolutions[0]).toMatchObject({ status: 'ambiguous', candidates: [{ id: ids.dom, name: 'Dom' }, { id: ids.dom2, name: 'dom' }] });
     expect(resolve('Coś assign:agent:codex').blockers).toEqual([{ code: 'unknown_name', start: 4, end: 22, text: 'assign:agent:codex' }]);
   });
@@ -146,6 +174,8 @@ describe('quick-add name resolution', () => {
     expect(resolve('Joga co tydzień').blockers).toEqual([{ code: 'recurrence_recognized', start: 5, end: 15, text: 'co tydzień' }]);
     expect(resolve('Joga co drugi czwartek miesiąca').blockers.map((b) => b.code)).toEqual(['recurrence_not_recognized']);
     expect(resolve('jutro p1').blockers.map((b) => b.code)).toEqual(['empty_title']);
+    expect(resolve(`${'x'.repeat(501)} jutro`).blockers.map((b) => b.code)).toEqual(['title_too_long']);
+    expect(resolve(`${'x'.repeat(500)} jutro`).blockers).toEqual([]);
     expect([isOneOffBlocker('recurrence_recognized'), isOneOffBlocker('recurrence_not_recognized'), isOneOffBlocker('empty_title'), isOneOffBlocker('unknown_name')]).toEqual([true, true, false, false]);
   });
 });

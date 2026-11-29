@@ -94,6 +94,7 @@ export const addTask = async (ctx: Ctx, input: unknown, deps: TaskDeps, request:
   serialize: (data: { task: ReturnType<typeof taskToWire> }) => StoredResponse, quickAdd?: QuickAddMetadata) => {
   const scope = authorizeTenant(ctx, 'task:write');
   if (!scope.ok) return scope;
+  if (ctx.identity.scopes?.includes('tasks:create') === false) return err(appError('forbidden', 'The token cannot create tasks'));
   const actor = ctx.identity.actor;
   if (!actor || actor.disabledAt !== null || actor.tenantId !== scope.value) return err(appError('forbidden', 'A live workspace actor is required'));
   const parsed = taskCreateInputSchema.safeParse(input);
