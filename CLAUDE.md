@@ -65,7 +65,7 @@ rejected.)
 - `pnpm run e2e` = the **browser** gate: Playwright drives a real Chromium over
   the real stack (isolated `taskoid_e2e` DB, `localhost` registered as a
   single-tenant custom domain, `entry.node.ts` serving the built bundle) across
-  <!--count:e2e-specs-->12<!--/count--> spec files (<!--count:e2e-tests-->24<!--/count--> tests): `app.spec.ts` (login → seeded todos → add-todo →
+  <!--count:e2e-specs-->13<!--/count--> spec files (<!--count:e2e-tests-->27<!--/count--> tests): `app.spec.ts` (login → seeded todos → add-todo →
   failed-login → cache headers → liveness/readiness → anonymous redirect to
   login), `board.spec.ts` (the personal board: add,
   reorder, persist across reload, move across columns, undo) and
@@ -77,8 +77,9 @@ rejected.)
   from 0% to 50% and the epic chip shows on its board card) and `task-relations.spec.ts` (link and unlink
   from the row editor, the "Blocked by" marker on the list and board, the manual lock kept), `quick-add.spec.ts` (the two
   US-025 checks on a pinned browser clock: the "Kupić uszczelkę jutro o 10 #Kamper p2" preview and the "not recognized"
-  recurrence chip with its one-off confirmation) and `day-views.spec.ts` (Today splits overdue from today, Upcoming
-  groups seven days). The harness boots the
+  recurrence chip with its one-off confirmation), `day-views.spec.ts` (Today splits overdue from today, Upcoming
+  groups seven days) and `task-board.spec.ts` (the two US-026 checks: a drag to Review in one status + rank
+  request, the amber `visible / full · limit` WIP header; plus the keyboard drag and its Undo). The harness boots the
   server with `AUTH_RATE_LIMIT: 'off'` (`scripts/e2e-server.ts`) — the baseline
   is on (including dev), but the specs replay many logins that would otherwise
   trip the limiter and flake the run. It needs a browser and Postgres, so it is

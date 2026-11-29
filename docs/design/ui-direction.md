@@ -675,7 +675,38 @@ Today's human scope, manual day order and planned-minutes total against capacity
 directory to tell an agent assignee apart yet, so Today lists every open task
 due today, overdue or with a deadline today. The Inbox is a fixed sidebar entry, so the Projects group no longer lists it; the
 fixed entries render as Add task, Inbox, Today, Upcoming, Epics, then the
-pre-M2 Tasks, Ledger, Board, Team board and Members.
+pre-M2 Tasks, Ledger and Members; Board and Team board sit in the Legacy
+section since row 4.
+
+Row 4 (US-026, m2-06) replaces that read-only category board. The route stays
+`/app/tasks?project=…&view=board`, where the sidebar's project links and the
+List / Board switch already land; without `project` it is the cross-project
+board grouped by status category. Columns are the project's live statuses in
+rank order. A status carries a nullable soft `wipLimit` (set with
+`taskoid status-set update --wip-limit`); until saved views (US-055, PRD §6.6
+`View.wip`) exist, the limit lives on the status. The header then reads
+`visible / full · limit`: `full` counts the column's top-level cards before the
+personal quick filter, `visible` after it, and the header turns amber once
+`full` passes the limit. `PATCH /api/v1/tasks/:id` answers a move past the limit
+with `warnings: [{code: "wip_exceeded", statusId, count, limit}]` and the Undo
+toast says so; nothing is blocked. Completed and cancelled columns start as
+48 px rails and show only cards closed in the last 7 days
+(`completedPolicy.recentDays` default). Cards are top-level tasks with their
+sub-task progress, labels and estimate. A drop is one `PATCH` with `statusId`
+and `position {after, before}` (the nearest same-project neighbours) under
+`If-Match` (ADR-0015); the `tasks` island core (rung 2: optimistic writes and
+undo) holds the move in flight, rolls it back on an error and offers a 10 s
+Undo that puts the card back in its old status between its old neighbours.
+Drag needs no library: pointer events (mouse and pen after 5 px, touch after a
+250 ms hold) and the keyboard path of §9.3 with live-region announcements.
+Targets the shared transition table refuses (completed ↔ cancelled), or a
+category the task's project has no status for, are dimmed and skipped. The
+filter row is a plain quick filter over title and ref until the query language
+(PRD §7.9) ships its field. What waits: the column `+ Add task` and `⋯`,
+assignee avatars (no actor directory yet), swimlanes, a column field other than
+status, field-sorted mode and the live pulse (US-028). The pre-M2 Board and Team
+board moved into a collapsed Legacy section at the end of the sidebar; their
+routes and specs stay.
 
 On the epic page, "Add task to this epic" is the same `QuickAdd`, whose footer
 picker (PRD §7.12) starts on the project most of the epic's linked tasks belong
