@@ -1,5 +1,6 @@
 import * as contract from '@taskoid/contract';
 import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import { appError, decodePublicId, err, taskTransition } from '@taskoid/domain';
 import { taskCatalogFixture } from '../testing/task-catalog.js';
 import { serializeTestWrite, writeRequest } from '../testing/write.js';
@@ -8,6 +9,7 @@ import { writeTask } from './task-update.js';
 import { writeProject } from './projects.js';
 import { writeSection } from './sections.js';
 import { writeLabel } from './labels.js';
+import { writeStatus } from './statuses.js';
 
 const setup = async () => {
   const f = taskCatalogFixture();
@@ -45,6 +47,24 @@ describe('task update plan/apply', () => {
     expect((moved?.rank ?? '') < (f.state.tasks.find((t) => f.publicId('tsk', t.id) === anchor)?.rank ?? '')).toBe(true);
     expect(f.writes.at(-1)?.audit).toHaveLength(1);
     expect(f.state.refNumbers[project.id]).toBe(3);
+  });
+  it('a move past a status WIP limit is applied and answers wip_exceeded; a move within it answers no warning', async () => {
+    const f = await setup();
+    const review = f.state.statuses.find((s) => s.projectId === f.project.id && s.name === 'Review');
+    if (!review) throw new Error('Missing Review');
+    const statusId = f.publicId('sts', review.id);
+    expect(await writeStatus(f.ctx, 'update', statusId, { wipLimit: 1 }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    expect(f.state.statuses.find((s) => s.id === review.id)?.wipLimit).toBe(1);
+    const second = await f.add({ title: 'Second' });
+    const body = (result: Awaited<ReturnType<typeof f.write>>) => {
+      if (!result.ok || 'dryRun' in result.value) throw new Error(JSON.stringify(result));
+      return z.object({ data: z.object({ warnings: z.array(z.unknown()).optional() }) }).parse(JSON.parse(result.value.response.body)).data;
+    };
+    expect(body(await f.write({ statusId, position: {} }))).not.toHaveProperty('warnings');
+    expect(body(await f.write({ statusId, position: { after: f.id } }, 'update', second))).toEqual(expect.objectContaining({ warnings: [{ code: 'wip_exceeded', statusId, count: 2, limit: 1 }] }));
+    expect(f.state.tasks.find((t) => f.publicId('tsk', t.id) === second)?.statusId).toBe(review.id);
+    expect(await writeStatus(f.ctx, 'update', statusId, { wipLimit: null }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    expect(f.state.statuses.find((s) => s.id === review.id)?.wipLimit).toBeNull();
   });
   it('moving a task between sections does not change its status', async () => {
     const f = await setup(); const first = await f.section('First'); const second = await f.section('Second');

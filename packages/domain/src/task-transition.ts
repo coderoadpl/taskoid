@@ -17,3 +17,5 @@ export const taskTransition = (category: Category, action: TaskAction, at: strin
 export const isTerminalCategory = (category: Category) => category === 'completed' || category === 'cancelled';
 export const taskStatusAction = (from: Category, to: Category): TaskAction =>
   isTerminalCategory(from) && !isTerminalCategory(to) ? 'reopen' : to === 'completed' ? 'complete' : to === 'cancelled' ? 'cancel' : to;
+export const isLegalCategoryMove = (from: Category, to: Category) =>
+  from === to || taskTransition(from, taskStatusAction(from, to), new Date(0).toISOString(), to).ok;

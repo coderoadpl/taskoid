@@ -11,6 +11,7 @@ export const statuses = pgTable('statuses', {
   id: uuid('id').primaryKey(), tenantId: text('tenant_id').notNull(), projectId: uuid('project_id').notNull(),
   name: text('name').notNull(), rank: rankColumn('rank').notNull(),
   category: text('category', { enum: ['backlog', 'unstarted', 'started', 'completed', 'cancelled'] }).notNull(), color: text('color').notNull().default('gray'), isDefault: boolean('is_default').notNull().default(false),
+  wipLimit: integer('wip_limit'),
   ...timestamps,
 }, (t) => [
   foreignKey({ columns: [t.tenantId, t.projectId], foreignColumns: [projects.tenantId, projects.id] }).onDelete('cascade'),
@@ -18,6 +19,7 @@ export const statuses = pgTable('statuses', {
   check('statuses_rank_check', sql`${t.rank} ~ '^[0-9A-Za-z]*[1-9A-Za-z]$'`),
   check('statuses_name_check', sql`length(${t.name}) BETWEEN 1 AND 40`),
   check('statuses_category_check', sql`${t.category} IN ('backlog','unstarted','started','completed','cancelled')`),
+  check('statuses_wip_limit_check', sql`${t.wipLimit} IS NULL OR ${t.wipLimit} BETWEEN 1 AND 999`),
 ]);
 export const sections = pgTable('sections', {
   id: uuid('id').primaryKey(), tenantId: text('tenant_id').notNull(), projectId: uuid('project_id').notNull(),

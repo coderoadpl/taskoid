@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { catalogNameSchema, newProjectSchema, projectFieldsSchema, colorTokenSchema, statusCategorySchema } from '@taskoid/domain';
+import { catalogNameSchema, newProjectSchema, projectFieldsSchema, colorTokenSchema, statusCategorySchema, wipLimitSchema } from '@taskoid/domain';
 import { projectIdSchema } from './project.js';
 import { statusIdSchema } from './status.js';
 import { sectionIdSchema } from './section.js';
@@ -12,8 +12,8 @@ export const projectsListQuerySchema = catalogListQuerySchema.extend({
   includeOpenTaskCount: z.enum(['true', 'false']).optional(),
 });
 export const projectChildrenQuerySchema = catalogListQuerySchema.extend({ projectId: projectIdSchema });
-export const statusCreateInputSchema = z.object({ projectId: projectIdSchema, name: catalogNameSchema(40), category: statusCategorySchema, color: colorTokenSchema.default('gray'), isDefault: z.boolean().default(false) }).strict();
-export const statusUpdateInputSchema = z.object({ name: catalogNameSchema(40).optional(), color: colorTokenSchema.optional(), isDefault: z.boolean().optional(), archived: z.boolean().optional(), position: z.object({ before: statusIdSchema.optional(), after: statusIdSchema.optional() }).strict().optional(), before: statusIdSchema.meta({ deprecated: true, description: 'Legacy lower bound; use position.after instead.' }).optional(), after: statusIdSchema.meta({ deprecated: true, description: 'Legacy upper bound; use position.before instead.' }).optional() }).strict().refine((v) => Object.keys(v).length > 0, 'Supply a field');
+export const statusCreateInputSchema = z.object({ projectId: projectIdSchema, name: catalogNameSchema(40), category: statusCategorySchema, color: colorTokenSchema.default('gray'), isDefault: z.boolean().default(false), wipLimit: wipLimitSchema.nullable().default(null).meta({ description: 'Soft work-in-progress limit of the board column; exceeding it only warns.' }) }).strict();
+export const statusUpdateInputSchema = z.object({ name: catalogNameSchema(40).optional(), color: colorTokenSchema.optional(), isDefault: z.boolean().optional(), wipLimit: wipLimitSchema.nullable().optional(), archived: z.boolean().optional(), position: z.object({ before: statusIdSchema.optional(), after: statusIdSchema.optional() }).strict().optional(), before: statusIdSchema.meta({ deprecated: true, description: 'Legacy lower bound; use position.after instead.' }).optional(), after: statusIdSchema.meta({ deprecated: true, description: 'Legacy upper bound; use position.before instead.' }).optional() }).strict().refine((v) => Object.keys(v).length > 0, 'Supply a field');
 export const statusDeleteInputSchema = z.object({ replacementStatusId: statusIdSchema.optional() }).strict();
 export const sectionCreateInputSchema = z.object({ projectId: projectIdSchema, name: catalogNameSchema(120) }).strict();
 export const sectionUpdateInputSchema = z.object({ name: catalogNameSchema(120).optional(), position: z.object({ before: sectionIdSchema.optional(), after: sectionIdSchema.optional() }).strict().optional(), before: sectionIdSchema.meta({ deprecated: true, description: 'Legacy lower bound; use position.after instead.' }).optional(), after: sectionIdSchema.meta({ deprecated: true, description: 'Legacy upper bound; use position.before instead.' }).optional() }).strict().refine((v) => Object.keys(v).length > 0, 'Supply a field');

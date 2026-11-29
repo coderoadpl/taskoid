@@ -43,6 +43,7 @@ export const writeStatus = async (ctx: Ctx, command: 'create' | 'update' | 'dele
       category: 'category' in patch ? patch.category : before?.category ?? 'unstarted',
       color: ('color' in patch ? patch.color : undefined) ?? before?.color ?? 'gray', rank: rank.value,
       isDefault: ('isDefault' in patch ? patch.isDefault : undefined) ?? before?.isDefault ?? false,
+      wipLimit: 'wipLimit' in patch && patch.wipLimit !== undefined ? patch.wipLimit : before?.wipLimit ?? null,
       archivedAt: 'archived' in patch ? patch.archived ? at : null : before?.archivedAt ?? null,
       deletedAt: command === 'delete' ? at : null, createdAt: before?.createdAt ?? at, updatedAt: at, version: (before?.version ?? 0) + 1,
     };

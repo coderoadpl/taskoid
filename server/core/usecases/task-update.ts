@@ -1,5 +1,6 @@
-import { appError, decodePublicId, generateKeyBetween, err, isTerminalCategory, ok, taskSchema, taskStatusAction, taskTransition, validation, validationDetails, type AppError, type Result, type Task } from '@taskoid/domain';
-import { ifMatchSchema, taskIdInputSchema, taskIntentInputSchema, taskToWire, taskUpdateInputSchema, type TaskUpdateInput } from '@taskoid/contract';
+import { appError, decodePublicId, encodePublicId, generateKeyBetween, err, isTerminalCategory, ok, taskSchema, taskStatusAction, taskTransition, validation, validationDetails, type AppError, type Result, type Task } from '@taskoid/domain';
+import { ifMatchSchema, taskIdInputSchema, taskIntentInputSchema, taskToWire, taskUpdateInputSchema, type TaskUpdateInput, type taskWarningSchema } from '@taskoid/contract';
+import type { z } from 'zod';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import { catalogRank, isCatalogRetry, planCatalog, taskCascadeSchema, type CascadeTask, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
@@ -105,7 +106,16 @@ export const liveActor = (ctx: Ctx, tenantId: string): Result<NonNullable<Ctx['i
 export interface TaskPlan { rows: CatalogRow[]; before: CatalogRow[]; task: Task; action: string; jobs: JobRequest[] }
 const taskSelection = (operation: Operation, idOrRef: string, patch: TaskUpdateInput) => ({ taskWrite: { idOrRef, externalRefs: patch.externalRefs ?? [],
   descendants: operation !== 'update' || patch.statusId !== undefined || patch.projectId !== undefined || patch.epicId !== undefined || patch.parentId !== undefined,
-  tree: patch.projectId !== undefined || patch.parentId !== undefined || patch.position !== undefined } });
+  tree: operation !== 'update' || patch.statusId !== undefined || patch.projectId !== undefined || patch.parentId !== undefined || patch.position !== undefined } });
+
+const wipWarnings = (snapshot: CatalogSnapshot, previousStatusId: string | undefined, task: Task): z.infer<typeof taskWarningSchema>[] => {
+  if (task.parentId !== null || task.statusId === previousStatusId) return [];
+  const status = snapshot.statuses.find((s) => s.id === task.statusId);
+  const statusId = status === undefined ? null : encodePublicId('sts', status.id);
+  if (status === undefined || status.wipLimit === null || statusId === null) return [];
+  const count = 1 + snapshot.taskTree.filter((t) => t.statusId === task.statusId && t.parentId === null && t.deletedAt === null && t.id !== task.id).length;
+  return count > status.wipLimit ? [{ code: 'wip_exceeded', statusId, count, limit: status.wipLimit }] : [];
+};
 
 export const planTaskChange = (ctx: Ctx, operation: Operation, idOrRef: string, input: unknown, snapshot: CatalogSnapshot, at: string, ifMatch: string | undefined): Result<TaskPlan, AppError> => {
   const scope = authorizeTenant(ctx, operation === 'update' ? 'task:update' : 'task:complete');
@@ -183,7 +193,9 @@ export const writeTask = async (ctx: Ctx, operation: Operation, idOrRef: string,
     const planned = planTaskChange(ctx, operation, idOrRef, parsed.data, snapshot, deps.clock.nowIso(), condition.data);
     if (!planned.ok) return planned;
     const plan = planCatalog(scope.value, planned.value.rows, planned.value.before, planned.value.action, deps);
-    const result = await executePlan(plan, request, taskOutput, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
+    const warnings = wipWarnings(snapshot, snapshot.tasks.find((t) => t.id === planned.value.task.id)?.statusId, planned.value.task);
+    const output = (row: CatalogRow) => ({ ...taskOutput(row), ...(warnings.length === 0 ? {} : { warnings }) });
+    const result = await executePlan(plan, request, output, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
     if (!isCatalogRetry(result)) return result;
   }
   return err(appError('conflict', 'Workspace is changing; retry the request'));

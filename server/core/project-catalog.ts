@@ -38,7 +38,7 @@ const fieldChangesSchema = fieldChangeSchema.array();
 export const catalogSnapshotSchema = z.object({
   workspaceId: z.uuid().nullable().default(null), actors: z.array(z.object({ id: z.uuid(), disabledAt: z.string().nullable() })).default([]),
   lastTaskRanks: z.record(z.string(), z.string()).default({}), reservedTaskKeys: z.array(z.string()).default([]),
-  taskTree: z.array(taskSchema.pick({ id: true, parentId: true, projectId: true, tenantId: true, rank: true, statusCategory: true, deletedAt: true, epicId: true }).extend({ ref: taskSchema.shape.ref.optional() })).default([]),
+  taskTree: z.array(taskSchema.pick({ id: true, parentId: true, projectId: true, tenantId: true, rank: true, statusId: true, statusCategory: true, deletedAt: true, epicId: true }).extend({ ref: taskSchema.shape.ref.optional() })).default([]),
   epicStates: z.array(z.object({ id: z.uuid(), state: epicStateSchema, deletedAt: z.string().nullable() })).default([]),
   epics: z.array(epicSchema).default([]), nextEpicNumber: z.number().int().positive().default(1),
   epicDetachments: z.array(z.object({ groupId: z.uuid(), taskId: z.uuid(), linkSeq: z.string().regex(/^[1-9][0-9]*$/) })).default([]),

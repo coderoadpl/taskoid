@@ -6,9 +6,10 @@ import { appError, type AppError } from './errors.js';
 import { err, ok, type Result } from './result.js';
 
 export const statusCategorySchema = z.enum(['backlog', 'unstarted', 'started', 'completed', 'cancelled']);
+export const wipLimitSchema = z.number().int().min(1).max(999);
 export const statusSchema = z.object({
   id: z.uuid(), tenantId: z.string(), projectId: z.uuid(), name: catalogNameSchema(40),
-  category: statusCategorySchema, color: colorTokenSchema, rank: rankSchema, isDefault: z.boolean(),
+  category: statusCategorySchema, color: colorTokenSchema, rank: rankSchema, isDefault: z.boolean(), wipLimit: wipLimitSchema.nullable().default(null),
   archivedAt: z.iso.datetime().nullable(), deletedAt: z.iso.datetime().nullable(),
   createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(), version: z.number().int().positive(),
 });
@@ -24,6 +25,6 @@ export const defaultStatuses = (projectId: string, tenantId: string, at: string,
   let rank: string | null = null;
   return ([['Backlog', 'backlog'], ['Todo', 'unstarted'], ['In progress', 'started'], ['Review', 'started'], ['Done', 'completed'], ['Cancelled', 'cancelled']] as const).map(([name, category]) => {
     rank = generateKeyBetween(rank, null);
-    return { id: nextId(), tenantId, projectId, name, category, color: 'gray', rank, isDefault: category === 'unstarted', archivedAt: null, deletedAt: null, createdAt: at, updatedAt: at, version: 1 };
+    return { id: nextId(), tenantId, projectId, name, category, color: 'gray', rank, isDefault: category === 'unstarted', wipLimit: null, archivedAt: null, deletedAt: null, createdAt: at, updatedAt: at, version: 1 };
   });
 };

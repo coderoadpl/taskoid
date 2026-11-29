@@ -1,6 +1,6 @@
 import { projectCreateInputSchema, projectUpdateInputSchema, projectsListQuerySchema, projectChildrenQuerySchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema, emptyProjectInputSchema } from './project-input.js';
 import { projectListItemWireSchema, projectWireSchema, projectWriteOutputSchema } from './project.js';
-import { statusWireSchema, statusWriteOutputSchema } from './status.js';
+import { statusIdSchema, statusWireSchema, statusWriteOutputSchema } from './status.js';
 import { sectionWireSchema, sectionWriteOutputSchema } from './section.js';
 import { z } from 'zod';
 import { workspaceUpdateSchema } from '@taskoid/domain';
@@ -141,8 +141,13 @@ export const tenantCreateOutputSchema = z.object({
 export const tasksListOutputSchema = pageSchema(taskListItemSchema);
 export const labelsListOutputSchema = pageSchema(labelWireSchema);
 
+export const taskWarningSchema = z.object({
+  code: z.literal('wip_exceeded'), statusId: statusIdSchema, count: z.number().int().positive(), limit: z.number().int().positive(),
+}).meta({ description: 'A soft warning: the write was applied. wip_exceeded means the target status now holds more top-level tasks than its WIP limit.' });
+
 export const taskCreateOutputSchema = z.object({
   task: taskWireSchema,
+  warnings: z.array(taskWarningSchema).optional(),
 });
 
 export const taskGetOutputSchema = taskRelationsOutputSchema.extend({ labels: z.array(labelWireSchema), task: taskWireSchema.extend({ openBlockerCount: z.number().int().nonnegative(), openBlockerRef: z.string().nullable() }) });

@@ -162,6 +162,13 @@
       "when": 1795498597022,
       "tag": "0022_task_quick_adds",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795498597023,
+      "tag": "0023_status_wip_limit",
+      "breakpoints": true
     }
   ]
 }
