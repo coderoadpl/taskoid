@@ -28,7 +28,7 @@ it('registry task mutations describe If-Match, 412 and no-store ETags without 30
     expect(operation).toBeDefined();
     expect(operation?.responses).not.toHaveProperty('304');
     expect(operation?.parameters.some((p) => p.name === 'If-None-Match')).toBe(false);
-    if (name === 'tasks' || name === 'tasksBulk' || name.startsWith('taskRelation')) {
+    if (name === 'tasks' || name === 'tasksBulk' || name === 'tasksQuick' || name.startsWith('taskRelation')) {
       expect(operation?.parameters.some((p) => p.name === 'If-Match')).toBe(false);
       expect(operation?.responses['200']?.headers ?? {}).not.toHaveProperty('ETag');
       if (name.startsWith('taskRelation')) expect(operation?.responses).not.toHaveProperty('412');

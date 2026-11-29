@@ -1,12 +1,14 @@
 import { z } from 'zod';
-import { labelSchema, taskSchema } from '@taskoid/domain';
+import { labelSchema, quickAddDirectorySchema, taskSchema } from '@taskoid/domain';
 import { labelRecord } from './label-storage.js';
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, notInArray, sql, type AnyColumn } from 'drizzle-orm';
 import type { TaskRepository } from '#core/index.js';
 import type { Db } from './client.js';
 import { tasks } from './schema.js';
 import { readTaskRow, taskRecord } from './task-storage.js';
 import { readTaskRelations } from './task-relation-storage.js';
+
+const localDay = (column: AnyColumn) => sql`(CASE WHEN ${column}->>'kind' = 'date' THEN (${column}->>'date')::date ELSE ((${column}->>'at')::timestamptz AT TIME ZONE (${column}->>'tz'))::date END)`;
 
 export const createTaskRepository = (db: Db): TaskRepository => ({
   relations: readTaskRelations(db),
@@ -23,10 +25,24 @@ export const createTaskRepository = (db: Db): TaskRepository => ({
       page.statusId ? eq(tasks.statusId, page.statusId) : undefined,
       page.labelId ? sql`${tasks.labelIds} @> ${JSON.stringify([page.labelId])}::jsonb` : undefined,
       page.epicId ? eq(tasks.epicId, page.epicId) : undefined,
+      page.dueFrom ? sql`${localDay(tasks.due)} >= ${page.dueFrom}::date` : undefined,
+      page.dueTo ? sql`${localDay(tasks.due)} <= ${page.dueTo}::date` : undefined,
+      page.deadlineFrom ? sql`${localDay(tasks.deadline)} >= ${page.deadlineFrom}::date` : undefined,
+      page.deadlineTo ? sql`${localDay(tasks.deadline)} <= ${page.deadlineTo}::date` : undefined,
+      page.hasDue === undefined ? undefined : page.hasDue ? isNotNull(tasks.due) : isNull(tasks.due),
+      page.open ? notInArray(tasks.statusCategory, ['completed', 'cancelled']) : undefined,
       page.after === null ? undefined : sql`(date_trunc('milliseconds', ${tasks.createdAt}), ${tasks.id}) > (${page.after.createdAt}::timestamptz, ${page.after.id}::uuid)`,
     )).orderBy(sql`date_trunc('milliseconds', ${tasks.createdAt})`, asc(tasks.id)).limit(page.limit + 1);
     const items = rows.slice(0, page.limit).map(readTaskRow);
     const last = items.at(-1);
     return { items, next: rows.length > page.limit && last ? { createdAt: last.createdAt, id: last.id } : null };
+  },
+  quickAddDirectory: async (tenantId) => {
+    const result = await db.execute(sql`SELECT
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'name', name, 'key', key, 'isInbox', is_inbox) ORDER BY created_at, id) FROM projects WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND archived_at IS NULL), '[]'::jsonb) AS projects,
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', s.id, 'projectId', s.project_id, 'name', s.name) ORDER BY s.rank, s.id) FROM sections s WHERE s.tenant_id = ${tenantId} AND s.deleted_at IS NULL AND s.archived_at IS NULL), '[]'::jsonb) AS sections,
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'name', name) ORDER BY rank, id) FROM labels WHERE tenant_id = ${tenantId} AND deleted_at IS NULL), '[]'::jsonb) AS labels,
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'kind', kind, 'displayName', display_name, 'agentKind', agent_kind, 'hostLabel', host_label) ORDER BY created_at, id) FROM actors WHERE tenant_id = ${tenantId} AND disabled_at IS NULL), '[]'::jsonb) AS actors`);
+    return z.object({ rows: z.array(quickAddDirectorySchema) }).parse(result).rows[0] ?? { projects: [], sections: [], labels: [], actors: [] };
   },
 });

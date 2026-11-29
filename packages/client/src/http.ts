@@ -4,7 +4,7 @@ import { type z } from 'zod';
 import {
   API_ROUTES,
   type EpicCloseInput, type EpicCreateInput, type EpicListQuery, type EpicUpdateInput,
-  type TasksFilter, type TrashQuery, type TaskBulkRequest, type TaskCreateInput, type TaskUpdateInput, type TaskIntentInput, labelWriteOutputSchema, labelWireSchema, labelsListOutputSchema,
+  type TasksFilter, type TrashQuery, type TaskBulkRequest, type QuickAddInput, type TaskCreateInput, type TaskUpdateInput, type TaskIntentInput, labelWriteOutputSchema, labelWireSchema, labelsListOutputSchema,
   currentMeSchema, workspaceWireSchema, workspaceWriteOutputSchema,
   auditPageSchema,
   openApiDocumentSchema,
@@ -247,6 +247,7 @@ export const createApiClient = (options: ApiClientOptions) => ({
   restoreLabel: (id: string, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.labelRestore.method, API_ROUTES.labelRestore.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.labelRestore.contract.output, {}, signal),
   deleteTask: (id: string, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request({ ...options, headers: () => ({ ...options.headers?.(), ...(ifMatch === undefined ? {} : { 'If-Match': ifMatch }) }) }, API_ROUTES.taskDelete.method, API_ROUTES.taskDelete.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.taskDelete.contract.output, {}, signal),
   restoreTask: (id: string, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request({ ...options, headers: () => ({ ...options.headers?.(), ...(ifMatch === undefined ? {} : { 'If-Match': ifMatch }) }) }, API_ROUTES.taskRestore.method, API_ROUTES.taskRestore.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.taskRestore.contract.output, {}, signal),
+  quickAddTask: (input: QuickAddInput, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.tasksQuick.method, API_ROUTES.tasksQuick.path + (dryRun ? '?dryRun=true' : ''), API_ROUTES.tasksQuick.contract.output, input, signal),
   bulkTasks: (input: TaskBulkRequest, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.tasksBulk.method, API_ROUTES.tasksBulk.path + (dryRun ? '?dryRun=true' : ''), API_ROUTES.tasksBulk.contract.output, input, signal),
   listEpics: (query: EpicListQuery = {}, signal?: AbortSignal) => request(options, API_ROUTES.epics.method, API_ROUTES.epics.path + catalogQueryString(query), API_ROUTES.epics.contract.output, undefined, signal),
   getEpic: (id: string, signal?: AbortSignal) => request(options, API_ROUTES.epicGet.method, API_ROUTES.epicGet.path.replace(':id', encodeURIComponent(id)), API_ROUTES.epicGet.contract.output, undefined, signal),

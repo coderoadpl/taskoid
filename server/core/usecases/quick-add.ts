@@ -1,0 +1,42 @@
+import { appError, err, isOneOffBlocker, ok, parseQuickAdd, quickAddMetadata, resolveQuickAdd, validation, validationDetails } from '@taskoid/domain';
+import { quickAddInputSchema, quickAddPreviewToWire, type QuickAddOutput, type QuickAddPreview } from '@taskoid/contract';
+import { authorizeTenant } from '../authorize.js';
+import type { Ctx } from '../context.js';
+import type { WorkspaceRepository } from '../ports.js';
+import type { StoredResponse, WriteRequest } from '../write.js';
+import { addTask, type TaskDeps } from './tasks.js';
+
+interface QuickAddDeps extends TaskDeps { workspaces: Pick<WorkspaceRepository, 'find'> }
+type Created = Extract<QuickAddOutput, { mode: 'create' }>;
+
+export const quickAddTask = async (ctx: Ctx, input: unknown, deps: QuickAddDeps, request: WriteRequest, serialize: (data: Created) => StoredResponse) => {
+  const scope = authorizeTenant(ctx, 'task:write');
+  if (!scope.ok) return scope;
+  const actor = ctx.identity.actor;
+  if (!actor || actor.disabledAt !== null || actor.tenantId !== scope.value) return err(appError('forbidden', 'A live workspace actor is required'));
+  const parsed = quickAddInputSchema.safeParse(input);
+  if (!parsed.success) return err(validation('Invalid quick add', validationDetails(parsed.error)));
+  const body = parsed.data;
+  if (body.mode === 'create') {
+    const replay = await deps.catalog.replay(scope.value, request);
+    if (!replay.ok) return replay;
+    if (replay.value) return ok(replay.value);
+  }
+  const workspace = await deps.workspaces.find(scope.value);
+  const parse = parseQuickAdd(body.text, {
+    referenceInstant: body.referenceInstant ?? deps.clock.nowIso(), timezone: body.timezone ?? workspace?.timezone ?? 'UTC',
+    locale: body.locale ?? workspace?.locale ?? 'en', weekStart: workspace?.weekStart ?? 1,
+  });
+  const resolved = resolveQuickAdd(parse, await deps.tasks.quickAddDirectory(scope.value), actor.id);
+  const preview: QuickAddPreview = quickAddPreviewToWire(parse, resolved);
+  if (body.mode === 'preview') return ok({ preview: { mode: 'preview' as const, preview } });
+  const open = resolved.blockers.filter((blocker) => !(body.acceptOneOff && isOneOffBlocker(blocker.code)));
+  if (open.length > 0) return err(validation('Quick add has unresolved tokens; resolve them or confirm the one-off first', { reason: 'quick_add_unresolved', blockers: open }));
+  const { task } = preview;
+  const created = await addTask(ctx, {
+    title: task.title, ...(task.projectId === null ? {} : { projectId: task.projectId }), sectionId: task.sectionId, labelIds: task.labelIds, priority: task.priority,
+    due: task.due, deadline: task.deadline, start: task.start, durationMinutes: task.durationMinutes, assigneeActorId: task.assigneeActorId,
+  }, deps, request, (data) => serialize({ mode: 'create', task: data.task, preview }), quickAddMetadata(parse));
+  if (!created.ok || !('dryRun' in created.value)) return created;
+  return ok({ ...created.value, result: { mode: 'create' as const, task: created.value.result.task, preview } });
+};

@@ -21,3 +21,4 @@ export * from './trash.js';
 export * from './bulk.js';
 export * from './revert.js';
 export * from './task-relation.js';
+export * from './quick-add.js';
