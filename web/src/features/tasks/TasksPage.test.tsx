@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { TasksPage } from './TasksPage.js';
+import { useQuickAddRequest } from './quick-add-context.js';
+import { QuickAddHost } from './QuickAddHost.js';
 import { previewFor } from './quick-add.fixture.js';
 import { actions } from '../../api.js';
 import { LocaleProvider } from '../../i18n/locale.js';
@@ -359,6 +361,49 @@ describe('TasksPage', () => {
       await userEvent.click(screen.getByRole('button', { name: 'Add task' }));
       await waitFor(() => expect(bodies).toEqual([expect.objectContaining({ text: 'Inside', epicId: epicWire(1).id, mode: 'create', acceptOneOff: false })]));
       expect(queries[0]).toBe(epicWire(1).id);
+    });
+
+    it.each([
+      ['q on a board', true, 'board'],
+      ['the FAB before the epic has loaded', false, 'list'],
+    ] as const)('adds into the filter epic from %s, where no list editor is mounted', async (_case, desktop, view) => {
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: desktop, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
+      let releaseEpics: () => void = () => undefined;
+      const epicsReady = new Promise<void>((resolve) => {
+        releaseEpics = resolve;
+      });
+      const bodies: unknown[] = [];
+      server.use(
+        http.get('/api/v1/epics', async () => {
+          await epicsReady;
+          return epicsPage();
+        }),
+        http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [linkedTask()], nextCursor: null } })),
+        http.post('/api/v1/tasks/quick', async ({ request }) => {
+          const body = z.object({ mode: z.string(), text: z.string() }).loose().parse(await request.json());
+          if (body.mode === 'preview') return HttpResponse.json({ ok: true, data: { mode: 'preview', preview: previewFor(body.text) } });
+          bodies.push(body);
+          return HttpResponse.json({ ok: true, data: { mode: 'create', task: linkedTask(), preview: previewFor(body.text) } });
+        }),
+      );
+      const Fab = () => {
+        const request = useQuickAddRequest();
+        return <button type="button" onClick={() => request('sheet')}>Fab</button>;
+      };
+      try {
+        renderWithProviders(<QuickAddHost projectId="prj_route"><Fab /><TasksPage epicId={epicWire(1).id} view={view} /></QuickAddHost>);
+        expect(await screen.findByText('Linked task')).toBeInTheDocument();
+        if (desktop) await userEvent.keyboard('q');
+        else await userEvent.click(screen.getByRole('button', { name: 'Fab' }));
+        const surface = await screen.findByRole('dialog', { name: 'Quick add' });
+        releaseEpics();
+        expect(await screen.findByRole('heading', { name: 'Launch', level: 1, hidden: true })).toBeInTheDocument();
+        await userEvent.type(within(surface).getByLabelText('New task title'), 'Inside{Enter}');
+        await waitFor(() => expect(bodies).toEqual([expect.objectContaining({ text: 'Inside', epicId: epicWire(1).id, mode: 'create' })]));
+        expect(bodies[0]).not.toHaveProperty('projectId');
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
 
     it('offers no add under a closed epic filter, or before the filter epic has loaded', async () => {

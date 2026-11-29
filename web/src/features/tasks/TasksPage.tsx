@@ -14,6 +14,7 @@ import { TaskList } from '../../components/ui/TaskRow.js';
 import { LoadingLine } from '../../components/ui/LoadingLine.js';
 import { isOpenEpic } from '../../lib/epic.js';
 import { QuickAdd } from './QuickAdd.js';
+import { useQuickAddPage } from './quick-add-context.js';
 import { defaultRenderEpic, TaskCard, TaskItemRow, useTaskRows, type EpicSummary } from './task-rows.js';
 import type { TasksView } from './tasks-search.js';
 import { useMinuteClock } from '../../components/ui/useMinuteClock.js';
@@ -52,6 +53,7 @@ export const TasksPage = ({
   const nextCursor = tasks.data?.nextCursor;
   const filterEpic = epicId === undefined ? undefined : rows.epicById.get(epicId);
   const addBlocked = epicId !== undefined && (filterEpic === undefined || !isOpenEpic(filterEpic.state));
+  useQuickAddPage({ projectId, epicId }, undefined);
 
   const items = tasks.data?.items ?? [];
   const title = filterEpic?.name ?? heading ?? name ?? t('tasks');
@@ -93,7 +95,7 @@ export const TasksPage = ({
       {items.length === 0 ? null : content}
       {rows.dialog}
       {view === 'board' || addBlocked ? null : (
-        <QuickAdd defaults={{ projectId, ...(filterEpic === undefined ? {} : { epicId: filterEpic.id }) }} />
+        <QuickAdd defaults={{ projectId, epicId }} />
       )}
       {view !== 'board' && filterEpic !== undefined && !isOpenEpic(filterEpic.state) ? (
         <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{t('closedEpicAddHint')}</Typography>

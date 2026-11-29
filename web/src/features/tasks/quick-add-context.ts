@@ -1,18 +1,18 @@
-import { createContext, useContext, useEffect } from 'react';
+import { createContext, useContext, useEffect, useMemo } from 'react';
 
 import type { QuickAddDefaults } from './quick-add-model.js';
 
 export type QuickAddSurfaceKind = 'nearest' | 'sheet';
 
-export interface QuickAddTarget {
-  open: () => void;
+export interface QuickAddPage {
   defaults: QuickAddDefaults;
   defaultDue: string | undefined;
 }
 
 export interface QuickAddHostValue {
   request: (kind?: QuickAddSurfaceKind) => void;
-  register: (target: QuickAddTarget) => () => void;
+  registerPage: (page: QuickAddPage) => () => void;
+  registerInline: (open: () => void) => () => void;
 }
 
 export const QuickAddContext = createContext<QuickAddHostValue | null>(null);
@@ -22,7 +22,13 @@ export const useQuickAddRequest = () => {
   return (kind: QuickAddSurfaceKind = 'nearest') => host?.request(kind);
 };
 
-export const useQuickAddInline = (target: QuickAddTarget) => {
+export const useQuickAddPage = ({ projectId, sectionId, epicId }: QuickAddDefaults, defaultDue: string | undefined) => {
   const host = useContext(QuickAddContext);
-  useEffect(() => host?.register(target), [host, target]);
+  const page = useMemo(() => ({ defaults: { projectId, sectionId, epicId }, defaultDue }), [projectId, sectionId, epicId, defaultDue]);
+  useEffect(() => host?.registerPage(page), [host, page]);
+};
+
+export const useQuickAddInline = (open: () => void) => {
+  const host = useContext(QuickAddContext);
+  useEffect(() => host?.registerInline(open), [host, open]);
 };

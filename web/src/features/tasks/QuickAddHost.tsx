@@ -3,8 +3,7 @@ import { Dialog, Drawer, useMediaQuery } from '@mui/material';
 import { styled, useTheme } from '@mui/material/styles';
 
 import { useI18n } from '../../i18n/locale.js';
-import { QuickAddContext, type QuickAddSurfaceKind, type QuickAddTarget } from './quick-add-context.js';
-import type { QuickAddDefaults } from './quick-add-model.js';
+import { QuickAddContext, type QuickAddPage, type QuickAddSurfaceKind } from './quick-add-context.js';
 import { QuickAddEditor } from './QuickAdd.js';
 
 const Sheet = styled(Drawer)({
@@ -22,30 +21,29 @@ interface QuickAddHostProps {
   children: ReactNode;
 }
 
-interface Surface {
-  defaults: QuickAddDefaults;
-  defaultDue: string | undefined;
-}
-
 export const QuickAddHost = ({ projectId, children }: QuickAddHostProps) => {
   const { t } = useI18n();
   const isDesktop = useMediaQuery(useTheme().breakpoints.up('md'), { noSsr: true });
-  const [surface, setSurface] = useState<Surface | null>(null);
-  const targets = useRef<QuickAddTarget[]>([]);
+  const [open, setOpen] = useState(false);
+  const [pages, setPages] = useState<readonly QuickAddPage[]>([]);
+  const inlines = useRef<(() => void)[]>([]);
 
-  // The page's own list editor wins over the route: it alone knows a Today default due or an epic filter.
   const request = useCallback((kind: QuickAddSurfaceKind = 'nearest') => {
-    const page = targets.current.at(-1);
-    if (kind === 'nearest' && isDesktop && page !== undefined) page.open();
-    else setSurface(page === undefined ? { defaults: { projectId }, defaultDue: undefined } : { defaults: page.defaults, defaultDue: page.defaultDue });
-  }, [isDesktop, projectId]);
-  const register = useCallback((target: QuickAddTarget) => {
-    targets.current.push(target);
+    const inline = inlines.current.at(-1);
+    if (kind === 'nearest' && isDesktop && inline !== undefined) inline();
+    else setOpen(true);
+  }, [isDesktop]);
+  const registerPage = useCallback((page: QuickAddPage) => {
+    setPages((current) => [...current, page]);
+    return () => setPages((current) => current.filter((entry) => entry !== page));
+  }, []);
+  const registerInline = useCallback((openInline: () => void) => {
+    inlines.current.push(openInline);
     return () => {
-      targets.current = targets.current.filter((entry) => entry !== target);
+      inlines.current = inlines.current.filter((entry) => entry !== openInline);
     };
   }, []);
-  const host = useMemo(() => ({ request, register }), [request, register]);
+  const host = useMemo(() => ({ request, registerPage, registerInline }), [request, registerPage, registerInline]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -57,19 +55,21 @@ export const QuickAddHost = ({ projectId, children }: QuickAddHostProps) => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [request]);
 
-  const close = () => setSurface(null);
-  const editor = surface === null ? null : <QuickAddEditor flat defaults={surface.defaults} defaultDue={surface.defaultDue} onClose={close} />;
+  const close = () => setOpen(false);
+  // The page's context wins over the route: it alone knows a Today default due or an epic filter, and it may settle while the surface is open.
+  const page = pages.at(-1) ?? { defaults: { projectId }, defaultDue: undefined };
+  const editor = open ? <QuickAddEditor flat defaults={page.defaults} defaultDue={page.defaultDue} onClose={close} /> : null;
 
   return (
     <QuickAddContext value={host}>
       {children}
       {isDesktop ? (
-        <Dialog open={surface !== null} onClose={close} fullWidth maxWidth="sm"
+        <Dialog open={open} onClose={close} fullWidth maxWidth="sm"
           slotProps={{ paper: { 'aria-label': t('quickAdd'), sx: { alignSelf: 'flex-start', mt: '12vh', overflow: 'hidden' } } }}>
           {editor}
         </Dialog>
       ) : (
-        <Sheet anchor="bottom" open={surface !== null} onClose={close} slotProps={{ paper: { role: 'dialog', 'aria-label': t('quickAdd') } }}>
+        <Sheet anchor="bottom" open={open} onClose={close} slotProps={{ paper: { role: 'dialog', 'aria-label': t('quickAdd') } }}>
           {editor}
         </Sheet>
       )}

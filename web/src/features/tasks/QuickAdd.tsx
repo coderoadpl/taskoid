@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Alert, Button, Divider, ListItemText, Menu, MenuItem } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Calendar, CalendarClock, Flag, Hash, PanelTop, Repeat, Tag, Target, Timer, TriangleAlert, User, type LucideIcon } from 'lucide-react';
@@ -13,7 +13,7 @@ import {
 import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
 import { describeDue } from '../../lib/due.js';
-import { useQuickAddInline } from './quick-add-context.js';
+import { useQuickAddInline, useQuickAddPage } from './quick-add-context.js';
 import {
   appendToken, browserTimezone, createRefusal, parseLocally, previewOf, quickAddRequest, quickAddView, removeSpan, typedDestination, withDefaultDue,
   type Chip, type CreateRefusal, type Destination, type QuickAddDefaults,
@@ -299,8 +299,8 @@ export const QuickAdd = ({ defaults = {}, defaultDue, label }: QuickAddProps) =>
   const [open, setOpen] = useState(false);
   const rowRef = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
-  const { projectId, sectionId, epicId } = defaults;
-  useQuickAddInline(useMemo(() => ({ open: () => setOpen(true), defaults: { projectId, sectionId, epicId }, defaultDue }), [projectId, sectionId, epicId, defaultDue]));
+  useQuickAddPage(defaults, defaultDue);
+  useQuickAddInline(useCallback(() => setOpen(true), []));
 
   useEffect(() => {
     if (!open && restoreFocus.current) rowRef.current?.focus();
