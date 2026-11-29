@@ -57,8 +57,8 @@ export const QuickAddHost = ({ projectId, children }: QuickAddHostProps) => {
 
   const close = () => setOpen(false);
   // The page's context wins over the route: it alone knows a Today default due or an epic filter, and it may settle while the surface is open.
-  const page = pages.at(-1) ?? { defaults: { projectId }, defaultDue: undefined };
-  const editor = open ? <QuickAddEditor flat defaults={page.defaults} defaultDue={page.defaultDue} onClose={close} /> : null;
+  const page = pages.at(-1) ?? { defaults: { projectId }, defaultDue: undefined, notice: undefined };
+  const editor = open ? <QuickAddEditor flat defaults={page.defaults} defaultDue={page.defaultDue} notice={page.notice} onClose={close} /> : null;
 
   return (
     <QuickAddContext value={host}>

@@ -434,6 +434,50 @@ describe('TasksPage', () => {
       expect(bodies).toEqual([]);
     });
 
+    it.each([
+      ['q', true],
+      ['the FAB', false],
+    ] as const)('adds without a closed filter epic from %s once the epic has loaded, and says so', async (_opener, desktop) => {
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: desktop, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
+      let releaseEpics: () => void = () => undefined;
+      const epicsReady = new Promise<void>((resolve) => {
+        releaseEpics = resolve;
+      });
+      const bodies: unknown[] = [];
+      server.use(
+        http.get('/api/v1/epics', async () => {
+          await epicsReady;
+          return epicsPage();
+        }),
+        http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [linkedTask()], nextCursor: null } })),
+        http.post('/api/v1/tasks/quick', async ({ request }) => {
+          const body = z.object({ mode: z.string(), text: z.string() }).loose().parse(await request.json());
+          if (body.mode === 'preview') return HttpResponse.json({ ok: true, data: { mode: 'preview', preview: previewFor(body.text) } });
+          bodies.push(body);
+          return HttpResponse.json({ ok: true, data: { mode: 'create', task: linkedTask(), preview: previewFor(body.text) } });
+        }),
+      );
+      const Fab = () => {
+        const request = useQuickAddRequest();
+        return <button type="button" onClick={() => request('sheet')}>Fab</button>;
+      };
+      try {
+        renderWithProviders(<QuickAddHost projectId="prj_route"><Fab /><TasksPage epicId={epicWire(3).id} /></QuickAddHost>);
+        expect(await screen.findByText('Linked task')).toBeInTheDocument();
+        if (desktop) await userEvent.keyboard('q');
+        else await userEvent.click(screen.getByRole('button', { name: 'Fab' }));
+        const surface = await screen.findByRole('dialog', { name: 'Quick add' });
+        expect(within(surface).queryByText('This epic is closed, so the task is added without it.')).not.toBeInTheDocument();
+        releaseEpics();
+        expect(await within(surface).findByText('This epic is closed, so the task is added without it.')).toBeInTheDocument();
+        await userEvent.type(within(surface).getByLabelText('New task title'), 'Outside{Enter}');
+        await waitFor(() => expect(bodies).toEqual([expect.objectContaining({ text: 'Outside', mode: 'create' })]));
+        expect(bodies[0]).not.toHaveProperty('epicId');
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it('lays tasks out as board cards by status category and completes one from its card', async () => {
       const completed: unknown[] = [];
       server.use(

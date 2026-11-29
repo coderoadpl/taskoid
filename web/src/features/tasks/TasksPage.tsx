@@ -52,8 +52,9 @@ export const TasksPage = ({
   const rows = useTaskRows(now, renderEpic);
   const nextCursor = tasks.data?.nextCursor;
   const filterEpic = epicId === undefined ? undefined : rows.epicById.get(epicId);
-  const addBlocked = epicId !== undefined && (filterEpic === undefined || !isOpenEpic(filterEpic.state));
-  useQuickAddPage({ projectId, epicId }, undefined);
+  const closedFilter = filterEpic !== undefined && !isOpenEpic(filterEpic.state);
+  const addBlocked = epicId !== undefined && (filterEpic === undefined || closedFilter);
+  useQuickAddPage({ projectId, epicId: closedFilter ? undefined : epicId }, undefined, closedFilter ? 'closedEpicQuickAddNotice' : undefined);
 
   const items = tasks.data?.items ?? [];
   const title = filterEpic?.name ?? heading ?? name ?? t('tasks');
@@ -97,7 +98,7 @@ export const TasksPage = ({
       {view === 'board' || addBlocked ? null : (
         <QuickAdd defaults={{ projectId, epicId }} />
       )}
-      {view !== 'board' && filterEpic !== undefined && !isOpenEpic(filterEpic.state) ? (
+      {view !== 'board' && closedFilter ? (
         <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{t('closedEpicAddHint')}</Typography>
       ) : null}
       {cursors.length > 0 || nextCursor ? (

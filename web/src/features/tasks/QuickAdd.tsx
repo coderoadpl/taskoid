@@ -12,6 +12,7 @@ import {
 } from '../../components/ui/QuickAddParts.js';
 import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
+import type { Message } from '../../lib/copy.js';
 import { describeDue } from '../../lib/due.js';
 import { useQuickAddInline, useQuickAddPage } from './quick-add-context.js';
 import {
@@ -62,13 +63,14 @@ const ChipView = ({ chip, now, onRemove }: ChipViewProps) => {
 interface QuickAddEditorProps {
   defaults?: QuickAddDefaults;
   defaultDue?: string | undefined;
+  notice?: Message | undefined;
   flat?: boolean;
   onClose: () => void;
 }
 
 const ENTER_SUBMITS = (event: KeyboardEvent) => event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing;
 
-export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClose }: QuickAddEditorProps) => {
+export const QuickAddEditor = ({ defaults = {}, defaultDue, notice, flat = false, onClose }: QuickAddEditorProps) => {
   const { t, locale } = useI18n();
   const queryClient = useQueryClient();
   const fieldRef = useRef<HTMLTextAreaElement>(null);
@@ -251,6 +253,7 @@ export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClos
             {hasDeadline ? null : <PickerChip icon={Target} label={t('deadline')} onClick={() => insertToken('{}', 1)} />}
           </ChipRow>
         )}
+        {notice === undefined ? null : <QuickAddNotice>{t(notice)}</QuickAddNotice>}
         {refusal === 'one_off' ? (
           <QuickAddNotice role="alert">
             {t('oneOffPrompt')}
