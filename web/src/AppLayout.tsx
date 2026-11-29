@@ -276,7 +276,7 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
 
   return (
     <ThemeProvider theme={accentTheme}>
-      <QuickAddHost defaults={{ projectId: project }}>{shell}</QuickAddHost>
+      <QuickAddHost projectId={project}>{shell}</QuickAddHost>
     </ThemeProvider>
   );
 };

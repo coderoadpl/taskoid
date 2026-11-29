@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -24,7 +26,7 @@ const Fab = () => {
 const renderHost = (withInline: boolean) => {
   server.use(http.post('/api/v1/tasks/quick', () => HttpResponse.json({ ok: false }, { status: 500 })));
   return renderWithProviders(
-    <QuickAddHost defaults={{}}>
+    <QuickAddHost>
       <input aria-label="Search" />
       <Fab />
       {withInline ? <QuickAdd /> : null}
@@ -78,6 +80,46 @@ describe('QuickAddHost', () => {
     expect(within(sheet).getByLabelText('New task title')).toHaveFocus();
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('gives the sheet the defaults of the page list editor, else the route project', async () => {
+    viewport(false);
+    const sent: unknown[] = [];
+    server.use(http.post('/api/v1/tasks/quick', async ({ request }) => {
+      const body = z.object({ text: z.string(), mode: z.string() }).loose().parse(await request.json());
+      if (body.mode === 'create') sent.push(body);
+      return HttpResponse.json({ ok: true, data: { mode: 'preview', preview: previewFor(body.text) } });
+    }));
+    const page = (inline: ReactNode) => (
+      <QuickAddHost projectId="prj_route">
+        <Fab />
+        {inline}
+      </QuickAddHost>
+    );
+    const addFromSheet = async (text: string) => {
+      await userEvent.click(screen.getByRole('button', { name: 'Fab' }));
+      const sheet = await screen.findByRole('dialog', { name: 'Quick add' });
+      await userEvent.type(within(sheet).getByLabelText('New task title'), `${text}{Enter}`);
+      await userEvent.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    };
+
+    const { queryClient, rerender: rerenderBare } = renderWithProviders(page(<QuickAdd defaultDue="today" />));
+    const rerender = (ui: ReactNode) => rerenderBare(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
+    await addFromSheet('Call');
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent.at(-1)).toMatchObject({ text: 'Call today' });
+
+    rerender(page(<QuickAdd defaults={{ projectId: 'prj_epic', epicId: 'epc_launch' }} />));
+    await addFromSheet('Order parts');
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent.at(-1)).toMatchObject({ text: 'Order parts', projectId: 'prj_epic', epicId: 'epc_launch' });
+
+    rerender(page(null));
+    await addFromSheet('Plain');
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent.at(-1)).toMatchObject({ text: 'Plain', projectId: 'prj_route' });
+    expect(sent.at(-1)).not.toHaveProperty('epicId');
   });
 
   it('answers q with a dialog where no list editor is mounted, and ignores q typed into a field', async () => {

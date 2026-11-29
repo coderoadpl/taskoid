@@ -45,6 +45,12 @@ export interface ParseContext {
   weekStart: number;
 }
 
+export interface QuickAddDefaults {
+  projectId?: string | undefined;
+  sectionId?: string | undefined;
+  epicId?: string | undefined;
+}
+
 export const browserTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export const previewOf = (output: QuickAddOutput | undefined): QuickAddPreview | null =>
@@ -64,6 +70,12 @@ export const quickAddRequest = ({ text, now, timezone, locale, projectId, sectio
   ...(projectId === undefined ? {} : { projectId }),
   ...(sectionId === undefined ? {} : { sectionId }),
 });
+
+export const withDefaultDue = (text: string, local: QuickAddParse | null, defaultDue: string | undefined): string => {
+  if (defaultDue === undefined || local === null) return text;
+  const dated = local.tokens.some((token) => (token.kind === 'date' && token.field === 'due') || token.kind === 'recurrence');
+  return dated ? text : `${text.replace(/\s+$/u, '')} ${defaultDue}`;
+};
 
 export const parseLocally = (text: string, context: ParseContext): QuickAddParse | null =>
   text.trim() === '' ? null : parseQuickAdd(text, {
@@ -111,7 +123,7 @@ const nameLabel = (token: Extract<QuickAddToken, { kind: 'project' | 'section' |
  * The browser parse is instant and drives highlighting; the server preview, once it answers for the same text,
  * is the truth for values, name resolution and blockers.
  */
-export const quickAddView = (text: string, local: QuickAddParse | null, preview: QuickAddPreview | null): QuickAddView => {
+export const quickAddView = (text: string, local: QuickAddParse | null, preview: QuickAddPreview | null, typed = text): QuickAddView => {
   const confirmed = preview !== null && preview.metadata.originalText === text;
   const source = confirmed ? preview : null;
   const tokens = source?.tokens ?? local?.tokens ?? [];
@@ -138,7 +150,7 @@ export const quickAddView = (text: string, local: QuickAddParse | null, preview:
   }
   const problems = (source?.blockers ?? []).flatMap((blocker) =>
     blocker.code === 'empty_title' || blocker.code === 'title_too_long' || blocker.code === 'project_required' ? [blocker.code] : []);
-  return { segments: segmentsOf(text, tokens, statusAt), chips, problems, confirmed };
+  return { segments: segmentsOf(typed, tokens, statusAt), chips, problems, confirmed };
 };
 
 export const removeSpan = (text: string, start: number, end: number): string => {

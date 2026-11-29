@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Alert, Button, Divider, ListItemText, Menu, MenuItem } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Calendar, CalendarClock, Flag, Hash, PanelTop, Repeat, Tag, Target, Timer, TriangleAlert, User, type LucideIcon } from 'lucide-react';
@@ -14,13 +14,10 @@ import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
 import { describeDeadline, describeDue } from '../../lib/due.js';
 import { useQuickAddInline } from './quick-add-context.js';
-import { appendToken, browserTimezone, createRefusal, parseLocally, previewOf, quickAddRequest, quickAddView, removeSpan, type Chip, type CreateRefusal } from './quick-add-model.js';
-
-export interface QuickAddDefaults {
-  projectId?: string | undefined;
-  sectionId?: string | undefined;
-  epicId?: string | undefined;
-}
+import {
+  appendToken, browserTimezone, createRefusal, parseLocally, previewOf, quickAddRequest, quickAddView, removeSpan, withDefaultDue,
+  type Chip, type CreateRefusal, type QuickAddDefaults,
+} from './quick-add-model.js';
 
 interface Destination {
   projectId: string;
@@ -34,13 +31,13 @@ const nameIcon: Record<Extract<Chip, { kind: 'name' }>['name'], LucideIcon> = { 
 interface ChipViewProps {
   chip: Chip;
   now: Date;
-  onRemove: () => void;
+  onRemove?: () => void;
 }
 
 const ChipView = ({ chip, now, onRemove }: ChipViewProps) => {
   const { t, f, locale } = useI18n();
   const chipProps = (tone: ChipTone, icon: LucideIcon, label: string, priority = 4) =>
-    ({ tone, icon, label, priority, removeLabel: f.removeToken(label), onRemove });
+    ({ tone, icon, label, priority, ...(onRemove === undefined ? {} : { removeLabel: f.removeToken(label), onRemove }) });
   switch (chip.kind) {
     case 'date': {
       if (chip.field === 'deadline') return <PreviewChip {...chipProps('time', Target, describeDeadline(chip.value, now, locale).label)} />;
@@ -68,22 +65,22 @@ const ChipView = ({ chip, now, onRemove }: ChipViewProps) => {
 
 interface QuickAddEditorProps {
   defaults?: QuickAddDefaults;
-  trailingText?: string;
+  defaultDue?: string | undefined;
   flat?: boolean;
   onClose: () => void;
 }
 
 const ENTER_SUBMITS = (event: KeyboardEvent) => event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing;
 
-export const QuickAddEditor = ({ defaults = {}, trailingText, flat = false, onClose }: QuickAddEditorProps) => {
-  const initialText = trailingText === undefined ? '' : ` ${trailingText}`;
+export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClose }: QuickAddEditorProps) => {
   const { t, locale } = useI18n();
   const queryClient = useQueryClient();
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const caretRef = useRef<number | null>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
-  const [text, setText] = useState(initialText);
-  const liveText = useRef(initialText);
+  const [text, setText] = useState('');
+  const liveText = useRef('');
+  const submitted = useRef<string | null>(null);
   const [chosen, setChosen] = useState<Destination | null>(null);
   const [refusal, setRefusal] = useState<CreateRefusal>(null);
   const [pickerAnchor, setPickerAnchor] = useState<HTMLElement | null>(null);
@@ -92,25 +89,26 @@ export const QuickAddEditor = ({ defaults = {}, trailingText, flat = false, onCl
   const preview = useMutation(actions.quickAddPreview);
   const create = useMutation({
     ...actions.quickAddCreate,
-    onSuccess: (_created, { text: sent }) => {
+    onSuccess: () => {
       for (const filter of actions.taskWriteInvalidates()) void queryClient.invalidateQueries(filter);
-      if (liveText.current !== sent) return;
-      caretRef.current = 0;
-      liveText.current = initialText;
-      setText(initialText);
+      if (liveText.current !== submitted.current) return;
+      liveText.current = '';
+      setText('');
       setChosen(null);
       setRefusal(null);
     },
-    onError: (error, { text: sent }) => {
-      if (liveText.current === sent) setRefusal(error instanceof ApiError ? createRefusal(error.details) : null);
+    onError: (error) => {
+      if (liveText.current === submitted.current) setRefusal(error instanceof ApiError ? createRefusal(error.details) : null);
     },
   });
 
   const now = new Date();
   const timezone = browserTimezone();
   const weekStart = workspace.data?.weekStart ?? 1;
-  const local = parseLocally(text, { now, timezone, locale, weekStart });
-  const view = quickAddView(text, local, previewOf(preview.data));
+  const context = { now, timezone, locale, weekStart };
+  const local = parseLocally(text, context);
+  const sent = withDefaultDue(text, local, defaultDue);
+  const view = quickAddView(sent, sent === text ? local : parseLocally(sent, context), previewOf(preview.data), text);
   const blank = local === null || local.title === '';
   const projectList = projects.data?.items ?? [];
   const inbox = projectList.find((project) => project.isInbox);
@@ -123,9 +121,7 @@ export const QuickAddEditor = ({ defaults = {}, trailingText, flat = false, onCl
   const previewMutate = preview.mutate;
 
   useEffect(() => {
-    const field = fieldRef.current;
-    field?.focus();
-    field?.setSelectionRange(0, 0);
+    fieldRef.current?.focus();
   }, []);
 
   useEffect(() => {
@@ -140,15 +136,16 @@ export const QuickAddEditor = ({ defaults = {}, trailingText, flat = false, onCl
   }, [refusal]);
 
   useEffect(() => {
-    if (text.trim() === '') return;
-    const timer = setTimeout(() => previewMutate(quickAddRequest({ text, now: new Date(), timezone, locale, projectId, sectionId })), PREVIEW_DELAY_MS);
+    if (sent.trim() === '') return;
+    const timer = setTimeout(() => previewMutate(quickAddRequest({ text: sent, now: new Date(), timezone, locale, projectId, sectionId })), PREVIEW_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [text, timezone, locale, projectId, sectionId, previewMutate]);
+  }, [sent, timezone, locale, projectId, sectionId, previewMutate]);
 
   const submit = (acceptOneOff: boolean) => {
     if (blank || create.isPending) return;
+    submitted.current = text;
     create.mutate({
-      ...quickAddRequest({ text, now: new Date(), timezone, locale, projectId, sectionId }),
+      ...quickAddRequest({ text: sent, now: new Date(), timezone, locale, projectId, sectionId }),
       acceptOneOff,
       ...(defaults.epicId === undefined ? {} : { epicId: defaults.epicId }),
     });
@@ -222,7 +219,8 @@ export const QuickAddEditor = ({ defaults = {}, trailingText, flat = false, onCl
         {text.trim() === '' ? null : (
           <ChipRow aria-label={t('quickAddDetails')} role="group">
             {view.chips.map((chip) => (
-              <ChipView key={`${chip.kind}:${chip.start}`} chip={chip} now={now} onRemove={() => edit(removeSpan(text, chip.start, chip.end))} />
+              <ChipView key={`${chip.kind}:${chip.start}`} chip={chip} now={now}
+                {...(chip.start >= text.length ? {} : { onRemove: () => edit(removeSpan(text, chip.start, chip.end)) })} />
             ))}
             {view.problems.map((problem) => (
               <PreviewChip key={problem} tone="warn" icon={TriangleAlert}
@@ -285,16 +283,16 @@ export const QuickAddEditor = ({ defaults = {}, trailingText, flat = false, onCl
 
 interface QuickAddProps {
   defaults?: QuickAddDefaults;
-  trailingText?: string;
+  defaultDue?: string;
 }
 
-/** The inline "+ Add task" row of a list; the global `q` and the sidebar entry open this one when it is on screen. */
-export const QuickAdd = ({ defaults, trailingText }: QuickAddProps) => {
+export const QuickAdd = ({ defaults = {}, defaultDue }: QuickAddProps) => {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const rowRef = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
-  useQuickAddInline(useCallback(() => setOpen(true), []));
+  const { projectId, sectionId, epicId } = defaults;
+  useQuickAddInline(useMemo(() => ({ open: () => setOpen(true), defaults: { projectId, sectionId, epicId }, defaultDue }), [projectId, sectionId, epicId, defaultDue]));
 
   useEffect(() => {
     if (!open && restoreFocus.current) rowRef.current?.focus();
@@ -310,8 +308,8 @@ export const QuickAdd = ({ defaults, trailingText }: QuickAddProps) => {
   }
   return (
     <QuickAddEditor
-      {...(defaults === undefined ? {} : { defaults })}
-      {...(trailingText === undefined ? {} : { trailingText })}
+      defaults={defaults}
+      defaultDue={defaultDue}
       onClose={() => {
         restoreFocus.current = true;
         setOpen(false);

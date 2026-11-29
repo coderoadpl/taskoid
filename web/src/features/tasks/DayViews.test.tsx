@@ -2,10 +2,11 @@ import { projectListItemToWire, taskToWire } from '@taskoid/contract';
 import { projectSchema, type Task } from '@taskoid/domain';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
@@ -31,6 +32,20 @@ const serveTasks = (pick: (query: URLSearchParams) => ReturnType<typeof task>[])
     return HttpResponse.json({ ok: true, data: { items: pick(query), nextCursor: null } });
   }));
   return queries;
+};
+
+const quickBody = z.object({ mode: z.enum(['preview', 'create']), text: z.string() }).loose();
+
+const serveQuickAdd = () => {
+  const sent: z.infer<typeof quickBody>[] = [];
+  server.use(http.post('/api/v1/tasks/quick', async ({ request }) => {
+    const body = quickBody.parse(await request.json());
+    sent.push(body);
+    const preview = previewFor(body.text);
+    if (body.mode === 'preview') return HttpResponse.json({ ok: true, data: { mode: 'preview', preview } });
+    return HttpResponse.json({ ok: true, data: { mode: 'create', task: task(9, preview.task.title), preview } });
+  }));
+  return sent;
 };
 
 const renderAt = async (path: string) => {
@@ -73,19 +88,40 @@ describe('TodayPage', () => {
     ]);
   });
 
-  it('shows the empty state with a way to Upcoming, and a quick add that starts on today', async () => {
+  it('shows the empty state with a way to Upcoming, and a quick add that starts empty', async () => {
     serveTasks(() => []);
-    server.use(http.post('/api/v1/tasks/quick', () => HttpResponse.json({ ok: true, data: { mode: 'preview', preview: previewFor(' today') } })));
     const router = await renderAt('/app/today');
 
     expect(await screen.findByText('Nothing due today.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Add task' }));
-    expect(screen.getByLabelText('New task title')).toHaveValue(' today');
-    expect(screen.getByLabelText('New task title')).toHaveProperty('selectionStart', 0);
+    expect(screen.getByLabelText('New task title')).toHaveValue('');
     expect(screen.getByRole('button', { name: 'Add task' })).toBeDisabled();
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await userEvent.click(screen.getByRole('link', { name: 'See upcoming' }));
     expect(router.state.location.pathname).toBe('/app/upcoming');
+  });
+
+  it('dates a quick add today only when the text names no date of its own', async () => {
+    serveTasks(() => []);
+    const sent = serveQuickAdd();
+    await renderAt('/app/today');
+    await userEvent.click(await screen.findByRole('button', { name: 'Add task' }));
+
+    await userEvent.type(screen.getByLabelText('New task title'), 'Call Sam tomorrow');
+    const chips = screen.getByRole('group', { name: 'Recognized details' });
+    await waitFor(() => expect(sent.at(-1)).toMatchObject({ mode: 'preview', text: 'Call Sam tomorrow' }));
+    expect(within(chips).getByText('Tomorrow')).toBeInTheDocument();
+    expect(within(chips).queryByText(/^Ignored/u)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('New task title')).toHaveValue('Call Sam tomorrow');
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(sent.at(-1)).toMatchObject({ mode: 'create', text: 'Call Sam tomorrow' }));
+
+    await userEvent.clear(screen.getByLabelText('New task title'));
+    await userEvent.type(screen.getByLabelText('New task title'), 'Call');
+    expect(within(screen.getByRole('group', { name: 'Recognized details' })).getByText('Today')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove Today' })).not.toBeInTheDocument();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(sent.at(-1)).toMatchObject({ mode: 'create', text: 'Call today' }));
   });
 });
 

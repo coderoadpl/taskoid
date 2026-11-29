@@ -38,7 +38,7 @@ afterEach(() => vi.unstubAllGlobals());
 const renderTasksScreen = async (initial = '/app/tasks') => {
   const rootRoute = createRootRoute({
     component: () => (
-      <QuickAddHost defaults={{}}>
+      <QuickAddHost>
         <ShellEntry />
         <Outlet />
       </QuickAddHost>
