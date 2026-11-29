@@ -41,8 +41,6 @@ interface InlineAddProps {
   placeholder: string;
   pending: boolean;
   onSubmit: (title: string, reset: () => void) => void;
-  openRequested?: boolean;
-  onClose?: () => void;
   extra?: ReactNode;
 }
 
@@ -52,22 +50,14 @@ export const InlineAdd = ({
   placeholder,
   pending,
   onSubmit,
-  openRequested = false,
-  onClose,
   extra,
 }: InlineAddProps) => {
   const { t } = useI18n();
-  const [open, setOpen] = useState(openRequested);
-  const [seenRequest, setSeenRequest] = useState(openRequested);
+  const [open, setOpen] = useState(false);
   const [title, setTitle] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const addRowRef = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
-
-  if (openRequested !== seenRequest) {
-    setSeenRequest(openRequested);
-    setOpen(openRequested);
-  }
 
   useEffect(() => {
     if (open) inputRef.current?.focus();
@@ -78,7 +68,6 @@ export const InlineAdd = ({
   const close = () => {
     restoreFocus.current = true;
     setOpen(false);
-    onClose?.();
   };
 
   if (!open) {
