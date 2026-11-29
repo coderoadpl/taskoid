@@ -1,6 +1,8 @@
 {
   "argv": [
     "--json",
+    "--idempotency-key",
+    "golden-unlink-retry",
     "task",
     "unlink",
     "WEB-1",

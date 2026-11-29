@@ -767,7 +767,7 @@ Past failures cannot recur: hooks, not MCP, record sessions; errors separate dis
 - Credentials: OS keychain on macOS (Keychain Services), libsecret on Linux, a `0600` file fallback only when no secret service exists, with a warning. No `TASKOID_TOKEN` env variable for interactive use (ADR-0012 rationale); CI may pass `--token-file` (divergence D10, narrow).
 - Login: `taskoid login --agent <kind>` uses authorization code + PKCE with a local browser, or the device flow on headless machines, and mints a PAT for this machine × agent kind (§9.5).
 - Epics (§6.18): `taskoid epic list|get|create|update|start|complete|cancel|reopen|delete|restore` (aliases `show`, `add`, `edit`, `close`) and `task add|update|list --epic <epc_…|E-n>` (`--epic null` clears it on `update`, like `--parent null`; `update` gains the alias `edit`); `trash list --type epic`.
-- Task relations (§6.19): `taskoid task link <ref> --blocks|--blocked-by|--relates-to|--duplicate-of <ref>` and `task unlink` with the same flags.
+- Task relations (§6.19): `taskoid task link <ref> --blocks|--blocked-by|--relates-to|--duplicate-of <ref>` and `task unlink` with the same flags or `--relation <rel_>`. To retry an unlink after a lost response, use the same task identifier, relation ID and `--idempotency-key`. The relation ID is printed by `task link` and `task get`.
 - Full command tree in §24.6. Golden-output tests for every command (NFR-17).
 
 ### 8.6 Claude Code integration (plugin)
@@ -1981,6 +1981,7 @@ taskoid
   section list|create|update|delete --project <id>
   task list [--query <rql>] [--epic <id|ref>] | get (show) | add [--quick "<text>"] [--epic <id|ref>] | update (edit) [--epic <id|ref|null>] | move | complete | reopen | cancel | delete | restore | bulk --file
   task link|unlink <ref> --blocks|--blocked-by|--relates-to|--duplicate-of <ref>
+  task unlink <ref> --relation <rel_>
   comment list|add|edit|delete
   attach file|url|path
   label list|create|update|delete

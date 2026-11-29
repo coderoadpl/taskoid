@@ -25,7 +25,7 @@ import {
   staffRevokeInputSchema,
   tenantCreateInputSchema,
   todoCreateInputSchema,
-  taskCreateInputSchema, taskIntentInputSchema, ifMatchSchema, taskIdSchema, type TaskRelationCreateInput, type TaskRelationWriteResult,
+  taskCreateInputSchema, taskIntentInputSchema, ifMatchSchema, taskIdSchema, taskRelationIdSchema, type TaskRelationCreateInput, type TaskRelationWriteResult,
 } from '@taskoid/contract';
 import {
   boardIdSchema,
@@ -835,7 +835,7 @@ task.command('list').description('List tasks, one page at a time')
 
 task.command('get <idOrRef>').alias('show').description('Show one task with its labels and relations').action(async (id: string) => {
   const ctx = cliCtx();
-  emit(await ctx.api.getTask(id), ctx.output, (value) => [value.task.ref + ' ' + value.task.title, value.task.description, 'labels: ' + value.labels.map((l) => l.name).join(', '), 'due: ' + JSON.stringify(value.task.due), ...value.relations.map(({ kind, direction, task: other }) => kind + ' (' + direction + '): ' + other.ref + ' ' + other.title)].join('\n'));
+  emit(await ctx.api.getTask(id), ctx.output, (value) => [value.task.ref + ' ' + value.task.title, value.task.description, 'labels: ' + value.labels.map((l) => l.name).join(', '), 'due: ' + JSON.stringify(value.task.due), ...value.relations.map(({ id: relationId, kind, direction, task: other }) => kind + ' (' + direction + '): ' + other.ref + ' ' + other.title + ' (' + relationId + ')')].join('\n'));
 });
 
 const relationFlags = [
@@ -844,7 +844,7 @@ const relationFlags = [
   { option: '--relates-to', key: 'relatesTo', kind: 'relates_to' },
   { option: '--duplicate-of', key: 'duplicateOf', kind: 'duplicate_of' },
 ] as const;
-const relationOptions = z.strictObject({ blocks: z.string().optional(), blockedBy: z.string().optional(), relatesTo: z.string().optional(), duplicateOf: z.string().optional() });
+const relationOptions = z.strictObject({ blocks: z.string().optional(), blockedBy: z.string().optional(), relatesTo: z.string().optional(), duplicateOf: z.string().optional(), relation: taskRelationIdSchema.optional() });
 const relationLine = (data: TaskRelationWriteResult) => data.relation.id + ' ' + data.relation.kind;
 const resolveTaskRelation = async (ctx: CliCtx, other: string, kind: TaskRelationCreateInput['kind']): Promise<Result<TaskRelationCreateInput, AppError>> => {
   if (taskIdSchema.safeParse(other).success) return ok({ kind, taskId: other });
@@ -854,11 +854,18 @@ const resolveTaskRelation = async (ctx: CliCtx, other: string, kind: TaskRelatio
 for (const verb of ['link', 'unlink'] as const) {
   const command = task.command(verb + ' <idOrRef>').description(verb === 'link' ? 'Add a relation to another task' : 'Remove a relation to another task');
   for (const flag of relationFlags) command.option(flag.option + ' <idOrRef>');
+  if (verb === 'unlink') command.option('--relation <rel_>', 'remove by relation ID; use with the same --idempotency-key to retry');
   command.action(async (id: string, options: unknown) => {
     const ctx = cliCtx();
     const parsed = parseArgs(relationOptions, options, ctx.output);
     if (!parsed) return;
+    const unlinkById = async (relationId: string) => emit(await ctx.api.deleteTaskRelation(id, relationId, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : 'unlinked: ' + relationLine(data));
     const selected = relationFlags.flatMap(({ key, kind }) => parsed[key] === undefined ? [] : [{ kind, ref: parsed[key] }]);
+    if (parsed.relation !== undefined) {
+      if (selected.length > 0) { emit(err(validation('Specify either --relation or one relation kind flag')), ctx.output, () => ''); return; }
+      await unlinkById(parsed.relation);
+      return;
+    }
     const target = selected.length === 1 ? selected[0] : undefined;
     if (!target) { emit(err(validation('Specify exactly one relation flag')), ctx.output, () => ''); return; }
     const input = await resolveTaskRelation(ctx, target.ref, target.kind);
@@ -871,8 +878,8 @@ for (const verb of ['link', 'unlink'] as const) {
     if (!current.ok) { emit(current, ctx.output, () => ''); return; }
     const edge = current.value.relations.find((relation) => relation.kind === target.kind && relation.task.id === input.value.taskId
       && (target.kind !== 'duplicate_of' || relation.direction === 'outgoing'));
-    if (!edge) { emit(err(notFound('Task relation not found')), ctx.output, () => ''); return; }
-    emit(await ctx.api.deleteTaskRelation(id, edge.id, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : 'unlinked: ' + relationLine(data));
+    if (!edge) { emit(err(notFound('Task relation not found. To retry a prior unlink, use --relation <rel_> with the original --idempotency-key.')), ctx.output, () => ''); return; }
+    await unlinkById(edge.id);
   });
 }
 
