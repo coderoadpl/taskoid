@@ -117,6 +117,13 @@ describe('calendar and metadata', () => {
     expect(() => parseQuickAdd('x', { ...options(), referenceInstant: '9999-12-31T23:00:00-05:00' })).toThrow();
     expect(() => parseQuickAdd('x', { ...options(), referenceInstant: '1969-12-31T23:00:00Z' })).toThrow();
   });
+  it('turns a phrase whose instant or first occurrence leaves 1970-9999 into a warning, never an unstorable date', () => {
+    const edge = (text: string, timezone: string) => parseQuickAdd(text, { referenceInstant: '9999-12-31T12:00:00Z', timezone, locale: 'en' });
+    expect(edge('Call today 23:30', 'America/Los_Angeles')).toMatchObject({ title: 'Call today 23:30', due: null, warnings: [{ code: 'date_not_recognized', text: 'today 23:30' }] });
+    expect(edge('Call every day at 5am', 'UTC')).toMatchObject({ title: 'Call', due: null, recurrence: { recognized: true }, warnings: [{ code: 'date_not_recognized', text: 'every day at 5am' }] });
+    expect(edge('Call every day at 5am today', 'UTC')).toMatchObject({ due: { kind: 'date', date: '9999-12-31' }, warnings: [] });
+    expect(edge('Call every day at 13:00', 'UTC')).toMatchObject({ due: { kind: 'instant', at: '9999-12-31T13:00:00.000Z' }, warnings: [] });
+  });
   it('resolves DST gaps forward and repeated hours to their first instant', () => {
     expect(new Date(zonedEpochMs({ date: { year: 2027, month: 3, day: 28 }, hour: 2, minute: 30 }, 'Europe/Warsaw')).toISOString()).toBe('2027-03-28T01:30:00.000Z');
     expect(new Date(zonedEpochMs({ date: { year: 2026, month: 10, day: 25 }, hour: 2, minute: 30 }, 'Europe/Warsaw')).toISOString()).toBe('2026-10-25T00:30:00.000Z');

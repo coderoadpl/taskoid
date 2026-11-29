@@ -71,6 +71,12 @@ describe('quick add use-case', () => {
     expect(await quick({ text: 'Raz #Kamper', mode: 'create' }, keyed)).toMatchObject({ ok: true, value: { replayed: true } });
     expect(f.state.tasks).toHaveLength(1);
   });
+  it('previews a date that would leave year 9999 as a warning instead of failing', async () => {
+    const { quick } = await setup();
+    for (const [text, timezone] of [['Call today 23:30', 'America/Los_Angeles'], ['Call every day at 5am', 'UTC']] as const) {
+      expect(await quick({ text, timezone, locale: 'en', referenceInstant: '9999-12-31T12:00:00Z' })).toMatchObject({ ok: true, value: { preview: { preview: { task: { due: null }, warnings: [{ code: 'date_not_recognized' }] } } } });
+    }
+  });
   it('requires the tasks:create token scope in both modes and on POST /tasks', async () => {
     const { f, deps } = await setup();
     const reader = { ...f.ctx, identity: { ...f.ctx.identity, scopes: ['tasks:read'] } };

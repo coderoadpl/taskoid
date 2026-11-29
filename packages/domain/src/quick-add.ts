@@ -84,9 +84,13 @@ const toWords = (tokens: readonly ScanToken[], offset = 0): Word[] => {
   });
 };
 
-const toDateSpec = (date: PlainDate, time: TimeOfDay | null, timezone: string): DateSpec => time === null
-  ? { kind: 'date', date: formatPlainDate(date) }
-  : { kind: 'instant', at: instantIso(zonedEpochMs({ date, hour: time.hour, minute: time.minute }, timezone)), tz: timezone };
+const toDateSpec = (date: PlainDate, time: TimeOfDay | null, timezone: string): DateSpec | null => {
+  if (!isValidPlainDate(date.year, date.month, date.day)) return null;
+  if (time === null) return { kind: 'date', date: formatPlainDate(date) };
+  const epochMs = zonedEpochMs({ date, hour: time.hour, minute: time.minute }, timezone);
+  const year = new Date(epochMs).getUTCFullYear();
+  return year >= 1970 && year <= 9999 ? { kind: 'instant', at: instantIso(epochMs), tz: timezone } : null;
+};
 
 const DURATION_UNITS: ReadonlyMap<string, number> = new Map([
   ...['m', 'min', 'mins', 'minute', 'minutes', 'minut', 'minuty', 'minute'].map((unit) => [unit, 1] as const),
@@ -129,10 +133,10 @@ export const parseQuickAdd = (text: string, input: QuickAddOptions): QuickAddPar
   const scan = scanQuickAdd(text);
   const words = toWords(scan);
   const span = (from: number, to: number) => ({ start: from, end: to, text: text.slice(from, to) });
-  const dateRecognition = (field: DateField, from: number, to: number, match: DateMatch, next: number): Recognition =>
-    isValidPlainDate(match.date.year, match.date.month, match.date.day)
-      ? { next, token: { kind: 'date', ...span(from, to), field, value: toDateSpec(match.date, match.time, options.timezone) } }
-      : { next, warning: 'date_not_recognized' };
+  const dateRecognition = (field: DateField, from: number, to: number, match: DateMatch, next: number): Recognition => {
+    const value = toDateSpec(match.date, match.time, options.timezone);
+    return value ? { next, token: { kind: 'date', ...span(from, to), field, value } } : { next, warning: 'date_not_recognized' };
+  };
   const fullPhrase = (inner: readonly Word[]) => {
     const match = inner.length > 0 ? matchDatePhrase(inner, 0, ctx, true) : null;
     return match && match.next === inner.length ? match : null;
@@ -214,24 +218,28 @@ export const parseQuickAdd = (text: string, input: QuickAddOptions): QuickAddPar
   const pick = <K extends QuickAddToken['kind']>(kind: K) => tokens.find((token): token is Extract<QuickAddToken, { kind: K }> => token.kind === kind);
   const dateOf = (field: DateField) => tokens.find((token): token is Extract<QuickAddToken, { kind: 'date' }> => token.kind === 'date' && token.field === field)?.value ?? null;
   const recurrence = pick('recurrence') ?? null;
+  const explicitDue = dateOf('due');
+  const occurrence = explicitDue === null ? firstOccurrence(recurrence?.rule ?? null, ctx) : null;
+  const scheduledDue = occurrence === null ? null : toDateSpec(occurrence.date, occurrence.time, options.timezone);
+  if (recurrence && occurrence && !scheduledDue) warnings.push({ code: 'date_not_recognized', ...span(recurrence.start, recurrence.end) });
   const labelNames: string[] = [];
   for (const label of tokens) if (label.kind === 'label' && !labelNames.some((name) => foldText(name) === foldText(label.name))) labelNames.push(label.name);
   return {
     originalText: text, tokens, parserVersion: QUICK_ADD_PARSER_VERSION, locale: options.locale, referenceInstant: instantIso(referenceMs), timezone: options.timezone,
     title, warnings, priority: pick('priority')?.priority ?? null, projectName: pick('project')?.name ?? null, sectionName: pick('section')?.name ?? null, labelNames,
-    due: dateOf('due') ?? firstOccurrence(recurrence?.rule ?? null, ctx, options.timezone), deadline: dateOf('deadline'), start: dateOf('start'),
+    due: explicitDue ?? scheduledDue, deadline: dateOf('deadline'), start: dateOf('start'),
     durationMinutes: pick('duration')?.minutes ?? null, assignee: pick('assignee')?.target ?? null, recurrence,
   };
 };
 
-const firstOccurrence = (rule: RecurrenceRule | null, ctx: DateContext, timezone: string): DateSpec | null => {
+const firstOccurrence = (rule: RecurrenceRule | null, ctx: DateContext): { date: PlainDate; time: TimeOfDay | null } | null => {
   if (rule === null || rule.basis === 'completion') return null;
   const [hour, minute] = rule.time === null ? [] : rule.time.split(':').map(Number);
   const time = hour === undefined || minute === undefined ? null : { hour, minute };
   const skipToday = time !== null && time.hour * 60 + time.minute <= ctx.minutesNow;
   let date = skipToday ? addDays(ctx.today, 1) : ctx.today;
   while (rule.byWeekday.length > 0 && !rule.byWeekday.includes(isoWeekday(date))) date = addDays(date, 1);
-  return toDateSpec(date, time, timezone);
+  return { date, time };
 };
 
 export const quickAddMetadata = (parse: QuickAddParse): QuickAddMetadata => quickAddMetadataSchema.parse({
