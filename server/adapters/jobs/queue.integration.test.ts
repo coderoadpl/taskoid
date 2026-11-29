@@ -78,7 +78,7 @@ describe('JobsPort Postgres outbox (ADR-0011)', () => {
     const runs = await Promise.all(maintenance.map((repo) => repo.purgeTrash(cutoff)));
     expect(runs.reduce((sum, run) => sum + run.labels, 0)).toBe(5);
     expect((await pools[0].query("SELECT count(*)::int AS n FROM labels WHERE tenant_id = 'jobs-dup'")).rows).toEqual([{ n: 0 }]);
-    expect(await maintenance[0]?.purgeTrash(cutoff)).toEqual({ tasks: 0, projects: 0, labels: 0 });
+    expect(await maintenance[0]?.purgeTrash(cutoff)).toEqual({ tasks: 0, projects: 0, labels: 0, epics: 0 });
     await pools[0].query("DELETE FROM tenants WHERE id = 'jobs-dup'");
   });
 

@@ -6,9 +6,11 @@ export const auditEventWireSchema = auditEventSchema.extend({
   id: z.string().regex(/^aud_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/),
   actorId: z.string().regex(/^act_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/).nullable(),
   revertedEventId: z.string().regex(/^aud_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/).nullable().default(null),
+  causeEventId: z.string().regex(/^aud_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/).nullable().default(null),
 });
 export const auditToWire = (event: AuditEvent) => auditEventWireSchema.parse({ ...event, id: encodePublicId('aud', event.id), actorId: event.actorId === null ? null : encodePublicId('act', event.actorId),
-  revertedEventId: event.revertedEventId === null ? null : encodePublicId('aud', event.revertedEventId) });
+  revertedEventId: event.revertedEventId === null ? null : encodePublicId('aud', event.revertedEventId),
+  causeEventId: event.causeEventId ? encodePublicId('aud', event.causeEventId) : null });
 
 export const idempotencyKeySchema = z.string().min(1).max(255).regex(/^[\x21-\x7e]+$/);
 export const writeHeadersSchema = z.object({

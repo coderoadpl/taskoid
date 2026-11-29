@@ -1,4 +1,5 @@
-import { validateTaskTree } from './task-tree.js';
+import { rootOf, validateTaskTree } from './task-tree.js';
+import { checkEpicLink, subtaskEpicError } from './epic-links.js';
 import {
   appError, decodePublicId, err, generateKeyBetween, newTaskSchema, ok, taskSchema, validation, validationDetails,
   type AppError, type Result, type Task,
@@ -19,6 +20,7 @@ export const listTasks = async (ctx: Ctx, input: unknown, deps: TaskDeps) => {
   if (!query.success || !page.success) return err(validation('Invalid task query'));
   const result = await deps.tasks.listPageByTenant(scope.value, { ...page.data,
     projectId: query.data.projectId ? decodePublicId('prj', query.data.projectId) ?? undefined : undefined,
+    epicId: query.data.epicId ? decodePublicId('epc', query.data.epicId) ?? undefined : undefined,
     statusId: query.data.statusId ? decodePublicId('sts', query.data.statusId) ?? undefined : undefined,
     labelId: query.data.labelId ? decodePublicId('lbl', query.data.labelId) ?? undefined : undefined,
   });
@@ -63,7 +65,14 @@ export const planTask = (ctx: Ctx, input: unknown, snapshot: CatalogSnapshot, re
   if (wire.assigneeActorId !== null && !snapshot.actors.some((a) => a.id === assigneeActorId && a.disabledAt === null)) return err(appError('not_found', 'Assignee not found'));
   if (['completed', 'cancelled'].includes(status.category) && !wire.allowTerminal) return err(validation('Creating in a terminal status requires allowTerminal: true'));
   const parentId = wire.parentId === null ? null : decodePublicId('tsk', wire.parentId);
-  const domain = newTaskSchema.parse({ ...wire, parentId, projectId: project.id, statusId: status.id, sectionId, labelIds, assigneeActorId });
+  const explicitEpic = wire.epicId === null ? null : decodePublicId('epc', wire.epicId);
+  if (explicitEpic !== null && parentId !== null) return err(subtaskEpicError());
+  if (explicitEpic !== null) {
+    const link = checkEpicLink(snapshot, explicitEpic);
+    if (!link.ok) return link;
+  }
+  const epicId = parentId === null ? explicitEpic : rootOf(snapshot.taskTree, parentId)?.epicId ?? null;
+  const domain = newTaskSchema.parse({ ...wire, parentId, epicId, projectId: project.id, statusId: status.id, sectionId, labelIds, assigneeActorId });
   const at = reads.at;
   const value = taskSchema.parse({ ...domain, id: reads.id, tenantId: scope.value, workspaceId: snapshot.workspaceId,
     ref: `${project.key}-${snapshot.refNumbers[project.id] ?? 1}`, statusCategory: status.category,

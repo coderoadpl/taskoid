@@ -19,6 +19,7 @@ export const createTaskRepository = (db: Db): TaskRepository => ({
       page.projectId ? eq(tasks.projectId, page.projectId) : undefined,
       page.statusId ? eq(tasks.statusId, page.statusId) : undefined,
       page.labelId ? sql`${tasks.labelIds} @> ${JSON.stringify([page.labelId])}::jsonb` : undefined,
+      page.epicId ? eq(tasks.epicId, page.epicId) : undefined,
       page.after === null ? undefined : sql`(date_trunc('milliseconds', ${tasks.createdAt}), ${tasks.id}) > (${page.after.createdAt}::timestamptz, ${page.after.id}::uuid)`,
     )).orderBy(sql`date_trunc('milliseconds', ${tasks.createdAt})`, asc(tasks.id)).limit(page.limit + 1);
     const items = rows.slice(0, page.limit).map(readTaskRow);

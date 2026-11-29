@@ -4,7 +4,7 @@ import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import type { TrashItem, TrashRepository } from '../ports.js';
 
-const PREFIX = { task: 'tsk', project: 'prj', label: 'lbl' } as const;
+const PREFIX = { task: 'tsk', project: 'prj', label: 'lbl', epic: 'epc' } as const;
 const trashToWire = (item: TrashItem) => trashItemSchema.parse({ ...item, id: encodePublicId(PREFIX[item.entityType], item.id),
   projectId: item.projectId === null ? null : encodePublicId('prj', item.projectId),
   deletedByActorId: item.deletedByActorId === null ? null : encodePublicId('act', item.deletedByActorId) });

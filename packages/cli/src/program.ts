@@ -1,6 +1,6 @@
 import { taskCliUpdate } from './task-input.js';
 import { newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
-import { tasksFilterSchema, trashQuerySchema, taskBulkEnvelopeSchema } from '@taskoid/contract';
+import { tasksFilterSchema, trashQuerySchema, taskBulkEnvelopeSchema, epicCreateInputSchema, epicUpdateInputSchema, epicListQuerySchema, epicCloseInputSchema, type EpicWire } from '@taskoid/contract';
 import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInputSchema, projectUpdateInputSchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema } from '@taskoid/contract';
 import { workspaceUpdateSchema } from '@taskoid/domain';
 import { randomUUID } from 'node:crypto';
@@ -247,6 +247,7 @@ const PREVIEWABLE_COMMANDS = new Set([
   'section create', 'section update', 'section archive', 'section delete',
   'task add', 'task update', 'task move', 'task complete', 'task reopen', 'task cancel', 'task delete', 'task restore', 'task bulk',
   'label create', 'label update', 'label rename', 'label delete', 'label restore',
+  'epic create', 'epic update', 'epic start', 'epic complete', 'epic cancel', 'epic reopen', 'epic delete', 'epic restore',
 ]);
 
 const commandPath = (command: Command): string =>
@@ -599,8 +600,8 @@ audit.command('revert <audId>').description('Restore the values an audit event r
   });
 
 const trashListArgsSchema = trashQuerySchema.omit({ entityType: true }).extend({ type: trashQuerySchema.shape.entityType, all: z.boolean() });
-program.command('trash').description('Deleted tasks, projects and labels (kept 30 days)')
-  .command('list').description('List deleted items, newest first').option('--type <task|project|label>').option('--cursor <cursor>').option('--limit <n>').option('--all', 'follow every page', false)
+program.command('trash').description('Deleted tasks, projects, labels and epics (kept 30 days)')
+  .command('list').description('List deleted items, newest first').option('--type <task|project|label|epic>').option('--cursor <cursor>').option('--limit <n>').option('--all', 'follow every page', false)
   .action(async (options: unknown) => {
     const ctx = cliCtx();
     const input = parseArgs(trashListArgsSchema, options, ctx.output);
@@ -617,6 +618,12 @@ const resolveProject = async (api: ApiClient, value: string | undefined, include
   if (!projects.ok) return projects;
   const match = projects.value.items.find((p) => p.key === value.toUpperCase());
   return match ? ok(match.id) : err(validation('Project key not found'));
+};
+
+const resolveEpic = async (api: ApiClient, value: string | undefined) => {
+  if (value === undefined || value === 'null' || value.startsWith('epc_')) return ok(value === 'null' ? null : value);
+  const epic = await api.getEpic(value);
+  return epic.ok ? ok(epic.value.id) : epic;
 };
 
 const withProjectScope = (command: Command): Command => command
@@ -809,17 +816,19 @@ const task = program.command('task').description('Tasks in the active workspace'
 
 task.command('list').description('List tasks, one page at a time')
   .option('--cursor <cursor>').option('--limit <n>').option('--all', 'follow all pages', false)
-  .option('--project <KEY|prj_>').option('--status <sts_>').option('--label <lbl_>')
+  .option('--project <KEY|prj_>').option('--status <sts_>').option('--label <lbl_>').option('--epic <epc_|E-n>')
   .action(async (options: unknown) => {
     const ctx = cliCtx();
-    const raw = parseArgs(z.object({ cursor: z.string().optional(), limit: z.string().optional(), all: z.boolean(), project: z.string().optional(), status: z.string().optional(), label: z.string().optional() }).strict(), options, ctx.output);
+    const raw = parseArgs(z.object({ cursor: z.string().optional(), limit: z.string().optional(), all: z.boolean(), project: z.string().optional(), status: z.string().optional(), label: z.string().optional(), epic: z.string().optional() }).strict(), options, ctx.output);
     if (!raw) return;
     const scoped = await resolveProject(ctx.api, raw.project, true);
     if (!scoped.ok) { emit(scoped, ctx.output, () => ''); return; }
-    const query = parseArgs(tasksFilterSchema, { cursor: raw.cursor, limit: raw.limit, projectId: scoped.value, statusId: raw.status, labelId: raw.label }, ctx.output);
+    const epic = await resolveEpic(ctx.api, raw.epic);
+    if (!epic.ok) { emit(epic, ctx.output, () => ''); return; }
+    const query = parseArgs(tasksFilterSchema, { cursor: raw.cursor, limit: raw.limit, projectId: scoped.value, statusId: raw.status, labelId: raw.label, epicId: epic.value ?? undefined }, ctx.output);
     if (!query) return;
     const result = raw.all ? await collectPages((cursor) => ctx.api.listTasks({ ...query, ...(cursor ? { cursor } : {}) })) : await ctx.api.listTasks(query);
-    const more = ['taskoid task list', ...(query.projectId ? ['--project', query.projectId] : []), ...(query.statusId ? ['--status', query.statusId] : []), ...(query.labelId ? ['--label', query.labelId] : []), ...(query.limit ? ['--limit', String(query.limit)] : [])].join(' ');
+    const more = ['taskoid task list', ...(query.projectId ? ['--project', query.projectId] : []), ...(query.epicId ? ['--epic', query.epicId] : []), ...(query.statusId ? ['--status', query.statusId] : []), ...(query.labelId ? ['--label', query.labelId] : []), ...(query.limit ? ['--limit', String(query.limit)] : [])].join(' ');
     emit(result, ctx.output, (data) => pageLines(data, 'no tasks', (t) => `- ${t.ref} ${t.title} (${t.id})`, more));
   });
 
@@ -832,13 +841,16 @@ task.command('add <title...>').description('Add a task').option('--parent <tsk_>
   .option('--project <KEY|prj_>').option('--status <sts_>').option('--section <sec_>').option('--priority <1-4>')
   .option('--due <YYYY-MM-DD>').option('--label <lbl_>', 'attach a label', (value: string, previous: string[]) => [...previous, value], [])
   .option('--external <source:id>', 'external reference', (value: string, previous: string[]) => [...previous, value], [])
+  .option('--epic <epc_|E-n>', 'link the task to an epic')
   .action(async (titleWords: string[], options: unknown) => {
     const ctx = cliCtx();
-    const raw = parseArgs(z.object({ parent: z.string().optional(), project: z.string().optional(), status: z.string().optional(), section: z.string().optional(), priority: z.coerce.number().optional(), due: z.string().optional(), label: z.array(z.string()), external: z.array(z.string().regex(/^[^:]+:.+$/)) }).strict(), options, ctx.output);
+    const raw = parseArgs(z.object({ parent: z.string().optional(), project: z.string().optional(), status: z.string().optional(), section: z.string().optional(), priority: z.coerce.number().optional(), due: z.string().optional(), label: z.array(z.string()), external: z.array(z.string().regex(/^[^:]+:.+$/)), epic: z.string().optional() }).strict(), options, ctx.output);
     if (!raw) return;
     const scoped = await resolveProject(ctx.api, raw.project);
     if (!scoped.ok) { emit(scoped, ctx.output, () => ''); return; }
-    const input = parseArgs(taskCreateInputSchema, { title: titleWords.join(' '), parentId: raw.parent, projectId: scoped.value, statusId: raw.status, sectionId: raw.section,
+    const epic = await resolveEpic(ctx.api, raw.epic);
+    if (!epic.ok) { emit(epic, ctx.output, () => ''); return; }
+    const input = parseArgs(taskCreateInputSchema, { title: titleWords.join(' '), parentId: raw.parent, projectId: scoped.value, statusId: raw.status, sectionId: raw.section, epicId: epic.value ?? undefined,
       priority: raw.priority, due: raw.due ? { kind: 'date', date: raw.due } : undefined, labelIds: raw.label,
       externalRefs: raw.external.map((ref) => ({ source: ref.slice(0, ref.indexOf(':')), id: ref.slice(ref.indexOf(':') + 1) })),
     }, ctx.output);
@@ -846,7 +858,9 @@ task.command('add <title...>').description('Add a task').option('--parent <tsk_>
   });
 
 for (const verb of ['update', 'move'] as const) {
-  task.command(verb + ' <idOrRef>').description(verb === 'update' ? 'Change any task fields in one call' : 'Move a task to another project, status, section, parent or position')
+  const command = task.command(verb + ' <idOrRef>');
+  if (verb === 'update') command.alias('edit');
+  command.description(verb === 'update' ? 'Change any task fields in one call' : 'Move a task to another project, status, section, parent or position')
     .option('--title <title>').option('--description <markdown>').option('--project <KEY|prj_>').option('--status <sts_>').option('--section <sec_|null>').option('--parent <tsk_|null>')
     .option('--priority <1-4>').option('--due <date|json|null>').option('--deadline <date|json|null>').option('--start <date|json|null>')
     .option('--duration-minutes <n|null>').option('--estimate <n|null>').option('--blocked <true|false>').option('--blocked-reason <text|null>').option('--assignee <act_|null>')
@@ -854,12 +868,15 @@ for (const verb of ['update', 'move'] as const) {
     .option('--label <lbl_>', 'replace labels', (value: string, previous: string[] = []) => [...previous, value])
     .option('--label-add <lbl_>', 'add label', (value: string, previous: string[] = []) => [...previous, value])
     .option('--label-remove <lbl_>', 'remove label', (value: string, previous: string[] = []) => [...previous, value])
+    .option('--epic <epc_|E-n|null>', 'link a root task to an epic, or null to unlink')
     .action(async (id: string, options: unknown) => {
       const ctx = cliCtx(); const raw = optionsRecord(options);
       const scoped = await resolveProject(ctx.api, z.string().optional().parse(raw['project']));
       if (!scoped.ok) { emit(scoped, ctx.output, () => ''); return; }
+      const epic = await resolveEpic(ctx.api, z.string().optional().parse(raw['epic']));
+      if (!epic.ok) { emit(epic, ctx.output, () => ''); return; }
       try {
-        const input = taskCliUpdate(raw, scoped.value);
+        const input = taskCliUpdate({ ...raw, epic: epic.value }, scoped.value);
         const ifMatch = ifMatchSchema.optional().parse(raw['ifMatch']);
         emit(await ctx.api.updateTask(id, input, ifMatch, undefined, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : 'updated: ' + data.task.ref);
       } catch (error) { emit(err(validation(error instanceof Error ? error.message : 'Invalid task options')), ctx.output, () => ''); }
@@ -927,6 +944,71 @@ for (const [verb, method] of [['delete', 'deleteLabel'], ['restore', 'restoreLab
     const ctx = cliCtx();
     emit(await ctx.api[method](id, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `${verb}d: ${labelLine(data)}`);
   });
+}
+
+const epicLine = (e: EpicWire): string => `${e.ref}\t${e.name}\t[${e.state}]\t${e.progress.completed}/${e.progress.total - e.progress.cancelled}${e.progress.percent === null ? '' : ` (${e.progress.percent}%)`}\t(${e.id})`;
+const epicWritten = (verb: string) => (data: { epic: EpicWire; tasks: { ref: string }[] } | { dryRun: true; changes: unknown[]; warnings: string[] }) => 'dryRun' in data ? preview(data)
+  : [`${verb}: ${epicLine(data.epic)}`, ...data.tasks.map((t) => `  task ${t.ref}`)].join('\n');
+const epicIfMatch = (ctx: CliCtx, raw: Record<string, unknown>): string | undefined | null => {
+  const condition = ifMatchSchema.optional().safeParse(raw['ifMatch']);
+  if (condition.success) return condition.data;
+  emit(err(validation('Invalid If-Match validator')), ctx.output, () => '');
+  return null;
+};
+const epicFields = (command: Command): Command => command.option('--description <markdown>').option('--owner <act_|null>').option('--start-on <YYYY-MM-DD|null>')
+  .option('--target-on <YYYY-MM-DD|null>').option('--color <token>');
+const epicInput = (raw: Record<string, unknown>) => Object.fromEntries(Object.entries({ name: raw['name'], description: raw['description'], ownerActorId: raw['owner'], startOn: raw['startOn'], targetOn: raw['targetOn'], color: raw['color'] })
+  .filter(([, value]) => value !== undefined).map(([key, value]) => [key, value === 'null' ? null : value]));
+
+const epic = program.command('epic').description('Epics: cross-project outcomes with progress');
+epic.command('list').description('List epics in workspace order, one page at a time').option('--state <planned|active|completed|cancelled>').option('--cursor <cursor>').option('--limit <n>').option('--all', 'follow every page', false)
+  .action(async (options: unknown) => {
+    const ctx = cliCtx();
+    const { all, ...query } = optionsRecord(options);
+    const input = parseArgs(epicListQuerySchema, query, ctx.output);
+    if (!input) return;
+    const result = all === true ? await collectPages((cursor) => ctx.api.listEpics({ ...input, ...(cursor === undefined ? {} : { cursor }) })) : await ctx.api.listEpics(input);
+    emit(result, ctx.output, (data) => pageLines(data, 'no epics', epicLine, moreCommand('taskoid epic list', { '--state': input.state, '--limit': input.limit })));
+  });
+epic.command('get <idOrRef>').alias('show').description('Show one epic with its progress').action(async (id: string) => {
+  const ctx = cliCtx();
+  emit(await ctx.api.getEpic(id), ctx.output, (data) => [epicLine(data), data.description].filter((line) => line !== '').join('\n'));
+});
+epicFields(epic.command('create <name...>').alias('add').description('Create an epic'))
+  .action(async (nameWords: string[], options: unknown) => {
+    const ctx = cliCtx();
+    const input = parseArgs(epicCreateInputSchema, epicInput({ ...optionsRecord(options), name: nameWords.join(' ') }), ctx.output);
+    if (input) emit(await ctx.api.createEpic(input, ctx.dryRun), ctx.output, epicWritten('created'));
+  });
+epicFields(epic.command('update <idOrRef>').alias('edit').description('Change epic fields or its position'))
+  .option('--name <name>').option('--before <epc_>').option('--after <epc_>').option('--if-match <etag>')
+  .action(async (id: string, options: unknown) => {
+    const ctx = cliCtx(); const raw = optionsRecord(options);
+    const ifMatch = epicIfMatch(ctx, raw);
+    if (ifMatch === null) return;
+    const position = raw['before'] === undefined && raw['after'] === undefined ? {} : { position: { before: raw['before'], after: raw['after'] } };
+    const input = parseArgs(epicUpdateInputSchema, { ...epicInput(raw), ...position }, ctx.output);
+    if (input) emit(await ctx.api.updateEpic(id, input, ifMatch, ctx.dryRun), ctx.output, epicWritten('updated'));
+  });
+for (const [verb, method, past] of [['start', 'startEpic', 'started'], ['reopen', 'reopenEpic', 'reopened'], ['delete', 'deleteEpic', 'deleted'], ['restore', 'restoreEpic', 'restored']] as const) {
+  epic.command(`${verb} <idOrRef>`).description(verb === 'delete' ? 'Move an epic to the trash, detaching its live tasks' : verb === 'restore' ? 'Restore an epic and re-attach its detached tasks' : `${verb[0]?.toUpperCase() ?? ''}${verb.slice(1)} an epic`)
+    .option('--if-match <etag>').action(async (id: string, options: unknown) => {
+      const ctx = cliCtx();
+      const ifMatch = epicIfMatch(ctx, optionsRecord(options));
+      if (ifMatch !== null) emit(await ctx.api[method](id, ifMatch, ctx.dryRun), ctx.output, epicWritten(past));
+    });
+}
+for (const [verb, method, past] of [['complete', 'completeEpic', 'completed'], ['cancel', 'cancelEpic', 'cancelled']] as const) {
+  const command = epic.command(`${verb} <idOrRef>`);
+  if (verb === 'complete') command.alias('close');
+  command.description(`${verb[0]?.toUpperCase() ?? ''}${verb.slice(1)} an epic; open tasks need --open-tasks`).option('--open-tasks <keep|detach>').option('--if-match <etag>')
+    .action(async (id: string, options: unknown) => {
+      const ctx = cliCtx(); const raw = optionsRecord(options);
+      const ifMatch = epicIfMatch(ctx, raw);
+      if (ifMatch === null) return;
+      const input = parseArgs(epicCloseInputSchema, raw['openTasks'] === undefined ? {} : { openTasks: raw['openTasks'] }, ctx.output);
+      if (input) emit(await ctx.api[method](id, input, ifMatch, ctx.dryRun), ctx.output, epicWritten(past));
+    });
 }
 
 const card = program

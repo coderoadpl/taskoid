@@ -3,6 +3,7 @@ import { type z } from 'zod';
 
 import {
   API_ROUTES,
+  type EpicCloseInput, type EpicCreateInput, type EpicListQuery, type EpicUpdateInput,
   type TasksFilter, type TrashQuery, type TaskBulkRequest, type TaskCreateInput, type TaskUpdateInput, type TaskIntentInput, labelWriteOutputSchema, labelWireSchema, labelsListOutputSchema,
   currentMeSchema, workspaceWireSchema, workspaceWriteOutputSchema,
   auditPageSchema,
@@ -166,6 +167,10 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
   return { ...ok(data.data), ...(response.headers.get('Idempotent-Replayed') === 'true' ? { idempotentReplayed: true } : {}) };
 };
 
+const withIfMatch = (options: ApiClientOptions, ifMatch: string | undefined): ApiClientOptions => ifMatch === undefined ? options
+  : { ...options, headers: () => ({ ...options.headers?.(), 'If-Match': ifMatch }) };
+const epicPath = (path: string, id: string, dryRun: boolean) => path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : '');
+
 const catalogQueryString = (query: Record<string, unknown>): string => {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
@@ -239,6 +244,16 @@ export const createApiClient = (options: ApiClientOptions) => ({
   deleteTask: (id: string, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request({ ...options, headers: () => ({ ...options.headers?.(), ...(ifMatch === undefined ? {} : { 'If-Match': ifMatch }) }) }, API_ROUTES.taskDelete.method, API_ROUTES.taskDelete.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.taskDelete.contract.output, {}, signal),
   restoreTask: (id: string, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request({ ...options, headers: () => ({ ...options.headers?.(), ...(ifMatch === undefined ? {} : { 'If-Match': ifMatch }) }) }, API_ROUTES.taskRestore.method, API_ROUTES.taskRestore.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.taskRestore.contract.output, {}, signal),
   bulkTasks: (input: TaskBulkRequest, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.tasksBulk.method, API_ROUTES.tasksBulk.path + (dryRun ? '?dryRun=true' : ''), API_ROUTES.tasksBulk.contract.output, input, signal),
+  listEpics: (query: EpicListQuery = {}, signal?: AbortSignal) => request(options, API_ROUTES.epics.method, API_ROUTES.epics.path + catalogQueryString(query), API_ROUTES.epics.contract.output, undefined, signal),
+  getEpic: (id: string, signal?: AbortSignal) => request(options, API_ROUTES.epicGet.method, API_ROUTES.epicGet.path.replace(':id', encodeURIComponent(id)), API_ROUTES.epicGet.contract.output, undefined, signal),
+  createEpic: (input: EpicCreateInput, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.epicCreate.method, API_ROUTES.epicCreate.path + (dryRun ? '?dryRun=true' : ''), API_ROUTES.epicCreate.contract.output, input, signal),
+  updateEpic: (id: string, input: EpicUpdateInput, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request(withIfMatch(options, ifMatch), API_ROUTES.epicUpdate.method, epicPath(API_ROUTES.epicUpdate.path, id, dryRun), API_ROUTES.epicUpdate.contract.output, input, signal),
+  deleteEpic: (id: string, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request(withIfMatch(options, ifMatch), API_ROUTES.epicDelete.method, epicPath(API_ROUTES.epicDelete.path, id, dryRun), API_ROUTES.epicDelete.contract.output, {}, signal),
+  startEpic: (id: string, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request(withIfMatch(options, ifMatch), API_ROUTES.epicStart.method, epicPath(API_ROUTES.epicStart.path, id, dryRun), API_ROUTES.epicStart.contract.output, {}, signal),
+  completeEpic: (id: string, input: EpicCloseInput = {}, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request(withIfMatch(options, ifMatch), API_ROUTES.epicComplete.method, epicPath(API_ROUTES.epicComplete.path, id, dryRun), API_ROUTES.epicComplete.contract.output, input, signal),
+  cancelEpic: (id: string, input: EpicCloseInput = {}, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request(withIfMatch(options, ifMatch), API_ROUTES.epicCancel.method, epicPath(API_ROUTES.epicCancel.path, id, dryRun), API_ROUTES.epicCancel.contract.output, input, signal),
+  reopenEpic: (id: string, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request(withIfMatch(options, ifMatch), API_ROUTES.epicReopen.method, epicPath(API_ROUTES.epicReopen.path, id, dryRun), API_ROUTES.epicReopen.contract.output, {}, signal),
+  restoreEpic: (id: string, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request(withIfMatch(options, ifMatch), API_ROUTES.epicRestore.method, epicPath(API_ROUTES.epicRestore.path, id, dryRun), API_ROUTES.epicRestore.contract.output, {}, signal),
   listTrash: (query: TrashQuery = {}, signal?: AbortSignal) => request(options, API_ROUTES.trash.method, API_ROUTES.trash.path + catalogQueryString(query), API_ROUTES.trash.contract.output, undefined, signal),
   revertAudit: (id: string, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.auditRevert.method, API_ROUTES.auditRevert.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.auditRevert.contract.output, {}, signal),
   deleteLabel: (id: string, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.labelDelete.method, API_ROUTES.labelDelete.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), labelWriteOutputSchema, {}, signal),

@@ -1,4 +1,4 @@
-import type { Actor, Label, Inbox, Status, Workspace, WorkspaceUpdate, BoardId, Card, Member, Membership, Page, PageRequest, StaffMember, StaffRole, Tenant, TenantDomain, Task, Todo } from '@taskoid/domain';
+import type { Actor, Epic, EpicProgressBucket, EpicState, Label, Inbox, Status, Workspace, WorkspaceUpdate, BoardId, Card, Member, Membership, Page, PageRequest, StaffMember, StaffRole, Tenant, TenantDomain, Task, Todo } from '@taskoid/domain';
 
 /**
  * Ports: interfaces the core depends on, implemented in `adapters/`.
@@ -16,7 +16,7 @@ export interface AuditRepository {
 }
 
 export interface TrashItem {
-  entityType: 'task' | 'project' | 'label';
+  entityType: 'task' | 'project' | 'label' | 'epic';
   id: string;
   name: string;
   ref: string | null;
@@ -43,13 +43,19 @@ export interface JobsPort {
 }
 
 export interface MaintenancePort {
-  purgeTrash(cutoffIso: string): Promise<{ tasks: number; projects: number; labels: number }>;
+  purgeTrash(cutoffIso: string): Promise<{ tasks: number; projects: number; labels: number; epics: number }>;
   purgeIdempotencyRecords(): Promise<void>;
 }
 
 export interface TaskRepository {
   find(tenantId: string, key: { id: string } | { ref: string }): Promise<{ task: Task; labels: Label[] } | null>;
-  listPageByTenant(tenantId: string, page: PageRequest & { projectId?: string | undefined; statusId?: string | undefined; labelId?: string | undefined }): Promise<Page<Task>>;
+  listPageByTenant(tenantId: string, page: PageRequest & { projectId?: string | undefined; statusId?: string | undefined; labelId?: string | undefined; epicId?: string | undefined }): Promise<Page<Task>>;
+}
+
+export interface EpicRepository {
+  list(tenantId: string, page: { after: { rank: string; id: string } | null; limit: number; state: EpicState | undefined }): Promise<Epic[]>;
+  find(tenantId: string, key: { id: string } | { refNumber: number }): Promise<Epic | null>;
+  progress(tenantId: string, epicIds: readonly string[], projectIds: readonly string[] | null): Promise<(EpicProgressBucket & { epicId: string })[]>;
 }
 
 export interface TodoRepository {

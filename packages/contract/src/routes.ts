@@ -10,6 +10,7 @@ import { auditPageSchema, auditQuerySchema, dryRunSchema, writeQuerySchema } fro
 import { taskWireSchema, taskListItemSchema, taskCreateInputSchema, taskUpdateInputSchema, taskIntentInputSchema, tasksFilterSchema } from './task.js';
 import { labelWireSchema, labelWriteOutputSchema } from './label.js';
 import { trashPageSchema, trashQuerySchema } from './trash.js';
+import { epicCloseInputSchema, epicCreateInputSchema, epicListQuerySchema, epicsListOutputSchema, epicUpdateInputSchema, epicWireSchema, epicWriteOutputSchema } from './epic.js';
 import { taskBulkInputSchema, taskBulkWriteOutputSchema } from './bulk.js';
 import { auditRevertWriteOutputSchema } from './revert.js';
 import { newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
@@ -398,6 +399,16 @@ export const API_ROUTES = {
   labelUpdate: { method: 'PATCH', path: '/api/v1/labels/:id', contract: { output: labelWriteOutputSchema, input: labelUpdateSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   labelRestore: { method: 'POST', path: '/api/v1/labels/:id/restore', contract: { output: labelWriteOutputSchema, input: emptyProjectInputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   labelDelete: { method: 'DELETE', path: '/api/v1/labels/:id', contract: { output: labelWriteOutputSchema, input: emptyProjectInputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  epics: { method: 'GET', path: '/api/v1/epics', contract: { output: epicsListOutputSchema, query: epicListQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'] } },
+  epicGet: { method: 'GET', path: '/api/v1/epics/:id', contract: { output: epicWireSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'] } },
+  epicCreate: { method: 'POST', path: '/api/v1/epics', contract: { input: epicCreateInputSchema, output: epicWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  epicUpdate: { method: 'PATCH', path: '/api/v1/epics/:id', contract: { input: epicUpdateInputSchema, output: epicWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  epicDelete: { method: 'DELETE', path: '/api/v1/epics/:id', contract: { input: emptyProjectInputSchema, output: epicWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  epicStart: { method: 'POST', path: '/api/v1/epics/:id/start', contract: { input: emptyProjectInputSchema, output: epicWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  epicComplete: { method: 'POST', path: '/api/v1/epics/:id/complete', contract: { input: epicCloseInputSchema, output: epicWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  epicCancel: { method: 'POST', path: '/api/v1/epics/:id/cancel', contract: { input: epicCloseInputSchema, output: epicWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  epicReopen: { method: 'POST', path: '/api/v1/epics/:id/reopen', contract: { input: emptyProjectInputSchema, output: epicWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  epicRestore: { method: 'POST', path: '/api/v1/epics/:id/restore', contract: { input: emptyProjectInputSchema, output: epicWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   tasks: {
     method: 'GET', path: '/api/v1/tasks',
     contract: {
@@ -482,6 +493,16 @@ export const API_PATHS = {
   labelUpdate: API_ROUTES.labelUpdate.path,
   labelDelete: API_ROUTES.labelDelete.path,
   labelRestore: API_ROUTES.labelRestore.path,
+  epics: API_ROUTES.epics.path,
+  epicGet: API_ROUTES.epicGet.path,
+  epicCreate: API_ROUTES.epicCreate.path,
+  epicUpdate: API_ROUTES.epicUpdate.path,
+  epicDelete: API_ROUTES.epicDelete.path,
+  epicStart: API_ROUTES.epicStart.path,
+  epicComplete: API_ROUTES.epicComplete.path,
+  epicCancel: API_ROUTES.epicCancel.path,
+  epicReopen: API_ROUTES.epicReopen.path,
+  epicRestore: API_ROUTES.epicRestore.path,
   taskDelete: API_ROUTES.taskDelete.path,
   taskRestore: API_ROUTES.taskRestore.path,
   tasksBulk: API_ROUTES.tasksBulk.path,

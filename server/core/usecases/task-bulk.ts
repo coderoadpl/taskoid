@@ -17,7 +17,7 @@ const AGENT_BULK_LIMIT = 25;
 type BulkOp = z.output<typeof taskBulkOpSchema>;
 type OpOutcome = { clientItemId: string; op: TaskBulkOpName } & ({ ok: true; taskId: string } | { ok: false; error: AppError });
 
-const treeEntry = (task: Task) => ({ id: task.id, parentId: task.parentId, projectId: task.projectId, tenantId: task.tenantId, rank: task.rank, statusCategory: task.statusCategory, deletedAt: task.deletedAt, ref: task.ref });
+const treeEntry = (task: Task) => ({ id: task.id, parentId: task.parentId, projectId: task.projectId, tenantId: task.tenantId, rank: task.rank, statusCategory: task.statusCategory, deletedAt: task.deletedAt, ref: task.ref, epicId: task.epicId });
 
 export const advanceSnapshot = (snapshot: CatalogSnapshot, rows: readonly CatalogRow[]): CatalogSnapshot => {
   const tasks = new Map(snapshot.tasks.map((task) => [task.id, task]));
@@ -102,6 +102,8 @@ export const bulkTasks = async (ctx: Ctx, input: unknown, deps: CatalogDeps, req
     const originals = new Map<string, CatalogRow>();
     const changed = new Set<string>();
     const created = new Set<string>();
+    const direct = new Set<string>();
+    const causes = new Map<string, { kind: 'task' | 'epic'; id: string }>();
     const outcomes: OpOutcome[] = [];
     const jobs: JobRequest[] = [];
     for (const { raw, op } of parsed) {
@@ -122,6 +124,8 @@ export const bulkTasks = async (ctx: Ctx, input: unknown, deps: CatalogDeps, req
         if (!originals.has(row.value.id)) originals.set(row.value.id, full ? { kind: 'task', value: full } : row);
       }
       for (const row of planned.value.rows) changed.add(row.value.id);
+      direct.add(planned.value.task.id);
+      for (const row of planned.value.rows) if ('causedBy' in row && row.causedBy && !causes.has(row.value.id)) causes.set(row.value.id, row.causedBy);
       working = advanceSnapshot(working, planned.value.rows);
       jobs.push(...planned.value.jobs);
       outcomes.push({ clientItemId: op.data.clientItemId, op: op.data.op, ok: true, taskId: planned.value.task.id });
@@ -141,7 +145,8 @@ export const bulkTasks = async (ctx: Ctx, input: unknown, deps: CatalogDeps, req
     }) };
     const rows: CatalogRow[] = [...changed].flatMap((id) => {
       const task = finalTask(id);
-      return task ? [{ kind: 'task' as const, value: task }] : [];
+      const cause = direct.has(id) || created.has(id) ? undefined : causes.get(id);
+      return task ? [{ kind: 'task' as const, value: task, ...(cause ? { causedBy: cause } : {}) }] : [];
     });
     if (rows.length === 0) {
       if (request.dryRun) return ok({ dryRun: true as const, result: output, changes: [], warnings: [] });

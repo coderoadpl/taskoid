@@ -1,4 +1,5 @@
 import {
+  allowsProject,
   decide,
   err,
   forbidden,
@@ -38,3 +39,6 @@ export const authorizeTenant = (ctx: Ctx, capability: Capability): Result<string
     ? err(workspaceNotFound('Select a tenant'))
     : ok(ctx.identity.tenantId);
 };
+
+export const mayOnProject = (ctx: Ctx, capability: Capability, projectId: string): boolean =>
+  authorize(ctx, capability) === null && allowsProject(ctx.identity.projectAccess, projectId);

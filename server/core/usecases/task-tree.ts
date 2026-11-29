@@ -25,3 +25,13 @@ export const validateTaskTree = (tasks: readonly Pick<Task, 'id' | 'parentId' | 
   }
   return ok(true);
 };
+export const rootOf = <T extends Pick<Task, 'id' | 'parentId'>>(tasks: readonly T[], id: string): T | undefined => {
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  const seen = new Set<string>();
+  let current = byId.get(id);
+  while (current && current.parentId !== null && !seen.has(current.id)) {
+    seen.add(current.id);
+    current = byId.get(current.parentId);
+  }
+  return current;
+};
