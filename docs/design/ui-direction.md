@@ -677,9 +677,9 @@ due today, overdue or with a deadline today. The Inbox is a fixed sidebar entry,
 fixed entries render as Add task, Inbox, Today, Upcoming, Epics, then the
 pre-M2 Tasks, Ledger, Board, Team board and Members.
 
-On the epic page, "Add task to this epic" carries a project picker (PRD §7.12)
-that starts on the project most of the epic's linked tasks belong to, or the
-Inbox when the epic has none. A deleted epic's Undo lives in the `epics` island
+On the epic page, "Add task to this epic" is the same `QuickAdd`, whose footer
+picker (PRD §7.12) starts on the project most of the epic's linked tasks belong
+to, or the Inbox when the epic has none. A deleted epic's Undo lives in the `epics` island
 core at rung 2 (`web/src/features/epics/core/`, `@xstate/store`): the
 graduation triggers are state that survives component unmount (the epic page
 unmounts as it navigates to the index that shows the toast) and undo. The core

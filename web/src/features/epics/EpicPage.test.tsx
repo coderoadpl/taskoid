@@ -14,14 +14,16 @@ import { actions } from '../../api.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
 import { epicsSelectors, send } from './index.web.js';
-import { EpicPage } from './EpicPage.js';
+import { EpicPage, type EpicTaskAdd } from './EpicPage.js';
 
 const epicWire = (number: number, patch: Partial<Epic> = {}, progress: EpicProgress = epicProgress([])) => epicToWire(epicFixture(number, patch), progress);
 
 
+const renderAdd = ({ projectId, epicId, label }: EpicTaskAdd) => <button type="button" data-project={projectId} data-epic={epicId}>{label}</button>;
+
 const EpicRoute = () => {
   const epicRef = useParams({ strict: false, select: (params) => params.epicRef ?? '' });
-  return <EpicPage epicRef={epicRef} />;
+  return <EpicPage epicRef={epicRef} renderAdd={renderAdd} />;
 };
 
 const renderEpic = async (ref = 'E-1') => {
@@ -480,32 +482,22 @@ describe('EpicPage', () => {
     expect(patches).toHaveLength(1);
   });
 
-  it('adds a task to the epic in the project the user picks, defaulting to the most common linked project', async () => {
+  it('offers the quick add for the epic, starting on the most common linked project', async () => {
     const other = projectListItemToWire({
       id: '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d', tenantId: 't-acme', parentId: null, key: 'OPS', name: 'Operations', description: '', color: 'green', icon: null,
       sensitivity: 'normal', estimateScheme: 'count', isInbox: false, archivedAt: null, deletedAt: null,
       createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-01T00:00:00.000Z', version: 1,
     });
-    const bodies: unknown[] = [];
     server.use(
       http.get('/api/v1/epics/:id', () => ok(epicWire(1, { name: 'Launch', state: 'active' }))),
       http.get('/api/v1/tasks', () => ok({ items: [linked(1, { title: 'Pricing page' })], nextCursor: null })),
       http.get('/api/v1/projects', () => ok({ items: [other, project], nextCursor: null })),
-      http.post('/api/v1/tasks', async ({ request }) => {
-        bodies.push(await request.json());
-        return ok({ task: linked(2, { title: 'Ops runbook' }) });
-      }),
     );
     await renderEpic();
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Add task to this epic' }));
-    const select = await screen.findByLabelText('Project');
-    await waitFor(() => expect(select).toHaveValue(project.id));
-    await userEvent.selectOptions(select, 'Operations');
-    await userEvent.type(screen.getByLabelText('New task title'), 'Ops runbook');
-    await userEvent.click(screen.getByRole('button', { name: 'Add task to this epic' }));
-
-    await waitFor(() => expect(bodies).toEqual([{ title: 'Ops runbook', epicId: epicWire(1).id, projectId: other.id }]));
+    const add = await screen.findByRole('button', { name: 'Add task to this epic' });
+    expect(add).toHaveAttribute('data-epic', epicWire(1).id);
+    await waitFor(() => expect(add).toHaveAttribute('data-project', project.id));
   });
 
   it('refreshes the project open-task counts after completing a linked task', async () => {

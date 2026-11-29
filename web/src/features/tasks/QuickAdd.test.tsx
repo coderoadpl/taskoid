@@ -248,6 +248,15 @@ describe('QuickAdd', () => {
   });
 
 
+  it('adds to an epic under the row label the epic page gives it', async () => {
+    const creates = serve();
+    renderWithProviders(<QuickAdd defaults={{ projectId: kamperId, epicId: 'epc_launch' }} label="Add task to this epic" />);
+    await userEvent.click(screen.getByRole('button', { name: 'Add task to this epic' }));
+    await userEvent.type(field(), 'Order parts tomorrow p2{Enter}');
+    await waitFor(() => expect(creates).toHaveLength(1));
+    expect(creates[0]).toMatchObject({ text: 'Order parts tomorrow p2', projectId: kamperId, epicId: 'epc_launch' });
+  });
+
   it('opens from its add row and returns focus to it when closed', async () => {
     serve();
     renderWithProviders(<QuickAdd />);

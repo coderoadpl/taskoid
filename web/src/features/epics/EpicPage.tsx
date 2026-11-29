@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, InputBase, Typography } from '@mui/material';
 import { styled } from '@mui/material/styles';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -14,10 +14,8 @@ import { DateField } from '../../components/ui/DateField.js';
 import { EmptyState } from '../../components/ui/EmptyState.js';
 import { EpicProgress } from '../../components/ui/EpicProgress.js';
 import { HuePicker } from '../../components/ui/HuePicker.js';
-import { InlineAdd } from '../../components/ui/InlineAdd.js';
 import { LoadingLine } from '../../components/ui/LoadingLine.js';
 import { Section, SectionHeader } from '../../components/ui/SectionHeader.js';
-import { SelectField } from '../../components/ui/SelectField.js';
 import type { TaskState } from '../../components/ui/TaskCheckbox.js';
 import { ProjectTag, TaskMeta } from '../../components/ui/TaskMeta.js';
 import { TaskList, TaskRow } from '../../components/ui/TaskRow.js';
@@ -123,7 +121,6 @@ const useTaskWrites = () => {
   return {
     complete: useMutation({ ...actions.completeTask, onSettled: refresh }),
     reopen: useMutation({ ...actions.reopenTask, onSettled: refresh }),
-    addTask: useMutation({ ...actions.addTask, onSettled: refresh }),
   };
 };
 
@@ -262,23 +259,29 @@ const mostCommon = (values: readonly string[]): string | undefined => {
   return best;
 };
 
-const LinkedTasks = ({ epic }: { epic: EpicItem }) => {
+export interface EpicTaskAdd {
+  projectId: string;
+  epicId: string;
+  label: string;
+}
+
+type RenderAdd = (add: EpicTaskAdd) => ReactNode;
+
+const LinkedTasks = ({ epic, renderAdd }: { epic: EpicItem; renderAdd: RenderAdd }) => {
   const { t } = useI18n();
   const writes = useTaskWrites();
   const tasks = useQuery(actions.epicTasks(epic.id));
   const projects = useQuery(actions.projects);
-  const [pickedProjectId, setPickedProjectId] = useState<string | null>(null);
   const projectById = new Map((projects.data?.items ?? []).map((project) => [project.id, project]));
   const roots = (tasks.data?.items ?? []).filter((task) => task.parentId === null || task.parentId === undefined);
   const sections = CATEGORIES.map((category) => ({ category, tasks: roots.filter((task) => task.statusCategory === category) }))
     .filter((section) => section.tasks.length > 0);
-  const writeError = writes.complete.error ?? writes.reopen.error ?? writes.addTask.error;
+  const writeError = writes.complete.error ?? writes.reopen.error;
   const projectOptions = (projects.data?.items ?? []).filter((project) => project.archivedAt === null);
   const defaultProjectId = mostCommon(roots.map((task) => task.projectId).filter((id) => projectOptions.some((project) => project.id === id)))
     ?? projectOptions.find((project) => project.isInbox)?.id
     ?? projectOptions[0]?.id;
   const canAdd = isOpenEpic(epic.state);
-  const projectId = pickedProjectId !== null && projectOptions.some((project) => project.id === pickedProjectId) ? pickedProjectId : defaultProjectId;
 
   return (
     <>
@@ -311,28 +314,12 @@ const LinkedTasks = ({ epic }: { epic: EpicItem }) => {
       ))}
       {canAdd && projects.isPending ? <LoadingLine>{t('loadingProjects')}</LoadingLine> : null}
       {canAdd && projects.isError && projects.data === undefined ? <Alert>{t(errorMessage(projects.error))}</Alert> : null}
-      {canAdd && projectId !== undefined ? (
-        <InlineAdd
-          actionLabel={t('addTaskToEpic')}
-          inputLabel={t('newTaskTitle')}
-          placeholder={t('taskName')}
-          pending={writes.addTask.isPending}
-          extra={
-            <SelectField
-              label={t('taskProject')}
-              value={projectId}
-              options={projectOptions.map((project) => ({ value: project.id, label: project.name }))}
-              onChange={setPickedProjectId}
-            />
-          }
-          onSubmit={(title, reset) => writes.addTask.mutate({ title, epicId: epic.id, projectId }, { onSuccess: reset })}
-        />
-      ) : null}
+      {canAdd && defaultProjectId !== undefined ? renderAdd({ projectId: defaultProjectId, epicId: epic.id, label: t('addTaskToEpic') }) : null}
     </>
   );
 };
 
-const EpicView = ({ epic: server }: { epic: EpicItem }) => {
+const EpicView = ({ epic: server, renderAdd }: { epic: EpicItem; renderAdd: RenderAdd }) => {
   const { t } = useI18n();
   const navigate = useNavigate();
   const writes = useEpicWrites(server);
@@ -448,7 +435,7 @@ const EpicView = ({ epic: server }: { epic: EpicItem }) => {
           else writes.discard('description');
         }}
       />
-      <LinkedTasks epic={epic} />
+      <LinkedTasks epic={epic} renderAdd={renderAdd} />
       {closing === null ? null : (
         <CloseDialog
           intent={closing.intent}
@@ -463,12 +450,12 @@ const EpicView = ({ epic: server }: { epic: EpicItem }) => {
   );
 };
 
-export const EpicPage = ({ epicRef }: { epicRef: string }) => {
+export const EpicPage = ({ epicRef, renderAdd }: { epicRef: string; renderAdd: RenderAdd }) => {
   const { t } = useI18n();
   const epic = useQuery(actions.epic(epicRef));
   if (epic.isPending) return <Column><LoadingLine>{t('loadingEpic')}</LoadingLine></Column>;
   const missing = epic.error instanceof ApiError && epic.error.code === 'not_found';
-  if (epic.data !== undefined && !missing) return <EpicView key={epic.data.id} epic={epic.data} />;
+  if (epic.data !== undefined && !missing) return <EpicView key={epic.data.id} epic={epic.data} renderAdd={renderAdd} />;
   return (
     <Column>
       {missing ? <EmptyState icon={Trash2}>{t('epicName404')}</EmptyState> : <Alert>{t(errorMessage(epic.error))}</Alert>}

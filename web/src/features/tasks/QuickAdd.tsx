@@ -291,9 +291,10 @@ export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClos
 interface QuickAddProps {
   defaults?: QuickAddDefaults;
   defaultDue?: string;
+  label?: string;
 }
 
-export const QuickAdd = ({ defaults = {}, defaultDue }: QuickAddProps) => {
+export const QuickAdd = ({ defaults = {}, defaultDue, label }: QuickAddProps) => {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const rowRef = useRef<HTMLButtonElement>(null);
@@ -309,7 +310,7 @@ export const QuickAdd = ({ defaults = {}, defaultDue }: QuickAddProps) => {
   if (!open) {
     return (
       <AddTaskRow ref={rowRef} type="button" onClick={() => setOpen(true)}>
-        <AddTaskRowContent label={t('addTask')} />
+        <AddTaskRowContent label={label ?? t('addTask')} />
       </AddTaskRow>
     );
   }
