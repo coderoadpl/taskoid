@@ -1,4 +1,4 @@
-import { countOf, isPreposition, matchDatePhrase, matchTime, unitOf, weekdayOf, wordAt, type CalendarUnit, type DateContext, type Word } from './quick-add-dates.js';
+import { countOf, isPreposition, matchDatePhrase, matchDayPhrase, matchTime, unitOf, weekdayOf, wordAt, type CalendarUnit, type DateContext, type Word } from './quick-add-dates.js';
 
 export interface RecurrenceRule { freq: CalendarUnit; interval: number; byWeekday: number[]; time: string | null; basis: 'schedule' | 'completion' }
 export interface RecurrenceMatch { next: number; rule: RecurrenceRule | null }
@@ -65,10 +65,13 @@ const completionAt = (words: readonly Word[], index: number, run: number): Body 
   return { next: index + 4, freq: unit, interval, byWeekday: [] };
 };
 
+const onlyFollowers = (words: readonly Word[], from: number, to: number) =>
+  words.slice(from, to).every((word, offset) => isFollower(word.fold) || (offset === 0 && isPreposition(word.fold) && to - from > 1));
 const startsDate = (words: readonly Word[], index: number, ctx: DateContext) => {
-  const fold = words[index]?.fold;
-  const head = isPreposition(fold) ? words[index + 1]?.fold : fold;
-  return !isFollower(head) && matchDatePhrase(words, index, ctx) !== null;
+  const day = matchDayPhrase(words, index, ctx);
+  if (day) return !onlyFollowers(words, index, day.next);
+  const match = matchDatePhrase(words, index, ctx);
+  return match !== null && !onlyFollowers(words, index, match.next);
 };
 const unrecognized = (words: readonly Word[], index: number, run: number, ctx: DateContext): RecurrenceMatch => {
   let next = index + 1;

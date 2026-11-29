@@ -192,6 +192,7 @@ const matchDayWithPreposition = (words: readonly Word[], index: number, run: num
 };
 
 export const isPreposition = (fold: string | undefined) => fold !== undefined && PREPOSITIONS.has(fold);
+export const matchDayPhrase = (words: readonly Word[], index: number, ctx: DateContext) => matchDayWithPreposition(words, index, words[index]?.run ?? -1, ctx, false);
 
 export const matchDatePhrase = (words: readonly Word[], index: number, ctx: DateContext, prefixed = false): DateMatch | null => {
   const run = words[index]?.run ?? -1;

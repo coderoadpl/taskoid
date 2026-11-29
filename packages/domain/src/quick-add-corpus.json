@@ -1638,6 +1638,64 @@
     "title": "Kupić",
     "project": "Kamper."
    }
+  },
+  {
+   "text": "Remind me co drugi czwartek miesiąca day after tomorrow",
+   "locale": "en",
+   "expect": {
+    "title": "Remind me co drugi czwartek miesiąca",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-27"
+    },
+    "recurrence": {
+     "recognized": false,
+     "text": "co drugi czwartek miesiąca",
+     "rule": null
+    }
+   }
+  },
+  {
+   "text": "Spotkanie co drugi czwartek miesiąca 12 grudnia",
+   "expect": {
+    "title": "Spotkanie co drugi czwartek miesiąca",
+    "due": {
+     "kind": "date",
+     "date": "2026-12-12"
+    },
+    "recurrence": {
+     "recognized": false,
+     "text": "co drugi czwartek miesiąca",
+     "rule": null
+    }
+   }
+  },
+  {
+   "text": "Spotkanie co drugi czwartek miesiąca 2 pm",
+   "expect": {
+    "title": "Spotkanie co drugi czwartek miesiąca",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-25T13:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    },
+    "recurrence": {
+     "recognized": false,
+     "text": "co drugi czwartek miesiąca",
+     "rule": null
+    }
+   }
+  },
+  {
+   "text": "Spotkanie co drugi czwartek miesiąca w czwartek",
+   "expect": {
+    "title": "Spotkanie co drugi czwartek miesiąca w czwartek",
+    "recurrence": {
+     "recognized": false,
+     "text": "co drugi czwartek miesiąca w czwartek",
+     "rule": null
+    }
+   }
   }
  ]
 }
