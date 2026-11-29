@@ -81,6 +81,7 @@ export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClos
   const inFlight = useRef(false);
   const [chosen, setChosen] = useState<Destination | null>(null);
   const [refusal, setRefusal] = useState<CreateRefusal>(null);
+  const [dueCleared, setDueCleared] = useState(false);
   const [pickerAnchor, setPickerAnchor] = useState<HTMLElement | null>(null);
   const workspace = useQuery(actions.workspace);
   const projects = useQuery(actions.projects);
@@ -94,6 +95,7 @@ export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClos
       setText('');
       setChosen(null);
       setRefusal(null);
+      setDueCleared(false);
     },
     onError: (error) => {
       if (liveText.current === submitted.current) setRefusal(error instanceof ApiError ? createRefusal(error.details) : null);
@@ -108,7 +110,7 @@ export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClos
   const weekStart = workspace.data?.weekStart ?? 1;
   const context = { now, timezone, locale, weekStart };
   const local = parseLocally(text, context);
-  const { sent, parse } = withDefaultDue(text, local, defaultDue, context);
+  const { sent, parse } = withDefaultDue(text, local, dueCleared ? undefined : defaultDue, context);
   const view = quickAddView(sent, parse, previewOf(preview.data), text);
   const blank = local === null || local.title === '';
   const projectList = projects.data?.items ?? [];
@@ -168,6 +170,7 @@ export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClos
     setRefusal(null);
     if (!inFlight.current) create.reset();
     liveText.current = next;
+    if (next.trim() === '') setDueCleared(false);
     setText(next);
   };
 
@@ -238,7 +241,7 @@ export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClos
           <ChipRow aria-label={t('quickAddDetails')} role="group">
             {view.chips.map((chip) => (
               <ChipView key={`${chip.kind}:${chip.start}`} chip={chip} now={now}
-                {...(chip.start >= text.length ? {} : { onRemove: () => edit(removeSpan(text, chip.start, chip.end)) })} />
+                onRemove={chip.start >= text.length ? () => setDueCleared(true) : () => edit(removeSpan(text, chip.start, chip.end))} />
             ))}
             {view.problems.map((problem) => (
               <PreviewChip key={problem} tone="warn" icon={TriangleAlert}

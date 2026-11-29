@@ -119,7 +119,6 @@ describe('TodayPage', () => {
     await userEvent.clear(screen.getByLabelText('New task title'));
     await userEvent.type(screen.getByLabelText('New task title'), 'Call');
     expect(within(screen.getByRole('group', { name: 'Recognized details' })).getByText('Today')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Remove Today' })).not.toBeInTheDocument();
     await userEvent.keyboard('{Enter}');
     await waitFor(() => expect(sent.at(-1)).toMatchObject({ mode: 'create', text: 'Call today' }));
 
@@ -128,6 +127,26 @@ describe('TodayPage', () => {
     expect(within(screen.getByRole('group', { name: 'Recognized details' })).getByText('Today')).toBeInTheDocument();
     await userEvent.keyboard('{Enter}');
     await waitFor(() => expect(sent.at(-1)).toMatchObject({ mode: 'create', text: 'Call Sam start: due:today' }));
+  });
+
+  it('lets the default due chip be removed for the current draft only', async () => {
+    serveTasks(() => []);
+    const sent = serveQuickAdd();
+    await renderAt('/app/today');
+    await userEvent.click(await screen.findByRole('button', { name: 'Add task' }));
+
+    await userEvent.type(screen.getByLabelText('New task title'), 'Call Sam');
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Today' }));
+    expect(within(screen.getByRole('group', { name: 'Recognized details' })).queryByText('Today')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('New task title')).toHaveValue('Call Sam');
+    await userEvent.type(screen.getByLabelText('New task title'), ' now');
+    expect(within(screen.getByRole('group', { name: 'Recognized details' })).queryByText('Today')).not.toBeInTheDocument();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(sent.at(-1)).toMatchObject({ mode: 'create', text: 'Call Sam now' }));
+
+    await waitFor(() => expect(screen.getByLabelText('New task title')).toHaveValue(''));
+    await userEvent.type(screen.getByLabelText('New task title'), 'Next');
+    expect(within(screen.getByRole('group', { name: 'Recognized details' })).getByText('Today')).toBeInTheDocument();
   });
 });
 
