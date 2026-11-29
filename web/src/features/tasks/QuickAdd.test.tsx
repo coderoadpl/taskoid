@@ -107,6 +107,32 @@ describe('QuickAddEditor', () => {
     ]);
   });
 
+  it('keeps a draft typed while a create is in flight and never sends it twice', async () => {
+    let release: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const creates = serve(() => undefined);
+    server.use(http.post('/api/v1/tasks/quick', async ({ request }) => {
+      const body = bodySchema.parse(await request.json());
+      const preview = previewFor(body.text, directory, body.referenceInstant);
+      if (body.mode === 'preview') return HttpResponse.json({ ok: true, data: { mode: 'preview', preview } });
+      creates.push(body);
+      await answered;
+      return HttpResponse.json({ ok: true, data: { mode: 'create', task: taskToWire(taskFixture({ title: preview.task.title })), preview } });
+    }));
+    renderWithProviders(<QuickAddEditor onClose={() => undefined} />);
+    await userEvent.type(field(), 'Mleko{Enter}');
+    await waitFor(() => expect(creates).toHaveLength(1));
+    await userEvent.type(field(), ' i chleb');
+    await userEvent.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: 'Add task' })).toBeDisabled();
+    release();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add task' })).toBeEnabled());
+    expect(field()).toHaveValue('Mleko i chleb');
+    expect(creates.map((body) => body.text)).toEqual(['Mleko']);
+  });
+
   it('warns about an unknown name and refuses to create it instead of offering a one-off', async () => {
     const creates = serve(() => refuseQuickAdd([{ code: 'unknown_name', start: 5, end: 11, text: '#Garaż' }]));
     renderWithProviders(<QuickAddEditor onClose={() => undefined} />);

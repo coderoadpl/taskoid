@@ -83,6 +83,7 @@ export const QuickAddEditor = ({ defaults = {}, trailingText, flat = false, onCl
   const caretRef = useRef<number | null>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
   const [text, setText] = useState(initialText);
+  const liveText = useRef(initialText);
   const [chosen, setChosen] = useState<Destination | null>(null);
   const [refusal, setRefusal] = useState<CreateRefusal>(null);
   const [pickerAnchor, setPickerAnchor] = useState<HTMLElement | null>(null);
@@ -91,14 +92,18 @@ export const QuickAddEditor = ({ defaults = {}, trailingText, flat = false, onCl
   const preview = useMutation(actions.quickAddPreview);
   const create = useMutation({
     ...actions.quickAddCreate,
-    onSuccess: () => {
+    onSuccess: (_created, { text: sent }) => {
+      for (const filter of actions.taskWriteInvalidates()) void queryClient.invalidateQueries(filter);
+      if (liveText.current !== sent) return;
       caretRef.current = 0;
+      liveText.current = initialText;
       setText(initialText);
       setChosen(null);
       setRefusal(null);
-      for (const filter of actions.taskWriteInvalidates()) void queryClient.invalidateQueries(filter);
     },
-    onError: (error) => setRefusal(error instanceof ApiError ? createRefusal(error.details) : null),
+    onError: (error, { text: sent }) => {
+      if (liveText.current === sent) setRefusal(error instanceof ApiError ? createRefusal(error.details) : null);
+    },
   });
 
   const now = new Date();
@@ -152,7 +157,8 @@ export const QuickAddEditor = ({ defaults = {}, trailingText, flat = false, onCl
   const edit = (next: string, caret: number | null = null) => {
     caretRef.current = caret;
     setRefusal(null);
-    create.reset();
+    if (!create.isPending) create.reset();
+    liveText.current = next;
     setText(next);
   };
 
