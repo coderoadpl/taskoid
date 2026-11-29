@@ -2,6 +2,8 @@ import { createStore } from '@xstate/store';
 
 import { type EpicsEvent } from './events.js';
 
+export const UNDO_WINDOW_MS = 10_000;
+
 export type GatewayResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly error: unknown };
@@ -49,9 +51,9 @@ export const createEpicsStore = (deps: { readonly gateway: EpicsGateway }): Epic
         failure: null,
       }),
 
-      undoRequested: (ctx, _event: { type: 'undoRequested' }, enq) => {
+      undoRequested: (ctx, event: { at: number }, enq) => {
         const deleted = ctx.deleted;
-        if (deleted === null || ctx.restoring) return;
+        if (deleted === null || ctx.restoring || event.at >= deleted.at + UNDO_WINDOW_MS) return;
         enq.effect(({ send }) => {
           void deps.gateway
             .restoreEpic({ id: deleted.id })

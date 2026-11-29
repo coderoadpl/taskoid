@@ -1,30 +1,29 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Button, IconButton, Snackbar } from '@mui/material';
-import { useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 
 import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
-import { epicsSelectors, send, subscribe } from './index.web.js';
+import { epicsSelectors, send, subscribe, UNDO_WINDOW_MS } from './index.web.js';
 
 export const DeletedEpicSnackbar = () => {
   const { t, f } = useI18n();
-  const queryClient = useQueryClient();
   const state = useSyncExternalStore(subscribe, epicsSelectors.snapshot);
-  const [mountedAt] = useState(() => Date.now());
-  const offer = epicsSelectors.undoOffer(mountedAt);
+  const [now, setNow] = useState(() => Date.now());
+  const deadline = state.deleted === null ? null : state.deleted.at + UNDO_WINDOW_MS;
+  const offer = epicsSelectors.undoOffer(now);
 
   useEffect(() => {
-    if (state.committedRev === 0) return;
-    for (const filter of epicsSelectors.invalidates()) void queryClient.invalidateQueries(filter);
-  }, [state.committedRev, queryClient]);
+    if (deadline === null) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, deadline - Date.now()));
+    return () => clearTimeout(timer);
+  }, [deadline]);
 
   const message = offer === null ? '' : offer.failure === null ? f.epicDeleted(offer.name) : t(errorMessage(offer.failure.error));
 
   return (
     <Snackbar
       open={offer !== null}
-      autoHideDuration={offer?.remainingMs ?? null}
       onClose={(_event, reason) => {
         if (reason !== 'clickaway') send({ type: 'undoClosed' });
       }}
@@ -34,7 +33,7 @@ export const DeletedEpicSnackbar = () => {
       slotProps={{ content: { role: 'status', 'aria-live': 'polite' } }}
       action={
         <>
-          <Button size="small" disabled={offer?.restoring ?? true} onClick={() => send({ type: 'undoRequested' })}>
+          <Button size="small" disabled={!(offer?.canUndo ?? false)} onClick={() => send({ type: 'undoRequested', at: Date.now() })}>
             {t('undoAction')}
           </Button>
           <IconButton size="small" aria-label={t('dismiss')} onClick={() => send({ type: 'undoClosed' })}>

@@ -2,7 +2,8 @@ import { epicToWire, toProblem } from '@taskoid/contract';
 import { epicProgress, type Epic, type EpicProgress } from '@taskoid/domain';
 import { epicFixture } from '@taskoid/domain/epic-fixture.js';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useQuery } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -10,18 +11,33 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
 import { taskoidLight } from '../../theme/taskoid-tokens.js';
+import { actions } from '../../api.js';
+import { EpicRestoreSync } from './EpicRestoreSync.js';
 import { epicsSelectors, send } from './index.web.js';
 import { EpicsPage } from './EpicsPage.js';
+
+const TasksStub = () => {
+  const tasks = useQuery(actions.tasks());
+  return <p>{tasks.data === undefined ? 'tasks loading' : `tasks: ${tasks.data.items.length}`}</p>;
+};
+
+const Root = () => (
+  <>
+    <Outlet />
+    <EpicRestoreSync />
+  </>
+);
 
 const epicWire = (number: number, patch: Partial<Epic> = {}, progress: EpicProgress = epicProgress([])) => epicToWire(epicFixture(number, patch), progress);
 
 
 const renderEpics = async () => {
-  const rootRoute = createRootRoute({ component: Outlet });
+  const rootRoute = createRootRoute({ component: Root });
   const epicsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/app/epics', component: EpicsPage });
   const epicRoute = createRoute({ getParentRoute: () => rootRoute, path: '/app/epics/$epicRef', component: () => <p>epic page</p> });
+  const tasksRoute = createRoute({ getParentRoute: () => rootRoute, path: '/app/tasks', component: TasksStub });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([epicsRoute, epicRoute]),
+    routeTree: rootRoute.addChildren([epicsRoute, epicRoute, tasksRoute]),
     history: createMemoryHistory({ initialEntries: ['/app/epics'] }),
   });
   await router.load();
@@ -135,6 +151,52 @@ describe('EpicsPage', () => {
     await userEvent.click(within(toast.parentElement ?? toast).getByRole('button', { name: 'Undo' }));
     expect(await screen.findByRole('link', { name: 'Back again' })).toBeInTheDocument();
     await waitFor(() => expect(epicsSelectors.snapshot().deleted).toBeNull());
+  });
+
+  it('closes the Undo toast at the 10 s deadline even while it is hovered', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      server.use(http.get('/api/v1/epics', () => page([])));
+      await renderEpics();
+      act(() => send({ type: 'epicRemoveSucceeded', id: epicWire(4).id, name: 'Hovered', at: Date.now() }));
+
+      const toast = await screen.findByRole('status');
+      fireEvent.mouseEnter(toast);
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('refreshes the task lists when a restore finishes after the user has left the index', async () => {
+    let taskReads = 0;
+    let releaseRestore: () => void = () => undefined;
+    const restoreHeld = new Promise<void>((resolve) => {
+      releaseRestore = resolve;
+    });
+    server.use(
+      http.get('/api/v1/epics', () => page([])),
+      http.get('/api/v1/tasks', () => {
+        taskReads += 1;
+        return HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } });
+      }),
+      http.post('/api/v1/epics/:id/restore', async () => {
+        await restoreHeld;
+        return HttpResponse.json({ ok: true, data: { epic: epicWire(4, { name: 'Back again' }), tasks: [] } });
+      }),
+    );
+    const router = await renderEpics();
+    act(() => send({ type: 'epicRemoveSucceeded', id: epicWire(4).id, name: 'Back again', at: Date.now() }));
+
+    const toast = await screen.findByRole('status');
+    await userEvent.click(within(toast.parentElement ?? toast).getByRole('button', { name: 'Undo' }));
+    await act(() => router.navigate({ to: '/app/tasks' }));
+    expect(await screen.findByText('tasks: 0')).toBeInTheDocument();
+    expect(taskReads).toBe(1);
+    releaseRestore();
+
+    await waitFor(() => expect(taskReads).toBe(2));
   });
 
   it('offers no Undo when the index opens after the 10 s window has run out', async () => {

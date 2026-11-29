@@ -3,7 +3,8 @@ import { undoOfferOf, type UndoOffer } from './selectors.js';
 import { createEpicsStore, type EpicsGateway, type EpicsUndoState } from './store.js';
 
 export type { EpicsEvent } from './events.js';
-export { UNDO_WINDOW_MS, type UndoOffer } from './selectors.js';
+export { type UndoOffer } from './selectors.js';
+export { UNDO_WINDOW_MS } from './store.js';
 export type { EpicsGateway, GatewayResult } from './store.js';
 
 export interface EpicsDescriptors<TInvalidates> {

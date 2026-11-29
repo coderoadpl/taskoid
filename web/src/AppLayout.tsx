@@ -29,6 +29,7 @@ import { createThemeForMode, Wordmark } from './theme.js';
 import { tk } from './theme/taskoid-theme.js';
 import { EmailVerificationBanner, type Account } from './features/auth/EmailVerificationBanner.js';
 import { CreateTenantForm } from './features/settings/CreateTenantForm.js';
+import { EpicRestoreSync } from './features/epics/EpicRestoreSync.js';
 
 const RoleLabel = styled('span')(({ theme }) => ({
   marginLeft: 'auto',
@@ -224,6 +225,7 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
       <EmailVerificationBanner account={account} />
       <Outlet />
       <RefreshSnackbar />
+      <EpicRestoreSync />
     </AppShell>
   );
 

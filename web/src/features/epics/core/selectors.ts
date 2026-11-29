@@ -1,12 +1,10 @@
-import { type EpicsUndoState } from './store.js';
-
-export const UNDO_WINDOW_MS = 10_000;
+import { UNDO_WINDOW_MS, type EpicsUndoState } from './store.js';
 
 export interface UndoOffer {
   readonly id: string;
   readonly name: string;
-  readonly remainingMs: number | null;
   readonly restoring: boolean;
+  readonly canUndo: boolean;
   readonly failure: { readonly error: unknown } | null;
 }
 
@@ -18,8 +16,8 @@ export const undoOfferOf = (state: EpicsUndoState, now: number): UndoOffer | nul
   return {
     id: deleted.id,
     name: deleted.name,
-    remainingMs: restoring || failure !== null ? null : Math.min(left, UNDO_WINDOW_MS),
     restoring,
+    canUndo: !restoring && left > 0,
     failure,
   };
 };
