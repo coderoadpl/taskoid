@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { appendToken, createRefusal, parseLocally, previewOf, quickAddRequest, quickAddView, removeSpan, withDefaultDue } from './quick-add-model.js';
+import { appendToken, createRefusal, parseLocally, previewOf, quickAddRequest, quickAddView, removeSpan, withDefaultDue, type ParseContext } from './quick-add-model.js';
 import { FIXTURE_REFERENCE, previewFor } from './quick-add.fixture.js';
 
 const context = { now: new Date(FIXTURE_REFERENCE), timezone: 'Europe/Warsaw', locale: 'pl' as const, weekStart: 1 };
@@ -89,8 +89,8 @@ describe('server answers', () => {
 });
 
 describe('withDefaultDue', () => {
-  const en = { ...context, locale: 'en' as const };
-  const dated = (text: string, token: string, at = en) => {
+  const en: ParseContext = { ...context, locale: 'en' };
+  const dated = (text: string, token: string, at: ParseContext = en) => {
     const { sent, parse } = withDefaultDue(text, parseLocally(text, at), token, at);
     return { sent, title: parse?.title, due: parse?.due, start: parse?.start ?? null, recurrence: parse?.recurrence?.recognized ?? null };
   };
