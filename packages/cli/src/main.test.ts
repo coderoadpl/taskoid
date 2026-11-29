@@ -700,15 +700,6 @@ describe('task relation commands', () => {
     expect(process.exitCode).toBe(0);
   });
 
-  it('prints the relation id in human task detail', async () => {
-    const relationId = 'rel_' + '1'.repeat(26);
-    h.api.getTask.mockResolvedValue(ok({ task: { ref: 'INB-1', title: 'First' }, labels: [], relations: [
-      { id: relationId, kind: 'blocks', direction: 'outgoing', task: { ref: 'INB-2', title: 'Second' } },
-    ] }));
-    await run('task', 'get', 'INB-1');
-    expect(logSpy).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('blocks (outgoing): INB-2 Second (' + relationId + ')'));
-  });
-
   it('rejects combining a relation id with a kind flag', async () => {
     await run('--json', 'task', 'unlink', 'INB-1', '--relation', 'rel_' + '1'.repeat(26), '--blocks', 'INB-2');
     expect(soleJson()).toMatchObject({ code: 'validation' });
@@ -1632,10 +1623,11 @@ describe('task fields and label commands', () => {
     await run('task', 'add', 'Bad', '--external', 'missing-colon', '--json');
     expect(process.exitCode).toBe(2);
   });
-  it('shows task labels from the single-read response and handles read failures', async () => {
-    h.api.getTask.mockResolvedValue(ok({ task: { ref: 'INB-1', title: 'Task', description: 'Description', due: null }, labels: [{ name: 'Renamed' }], relations: [{ kind: 'blocked_by', direction: 'incoming', task: { ref: 'INB-2', title: 'Blocker' } }] }));
+  it('shows task labels and relation ids from the single-read response and handles read failures', async () => {
+    const relationId = 'rel_' + '1'.repeat(26);
+    h.api.getTask.mockResolvedValue(ok({ task: { ref: 'INB-1', title: 'Task', description: 'Description', due: null }, labels: [{ name: 'Renamed' }], relations: [{ id: relationId, kind: 'blocked_by', direction: 'incoming', task: { ref: 'INB-2', title: 'Blocker' } }] }));
     await run('task', 'show', 'inb-1');
-    expect(logSpy).toHaveBeenCalledWith('INB-1 Task\nDescription\nlabels: Renamed\ndue: null\nblocked_by (incoming): INB-2 Blocker');
+    expect(logSpy).toHaveBeenCalledWith('INB-1 Task\nDescription\nlabels: Renamed\ndue: null\nblocked_by (incoming): INB-2 Blocker (' + relationId + ')');
     h.api.getTask.mockResolvedValue(err(appError('not_found', 'Missing')));
     await run('task', 'show', 'INB-9', '--json');
     expect(process.exitCode).toBe(5);

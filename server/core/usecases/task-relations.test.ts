@@ -17,8 +17,8 @@ const setup = () => {
   const [a, b, c] = [1, 2, 3].map((index) => taskFixture({ id: f.deps.ids.nextId(), tenantId: 'tenant', workspaceId, projectId: f.project.id, ref: `INB-${index}` }));
   if (!a || !b || !c) throw new Error('Invalid fixture');
   f.state.tasks.push(a, b, c);
-  const record = { id: f.deps.ids.nextId(), createdByActorId: actor.id, createdAt: f.deps.clock.nowIso() };
-  const edge = { ...record, workspaceId, kind: 'blocks' as const, fromTaskId: a.id, toTaskId: b.id };
+  const record = { createdByActorId: actor.id, createdAt: f.deps.clock.nowIso() };
+  const edge = { id: f.deps.ids.nextId(), ...record, workspaceId, kind: 'blocks' as const, fromTaskId: a.id, toTaskId: b.id };
   return { ...f, record, edge, a, b, c, add: (target = b.id) => ({ kind: 'blocks', taskId: f.publicId('tsk', target) }) };
 };
 
@@ -72,8 +72,11 @@ describe('relation use cases', () => {
     const plan = (patch: Partial<typeof snapshot> = {}) => planTaskRelationRevert(f.ctx, event, f.edge.id, { ...snapshot, ...patch }, f.record);
     expect(plan()).toMatchObject({ ok: true, value: { rows: [{ kind: 'task_relation', value: f.edge }] } });
     expect(plan({ relationEndpoints: [f.a] })).toMatchObject({ error: { details: { reason: 'stale_revert' } } });
-    expect(plan({ relations: [f.edge] })).toMatchObject({ error: { details: { reason: 'stale_revert' } } });
-    expect(plan({ relations: [{ ...f.edge, fromTaskId: f.b.id, toTaskId: f.a.id }] })).toMatchObject({ error: { details: { reason: 'relation_cycle' } } });
+    const reverse = { ...f.edge, fromTaskId: f.b.id, toTaskId: f.a.id };
+    const otherId = f.deps.ids.nextId();
+    expect(plan({ relations: [reverse] })).toMatchObject({ error: { details: { reason: 'stale_revert' } } });
+    expect(plan({ relations: [{ ...f.edge, id: otherId }] })).toMatchObject({ error: { details: { reason: 'stale_revert' } } });
+    expect(plan({ relations: [{ ...reverse, id: otherId }] })).toMatchObject({ error: { details: { reason: 'relation_cycle' } } });
     expect(planTaskRelationRevert(f.ctx, { ...event, changes: [] }, f.edge.id, snapshot, f.record)).toMatchObject({ error: { details: { reason: 'stale_revert' } } });
   });
 
