@@ -11,9 +11,8 @@ test('changes the shell and pages between English and Polish and restores appear
   await expect(page.getByRole('heading', { name: 'Tasks', exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Switch tenant' }).click();
-  await page.getByRole('menuitemradio', { name: 'Polski', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: 'Kompaktowy', exact: true }).click();
-  await expect(page.getByRole('menuitemradio', { name: 'Kompaktowy', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('menuitemradio', { name: 'Polski', exact: true }).check();
+  await page.getByRole('menuitemradio', { name: 'Kompaktowy', exact: true }).check();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('heading', { name: 'Zadania', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Dodaj zadanie', exact: true })).toBeVisible();
