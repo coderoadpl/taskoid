@@ -207,7 +207,7 @@ const CardRoot = styled('li')(({ theme }) => ({
   '&:focus-visible': { boxShadow: `0 0 0 2px ${tk(theme).accent}, ${tk(theme).shadow.s2}` },
   '&[data-blocked]': { boxShadow: `inset 3px 0 ${tk(theme).due.overdue}, ${tk(theme).shadow.s1}` },
   '&[data-blocked]:hover': { boxShadow: `inset 3px 0 ${tk(theme).due.overdue}, ${tk(theme).shadow.s2}` },
-  '&[data-draggable]': { cursor: 'grab', userSelect: 'none', WebkitUserSelect: 'none' },
+  '&[data-draggable]': { cursor: 'grab', userSelect: 'none', WebkitUserSelect: 'none', WebkitTouchCallout: 'none' },
   '&[data-dragging]': { transform: 'rotate(2deg)', boxShadow: tk(theme).shadow.s3, cursor: 'grabbing' },
   '&[data-dragging][data-blocked]': { boxShadow: `inset 3px 0 ${tk(theme).due.overdue}, ${tk(theme).shadow.s3}` },
   '&[aria-busy="true"]': { opacity: 0.72 },
