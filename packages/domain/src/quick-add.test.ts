@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { localDateOf, zonedEpochMs } from './calendar.js';
+import { addDays, daysInMonth, formatPlainDate, localDateOf, zonedEpochMs } from './calendar.js';
 import { dateSpecSchema } from './task.js';
 import { parseQuickAdd, quickAddMetadata, quickAddMetadataSchema, type QuickAddParse } from './quick-add.js';
 import { scanQuickAdd } from './quick-add-scan.js';
@@ -127,6 +127,11 @@ describe('calendar and metadata', () => {
   it('resolves DST gaps forward and repeated hours to their first instant', () => {
     expect(new Date(zonedEpochMs({ date: { year: 2027, month: 3, day: 28 }, hour: 2, minute: 30 }, 'Europe/Warsaw')).toISOString()).toBe('2027-03-28T01:30:00.000Z');
     expect(new Date(zonedEpochMs({ date: { year: 2026, month: 10, day: 25 }, hour: 2, minute: 30 }, 'Europe/Warsaw')).toISOString()).toBe('2026-10-25T00:30:00.000Z');
+  });
+  it('computes days and instants for years below 100 without the Date.UTC century shift', () => {
+    expect(formatPlainDate(addDays({ year: 50, month: 12, day: 31 }, 1))).toBe('0051-01-01');
+    expect(daysInMonth(1, 2)).toBe(28);
+    expect(new Date(zonedEpochMs({ date: { year: 1, month: 1, day: 1 }, hour: 0, minute: 0 }, 'UTC')).toISOString()).toBe('0001-01-01T00:00:00.000Z');
   });
   it('reads the local calendar day of a date spec in its own zone', () => {
     expect(localDateOf({ kind: 'instant', at: '2026-11-25T23:30:00Z', tz: 'Europe/Warsaw' })).toBe('2026-11-26');

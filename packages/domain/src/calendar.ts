@@ -3,14 +3,20 @@ export interface LocalMoment { date: PlainDate; hour: number; minute: number }
 
 const DAY_MS = 86_400_000;
 const pad = (value: number, width = 2) => String(value).padStart(width, '0');
-const toEpochDay = (date: PlainDate) => Math.floor(Date.UTC(date.year, date.month - 1, date.day) / DAY_MS);
+// Date.UTC reads years 0-99 as 1900-1999.
+const utcMs = (year: number, month: number, day: number, hour = 0, minute = 0, second = 0) => {
+  const at = new Date(0);
+  at.setUTCFullYear(year, month - 1, day);
+  return at.setUTCHours(hour, minute, second, 0);
+};
+const toEpochDay = (date: PlainDate) => Math.floor(utcMs(date.year, date.month, date.day) / DAY_MS);
 const fromEpochDay = (epochDay: number): PlainDate => {
   const at = new Date(epochDay * DAY_MS);
   return { year: at.getUTCFullYear(), month: at.getUTCMonth() + 1, day: at.getUTCDate() };
 };
 
 export const formatPlainDate = (date: PlainDate) => `${pad(date.year, 4)}-${pad(date.month)}-${pad(date.day)}`;
-export const daysInMonth = (year: number, month: number) => new Date(Date.UTC(year, month, 0)).getUTCDate();
+export const daysInMonth = (year: number, month: number) => new Date(utcMs(year, month + 1, 0)).getUTCDate();
 export const isValidPlainDate = (year: number, month: number, day: number) =>
   Number.isInteger(year) && year >= 1970 && year <= 9999 && month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month);
 export const addDays = (date: PlainDate, days: number) => fromEpochDay(toEpochDay(date) + days);
@@ -39,14 +45,14 @@ export const zonedMoment = (epochMs: number, timezone: string): LocalMoment & { 
 
 const offsetAt = (epochMs: number, timezone: string) => {
   const local = zonedMoment(epochMs, timezone);
-  const wall = Date.UTC(local.date.year, local.date.month - 1, local.date.day, local.hour, local.minute, local.second);
+  const wall = utcMs(local.date.year, local.date.month, local.date.day, local.hour, local.minute, local.second);
   return wall - Math.floor(epochMs / 1000) * 1000;
 };
 
 // A wall time inside a DST gap does not exist; it resolves with the offset in force before the
 // gap, which lands that many minutes later on the clock. A repeated wall time takes its first instant.
 export const zonedEpochMs = (moment: LocalMoment, timezone: string): number => {
-  const wall = Date.UTC(moment.date.year, moment.date.month - 1, moment.date.day, moment.hour, moment.minute);
+  const wall = utcMs(moment.date.year, moment.date.month, moment.date.day, moment.hour, moment.minute);
   const offsets = [...new Set([offsetAt(wall - DAY_MS, timezone), offsetAt(wall, timezone), offsetAt(wall + DAY_MS, timezone)])];
   const matches = offsets.map((offset) => wall - offset).filter((candidate) => {
     const local = zonedMoment(candidate, timezone);
