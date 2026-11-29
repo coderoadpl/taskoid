@@ -106,7 +106,7 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
       OR deleted_at IS NOT NULL AND (id IN (SELECT id FROM trash_seed) OR deletion_id IN (SELECT deletion_id FROM trash_seed WHERE deletion_id IS NOT NULL))))` : null;
     const epic = selection.epicWrite;
     const epicKey = epic?.idOrRef ?? '';
-    const epicTarget = epic ? sql`SELECT id, deletion_id FROM epics WHERE tenant_id=${tenantId} AND ${epic.deletionGroup ? sql`deleted_at IS NOT NULL` : sql`deleted_at IS NULL`}
+    const epicTarget = epic ? sql`SELECT id, deletion_id FROM epics WHERE tenant_id=${tenantId} AND (deleted_at IS NULL) = ${epic.deletionGroup ? sql`false` : sql`true`}
       AND (id=${decodePublicId('epc', epicKey)}::uuid OR 'E-' || ref_number = ${epicKey.toUpperCase()})` : sql`SELECT NULL::uuid AS id, NULL::uuid AS deletion_id WHERE false`;
     const epicGroups = sql`(SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(epic?.groups ?? [])}::jsonb) UNION SELECT deletion_id FROM (${epicTarget}) target WHERE ${epic?.deletionGroup ? sql`true` : sql`false`} AND deletion_id IS NOT NULL)`;
     const epicTasks = epic ? sql`(WITH RECURSIVE epic_tree AS (

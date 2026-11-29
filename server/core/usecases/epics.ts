@@ -18,7 +18,6 @@ import { taskDescendants } from './task-tree.js';
 
 export type EpicCommand = 'create' | 'update' | 'delete' | 'restore' | EpicAction;
 type EpicKey = { id: string } | { ref: string };
-interface EpicDeps extends CatalogDeps { epics: EpicRepository }
 type Parsed = z.output<typeof epicCreateInputSchema> | z.output<typeof epicUpdateInputSchema> | z.output<typeof epicCloseInputSchema>;
 export interface EpicPlan { rows: CatalogRow[]; before: CatalogRow[]; epic: Epic; action: string; changed: Task[]; warnings: string[] }
 
@@ -30,7 +29,7 @@ const INPUT: Record<EpicCommand, z.ZodType<Parsed>> = {
   delete: emptyProjectInputSchema, restore: emptyProjectInputSchema, start: emptyProjectInputSchema, reopen: emptyProjectInputSchema,
 };
 
-export const epicKey = (idOrRef: string): Result<EpicKey, AppError> => {
+const epicKey = (idOrRef: string): Result<EpicKey, AppError> => {
   const id = decodePublicId('epc', idOrRef);
   if (id !== null) return ok({ id });
   return /^[eE]-[1-9][0-9]*$/.test(idOrRef) ? ok({ ref: idOrRef.toUpperCase() }) : err(validation('Invalid epic id or ref'));
@@ -72,7 +71,7 @@ export const getEpic = async (ctx: Ctx, idOrRef: string, deps: { epics: EpicRepo
   return ok(epicToWire(epic, (await progressFor(ctx, scope.value, [epic], deps))(epic.id)));
 };
 
-export const snapshotProgress = (ctx: Ctx, snapshot: CatalogSnapshot, tasks: readonly Task[], epicId: string): EpicProgress => {
+const snapshotProgress = (ctx: Ctx, snapshot: CatalogSnapshot, tasks: readonly Task[], epicId: string): EpicProgress => {
   const points = new Set(snapshot.projects.filter((p) => p.estimateScheme === 'points').map((p) => p.id));
   const live = new Set(snapshot.projects.filter((p) => p.deletedAt === null).map((p) => p.id));
   return epicProgress(tasks.filter((t) => t.deletedAt === null && t.epicId === epicId && live.has(t.projectId) && mayOnProject(ctx, 'task:read', t.projectId)).map((t) => ({
@@ -86,7 +85,7 @@ const relink = (tasks: readonly Task[], epicId: string | null, at: string, actor
   changed: tasks.map((task) => ({ ...task, epicId, updatedAt: at, updatedByActorId: actorId, version: task.version + 1 })),
 });
 
-export const planReattach = (ctx: Ctx, snapshot: CatalogSnapshot, epicId: string, groupId: string, at: string, actorId: string) => {
+const planReattach = (ctx: Ctx, snapshot: CatalogSnapshot, epicId: string, groupId: string, at: string, actorId: string) => {
   const records = snapshot.epicDetachments.filter((d) => d.groupId === groupId);
   const groupSeq = records.reduce((max, d) => BigInt(d.linkSeq) > max ? BigInt(d.linkSeq) : max, 0n);
   const live = snapshot.tasks.filter((t) => t.deletedAt === null);
@@ -130,7 +129,7 @@ const checkEpicVersion = (epic: Epic, ifMatch: string | undefined): Result<true,
   return ifMatch === `"${epic.version}"` ? ok(true) : err(appError('precondition_failed', 'Epic version has changed', { current: epicRecordToWire(epic) }));
 };
 
-export const planEpicChange = (ctx: Ctx, command: EpicCommand, key: EpicKey | null, input: Parsed, snapshot: CatalogSnapshot,
+const planEpicChange = (ctx: Ctx, command: EpicCommand, key: EpicKey | null, input: Parsed, snapshot: CatalogSnapshot,
   reads: { at: string; nextId: () => string; ifMatch: string | undefined }): Result<EpicPlan, AppError> => {
   const scope = authorizeTenant(ctx, 'epic:write');
   if (!scope.ok) return scope;
@@ -200,7 +199,7 @@ export const planEpicChange = (ctx: Ctx, command: EpicCommand, key: EpicKey | nu
   }
 };
 
-export const epicOutput = (ctx: Ctx, snapshot: CatalogSnapshot, planned: Pick<EpicPlan, 'epic' | 'changed'>): EpicWriteResult => {
+const epicOutput = (ctx: Ctx, snapshot: CatalogSnapshot, planned: Pick<EpicPlan, 'epic' | 'changed'>): EpicWriteResult => {
   const changed = new Map(planned.changed.map((task) => [task.id, task]));
   const tasks = snapshot.tasks.map((task) => changed.get(task.id) ?? task);
   return {
