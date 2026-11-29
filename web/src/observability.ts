@@ -10,6 +10,32 @@ import * as Sentry from '@sentry/react';
 export const activeTraceId = (): string | undefined =>
   trace.getSpanContext(context.active())?.traceId ?? Sentry.getActiveSpan()?.spanContext().traceId;
 
+const stripQueryAndFragment = (url: string): string => url.split(/[?#]/, 1)[0] ?? '';
+
+const sanitizeRequest = <T extends Sentry.Event>(event: T): T => {
+  if (!event.request) return event;
+  const { url, method, headers } = event.request;
+  const userAgent = headers?.['User-Agent'];
+  return {
+    ...event,
+    request: {
+      ...(url === undefined ? {} : { url: stripQueryAndFragment(url) }),
+      ...(method === undefined ? {} : { method }),
+      ...(userAgent === undefined ? {} : { headers: { 'User-Agent': userAgent } }),
+    },
+  };
+};
+
+const sanitizeBreadcrumb = (breadcrumb: Sentry.Breadcrumb): Sentry.Breadcrumb => {
+  if (!breadcrumb.data) return breadcrumb;
+  const data = { ...breadcrumb.data };
+  for (const key of ['from', 'to', 'url']) {
+    const value: unknown = data[key];
+    if (typeof value === 'string') data[key] = stripQueryAndFragment(value);
+  }
+  return { ...breadcrumb, data };
+};
+
 /**
  * Composition-root wiring for browser observability. Sentry initialises ONLY
  * when `VITE_SENTRY_DSN` is present; without it the app runs exactly as today —
@@ -23,6 +49,9 @@ export const initWebObservability = (): void => {
     environment: import.meta.env.MODE,
     tracesSampleRate: 1,
     integrations: [Sentry.browserTracingIntegration()],
+    beforeSend: sanitizeRequest,
+    beforeSendTransaction: sanitizeRequest,
+    beforeBreadcrumb: sanitizeBreadcrumb,
   });
 };
 
