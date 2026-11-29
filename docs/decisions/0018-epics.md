@@ -262,7 +262,10 @@ the text above did not make precise.
   though its `epicId` stays null. A task restore that keeps the task's parent
   leaves `epic_link_seq` as it was: the epic it takes from its root, or the
   link it loses to a trashed epic, follows the invariant and is no link change
-  (this narrows the list in decision 9). Each
+  (this narrows the list in decision 9). The exception covers the restore
+  alone: when a bulk write folds a restore together with an op that changes
+  the same task's `epicId` or `parentId` (directly or as the cascade of its
+  root's change), the task's one stored row counts as a link change. Each
   `epic_detachments.link_seq` is the `seq` of that task's detach event. A
   recorded root is re-attached only when it is still a live, unlinked root with
   its recorded `link_seq` **and** no live task of its current subtree has an

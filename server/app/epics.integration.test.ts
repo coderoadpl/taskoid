@@ -330,6 +330,31 @@ describe('US-092 epics API', () => {
     expect([await epicOf(root.id), await epicOf(kept.id), await epicOf(trashed.id)]).toEqual([epic.id, epic.id, epic.id]);
   });
 
+  it('counts explicit relinks folded into a bulk restore as link changes, but not the restore itself', async () => {
+    const tkd = await project('TKD');
+    const epic = await createEpic();
+    const other = await createEpic({ name: 'Other' });
+    const root = await task({ title: 'Root', projectId: tkd.id, epicId: epic.id });
+    const sub = await task({ title: 'Sub', projectId: tkd.id, parentId: root.id });
+    const control = await task({ title: 'Control', projectId: tkd.id, epicId: epic.id });
+    const trashedChild = await task({ title: 'Trashed child', projectId: tkd.id, parentId: control.id });
+    expect((await request(at(API_ROUTES.taskDelete, trashedChild.id), 'DELETE', {})).status).toBe(200);
+    expect((await epicWrite(API_ROUTES.epicDelete, epic.id, {}, {}, 'DELETE')).status).toBe(200);
+    const bulk = async (ops: unknown[]) => (await data(await request(API_ROUTES.tasksBulk.path, 'POST', { mode: 'atomic', ops }), taskBulkOutputSchema)).results.every((r) => r.ok);
+    const trashRoot = async () => expect((await request(at(API_ROUTES.taskDelete, root.id), 'DELETE', {})).status).toBe(200);
+    await trashRoot();
+    expect(await bulk([{ clientItemId: 'r', op: 'restore', id: root.id }, { clientItemId: 'u', op: 'update', id: root.id, input: { epicId: other.id } }])).toBe(true);
+    expect([await epicOf(root.id), await epicOf(sub.id)]).toEqual([other.id, other.id]);
+    await trashRoot();
+    expect(await bulk([{ clientItemId: 'r', op: 'restore', id: root.id }, { clientItemId: 'u', op: 'update', id: root.id, input: { epicId: null } }])).toBe(true);
+    expect(await bulk([{ clientItemId: 'r', op: 'restore', id: trashedChild.id }, { clientItemId: 'u', op: 'update', id: trashedChild.id, input: { title: 'Renamed' } }])).toBe(true);
+    expect(await epicOf(trashedChild.id)).toBeNull();
+
+    const restored = await data(await epicWrite(API_ROUTES.epicRestore, epic.id), epicWriteResultSchema);
+    expect(restored.tasks.map((t) => t.id).sort()).toEqual([control.id, trashedChild.id].sort());
+    expect([await epicOf(root.id), await epicOf(sub.id), await epicOf(control.id), await epicOf(trashedChild.id)]).toEqual([null, null, epic.id, epic.id]);
+  });
+
   it('refuses restore and Undo with 403 when a subtree lies outside the update permission, and filters responses by read permission', async () => {
     const [tkd, web] = [await project('TKD'), await project('WEB')];
     const epic = await createEpic();

@@ -146,7 +146,10 @@ const revertTask = (input: RevertInput): Revert => {
   const merged = new Map(restore.value.rows.map((row) => [row.value.id, row]));
   for (const row of fields.value.rows) {
     const prior = merged.get(row.value.id);
-    merged.set(row.value.id, prior?.kind === 'task' ? { kind: 'task', value: { ...prior.value, ...row.value, version: prior.value.version } } : row);
+    if (prior?.kind !== 'task') { merged.set(row.value.id, row); continue; }
+    const value = { ...prior.value, ...row.value, version: prior.value.version };
+    const keep = prior.keepEpicLinkSeq === true && value.epicId === prior.value.epicId && value.parentId === prior.value.parentId;
+    merged.set(row.value.id, { kind: 'task', value, ...(keep ? { keepEpicLinkSeq: true as const } : {}) });
   }
   return single([...merged.values()], before);
 };

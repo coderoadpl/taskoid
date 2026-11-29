@@ -231,6 +231,34 @@ describe('epic use-cases', () => {
     expect(g.body(await g.write('restore', epic.id)).tasks.map((t) => t.id).sort()).toEqual([parent.id, kept.id, trashed.id].sort());
   });
 
+  it('counts explicit relinks folded into a bulk restore as link changes, but not the restore itself', async () => {
+    const f = setup();
+    const a = await f.epic();
+    const b = await f.epic('Other');
+    const root = await f.task({ epicId: a.id });
+    const sub = await f.task({ parentId: root.id });
+    await f.write('delete', a.id);
+    const trash = () => trashTask(f.ctx, 'delete', root.id, {}, f.deps, writeRequest, serializeTestWrite);
+    const bulk = (ops: unknown[]) => bulkTasks(f.ctx, { mode: 'atomic', ops }, f.deps, writeRequest, serializeTestWrite);
+    await trash();
+    expect(await bulk([{ clientItemId: 'r', op: 'restore', id: root.id }, { clientItemId: 'u', op: 'update', id: root.id, input: { epicId: b.id } }])).toMatchObject({ ok: true });
+    expect([f.row(root.uuid)?.epicId, f.row(sub.uuid)?.epicId]).toEqual([b.uuid, b.uuid]);
+    await trash();
+    expect(await bulk([{ clientItemId: 'r', op: 'restore', id: root.id }, { clientItemId: 'u', op: 'update', id: root.id, input: { epicId: null } }])).toMatchObject({ ok: true });
+    expect(f.body(await f.write('restore', a.id)).tasks).toEqual([]);
+    expect([f.row(root.uuid)?.epicId, f.row(sub.uuid)?.epicId]).toEqual([null, null]);
+
+    const g = setup();
+    const epic = await g.epic();
+    const parent = await g.task({ epicId: epic.id });
+    const child = await g.task({ parentId: parent.id });
+    await trashTask(g.ctx, 'delete', child.id, {}, g.deps, writeRequest, serializeTestWrite);
+    await g.write('delete', epic.id);
+    expect(await bulkTasks(g.ctx, { mode: 'atomic', ops: [{ clientItemId: 'r', op: 'restore', id: child.id }, { clientItemId: 'u', op: 'update', id: child.id, input: { title: 'Renamed' } }] }, g.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    expect(g.row(child.uuid)?.epicId).toBeNull();
+    expect(g.body(await g.write('restore', epic.id)).tasks.map((t) => t.id).sort()).toEqual([parent.id, child.id].sort());
+  });
+
   it('links on task writes: subtasks inherit, closed and missing epics are refused, reparent and restore follow the root', async () => {
     const f = setup();
     const e = await f.epic();
