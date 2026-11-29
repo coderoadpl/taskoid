@@ -11,10 +11,11 @@ export const epicStateSchema = z.enum(EPIC_STATES);
 export type EpicState = z.infer<typeof epicStateSchema>;
 export type EpicAction = 'start' | 'complete' | 'cancel' | 'reopen';
 
+const epicDateSchema = z.iso.date().refine((date) => !date.startsWith('0000'), 'Year 0000 is not a calendar year');
 export const epicFieldsSchema = z.object({
   name: catalogNameSchema(120),
   description: catalogTextSchema.refine((s) => new TextEncoder().encode(s).length <= 32768, 'Description exceeds 32 KiB'),
-  ownerActorId: z.uuid().nullable(), startOn: z.iso.date().nullable(), targetOn: z.iso.date().nullable(), color: colorTokenSchema,
+  ownerActorId: z.uuid().nullable(), startOn: epicDateSchema.nullable(), targetOn: epicDateSchema.nullable(), color: colorTokenSchema,
 });
 export const validateEpicDates = (dates: { startOn?: string | null | undefined; targetOn?: string | null | undefined }): Result<true, AppError> =>
   dates.startOn && dates.targetOn && dates.targetOn < dates.startOn

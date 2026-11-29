@@ -45,6 +45,11 @@ describe('epic fields', () => {
     expect(validateEpicDates({ startOn: '2026-12-10', targetOn: '2026-12-10' }).ok).toBe(true);
     expect(validateEpicDates({ startOn: null, targetOn: '2026-12-01' }).ok).toBe(true);
     expect(newEpicSchema.safeParse({ name: 'Launch', startOn: '2026-12-10', targetOn: '2026-12-01' }).success).toBe(false);
+    for (const field of ['startOn', 'targetOn']) {
+      expect(newEpicSchema.safeParse({ name: 'Launch', [field]: '0000-01-01' }).success).toBe(false);
+      expect(newEpicSchema.safeParse({ name: 'Launch', [field]: '0001-01-01' }).success).toBe(true);
+      expect(newEpicSchema.safeParse({ name: 'Launch', [field]: '9999-12-31' }).success).toBe(true);
+    }
     expect(newEpicSchema.parse({ name: '  Launch hosted beta  ' })).toEqual({ name: 'Launch hosted beta', description: '', ownerActorId: null, startOn: null, targetOn: null, color: 'gray' });
   });
 

@@ -135,6 +135,9 @@ describe('US-092 epics API', () => {
     expect(next.items.map((e) => e.ref)).toEqual(['E-2']);
     expect((await data(await request(API_ROUTES.epics.path + '?state=active'), epicsListOutputSchema)).items).toEqual([]);
     expect(await json(await request(API_ROUTES.epicCreate.path, 'POST', { name: 'Dated', startOn: '2026-12-10', targetOn: '2026-12-01' }))).toMatchObject({ code: 'validation' });
+    expect(await json(await request(API_ROUTES.epicCreate.path, 'POST', { name: 'Year zero', targetOn: '0000-01-01' }))).toMatchObject({ code: 'validation' });
+    expect(await json(await epicWrite(API_ROUTES.epicUpdate, first.epic.id, { startOn: '0000-01-01' }, {}, 'PATCH'))).toMatchObject({ code: 'validation' });
+    expect((await data(await request(API_ROUTES.epicCreate.path, 'POST', { name: 'Year one', startOn: '0001-01-01', targetOn: '9999-12-31' }), epicWriteResultSchema)).epic).toMatchObject({ startOn: '0001-01-01', targetOn: '9999-12-31' });
   });
 
   it('links tasks from two projects, rejects a subtask epicId and keeps the subtree on its root epic', async () => {
