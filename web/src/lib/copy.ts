@@ -252,7 +252,6 @@ const en = {
   newEpic: "New epic",
   epicName: "Epic name",
   epicNamePlaceholder: "What outcome does this epic deliver?",
-  createEpic: "Create epic",
   epicStartOn: "Start",
   epicTargetOn: "Target",
   epicColor: "Epic color",
@@ -282,7 +281,6 @@ const en = {
   boardView: "Board",
   viewSwitcher: "View",
   epicName404: "This epic does not exist or was deleted.",
-  epicSaved: "Saved",
   addTaskToEpic: "Add task to this epic",
 };
 
@@ -542,7 +540,6 @@ const pl: Record<Message, string> = {
   newEpic: "Nowy epik",
   epicName: "Nazwa epiku",
   epicNamePlaceholder: "Jaki cel ma osiągnąć ten epik?",
-  createEpic: "Utwórz epik",
   epicStartOn: "Początek",
   epicTargetOn: "Termin",
   epicColor: "Kolor epiku",
@@ -572,7 +569,6 @@ const pl: Record<Message, string> = {
   boardView: "Tablica",
   viewSwitcher: "Widok",
   epicName404: "Ten epik nie istnieje albo został usunięty.",
-  epicSaved: "Zapisano",
   addTaskToEpic: "Dodaj zadanie do tego epiku",
 };
 

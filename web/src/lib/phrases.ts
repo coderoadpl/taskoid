@@ -65,9 +65,7 @@ const en = {
   epicDeleted: (name: string) => `Deleted “${name}”`,
   setEpicFor: (title: string) => `Set epic for ${title}`,
   epicTarget: (date: string) => `target ${date}`,
-  epicStarts: (date: string) => `starts ${date}`,
   tasksInEpic: (ref: string) => `Tasks in ${ref}`,
-  epicLink: (name: string) => `Epic: ${name}`,
 };
 
 const pl: typeof en = {
@@ -114,9 +112,7 @@ const pl: typeof en = {
   epicDeleted: (name) => `Usunięto epik „${name}”`,
   setEpicFor: (title) => `Ustaw epik zadania „${title}”`,
   epicTarget: (date) => `termin ${date}`,
-  epicStarts: (date) => `od ${date}`,
   tasksInEpic: (ref) => `Zadania w ${ref}`,
-  epicLink: (name) => `Epik: ${name}`,
 };
 
 const phrases = { en, pl };
