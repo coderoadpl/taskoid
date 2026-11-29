@@ -1,6 +1,6 @@
 import { useI18n } from '../../i18n/locale.js';
 import type { ComponentPropsWithRef, ReactNode } from 'react';
-import { styled } from '@mui/material/styles';
+import { styled, type CSSObject, type Theme } from '@mui/material/styles';
 import { Diamond, Plus } from 'lucide-react';
 
 import { BuildStamp } from '../ui/BuildStamp.js';
@@ -66,7 +66,7 @@ export const Sidebar = ({ header, children, footer }: SidebarProps) => {
   );
 };
 
-const ItemRoot = styled('a')(({ theme }) => ({
+const itemStyle = (theme: Theme): CSSObject => ({
   position: 'relative',
   display: 'flex',
   alignItems: 'center',
@@ -99,6 +99,18 @@ const ItemRoot = styled('a')(({ theme }) => ({
     color: tk(theme).accentInk,
     fontWeight: 600,
   },
+});
+
+const ItemRoot = styled('a')(({ theme }) => itemStyle(theme));
+
+const ActionRoot = styled('button')(({ theme }) => ({
+  ...itemStyle(theme),
+  width: '100%',
+  border: 0,
+  background: 'none',
+  cursor: 'pointer',
+  fontFamily: 'inherit',
+  textAlign: 'left',
 }));
 
 const PlusDot = styled('span')(({ theme }) => ({
@@ -117,32 +129,25 @@ interface SidebarItemProps extends ComponentPropsWithRef<'a'> {
   icon?: ReactNode;
   label: ReactNode;
   count?: ReactNode;
-  variant?: 'nav' | 'add';
 }
 
-/**
- * A plain anchor, so the shell can wrap it with the router's `createLink` (layout may not import the router).
- * The add entry is an action, never the current page, so it drops the router's `aria-current`.
- */
-export const SidebarItem = ({
-  icon,
-  label,
-  count,
-  variant = 'nav',
-  'aria-current': ariaCurrent,
-  ...anchor
-}: SidebarItemProps) => (
-  <ItemRoot {...anchor} aria-current={variant === 'add' ? undefined : ariaCurrent} data-variant={variant}>
-    {variant === 'add' ? (
-      <PlusDot>
-        <Plus size={14} strokeWidth={2.2} aria-hidden />
-      </PlusDot>
-    ) : (
-      <span className="taskoid-nav-icon">{icon}</span>
-    )}
+/** A plain anchor, so the shell can wrap it with the router's `createLink` (layout may not import the router). */
+export const SidebarItem = ({ icon, label, count, ...anchor }: SidebarItemProps) => (
+  <ItemRoot {...anchor} data-variant="nav">
+    <span className="taskoid-nav-icon">{icon}</span>
     <span className="taskoid-nav-label">{label}</span>
     {count === undefined ? null : <span className="taskoid-nav-count">{count}</span>}
   </ItemRoot>
+);
+
+/** An action, not a page: it opens quick add where the user is and closes the mobile drawer like a link would. */
+export const SidebarAddAction = ({ label, onClick }: { label: string; onClick: () => void }) => (
+  <ActionRoot type="button" data-variant="add" data-closes-drawer onClick={onClick}>
+    <PlusDot>
+      <Plus size={14} strokeWidth={2.2} aria-hidden />
+    </PlusDot>
+    <span className="taskoid-nav-label">{label}</span>
+  </ActionRoot>
 );
 
 interface EpicsEntryProps extends Omit<ComponentPropsWithRef<'a'>, 'children'> {

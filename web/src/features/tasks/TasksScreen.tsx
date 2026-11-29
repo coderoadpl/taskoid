@@ -1,26 +1,15 @@
-import { createLink, useLocation, useNavigate, useSearch } from '@tanstack/react-router';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import { Button, ToggleButton, ToggleButtonGroup } from '@mui/material';
 import { LayoutList, SquareKanban } from 'lucide-react';
 
-import { EpicChipLink } from '../../components/ui/EpicChip.js';
 import { useI18n } from '../../i18n/locale.js';
 import { tasksSearchSchema, tasksViewSchema, type TasksView } from './tasks-search.js';
-import { TasksPage, type EpicSummary } from './TasksPage.js';
+import { renderEpicLink } from './epic-link.js';
+import { TasksPage } from './TasksPage.js';
 
-const NEW_TASK_HASH = 'new-task';
-
-const EpicLink = createLink(EpicChipLink);
-
-const renderEpic = (epic: EpicSummary) => (
-  <EpicLink to="/app/epics/$epicRef" params={{ epicRef: epic.ref }} epic={epic} />
-);
-
-// The hash is cleared when the editor closes, so the next "Add task" link is a
-// real navigation that opens the editor again.
 export const TasksScreen = () => {
   const { t } = useI18n();
   const navigate = useNavigate();
-  const addRequested = useLocation({ select: (location) => location.hash === NEW_TASK_HASH });
   const search = useSearch({ strict: false, select: (raw) => tasksSearchSchema.parse(raw) });
   const view: TasksView = search.view ?? 'list';
   const pick = (next: TasksView) => {
@@ -32,8 +21,7 @@ export const TasksScreen = () => {
       projectId={search.project}
       epicId={search.epic}
       view={view}
-      addRequested={addRequested}
-      renderEpic={renderEpic}
+      renderEpic={renderEpicLink}
       headerActions={
         <>
           {search.epic === undefined ? null : (
@@ -62,9 +50,6 @@ export const TasksScreen = () => {
           </ToggleButtonGroup>
         </>
       }
-      onAddClose={() => {
-        if (addRequested) void navigate({ to: '.', search, hash: '', replace: true });
-      }}
     />
   );
 };

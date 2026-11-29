@@ -31,7 +31,7 @@ const timeOf = (locale: Locale, spec: DueSpec): string | null =>
       )
     : null;
 
-const dateOf = (spec: DueSpec): string => (spec.kind === 'date' ? spec.date : civilDate(new Date(spec.at), spec.tz));
+export const dateOf = (spec: DueSpec): string => (spec.kind === 'date' ? spec.date : civilDate(new Date(spec.at), spec.tz));
 
 const todayFor = (spec: DueSpec, now: Date): string =>
   spec.kind === 'date' ? civilDate(now) : civilDate(now, spec.tz);

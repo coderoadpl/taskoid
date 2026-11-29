@@ -22,6 +22,7 @@ import { BoardRoute } from './routes/board.js';
 import { EpicRoute } from './routes/epic.js';
 import { EpicsRoute } from './routes/epics.js';
 import { ForgotPasswordRoute } from './routes/forgot-password.js';
+import { InboxRoute } from './routes/inbox.js';
 import { LoginRoute } from './routes/login.js';
 import { buildBannerLine } from './lib/build-info.js';
 import { MembersRoute } from './routes/members.js';
@@ -32,8 +33,10 @@ import { DomainsRoute } from './routes/settings-domains.js';
 import { StaffSettingsRoute } from './routes/settings-staff.js';
 import { SettingsRoute } from './routes/settings.js';
 import { TeamBoardRoute } from './routes/team-board.js';
+import { TodayRoute } from './routes/today.js';
 import { TodosRoute } from './routes/todos.js';
 import { TasksRoute, tasksSearchSchema } from './routes/tasks.js';
+import { UpcomingRoute } from './routes/upcoming.js';
 import { ThemeModeProvider } from './theme-mode.js';
 
 /** Dev-only, lazy so the devtools chunk never reaches the production bundle. */
@@ -130,6 +133,24 @@ const tasksRoute = createRoute({
   validateSearch: tasksSearchSchema,
 });
 
+const inboxRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: 'inbox',
+  component: InboxRoute,
+});
+
+const todayRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: 'today',
+  component: TodayRoute,
+});
+
+const upcomingRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: 'upcoming',
+  component: UpcomingRoute,
+});
+
 const epicsRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
   path: 'epics',
@@ -162,6 +183,9 @@ const router = createRouter({
     resetPasswordRoute,
     appLayoutRoute.addChildren([
       appIndexRoute,
+      inboxRoute,
+      todayRoute,
+      upcomingRoute,
       tasksRoute,
       epicsRoute,
       epicRoute,

@@ -1,0 +1,297 @@
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { Alert, Button, Divider, ListItemText, Menu, MenuItem } from '@mui/material';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Calendar, CalendarClock, Flag, Hash, PanelTop, Repeat, Tag, Target, Timer, TriangleAlert, User, type LucideIcon } from 'lucide-react';
+
+import { ApiError } from '@taskoid/client';
+
+import { actions } from '../../api.js';
+import {
+  AddTaskRow, AddTaskRowContent, ChipRow, DestinationButton, MenuDot, PickerChip, PreviewChip, QuickAddBody, QuickAddFooter, QuickAddFrame,
+  QuickAddNotice, Spacer, TokenEditor, type ChipTone,
+} from '../../components/ui/QuickAddParts.js';
+import { errorMessage } from '../../i18n/errors.js';
+import { useI18n } from '../../i18n/locale.js';
+import { describeDeadline, describeDue } from '../../lib/due.js';
+import { useQuickAddInline } from './quick-add-context.js';
+import { appendToken, browserTimezone, createRefusal, parseLocally, previewOf, quickAddRequest, quickAddView, removeSpan, type Chip, type CreateRefusal } from './quick-add-model.js';
+
+export interface QuickAddDefaults {
+  projectId?: string | undefined;
+  sectionId?: string | undefined;
+  epicId?: string | undefined;
+}
+
+interface Destination {
+  projectId: string;
+  sectionId: string | undefined;
+}
+
+const PREVIEW_DELAY_MS = 180;
+
+const nameIcon: Record<Extract<Chip, { kind: 'name' }>['name'], LucideIcon> = { project: Hash, section: PanelTop, label: Tag, assignee: User };
+
+interface ChipViewProps {
+  chip: Chip;
+  now: Date;
+  onRemove: () => void;
+}
+
+const ChipView = ({ chip, now, onRemove }: ChipViewProps) => {
+  const { t, f, locale } = useI18n();
+  const chipProps = (tone: ChipTone, icon: LucideIcon, label: string, priority = 4) =>
+    ({ tone, icon, label, priority, removeLabel: f.removeToken(label), onRemove });
+  switch (chip.kind) {
+    case 'date': {
+      if (chip.field === 'deadline') return <PreviewChip {...chipProps('time', Target, describeDeadline(chip.value, now, locale).label)} />;
+      return <PreviewChip {...chipProps('time', chip.field === 'due' ? Calendar : CalendarClock, describeDue(chip.value, now, locale).label)} />;
+    }
+    case 'priority': return <PreviewChip {...chipProps('priority', Flag, f.priorityChip(chip.priority), chip.priority)} />;
+    case 'duration': return <PreviewChip {...chipProps('time', Timer, f.durationChip(chip.minutes))} />;
+    case 'recurrence': return chip.recognized
+      ? <PreviewChip {...chipProps('time', Repeat, f.repeats(chip.text))} />
+      : <PreviewChip {...chipProps('warn', Repeat, t('repeatNotRecognized'))} />;
+    case 'name': {
+      const icon = nameIcon[chip.name];
+      if (chip.status === 'unknown') return <PreviewChip {...chipProps('warn', icon, f.unknownName(chip.text))} />;
+      if (chip.status === 'ambiguous') return <PreviewChip {...chipProps('warn', icon, f.ambiguousName(chip.text, chip.candidates))} />;
+      const label = chip.name === 'assignee' && chip.label === 'me' ? t('assignedToMe') : chip.label;
+      return <PreviewChip {...chipProps('name', icon, label)} />;
+    }
+    case 'warning': {
+      const label = chip.code === 'duplicate' ? f.duplicateToken(chip.text)
+        : chip.code === 'date_not_recognized' ? f.dateNotRecognized(chip.text) : f.assigneeNotRecognized(chip.text);
+      return <PreviewChip {...chipProps('warn', TriangleAlert, label)} />;
+    }
+  }
+};
+
+interface QuickAddEditorProps {
+  defaults?: QuickAddDefaults;
+  initialText?: string;
+  flat?: boolean;
+  onClose: () => void;
+}
+
+const ENTER_SUBMITS = (event: KeyboardEvent) => event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing;
+
+export const QuickAddEditor = ({ defaults = {}, initialText = '', flat = false, onClose }: QuickAddEditorProps) => {
+  const { t, locale } = useI18n();
+  const queryClient = useQueryClient();
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const caretRef = useRef<number | null>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const [text, setText] = useState(initialText);
+  const [chosen, setChosen] = useState<Destination | null>(null);
+  const [refusal, setRefusal] = useState<CreateRefusal>(null);
+  const [pickerAnchor, setPickerAnchor] = useState<HTMLElement | null>(null);
+  const workspace = useQuery(actions.workspace);
+  const projects = useQuery(actions.projects);
+  const preview = useMutation(actions.quickAddPreview);
+  const create = useMutation({
+    ...actions.quickAddCreate,
+    onSuccess: () => {
+      setText(initialText);
+      setChosen(null);
+      setRefusal(null);
+      for (const filter of actions.taskWriteInvalidates()) void queryClient.invalidateQueries(filter);
+    },
+    onError: (error) => setRefusal(error instanceof ApiError ? createRefusal(error.details) : null),
+  });
+
+  const now = new Date();
+  const timezone = browserTimezone();
+  const weekStart = workspace.data?.weekStart ?? 1;
+  const view = quickAddView(text, parseLocally(text, { now, timezone, locale, weekStart }), previewOf(preview.data));
+  const projectList = projects.data?.items ?? [];
+  const inbox = projectList.find((project) => project.isInbox);
+  const destination: Destination | null = chosen ?? (defaults.projectId === undefined ? inbox === undefined ? null : { projectId: inbox.id, sectionId: undefined }
+    : { projectId: defaults.projectId, sectionId: defaults.sectionId });
+  const typedProject = view.chips.find((chip) => chip.kind === 'name' && chip.name === 'project');
+  const sections = useQuery({ ...actions.sections(destination?.projectId ?? ''), enabled: destination !== null && (pickerAnchor !== null || destination.sectionId !== undefined) });
+  const projectId = destination === null || (destination.projectId === inbox?.id && destination.sectionId === undefined) ? undefined : destination.projectId;
+  const sectionId = destination?.sectionId;
+  const previewMutate = preview.mutate;
+
+  useEffect(() => {
+    fieldRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const field = fieldRef.current;
+    if (caretRef.current === null || field === null) return;
+    field.setSelectionRange(caretRef.current, caretRef.current);
+    caretRef.current = null;
+  }, [text]);
+
+  useEffect(() => {
+    if (refusal === 'one_off') confirmRef.current?.focus();
+  }, [refusal]);
+
+  useEffect(() => {
+    if (text.trim() === '') return;
+    const timer = setTimeout(() => previewMutate(quickAddRequest({ text, now: new Date(), timezone, locale, projectId, sectionId })), PREVIEW_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [text, timezone, locale, projectId, sectionId, previewMutate]);
+
+  const submit = (acceptOneOff: boolean) => {
+    if (text.trim() === '' || create.isPending) return;
+    create.mutate({
+      ...quickAddRequest({ text, now: new Date(), timezone, locale, projectId, sectionId }),
+      acceptOneOff,
+      ...(defaults.epicId === undefined ? {} : { epicId: defaults.epicId }),
+    });
+  };
+
+  const edit = (next: string, caret: number | null = null) => {
+    caretRef.current = caret;
+    setRefusal(null);
+    setText(next);
+  };
+
+  const pick = (projectId: string, sectionId: string | undefined) => {
+    let next = text;
+    for (const chip of [...view.chips].reverse()) {
+      if (chip.kind === 'name' && (chip.name === 'project' || chip.name === 'section')) next = removeSpan(next, chip.start, chip.end);
+    }
+    setChosen({ projectId, sectionId });
+    setPickerAnchor(null);
+    edit(next);
+  };
+
+  const shownProject = typedProject?.kind === 'name' && typedProject.status === 'resolved'
+    ? projectList.find((project) => project.name === typedProject.label) : projectList.find((project) => project.id === destination?.projectId);
+  const projectLabel = (project: { name: string; isInbox: boolean }) => project.isInbox ? t('inbox') : project.name;
+  const shownSection = typedProject ? null : (sections.data?.items.find((section) => section.id === destination?.sectionId)?.name ?? null);
+  const hasLabel = view.chips.some((chip) => chip.kind === 'name' && chip.name === 'label');
+  const hasDeadline = view.chips.some((chip) => chip.kind === 'date' && chip.field === 'deadline');
+  const createError = create.error !== null && refusal === null ? create.error : null;
+
+  return (
+    <QuickAddFrame
+      flat={flat}
+      aria-label={t('quickAdd')}
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit(false);
+      }}
+    >
+      <QuickAddBody>
+        <TokenEditor
+          fieldRef={fieldRef}
+          value={text}
+          segments={view.segments}
+          aria-label={t('newTaskTitle')}
+          placeholder={t('taskName')}
+          onChange={(event) => edit(event.target.value)}
+          onKeyDown={(event) => {
+            if (ENTER_SUBMITS(event)) {
+              event.preventDefault();
+              submit(false);
+            } else if (event.key === 'Escape') {
+              event.preventDefault();
+              if (refusal === null) onClose();
+              else setRefusal(null);
+            }
+          }}
+        />
+        {text.trim() === '' ? null : (
+          <ChipRow aria-label={t('quickAdd')} role="group">
+            {view.chips.map((chip) => (
+              <ChipView key={`${chip.kind}:${chip.start}`} chip={chip} now={now} onRemove={() => edit(removeSpan(text, chip.start, chip.end))} />
+            ))}
+            {view.problems.map((problem) => (
+              <PreviewChip key={problem} tone="warn" icon={TriangleAlert}
+                label={t(problem === 'empty_title' ? 'emptyTitleWarning' : problem === 'title_too_long' ? 'titleTooLong' : 'projectRequired')} />
+            ))}
+            {hasLabel ? null : <PickerChip icon={Tag} label={t('labels')} onClick={() => edit(appendToken(text, '@'))} />}
+            {hasDeadline ? null : (
+              <PickerChip icon={Target} label={t('deadline')} onClick={() => {
+                const next = appendToken(text, '{}');
+                edit(next, next.length - 1);
+                fieldRef.current?.focus();
+              }} />
+            )}
+          </ChipRow>
+        )}
+        {refusal === 'one_off' ? (
+          <QuickAddNotice role="alert">
+            {t('oneOffPrompt')}
+            <Spacer />
+            <Button variant="contained" color="neutral" onClick={() => setRefusal(null)}>{t('keepEditing')}</Button>
+            <Button ref={confirmRef} variant="contained" onClick={() => submit(true)}>{t('addOnce')}</Button>
+          </QuickAddNotice>
+        ) : null}
+        {refusal === 'unresolved' ? <QuickAddNotice role="alert">{t('quickAddUnresolved')}</QuickAddNotice> : null}
+        {createError === null ? null : <Alert sx={{ mt: 1.25 }}>{t(errorMessage(createError))}</Alert>}
+      </QuickAddBody>
+      <QuickAddFooter>
+        {shownProject === undefined ? null : (
+          <DestinationButton
+            project={projectLabel(shownProject)}
+            section={shownSection}
+            color={shownProject.color}
+            aria-label={t('chooseDestination')}
+            aria-haspopup="menu"
+            onClick={(event) => setPickerAnchor(event.currentTarget)}
+          />
+        )}
+        <Menu anchorEl={pickerAnchor} open={pickerAnchor !== null} onClose={() => setPickerAnchor(null)}>
+          {projectList.map((project) => (
+            <MenuItem key={project.id} selected={project.id === destination?.projectId && destination.sectionId === undefined} onClick={() => pick(project.id, undefined)}>
+              <MenuDot colorToken={project.color} aria-hidden />
+              <ListItemText sx={{ ml: 1 }}>{projectLabel(project)}</ListItemText>
+            </MenuItem>
+          ))}
+          {destination !== null && (sections.data?.items.length ?? 0) > 0 ? <Divider /> : null}
+          {destination === null ? null : sections.data?.items.map((section) => (
+            <MenuItem key={section.id} selected={section.id === destination.sectionId} onClick={() => pick(destination.projectId, section.id)}>
+              <PanelTop size={14} strokeWidth={1.8} aria-hidden />
+              <ListItemText sx={{ ml: 1 }}>{section.name}</ListItemText>
+            </MenuItem>
+          ))}
+        </Menu>
+        <Spacer />
+        <Button variant="contained" color="neutral" onClick={onClose}>{t('cancel')}</Button>
+        <Button type="submit" variant="contained" disabled={create.isPending || text.trim() === ''}>{t('addTask')}</Button>
+      </QuickAddFooter>
+    </QuickAddFrame>
+  );
+};
+
+interface QuickAddProps {
+  defaults?: QuickAddDefaults;
+  initialText?: string;
+}
+
+/** The inline "+ Add task" row of a list; the global `q` and the sidebar entry open this one when it is on screen. */
+export const QuickAdd = ({ defaults, initialText }: QuickAddProps) => {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const rowRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  useQuickAddInline(useCallback(() => setOpen(true), []));
+
+  useEffect(() => {
+    if (!open && restoreFocus.current) rowRef.current?.focus();
+    restoreFocus.current = false;
+  }, [open]);
+
+  if (!open) {
+    return (
+      <AddTaskRow ref={rowRef} type="button" onClick={() => setOpen(true)}>
+        <AddTaskRowContent label={t('addTask')} />
+      </AddTaskRow>
+    );
+  }
+  return (
+    <QuickAddEditor
+      {...(defaults === undefined ? {} : { defaults })}
+      {...(initialText === undefined ? {} : { initialText })}
+      onClose={() => {
+        restoreFocus.current = true;
+        setOpen(false);
+      }}
+    />
+  );
+};
