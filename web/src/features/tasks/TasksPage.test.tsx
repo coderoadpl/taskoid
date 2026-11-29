@@ -58,13 +58,16 @@ describe('TasksPage', () => {
 
   it('shows the new task and clears the form before project counts finish refreshing', async () => {
     const task = makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', 'New project task');
-    const refresh = Promise.withResolvers<undefined>();
+    let releaseRefresh: () => void = () => undefined;
+    const refresh = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
     let projectReads = 0;
     let created = false;
     server.use(
       http.get('/api/v1/projects', async () => {
         projectReads += 1;
-        if (projectReads > 1) await refresh.promise;
+        if (projectReads > 1) await refresh;
         return HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } });
       }),
       http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: created ? [task] : [], nextCursor: null } })),
@@ -87,7 +90,7 @@ describe('TasksPage', () => {
       expect(submit).toBeEnabled();
       expect(projectQueryState()?.fetchStatus).toBe('fetching');
     } finally {
-      refresh.resolve(undefined);
+      releaseRefresh();
     }
     await waitFor(() => expect(projectQueryState()?.fetchStatus).toBe('idle'));
   });
