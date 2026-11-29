@@ -69,6 +69,13 @@ describe('bindMemberOnSignIn', () => {
     expect(rows[0]?.userId).toBe('user-99');
   });
 
+  it('returns the member a concurrent first request already bound to this same account', async () => {
+    const { deps, rows } = repo([{ ...provisioned, userId: 'user-99', lastSeenAt: '2026-07-20T11:59:59.000Z' }]);
+    deps.workspaces.applyHumanActor = async () => { throw new Error('No second actor for an already bound member'); };
+    expect(await bindMemberOnSignIn({ tenantId: 't-acme', userId: 'user-99', email: 'mag@example.com' }, deps)).toMatchObject({ id: 'member-1', userId: 'user-99' });
+    expect(rows[0]?.lastSeenAt).toBe('2026-07-20T11:59:59.000Z');
+  });
+
   it('is a no-op when no member exists for (tenant, email)', async () => {
     const { deps } = repo([]);
     const bound = await bindMemberOnSignIn(
