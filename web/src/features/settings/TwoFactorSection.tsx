@@ -1,13 +1,10 @@
+import { errorMessage } from '../../i18n/errors.js';
+import { useI18n } from '../../i18n/locale.js';
 import { useState } from 'react';
 import { Alert, Box, Button, FormControl, FormLabel, OutlinedInput, Paper, Stack, Typography } from '@mui/material';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
-import { ApiError } from '@taskoid/client';
-
 import { actions } from '../../api.js';
-
-const errorText = (error: unknown): string =>
-  error instanceof ApiError ? error.detail : error instanceof Error ? error.message : 'Something went wrong';
 
 /**
  * US-028a TOTP 2FA settings (web). Enable (re-auth with the password) → show the
@@ -16,6 +13,7 @@ const errorText = (error: unknown): string =>
  * `AuthClientPort`, so this component names no auth route or SDK.
  */
 export const TwoFactorSection = () => {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
@@ -41,15 +39,15 @@ export const TwoFactorSection = () => {
 
   return (
     <Paper variant="outlined" sx={{ p: '1.25rem', mt: '1.5rem' }}>
-      <Typography variant="overline">two-factor authentication (TOTP)</Typography>
+      <Typography variant="overline">{t('twoFactor')}</Typography>
       <Typography variant="body2" sx={{ mt: '0.3rem', mb: '0.8rem' }}>
-        Add a time-based one-time code from an authenticator app as a second factor.
+        {t('twoFactorExplanation')}
       </Typography>
 
       {enrolment === null ? (
         <Stack useFlexGap spacing="0.8rem">
           <FormControl>
-            <FormLabel htmlFor="tfa-password">account password</FormLabel>
+            <FormLabel htmlFor="tfa-password">{t('accountPassword')}</FormLabel>
             <OutlinedInput
               id="tfa-password"
               type="password"
@@ -64,19 +62,19 @@ export const TwoFactorSection = () => {
               disabled={enable.isPending || password.length === 0}
               onClick={() => enable.mutate({ password })}
             >
-              {enable.isPending ? 'enabling…' : 'enable 2FA'}
+              {enable.isPending ? t('enabling') : t('enable2fa')}
             </Button>
           </Box>
-          {enable.isError ? <Alert>{errorText(enable.error)}</Alert> : null}
+          {enable.isError ? <Alert>{t(errorMessage(enable.error))}</Alert> : null}
         </Stack>
       ) : (
         <Stack useFlexGap spacing="0.8rem">
           <Typography variant="body2">
-            Scan this URI in your authenticator, then enter a code to confirm:
+            {t('scanUri')}
           </Typography>
-          <OutlinedInput readOnly value={enrolment.totpURI} inputProps={{ 'aria-label': 'totp enrolment uri' }} />
+          <OutlinedInput readOnly value={enrolment.totpURI} inputProps={{ 'aria-label': t('totpUri') }} />
           <FormControl>
-            <FormLabel htmlFor="tfa-code">authenticator code</FormLabel>
+            <FormLabel htmlFor="tfa-code">{t('authenticatorCode')}</FormLabel>
             <OutlinedInput
               id="tfa-code"
               value={code}
@@ -90,11 +88,11 @@ export const TwoFactorSection = () => {
               disabled={verify.isPending || code.length === 0}
               onClick={() => verify.mutate({ code })}
             >
-              {verify.isPending ? 'verifying…' : 'verify code'}
+              {verify.isPending ? t('verifying') : t('verifyCode')}
             </Button>
           </Box>
-          {verify.isSuccess ? <Alert severity="success">Two-factor authentication is enabled.</Alert> : null}
-          {verify.isError ? <Alert>{errorText(verify.error)}</Alert> : null}
+          {verify.isSuccess ? <Alert severity="success">{t('twoFactorEnabled')}</Alert> : null}
+          {verify.isError ? <Alert>{t(errorMessage(verify.error))}</Alert> : null}
           <Box>
             <Button
               variant="text"
@@ -102,10 +100,10 @@ export const TwoFactorSection = () => {
               disabled={disable.isPending || password.length === 0}
               onClick={() => disable.mutate({ password })}
             >
-              disable 2FA
+              {t('disable2fa')}
             </Button>
           </Box>
-          {disable.isError ? <Alert>{errorText(disable.error)}</Alert> : null}
+          {disable.isError ? <Alert>{t(errorMessage(disable.error))}</Alert> : null}
         </Stack>
       )}
     </Paper>

@@ -12,7 +12,7 @@ import { twoFactor } from 'better-auth/plugins/two-factor';
 import { passkey } from '@better-auth/passkey';
 import { z } from 'zod';
 
-import { PASSWORD_MIN_LENGTH } from '@taskoid/domain';
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '@taskoid/domain';
 import type { AuthPort, EmailPort } from '#core/index.js';
 import type { Db } from '#adapters/db/client.js';
 
@@ -248,6 +248,7 @@ export const createAuth = (db: Db, settings: AuthSettings) =>
       enabled: true,
       requireEmailVerification: false,
       minPasswordLength: PASSWORD_MIN_LENGTH,
+      maxPasswordLength: PASSWORD_MAX_LENGTH,
       resetPasswordTokenExpiresIn: PASSWORD_RESET_TOKEN_TTL_SECONDS,
       // A reset is what someone does after losing control of the account, so the
       // sessions opened with the old password must not survive it (off by default).

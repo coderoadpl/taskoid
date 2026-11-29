@@ -7,6 +7,7 @@ import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TasksPage } from './TasksPage.js';
+import { actions } from '../../api.js';
 import type { DueSpec } from '../../lib/due.js';
 import { taskoidLight } from '../../theme/taskoid-tokens.js';
 import { renderWithProviders } from '../../test/render.js';
@@ -18,7 +19,20 @@ describe('TasksPage', () => {
   it('surfaces a failed task read', async () => {
     server.use(http.get('/api/v1/tasks', () => HttpResponse.json(toProblem({ code: 'forbidden', message: 'Task access denied' }, { instance: '/api/test', requestId: 'test-request' }), { ...{ status: 403 }, headers: { 'content-type': 'application/problem+json' } })));
     renderWithProviders(<TasksPage />);
-    expect(await screen.findByText('Task access denied')).toBeInTheDocument();
+    expect(await screen.findByText('You do not have access')).toBeInTheDocument();
+  });
+
+  it('requests the selected project instead of the unfiltered task list', async () => {
+    const task = makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', 'Task in the selected project');
+    const requestedProjectIds: (string | null)[] = [];
+    server.use(http.get('/api/v1/tasks', ({ request }) => {
+      requestedProjectIds.push(new URL(request.url).searchParams.get('projectId'));
+      return HttpResponse.json({ ok: true, data: { items: [task], nextCursor: null } });
+    }));
+    renderWithProviders(<TasksPage projectId={task.projectId} />);
+
+    expect(await screen.findByText(task.title)).toBeInTheDocument();
+    expect(requestedProjectIds).toEqual([task.projectId]);
   });
 
   it('creates a task, clears the input and invalidates the task list', async () => {
@@ -40,6 +54,45 @@ describe('TasksPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Add task' }));
     expect(await screen.findByText('Second task')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByLabelText('New task title')).toHaveValue(''));
+  });
+
+  it('shows the new task and clears the form before project counts finish refreshing', async () => {
+    const task = makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', 'New project task');
+    let releaseRefresh: () => void = () => undefined;
+    const refresh = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    let projectReads = 0;
+    let created = false;
+    server.use(
+      http.get('/api/v1/projects', async () => {
+        projectReads += 1;
+        if (projectReads > 1) await refresh;
+        return HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } });
+      }),
+      http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: created ? [task] : [], nextCursor: null } })),
+      http.post('/api/v1/tasks', () => {
+        created = true;
+        return HttpResponse.json({ ok: true, data: { task } });
+      }),
+    );
+    const { queryClient } = renderWithProviders(<TasksPage projectId={task.projectId} addRequested />);
+    const projectQueryState = () => queryClient.getQueryState(actions.projects.queryKey);
+    try {
+      await waitFor(() => expect(projectQueryState()?.status).toBe('success'));
+      await userEvent.type(screen.getByLabelText('New task title'), task.title);
+      const submit = screen.getByRole('button', { name: 'Add task' });
+      await userEvent.click(submit);
+      await waitFor(() => expect(projectReads).toBe(2));
+
+      expect(await screen.findByText(task.title)).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByLabelText('New task title')).toHaveValue(''));
+      expect(submit).toBeEnabled();
+      expect(projectQueryState()?.fetchStatus).toBe('fetching');
+    } finally {
+      releaseRefresh();
+    }
+    await waitFor(() => expect(projectQueryState()?.fetchStatus).toBe('idle'));
   });
 
   it('does not submit blank titles', async () => {

@@ -1,7 +1,10 @@
+import { errorMessage } from '../../i18n/errors.js';
+import { useI18n } from '../../i18n/locale.js';
 import { Alert } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarPlus, NotebookPen } from 'lucide-react';
 
+import { intlLocale, type Locale } from '../../lib/copy.js';
 import { actions } from '../../api.js';
 import { PageColumn } from '../../components/layout/PageColumn.js';
 import { EmptyState } from '../../components/ui/EmptyState.js';
@@ -11,8 +14,8 @@ import { Section, SectionHeader } from '../../components/ui/SectionHeader.js';
 import { MetaItem, TaskMeta } from '../../components/ui/TaskMeta.js';
 import { TaskList, TaskRow } from '../../components/ui/TaskRow.js';
 
-const createdLabel = (iso: string) =>
-  new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(iso));
+const createdLabel = (iso: string, locale: Locale) =>
+  new Intl.DateTimeFormat(intlLocale(locale), { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(iso));
 
 /**
  * The tenant ledger (US-015): the todos of the active tenant plus the add-entry
@@ -21,6 +24,7 @@ const createdLabel = (iso: string) =>
  * pure ledger content and reads the tenant name off the cached `/api/me`.
  */
 export const TodosPage = () => {
+  const { t, f, locale } = useI18n();
   const queryClient = useQueryClient();
   const me = useQuery(actions.me);
   const todos = useQuery(actions.todos);
@@ -30,15 +34,15 @@ export const TodosPage = () => {
     onSettled: () => queryClient.invalidateQueries(actions.addTodoInvalidates()),
   });
 
-  const tenantName = me.data?.tenant?.name ?? 'this tenant';
+  const tenantName = me.data?.tenant?.name ?? t('noWorkspaceName');
   const entries = todos.data?.todos ?? [];
 
   return (
-    <PageColumn title="Ledger">
-      {todos.isPending ? <LoadingLine>Loading entries…</LoadingLine> : null}
-      {todos.isError ? <Alert>{todos.error.message}</Alert> : null}
+    <PageColumn title={t('ledger')}>
+      {todos.isPending ? <LoadingLine>{t('loadingEntries')}</LoadingLine> : null}
+      {todos.isError ? <Alert>{t(errorMessage(todos.error))}</Alert> : null}
       {todos.data && entries.length === 0 ? (
-        <EmptyState icon={NotebookPen}>No entries yet for {tenantName}.</EmptyState>
+        <EmptyState icon={NotebookPen}>{f.noEntries(tenantName)}</EmptyState>
       ) : null}
       {entries.length > 0 ? (
         <Section>
@@ -50,8 +54,8 @@ export const TodosPage = () => {
                 title={todo.title}
                 meta={
                   <TaskMeta>
-                    <MetaItem icon={CalendarPlus} srPrefix="Added">
-                      {createdLabel(todo.createdAt)}
+                    <MetaItem icon={CalendarPlus} srPrefix={t('added')}>
+                      {createdLabel(todo.createdAt, locale)}
                     </MetaItem>
                   </TaskMeta>
                 }
@@ -61,13 +65,13 @@ export const TodosPage = () => {
         </Section>
       ) : null}
       <InlineAdd
-        actionLabel="Add entry"
-        inputLabel="New todo title"
-        placeholder={`New entry for ${tenantName}`}
+        actionLabel={t('addEntry')}
+        inputLabel={t('newTodoTitle')}
+        placeholder={f.newEntry(tenantName)}
         pending={addTodo.isPending}
         onSubmit={(title, reset) => addTodo.mutate({ title }, { onSuccess: reset })}
       />
-      {addTodo.isError ? <Alert>{addTodo.error.message}</Alert> : null}
+      {addTodo.isError ? <Alert>{t(errorMessage(addTodo.error))}</Alert> : null}
     </PageColumn>
   );
 };

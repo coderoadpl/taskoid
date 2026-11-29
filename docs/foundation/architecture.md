@@ -155,7 +155,8 @@ apps/web/src/
   components/ui/    design-system primitives → theme, lib only (no core, no features)
   components/layout/ page skeletons: structure only → theme, components/ui, lib
                     (no core, no features, no routes, no api, no TanStack)
-  lib/              pure TS utilities → no react
+  i18n/             locale context and typed API error presentation
+  lib/              pure TS utilities and locale catalogs → no react
   theme.ts          the entire visual language (MUI theme); no colors/fonts elsewhere
 ```
 

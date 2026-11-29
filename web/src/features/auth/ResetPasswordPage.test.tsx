@@ -82,6 +82,14 @@ describe('ResetPasswordPage', () => {
     expect(calls).toBe(0);
   });
 
+  it('rejects passwords longer than the provider limit before submitting', async () => {
+    await renderResetPasswordPage('?token=reset-token');
+    const tooLong = 'a'.repeat(129);
+    await submitPasswords(tooLong, tooLong);
+
+    expect(screen.getByText('Use no more than 128 characters')).toBeInTheDocument();
+  });
+
   it('flags a mismatched repeat without calling the server', async () => {
     let calls = 0;
     server.use(
@@ -126,6 +134,17 @@ describe('ResetPasswordPage', () => {
     await submitPasswords('new-password-1', 'new-password-1');
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Invalid token');
+  });
+
+  it('distinguishes a provider password-length rejection from an invalid token', async () => {
+    server.use(http.post('*/reset-password', () =>
+      HttpResponse.json({ message: 'Password too long' }, { status: 400 }),
+    ));
+
+    await renderResetPasswordPage('?token=reset-token');
+    await submitPasswords('new-password-1', 'new-password-1');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Password is too long');
   });
 
   it('disables submit while the reset is in flight', async () => {

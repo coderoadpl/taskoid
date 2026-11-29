@@ -1,3 +1,5 @@
+import { errorMessage } from '../../i18n/errors.js';
+import { useI18n } from '../../i18n/locale.js';
 import { useState, type FormEvent } from 'react';
 import {
   Alert,
@@ -18,6 +20,7 @@ import {
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { formEmailSchema } from '../../lib/form-email.js';
 import { PageColumn } from '../../components/layout/PageColumn.js';
 import { actions } from '../../api.js';
 
@@ -36,10 +39,12 @@ interface StaffRow {
  * confirm — and the last-owner lockout / not-found errors surface humanely.
  */
 export const StaffSettingsPage = () => {
+  const { t, f } = useI18n();
   const queryClient = useQueryClient();
   const me = useQuery(actions.me);
   const staff = useQuery(actions.staff);
   const [email, setEmail] = useState('');
+  const [emailError, setEmailError] = useState(false);
   const [pending, setPending] = useState<StaffRow | null>(null);
 
   const isOwner = me.data?.tenant?.staffRole === 'owner';
@@ -63,25 +68,25 @@ export const StaffSettingsPage = () => {
 
   return (
     <PageColumn
-      title="Staff"
-      subtitle="owner & admin access (FR-8)"
+      title={t('staff')}
+      subtitle={t('staffSubtitle')}
     >
       {staff.isPending ? (
         <Typography variant="h2" component="p" sx={{ py: 2 }}>
-          reading the roster…
+          {t('readingRoster')}
         </Typography>
       ) : null}
-      {staff.isError ? <Alert>{staff.error.message}</Alert> : null}
+      {staff.isError ? <Alert>{t(errorMessage(staff.error))}</Alert> : null}
       {staff.data ? (
         <List disablePadding>
           {staff.data.staff.map((member) => (
-            <ListItem key={member.id} disableGutters sx={{ px: '0.2rem', gap: '0.6rem' }}>
+            <ListItem key={member.id} disableGutters sx={{ px: '0.2rem', gap: '0.6rem', flexWrap: 'wrap', overflowWrap: 'anywhere' }}>
               <ListItemText
                 primary={member.name || member.email}
                 secondary={member.email}
                 slotProps={{ secondary: { variant: 'caption' } }}
               />
-              <Chip size="small" variant="outlined" label={member.role} />
+              <Chip size="small" variant="outlined" label={t(member.role)} />
               {isOwner ? (
                 <Button
                   variant="text"
@@ -90,7 +95,7 @@ export const StaffSettingsPage = () => {
                   disabled={member.role === 'owner' || revoke.isPending}
                   onClick={() => setPending(member)}
                 >
-                  revoke
+                  {t('revoke')}
                 </Button>
               ) : null}
             </ListItem>
@@ -101,51 +106,56 @@ export const StaffSettingsPage = () => {
       {isOwner ? (
         <Paper
           component="form"
+          noValidate
           onSubmit={(event: FormEvent) => {
             event.preventDefault();
-            if (email.trim()) grant.mutate({ email });
+            grant.reset();
+            const parsed = formEmailSchema.safeParse(email);
+            setEmailError(!parsed.success);
+            if (parsed.success) grant.mutate({ email: parsed.data });
           }}
           sx={{ mt: '1.5rem', display: 'flex', flexWrap: 'wrap', gap: '0.5rem', p: '0.4rem' }}
         >
           <InputBase
             value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            placeholder="grant admin to a registered email…"
-            inputProps={{ 'aria-label': 'Grant admin email', type: 'email' }}
+            onChange={(event) => { setEmail(event.target.value); setEmailError(false); }}
+            placeholder={t('grantPlaceholder')}
+            inputProps={{ 'aria-label': t('grantEmail'), type: 'email', 'aria-invalid': emailError, 'aria-describedby': emailError ? 'staff-grant-email-error' : undefined }}
             sx={{ flex: '2 1 12rem', '& input': { p: '11px 0.9rem' } }}
           />
           <Button type="submit" variant="contained" disabled={grant.isPending}>
-            {grant.isPending ? 'granting…' : 'grant ↵'}
+            {grant.isPending ? t('granting') : t('grant')}
           </Button>
         </Paper>
       ) : (
         <Alert severity="info" sx={{ mt: '1.5rem' }}>
-          Only an owner can grant or revoke staff access.
+          {t('ownerOnly')}
         </Alert>
       )}
-      {grant.isError ? <Alert sx={{ mt: '0.6rem' }}>{grant.error.message}</Alert> : null}
-      {revoke.isError ? <Alert sx={{ mt: '0.6rem' }}>{revoke.error.message}</Alert> : null}
+      {emailError ? <Alert id="staff-grant-email-error" sx={{ mt: '0.6rem' }}>{t('validEmail')}</Alert> : null}
+      {grant.isError ? <Alert sx={{ mt: '0.6rem' }}>{t(errorMessage(grant.error, { not_found: 'staffMustRegister' }))}</Alert> : null}
+      {revoke.isError ? <Alert sx={{ mt: '0.6rem' }}>{t(errorMessage(revoke.error))}</Alert> : null}
 
       <Dialog open={pending !== null} onClose={() => setPending(null)}>
-        <DialogTitle>Revoke staff access?</DialogTitle>
+        <DialogTitle>{t('revokeAccess')}</DialogTitle>
         <DialogContent>
           <DialogContentText>
             {pending
-              ? `Remove ${pending.name || pending.email}'s admin access to this tenant? They keep their account but lose staff access here.`
+              ? f.removeStaff(pending.name || pending.email)
               : ''}
           </DialogContentText>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setPending(null)}>Cancel</Button>
+          <Button onClick={() => setPending(null)}>{t('cancel')}</Button>
           <Button color="error" variant="contained" onClick={confirmRevoke}>
-            Revoke
+            {t('revokeConfirm')}
           </Button>
         </DialogActions>
       </Dialog>
 
       <Box sx={{ mt: '2rem' }}>
         <Button variant="text" onClick={() => window.history.back()}>
-          ← back to settings
+          {t('backSettings')}
         </Button>
       </Box>
     </PageColumn>

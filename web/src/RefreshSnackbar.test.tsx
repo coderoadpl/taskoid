@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { RefreshSnackbar } from './RefreshSnackbar.js';
-import { refreshToastStore } from './refresh-toast.js';
+import { refreshToastStore } from './lib/refresh-toast.js';
 
 afterEach(() => act(() => refreshToastStore.dismiss()));
 
@@ -17,14 +17,14 @@ describe('RefreshSnackbar', () => {
   it('shows the refresh-failure notice pushed from the store', async () => {
     render(<RefreshSnackbar />);
 
-    act(() => refreshToastStore.show('server exploded'));
+    act(() => refreshToastStore.show('unexpected'));
 
-    expect(await screen.findByText("couldn't refresh — server exploded")).toBeInTheDocument();
+    expect(await screen.findByText("couldn't refresh — Something went wrong")).toBeInTheDocument();
   });
 
   it('dismisses the notice from its close button', async () => {
     render(<RefreshSnackbar />);
-    act(() => refreshToastStore.show('server exploded'));
+    act(() => refreshToastStore.show('unexpected'));
 
     await userEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
 
@@ -33,7 +33,7 @@ describe('RefreshSnackbar', () => {
 
   it('sits 24 px above the bottom and centers on the main region beside the sidebar', async () => {
     render(<RefreshSnackbar />);
-    act(() => refreshToastStore.show('server exploded'));
+    act(() => refreshToastStore.show('unexpected'));
 
     const toast = (await screen.findByRole('status')).parentElement;
     expect(toast).toHaveStyle({ bottom: '24px' });

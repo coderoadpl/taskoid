@@ -1,3 +1,5 @@
+import { errorMessage } from '../../i18n/errors.js';
+import { useI18n } from '../../i18n/locale.js';
 import { useState, type FormEvent } from 'react';
 import {
   Alert,
@@ -30,18 +32,13 @@ type RequiredDnsRecord = {
   purpose: 'ownership-verification' | 'pointing';
 };
 
-const dnsInstruction = (target: DomainTarget): string =>
-  target.cname
-    ? `Create a CNAME record pointing your domain at ${target.cname}.`
-    : target.ip
-      ? `Create an A record pointing your domain at ${target.ip}.`
-      : 'Point your domain at this deployment, then press check.';
-
-const DnsRecords = ({ records }: { records: RequiredDnsRecord[] }) =>
-  records.length === 0 ? null : (
+const DnsRecords = ({ records }: { records: RequiredDnsRecord[] }) => {
+  const { t } = useI18n();
+  if (records.length === 0) return null;
+  return (
     <Alert severity="warning" sx={{ mt: '0.8rem' }}>
       <Typography variant="overline" sx={{ display: 'block' }}>
-        Configure these DNS records
+        {t('configureDNS')}
       </Typography>
       <Stack sx={{ gap: '0.6rem' }}>
         {records.map((record) => (
@@ -49,12 +46,13 @@ const DnsRecords = ({ records }: { records: RequiredDnsRecord[] }) =>
             <Typography>
               {record.type} {record.name} {record.value}
             </Typography>
-            <Typography variant="caption">Purpose: {record.purpose}</Typography>
+            <Typography variant="caption">{t('dnsPurpose')} {t(record.purpose === 'pointing' ? 'pointDomain' : 'verifyOwnership')}</Typography>
           </Box>
         ))}
       </Stack>
     </Alert>
   );
+};
 
 /**
  * Domains settings (US-019): the tenant's custom domains with verified status,
@@ -63,6 +61,7 @@ const DnsRecords = ({ records }: { records: RequiredDnsRecord[] }) =>
  * a non-owner sees the roster but its errors surface humanely.
  */
 export const DomainsPage = () => {
+  const { t, f } = useI18n();
   const queryClient = useQueryClient();
   const domains = useQuery(actions.domains);
   const [domain, setDomain] = useState('');
@@ -96,30 +95,30 @@ export const DomainsPage = () => {
 
   return (
     <PageColumn
-      title="Domains"
-      subtitle="custom domains for this tenant (US-019)"
+      title={t('domains')}
+      subtitle={t('domainsSubtitle')}
     >
       {domains.isPending ? (
         <Typography variant="h2" component="p" sx={{ py: 2 }}>
-          reading domains…
+          {t('readingDomains')}
         </Typography>
       ) : null}
-      {domains.isError ? <Alert>{domains.error.message}</Alert> : null}
+      {domains.isError ? <Alert>{t(errorMessage(domains.error))}</Alert> : null}
       {domains.data ? (
         domains.data.domains.length === 0 ? (
           <Typography variant="h2" component="p" sx={{ py: '24px' }}>
-            — no custom domains yet —
+            {t('noDomains')}
           </Typography>
         ) : (
           <List disablePadding>
             {domains.data.domains.map((row) => (
-              <ListItem key={row.id} disableGutters sx={{ px: '0.2rem', gap: '0.6rem' }}>
-                <ListItemText primary={row.domain} />
+              <ListItem key={row.id} disableGutters sx={{ px: '0.2rem', gap: '0.6rem', flexWrap: 'wrap' }}>
+                <ListItemText primary={row.domain} slotProps={{ primary: { sx: { overflowWrap: 'anywhere' } } }} />
                 <Chip
                   size="small"
                   variant="outlined"
                   color={row.verified ? 'success' : 'default'}
-                  label={row.verified ? 'verified' : 'pending'}
+                  label={row.verified ? t('verified') : t('pending')}
                 />
                 <Button
                   variant="text"
@@ -127,7 +126,7 @@ export const DomainsPage = () => {
                   disabled={check.isPending}
                   onClick={() => check.mutate({ domain: row.domain })}
                 >
-                  check
+                  {t('check')}
                 </Button>
                 <Button
                   variant="text"
@@ -136,7 +135,7 @@ export const DomainsPage = () => {
                   disabled={remove.isPending}
                   onClick={() => setPendingRemove(row.domain)}
                 >
-                  remove
+                  {t('remove')}
                 </Button>
               </ListItem>
             ))}
@@ -146,10 +145,10 @@ export const DomainsPage = () => {
 
       <Paper variant="outlined" sx={{ mt: '1.5rem', p: '1rem' }}>
         <Typography variant="overline" sx={{ display: 'block', mb: '0.4rem' }}>
-          add a custom domain
+          {t('addCustomDomain')}
         </Typography>
         <Alert severity="info" sx={{ mb: '0.8rem' }}>
-          {dnsInstruction(target)}
+          {target.cname ? f.dnsCname(target.cname) : target.ip ? f.dnsIp(target.ip) : t('pointDeployment')}
         </Alert>
         <Box
           component="form"
@@ -164,39 +163,39 @@ export const DomainsPage = () => {
             onChange={(event) => setDomain(event.target.value)}
             placeholder="shop.example.com"
             size="small"
-            inputProps={{ 'aria-label': 'New domain' }}
+            inputProps={{ 'aria-label': t('newDomain') }}
             sx={{ flex: '2 1 12rem' }}
           />
           <Button type="submit" variant="contained" disabled={add.isPending}>
-            {add.isPending ? 'adding…' : 'add domain'}
+            {add.isPending ? t('adding') : t('addDomain')}
           </Button>
         </Box>
         <DnsRecords records={requiredDnsRecords} />
       </Paper>
-      {add.isError ? <Alert sx={{ mt: '0.6rem' }}>{add.error.message}</Alert> : null}
-      {check.isError ? <Alert sx={{ mt: '0.6rem' }}>{check.error.message}</Alert> : null}
-      {remove.isError ? <Alert sx={{ mt: '0.6rem' }}>{remove.error.message}</Alert> : null}
+      {add.isError ? <Alert sx={{ mt: '0.6rem' }}>{t(errorMessage(add.error, { conflict: 'domainAttached' }))}</Alert> : null}
+      {check.isError ? <Alert sx={{ mt: '0.6rem' }}>{t(errorMessage(check.error))}</Alert> : null}
+      {remove.isError ? <Alert sx={{ mt: '0.6rem' }}>{t(errorMessage(remove.error))}</Alert> : null}
 
       <Dialog open={pendingRemove !== null} onClose={() => setPendingRemove(null)}>
-        <DialogTitle>Remove this domain?</DialogTitle>
+        <DialogTitle>{t('removeDomain')}</DialogTitle>
         <DialogContent>
           <DialogContentText>
             {pendingRemove
-              ? `Detach ${pendingRemove} from this tenant? Visitors on that domain will no longer reach it.`
+              ? f.removeDomain(pendingRemove)
               : ''}
           </DialogContentText>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setPendingRemove(null)}>Cancel</Button>
+          <Button onClick={() => setPendingRemove(null)}>{t('cancel')}</Button>
           <Button color="error" variant="contained" onClick={confirmRemove}>
-            Remove
+            {t('removeConfirm')}
           </Button>
         </DialogActions>
       </Dialog>
 
       <Box sx={{ mt: '2rem' }}>
         <Button variant="text" onClick={() => window.history.back()}>
-          ← back to settings
+          {t('backSettings')}
         </Button>
       </Box>
     </PageColumn>

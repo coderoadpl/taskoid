@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { CalendarPlus } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { THEME_STORAGE_KEY, ThemeModeProvider } from '../../theme-mode.js';
 import { taskoidDark, taskoidLight } from '../../theme/taskoid-tokens.js';
 
 import { EmptyState } from './EmptyState.js';
@@ -47,6 +48,27 @@ describe('TaskRow', () => {
     expect(row).toHaveTextContent('KAM-14');
     expect(row).toHaveTextContent('MC');
     expect(screen.getByRole('img', { name: 'Priority 2' })).toBeInTheDocument();
+  });
+
+  it('hides the description but keeps metadata in compact mode', () => {
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => key === THEME_STORAGE_KEY ? JSON.stringify({ density: 'compact' }) : null,
+    });
+    try {
+      render(
+        <ThemeModeProvider>
+          <TaskList>
+            <TaskRow title="Replace filter" description="Find spare in the garage" meta={<span>Added 28 Nov</span>} />
+          </TaskList>
+        </ThemeModeProvider>,
+      );
+      const row = screen.getByRole('listitem');
+      expect(row).toHaveAttribute('data-density', 'compact');
+      expect(row).toHaveTextContent('Added 28 Nov');
+      expect(row).not.toHaveTextContent('Find spare in the garage');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('completes through the checkbox when the list can complete tasks', async () => {

@@ -1,5 +1,6 @@
-import { useLocation, useNavigate } from '@tanstack/react-router';
+import { useLocation, useNavigate, useSearch } from '@tanstack/react-router';
 
+import { tasksSearchSchema } from './tasks-search.js';
 import { TasksPage } from './TasksPage.js';
 
 const NEW_TASK_HASH = 'new-task';
@@ -9,11 +10,14 @@ const NEW_TASK_HASH = 'new-task';
 export const TasksScreen = () => {
   const navigate = useNavigate();
   const addRequested = useLocation({ select: (location) => location.hash === NEW_TASK_HASH });
+  const projectId = useSearch({ strict: false, select: (search) => tasksSearchSchema.parse(search).project });
   return (
     <TasksPage
+      key={projectId ?? 'all'}
+      projectId={projectId}
       addRequested={addRequested}
       onAddClose={() => {
-        if (addRequested) void navigate({ to: '.', hash: '', replace: true });
+        if (addRequested) void navigate({ to: '.', search: { project: projectId }, hash: '', replace: true });
       }}
     />
   );

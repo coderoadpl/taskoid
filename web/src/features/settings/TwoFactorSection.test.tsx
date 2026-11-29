@@ -30,6 +30,23 @@ describe('TwoFactorSection', () => {
     expect(await screen.findByText(/two-factor authentication is enabled/i)).toBeInTheDocument();
   });
 
+  it('reports an incorrect enrolment code without saying the session expired', async () => {
+    server.use(
+      http.post('*/two-factor/enable', () =>
+        HttpResponse.json({ totpURI: 'otpauth://totp/demo?secret=ABCD', backupCodes: ['aaaa-bbbb'] }),
+      ),
+      http.post('*/two-factor/verify-totp', () => HttpResponse.json({ message: 'Invalid code' }, { status: 401 })),
+    );
+
+    renderWithProviders(<TwoFactorSection />);
+    await userEvent.type(screen.getByLabelText('account password'), 'demo-taskoid-1234');
+    await userEvent.click(screen.getByRole('button', { name: 'enable 2FA' }));
+    await userEvent.type(await screen.findByLabelText('authenticator code'), '000000');
+    await userEvent.click(screen.getByRole('button', { name: 'verify code' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid code');
+  });
+
   it('disables 2FA after enrolment and returns to the enable form', async () => {
     server.use(
       http.post('*/two-factor/enable', () =>

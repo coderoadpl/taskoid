@@ -49,3 +49,12 @@ describe('describeDeadline', () => {
     expect(describeDeadline(date('2026-12-01'), NOW)).toEqual({ urgent: false, label: 'Tue 1 Dec' });
   });
 });
+
+describe('Polish task dates', () => {
+  it('uses Polish relative labels and formats an absolute date in Polish', () => {
+    const now = new Date('2026-02-10T12:00:00Z');
+    expect(describeDue({ kind: 'date', date: '2026-02-10' }, now, 'pl').label).toBe('Dziś');
+    expect(describeDue({ kind: 'date', date: '2026-02-11' }, now, 'pl').label).toBe('Jutro');
+    expect(describeDeadline({ kind: 'date', date: '2026-02-20' }, now, 'pl').label).toBe('20 lut');
+  });
+});

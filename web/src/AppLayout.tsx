@@ -1,4 +1,5 @@
-import { useEffect, useMemo } from 'react';
+import { LocaleProvider, useI18n } from './i18n/locale.js';
+import { useEffect, useMemo, useState } from 'react';
 import { Box, Button, Divider, Fab, Link, MenuItem, Stack, ThemeProvider, Typography } from '@mui/material';
 import { styled, type Theme } from '@mui/material/styles';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -6,9 +7,15 @@ import { createLink, Link as RouterLink, Outlet, useNavigate, useRouterState } f
 import { Columns3, ListTodo, NotebookPen, Plus, Settings, SquareKanban, Users } from 'lucide-react';
 
 import { ApiError } from '@taskoid/client';
+import { z } from 'zod';
 
 import { actions } from './api.js';
 import { AppShell } from './components/layout/AppShell.js';
+import { ProjectsNav } from './components/layout/ProjectsNav.js';
+import { errorMessage } from './i18n/errors.js';
+import { intlLocale } from './lib/copy.js';
+import { readBrowserPreference, writeBrowserPreference } from './lib/browser-storage.js';
+import { RefreshSnackbar } from './RefreshSnackbar.js';
 import { BrandSplash } from './components/layout/BrandSplash.js';
 import { FocusCard } from './components/layout/FocusCard.js';
 import { EpicsEntry, Sidebar, SidebarItem } from './components/layout/Sidebar.js';
@@ -44,6 +51,7 @@ const useSignOut = () => {
 };
 
 export const AppLayout = () => {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const me = useQuery(actions.me);
   const code = errorCodeOf(me.error);
@@ -59,24 +67,31 @@ export const AppLayout = () => {
 
   const noTenantHere =
     code === 'forbidden' || code === 'workspace_not_found' || (me.data && !me.data.tenant);
-  if (noTenantHere) return <Onboarding account={me.data ?? null} />;
+  if (noTenantHere) {
+    const account = me.data;
+    return account === undefined ? <Onboarding account={null} /> : (
+      <LocaleProvider key={account.userId} userId={account.userId}>
+        <Onboarding account={account} />
+      </LocaleProvider>
+    );
+  }
 
   if (me.isError || !me.data) {
     return (
       <Shell
-        state={{ kind: 'error', message: me.error?.message ?? 'Something went wrong' }}
+        state={{ kind: 'error', message: t(errorMessage(me.error)) }}
       />
     );
   }
 
-  return <Shell tenant={me.data.tenant} account={me.data} />;
+  return <WorkspaceShell key={`${me.data.userId}:${me.data.tenant?.id ?? 'none'}`} tenant={me.data.tenant} account={me.data} />;
 };
 
 type Tenant = {
   id: string;
   slug: string;
   name: string;
-  staffRole: string | null;
+  staffRole: 'owner' | 'admin' | null;
   memberId: string | null;
 };
 
@@ -92,14 +107,60 @@ const keepOuterTheme = (outer: Theme) => outer;
 
 const ICON = { size: 18, strokeWidth: 1.6, 'aria-hidden': true } as const;
 
-const crumbsFor = (pathname: string, workspace: string): string[] =>
-  pathname.startsWith('/app/settings/') ? [workspace, 'Settings'] : [workspace];
+const WorkspaceShell = ({ tenant, account }: { tenant: Tenant | null; account: Account & { userId: string } }) => {
+  const workspace = useQuery({ ...actions.workspace, enabled: tenant !== null });
+  return (
+    <LocaleProvider userId={account.userId} {...(tenant === null ? {} : { workspaceId: tenant.id })} workspaceLocale={workspace.data?.locale}>
+      <Shell tenant={tenant} account={account} />
+    </LocaleProvider>
+  );
+};
+
+const collapsedIds = z.array(z.string());
+
+const useCollapsedProjects = (slug: string) => {
+  const storageKey = `taskoid-sidebar:${slug}`;
+  const [collapsed, setCollapsed] = useState(() => new Set(collapsedIds.safeParse(readBrowserPreference(storageKey)).data));
+  const toggle = (id: string) => {
+    const next = new Set(collapsed);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setCollapsed(next);
+    writeBrowserPreference(storageKey, [...next]);
+  };
+  return { collapsed, toggle };
+};
+
+const WorkspaceProjects = ({ collapsed, toggle }: ReturnType<typeof useCollapsedProjects>) => {
+  const { t, f, locale } = useI18n();
+  const projects = useQuery(actions.projects);
+  const number = new Intl.NumberFormat(intlLocale(locale));
+  const notice = projects.isPending ? t('loadingProjects') : projects.isError ? t(errorMessage(projects.error)) :
+    projects.data.items.length === 0 ? t('noProjects') : undefined;
+  return (
+    <ProjectsNav projects={projects.data?.items ?? []} collapsed={collapsed} notice={notice}
+      toggle={toggle}
+      renderLink={(project, dot) => {
+        const open = project.openTaskCount;
+        return (
+          <SidebarLink to="/app/tasks" search={{ project: project.id }} activeOptions={{ exact: true }}
+            icon={dot} label={project.name} title={project.name}
+            count={open === undefined ? undefined : <span aria-label={f.openTaskCount(open)}>{number.format(open)}</span>} />
+        );
+      }}
+    />
+  );
+};
 
 const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
+  const { t } = useI18n();
   const { mode } = useThemeMode();
+  const navigate = useNavigate();
   const signOut = useSignOut();
-  const pathname = useRouterState({ select: (router) => router.location.pathname });
+  const { href, pathname, search } = useRouterState({ select: (router) => router.location });
+  const project = pathname === '/app/tasks' && typeof search.project === 'string' ? search.project : undefined;
   const slug = tenant?.slug ?? 'app';
+  const projectCollapse = useCollapsedProjects(slug);
   const hue = tenantHue(slug);
   const accentTheme = useMemo(
     () => (mode === 'taskoid' ? keepOuterTheme : createThemeForMode(mode, hue)),
@@ -109,7 +170,7 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
 
   const shell = (
     <AppShell
-      location={pathname}
+      location={href}
       sidebar={
         <Sidebar
           header={
@@ -122,40 +183,40 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
               renderItems={(close) => <TenantItems activeSlug={tenant?.slug ?? null} onPick={close} />}
             />
           }
-          footer={<SidebarLink to="/app/settings" icon={<Settings {...ICON} />} label="Settings" />}
+          footer={<SidebarLink to="/app/settings" icon={<Settings {...ICON} />} label={t('settings')} />}
         >
-          <SidebarLink to="/app/tasks" hash="new-task" variant="add" label="Add task" />
-          <SidebarLink to="/app/tasks" icon={<ListTodo {...ICON} />} label="Tasks" />
+          <SidebarLink to="/app/tasks" search={{ project }} hash="new-task" variant="add" label={t('addTask')} />
+          <SidebarLink to="/app/tasks" activeOptions={{ exact: true }} search={{}} icon={<ListTodo {...ICON} />} label={t('tasks')} />
           <SidebarLink
             to="/app"
             activeOptions={{ exact: true }}
             icon={<NotebookPen {...ICON} />}
-            label="Ledger"
+            label={t('ledger')}
           />
           <EpicsEntry />
-          <SidebarLink to="/app/board" icon={<SquareKanban {...ICON} />} label="Board" />
-          <SidebarLink to="/app/team-board" icon={<Columns3 {...ICON} />} label="Team board" />
+          <SidebarLink to="/app/board" icon={<SquareKanban {...ICON} />} label={t('board')} />
+          <SidebarLink to="/app/team-board" icon={<Columns3 {...ICON} />} label={t('teamBoard')} />
           {tenant?.staffRole ? (
-            <SidebarLink to="/app/members" icon={<Users {...ICON} />} label="Members" />
+            <SidebarLink to="/app/members" icon={<Users {...ICON} />} label={t('members')} />
           ) : null}
+          {tenant === null ? null : <WorkspaceProjects {...projectCollapse} />}
         </Sidebar>
       }
-      topBar={<TopBar crumbs={crumbsFor(pathname, workspaceName)} />}
-      fab={
+      topBar={<TopBar crumbs={pathname.startsWith('/app/settings/') ? [workspaceName, t('settings')] : [workspaceName]} />}
+      fab={pathname === '/app' || pathname === '/app/' || pathname === '/app/tasks' ? (
         <Fab
-          component={RouterLink}
-          to="/app/tasks"
-          hash="new-task"
-          aria-label="Add task"
+          onClick={() => { void navigate({ to: '/app/tasks', search: { project }, hash: 'new-task' }); }}
+          aria-label={t('addTask')}
           sx={{ position: 'fixed', right: 16, bottom: 24, display: { xs: 'inline-flex', md: 'none' } }}
         >
           <Plus size={24} strokeWidth={2.2} aria-hidden />
         </Fab>
-      }
+      ) : null}
       {...(state === undefined ? {} : { state })}
     >
       <EmailVerificationBanner account={account} />
       <Outlet />
+      <RefreshSnackbar />
     </AppShell>
   );
 
@@ -163,6 +224,7 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
 };
 
 const TenantItems = ({ activeSlug, onPick }: { activeSlug: string | null; onPick: () => void }) => {
+  const { t } = useI18n();
   const tenants = useQuery(actions.tenants);
 
   return (
@@ -181,32 +243,33 @@ const TenantItems = ({ activeSlug, onPick }: { activeSlug: string | null; onPick
               {membership.tenant.name.slice(0, 1).toUpperCase()}
             </WorkspaceAvatar>
             {membership.tenant.name}
-            <RoleLabel>{membership.staffRole}</RoleLabel>
+            <RoleLabel>{t(membership.staffRole)}</RoleLabel>
           </MenuItem>
         );
       })}
       <MenuItem component={RouterLink} to="/app/settings" onClick={onPick}>
         <Plus size={16} strokeWidth={1.6} aria-hidden />
-        Create or manage tenants
+        {t('manageTenants')}
       </MenuItem>
     </>
   );
 };
 
 const Onboarding = ({ account }: { account: Account | null }) => {
+  const { t, f } = useI18n();
   const tenants = useQuery(actions.tenants);
   const signOut = useSignOut();
   const canCreateTenant = tenants.data?.canCreateTenant === true;
   const tenantLinks =
     tenants.data && tenants.data.tenants.length > 0 ? (
       <Box sx={{ mb: '1.4rem' }}>
-        <Typography variant="overline">your tenants</Typography>
+        <Typography variant="overline">{t('yourTenants')}</Typography>
         <Stack useFlexGap spacing="0.4rem" sx={{ mt: '0.4rem' }}>
           {tenants.data.tenants.map((membership) => {
             const url = tenantUrl(membership.tenant.slug);
             return url === null ? (
               <Typography key={membership.tenant.id} variant="body2">
-                {membership.tenant.name} — open via the CLI (--tenant {membership.tenant.slug})
+                {membership.tenant.name} — {f.cliWorkspace(membership.tenant.slug)}
               </Typography>
             ) : (
               <Link key={membership.tenant.id} href={url} variant="body2">
@@ -229,7 +292,7 @@ const Onboarding = ({ account }: { account: Account | null }) => {
           disabled={signOut.isPending}
           onClick={() => signOut.mutate()}
         >
-          sign out
+          {t('signOut')}
         </Button>
       }
     >
@@ -238,8 +301,8 @@ const Onboarding = ({ account }: { account: Account | null }) => {
         state={{
           kind: 'empty',
           title: canCreateTenant
-            ? 'no tenant here yet — create one to get started'
-            : 'no tenant is available on this host',
+            ? t('noTenantCreate')
+            : t('noTenantHost'),
           body: tenantLinks,
           action: canCreateTenant ? <CreateTenantForm /> : undefined,
         }}

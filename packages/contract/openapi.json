@@ -1938,6 +1938,19 @@
                 "false"
               ]
             }
+          },
+          {
+            "name": "includeOpenTaskCount",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
           }
         ],
         "responses": {
@@ -12279,6 +12292,11 @@
                     "version": {
                       "type": "integer",
                       "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "openTaskCount": {
+                      "type": "integer",
+                      "minimum": 0,
                       "maximum": 9007199254740991
                     }
                   },

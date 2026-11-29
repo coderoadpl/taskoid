@@ -1,3 +1,5 @@
+import { errorMessage } from '../../i18n/errors.js';
+import { useI18n } from '../../i18n/locale.js';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import {
   Alert,
@@ -16,8 +18,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { z } from 'zod';
 
-import { ApiError } from '@taskoid/client';
-import { PASSWORD_MIN_LENGTH, passwordSchema } from '@taskoid/domain';
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, passwordSchema } from '@taskoid/domain';
 
 import { actions } from '../../api.js';
 import { Eyebrow, FinePrint, Wordmark } from '../../theme.js';
@@ -35,12 +36,11 @@ const newPasswordSchema = z
   .object({ newPassword: passwordSchema, confirmPassword: z.string() })
   .refine((value) => value.newPassword === value.confirmPassword, {
     path: ['confirmPassword'],
-    message: 'Both passwords must match',
   });
 
 type Field = 'newPassword' | 'confirmPassword';
-type FieldErrors = Record<Field, string | undefined>;
-const NO_FIELD_ERRORS: FieldErrors = { newPassword: undefined, confirmPassword: undefined };
+type FieldErrors = Record<Field, boolean>;
+const NO_FIELD_ERRORS: FieldErrors = { newPassword: false, confirmPassword: false };
 
 const SIGN_IN_REDIRECT_MS = 2000;
 
@@ -66,6 +66,7 @@ const Card = ({ children }: { children: ReactNode }) => (
 );
 
 export const ResetPasswordPage = () => {
+  const { t, f } = useI18n();
   const search = useSearch({ strict: false });
   const parsedSearch = resetPasswordSearchSchema.safeParse(search);
   const token = parsedSearch.success && !parsedSearch.data.error ? parsedSearch.data.token : undefined;
@@ -95,8 +96,8 @@ export const ResetPasswordPage = () => {
     if (!parsed.success) {
       const flat = parsed.error.flatten().fieldErrors;
       setClientErrors({
-        newPassword: flat.newPassword?.[0],
-        confirmPassword: flat.confirmPassword?.[0],
+        newPassword: Boolean(flat.newPassword?.length),
+        confirmPassword: Boolean(flat.confirmPassword?.length),
       });
       return;
     }
@@ -108,12 +109,12 @@ export const ResetPasswordPage = () => {
     return (
       <Card>
         <Eyebrow variant="overline" component="p" sx={{ mb: '1.6rem' }}>
-          reset password
+          {t('resetPassword')}
         </Eyebrow>
-        <Alert>This reset link is invalid or has expired.</Alert>
+        <Alert>{t('invalidResetLink')}</Alert>
         <Divider sx={{ mt: '1.4rem', mb: '0.9rem' }} />
         <Eyebrow variant="caption" component="p">
-          <Link href="/forgot-password">request a new link</Link>
+          <Link href="/forgot-password">{t('requestNewLink')}</Link>
         </Eyebrow>
       </Card>
     );
@@ -123,21 +124,19 @@ export const ResetPasswordPage = () => {
     return (
       <Card>
         <Eyebrow variant="overline" component="p" sx={{ mb: '1.6rem' }}>
-          reset password
+          {t('resetPassword')}
         </Eyebrow>
-        <Alert severity="success">Password updated. Taking you to the sign-in form…</Alert>
+        <Alert severity="success">{t('passwordUpdated')}</Alert>
         <Divider sx={{ mt: '1.4rem', mb: '0.9rem' }} />
         <Eyebrow variant="caption" component="p">
-          <Link href="/login">sign in now</Link>
+          <Link href="/login">{t('signInNow')}</Link>
         </Eyebrow>
       </Card>
     );
   }
 
   const formError = resetPassword.isError
-    ? resetPassword.error instanceof ApiError
-      ? resetPassword.error.detail
-      : resetPassword.error.message
+    ? t(errorMessage(resetPassword.error))
     : null;
 
   return (
@@ -160,11 +159,11 @@ export const ResetPasswordPage = () => {
           taskoid
         </Wordmark>
         <Eyebrow variant="overline" component="p" sx={{ mb: '1.6rem' }}>
-          choose a new password · tenant {window.location.hostname}
+          {f.newPasswordForHost(window.location.hostname)}
         </Eyebrow>
         <Stack useFlexGap spacing="1rem">
           <FormControl fullWidth error={Boolean(clientErrors.newPassword)}>
-            <FormLabel htmlFor="reset-password">new password</FormLabel>
+            <FormLabel htmlFor="reset-password">{t('newPassword')}</FormLabel>
             <OutlinedInput
               id="reset-password"
               type="password"
@@ -173,11 +172,11 @@ export const ResetPasswordPage = () => {
               autoComplete="new-password"
             />
             {clientErrors.newPassword ? (
-              <FormHelperText>{clientErrors.newPassword}</FormHelperText>
+              <FormHelperText>{newPassword.length > PASSWORD_MAX_LENGTH ? f.passwordMaximum(PASSWORD_MAX_LENGTH) : f.passwordLength(PASSWORD_MIN_LENGTH)}</FormHelperText>
             ) : null}
           </FormControl>
           <FormControl fullWidth error={Boolean(clientErrors.confirmPassword)}>
-            <FormLabel htmlFor="reset-password-confirm">repeat password</FormLabel>
+            <FormLabel htmlFor="reset-password-confirm">{t('repeatPassword')}</FormLabel>
             <OutlinedInput
               id="reset-password-confirm"
               type="password"
@@ -186,7 +185,7 @@ export const ResetPasswordPage = () => {
               autoComplete="new-password"
             />
             {clientErrors.confirmPassword ? (
-              <FormHelperText>{clientErrors.confirmPassword}</FormHelperText>
+              <FormHelperText>{t('matchingPassword')}</FormHelperText>
             ) : null}
           </FormControl>
           <Button
@@ -196,13 +195,13 @@ export const ResetPasswordPage = () => {
             disabled={resetPassword.isPending}
             sx={{ mt: '0.4rem' }}
           >
-            {resetPassword.isPending ? 'saving…' : 'set new password'}
+            {resetPassword.isPending ? t('saving') : t('setPassword')}
           </Button>
         </Stack>
         {formError ? <Alert sx={{ mt: '0.6rem' }}>{formError}</Alert> : null}
         <Divider sx={{ mt: '1.4rem', mb: '0.9rem' }} />
         <FinePrint variant="caption" component="p">
-          at least {PASSWORD_MIN_LENGTH} characters, the same rule registration applies.
+          {f.passwordRequirement(PASSWORD_MIN_LENGTH)}
         </FinePrint>
       </Paper>
     </Box>

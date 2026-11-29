@@ -1,3 +1,4 @@
+import { useI18n } from '../../i18n/locale.js';
 import { Alert, Box, Chip, Divider, Link, Paper, Stack, Typography } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
 import { Link as RouterLink } from '@tanstack/react-router';
@@ -19,6 +20,7 @@ import { tenantUrl } from '../../lib/tenant.js';
  * the appearance switcher.
  */
 export const SettingsPage = () => {
+  const { t } = useI18n();
   const me = useQuery(actions.me);
   const tenants = useQuery(actions.tenants);
   const tenant = me.data?.tenant ?? null;
@@ -26,47 +28,47 @@ export const SettingsPage = () => {
   const isStaff = tenant?.staffRole !== null && tenant?.staffRole !== undefined;
 
   return (
-    <PageColumn title="Settings">
+    <PageColumn title={t('settings')}>
       <Paper variant="outlined" sx={{ p: '1.25rem', mb: '1.5rem' }}>
-        <Typography variant="overline">current tenant</Typography>
+        <Typography variant="overline">{t('currentTenant')}</Typography>
         {tenant ? (
-          <Stack direction="row" useFlexGap sx={{ alignItems: 'baseline', columnGap: '0.8rem', mt: '0.3rem' }}>
+          <Stack direction="row" useFlexGap sx={{ alignItems: 'baseline', columnGap: '0.8rem', flexWrap: 'wrap', overflowWrap: 'anywhere', mt: '0.3rem' }}>
             <Typography variant="h2" component="p">
               {tenant.name}
             </Typography>
             <Typography variant="caption">{tenant.slug}</Typography>
             <Box sx={{ flex: 1 }} />
-            <Chip size="small" variant="outlined" label={tenant.staffRole ?? 'member'} />
+            <Chip size="small" variant="outlined" label={t(tenant.staffRole ?? 'member')} />
           </Stack>
         ) : (
           <Typography variant="body2" sx={{ mt: '0.3rem' }}>
-            no tenant selected on this host
+            {t('noTenantSelected')}
           </Typography>
         )}
         {isStaff ? (
           <Stack direction="row" useFlexGap sx={{ columnGap: '1.2rem', mt: '1rem' }}>
             <Link component={RouterLink} to="/app/settings/staff" variant="body2">
-              staff →
+              {t('staffLink')}
             </Link>
             <Link component={RouterLink} to="/app/settings/domains" variant="body2">
-              domains →
+              {t('domainsLink')}
             </Link>
           </Stack>
         ) : null}
         {isStaff && !isOwner ? (
           <Alert severity="info" sx={{ mt: '1rem' }}>
-            You are an admin. Granting staff and changing domains are owner-only.
+            {t('adminNotice')}
           </Alert>
         ) : null}
       </Paper>
 
       <Paper variant="outlined" sx={{ p: '1.25rem' }}>
-        <Typography variant="overline">your tenants</Typography>
+        <Typography variant="overline">{t('yourTenants')}</Typography>
         <Stack useFlexGap spacing="0.4rem" sx={{ mt: '0.4rem' }}>
           {tenants.data?.tenants.map((m) => {
             const url = tenantUrl(m.tenant.slug);
             const active = m.tenant.slug === tenant?.slug;
-            const label = `${m.tenant.name} (${m.staffRole})${active ? ' — current' : ''}`;
+            const label = `${m.tenant.name} (${t(m.staffRole)})${active ? t('currentSuffix') : ''}`;
             return url === null || active ? (
               <Typography key={m.tenant.id} variant="body2" aria-current={active}>
                 {label}
@@ -82,7 +84,7 @@ export const SettingsPage = () => {
           <>
             <Divider sx={{ my: '1.2rem' }} />
             <Typography variant="overline" sx={{ display: 'block', mb: '0.6rem' }}>
-              create a new tenant
+              {t('newTenant')}
             </Typography>
             <CreateTenantForm />
           </>
@@ -91,7 +93,7 @@ export const SettingsPage = () => {
 
       <Paper variant="outlined" sx={{ p: '1.25rem', mt: '1.5rem' }}>
         <Typography variant="overline" component="h2" sx={{ display: 'block', mb: '0.6rem' }}>
-          appearance
+          {t('appearanceSection')}
         </Typography>
         <ThemeSwitcher />
       </Paper>

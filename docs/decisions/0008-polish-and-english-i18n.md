@@ -27,6 +27,8 @@ value object drops diacritic letters instead of transliterating them.
 
 1. The web UI ships Polish and English message catalogs. The locale comes from
    the workspace (`locale: pl | en`, PRD §6.2), with a per-user override.
+   During startup, the browser can reuse the last resolved locale for that
+   user and workspace.
 2. Dates and numbers are formatted with `Intl` in the workspace timezone; the
    stored form is never localized.
 3. The quick-add parser and the recurrence phrases understand Polish and English
@@ -45,6 +47,12 @@ value object drops diacritic letters instead of transliterating them.
   determinism, with Polish screenshots added only for the shell.
 
 ## Enforcement
+
+The [foundation shell split](../foundation/decisions/0011-layout-layer.md)
+continues to isolate the stateful shell from other web modules. The shell's
+translated refresh notice reads a pure store; only that store is visible to
+the query client, not the shell. The theme may import the single browser
+preference utility, not the rest of the web library.
 
 | Milestone | Enforcer |
 |---|---|

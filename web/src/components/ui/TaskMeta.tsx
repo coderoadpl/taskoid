@@ -1,3 +1,4 @@
+import { useI18n } from '../../i18n/locale.js';
 import type { ReactNode } from 'react';
 import { styled } from '@mui/material/styles';
 import { Calendar, Target, type LucideIcon } from 'lucide-react';
@@ -53,18 +54,20 @@ export const MetaItem = ({ icon: Icon, tone, srPrefix, children }: MetaItemProps
 );
 
 export const DueMeta = ({ due, now }: { due: DueSpec; now: Date }) => {
-  const { urgency, label } = describeDue(due, now);
+  const { t, locale } = useI18n();
+  const { urgency, label } = describeDue(due, now, locale);
   return (
-    <MetaItem icon={Calendar} tone={urgency} srPrefix="Due">
+    <MetaItem icon={Calendar} tone={urgency} srPrefix={t('due')}>
       {label}
     </MetaItem>
   );
 };
 
 export const DeadlineMeta = ({ deadline, now }: { deadline: DueSpec; now: Date }) => {
-  const { urgent, label } = describeDeadline(deadline, now);
+  const { t, locale } = useI18n();
+  const { urgent, label } = describeDeadline(deadline, now, locale);
   return (
-    <MetaItem icon={Target} {...(urgent ? { tone: 'overdue' as const } : {})} srPrefix="Deadline">
+    <MetaItem icon={Target} {...(urgent ? { tone: 'overdue' as const } : {})} srPrefix={t('deadline')}>
       {label}
     </MetaItem>
   );

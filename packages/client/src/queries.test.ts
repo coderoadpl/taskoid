@@ -1,5 +1,5 @@
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
-import { taskToWire, taskListItem } from '@taskoid/contract';
+import { PAGE_LIMIT_MAX, taskToWire, taskListItem, projectListItemToWire } from '@taskoid/contract';
 import { MutationObserver, QueryClient } from '@tanstack/query-core';
 import { describe, expect, it } from 'vitest';
 
@@ -39,6 +39,8 @@ import {
   todosScopes,
   tasksScopes,
   tasksQuery,
+  projectCountsInvalidates,
+  projectsQuery,
   addTaskMutation,
   addTaskInvalidates,
 } from './queries.js';
@@ -236,8 +238,44 @@ describe('task descriptors', () => {
     };
     await client.fetchQuery(tasksQuery(spyApi));
     await client.fetchQuery(tasksQuery(spyApi, 'c1'));
-    expect(seen).toEqual([{}, { cursor: 'c1' }]);
+    const projectId = taskListItem(taskFixture()).projectId;
+    await client.fetchQuery(tasksQuery(spyApi, undefined, projectId));
+    expect(seen).toEqual([{}, { cursor: 'c1' }, { projectId }]);
     await expect(new MutationObserver(client, addTaskMutation(sadApi)).mutate({ title: 'Denied' })).rejects.toBeInstanceOf(ApiError);
+    client.clear();
+  });
+});
+
+describe('project sidebar counts', () => {
+  it('reads counts from project pages without requesting any task pages', async () => {
+    const client = newClient();
+    const item = projectListItemToWire({
+      id: taskFixture().projectId, tenantId: 't-acme', parentId: null, key: 'INB', name: 'Inbox',
+      description: '', color: 'gray', icon: null, sensitivity: 'normal', estimateScheme: 'count',
+      isInbox: true, archivedAt: null, deletedAt: null, createdAt: todo.createdAt, updatedAt: todo.createdAt,
+      version: 1, openTaskCount: 2,
+    });
+    const seen: unknown[] = [];
+    const api: ApiClient = {
+      ...happyApi,
+      listTasks: async () => { throw new Error('Sidebar must not fetch task pages'); },
+      projects: async (filter) => {
+        seen.push(filter);
+        return filter?.cursor === undefined
+          ? ok({ items: [item], nextCursor: 'next' })
+          : ok({ items: [], nextCursor: null });
+      },
+    };
+    const query = projectsQuery(api);
+    expect(await client.fetchQuery(query)).toEqual({ items: [item], nextCursor: null });
+    expect(seen).toEqual([
+      { cursor: undefined, limit: PAGE_LIMIT_MAX, includeOpenTaskCount: 'true' },
+      { cursor: 'next', limit: PAGE_LIMIT_MAX, includeOpenTaskCount: 'true' },
+    ]);
+    await client.invalidateQueries(addTaskInvalidates());
+    expect(client.getQueryState(query.queryKey)?.isInvalidated).toBe(false);
+    await client.invalidateQueries(projectCountsInvalidates());
+    expect(client.getQueryState(query.queryKey)?.isInvalidated).toBe(true);
     client.clear();
   });
 });

@@ -22,6 +22,8 @@ export const projectSchema = projectFieldsSchema.extend({
   deletedAt: z.iso.datetime().nullable(), createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(), version: z.number().int().positive(),
 });
 export type Project = z.infer<typeof projectSchema>;
+export const openTaskCountSchema = z.number().int().nonnegative();
+export type ProjectListItem = Project & { openTaskCount?: z.infer<typeof openTaskCountSchema> };
 
 export const validateProjectTree = (projects: readonly Project[]): Result<true, AppError> => {
   const live = projects.filter((p) => p.deletedAt === null);

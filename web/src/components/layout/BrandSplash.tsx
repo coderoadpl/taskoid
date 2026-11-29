@@ -1,3 +1,4 @@
+import { useI18n } from '../../i18n/locale.js';
 import { useEffect, useState } from 'react';
 import { Box, Stack } from '@mui/material';
 
@@ -18,6 +19,7 @@ interface BrandSplashProps {
  * knows who is looking at it.
  */
 export const BrandSplash = ({ host }: BrandSplashProps) => {
+  const { t } = useI18n();
   const [slowStart, setSlowStart] = useState(false);
 
   useEffect(() => {
@@ -29,7 +31,7 @@ export const BrandSplash = ({ host }: BrandSplashProps) => {
     <Box
       role="status"
       aria-busy="true"
-      aria-label="opening taskoid"
+      aria-label={t('opening')}
       sx={{ minHeight: '100vh', display: 'grid', gridTemplateRows: '1fr auto', p: '1.5rem' }}
     >
       <Stack
@@ -46,7 +48,7 @@ export const BrandSplash = ({ host }: BrandSplashProps) => {
         <Wordmark variant="h1">taskoid</Wordmark>
         {host === undefined ? null : (
           <Eyebrow variant="overline" component="p">
-            tenant {host}
+            {t('splashTenant')} {host}
           </Eyebrow>
         )}
         <BootIndicator />
@@ -59,7 +61,7 @@ export const BrandSplash = ({ host }: BrandSplashProps) => {
         >
           {slowStart ? (
             <FinePrint variant="caption" component="p">
-              warming up the server…
+              {t('serverWarming')}
             </FinePrint>
           ) : null}
         </Box>

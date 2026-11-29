@@ -129,12 +129,12 @@ describe('ThemeModeProvider', () => {
 
     expect(screen.getByTestId('scheme')).toHaveTextContent('dark');
     expect(storage.writes).toEqual([THEME_STORAGE_KEY]);
-    expect(JSON.parse(storage.getItem(THEME_STORAGE_KEY) ?? '')).toEqual({ mode: 'taskoid', scheme: 'dark' });
+    expect(JSON.parse(storage.getItem(THEME_STORAGE_KEY) ?? '')).toEqual({ mode: 'taskoid', scheme: 'dark', density: 'comfortable' });
 
     await userEvent.click(screen.getByRole('button', { name: 'to material' }));
 
     expect(screen.getByTestId('mode')).toHaveTextContent('material');
-    expect(JSON.parse(storage.getItem(THEME_STORAGE_KEY) ?? '')).toEqual({ mode: 'material', scheme: 'dark' });
+    expect(JSON.parse(storage.getItem(THEME_STORAGE_KEY) ?? '')).toEqual({ mode: 'material', scheme: 'dark', density: 'comfortable' });
     expect(storage.getItem(LEGACY_KEY)).toBeNull();
   });
 

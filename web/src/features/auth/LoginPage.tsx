@@ -1,3 +1,5 @@
+import { errorMessage } from '../../i18n/errors.js';
+import { useI18n } from '../../i18n/locale.js';
 import { useState, type FormEvent } from 'react';
 import {
   Alert,
@@ -5,6 +7,7 @@ import {
   Button,
   Divider,
   FormControl,
+  FormHelperText,
   FormLabel,
   Link,
   OutlinedInput,
@@ -13,16 +16,21 @@ import {
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-
-import { ApiError } from '@taskoid/client';
+import { z } from 'zod';
 
 import { actions } from '../../api.js';
 import { BuildStamp } from '../../components/ui/BuildStamp.js';
+import { formEmailSchema } from '../../lib/form-email.js';
 import { DemoValue, Eyebrow, FinePrint, Wordmark } from '../../theme.js';
 
+const passwordRequiredSchema = z.string().min(1);
+
 export const LoginPage = () => {
+  const { t, f } = useI18n();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [emailError, setEmailError] = useState(false);
+  const [passwordError, setPasswordError] = useState(false);
   const [twoFactorCode, setTwoFactorCode] = useState('');
   const [twoFactorRequired, setTwoFactorRequired] = useState(
     new URLSearchParams(window.location.search).get('twoFactor') === 'required',
@@ -84,7 +92,21 @@ export const LoginPage = () => {
       verifyTotp.mutate({ code: twoFactorCode });
       return;
     }
-    signIn.mutate({ email, password });
+    signIn.reset();
+    const parsedEmail = formEmailSchema.safeParse(email);
+    const parsedPassword = passwordRequiredSchema.safeParse(password);
+    setEmailError(!parsedEmail.success);
+    setPasswordError(!parsedPassword.success);
+    if (parsedEmail.success && parsedPassword.success) {
+      signIn.mutate({ email: parsedEmail.data, password: parsedPassword.data });
+    }
+  };
+
+  const sendMagicLink = () => {
+    magicLink.reset();
+    const parsed = formEmailSchema.safeParse(email);
+    setEmailError(!parsed.success);
+    if (parsed.success) magicLink.mutate({ email: parsed.data, callbackURL: `${window.location.origin}/app` });
   };
 
   return (
@@ -93,6 +115,7 @@ export const LoginPage = () => {
         variant="outlined"
         component="form"
         onSubmit={submit}
+        noValidate
         sx={{
           width: '100%',
           maxWidth: '23rem',
@@ -106,13 +129,13 @@ export const LoginPage = () => {
           taskoid
         </Wordmark>
         <Eyebrow variant="overline" component="p" sx={{ mb: '1.6rem' }}>
-          sign in · tenant {window.location.hostname}
+          {f.signInForHost(window.location.hostname)}
         </Eyebrow>
         {twoFactorRequired ? (
           <Stack useFlexGap spacing="1rem">
-            <Alert severity="info">Enter an authenticator code or one of your one-use backup codes.</Alert>
+            <Alert severity="info">{t('authCodePrompt')}</Alert>
             <FormControl fullWidth>
-              <FormLabel htmlFor="two-factor-code">two-factor code</FormLabel>
+              <FormLabel htmlFor="two-factor-code">{t('twoFactorCode')}</FormLabel>
               <OutlinedInput
                 id="two-factor-code"
                 value={twoFactorCode}
@@ -127,7 +150,7 @@ export const LoginPage = () => {
               fullWidth
               disabled={verifyTotp.isPending || verifyBackupCode.isPending || twoFactorCode.length === 0}
             >
-              {verifyTotp.isPending ? 'verifying…' : 'verify authenticator code'}
+              {verifyTotp.isPending ? t('verifying') : t('verifyAuthCode')}
             </Button>
             <Button
               type="button"
@@ -136,33 +159,37 @@ export const LoginPage = () => {
               disabled={verifyTotp.isPending || verifyBackupCode.isPending || twoFactorCode.length === 0}
               onClick={() => verifyBackupCode.mutate({ code: twoFactorCode })}
             >
-              {verifyBackupCode.isPending ? 'verifying…' : 'use backup code'}
+              {verifyBackupCode.isPending ? t('verifying') : t('useBackupCode')}
             </Button>
           </Stack>
         ) : (
           <>
             <Stack useFlexGap spacing="1rem">
-              <FormControl fullWidth>
-                <FormLabel htmlFor="login-email">email</FormLabel>
+              <FormControl fullWidth error={emailError}>
+                <FormLabel htmlFor="login-email">{t('email')}</FormLabel>
                 <OutlinedInput
                   id="login-email"
                   type="email"
                   value={email}
-                  onChange={(event) => setEmail(event.target.value)}
+                  onChange={(event) => { setEmail(event.target.value); setEmailError(false); }}
+                  aria-describedby={emailError ? "login-email-error" : undefined}
                   autoComplete="email"
                   required
                 />
+                {emailError ? <FormHelperText id="login-email-error">{t('validEmail')}</FormHelperText> : null}
               </FormControl>
-              <FormControl fullWidth>
-                <FormLabel htmlFor="login-password">password</FormLabel>
+              <FormControl fullWidth error={passwordError}>
+                <FormLabel htmlFor="login-password">{t('password')}</FormLabel>
                 <OutlinedInput
                   id="login-password"
                   type="password"
                   value={password}
-                  onChange={(event) => setPassword(event.target.value)}
+                  onChange={(event) => { setPassword(event.target.value); setPasswordError(false); }}
+                  aria-describedby={passwordError ? "login-password-error" : undefined}
                   autoComplete="current-password"
                   required
                 />
+                {passwordError ? <FormHelperText id="login-password-error">{t('passwordRequired')}</FormHelperText> : null}
               </FormControl>
               <Button
                 type="submit"
@@ -171,16 +198,16 @@ export const LoginPage = () => {
                 disabled={signIn.isPending}
                 sx={{ mt: '0.4rem' }}
               >
-                {signIn.isPending ? 'signing in…' : 'sign in'}
+                {signIn.isPending ? t('signingIn') : t('signIn')}
               </Button>
               <Button
                 type="button"
                 variant="outlined"
                 fullWidth
                 disabled={magicLink.isPending || email.length === 0}
-                onClick={() => magicLink.mutate({ email, callbackURL: `${window.location.origin}/app` })}
+                onClick={sendMagicLink}
               >
-                {magicLink.isPending ? 'sending link…' : 'email me a sign-in link'}
+                {magicLink.isPending ? t('sendingLink') : t('sendSignInLink')}
               </Button>
               <Button
                 type="button"
@@ -189,7 +216,7 @@ export const LoginPage = () => {
                 disabled={passkey.isPending}
                 onClick={() => passkey.mutate()}
               >
-                {passkey.isPending ? 'waiting for passkey…' : 'continue with a passkey'}
+                {passkey.isPending ? t('waitingPasskey') : t('continuePasskey')}
               </Button>
               {config.data?.googleEnabled ? (
                 <Button
@@ -199,45 +226,43 @@ export const LoginPage = () => {
                   disabled={google.isPending}
                   onClick={() => google.mutate({ provider: 'google', callbackURL: `${window.location.origin}/app` })}
                 >
-                  continue with Google
+                  {t('continueGoogle')}
                 </Button>
               ) : null}
             </Stack>
             <Eyebrow variant="caption" component="p" sx={{ mt: '0.9rem' }}>
-              <Link href="/forgot-password">forgot password?</Link>
+              <Link href="/forgot-password">{t('forgotPassword')}</Link>
             </Eyebrow>
             {magicLink.isSuccess ? (
               <Alert severity="success" sx={{ mt: '0.6rem' }}>
-                Check your email for a sign-in link. In dev the send is captured by Mailpit — open its inbox to follow the link.
+                {t('signInLinkSent')}
               </Alert>
             ) : null}
           </>
         )}
         {signIn.isError ? (
           <Alert sx={{ mt: '0.6rem' }}>
-            {signIn.error instanceof ApiError ? signIn.error.detail : signIn.error.message}
+            {t(errorMessage(signIn.error, { unauthorized: 'invalidCredentials', validation: 'invalidCredentials' }))}
           </Alert>
         ) : null}
         {passkey.isError ? (
           <Alert sx={{ mt: '0.6rem' }}>
-            {passkey.error instanceof ApiError ? passkey.error.detail : passkey.error.message}
+            {t(errorMessage(passkey.error, { unauthorized: 'failedPasskey', validation: 'failedPasskey' }))}
           </Alert>
         ) : null}
         {verifyTotp.isError ? (
           <Alert sx={{ mt: '0.6rem' }}>
-            {verifyTotp.error instanceof ApiError ? verifyTotp.error.detail : verifyTotp.error.message}
+            {t(errorMessage(verifyTotp.error, { unauthorized: 'invalidCode', validation: 'invalidCode' }))}
           </Alert>
         ) : null}
         {verifyBackupCode.isError ? (
           <Alert sx={{ mt: '0.6rem' }}>
-            {verifyBackupCode.error instanceof ApiError
-              ? verifyBackupCode.error.detail
-              : verifyBackupCode.error.message}
+            {t(errorMessage(verifyBackupCode.error, { unauthorized: 'invalidCode', validation: 'invalidCode' }))}
           </Alert>
         ) : null}
         <Divider sx={{ mt: '1.4rem', mb: '0.9rem' }} />
         <FinePrint variant="caption" component="p" sx={{ mb: '1em' }}>
-          demo account: <DemoValue>demo@taskoid.test</DemoValue> /{' '}
+          {t('demoAccount')} <DemoValue>demo@taskoid.test</DemoValue> /{' '}
           <DemoValue>demo-taskoid-1234</DemoValue>
         </FinePrint>
         <Box sx={{ display: 'flex', justifyContent: 'center', mt: '1.2rem' }}>

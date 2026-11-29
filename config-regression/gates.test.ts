@@ -80,6 +80,10 @@ const fixtures = {
       'export const write = (qc: { setQueryData: (k: unknown, v: unknown) => void }) =>\n' +
       "  qc.setQueryData(['probe'], 1);\n",
   },
+  shellOutsideComposition: {
+    rel: join(webDir, 'shell-import-probe.ts'),
+    content: "import '../AppLayout.js';\n",
+  },
   consoleOutsideBootstrap: {
     rel: join(webDir, 'console-probe.ts'),
     content: "console.log('x');\n",
@@ -174,6 +178,9 @@ afterAll(() => {
 });
 
 describe('ESLint gate still rejects violations', () => {
+  it('keeps the stateful app shell isolated from non-composition web modules', () => {
+    expect(findMessage('shellOutsideComposition', 'boundaries/element-types')).toBeDefined();
+  });
   it('bans `as` type assertions in core (AS_BAN via no-restricted-syntax)', () => {
     const message = findMessage('as', 'no-restricted-syntax');
     expect(message).toBeDefined();

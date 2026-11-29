@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { styled } from '@mui/material/styles';
 
+import { useThemeMode } from '../../theme-mode.js';
 import { tk } from '../../theme/taskoid-theme.js';
 import { toPriority } from '../../theme/taskoid-tokens.js';
 import { TaskCheckbox, type TaskState } from './TaskCheckbox.js';
@@ -15,9 +16,18 @@ const RowRoot = styled('li')(({ theme }) => ({
   minHeight: 44,
   padding: '10px 0 9px',
   borderBottom: `1px solid ${tk(theme).divider}`,
+  '&[data-density="compact"]': { minHeight: 32, padding: '6px 0 5px' },
 }));
 
 const Body = styled('div')({ flex: 1, minWidth: 0 });
+const CompactBody = styled(Body)({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'baseline',
+  columnGap: 10,
+  '& > :first-child': { lineHeight: '20px' },
+});
+const CompactMeta = styled('div')({ minWidth: 0, '& > div': { marginTop: 0, lineHeight: '16px' } });
 
 const TITLE_COLOR = { open: 'primary', completed: 'tertiary', cancelled: 'disabled' } as const;
 
@@ -44,6 +54,7 @@ const Aside = styled('div')(({ theme }) => ({
   alignItems: 'center',
   gap: 2,
   minHeight: 24,
+  '[data-density="compact"] &': { minHeight: 20 },
   marginLeft: 8,
   flex: 'none',
   [theme.breakpoints.down('md')]: { display: 'none' },
@@ -52,6 +63,7 @@ const Aside = styled('div')(({ theme }) => ({
 const Ref = styled('span')(({ theme }) => ({
   ...theme.typography.caption,
   lineHeight: '24px',
+  '[data-density="compact"] &': { lineHeight: '20px' },
   color: tk(theme).text.tertiary,
   fontVariantNumeric: 'tabular-nums',
 }));
@@ -76,24 +88,29 @@ export const TaskRow = ({
   taskRef,
   aside,
   onToggle,
-}: TaskRowProps) => (
-  <RowRoot>
-    <TaskCheckbox
-      title={title}
-      priority={toPriority(priority)}
-      state={state}
-      {...(onToggle === undefined ? {} : { onChange: onToggle })}
-    />
-    <Body>
-      <Title state={state}>{title}</Title>
-      {description ? <Description>{description}</Description> : null}
-      {meta}
-    </Body>
-    {taskRef === undefined && aside === undefined ? null : (
-      <Aside>
-        {taskRef === undefined ? null : <Ref>{taskRef}</Ref>}
-        {aside}
-      </Aside>
-    )}
-  </RowRoot>
-);
+}: TaskRowProps) => {
+  const { density } = useThemeMode();
+  const compact = density === 'compact';
+  const Content = compact ? CompactBody : Body;
+  return (
+    <RowRoot data-density={density}>
+      <TaskCheckbox
+        title={title}
+        priority={toPriority(priority)}
+        state={state}
+        {...(onToggle === undefined ? {} : { onChange: onToggle })}
+      />
+      <Content>
+        <Title state={state}>{title}</Title>
+        {!compact && description ? <Description>{description}</Description> : null}
+        {compact && meta ? <CompactMeta>{meta}</CompactMeta> : meta}
+      </Content>
+      {taskRef === undefined && aside === undefined ? null : (
+        <Aside>
+          {taskRef === undefined ? null : <Ref>{taskRef}</Ref>}
+          {aside}
+        </Aside>
+      )}
+    </RowRoot>
+  );
+};

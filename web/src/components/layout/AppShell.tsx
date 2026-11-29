@@ -1,8 +1,10 @@
+import { useI18n } from '../../i18n/locale.js';
 import { useState, type MouseEvent, type ReactNode } from 'react';
 import { Box, Drawer, GlobalStyles, IconButton, useMediaQuery } from '@mui/material';
 import { styled, useTheme } from '@mui/material/styles';
 import { Menu as MenuIcon } from 'lucide-react';
 
+import { MobileDisplay } from './MobileDisplay.js';
 import { StatusView, type PageState } from './StatusView.js';
 import { tk } from '../../theme/taskoid-theme.js';
 
@@ -12,6 +14,7 @@ const SidebarDrawer = styled(Drawer)(({ theme }) => ({
   '& .MuiDrawer-paper': {
     width: SIDEBAR_WIDTH,
     boxSizing: 'border-box',
+    overflow: 'hidden',
     padding: '0 12px 12px',
     border: 'none',
     borderRadius: 0,
@@ -23,7 +26,7 @@ const SidebarDrawer = styled(Drawer)(({ theme }) => ({
 const MobileBar = styled('div')(({ theme }) => ({
   display: 'flex',
   alignItems: 'center',
-  gap: 2,
+  justifyContent: 'space-between',
   height: 52,
   padding: '0 8px',
   flex: 'none',
@@ -61,6 +64,7 @@ const isLinkClick = (event: MouseEvent) => event.target instanceof Element && ev
 // navigation closes it without the layout reading the router; a link click
 // closes it too, because a link to the current location changes nothing.
 export const AppShell = ({ sidebar, topBar, location, fab, state, children }: AppShellProps) => {
+  const { t } = useI18n();
   const [openAt, setOpenAt] = useState<string | null>(null);
   const isDesktop = useMediaQuery(useTheme().breakpoints.up('md'), { noSsr: true });
 
@@ -86,9 +90,10 @@ export const AppShell = ({ sidebar, topBar, location, fab, state, children }: Ap
       </SidebarDrawer>
       <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
         <MobileBar>
-          <IconButton aria-label="Open sidebar" onClick={() => setOpenAt(location)}>
+          <IconButton aria-label={t('openSidebar')} onClick={() => setOpenAt(location)}>
             <MenuIcon size={18} strokeWidth={1.6} aria-hidden />
           </IconButton>
+          {state === undefined ? <MobileDisplay /> : null}
         </MobileBar>
         <DesktopOnly>{topBar}</DesktopOnly>
         <Box component="main" sx={{ flex: 1, minWidth: 0 }}>

@@ -1,10 +1,24 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@taskoid/client';
 import { unauthorized } from '@taskoid/domain';
 
-import { RootErrorFallback, renderRootErrorFallback } from './RootErrorFallback.js';
+import { LocaleProvider } from './i18n/locale.js';
+import { reportError } from './observability.js';
+import { RootErrorFallback, renderRootErrorFallback, RouteErrorFallback } from './RootErrorFallback.js';
+
+vi.mock('./observability.js', () => ({ activeTraceId: () => undefined, reportError: vi.fn() }));
+
+it('reports router failures and renders the localized fallback without exposing raw errors', () => {
+  const error = new Error('Internal diagnostic');
+  render(<LocaleProvider workspaceLocale="pl"><RouteErrorFallback error={error} reset={vi.fn()} /></LocaleProvider>);
+
+  const alert = screen.getByRole('alert');
+  expect(alert).toHaveTextContent('Coś poszło nie tak');
+  expect(alert).not.toHaveTextContent(error.message);
+  expect(reportError).toHaveBeenCalledWith(error);
+});
 
 describe('renderRootErrorFallback', () => {
   it('maps an ApiError to its taxonomy heading and message', () => {

@@ -1,3 +1,4 @@
+import { useI18n } from '../../i18n/locale.js';
 import { Alert, Link, Paper, Stack, Typography } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
 
@@ -11,33 +12,34 @@ import {
 } from '../../lib/build-info.js';
 
 export const BuildInfoSection = () => {
+  const { t } = useI18n();
   const health = useQuery(actions.health);
   const stale = health.data !== undefined && isStaleBundle(health.data);
 
   return (
     <Paper variant="outlined" sx={{ p: '1.25rem', mt: '1.5rem' }}>
-      <Typography variant="overline">build</Typography>
+      <Typography variant="overline">{t('build')}</Typography>
       <Stack useFlexGap spacing="0.3rem" sx={{ mt: '0.4rem' }}>
-        <Typography variant="body2">browser version: {BUILD_VERSION}</Typography>
-        <Typography variant="body2">browser sha: {BUILD_SHA}</Typography>
+        <Typography variant="body2">{t('browserVersion')} {BUILD_VERSION}</Typography>
+        <Typography variant="body2">{t('browserSha')} {BUILD_SHA}</Typography>
         {health.data === undefined ? null : (
           <>
-            <Typography variant="body2">server version: {health.data.version}</Typography>
-            <Typography variant="body2">server sha: {health.data.sha}</Typography>
+            <Typography variant="body2">{t('serverVersion')} {health.data.version}</Typography>
+            <Typography variant="body2">{t('serverSha')} {health.data.sha}</Typography>
           </>
         )}
         <Stack direction="row" useFlexGap sx={{ columnGap: '1.2rem', mt: '0.5rem' }}>
           <Link href={CHANGELOG_URL} variant="body2">
-            changelog
+            {t('changelog')}
           </Link>
           <Link href={DOCS_URL} variant="body2">
-            docs
+            {t('docs')}
           </Link>
         </Stack>
       </Stack>
       {stale ? (
         <Alert severity="warning" data-testid="stale-bundle-warning" sx={{ mt: '1rem' }}>
-          This tab is running an older build than the server. Reload to use the current build.
+          {t('staleBuild')}
         </Alert>
       ) : null}
     </Paper>

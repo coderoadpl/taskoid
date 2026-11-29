@@ -1,3 +1,4 @@
+import { useI18n } from '../../i18n/locale.js';
 import type { ComponentPropsWithRef, ReactNode } from 'react';
 import { styled } from '@mui/material/styles';
 import { Diamond, Plus } from 'lucide-react';
@@ -9,6 +10,8 @@ const Root = styled('div')({
   display: 'flex',
   flexDirection: 'column',
   flex: 1,
+  height: '100%',
+  minHeight: 0,
 });
 
 const Header = styled('div')({
@@ -22,7 +25,16 @@ const Header = styled('div')({
 
 const Nav = styled('nav')({ display: 'flex', flexDirection: 'column', gap: 1 });
 
+const ScrollableNav = styled(Nav)({
+  flex: '1 1 auto',
+  minHeight: 0,
+  overflowY: 'auto',
+  scrollbarWidth: 'thin',
+  '& > *': { flexShrink: 0 },
+});
+
 const Footer = styled('div')({
+  flex: 'none',
   marginTop: 'auto',
   paddingTop: 12,
   display: 'flex',
@@ -38,18 +50,21 @@ interface SidebarProps {
   footer: ReactNode;
 }
 
-export const Sidebar = ({ header, children, footer }: SidebarProps) => (
-  <Root>
-    <Header>{header}</Header>
-    <Nav aria-label="Main">{children}</Nav>
-    <Footer>
-      <Nav aria-label="Workspace">{footer}</Nav>
-      <Stamp>
-        <BuildStamp />
-      </Stamp>
-    </Footer>
-  </Root>
-);
+export const Sidebar = ({ header, children, footer }: SidebarProps) => {
+  const { t } = useI18n();
+  return (
+    <Root>
+      <Header>{header}</Header>
+      <ScrollableNav aria-label={t('mainNav')}>{children}</ScrollableNav>
+      <Footer>
+        <Nav aria-label={t('workspaceNav')}>{footer}</Nav>
+        <Stamp>
+          <BuildStamp />
+        </Stamp>
+      </Footer>
+    </Root>
+  );
+};
 
 const ItemRoot = styled('a')(({ theme }) => ({
   position: 'relative',
@@ -65,6 +80,7 @@ const ItemRoot = styled('a')(({ theme }) => ({
   whiteSpace: 'nowrap',
   transition: `background-color ${theme.transitions.duration.shortest}ms`,
   '& .taskoid-nav-icon': { display: 'inline-flex', color: tk(theme).text.secondary, flex: 'none' },
+  '& .taskoid-nav-label': { overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 },
   '& .taskoid-nav-count': {
     marginLeft: 'auto',
     ...theme.typography.caption,
@@ -124,7 +140,7 @@ export const SidebarItem = ({
     ) : (
       <span className="taskoid-nav-icon">{icon}</span>
     )}
-    {label}
+    <span className="taskoid-nav-label">{label}</span>
     {count === undefined ? null : <span className="taskoid-nav-count">{count}</span>}
   </ItemRoot>
 );
@@ -135,12 +151,14 @@ export interface EpicsSummary {
 }
 
 /** Renders nothing until the epics resource exists (spec §10): the shell passes `epics` once it has a route and a count. */
-export const EpicsEntry = ({ epics }: { epics?: EpicsSummary | null }) =>
-  epics ? (
+export const EpicsEntry = ({ epics }: { epics?: EpicsSummary | null }) => {
+  const { t } = useI18n();
+  return epics ? (
     <SidebarItem
       href={epics.href}
       icon={<Diamond size={18} strokeWidth={1.6} aria-hidden />}
-      label="Epics"
+      label={t('epics')}
       count={epics.openCount}
     />
   ) : null;
+};

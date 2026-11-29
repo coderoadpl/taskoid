@@ -1,5 +1,7 @@
+import type { Message } from './copy.js';
+
 export interface RefreshToast {
-  readonly message: string;
+  readonly message: Message;
 }
 
 let current: RefreshToast | null = null;
@@ -24,7 +26,7 @@ export const refreshToastStore = {
   snapshot(): RefreshToast | null {
     return current;
   },
-  show(message: string): void {
+  show(message: Message): void {
     current = { message };
     emit();
   },

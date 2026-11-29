@@ -10,7 +10,7 @@ import pg from 'pg';
 import { z } from 'zod';
 import { beforeAll, beforeEach, afterAll, describe, expect, it, vi } from 'vitest';
 import { decodePublicId, encodePublicId } from '@taskoid/domain';
-import { envelopeSchema, taskCreateOutputSchema, tasksListOutputSchema, labelWireSchema, projectWireSchema, statusWireSchema, sectionWireSchema, pageSchema } from '@taskoid/contract';
+import { envelopeSchema, taskCreateOutputSchema, tasksListOutputSchema, labelWireSchema, projectListItemWireSchema, projectWireSchema, statusWireSchema, sectionWireSchema, pageSchema } from '@taskoid/contract';
 import { createProjectCatalog } from '#adapters/db/projects-repository.js';
 import { createWorkspaceRepository } from '#adapters/db/workspace-repository.js';
 import { createTaskRepository } from '#adapters/db/tasks-repository.js';
@@ -128,6 +128,34 @@ describe('US-011 and US-015 persistence', () => {
     expect(read).toMatchObject({ ok: true, data: { task: created } });
     const rows = await pool.query('SELECT description,priority,due,deadline,start,duration_minutes,estimate,blocked,blocked_reason,external_refs FROM tasks WHERE id=$1', [decodePublicId('tsk', created.id)]);
     expect(rows.rows).toEqual([{ description: input.description, priority: input.priority, due: input.due, deadline: input.deadline, start: input.start, duration_minutes: input.durationMinutes, estimate: input.estimate, blocked: input.blocked, blocked_reason: input.blockedReason, external_refs: input.externalRefs }]);
+  });
+  it('aggregates only live open tasks for each project and only when requested', async () => {
+    const open = await task({ title: 'Open in Inbox' });
+    const deleted = await task({ title: 'Deleted from Inbox' });
+    expect((await request('/api/v1/tasks/' + deleted.id, 'DELETE', {})).status).toBe(200);
+    const list = envelopeSchema(pageSchema(statusWireSchema)).parse(await (await request('/api/v1/statuses?projectId=' + open.projectId)).json());
+    if (!list.ok) throw new Error('Expected statuses');
+    for (const category of ['completed', 'cancelled'] as const) {
+      const status = list.data.items.find((candidate) => candidate.category === category);
+      if (!status) throw new Error('Missing terminal status');
+      await task({ title: category, statusId: status.id, allowTerminal: true });
+    }
+    const project = envelopeSchema(projectWireSchema).parse(await (await request('/api/v1/projects', 'POST', { key: 'WEB', name: 'Website' })).json());
+    if (!project.ok) throw new Error('Expected project');
+    const listProjects = async (search = '') => {
+      const result = envelopeSchema(pageSchema(projectListItemWireSchema)).parse(await (await request('/api/v1/projects' + search)).json());
+      if (!result.ok) throw new Error('Expected projects');
+      return result.data;
+    };
+    expect((await listProjects()).items.every((item) => !Object.hasOwn(item, 'openTaskCount'))).toBe(true);
+    const first = await listProjects('?includeOpenTaskCount=true&limit=1');
+    expect(first.items).toHaveLength(1);
+    expect(first.nextCursor).not.toBeNull();
+    const second = await listProjects('?includeOpenTaskCount=true&cursor=' + first.nextCursor);
+    expect([...first.items, ...second.items].map(({ id, openTaskCount }) => [id, openTaskCount])).toEqual(
+      expect.arrayContaining([[open.projectId, 1], [project.data.id, 0]]),
+    );
+    expect(second.items).toHaveLength(1);
   });
   it('project key changes update live refs atomically and preserve the next number', async () => {
     const project = envelopeSchema(projectWireSchema).parse(await (await request('/api/v1/projects', 'POST', { key: 'OLD', name: 'Old' })).json());

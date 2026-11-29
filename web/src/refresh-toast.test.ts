@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@taskoid/client';
 
-import { refreshToastStore } from './refresh-toast.js';
+import { reportError } from './observability.js';
+import { refreshToastStore } from './lib/refresh-toast.js';
+
+vi.mock('./observability.js', () => ({ reportError: vi.fn() }));
 
 const { queryClient } = await import('./query-client.js');
 
@@ -11,6 +14,7 @@ const failingQuery = async (error: Error): Promise<never> => {
 };
 
 afterEach(() => {
+  vi.clearAllMocks();
   queryClient.clear();
   refreshToastStore.dismiss();
 });
@@ -24,8 +28,8 @@ describe('refreshToastStore', () => {
     const listener = vi.fn();
     const unsubscribe = refreshToastStore.subscribe(listener);
 
-    refreshToastStore.show('stale');
-    expect(refreshToastStore.snapshot()).toEqual({ message: 'stale' });
+    refreshToastStore.show('unexpected');
+    expect(refreshToastStore.snapshot()).toEqual({ message: 'unexpected' });
     expect(listener).toHaveBeenCalledTimes(1);
 
     refreshToastStore.dismiss();
@@ -33,7 +37,7 @@ describe('refreshToastStore', () => {
     expect(listener).toHaveBeenCalledTimes(2);
 
     unsubscribe();
-    refreshToastStore.show('again');
+    refreshToastStore.show('conflictError');
     expect(listener).toHaveBeenCalledTimes(2);
   });
 
@@ -89,9 +93,18 @@ describe('queryClient error policy', () => {
       }),
     ).rejects.toThrow('Refresh rejected');
 
-    expect(refreshToastStore.snapshot()).toEqual({ message: 'Refresh rejected' });
+    expect(refreshToastStore.snapshot()).toEqual({ message: 'validationError' });
     expect(listener).toHaveBeenCalledTimes(1);
     unsubscribe();
+  });
+
+  it('reports mutation diagnostics without a background query toast', async () => {
+    const error = new ApiError({ code: 'validation', message: 'Mutation rejected' });
+    const mutation = queryClient.getMutationCache().build(queryClient, { mutationFn: () => failingQuery(error) });
+
+    await expect(mutation.execute(undefined)).rejects.toBe(error);
+    expect(reportError).toHaveBeenCalledExactlyOnceWith(error);
+    expect(refreshToastStore.snapshot()).toBeNull();
   });
 
   it('does not toast an initial-load failure', async () => {

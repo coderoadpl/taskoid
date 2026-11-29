@@ -1,4 +1,5 @@
-import { toProblem } from '@taskoid/contract';
+import { projectListItemToWire, projectToWire, toProblem } from '@taskoid/contract';
+import { projectSchema } from '@taskoid/domain';
 import {
   createMemoryHistory,
   createRootRoute,
@@ -28,7 +29,8 @@ const meAcme = {
 const acme = { tenant: { id: 't1', slug: 'acme', name: 'Acme Inc' }, staffRole: 'owner' };
 const globex = { tenant: { id: 't2', slug: 'globex', name: 'Globex Inc' }, staffRole: 'admin' };
 
-const renderApp = async (initial = '/app') => {
+const renderApp = async (initial = '/app', taskHandler = emptyTasks) => {
+  server.use(taskHandler);
   const rootRoute = createRootRoute({});
   const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: '/login', component: () => <p>login page</p> });
   const layout = createRoute({ getParentRoute: () => rootRoute, path: '/app', component: AppLayout });
@@ -54,6 +56,8 @@ const renderApp = async (initial = '/app') => {
   );
 };
 
+const emptyTasks = http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } }));
+
 const tenantHandlers = (me: unknown = meAcme) => [
   http.get('/api/me', () => HttpResponse.json({ ok: true, data: me })),
   http.get('/api/tenants', () =>
@@ -64,6 +68,41 @@ const tenantHandlers = (me: unknown = meAcme) => [
 afterEach(() => vi.unstubAllGlobals());
 
 describe('AppLayout', () => {
+  it('shows open counts and restores both project and group collapse from browser storage', async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => store.set(key, value) });
+    const rootId = '018f1234-5678-7000-8000-000000000003';
+    const childId = '018f1234-5678-7000-8000-000000000009';
+    const root = projectSchema.parse({
+      tenantId: 't1', id: rootId, parentId: null, key: 'WEB', name: 'Website', color: 'orange',
+      description: '', icon: null, sensitivity: 'normal', estimateScheme: 'count', isInbox: false, version: 1,
+      archivedAt: null, deletedAt: null, createdAt: '2026-11-24T00:00:00.000Z', updatedAt: '2026-11-24T00:00:00.000Z',
+    });
+    const child = { ...root, id: childId, parentId: rootId, key: 'COPY', name: 'Copywriting', color: 'unknown-color' };
+    server.use(...tenantHandlers(), http.get('/api/v1/projects', () => HttpResponse.json({ ok: true, data: {
+      items: [projectListItemToWire({ ...root, openTaskCount: 1 }), projectListItemToWire({ ...child, openTaskCount: 0 })], nextCursor: null,
+    } })));
+
+    const first = await renderApp('/app', emptyTasks);
+    const rootLink = await screen.findByRole('link', { name: /^Website/ });
+    expect(rootLink).toHaveAttribute('href', `/app/tasks?project=${projectToWire(root).id}`);
+    expect(await screen.findByLabelText('Open tasks: 1')).toBeInTheDocument();
+    expect(within(await screen.findByRole('link', { name: /^Copywriting/ })).getByLabelText('Open tasks: 0')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Collapse Website' }));
+    expect(screen.queryByRole('link', { name: /^Copywriting/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Projects' }));
+    expect(screen.queryByRole('link', { name: /^Website/ })).not.toBeInTheDocument();
+    first.unmount();
+
+    await renderApp('/app', emptyTasks);
+    const group = await screen.findByRole('button', { name: 'Projects' });
+    expect(group).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(group);
+    const node = await screen.findByRole('button', { name: 'Expand Website' });
+    expect(node).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(node);
+    expect(await screen.findByRole('link', { name: /^Copywriting/ })).toBeInTheDocument();
+  });
   it('renders the boot splash and no navigation while the session is unresolved', async () => {
     server.use(
       http.get('/api/me', async () => {
@@ -160,7 +199,7 @@ describe('AppLayout', () => {
     expect(within(menu).getByText('demo@taskoid.test')).toBeInTheDocument();
 
     await userEvent.click(within(menu).getByRole('menuitemradio', { name: 'Logbook' }));
-    expect(JSON.parse(storage.get(THEME_STORAGE_KEY) ?? '')).toEqual({ mode: 'logbook', scheme: 'system' });
+    expect(JSON.parse(storage.get(THEME_STORAGE_KEY) ?? '')).toEqual({ mode: 'logbook', scheme: 'system', density: 'comfortable' });
     expect(screen.getByRole('menu')).toBe(menu);
     expect(screen.getByText('ledger content')).toBeInTheDocument();
 
@@ -236,7 +275,7 @@ describe('AppLayout', () => {
 
     await renderApp();
 
-    expect(await screen.findByText('boom')).toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
     expect(screen.queryByLabelText('New tenant name')).not.toBeInTheDocument();
   });
 
@@ -308,7 +347,7 @@ describe('MembersPage states and mutations', () => {
 
     renderWithProviders(<MembersPage />);
 
-    expect(await screen.findByText('Roster unavailable')).toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
   });
 
   it('renders empty and populated rosters', async () => {
@@ -389,7 +428,7 @@ describe('MembersPage states and mutations', () => {
     await userEvent.type(name, 'Still Here');
     await userEvent.click(screen.getByRole('button', { name: 'ensure ↵' }));
 
-    expect(await screen.findByText('Email is rejected')).toBeInTheDocument();
+    expect(await screen.findByText('That request was invalid')).toBeInTheDocument();
     expect(email).toHaveValue('bad@example.com');
     expect(name).toHaveValue('Still Here');
     expect(listCalls).toBe(2);

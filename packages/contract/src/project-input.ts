@@ -7,8 +7,11 @@ import { pageQueryInputSchema } from './pagination.js';
 
 export const projectCreateInputSchema = newProjectSchema.extend({ parentId: projectIdSchema.nullable().default(null) });
 export const projectUpdateInputSchema = projectFieldsSchema.extend({ parentId: projectIdSchema.nullable() }).partial().strict().refine((v) => Object.keys(v).length > 0, 'Supply a field');
-export const projectsListQuerySchema = pageQueryInputSchema.extend({ includeArchived: z.enum(['true', 'false']).optional() }).strict();
-export const projectChildrenQuerySchema = projectsListQuerySchema.extend({ projectId: projectIdSchema });
+const catalogListQuerySchema = pageQueryInputSchema.extend({ includeArchived: z.enum(['true', 'false']).optional() }).strict();
+export const projectsListQuerySchema = catalogListQuerySchema.extend({
+  includeOpenTaskCount: z.enum(['true', 'false']).optional(),
+});
+export const projectChildrenQuerySchema = catalogListQuerySchema.extend({ projectId: projectIdSchema });
 export const statusCreateInputSchema = z.object({ projectId: projectIdSchema, name: catalogNameSchema(40), category: statusCategorySchema, color: colorTokenSchema.default('gray'), isDefault: z.boolean().default(false) }).strict();
 export const statusUpdateInputSchema = z.object({ name: catalogNameSchema(40).optional(), color: colorTokenSchema.optional(), isDefault: z.boolean().optional(), archived: z.boolean().optional(), position: z.object({ before: statusIdSchema.optional(), after: statusIdSchema.optional() }).strict().optional(), before: statusIdSchema.meta({ deprecated: true, description: 'Legacy lower bound; use position.after instead.' }).optional(), after: statusIdSchema.meta({ deprecated: true, description: 'Legacy upper bound; use position.before instead.' }).optional() }).strict().refine((v) => Object.keys(v).length > 0, 'Supply a field');
 export const statusDeleteInputSchema = z.object({ replacementStatusId: statusIdSchema.optional() }).strict();
