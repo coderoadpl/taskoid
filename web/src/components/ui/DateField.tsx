@@ -1,9 +1,9 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { styled } from '@mui/material/styles';
 
 import { tk } from '../../theme/taskoid-theme.js';
 
-const Root = styled('label')(({ theme }) => ({
+export const FieldShell = styled('label')(({ theme }) => ({
   display: 'inline-flex',
   alignItems: 'center',
   gap: 6,
@@ -30,29 +30,54 @@ const Input = styled('input')(({ theme }) => ({
   '&:invalid': { color: tk(theme).text.tertiary },
 }));
 
-interface DateFieldProps {
+const MIN_FULL_YEAR = 1000;
+
+const isFullDate = (value: string) =>
+  /^\d{4}-\d{2}-\d{2}$/u.test(value) && Number(value.slice(0, 4)) >= MIN_FULL_YEAR;
+
+interface DateFieldBase {
   label: string;
   value: string | null;
   min?: string | undefined;
   max?: string | undefined;
   disabled?: boolean;
-  onChange: (value: string | null) => void;
 }
 
-export const DateField = ({ label, value, min, max, disabled = false, onChange }: DateFieldProps) => {
+type DateFieldProps = DateFieldBase & (
+  | { onChange: (value: string | null) => void; onCommit?: never }
+  | { onCommit: (value: string | null) => void; onChange?: never }
+);
+
+export const DateField = ({ label, value, min, max, disabled = false, onChange, onCommit }: DateFieldProps) => {
   const id = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+
+  const commit = () => {
+    if (draft === null || onCommit === undefined) return;
+    setDraft(null);
+    const next = draft === '' ? null : draft;
+    if (next !== value && (next === null || isFullDate(next))) onCommit(next);
+  };
+
   return (
-    <Root htmlFor={id}>
+    <FieldShell htmlFor={id}>
       {label}
       <Input
         id={id}
         type="date"
-        value={value ?? ''}
+        value={draft ?? value ?? ''}
         {...(min === undefined ? {} : { min })}
         {...(max === undefined ? {} : { max })}
         disabled={disabled}
-        onChange={(event) => onChange(event.target.value === '' ? null : event.target.value)}
+        onChange={(event) => {
+          if (onChange === undefined) setDraft(event.target.value);
+          else onChange(event.target.value === '' ? null : event.target.value);
+        }}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') commit();
+        }}
       />
-    </Root>
+    </FieldShell>
   );
 };

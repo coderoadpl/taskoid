@@ -37,10 +37,11 @@ const renderEpic = async (ref = 'E-1') => {
 };
 
 const ok = (data: unknown, init?: ResponseInit) => HttpResponse.json({ ok: true, data }, init);
-const problem = (code: 'conflict' | 'not_found', details?: Record<string, unknown>) =>
+const STATUS = { conflict: 409, not_found: 404, precondition_failed: 412 } as const;
+const problem = (code: keyof typeof STATUS, details?: Record<string, unknown>) =>
   HttpResponse.json(
     toProblem({ code, message: code, ...(details === undefined ? {} : { details }) }, { instance: '/api/test', requestId: 'test-request' }),
-    { status: code === 'conflict' ? 409 : 404, headers: { 'content-type': 'application/problem+json' } },
+    { status: STATUS[code], headers: { 'content-type': 'application/problem+json' } },
   );
 
 const project = projectListItemToWire({
@@ -145,6 +146,134 @@ describe('EpicPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/app/epics'));
     expect(deletedEpicStore.snapshot()).toEqual({ id: epicWire(1).id, name: 'Draft' });
+  });
+
+  it('keeps a description draft through the rename refetch and sends the next write with the learned version', async () => {
+    const patches: unknown[] = [];
+    let version = 1;
+    let name = 'Draft';
+    let releaseRename: () => void = () => undefined;
+    const renameHeld = new Promise<void>((resolve) => {
+      releaseRename = resolve;
+    });
+    server.use(
+      http.get('/api/v1/epics/:id', () => ok(epicWire(1, { name, version }))),
+      http.get('/api/v1/tasks', () => ok({ items: [], nextCursor: null })),
+      http.patch('/api/v1/epics/:id', async ({ request }) => {
+        const body = await request.json();
+        patches.push([request.headers.get('If-Match'), body]);
+        if (patches.length === 1) await renameHeld;
+        if (typeof body === 'object' && body !== null && 'name' in body && typeof body.name === 'string') name = body.name;
+        version += 1;
+        return ok({ epic: epicWire(1, { name, version }), tasks: [] });
+      }),
+    );
+    await renderEpic();
+
+    const nameInput = await screen.findByLabelText('Epic name');
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, 'Renamed{Enter}');
+    expect(nameInput).toHaveValue('Renamed');
+    const description = screen.getByLabelText('Description');
+    await userEvent.type(description, 'Half typed');
+    fireEvent.blur(description);
+    await userEvent.click(description);
+    await userEvent.type(description, ' and more');
+    releaseRename();
+
+    await waitFor(() => expect(patches).toEqual([['"1"', { name: 'Renamed' }], ['"2"', { description: 'Half typed' }]]));
+    await waitFor(() => expect(version).toBe(3));
+    expect(screen.getByLabelText('Description')).toHaveValue('Half typed and more');
+    expect(screen.getByLabelText('Epic name')).toHaveValue('Renamed');
+  });
+
+  it('keeps the precondition-failed alert after the refetch brings the newer version', async () => {
+    let version = 1;
+    server.use(
+      http.get('/api/v1/epics/:id', () => ok(epicWire(1, { name: 'Shared', version }))),
+      http.get('/api/v1/tasks', () => ok({ items: [], nextCursor: null })),
+      http.patch('/api/v1/epics/:id', () => {
+        version = 5;
+        return problem('precondition_failed');
+      }),
+    );
+    await renderEpic();
+
+    await userEvent.click(await screen.findByRole('radio', { name: 'Rose' }));
+    const alert = await screen.findByRole('alert');
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Rose' })).not.toBeChecked());
+    expect(alert).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toBe(alert);
+  });
+
+  it('saves a typed date once on blur, not on every keystroke', async () => {
+    const patches: unknown[] = [];
+    server.use(
+      http.get('/api/v1/epics/:id', () => ok(epicWire(1, { name: 'Dated', version: patches.length + 1, ...(patches.length > 0 ? { targetOn: '2026-12-12' } : {}) }))),
+      http.get('/api/v1/tasks', () => ok({ items: [], nextCursor: null })),
+      http.patch('/api/v1/epics/:id', async ({ request }) => {
+        patches.push([request.headers.get('If-Match'), await request.json()]);
+        return ok({ epic: epicWire(1, { name: 'Dated', version: patches.length + 1, targetOn: '2026-12-12' }), tasks: [] });
+      }),
+    );
+    await renderEpic();
+
+    const target = await screen.findByLabelText('Target');
+    for (const value of ['0002-12-12', '0020-12-12', '0202-12-12', '2026-12-12']) fireEvent.change(target, { target: { value } });
+    expect(patches).toEqual([]);
+    fireEvent.blur(target);
+    await waitFor(() => expect(patches).toEqual([['"1"', { targetOn: '2026-12-12' }]]));
+    expect(target).toHaveValue('2026-12-12');
+
+    fireEvent.change(target, { target: { value: '0002-01-01' } });
+    fireEvent.blur(target);
+    expect(target).toHaveValue('2026-12-12');
+    expect(patches).toHaveLength(1);
+  });
+
+  it('adds a task to the epic in the project the user picks, defaulting to the most common linked project', async () => {
+    const other = projectListItemToWire({
+      id: '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d', tenantId: 't-acme', parentId: null, key: 'OPS', name: 'Operations', description: '', color: 'green', icon: null,
+      sensitivity: 'normal', estimateScheme: 'count', isInbox: false, archivedAt: null, deletedAt: null,
+      createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-01T00:00:00.000Z', version: 1,
+    });
+    const bodies: unknown[] = [];
+    server.use(
+      http.get('/api/v1/epics/:id', () => ok(epicWire(1, { name: 'Launch', state: 'active' }))),
+      http.get('/api/v1/tasks', () => ok({ items: [linked(1, { title: 'Pricing page' })], nextCursor: null })),
+      http.get('/api/v1/projects', () => ok({ items: [other, project], nextCursor: null })),
+      http.post('/api/v1/tasks', async ({ request }) => {
+        bodies.push(await request.json());
+        return ok({ task: linked(2, { title: 'Ops runbook' }) });
+      }),
+    );
+    await renderEpic();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Add task to this epic' }));
+    const select = await screen.findByLabelText('Project');
+    await waitFor(() => expect(select).toHaveValue(project.id));
+    await userEvent.selectOptions(select, 'Operations');
+    await userEvent.type(screen.getByLabelText('New task title'), 'Ops runbook');
+    await userEvent.click(screen.getByRole('button', { name: 'Add task to this epic' }));
+
+    await waitFor(() => expect(bodies).toEqual([{ title: 'Ops runbook', epicId: epicWire(1).id, projectId: other.id }]));
+  });
+
+  it('refreshes the project open-task counts after completing a linked task', async () => {
+    let projectReads = 0;
+    server.use(
+      http.get('/api/v1/epics/:id', () => ok(epicWire(1, { name: 'Launch', state: 'active' }))),
+      http.get('/api/v1/tasks', () => ok({ items: [linked(1, { title: 'Pricing page' })], nextCursor: null })),
+      http.get('/api/v1/projects', () => {
+        projectReads += 1;
+        return ok({ items: [project], nextCursor: null });
+      }),
+      http.post('/api/v1/tasks/:id/complete', () => ok({ task: linked(1, { title: 'Pricing page', statusCategory: 'completed' }) })),
+    );
+    await renderEpic();
+
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Complete Pricing page' }));
+    await waitFor(() => expect(projectReads).toBe(2));
   });
 
   it('tells a missing epic apart from other read errors', async () => {

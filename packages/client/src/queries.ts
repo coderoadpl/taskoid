@@ -275,8 +275,8 @@ export const reopenTaskMutation = (api: ApiClient) =>
     call: ({ taskId }: { taskId: string }) => api.reopenTask(taskId, {}),
   });
 
-/** A task write can move an epic's progress, so it refreshes task lists and every epic read. */
-export const taskWriteInvalidates = (): { queryKey: QueryKey }[] => [{ queryKey: tasksScopes.lists() }, { queryKey: epicsScopes.all() }];
+/** A task write can move an epic's progress and a project's open count, so it refreshes task lists, every epic read and the project counts. */
+export const taskWriteInvalidates = (): { queryKey: QueryKey }[] => [{ queryKey: tasksScopes.lists() }, { queryKey: epicsScopes.all() }, projectCountsInvalidates()];
 
 export const epicsQuery = (api: ApiClient) =>
   defineQuery({

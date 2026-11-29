@@ -118,7 +118,6 @@ export const TasksPage = ({
 
   const refreshAfterTaskWrite = () => {
     for (const filter of actions.taskWriteInvalidates()) void queryClient.invalidateQueries(filter);
-    void queryClient.invalidateQueries(actions.projectCountsInvalidates());
   };
 
   const addTask = useMutation({
