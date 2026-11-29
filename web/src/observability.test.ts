@@ -150,6 +150,26 @@ describe('initWebObservability', () => {
     expect(contexts.trace.data['url.full']).toBe(url);
   });
 
+  it('omits reset credentials from transaction span descriptions and data', async () => {
+    vi.stubEnv('VITE_SENTRY_DSN', 'https://key@example.ingest.sentry.io/1');
+    initWebObservability();
+    const options = h.sentry.init.mock.calls[0]?.[0];
+    const url = 'https://taskoid.test/reset-password?token=synthetic-token#private-fragment';
+    const spans = [
+      { span_id: 'a', trace_id: 't', start_timestamp: 0, op: 'browser.request', description: url, data: { 'url.full': url, 'http.request.header.referer': url } },
+      { span_id: 'b', trace_id: 't', start_timestamp: 0, op: 'http.client', description: `GET ${url}`, data: { 'http.url': url } },
+      { span_id: 'c', trace_id: 't', start_timestamp: 0, op: 'ui.long-task', data: {} },
+    ];
+    const transaction = await options?.beforeSendTransaction?.({ type: 'transaction', spans }, {});
+
+    expect(transaction?.spans).toEqual([
+      { span_id: 'a', trace_id: 't', start_timestamp: 0, op: 'browser.request', description: 'https://taskoid.test/reset-password', data: { 'url.full': 'https://taskoid.test/reset-password' } },
+      { span_id: 'b', trace_id: 't', start_timestamp: 0, op: 'http.client', description: 'GET https://taskoid.test/reset-password', data: { 'http.url': 'https://taskoid.test/reset-password' } },
+      { span_id: 'c', trace_id: 't', start_timestamp: 0, op: 'ui.long-task', data: {} },
+    ]);
+    expect(JSON.stringify(transaction)).not.toContain('synthetic-token');
+  });
+
   it('omits query and fragment data from retained navigation and request breadcrumbs', () => {
     vi.stubEnv('VITE_SENTRY_DSN', 'https://key@example.ingest.sentry.io/1');
     initWebObservability();

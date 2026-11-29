@@ -26,16 +26,32 @@ const sanitizeRequest = <T extends Sentry.Event>(event: T): T => {
   };
 };
 
+const stripUrlTails = (text: string): string => text.replace(/[?#]\S*/g, '');
+
+const sanitizeTraceData = (source: Record<string, unknown>): Record<string, unknown> => {
+  const data: Record<string, unknown> = { ...source };
+  for (const key of ['url.full', 'http.url', 'url']) {
+    const value = data[key];
+    if (typeof value === 'string') data[key] = stripQueryAndFragment(value);
+  }
+  delete data['http.request.header.referer'];
+  return data;
+};
+
+const sanitizeSpan = <S extends { description?: string; data?: Record<string, unknown> }>(span: S): S => ({
+  ...span,
+  ...(span.description === undefined ? {} : { description: stripUrlTails(span.description) }),
+  ...(span.data === undefined ? {} : { data: sanitizeTraceData(span.data) }),
+});
+
 const sanitizeEvent = <T extends Sentry.Event>(event: T): T => {
   const sanitized = sanitizeRequest(event);
   const contexts = sanitized.contexts;
   const traceContext = contexts?.trace;
-  if (!traceContext?.data) return sanitized;
-  const data: Record<string, unknown> = { ...traceContext.data };
-  const url = data['url.full'];
-  if (typeof url === 'string') data['url.full'] = stripQueryAndFragment(url);
-  delete data['http.request.header.referer'];
-  return { ...sanitized, contexts: { ...contexts, trace: { ...traceContext, data } } };
+  const withTrace = traceContext?.data
+    ? { ...sanitized, contexts: { ...contexts, trace: { ...traceContext, data: sanitizeTraceData(traceContext.data) } } }
+    : sanitized;
+  return withTrace.spans ? { ...withTrace, spans: withTrace.spans.map(sanitizeSpan) } : withTrace;
 };
 
 const sanitizeBreadcrumb = (breadcrumb: Sentry.Breadcrumb): Sentry.Breadcrumb => {
