@@ -41,6 +41,7 @@ interface DateFieldBase {
   min?: string | undefined;
   max?: string | undefined;
   disabled?: boolean;
+  onEditStart?: () => void;
 }
 
 type DateFieldProps = DateFieldBase & (
@@ -48,13 +49,14 @@ type DateFieldProps = DateFieldBase & (
   | { onCommit: (value: string | null) => void; onChange?: never }
 );
 
-export const DateField = ({ label, value, min, max, disabled = false, onChange, onCommit }: DateFieldProps) => {
+export const DateField = ({ label, value, min, max, disabled = false, onEditStart, onChange, onCommit }: DateFieldProps) => {
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
 
-  const commit = () => {
+  const commit = (input: HTMLInputElement) => {
     if (draft === null || onCommit === undefined) return;
     setDraft(null);
+    if (input.validity.badInput) return;
     const next = draft === '' ? null : draft;
     if (next !== value && (next === null || isFullDate(next))) onCommit(next);
   };
@@ -70,12 +72,14 @@ export const DateField = ({ label, value, min, max, disabled = false, onChange, 
         {...(max === undefined ? {} : { max })}
         disabled={disabled}
         onChange={(event) => {
-          if (onChange === undefined) setDraft(event.target.value);
-          else onChange(event.target.value === '' ? null : event.target.value);
+          if (onChange === undefined) {
+            if (draft === null) onEditStart?.();
+            setDraft(event.target.value);
+          } else onChange(event.target.value === '' ? null : event.target.value);
         }}
-        onBlur={commit}
+        onBlur={(event) => commit(event.currentTarget)}
         onKeyDown={(event) => {
-          if (event.key === 'Enter') commit();
+          if (event.key === 'Enter') commit(event.currentTarget);
         }}
       />
     </FieldShell>
