@@ -1,0 +1,32 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "add",
+    "--quick",
+    "Wymienić olej #Garaż"
+  ],
+  "exitCode": 2,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#validation",
+    "title": "validation",
+    "status": 400,
+    "detail": "Quick add has unresolved tokens; resolve them or confirm the one-off first",
+    "instance": "/api/v1/tasks/quick",
+    "ok": false,
+    "code": "validation",
+    "requestId": "<request-id>",
+    "retryable": false,
+    "details": {
+      "reason": "quick_add_unresolved",
+      "blockers": [
+        {
+          "code": "unknown_name",
+          "start": 14,
+          "end": 20,
+          "text": "#Garaż"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,93 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "add",
+    "--quick",
+    "Spotkanie co drugi czwartek miesiąca #WEB",
+    "--preview"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "mode": "preview",
+      "preview": {
+        "task": {
+          "title": "Spotkanie co drugi czwartek miesiąca",
+          "projectId": "<prj#2>",
+          "sectionId": null,
+          "labelIds": [],
+          "priority": 4,
+          "due": null,
+          "deadline": null,
+          "start": null,
+          "durationMinutes": null,
+          "assigneeActorId": null
+        },
+        "tokens": [
+          {
+            "kind": "recurrence",
+            "start": 10,
+            "end": 36,
+            "text": "co drugi czwartek miesiąca",
+            "recognized": false,
+            "rule": null
+          },
+          {
+            "kind": "project",
+            "start": 37,
+            "end": 41,
+            "text": "#WEB",
+            "name": "WEB"
+          }
+        ],
+        "resolutions": [
+          {
+            "kind": "project",
+            "start": 37,
+            "end": 41,
+            "text": "#WEB",
+            "status": "resolved",
+            "id": "<prj#2>",
+            "name": "Website",
+            "candidates": []
+          }
+        ],
+        "warnings": [],
+        "blockers": [
+          {
+            "code": "recurrence_not_recognized",
+            "start": 10,
+            "end": 36,
+            "text": "co drugi czwartek miesiąca"
+          }
+        ],
+        "metadata": {
+          "originalText": "Spotkanie co drugi czwartek miesiąca #WEB",
+          "tokens": [
+            {
+              "kind": "recurrence",
+              "start": 10,
+              "end": 36,
+              "text": "co drugi czwartek miesiąca",
+              "recognized": false,
+              "rule": null
+            },
+            {
+              "kind": "project",
+              "start": 37,
+              "end": 41,
+              "text": "#WEB",
+              "name": "WEB"
+            }
+          ],
+          "parserVersion": "1",
+          "locale": "en",
+          "referenceInstant": "<timestamp>",
+          "timezone": "Europe/Warsaw"
+        }
+      }
+    }
+  }
+}

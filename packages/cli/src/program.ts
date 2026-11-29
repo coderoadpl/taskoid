@@ -1,6 +1,6 @@
 import { taskCliUpdate } from './task-input.js';
 import { newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
-import { tasksFilterSchema, trashQuerySchema, taskBulkEnvelopeSchema, epicCreateInputSchema, epicUpdateInputSchema, epicListQuerySchema, epicCloseInputSchema, type EpicWire } from '@taskoid/contract';
+import { tasksFilterSchema, trashQuerySchema, taskBulkEnvelopeSchema, epicCreateInputSchema, epicUpdateInputSchema, epicListQuerySchema, epicCloseInputSchema, quickAddInputSchema, type EpicWire, type QuickAddPreview } from '@taskoid/contract';
 import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInputSchema, projectUpdateInputSchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema } from '@taskoid/contract';
 import { workspaceUpdateSchema } from '@taskoid/domain';
 import { randomUUID } from 'node:crypto';
@@ -883,15 +883,43 @@ for (const verb of ['link', 'unlink'] as const) {
   });
 }
 
-task.command('add <title...>').description('Add a task').option('--parent <tsk_>')
+const quickLines = (value: QuickAddPreview): string => [
+  'title: ' + value.task.title,
+  ...value.tokens.map((token) => {
+    const resolution = value.resolutions.find((entry) => entry.start === token.start && entry.end === token.end);
+    const recurrence = token.kind === 'recurrence' && !token.recognized ? ' (not recognized)' : '';
+    return `  [${token.kind}] ${token.text}${recurrence}${resolution ? ' -> ' + (resolution.id ?? resolution.status) : ''}`;
+  }),
+  ...value.blockers.map((blocker) => `  ! ${blocker.code}: ${blocker.text}`),
+].join('\n');
+
+const quickAdd = async (ctx: CliCtx, text: string, flags: { preview: boolean; acceptOneOff: boolean }) => {
+  const input = parseArgs(quickAddInputSchema, { text, mode: flags.preview ? 'preview' : 'create', acceptOneOff: flags.acceptOneOff }, ctx.output);
+  if (!input) return;
+  emit(await ctx.api.quickAddTask(input, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data)
+    : data.mode === 'preview' ? quickLines(data.preview) : `added: ${data.task.ref} ${data.task.title} (${data.task.id})`);
+};
+
+task.command('add [title...]').description('Add a task; --quick parses PL/EN quick-add text instead of fields').option('--parent <tsk_>')
   .option('--project <KEY|prj_>').option('--status <sts_>').option('--section <sec_>').option('--priority <1-4>')
   .option('--due <YYYY-MM-DD>').option('--label <lbl_>', 'attach a label', (value: string, previous: string[]) => [...previous, value], [])
   .option('--external <source:id>', 'external reference', (value: string, previous: string[]) => [...previous, value], [])
   .option('--epic <epc_|E-n>', 'link the task to an epic')
+  .option('--quick <text>', 'quick-add text: dates, #project, /section, @label, p1-p4, durations, assign:me')
+  .option('--preview', 'with --quick: show the parsed chips and blockers without creating', false)
+  .option('--accept-one-off', 'with --quick: create a recurring phrase as a one-off task', false)
   .action(async (titleWords: string[], options: unknown) => {
     const ctx = cliCtx();
-    const raw = parseArgs(z.object({ parent: z.string().optional(), project: z.string().optional(), status: z.string().optional(), section: z.string().optional(), priority: z.coerce.number().optional(), due: z.string().optional(), label: z.array(z.string()), external: z.array(z.string().regex(/^[^:]+:.+$/)), epic: z.string().optional() }).strict(), options, ctx.output);
+    const raw = parseArgs(z.object({ parent: z.string().optional(), project: z.string().optional(), status: z.string().optional(), section: z.string().optional(), priority: z.coerce.number().optional(), due: z.string().optional(), label: z.array(z.string()), external: z.array(z.string().regex(/^[^:]+:.+$/)), epic: z.string().optional(),
+      quick: z.string().optional(), preview: z.boolean(), acceptOneOff: z.boolean() }).strict(), options, ctx.output);
     if (!raw) return;
+    const { quick, preview: previewOnly, acceptOneOff, label, external, ...fields } = raw;
+    if (quick !== undefined) {
+      if (titleWords.length > 0 || label.length > 0 || external.length > 0 || Object.values(fields).some((value) => value !== undefined)) { emit(err(validation('--quick takes the whole task as text; drop the title words and field options')), ctx.output, () => ''); return; }
+      await quickAdd(ctx, quick, { preview: previewOnly, acceptOneOff });
+      return;
+    }
+    if (previewOnly || acceptOneOff) { emit(err(validation('--preview and --accept-one-off need --quick')), ctx.output, () => ''); return; }
     const scoped = await resolveProject(ctx.api, raw.project);
     if (!scoped.ok) { emit(scoped, ctx.output, () => ''); return; }
     const epic = await resolveEpic(ctx.api, raw.epic);
