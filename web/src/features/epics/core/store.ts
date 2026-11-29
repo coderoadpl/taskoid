@@ -10,7 +10,7 @@ export interface EpicsGateway {
   restoreEpic(input: { readonly id: string }): Promise<GatewayResult>;
 }
 
-export interface DeletedEpic {
+interface DeletedEpic {
   readonly id: string;
   readonly name: string;
   readonly at: number;
