@@ -6,6 +6,7 @@ import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { LocaleProvider } from '../../i18n/locale.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
 import { StaffSettingsPage } from './StaffSettingsPage.js';
@@ -34,7 +35,7 @@ const enabledRevoke = (): HTMLElement => {
   return button;
 };
 
-const renderStaff = async (me: unknown = meOwner) => {
+const renderStaff = async (me: unknown = meOwner, locale: 'en' | 'pl' = 'en') => {
   server.use(http.get('/api/me', () => HttpResponse.json({ ok: true, data: me })));
   const rootRoute = createRootRoute({ component: StaffSettingsPage });
   const router = createRouter({
@@ -42,7 +43,7 @@ const renderStaff = async (me: unknown = meOwner) => {
     history: createMemoryHistory({ initialEntries: ['/app/settings/staff'] }),
   });
   await router.load();
-  return renderWithProviders(<RouterProvider router={router} />);
+  return renderWithProviders(<LocaleProvider workspaceLocale={locale}><RouterProvider router={router} /></LocaleProvider>);
 };
 
 describe('StaffSettingsPage', () => {
@@ -107,6 +108,18 @@ describe('StaffSettingsPage', () => {
 
     await screen.findByText('admin@acme.dev');
     expect(granted).toBe('new@acme.dev');
+  });
+
+  it('rejects an invalid grant email with a Polish message', async () => {
+    server.use(http.get('/api/staff', () => HttpResponse.json({ ok: true, data: roster })));
+    await renderStaff(meOwner, 'pl');
+
+    const email = await screen.findByLabelText('Adres e-mail nowego administratora');
+    expect(email.closest('form')).toHaveAttribute('novalidate');
+    await userEvent.type(email, 'niepoprawny');
+    await userEvent.click(screen.getByRole('button', { name: 'Nadaj ↵' }));
+
+    expect(email).toHaveAccessibleDescription('Wpisz poprawny adres e-mail');
   });
 
   it('surfaces a not-found grant error humanely', async () => {

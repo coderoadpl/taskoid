@@ -32,7 +32,12 @@ const knownAuthErrors: ReadonlyMap<string, Message> = new Map([
   ['Invalid password', 'invalidPassword'],
   ['Invalid email or password', 'invalidCredentials'],
   ['Invalid token', 'invalidToken'],
+  ['Invalid code', 'invalidCode'],
+  ['Invalid backup code', 'invalidCode'],
+  ['Password too short', 'passwordTooShort'],
+  ['Password too long', 'passwordTooLong'],
   ['User already exists', 'emailTaken'],
+  ['User already exists. Use another email.', 'emailTaken'],
 ]);
 
 export const errorMessage = (error: unknown, context?: Partial<Record<ErrorCode, Message>>): Message => {

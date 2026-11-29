@@ -15,12 +15,11 @@ import {
   Stack,
 } from '@mui/material';
 import { useMutation } from '@tanstack/react-query';
-import { z } from 'zod';
 
 import { actions } from '../../api.js';
 import { Eyebrow, FinePrint, Wordmark } from '../../theme.js';
 
-const emailSchema = z.string().trim().pipe(z.email());
+import { formEmailSchema } from '../../lib/form-email.js';
 
 export const ForgotPasswordPage = () => {
   const { t, f } = useI18n();
@@ -31,7 +30,7 @@ export const ForgotPasswordPage = () => {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const parsed = emailSchema.safeParse(email);
+    const parsed = formEmailSchema.safeParse(email);
     if (!parsed.success) {
       setEmailError(true);
       return;

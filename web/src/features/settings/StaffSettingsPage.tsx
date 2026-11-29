@@ -20,6 +20,7 @@ import {
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { formEmailSchema } from '../../lib/form-email.js';
 import { PageColumn } from '../../components/layout/PageColumn.js';
 import { actions } from '../../api.js';
 
@@ -43,6 +44,7 @@ export const StaffSettingsPage = () => {
   const me = useQuery(actions.me);
   const staff = useQuery(actions.staff);
   const [email, setEmail] = useState('');
+  const [emailError, setEmailError] = useState(false);
   const [pending, setPending] = useState<StaffRow | null>(null);
 
   const isOwner = me.data?.tenant?.staffRole === 'owner';
@@ -104,17 +106,21 @@ export const StaffSettingsPage = () => {
       {isOwner ? (
         <Paper
           component="form"
+          noValidate
           onSubmit={(event: FormEvent) => {
             event.preventDefault();
-            if (email.trim()) grant.mutate({ email });
+            grant.reset();
+            const parsed = formEmailSchema.safeParse(email);
+            setEmailError(!parsed.success);
+            if (parsed.success) grant.mutate({ email: parsed.data });
           }}
           sx={{ mt: '1.5rem', display: 'flex', flexWrap: 'wrap', gap: '0.5rem', p: '0.4rem' }}
         >
           <InputBase
             value={email}
-            onChange={(event) => setEmail(event.target.value)}
+            onChange={(event) => { setEmail(event.target.value); setEmailError(false); }}
             placeholder={t('grantPlaceholder')}
-            inputProps={{ 'aria-label': t('grantEmail'), type: 'email' }}
+            inputProps={{ 'aria-label': t('grantEmail'), type: 'email', 'aria-invalid': emailError, 'aria-describedby': emailError ? 'staff-grant-email-error' : undefined }}
             sx={{ flex: '2 1 12rem', '& input': { p: '11px 0.9rem' } }}
           />
           <Button type="submit" variant="contained" disabled={grant.isPending}>
@@ -126,6 +132,7 @@ export const StaffSettingsPage = () => {
           {t('ownerOnly')}
         </Alert>
       )}
+      {emailError ? <Alert id="staff-grant-email-error" sx={{ mt: '0.6rem' }}>{t('validEmail')}</Alert> : null}
       {grant.isError ? <Alert sx={{ mt: '0.6rem' }}>{t(errorMessage(grant.error, { not_found: 'staffMustRegister' }))}</Alert> : null}
       {revoke.isError ? <Alert sx={{ mt: '0.6rem' }}>{t(errorMessage(revoke.error))}</Alert> : null}
 

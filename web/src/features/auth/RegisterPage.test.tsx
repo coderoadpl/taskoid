@@ -57,7 +57,7 @@ describe('RegisterPage', () => {
 
   it('shows a form-level alert when the server rejects a valid submission', async () => {
     server.use(
-      http.post('*', () => HttpResponse.json({ message: 'User already exists' }, { status: 422 })),
+      http.post('*', () => HttpResponse.json({ message: 'User already exists. Use another email.' }, { status: 422 })),
     );
 
     await renderRegisterPage();

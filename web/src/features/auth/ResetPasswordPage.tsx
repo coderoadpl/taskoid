@@ -18,7 +18,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { z } from 'zod';
 
-import { PASSWORD_MIN_LENGTH, passwordSchema } from '@taskoid/domain';
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, passwordSchema } from '@taskoid/domain';
 
 import { actions } from '../../api.js';
 import { Eyebrow, FinePrint, Wordmark } from '../../theme.js';
@@ -136,7 +136,7 @@ export const ResetPasswordPage = () => {
   }
 
   const formError = resetPassword.isError
-    ? t(errorMessage(resetPassword.error, { validation: 'invalidToken' }))
+    ? t(errorMessage(resetPassword.error))
     : null;
 
   return (
@@ -172,7 +172,7 @@ export const ResetPasswordPage = () => {
               autoComplete="new-password"
             />
             {clientErrors.newPassword ? (
-              <FormHelperText>{f.passwordLength(PASSWORD_MIN_LENGTH)}</FormHelperText>
+              <FormHelperText>{newPassword.length > PASSWORD_MAX_LENGTH ? f.passwordMaximum(PASSWORD_MAX_LENGTH) : f.passwordLength(PASSWORD_MIN_LENGTH)}</FormHelperText>
             ) : null}
           </FormControl>
           <FormControl fullWidth error={Boolean(clientErrors.confirmPassword)}>

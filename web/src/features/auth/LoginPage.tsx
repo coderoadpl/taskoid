@@ -7,6 +7,7 @@ import {
   Button,
   Divider,
   FormControl,
+  FormHelperText,
   FormLabel,
   Link,
   OutlinedInput,
@@ -15,15 +16,21 @@ import {
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
+import { z } from 'zod';
 
 import { actions } from '../../api.js';
 import { BuildStamp } from '../../components/ui/BuildStamp.js';
+import { formEmailSchema } from '../../lib/form-email.js';
 import { DemoValue, Eyebrow, FinePrint, Wordmark } from '../../theme.js';
+
+const passwordRequiredSchema = z.string().min(1);
 
 export const LoginPage = () => {
   const { t, f } = useI18n();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [emailError, setEmailError] = useState(false);
+  const [passwordError, setPasswordError] = useState(false);
   const [twoFactorCode, setTwoFactorCode] = useState('');
   const [twoFactorRequired, setTwoFactorRequired] = useState(
     new URLSearchParams(window.location.search).get('twoFactor') === 'required',
@@ -85,7 +92,21 @@ export const LoginPage = () => {
       verifyTotp.mutate({ code: twoFactorCode });
       return;
     }
-    signIn.mutate({ email, password });
+    signIn.reset();
+    const parsedEmail = formEmailSchema.safeParse(email);
+    const parsedPassword = passwordRequiredSchema.safeParse(password);
+    setEmailError(!parsedEmail.success);
+    setPasswordError(!parsedPassword.success);
+    if (parsedEmail.success && parsedPassword.success) {
+      signIn.mutate({ email: parsedEmail.data, password: parsedPassword.data });
+    }
+  };
+
+  const sendMagicLink = () => {
+    magicLink.reset();
+    const parsed = formEmailSchema.safeParse(email);
+    setEmailError(!parsed.success);
+    if (parsed.success) magicLink.mutate({ email: parsed.data, callbackURL: `${window.location.origin}/app` });
   };
 
   return (
@@ -94,6 +115,7 @@ export const LoginPage = () => {
         variant="outlined"
         component="form"
         onSubmit={submit}
+        noValidate
         sx={{
           width: '100%',
           maxWidth: '23rem',
@@ -143,27 +165,31 @@ export const LoginPage = () => {
         ) : (
           <>
             <Stack useFlexGap spacing="1rem">
-              <FormControl fullWidth>
+              <FormControl fullWidth error={emailError}>
                 <FormLabel htmlFor="login-email">{t('email')}</FormLabel>
                 <OutlinedInput
                   id="login-email"
                   type="email"
                   value={email}
-                  onChange={(event) => setEmail(event.target.value)}
+                  onChange={(event) => { setEmail(event.target.value); setEmailError(false); }}
+                  aria-describedby={emailError ? "login-email-error" : undefined}
                   autoComplete="email"
                   required
                 />
+                {emailError ? <FormHelperText id="login-email-error">{t('validEmail')}</FormHelperText> : null}
               </FormControl>
-              <FormControl fullWidth>
+              <FormControl fullWidth error={passwordError}>
                 <FormLabel htmlFor="login-password">{t('password')}</FormLabel>
                 <OutlinedInput
                   id="login-password"
                   type="password"
                   value={password}
-                  onChange={(event) => setPassword(event.target.value)}
+                  onChange={(event) => { setPassword(event.target.value); setPasswordError(false); }}
+                  aria-describedby={passwordError ? "login-password-error" : undefined}
                   autoComplete="current-password"
                   required
                 />
+                {passwordError ? <FormHelperText id="login-password-error">{t('passwordRequired')}</FormHelperText> : null}
               </FormControl>
               <Button
                 type="submit"
@@ -179,7 +205,7 @@ export const LoginPage = () => {
                 variant="outlined"
                 fullWidth
                 disabled={magicLink.isPending || email.length === 0}
-                onClick={() => magicLink.mutate({ email, callbackURL: `${window.location.origin}/app` })}
+                onClick={sendMagicLink}
               >
                 {magicLink.isPending ? t('sendingLink') : t('sendSignInLink')}
               </Button>

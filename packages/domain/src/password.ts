@@ -10,11 +10,12 @@ import { z } from 'zod';
  *
  * It lives in `core/domain` because both edges must agree on it: the web forms
  * parse with `passwordSchema`, and the auth adapter hands the same number to the
- * provider as `minPasswordLength`, so a client-side pass can never be a
- * server-side reject.
+ * provider as `minPasswordLength`.
  */
 export const PASSWORD_MIN_LENGTH = 12;
+export const PASSWORD_MAX_LENGTH = 128;
 
 export const passwordSchema = z
   .string()
-  .min(PASSWORD_MIN_LENGTH, `Use at least ${PASSWORD_MIN_LENGTH} characters`);
+  .min(PASSWORD_MIN_LENGTH, `Use at least ${PASSWORD_MIN_LENGTH} characters`)
+  .max(PASSWORD_MAX_LENGTH);

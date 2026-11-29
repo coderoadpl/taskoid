@@ -6,16 +6,17 @@ import { describe, expect, it } from 'vitest';
 
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
+import { LocaleProvider } from '../../i18n/locale.js';
 import { LoginPage } from './LoginPage.js';
 
-const renderLoginPage = async () => {
+const renderLoginPage = async (locale: 'en' | 'pl' = 'en') => {
   const rootRoute = createRootRoute({ component: LoginPage });
   const router = createRouter({
     routeTree: rootRoute,
     history: createMemoryHistory({ initialEntries: ['/login'] }),
   });
   await router.load();
-  return renderWithProviders(<RouterProvider router={router} />);
+  return renderWithProviders(<LocaleProvider workspaceLocale={locale}><RouterProvider router={router} /></LocaleProvider>);
 };
 
 const fillCredentials = async () => {
@@ -31,6 +32,17 @@ describe('LoginPage', () => {
     expect(screen.getByLabelText('password')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'sign in' })).toBeInTheDocument();
     expect(screen.getByTestId('build-stamp')).toBeInTheDocument();
+  });
+
+  it('validates email and password in the app locale without native validation', async () => {
+    await renderLoginPage('pl');
+    const email = screen.getByLabelText('E-mail');
+    expect(email.closest('form')).toHaveAttribute('novalidate');
+    await userEvent.type(email, 'niepoprawny');
+    await userEvent.click(screen.getByRole('button', { name: 'Zaloguj się' }));
+
+    expect(email).toHaveAccessibleDescription('Wpisz poprawny adres e-mail');
+    expect(screen.getByLabelText('Hasło')).toHaveAccessibleDescription('Wpisz hasło');
   });
 
   it('offers the password-reset route to a member who cannot sign in', async () => {

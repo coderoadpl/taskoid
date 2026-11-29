@@ -17,7 +17,7 @@ import {
 } from '@mui/material';
 import { useMutation } from '@tanstack/react-query';
 
-import { PASSWORD_MIN_LENGTH, passwordSchema } from '@taskoid/domain';
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, passwordSchema } from '@taskoid/domain';
 
 import { actions } from '../../api.js';
 
@@ -76,7 +76,7 @@ export const PasswordSection = () => {
             onChange={(event) => setNewPassword(event.target.value)}
             autoComplete="new-password"
           />
-          {!newPasswordError ? null : <FormHelperText>{f.passwordLength(PASSWORD_MIN_LENGTH)}</FormHelperText>}
+          {!newPasswordError ? null : <FormHelperText>{newPassword.length > PASSWORD_MAX_LENGTH ? f.passwordMaximum(PASSWORD_MAX_LENGTH) : f.passwordLength(PASSWORD_MIN_LENGTH)}</FormHelperText>}
         </FormControl>
         <FormControlLabel
           control={

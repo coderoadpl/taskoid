@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { PASSWORD_MIN_LENGTH, passwordSchema } from './password.js';
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, passwordSchema } from './password.js';
 
 describe('passwordSchema', () => {
   it('pins the floor at twelve characters', () => {
@@ -17,6 +17,11 @@ describe('passwordSchema', () => {
   it('accepts a long all-lowercase passphrase — length is the only rule', () => {
     expect(passwordSchema.safeParse('correct horse battery staple').success).toBe(true);
     expect(passwordSchema.safeParse('a'.repeat(PASSWORD_MIN_LENGTH)).success).toBe(true);
+  });
+
+  it('accepts passwords up to the provider limit', () => {
+    expect(passwordSchema.safeParse('a'.repeat(PASSWORD_MAX_LENGTH)).success).toBe(true);
+    expect(passwordSchema.safeParse('a'.repeat(PASSWORD_MAX_LENGTH + 1)).success).toBe(false);
   });
 
   it('imposes no composition rule on a long secret', () => {

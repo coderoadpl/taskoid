@@ -15,6 +15,7 @@ import {
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { formEmailSchema } from '../../lib/form-email.js';
 import { PageColumn } from '../../components/layout/PageColumn.js';
 import {
   ensureMember,
@@ -33,6 +34,7 @@ export const MembersPage = () => {
   const queryClient = useQueryClient();
   const members = useQuery(membersSelectors.list);
   const [email, setEmail] = useState('');
+  const [emailError, setEmailError] = useState(false);
   const [name, setName] = useState('');
 
   const ensure = useMutation({
@@ -80,17 +82,21 @@ export const MembersPage = () => {
 
       <Paper
         component="form"
+        noValidate
         onSubmit={(event: FormEvent) => {
           event.preventDefault();
-          if (email.trim()) ensure.mutate({ email, ...(name.trim() ? { displayName: name } : {}) });
+          ensure.reset();
+          const parsed = formEmailSchema.safeParse(email);
+          setEmailError(!parsed.success);
+          if (parsed.success) ensure.mutate({ email: parsed.data, ...(name.trim() ? { displayName: name } : {}) });
         }}
         sx={{ mt: '24px', display: 'flex', flexWrap: 'wrap', gap: '0.5rem', p: '0.4rem' }}
       >
         <InputBase
           value={email}
-          onChange={(event) => setEmail(event.target.value)}
+          onChange={(event) => { setEmail(event.target.value); setEmailError(false); }}
           placeholder={t('customerEmail')}
-          inputProps={{ 'aria-label': t('memberEmail'), type: 'email' }}
+          inputProps={{ 'aria-label': t('memberEmail'), type: 'email', 'aria-invalid': emailError, 'aria-describedby': emailError ? 'ensure-member-email-error' : undefined }}
           sx={{ flex: '2 1 12rem', '& input': { p: '11px 0.9rem' } }}
         />
         <InputBase
@@ -104,6 +110,7 @@ export const MembersPage = () => {
           {ensure.isPending ? t('saving') : t('ensureMember')}
         </Button>
       </Paper>
+      {emailError ? <Alert id="ensure-member-email-error" sx={{ mt: '0.6rem' }}>{t('validEmail')}</Alert> : null}
       {ensure.isError ? <Alert sx={{ mt: '0.6rem' }}>{t(errorMessage(ensure.error))}</Alert> : null}
 
       <Box sx={{ mt: '2rem' }}>

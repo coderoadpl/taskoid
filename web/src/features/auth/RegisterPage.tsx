@@ -19,14 +19,15 @@ import { useNavigate } from '@tanstack/react-router';
 import { z } from 'zod';
 
 import { ApiError } from '@taskoid/client';
-import { PASSWORD_MIN_LENGTH, passwordSchema } from '@taskoid/domain';
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, passwordSchema } from '@taskoid/domain';
 
 import { actions } from '../../api.js';
+import { formEmailSchema } from '../../lib/form-email.js';
 import { Eyebrow, Wordmark } from '../../theme.js';
 
 const registerSchema = z.object({
   name: z.string().trim().min(1),
-  email: z.string().trim().pipe(z.email()),
+  email: formEmailSchema,
   password: passwordSchema,
 });
 
@@ -139,7 +140,7 @@ export const RegisterPage = () => {
               onChange={(event) => setPassword(event.target.value)}
               autoComplete="new-password"
             />
-            {fieldErrors.password ? <FormHelperText>{f.passwordLength(PASSWORD_MIN_LENGTH)}</FormHelperText> : null}
+            {fieldErrors.password ? <FormHelperText>{password.length > PASSWORD_MAX_LENGTH ? f.passwordMaximum(PASSWORD_MAX_LENGTH) : f.passwordLength(PASSWORD_MIN_LENGTH)}</FormHelperText> : null}
           </FormControl>
           <Button type="submit" variant="contained" fullWidth disabled={signUp.isPending} sx={{ mt: '0.4rem' }}>
             {signUp.isPending ? t('creating') : t('createAccount')}
