@@ -33,6 +33,7 @@ const ChipView = ({ chip, now, onRemove }: ChipViewProps) => {
   const { t, f, locale } = useI18n();
   const chipProps = (tone: ChipTone, icon: LucideIcon, label: string, priority = 4) =>
     ({ tone, icon, label, priority, ...(onRemove === undefined ? {} : { removeLabel: f.removeToken(label), onRemove }) });
+  const noteProps = (icon: LucideIcon, label: string) => ({ tone: 'warn' as const, icon, label });
   switch (chip.kind) {
     case 'date': {
       if (chip.field === 'deadline') return <PreviewChip {...chipProps('time', Target, describeDeadline(chip.value, now, locale).label)} />;
@@ -42,7 +43,7 @@ const ChipView = ({ chip, now, onRemove }: ChipViewProps) => {
     case 'duration': return <PreviewChip {...chipProps('time', Timer, f.durationChip(chip.minutes))} />;
     case 'recurrence': return chip.recognized
       ? <PreviewChip {...chipProps('time', Repeat, f.repeats(chip.text))} />
-      : <PreviewChip {...chipProps('warn', Repeat, t('repeatNotRecognized'))} />;
+      : <PreviewChip {...noteProps(Repeat, t('repeatNotRecognized'))} />;
     case 'name': {
       const icon = nameIcon[chip.name];
       if (chip.status === 'unknown') return <PreviewChip {...chipProps('warn', icon, f.unknownName(chip.text))} />;
@@ -51,9 +52,9 @@ const ChipView = ({ chip, now, onRemove }: ChipViewProps) => {
       return <PreviewChip {...chipProps('name', icon, label)} />;
     }
     case 'warning': {
-      const label = chip.code === 'duplicate' ? f.duplicateToken(chip.text)
-        : chip.code === 'date_not_recognized' ? f.dateNotRecognized(chip.text) : f.assigneeNotRecognized(chip.text);
-      return <PreviewChip {...chipProps('warn', TriangleAlert, label)} />;
+      if (chip.code === 'duplicate') return <PreviewChip {...chipProps('warn', TriangleAlert, f.duplicateToken(chip.text))} />;
+      const label = chip.code === 'date_not_recognized' ? f.dateNotRecognized(chip.text) : f.assigneeNotRecognized(chip.text);
+      return <PreviewChip {...noteProps(TriangleAlert, label)} />;
     }
   }
 };

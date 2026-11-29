@@ -72,6 +72,19 @@ describe('QuickAddEditor', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Choose project and section' })).toHaveTextContent('Kamper'));
   });
 
+  it('lets a duplicate warning drop its token but keeps an unparsed date as a note without a remove button', async () => {
+    serve();
+    renderWithProviders(<QuickAddEditor onClose={() => undefined} />);
+    await userEvent.type(field(), 'Raport p1 p2');
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Ignored: p2' }));
+    expect(field()).toHaveValue('Raport p1');
+    await userEvent.clear(field());
+    await userEvent.type(field(), 'Raport {{kiedyś} assign:nikt');
+    expect(await screen.findByText('Date not recognized: {kiedyś}')).toBeInTheDocument();
+    expect(screen.getByText('Assignee not recognized: assign:nikt')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Remove (Date|Assignee) not recognized/u })).not.toBeInTheDocument();
+  });
+
   it('drops a token from the text when its chip is removed', async () => {
     serve();
     renderWithProviders(<QuickAddEditor onClose={() => undefined} />);
@@ -88,6 +101,7 @@ describe('QuickAddEditor', () => {
     renderWithProviders(<QuickAddEditor onClose={() => undefined} />);
     await userEvent.type(field(), 'Spotkanie co drugi czwartek miesiąca');
     expect(screen.getByText('Repeat not recognized')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove Repeat not recognized' })).not.toBeInTheDocument();
     expect(screen.getByTestId('quick-add-mirror').querySelector('mark[data-tone="warn"]')).toHaveTextContent('co drugi czwartek miesiąca');
 
     await userEvent.keyboard('{Enter}');
