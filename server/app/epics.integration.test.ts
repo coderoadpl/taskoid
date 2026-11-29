@@ -364,6 +364,33 @@ describe('US-092 epics API', () => {
     expect((await getEpic(epic.id)).state).toBe('cancelled');
   });
 
+  it('answers an Undo and its dryRun under update-only scopes without any task it re-attached', async () => {
+    const [tkd, web] = [await project('TKD'), await project('WEB')];
+    const epic = await createEpic();
+    const a = await task({ title: 'A', projectId: tkd.id, epicId: epic.id });
+    const b = await task({ title: 'B', projectId: web.id, epicId: epic.id });
+    expect((await epicWrite(API_ROUTES.epicCancel, epic.id, { openTasks: 'detach' })).status).toBe(200);
+    const cancelled = (await eventsFor(epic.id)).find((e) => e.action === 'epic.cancelled');
+    const ctx = { identity: identity({ scopes: ['epics:write', 'tasks:update'] }), tenantCreationMode: 'open' as const };
+    const serialize = (value: unknown) => ({ status: 200, headers: {}, body: JSON.stringify({ ok: true, data: value }) });
+    const before = await counts();
+    const preview = await revertAudit(ctx, cancelled?.id ?? '', {}, deps, { ...writeRequest, requestId: 'undo-preview', dryRun: true }, serialize);
+    if (!preview.ok || !('dryRun' in preview.value)) throw new Error(JSON.stringify(preview));
+    expect(preview.value.result).toMatchObject({ entityType: 'epic', tasks: [] });
+    expect(preview.value.changes.every((c) => c.entity === 'epic')).toBe(true);
+    expect(JSON.stringify(preview.value)).not.toMatch(new RegExp(`${a.id}|${b.id}`));
+    expect(await counts()).toEqual(before);
+
+    const undo = await revertAudit(ctx, cancelled?.id ?? '', {}, deps, { ...writeRequest, requestId: 'undo-real' }, serialize);
+    if (!undo.ok || 'dryRun' in undo.value) throw new Error(JSON.stringify(undo));
+    const body = auditRevertOutputSchema.parse(z.object({ data: z.unknown() }).parse(JSON.parse(undo.value.response.body)).data);
+    expect(body.tasks).toEqual([]);
+    expect(undo.value.response.body).not.toMatch(new RegExp(`${a.id}|${b.id}`));
+    expect([await epicOf(a.id), await epicOf(b.id)]).toEqual([epic.id, epic.id]);
+    expect(await json(await restricted({ scopes: ['epics:read', 'epics:write', 'tasks:update'] })(at(API_ROUTES.epicGet, epic.id), 'GET'))).toMatchObject({ ok: true, data: { state: 'planned', progress: { total: 0 } } });
+    expect((await getEpic(epic.id)).progress.total).toBe(2);
+  });
+
   it('refuses to revert a cascade task event alone, pointing at the event that owns it, also inside a bulk and for a moved subtask', async () => {
     const tkd = await project('TKD');
     const epic = await createEpic();
