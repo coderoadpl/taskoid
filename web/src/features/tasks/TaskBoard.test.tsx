@@ -2,7 +2,6 @@ import { statusToWire, taskToWire, toProblem } from '@taskoid/contract';
 import { defaultStatuses, encodePublicId, type Status } from '@taskoid/domain';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 
@@ -58,12 +57,14 @@ const card = (title: string) => {
 };
 
 describe('TaskBoard', () => {
+  const wipBoard = () => serve([
+    task(101, 'Write the spec', 'In progress', 'V1'), task(102, 'Fix the parser', 'In progress', 'V2'), task(103, 'Ship the build', 'In progress', 'V3'),
+    task(104, 'Plan the week', 'Todo', 'V1'), task(105, 'Subtask', 'Todo', 'V2', { parentId: uuid(104) }),
+    task(106, 'Old done', 'Done', 'V1', { completedAt: '2026-01-01T00:00:00.000Z' }), task(107, 'Recent done', 'Done', 'V2', { completedAt: new Date().toISOString() }),
+  ]);
+
   it('lays out the project status set with a WIP header that counts visible / full · limit and turns amber past the limit', async () => {
-    serve([
-      task(101, 'Write the spec', 'In progress', 'V1'), task(102, 'Fix the parser', 'In progress', 'V2'), task(103, 'Ship the build', 'In progress', 'V3'),
-      task(104, 'Plan the week', 'Todo', 'V1'), task(105, 'Subtask', 'Todo', 'V2', { parentId: uuid(104) }),
-      task(106, 'Old done', 'Done', 'V1', { completedAt: '2026-01-01T00:00:00.000Z' }), task(107, 'Recent done', 'Done', 'V2', { completedAt: new Date().toISOString() }),
-    ]);
+    wipBoard();
     renderWithProviders(<TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} />);
 
     const progress = await screen.findByRole('region', { name: 'In progress' });
@@ -73,20 +74,23 @@ describe('TaskBoard', () => {
     expect(within(progress).getByText('Over the WIP limit by 1')).toBeInTheDocument();
     expect(within(column('Todo')).queryByText('Subtask')).not.toBeInTheDocument();
     expect(within(column('Todo')).getByRole('img', { name: 'Sub-tasks: 0 of 1 done' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Expand Done, 1 task' })).toBeInTheDocument();
     expect(screen.getByText('5 of 5 tasks')).toBeInTheDocument();
 
-    await userEvent.type(screen.getByRole('textbox', { name: 'Filter cards' }), 'parser');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Filter cards' }), { target: { value: 'parser' } });
     expect(within(progress).getByTestId('wip-count')).toHaveTextContent('1 / 3 · 2');
     expect(within(progress).getByTestId('wip-count').parentElement).toHaveAttribute('data-over');
     expect(screen.getByText('1 of 5 tasks')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Expand Done, 0 tasks' })).toBeInTheDocument();
-    await userEvent.clear(screen.getByRole('textbox', { name: 'Filter cards' }));
+  });
 
-    await userEvent.click(screen.getByRole('button', { name: 'Expand Done, 1 task' }));
+  it('collapses done to a rail of recent cards that expands and collapses again', async () => {
+    wipBoard();
+    renderWithProviders(<TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand Done, 1 task' }));
     expect(within(column('Done')).getByText('Recent done')).toBeInTheDocument();
     expect(screen.queryByText('Old done')).not.toBeInTheDocument();
-    await userEvent.click(within(column('Done')).getByRole('button', { name: 'Collapse column' }));
+    fireEvent.click(within(column('Done')).getByRole('button', { name: 'Collapse column' }));
     expect(screen.queryByRole('region', { name: 'Done' })).not.toBeInTheDocument();
   });
 
@@ -115,7 +119,7 @@ describe('TaskBoard', () => {
     ]);
     expect(await screen.findByText('Moved “Draft the notes” to Review — over the WIP limit')).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(patches).toHaveLength(2));
     expect(patches[1]).toEqual({ id: encodePublicId('tsk', uuid(201)), ifMatch: '"2"', body: { statusId: encodePublicId('sts', statusNamed('Todo').id), position: {} } });
     await waitFor(() => expect(within(column('Todo')).getByText('Draft the notes')).toBeInTheDocument());
@@ -125,7 +129,7 @@ describe('TaskBoard', () => {
     const patches = serve([task(301, 'Shipped it', 'Done', 'V1', { completedAt: new Date().toISOString() })]);
     renderWithProviders(<TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} />);
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Expand Done, 1 task' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand Done, 1 task' }));
     const item = card('Shipped it');
     act(() => item.focus());
     fireEvent.keyDown(item, { key: ' ' });
@@ -157,7 +161,7 @@ describe('TaskBoard', () => {
     expect(await screen.findByText('A conflicting change happened')).toBeInTheDocument();
     expect(within(column('Todo')).getByText('Stale card')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
   });
 
   it('groups a cross-project board by status category and picks the task project status of the target category', async () => {
@@ -173,6 +177,6 @@ describe('TaskBoard', () => {
     fireEvent.keyDown(card('Cross card'), { key: ' ' });
     await waitFor(() => expect(patches).toHaveLength(1));
     expect(patches[0]?.body).toEqual({ statusId: encodePublicId('sts', statusNamed('In progress').id), position: {} });
-    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
   });
 });
