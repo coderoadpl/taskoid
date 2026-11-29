@@ -651,6 +651,10 @@ US-031 (PR 9).
 | 8 | Overview in the same language | US-029 | panels as sections with headers and rows from §6.3; no hero numbers | eight panels render in order |
 | 9 | Visual baseline matrix | US-031 | baselines for M2 screens × light/dark × PL/EN, rendered by `visual-baselines` once the owner has moved it; `approve-visuals.yml` staged | approved via `/approve-visuals` after the owner moves that workflow |
 
-Epic chips (§6.3, §6.6, §6.7) and the Epics sidebar entry land with the epics
-resource; until then the components accept an optional `epic` prop and render
-nothing without it.
+Epic chips (§6.3, §6.6) and the Epics sidebar entry landed with the epics
+resource (US-092 web, m2-03b): the chip links to the epic page from list rows
+and board cards, and until the task inspector (§6.7, US-027) brings the
+metadata-grid picker, a task's epic is set or cleared from the epic menu in the
+row's hover actions (always visible under 900 px). The tasks page carries a
+List / Board switch whose board groups tasks by status category; the board of
+US-026 replaces it.

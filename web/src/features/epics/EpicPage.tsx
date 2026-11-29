@@ -73,10 +73,11 @@ const TitleRow = styled('div')({
 });
 
 const NameInput = styled(InputBase)(({ theme }) => ({
-  flex: '1 1 240px',
+  flex: '0 1 auto',
   minWidth: 0,
+  maxWidth: '100%',
   ...theme.typography.h1,
-  '& input': { padding: '2px 6px', margin: '0 -6px', borderRadius: 6 },
+  '& input': { padding: '2px 6px', margin: '0 -6px', borderRadius: 6, fieldSizing: 'content', minWidth: 120, maxWidth: '100%' },
   '& input:hover': { backgroundColor: tk(theme).bg.hover },
   '& input:focus': { backgroundColor: 'transparent', boxShadow: `inset 0 0 0 1px ${tk(theme).borderStrong}` },
 }));
@@ -97,7 +98,7 @@ const Grid = styled('dl')(({ theme }) => ({
 
 const Description = styled(InputBase)(({ theme }) => ({
   width: '100%',
-  marginBottom: 28,
+  marginBottom: 20,
   ...theme.typography.body1,
   lineHeight: '22px',
   color: tk(theme).text.secondary,
@@ -291,7 +292,6 @@ const EpicView = ({ epic }: { epic: EpicItem }) => {
       </Grid>
       <Description
         multiline
-        minRows={2}
         value={description}
         placeholder={t('epicDescriptionPlaceholder')}
         inputProps={{ 'aria-label': t('epicDescription') }}

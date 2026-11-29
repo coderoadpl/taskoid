@@ -361,7 +361,7 @@ describe('TasksPage', () => {
       const todo = await screen.findByRole('region', { name: 'To do' });
       expect(within(todo).getByText('Linked task')).toBeInTheDocument();
       expect(within(todo).getByText('Launch')).toBeInTheDocument();
-      expect(screen.getAllByRole('region').map((region) => region.getAttribute('aria-label'))).toEqual(['Backlog', 'To do', 'In progress', 'Done', 'Cancelled']);
+      expect(screen.getAllByRole('region').map((region) => region.getAttribute('aria-label'))).toEqual(['To do', 'In progress', 'Done', 'Cancelled']);
       expect(screen.queryByRole('button', { name: 'Add task' })).not.toBeInTheDocument();
       await userEvent.click(within(todo).getByRole('checkbox', { name: 'Complete Linked task' }));
       await waitFor(() => expect(completed).toEqual([linkedTask().id]));

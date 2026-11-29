@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { z } from 'zod';
 
-import { API_ROUTES, envelopeSchema } from '@taskoid/contract';
+import { API_ROUTES } from '@taskoid/contract';
 
 const signIn = async (page: Page): Promise<void> => {
   await page.goto('/login');
@@ -14,8 +14,8 @@ const signIn = async (page: Page): Promise<void> => {
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const projectKey = () => Array.from({ length: 5 }, () => LETTERS[Math.floor(Math.random() * LETTERS.length)]).join('');
 
-const created = envelopeSchema(z.object({ id: z.string() }));
-const createdTask = envelopeSchema(z.object({ task: z.object({ id: z.string() }) }));
+const created = z.object({ ok: z.literal(true), data: z.object({ id: z.string() }) });
+const createdTask = z.object({ ok: z.literal(true), data: z.object({ task: z.object({ id: z.string() }) }) });
 
 const createProject = async (page: Page, origin: string, name: string): Promise<string> => {
   const response = await page.request.post(API_ROUTES.projectCreate.path, { headers: { origin }, data: { key: projectKey(), name } });

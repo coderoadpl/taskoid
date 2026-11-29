@@ -28,7 +28,8 @@ type TaskItem = z.output<typeof taskListItemSchema>;
 export type EpicSummary = Pick<z.output<typeof epicWireSchema>, 'id' | 'ref' | 'name' | 'color' | 'state'>;
 
 const SECTIONS = ['started', 'unstarted', 'backlog', 'completed', 'cancelled'] as const;
-const COLUMNS = ['backlog', 'unstarted', 'started', 'completed'] as const;
+const BOARD_COLUMNS = ['backlog', 'unstarted', 'started', 'completed', 'cancelled'] as const;
+const OPTIONAL_COLUMNS: ReadonlySet<string> = new Set(['backlog', 'cancelled']);
 
 const stateOf = (task: TaskItem): TaskState =>
   task.statusCategory === 'completed' || task.statusCategory === 'cancelled' ? task.statusCategory : 'open';
@@ -155,7 +156,7 @@ export const TasksPage = ({
   const title = filterEpic?.name ?? name ?? t('tasks');
   const content = view === 'board' ? (
     <BoardColumns>
-      {[...COLUMNS, ...(items.some((task) => task.statusCategory === 'cancelled') ? (['cancelled'] as const) : [])].map((category) => {
+      {BOARD_COLUMNS.filter((category) => !OPTIONAL_COLUMNS.has(category) || items.some((task) => task.statusCategory === category)).map((category) => {
         const column = items.filter((task) => task.statusCategory === category);
         return (
           <BoardColumn key={category} name={t(category)} count={column.length}>
