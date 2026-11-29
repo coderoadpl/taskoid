@@ -1820,6 +1820,54 @@
      "rule": null
     }
    }
+  },
+  {
+   "text": "Ustawić wagę na 1.05 kg jutro",
+   "expect": {
+    "title": "Ustawić wagę na 1.05 kg",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-26"
+    }
+   }
+  },
+  {
+   "text": "Spotkanie na 12.12",
+   "expect": {
+    "title": "Spotkanie",
+    "due": {
+     "kind": "date",
+     "date": "2026-12-12"
+    }
+   }
+  },
+  {
+   "text": "Call every year on 12 December",
+   "locale": "en",
+   "expect": {
+    "title": "Call every year on 12 December",
+    "recurrence": {
+     "recognized": false,
+     "text": "every year on 12 December",
+     "rule": null
+    }
+   }
+  },
+  {
+   "text": "Call every year on 12 December tomorrow",
+   "locale": "en",
+   "expect": {
+    "title": "Call every year on 12 December",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-26"
+    },
+    "recurrence": {
+     "recognized": false,
+     "text": "every year on 12 December",
+     "rule": null
+    }
+   }
   }
  ]
 }

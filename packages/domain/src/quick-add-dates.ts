@@ -6,6 +6,7 @@ export interface TimeOfDay { hour: number; minute: number }
 export interface DateMatch { next: number; date: PlainDate; time: TimeOfDay | null }
 interface DayMatch { next: number; date: PlainDate }
 interface TimeMatch { next: number; time: TimeOfDay }
+type Lead = 'field' | 'preposition' | 'none';
 
 export const foldText = (value: string) => value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/ł/gu, 'l');
 
@@ -74,7 +75,7 @@ const MEASURE_STEMS = ['godzin', 'minut', 'sekund', 'tygodni', 'miesiac', 'miesi
   'szklan', 'lyzk', 'tablet', 'kapsul', 'porcj', 'opakow', 'butel', 'puszk', 'sztuk', 'procent', 'dolar', 'dollar', 'grosz', 'funt', 'pound', 'ounce', 'uncj'];
 const isMeasure = (fold: string) => MEASURES.has(fold) || METRIC_PREFIXED.test(fold) || MEASURE_STEMS.some((stem) => fold.startsWith(stem));
 
-const numericDate = (words: readonly Word[], index: number, run: number, ctx: DateContext, prefixed: boolean): PlainDate | null => {
+const numericDate = (words: readonly Word[], index: number, run: number, ctx: DateContext, lead: Lead): PlainDate | null => {
   const word = wordAt(words, index, run);
   if (!word) return null;
   const iso = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/u.exec(word.fold);
@@ -83,8 +84,8 @@ const numericDate = (words: readonly Word[], index: number, run: number, ctx: Da
   if (!dotted) return null;
   const year = dotted[3] === undefined ? undefined : Number(dotted[3]);
   if (year === undefined) {
-    if (!prefixed && isMeasure(wordAt(words, index + 1, run)?.fold ?? '')) return null;
-    if (!prefixed && (dotted[2] ?? '').length < 2 && matchTime(words, index + 1, run) === null) return null;
+    if (lead !== 'field' && isMeasure(wordAt(words, index + 1, run)?.fold ?? '')) return null;
+    if (lead === 'none' && (dotted[2] ?? '').length < 2 && matchTime(words, index + 1, run) === null) return null;
   }
   return explicitOrUpcoming(ctx, Number(dotted[2]), Number(dotted[1]), year);
 };
@@ -120,7 +121,7 @@ const relativeDate = (words: readonly Word[], index: number, run: number, ctx: D
   return count !== undefined && unit !== undefined ? { next: index + 3, date: shiftDate(ctx.today, unit, count) } : null;
 };
 
-const matchDay = (words: readonly Word[], index: number, run: number, ctx: DateContext, prefixed: boolean): DayMatch | null => {
+const matchDay = (words: readonly Word[], index: number, run: number, ctx: DateContext, lead: Lead): DayMatch | null => {
   const word = wordAt(words, index, run);
   if (!word) return null;
   const fold = word.fold;
@@ -141,9 +142,9 @@ const matchDay = (words: readonly Word[], index: number, run: number, ctx: DateC
     const weekday = weekdayOf(following, true);
     if (weekday !== undefined) return { next: index + 2, date: nearestWeekday(ctx.today, weekday) };
   }
-  const weekday = weekdayOf(fold, prefixed);
+  const weekday = weekdayOf(fold, lead !== 'none');
   if (weekday !== undefined) return { next: index + 1, date: nearestWeekday(ctx.today, weekday) };
-  const numeric = numericDate(words, index, run, ctx, prefixed);
+  const numeric = numericDate(words, index, run, ctx, lead);
   if (numeric) return { next: index + 1, date: numeric };
   return monthNameDate(words, index, run, ctx);
 };
@@ -192,12 +193,12 @@ export const matchTime = (words: readonly Word[], index: number, run: number, af
 };
 
 const matchDayWithPreposition = (words: readonly Word[], index: number, run: number, ctx: DateContext, prefixed: boolean): DayMatch | null => {
-  const lead = wordAt(words, index, run);
-  if (lead && PREPOSITIONS.has(lead.fold)) {
-    const inner = matchDay(words, index + 1, run, ctx, true);
+  const first = wordAt(words, index, run);
+  if (first && PREPOSITIONS.has(first.fold)) {
+    const inner = matchDay(words, index + 1, run, ctx, prefixed ? 'field' : 'preposition');
     if (inner) return inner;
   }
-  return matchDay(words, index, run, ctx, prefixed);
+  return matchDay(words, index, run, ctx, prefixed ? 'field' : 'none');
 };
 
 export const isPreposition = (fold: string | undefined) => fold !== undefined && PREPOSITIONS.has(fold);
