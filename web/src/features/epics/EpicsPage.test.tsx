@@ -5,10 +5,11 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
+import { taskoidLight } from '../../theme/taskoid-tokens.js';
 import { deletedEpicStore } from './deleted-epic.js';
 import { EpicsPage } from './EpicsPage.js';
 
@@ -68,6 +69,28 @@ describe('EpicsPage', () => {
 
     const bar = await screen.findByRole('progressbar', { name: 'Progress: 2 of 3 tasks done' });
     expect(bar.parentElement).toHaveTextContent('5 / 8 pts');
+  });
+
+  it('turns a target date overdue once midnight passes without a refetch', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      vi.setSystemTime(new Date(2026, 10, 15, 23, 59, 30));
+      let reads = 0;
+      server.use(http.get('/api/v1/epics', () => {
+        reads += 1;
+        return page([epicWire(1, { state: 'active', name: 'Due tonight', targetOn: '2026-11-15' })]);
+      }));
+      await renderEpics();
+      const target = await screen.findByText(/^target /);
+      expect(target).not.toHaveStyle({ color: taskoidLight.due.overdue });
+
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+      expect(screen.getByText(/^target /)).toHaveStyle({ color: taskoidLight.due.overdue });
+      expect(reads).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shows the empty state and creates an epic with its color and dates', async () => {

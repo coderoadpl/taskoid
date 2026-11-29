@@ -22,7 +22,7 @@ import { TaskList, TaskRow } from '../../components/ui/TaskRow.js';
 import { LoadingLine } from '../../components/ui/LoadingLine.js';
 import { isOpenEpic } from '../../lib/epic.js';
 import type { TasksView } from './tasks-search.js';
-import { useMinuteClock } from './useMinuteClock.js';
+import { useMinuteClock } from '../../components/ui/useMinuteClock.js';
 
 type TaskItem = z.output<typeof taskListItemSchema>;
 export type EpicSummary = Pick<z.output<typeof epicWireSchema>, 'id' | 'ref' | 'name' | 'color' | 'state'>;

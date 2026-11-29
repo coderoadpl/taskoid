@@ -14,6 +14,7 @@ import { HuePicker } from '../../components/ui/HuePicker.js';
 import { InlineAdd } from '../../components/ui/InlineAdd.js';
 import { LoadingLine } from '../../components/ui/LoadingLine.js';
 import { Section, SectionHeader } from '../../components/ui/SectionHeader.js';
+import { useMinuteClock } from '../../components/ui/useMinuteClock.js';
 import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
 import { localDate } from '../../lib/due.js';
@@ -130,7 +131,7 @@ export const EpicsPage = () => {
   const { t } = useI18n();
   const epics = useQuery(actions.epics);
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
-  const now = new Date(epics.dataUpdatedAt);
+  const now = useMinuteClock(epics.dataUpdatedAt);
   const groups = groupEpics(epics.data?.items ?? []);
   const toggle = (state: string) => {
     const next = new Set(toggled);
