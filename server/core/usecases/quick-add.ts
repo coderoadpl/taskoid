@@ -1,4 +1,5 @@
-import { allowsProject, appError, err, isOneOffBlocker, ok, parseQuickAdd, quickAddMetadata, resolveQuickAdd, validation, validationDetails } from '@taskoid/domain';
+import { z } from 'zod';
+import { allowsProject, appError, decodePublicId, err, forbidden, isOneOffBlocker, ok, parseQuickAdd, quickAddMetadata, resolveQuickAdd, validation, validationDetails } from '@taskoid/domain';
 import { quickAddInputSchema, quickAddPreviewToWire, type QuickAddOutput, type QuickAddPreview } from '@taskoid/contract';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
@@ -8,6 +9,13 @@ import { addTask, type TaskDeps } from './tasks.js';
 
 interface QuickAddDeps extends TaskDeps { workspaces: Pick<WorkspaceRepository, 'find'> }
 type Created = Extract<QuickAddOutput, { mode: 'create' }>;
+const replayedTaskSchema = z.object({ ok: z.literal(true), data: z.object({ task: z.object({ projectId: z.string() }) }) });
+const replayedProjectId = (body: string) => {
+  let json: unknown;
+  try { json = JSON.parse(body); } catch { return null; }
+  const parsed = replayedTaskSchema.safeParse(json);
+  return parsed.success ? decodePublicId('prj', parsed.data.data.task.projectId) : null;
+};
 
 export const quickAddTask = async (ctx: Ctx, input: unknown, deps: QuickAddDeps, request: WriteRequest, serialize: (data: Created) => StoredResponse) => {
   const scope = authorizeTenant(ctx, 'task:write');
@@ -21,7 +29,11 @@ export const quickAddTask = async (ctx: Ctx, input: unknown, deps: QuickAddDeps,
   if (body.mode === 'create') {
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
-    if (replay.value) return ok(replay.value);
+    if (replay.value) {
+      const projectId = replayedProjectId(replay.value.response.body);
+      if (projectId !== null && !allowsProject(ctx.identity.projectAccess, projectId)) return err(forbidden('The replayed task is in a project this token can no longer reach'));
+      return ok(replay.value);
+    }
   }
   const workspace = await deps.workspaces.find(scope.value);
   const parse = parseQuickAdd(body.text, {

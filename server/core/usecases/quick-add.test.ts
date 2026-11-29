@@ -77,6 +77,16 @@ describe('quick add use-case', () => {
       expect(await quick({ text, timezone, locale: 'en', referenceInstant: '9999-12-31T12:00:00Z' })).toMatchObject({ ok: true, value: { preview: { preview: { task: { due: null }, warnings: [{ code: 'date_not_recognized' }] } } } });
     }
   });
+  it('refuses to replay a create whose project the principal can no longer reach', async () => {
+    const { f, deps, kamper } = await setup();
+    const keyed = { ...writeRequest, idempotencyKey: 'quick-scope' };
+    const body = { text: 'Raz #Kamper', mode: 'create', referenceInstant: REFERENCE };
+    expect(await quickAddTask(f.ctx, body, deps, keyed, serializeTestWrite)).toMatchObject({ ok: true, value: { replayed: false } });
+    const narrowed = (projectIds: string[]) => ({ ...f.ctx, identity: { ...f.ctx.identity, projectAccess: { mode: 'listed' as const, projectIds } } });
+    expect(await quickAddTask(narrowed([]), body, deps, keyed, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(await quickAddTask(narrowed([kamper?.id ?? '']), body, deps, keyed, serializeTestWrite)).toMatchObject({ ok: true, value: { replayed: true } });
+    expect(f.state.tasks).toHaveLength(1);
+  });
   it('requires the tasks:create token scope in both modes and on POST /tasks', async () => {
     const { f, deps } = await setup();
     const reader = { ...f.ctx, identity: { ...f.ctx.identity, scopes: ['tasks:read'] } };
