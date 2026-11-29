@@ -29,8 +29,11 @@ const kamperProject = async (page: Page): Promise<string> => {
   return z.object({ data: z.object({ id: z.string() }) }).parse(await response.json()).data.id;
 };
 
-const quickAnswer = (mode: 'preview' | 'create') => (response: Response) =>
-  response.url().endsWith(API_ROUTES.tasksQuick.path) && z.object({ mode: z.literal(mode) }).loose().safeParse(response.request().postDataJSON()).success;
+const quickAnswer = (mode: 'preview' | 'create', text: string) => (response: Response) =>
+  response.url().endsWith(API_ROUTES.tasksQuick.path)
+  && z.object({ mode: z.literal(mode), text: z.literal(text) }).loose().safeParse(response.request().postDataJSON()).success;
+
+const US_025 = 'Kupić uszczelkę jutro o 10 #Kamper p2';
 
 const openQuickAdd = async (page: Page) => {
   await page.goto('/app/inbox');
@@ -45,8 +48,8 @@ test('US-025: "Kupić uszczelkę jutro o 10 #Kamper p2" previews due tomorrow 10
   const kamperId = await kamperProject(page);
   const field = await openQuickAdd(page);
 
-  const previewed = page.waitForResponse(quickAnswer('preview'));
-  await field.pressSequentially('Kupić uszczelkę jutro o 10 #Kamper p2');
+  const previewed = page.waitForResponse(quickAnswer('preview', US_025));
+  await field.pressSequentially(US_025);
   const mirror = page.getByTestId('quick-add-mirror');
   await expect(mirror.locator('mark[data-tone="time"]')).toHaveText('jutro o 10');
   await expect(mirror.locator('mark[data-tone="name"]')).toHaveText('#Kamper');
@@ -66,7 +69,7 @@ test('US-025: "Kupić uszczelkę jutro o 10 #Kamper p2" previews due tomorrow 10
   });
   expect(preview.blockers).toEqual([]);
 
-  const created = page.waitForResponse(quickAnswer('create'));
+  const created = page.waitForResponse(quickAnswer('create', US_025));
   await field.press('Enter');
   const body = z.object({ data: z.object({ task: z.unknown() }) }).parse(await (await created).json());
   expect(body.data.task).toMatchObject({ title: 'Kupić uszczelkę', projectId: kamperId, priority: 2, due: { at: '2026-11-30T09:00:00.000Z' } });
