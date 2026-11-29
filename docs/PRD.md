@@ -1523,6 +1523,8 @@ Contract: §6.19 (domain, storage, audit, blocked semantics), §8.2 relation row
 - [ ] CLI: goldens cover `task link <ref> --blocks|--blocked-by|--relates-to|--duplicate-of <ref>` and `task unlink`, including exit codes 0, 2 (self-relation), 5 (other task in another workspace) and 6 (`relation_cycle`).
 - [ ] Web: a task with an open blocker shows the "Blocked by <ref>" marker on its list row and board card and appears in the Overview "Stalled and blocked" panel, a manually blocked task keeps its lock and reason, and task detail lists and edits relations (Playwright).
 
+Delivery split: US-093 exposes `openBlockerCount` in the task read model. US-029 delivers the Overview panel and uses `blocked = true OR openBlockerCount > 0` to identify blocked tasks. Revert phrase: “cofnij przypisanie panelu blokad do US-029”.
+
 **US-025 List view and quick add.** FR-33, FR-43.
 - [ ] "Kupić uszczelkę jutro o 10 #Kamper p2" previews due tomorrow 10:00 Europe/Warsaw, project, p2.
 - [ ] Unrecognized recurrence shows a "not recognized" chip.

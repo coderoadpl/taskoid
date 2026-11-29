@@ -258,7 +258,10 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
 Two more levels run outside `check` (browser + Postgres) —
 <!--count:integration-tests-->210<!--/count--> integration tests against a real
 Postgres and <!--count:e2e-tests-->21<!--/count--> Playwright tests across
-<!--count:e2e-specs-->10<!--/count--> spec files:
+<!--count:e2e-specs-->10<!--/count--> spec files. `task-relations.spec.ts`
+links a blocker from a task row, checks the blocker marker on the list and
+board, and verifies that unlinking clears relation-only blocking without
+removing an independent manual lock.
 
 ```bash
 pnpm run test:integration   # repositories, against a real Postgres
