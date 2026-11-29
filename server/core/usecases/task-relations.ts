@@ -138,7 +138,7 @@ export const taskRelationRevertSelection = (event: AuditEvent, id: string) => {
 };
 
 export const planTaskRelationRevert = (ctx: Ctx, event: AuditEvent, id: string, snapshot: CatalogSnapshot,
-  record: Pick<TaskRelation, 'id' | 'createdAt' | 'createdByActorId'>) => {
+  record: Pick<TaskRelation, 'createdAt' | 'createdByActorId'>) => {
   const current = snapshot.relations.find((edge) => edge.id === id);
   if (event.action === 'task_relation.create' && current) {
     const { from, to } = endpoints(snapshot, current);
@@ -147,11 +147,11 @@ export const planTaskRelationRevert = (ctx: Ctx, event: AuditEvent, id: string, 
     return allowed.ok ? ok({ rows: [relationRow(current, 'delete')], before: [relationRow(current)], jobs: [] }) : allowed;
   }
   const edge = event.action === 'task_relation.delete' ? deletedEdge(event) : null;
-  if (!edge || edge.workspaceId !== snapshot.workspaceId || snapshot.relations.some((row) => sameTaskRelation(row, edge))) return stale();
+  if (current || !edge || edge.id !== id || edge.workspaceId !== snapshot.workspaceId || snapshot.relations.some((row) => sameTaskRelation(row, edge))) return stale();
   const { from, to } = endpoints(snapshot, edge);
   if (!from || !to || from.deletedAt !== null || to.deletedAt !== null || !canRead(ctx, from) || !canRead(ctx, to)) return stale();
   const allowed = canEdit(ctx, from);
   if (!allowed.ok) return allowed;
   const graph = validateRelationGraph(edge, snapshot.relations);
-  return graph.ok ? ok({ rows: [relationRow({ ...edge, ...record })], before: [], jobs: [] }) : graph;
+  return graph.ok ? ok({ rows: [relationRow({ ...edge, createdAt: record.createdAt, createdByActorId: record.createdByActorId })], before: [], jobs: [] }) : graph;
 };

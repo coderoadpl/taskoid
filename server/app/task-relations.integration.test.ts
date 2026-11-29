@@ -150,8 +150,26 @@ describe('US-093 task relations API', () => {
     expect((await request(taskPath(b.id) + '/restore', 'POST', {})).status).toBe(200);
     const restored = await success(await revert(deletion), envelopeSchema(auditRevertOutputSchema));
     expect(restored).toMatchObject({ revertedEventId: deletion, entityType: 'task_relation', entity: { fromTaskId: a.id, toTaskId: b.id } });
-    expect(restored.entity.id).not.toBe(ab.id);
+    expect(restored.entity.id).toBe(ab.id);
     expect(await (await revert(deletion)).json()).toMatchObject({ details: { reason: 'stale_revert' } });
+  });
+
+  it('preserves the edge and audit identity so a restored deletion can be followed by undoing the original creation', async () => {
+    const a = await create('A');
+    const b = await create('B');
+    const edge = await link(a.id, b.id, 'relates_to');
+    const creation = await event(edge.id, 'create');
+    expect((await unlink(a.id, edge.id)).status).toBe(200);
+    const deletion = await event(edge.id, 'delete');
+    expect(await success(await revert(deletion), envelopeSchema(auditRevertOutputSchema))).toMatchObject({ entity: { id: edge.id } });
+    expect(await list(a.id)).toContainEqual(expect.objectContaining({ id: edge.id }));
+    const restored = await event(edge.id, 'revert');
+    expect(await (await revert(restored)).json()).toMatchObject({ code: 'conflict', details: { reason: 'revert_unsupported' } });
+    expect(await success(await revert(creation), envelopeSchema(auditRevertOutputSchema))).toMatchObject({ entity: { id: edge.id } });
+    expect(await list(a.id)).toEqual([]);
+    expect((await audit()).map(({ action, entityId }) => [action, entityId])).toEqual(
+      ['create', 'delete', 'revert', 'revert'].map((action) => ['task_relation.' + action, edge.id]),
+    );
   });
 
   it('hides a trashed task’s edges, includes them in cycle checks until purge, and restores the original edge', async () => {

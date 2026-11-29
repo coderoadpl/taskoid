@@ -274,12 +274,13 @@ export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, dep
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
+    if (event.action === 'task_relation.revert') return unsupported('A task relation revert event cannot itself be reverted');
     const at = deps.clock.nowIso();
     if (Date.parse(event.at) < Date.parse(at) - REVERT_WINDOW_DAYS * 86_400_000) return stale('The event is older than seven days');
     const latestEventId = kind.data === 'status' || kind.data === 'section' ? await deps.audit.latestFor(scope.value, event.entityId) : null;
     const revert: RevertInput = { ctx, event, entityId, snapshot, at, actorId: actor.value.id, deletionId: deps.ids.nextId(), human: actor.value.kind === 'human' && request.sessionId !== null, latestEventId };
     const epicPlan = kind.data === 'epic' ? planEpicRevert(ctx, event, entityId, snapshot, { at, nextId: () => deps.ids.nextId() }) : null;
-    const planned = kind.data === 'task_relation' ? planTaskRelationRevert(ctx, event, entityId, snapshot, { id: deps.ids.nextId(), createdByActorId: actor.value.id, createdAt: at }) : epicPlan ? fromEpicPlan(epicPlan) : kind.data === 'task' ? revertTask(revert) : kind.data === 'project' ? revertProject(revert) : kind.data === 'label' ? revertLabel(revert)
+    const planned = kind.data === 'task_relation' ? planTaskRelationRevert(ctx, event, entityId, snapshot, { createdByActorId: actor.value.id, createdAt: at }) : epicPlan ? fromEpicPlan(epicPlan) : kind.data === 'task' ? revertTask(revert) : kind.data === 'project' ? revertProject(revert) : kind.data === 'label' ? revertLabel(revert)
       : kind.data === 'epic' ? err(validation('Unexpected epic revert')) : revertChild(kind.data, revert);
     if (!planned.ok) return planned;
     const changed = epicPlan?.ok ? epicPlan.value.changed : [];
