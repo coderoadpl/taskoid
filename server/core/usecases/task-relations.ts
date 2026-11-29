@@ -47,7 +47,7 @@ export const summarizeBlockers = (relations: readonly (Parameters<typeof isOpenB
   return { openBlockerCount: open.length, openBlockerRef: open[0]?.task.ref ?? null };
 };
 
-export const taskBlockers = async (ctx: Ctx, tenantId: string, taskIds: readonly string[], tasks: TaskRepository) => {
+export const taskBlockers = async (tenantId: string, ctx: Ctx, taskIds: readonly string[], tasks: TaskRepository) => {
   const byTask = new Map<string, ReturnType<typeof summarizeBlockers>>();
   for (const { taskId, other } of await tasks.relations(tenantId, taskIds, true)) {
     if (!canRead(ctx, other) || !isOpenBlocker({ kind: 'blocked_by', task: other })) continue;
@@ -134,7 +134,7 @@ export const writeTaskRelation = async (ctx: Ctx, idOrRef: string, relationId: s
 const deletedEdge = (event: AuditEvent) => taskRelationFromWire(Object.fromEntries(event.changes.map((change) => [change.field, change.before])));
 export const taskRelationRevertSelection = (event: AuditEvent, id: string) => {
   const deleted = event.action === 'task_relation.delete' ? deletedEdge(event) : null;
-  return { relationWrite: { relationId: id, keys: deleted ? [{ id: deleted.fromTaskId }, { id: deleted.toTaskId }] : [], checkGraph: deleted?.kind === 'blocks' } };
+  return { relationWrite: { relationId: id, keys: deleted ? [{ id: deleted.fromTaskId }, { id: deleted.toTaskId }] : [], checkGraph: deleted?.kind === 'blocks', includeTrashed: event.action === 'task_relation.create' } };
 };
 
 export const planTaskRelationRevert = (ctx: Ctx, event: AuditEvent, id: string, snapshot: CatalogSnapshot,

@@ -53,7 +53,7 @@ export type CatalogSnapshot = z.infer<typeof catalogSnapshotSchema>;
 type CatalogChild = Extract<CatalogRow, { kind: 'status' | 'section' }>;
 interface CatalogChildPage { after: { rank: string; id: string } | null; limit: number; includeArchived: boolean }
 interface CatalogSelection {
-  relationWrite?: { keys: readonly ({ id: string } | { ref: string })[]; relationId?: string; checkGraph?: boolean };
+  relationWrite?: { keys: readonly ({ id: string } | { ref: string })[]; relationId?: string; checkGraph?: boolean; includeTrashed?: boolean };
   taskWrite?: { descendants?: boolean; tree?: boolean; idOrRef: string; externalRefs: { source: string; id: string }[] };
   taskTree?: boolean;
   reservedTaskKeys?: boolean;

@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 export const PUBLIC_ID_PREFIXES = [
   'wsp', 'prj', 'sts', 'sec', 'tsk', 'lbl', 'fld', 'cmt', 'att', 'act', 'wl', 'rem',
-  'rec', 'tpl', 'viw', 'spr', 'epc', 'opt', 'pln', 'tok', 'aud', 'whk', 'usr', 'ins', 'grt', 'rel',
+  'rec', 'tpl', 'viw', 'spr', 'epc', 'rel', 'opt', 'pln', 'tok', 'aud', 'whk', 'usr', 'ins', 'grt',
 ] as const;
 
 export type PublicIdPrefix = (typeof PUBLIC_ID_PREFIXES)[number];

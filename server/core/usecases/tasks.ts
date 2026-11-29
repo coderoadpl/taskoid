@@ -28,7 +28,7 @@ export const listTasks = async (ctx: Ctx, input: unknown, deps: TaskDeps) => {
     statusId: query.data.statusId ? decodePublicId('sts', query.data.statusId) ?? undefined : undefined,
     labelId: query.data.labelId ? decodePublicId('lbl', query.data.labelId) ?? undefined : undefined,
   });
-  const blockers = await taskBlockers(ctx, scope.value, result.items.map((task) => task.id), deps.tasks);
+  const blockers = await taskBlockers(scope.value, ctx, result.items.map((task) => task.id), deps.tasks);
   return ok({ items: result.items.map((task) => ({ ...taskListItem(task), ...(blockers.get(task.id) ?? { openBlockerCount: 0, openBlockerRef: null }) })), nextCursor: result.next === null ? null : encodeCursor(result.next) });
 };
 export const getTask = async (ctx: Ctx, idOrRef: string, deps: TaskDeps) => {

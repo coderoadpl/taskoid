@@ -1588,9 +1588,9 @@ describe('task fields and label commands', () => {
     expect(process.exitCode).toBe(2);
   });
   it('shows task labels from the single-read response and handles read failures', async () => {
-    h.api.getTask.mockResolvedValue(ok({ task: { ref: 'INB-1', title: 'Task', description: 'Description', due: null }, labels: [{ name: 'Renamed' }] }));
+    h.api.getTask.mockResolvedValue(ok({ task: { ref: 'INB-1', title: 'Task', description: 'Description', due: null }, labels: [{ name: 'Renamed' }], relations: [{ kind: 'blocked_by', direction: 'incoming', task: { ref: 'INB-2', title: 'Blocker' } }] }));
     await run('task', 'show', 'inb-1');
-    expect(logSpy).toHaveBeenCalledWith('INB-1 Task\nDescription\nlabels: Renamed\ndue: null');
+    expect(logSpy).toHaveBeenCalledWith('INB-1 Task\nDescription\nlabels: Renamed\ndue: null\nblocked_by (incoming): INB-2 Blocker');
     h.api.getTask.mockResolvedValue(err(appError('not_found', 'Missing')));
     await run('task', 'show', 'INB-9', '--json');
     expect(process.exitCode).toBe(5);

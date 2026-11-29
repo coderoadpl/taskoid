@@ -8,6 +8,7 @@ import {
   pgTable,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -30,6 +31,7 @@ export const tenants = pgTable(
     createdAt: text('created_at').notNull(),
   },
   (table) => [uniqueIndex('tenants_slug_uidx').on(table.slug),
+    unique('tenants_id_public_id_key').on(table.id, table.publicId),
     check('tenants_week_start_check', sql`${table.weekStart} BETWEEN 1 AND 7`),
     check('tenants_locale_check', sql`${table.locale} IN ('pl','en')`),
   ],

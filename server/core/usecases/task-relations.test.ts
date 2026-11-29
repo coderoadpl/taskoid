@@ -93,6 +93,6 @@ describe('relation use cases', () => {
     if (!result.ok) return;
     const summary = summarizeBlockers(result.value.relations);
     expect(summary).toEqual({ openBlockerCount: 2, openBlockerRef: f.a.ref });
-    expect((await taskBlockers(ctx, 'tenant', [f.b.id], f.deps.tasks)).get(f.b.id)).toEqual(summary);
+    expect((await taskBlockers('tenant', ctx, [f.b.id], f.deps.tasks)).get(f.b.id)).toEqual(summary);
   });
 });
