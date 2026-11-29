@@ -12,13 +12,14 @@ const signIn = async (page: Page): Promise<void> => {
 };
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-const projectKey = () => Array.from({ length: 5 }, () => LETTERS[Math.floor(Math.random() * LETTERS.length)]).join('');
+const projectKey = (stamp: number, suffix: 'W' | 'S') =>
+  Array.from({ length: 5 }, (_, place) => LETTERS[Math.floor(stamp / LETTERS.length ** place) % LETTERS.length]).join('') + suffix;
 
 const created = z.object({ ok: z.literal(true), data: z.object({ id: z.string() }) });
 const createdTask = z.object({ ok: z.literal(true), data: z.object({ task: z.object({ id: z.string() }) }) });
 
-const createProject = async (page: Page, origin: string, name: string): Promise<string> => {
-  const response = await page.request.post(API_ROUTES.projectCreate.path, { headers: { origin }, data: { key: projectKey(), name } });
+const createProject = async (page: Page, origin: string, key: string, name: string): Promise<string> => {
+  const response = await page.request.post(API_ROUTES.projectCreate.path, { headers: { origin }, data: { key, name } });
   expect(response.status(), await response.text()).toBe(200);
   return created.parse(await response.json()).data.id;
 };
@@ -46,8 +47,8 @@ test('epics: create on the Epics page, link tasks from two projects, complete on
   const second = `Billing API ${stamp}`;
 
   await signIn(page);
-  const web = await createProject(page, origin, `Web ${stamp}`);
-  const server = await createProject(page, origin, `Server ${stamp}`);
+  const web = await createProject(page, origin, projectKey(stamp, 'W'), `Web ${stamp}`);
+  const server = await createProject(page, origin, projectKey(stamp, 'S'), `Server ${stamp}`);
   await createTask(page, origin, web, first);
   await createTask(page, origin, server, second);
 
