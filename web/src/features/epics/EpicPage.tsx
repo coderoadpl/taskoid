@@ -127,20 +127,21 @@ const useTaskWrites = () => {
   };
 };
 
-const useEpicWrites = (epicRef: string, epic: EpicItem) => {
+const useEpicWrites = (epic: EpicItem) => {
   const queryClient = useQueryClient();
-  const detailKey = actions.epic(epicRef).queryKey;
   const version = useRef(epic.version);
   const tail = useRef<Promise<unknown>>(Promise.resolve());
   const queued = useRef(0);
+  const [overlay, setOverlay] = useState<EpicFields>({});
 
   useEffect(() => {
     version.current = Math.max(version.current, epic.version);
   }, [epic.version]);
 
-  const refresh = () => {
-    for (const filter of actions.epicWriteInvalidates()) void queryClient.invalidateQueries(filter);
-  };
+  const refresh = () =>
+    Promise.all(actions.epicWriteInvalidates().map((filter) => queryClient.invalidateQueries(filter))).finally(() => {
+      if (queued.current === 0) setOverlay({});
+    });
   const learn = (data: { epic: EpicItem } | { result: { epic: EpicItem } }) => {
     version.current = Math.max(version.current, 'result' in data ? data.result.epic.version : data.epic.version);
   };
@@ -151,7 +152,7 @@ const useEpicWrites = (epicRef: string, epic: EpicItem) => {
       .catch(() => undefined)
       .finally(() => {
         queued.current -= 1;
-        if (queued.current === 0) refresh();
+        if (queued.current === 0) void refresh();
       });
   };
 
@@ -160,11 +161,12 @@ const useEpicWrites = (epicRef: string, epic: EpicItem) => {
   const deletion = useMutation({ ...actions.deleteEpic });
 
   return {
+    shown: { ...epic, ...overlay },
     update,
     transition,
     deletion,
     save: (fields: EpicFields) => {
-      queryClient.setQueryData<EpicItem>(detailKey, (current) => (current === undefined ? current : { ...current, ...fields }));
+      setOverlay((current) => ({ ...current, ...fields }));
       enqueue((ifMatch) => update.mutateAsync({ id: epic.id, version: ifMatch, input: fields }));
     },
     run: (intent: EpicIntent, openTasks: 'keep' | 'detach' | undefined, options: { onSuccess: () => void; onError: (error: unknown) => void }) =>
@@ -285,10 +287,11 @@ const LinkedTasks = ({ epic }: { epic: EpicItem }) => {
   );
 };
 
-const EpicView = ({ epicRef, epic }: { epicRef: string; epic: EpicItem }) => {
+const EpicView = ({ epic: server }: { epic: EpicItem }) => {
   const { t } = useI18n();
   const navigate = useNavigate();
-  const writes = useEpicWrites(epicRef, epic);
+  const writes = useEpicWrites(server);
+  const epic = writes.shown;
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [descriptionDraft, setDescriptionDraft] = useState<string | null>(null);
   const [closing, setClosing] = useState<{ intent: CloseIntent; openCount: number } | null>(null);
@@ -402,5 +405,5 @@ export const EpicPage = ({ epicRef }: { epicRef: string }) => {
       </Column>
     );
   }
-  return <EpicView key={epic.data.id} epicRef={epicRef} epic={epic.data} />;
+  return <EpicView key={epic.data.id} epic={epic.data} />;
 };
