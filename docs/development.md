@@ -256,7 +256,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   `check` green AND `smoke` green.**
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->209<!--/count--> integration tests against a real
+<!--count:integration-tests-->210<!--/count--> integration tests against a real
 Postgres and <!--count:e2e-tests-->21<!--/count--> Playwright tests across
 <!--count:e2e-specs-->10<!--/count--> spec files:
 
