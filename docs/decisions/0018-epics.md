@@ -251,7 +251,9 @@ left open and fixed a few choices the text above did not make precise.
   directly carries no `causeEventId` and reverts normally, with `epicId` taken
   from the tree, never field by field. Reverting an event with a `causeEventId`
   returns 409 `conflict` with `revert_unsupported` and
-  `details.revertEventId: causeEventId`, before any stale check.
+  `details.revertEventId: causeEventId`, before any stale check. When several
+  ops of one bulk rewrite the same descendant, the last of them owns its event,
+  because that op set the `epicId` the task ends with.
 - **B. Re-attach is qualified per task over the whole subtree (decisions 9,
   10).** `tasks.epic_link_seq` is the audit `seq` of the event that last changed
   the task's `epicId`, computed in the same statement as the change, and each

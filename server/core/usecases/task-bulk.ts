@@ -125,7 +125,7 @@ export const bulkTasks = async (ctx: Ctx, input: unknown, deps: CatalogDeps, req
       }
       for (const row of planned.value.rows) changed.add(row.value.id);
       direct.add(planned.value.task.id);
-      for (const row of planned.value.rows) if ('causedBy' in row && row.causedBy && !causes.has(row.value.id)) causes.set(row.value.id, row.causedBy);
+      for (const row of planned.value.rows) if ('causedBy' in row && row.causedBy) causes.set(row.value.id, row.causedBy);
       working = advanceSnapshot(working, planned.value.rows);
       jobs.push(...planned.value.jobs);
       outcomes.push({ clientItemId: op.data.clientItemId, op: op.data.op, ok: true, taskId: planned.value.task.id });

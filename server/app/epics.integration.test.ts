@@ -382,6 +382,26 @@ describe('US-092 epics API', () => {
     expect(relinkEvent).toBeDefined();
   });
 
+  it('points a cascade event inside a bulk at the last op that rewrote it', async () => {
+    const tkd = await project('TKD');
+    const [epic, other] = [await createEpic(), await createEpic({ name: 'Other' })];
+    const a = await task({ title: 'A', projectId: tkd.id, epicId: epic.id });
+    const sub = await task({ title: 'S', projectId: tkd.id, parentId: a.id });
+    const grand = await task({ title: 'G', projectId: tkd.id, parentId: sub.id });
+    const b = await task({ title: 'B', projectId: tkd.id });
+    const bulk = await data(await request(API_ROUTES.tasksBulk.path, 'POST', { ops: [
+      { clientItemId: 'relink', op: 'update', id: a.id, input: { epicId: other.id } },
+      { clientItemId: 'move', op: 'update', id: sub.id, input: { parentId: b.id } },
+    ] }), taskBulkOutputSchema);
+    expect(bulk.results.every((r) => r.ok)).toBe(true);
+    expect([await epicOf(a.id), await epicOf(sub.id), await epicOf(grand.id)]).toEqual([other.id, null, null]);
+    const move = await lastEvent(sub.id);
+    const grandEvent = await lastEvent(grand.id);
+    expect(move.causeEventId).toBeNull();
+    expect(grandEvent.causeEventId).toBe(move.id);
+    expect(await json(await revert(grandEvent.id))).toMatchObject({ code: 'conflict', details: { reason: 'revert_unsupported', revertEventId: move.id } });
+  });
+
   it('isolates epics per workspace and records one audit event per entity', async () => {
     const epic = await createEpic();
     const foreign = { ...headers, 'x-tenant': otherTenant };

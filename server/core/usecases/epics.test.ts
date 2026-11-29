@@ -262,6 +262,25 @@ describe('epic use-cases', () => {
     expect(await f.revert(f.eventOf(root.id))).toMatchObject({ ok: false, error: { code: 'conflict', details: { reason: 'stale_revert' } } });
   });
 
+  it('points a cascade event at the last op of a bulk that rewrote the task', async () => {
+    const f = setup();
+    const e = await f.epic();
+    const other = await f.epic('Other');
+    const a = await f.task({ epicId: e.id });
+    const sub = await f.task({ parentId: a.id });
+    const grand = await f.task({ parentId: sub.id });
+    const b = await f.task();
+    expect(await bulkTasks(f.ctx, { ops: [
+      { clientItemId: 'relink', op: 'update', id: a.id, input: { epicId: other.id } },
+      { clientItemId: 'move', op: 'update', id: sub.id, input: { parentId: b.id } },
+    ] }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    expect([f.row(a.uuid)?.epicId, f.row(sub.uuid)?.epicId, f.row(grand.uuid)?.epicId]).toEqual([other.uuid, null, null]);
+    const move = f.eventOf(sub.id);
+    expect(move.causeEventId).toBeNull();
+    expect(f.eventOf(grand.id).causeEventId).toBe(move.id);
+    expect(await f.revert(f.eventOf(grand.id))).toMatchObject({ ok: false, error: { code: 'conflict', details: { reason: 'revert_unsupported', revertEventId: encodePublicId('aud', move.id) } } });
+  });
+
   it('reverts epic events: update, delete and create, and Undo of a detaching close re-attaches its group', async () => {
     const f = setup();
     const e = await f.epic();
