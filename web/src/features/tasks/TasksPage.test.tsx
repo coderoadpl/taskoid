@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TasksPage } from './TasksPage.js';
 import { actions } from '../../api.js';
+import { LocaleProvider } from '../../i18n/locale.js';
 import type { DueSpec } from '../../lib/due.js';
 import { taskoidLight } from '../../theme/taskoid-tokens.js';
 import { renderWithProviders } from '../../test/render.js';
@@ -397,6 +398,13 @@ describe('TasksPage', () => {
   });
 });
 
+it('renders the manual lock reason as task metadata in Polish', async () => {
+  const task = { ...makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', 'Publikacja'), blocked: true, blockedReason: 'Czekamy na zgodę' };
+  server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [task], nextCursor: null } })));
+  renderWithProviders(<LocaleProvider workspaceLocale="pl"><TasksPage /></LocaleProvider>);
+  expect(await screen.findByText('Zablokowane: Czekamy na zgodę')).toBeVisible();
+});
+
 it('shows both block signals and keeps the relation editor usable after a cycle error', async () => {
   const target = { ...makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', 'Ship the release'), blocked: true, blockedReason: 'Release window', openBlockerRef: 'REL-17', openBlockerCount: 1 };
   const blocker = { ...makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a02', 'Release notes'), ref: 'REL-17' };
@@ -421,7 +429,7 @@ it('shows both block signals and keeps the relation editor usable after a cycle 
   );
   renderWithProviders(<TasksPage view="board" />);
   expect(await screen.findByText(`Blocked by ${blocker.ref}`)).toBeVisible();
-  expect(screen.getByText(/Release window/)).toBeVisible();
+  expect(screen.getByText('Blocked: Release window')).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: `Relations for ${target.title}` }));
   const dialog = within(screen.getByRole('dialog', { name: 'Task relations' }));
   expect(await dialog.findByText(`${blocker.ref} · ${blocker.title}`)).toBeVisible();

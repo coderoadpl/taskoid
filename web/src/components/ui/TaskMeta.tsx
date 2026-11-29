@@ -82,7 +82,7 @@ const ManualBlockRoot = styled('span')(({ theme }) => ({
 export const TaskBlockingMeta = ({ blockerRef, manual, reason }: { blockerRef: string | null; manual: boolean; reason: string | null }) => {
   const { t, f } = useI18n();
   return <>
-    {manual ? <ManualBlockRoot><LockKeyhole size={13} strokeWidth={1.9} aria-hidden /><span>{reason ? f.blocked(reason) : t('taskManuallyBlocked')}</span></ManualBlockRoot> : null}
+    {manual ? <ManualBlockRoot><LockKeyhole size={13} strokeWidth={1.9} aria-hidden /><span>{reason ? f.manualBlockedReason(reason) : t('taskManuallyBlocked')}</span></ManualBlockRoot> : null}
     {blockerRef ? <MetaItem icon={Link2} tone="overdue">{f.blockedBy(blockerRef)}</MetaItem> : null}
   </>;
 };
