@@ -1450,6 +1450,194 @@
      "date": "2026-12-01"
     }
    }
+  },
+  {
+   "text": "Kupić 1.5 kg mąki",
+   "expect": {
+    "title": "Kupić 1.5 kg mąki"
+   }
+  },
+  {
+   "text": "Kupić 1.05 kg mąki",
+   "expect": {
+    "title": "Kupić 1.05 kg mąki"
+   }
+  },
+  {
+   "text": "Rozdział 3.4 jutro",
+   "expect": {
+    "title": "Rozdział 3.4",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-26"
+    }
+   }
+  },
+  {
+   "text": "Release due:1.2",
+   "expect": {
+    "title": "Release",
+    "due": {
+     "kind": "date",
+     "date": "2027-02-01"
+    }
+   }
+  },
+  {
+   "text": "Spotkanie co drugi czwartek miesiąca jutro o 10",
+   "expect": {
+    "title": "Spotkanie co drugi czwartek miesiąca",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-26T09:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    },
+    "recurrence": {
+     "recognized": false,
+     "text": "co drugi czwartek miesiąca",
+     "rule": null
+    }
+   }
+  },
+  {
+   "text": "Sprawdzić co 2 osoby mówią jutro",
+   "expect": {
+    "title": "Sprawdzić co 2 osoby mówią",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-26"
+    },
+    "recurrence": {
+     "recognized": false,
+     "text": "co 2 osoby mówią",
+     "rule": null
+    }
+   }
+  },
+  {
+   "text": "Joga co drugi tydzień w piątek",
+   "expect": {
+    "title": "Joga co drugi tydzień w piątek",
+    "recurrence": {
+     "recognized": false,
+     "text": "co drugi tydzień w piątek",
+     "rule": null
+    }
+   }
+  },
+  {
+   "text": "Call supplier every fortnight",
+   "locale": "en",
+   "expect": {
+    "title": "Call supplier",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-25"
+    },
+    "recurrence": {
+     "recognized": true,
+     "text": "every fortnight",
+     "rule": {
+      "freq": "week",
+      "interval": 2,
+      "byWeekday": [],
+      "time": null,
+      "basis": "schedule"
+     }
+    }
+   }
+  },
+  {
+   "text": "Check every box tomorrow",
+   "locale": "en",
+   "expect": {
+    "title": "Check every box",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-26"
+    },
+    "recurrence": {
+     "recognized": false,
+     "text": "every box",
+     "rule": null
+    }
+   }
+  },
+  {
+   "text": "Call tomorrow 5:30 pm",
+   "locale": "en",
+   "expect": {
+    "title": "Call",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-26T16:30:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Gym tomorrow 5:30 am",
+   "locale": "en",
+   "expect": {
+    "title": "Gym",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-26T04:30:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Plan za 9999 lat",
+   "expect": {
+    "title": "Plan za 9999 lat",
+    "warnings": [
+     "date_not_recognized"
+    ]
+   }
+  },
+  {
+   "text": "Plan in 9999 years",
+   "locale": "en",
+   "expect": {
+    "title": "Plan in 9999 years",
+    "warnings": [
+     "date_not_recognized"
+    ]
+   }
+  },
+  {
+   "text": "Watch Midnight Express",
+   "locale": "en",
+   "expect": {
+    "title": "Watch Midnight Express"
+   }
+  },
+  {
+   "text": "Call tomorrow noon",
+   "locale": "en",
+   "expect": {
+    "title": "Call",
+    "due": {
+     "kind": "instant",
+     "at": "2026-11-26T11:00:00.000Z",
+     "tz": "Europe/Warsaw"
+    }
+   }
+  },
+  {
+   "text": "Review \"say \\\"hi\\\" tomorrow p1\"",
+   "locale": "en",
+   "expect": {
+    "title": "Review \"say \"hi\" tomorrow p1\""
+   }
+  },
+  {
+   "text": "Kupić #\"Kamper.\"",
+   "expect": {
+    "title": "Kupić",
+    "project": "Kamper."
+   }
   }
  ]
 }

@@ -10,7 +10,12 @@ const isSpace = (char: string | undefined) => char !== undefined && /\s/u.test(c
 const closingIndex = (input: string, openAt: number): number => {
   const closers = CLOSING_QUOTES[input[openAt] ?? ''];
   if (!closers) return -1;
-  for (let index = openAt + 1; index < input.length; index++) if (closers.includes(input[index] ?? '')) return index;
+  let escaped = false;
+  for (let index = openAt + 1; index < input.length; index++) {
+    const char = input[index] ?? '';
+    if (!escaped && closers.includes(char)) return index;
+    escaped = !escaped && char === '\\';
+  }
   return -1;
 };
 const chunkEnd = (input: string, from: number) => {
@@ -42,6 +47,8 @@ const nextToken = (input: string, start: number): ScanToken => {
   const chunk = input.slice(start, end);
   return token(URL_PATTERN.test(chunk) ? 'url' : EMAIL_PATTERN.test(chunk) ? 'email' : 'word', end);
 };
+
+export const unescapeQuoted = (text: string) => text.replace(/\\([\\"”„“])/gu, '$1');
 
 export const scanQuickAdd = (input: string): ScanToken[] => {
   const tokens: ScanToken[] = [];

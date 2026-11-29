@@ -1,16 +1,20 @@
 import { z } from 'zod';
-import { addDays, formatPlainDate, instantIso, isoWeekday, zonedEpochMs, zonedMoment, type PlainDate } from './calendar.js';
+import { addDays, formatPlainDate, instantIso, isValidPlainDate, isoWeekday, zonedEpochMs, zonedMoment, type PlainDate } from './calendar.js';
 import { dateSpecSchema } from './task.js';
 import { timezoneSchema } from './workspace.js';
 import { foldText, matchDatePhrase, wordAt, type DateContext, type DateMatch, type TimeOfDay, type Word } from './quick-add-dates.js';
 import { matchRecurrence, type RecurrenceRule } from './quick-add-recurrence.js';
-import { scanQuickAdd, type ScanToken } from './quick-add-scan.js';
+import { scanQuickAdd, unescapeQuoted, type ScanToken } from './quick-add-scan.js';
 
 export const QUICK_ADD_PARSER_VERSION = '1';
 export const QUICK_ADD_TEXT_MAX = 2000;
 export const quickAddLocaleSchema = z.enum(['pl', 'en']);
+export const quickAddReferenceInstantSchema = z.iso.datetime({ offset: true }).refine((value) => {
+  const year = new Date(Date.parse(value)).getUTCFullYear();
+  return year >= 1970 && year <= 9999;
+}, 'Reference instant must fall between 1970 and 9999');
 export const quickAddOptionsSchema = z.object({
-  referenceInstant: z.iso.datetime({ offset: true }), timezone: timezoneSchema, locale: quickAddLocaleSchema, weekStart: z.number().int().min(1).max(7).default(1),
+  referenceInstant: quickAddReferenceInstantSchema, timezone: timezoneSchema, locale: quickAddLocaleSchema, weekStart: z.number().int().min(1).max(7).default(1),
 }).strict();
 export type QuickAddOptions = z.input<typeof quickAddOptionsSchema>;
 
@@ -63,7 +67,7 @@ const FIELD_PREFIX = /^(due|deadline|start|assign):/iu;
 const sigilToken = (core: string) => {
   const match = SIGIL_TOKEN.exec(core);
   const sigil = match?.[1];
-  const name = (match?.[2] ?? match?.[3] ?? match?.[4] ?? match?.[5] ?? '').trim().replace(/\.+$/u, '');
+  const name = (match?.[2] ?? match?.[3] ?? match?.[4] ?? match?.[5]?.replace(/\.+$/u, '') ?? '').trim();
   if (!sigil || name === '' || (sigil === '%' && !/^\p{L}/u.test(name))) return null;
   return { kind: sigil === '#' ? 'project' : sigil === '/' ? 'section' : 'label', name } as const;
 };
@@ -125,10 +129,12 @@ export const parseQuickAdd = (text: string, input: QuickAddOptions): QuickAddPar
   const scan = scanQuickAdd(text);
   const words = toWords(scan);
   const span = (from: number, to: number) => ({ start: from, end: to, text: text.slice(from, to) });
-  const dateToken = (field: DateField, from: number, to: number, match: DateMatch): QuickAddToken =>
-    ({ kind: 'date', ...span(from, to), field, value: toDateSpec(match.date, match.time, options.timezone) });
+  const dateRecognition = (field: DateField, from: number, to: number, match: DateMatch, next: number): Recognition =>
+    isValidPlainDate(match.date.year, match.date.month, match.date.day)
+      ? { next, token: { kind: 'date', ...span(from, to), field, value: toDateSpec(match.date, match.time, options.timezone) } }
+      : { next, warning: 'date_not_recognized' };
   const fullPhrase = (inner: readonly Word[]) => {
-    const match = inner.length > 0 ? matchDatePhrase(inner, 0, ctx) : null;
+    const match = inner.length > 0 ? matchDatePhrase(inner, 0, ctx, true) : null;
     return match && match.next === inner.length ? match : null;
   };
 
@@ -140,7 +146,7 @@ export const parseQuickAdd = (text: string, input: QuickAddOptions): QuickAddPar
     const brace = /^\{(.+)\}$/su.exec(word.core);
     if (brace) {
       const match = fullPhrase(toWords(scanQuickAdd(brace[1] ?? ''), word.start + 1));
-      return match ? { next: index + 1, token: dateToken('deadline', word.start, word.end, match) } : { next: index + 1, warning: 'date_not_recognized' };
+      return match ? dateRecognition('deadline', word.start, word.end, match, index + 1) : { next: index + 1, warning: 'date_not_recognized' };
     }
     const prefix = FIELD_PREFIX.exec(word.core);
     if (!prefix) return null;
@@ -155,11 +161,11 @@ export const parseQuickAdd = (text: string, input: QuickAddOptions): QuickAddPar
     const lead: Word[] = rest === '' ? [] : [{ ...word, core: rest, fold: foldText(rest), start: word.start + prefix[0].length, structural: false }];
     const following = words.slice(index + 1);
     const candidates = [...lead, ...following];
-    const match = candidates[0]?.run === word.run ? matchDatePhrase(candidates, 0, ctx) : null;
+    const match = candidates[0]?.run === word.run ? matchDatePhrase(candidates, 0, ctx, true) : null;
     if (!match) return { next: index + 1, warning: 'date_not_recognized' };
     const consumed = match.next - lead.length;
     const last = consumed > 0 ? following[consumed - 1] : undefined;
-    return { next: index + 1 + consumed, token: dateToken(dateField, word.start, last?.end ?? word.end, match) };
+    return dateRecognition(dateField, word.start, last?.end ?? word.end, match, index + 1 + consumed);
   };
 
   const recognizeAt = (index: number): Recognition => {
@@ -167,12 +173,12 @@ export const parseQuickAdd = (text: string, input: QuickAddOptions): QuickAddPar
     if (!word) return { next: index + 1 };
     if (word.structural) return structural(index, word) ?? { next: index + 1 };
     const endOf = (next: number) => words[next - 1]?.end ?? word.end;
-    const recurrence = matchRecurrence(words, index);
+    const recurrence = matchRecurrence(words, index, ctx);
     if (recurrence) return { next: recurrence.next, token: { kind: 'recurrence', ...span(word.start, endOf(recurrence.next)), recognized: recurrence.rule !== null, rule: recurrence.rule } };
     const duration = durationAt(words, index);
     if (duration) return { next: duration.next, token: { kind: 'duration', ...span(word.start, endOf(duration.next)), minutes: duration.minutes } };
     const date = matchDatePhrase(words, index, ctx);
-    return date ? { next: date.next, token: dateToken('due', word.start, endOf(date.next), date) } : { next: index + 1 };
+    return date ? dateRecognition('due', word.start, endOf(date.next), date, date.next) : { next: index + 1 };
   };
 
   const tokens: QuickAddToken[] = [];
@@ -197,7 +203,7 @@ export const parseQuickAdd = (text: string, input: QuickAddOptions): QuickAddPar
 
   const removed = tokens.filter((token) => token.kind !== 'recurrence' || token.recognized);
   const covered = (at: number) => removed.some((token) => at >= token.start && at < token.end);
-  const rawTitle = scan.map((token) => Array.from(token.text, (char, offset) => {
+  const rawTitle = scan.map((token) => token.kind === 'quoted' ? unescapeQuoted(token.text) : Array.from(token.text, (char, offset) => {
     const at = token.start + offset;
     if (covered(at)) return ' ';
     return token.kind === 'escaped' && offset === 0 ? '' : char;

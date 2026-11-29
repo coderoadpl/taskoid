@@ -62,11 +62,22 @@ const dayOfMonth = (word: Word | undefined) => {
   return match ? Number(match[1]) : undefined;
 };
 
-const numericDate = (word: Word, ctx: DateContext): PlainDate | null => {
+const MEASURES = new Set(['kg', 'dag', 'g', 'mg', 't', 'l', 'ml', 'dl', 'cl', 'm', 'cm', 'mm', 'km', 'm2', 'm3', 'szt', 'sztuk', 'zl', 'pln', 'eur', 'usd', 'gr',
+  'proc', 'procent', '%', 'h', 'min', 'kb', 'mb', 'gb', 'tb', 'kw', 'kwh', 'oz', 'lb', 'lbs', 'ft', 'mi', 'pcs', 'kcal', 'cal', 'bar', 'psi', 'nm']);
+
+const numericDate = (words: readonly Word[], index: number, run: number, ctx: DateContext, prefixed: boolean): PlainDate | null => {
+  const word = wordAt(words, index, run);
+  if (!word) return null;
   const iso = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/u.exec(word.fold);
   if (iso) return explicitOrUpcoming(ctx, Number(iso[2]), Number(iso[3]), Number(iso[1]));
   const dotted = /^([0-9]{1,2})\.([0-9]{1,2})(?:\.([0-9]{4}))?$/u.exec(word.fold);
-  return dotted ? explicitOrUpcoming(ctx, Number(dotted[2]), Number(dotted[1]), dotted[3] === undefined ? undefined : Number(dotted[3])) : null;
+  if (!dotted) return null;
+  const year = dotted[3] === undefined ? undefined : Number(dotted[3]);
+  if (year === undefined) {
+    if (MEASURES.has(wordAt(words, index + 1, run)?.fold ?? '')) return null;
+    if (!prefixed && (dotted[2] ?? '').length < 2 && matchTime(words, index + 1, run) === null) return null;
+  }
+  return explicitOrUpcoming(ctx, Number(dotted[2]), Number(dotted[1]), year);
 };
 
 const monthNameDate = (words: readonly Word[], index: number, run: number, ctx: DateContext): DayMatch | null => {
@@ -123,7 +134,7 @@ const matchDay = (words: readonly Word[], index: number, run: number, ctx: DateC
   }
   const weekday = weekdayOf(fold, prefixed);
   if (weekday !== undefined) return { next: index + 1, date: nearestWeekday(ctx.today, weekday) };
-  const numeric = numericDate(word, ctx);
+  const numeric = numericDate(words, index, run, ctx, prefixed);
   if (numeric) return { next: index + 1, date: numeric };
   return monthNameDate(words, index, run, ctx);
 };
@@ -150,44 +161,48 @@ const twentyFourHour = (word: Word | undefined, separators: RegExp): TimeOfDay |
 };
 const NAMED_TIMES: ReadonlyMap<string, TimeOfDay> = new Map([['noon', { hour: 12, minute: 0 }], ['midnight', { hour: 0, minute: 0 }]]);
 
-export const matchTime = (words: readonly Word[], index: number, run: number): TimeMatch | null => {
+export const matchTime = (words: readonly Word[], index: number, run: number, afterDay = false): TimeMatch | null => {
   const word = wordAt(words, index, run);
   if (!word) return null;
-  const named = NAMED_TIMES.get(word.fold);
+  const named = afterDay ? NAMED_TIMES.get(word.fold) : undefined;
   if (named) return { next: index + 1, time: named };
   if (word.fold === 'o' || word.fold === 'at') {
     const skip = word.fold === 'o' && ['godz', 'godzinie'].includes(wordAt(words, index + 1, run)?.fold ?? '') ? 2 : 1;
     const target = wordAt(words, index + skip, run);
     const namedTarget = word.fold === 'at' && target ? NAMED_TIMES.get(target.fold) : undefined;
     if (namedTarget) return { next: index + 2, time: namedTarget };
-    const meridian = word.fold === 'at' ? twelveHour(words, index + 1, run) : null;
-    if (meridian) return meridian;
+    const atMeridian = word.fold === 'at' ? twelveHour(words, index + 1, run) : null;
+    if (atMeridian) return atMeridian;
     const time = twentyFourHour(target, word.fold === 'o' ? /^([0-9]{1,2})(?:[:.]([0-9]{2}))?$/u : /^([0-9]{1,2})(?::([0-9]{2}))?$/u);
     return time ? { next: index + skip + 1, time } : null;
   }
+  const meridian = twelveHour(words, index, run);
+  if (meridian) return meridian;
   const bare = twentyFourHour(word, /^([0-9]{1,2}):([0-9]{2})$/u);
-  return bare ? { next: index + 1, time: bare } : twelveHour(words, index, run);
+  return bare ? { next: index + 1, time: bare } : null;
 };
 
-const matchDayWithPreposition = (words: readonly Word[], index: number, run: number, ctx: DateContext): DayMatch | null => {
+const matchDayWithPreposition = (words: readonly Word[], index: number, run: number, ctx: DateContext, prefixed: boolean): DayMatch | null => {
   const lead = wordAt(words, index, run);
   if (lead && PREPOSITIONS.has(lead.fold)) {
     const inner = matchDay(words, index + 1, run, ctx, true);
     if (inner) return inner;
   }
-  return matchDay(words, index, run, ctx, false);
+  return matchDay(words, index, run, ctx, prefixed);
 };
 
-export const matchDatePhrase = (words: readonly Word[], index: number, ctx: DateContext): DateMatch | null => {
+export const isPreposition = (fold: string | undefined) => fold !== undefined && PREPOSITIONS.has(fold);
+
+export const matchDatePhrase = (words: readonly Word[], index: number, ctx: DateContext, prefixed = false): DateMatch | null => {
   const run = words[index]?.run ?? -1;
-  const day = matchDayWithPreposition(words, index, run, ctx);
+  const day = matchDayWithPreposition(words, index, run, ctx, prefixed);
   if (day) {
-    const time = matchTime(words, day.next, run);
+    const time = matchTime(words, day.next, run, true);
     return time ? { next: time.next, date: day.date, time: time.time } : { next: day.next, date: day.date, time: null };
   }
   const time = matchTime(words, index, run);
   if (!time) return null;
-  const after = matchDayWithPreposition(words, time.next, run, ctx);
+  const after = matchDayWithPreposition(words, time.next, run, ctx, false);
   if (after) return { next: after.next, date: after.date, time: time.time };
   const passed = time.time.hour * 60 + time.time.minute <= ctx.minutesNow;
   return { next: time.next, date: passed ? addDays(ctx.today, 1) : ctx.today, time: time.time };
