@@ -1,4 +1,4 @@
-import type { Actor, Epic, EpicProgressBucket, EpicState, Label, Inbox, Status, Workspace, WorkspaceUpdate, BoardId, Card, Member, Membership, Page, PageRequest, StaffMember, StaffRole, Tenant, TenantDomain, Task, TaskRelation, RelationTask, Todo } from '@taskoid/domain';
+import type { Actor, Epic, EpicProgressBucket, EpicState, Label, Inbox, Status, Workspace, WorkspaceUpdate, BoardId, Card, Member, Membership, Page, PageRequest, StaffMember, StaffRole, Tenant, TenantDomain, Task, TaskRelation, RelationTask, Todo, QuickAddDirectory } from '@taskoid/domain';
 
 /**
  * Ports: interfaces the core depends on, implemented in `adapters/`.
@@ -50,7 +50,12 @@ export interface MaintenancePort {
 export interface TaskRepository {
   relations(tenantId: string, taskIds: readonly string[], blockersOnly?: boolean): Promise<{ taskId: string; relation: TaskRelation; other: RelationTask }[]>;
   find(tenantId: string, key: { id: string } | { ref: string }): Promise<{ task: Task; labels: Label[] } | null>;
-  listPageByTenant(tenantId: string, page: PageRequest & { projectId?: string | undefined; statusId?: string | undefined; labelId?: string | undefined; epicId?: string | undefined; allowedProjectIds?: readonly string[] }): Promise<Page<Task>>;
+  listPageByTenant(tenantId: string, page: PageRequest & TaskListFilter): Promise<Page<Task>>;
+  quickAddDirectory(tenantId: string): Promise<QuickAddDirectory>;
+}
+interface TaskListFilter {
+  projectId?: string | undefined; statusId?: string | undefined; labelId?: string | undefined; epicId?: string | undefined; allowedProjectIds?: readonly string[];
+  dueFrom?: string | undefined; dueTo?: string | undefined; deadlineFrom?: string | undefined; deadlineTo?: string | undefined; hasDue?: boolean | undefined; open?: boolean | undefined;
 }
 
 export interface EpicRepository {

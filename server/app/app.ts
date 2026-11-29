@@ -46,6 +46,7 @@ import {
   writeTask,
   trashTask,
   bulkTasks,
+  quickAddTask,
   listTrash,
   revertAudit,
   listTasks,
@@ -390,6 +391,18 @@ export const buildApp = (deps: AppDeps) => {
     if (!request.ok) return respond(c.req, request);
     const result = await bulkTasks(ctxOf(c.get('identity')), body, deps, request.value, (data) => storedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
+    if ('dryRun' in result.value) return respond(c.req, ok(result.value));
+    const { response, replayed } = result.value;
+    return new Response(response.body, { status: response.status, headers: { ...response.headers, ...(replayed ? { 'Idempotent-Replayed': 'true' } : {}) } });
+  });
+  app.post(API_PATHS.tasksQuick, async (c) => {
+    const json = await readJsonBody(c.req);
+    if (!json.ok) return respond(c.req, json);
+    const request = parseWriteRequest(c.req.raw, json.value, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null }, requestContext(c.req).requestId);
+    if (!request.ok) return respond(c.req, request);
+    const result = await quickAddTask(ctxOf(c.get('identity')), json.value, deps, request.value, (data) => storedResponse(c.req, ok(data)));
+    if (!result.ok) return respond(c.req, result);
+    if ('preview' in result.value) return respond(c.req, ok(result.value.preview));
     if ('dryRun' in result.value) return respond(c.req, ok(result.value));
     const { response, replayed } = result.value;
     return new Response(response.body, { status: response.status, headers: { ...response.headers, ...(replayed ? { 'Idempotent-Replayed': 'true' } : {}) } });

@@ -151,6 +151,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
         taskDelete: { input: {}, action: 'task.delete', table: 'tasks', added: 0 },
         taskRestore: { input: {}, action: 'task.restore', table: 'tasks', added: 0 },
         tasksBulk: { input: { ops: [{ clientItemId: 'one', op: 'create', input: { title: 'Bulk replay' } }] }, action: 'task.create', table: 'tasks', added: 1 },
+        tasksQuick: { input: { text: 'Quick replay p2', mode: 'create' }, action: 'task.create', table: 'tasks', added: 1 },
         auditRevert: { input: {}, action: 'task.revert', table: 'tasks', added: 0 },
         projectRestore: { input: {}, action: 'project.restore', table: 'projects', added: 0 },
         labelRestore: { input: {}, action: 'label.restore', table: 'labels', added: 0 },
@@ -175,7 +176,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
       expect(await counts(fixture.table)).toEqual(before);
       const first = await send();
       expect(first.status).toBe(200);
-      if (['workspaceUpdate', 'tasksBulk', 'auditRevert', 'taskRelationCreate', 'taskRelationDelete'].includes(name)) expect(first.headers.get('etag')).toBeNull();
+      if (['workspaceUpdate', 'tasksBulk', 'tasksQuick', 'auditRevert', 'taskRelationCreate', 'taskRelationDelete'].includes(name)) expect(first.headers.get('etag')).toBeNull();
       else expect(first.headers.get('etag')).toMatch(/^"[1-9][0-9]*"$/);
       const body = await first.text();
       const firstCount = await counts(fixture.table);

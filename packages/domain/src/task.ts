@@ -2,15 +2,20 @@ import { z } from 'zod';
 import { catalogLengthSchema, catalogTextSchema } from './catalog-validation.js';
 import { statusCategorySchema } from './status.js';
 import { rankSchema } from './rank.js';
+import { timezoneSchema } from './workspace.js';
 
-const timezoneSchema = z.string().refine((tz) => { try { new Intl.DateTimeFormat('en', { timeZone: tz }); return !/^[+-]/.test(tz); } catch { return false; } }, 'Invalid IANA timezone');
+const notYearZero = (value: string) => !value.startsWith('0000');
+const YEAR_RANGE = 'Year must be between 0001 and 9999';
 const dateFields = { kind: z.literal('date'), date: z.iso.date() };
 const instantFields = { kind: z.literal('instant'), at: z.iso.datetime(), tz: timezoneSchema };
-export const dateSpecSchema = z.discriminatedUnion('kind', [z.object(dateFields).strict(), z.object(instantFields).strict()]);
+export const dateSpecSchema = z.discriminatedUnion('kind', [
+  z.object({ ...dateFields, date: dateFields.date.refine(notYearZero, YEAR_RANGE) }).strict(), z.object({ ...instantFields, at: instantFields.at.refine(notYearZero, YEAR_RANGE) }).strict(),
+]);
 const dateSpecOutputSchema = z.discriminatedUnion('kind', [z.object(dateFields), z.object(instantFields)]);
 const externalRefSchema = z.object({ source: catalogTextSchema.min(1).max(100), id: catalogTextSchema.min(1).max(500), url: catalogTextSchema.pipe(z.url()).optional() }).strict();
+export const TASK_TITLE_MAX = 500;
 export const newTaskSchema = z.object({
-  title: catalogTextSchema.trim().min(1).max(500),
+  title: catalogTextSchema.trim().min(1).max(TASK_TITLE_MAX),
   description: catalogTextSchema.refine((s) => new TextEncoder().encode(s).length <= 32768, 'Description exceeds 32 KiB').default(''),
   parentId: z.uuid().nullable().default(null), epicId: z.uuid().nullable().default(null),
   projectId: z.uuid().optional(), statusId: z.uuid().optional(), sectionId: z.uuid().nullable().default(null),

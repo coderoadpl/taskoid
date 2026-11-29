@@ -1,0 +1,347 @@
+{
+  "argv": [
+    "--json",
+    "--dry-run",
+    "task",
+    "add",
+    "--quick",
+    "Preview only 2027-03-02"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "dryRun": true,
+      "result": {
+        "mode": "create",
+        "task": {
+          "title": "Preview only",
+          "description": "",
+          "parentId": null,
+          "epicId": null,
+          "projectId": "<prj#1>",
+          "statusId": "<sts#15>",
+          "sectionId": null,
+          "priority": 4,
+          "labelIds": [],
+          "due": {
+            "kind": "date",
+            "date": "2027-03-02"
+          },
+          "deadline": null,
+          "start": null,
+          "durationMinutes": null,
+          "estimate": null,
+          "blocked": false,
+          "blockedReason": null,
+          "assigneeActorId": null,
+          "externalRefs": [],
+          "id": "<tsk#10>",
+          "tenantId": "tenant-acme",
+          "workspaceId": "<wsp#1>",
+          "ref": "INB-2",
+          "statusCategory": "unstarted",
+          "rank": "V1V",
+          "createdBy": "<auth-id#1>",
+          "createdByActorId": "<act#1>",
+          "updatedByActorId": "<act#1>",
+          "createdAt": "<timestamp>",
+          "updatedAt": "<timestamp>",
+          "completedAt": null,
+          "cancelledAt": null,
+          "version": 1
+        },
+        "preview": {
+          "task": {
+            "title": "Preview only",
+            "projectId": null,
+            "sectionId": null,
+            "labelIds": [],
+            "priority": 4,
+            "due": {
+              "kind": "date",
+              "date": "2027-03-02"
+            },
+            "deadline": null,
+            "start": null,
+            "durationMinutes": null,
+            "assigneeActorId": null
+          },
+          "tokens": [
+            {
+              "kind": "date",
+              "start": 13,
+              "end": 23,
+              "text": "2027-03-02",
+              "field": "due",
+              "value": {
+                "kind": "date",
+                "date": "2027-03-02"
+              }
+            }
+          ],
+          "resolutions": [],
+          "warnings": [],
+          "blockers": [],
+          "metadata": {
+            "originalText": "Preview only 2027-03-02",
+            "tokens": [
+              {
+                "kind": "date",
+                "start": 13,
+                "end": 23,
+                "text": "2027-03-02",
+                "field": "due",
+                "value": {
+                  "kind": "date",
+                  "date": "2027-03-02"
+                }
+              }
+            ],
+            "parserVersion": "1",
+            "locale": "en",
+            "referenceInstant": "<timestamp>",
+            "timezone": "Europe/Warsaw"
+          }
+        }
+      },
+      "changes": [
+        {
+          "field": "title",
+          "before": null,
+          "after": "Preview only",
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "description",
+          "before": null,
+          "after": "",
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "parentId",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "epicId",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "projectId",
+          "before": null,
+          "after": "<prj#1>",
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "statusId",
+          "before": null,
+          "after": "<sts#15>",
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "sectionId",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "priority",
+          "before": null,
+          "after": 4,
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "labelIds",
+          "before": null,
+          "after": [],
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "due",
+          "before": null,
+          "after": {
+            "kind": "date",
+            "date": "2027-03-02"
+          },
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "deadline",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "start",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "durationMinutes",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "estimate",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "blocked",
+          "before": null,
+          "after": false,
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "blockedReason",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "assigneeActorId",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "externalRefs",
+          "before": null,
+          "after": [],
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "id",
+          "before": null,
+          "after": "<tsk#10>",
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "tenantId",
+          "before": null,
+          "after": "tenant-acme",
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "workspaceId",
+          "before": null,
+          "after": "<wsp#1>",
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "ref",
+          "before": null,
+          "after": "INB-2",
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "statusCategory",
+          "before": null,
+          "after": "unstarted",
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "rank",
+          "before": null,
+          "after": "V1V",
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "createdBy",
+          "before": null,
+          "after": "<auth-id#1>",
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "createdByActorId",
+          "before": null,
+          "after": "<act#1>",
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "updatedByActorId",
+          "before": null,
+          "after": "<act#1>",
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "createdAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "updatedAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "completedAt",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "cancelledAt",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "version",
+          "before": null,
+          "after": 1,
+          "entity": "task",
+          "id": "<tsk#10>"
+        },
+        {
+          "field": "deletedAt",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#10>"
+        }
+      ],
+      "warnings": []
+    }
+  }
+}

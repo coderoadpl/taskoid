@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  epicSchema, epicStateSchema, labelSchema, taskRelationSchema, taskSchema, taskStatusAction, encodePublicId, appError, err, fieldChangeSchema, generateKeyBetween, ok, projectSchema, sectionSchema, statusSchema,
+  epicSchema, epicStateSchema, labelSchema, quickAddMetadataSchema, taskRelationSchema, taskSchema, taskStatusAction, encodePublicId, appError, err, fieldChangeSchema, generateKeyBetween, ok, projectSchema, sectionSchema, statusSchema,
   type AppError, type Result, type Project, type ProjectListItem, type PageRequest, type Label,
 } from '@taskoid/domain';
 import { epicRecordToWire, taskRelationToWire, ifMatchSchema, labelToWire, taskToWire, taskWireSchema, projectToWire, sectionToWire, statusToWire } from '@taskoid/contract';
@@ -25,7 +25,7 @@ const causeSchema = z.object({ kind: z.enum(['task', 'epic']), id: z.uuid() }).o
 const detachGroupSchema = z.object({ groupId: z.uuid(), taskIds: z.array(z.uuid()) });
 const catalogRowSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('task_relation'), value: taskRelationSchema, operation: z.literal('delete').optional() }),
-  z.object({ kind: z.literal('task'), value: taskSchema, causedBy: causeSchema, epicLink: z.enum(['keep', 'advance']).optional() }),
+  z.object({ kind: z.literal('task'), value: taskSchema, causedBy: causeSchema, epicLink: z.enum(['keep', 'advance']).optional(), quickAdd: quickAddMetadataSchema.optional() }),
   z.object({ kind: z.literal('task-cascade'), value: taskCascadeSchema, advanceRefCounter: z.boolean().optional(), causedBy: causeSchema }),
   z.object({ kind: z.literal('epic'), value: epicSchema, detachGroup: detachGroupSchema.optional(), advanceEpicCounter: z.boolean().optional() }),
   z.object({ kind: z.literal('label'), value: labelSchema }),

@@ -1,0 +1,191 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "add",
+    "--quick",
+    "Kupić uszczelkę 01.03.2027 o 10 #Website p2 @Urgent na 45 min"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "mode": "create",
+      "task": {
+        "title": "Kupić uszczelkę",
+        "description": "",
+        "parentId": null,
+        "epicId": null,
+        "projectId": "<prj#2>",
+        "statusId": "<sts#8>",
+        "sectionId": null,
+        "priority": 2,
+        "labelIds": [
+          "<lbl#1>"
+        ],
+        "due": {
+          "kind": "instant",
+          "at": "<timestamp>",
+          "tz": "Europe/Warsaw"
+        },
+        "deadline": null,
+        "start": null,
+        "durationMinutes": 45,
+        "estimate": null,
+        "blocked": false,
+        "blockedReason": null,
+        "assigneeActorId": null,
+        "externalRefs": [],
+        "id": "<tsk#9>",
+        "tenantId": "tenant-acme",
+        "workspaceId": "<wsp#1>",
+        "ref": "WEB-6",
+        "statusCategory": "unstarted",
+        "rank": "V5V",
+        "createdBy": "<auth-id#1>",
+        "createdByActorId": "<act#1>",
+        "updatedByActorId": "<act#1>",
+        "createdAt": "<timestamp>",
+        "updatedAt": "<timestamp>",
+        "completedAt": null,
+        "cancelledAt": null,
+        "version": 1
+      },
+      "preview": {
+        "task": {
+          "title": "Kupić uszczelkę",
+          "projectId": "<prj#2>",
+          "sectionId": null,
+          "labelIds": [
+            "<lbl#1>"
+          ],
+          "priority": 2,
+          "due": {
+            "kind": "instant",
+            "at": "<timestamp>",
+            "tz": "Europe/Warsaw"
+          },
+          "deadline": null,
+          "start": null,
+          "durationMinutes": 45,
+          "assigneeActorId": null
+        },
+        "tokens": [
+          {
+            "kind": "date",
+            "start": 16,
+            "end": 31,
+            "text": "01.03.2027 o 10",
+            "field": "due",
+            "value": {
+              "kind": "instant",
+              "at": "<timestamp>",
+              "tz": "Europe/Warsaw"
+            }
+          },
+          {
+            "kind": "project",
+            "start": 32,
+            "end": 40,
+            "text": "#Website",
+            "name": "Website"
+          },
+          {
+            "kind": "priority",
+            "start": 41,
+            "end": 43,
+            "text": "p2",
+            "priority": 2
+          },
+          {
+            "kind": "label",
+            "start": 44,
+            "end": 51,
+            "text": "@Urgent",
+            "name": "Urgent"
+          },
+          {
+            "kind": "duration",
+            "start": 52,
+            "end": 61,
+            "text": "na 45 min",
+            "minutes": 45
+          }
+        ],
+        "resolutions": [
+          {
+            "kind": "project",
+            "start": 32,
+            "end": 40,
+            "text": "#Website",
+            "status": "resolved",
+            "id": "<prj#2>",
+            "name": "Website",
+            "candidates": []
+          },
+          {
+            "kind": "label",
+            "start": 44,
+            "end": 51,
+            "text": "@Urgent",
+            "status": "resolved",
+            "id": "<lbl#1>",
+            "name": "Urgent",
+            "candidates": []
+          }
+        ],
+        "warnings": [],
+        "blockers": [],
+        "metadata": {
+          "originalText": "Kupić uszczelkę 01.03.2027 o 10 #Website p2 @Urgent na 45 min",
+          "tokens": [
+            {
+              "kind": "date",
+              "start": 16,
+              "end": 31,
+              "text": "01.03.2027 o 10",
+              "field": "due",
+              "value": {
+                "kind": "instant",
+                "at": "<timestamp>",
+                "tz": "Europe/Warsaw"
+              }
+            },
+            {
+              "kind": "project",
+              "start": 32,
+              "end": 40,
+              "text": "#Website",
+              "name": "Website"
+            },
+            {
+              "kind": "priority",
+              "start": 41,
+              "end": 43,
+              "text": "p2",
+              "priority": 2
+            },
+            {
+              "kind": "label",
+              "start": 44,
+              "end": 51,
+              "text": "@Urgent",
+              "name": "Urgent"
+            },
+            {
+              "kind": "duration",
+              "start": 52,
+              "end": 61,
+              "text": "na 45 min",
+              "minutes": 45
+            }
+          ],
+          "parserVersion": "1",
+          "locale": "en",
+          "referenceInstant": "<timestamp>",
+          "timezone": "Europe/Warsaw"
+        }
+      }
+    }
+  }
+}

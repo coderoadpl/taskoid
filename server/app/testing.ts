@@ -29,7 +29,7 @@ export const baseDeps = (): AppDeps => ({
   maintenance: { purgeTrash: async () => ({ tasks: 0, projects: 0, labels: 0, epics: 0 }), purgeIdempotencyRecords: async () => {} },
   jobs: { enqueue: async () => {}, schedule: async () => {} },
   worker: { start: async () => {} },
-  tasks: { relations: async () => [], find: async () => null, listPageByTenant: async () => ({ items: [], next: null }) },
+  tasks: { relations: async () => [], find: async () => null, listPageByTenant: async () => ({ items: [], next: null }), quickAddDirectory: async () => ({ projects: [], sections: [], labels: [], actors: [] }) },
   epics: { list: async () => [], find: async () => null, progress: async () => [] },
   todos: {
     listByTenant: async () => [],

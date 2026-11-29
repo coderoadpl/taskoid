@@ -1,0 +1,126 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "add",
+    "--quick",
+    "Joga w każdy poniedziałek o 18",
+    "--accept-one-off"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "mode": "create",
+      "task": {
+        "title": "Joga",
+        "description": "",
+        "parentId": null,
+        "epicId": null,
+        "projectId": "<prj#1>",
+        "statusId": "<sts#15>",
+        "sectionId": null,
+        "priority": 4,
+        "labelIds": [],
+        "due": {
+          "kind": "instant",
+          "at": "<timestamp>",
+          "tz": "Europe/Warsaw"
+        },
+        "deadline": null,
+        "start": null,
+        "durationMinutes": null,
+        "estimate": null,
+        "blocked": false,
+        "blockedReason": null,
+        "assigneeActorId": null,
+        "externalRefs": [],
+        "id": "<tsk#11>",
+        "tenantId": "tenant-acme",
+        "workspaceId": "<wsp#1>",
+        "ref": "INB-2",
+        "statusCategory": "unstarted",
+        "rank": "V1V",
+        "createdBy": "<auth-id#1>",
+        "createdByActorId": "<act#1>",
+        "updatedByActorId": "<act#1>",
+        "createdAt": "<timestamp>",
+        "updatedAt": "<timestamp>",
+        "completedAt": null,
+        "cancelledAt": null,
+        "version": 1
+      },
+      "preview": {
+        "task": {
+          "title": "Joga",
+          "projectId": null,
+          "sectionId": null,
+          "labelIds": [],
+          "priority": 4,
+          "due": {
+            "kind": "instant",
+            "at": "<timestamp>",
+            "tz": "Europe/Warsaw"
+          },
+          "deadline": null,
+          "start": null,
+          "durationMinutes": null,
+          "assigneeActorId": null
+        },
+        "tokens": [
+          {
+            "kind": "recurrence",
+            "start": 5,
+            "end": 30,
+            "text": "w każdy poniedziałek o 18",
+            "recognized": true,
+            "rule": {
+              "freq": "week",
+              "interval": 1,
+              "byWeekday": [
+                1
+              ],
+              "time": "18:00",
+              "basis": "schedule"
+            }
+          }
+        ],
+        "resolutions": [],
+        "warnings": [],
+        "blockers": [
+          {
+            "code": "recurrence_recognized",
+            "start": 5,
+            "end": 30,
+            "text": "w każdy poniedziałek o 18"
+          }
+        ],
+        "metadata": {
+          "originalText": "Joga w każdy poniedziałek o 18",
+          "tokens": [
+            {
+              "kind": "recurrence",
+              "start": 5,
+              "end": 30,
+              "text": "w każdy poniedziałek o 18",
+              "recognized": true,
+              "rule": {
+                "freq": "week",
+                "interval": 1,
+                "byWeekday": [
+                  1
+                ],
+                "time": "18:00",
+                "basis": "schedule"
+              }
+            }
+          ],
+          "parserVersion": "1",
+          "locale": "en",
+          "referenceInstant": "<timestamp>",
+          "timezone": "Europe/Warsaw"
+        }
+      }
+    }
+  }
+}

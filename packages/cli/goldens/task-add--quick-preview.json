@@ -1,0 +1,138 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "add",
+    "--quick",
+    "Kupić uszczelkę 01.03.2027 o 10 #Website p2 @Urgent",
+    "--preview"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "mode": "preview",
+      "preview": {
+        "task": {
+          "title": "Kupić uszczelkę",
+          "projectId": "<prj#2>",
+          "sectionId": null,
+          "labelIds": [
+            "<lbl#1>"
+          ],
+          "priority": 2,
+          "due": {
+            "kind": "instant",
+            "at": "<timestamp>",
+            "tz": "Europe/Warsaw"
+          },
+          "deadline": null,
+          "start": null,
+          "durationMinutes": null,
+          "assigneeActorId": null
+        },
+        "tokens": [
+          {
+            "kind": "date",
+            "start": 16,
+            "end": 31,
+            "text": "01.03.2027 o 10",
+            "field": "due",
+            "value": {
+              "kind": "instant",
+              "at": "<timestamp>",
+              "tz": "Europe/Warsaw"
+            }
+          },
+          {
+            "kind": "project",
+            "start": 32,
+            "end": 40,
+            "text": "#Website",
+            "name": "Website"
+          },
+          {
+            "kind": "priority",
+            "start": 41,
+            "end": 43,
+            "text": "p2",
+            "priority": 2
+          },
+          {
+            "kind": "label",
+            "start": 44,
+            "end": 51,
+            "text": "@Urgent",
+            "name": "Urgent"
+          }
+        ],
+        "resolutions": [
+          {
+            "kind": "project",
+            "start": 32,
+            "end": 40,
+            "text": "#Website",
+            "status": "resolved",
+            "id": "<prj#2>",
+            "name": "Website",
+            "candidates": []
+          },
+          {
+            "kind": "label",
+            "start": 44,
+            "end": 51,
+            "text": "@Urgent",
+            "status": "resolved",
+            "id": "<lbl#1>",
+            "name": "Urgent",
+            "candidates": []
+          }
+        ],
+        "warnings": [],
+        "blockers": [],
+        "metadata": {
+          "originalText": "Kupić uszczelkę 01.03.2027 o 10 #Website p2 @Urgent",
+          "tokens": [
+            {
+              "kind": "date",
+              "start": 16,
+              "end": 31,
+              "text": "01.03.2027 o 10",
+              "field": "due",
+              "value": {
+                "kind": "instant",
+                "at": "<timestamp>",
+                "tz": "Europe/Warsaw"
+              }
+            },
+            {
+              "kind": "project",
+              "start": 32,
+              "end": 40,
+              "text": "#Website",
+              "name": "Website"
+            },
+            {
+              "kind": "priority",
+              "start": 41,
+              "end": 43,
+              "text": "p2",
+              "priority": 2
+            },
+            {
+              "kind": "label",
+              "start": 44,
+              "end": 51,
+              "text": "@Urgent",
+              "name": "Urgent"
+            }
+          ],
+          "parserVersion": "1",
+          "locale": "en",
+          "referenceInstant": "<timestamp>",
+          "timezone": "Europe/Warsaw"
+        }
+      }
+    }
+  }
+}

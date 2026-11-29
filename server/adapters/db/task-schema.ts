@@ -64,3 +64,13 @@ export const taskExternalRefs = pgTable('task_external_refs', {
   tenantId: text('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
   source: text('source').notNull(), externalId: text('external_id').notNull(), taskId: uuid('task_id').notNull().references(() => tasks.id, { onDelete: 'cascade' }),
 }, (t) => [unique('task_external_refs_tenant_source_id_key').on(t.tenantId, t.source, t.externalId)]);
+
+export const taskQuickAdds = pgTable('task_quick_adds', {
+  taskId: uuid('task_id').primaryKey(), tenantId: text('tenant_id').notNull(),
+  originalText: text('original_text').notNull(), tokens: jsonb('tokens').notNull(), parserVersion: text('parser_version').notNull(),
+  locale: text('locale').notNull(), referenceInstant: timestamp('reference_instant', { withTimezone: true }).notNull(), timezone: text('timezone').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+}, (t) => [
+  foreignKey({ name: 'task_quick_adds_task_fk', columns: [t.tenantId, t.taskId], foreignColumns: [tasks.tenantId, tasks.id] }).onDelete('cascade'),
+  check('task_quick_adds_fields_check', sql`length(${t.originalText}) BETWEEN 1 AND 2000 AND ${t.locale} IN ('pl', 'en') AND jsonb_typeof(${t.tokens}) = 'array' AND length(${t.parserVersion}) BETWEEN 1 AND 20`),
+]);

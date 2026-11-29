@@ -397,7 +397,7 @@ describe('buildApp routes', () => {
       taskRelationCreate: { kind: 'blocks', taskId: fixture.publicId('tsk', otherTaskId) }, taskRelationDelete: {},
       labelCreate: { name: 'New' }, labelUpdate: { name: 'Updated' }, labelDelete: {},
       projectCreate: { key: 'NEW', name: 'New' }, projectUpdate: { name: 'Updated' }, projectDelete: {}, projectArchive: {}, projectUnarchive: {}, projectRestore: {}, labelRestore: {},
-      taskDelete: {}, taskRestore: {}, auditRevert: {}, tasksBulk: { ops: [{ clientItemId: 'first', op: 'update', id: 'INB-1', input: { title: 'Bulk' } }] },
+      taskDelete: {}, taskRestore: {}, auditRevert: {}, tasksQuick: { text: 'Kupić uszczelkę jutro o 10 p2' }, tasksBulk: { ops: [{ clientItemId: 'first', op: 'update', id: 'INB-1', input: { title: 'Bulk' } }] },
       statusCreate: { projectId, name: 'New', category: 'started' }, statusUpdate: { name: 'Updated' }, statusDelete: {},
       sectionCreate: { projectId, name: 'New' }, sectionUpdate: { name: 'Updated' }, sectionDelete: {}, sectionArchive: {},
       epicCreate: { name: 'New' }, epicUpdate: { name: 'Updated' }, epicDelete: {}, epicStart: {}, epicComplete: {}, epicCancel: {}, epicReopen: {}, epicRestore: {},
@@ -580,6 +580,7 @@ describe('buildApp routes', () => {
         pages.push(page);
         return { items: rows.filter((task) => task.tenantId === tenantId), next: null };
       },
+      quickAddDirectory: async () => ({ projects: [], sections: [], labels: [], actors: [] }),
     };
     const app = buildApp(deps);
     const created = await app.request(API_PATHS.tasks, {
@@ -611,6 +612,7 @@ describe('buildApp routes', () => {
         pages.push(page);
         return { items: [], next: page.after === null ? key : null };
       },
+      quickAddDirectory: async () => ({ projects: [], sections: [], labels: [], actors: [] }),
     };
     const app = buildApp(deps);
     expect(API_PATHS.tasks).toBe('/api/v1/tasks');

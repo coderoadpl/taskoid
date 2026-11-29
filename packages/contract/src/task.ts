@@ -16,7 +16,13 @@ export const taskCreateInputSchema = newTaskSchema.extend({
   labelIds: z.array(labelIdSchema).max(100).refine((ids) => new Set(ids).size === ids.length, 'Duplicate labels').default([]), assigneeActorId: actorIdSchema.nullable().default(null),
 });
 export type TaskCreateInput = z.input<typeof taskCreateInputSchema>;
-export const tasksFilterSchema = pageQueryInputSchema.extend({ projectId: projectIdSchema.optional(), statusId: statusIdSchema.optional(), labelId: labelIdSchema.optional(), epicId: epicIdSchema.optional() }).strict();
+const localDayFilter = (description: string) => z.iso.date().refine((day) => !day.startsWith('0000'), 'Year must be between 0001 and 9999').optional().meta({ description });
+export const tasksFilterSchema = pageQueryInputSchema.extend({
+  projectId: projectIdSchema.optional(), statusId: statusIdSchema.optional(), labelId: labelIdSchema.optional(), epicId: epicIdSchema.optional(),
+  dueFrom: localDayFilter('Due on or after this local day; an instant counts by its own zone.'), dueTo: localDayFilter('Due on or before this local day; with open=true and yesterday this is the overdue list.'),
+  deadlineFrom: localDayFilter('Deadline on or after this local day.'), deadlineTo: localDayFilter('Deadline on or before this local day.'),
+  hasDue: z.enum(['true', 'false']).optional(), open: z.enum(['true', 'false']).optional().meta({ description: 'true keeps only tasks outside the completed and cancelled categories; false keeps only completed and cancelled tasks.' }),
+}).strict();
 export type TasksFilter = z.input<typeof tasksFilterSchema>;
 export const taskWireSchema = taskSchema.omit({ deletedAt: true, deletionId: true, epicLinkSeq: true }).extend({
   id: taskIdSchema, workspaceId: z.string().regex(/^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/), projectId: projectIdSchema, statusId: statusIdSchema,

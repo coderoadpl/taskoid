@@ -1,0 +1,22 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "add",
+    "Title",
+    "--quick",
+    "Kupić mleko"
+  ],
+  "exitCode": 2,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#validation",
+    "title": "validation",
+    "status": 400,
+    "detail": "--quick takes the whole task as text; drop the title words and field options",
+    "instance": "urn:taskoid:cli",
+    "ok": false,
+    "code": "validation",
+    "requestId": "<request-id>",
+    "retryable": false
+  }
+}

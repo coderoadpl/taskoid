@@ -118,6 +118,7 @@ interface FakeApi {
   listAudit: Mock<AsyncIn<{ cursor?: string; limit?: number }, { items: { seq: string; action: string; entityId: string }[]; nextCursor: string | null }>>;
   listTasks: Mock<AsyncIn<{ cursor?: string; limit?: number }, TaskPage>>;
   createTask: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  quickAddTask: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   removeMember: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   listTodos: Mock<Async<TodoList>>;
   addTodo: Mock<AsyncIn<{ title: string }, TodoCreate>>;
@@ -211,6 +212,7 @@ const h = vi.hoisted(
       listAudit: vi.fn<AsyncIn<{ cursor?: string; limit?: number }, { items: { seq: string; action: string; entityId: string }[]; nextCursor: string | null }>>(),
       listTasks: vi.fn<AsyncIn<{ cursor?: string; limit?: number }, TaskPage>>(),
       createTask: vi.fn(),
+      quickAddTask: vi.fn(),
       removeMember: vi.fn(),
       listTodos: vi.fn<Async<TodoList>>(),
       addTodo: vi.fn<AsyncIn<{ title: string }, TodoCreate>>(),
@@ -1774,6 +1776,20 @@ it('prints one JSON document when both cascade and If-Match are invalid', async 
 it.each(['update', 'move'])('rejects task %s without flags before HTTP', async (verb) => {
   await run('task', verb, 'INB-1', '--json'); expect(process.exitCode).toBe(2); expect(h.api.updateTask).not.toHaveBeenCalled();
 });
+it('prints the parsed dates, warnings and blockers of a human quick-add preview', async () => {
+  const due = { kind: 'instant', at: '2026-11-26T16:30:00.000Z', tz: 'Europe/Warsaw' };
+  h.api.quickAddTask.mockResolvedValue(ok({ mode: 'preview', preview: {
+    task: { title: 'Call za 9999 lat', projectId: null, sectionId: null, labelIds: [], priority: 4, due, deadline: null, start: { kind: 'date', date: '2026-11-30' }, durationMinutes: null, assigneeActorId: null },
+    tokens: [{ kind: 'date', start: 5, end: 21, text: 'tomorrow 5:30 pm', field: 'due', value: due }], resolutions: [],
+    warnings: [{ code: 'date_not_recognized', start: 22, end: 34, text: 'za 9999 lat' }], blockers: [{ code: 'unknown_name', start: 35, end: 42, text: '#Garaż' }],
+  } }));
+  await run('task', 'add', '--quick', 'Call tomorrow 5:30 pm za 9999 lat #Garaż', '--preview');
+  expect(logSpy.mock.calls.map((args) => args[0]).join('\n')).toBe([
+    'title: Call za 9999 lat', '  [date] tomorrow 5:30 pm = due 2026-11-26T16:30:00.000Z Europe/Warsaw', '  start: 2026-11-30',
+    '  ~ date_not_recognized: za 9999 lat', '  ! unknown_name: #Garaż',
+  ].join('\n'));
+});
+
 it.each(['update', 'move', 'complete', 'cancel', 'reopen'])('forwards task %s previews', async (verb) => {
   const method = verb === 'complete' ? 'completeTask' : verb === 'cancel' ? 'cancelTask' : verb === 'reopen' ? 'reopenTask' : 'updateTask';
   h.api[method].mockResolvedValue(ok({ dryRun: true, result: { task: { ref: 'INB-1' } }, changes: [], warnings: [] }));

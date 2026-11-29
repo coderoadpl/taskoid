@@ -31,5 +31,6 @@ export { trashTask } from './usecases/task-trash.js';
 export * from './usecases/trash.js';
 export * from './usecases/audit-revert.js';
 export * from './usecases/task-bulk.js';
+export * from './usecases/quick-add.js';
 export * from './usecases/maintenance.js';
 export { readRelations, writeTaskRelation } from './usecases/task-relations.js';

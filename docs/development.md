@@ -159,7 +159,7 @@ alias):
 | statuses | `status-set list\|get\|create\|update\|delete --project <KEY\|prj_>` (group alias `status`; `show`, `add`; `--project-id` still accepted) |
 | sections | `section list\|get\|create\|update\|archive\|delete --project <KEY\|prj_>` (aliases `show`, `add`) |
 
-| tasks | `task list\|get\|add\|update\|move\|complete\|reopen\|cancel\|delete\|restore\|bulk` (alias `show`) |
+| tasks | `task list\|get\|add\|update\|move\|complete\|reopen\|cancel\|delete\|restore\|bulk` (alias `show`; `task add --quick "<text>"`) |
 | labels | `label list\|create\|update\|delete\|restore`, plus `label rename <id> <name>` (alias `add`) |
 | audit, trash | `audit list\|revert <aud_…>`, `trash list` |
 | identity | `me`, `whoami`, `workspace show\|update`, `version`, `health` |
@@ -243,7 +243,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
-  **<!--count:test-files-->194<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->196<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
@@ -256,7 +256,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   `check` green AND `smoke` green.**
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->211<!--/count--> integration tests against a real
+<!--count:integration-tests-->220<!--/count--> integration tests against a real
 Postgres and <!--count:e2e-tests-->21<!--/count--> Playwright tests across
 <!--count:e2e-specs-->10<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and
@@ -357,3 +357,20 @@ and actors, and do not delete data. See [ADR-0016](decisions/0016-personal-works
   serves HTTP; `worker` runs only the job queue (daily purges of trash older
   than 30 days and idempotency records); `all` does both. The queue is the
   Postgres `jobs` table ([ADR-0011](decisions/0011-storage-and-jobs-ports.md)).
+
+## Quick add (m2-05a, US-025 core)
+
+- `POST /api/v1/tasks/quick` takes `{ text, mode: "preview" | "create", referenceInstant?, timezone?, locale?, acceptOneOff? }`.
+  `preview` (the default) parses and resolves names and never writes; `create` makes one task and stores the parse in
+  `task_quick_adds` (original text, recognized spans, parser version, locale, reference instant, timezone).
+  `Idempotency-Key` and `?dryRun=true` behave as on `POST /api/v1/tasks`; a preview ignores both.
+- Relative dates use `referenceInstant` (default: the server clock) in `timezone` (default: the workspace timezone).
+- `#project`, `/section`, `@label`/`%label` and `assign:agent:<name>` resolve against live, unarchived names; an unknown
+  or ambiguous name is a blocker in the preview and `create` returns 400 `validation` with
+  `details.reason: "quick_add_unresolved"`. Nothing is created implicitly.
+- A recurrence phrase is a blocker until recurring series ship (M5): recognized (`co tydzień`, `every! 2 weeks`) or not
+  (`co drugi czwartek miesiąca`, kept in the title). `acceptOneOff: true` creates it as a one-off.
+- CLI: `taskoid task add --quick "<text>" [--preview] [--accept-one-off] [--dry-run]`.
+- `GET /api/v1/tasks` adds `dueFrom`, `dueTo`, `deadlineFrom`, `deadlineTo` (local days; an instant counts in its own
+  zone), `hasDue` and `open` for the Inbox, Today and Upcoming views.
+- The parser lives in `packages/domain/src/quick-add*.ts`; its golden corpus is `quick-add-corpus.json`.

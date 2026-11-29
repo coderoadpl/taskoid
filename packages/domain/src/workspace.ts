@@ -1,10 +1,13 @@
 import { z } from 'zod';
 
-export const timezoneSchema = z.string().min(1).max(100).refine((timezone) => {
-  if (/^[+-]/.test(timezone)) return false;
-  try { new Intl.DateTimeFormat('en', { timeZone: timezone }); return true; }
-  catch { return false; }
-}, 'Invalid IANA timezone');
+const canonicalZone = (timezone: string): string | null => {
+  if (/^[+-]/.test(timezone)) return null;
+  try { return new Intl.DateTimeFormat('en', { timeZone: timezone }).resolvedOptions().timeZone; }
+  catch { return null; }
+};
+// PostgreSQL reads aliases such as 'PST' as fixed offsets or rejects them, so only the canonical id reaches storage.
+export const timezoneSchema = z.string().min(1).max(100).refine((timezone) => canonicalZone(timezone) !== null, 'Invalid IANA timezone')
+  .overwrite((timezone) => canonicalZone(timezone) ?? timezone);
 
 export const truncateName = (value: string): string => Array.from(value).slice(0, 120).join('');
 const boundedName = (schema: z.ZodString) => schema.min(1).refine((value) => Array.from(value).length <= 120, 'Name must be at most 120 characters').meta({ maxLength: 120 });

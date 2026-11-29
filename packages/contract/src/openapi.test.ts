@@ -108,6 +108,8 @@ describe('OpenAPI 3.1 builder', () => {
       { name: 'cursor', in: 'query', required: false, schema: { type: 'string' } },
       { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 200 } },
       ...['projectId', 'statusId', 'labelId', 'epicId'].map((name) => ({ name, in: 'query', required: false, schema: { type: 'string' } })),
+      ...['dueFrom', 'dueTo', 'deadlineFrom', 'deadlineTo'].map((name) => ({ name, in: 'query', required: false, schema: { type: 'string', format: 'date' } })),
+      ...['hasDue', 'open'].map((name) => ({ name, in: 'query', required: false, schema: { type: 'string', enum: ['true', 'false'] } })),
     ]);
     expect(document.paths['/api/v1/tasks']?.['post']?.requestBody).toMatchObject({
       required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/tasksCreateRequest' } } },

@@ -11,6 +11,8 @@ export const readTaskRow = (row: { createdAt: Date; updatedAt: Date; deletedAt: 
 });
 const ordered = (plan: PlannedWrite<CatalogRow>, kind: 'task' | 'task-cascade') => JSON.stringify(plan.rows.flatMap((row, index) => row.kind === kind
   ? [{ ...row.value, ord: index + 1, created: plan.audit[index]?.action.endsWith('.create') ?? false, link: row.kind === 'task' ? row.epicLink ?? null : null }] : []));
+const quickAdds = (plan: PlannedWrite<CatalogRow>) => JSON.stringify(plan.rows.flatMap((row) => row.kind === 'task' && row.quickAdd
+  ? [{ ...row.quickAdd, taskId: row.value.id, createdAt: row.value.createdAt }] : []));
 export const auditSeq = (plan: PlannedWrite<CatalogRow>, ord: SQL) => sql`((SELECT seq FROM counter) - ${plan.audit.length}::bigint + ${ord})`;
 export const taskWrites = (plan: PlannedWrite<CatalogRow>) => sql`
  updated_task AS (
@@ -40,6 +42,11 @@ export const taskWrites = (plan: PlannedWrite<CatalogRow>) => sql`
  SELECT taskoid_uuid_v7(),${plan.tenantId}, e->>'source',e->>'id',(t->>'id')::uuid FROM jsonb_array_elements(${JSON.stringify(plan.rows.filter((r) => r.kind === 'task').map((r) => r.value))}::jsonb) t,
  jsonb_array_elements(t->'externalRefs') e, eligible
  ON CONFLICT(tenant_id,source,external_id) DO UPDATE SET task_id=EXCLUDED.task_id WHERE task_external_refs.task_id=EXCLUDED.task_id RETURNING task_id
+ ), written_quick_add AS (
+ INSERT INTO task_quick_adds (task_id, tenant_id, original_text, tokens, parser_version, locale, reference_instant, timezone, created_at)
+ SELECT r."taskId", ${plan.tenantId}, r."originalText", r.tokens, r."parserVersion", r.locale, r."referenceInstant", r.timezone, r."createdAt"
+ FROM jsonb_to_recordset(${quickAdds(plan)}::jsonb) AS r("taskId" uuid, "originalText" text, tokens jsonb, "parserVersion" text, locale text, "referenceInstant" timestamptz, timezone text, "createdAt" timestamptz), eligible
+ ON CONFLICT (task_id) DO NOTHING RETURNING task_id
  ), ref_counter AS (
  UPDATE projects p SET next_ref_number=greatest(p.next_ref_number, r.n+1) FROM (
  SELECT (t->>'projectId')::uuid AS id, max(split_part(t->>'ref','-',2)::integer) AS n FROM jsonb_array_elements(${JSON.stringify(plan.rows.filter((r) => r.kind === 'task' || r.kind === 'task-cascade' && r.advanceRefCounter).map((r) => r.value))}::jsonb) t GROUP BY 1

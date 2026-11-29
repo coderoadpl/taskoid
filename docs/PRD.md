@@ -630,6 +630,19 @@ Deterministic parser in the shared TS core, run by the server and web; Apple app
 - Pipeline: tokenize (quotes, URLs, emails and backslash-escaped symbols are not tokens) → resolve names → parse dates/recurrence with the client's reference instant and timezone → preview chips → user confirms → create. Unrecognized recurrence stays in the title with a "not recognized" chip; never a silent one-off.
 - Stored: `original_text`, recognized spans, parser version, locale, reference instant, timezone.
 
+Delivery decisions (m2-05a, recorded here because no foundation rule changes):
+
+- **Parser home and EN grammar.** The parser is pure TypeScript in `packages/domain` (`quick-add*.ts`) with Taskoid's own deterministic EN grammar beside the PL one, not `chrono-node`: the domain package keeps its zod-only dependency rule, the EN subset needed here (today/tomorrow, weekdays, `next`/`this`, `in N days`, month names, `5pm`, `at noon`) is small, and one corpus covers both languages. Both grammars always run; `locale` is recorded with the parse. Revert phrase: “cofnij własną gramatykę EN” (switch EN dates to `chrono-node` and record ADR-0019 for the new domain dependency).
+- **Recurrence before M5.** A recognized phrase returns a `recurrence` chip with its rule (`freq`, `interval`, `byWeekday`, `time`, `basis`) and is stored in the parse metadata; an unrecognized one stays in the title with `recognized: false`. Either is a preview blocker, and `create` makes a one-off only with `acceptOneOff: true`; a recognized rule then sets `due` to its first occurrence. Revert phrase: “cofnij potwierdzanie jednorazowego zadania”.
+- **Reference and zone.** `referenceInstant`, `timezone` and `locale` come from the request and default to the server clock, the workspace timezone and the workspace locale; `next <weekday>` / `w przyszły …` is that weekday in the next week (workspace `weekStart`), a bare weekday or `w najbliższy …` the nearest one after today, a bare time already past today means tomorrow, `DD.MM` without a year the nearest upcoming date, and a wall time inside a DST gap moves forward by the gap. Revert phrase: “cofnij domyślną strefę z workspace”.
+- **Names.** `#project` (name or key), `/section` (in that project, else Inbox), `@label`/`%label` and `assign:agent:<name>` match live, unarchived names case- and diacritic-insensitively; unknown or ambiguous names are preview blockers and `create` answers 400 `validation` with `details.reason: "quick_add_unresolved"`. Nothing is created implicitly. Revert phrase: “cofnij blokowanie nieznanych nazw”.
+- **Storage.** `task_quick_adds` (forward-only migration `0022`) holds one row per quick-added task, written in the same statement as the task; it is not yet part of `GET /tasks/{id}`. Revert phrase: “cofnij osobną tabelę metadanych quick add”.
+- **Writes.** A preview never writes and ignores `Idempotency-Key` and `dryRun`; `create` honours both like `POST /tasks`. The CLI follows §24.6: `task add --quick "<text>" [--preview] [--accept-one-off]`. Revert phrase: “cofnij task add --quick”.
+- **List filters for §7.2.** `GET /tasks` gains `dueFrom`, `dueTo`, `deadlineFrom`, `deadlineTo` (local days 0001–9999; an instant counts in its own zone), `hasDue` and `open` (`true` = outside the completed and cancelled categories, `false` = inside them); Today is `dueTo=today&open=true` plus `deadlineFrom=deadlineTo=today`, Upcoming `dueFrom=today&dueTo=today+6`. Revert phrase: “cofnij filtry dni na GET /tasks”.
+- **Access.** `POST /tasks/quick` (both modes) and `POST /tasks` need the `tasks:create` token scope; names resolve only against projects (and their sections) inside the token's project allowlist, so an out-of-scope `#project` is an unknown name, and when the Inbox is outside it a quick add without `#project` is blocked with `project_required`. Revert phrase: “cofnij zakres tasks:create w quick add”.
+- **Ambiguity guards.** A yearless `D.M` is a date only with a two-digit month, after a preposition or field prefix, or before a time, and never before a measure word (`1.5 kg`, `1.05 milliliters`) unless a field prefix states it (`due:1.05 Can …`); `noon`/`midnight` need `at` or a day phrase before them; `every` always opens a recurrence (an unknown body is `recognized: false`); an unrecognized recurrence ends before a later date phrase, which becomes `due`, but keeps a date that opens its body or follows `until`/`do`/`od`/`from` (`every 12 December`); a date outside 1970–9999 stays in the title with `date_not_recognized`; a section under an unresolved project is `pending`, not unknown; a title over 500 characters is the `title_too_long` blocker; a backslash escapes a quote inside quotes and a quoted name keeps its trailing dots. Revert phrase: “cofnij zawężenie gramatyki quick add”.
+- **Zones.** Every stored zone id is canonicalized with `Intl` (`US/Pacific-New`, `PST` → `America/Los_Angeles`), and the day filters compare an instant with the first instant of the local day that the server computes for its zone, so a zone PostgreSQL's tzdata reads differently (`SystemV/AST4ADT`) still lands on the day the API reports. Revert phrase: “cofnij kanonizację stref”.
+
 ### 7.12 Epics
 
 - Epics index (sidebar **Epics**): rows grouped by state (active, planned, then collapsed completed and cancelled), each with color dot, ref, name, owner avatar, target-date chip and a progress bar with `completed / (total − cancelled)` and the percentage. A past `targetOn` on a non-terminal epic is red, one within 7 days amber.
@@ -694,7 +707,7 @@ All paths under `/api/v1`; scopes from §9.3; "human" = a human session, never a
 | `GET /projects/{id}` · `PATCH` · `DELETE` | Read · update · soft delete | `projects:read` · `projects:update` · human |
 | `POST /projects/{id}/archive` · `/unarchive` | Archive | `projects:archive` |
 | `…/projects/{id}/statuses` · `…/sections` (CRUD) | Workflow states, sections | `projects:read` · `projects:update` |
-| `GET /tasks` (`?query=` TQL, `epicId`, `fields`, `expand`, cursor) | Search/list | `tasks:read` |
+| `GET /tasks` (`?query=` TQL, `epicId`, `dueFrom`/`dueTo`, `deadlineFrom`/`deadlineTo`, `hasDue`, `open`, `fields`, `expand`, cursor) | Search/list | `tasks:read` |
 | `POST /tasks` | Create or upsert by `externalRef` | `tasks:create` |
 | `GET /tasks/{id|ref}` · `PATCH` · `DELETE` | Read · update (status, section, project, position in one call) · soft delete | `tasks:read` · `tasks:update` (+ `tasks:complete` when entering/leaving a terminal category) · `tasks:delete` |
 | `POST /tasks/{id}/complete` · `/reopen` · `/cancel` | Category transitions | `tasks:complete` |
@@ -1981,7 +1994,7 @@ taskoid
   project list|get|create|update|archive|unarchive|delete
   status-set list|create|update|delete --project <id>
   section list|create|update|delete --project <id>
-  task list [--query <rql>] [--epic <id|ref>] | get (show) | add [--quick "<text>"] [--epic <id|ref>] | update (edit) [--epic <id|ref|null>] | move | complete | reopen | cancel | delete | restore | bulk --file
+  task list [--query <rql>] [--epic <id|ref>] | get (show) | add [--quick "<text>" [--preview] [--accept-one-off]] [--epic <id|ref>] | update (edit) [--epic <id|ref|null>] | move | complete | reopen | cancel | delete | restore | bulk --file
   task link|unlink <ref> --blocks|--blocked-by|--relates-to|--duplicate-of <ref>
   task unlink <ref> --relation <rel_>
   comment list|add|edit|delete
