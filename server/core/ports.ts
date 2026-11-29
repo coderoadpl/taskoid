@@ -53,7 +53,7 @@ export interface TaskRepository {
   listPageByTenant(tenantId: string, page: PageRequest & TaskListFilter): Promise<Page<Task>>;
   quickAddDirectory(tenantId: string): Promise<QuickAddDirectory>;
 }
-export interface TaskListFilter {
+interface TaskListFilter {
   projectId?: string | undefined; statusId?: string | undefined; labelId?: string | undefined; epicId?: string | undefined; allowedProjectIds?: readonly string[];
   dueFrom?: string | undefined; dueTo?: string | undefined; deadlineFrom?: string | undefined; deadlineTo?: string | undefined; hasDue?: boolean | undefined; open?: boolean | undefined;
 }

@@ -81,7 +81,7 @@ describe('US-025 quick add over POST /api/v1/tasks/quick', () => {
 
   it('creates with resolved names, stores the parse metadata and writes one audit event', async () => {
     const { body } = await quick({ text: 'Kupić uszczelkę jutro o 10 #kamper @pilne p2 na 45 min', mode: 'create' });
-    if (!body.ok || body.data.mode !== 'create' || 'dryRun' in body.data) throw new Error(JSON.stringify(body));
+    if (!body.ok || 'dryRun' in body.data || body.data.mode !== 'create') throw new Error(JSON.stringify(body));
     expect(body.data.task).toMatchObject({ ref: 'KMP-1', title: 'Kupić uszczelkę', priority: 2, durationMinutes: 45, projectId: kamperId, due: { kind: 'instant', at: '2026-11-30T09:00:00.000Z', tz: 'Europe/Warsaw' } });
     const taskId = decodePublicId('tsk', body.data.task.id);
     const stored = await pool.query('SELECT original_text, parser_version, locale, reference_instant, timezone, tokens FROM task_quick_adds WHERE task_id=$1', [taskId]);
