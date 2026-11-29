@@ -126,7 +126,9 @@ export const createTenantAccessReader = (db: Db): TenantAccessReader => {
         staffRole: tenantAdmins.role,
       })
       .from(tenantAdmins)
-      .innerJoin(tenants, eq(tenantAdmins.tenantId, tenants.id));
+      .innerJoin(tenants, eq(tenantAdmins.tenantId, tenants.id))
+      .orderBy(asc(tenants.name), asc(tenants.id))
+      .$dynamic();
 
   const toMembership = (row: {
     id: string;

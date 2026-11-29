@@ -11,11 +11,11 @@
       "tenants": [
         {
           "tenant": {
-            "id": "tenant-globex",
-            "slug": "globex",
-            "name": "Globex Corp"
+            "id": "tenant-acme",
+            "slug": "acme",
+            "name": "Acme Sp. z o.o."
           },
-          "staffRole": "admin"
+          "staffRole": "owner"
         },
         {
           "tenant": {
@@ -27,11 +27,11 @@
         },
         {
           "tenant": {
-            "id": "tenant-acme",
-            "slug": "acme",
-            "name": "Acme Sp. z o.o."
+            "id": "tenant-globex",
+            "slug": "globex",
+            "name": "Globex Corp"
           },
-          "staffRole": "owner"
+          "staffRole": "admin"
         }
       ],
       "canCreateTenant": true
