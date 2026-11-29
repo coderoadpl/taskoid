@@ -12,7 +12,7 @@ import { taskFixture } from '@taskoid/domain/task-fixture.js';
 
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
-import { deletedEpicStore } from './deleted-epic.js';
+import { epicsSelectors, send } from './index.web.js';
 import { EpicPage } from './EpicPage.js';
 
 const epicWire = (number: number, patch: Partial<Epic> = {}, progress: EpicProgress = epicProgress([])) => epicToWire(epicFixture(number, patch), progress);
@@ -53,7 +53,7 @@ const project = projectListItemToWire({
 const linked = (n: number, patch: Parameters<typeof taskFixture>[0]) =>
   taskListItem(taskFixture({ id: `3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a0${n}`, ref: `TKD-${n}`, epicId: '018f1234-5678-7000-8000-000000000101', ...patch }));
 
-afterEach(() => deletedEpicStore.dismiss());
+afterEach(() => send({ type: 'undoClosed' }));
 
 describe('EpicPage', () => {
   it('shows the header, progress and the linked root tasks grouped by status category', async () => {
@@ -145,7 +145,7 @@ describe('EpicPage', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/app/epics'));
-    expect(deletedEpicStore.snapshot()).toEqual({ id: epicWire(1).id, name: 'Draft' });
+    expect(epicsSelectors.undoOffer(Date.now())).toMatchObject({ id: epicWire(1).id, name: 'Draft', failure: null });
   });
 
   it('keeps a description draft through the rename refetch and sends the next write with the learned version', async () => {

@@ -658,3 +658,13 @@ metadata-grid picker, a task's epic is set or cleared from the epic menu in the
 row's hover actions (always visible under 900 px). The tasks page carries a
 List / Board switch whose board groups tasks by status category; the board of
 US-026 replaces it.
+
+On the epic page, "Add task to this epic" carries a project picker (PRD §7.12)
+that starts on the project most of the epic's linked tasks belong to, or the
+Inbox when the epic has none. A deleted epic's Undo lives in the `epics` island
+core at rung 2 (`web/src/features/epics/core/`, `@xstate/store`): the
+graduation triggers are state that survives component unmount (the epic page
+unmounts as it navigates to the index that shows the toast) and undo. The core
+keeps the deletion time, so the 10 s window counts from the delete, not from
+whenever the index mounts, and a failed restore keeps its toast open with the
+error until it is dismissed.

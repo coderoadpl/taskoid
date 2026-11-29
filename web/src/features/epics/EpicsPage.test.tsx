@@ -1,4 +1,4 @@
-import { epicToWire } from '@taskoid/contract';
+import { epicToWire, toProblem } from '@taskoid/contract';
 import { epicProgress, type Epic, type EpicProgress } from '@taskoid/domain';
 import { epicFixture } from '@taskoid/domain/epic-fixture.js';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
 import { taskoidLight } from '../../theme/taskoid-tokens.js';
-import { deletedEpicStore } from './deleted-epic.js';
+import { epicsSelectors, send } from './index.web.js';
 import { EpicsPage } from './EpicsPage.js';
 
 const epicWire = (number: number, patch: Partial<Epic> = {}, progress: EpicProgress = epicProgress([])) => epicToWire(epicFixture(number, patch), progress);
@@ -31,7 +31,7 @@ const renderEpics = async () => {
 
 const page = (items: unknown[]) => HttpResponse.json({ ok: true, data: { items, nextCursor: null } });
 
-afterEach(() => deletedEpicStore.dismiss());
+afterEach(() => send({ type: 'undoClosed' }));
 
 describe('EpicsPage', () => {
   it('groups epics by state with closed groups collapsed and links each row to its page', async () => {
@@ -128,12 +128,48 @@ describe('EpicsPage', () => {
       }),
     );
     await renderEpics();
-    act(() => deletedEpicStore.show({ id: epicWire(4).id, name: 'Back again' }));
+    act(() => send({ type: 'epicRemoveSucceeded', id: epicWire(4).id, name: 'Back again', at: Date.now() }));
 
     const toast = await screen.findByRole('status');
     expect(toast).toHaveTextContent('Deleted “Back again”');
     await userEvent.click(within(toast.parentElement ?? toast).getByRole('button', { name: 'Undo' }));
     expect(await screen.findByRole('link', { name: 'Back again' })).toBeInTheDocument();
-    await waitFor(() => expect(deletedEpicStore.snapshot()).toBeNull());
+    await waitFor(() => expect(epicsSelectors.snapshot().deleted).toBeNull());
+  });
+
+  it('offers no Undo when the index opens after the 10 s window has run out', async () => {
+    server.use(http.get('/api/v1/epics', () => page([epicWire(1, { name: 'Still here' })])));
+    send({ type: 'epicRemoveSucceeded', id: epicWire(4).id, name: 'Gone for good', at: Date.now() - 10_001 });
+    await renderEpics();
+
+    expect(await screen.findByText('Still here')).toBeInTheDocument();
+    expect(screen.queryByText('Deleted “Gone for good”')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the toast open with the failure when Undo cannot restore the epic', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      server.use(
+        http.get('/api/v1/epics', () => page([])),
+        http.post('/api/v1/epics/:id/restore', () => HttpResponse.json(
+          toProblem({ code: 'conflict', message: 'conflict' }, { instance: '/api/test', requestId: 'test-request' }),
+          { status: 409, headers: { 'content-type': 'application/problem+json' } },
+        )),
+      );
+      await renderEpics();
+      act(() => send({ type: 'epicRemoveSucceeded', id: epicWire(4).id, name: 'Stuck', at: Date.now() }));
+
+      const toast = await screen.findByRole('status');
+      await userEvent.click(within(toast.parentElement ?? toast).getByRole('button', { name: 'Undo' }));
+      await waitFor(() => expect(toast).toHaveTextContent('A conflicting change happened'));
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(screen.getByRole('status')).toHaveTextContent('A conflicting change happened');
+
+      await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+      await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

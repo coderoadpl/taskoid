@@ -25,7 +25,7 @@ import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
 import { isOpenEpic } from '../../lib/epic.js';
 import { tk } from '../../theme/taskoid-theme.js';
-import { deletedEpicStore } from './deleted-epic.js';
+import { send } from './index.web.js';
 import { EpicDiamond, OwnerBadge, StatePill, type EpicItem } from './parts.js';
 
 type TaskItem = z.output<typeof taskListItemSchema>;
@@ -306,7 +306,7 @@ const EpicView = ({ epic: server }: { epic: EpicItem }) => {
     });
   const remove = () =>
     writes.deleteEpic(() => {
-      deletedEpicStore.show({ id: epic.id, name: epic.name });
+      send({ type: 'epicRemoveSucceeded', id: epic.id, name: epic.name, at: Date.now() });
       return navigate({ to: '/app/epics' });
     });
 

@@ -64,6 +64,7 @@ import {
   taskWriteInvalidates,
   transitionEpicMutation,
   updateEpicMutation,
+  ApiError,
   type TasksPageFilter,
   verifyBackupCodeMutation,
   verifyTotpMutation,
@@ -186,4 +187,9 @@ export const teamBoardGateway = {
     apiClient.addCard({ ...input, board: 'team' }).then(toGatewayResult),
   moveCard: (input: { cardId: string; toColumn: string; toIndex: number }) =>
     apiClient.moveCard({ ...input, board: 'team' }).then(toGatewayResult),
+};
+
+export const epicsGateway = {
+  restoreEpic: (input: { id: string }) =>
+    apiClient.restoreEpic(input.id).then((result) => (result.ok ? { ok: true as const } : { ok: false as const, error: new ApiError(result.error) })),
 };
