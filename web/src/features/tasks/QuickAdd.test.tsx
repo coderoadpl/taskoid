@@ -179,6 +179,13 @@ describe('QuickAddEditor', () => {
     await userEvent.type(field(), 'Raport');
     await userEvent.click(screen.getByRole('button', { name: 'Labels' }));
     expect(field()).toHaveValue('Raport @');
+    expect(field()).toHaveFocus();
+    expect(field()).toHaveProperty('selectionStart', 'Raport @'.length);
+    await userEvent.keyboard('dom');
+    expect(field()).toHaveValue('Raport @dom');
+    await userEvent.click(screen.getByRole('button', { name: 'Remove dom' }));
+    expect(field()).toHaveValue('Raport');
+    await userEvent.click(screen.getByRole('button', { name: 'Labels' }));
     await userEvent.click(screen.getByRole('button', { name: 'Deadline' }));
     expect(field()).toHaveValue('Raport @ {}');
     expect(field()).toHaveProperty('selectionStart', 'Raport @ {'.length);

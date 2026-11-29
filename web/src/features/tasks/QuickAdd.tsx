@@ -166,6 +166,12 @@ export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClos
     setText(next);
   };
 
+  const insertToken = (token: string, caretFromEnd: number) => {
+    const next = appendToken(text, token);
+    edit(next, next.length - caretFromEnd);
+    fieldRef.current?.focus();
+  };
+
   const closePicker = () => {
     refocusField.current = true;
     setPickerAnchor(null);
@@ -233,14 +239,8 @@ export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClos
               <PreviewChip key={problem} tone="warn" icon={TriangleAlert}
                 label={t(problem === 'empty_title' ? 'emptyTitleWarning' : problem === 'title_too_long' ? 'titleTooLong' : 'projectRequired')} />
             ))}
-            {hasLabel ? null : <PickerChip icon={Tag} label={t('labels')} onClick={() => edit(appendToken(text, '@'))} />}
-            {hasDeadline ? null : (
-              <PickerChip icon={Target} label={t('deadline')} onClick={() => {
-                const next = appendToken(text, '{}');
-                edit(next, next.length - 1);
-                fieldRef.current?.focus();
-              }} />
-            )}
+            {hasLabel ? null : <PickerChip icon={Tag} label={t('labels')} onClick={() => insertToken('@', 0)} />}
+            {hasDeadline ? null : <PickerChip icon={Target} label={t('deadline')} onClick={() => insertToken('{}', 1)} />}
           </ChipRow>
         )}
         {refusal === 'one_off' ? (
