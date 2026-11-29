@@ -110,6 +110,7 @@ export const TaskRow = ({
   const { density } = useThemeMode();
   const compact = density === 'compact';
   const Content = compact ? CompactBody : Body;
+  const hasActions = actions !== undefined && actions !== null;
   return (
     <RowRoot data-density={density}>
       <TaskCheckbox
@@ -123,11 +124,11 @@ export const TaskRow = ({
         {!compact && description ? <Description>{description}</Description> : null}
         {compact && meta ? <CompactMeta>{meta}</CompactMeta> : meta}
       </Content>
-      {taskRef === undefined && aside === undefined && actions === undefined ? null : (
-        <Aside {...(actions === undefined ? {} : { 'data-actions': '' })}>
+      {taskRef === undefined && aside === undefined && !hasActions ? null : (
+        <Aside {...(hasActions ? { 'data-actions': '' } : {})}>
           {taskRef === undefined ? null : <Ref className="taskoid-row-ref">{taskRef}</Ref>}
           {aside}
-          {actions === undefined ? null : <Actions className="taskoid-row-actions">{actions}</Actions>}
+          {hasActions ? <Actions className="taskoid-row-actions">{actions}</Actions> : null}
         </Aside>
       )}
     </RowRoot>

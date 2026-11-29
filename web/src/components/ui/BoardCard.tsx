@@ -123,7 +123,7 @@ export const BoardCard = ({ title, priority = 4, state = 'open', meta, taskRef, 
     {meta ? <Indented>{meta}</Indented> : null}
     <Footer>
       {taskRef === undefined ? null : <span>{taskRef}</span>}
-      {actions === undefined ? null : <span className="taskoid-card-actions">{actions}</span>}
+      {actions === undefined || actions === null ? null : <span className="taskoid-card-actions">{actions}</span>}
     </Footer>
   </CardRoot>
 );
