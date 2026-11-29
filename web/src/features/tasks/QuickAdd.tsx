@@ -12,7 +12,7 @@ import {
 } from '../../components/ui/QuickAddParts.js';
 import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
-import { describeDeadline, describeDue } from '../../lib/due.js';
+import { describeDue } from '../../lib/due.js';
 import { useQuickAddInline } from './quick-add-context.js';
 import {
   appendToken, browserTimezone, createRefusal, parseLocally, previewOf, quickAddRequest, quickAddView, removeSpan, typedDestination, withDefaultDue,
@@ -36,8 +36,8 @@ const ChipView = ({ chip, now, onRemove }: ChipViewProps) => {
   const noteProps = (icon: LucideIcon, label: string) => ({ tone: 'warn' as const, icon, label });
   switch (chip.kind) {
     case 'date': {
-      if (chip.field === 'deadline') return <PreviewChip {...chipProps('time', Target, describeDeadline(chip.value, now, locale).label)} />;
-      return <PreviewChip {...chipProps('time', chip.field === 'due' ? Calendar : CalendarClock, describeDue(chip.value, now, locale).label)} />;
+      const icon = chip.field === 'deadline' ? Target : chip.field === 'due' ? Calendar : CalendarClock;
+      return <PreviewChip {...chipProps('time', icon, describeDue(chip.value, now, locale, { alwaysTime: true }).label)} />;
     }
     case 'priority': return <PreviewChip {...chipProps('priority', Flag, f.priorityChip(chip.priority), chip.priority)} />;
     case 'duration': return <PreviewChip {...chipProps('time', Timer, f.durationChip(chip.minutes))} />;

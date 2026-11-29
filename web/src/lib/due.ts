@@ -41,19 +41,20 @@ const daysFromToday = (spec: DueSpec, now: Date): number => dayNumber(dateOf(spe
 const hasPassed = (spec: DueSpec, now: Date): boolean =>
   spec.kind === 'instant' && Date.parse(spec.at) < now.getTime();
 
-export const describeDue = (spec: DueSpec, now: Date, locale: Locale = 'en'): DueLabel => {
+export const describeDue = (spec: DueSpec, now: Date, locale: Locale = 'en', { alwaysTime = false } = {}): DueLabel => {
   const today = todayFor(spec, now);
   const date = dateOf(spec);
   const offset = daysFromToday(spec, now);
   const time = timeOf(locale, spec);
   const t = translator(locale);
   const withTime = (label: string) => (time === null ? label : `${label} ${time}`);
+  const dayLabel = (label: string) => (alwaysTime ? withTime(label) : label);
 
-  if (offset < 0) return { urgency: 'overdue', label: shortDate(locale, date, today) };
+  if (offset < 0) return { urgency: 'overdue', label: dayLabel(shortDate(locale, date, today)) };
   if (offset === 0) return { urgency: hasPassed(spec, now) ? 'overdue' : 'today', label: withTime(t('dueToday')) };
   if (offset === 1) return { urgency: 'tomorrow', label: withTime(t('dueTomorrow')) };
-  if (offset <= 6) return { urgency: 'week', label: formatDay(locale, date, { weekday: 'short', day: 'numeric', month: 'short' }) };
-  return { urgency: 'later', label: shortDate(locale, date, today) };
+  if (offset <= 6) return { urgency: 'week', label: dayLabel(formatDay(locale, date, { weekday: 'short', day: 'numeric', month: 'short' })) };
+  return { urgency: 'later', label: dayLabel(shortDate(locale, date, today)) };
 };
 
 export const describeDeadline = (spec: DueSpec, now: Date, locale: Locale = 'en'): { urgent: boolean; label: string } => ({

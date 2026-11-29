@@ -26,6 +26,15 @@ describe('describeDue', () => {
     expect(describeDue({ kind: 'instant', at, tz }, NOW)).toEqual({ urgency: 'today', label: 'Today 18:00' });
   });
 
+  it('keeps the time of an instant on every day when asked, for a preview', () => {
+    const at = (iso: string) => ({ kind: 'instant' as const, at: iso, tz: 'Europe/Warsaw' });
+    expect(describeDue(at('2026-12-04T13:30:00.000Z'), NOW).label).toBe('Fri 4 Dec');
+    expect(describeDue(at('2026-12-04T13:30:00.000Z'), NOW, 'en', { alwaysTime: true }).label).toBe('Fri 4 Dec 14:30');
+    expect(describeDue(at('2026-12-20T08:00:00.000Z'), NOW, 'pl', { alwaysTime: true }).label).toBe('20 gru 09:00');
+    expect(describeDue(at('2026-11-20T08:00:00.000Z'), NOW, 'en', { alwaysTime: true })).toEqual({ urgency: 'overdue', label: '20 Nov 09:00' });
+    expect(describeDue(date('2026-12-04'), NOW, 'en', { alwaysTime: true }).label).toBe('Fri 4 Dec');
+  });
+
   it('marks an instant that already passed today as overdue', () => {
     const at = new Date(2026, 10, 28, 9, 30).toISOString();
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;

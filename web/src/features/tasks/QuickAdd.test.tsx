@@ -85,6 +85,15 @@ describe('QuickAddEditor', () => {
     expect(screen.queryByRole('button', { name: /^Remove (Date|Assignee) not recognized/u })).not.toBeInTheDocument();
   });
 
+  it('shows the time of a due and a deadline more than a day out', async () => {
+    serve();
+    renderWithProviders(<QuickAddEditor onClose={() => undefined} />);
+    await userEvent.type(field(), 'Raport w piątek o 14:30 {{3 grudnia o 9}');
+    const chips = screen.getByRole('group', { name: 'Recognized details' });
+    expect(within(chips).getByText('Fri 4 Dec 14:30')).toBeInTheDocument();
+    expect(within(chips).getByText('Thu 3 Dec 09:00')).toBeInTheDocument();
+  });
+
   it('drops a token from the text when its chip is removed', async () => {
     serve();
     renderWithProviders(<QuickAddEditor onClose={() => undefined} />);
