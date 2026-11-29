@@ -27,7 +27,7 @@ const CompactBody = styled(Body)({
   columnGap: 10,
   '& > :first-child': { lineHeight: '20px' },
 });
-const CompactMeta = styled('div')({ minWidth: 0, '& > div': { marginTop: 0 } });
+const CompactMeta = styled('div')({ minWidth: 0, '& > div': { marginTop: 0, lineHeight: '16px' } });
 
 const TITLE_COLOR = { open: 'primary', completed: 'tertiary', cancelled: 'disabled' } as const;
 
