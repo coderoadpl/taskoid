@@ -48,6 +48,18 @@ const renderShell = (props: Partial<Parameters<typeof AppShell>[0]> = {}) =>
   );
 
 describe('AppShell', () => {
+  it('opens and dismisses the mobile display controls without showing the drawer', async () => {
+    viewport(false);
+    renderShell();
+    const button = screen.getByRole('button', { name: 'Display' });
+    await userEvent.click(button);
+    expect(await screen.findByRole('group', { name: 'Density' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Language' })).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Main' })).not.toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Density' })).not.toBeInTheDocument());
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+  });
   it('renders the sidebar, the top bar and the page content', () => {
     renderShell({ fab: <button type="button">fab</button> });
 
