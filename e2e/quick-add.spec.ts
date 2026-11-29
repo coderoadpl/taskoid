@@ -52,7 +52,7 @@ test('US-025: "Kupić uszczelkę jutro o 10 #Kamper p2" previews due tomorrow 10
   await expect(mirror.locator('mark[data-tone="name"]')).toHaveText('#Kamper');
   await expect(mirror.locator('mark[data-tone="priority"]')).toHaveText('p2');
 
-  const chips = page.getByRole('group', { name: 'Quick add' });
+  const chips = page.getByRole('group', { name: 'Recognized details' });
   await expect(chips.getByText('Tomorrow 10:00', { exact: true })).toBeVisible();
   await expect(chips.getByText('Kamper', { exact: true })).toBeVisible();
   await expect(chips.getByText('P2', { exact: true })).toBeVisible();
@@ -80,7 +80,7 @@ test('US-025: an unrecognized recurrence stays in the title with a "not recogniz
   const title = `Spotkanie ${Date.now().toString(36)} co drugi czwartek miesiąca`;
 
   await field.pressSequentially(title);
-  await expect(page.getByRole('group', { name: 'Quick add' }).getByText('Repeat not recognized', { exact: true })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Recognized details' }).getByText('Repeat not recognized', { exact: true })).toBeVisible();
   await expect(page.getByTestId('quick-add-mirror').locator('mark[data-tone="warn"]')).toHaveText('co drugi czwartek miesiąca');
 
   await field.press('Enter');

@@ -152,6 +152,7 @@ export const QuickAddEditor = ({ defaults = {}, trailingText, flat = false, onCl
   const edit = (next: string, caret: number | null = null) => {
     caretRef.current = caret;
     setRefusal(null);
+    create.reset();
     setText(next);
   };
 
@@ -176,7 +177,7 @@ export const QuickAddEditor = ({ defaults = {}, trailingText, flat = false, onCl
   const shownSection = typedProject ? null : (sections.data?.items.find((section) => section.id === destination?.sectionId)?.name ?? null);
   const hasLabel = view.chips.some((chip) => chip.kind === 'name' && chip.name === 'label');
   const hasDeadline = view.chips.some((chip) => chip.kind === 'date' && chip.field === 'deadline');
-  const createError = create.error !== null && refusal === null ? create.error : null;
+  const createError = create.error instanceof ApiError && createRefusal(create.error.details) !== null ? null : create.error;
 
   return (
     <QuickAddFrame
@@ -207,7 +208,7 @@ export const QuickAddEditor = ({ defaults = {}, trailingText, flat = false, onCl
           }}
         />
         {text.trim() === '' ? null : (
-          <ChipRow aria-label={t('quickAdd')} role="group">
+          <ChipRow aria-label={t('quickAddDetails')} role="group">
             {view.chips.map((chip) => (
               <ChipView key={`${chip.kind}:${chip.start}`} chip={chip} now={now} onRemove={() => edit(removeSpan(text, chip.start, chip.end))} />
             ))}

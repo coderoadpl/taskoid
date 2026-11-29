@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
 import { InboxPage, TodayPage, UpcomingPage } from './DayViews.js';
+import { previewFor } from './quick-add.fixture.js';
 
 const task = (number: number, title: string, patch: Partial<Task> = {}) =>
   taskToWire(taskFixture({ id: `018f1234-5678-7000-8000-0000000001${String(number).padStart(2, '0')}`, ref: `INB-${number}`, title, ...patch }));
@@ -74,6 +75,7 @@ describe('TodayPage', () => {
 
   it('shows the empty state with a way to Upcoming, and a quick add that starts on today', async () => {
     serveTasks(() => []);
+    server.use(http.post('/api/v1/tasks/quick', () => HttpResponse.json({ ok: true, data: { mode: 'preview', preview: previewFor(' today') } })));
     const router = await renderAt('/app/today');
 
     expect(await screen.findByText('Nothing due today.')).toBeInTheDocument();

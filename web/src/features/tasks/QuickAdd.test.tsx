@@ -69,7 +69,7 @@ describe('QuickAddEditor', () => {
 
     const marks = screen.getByTestId('quick-add-mirror').querySelectorAll('mark');
     expect([...marks].map((mark) => [mark.textContent, mark.dataset['tone']])).toEqual([['jutro o 10', 'time'], ['#Kamper', 'name'], ['p2', 'priority']]);
-    const chips = screen.getByRole('group', { name: 'Quick add' });
+    const chips = screen.getByRole('group', { name: 'Recognized details' });
     expect(within(chips).getByText('Tomorrow 10:00')).toBeInTheDocument();
     expect(within(chips).getByText('Kamper')).toBeInTheDocument();
     expect(within(chips).getByText('P2')).toBeInTheDocument();
@@ -95,12 +95,17 @@ describe('QuickAddEditor', () => {
     expect(screen.getByTestId('quick-add-mirror').querySelector('mark[data-tone="warn"]')).toHaveTextContent('co drugi czwartek miesiąca');
 
     await userEvent.keyboard('{Enter}');
+    await userEvent.click(within(await screen.findByRole('alert')).getByRole('button', { name: 'Keep editing' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await userEvent.click(field());
+    await userEvent.keyboard('{Enter}');
     const notice = await screen.findByRole('alert');
     expect(notice).toHaveTextContent('Add this as a one-off task?');
     expect(within(notice).getByRole('button', { name: 'Add once' })).toHaveFocus();
     await userEvent.keyboard('{Enter}');
     await waitFor(() => expect(field()).toHaveValue(''));
     expect(creates.map((body) => [body.text, body.acceptOneOff])).toEqual([
+      ['Spotkanie co drugi czwartek miesiąca', false],
       ['Spotkanie co drugi czwartek miesiąca', false],
       ['Spotkanie co drugi czwartek miesiąca', true],
     ]);
