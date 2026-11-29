@@ -76,9 +76,46 @@ describe('TodosPage', () => {
     expect(await screen.findByText('first entry')).toBeInTheDocument();
     expect(screen.queryByText('second entry')).not.toBeInTheDocument();
 
+    await userEvent.click(screen.getByRole('button', { name: 'Add entry' }));
     await userEvent.type(screen.getByLabelText('New todo title'), 'second entry');
     await userEvent.click(screen.getByRole('button', { name: /add/i }));
 
     expect(await screen.findByText('second entry')).toBeInTheDocument();
+    expect(screen.getByLabelText('New todo title')).toHaveValue('');
+  });
+
+  it('shows the empty state for a tenant without entries', async () => {
+    server.use(
+      http.get('/api/me', () => HttpResponse.json({ ok: true, data: meWithTenant })),
+      http.get('/api/tenants', () => HttpResponse.json({ ok: true, data: tenantsBody })),
+      http.get('/api/todos', () => HttpResponse.json({ ok: true, data: { todos: [] } })),
+    );
+
+    await renderTodosPage();
+
+    expect(await screen.findByText('No entries yet for Acme.')).toBeInTheDocument();
+  });
+
+  it('surfaces a failed add and keeps the typed title', async () => {
+    server.use(
+      http.get('/api/me', () => HttpResponse.json({ ok: true, data: meWithTenant })),
+      http.get('/api/tenants', () => HttpResponse.json({ ok: true, data: tenantsBody })),
+      http.get('/api/todos', () => HttpResponse.json({ ok: true, data: { todos: [makeTodo('1', 'first entry')] } })),
+      http.post('/api/todos', () =>
+        HttpResponse.json(
+          toProblem({ code: 'validation', message: 'Title rejected' }, { instance: '/api/test', requestId: 'test-request' }),
+          { ...{ status: 400 }, headers: { 'content-type': 'application/problem+json' } },
+        ),
+      ),
+    );
+
+    await renderTodosPage();
+    await screen.findByText('first entry');
+    await userEvent.click(screen.getByRole('button', { name: 'Add entry' }));
+    await userEvent.type(screen.getByLabelText('New todo title'), 'rejected entry');
+    await userEvent.click(screen.getByRole('button', { name: 'Add entry' }));
+
+    expect(await screen.findByText('Title rejected')).toBeInTheDocument();
+    expect(screen.getByLabelText('New todo title')).toHaveValue('rejected entry');
   });
 });

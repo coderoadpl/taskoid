@@ -3,7 +3,6 @@ import {
   Alert,
   Box,
   Button,
-  Container,
   InputBase,
   Paper,
   Stack,
@@ -17,6 +16,7 @@ import { ApiError } from '@taskoid/client';
 import { TEAM_BOARD_ENTRY_COLUMN } from '@taskoid/domain';
 import type { Card, MoveVerdict, TeamColumn } from '@taskoid/domain';
 
+import { PageColumn } from '../../components/layout/PageColumn.js';
 import { send, subscribe, teamBoardSelectors, type TeamCard } from './index.web.js';
 
 /**
@@ -60,21 +60,23 @@ export const TeamBoardPage = () => {
   if (unauthorized || tenantless) return null;
 
   return (
-    <Container disableGutters sx={{ maxWidth: '70rem !important', px: '1.25rem', py: '3rem' }}>
-      <Stack direction="row" useFlexGap sx={{ alignItems: 'baseline', columnGap: '1rem', mb: '1.5rem' }}>
-        <Typography variant="h1">Team board</Typography>
-        <Box sx={{ flex: 1 }} />
-        <Button
-          variant="text"
-          onClick={() => {
-            send({ type: 'refreshRequested' });
-            void queryClient.invalidateQueries(teamBoardSelectors.invalidates());
-          }}
-        >
-          refresh
-        </Button>
-      </Stack>
-
+    <PageColumn
+      wide
+      title="Team board"
+      actions={
+        <>
+          <Button
+            variant="text"
+            onClick={() => {
+              send({ type: 'refreshRequested' });
+              void queryClient.invalidateQueries(teamBoardSelectors.invalidates());
+            }}
+          >
+            refresh
+          </Button>
+        </>
+      }
+    >
       {cards.isPending ? <Typography>loading…</Typography> : null}
       {cards.isError ? <Alert severity="error">{cards.error.message}</Alert> : null}
       {rejection ? (
@@ -83,7 +85,7 @@ export const TeamBoardPage = () => {
         </Alert>
       ) : null}
 
-      <Stack direction="row" useFlexGap sx={{ gap: '1rem', alignItems: 'flex-start' }}>
+      <Stack direction="row" useFlexGap sx={{ gap: '1rem', alignItems: 'flex-start', overflowX: 'auto', pb: 1 }}>
         {columns.map((column, columnIndex) => {
           const limit = teamBoardSelectors.wipLimit(column);
           const occupancy = teamBoardSelectors.occupancy(board, column);
@@ -94,7 +96,7 @@ export const TeamBoardPage = () => {
               component="section"
               variant="outlined"
               aria-label={column}
-              sx={{ flex: 1, p: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}
+              sx={{ flex: '0 0 280px', p: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}
             >
               <Stack direction="row" useFlexGap sx={{ alignItems: 'baseline', columnGap: '0.5rem' }}>
                 <Typography variant="overline" component="h2">
@@ -127,7 +129,7 @@ export const TeamBoardPage = () => {
           );
         })}
       </Stack>
-    </Container>
+    </PageColumn>
   );
 };
 

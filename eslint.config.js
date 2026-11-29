@@ -277,7 +277,7 @@ const BOUNDARY_SETTINGS = {
     { type: 'web-layout', pattern: 'web/src/components/layout/**', mode: 'full' },
     { type: 'web-lib', pattern: 'web/src/lib/**', mode: 'full' },
     { type: 'web-test', pattern: 'web/src/test/**', mode: 'full' },
-    { type: 'web-theme', pattern: 'web/src/theme*', mode: 'full' },
+    { type: 'web-theme', pattern: ['web/src/theme*', 'web/src/theme/**'], mode: 'full' },
     { type: 'app-web', pattern: 'web/**', mode: 'full' },
     { type: 'config', pattern: '*.config.ts', mode: 'full' },
   ],

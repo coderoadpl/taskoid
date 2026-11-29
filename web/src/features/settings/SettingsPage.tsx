@@ -1,8 +1,10 @@
-import { Alert, Box, Chip, Container, Divider, Link, Paper, Stack, Typography } from '@mui/material';
+import { Alert, Box, Chip, Divider, Link, Paper, Stack, Typography } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
 import { Link as RouterLink } from '@tanstack/react-router';
 
 import { actions } from '../../api.js';
+import { PageColumn } from '../../components/layout/PageColumn.js';
+import { ThemeSwitcher } from '../../components/ui/ThemeSwitcher.js';
 import { BuildInfoSection } from './BuildInfoSection.js';
 import { CreateTenantForm } from './CreateTenantForm.js';
 import { PasskeySection } from './PasskeySection.js';
@@ -12,8 +14,9 @@ import { tenantUrl } from '../../lib/tenant.js';
 
 /**
  * Settings home (US-017): the current tenant and the caller's staff role (read
- * from `/api/me`), links into the staff and domain sub-settings, and the
- * tenant-management surface (switch to another tenant, or create a new one).
+ * from `/api/me`), links into the staff and domain sub-settings, the
+ * tenant-management surface (switch to another tenant, or create a new one) and
+ * the appearance switcher.
  */
 export const SettingsPage = () => {
   const me = useQuery(actions.me);
@@ -23,11 +26,7 @@ export const SettingsPage = () => {
   const isStaff = tenant?.staffRole !== null && tenant?.staffRole !== undefined;
 
   return (
-    <Container disableGutters sx={{ maxWidth: '44rem !important', px: '1.25rem', py: '2.5rem' }}>
-      <Typography variant="h1" sx={{ mb: '1.5rem' }}>
-        Settings
-      </Typography>
-
+    <PageColumn title="Settings">
       <Paper variant="outlined" sx={{ p: '1.25rem', mb: '1.5rem' }}>
         <Typography variant="overline">current tenant</Typography>
         {tenant ? (
@@ -90,10 +89,17 @@ export const SettingsPage = () => {
         ) : null}
       </Paper>
 
+      <Paper variant="outlined" sx={{ p: '1.25rem', mt: '1.5rem' }}>
+        <Typography variant="overline" component="h2" sx={{ display: 'block', mb: '0.6rem' }}>
+          appearance
+        </Typography>
+        <ThemeSwitcher />
+      </Paper>
+
       <PasswordSection />
       <TwoFactorSection />
       <PasskeySection />
       <BuildInfoSection />
-    </Container>
+    </PageColumn>
   );
 };

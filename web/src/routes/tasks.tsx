@@ -1,3 +1,3 @@
-import { TasksPage } from '../features/tasks/TasksPage.js';
+import { TasksScreen } from '../features/tasks/TasksScreen.js';
 
-export const TasksRoute = () => <TasksPage />;
+export const TasksRoute = () => <TasksScreen />;

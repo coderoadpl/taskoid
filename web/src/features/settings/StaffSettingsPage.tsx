@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   Chip,
-  Container,
   Dialog,
   DialogActions,
   DialogContent,
@@ -15,11 +14,11 @@ import {
   ListItem,
   ListItemText,
   Paper,
-  Stack,
   Typography,
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { PageColumn } from '../../components/layout/PageColumn.js';
 import { actions } from '../../api.js';
 
 interface StaffRow {
@@ -63,12 +62,10 @@ export const StaffSettingsPage = () => {
   };
 
   return (
-    <Container disableGutters sx={{ maxWidth: '44rem !important', px: '1.25rem', py: '2.5rem' }}>
-      <Stack direction="row" sx={{ alignItems: 'baseline', columnGap: '1rem', mb: '1.5rem' }}>
-        <Typography variant="h1">Staff</Typography>
-        <Typography variant="overline">owner &amp; admin access (FR-8)</Typography>
-      </Stack>
-
+    <PageColumn
+      title="Staff"
+      subtitle="owner & admin access (FR-8)"
+    >
       {staff.isPending ? (
         <Typography variant="h2" component="p" sx={{ py: 2 }}>
           reading the roster…
@@ -151,6 +148,6 @@ export const StaffSettingsPage = () => {
           ← back to settings
         </Button>
       </Box>
-    </Container>
+    </PageColumn>
   );
 };

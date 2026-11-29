@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   Chip,
-  Container,
   Dialog,
   DialogActions,
   DialogContent,
@@ -20,6 +19,7 @@ import {
 } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { PageColumn } from '../../components/layout/PageColumn.js';
 import { actions } from '../../api.js';
 
 type DomainTarget = { cname: string | null; ip: string | null };
@@ -95,12 +95,10 @@ export const DomainsPage = () => {
   };
 
   return (
-    <Container disableGutters sx={{ maxWidth: '44rem !important', px: '1.25rem', py: '2.5rem' }}>
-      <Stack direction="row" sx={{ alignItems: 'baseline', columnGap: '1rem', mb: '1.5rem' }}>
-        <Typography variant="h1">Domains</Typography>
-        <Typography variant="overline">custom domains for this tenant (US-019)</Typography>
-      </Stack>
-
+    <PageColumn
+      title="Domains"
+      subtitle="custom domains for this tenant (US-019)"
+    >
       {domains.isPending ? (
         <Typography variant="h2" component="p" sx={{ py: 2 }}>
           reading domains…
@@ -201,6 +199,6 @@ export const DomainsPage = () => {
           ← back to settings
         </Button>
       </Box>
-    </Container>
+    </PageColumn>
   );
 };

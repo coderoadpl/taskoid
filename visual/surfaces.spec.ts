@@ -87,16 +87,18 @@ test('reset-password page reached without a token', async ({ page }) => {
 
 // The seeded ledger rows share one createdAt, so their order is a database tie
 // and their rendered date is the day the seed ran: the list is not a stable
-// surface. The shell chrome around it is fully determined by the seed.
+// surface, so the main region is masked. The sidebar and the top bar around it
+// are fully determined by the seed.
 test('authenticated app shell chrome', async ({ page }) => {
   await openLogin(page);
   await submitSignIn(page);
 
-  const chrome = page.getByRole('banner');
-  await expect(chrome.getByRole('button', { name: 'Switch tenant' })).toContainText('Acme Sp. z o.o.');
+  await expect(page.getByRole('button', { name: 'Switch tenant' })).toContainText('Acme Sp. z o.o.');
+  await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
+  await expect(page.getByRole('banner')).toBeVisible();
 
-  await expect(chrome).toHaveScreenshot('app-shell-chrome.png', {
-    mask: [page.getByTestId('build-stamp')],
+  await expect(page).toHaveScreenshot('app-shell-chrome.png', {
+    mask: [page.getByTestId('build-stamp'), page.getByRole('main')],
   });
 });
 
