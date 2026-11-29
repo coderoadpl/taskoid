@@ -1,7 +1,7 @@
 import { projectListItemToWire, sectionToWire, taskToWire } from '@taskoid/contract';
 import { projectSchema, type QuickAddDirectory } from '@taskoid/domain';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -154,6 +154,38 @@ describe('QuickAddEditor', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Add task' })).toBeEnabled());
     expect(field()).toHaveValue('Mleko i chleb');
     expect(creates.map((body) => body.text)).toEqual(['Mleko']);
+  });
+
+  it('sends one create when an edit and a second Enter land before React renders the first save as pending', async () => {
+    let release: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const creates: Body[] = [];
+    serve();
+    server.use(http.post('/api/v1/tasks/quick', async ({ request }) => {
+      const body = bodySchema.parse(await request.json());
+      const preview = previewFor(body.text, directory, body.referenceInstant);
+      if (body.mode === 'preview') return HttpResponse.json({ ok: true, data: { mode: 'preview', preview } });
+      creates.push(body);
+      await answered;
+      return HttpResponse.json({ ok: true, data: { mode: 'create', task: taskToWire(taskFixture({ title: preview.task.title })), preview } });
+    }));
+    renderWithProviders(<QuickAddEditor onClose={() => undefined} />);
+    await userEvent.type(field(), 'Mleko');
+    act(() => {
+      fireEvent.keyDown(field(), { key: 'Enter' });
+      fireEvent.change(field(), { target: { value: 'Mleko i chleb' } });
+      fireEvent.keyDown(field(), { key: 'Enter' });
+    });
+    await waitFor(() => expect(creates).toHaveLength(1));
+    release();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add task' })).toBeEnabled());
+    expect(field()).toHaveValue('Mleko i chleb');
+    expect(creates.map((body) => body.text)).toEqual(['Mleko']);
+
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(creates.map((body) => body.text)).toEqual(['Mleko', 'Mleko i chleb']));
   });
 
   it('warns about an unknown name and refuses to create it instead of offering a one-off', async () => {

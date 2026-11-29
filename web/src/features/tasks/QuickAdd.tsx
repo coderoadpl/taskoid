@@ -78,6 +78,7 @@ export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClos
   const [text, setText] = useState('');
   const liveText = useRef('');
   const submitted = useRef<string | null>(null);
+  const inFlight = useRef(false);
   const [chosen, setChosen] = useState<Destination | null>(null);
   const [refusal, setRefusal] = useState<CreateRefusal>(null);
   const [pickerAnchor, setPickerAnchor] = useState<HTMLElement | null>(null);
@@ -96,6 +97,9 @@ export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClos
     },
     onError: (error) => {
       if (liveText.current === submitted.current) setRefusal(error instanceof ApiError ? createRefusal(error.details) : null);
+    },
+    onSettled: () => {
+      inFlight.current = false;
     },
   });
 
@@ -149,7 +153,8 @@ export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClos
   }, [sent, timezone, locale, projectId, sectionId, previewMutate]);
 
   const submit = (acceptOneOff: boolean) => {
-    if (blank || create.isPending) return;
+    if (blank || inFlight.current) return;
+    inFlight.current = true;
     submitted.current = text;
     create.mutate({
       ...quickAddRequest({ text: sent, now: new Date(), timezone, locale, projectId, sectionId }),
@@ -161,7 +166,7 @@ export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClos
   const edit = (next: string, caret: number | null = null) => {
     caretRef.current = caret;
     setRefusal(null);
-    if (!create.isPending) create.reset();
+    if (!inFlight.current) create.reset();
     liveText.current = next;
     setText(next);
   };
