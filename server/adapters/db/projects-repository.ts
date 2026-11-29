@@ -1,4 +1,4 @@
-import { and, asc, eq, exists, gt, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, count, eq, exists, gt, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { appError, decodePublicId, err, projectSchema, sectionSchema, statusSchema } from '@taskoid/domain';
 import { catalogSnapshotSchema, type ProjectCatalog } from '#core/index.js';
@@ -7,7 +7,7 @@ import { taskCascadeRecord, taskRecord, taskWrites } from './task-storage.js';
 import { applyWrite } from './write-pipeline.js';
 import { findWriteReceipt } from './write-receipt.js';
 import type { Db } from './client.js';
-import { labels, projects, sections, statuses } from './schema.js';
+import { labels, projects, sections, statuses, tasks } from './schema.js';
 
 const dates = (row: { createdAt: Date; updatedAt: Date; archivedAt: Date | null; deletedAt: Date | null }) => ({
   ...row, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(), archivedAt: row.archivedAt?.toISOString() ?? null, deletedAt: row.deletedAt?.toISOString() ?? null,
@@ -50,7 +50,15 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
       eq(projects.tenantId, tenantId), isNull(projects.deletedAt), page.includeArchived ? undefined : isNull(projects.archivedAt),
       after === null ? undefined : sql`(date_trunc('milliseconds', ${projects.createdAt}), ${projects.id}) > (${after.createdAt}::timestamptz, ${after.id}::uuid)`,
     )).orderBy(sql`date_trunc('milliseconds', ${projects.createdAt})`, asc(projects.id)).limit(page.limit + 1);
-    return rows.map((row) => projectSchema.parse(dates(row)));
+    const items = rows.map((row) => projectSchema.parse(dates(row)));
+    if (!page.includeOpenTaskCount || items.length === 0) return items;
+    const counts = await db.select({ projectId: tasks.projectId, openTaskCount: count() }).from(tasks).where(and(
+      eq(tasks.tenantId, tenantId), isNull(tasks.deletedAt),
+      inArray(tasks.projectId, items.map(({ id }) => id)),
+      notInArray(tasks.statusCategory, ['completed', 'cancelled']),
+    )).groupBy(tasks.projectId);
+    const byProject = new Map(counts.map(({ projectId, openTaskCount }) => [projectId, openTaskCount]));
+    return items.map((project) => ({ ...project, openTaskCount: byProject.get(project.id) ?? 0 }));
   },
   findChild: async (tenantId, kind, id) => {
     const table = kind === 'status' ? statuses : sections;

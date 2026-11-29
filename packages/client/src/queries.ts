@@ -19,7 +19,7 @@ import type {
   TenantCreateInput,
   TaskCreateInput,
 } from '@taskoid/contract';
-import { ok, type BoardId, type CardMove, type NewCard, type NewTodo } from '@taskoid/domain';
+import type { BoardId, CardMove, NewCard, NewTodo } from '@taskoid/domain';
 import { PAGE_LIMIT_MAX } from '@taskoid/contract';
 
 import type {
@@ -110,7 +110,6 @@ export const tasksScopes = {
   all: () => ['tasks'] as const,
   lists: () => ['tasks', 'list'] as const,
   page: (cursor?: string, projectId?: string) => ['tasks', 'list', cursor ?? null, ...(projectId === undefined ? [] : [projectId])] as const,
-  openCounts: () => ['tasks', 'list', 'open-counts'] as const,
 };
 
 export const todosScopes = {
@@ -213,27 +212,15 @@ export const addTodoInvalidates = () => ({ queryKey: todosScopes.lists() });
 export const workspaceQuery = (api: ApiClient) =>
   defineQuery({ queryKey: ['workspace'], call: ({ signal }) => api.workspace(signal) });
 
+const projectListKey = ['projects', 'all'] as const;
+
 export const projectsQuery = (api: ApiClient) =>
   defineQuery({
-    queryKey: ['projects', 'all'],
-    call: ({ signal }) => collectPages((cursor) => api.projects({ cursor, limit: PAGE_LIMIT_MAX }, signal)),
+    queryKey: projectListKey,
+    call: ({ signal }) => collectPages((cursor) => api.projects({ cursor, limit: PAGE_LIMIT_MAX, includeOpenTaskCount: 'true' }, signal)),
   });
 
-export const openTaskCountsQuery = (api: ApiClient) =>
-  defineQuery({
-    queryKey: tasksScopes.openCounts(),
-    call: async ({ signal }) => {
-      const result = await collectPages((cursor) => api.listTasks({ cursor, limit: PAGE_LIMIT_MAX }, signal));
-      if (!result.ok) return result;
-      const counts: Record<string, number> = {};
-      for (const task of result.value.items) {
-        if (task.statusCategory !== 'completed' && task.statusCategory !== 'cancelled') {
-          counts[task.projectId] = (counts[task.projectId] ?? 0) + 1;
-        }
-      }
-      return ok(counts);
-    },
-  });
+export const projectCountsInvalidates = () => ({ queryKey: projectListKey });
 
 export const tasksQuery = (api: ApiClient, cursor?: string, projectId?: string) =>
   defineQuery({

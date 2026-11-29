@@ -3,6 +3,7 @@ export interface ProjectBranch {
   name: string;
   color: string;
   parentId: string | null;
+  openTaskCount?: number | undefined;
 }
 
 export const projectTree = (projects: readonly ProjectBranch[]) => {

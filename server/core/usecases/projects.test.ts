@@ -148,7 +148,7 @@ it('project reads request bounded repository pages without materializing write s
   expect((await getProject(f.ctx, f.id, f.deps)).ok).toBe(true);
   expect((await listProjects(f.ctx, { limit: 1, includeArchived: 'true' }, f.deps)).ok).toBe(true);
   expect(find).toHaveBeenCalledWith('tenant', f.state.projects[0]?.id);
-  expect(list).toHaveBeenCalledWith('tenant', { limit: 1, after: null, includeArchived: true });
+  expect(list).toHaveBeenCalledWith('tenant', { limit: 1, after: null, includeArchived: true, includeOpenTaskCount: false });
   expect(snapshot).not.toHaveBeenCalled();
 });
 

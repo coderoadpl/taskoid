@@ -1,6 +1,5 @@
-import { projectToWire, taskListItem, toProblem } from '@taskoid/contract';
+import { projectListItemToWire, projectToWire, toProblem } from '@taskoid/contract';
 import { projectSchema } from '@taskoid/domain';
-import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import {
   createMemoryHistory,
   createRootRoute,
@@ -80,13 +79,11 @@ describe('AppLayout', () => {
       archivedAt: null, deletedAt: null, createdAt: '2026-11-24T00:00:00.000Z', updatedAt: '2026-11-24T00:00:00.000Z',
     });
     const child = { ...root, id: childId, parentId: rootId, key: 'COPY', name: 'Copywriting', color: 'unknown-color' };
-    const task = taskListItem(taskFixture({ projectId: rootId }));
-    const handler = http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [task], nextCursor: null } }));
     server.use(...tenantHandlers(), http.get('/api/v1/projects', () => HttpResponse.json({ ok: true, data: {
-      items: [projectToWire(root), projectToWire(child)], nextCursor: null,
+      items: [projectListItemToWire({ ...root, openTaskCount: 1 }), projectListItemToWire({ ...child, openTaskCount: 0 })], nextCursor: null,
     } })));
 
-    const first = await renderApp('/app', handler);
+    const first = await renderApp('/app', emptyTasks);
     const rootLink = await screen.findByRole('link', { name: /^Website/ });
     expect(rootLink).toHaveAttribute('href', `/app/tasks?project=${projectToWire(root).id}`);
     expect(await screen.findByLabelText('Open tasks: 1')).toBeInTheDocument();
@@ -97,7 +94,7 @@ describe('AppLayout', () => {
     expect(screen.queryByRole('link', { name: /^Website/ })).not.toBeInTheDocument();
     first.unmount();
 
-    await renderApp('/app', handler);
+    await renderApp('/app', emptyTasks);
     const group = await screen.findByRole('button', { name: 'Projects' });
     expect(group).toHaveAttribute('aria-expanded', 'false');
     await userEvent.click(group);

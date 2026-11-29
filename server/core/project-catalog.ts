@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   labelSchema, taskSchema, taskStatusAction, encodePublicId, appError, err, fieldChangeSchema, generateKeyBetween, ok, projectSchema, sectionSchema, statusSchema,
-  type AppError, type Result, type Project, type PageRequest, type Label,
+  type AppError, type Result, type Project, type ProjectListItem, type PageRequest, type Label,
 } from '@taskoid/domain';
 import { ifMatchSchema, labelToWire, taskToWire, taskWireSchema, projectToWire, sectionToWire, statusToWire } from '@taskoid/contract';
 import type { Clock, IdGenerator } from './ports.js';
@@ -61,7 +61,7 @@ export interface ProjectCatalog {
   labelNameExists(tenantId: string, name: string, exceptId: string, revision: number): Promise<boolean | null>;
   recordReceipt(tenantId: string, revision: number, resultingIds: string[], request: WriteRequest, response: StoredResponse): Promise<Result<AppliedWrite, AppError>>;
   findProject(tenantId: string, id: string): Promise<Project | null>;
-  listProjects(tenantId: string, page: PageRequest & { includeArchived: boolean }): Promise<Project[]>;
+  listProjects(tenantId: string, page: PageRequest & { includeArchived: boolean; includeOpenTaskCount?: boolean }): Promise<ProjectListItem[]>;
   findChild(tenantId: string, kind: 'status' | 'section', id: string): Promise<CatalogChild | null>;
   listChildren(tenantId: string, kind: 'status' | 'section', projectId: string, page: CatalogChildPage): Promise<CatalogChild[]>;
   replay(tenantId: string, request: WriteRequest): Promise<Result<AppliedWrite | null, AppError>>;

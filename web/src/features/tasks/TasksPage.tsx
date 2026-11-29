@@ -65,6 +65,7 @@ export const TasksPage = ({ projectId, addRequested = false, onAddClose }: Tasks
 
   const addTask = useMutation({
     ...actions.addTask,
+    onSuccess: () => queryClient.invalidateQueries(actions.projectCountsInvalidates()),
     onSettled: () => queryClient.invalidateQueries(actions.addTaskInvalidates()),
   });
 

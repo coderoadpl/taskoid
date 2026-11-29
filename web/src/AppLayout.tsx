@@ -134,7 +134,6 @@ const useCollapsedProjects = (slug: string) => {
 const WorkspaceProjects = ({ collapsed, toggle }: ReturnType<typeof useCollapsedProjects>) => {
   const { t, f, locale } = useI18n();
   const projects = useQuery(actions.projects);
-  const counts = useQuery(actions.openTaskCounts);
   const number = new Intl.NumberFormat(intlLocale(locale));
   const notice = projects.isPending ? t('loadingProjects') : projects.isError ? t(errorMessage(projects.error)) :
     projects.data.items.length === 0 ? t('noProjects') : undefined;
@@ -142,7 +141,7 @@ const WorkspaceProjects = ({ collapsed, toggle }: ReturnType<typeof useCollapsed
     <ProjectsNav projects={projects.data?.items ?? []} collapsed={collapsed} notice={notice}
       toggle={toggle}
       renderLink={(project, dot) => {
-        const open = counts.data === undefined ? undefined : counts.data[project.id] ?? 0;
+        const open = project.openTaskCount;
         return (
           <SidebarLink to="/app/tasks" search={{ project: project.id }} activeOptions={{ exact: true }}
             icon={dot} label={project.name} title={project.name}

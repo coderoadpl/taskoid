@@ -1,7 +1,7 @@
 import {
   validationDetails, appError, decodePublicId, defaultStatuses, err, ok, projectSchema, validateProjectTree, validation,
 } from '@taskoid/domain';
-import { emptyProjectInputSchema, projectCreateInputSchema, projectUpdateInputSchema, projectIdInputSchema, projectToWire, encodeCursor, pageQuerySchema, projectsListQuerySchema } from '@taskoid/contract';
+import { emptyProjectInputSchema, projectCreateInputSchema, projectUpdateInputSchema, projectIdInputSchema, projectListItemToWire, projectToWire, encodeCursor, pageQuerySchema, projectsListQuerySchema } from '@taskoid/contract';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import { checkCatalogCondition, applyCatalog, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type catalogWire } from '../project-catalog.js';
@@ -13,10 +13,17 @@ export const listProjects = async (ctx: Ctx, input: unknown, deps: CatalogDeps) 
   const query = projectsListQuerySchema.safeParse(input);
   const page = pageQuerySchema.safeParse(input);
   if (!query.success || !page.success) return err(validation('Invalid project query'));
-  const rows = await deps.catalog.listProjects(scope.value, { ...page.data, includeArchived: query.data.includeArchived === 'true' });
+  const includeOpenTaskCount = query.data.includeOpenTaskCount === 'true';
+  if (includeOpenTaskCount) {
+    const taskScope = authorizeTenant(ctx, 'task:read');
+    if (!taskScope.ok) return taskScope;
+  }
+  const rows = await deps.catalog.listProjects(scope.value, {
+    ...page.data, includeArchived: query.data.includeArchived === 'true', includeOpenTaskCount,
+  });
   const items = rows.slice(0, page.data.limit);
   const last = items.at(-1);
-  return ok({ items: items.map(projectToWire), nextCursor: rows.length > items.length && last ? encodeCursor(last) : null });
+  return ok({ items: items.map(projectListItemToWire), nextCursor: rows.length > items.length && last ? encodeCursor(last) : null });
 };
 export const getProject = async (ctx: Ctx, id: string, deps: CatalogDeps) => {
   const scope = authorizeTenant(ctx, 'project:read');

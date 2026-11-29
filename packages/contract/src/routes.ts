@@ -1,5 +1,5 @@
 import { projectCreateInputSchema, projectUpdateInputSchema, projectsListQuerySchema, projectChildrenQuerySchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema, emptyProjectInputSchema } from './project-input.js';
-import { projectWireSchema, projectWriteOutputSchema } from './project.js';
+import { projectListItemWireSchema, projectWireSchema, projectWriteOutputSchema } from './project.js';
 import { statusWireSchema, statusWriteOutputSchema } from './status.js';
 import { sectionWireSchema, sectionWriteOutputSchema } from './section.js';
 import { z } from 'zod';
@@ -338,7 +338,7 @@ export const API_COLLECTION_INTENTS = {
  * verbs are commands. `core/client` brands its call surface from these methods.
  */
 export const API_ROUTES = {
-  projects: { method: 'GET', path: '/api/v1/projects', contract: { output: pageSchema(projectWireSchema), query: projectsListQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  projects: { method: 'GET', path: '/api/v1/projects', contract: { output: pageSchema(projectListItemWireSchema), query: projectsListQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   projectGet: { method: 'GET', path: '/api/v1/projects/:id', contract: { output: projectWireSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   projectCreate: { method: 'POST', path: '/api/v1/projects', contract: { input: projectCreateInputSchema, output: projectWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   projectUpdate: { method: 'PATCH', path: '/api/v1/projects/:id', contract: { input: projectUpdateInputSchema, output: projectWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },

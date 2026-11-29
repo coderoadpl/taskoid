@@ -36,7 +36,10 @@ export const catalogFixture = () => {
     listProjects: async (tenantId, page) => liveProjects(tenantId)
       .filter((p) => page.includeArchived || p.archivedAt === null)
       .filter((p) => page.after === null || p.createdAt > page.after.createdAt || (p.createdAt === page.after.createdAt && p.id > page.after.id))
-      .sort((a, b) => a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1).slice(0, page.limit + 1),
+      .sort((a, b) => a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1).slice(0, page.limit + 1)
+      .map((project) => page.includeOpenTaskCount ? { ...project, openTaskCount: state.tasks.filter((task) =>
+        task.tenantId === tenantId && task.projectId === project.id && task.deletedAt === null &&
+        task.statusCategory !== 'completed' && task.statusCategory !== 'cancelled').length } : project),
     findChild: async (tenantId, kind, id) => children(tenantId, kind).find((row) => row.value.id === id) ?? null,
     listChildren: async (tenantId, kind, projectId, page) => children(tenantId, kind)
       .filter(({ value }) => value.projectId === projectId && (page.includeArchived || value.archivedAt === null))
