@@ -9682,6 +9682,7 @@
                             ]
                           },
                           "epicId": {
+                            "default": null,
                             "anyOf": [
                               {
                                 "type": "string",
@@ -10043,7 +10044,6 @@
                         "required": [
                           "title",
                           "description",
-                          "epicId",
                           "projectId",
                           "statusId",
                           "sectionId",
@@ -10529,6 +10529,7 @@
                           ]
                         },
                         "epicId": {
+                          "default": null,
                           "anyOf": [
                             {
                               "type": "string",
@@ -10889,7 +10890,6 @@
                       },
                       "required": [
                         "title",
-                        "epicId",
                         "projectId",
                         "statusId",
                         "sectionId",
@@ -10980,6 +10980,7 @@
                                 ]
                               },
                               "epicId": {
+                                "default": null,
                                 "anyOf": [
                                   {
                                     "type": "string",
@@ -11341,7 +11342,6 @@
                             "required": [
                               "title",
                               "description",
-                              "epicId",
                               "projectId",
                               "statusId",
                               "sectionId",
@@ -11827,6 +11827,7 @@
                               ]
                             },
                             "epicId": {
+                              "default": null,
                               "anyOf": [
                                 {
                                   "type": "string",
@@ -12187,7 +12188,6 @@
                           },
                           "required": [
                             "title",
-                            "epicId",
                             "projectId",
                             "statusId",
                             "sectionId",
@@ -12751,6 +12751,7 @@
                           ]
                         },
                         "epicId": {
+                          "default": null,
                           "anyOf": [
                             {
                               "type": "string",
@@ -13111,7 +13112,6 @@
                       },
                       "required": [
                         "title",
-                        "epicId",
                         "projectId",
                         "statusId",
                         "sectionId",
@@ -13421,6 +13421,7 @@
                               ]
                             },
                             "epicId": {
+                              "default": null,
                               "anyOf": [
                                 {
                                   "type": "string",
@@ -13781,7 +13782,6 @@
                           },
                           "required": [
                             "title",
-                            "epicId",
                             "projectId",
                             "statusId",
                             "sectionId",
@@ -14224,6 +14224,7 @@
                           ]
                         },
                         "epicId": {
+                          "default": null,
                           "anyOf": [
                             {
                               "type": "string",
@@ -14584,7 +14585,6 @@
                       },
                       "required": [
                         "title",
-                        "epicId",
                         "projectId",
                         "statusId",
                         "sectionId",
@@ -14894,6 +14894,7 @@
                               ]
                             },
                             "epicId": {
+                              "default": null,
                               "anyOf": [
                                 {
                                   "type": "string",
@@ -15254,7 +15255,6 @@
                           },
                           "required": [
                             "title",
-                            "epicId",
                             "projectId",
                             "statusId",
                             "sectionId",
@@ -15697,6 +15697,7 @@
                           ]
                         },
                         "epicId": {
+                          "default": null,
                           "anyOf": [
                             {
                               "type": "string",
@@ -16057,7 +16058,6 @@
                       },
                       "required": [
                         "title",
-                        "epicId",
                         "projectId",
                         "statusId",
                         "sectionId",
@@ -16367,6 +16367,7 @@
                               ]
                             },
                             "epicId": {
+                              "default": null,
                               "anyOf": [
                                 {
                                   "type": "string",
@@ -16727,7 +16728,6 @@
                           },
                           "required": [
                             "title",
-                            "epicId",
                             "projectId",
                             "statusId",
                             "sectionId",
@@ -17218,6 +17218,7 @@
                           ]
                         },
                         "epicId": {
+                          "default": null,
                           "anyOf": [
                             {
                               "type": "string",
@@ -17578,7 +17579,6 @@
                       },
                       "required": [
                         "title",
-                        "epicId",
                         "projectId",
                         "statusId",
                         "sectionId",
@@ -17888,6 +17888,7 @@
                               ]
                             },
                             "epicId": {
+                              "default": null,
                               "anyOf": [
                                 {
                                   "type": "string",
@@ -18248,7 +18249,6 @@
                           },
                           "required": [
                             "title",
-                            "epicId",
                             "projectId",
                             "statusId",
                             "sectionId",
@@ -18936,6 +18936,7 @@
                           ]
                         },
                         "epicId": {
+                          "default": null,
                           "anyOf": [
                             {
                               "type": "string",
@@ -19296,7 +19297,6 @@
                       },
                       "required": [
                         "title",
-                        "epicId",
                         "projectId",
                         "statusId",
                         "sectionId",
@@ -19606,6 +19606,7 @@
                               ]
                             },
                             "epicId": {
+                              "default": null,
                               "anyOf": [
                                 {
                                   "type": "string",
@@ -19966,7 +19967,6 @@
                           },
                           "required": [
                             "title",
-                            "epicId",
                             "projectId",
                             "statusId",
                             "sectionId",
@@ -20401,6 +20401,7 @@
                           ]
                         },
                         "epicId": {
+                          "default": null,
                           "anyOf": [
                             {
                               "type": "string",
@@ -20761,7 +20762,6 @@
                       },
                       "required": [
                         "title",
-                        "epicId",
                         "projectId",
                         "statusId",
                         "sectionId",
@@ -21071,6 +21071,7 @@
                               ]
                             },
                             "epicId": {
+                              "default": null,
                               "anyOf": [
                                 {
                                   "type": "string",
@@ -21431,7 +21432,6 @@
                           },
                           "required": [
                             "title",
-                            "epicId",
                             "projectId",
                             "statusId",
                             "sectionId",
@@ -22142,6 +22142,7 @@
                           ]
                         },
                         "epicId": {
+                          "default": null,
                           "anyOf": [
                             {
                               "type": "string",
@@ -22502,7 +22503,6 @@
                       },
                       "required": [
                         "title",
-                        "epicId",
                         "projectId",
                         "statusId",
                         "sectionId",
@@ -22812,6 +22812,7 @@
                               ]
                             },
                             "epicId": {
+                              "default": null,
                               "anyOf": [
                                 {
                                   "type": "string",
@@ -23172,7 +23173,6 @@
                           },
                           "required": [
                             "title",
-                            "epicId",
                             "projectId",
                             "statusId",
                             "sectionId",
@@ -23607,6 +23607,7 @@
                           ]
                         },
                         "epicId": {
+                          "default": null,
                           "anyOf": [
                             {
                               "type": "string",
@@ -23967,7 +23968,6 @@
                       },
                       "required": [
                         "title",
-                        "epicId",
                         "projectId",
                         "statusId",
                         "sectionId",
@@ -24277,6 +24277,7 @@
                               ]
                             },
                             "epicId": {
+                              "default": null,
                               "anyOf": [
                                 {
                                   "type": "string",
@@ -24637,7 +24638,6 @@
                           },
                           "required": [
                             "title",
-                            "epicId",
                             "projectId",
                             "statusId",
                             "sectionId",
@@ -30854,6 +30854,7 @@
                         ]
                       },
                       "epicId": {
+                        "default": null,
                         "anyOf": [
                           {
                             "type": "string",
@@ -31215,7 +31216,6 @@
                     "required": [
                       "title",
                       "description",
-                      "epicId",
                       "projectId",
                       "statusId",
                       "sectionId",
@@ -31286,6 +31286,7 @@
                             ]
                           },
                           "epicId": {
+                            "default": null,
                             "anyOf": [
                               {
                                 "type": "string",
@@ -31647,7 +31648,6 @@
                         "required": [
                           "title",
                           "description",
-                          "epicId",
                           "projectId",
                           "statusId",
                           "sectionId",
@@ -31855,6 +31855,7 @@
                         ]
                       },
                       "epicId": {
+                        "default": null,
                         "anyOf": [
                           {
                             "type": "string",
@@ -32216,7 +32217,6 @@
                     "required": [
                       "title",
                       "description",
-                      "epicId",
                       "projectId",
                       "statusId",
                       "sectionId",
@@ -32287,6 +32287,7 @@
                             ]
                           },
                           "epicId": {
+                            "default": null,
                             "anyOf": [
                               {
                                 "type": "string",
@@ -32648,7 +32649,6 @@
                         "required": [
                           "title",
                           "description",
-                          "epicId",
                           "projectId",
                           "statusId",
                           "sectionId",
@@ -32856,6 +32856,7 @@
                         ]
                       },
                       "epicId": {
+                        "default": null,
                         "anyOf": [
                           {
                             "type": "string",
@@ -33217,7 +33218,6 @@
                     "required": [
                       "title",
                       "description",
-                      "epicId",
                       "projectId",
                       "statusId",
                       "sectionId",
@@ -33288,6 +33288,7 @@
                             ]
                           },
                           "epicId": {
+                            "default": null,
                             "anyOf": [
                               {
                                 "type": "string",
@@ -33649,7 +33650,6 @@
                         "required": [
                           "title",
                           "description",
-                          "epicId",
                           "projectId",
                           "statusId",
                           "sectionId",
@@ -33843,6 +33843,7 @@
                     ]
                   },
                   "epicId": {
+                    "default": null,
                     "anyOf": [
                       {
                         "type": "string",
@@ -34204,7 +34205,6 @@
                 "required": [
                   "title",
                   "description",
-                  "epicId",
                   "projectId",
                   "statusId",
                   "sectionId",
@@ -34340,6 +34340,7 @@
                         ]
                       },
                       "epicId": {
+                        "default": null,
                         "anyOf": [
                           {
                             "type": "string",
@@ -34701,7 +34702,6 @@
                     "required": [
                       "title",
                       "description",
-                      "epicId",
                       "projectId",
                       "statusId",
                       "sectionId",
@@ -34772,6 +34772,7 @@
                             ]
                           },
                           "epicId": {
+                            "default": null,
                             "anyOf": [
                               {
                                 "type": "string",
@@ -35133,7 +35134,6 @@
                         "required": [
                           "title",
                           "description",
-                          "epicId",
                           "projectId",
                           "statusId",
                           "sectionId",
@@ -35341,6 +35341,7 @@
                         ]
                       },
                       "epicId": {
+                        "default": null,
                         "anyOf": [
                           {
                             "type": "string",
@@ -35702,7 +35703,6 @@
                     "required": [
                       "title",
                       "description",
-                      "epicId",
                       "projectId",
                       "statusId",
                       "sectionId",
@@ -35773,6 +35773,7 @@
                             ]
                           },
                           "epicId": {
+                            "default": null,
                             "anyOf": [
                               {
                                 "type": "string",
@@ -36134,7 +36135,6 @@
                         "required": [
                           "title",
                           "description",
-                          "epicId",
                           "projectId",
                           "statusId",
                           "sectionId",
@@ -36326,6 +36326,7 @@
                       ]
                     },
                     "epicId": {
+                      "default": null,
                       "anyOf": [
                         {
                           "type": "string",
@@ -36686,7 +36687,6 @@
                   },
                   "required": [
                     "title",
-                    "epicId",
                     "projectId",
                     "statusId",
                     "sectionId",
@@ -36814,6 +36814,7 @@
                                   ]
                                 },
                                 "epicId": {
+                                  "default": null,
                                   "anyOf": [
                                     {
                                       "type": "string",
@@ -37175,7 +37176,6 @@
                               "required": [
                                 "title",
                                 "description",
-                                "epicId",
                                 "projectId",
                                 "statusId",
                                 "sectionId",
@@ -37397,6 +37397,7 @@
                                       ]
                                     },
                                     "epicId": {
+                                      "default": null,
                                       "anyOf": [
                                         {
                                           "type": "string",
@@ -37758,7 +37759,6 @@
                                   "required": [
                                     "title",
                                     "description",
-                                    "epicId",
                                     "projectId",
                                     "statusId",
                                     "sectionId",
@@ -39029,6 +39029,7 @@
                         ]
                       },
                       "epicId": {
+                        "default": null,
                         "anyOf": [
                           {
                             "type": "string",
@@ -39390,7 +39391,6 @@
                     "required": [
                       "title",
                       "description",
-                      "epicId",
                       "projectId",
                       "statusId",
                       "sectionId",
@@ -39461,6 +39461,7 @@
                             ]
                           },
                           "epicId": {
+                            "default": null,
                             "anyOf": [
                               {
                                 "type": "string",
@@ -39822,7 +39823,6 @@
                         "required": [
                           "title",
                           "description",
-                          "epicId",
                           "projectId",
                           "statusId",
                           "sectionId",
@@ -40339,6 +40339,7 @@
                         ]
                       },
                       "epicId": {
+                        "default": null,
                         "anyOf": [
                           {
                             "type": "string",
@@ -40700,7 +40701,6 @@
                     "required": [
                       "title",
                       "description",
-                      "epicId",
                       "projectId",
                       "statusId",
                       "sectionId",
@@ -40771,6 +40771,7 @@
                             ]
                           },
                           "epicId": {
+                            "default": null,
                             "anyOf": [
                               {
                                 "type": "string",
@@ -41132,7 +41133,6 @@
                         "required": [
                           "title",
                           "description",
-                          "epicId",
                           "projectId",
                           "statusId",
                           "sectionId",

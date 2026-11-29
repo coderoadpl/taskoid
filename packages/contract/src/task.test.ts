@@ -90,3 +90,22 @@ it.each(['generated', 'published'] as const)('%s OpenAPI accepts saved create by
   for (const parentId of [null, legacy.id]) expect(validate({ ok: true, data: { task: { ...legacy, parentId } } })).toBe(true);
   for (const parentId of [1, 'invalid', 'prj_' + legacy.id.slice(4)]) expect(validate({ ok: true, data: { task: { ...legacy, parentId } } })).toBe(false);
 });
+
+it('reads saved responses from before epics without epicId as unlinked tasks', () => {
+  const { epicId, ...legacy } = taskToWire(task);
+  expect(epicId).toBeNull();
+  expect(taskWireSchema.parse(JSON.parse(JSON.stringify(legacy))).epicId).toBeNull();
+  expect(taskListItemSchema.parse(JSON.parse(JSON.stringify(legacy))).epicId).toBeNull();
+});
+it.each(['generated', 'published'] as const)('%s OpenAPI accepts saved create bytes without epicId and validates supplied epics', (source) => {
+  const document = source === 'published' ? published : buildOpenApiDocument('test');
+  const validator = new Ajv2020({ strict: true });
+  addFormats(validator);
+  validator.addKeyword('components');
+  const validate = validator.compile({ $ref: '#/components/schemas/tasksCreateResponse', components: document.components });
+  const { epicId, ...legacy } = taskToWire(task);
+  expect(epicId).toBeNull();
+  expect(validate({ ok: true, data: { task: legacy } }), JSON.stringify(validate.errors)).toBe(true);
+  for (const epicId of [null, 'epc_01hw938nkre008000000000001']) expect(validate({ ok: true, data: { task: { ...legacy, epicId } } })).toBe(true);
+  for (const epicId of [1, 'invalid', legacy.id]) expect(validate({ ok: true, data: { task: { ...legacy, epicId } } })).toBe(false);
+});

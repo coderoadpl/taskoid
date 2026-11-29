@@ -20,7 +20,7 @@ export const tasksFilterSchema = pageQueryInputSchema.extend({ projectId: projec
 export type TasksFilter = z.input<typeof tasksFilterSchema>;
 export const taskWireSchema = taskSchema.omit({ deletedAt: true, deletionId: true, epicLinkSeq: true }).extend({
   id: taskIdSchema, workspaceId: z.string().regex(/^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/), projectId: projectIdSchema, statusId: statusIdSchema,
-  parentId: taskIdSchema.nullable().default(null).optional(), sectionId: sectionIdSchema.nullable(), epicId: epicIdSchema.nullable(), labelIds: z.array(labelIdSchema), assigneeActorId: actorIdSchema.nullable(), createdByActorId: actorIdSchema, updatedByActorId: actorIdSchema,
+  parentId: taskIdSchema.nullable().default(null).optional(), sectionId: sectionIdSchema.nullable(), epicId: epicIdSchema.nullable().default(null).optional(), labelIds: z.array(labelIdSchema), assigneeActorId: actorIdSchema.nullable(), createdByActorId: actorIdSchema, updatedByActorId: actorIdSchema,
 });
 export const taskListItemSchema = taskWireSchema.omit({ description: true });
 export const taskToWire = (task: Task) => taskWireSchema.parse({ ...task,
