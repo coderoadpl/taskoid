@@ -160,4 +160,18 @@ describe('US-025 quick add over POST /api/v1/tasks/quick', () => {
     expect(read.ok ? read.data.items[0]?.due : null).toEqual({ kind: 'instant', at: '2027-07-01T07:30:00Z', tz: 'America/Los_Angeles' });
   });
 
+  it('places an instant on the local day the runtime zone rules give, even where PostgreSQL reads the zone differently', async () => {
+    const due = { kind: 'instant', at: '2027-04-01T03:30:00Z', tz: 'SystemV/AST4ADT' };
+    expect((await pool.query(`SELECT ($1::timestamptz AT TIME ZONE 'SystemV/AST4ADT')::date::text AS day`, [due.at])).rows).toEqual([{ day: '2027-04-01' }]);
+    const created = await send('/api/v1/tasks', 'POST', { title: 'Strefa SystemV', due });
+    expect(created.status).toBe(200);
+    const listed = async (query: string) => {
+      const parsed = envelopeSchema(tasksListOutputSchema).parse(await (await send('/api/v1/tasks?' + query)).json());
+      return parsed.ok ? parsed.data.items.filter((task) => task.title === 'Strefa SystemV').map((task) => task.due) : null;
+    };
+    expect(await listed('dueFrom=2027-03-31&dueTo=2027-03-31')).toEqual([due]);
+    expect(await listed('dueFrom=2027-04-01&dueTo=2027-04-01')).toEqual([]);
+    expect(await listed('dueFrom=0001-01-01&dueTo=9999-12-31')).toHaveLength(1);
+  });
+
 });
