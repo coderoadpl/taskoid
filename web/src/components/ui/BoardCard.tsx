@@ -81,7 +81,7 @@ const WipNote = styled('p')(({ theme }) => ({
 
 const Cards = styled('ul')({ listStyle: 'none', margin: 0, padding: '8px 0 0', display: 'flex', flexDirection: 'column', gap: 8, minHeight: 48 });
 
-export interface WipCount {
+interface WipCount {
   visible: number;
   full: number;
   limit: number;

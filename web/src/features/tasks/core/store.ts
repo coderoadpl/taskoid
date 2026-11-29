@@ -13,7 +13,7 @@ export interface TaskBoardGateway {
   moveTask(input: { readonly taskId: string; readonly statusId: string; readonly position: Position; readonly version: number }): Promise<MoveResult>;
 }
 
-export interface MoveOp {
+interface MoveOp {
   readonly opId: string;
   readonly taskId: string;
   readonly statusId: string;
