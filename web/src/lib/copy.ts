@@ -318,7 +318,6 @@ const en = {
   titleTooLong: "The title is too long",
   projectRequired: "Pick a project",
   chooseDestination: "Choose project and section",
-  noSection: "No section",
   quickAddTodayToken: "today",
 };
 
@@ -644,7 +643,6 @@ const pl: Record<Message, string> = {
   titleTooLong: "Tytuł jest za długi",
   projectRequired: "Wybierz projekt",
   chooseDestination: "Wybierz projekt i sekcję",
-  noSection: "Bez sekcji",
   quickAddTodayToken: "dziś",
 };
 

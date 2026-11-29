@@ -85,8 +85,6 @@ const en = {
   repeats: (text: string) => `Repeats ${text}`,
   durationChip: (minutes: number) => durationText(minutes),
   priorityChip: (priority: number) => `P${priority}`,
-  priorityName: (priority: number) => `Priority ${priority}`,
-  addTaskOn: (day: string) => `Add task on ${day}`,
 };
 
 const pl: typeof en = {
@@ -147,8 +145,6 @@ const pl: typeof en = {
   repeats: (text) => `Powtarza się: ${text}`,
   durationChip: (minutes) => durationText(minutes),
   priorityChip: (priority) => `P${priority}`,
-  priorityName: (priority) => `Priorytet ${priority}`,
-  addTaskOn: (day) => `Dodaj zadanie na ${day}`,
 };
 
 const phrases = { en, pl };
