@@ -277,6 +277,145 @@ describe('EpicPage', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('sends a rename started from a still-pending value with the version that value was based on, not the refetched one', async () => {
+    const patches: unknown[] = [];
+    let version = 1;
+    let name = 'Alpha';
+    let releaseFirst: () => void = () => undefined;
+    const firstHeld = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    server.use(
+      http.get('/api/v1/epics/:id', () => ok(epicWire(1, { name, version }))),
+      http.get('/api/v1/tasks', () => ok({ items: [], nextCursor: null })),
+      http.patch('/api/v1/epics/:id', async ({ request }) => {
+        const body = await request.json();
+        const ifMatch = request.headers.get('If-Match');
+        patches.push([ifMatch, body]);
+        if (patches.length === 1) await firstHeld;
+        if (ifMatch !== `"${version}"`) return problem('precondition_failed');
+        if (typeof body === 'object' && body !== null && 'name' in body && typeof body.name === 'string') name = body.name;
+        version += 1;
+        return ok({ epic: epicWire(1, { name, version }), tasks: [] });
+      }),
+    );
+    const { queryClient } = await renderEpic();
+
+    const nameInput = await screen.findByLabelText('Epic name');
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, 'Bravo{Enter}');
+    await waitFor(() => expect(patches).toHaveLength(1));
+    name = 'Charlie';
+    version = 2;
+    await act(() => queryClient.invalidateQueries({ queryKey: actions.epic('E-1').queryKey }));
+    expect(nameInput).toHaveValue('Bravo');
+    await userEvent.type(nameInput, ' two{Enter}');
+    releaseFirst();
+
+    await waitFor(() => expect(patches).toEqual([['"1"', { name: 'Bravo' }], ['"1"', { name: 'Bravo two' }]]));
+    await waitFor(() => expect(screen.getByLabelText('Epic name')).toHaveValue('Charlie'));
+    expect(name).toBe('Charlie');
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+  });
+
+  it('keeps showing a saved write and its version when the refetch after it fails', async () => {
+    const patches: unknown[] = [];
+    let reads = 0;
+    server.use(
+      http.get('/api/v1/epics/:id', () => {
+        reads += 1;
+        return reads === 1 ? ok(epicWire(1, { name: 'Old', version: 1 })) : problem('conflict');
+      }),
+      http.get('/api/v1/tasks', () => ok({ items: [], nextCursor: null })),
+      http.patch('/api/v1/epics/:id', async ({ request }) => {
+        const body = await request.json();
+        patches.push([request.headers.get('If-Match'), body]);
+        const color = typeof body === 'object' && body !== null && 'color' in body && typeof body.color === 'string' ? body.color : 'violet';
+        return ok({ epic: epicWire(1, { name: 'New', color, version: patches.length + 1 }), tasks: [] });
+      }),
+    );
+    const { queryClient } = await renderEpic();
+
+    const nameInput = await screen.findByLabelText('Epic name');
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, 'New{Enter}');
+    await waitFor(() => expect(reads).toBeGreaterThan(1));
+    await waitFor(() => expect(queryClient.getQueryCache().findAll({ queryKey: actions.epic('E-1').queryKey })[0]?.state.status).toBe('error'));
+    expect(screen.getByLabelText('Epic name')).toHaveValue('New');
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Rose' }));
+    await waitFor(() => expect(patches).toEqual([['"1"', { name: 'New' }], ['"2"', { color: 'rose' }]]));
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Rose' })).toBeChecked());
+  });
+
+  it('keeps a field failure on screen when an unrelated save is queued after the failure arrived', async () => {
+    const patches: unknown[] = [];
+    let version = 1;
+    let releaseDate: () => void = () => undefined;
+    const dateHeld = new Promise<void>((resolve) => {
+      releaseDate = resolve;
+    });
+    server.use(
+      http.get('/api/v1/epics/:id', () => ok(epicWire(1, { name: version === 1 ? 'Dated' : 'Renamed', version }))),
+      http.get('/api/v1/tasks', () => ok({ items: [], nextCursor: null })),
+      http.patch('/api/v1/epics/:id', async ({ request }) => {
+        const body = await request.json();
+        patches.push(body);
+        if (patches.length === 1) {
+          await dateHeld;
+          return problem('validation');
+        }
+        version += 1;
+        return ok({ epic: epicWire(1, { name: 'Renamed', version }), tasks: [] });
+      }),
+    );
+    await renderEpic();
+
+    const target = await screen.findByLabelText('Target');
+    fireEvent.change(target, { target: { value: '2026-12-01' } });
+    fireEvent.blur(target);
+    const nameInput = screen.getByLabelText('Epic name');
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, 'Renamed');
+    releaseDate();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('That request was invalid');
+    await userEvent.type(nameInput, '{Enter}');
+
+    await waitFor(() => expect(version).toBe(2));
+    await waitFor(() => expect(screen.getByLabelText('Epic name')).toHaveValue('Renamed'));
+    expect(screen.getByRole('alert')).toBe(alert);
+    expect(screen.getByLabelText('Target')).toHaveValue('');
+  });
+
+  it('clears a field failure once that field is saved again successfully', async () => {
+    let version = 1;
+    let rejected = false;
+    server.use(
+      http.get('/api/v1/epics/:id', () => ok(epicWire(1, { name: 'Dated', version }))),
+      http.get('/api/v1/tasks', () => ok({ items: [], nextCursor: null })),
+      http.patch('/api/v1/epics/:id', () => {
+        if (!rejected) {
+          rejected = true;
+          return problem('validation');
+        }
+        version += 1;
+        return ok({ epic: epicWire(1, { name: 'Dated', targetOn: '2026-12-20', version }), tasks: [] });
+      }),
+    );
+    await renderEpic();
+
+    const target = await screen.findByLabelText('Target');
+    fireEvent.change(target, { target: { value: '2026-12-01' } });
+    fireEvent.blur(target);
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    fireEvent.change(target, { target: { value: '2026-12-20' } });
+    fireEvent.blur(target);
+
+    await waitFor(() => expect(version).toBe(2));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+  });
+
   it('keeps the editor and its draft when a background refetch of the epic fails', async () => {
     let failing = false;
     server.use(

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, InputBase, Typography } from '@mui/material';
 import { styled } from '@mui/material/styles';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -128,57 +128,70 @@ const useTaskWrites = () => {
 };
 
 type EpicField = keyof EpicFields;
+type FailureScope = EpicField | 'state';
+type Failure = { id: number; scopes: readonly FailureScope[]; error: unknown };
 
 const EPIC_FIELDS = ['name', 'description', 'color', 'startOn', 'targetOn'] as const satisfies readonly EpicField[];
 
-const useEpicWrites = (epic: EpicItem) => {
+const fieldsIn = (fields: EpicFields): EpicField[] => EPIC_FIELDS.filter((key) => key in fields);
+const outside = (scopes: readonly FailureScope[]) => (failure: Failure) => !failure.scopes.some((scope) => scopes.includes(scope));
+
+const useEpicWrites = (server: EpicItem) => {
   const queryClient = useQueryClient();
-  const version = useRef(epic.version);
   const ownWrites = useRef(new Map<number, number>());
   const editBases = useRef(new Map<EpicField, number>());
+  const overlayBases = useRef(new Map<EpicField, number>());
   const tail = useRef<Promise<unknown>>(Promise.resolve());
   const queued = useRef(0);
+  const failureIds = useRef(0);
   const [overlay, setOverlay] = useState<EpicFields>({});
-  const [failure, setFailure] = useState<unknown>(null);
-
-  useEffect(() => {
-    version.current = Math.max(version.current, epic.version);
-  }, [epic.version]);
+  const [written, setWritten] = useState<EpicItem | null>(null);
+  const [failures, setFailures] = useState<readonly Failure[]>([]);
+  const settled = written !== null && written.version > server.version ? written : server;
 
   const refresh = () =>
     Promise.all(actions.epicWriteInvalidates().map((filter) => queryClient.invalidateQueries(filter))).finally(() => {
-      if (queued.current === 0) setOverlay({});
+      if (queued.current > 0) return;
+      overlayBases.current.clear();
+      setOverlay({});
     });
   const learn = (data: { epic: EpicItem } | { result: { epic: EpicItem } }, variables: { version: number }) => {
-    const next = 'result' in data ? data.result.epic.version : data.epic.version;
-    ownWrites.current.set(variables.version, next);
-    version.current = Math.max(version.current, next);
+    const epic = 'result' in data ? data.result.epic : data.epic;
+    ownWrites.current.set(variables.version, epic.version);
+    setWritten((current) => (current === null || epic.version > current.version ? epic : current));
   };
   const throughOwnWrites = (base: number) => {
     let current = base;
     for (let next = ownWrites.current.get(current); next !== undefined; next = ownWrites.current.get(current)) current = next;
     return current;
   };
-  const enqueue = (step: (ifMatch: number) => Promise<unknown>, base = version.current) => {
+  const enqueue = (scopes: readonly FailureScope[], step: (ifMatch: number) => Promise<unknown>, base = settled.version) => {
     queued.current += 1;
-    setFailure(null);
+    setFailures((current) => current.filter(outside(scopes)));
     tail.current = tail.current
       .then(() => step(throughOwnWrites(base)))
-      .catch((error: unknown) => {
-        if (openTasksOf(error) === null) setFailure(error);
-      })
+      .then(
+        () => setFailures((current) => current.filter(outside(scopes))),
+        (error: unknown) => {
+          if (openTasksOf(error) !== null) return;
+          failureIds.current += 1;
+          const failure = { id: failureIds.current, scopes, error };
+          setFailures((current) => [...current.filter(outside(scopes)), failure]);
+        },
+      )
       .finally(() => {
         queued.current -= 1;
         if (queued.current === 0) void refresh();
       });
   };
-  const baseOf = (fields: EpicFields) => {
-    const bases = EPIC_FIELDS.filter((key) => key in fields).flatMap((key) => {
-      const base = editBases.current.get(key);
-      editBases.current.delete(key);
-      return base === undefined ? [] : [base];
+  const shownBase = (field: EpicField) => overlayBases.current.get(field) ?? settled.version;
+  const takeBase = (fields: readonly EpicField[]) => {
+    const bases = fields.map((field) => {
+      const base = editBases.current.get(field) ?? shownBase(field);
+      editBases.current.delete(field);
+      return base;
     });
-    return Math.min(version.current, ...bases);
+    return Math.min(settled.version, ...bases);
   };
 
   const update = useMutation({ ...actions.updateEpic, onSuccess: learn });
@@ -186,28 +199,31 @@ const useEpicWrites = (epic: EpicItem) => {
   const deletion = useMutation({ ...actions.deleteEpic });
 
   return {
-    shown: { ...epic, ...overlay },
+    shown: { ...settled, ...overlay },
     pending: transition.isPending || deletion.isPending,
-    failure,
-    dismissFailure: () => setFailure(null),
+    failures,
+    dismissFailure: (id: number) => setFailures((current) => current.filter((failure) => failure.id !== id)),
     edit: (field: EpicField) => {
-      editBases.current.set(field, version.current);
+      editBases.current.set(field, shownBase(field));
     },
     discard: (field: EpicField) => {
       editBases.current.delete(field);
     },
     save: (fields: EpicFields) => {
+      const keys = fieldsIn(fields);
+      const base = takeBase(keys);
+      for (const key of keys) overlayBases.current.set(key, base);
       setOverlay((current) => ({ ...current, ...fields }));
-      enqueue((ifMatch) => update.mutateAsync({ id: epic.id, version: ifMatch, input: fields }), baseOf(fields));
+      enqueue(keys, (ifMatch) => update.mutateAsync({ id: server.id, version: ifMatch, input: fields }), base);
     },
     run: (intent: EpicIntent, openTasks: 'keep' | 'detach' | undefined, options: { onSuccess: () => void; onError: (error: unknown) => void }) =>
-      enqueue((ifMatch) => transition.mutateAsync(
-        { id: epic.id, version: ifMatch, intent, ...(openTasks === undefined ? {} : { openTasks }) },
+      enqueue(['state'], (ifMatch) => transition.mutateAsync(
+        { id: server.id, version: ifMatch, intent, ...(openTasks === undefined ? {} : { openTasks }) },
         options,
       )),
     deleteEpic: (afterDelete: () => Promise<unknown>) =>
-      enqueue(async (ifMatch) => {
-        await deletion.mutateAsync({ id: epic.id, version: ifMatch });
+      enqueue(['state'], async (ifMatch) => {
+        await deletion.mutateAsync({ id: server.id, version: ifMatch });
         await afterDelete();
       }),
   };
@@ -383,9 +399,11 @@ const EpicView = ({ epic: server }: { epic: EpicItem }) => {
           {t('deleteEpic')}
         </Button>
       </ActionsRow>
-      {writes.failure === null ? null : (
-        <Alert sx={{ mb: 2 }} closeText={t('dismiss')} onClose={writes.dismissFailure}>{t(errorMessage(writes.failure))}</Alert>
-      )}
+      {writes.failures.map((failure) => (
+        <Alert key={failure.id} sx={{ mb: 2 }} closeText={t('dismiss')} onClose={() => writes.dismissFailure(failure.id)}>
+          {t(errorMessage(failure.error))}
+        </Alert>
+      ))}
       <Grid>
         <dt>{t('epicProgress')}</dt>
         <dd><EpicProgress progress={epic.progress} color={epic.color} size="full" /></dd>
