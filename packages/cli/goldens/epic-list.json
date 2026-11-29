@@ -1,0 +1,15 @@
+{
+  "argv": [
+    "--json",
+    "epic",
+    "list"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "items": [],
+      "nextCursor": null
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "argv": [
+    "--json",
+    "epic",
+    "complete",
+    "E-1"
+  ],
+  "exitCode": 6,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#conflict",
+    "title": "conflict",
+    "status": 409,
+    "detail": "The epic has open tasks; send openTasks: \"keep\" or \"detach\"",
+    "instance": "/api/v1/epics/E-1/complete",
+    "ok": false,
+    "code": "conflict",
+    "requestId": "<request-id>",
+    "retryable": false,
+    "details": {
+      "reason": "open_epic_tasks",
+      "openCount": 1
+    }
+  }
+}

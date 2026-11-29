@@ -1,0 +1,36 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "add",
+    "Draft",
+    "tiers",
+    "--project",
+    "WEB",
+    "--parent",
+    "{{epicTask}}",
+    "--epic",
+    "E-1"
+  ],
+  "exitCode": 2,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#validation",
+    "title": "validation",
+    "status": 400,
+    "detail": "epicId is writable on root tasks only; a subtask carries the epic of its root",
+    "instance": "/api/v1/tasks",
+    "ok": false,
+    "code": "validation",
+    "requestId": "<request-id>",
+    "retryable": false,
+    "details": {
+      "formErrors": [],
+      "fieldErrors": {
+        "epicId": [
+          "epicId is writable on root tasks only"
+        ]
+      },
+      "unknownFields": []
+    }
+  }
+}

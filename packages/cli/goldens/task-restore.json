@@ -13,6 +13,7 @@
         "title": "Draft the hero section",
         "description": "",
         "parentId": "<tsk#1>",
+        "epicId": null,
         "projectId": "<prj#2>",
         "statusId": "<sts#12>",
         "sectionId": null,

@@ -1,0 +1,47 @@
+{
+  "argv": [
+    "--json",
+    "epic",
+    "update",
+    "E-2",
+    "--name",
+    "Lost",
+    "--if-match",
+    "\"1\""
+  ],
+  "exitCode": 6,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#precondition_failed",
+    "title": "precondition failed",
+    "status": 412,
+    "detail": "Epic version has changed",
+    "instance": "/api/v1/epics/E-2",
+    "ok": false,
+    "code": "precondition_failed",
+    "requestId": "<request-id>",
+    "retryable": false,
+    "details": {
+      "current": {
+        "name": "Docs refresh",
+        "description": "",
+        "ownerActorId": null,
+        "startOn": null,
+        "targetOn": null,
+        "color": "red",
+        "id": "<epc#2>",
+        "workspaceId": "<wsp#1>",
+        "ref": "E-2",
+        "state": "planned",
+        "rank": "V1V",
+        "startedAt": null,
+        "completedAt": null,
+        "cancelledAt": null,
+        "createdByActorId": "<act#1>",
+        "updatedByActorId": "<act#1>",
+        "createdAt": "<timestamp>",
+        "updatedAt": "<timestamp>",
+        "version": 2
+      }
+    }
+  }
+}

@@ -18,6 +18,7 @@
           "title": "Preview only",
           "description": "",
           "parentId": null,
+          "epicId": null,
           "projectId": "<prj#2>",
           "statusId": "<sts#8>",
           "sectionId": null,
@@ -65,6 +66,13 @@
         },
         {
           "field": "parentId",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
+          "field": "epicId",
           "before": null,
           "after": null,
           "entity": "task",
