@@ -568,7 +568,7 @@ const projectLine = (p: { key: string; name: string; id: string; archivedAt: str
   `${p.key}\t${p.name}\t(${p.id})${p.archivedAt === null ? '' : '\tarchived'}`;
 const statusLine = (s: { name: string; category: string; id: string; wipLimit?: number | null }): string => `${s.name}\t${s.category}${s.wipLimit == null ? '' : `\twip ${s.wipLimit}`}\t(${s.id})`;
 const wipLimitOption = (value: unknown) => value === undefined ? {} : { wipLimit: value === 'null' ? null : Number(value) };
-const taskWritten = (verb: string) => (data: { task: { ref: string }; warnings?: { code: string; count: number; limit: number }[] }) =>
+const taskWritten = (verb: string) => (data: { task: { ref: string }; warnings?: { code: string; count: number; limit: number }[] | undefined }) =>
   [`${verb}: ${data.task.ref}`, ...(data.warnings ?? []).map((warning) => `warning: ${warning.code} (${warning.count} > ${warning.limit})`)].join('\n');
 const sectionLine = (s: { name: string; id: string }): string => `${s.name}\t(${s.id})`;
 const labelLine = (l: { name: string; id: string }): string => `${l.name}\t(${l.id})`;

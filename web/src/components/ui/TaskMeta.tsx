@@ -1,7 +1,7 @@
 import { useI18n } from '../../i18n/locale.js';
 import type { ReactNode } from 'react';
 import { styled } from '@mui/material/styles';
-import { Calendar, Link2, LockKeyhole, Target, type LucideIcon } from 'lucide-react';
+import { Calendar, Link2, LockKeyhole, Tag, Target, type LucideIcon } from 'lucide-react';
 
 import { describeDeadline, describeDue, type DueSpec } from '../../lib/due.js';
 import { tk } from '../../theme/taskoid-theme.js';
@@ -103,3 +103,18 @@ export const ProjectTag = ({ name, color }: { name: string; color: string }) => 
     {name}
   </ProjectRoot>
 );
+
+const LabelRoot = styled('span', { shouldForwardProp: (prop) => prop !== 'hue' })<{ hue: Hue }>(({ theme, hue }) => ({
+  display: 'inline-flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap', color: tk(theme).hue[hue],
+}));
+
+export const LabelMeta = ({ name, color }: { name: string; color: string }) => {
+  const { t } = useI18n();
+  return (
+    <LabelRoot hue={hueOf(color)}>
+      <Tag size={13} strokeWidth={1.9} aria-hidden />
+      <SrOnly>{t('labels')} </SrOnly>
+      {name}
+    </LabelRoot>
+  );
+};

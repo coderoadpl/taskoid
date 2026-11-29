@@ -320,6 +320,11 @@ const en = {
   projectRequired: "Pick a project",
   chooseDestination: "Choose project and section",
   quickAddTodayToken: "today",
+  boardFilter: "Filter cards",
+  boardDragHint: "To move a card with the keyboard, focus it and press Space, move it with the arrow keys, press Space to drop it or Escape to cancel.",
+  draggableCard: "draggable card",
+  collapseColumn: "Collapse column",
+  legacy: "Legacy",
 };
 
 export type Message = keyof typeof en;
@@ -646,6 +651,11 @@ const pl: Record<Message, string> = {
   projectRequired: "Wybierz projekt",
   chooseDestination: "Wybierz projekt i sekcję",
   quickAddTodayToken: "dziś",
+  boardFilter: "Filtruj karty",
+  boardDragHint: "Aby przenieść kartę klawiaturą, zaznacz ją i naciśnij Spację, przesuń strzałkami, a potem naciśnij Spację, żeby ją upuścić, albo Escape, żeby anulować.",
+  draggableCard: "przeciągana karta",
+  collapseColumn: "Zwiń kolumnę",
+  legacy: "Starsze widoki",
 };
 
 export type Locale = 'en' | 'pl';

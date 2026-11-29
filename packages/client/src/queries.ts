@@ -292,11 +292,25 @@ export const boardTasksQuery = (api: ApiClient, projectId: string | undefined) =
     call: ({ signal }) => collectPages((cursor) => api.listTasks({ limit: PAGE_LIMIT_MAX, ...(cursor === undefined ? {} : { cursor }), ...(projectId === undefined ? {} : { projectId }) }, signal)),
   });
 
+export const labelsScopes = {
+  all: () => ['labels'] as const,
+};
+
+export const labelsQuery = (api: ApiClient) =>
+  defineQuery({
+    queryKey: labelsScopes.all(),
+    call: ({ signal }) => collectPages((cursor) => api.listLabels({ limit: PAGE_LIMIT_MAX, ...(cursor === undefined ? {} : { cursor }) }, signal)),
+  });
+
 export const projectStatusesQuery = (api: ApiClient, projectId: string) =>
   defineQuery({
     queryKey: statusesScopes.project(projectId),
     call: ({ signal }) => collectPages((cursor) => api.statuses({ projectId, limit: PAGE_LIMIT_MAX, ...(cursor === undefined ? {} : { cursor }) }, signal)),
   });
+
+export const projectsStatusesQueries = (api: ApiClient, projectIds: readonly string[]) => ({
+  queries: projectIds.map((projectId) => projectStatusesQuery(api, projectId)),
+});
 
 export const sectionsQuery = (api: ApiClient, projectId: string) =>
   defineQuery({

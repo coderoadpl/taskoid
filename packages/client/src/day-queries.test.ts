@@ -8,7 +8,9 @@ import { createApiClient } from './http.js';
 import {
   addTaskInvalidates,
   boardTasksQuery,
+  labelsQuery,
   projectStatusesQuery,
+  projectsStatusesQueries,
   quickAddCreateMutation,
   quickAddPreviewMutation,
   sectionsQuery,
@@ -32,7 +34,7 @@ const recordingApi = () => {
       const cursor = url.searchParams.get('cursor');
       const data = url.pathname === '/api/v1/tasks'
         ? cursor === null ? { items: [task], nextCursor: 'next' } : { items: [task], nextCursor: null }
-        : url.pathname === '/api/v1/sections' || url.pathname === '/api/v1/statuses' ? { items: [], nextCursor: null }
+        : url.pathname === '/api/v1/sections' || url.pathname === '/api/v1/statuses' || url.pathname === '/api/v1/labels' ? { items: [], nextCursor: null }
         : { mode: 'preview', preview };
       return new Response(JSON.stringify({ ok: true, data }), { status: 200, headers: { 'content-type': 'application/json' } });
     },
@@ -72,10 +74,13 @@ describe('day view descriptors', () => {
     expect(boardTasksQuery(api, task.projectId).queryKey.slice(0, 2)).toEqual(addTaskInvalidates().queryKey);
     expect((await client.fetchQuery(boardTasksQuery(api, task.projectId))).items).toHaveLength(2);
     expect(await client.fetchQuery(projectStatusesQuery(api, task.projectId))).toEqual({ items: [], nextCursor: null });
+    expect(await client.fetchQuery(labelsQuery(api))).toEqual({ items: [], nextCursor: null });
+    expect(projectsStatusesQueries(api, [task.projectId, 'prj_other']).queries.map((query) => query.queryKey)).toEqual([['statuses', task.projectId], ['statuses', 'prj_other']]);
     expect(calls.map((call) => call.url)).toEqual([
       `/api/v1/tasks?limit=200&projectId=${task.projectId}`,
       `/api/v1/tasks?limit=200&cursor=next&projectId=${task.projectId}`,
       `/api/v1/statuses?projectId=${task.projectId}&limit=200`,
+      '/api/v1/labels?limit=200',
     ]);
     client.clear();
   });

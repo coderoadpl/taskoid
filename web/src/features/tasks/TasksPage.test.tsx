@@ -496,7 +496,10 @@ describe('TasksPage', () => {
       const todo = await screen.findByRole('region', { name: 'To do' });
       expect(within(todo).getByText('Linked task')).toBeInTheDocument();
       expect(within(todo).getByText('Launch')).toBeInTheDocument();
-      expect(screen.getAllByRole('region').map((region) => region.getAttribute('aria-label'))).toEqual(['To do', 'In progress', 'Done', 'Cancelled']);
+      expect(screen.getAllByRole('region').map((region) => region.getAttribute('aria-label'))).toEqual(['Backlog', 'To do', 'In progress']);
+      expect(screen.getByRole('button', { name: 'Expand Done, 0 tasks' })).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.getByRole('button', { name: 'Expand Cancelled, 0 tasks' })).toBeInTheDocument();
+      expect(screen.queryByText('Dropped')).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Add task' })).not.toBeInTheDocument();
       await userEvent.click(within(todo).getByRole('checkbox', { name: 'Complete Linked task' }));
       await waitFor(() => expect(completed).toEqual([linkedTask().id]));
@@ -505,10 +508,15 @@ describe('TasksPage', () => {
 });
 
 it.each(['list', 'board'] as const)('hides both blocking indicators on closed tasks in the %s view', async (view) => {
-  const cancelled = { ...makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', 'Cancelled release'), statusCategory: 'cancelled', openBlockerRef: 'REL-17', openBlockerCount: 1 };
-  const completed = { ...makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a02', 'Finished release'), statusCategory: 'completed', blocked: true, blockedReason: 'Release window', openBlockerRef: 'REL-17', openBlockerCount: 1 };
+  const closedAt = new Date().toISOString();
+  const cancelled = { ...makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', 'Cancelled release'), statusCategory: 'cancelled', cancelledAt: closedAt, openBlockerRef: 'REL-17', openBlockerCount: 1 };
+  const completed = { ...makeTask('3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a02', 'Finished release'), statusCategory: 'completed', completedAt: closedAt, blocked: true, blockedReason: 'Release window', openBlockerRef: 'REL-17', openBlockerCount: 1 };
   server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [cancelled, completed], nextCursor: null } })));
   renderWithProviders(<TasksPage view={view} />);
+  if (view === 'board') {
+    await userEvent.click(await screen.findByRole('button', { name: 'Expand Done, 1 task' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Expand Cancelled, 1 task' }));
+  }
   await screen.findByText(cancelled.title);
   expect(screen.getByText(completed.title)).toBeVisible();
   expect(screen.queryByText('Blocked by REL-17')).not.toBeInTheDocument();

@@ -85,6 +85,19 @@ const en = {
   repeats: (text: string) => `Repeats ${text}`,
   durationChip: (minutes: number) => durationText(minutes),
   priorityChip: (priority: number) => `P${priority}`,
+  wipCount: (visible: number, full: number, limit: number) => `${visible} / ${full} · ${limit}`,
+  wipCountLabel: (visible: number, full: number, limit: number) => `${visible} shown of ${full} tasks, WIP limit ${limit}${full > limit ? ', over the limit' : ''}`,
+  overWipLimit: (by: number) => `Over the WIP limit by ${by}`,
+  expandColumn: (name: string, count: number) => `Expand ${name}, ${count} ${count === 1 ? 'task' : 'tasks'}`,
+  subtaskProgress: (done: number, total: number) => `Sub-tasks: ${done} of ${total} done`,
+  estimateChip: (estimate: number) => `${estimate} pt`,
+  boardResultCount: (visible: number, total: number) => `${visible} of ${total} ${total === 1 ? 'task' : 'tasks'}`,
+  cardPickedUp: (title: string, column: string, position: number, total: number) => `Picked up ${title}. ${column}, position ${position} of ${total}. Use the arrow keys to move it, Space to drop it, Escape to cancel.`,
+  cardOver: (column: string, position: number, total: number) => `${column}, position ${position} of ${total}.`,
+  cardDropped: (title: string, column: string, position: number, total: number) => `Dropped ${title} in ${column}, position ${position} of ${total}.`,
+  cardDropCancelled: (title: string) => `Move of ${title} cancelled.`,
+  cardMovedTo: (title: string, column: string) => `Moved “${title}” to ${column}`,
+  cardMovedOverWip: (title: string, column: string) => `Moved “${title}” to ${column} — over the WIP limit`,
 };
 
 const pl: typeof en = {
@@ -145,6 +158,19 @@ const pl: typeof en = {
   repeats: (text) => `Powtarza się: ${text}`,
   durationChip: (minutes) => durationText(minutes),
   priorityChip: (priority) => `P${priority}`,
+  wipCount: (visible, full, limit) => `${visible} / ${full} · ${limit}`,
+  wipCountLabel: (visible, full, limit) => `Widoczne ${visible} z ${full} zadań, limit prac w toku ${limit}${full > limit ? ', limit przekroczony' : ''}`,
+  overWipLimit: (by) => `Limit prac w toku przekroczony o ${by}`,
+  expandColumn: (name, count) => `Rozwiń kolumnę „${name}”, ${count} ${polishPlural(count, 'zadanie', 'zadania', 'zadań')}`,
+  subtaskProgress: (done, total) => `Podzadania: ukończono ${done} z ${total}`,
+  estimateChip: (estimate) => `${estimate} pkt`,
+  boardResultCount: (visible, total) => `${visible} z ${total} ${polishPlural(total, 'zadania', 'zadań', 'zadań')}`,
+  cardPickedUp: (title, column, position, total) => `Podniesiono „${title}”. ${column}, pozycja ${position} z ${total}. Strzałki przesuwają kartę, Spacja ją upuszcza, Escape anuluje.`,
+  cardOver: (column, position, total) => `${column}, pozycja ${position} z ${total}.`,
+  cardDropped: (title, column, position, total) => `Upuszczono „${title}” w kolumnie ${column}, pozycja ${position} z ${total}.`,
+  cardDropCancelled: (title) => `Anulowano przenoszenie „${title}”.`,
+  cardMovedTo: (title, column) => `Przeniesiono „${title}” do kolumny ${column}`,
+  cardMovedOverWip: (title, column) => `Przeniesiono „${title}” do kolumny ${column} — limit prac w toku przekroczony`,
 };
 
 const phrases = { en, pl };
