@@ -27,7 +27,7 @@ export const taskCatalogFixture = () => {
       && (page.allowedProjectIds === undefined || page.allowedProjectIds.includes(t.projectId))
       && (!page.projectId || t.projectId === page.projectId) && (!page.statusId || t.statusId === page.statusId) && (!page.labelId || t.labelIds.includes(page.labelId))
       && inRange(t.due, page.dueFrom, page.dueTo) && inRange(t.deadline, page.deadlineFrom, page.deadlineTo)
-      && (page.hasDue === undefined || page.hasDue === (t.due !== null)) && (!page.open || !['completed', 'cancelled'].includes(t.statusCategory))), next: null }),
+      && (page.hasDue === undefined || page.hasDue === (t.due !== null)) && (page.open === undefined || page.open !== ['completed', 'cancelled'].includes(t.statusCategory))), next: null }),
     quickAddDirectory: async (tenantId) => ({
       projects: f.state.projects.filter((p) => p.tenantId === tenantId && p.deletedAt === null && p.archivedAt === null).map(({ id, name, key, isInbox }) => ({ id, name, key, isInbox })),
       sections: f.state.sections.filter((s) => s.tenantId === tenantId && s.deletedAt === null && s.archivedAt === null).map(({ id, projectId, name }) => ({ id, projectId, name })),

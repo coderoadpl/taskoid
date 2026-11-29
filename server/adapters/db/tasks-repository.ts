@@ -8,6 +8,7 @@ import { tasks } from './schema.js';
 import { readTaskRow, taskRecord } from './task-storage.js';
 import { readTaskRelations } from './task-relation-storage.js';
 
+const CLOSED = ['completed', 'cancelled'];
 const localDay = (column: AnyColumn) => sql`(CASE WHEN ${column}->>'kind' = 'date' THEN (${column}->>'date')::date ELSE ((${column}->>'at')::timestamptz AT TIME ZONE (${column}->>'tz'))::date END)`;
 
 export const createTaskRepository = (db: Db): TaskRepository => ({
@@ -30,7 +31,7 @@ export const createTaskRepository = (db: Db): TaskRepository => ({
       page.deadlineFrom ? sql`${localDay(tasks.deadline)} >= ${page.deadlineFrom}::date` : undefined,
       page.deadlineTo ? sql`${localDay(tasks.deadline)} <= ${page.deadlineTo}::date` : undefined,
       page.hasDue === undefined ? undefined : page.hasDue ? isNotNull(tasks.due) : isNull(tasks.due),
-      page.open ? notInArray(tasks.statusCategory, ['completed', 'cancelled']) : undefined,
+      page.open === undefined ? undefined : page.open ? notInArray(tasks.statusCategory, CLOSED) : inArray(tasks.statusCategory, CLOSED),
       page.after === null ? undefined : sql`(date_trunc('milliseconds', ${tasks.createdAt}), ${tasks.id}) > (${page.after.createdAt}::timestamptz, ${page.after.id}::uuid)`,
     )).orderBy(sql`date_trunc('milliseconds', ${tasks.createdAt})`, asc(tasks.id)).limit(page.limit + 1);
     const items = rows.slice(0, page.limit).map(readTaskRow);

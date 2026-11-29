@@ -121,5 +121,22 @@ describe('US-025 quick add over POST /api/v1/tasks/quick', () => {
     expect(await titles('dueFrom=2026-11-29&dueTo=2026-12-05')).toEqual(['Dzisiejsze', 'Jutrzejsze']);
     expect(await titles('hasDue=false')).toEqual(['Z terminem']);
     expect((await send('/api/v1/tasks?dueFrom=jutro')).status).toBe(400);
+    expect((await send('/api/v1/tasks?dueFrom=0000-01-01')).status).toBe(400);
+    expect(await titles('open=false')).toEqual([]);
   });
+
+  it('stores a zone alias as its canonical id so Postgres reads the same local day as the server', async () => {
+    const created = await quick({ text: 'Lot jutro o 23:30', mode: 'create', timezone: 'US/Pacific-New' });
+    expect(created.body).toMatchObject({ ok: true, data: { task: { due: { kind: 'instant', at: '2026-12-01T07:30:00.000Z', tz: 'America/Los_Angeles' } } } });
+    expect((await send('/api/v1/tasks', 'POST', { title: 'Lato', due: { kind: 'instant', at: '2027-07-01T07:30:00.000Z', tz: 'PST' } })).status).toBe(200);
+    const titles = async (query: string) => {
+      const response = await send('/api/v1/tasks?' + query);
+      const parsed = envelopeSchema(tasksListOutputSchema).parse(await response.json());
+      return parsed.ok ? parsed.data.items.map((task) => task.title) : response.status;
+    };
+    expect(await titles('dueFrom=2026-11-30&dueTo=2026-11-30')).toEqual(['Lot']);
+    expect(await titles('dueFrom=2027-07-01&dueTo=2027-07-01')).toEqual(['Lato']);
+    expect((await pool.query("SELECT DISTINCT due->>'tz' AS tz FROM tasks WHERE tenant_id=$1", [tenantId])).rows).toEqual([{ tz: 'America/Los_Angeles' }]);
+  });
+
 });
