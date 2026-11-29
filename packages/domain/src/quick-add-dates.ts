@@ -62,8 +62,16 @@ const dayOfMonth = (word: Word | undefined) => {
   return match ? Number(match[1]) : undefined;
 };
 
-const MEASURES = new Set(['kg', 'dag', 'g', 'mg', 't', 'l', 'ml', 'dl', 'cl', 'm', 'cm', 'mm', 'km', 'm2', 'm3', 'szt', 'sztuk', 'zl', 'pln', 'eur', 'usd', 'gr',
-  'proc', 'procent', '%', 'h', 'min', 'kb', 'mb', 'gb', 'tb', 'kw', 'kwh', 'oz', 'lb', 'lbs', 'ft', 'mi', 'pcs', 'kcal', 'cal', 'bar', 'psi', 'nm']);
+const MEASURES = new Set(['kg', 'dag', 'g', 'mg', 't', 'l', 'ml', 'dl', 'cl', 'm', 'cm', 'mm', 'km', 'm2', 'm3', 'szt', 'zl', 'pln', 'eur', 'usd', 'gr',
+  '%', 'h', 'hr', 'hrs', 'godz', 'min', 'mins', 's', 'sec', 'sek', 'kb', 'mb', 'gb', 'tb', 'kw', 'kwh', 'oz', 'lb', 'lbs', 'ft', 'mi', 'pcs', 'kcal', 'bar', 'psi', 'nm',
+  'litr', 'litra', 'litry', 'litrow', 'liter', 'liters', 'litre', 'litres', 'gram', 'grama', 'gramy', 'gramow', 'grams', 'kilo',
+  'metr', 'metra', 'metry', 'metrow', 'meter', 'meters', 'metre', 'metres', 'tona', 'tony', 'ton', 'tons', 'cal', 'cale', 'cali', 'inch', 'inches', 'foot', 'feet',
+  'mila', 'mile', 'mil', 'miles', 'cent', 'centy', 'centow', 'cents', 'euro', 'proc', 'percent', 'zloty', 'zlote', 'zlotych', 'zlotego', 'zlotowki', 'zlotowek',
+  'hour', 'hours', 'minute', 'minutes', 'second', 'seconds', 'day', 'days', 'dzien', 'dni', 'dnia', 'week', 'weeks', 'month', 'months', 'year', 'years', 'rok', 'roku', 'lat', 'lata',
+  'cup', 'cups', 'can', 'cans', 'pack', 'packs', 'piece', 'pieces', 'bottle', 'bottles', 'serving', 'servings', 'spoon', 'spoons', 'tablespoons', 'teaspoons']);
+const MEASURE_STEMS = ['centymetr', 'milimetr', 'kilometr', 'kilogram', 'dekagram', 'godzin', 'minut', 'sekund', 'tygodni', 'miesiac', 'miesiec',
+  'szklan', 'lyzk', 'tablet', 'kapsul', 'porcj', 'opakow', 'butel', 'puszk', 'sztuk', 'procent', 'dolar', 'dollar', 'grosz', 'funt', 'pound', 'ounce', 'uncj'];
+const isMeasure = (fold: string) => MEASURES.has(fold) || MEASURE_STEMS.some((stem) => fold.startsWith(stem));
 
 const numericDate = (words: readonly Word[], index: number, run: number, ctx: DateContext, prefixed: boolean): PlainDate | null => {
   const word = wordAt(words, index, run);
@@ -74,7 +82,7 @@ const numericDate = (words: readonly Word[], index: number, run: number, ctx: Da
   if (!dotted) return null;
   const year = dotted[3] === undefined ? undefined : Number(dotted[3]);
   if (year === undefined) {
-    if (MEASURES.has(wordAt(words, index + 1, run)?.fold ?? '')) return null;
+    if (isMeasure(wordAt(words, index + 1, run)?.fold ?? '')) return null;
     if (!prefixed && (dotted[2] ?? '').length < 2 && matchTime(words, index + 1, run) === null) return null;
   }
   return explicitOrUpcoming(ctx, Number(dotted[2]), Number(dotted[1]), year);

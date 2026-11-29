@@ -1696,6 +1696,48 @@
      "rule": null
     }
    }
+  },
+  {
+   "text": "Kupić 1.05 litra mleka jutro",
+   "expect": {
+    "title": "Kupić 1.05 litra mleka",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-26"
+    }
+   }
+  },
+  {
+   "text": "Work 1.05 hours tomorrow",
+   "locale": "en",
+   "expect": {
+    "title": "Work 1.05 hours",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-26"
+    }
+   }
+  },
+  {
+   "text": "Wypić 2.5 szklanki wody dziś",
+   "expect": {
+    "title": "Wypić 2.5 szklanki wody",
+    "due": {
+     "kind": "date",
+     "date": "2026-11-25"
+    }
+   }
+  },
+  {
+   "text": "Party 12.12 tonight",
+   "locale": "en",
+   "expect": {
+    "title": "Party tonight",
+    "due": {
+     "kind": "date",
+     "date": "2026-12-12"
+    }
+   }
   }
  ]
 }
