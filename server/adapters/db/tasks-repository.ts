@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { labelSchema, quickAddDirectorySchema, taskSchema } from '@taskoid/domain';
+import { labelSchema, quickAddDirectorySchema, taskSchema, timezoneSchema } from '@taskoid/domain';
 import { labelRecord } from './label-storage.js';
-import { and, asc, eq, inArray, isNotNull, isNull, notInArray, sql, type AnyColumn } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, notInArray, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import type { TaskRepository } from '#core/index.js';
 import type { Db } from './client.js';
 import { tasks } from './schema.js';
@@ -9,7 +9,23 @@ import { readTaskRow, taskRecord } from './task-storage.js';
 import { readTaskRelations } from './task-relation-storage.js';
 
 const CLOSED = ['completed', 'cancelled'];
-const localDay = (column: AnyColumn) => sql`(CASE WHEN ${column}->>'kind' = 'date' THEN (${column}->>'date')::date ELSE ((${column}->>'at')::timestamptz AT TIME ZONE (${column}->>'tz'))::date END)`;
+// Rows written before date specs refused ISO year 0000 still hold it; PostgreSQL only reads that year as 1 BC.
+const yearZeroAsBc = (text: SQL) => sql`regexp_replace(${text}, '^0000(-.*)$', ${'0001\\1 BC'})`;
+type ZoneAliases = ReadonlyMap<string, string>;
+const zoneOf = (column: AnyColumn, aliases: ZoneAliases) => aliases.size === 0 ? sql`(${column}->>'tz')`
+  : sql`(CASE ${column}->>'tz' ${sql.join([...aliases].map(([alias, canonical]) => sql`WHEN ${alias} THEN ${canonical}`), sql` `)} ELSE ${column}->>'tz' END)`;
+const localDay = (column: AnyColumn, aliases: ZoneAliases) => sql`(CASE WHEN ${column}->>'kind' = 'date' THEN ${yearZeroAsBc(sql`${column}->>'date'`)}::date
+  ELSE (${yearZeroAsBc(sql`${column}->>'at'`)}::timestamptz AT TIME ZONE ${zoneOf(column, aliases)})::date END)`;
+// Zones stored before canonicalization (e.g. 'PST') mean a fixed offset or nothing to PostgreSQL, so they are mapped to the id the read path reports.
+const storedZoneAliases = async (db: Db, tenantId: string): Promise<ZoneAliases> => {
+  const result = await db.execute(sql`SELECT DISTINCT spec->>'tz' AS tz FROM tasks, LATERAL (VALUES (tasks.due), (tasks.deadline)) AS v(spec)
+    WHERE tasks.tenant_id = ${tenantId} AND tasks.deleted_at IS NULL AND spec->>'kind' = 'instant'`);
+  const zones = z.object({ rows: z.array(z.object({ tz: z.string() })) }).parse(result).rows;
+  return new Map(zones.flatMap(({ tz }) => {
+    const canonical = timezoneSchema.safeParse(tz);
+    return canonical.success && canonical.data !== tz ? [[tz, canonical.data] as const] : [];
+  }));
+};
 
 export const createTaskRepository = (db: Db): TaskRepository => ({
   relations: readTaskRelations(db),
@@ -19,6 +35,8 @@ export const createTaskRepository = (db: Db): TaskRepository => ({
     return rows[0] ? z.object({ task: taskSchema, labels: z.array(labelSchema) }).parse(rows[0]) : null;
   },
   listPageByTenant: async (tenantId, page) => {
+    const filtersDays = [page.dueFrom, page.dueTo, page.deadlineFrom, page.deadlineTo].some((bound) => bound !== undefined);
+    const aliases = filtersDays ? await storedZoneAliases(db, tenantId) : new Map<string, string>();
     const rows = await db.select().from(tasks).where(and(
       eq(tasks.tenantId, tenantId), isNull(tasks.deletedAt),
       page.allowedProjectIds === undefined ? undefined : inArray(tasks.projectId, page.allowedProjectIds),
@@ -26,10 +44,10 @@ export const createTaskRepository = (db: Db): TaskRepository => ({
       page.statusId ? eq(tasks.statusId, page.statusId) : undefined,
       page.labelId ? sql`${tasks.labelIds} @> ${JSON.stringify([page.labelId])}::jsonb` : undefined,
       page.epicId ? eq(tasks.epicId, page.epicId) : undefined,
-      page.dueFrom ? sql`${localDay(tasks.due)} >= ${page.dueFrom}::date` : undefined,
-      page.dueTo ? sql`${localDay(tasks.due)} <= ${page.dueTo}::date` : undefined,
-      page.deadlineFrom ? sql`${localDay(tasks.deadline)} >= ${page.deadlineFrom}::date` : undefined,
-      page.deadlineTo ? sql`${localDay(tasks.deadline)} <= ${page.deadlineTo}::date` : undefined,
+      page.dueFrom ? sql`${localDay(tasks.due, aliases)} >= ${page.dueFrom}::date` : undefined,
+      page.dueTo ? sql`${localDay(tasks.due, aliases)} <= ${page.dueTo}::date` : undefined,
+      page.deadlineFrom ? sql`${localDay(tasks.deadline, aliases)} >= ${page.deadlineFrom}::date` : undefined,
+      page.deadlineTo ? sql`${localDay(tasks.deadline, aliases)} <= ${page.deadlineTo}::date` : undefined,
       page.hasDue === undefined ? undefined : page.hasDue ? isNotNull(tasks.due) : isNull(tasks.due),
       page.open === undefined ? undefined : page.open ? notInArray(tasks.statusCategory, CLOSED) : inArray(tasks.statusCategory, CLOSED),
       page.after === null ? undefined : sql`(date_trunc('milliseconds', ${tasks.createdAt}), ${tasks.id}) > (${page.after.createdAt}::timestamptz, ${page.after.id}::uuid)`,

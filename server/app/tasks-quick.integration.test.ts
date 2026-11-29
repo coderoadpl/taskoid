@@ -139,4 +139,25 @@ describe('US-025 quick add over POST /api/v1/tasks/quick', () => {
     expect((await pool.query("SELECT DISTINCT due->>'tz' AS tz FROM tasks WHERE tenant_id=$1", [tenantId])).rows).toEqual([{ tz: 'America/Los_Angeles' }]);
   });
 
+  it('filters rows stored before the year and zone rules by the same local day the API reads back', async () => {
+    for (const title of ['Stary rok', 'Stara strefa', 'Stary termin']) expect((await send('/api/v1/tasks', 'POST', { title })).status).toBe(200);
+    const legacy = async (title: string, column: 'due' | 'deadline', spec: unknown) =>
+      pool.query(`UPDATE tasks SET ${column}=$3::jsonb WHERE tenant_id=$1 AND title=$2`, [tenantId, title, JSON.stringify(spec)]);
+    await legacy('Stary rok', 'due', { kind: 'date', date: '0000-01-01' });
+    await legacy('Stara strefa', 'due', { kind: 'instant', at: '2027-07-01T07:30:00Z', tz: 'PST' });
+    await legacy('Stary termin', 'deadline', { kind: 'instant', at: '0000-12-31T23:30:00Z', tz: 'UTC' });
+    const titles = async (query: string) => {
+      const response = await send('/api/v1/tasks?' + query);
+      const parsed = envelopeSchema(tasksListOutputSchema).parse(await response.json());
+      return parsed.ok ? parsed.data.items.map((task) => task.title) : response.status;
+    };
+    expect(await titles('dueFrom=2027-07-01&dueTo=2027-07-01')).toEqual(['Stara strefa']);
+    expect(await titles('dueFrom=2027-06-30&dueTo=2027-06-30')).toEqual([]);
+    expect(await titles('dueTo=0001-01-01')).toEqual(['Stary rok']);
+    expect(await titles('deadlineFrom=0001-01-01')).toEqual([]);
+    expect(await titles('deadlineTo=2026-01-01')).toEqual(['Stary termin']);
+    const read = envelopeSchema(tasksListOutputSchema).parse(await (await send('/api/v1/tasks?dueFrom=2027-07-01')).json());
+    expect(read.ok ? read.data.items[0]?.due : null).toEqual({ kind: 'instant', at: '2027-07-01T07:30:00Z', tz: 'America/Los_Angeles' });
+  });
+
 });
