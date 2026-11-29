@@ -24,7 +24,7 @@ export type CascadeTask = z.infer<typeof taskCascadeSchema>;
 const causeSchema = z.object({ kind: z.enum(['task', 'epic']), id: z.uuid() }).optional();
 const detachGroupSchema = z.object({ groupId: z.uuid(), taskIds: z.array(z.uuid()) });
 const catalogRowSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('task'), value: taskSchema, causedBy: causeSchema, keepEpicLinkSeq: z.literal(true).optional() }),
+  z.object({ kind: z.literal('task'), value: taskSchema, causedBy: causeSchema, epicLink: z.enum(['keep', 'advance']).optional() }),
   z.object({ kind: z.literal('task-cascade'), value: taskCascadeSchema, advanceRefCounter: z.boolean().optional(), causedBy: causeSchema }),
   z.object({ kind: z.literal('epic'), value: epicSchema, detachGroup: detachGroupSchema.optional(), advanceEpicCounter: z.boolean().optional() }),
   z.object({ kind: z.literal('label'), value: labelSchema }),

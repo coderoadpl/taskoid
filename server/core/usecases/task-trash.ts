@@ -82,7 +82,7 @@ export const planTaskRestore = (ctx: Ctx, idOrRef: string, snapshot: CatalogSnap
   if (!tree.ok) return tree;
   const result = restored[0];
   if (!result) return err(appError('not_found', 'Task not found in the trash'));
-  return ok({ rows: restored.map((value) => ({ kind: 'task', value, keepEpicLinkSeq: true })), before: group.map((value) => ({ kind: 'task', value })), task: result, action: 'restore', jobs: [] });
+  return ok({ rows: restored.map((value) => ({ kind: 'task', value, epicLink: 'keep' })), before: group.map((value) => ({ kind: 'task', value })), task: result, action: 'restore', jobs: [] });
 };
 
 type TrashOperation = 'delete' | 'restore';

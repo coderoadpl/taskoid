@@ -265,7 +265,10 @@ the text above did not make precise.
   (this narrows the list in decision 9). The exception covers the restore
   alone: when a bulk write folds a restore together with an op that changes
   the same task's `epicId` or `parentId` (directly or as the cascade of its
-  root's change), the task's one stored row counts as a link change. Each
+  root's change), the task's one stored row counts as a link change. So does
+  the row of any task whose link one op of a bulk changes, even when a later op
+  of the same bulk changes it back and the stored row ends with the link it
+  started with: the bulk tells the storage so per row. Each
   `epic_detachments.link_seq` is the `seq` of that task's detach event. A
   recorded root is re-attached only when it is still a live, unlinked root with
   its recorded `link_seq` **and** no live task of its current subtree has an

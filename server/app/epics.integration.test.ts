@@ -355,6 +355,24 @@ describe('US-092 epics API', () => {
     expect([await epicOf(root.id), await epicOf(sub.id), await epicOf(control.id), await epicOf(trashedChild.id)]).toEqual([null, null, epic.id, epic.id]);
   });
 
+  it('counts a relink a bulk changes back as a link change, for a restored and for a live root', async () => {
+    const tkd = await project('TKD');
+    const epic = await createEpic();
+    const other = await createEpic({ name: 'Other' });
+    const root = await task({ title: 'Root', projectId: tkd.id, epicId: epic.id });
+    const sub = await task({ title: 'Sub', projectId: tkd.id, parentId: root.id });
+    const live = await task({ title: 'Live', projectId: tkd.id, epicId: epic.id });
+    expect((await epicWrite(API_ROUTES.epicDelete, epic.id, {}, {}, 'DELETE')).status).toBe(200);
+    expect((await request(at(API_ROUTES.taskDelete, root.id), 'DELETE', {})).status).toBe(200);
+    const relinkAndBack = (id: string) => [{ clientItemId: `${id}-b`, op: 'update', id, input: { epicId: other.id } }, { clientItemId: `${id}-n`, op: 'update', id, input: { epicId: null } }];
+    const ops = [{ clientItemId: 'r', op: 'restore', id: root.id }, ...relinkAndBack(root.id), ...relinkAndBack(live.id)];
+    expect((await data(await request(API_ROUTES.tasksBulk.path, 'POST', { mode: 'atomic', ops }), taskBulkOutputSchema)).results.every((r) => r.ok)).toBe(true);
+
+    const restored = await data(await epicWrite(API_ROUTES.epicRestore, epic.id), epicWriteResultSchema);
+    expect(restored.tasks).toEqual([]);
+    expect([await epicOf(root.id), await epicOf(sub.id), await epicOf(live.id)]).toEqual([null, null, null]);
+  });
+
   it('refuses restore and Undo with 403 when a subtree lies outside the update permission, and filters responses by read permission', async () => {
     const [tkd, web] = [await project('TKD'), await project('WEB')];
     const epic = await createEpic();

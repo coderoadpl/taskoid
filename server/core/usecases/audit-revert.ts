@@ -148,8 +148,8 @@ const revertTask = (input: RevertInput): Revert => {
     const prior = merged.get(row.value.id);
     if (prior?.kind !== 'task') { merged.set(row.value.id, row); continue; }
     const value = { ...prior.value, ...row.value, version: prior.value.version };
-    const keep = prior.keepEpicLinkSeq === true && value.epicId === prior.value.epicId && value.parentId === prior.value.parentId;
-    merged.set(row.value.id, { kind: 'task', value, ...(keep ? { keepEpicLinkSeq: true as const } : {}) });
+    const keep = prior.epicLink === 'keep' && value.epicId === prior.value.epicId && value.parentId === prior.value.parentId;
+    merged.set(row.value.id, { kind: 'task', value, ...(keep ? { epicLink: 'keep' as const } : {}) });
   }
   return single([...merged.values()], before);
 };

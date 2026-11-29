@@ -259,6 +259,27 @@ describe('epic use-cases', () => {
     expect(g.body(await g.write('restore', epic.id)).tasks.map((t) => t.id).sort()).toEqual([parent.id, child.id].sort());
   });
 
+  it('counts a relink a bulk changes back as a link change, for a restored and for a live root', async () => {
+    const f = setup();
+    const a = await f.epic();
+    const b = await f.epic('Other');
+    const root = await f.task({ epicId: a.id });
+    const sub = await f.task({ parentId: root.id });
+    const live = await f.task({ epicId: a.id });
+    await f.write('delete', a.id);
+    const detached = [f.row(root.uuid)?.epicLinkSeq, f.row(sub.uuid)?.epicLinkSeq, f.row(live.uuid)?.epicLinkSeq];
+    await trashTask(f.ctx, 'delete', root.id, {}, f.deps, writeRequest, serializeTestWrite);
+    const relinkAndBack = (id: string) => [{ clientItemId: `${id}-b`, op: 'update', id, input: { epicId: b.id } }, { clientItemId: `${id}-n`, op: 'update', id, input: { epicId: null } }];
+    const ops = [{ clientItemId: 'r', op: 'restore', id: root.id }, ...relinkAndBack(root.id), ...relinkAndBack(live.id)];
+    expect(await bulkTasks(f.ctx, { mode: 'atomic', ops }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    expect([f.row(root.uuid)?.epicId, f.row(sub.uuid)?.epicId, f.row(live.uuid)?.epicId]).toEqual([null, null, null]);
+    const after = [f.row(root.uuid)?.epicLinkSeq, f.row(sub.uuid)?.epicLinkSeq, f.row(live.uuid)?.epicLinkSeq];
+    after.forEach((seq, i) => expect(BigInt(seq ?? '0')).toBeGreaterThan(BigInt(detached[i] ?? '0')));
+
+    expect(f.body(await f.write('restore', a.id)).tasks).toEqual([]);
+    expect([f.row(root.uuid)?.epicId, f.row(sub.uuid)?.epicId, f.row(live.uuid)?.epicId]).toEqual([null, null, null]);
+  });
+
   it('links on task writes: subtasks inherit, closed and missing epics are refused, reparent and restore follow the root', async () => {
     const f = setup();
     const e = await f.epic();
