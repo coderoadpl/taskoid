@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { IconButton, Snackbar } from '@mui/material';
 import { X } from 'lucide-react';
 
-import { refreshToastStore } from './refresh-toast.js';
+import { refreshToastStore } from './lib/refresh-toast.js';
 
 /** Renders the QueryCache refresh-failure notice while stale data stays on screen. */
 export const RefreshSnackbar = () => {

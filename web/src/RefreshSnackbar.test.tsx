@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { RefreshSnackbar } from './RefreshSnackbar.js';
-import { refreshToastStore } from './refresh-toast.js';
+import { refreshToastStore } from './lib/refresh-toast.js';
 
 afterEach(() => act(() => refreshToastStore.dismiss()));
 

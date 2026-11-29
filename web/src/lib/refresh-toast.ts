@@ -1,4 +1,4 @@
-import type { Message } from './lib/copy.js';
+import type { Message } from './copy.js';
 
 export interface RefreshToast {
   readonly message: Message;

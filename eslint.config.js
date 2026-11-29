@@ -266,7 +266,7 @@ const BOUNDARY_SETTINGS = {
     // ADR-0011 Decision 4: the shell is split — the chrome skeleton lives in
     // components/layout/AppShell.tsx; this is its thin stateful composition
     // beside main.tsx, a single-file element like web-api above.
-    { type: 'web-shell', pattern: ['web/src/AppLayout?(.test).tsx', 'web/src/RefreshSnackbar?(.test).tsx', 'web/src/refresh-toast?(.test).ts'], mode: 'full' },
+    { type: 'web-shell', pattern: ['web/src/AppLayout?(.test).tsx', 'web/src/RefreshSnackbar?(.test).tsx'], mode: 'full' },
     { type: 'web-routes', pattern: 'web/src/routes/**', mode: 'full' },
     {
       type: 'web-features',
@@ -277,6 +277,7 @@ const BOUNDARY_SETTINGS = {
     { type: 'web-ui', pattern: 'web/src/components/ui/**', mode: 'full' },
     { type: 'web-layout', pattern: 'web/src/components/layout/**', mode: 'full' },
     { type: 'web-i18n', pattern: 'web/src/i18n/**', mode: 'full' },
+    { type: 'web-lib', pattern: 'web/src/lib/(*)', mode: 'full', capture: ['file'] },
     { type: 'web-lib', pattern: 'web/src/lib/**', mode: 'full' },
     { type: 'web-test', pattern: 'web/src/test/**', mode: 'full' },
     { type: 'web-theme', pattern: ['web/src/theme*', 'web/src/theme/**'], mode: 'full' },
@@ -338,7 +339,7 @@ const BOUNDARY_RULES = {
         },
         {
           from: ['app-web'],
-          allow: ['core-domain', 'core-contract', 'core-client', 'adapter-auth-client', 'app-web', 'web-i18n', 'web-shell'],
+          allow: ['core-domain', 'core-contract', 'core-client', 'adapter-auth-client', 'app-web', 'web-i18n', ['web-lib', { file: 'refresh-toast.ts' }]],
         },
         {
           from: ['web-main'],
@@ -422,7 +423,7 @@ const BOUNDARY_RULES = {
         },
         {
           from: ['web-theme'],
-          allow: ['web-theme', 'web-lib'],
+          allow: ['web-theme', ['web-lib', { file: 'browser-storage.ts' }]],
         },
         {
           from: ['app-cli'],

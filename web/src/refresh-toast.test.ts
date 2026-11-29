@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@taskoid/client';
 
-import { refreshToastStore } from './refresh-toast.js';
+import { reportError } from './observability.js';
+import { refreshToastStore } from './lib/refresh-toast.js';
+
+vi.mock('./observability.js', () => ({ reportError: vi.fn() }));
 
 const { queryClient } = await import('./query-client.js');
 
@@ -11,6 +14,7 @@ const failingQuery = async (error: Error): Promise<never> => {
 };
 
 afterEach(() => {
+  vi.clearAllMocks();
   queryClient.clear();
   refreshToastStore.dismiss();
 });
@@ -92,6 +96,15 @@ describe('queryClient error policy', () => {
     expect(refreshToastStore.snapshot()).toEqual({ message: 'validationError' });
     expect(listener).toHaveBeenCalledTimes(1);
     unsubscribe();
+  });
+
+  it('reports mutation diagnostics without a background query toast', async () => {
+    const error = new ApiError({ code: 'validation', message: 'Mutation rejected' });
+    const mutation = queryClient.getMutationCache().build(queryClient, { mutationFn: () => failingQuery(error) });
+
+    await expect(mutation.execute(undefined)).rejects.toBe(error);
+    expect(reportError).toHaveBeenCalledExactlyOnceWith(error);
+    expect(refreshToastStore.snapshot()).toBeNull();
   });
 
   it('does not toast an initial-load failure', async () => {
