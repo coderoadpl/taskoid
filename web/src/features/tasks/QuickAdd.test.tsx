@@ -191,6 +191,30 @@ describe('QuickAddEditor', () => {
     await waitFor(() => expect(creates).toHaveLength(3));
     expect(creates[2]).toMatchObject({ text: 'Winiety', projectId: kamperId, sectionId: route.id });
   });
+
+  it('points the footer and its menu at a typed project, and drops a picked section once a section is typed', async () => {
+    const creates = serve();
+    renderWithProviders(<QuickAddEditor onClose={() => undefined} />);
+    const footer = () => screen.getByRole('button', { name: 'Choose project and section' });
+    expect(await screen.findByRole('button', { name: 'Choose project and section' })).toHaveTextContent('Inbox');
+
+    await userEvent.type(field(), 'Olej #Kamper');
+    await waitFor(() => expect(footer()).toHaveTextContent('Kamper'));
+    await userEvent.click(footer());
+    expect(screen.getByRole('menuitem', { name: 'Kamper' })).toHaveClass('Mui-selected');
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Trasa: Bałkany' }));
+    expect(field()).toHaveValue('Olej');
+    expect(field()).toHaveFocus();
+    expect(footer()).toHaveTextContent('Kamper / Trasa: Bałkany');
+
+    await userEvent.type(field(), ' /Serwis');
+    expect(footer()).toHaveTextContent('Kamper');
+    expect(footer()).not.toHaveTextContent('Trasa');
+    await userEvent.clear(field());
+    await userEvent.type(field(), 'Olej{Enter}');
+    await waitFor(() => expect(creates).toHaveLength(1));
+    expect(creates[0]).toMatchObject({ text: 'Olej', projectId: kamperId, sectionId: route.id });
+  });
 });
 
 describe('QuickAdd', () => {

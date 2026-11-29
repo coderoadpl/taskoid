@@ -153,6 +153,35 @@ export const quickAddView = (text: string, local: QuickAddParse | null, preview:
   return { segments: segmentsOf(typed, tokens, statusAt), chips, problems, confirmed };
 };
 
+export interface Destination {
+  projectId: string;
+  sectionId: string | undefined;
+}
+
+type NameChip = Extract<Chip, { kind: 'name' }>;
+
+const typedName = (view: QuickAddView, name: NameChip['name']) =>
+  view.chips.find((chip): chip is NameChip => chip.kind === 'name' && chip.name === name);
+
+interface TypedDestination {
+  destination: Destination | null;
+  section: NameChip | undefined;
+}
+
+export const typedDestination = (
+  view: QuickAddView, preview: QuickAddPreview | null, base: Destination | null, projectIdOf: (name: string) => string | undefined,
+): TypedDestination => {
+  const project = typedName(view, 'project');
+  const section = typedName(view, 'section');
+  const task = view.confirmed ? preview?.task ?? null : null;
+  const typedSectionId = section === undefined ? undefined : task?.sectionId ?? undefined;
+  const typedProjectId = project === undefined ? undefined : task?.projectId ?? (project.status === 'resolved' ? projectIdOf(project.label) : undefined);
+  if (typedProjectId !== undefined) return { destination: { projectId: typedProjectId, sectionId: typedSectionId }, section };
+  if (base === null) return { destination: null, section };
+  const sectionId = project === undefined && section === undefined ? base.sectionId : typedSectionId;
+  return { destination: { projectId: base.projectId, sectionId }, section };
+};
+
 export const removeSpan = (text: string, start: number, end: number): string => {
   const before = text.slice(0, start).replace(/\s+$/u, '');
   const after = text.slice(end).replace(/^\s+/u, '');

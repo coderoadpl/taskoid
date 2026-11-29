@@ -15,14 +15,9 @@ import { useI18n } from '../../i18n/locale.js';
 import { describeDeadline, describeDue } from '../../lib/due.js';
 import { useQuickAddInline } from './quick-add-context.js';
 import {
-  appendToken, browserTimezone, createRefusal, parseLocally, previewOf, quickAddRequest, quickAddView, removeSpan, withDefaultDue,
-  type Chip, type CreateRefusal, type QuickAddDefaults,
+  appendToken, browserTimezone, createRefusal, parseLocally, previewOf, quickAddRequest, quickAddView, removeSpan, typedDestination, withDefaultDue,
+  type Chip, type CreateRefusal, type Destination, type QuickAddDefaults,
 } from './quick-add-model.js';
-
-interface Destination {
-  projectId: string;
-  sectionId: string | undefined;
-}
 
 const PREVIEW_DELAY_MS = 180;
 
@@ -78,6 +73,7 @@ export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClos
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const caretRef = useRef<number | null>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const refocusField = useRef(false);
   const [text, setText] = useState('');
   const liveText = useRef('');
   const submitted = useRef<string | null>(null);
@@ -112,12 +108,16 @@ export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClos
   const blank = local === null || local.title === '';
   const projectList = projects.data?.items ?? [];
   const inbox = projectList.find((project) => project.isInbox);
-  const destination: Destination | null = chosen ?? (defaults.projectId === undefined ? inbox === undefined ? null : { projectId: inbox.id, sectionId: undefined }
+  const base: Destination | null = chosen ?? (defaults.projectId === undefined ? inbox === undefined ? null : { projectId: inbox.id, sectionId: undefined }
     : { projectId: defaults.projectId, sectionId: defaults.sectionId });
-  const typedProject = view.chips.find((chip) => chip.kind === 'name' && chip.name === 'project');
-  const sections = useQuery({ ...actions.sections(destination?.projectId ?? ''), enabled: destination !== null && (pickerAnchor !== null || destination.sectionId !== undefined) });
-  const projectId = destination === null || (destination.projectId === inbox?.id && destination.sectionId === undefined) ? undefined : destination.projectId;
-  const sectionId = destination?.sectionId;
+  const { destination, section: typedSection } = typedDestination(view, previewOf(preview.data), base,
+    (name) => projectList.find((project) => project.name === name)?.id);
+  const sections = useQuery({
+    ...actions.sections(destination?.projectId ?? ''),
+    enabled: destination !== null && (pickerAnchor !== null || (typedSection === undefined && destination.sectionId !== undefined)),
+  });
+  const projectId = base === null || (base.projectId === inbox?.id && base.sectionId === undefined) ? undefined : base.projectId;
+  const sectionId = base?.sectionId;
   const previewMutate = preview.mutate;
 
   useEffect(() => {
@@ -134,6 +134,12 @@ export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClos
   useEffect(() => {
     if (refusal === 'one_off') confirmRef.current?.focus();
   }, [refusal]);
+
+  useEffect(() => {
+    if (pickerAnchor !== null || !refocusField.current) return;
+    refocusField.current = false;
+    fieldRef.current?.focus();
+  }, [pickerAnchor]);
 
   useEffect(() => {
     if (sent.trim() === '') return;
@@ -160,8 +166,8 @@ export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClos
   };
 
   const closePicker = () => {
+    refocusField.current = true;
     setPickerAnchor(null);
-    fieldRef.current?.focus();
   };
 
   const pick = (projectId: string, sectionId: string | undefined) => {
@@ -174,10 +180,10 @@ export const QuickAddEditor = ({ defaults = {}, defaultDue, flat = false, onClos
     edit(next);
   };
 
-  const shownProject = typedProject?.kind === 'name' && typedProject.status === 'resolved'
-    ? projectList.find((project) => project.name === typedProject.label) : projectList.find((project) => project.id === destination?.projectId);
+  const shownProject = projectList.find((project) => project.id === destination?.projectId);
   const projectLabel = (project: { name: string; isInbox: boolean }) => project.isInbox ? t('inbox') : project.name;
-  const shownSection = typedProject ? null : (sections.data?.items.find((section) => section.id === destination?.sectionId)?.name ?? null);
+  const shownSection = typedSection !== undefined ? (typedSection.status === 'resolved' ? typedSection.label : null)
+    : (sections.data?.items.find((section) => section.id === destination?.sectionId)?.name ?? null);
   const hasLabel = view.chips.some((chip) => chip.kind === 'name' && chip.name === 'label');
   const hasDeadline = view.chips.some((chip) => chip.kind === 'date' && chip.field === 'deadline');
   const createError = create.error instanceof ApiError && createRefusal(create.error.details) !== null ? null : create.error;
