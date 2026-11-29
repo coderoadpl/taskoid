@@ -38083,7 +38083,6 @@
                           ]
                         },
                         "epicId": {
-                          "default": null,
                           "anyOf": [
                             {
                               "type": "string",
@@ -40002,7 +40001,6 @@
             ]
           },
           "epicId": {
-            "default": null,
             "anyOf": [
               {
                 "type": "string",

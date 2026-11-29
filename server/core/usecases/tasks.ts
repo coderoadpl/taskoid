@@ -65,8 +65,8 @@ export const planTask = (ctx: Ctx, input: unknown, snapshot: CatalogSnapshot, re
   if (wire.assigneeActorId !== null && !snapshot.actors.some((a) => a.id === assigneeActorId && a.disabledAt === null)) return err(appError('not_found', 'Assignee not found'));
   if (['completed', 'cancelled'].includes(status.category) && !wire.allowTerminal) return err(validation('Creating in a terminal status requires allowTerminal: true'));
   const parentId = wire.parentId === null ? null : decodePublicId('tsk', wire.parentId);
-  const explicitEpic = wire.epicId === null ? null : decodePublicId('epc', wire.epicId);
-  if (explicitEpic !== null && parentId !== null) return err(subtaskEpicError());
+  if (wire.epicId !== undefined && parentId !== null) return err(subtaskEpicError());
+  const explicitEpic = wire.epicId == null ? null : decodePublicId('epc', wire.epicId);
   if (explicitEpic !== null) {
     const link = checkEpicLink(snapshot, explicitEpic);
     if (!link.ok) return link;

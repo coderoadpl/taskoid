@@ -213,6 +213,9 @@ describe('epic use-cases', () => {
     const child = await f.task({ parentId: root.id });
     expect(f.row(child.uuid)?.epicId).toBe(e.uuid);
     expect(await addTask(f.ctx, { title: 'x', parentId: root.id, epicId: e.id }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await addTask(f.ctx, { title: 'x', parentId: root.id, epicId: null }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'validation', details: { fieldErrors: { epicId: [expect.any(String)] } } } });
+    expect(await bulkTasks(f.ctx, { mode: 'atomic', ops: [{ clientItemId: 'c', op: 'create', input: { title: 'x', parentId: root.id, epicId: null } }] }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(f.row((await f.task({ epicId: null })).uuid)?.epicId).toBeNull();
     expect(await writeTask(f.ctx, 'update', child.id, { epicId: null }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'validation' } });
     expect(await writeTask(f.ctx, 'update', root.id, { epicId: encodePublicId('epc', '019b0000-0000-7000-8000-00000000dead') }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'not_found' } });
     await f.write('cancel', other.id);

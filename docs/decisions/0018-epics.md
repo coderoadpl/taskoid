@@ -290,7 +290,10 @@ left open and fixed a few choices the text above did not make precise.
   `proposal_required`), the revert of `epic.delete` is a restore, and the revert
   of `epic.completed` or `epic.cancelled` restores the earlier state fields and
   re-attaches the group the event names in its `detachGroupId` change. The purge
-  job reports purged epics beside tasks, projects and labels.
+  job reports purged epics beside tasks, projects and labels. Any `epicId` in
+  the body of a subtask create (`POST /tasks` or a bulk `create`), `null`
+  included, is the subtask write of decision 6 and returns 400 `validation`;
+  leaving the field out lets the subtask inherit its root's epic.
 
 ## Alternatives considered
 

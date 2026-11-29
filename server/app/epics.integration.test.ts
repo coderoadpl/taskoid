@@ -148,6 +148,9 @@ describe('US-092 epics API', () => {
     expect(leaf.epicId).toBe(epic.id);
     expect(await listByEpic(epic.id)).toEqual([api.id, page.id, sub.id, leaf.id].sort());
     expect(await json(await request(API_ROUTES.tasksCreate.path, 'POST', { title: 'Bad', projectId: tkd.id, parentId: api.id, epicId: epic.id }))).toMatchObject({ code: 'validation', details: { fieldErrors: { epicId: [expect.any(String)] } } });
+    expect(await json(await request(API_ROUTES.tasksCreate.path, 'POST', { title: 'Null', projectId: tkd.id, parentId: api.id, epicId: null }))).toMatchObject({ code: 'validation', details: { fieldErrors: { epicId: [expect.any(String)] } } });
+    const bulkNull = await data(await request(API_ROUTES.tasksBulk.path, 'POST', { mode: 'partial', ops: [{ clientItemId: 'child', op: 'create', input: { title: 'Null', projectId: tkd.id, parentId: api.id, epicId: null } }] }), taskBulkOutputSchema);
+    expect(bulkNull.results).toMatchObject([{ ok: false, problem: { code: 'validation' } }]);
     expect(await json(await patchTask(sub.id, { epicId: other.id }))).toMatchObject({ code: 'validation' });
     expect(await json(await patchTask(sub.id, { epicId: null }))).toMatchObject({ code: 'validation' });
     expect(await json(await request(API_ROUTES.tasksCreate.path, 'POST', { title: 'Lost', epicId: encodePublicId('epc', '019b0000-0000-7000-8000-00000000dead') }))).toMatchObject({ code: 'not_found' });
