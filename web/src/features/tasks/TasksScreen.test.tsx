@@ -7,7 +7,7 @@ import {
   Outlet,
   RouterProvider,
 } from '@tanstack/react-router';
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
@@ -23,6 +23,7 @@ const renderTasksScreen = async () => {
         <Link to="/app/tasks" hash="new-task">
           Add task link
         </Link>
+        <Link to="/app/tasks">Tasks link</Link>
         <Outlet />
       </>
     ),
@@ -57,5 +58,24 @@ describe('TasksScreen', () => {
     await expect.poll(() => router.state.location.hash).toBe('');
     await userEvent.click(screen.getByRole('link', { name: 'Add task link' }));
     expect(await screen.findByLabelText('New task title')).toBeInTheDocument();
+  });
+
+  it('closes the editor when navigation drops the add hash', async () => {
+    server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } })));
+    const router = await renderTasksScreen();
+    await screen.findByText('No tasks yet.');
+
+    await userEvent.click(screen.getByRole('link', { name: 'Add task link' }));
+    expect(await screen.findByLabelText('New task title')).toBeInTheDocument();
+    router.history.back();
+    await expect.poll(() => router.state.location.hash).toBe('');
+    await waitFor(() => expect(screen.queryByLabelText('New task title')).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Add task' })).not.toHaveFocus();
+
+    await userEvent.click(screen.getByRole('link', { name: 'Add task link' }));
+    expect(await screen.findByLabelText('New task title')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('link', { name: 'Tasks link' }));
+    await waitFor(() => expect(screen.queryByLabelText('New task title')).not.toBeInTheDocument());
+    expect(screen.getByRole('link', { name: 'Tasks link' })).toHaveFocus();
   });
 });

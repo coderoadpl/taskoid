@@ -83,20 +83,21 @@ export const InlineAdd = ({
   const [title, setTitle] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const addRowRef = useRef<HTMLButtonElement>(null);
-  const wasOpen = useRef(open);
+  const restoreFocus = useRef(false);
 
   if (openRequested !== seenRequest) {
     setSeenRequest(openRequested);
-    if (openRequested) setOpen(true);
+    setOpen(openRequested);
   }
 
   useEffect(() => {
     if (open) inputRef.current?.focus();
-    else if (wasOpen.current) addRowRef.current?.focus();
-    wasOpen.current = open;
+    else if (restoreFocus.current) addRowRef.current?.focus();
+    restoreFocus.current = false;
   }, [open]);
 
   const close = () => {
+    restoreFocus.current = true;
     setOpen(false);
     onClose?.();
   };
