@@ -211,7 +211,7 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
   const { t } = useI18n();
   const { mode } = useThemeMode();
   const signOut = useSignOut();
-  const tenants = useQuery(actions.tenants);
+  const tenants = useQuery({ ...actions.tenants, enabled: tenant !== null });
   const { href, pathname, search } = useRouterState({ select: (router) => router.location });
   const project = pathname === '/app/tasks' && typeof search.project === 'string' ? search.project : undefined;
   const slug = tenant?.slug ?? 'app';
@@ -235,7 +235,7 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
               email={account?.email ?? null}
               signingOut={signOut.isPending}
               onSignOut={() => signOut.mutate()}
-              ready={!tenants.isPending}
+              ready={tenant === null || !tenants.isPending}
               renderItems={(close) => <TenantItems activeSlug={tenant?.slug ?? null} onPick={close} />}
             />
           }

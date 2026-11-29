@@ -149,13 +149,18 @@ export const QuickAddEditor = ({ defaults = {}, initialText = '', flat = false, 
     setText(next);
   };
 
+  const closePicker = () => {
+    setPickerAnchor(null);
+    fieldRef.current?.focus();
+  };
+
   const pick = (projectId: string, sectionId: string | undefined) => {
     let next = text;
     for (const chip of [...view.chips].reverse()) {
       if (chip.kind === 'name' && (chip.name === 'project' || chip.name === 'section')) next = removeSpan(next, chip.start, chip.end);
     }
     setChosen({ projectId, sectionId });
-    setPickerAnchor(null);
+    closePicker();
     edit(next);
   };
 
@@ -236,7 +241,7 @@ export const QuickAddEditor = ({ defaults = {}, initialText = '', flat = false, 
             onClick={(event) => setPickerAnchor(event.currentTarget)}
           />
         )}
-        <Menu anchorEl={pickerAnchor} open={pickerAnchor !== null} onClose={() => setPickerAnchor(null)}>
+        <Menu anchorEl={pickerAnchor} open={pickerAnchor !== null} onClose={closePicker} disableRestoreFocus>
           {projectList.map((project) => (
             <MenuItem key={project.id} selected={project.id === destination?.projectId && destination.sectionId === undefined} onClick={() => pick(project.id, undefined)}>
               <MenuDot colorToken={project.color} aria-hidden />

@@ -59,8 +59,8 @@ export const QuickAddHost = ({ defaults, children }: QuickAddHostProps) => {
     <QuickAddContext value={{ request, register }}>
       {children}
       {isDesktop ? (
-        <Dialog open={open} onClose={close} fullWidth maxWidth="sm" aria-label={t('quickAdd')}
-          slotProps={{ paper: { sx: { alignSelf: 'flex-start', mt: '12vh', overflow: 'hidden' } } }}>
+        <Dialog open={open} onClose={close} fullWidth maxWidth="sm"
+          slotProps={{ paper: { 'aria-label': t('quickAdd'), sx: { alignSelf: 'flex-start', mt: '12vh', overflow: 'hidden' } } }}>
           {open ? editor : null}
         </Dialog>
       ) : (

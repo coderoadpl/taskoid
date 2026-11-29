@@ -32,7 +32,7 @@ interface DaySectionProps {
 
 const DaySection = ({ title, tasks, rows }: DaySectionProps) => (
   <Section aria-label={title}>
-    <SectionHeader title={title} count={tasks.length} />
+    <SectionHeader title={title} {...(tasks.length === 0 ? {} : { count: tasks.length })} />
     <TaskList>
       {tasks.map((task) => <TaskItemRow key={task.id} {...rows.viewProps(task)} />)}
     </TaskList>
