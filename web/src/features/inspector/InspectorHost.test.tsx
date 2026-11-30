@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { auditScopes } from '@taskoid/client';
 import { taskToWire, toProblem } from '@taskoid/contract';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
@@ -615,6 +616,53 @@ describe('InspectorHost', () => {
     expect(await screen.findByDisplayValue('New title')).toBeInTheDocument();
 
     held.open();
+    const timeline = await screen.findByRole('tabpanel', { name: 'All' });
+    expect(await within(timeline).findByText('Changed title')).toBeInTheDocument();
+    expect(auditReads).toBe(2);
+  });
+
+  it('reads history again on reopening when the inspector closed while a read older than the write was still in flight', async () => {
+    setWidth(1440);
+    const tasks = [wireTask(1)];
+    serve([1], tasks);
+    const readHeld = gate();
+    const patchHeld = gate();
+    const log: unknown[] = [];
+    let auditReads = 0;
+    let patched = 0;
+    server.use(
+      http.get('*/api/v1/audit', async () => {
+        auditReads += 1;
+        const snapshot = [...log];
+        if (auditReads === 1) await readHeld.opened;
+        return HttpResponse.json({ ok: true, data: { items: snapshot, nextCursor: null } });
+      }),
+      http.patch('*/api/v1/tasks/:id', async () => {
+        await patchHeld.opened;
+        patched += 1;
+        log.push({ ...auditEvent(tasks[0]?.id ?? ''), changes: [{ field: 'title', before: 'Task 1', after: 'New title' }] });
+        tasks[0] = wireTask(1, { version: 2, title: 'New title' });
+        return HttpResponse.json({ ok: true, data: { task: plainTask(1, { version: 2, title: 'New title' }) } });
+      }),
+    );
+    const { router, queryClient } = await renderHost('/app/tasks', ['INB-1']);
+    queryClient.setQueryDefaults(auditScopes.all(), { staleTime: 30_000 });
+    const feed = () => queryClient.getQueryState(auditScopes.taskFeed());
+    await userEvent.click(await screen.findByRole('button', { name: 'Open INB-1' }));
+    const title = await screen.findByDisplayValue('Task 1');
+    await waitFor(() => expect(auditReads).toBe(1));
+    await userEvent.clear(title);
+    await userEvent.type(title, 'New title{Enter}');
+    await userEvent.click(screen.getByRole('button', { name: 'Close task details' }));
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+
+    patchHeld.open();
+    await waitFor(() => expect(patched).toBe(1));
+    await waitFor(() => expect(feed()?.isInvalidated).toBe(true));
+    readHeld.open();
+    await waitFor(() => expect(feed()?.fetchStatus).toBe('idle'));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Open INB-1' }));
     const timeline = await screen.findByRole('tabpanel', { name: 'All' });
     expect(await within(timeline).findByText('Changed title')).toBeInTheDocument();
     expect(auditReads).toBe(2);

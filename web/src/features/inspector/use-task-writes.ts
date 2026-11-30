@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { useMutation, useQueryClient, type QueryClient, type QueryFilters, type QueryKey } from '@tanstack/react-query';
 
 import { ApiError } from '@taskoid/client';
 import { taskWireSchema } from '@taskoid/contract';
@@ -37,6 +37,17 @@ const keysOf = (fields: OverlayFields): Scope[] => {
   return keys;
 };
 
+const whenIdle = (queryClient: QueryClient, filters: QueryFilters) => new Promise<void>((resolve) => {
+  const cache = queryClient.getQueryCache();
+  const settle = () => {
+    if (queryClient.isFetching(filters) > 0) return;
+    unsubscribe();
+    resolve();
+  };
+  const unsubscribe = cache.subscribe(settle);
+  settle();
+});
+
 type WritableTask = Pick<TaskRecord, 'id' | 'ref' | 'version' | 'projectId'>;
 
 export const useTaskWrites = <T extends WritableTask>(server: T, settle: { queryKey: QueryKey } = actions.task(server.ref)) => {
@@ -54,9 +65,10 @@ export const useTaskWrites = <T extends WritableTask>(server: T, settle: { query
     for (const filter of actions.taskWriteInvalidates()) void queryClient.invalidateQueries(filter, { cancelRefetch: false });
     const audit = actions.auditInvalidates();
     const joined = queryClient.isFetching(audit) > 0;
-    const history = queryClient.invalidateQueries(audit, { cancelRefetch: false });
-    // A read already in flight began before this write, so its answer can miss the write's event.
-    if (joined) void history.then(() => queryClient.invalidateQueries(audit, { cancelRefetch: false }));
+    void queryClient.invalidateQueries(audit, { cancelRefetch: false });
+    // A read already in flight began before this write, so its answer can miss the write's event; invalidating
+    // only joins it, and a read nobody watches any more is not even joined, so mark history stale once all have landed.
+    if (joined) void whenIdle(queryClient, audit).then(() => queryClient.invalidateQueries(audit, { cancelRefetch: false }));
     return settled.finally(() => {
       if (queued.current > 0) return;
       setOverlay(emptyOverlay<OverlayFields>());
