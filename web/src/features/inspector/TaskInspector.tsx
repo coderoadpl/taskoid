@@ -27,6 +27,7 @@ const stateOf = (category: TaskWire['statusCategory']): TaskState =>
 export interface InspectorNavigation {
   readonly list: readonly string[];
   readonly isOwner: boolean;
+  readonly canReadAudit: boolean;
   onNavigate(ref: string, how: 'push' | 'replace'): void;
   onClose(): void;
 }
@@ -248,7 +249,7 @@ const InspectorContent = ({ server, names, navigation }: { server: TaskWire; nam
         />
         <InspectorProperties task={task} meActorId={names.meActorId} save={writes.save} edit={writes.edit} />
         <Subtasks task={task} onOpen={(ref) => navigation.onNavigate(ref, 'push')} />
-        <InspectorActivity task={task} names={names} isOwner={navigation.isOwner} activity={activity} />
+        <InspectorActivity task={task} names={names} isOwner={navigation.isOwner} canReadAudit={navigation.canReadAudit} activity={activity} />
       </Body>
       <InspectorComposer taskId={server.id} draft={activity.draft} names={names} />
     </>

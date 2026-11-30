@@ -34,7 +34,7 @@ const useInspectorMode = (): InspectorMode => {
   return docked ? 'docked' : overlay ? 'overlay' : 'fullscreen';
 };
 
-export const InspectorHost = ({ isOwner, children }: { isOwner: boolean; children: (aside: ReactNode) => ReactNode }) => {
+export const InspectorHost = ({ isOwner, canReadAudit, children }: { isOwner: boolean; canReadAudit: boolean; children: (aside: ReactNode) => ReactNode }) => {
   const { f } = useI18n();
   const openRef = useSearch({ strict: false, select: (raw) => inspectorSearchSchema.parse(raw).task ?? null });
   const navigate = useNavigate();
@@ -71,6 +71,7 @@ export const InspectorHost = ({ isOwner, children }: { isOwner: boolean; childre
   const navigation: InspectorNavigation = {
     list,
     isOwner,
+    canReadAudit,
     onNavigate: (ref, how) => go(ref, how === 'replace'),
     onClose: close,
   };

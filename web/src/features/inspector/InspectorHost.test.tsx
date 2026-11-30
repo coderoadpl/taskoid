@@ -74,14 +74,14 @@ const Opener = ({ refs }: { refs: readonly string[] }) => {
   ));
 };
 
-const renderHost = async (initial: string, refs: readonly string[] = []) => {
+const renderHost = async (initial: string, refs: readonly string[] = [], { isOwner = false, canReadAudit = true } = {}) => {
   const rootRoute = createRootRoute({ component: Outlet });
   const appRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/app',
     validateSearch: inspectorSearchSchema,
     component: () => (
-      <InspectorHost isOwner={false}>
+      <InspectorHost isOwner={isOwner} canReadAudit={canReadAudit}>
         {(aside) => (
           <>
             <main><Opener refs={refs} /></main>
@@ -225,5 +225,39 @@ describe('InspectorHost', () => {
     await waitFor(() => expect(matches).toHaveLength(2));
     expect(matches[1]).toBe('"4"');
     expect(await screen.findByDisplayValue('My title')).toBeInTheDocument();
+  });
+
+  it('asks a member for no history and says who can see it', async () => {
+    setWidth(1440);
+    serve([1], [wireTask(1)], [comment('cmt_01kc000000e008000000000009', 'Visible note', '2026-07-03T12:00:00.000Z', OTHER)]);
+    let auditReads = 0;
+    server.use(http.get('*/api/v1/audit', () => {
+      auditReads += 1;
+      return HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } });
+    }));
+    await renderHost('/app/tasks?task=INB-1', [], { canReadAudit: false });
+    const timeline = await screen.findByRole('tabpanel', { name: 'All' });
+    await within(timeline).findByText('Visible note');
+    expect(screen.getByText('Change history is visible to owners and admins.')).toBeInTheDocument();
+    expect(screen.queryByText('Changed priority')).not.toBeInTheDocument();
+    expect(auditReads).toBe(0);
+  });
+
+  it('shows history loading and then a failed history read as an error', async () => {
+    setWidth(1440);
+    serve([1], [wireTask(1)]);
+    let fail = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      fail = resolve;
+    });
+    server.use(http.get('*/api/v1/audit', async () => {
+      await held;
+      return HttpResponse.json(toProblem({ code: 'forbidden', message: 'no' }, { instance: '/api/test', requestId: 'r' }), { status: 403, headers: { 'content-type': 'application/problem+json' } });
+    }));
+    await renderHost('/app/tasks?task=INB-1');
+    expect(await screen.findByText('Loading history…')).toBeInTheDocument();
+    fail();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByText('Loading history…')).not.toBeInTheDocument();
   });
 });

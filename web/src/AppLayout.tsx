@@ -303,7 +303,7 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
   return (
     <ThemeProvider theme={accentTheme}>
       <QuickAddHost projectId={project} location={href}>
-        <InspectorHost isOwner={tenant?.staffRole === 'owner'}>{shell}</InspectorHost>
+        <InspectorHost isOwner={tenant?.staffRole === 'owner'} canReadAudit={tenant?.staffRole === 'owner' || tenant?.staffRole === 'admin'}>{shell}</InspectorHost>
       </QuickAddHost>
     </ThemeProvider>
   );

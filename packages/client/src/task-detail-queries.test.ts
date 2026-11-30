@@ -1,4 +1,4 @@
-import { taskToWire } from '@taskoid/contract';
+import { decodeAuditCursor, taskToWire } from '@taskoid/contract';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { MutationObserver, QueryClient } from '@tanstack/query-core';
 import { describe, expect, it } from 'vitest';
@@ -41,7 +41,7 @@ const recordingApi = () => {
       const data = url.pathname === '/api/v1/audit'
         ? url.searchParams.get('cursor') === null
           ? { items: [event(1, 'task', task.id), event(2, 'project', task.projectId)], nextCursor: 'seq_2' }
-          : { items: [event(3, 'task', 'tsk_01jd0000000000000000000000'), event(4, 'task', task.id)], nextCursor: null }
+          : { items: [event(3, 'task', 'tsk_01jd0000000000000000000000'), event(4, 'task', task.id)].filter((item) => BigInt(item.seq) > BigInt(decodeAuditCursor(url.searchParams.get('cursor') ?? undefined))), nextCursor: null }
         : url.pathname.startsWith('/api/v1/comments') || url.pathname.endsWith('/comments') ? { comment }
         : init?.method === 'GET' ? { task: { ...task, openBlockerCount: 0, openBlockerRef: null }, labels: [], relations: [] }
         : { task };
@@ -63,6 +63,22 @@ describe('task detail descriptors', () => {
     expect((await client.fetchQuery(taskQuery(api, 'INB-1'))).task.ref).toBe('INB-1');
     expect((await client.fetchQuery(taskAuditQuery(api, task.id))).map((item) => item.seq)).toEqual(['1', '4']);
     expect(calls.map((call) => call.url)).toEqual(['/api/v1/tasks/INB-1', '/api/v1/audit?limit=200', '/api/v1/audit?cursor=seq_2&limit=200']);
+    client.clear();
+  });
+
+  it('shares one task audit feed across tasks and asks only for events after the last seq it holds', async () => {
+    const { api, calls } = recordingApi();
+    const client = newClient();
+    expect((await client.fetchQuery(taskAuditQuery(api, task.id))).map((item) => item.seq)).toEqual(['1', '4']);
+    const other = await client.fetchQuery(taskAuditQuery(api, 'tsk_01jd0000000000000000000000'));
+    expect(other.map((item) => item.seq)).toEqual(['3']);
+    await client.invalidateQueries(auditInvalidates());
+    await client.fetchQuery(taskAuditQuery(api, task.id));
+    expect(calls.map((call) => call.url)).toEqual([
+      '/api/v1/audit?limit=200', '/api/v1/audit?cursor=seq_2&limit=200',
+      '/api/v1/audit?cursor=seq_4&limit=200',
+      '/api/v1/audit?cursor=seq_4&limit=200',
+    ]);
     client.clear();
   });
 

@@ -180,14 +180,15 @@ interface ActivityProps {
   task: TaskWire;
   names: ActorNames;
   isOwner: boolean;
+  canReadAudit: boolean;
   activity: TaskActivity;
 }
 
-export const InspectorActivity = ({ task, names, isOwner, activity }: ActivityProps) => {
+export const InspectorActivity = ({ task, names, isOwner, canReadAudit, activity }: ActivityProps) => {
   const { t } = useI18n();
   const { tab, cursors, pending } = activity;
   const pages = useQueries(commentPageQueries(task.id, cursors));
-  const audit = useQuery(inspectorSelectors.audit(task.id));
+  const audit = useQuery({ ...inspectorSelectors.audit(task.id), enabled: canReadAudit });
   const commentPages = pages.flatMap((page) => (page.data === undefined ? [] : [page.data]));
   const shown: TimelineItem<CommentWire, AuditWire>[] = buildTimeline({
     commentPages,
@@ -198,6 +199,8 @@ export const InspectorActivity = ({ task, names, isOwner, activity }: ActivityPr
   const more = hasMoreComments(commentPages);
   const commentError = pages.find((page) => page.isError)?.error;
   const pendingShown = tab === 'history' ? [] : pending;
+  const showsHistory = tab !== 'comments';
+  const loading = pages.some((page) => page.isPending) || (showsHistory && canReadAudit && audit.isPending);
 
   return (
     <section aria-label={t('activityLabel')}>
@@ -207,7 +210,10 @@ export const InspectorActivity = ({ task, names, isOwner, activity }: ActivityPr
         ))}
       </Tabs>
       {commentError === undefined ? null : <Alert severity="error">{t(errorMessage(commentError))}</Alert>}
-      {shown.length === 0 && pendingShown.length === 0 && !pages.some((page) => page.isPending) ? <Meta>{t('noActivity')}</Meta> : null}
+      {showsHistory && audit.isError ? <Alert severity="error">{t(errorMessage(audit.error))}</Alert> : null}
+      {showsHistory && !canReadAudit ? <Meta>{t('historyAdminsOnly')}</Meta> : null}
+      {showsHistory && canReadAudit && audit.isPending ? <Meta role="status">{t('loadingHistory')}</Meta> : null}
+      {shown.length === 0 && pendingShown.length === 0 && !loading ? <Meta>{t('noActivity')}</Meta> : null}
       <div role="tabpanel" aria-label={t(TABS.find((entry) => entry.tab === tab)?.copyKey ?? 'activityAll')}>
         <Spine>
           {shown.map((item) =>
