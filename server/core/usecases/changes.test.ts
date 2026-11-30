@@ -8,10 +8,13 @@ const context: Ctx = { tenantCreationMode: 'open', identity: {
   tenantId: 't1', tenantSlug: 't1', tenantName: 'Tenant', staffRole: null, memberId: 'm1',
 } };
 
-const change = (seq: number, entityType: string, projectId: string | null): ChangeRecord => ({
+const change = (seq: number, entityType: string, projectId: string | null, extra: Partial<ChangeRecord> = {}): ChangeRecord => ({
   seq: String(seq), entityType, entityId: `${entityType}-${seq}`, action: `${entityType}.update`,
-  at: '2026-11-30T10:00:00.000Z', actorId: null, actorKind: null, projectId,
+  at: '2026-11-30T10:00:00.000Z', actorId: null, actorKind: null, projectIds: projectId === null ? [] : [projectId], projectMatch: 'any', taskIds: [], ...extra,
 });
+
+const view = ({ seq, entityType, entityId, action, at, actorId, actorKind, taskIds, projectIds }: ChangeRecord) =>
+  ({ seq, entityType, entityId, action, at, actorId, actorKind, taskIds, projectId: projectIds[0] ?? null });
 
 const feed = (head: string, rows: ChangeRecord[]) => {
   const list = vi.fn<ChangeFeed['list']>(async (_tenantId, after, limit) => rows.filter((row) => BigInt(row.seq) > BigInt(after)).slice(0, limit));
@@ -51,7 +54,7 @@ describe('listChanges authorization', () => {
 });
 
 describe('listChanges cursor semantics', () => {
-  const rows = [change(1, 'task', 'p1'), change(2, 'task', 'p1'), change(3, 'label', null)];
+  const rows: [ChangeRecord, ChangeRecord, ChangeRecord] = [change(1, 'task', 'p1'), change(2, 'task', 'p1'), change(3, 'label', null)];
 
   it('answers a missing since with the head and no items', async () => {
     const deps = feed('3', rows);
@@ -62,9 +65,9 @@ describe('listChanges cursor semantics', () => {
   it('returns changes strictly after since, in order, and stops at the limit', async () => {
     const deps = feed('3', rows);
     const first = await listChanges(context, '0', 2, deps);
-    expect(first).toEqual({ ok: true, value: { items: [rows[0], rows[1]], nextSeq: '2', hasMore: true } });
+    expect(first).toEqual({ ok: true, value: { items: [view(rows[0]), view(rows[1])], nextSeq: '2', hasMore: true } });
     const second = await listChanges(context, '2', 2, deps);
-    expect(second).toEqual({ ok: true, value: { items: [rows[2]], nextSeq: '3', hasMore: false } });
+    expect(second).toEqual({ ok: true, value: { items: [view(rows[2])], nextSeq: '3', hasMore: false } });
   });
 
   it('keeps the cursor when nothing is new', async () => {
@@ -110,5 +113,35 @@ describe('listChanges project isolation', () => {
 
   it('lets a principal holding only staff roles read the feed', async () => {
     expect(await seqs({ ...context.identity, memberId: null, staffRole: 'admin' })).toHaveLength(8);
+  });
+});
+
+describe('listChanges cross-project changes', () => {
+  const listed = (projectIds: string[]): Ctx['identity'] => ({ ...context.identity, projectAccess: { mode: 'listed', projectIds } });
+  const items = async (identity: Ctx['identity'], rows: ChangeRecord[]) => {
+    const result = await listChanges({ ...context, identity }, '0', 50, feed(String(rows.length), rows));
+    return result.ok ? result.value.items : result.error.code;
+  };
+
+  it('shows a move to a reader of either project and names the project that reader can see', async () => {
+    const move = change(1, 'task', 'p2', { projectIds: ['p2', 'p1'] });
+    expect(await items(listed(['p1']), [move])).toMatchObject([{ seq: '1', projectId: 'p1' }]);
+    expect(await items(listed(['p2']), [move])).toMatchObject([{ seq: '1', projectId: 'p2' }]);
+    expect(await items(context.identity, [move])).toMatchObject([{ seq: '1', projectId: 'p2' }]);
+    expect(await items(listed(['p3']), [move])).toEqual([]);
+  });
+
+  it('hides a relation unless the reader can read both endpoint projects', async () => {
+    const relation = change(1, 'task_relation', null, { projectIds: ['p1', 'p2'], projectMatch: 'all', taskIds: ['tsk_a', 'tsk_b'] });
+    expect(await items(listed(['p1']), [relation])).toEqual([]);
+    expect(await items(listed(['p1', 'p2']), [relation])).toMatchObject([{ seq: '1', projectId: 'p1', taskIds: ['tsk_a', 'tsk_b'] }]);
+  });
+
+  it('never leaks the internal project list on an item', async () => {
+    const result = await listChanges(context, '0', 50, feed('1', [change(1, 'task', 'p1')]));
+    const item = result.ok ? result.value.items[0] : undefined;
+    expect(item).toBeDefined();
+    expect(item).not.toHaveProperty('projectIds');
+    expect(item).not.toHaveProperty('projectMatch');
   });
 });

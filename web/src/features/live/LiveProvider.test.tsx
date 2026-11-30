@@ -36,7 +36,7 @@ class ControlledSource {
 }
 
 const change = (seq: string, entityId: string, actorId: string, actorKind: 'human' | 'agent') => ({
-  seq, entityType: 'task', entityId, action: 'update', at: '2026-11-30T10:00:00.000Z', actorId, actorKind, projectId: PROJECT,
+  seq, entityType: 'task', entityId, action: 'update', at: '2026-11-30T10:00:00.000Z', actorId, actorKind, projectId: PROJECT, taskIds: [],
 });
 
 describe('LiveProvider', () => {

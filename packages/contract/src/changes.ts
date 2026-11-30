@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { pageQueryInputSchema } from './pagination.js';
+import { taskIdSchema } from './task.js';
 
 const SEQ_PATTERN = /^(0|[1-9][0-9]{0,18})$/;
 const SEQ_MAX = 9223372036854775807n;
@@ -17,6 +18,7 @@ export const changeItemSchema = z.object({
   actorId: z.string().regex(/^act_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/).nullable(),
   actorKind: z.enum(['human', 'agent']).nullable(),
   projectId: z.string().regex(/^prj_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/).nullable(),
+  taskIds: z.array(taskIdSchema).max(2).meta({ description: 'The tasks a comment or relation change belongs to; empty for every other entity type.' }),
 });
 export type ChangeItem = z.infer<typeof changeItemSchema>;
 

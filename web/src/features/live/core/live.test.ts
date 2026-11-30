@@ -11,7 +11,7 @@ const project = 'prj_01h00000000000000000000001';
 
 const change = (seq: number, overrides: Partial<ChangeItem> = {}): ChangeItem => ({
   seq: String(seq), entityType: 'task', entityId: `tsk_${seq}`, action: 'task.update', at: '2026-11-30T10:00:00.000Z',
-  actorId: actor, actorKind: 'human', projectId: project, ...overrides,
+  actorId: actor, actorKind: 'human', projectId: project, taskIds: [], ...overrides,
 });
 
 interface OpenStream {

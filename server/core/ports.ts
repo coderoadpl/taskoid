@@ -24,7 +24,11 @@ export interface ChangeRecord {
   at: string;
   actorId: string | null;
   actorKind: 'human' | 'agent' | null;
-  projectId: string | null;
+  /** Every project the write touched, the current one first; empty when none resolves. */
+  projectIds: readonly string[];
+  /** `all` when the entity links several projects and is readable only through every one of them. */
+  projectMatch: 'any' | 'all';
+  taskIds: readonly string[];
 }
 
 export interface ChangeFeed {

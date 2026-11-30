@@ -11,7 +11,7 @@ const projectUuid = '018f1234-5678-7000-8000-0000000000aa';
 
 const change = (seq: number, overrides: Partial<ChangeRecord> = {}): ChangeRecord => ({
   seq: String(seq), entityType: 'task', entityId: `tsk_${seq}`, action: 'task.update',
-  at: '2026-11-30T10:00:00.000Z', actorId: actorUuid, actorKind: 'agent', projectId: projectUuid, ...overrides,
+  at: '2026-11-30T10:00:00.000Z', actorId: actorUuid, actorKind: 'agent', projectIds: [projectUuid], projectMatch: 'any', taskIds: [], ...overrides,
 });
 
 const setup = (settings: Partial<LiveStreamSettings> | null = {}) => {
@@ -67,7 +67,7 @@ const sse = (response: Response) => {
 describe('GET /api/v1/changes', () => {
   it('maps internal ids to public ids on the wire', async () => {
     const live = setup();
-    live.state.rows = [change(1), change(2, { actorId: null, actorKind: null, projectId: null, entityType: 'label', entityId: 'lbl_2' })];
+    live.state.rows = [change(1), change(2, { actorId: null, actorKind: null, projectIds: [], entityType: 'label', entityId: 'lbl_2' })];
     const response = await live.get(`${API_PATHS.changes}?since=0&limit=10`);
     expect(response.status).toBe(200);
     const body = looseEnvelopeSchema.parse(await response.json());
@@ -115,7 +115,7 @@ describe('GET /api/v1/events/stream', () => {
     expect(stream.text()).toContain('event: ready\nid: 1\ndata: {"seq":"1"}\n\n');
     live.state.rows.push(change(2), change(3));
     expect(await stream.until((text) => text.includes('id: 3\n'))).toBe(true);
-    expect(stream.text()).toMatch(/event: change\nid: 2\ndata: \{"seq":"2","entityType":"task","entityId":"tsk_2".*"actorId":"act_[^"]+","actorKind":"agent","projectId":"prj_[^"]+"\}\n\n/);
+    expect(stream.text()).toMatch(/event: change\nid: 2\ndata: \{"seq":"2","entityType":"task","entityId":"tsk_2".*"actorId":"act_[^"]+","actorKind":"agent","projectId":"prj_[^"]+","taskIds":\[\]\}\n\n/);
     expect(stream.text()).not.toContain('id: 1\ndata: {"seq":"1","entityType"');
     await stream.cancel();
   });

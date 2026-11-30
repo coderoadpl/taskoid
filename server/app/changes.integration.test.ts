@@ -4,7 +4,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { API_PATHS, changesPageSchema, commentWriteResultSchema, envelopeSchema, taskCreateOutputSchema } from '@taskoid/contract';
-import { encodePublicId } from '@taskoid/domain';
+import { decodePublicId, encodePublicId } from '@taskoid/domain';
 import { createAuditRepository } from '#adapters/db/audit-repository.js';
 import { createChangeFeed } from '#adapters/db/change-feed-repository.js';
 import { createCommentRepository } from '#adapters/db/comments-repository.js';
@@ -14,6 +14,7 @@ import * as schema from '#adapters/db/schema.js';
 import { createTaskRepository } from '#adapters/db/tasks-repository.js';
 import { createUuidV7Generator } from '#adapters/db/uuid-v7.js';
 import { createWorkspaceRepository } from '#adapters/db/workspace-repository.js';
+import { listChanges, type Ctx } from '#core/index.js';
 import { buildApp } from './app.js';
 import { baseDeps } from './testing.js';
 
@@ -54,14 +55,24 @@ const createTask = async (title: string, extra: Record<string, string> = {}) => 
 const changes = async (query = '', extra: Record<string, string> = {}) =>
   success(await send(API_PATHS.changes + query, 'GET', undefined, extra), envelopeSchema(changesPageSchema));
 
-const insertAgentEvent = async (entityId: string) => {
+const insertEvent = async (entityType: string, entityId: string, action: string, recorded: readonly { field: string; before: unknown; after: unknown }[] = []) => {
   const counter = await pool.query<{ seq: string }>('UPDATE audit_counters SET seq = seq + 1 WHERE tenant_id = $1 RETURNING seq::text AS seq', [tenant]);
   const seq = counter.rows[0]?.seq;
   if (seq === undefined) throw new Error('Missing audit counter');
   await pool.query(`INSERT INTO audit_events(id,tenant_id,seq,at,actor_user_id,actor_id,source,request_id,entity_type,entity_id,action,changes)
-    VALUES($1,$2,$3,now(),'agent:claude',$4,'mcp',$5,'task',$6,'task.update','{}'::jsonb)`, [randomUUID(), tenant, seq, agent, randomUUID(), entityId]);
+    VALUES($1,$2,$3,now(),'agent:claude',$4,'mcp',$5,$6,$7,$8,$9::jsonb)`, [randomUUID(), tenant, seq, agent, randomUUID(), entityType, entityId, action, JSON.stringify(recorded)]);
   return seq;
 };
+const insertAgentEvent = (entityId: string) => insertEvent('task', entityId, 'task.update');
+const internal = (prefix: 'prj' | 'tsk', publicId: string) => {
+  const id = decodePublicId(prefix, publicId);
+  if (id === null) throw new Error(`Not a ${prefix} id: ${publicId}`);
+  return id;
+};
+const readerOf = (projectIds: string[]): Ctx => ({ tenantCreationMode: 'open', identity: {
+  userId: 'owner', email: 'owner@example.test', name: 'owner', emailVerified: true, tenantId: tenant, tenantSlug: tenant, tenantName: 'Change tests',
+  staffRole: null, memberId: 'reader', projectAccess: { mode: 'listed', projectIds },
+} });
 
 const sse = (response: Response) => {
   const body = response.body;
@@ -142,5 +153,40 @@ describe('the change feed with Postgres', () => {
     expect(await stream.until((text) => text.includes(`"entityId":"${task.id}"`))).toBe(true);
     expect(stream.text()).toMatch(/event: change\nid: \d+\ndata: /);
     stop.abort();
+  });
+
+  it('reads relation endpoints and a task move from the audit row, so a listed reader sees only what both sides allow', async () => {
+    const first = await createTask('First in A');
+    const second = await createTask('Second in A');
+    const moved = await createTask('Moved to B');
+    const projectA = internal('prj', first.projectId);
+    const projectB = randomUUID();
+    await pool.query("INSERT INTO projects(id,tenant_id,key,name) VALUES($1,$2,'BEE','Project B')", [projectB, tenant]);
+    await pool.query('UPDATE tasks SET project_id = $1 WHERE id = $2', [projectB, internal('tsk', moved.id)]);
+    const start = await changes();
+
+    const across = await insertEvent('task_relation', encodePublicId('rel', randomUUID()) ?? '', 'task_relation.create', [
+      { field: 'fromTaskId', before: null, after: first.id }, { field: 'toTaskId', before: null, after: moved.id }]);
+    const deletedInA = await insertEvent('task_relation', encodePublicId('rel', randomUUID()) ?? '', 'task_relation.delete', [
+      { field: 'fromTaskId', before: first.id, after: null }, { field: 'toTaskId', before: second.id, after: null }]);
+    const move = await insertEvent('task', moved.id, 'task.update', [
+      { field: 'projectId', before: first.projectId, after: encodePublicId('prj', projectB) }]);
+
+    const records = await deps.changes.list(tenant, start.nextSeq, 50);
+    expect(records.map(({ seq, projectIds, projectMatch, taskIds }) => ({ seq, projectIds, projectMatch, taskIds }))).toEqual([
+      { seq: across, projectIds: [projectA, projectB], projectMatch: 'all', taskIds: [first.id, moved.id] },
+      { seq: deletedInA, projectIds: [projectA], projectMatch: 'all', taskIds: [first.id, second.id] },
+      { seq: move, projectIds: [projectB, projectA], projectMatch: 'any', taskIds: [] },
+    ]);
+
+    const seen = async (projectIds: string[]) => {
+      const result = await listChanges(readerOf(projectIds), start.nextSeq, 50, deps);
+      if (!result.ok) throw new Error(result.error.code);
+      return result.value.items.map(({ seq, projectId }) => ({ seq, projectId }));
+    };
+    expect(await seen([projectA])).toEqual([{ seq: deletedInA, projectId: projectA }, { seq: move, projectId: projectA }]);
+    expect(await seen([projectB])).toEqual([{ seq: move, projectId: projectB }]);
+    expect(await seen([projectA, projectB])).toEqual([
+      { seq: across, projectId: projectA }, { seq: deletedInA, projectId: projectA }, { seq: move, projectId: projectB }]);
   });
 });

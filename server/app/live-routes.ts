@@ -6,7 +6,7 @@ import {
   type ChangeItem, type LiveEventName,
 } from '@taskoid/contract';
 import { appError, encodePublicId, err, ok, unavailable, validation, type Identity } from '@taskoid/domain';
-import { listChanges, resolveIdentity, type ChangeRecord, type Ctx } from '#core/index.js';
+import { listChanges, resolveIdentity, type ChangeView, type Ctx } from '#core/index.js';
 import type { AppDeps } from './composition.js';
 import { respond } from './respond.js';
 import { recordException } from './telemetry.js';
@@ -15,7 +15,7 @@ type Vars = { Variables: { identity: Identity; sessionId: string | null } };
 
 const PAGES_PER_TICK = 10;
 
-const changeToWire = (change: ChangeRecord): ChangeItem => changeItemSchema.parse({
+const changeToWire = (change: ChangeView): ChangeItem => changeItemSchema.parse({
   ...change,
   actorId: change.actorId === null ? null : encodePublicId('act', change.actorId),
   projectId: change.projectId === null ? null : encodePublicId('prj', change.projectId),

@@ -14655,6 +14655,15 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "taskIds": {
+                      "maxItems": 2,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                      },
+                      "description": "The tasks a comment or relation change belongs to; empty for every other entity type."
                     }
                   },
                   "required": [
@@ -14665,7 +14674,8 @@
                     "at",
                     "actorId",
                     "actorKind",
-                    "projectId"
+                    "projectId",
+                    "taskIds"
                   ]
                 }
               },
@@ -28954,6 +28964,15 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "taskIds": {
+                    "maxItems": 2,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                    },
+                    "description": "The tasks a comment or relation change belongs to; empty for every other entity type."
                   }
                 },
                 "required": [
@@ -28964,7 +28983,8 @@
                   "at",
                   "actorId",
                   "actorKind",
-                  "projectId"
+                  "projectId",
+                  "taskIds"
                 ]
               }
             },

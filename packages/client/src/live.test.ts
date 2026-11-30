@@ -43,7 +43,7 @@ const open = (since?: string) => {
   return { stream, source, events, errors };
 };
 
-const change = { seq: '5', entityType: 'task', entityId: 'tsk_5', action: 'task.update', at: '2026-11-30T10:00:00.000Z', actorId: null, actorKind: 'agent', projectId: null };
+const change = { seq: '5', entityType: 'task', entityId: 'tsk_5', action: 'task.update', at: '2026-11-30T10:00:00.000Z', actorId: null, actorKind: 'agent', projectId: null, taskIds: [] };
 
 describe('openLiveStream', () => {
   it('opens one stream on the events path, resuming after since', () => {
