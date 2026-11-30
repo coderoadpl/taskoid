@@ -309,6 +309,42 @@ describe('TaskBoard', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
   });
 
+  it('brings back the Undo of a newer move once a refused older undo is dismissed', async () => {
+    const tasks = [task(1301, 'Card A', 'Todo', 'V1'), task(1302, 'Card B', 'Todo', 'V2')];
+    let refuseUndo: (response: Response) => void = () => undefined;
+    const patches = serve(tasks, (patch, index) => {
+      if (index === 1) return new Promise<Response>((resolve) => { refuseUndo = resolve; });
+      const current = tasks.find((candidate) => candidate.id === patch.id);
+      return HttpResponse.json({ ok: true, data: { task: { ...current, version: 2 } } });
+    });
+    renderWithProviders(<TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} />);
+
+    const moveRight = (title: string) => {
+      const item = card(title);
+      act(() => item.focus());
+      fireEvent.keyDown(item, { key: ' ' });
+      fireEvent.keyDown(card(title), { key: 'ArrowRight' });
+      fireEvent.keyDown(card(title), { key: ' ' });
+    };
+    await screen.findByText('Card A');
+    moveRight('Card A');
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(patches).toHaveLength(2));
+    moveRight('Card B');
+    expect(await screen.findByText('Moved “Card B” to In progress')).toBeInTheDocument();
+    refuseUndo(HttpResponse.json(
+      toProblem({ code: 'conflict', message: 'Conflict' }, { instance: '/api/test', requestId: 'test-request' }),
+      { status: 409, headers: { 'content-type': 'application/problem+json' } },
+    ));
+    await waitFor(() => expect(screen.queryByText('Moved “Card B” to In progress')).not.toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(await screen.findByText('Moved “Card B” to In progress')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(patches).toHaveLength(4));
+    expect(patches[3]).toMatchObject({ id: encodePublicId('tsk', uuid(1302)), body: { statusId: encodePublicId('sts', statusNamed('Todo').id) } });
+  });
+
   it('moves a card out of an archived status without offering an Undo back into it', async () => {
     const parked: Status = { ...statusNamed('In progress'), id: uuid(9100), name: 'Parked', rank: `${statusNamed('In progress').rank}V`, archivedAt: '2026-11-01T00:00:00.000Z' };
     const tasks = [taskToWire(taskFixture({ id: uuid(1101), title: 'Parked card', ref: 'TSK-1101', projectId: PROJECT, statusId: parked.id, statusCategory: 'started', rank: 'V1' }))];

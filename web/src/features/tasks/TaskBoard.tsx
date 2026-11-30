@@ -251,6 +251,7 @@ export const TaskBoard = ({ projectId, epicId, renderEpic }: TaskBoardProps) => 
   };
 
   const failure = overlay.failure;
+  const dismissToast = () => send(failure === null ? { type: 'undoClosed' } : { type: 'failureDismissed' });
   const toast = failure !== null ? t(errorMessage(failure.error)) : offer === null ? null : offer.wipExceeded ? f.cardMovedOverWip(offer.title, offer.columnName) : f.cardMovedTo(offer.title, offer.columnName);
 
   return (
@@ -280,7 +281,7 @@ export const TaskBoard = ({ projectId, epicId, renderEpic }: TaskBoardProps) => 
       <Snackbar
         open={toast !== null}
         onClose={(_event, reason) => {
-          if (reason !== 'clickaway') send({ type: 'undoClosed' });
+          if (reason !== 'clickaway') dismissToast();
         }}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
         sx={{ bottom: 24, left: { md: 'calc(50% + var(--taskoid-sidebar-width, 0px) / 2)' } }}
@@ -293,7 +294,7 @@ export const TaskBoard = ({ projectId, epicId, renderEpic }: TaskBoardProps) => 
                 {t('undoAction')}
               </Button>
             ) : null}
-            <IconButton size="small" aria-label={t('dismiss')} onClick={() => send({ type: 'undoClosed' })}>
+            <IconButton size="small" aria-label={t('dismiss')} onClick={dismissToast}>
               <X size={16} strokeWidth={1.8} aria-hidden />
             </IconButton>
           </>

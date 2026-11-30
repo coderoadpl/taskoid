@@ -247,6 +247,26 @@ describe('task board core', () => {
     expect(core.boardSelectors.snapshot().restoringOpId).toBeNull();
   });
 
+  it('dismisses a refused older undo without dropping the undo offer of a newer move', async () => {
+    const { gateway, calls } = deferred();
+    const core = createTaskBoardCore({ gateway, generateId: () => crypto.randomUUID(), now: () => NOW });
+    core.send(moved());
+    calls[0]?.resolve({ ok: true, version: 2, wipExceeded: false });
+    await flush();
+    core.send({ type: 'undoRequested', at: NOW });
+    core.send({ ...moved(), taskId: 'b', title: 'Task B' });
+    calls[2]?.resolve({ ok: true, version: 2, wipExceeded: false });
+    await flush();
+    calls[1]?.resolve({ ok: false, error: 'conflict' });
+    await flush();
+    expect(core.boardSelectors.snapshot().failure).toEqual({ error: 'conflict' });
+    core.send({ type: 'failureDismissed' });
+    expect(core.boardSelectors.snapshot().failure).toBeNull();
+    expect(core.boardSelectors.undoOffer(NOW)).toMatchObject({ title: 'Task B', canUndo: true });
+    core.send({ type: 'undoRequested', at: NOW });
+    expect(calls[3]?.input).toMatchObject({ taskId: 'b', version: 2 });
+  });
+
   it('counts the undo window from when the move is confirmed, not from the drop', async () => {
     const { gateway, calls } = deferred();
     const time = clock();

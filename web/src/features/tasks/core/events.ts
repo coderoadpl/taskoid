@@ -10,4 +10,5 @@ export interface MoveTarget {
 export type TaskBoardEvent =
   | { type: 'cardMoved'; taskId: string; title: string; columnName: string; version: number; from: MoveTarget | null; to: MoveTarget; at: number }
   | { type: 'undoRequested'; at: number }
-  | { type: 'undoClosed' };
+  | { type: 'undoClosed' }
+  | { type: 'failureDismissed' };

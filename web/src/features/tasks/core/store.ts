@@ -115,6 +115,8 @@ export const createTaskBoardStore = (deps: TaskBoardDeps): TaskBoardStore => {
 
       undoClosed: (ctx) => ({ ...ctx, undo: null, failure: null }),
 
+      failureDismissed: (ctx) => ({ ...ctx, failure: null }),
+
       _moveSettled: (ctx, event: Settled & { undo: PendingUndo }) => {
         if (!event.result.ok) return refused(ctx, event.opId, event.result.error);
         return {
