@@ -244,7 +244,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
-  **<!--count:test-files-->205<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->210<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
@@ -258,8 +258,8 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
 
 Two more levels run outside `check` (browser + Postgres) —
 <!--count:integration-tests-->231<!--/count--> integration tests against a real
-Postgres and <!--count:e2e-tests-->27<!--/count--> Playwright tests across
-<!--count:e2e-specs-->13<!--/count--> spec files. `task-relations.spec.ts`
+Postgres and <!--count:e2e-tests-->30<!--/count--> Playwright tests across
+<!--count:e2e-specs-->14<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and
 board, and verifies that unlinking clears relation-only blocking without
 removing an independent manual lock. `quick-add.spec.ts` runs the two US-025
@@ -268,7 +268,11 @@ renders Today and Upcoming from tasks created on fixed days. `task-board.spec.ts
 runs the two US-026 checks: a pointer drag to Review sends exactly one `PATCH`
 carrying the status and the rank anchors, and the WIP header reads
 `visible / full · limit` and turns amber past the limit without blocking the
-move; a third test drives the keyboard drag and its Undo.
+move; a third test drives the keyboard drag and its Undo. `inspector.spec.ts`
+opens a task in the inspector at 1440, 1000 and 600 pixels (docked, overlay,
+full screen), adds a comment and changes the priority, then checks that the
+comment, the audit line and the sample work log sit in one oldest-first
+timeline and that a reload keeps the task open.
 
 ```bash
 pnpm run test:integration   # repositories, against a real Postgres
