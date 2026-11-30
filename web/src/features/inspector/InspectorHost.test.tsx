@@ -33,6 +33,23 @@ const setWidth = (width: number) => vi.stubGlobal('matchMedia', (query: string) 
   const min = /min-width:\s*(\d+)/u.exec(query)?.[1];
   return { matches: min === undefined ? true : width >= Number(min), media: query, addEventListener: () => undefined, removeEventListener: () => undefined };
 });
+const liveWidth = (initial: number) => {
+  let width = initial;
+  const listeners = new Set<() => void>();
+  vi.stubGlobal('matchMedia', (query: string) => {
+    const min = Number(/min-width:\s*(\d+)/u.exec(query)?.[1] ?? 0);
+    return {
+      get matches() { return width >= min; },
+      media: query,
+      addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
+      removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
+    };
+  });
+  return (next: number) => act(() => {
+    width = next;
+    for (const listener of listeners) listener();
+  });
+};
 afterEach(() => {
   vi.unstubAllGlobals();
   send({ type: 'tabSelected', taskId: wireTask(1).id, tab: 'all' });
@@ -160,6 +177,52 @@ describe('InspectorHost', () => {
     const drawer = await screen.findByRole('dialog', { name: 'Task INB-1' });
     expect(await within(drawer).findByDisplayValue('Task 1')).toBeInTheDocument();
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+  });
+
+  it('keeps a description draft and a save in flight when a rotation swaps the drawer for full screen', async () => {
+    const resize = liveWidth(1180);
+    const tasks = [wireTask(1, { version: 3 })];
+    serve([1], tasks);
+    const held = gate();
+    const matches: (string | null)[] = [];
+    server.use(http.patch('*/api/v1/tasks/:id', async ({ request }) => {
+      matches.push(request.headers.get('If-Match'));
+      await held.opened;
+      tasks[0] = wireTask(1, { version: 4, title: 'Saved title' });
+      return HttpResponse.json({ ok: true, data: { task: plainTask(1, { version: 4, title: 'Saved title' }) } });
+    }));
+    await renderHost('/app/tasks?task=INB-1');
+    const drawer = await screen.findByRole('dialog', { name: 'Task INB-1' });
+    const title = await within(drawer).findByDisplayValue('Task 1');
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Saved title{Enter}');
+    await waitFor(() => expect(matches).toEqual(['"3"']));
+    await userEvent.click(within(drawer).getByRole('button', { name: 'Add a description…' }));
+    await userEvent.type(within(drawer).getByRole('textbox', { name: 'Description' }), 'Half written');
+
+    await resize(820);
+    const dialog = await screen.findByRole('dialog', { name: 'Task INB-1' });
+    expect(dialog).toHaveClass('MuiDialog-paperFullScreen');
+    const description = within(dialog).getByRole('textbox', { name: 'Description' });
+    expect(description).toHaveValue('Half written');
+    expect(description).toHaveFocus();
+    expect(within(dialog).getByDisplayValue('Saved title')).toBeInTheDocument();
+
+    held.open();
+    await waitFor(() => expect(tasks[0]?.version).toBe(4));
+    expect(within(dialog).getByDisplayValue('Saved title')).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    expect(within(dialog).queryByRole('textbox', { name: 'Description' })).not.toBeInTheDocument();
+  });
+
+  it('closes the overlay drawer on Escape from inside the panel', async () => {
+    setWidth(1000);
+    serve([1], [wireTask(1)]);
+    const { router } = await renderHost('/app/tasks?task=INB-1');
+    const drawer = await screen.findByRole('dialog', { name: 'Task INB-1' });
+    await userEvent.click(await within(drawer).findByRole('tab', { name: 'History' }));
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
   });
 
   it('opens full screen under 900 from the URL and closes from its button', async () => {

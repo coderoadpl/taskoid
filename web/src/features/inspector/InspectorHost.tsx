@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Dialog, Drawer, useMediaQuery } from '@mui/material';
 import { styled } from '@mui/material/styles';
 import { useNavigate, useSearch } from '@tanstack/react-router';
@@ -41,6 +42,32 @@ interface InspectorHostProps {
   children: (aside: ReactNode) => ReactNode;
 }
 
+/**
+ * Each layout mode is a different MUI container, so rendering the inspector inside it would remount the inspector
+ * (and drop field drafts and saves in flight) whenever the width crosses a breakpoint. The inspector renders once
+ * into a detached node instead, and whichever container is current adopts that node.
+ */
+const useAdoptedNode = () => {
+  const [node] = useState(() => {
+    const element = document.createElement('div');
+    element.style.height = '100%';
+    return element;
+  });
+  const focused = useRef<HTMLElement | null>(null);
+  const adopt = useCallback((slot: HTMLDivElement | null) => {
+    if (slot === null) return undefined;
+    slot.appendChild(node);
+    const previous = focused.current;
+    focused.current = null;
+    if (previous !== null && previous.isConnected && node.contains(previous)) previous.focus({ preventScroll: true });
+    return () => {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && node.contains(active)) focused.current = active;
+    };
+  }, [node]);
+  return { node, adopt };
+};
+
 const useBoundSession = (session: string) => {
   const bound = useSyncExternalStore(subscribe, inspectorSelectors.session);
   useLayoutEffect(() => {
@@ -56,6 +83,7 @@ export const InspectorHost = ({ isOwner, canReadAudit, session, children }: Insp
   const navigate = useNavigate();
   const mode = useInspectorMode();
   const bound = useBoundSession(session);
+  const { node, adopt } = useAdoptedNode();
   const invoker = useRef<HTMLElement | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
   const lists = useRef(0);
@@ -116,7 +144,7 @@ export const InspectorHost = ({ isOwner, canReadAudit, session, children }: Insp
   }, [isOpen]);
 
   useEffect(() => {
-    if (isOpen && mode === 'docked' && invoker.current !== null) panel.current?.focus();
+    if (isOpen && mode === 'docked' && invoker.current !== null && !panel.current?.contains(document.activeElement)) panel.current?.focus();
   }, [isOpen, mode]);
   useEffect(() => {
     if (isOpen) return;
@@ -128,10 +156,21 @@ export const InspectorHost = ({ isOwner, canReadAudit, session, children }: Insp
   }, [isOpen]);
 
   const content = openRef === null || !bound ? null : (
-    <div ref={panel} tabIndex={-1} style={{ height: '100%', outline: 'none' }}>
+    <div
+      ref={panel}
+      role="presentation"
+      tabIndex={-1}
+      style={{ height: '100%', outline: 'none' }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || mode === 'docked') return;
+        event.preventDefault();
+        close();
+      }}
+    >
       <TaskInspector taskRef={openRef} navigation={navigation} />
     </div>
   );
+  const slot = isOpen ? <div ref={adopt} style={{ height: '100%' }} /> : null;
   const label = openRef === null ? undefined : f.inspectorTitle(openRef);
 
   const aside = mode === 'docked' ? (
@@ -143,7 +182,7 @@ export const InspectorHost = ({ isOwner, canReadAudit, session, children }: Insp
       slotProps={{ paper: { component: 'aside', 'aria-label': label, className: INSPECTOR_CLASS } }}
       sx={{ width: isOpen ? PANEL_WIDTH : 0 }}
     >
-      {content}
+      {slot}
     </DockedDrawer>
   ) : mode === 'overlay' ? (
     <OverlayDrawer
@@ -155,7 +194,7 @@ export const InspectorHost = ({ isOwner, canReadAudit, session, children }: Insp
       ModalProps={{ disableRestoreFocus: true }}
       slotProps={{ paper: { role: 'dialog', 'aria-modal': true, 'aria-label': label, className: INSPECTOR_CLASS } }}
     >
-      {content}
+      {slot}
     </OverlayDrawer>
   ) : (
     <Dialog
@@ -165,9 +204,14 @@ export const InspectorHost = ({ isOwner, canReadAudit, session, children }: Insp
       disableRestoreFocus
       slotProps={{ paper: { 'aria-label': label, className: INSPECTOR_CLASS } }}
     >
-      {content}
+      {slot}
     </Dialog>
   );
 
-  return <TaskInspectorContext value={value}>{children(aside)}</TaskInspectorContext>;
+  return (
+    <TaskInspectorContext value={value}>
+      {children(aside)}
+      {createPortal(content, node)}
+    </TaskInspectorContext>
+  );
 };
