@@ -158,10 +158,12 @@ const epicRowAndLocaleDates = (viewport: Viewport) => async ({ page, baseURL }: 
   await expect(due).toHaveValue('24/12/2026');
   await expect(due).toHaveAttribute('placeholder', 'dd/mm/yyyy');
 
-  await page.getByRole('button', { name: 'Switch tenant' }).click();
-  await page.getByRole('menuitemradio', { name: 'Polski', exact: true }).check();
-  await page.keyboard.press('Escape');
-  const termin = properties.getByRole('textbox', { name: 'Termin', exact: true });
+  await page.keyboard.press('ControlOrMeta+k');
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  await palette.getByRole('combobox').fill('Language: Polski');
+  await palette.getByRole('option', { name: 'Language: Polski', exact: true }).click();
+  await expect(palette).toBeHidden();
+  const termin = page.getByRole(viewport.role, { name: `Zadanie ${task.data.task.ref}` }).getByRole('textbox', { name: 'Termin', exact: true });
   await expect(termin).toHaveValue('24.12.2026');
   await expect(termin).toHaveAttribute('placeholder', 'dd.mm.rrrr');
   const saved = page.waitForResponse((answer) => answer.request().method() === 'PATCH' && answer.url().includes('/api/v1/tasks/'));
