@@ -22,7 +22,7 @@ const Flash = styled('span')(({ theme }) => ({
   '@media (prefers-reduced-motion: reduce)': { transform: 'none', animation: `${fade} ${MOTION.fast}ms linear` },
 }));
 
-export const AgentDot = styled('span')(({ theme }) => ({
+const AgentDot = styled('span')(({ theme }) => ({
   display: 'inline-block',
   flex: 'none',
   width: 8,

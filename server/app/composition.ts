@@ -64,7 +64,7 @@ export interface LiveStreamSettings {
   maxPerIdentity: number;
 }
 
-export const LIVE_STREAM_DEFAULTS: LiveStreamSettings = { pollMs: 1000, heartbeatMs: 25_000, retryMs: 3000, maxPerIdentity: 6 };
+const LIVE_STREAM_DEFAULTS: LiveStreamSettings = { pollMs: 1000, heartbeatMs: 25_000, retryMs: 3000, maxPerIdentity: 6 };
 
 export interface AppDeps {
   auth: Auth;

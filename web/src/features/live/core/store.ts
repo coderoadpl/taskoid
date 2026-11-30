@@ -4,8 +4,8 @@ import { type ChangeItem } from '@taskoid/contract';
 import { type LiveIslandEvent } from './events.js';
 
 export const FALLBACK_AFTER_FAILURES = 3;
-export const RETRY_BASE_MS = 1_000;
-export const RETRY_MAX_MS = 30_000;
+const RETRY_BASE_MS = 1_000;
+const RETRY_MAX_MS = 30_000;
 export const POLL_INTERVAL_MS = 15_000;
 export const PAUSE_GRACE_MS = 30_000;
 export const AGENT_WINDOW_MS = 60_000;
