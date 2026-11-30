@@ -7,7 +7,6 @@ import type { z } from 'zod';
 import type { epicWireSchema, taskListItemSchema } from '@taskoid/contract';
 
 import { actions } from '../../api.js';
-import { BoardCard } from '../../components/ui/BoardCard.js';
 import { EpicChip } from '../../components/ui/EpicChip.js';
 import { EpicMenu } from '../../components/ui/EpicMenu.js';
 import { DeadlineMeta, DueMeta, TaskBlockingMeta, TaskMeta } from '../../components/ui/TaskMeta.js';
@@ -20,7 +19,7 @@ import { TaskRelationsDialog } from './TaskRelationsDialog.js';
 export type TaskItem = z.output<typeof taskListItemSchema>;
 export type EpicSummary = Pick<z.output<typeof epicWireSchema>, 'id' | 'ref' | 'name' | 'color' | 'state'>;
 
-const stateOf = (task: TaskItem): TaskState =>
+export const stateOf = (task: TaskItem): TaskState =>
   task.statusCategory === 'completed' || task.statusCategory === 'cancelled' ? task.statusCategory : 'open';
 
 export const defaultRenderEpic = (epic: EpicSummary) => <EpicChip epic={epic} />;
@@ -34,18 +33,19 @@ export interface TaskViewProps {
   onToggle?: ((completed: boolean) => void) | undefined;
 }
 
-const taskMeta = ({ task, now, epic, renderEpic }: Pick<TaskViewProps, 'task' | 'now' | 'epic' | 'renderEpic'>) => {
+export const taskMeta = ({ task, now, epic, renderEpic, labels = null }: Pick<TaskViewProps, 'task' | 'now' | 'epic' | 'renderEpic'> & { labels?: ReactNode }) => {
   const open = stateOf(task) === 'open';
   const due = open && task.due !== null;
   const deadline = open && task.deadline !== null;
   const blockerRef = open ? task.openBlockerRef ?? null : null;
   const manualBlock = open && task.blocked;
-  if (!due && !deadline && epic === undefined && !manualBlock && blockerRef === null) return null;
+  if (!due && !deadline && epic === undefined && !manualBlock && blockerRef === null && labels === null) return null;
   return (
     <TaskMeta>
       {due && task.due !== null ? <DueMeta due={task.due} now={now} /> : null}
       {deadline && task.deadline !== null ? <DeadlineMeta deadline={task.deadline} now={now} /> : null}
       {epic === undefined ? null : renderEpic(epic)}
+      {labels}
       <TaskBlockingMeta blockerRef={blockerRef} manual={manualBlock} reason={task.blockedReason} />
     </TaskMeta>
   );
@@ -62,22 +62,6 @@ export const TaskItemRow = ({ task, actions: rowActions, onToggle, ...meta }: Ta
     {...(onToggle === undefined ? {} : { onToggle })}
   />
 );
-
-export const TaskCard = ({ task, actions: cardActions, onToggle, ...meta }: TaskViewProps) => {
-  const state = stateOf(task);
-  return (
-    <BoardCard
-      title={task.title}
-      blocked={state === 'open' && (task.blocked || (task.openBlockerCount ?? 0) > 0)}
-      priority={task.priority}
-      state={state}
-      taskRef={task.ref}
-      meta={taskMeta({ task, ...meta })}
-      actions={cardActions}
-      {...(onToggle === undefined ? {} : { onToggle })}
-    />
-  );
-};
 
 export const useTaskRows = (now: Date, renderEpic: (epic: EpicSummary) => ReactNode = defaultRenderEpic) => {
   const { f } = useI18n();

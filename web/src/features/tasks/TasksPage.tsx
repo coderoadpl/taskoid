@@ -7,7 +7,6 @@ import { ListTodo, type LucideIcon } from 'lucide-react';
 
 import { actions } from '../../api.js';
 import { PageColumn } from '../../components/layout/PageColumn.js';
-import { BoardColumn, BoardColumns } from '../../components/ui/BoardCard.js';
 import { EmptyState } from '../../components/ui/EmptyState.js';
 import { Section, SectionHeader } from '../../components/ui/SectionHeader.js';
 import { TaskList } from '../../components/ui/TaskRow.js';
@@ -15,14 +14,13 @@ import { LoadingLine } from '../../components/ui/LoadingLine.js';
 import { isOpenEpic } from '../../lib/epic.js';
 import { QuickAdd } from './QuickAdd.js';
 import { useQuickAddPage } from './quick-add-context.js';
-import { defaultRenderEpic, TaskCard, TaskItemRow, useTaskRows, type EpicSummary } from './task-rows.js';
+import { defaultRenderEpic, TaskItemRow, useTaskRows, type EpicSummary } from './task-rows.js';
+import { TaskBoard } from './TaskBoard.js';
 import type { TasksView } from './tasks-search.js';
 import { useMinuteClock } from '../../components/ui/useMinuteClock.js';
 
 
 const SECTIONS = ['started', 'unstarted', 'backlog', 'completed', 'cancelled'] as const;
-const BOARD_COLUMNS = ['backlog', 'unstarted', 'started', 'completed', 'cancelled'] as const;
-const OPTIONAL_COLUMNS: ReadonlySet<string> = new Set(['backlog', 'cancelled']);
 
 interface TasksPageProps {
   projectId?: string | undefined;
@@ -34,15 +32,37 @@ interface TasksPageProps {
   empty?: { icon: LucideIcon; text: string };
 }
 
-export const TasksPage = ({
+export const TasksPage = ({ view = 'list', ...props }: TasksPageProps) =>
+  view === 'board' ? <TaskBoardPage {...props} /> : <TaskListPage {...props} />;
+
+const TaskBoardPage = ({ projectId, epicId, renderEpic = defaultRenderEpic, headerActions, heading }: Omit<TasksPageProps, 'view'>) => {
+  const { t, f } = useI18n();
+  const projects = useQuery(actions.projects);
+  const epics = useQuery(actions.epics);
+  const project = projects.data?.items.find((candidate) => candidate.id === projectId);
+  const filterEpic = epicId === undefined ? undefined : epics.data?.items.find((epic) => epic.id === epicId);
+  useQuickAddPage({ projectId, epicId: filterEpic !== undefined && isOpenEpic(filterEpic.state) ? epicId : undefined }, undefined);
+  const subtitle = filterEpic === undefined ? project?.key : f.tasksInEpic(filterEpic.ref);
+  return (
+    <PageColumn
+      title={filterEpic?.name ?? heading ?? project?.name ?? t('tasks')}
+      wide
+      {...(subtitle === undefined ? {} : { subtitle })}
+      {...(headerActions === undefined ? {} : { actions: headerActions })}
+    >
+      <TaskBoard projectId={projectId} epicId={epicId} renderEpic={renderEpic} />
+    </PageColumn>
+  );
+};
+
+const TaskListPage = ({
   projectId,
   epicId,
-  view = 'list',
   renderEpic = defaultRenderEpic,
   headerActions,
   heading,
   empty,
-}: TasksPageProps) => {
+}: Omit<TasksPageProps, 'view'>) => {
   const { t, f } = useI18n();
   const [cursors, setCursors] = useState<readonly string[]>([]);
   const tasks = useQuery(actions.tasks(cursors.at(-1), { projectId, epicId }));
@@ -58,18 +78,7 @@ export const TasksPage = ({
 
   const items = tasks.data?.items ?? [];
   const title = filterEpic?.name ?? heading ?? name ?? t('tasks');
-  const content = view === 'board' ? (
-    <BoardColumns>
-      {BOARD_COLUMNS.filter((category) => !OPTIONAL_COLUMNS.has(category) || items.some((task) => task.statusCategory === category)).map((category) => {
-        const column = items.filter((task) => task.statusCategory === category);
-        return (
-          <BoardColumn key={category} name={t(category)} count={column.length}>
-            {column.map((task) => <TaskCard key={task.id} {...rows.viewProps(task)} />)}
-          </BoardColumn>
-        );
-      })}
-    </BoardColumns>
-  ) : (
+  const content = (
     SECTIONS.map((category) => ({ category, tasks: items.filter((task) => task.statusCategory === category) }))
       .filter((section) => section.tasks.length > 0)
       .map((section) => (
@@ -85,7 +94,6 @@ export const TasksPage = ({
   return (
     <PageColumn
       title={title}
-      wide={view === 'board'}
       {...(filterEpic === undefined ? {} : { subtitle: f.tasksInEpic(filterEpic.ref) })}
       {...(headerActions === undefined ? {} : { actions: headerActions })}
     >
@@ -95,10 +103,10 @@ export const TasksPage = ({
       {tasks.data && items.length === 0 ? <EmptyState icon={empty?.icon ?? ListTodo}>{empty?.text ?? t('noTasks')}</EmptyState> : null}
       {items.length === 0 ? null : content}
       {rows.dialog}
-      {view === 'board' || addBlocked ? null : (
+      {addBlocked ? null : (
         <QuickAdd defaults={{ projectId, epicId }} />
       )}
-      {view !== 'board' && closedFilter ? (
+      {closedFilter ? (
         <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{t('closedEpicAddHint')}</Typography>
       ) : null}
       {cursors.length > 0 || nextCursor ? (

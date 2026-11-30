@@ -156,15 +156,52 @@ describe('AppLayout', () => {
       'Epics',
       'Tasks',
       'Ledger',
+      'Members',
       'Board',
       'Team board',
-      'Members',
     ]);
+    expect(within(nav).getByRole('button', { name: 'Legacy' })).toHaveAttribute('aria-expanded', 'true');
     expect(within(nav).getByRole('link', { name: 'Board' })).toHaveAttribute('aria-current', 'page');
     expect(within(nav).getByRole('link', { name: 'Ledger' })).not.toHaveAttribute('aria-current');
     expect(within(nav).getByRole('link', { name: 'Today' })).toHaveAttribute('href', '/app/today');
     expect(within(nav).getByRole('button', { name: 'Add task' })).toBeInTheDocument();
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Acme Inc');
+  });
+
+  it('keeps the pre-M2 boards in a collapsed Legacy section away from their pages', async () => {
+    server.use(...tenantHandlers());
+
+    await renderApp('/app');
+
+    expect(await screen.findByText('ledger content')).toBeInTheDocument();
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    const legacy = within(nav).getByRole('button', { name: 'Legacy' });
+    expect(legacy).toHaveAttribute('aria-expanded', 'false');
+    expect(within(nav).queryByRole('link', { name: 'Board' })).not.toBeInTheDocument();
+    await userEvent.click(legacy);
+    expect(within(nav).getByRole('link', { name: 'Team board' })).toHaveAttribute('href', '/app/team-board');
+    await userEvent.click(legacy);
+    expect(within(nav).queryByRole('link', { name: 'Team board' })).not.toBeInTheDocument();
+  });
+
+  it('opens Legacy on a legacy page and lets its toggle close it there without storing the choice', async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => store.set(key, value) });
+    server.use(...tenantHandlers());
+
+    await renderApp('/app/board');
+
+    expect(await screen.findByText('board page')).toBeInTheDocument();
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    const legacy = within(nav).getByRole('button', { name: 'Legacy' });
+    expect(legacy).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(legacy);
+    expect(legacy).toHaveAttribute('aria-expanded', 'false');
+    expect(within(nav).queryByRole('link', { name: 'Board' })).not.toBeInTheDocument();
+    expect([...store.values()].join()).not.toContain('legacy:open');
+    await userEvent.click(legacy);
+    expect(legacy).toHaveAttribute('aria-expanded', 'true');
+    expect([...store.values()].join()).not.toContain('legacy:open');
   });
 
   it('shows the open-epic count on the Epics entry and crumbs an epic page', async () => {

@@ -19,7 +19,7 @@ import { readBrowserPreference, writeBrowserPreference } from './lib/browser-sto
 import { RefreshSnackbar } from './RefreshSnackbar.js';
 import { BrandSplash } from './components/layout/BrandSplash.js';
 import { FocusCard } from './components/layout/FocusCard.js';
-import { EpicsEntry, Sidebar, SidebarAddAction, SidebarItem } from './components/layout/Sidebar.js';
+import { EpicsEntry, Sidebar, SidebarAddAction, SidebarItem, SidebarSection } from './components/layout/Sidebar.js';
 import { StatusView, type PageState } from './components/layout/StatusView.js';
 import { TopBar } from './components/layout/TopBar.js';
 import { WorkspaceAvatar, WorkspaceMenu } from './components/layout/WorkspaceMenu.js';
@@ -200,6 +200,27 @@ const QuickAddFab = () => {
   );
 };
 
+const LEGACY_OPEN = 'legacy:open';
+const LEGACY_PAGES: ReadonlySet<string> = new Set(['/app/board', '/app/team-board']);
+
+const useLegacySection = ({ collapsed, toggle }: ReturnType<typeof useCollapsedProjects>, pathname: string) => {
+  const [closedOn, setClosedOn] = useState<string | null>(null);
+  const stored = collapsed.has(LEGACY_OPEN);
+  const onLegacyPage = LEGACY_PAGES.has(pathname);
+  const open = stored || (onLegacyPage && closedOn !== pathname);
+  return {
+    open,
+    toggle: () => {
+      if (onLegacyPage && !stored) {
+        setClosedOn(open ? pathname : null);
+        return;
+      }
+      if (onLegacyPage) setClosedOn(pathname);
+      toggle(LEGACY_OPEN);
+    },
+  };
+};
+
 const LIST_PAGES: ReadonlySet<string> = new Set(['/app', '/app/', '/app/tasks', '/app/inbox', '/app/today', '/app/upcoming']);
 
 const WorkspaceEpics = () => {
@@ -216,6 +237,7 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
   const project = pathname === '/app/tasks' && typeof search.project === 'string' ? search.project : undefined;
   const slug = tenant?.slug ?? 'app';
   const projectCollapse = useCollapsedProjects(slug);
+  const legacy = useLegacySection(projectCollapse, pathname);
   const hue = tenantHue(slug);
   const accentTheme = useMemo(
     () => (mode === 'taskoid' ? keepOuterTheme : createThemeForMode(mode, hue)),
@@ -255,12 +277,14 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
             icon={<NotebookPen {...ICON} />}
             label={t('ledger')}
           />
-          <SidebarLink to="/app/board" icon={<SquareKanban {...ICON} />} label={t('board')} />
-          <SidebarLink to="/app/team-board" icon={<Columns3 {...ICON} />} label={t('teamBoard')} />
           {tenant?.staffRole ? (
             <SidebarLink to="/app/members" icon={<Users {...ICON} />} label={t('members')} />
           ) : null}
           {tenant === null ? null : <WorkspaceProjects {...projectCollapse} />}
+          <SidebarSection label={t('legacy')} expanded={legacy.open} onToggle={legacy.toggle}>
+            <SidebarLink to="/app/board" icon={<SquareKanban {...ICON} />} label={t('board')} />
+            <SidebarLink to="/app/team-board" icon={<Columns3 {...ICON} />} label={t('teamBoard')} />
+          </SidebarSection>
         </Sidebar>
       }
       topBar={<TopBar crumbs={pathname.startsWith('/app/settings/') ? [workspaceName, t('settings')] : pathname.startsWith('/app/epics/') ? [workspaceName, t('epics')] : [workspaceName]} />}

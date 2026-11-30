@@ -81,6 +81,7 @@ test('epics: create on the Epics page, link tasks from two projects, complete on
   await expect(row).toContainText('1 / 2 · 50%');
 
   await page.goto(`/app/tasks?project=${web}&view=board`);
+  await page.getByRole('button', { name: /^Expand Done/ }).click();
   const done = page.getByRole('region', { name: 'Done' });
   const card = done.getByRole('listitem').filter({ hasText: first });
   await expect(card.getByRole('link', { name: epic })).toBeVisible();

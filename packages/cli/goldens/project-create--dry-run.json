@@ -186,6 +186,13 @@
           "id": "<sts#1>"
         },
         {
+          "field": "wipLimit",
+          "before": null,
+          "after": null,
+          "entity": "status",
+          "id": "<sts#1>"
+        },
+        {
           "field": "archivedAt",
           "before": null,
           "after": null,
@@ -266,6 +273,13 @@
           "field": "isDefault",
           "before": null,
           "after": true,
+          "entity": "status",
+          "id": "<sts#2>"
+        },
+        {
+          "field": "wipLimit",
+          "before": null,
+          "after": null,
           "entity": "status",
           "id": "<sts#2>"
         },
@@ -354,6 +368,13 @@
           "id": "<sts#3>"
         },
         {
+          "field": "wipLimit",
+          "before": null,
+          "after": null,
+          "entity": "status",
+          "id": "<sts#3>"
+        },
+        {
           "field": "archivedAt",
           "before": null,
           "after": null,
@@ -434,6 +455,13 @@
           "field": "isDefault",
           "before": null,
           "after": false,
+          "entity": "status",
+          "id": "<sts#4>"
+        },
+        {
+          "field": "wipLimit",
+          "before": null,
+          "after": null,
           "entity": "status",
           "id": "<sts#4>"
         },
@@ -522,6 +550,13 @@
           "id": "<sts#5>"
         },
         {
+          "field": "wipLimit",
+          "before": null,
+          "after": null,
+          "entity": "status",
+          "id": "<sts#5>"
+        },
+        {
           "field": "archivedAt",
           "before": null,
           "after": null,
@@ -602,6 +637,13 @@
           "field": "isDefault",
           "before": null,
           "after": false,
+          "entity": "status",
+          "id": "<sts#6>"
+        },
+        {
+          "field": "wipLimit",
+          "before": null,
+          "after": null,
           "entity": "status",
           "id": "<sts#6>"
         },

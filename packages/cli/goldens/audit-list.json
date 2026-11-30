@@ -189,6 +189,11 @@
               "after": false
             },
             {
+              "field": "wipLimit",
+              "before": null,
+              "after": null
+            },
+            {
               "field": "archivedAt",
               "before": null,
               "after": null

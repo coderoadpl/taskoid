@@ -19,6 +19,7 @@
           "color": "gray",
           "rank": "V0V",
           "isDefault": false,
+          "wipLimit": null,
           "archivedAt": null,
           "version": 1
         },
@@ -30,6 +31,7 @@
           "color": "gray",
           "rank": "V1V",
           "isDefault": true,
+          "wipLimit": null,
           "archivedAt": null,
           "version": 1
         },
@@ -41,6 +43,7 @@
           "color": "gray",
           "rank": "V2V",
           "isDefault": false,
+          "wipLimit": null,
           "archivedAt": null,
           "version": 1
         },
@@ -52,6 +55,7 @@
           "color": "gray",
           "rank": "V3V",
           "isDefault": false,
+          "wipLimit": null,
           "archivedAt": null,
           "version": 1
         },
@@ -63,6 +67,7 @@
           "color": "gray",
           "rank": "V4V",
           "isDefault": false,
+          "wipLimit": null,
           "archivedAt": null,
           "version": 1
         },
@@ -74,6 +79,7 @@
           "color": "gray",
           "rank": "V5V",
           "isDefault": false,
+          "wipLimit": null,
           "archivedAt": null,
           "version": 1
         }

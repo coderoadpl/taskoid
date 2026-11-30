@@ -1,7 +1,7 @@
 import { useI18n } from '../../i18n/locale.js';
 import type { ComponentPropsWithRef, ReactNode } from 'react';
 import { styled, type CSSObject, type Theme } from '@mui/material/styles';
-import { Diamond, Plus } from 'lucide-react';
+import { ChevronDown, ChevronRight, Diamond, Plus } from 'lucide-react';
 
 import { BuildStamp } from '../ui/BuildStamp.js';
 import { tk } from '../../theme/taskoid-theme.js';
@@ -164,5 +164,38 @@ export const EpicsEntry = ({ openCount, ...anchor }: EpicsEntryProps) => {
       label={t('epics')}
       {...(openCount === undefined ? {} : { count: <span aria-label={f.openEpicCount(openCount)}>{openCount}</span> })}
     />
+  );
+};
+
+const SectionRoot = styled('section')({ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 1 });
+
+const SectionHeading = styled('button')(({ theme }) => ({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  width: '100%',
+  minHeight: 32,
+  padding: '0 8px',
+  ...theme.typography.body1,
+  fontWeight: 600,
+  color: tk(theme).text.secondary,
+  background: 'none',
+  border: 0,
+  borderRadius: 6,
+  cursor: 'pointer',
+  '&:hover': { backgroundColor: tk(theme).bg.hover },
+  '&:focus-visible': { outline: `2px solid ${tk(theme).accent}`, outlineOffset: -2 },
+}));
+
+export const SidebarSection = ({ label, expanded, onToggle, children }: { label: string; expanded: boolean; onToggle: () => void; children: ReactNode }) => {
+  const Chevron = expanded ? ChevronDown : ChevronRight;
+  return (
+    <SectionRoot>
+      <SectionHeading type="button" aria-expanded={expanded} onClick={onToggle}>
+        {label}
+        <Chevron size={16} strokeWidth={1.6} aria-hidden />
+      </SectionHeading>
+      {expanded ? children : null}
+    </SectionRoot>
   );
 };

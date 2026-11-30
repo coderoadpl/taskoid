@@ -10981,6 +10981,19 @@
                           "isDefault": {
                             "type": "boolean"
                           },
+                          "wipLimit": {
+                            "default": null,
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 999
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "archivedAt": {
                             "anyOf": [
                               {
@@ -11007,6 +11020,7 @@
                           "color",
                           "rank",
                           "isDefault",
+                          "wipLimit",
                           "archivedAt"
                         ]
                       },
@@ -12354,6 +12368,19 @@
                               "isDefault": {
                                 "type": "boolean"
                               },
+                              "wipLimit": {
+                                "default": null,
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 999
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
                               "archivedAt": {
                                 "anyOf": [
                                   {
@@ -12380,6 +12407,7 @@
                               "color",
                               "rank",
                               "isDefault",
+                              "wipLimit",
                               "archivedAt"
                             ]
                           },
@@ -30974,6 +31002,19 @@
                   "isDefault": {
                     "type": "boolean"
                   },
+                  "wipLimit": {
+                    "default": null,
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 999
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "archivedAt": {
                     "anyOf": [
                       {
@@ -31000,6 +31041,7 @@
                   "color",
                   "rank",
                   "isDefault",
+                  "wipLimit",
                   "archivedAt"
                 ]
               },
@@ -31047,6 +31089,19 @@
                       "isDefault": {
                         "type": "boolean"
                       },
+                      "wipLimit": {
+                        "default": null,
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 999
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "archivedAt": {
                         "anyOf": [
                           {
@@ -31073,6 +31128,7 @@
                       "color",
                       "rank",
                       "isDefault",
+                      "wipLimit",
                       "archivedAt"
                     ]
                   },
@@ -31223,6 +31279,20 @@
           "isDefault": {
             "default": false,
             "type": "boolean"
+          },
+          "wipLimit": {
+            "default": null,
+            "description": "Soft work-in-progress limit of the board column; exceeding it only warns.",
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 999
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -31279,6 +31349,19 @@
                   "isDefault": {
                     "type": "boolean"
                   },
+                  "wipLimit": {
+                    "default": null,
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 999
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "archivedAt": {
                     "anyOf": [
                       {
@@ -31305,6 +31388,7 @@
                   "color",
                   "rank",
                   "isDefault",
+                  "wipLimit",
                   "archivedAt"
                 ]
               },
@@ -31352,6 +31436,19 @@
                       "isDefault": {
                         "type": "boolean"
                       },
+                      "wipLimit": {
+                        "default": null,
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 999
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "archivedAt": {
                         "anyOf": [
                           {
@@ -31378,6 +31475,7 @@
                       "color",
                       "rank",
                       "isDefault",
+                      "wipLimit",
                       "archivedAt"
                     ]
                   },
@@ -31558,6 +31656,19 @@
                     "isDefault": {
                       "type": "boolean"
                     },
+                    "wipLimit": {
+                      "default": null,
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 999
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "archivedAt": {
                       "anyOf": [
                         {
@@ -31584,6 +31695,7 @@
                     "color",
                     "rank",
                     "isDefault",
+                    "wipLimit",
                     "archivedAt"
                   ]
                 }
@@ -31656,6 +31768,19 @@
               "isDefault": {
                 "type": "boolean"
               },
+              "wipLimit": {
+                "default": null,
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 999
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "archivedAt": {
                 "anyOf": [
                   {
@@ -31682,6 +31807,7 @@
               "color",
               "rank",
               "isDefault",
+              "wipLimit",
               "archivedAt"
             ]
           }
@@ -31738,6 +31864,19 @@
                   "isDefault": {
                     "type": "boolean"
                   },
+                  "wipLimit": {
+                    "default": null,
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 999
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "archivedAt": {
                     "anyOf": [
                       {
@@ -31764,6 +31903,7 @@
                   "color",
                   "rank",
                   "isDefault",
+                  "wipLimit",
                   "archivedAt"
                 ]
               },
@@ -31811,6 +31951,19 @@
                       "isDefault": {
                         "type": "boolean"
                       },
+                      "wipLimit": {
+                        "default": null,
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 999
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "archivedAt": {
                         "anyOf": [
                           {
@@ -31837,6 +31990,7 @@
                       "color",
                       "rank",
                       "isDefault",
+                      "wipLimit",
                       "archivedAt"
                     ]
                   },
@@ -31971,6 +32125,18 @@
           },
           "isDefault": {
             "type": "boolean"
+          },
+          "wipLimit": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 999
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "archived": {
             "type": "boolean"
@@ -32439,6 +32605,39 @@
                       "cancelledAt",
                       "version"
                     ]
+                  },
+                  "warnings": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "wip_exceeded"
+                        },
+                        "statusId": {
+                          "type": "string",
+                          "pattern": "^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                        },
+                        "count": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "statusId",
+                        "count",
+                        "limit"
+                      ],
+                      "description": "A soft warning: the write was applied. wip_exceeded means the target status now holds more top-level tasks than its WIP limit."
+                    }
                   }
                 },
                 "required": [
@@ -32877,6 +33076,39 @@
                           "cancelledAt",
                           "version"
                         ]
+                      },
+                      "warnings": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "const": "wip_exceeded"
+                            },
+                            "statusId": {
+                              "type": "string",
+                              "pattern": "^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                            },
+                            "count": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "limit": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "statusId",
+                            "count",
+                            "limit"
+                          ],
+                          "description": "A soft warning: the write was applied. wip_exceeded means the target status now holds more top-level tasks than its WIP limit."
+                        }
                       }
                     },
                     "required": [
@@ -33452,6 +33684,39 @@
                       "cancelledAt",
                       "version"
                     ]
+                  },
+                  "warnings": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "wip_exceeded"
+                        },
+                        "statusId": {
+                          "type": "string",
+                          "pattern": "^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                        },
+                        "count": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "statusId",
+                        "count",
+                        "limit"
+                      ],
+                      "description": "A soft warning: the write was applied. wip_exceeded means the target status now holds more top-level tasks than its WIP limit."
+                    }
                   }
                 },
                 "required": [
@@ -33890,6 +34155,39 @@
                           "cancelledAt",
                           "version"
                         ]
+                      },
+                      "warnings": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "const": "wip_exceeded"
+                            },
+                            "statusId": {
+                              "type": "string",
+                              "pattern": "^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                            },
+                            "count": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "limit": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "statusId",
+                            "count",
+                            "limit"
+                          ],
+                          "description": "A soft warning: the write was applied. wip_exceeded means the target status now holds more top-level tasks than its WIP limit."
+                        }
                       }
                     },
                     "required": [
@@ -36649,6 +36947,39 @@
                       "cancelledAt",
                       "version"
                     ]
+                  },
+                  "warnings": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "wip_exceeded"
+                        },
+                        "statusId": {
+                          "type": "string",
+                          "pattern": "^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                        },
+                        "count": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "statusId",
+                        "count",
+                        "limit"
+                      ],
+                      "description": "A soft warning: the write was applied. wip_exceeded means the target status now holds more top-level tasks than its WIP limit."
+                    }
                   }
                 },
                 "required": [
@@ -37087,6 +37418,39 @@
                           "cancelledAt",
                           "version"
                         ]
+                      },
+                      "warnings": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "const": "wip_exceeded"
+                            },
+                            "statusId": {
+                              "type": "string",
+                              "pattern": "^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                            },
+                            "count": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "limit": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "statusId",
+                            "count",
+                            "limit"
+                          ],
+                          "description": "A soft warning: the write was applied. wip_exceeded means the target status now holds more top-level tasks than its WIP limit."
+                        }
                       }
                     },
                     "required": [
@@ -47642,6 +48006,39 @@
                       "cancelledAt",
                       "version"
                     ]
+                  },
+                  "warnings": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "wip_exceeded"
+                        },
+                        "statusId": {
+                          "type": "string",
+                          "pattern": "^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                        },
+                        "count": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "statusId",
+                        "count",
+                        "limit"
+                      ],
+                      "description": "A soft warning: the write was applied. wip_exceeded means the target status now holds more top-level tasks than its WIP limit."
+                    }
                   }
                 },
                 "required": [
@@ -48080,6 +48477,39 @@
                           "cancelledAt",
                           "version"
                         ]
+                      },
+                      "warnings": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "const": "wip_exceeded"
+                            },
+                            "statusId": {
+                              "type": "string",
+                              "pattern": "^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                            },
+                            "count": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "limit": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "statusId",
+                            "count",
+                            "limit"
+                          ],
+                          "description": "A soft warning: the write was applied. wip_exceeded means the target status now holds more top-level tasks than its WIP limit."
+                        }
                       }
                     },
                     "required": [

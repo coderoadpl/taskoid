@@ -566,7 +566,10 @@ const preview = (data: { changes: unknown[]; warnings: string[] }): string =>
   [`dry run: ${String(data.changes.length)} change(s) planned, nothing applied`, ...data.warnings.map((warning) => `warning: ${warning}`)].join('\n');
 const projectLine = (p: { key: string; name: string; id: string; archivedAt: string | null }): string =>
   `${p.key}\t${p.name}\t(${p.id})${p.archivedAt === null ? '' : '\tarchived'}`;
-const statusLine = (s: { name: string; category: string; id: string }): string => `${s.name}\t${s.category}\t(${s.id})`;
+const statusLine = (s: { name: string; category: string; id: string; wipLimit?: number | null }): string => `${s.name}\t${s.category}${s.wipLimit == null ? '' : `\twip ${s.wipLimit}`}\t(${s.id})`;
+const wipLimitOption = (value: unknown) => value === undefined ? {} : { wipLimit: value === 'null' ? null : Number(value) };
+const taskWritten = (verb: string) => (data: { task: { ref: string }; warnings?: { code: string; count: number; limit: number }[] | undefined }) =>
+  [`${verb}: ${data.task.ref}`, ...(data.warnings ?? []).map((warning) => `warning: ${warning.code} (${warning.count} > ${warning.limit})`)].join('\n');
 const sectionLine = (s: { name: string; id: string }): string => `${s.name}\t(${s.id})`;
 const labelLine = (l: { name: string; id: string }): string => `${l.name}\t(${l.id})`;
 const pageLines = <T>(data: { items: T[]; nextCursor: string | null }, empty: string, line: (item: T) => string, more: string): string => [
@@ -739,23 +742,23 @@ withProjectScope(statusSet.command('get <id>').alias('show').description('Show o
   emit(result, ctx.output, statusLine);
 });
 withProjectScope(statusSet.command('create').alias('add').description('Add a status to a project'))
-  .option('--name <value>').option('--category <value>').option('--color <value>').option('--is-default')
+  .option('--name <value>').option('--category <value>').option('--color <value>').option('--is-default').option('--wip-limit <n|null>')
   .action(async (options: unknown) => {
     const ctx = cliCtx();
     const raw = optionsRecord(options);
-    const fields = withoutProjectScope(raw);
+    const { wipLimit, ...fields } = withoutProjectScope(raw);
     const scoped = await scopedProjectId(ctx, raw);
     if (scoped === undefined) return;
-    const input = parseArgs(statusCreateInputSchema, { ...fields, projectId: scoped }, ctx.output);
+    const input = parseArgs(statusCreateInputSchema, { ...fields, ...wipLimitOption(wipLimit), projectId: scoped }, ctx.output);
     if (input) emit(await ctx.api.statusCreate(input, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `created: ${statusLine(data)}`);
   });
 withProjectScope(statusSet.command('update <id>').description('Rename, recolor, reorder, archive or make a status the default'))
-  .option('--name <value>').option('--color <value>').option('--before <value>').option('--after <value>').option('--is-default').option('--archived').option('--no-archived')
+  .option('--name <value>').option('--color <value>').option('--before <value>').option('--after <value>').option('--is-default').option('--archived').option('--no-archived').option('--wip-limit <n|null>')
   .action(async (id: string, options: unknown) => {
     const ctx = cliCtx();
     const raw = optionsRecord(options);
-    const { before, after, ...changes } = withoutProjectScope(raw);
-    const input = parseArgs(statusUpdateInputSchema, { ...changes, ...(before === undefined && after === undefined ? {} : { position: { before, after } }) }, ctx.output);
+    const { before, after, wipLimit, ...changes } = withoutProjectScope(raw);
+    const input = parseArgs(statusUpdateInputSchema, { ...changes, ...wipLimitOption(wipLimit), ...(before === undefined && after === undefined ? {} : { position: { before, after } }) }, ctx.output);
     if (input && await inProjectScope(ctx, raw, id, ctx.api.statusGet)) emit(await ctx.api.statusUpdate(id, input, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `updated: ${statusLine(data)}`);
   });
 withProjectScope(statusSet.command('delete <id>').description('Delete a status, moving its tasks to a replacement')).option('--replacement-status-id <value>')
@@ -959,7 +962,7 @@ for (const verb of ['update', 'move'] as const) {
       try {
         const input = taskCliUpdate({ ...raw, epic: epic.value }, scoped.value);
         const ifMatch = ifMatchSchema.optional().parse(raw['ifMatch']);
-        emit(await ctx.api.updateTask(id, input, ifMatch, undefined, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : 'updated: ' + data.task.ref);
+        emit(await ctx.api.updateTask(id, input, ifMatch, undefined, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : taskWritten('updated')(data));
       } catch (error) { emit(err(validation(error instanceof Error ? error.message : 'Invalid task options')), ctx.output, () => ''); }
     });
 }
@@ -971,7 +974,7 @@ for (const [verb, method] of [['complete', 'completeTask'], ['cancel', 'cancelTa
       if (!input) return;
       const condition = ifMatchSchema.optional().safeParse(raw['ifMatch']);
       if (!condition.success) { emit(err(validation('Invalid If-Match validator')), ctx.output, () => ''); return; }
-      emit(await ctx.api[method](id, input, condition.data, undefined, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : verb + ': ' + data.task.ref);
+      emit(await ctx.api[method](id, input, condition.data, undefined, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : taskWritten(verb)(data));
     });
 }
 

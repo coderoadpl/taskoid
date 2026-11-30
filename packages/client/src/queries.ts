@@ -133,6 +133,12 @@ export const tasksScopes = {
   relations: () => ['tasks', 'relations'] as const,
   relationList: (id: string) => ['tasks', 'relations', id] as const,
   epic: (epicId: string) => ['tasks', 'list', 'epic', epicId] as const,
+  board: (projectId: string | undefined) => ['tasks', 'list', 'board', projectId ?? null] as const,
+};
+
+export const statusesScopes = {
+  all: () => ['statuses'] as const,
+  project: (projectId: string) => ['statuses', projectId] as const,
 };
 
 export const sectionsScopes = {
@@ -278,6 +284,34 @@ export const tasksByDayQuery = (api: ApiClient, filter: TaskDayFilter) =>
       ...Object.fromEntries(Object.entries(filter).filter((entry): entry is [string, string] => entry[1] !== undefined)),
     }, signal)),
   });
+
+/** Every task a board shows, all pages: the board groups, ranks and counts them client-side. */
+export const boardTasksQuery = (api: ApiClient, projectId: string | undefined) =>
+  defineQuery({
+    queryKey: tasksScopes.board(projectId),
+    call: ({ signal }) => collectPages((cursor) => api.listTasks({ limit: PAGE_LIMIT_MAX, ...(cursor === undefined ? {} : { cursor }), ...(projectId === undefined ? {} : { projectId }) }, signal)),
+  });
+
+export const labelsScopes = {
+  all: () => ['labels'] as const,
+};
+
+export const labelsQuery = (api: ApiClient) =>
+  defineQuery({
+    queryKey: labelsScopes.all(),
+    call: ({ signal }) => collectPages((cursor) => api.listLabels({ limit: PAGE_LIMIT_MAX, ...(cursor === undefined ? {} : { cursor }) }, signal)),
+  });
+
+/** Archived statuses too: a task can still sit in one, and the board shows that column read-only. */
+export const projectStatusesQuery = (api: ApiClient, projectId: string) =>
+  defineQuery({
+    queryKey: statusesScopes.project(projectId),
+    call: ({ signal }) => collectPages((cursor) => api.statuses({ projectId, includeArchived: 'true', limit: PAGE_LIMIT_MAX, ...(cursor === undefined ? {} : { cursor }) }, signal)),
+  });
+
+export const projectsStatusesQueries = (api: ApiClient, projectIds: readonly string[]) => ({
+  queries: projectIds.map((projectId) => projectStatusesQuery(api, projectId)),
+});
 
 export const sectionsQuery = (api: ApiClient, projectId: string) =>
   defineQuery({

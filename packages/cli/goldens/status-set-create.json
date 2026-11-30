@@ -21,6 +21,7 @@
       "color": "gray",
       "rank": "V6V",
       "isDefault": false,
+      "wipLimit": null,
       "archivedAt": null,
       "version": 1
     }

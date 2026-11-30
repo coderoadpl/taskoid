@@ -624,6 +624,41 @@ it('moving a parent and its subtree atomically reassigns refs and target statuse
   expect(events.rows).toEqual([parent.id, child.id].sort().map((entity_id) => ({ entity_id, n: 1 })));
 });
 
+it('a status move counts live top-level tasks of the limited statuses in the task project without loading the task tree', async () => {
+  const project = envelopeSchema(projectWireSchema).parse(await (await request('/api/v1/projects', 'POST', { key: 'WIP', name: 'Wip' })).json());
+  if (!project.ok) throw new Error('Missing project');
+  const listed = envelopeSchema(pageSchema(statusWireSchema)).parse(await (await request('/api/v1/statuses?projectId=' + project.data.id)).json());
+  if (!listed.ok) throw new Error('Missing statuses');
+  const review = listed.data.items.find((s) => s.name === 'Review');
+  if (!review) throw new Error('Missing Review');
+  expect((await request('/api/v1/statuses/' + review.id, 'PATCH', { wipLimit: 2 })).status).toBe(200);
+  const first = await task({ title: 'First', projectId: project.data.id, statusId: review.id });
+  await task({ title: 'Second', projectId: project.data.id, statusId: review.id });
+  await task({ title: 'Nested', projectId: project.data.id, statusId: review.id, parentId: first.id });
+  await task({ title: 'Elsewhere' });
+  const moving = await task({ title: 'Moving', projectId: project.data.id });
+  const snapshot = await deps.catalog.snapshot(tenantId, { taskWrite: { idOrRef: moving.id, externalRefs: [], tree: false }, wipCounts: { idOrRef: moving.id, projectId: null } });
+  expect(snapshot.wipCounts).toEqual({ [decodePublicId('sts', review.id) ?? '']: 2 });
+  expect(snapshot.taskTree).toEqual([]);
+  const moved = z.object({ data: z.object({ warnings: z.array(z.unknown()) }) }).parse(await (await request('/api/v1/tasks/' + moving.id, 'PATCH', { statusId: review.id })).json());
+  expect(moved.data.warnings).toEqual([{ code: 'wip_exceeded', statusId: review.id, count: 3, limit: 2 }]);
+});
+
+it('a project move without a statusId warns over the WIP limit of the destination status the server picks', async () => {
+  const project = envelopeSchema(projectWireSchema).parse(await (await request('/api/v1/projects', 'POST', { key: 'WIPTO', name: 'Wip target' })).json());
+  if (!project.ok) throw new Error('Missing project');
+  const listed = envelopeSchema(pageSchema(statusWireSchema)).parse(await (await request('/api/v1/statuses?projectId=' + project.data.id)).json());
+  if (!listed.ok) throw new Error('Missing statuses');
+  const landing = listed.data.items.find((s) => s.isDefault);
+  if (!landing) throw new Error('Missing default status');
+  expect((await request('/api/v1/statuses/' + landing.id, 'PATCH', { wipLimit: 2 })).status).toBe(200);
+  await task({ title: 'There 1', projectId: project.data.id });
+  await task({ title: 'There 2', projectId: project.data.id });
+  const moving = await task({ title: 'Arriving' });
+  const moved = z.object({ data: z.object({ warnings: z.array(z.unknown()) }) }).parse(await (await request('/api/v1/tasks/' + moving.id, 'PATCH', { projectId: project.data.id })).json());
+  expect(moved.data.warnings).toEqual([{ code: 'wip_exceeded', statusId: landing.id, count: 3, limit: 2 }]);
+});
+
 it('database tree constraints reject cycles cross-project parents and excess depth', async () => {
   const parent = await task({ title: 'Root' }); let child = parent;
   for (let i = 1; i <= 4; i++) child = await task({ title: `Depth ${i}`, parentId: child.id });

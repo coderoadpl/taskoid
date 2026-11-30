@@ -45,6 +45,10 @@ import {
   todosQuery,
   tasksQuery,
   tasksByDayQuery,
+  boardTasksQuery,
+  projectStatusesQuery,
+  projectsStatusesQueries,
+  labelsQuery,
   sectionsQuery,
   quickAddPreviewMutation,
   quickAddCreateMutation,
@@ -109,6 +113,10 @@ export const actions = {
   todos: todosQuery(apiClient),
   tasks: (cursor?: string, filter?: TasksPageFilter) => tasksQuery(apiClient, cursor, filter),
   tasksByDay: (filter: TaskDayFilter) => tasksByDayQuery(apiClient, filter),
+  boardTasks: (projectId: string | undefined) => boardTasksQuery(apiClient, projectId),
+  projectStatuses: (projectId: string) => projectStatusesQuery(apiClient, projectId),
+  statusesOfProjects: (projectIds: readonly string[]) => projectsStatusesQueries(apiClient, projectIds),
+  labels: labelsQuery(apiClient),
   sections: (projectId: string) => sectionsQuery(apiClient, projectId),
   quickAddPreview: quickAddPreviewMutation(apiClient),
   quickAddCreate: quickAddCreateMutation(apiClient),
@@ -205,4 +213,13 @@ export const teamBoardGateway = {
 export const epicsGateway = {
   restoreEpic: (input: { id: string }) =>
     apiClient.restoreEpic(input.id).then((result) => (result.ok ? { ok: true as const } : { ok: false as const, error: new ApiError(result.error) })),
+};
+
+export const taskBoardGateway = {
+  moveTask: async (input: { taskId: string; statusId: string; position: { after?: string; before?: string }; version: number }) => {
+    const result = await apiClient.updateTask(input.taskId, { statusId: input.statusId, position: input.position }, `"${input.version}"`);
+    if (!result.ok) return { ok: false as const, error: new ApiError(result.error) };
+    if ('dryRun' in result.value) return { ok: false as const, error: null };
+    return { ok: true as const, version: result.value.task.version, wipExceeded: (result.value.warnings ?? []).some((warning) => warning.code === 'wip_exceeded') };
+  },
 };
