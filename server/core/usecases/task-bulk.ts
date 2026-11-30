@@ -17,7 +17,7 @@ const AGENT_BULK_LIMIT = 25;
 type BulkOp = z.output<typeof taskBulkOpSchema>;
 type OpOutcome = { clientItemId: string; op: TaskBulkOpName } & ({ ok: true; taskId: string } | { ok: false; error: AppError });
 
-const treeEntry = (task: Task) => ({ id: task.id, parentId: task.parentId, projectId: task.projectId, tenantId: task.tenantId, rank: task.rank, statusId: task.statusId, statusCategory: task.statusCategory, deletedAt: task.deletedAt, ref: task.ref, epicId: task.epicId });
+const treeEntry = (task: Task) => ({ id: task.id, parentId: task.parentId, projectId: task.projectId, tenantId: task.tenantId, rank: task.rank, statusCategory: task.statusCategory, deletedAt: task.deletedAt, ref: task.ref, epicId: task.epicId });
 
 export const advanceSnapshot = (snapshot: CatalogSnapshot, rows: readonly CatalogRow[]): CatalogSnapshot => {
   const tasks = new Map(snapshot.tasks.map((task) => [task.id, task]));

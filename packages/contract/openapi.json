@@ -34763,39 +34763,6 @@
                       "cancelledAt",
                       "version"
                     ]
-                  },
-                  "warnings": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "const": "wip_exceeded"
-                        },
-                        "statusId": {
-                          "type": "string",
-                          "pattern": "^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
-                        },
-                        "count": {
-                          "type": "integer",
-                          "exclusiveMinimum": 0,
-                          "maximum": 9007199254740991
-                        },
-                        "limit": {
-                          "type": "integer",
-                          "exclusiveMinimum": 0,
-                          "maximum": 9007199254740991
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "statusId",
-                        "count",
-                        "limit"
-                      ],
-                      "description": "A soft warning: the write was applied. wip_exceeded means the target status now holds more top-level tasks than its WIP limit."
-                    }
                   }
                 },
                 "required": [
@@ -35234,39 +35201,6 @@
                           "cancelledAt",
                           "version"
                         ]
-                      },
-                      "warnings": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "code": {
-                              "type": "string",
-                              "const": "wip_exceeded"
-                            },
-                            "statusId": {
-                              "type": "string",
-                              "pattern": "^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
-                            },
-                            "count": {
-                              "type": "integer",
-                              "exclusiveMinimum": 0,
-                              "maximum": 9007199254740991
-                            },
-                            "limit": {
-                              "type": "integer",
-                              "exclusiveMinimum": 0,
-                              "maximum": 9007199254740991
-                            }
-                          },
-                          "required": [
-                            "code",
-                            "statusId",
-                            "count",
-                            "limit"
-                          ],
-                          "description": "A soft warning: the write was applied. wip_exceeded means the target status now holds more top-level tasks than its WIP limit."
-                        }
                       }
                     },
                     "required": [
@@ -38092,39 +38026,6 @@
                       "cancelledAt",
                       "version"
                     ]
-                  },
-                  "warnings": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "const": "wip_exceeded"
-                        },
-                        "statusId": {
-                          "type": "string",
-                          "pattern": "^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
-                        },
-                        "count": {
-                          "type": "integer",
-                          "exclusiveMinimum": 0,
-                          "maximum": 9007199254740991
-                        },
-                        "limit": {
-                          "type": "integer",
-                          "exclusiveMinimum": 0,
-                          "maximum": 9007199254740991
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "statusId",
-                        "count",
-                        "limit"
-                      ],
-                      "description": "A soft warning: the write was applied. wip_exceeded means the target status now holds more top-level tasks than its WIP limit."
-                    }
                   }
                 },
                 "required": [
@@ -38563,39 +38464,6 @@
                           "cancelledAt",
                           "version"
                         ]
-                      },
-                      "warnings": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "code": {
-                              "type": "string",
-                              "const": "wip_exceeded"
-                            },
-                            "statusId": {
-                              "type": "string",
-                              "pattern": "^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
-                            },
-                            "count": {
-                              "type": "integer",
-                              "exclusiveMinimum": 0,
-                              "maximum": 9007199254740991
-                            },
-                            "limit": {
-                              "type": "integer",
-                              "exclusiveMinimum": 0,
-                              "maximum": 9007199254740991
-                            }
-                          },
-                          "required": [
-                            "code",
-                            "statusId",
-                            "count",
-                            "limit"
-                          ],
-                          "description": "A soft warning: the write was applied. wip_exceeded means the target status now holds more top-level tasks than its WIP limit."
-                        }
                       }
                     },
                     "required": [
@@ -41902,39 +41770,6 @@
                       "cancelledAt",
                       "version"
                     ]
-                  },
-                  "warnings": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "const": "wip_exceeded"
-                        },
-                        "statusId": {
-                          "type": "string",
-                          "pattern": "^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
-                        },
-                        "count": {
-                          "type": "integer",
-                          "exclusiveMinimum": 0,
-                          "maximum": 9007199254740991
-                        },
-                        "limit": {
-                          "type": "integer",
-                          "exclusiveMinimum": 0,
-                          "maximum": 9007199254740991
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "statusId",
-                        "count",
-                        "limit"
-                      ],
-                      "description": "A soft warning: the write was applied. wip_exceeded means the target status now holds more top-level tasks than its WIP limit."
-                    }
                   }
                 },
                 "required": [
@@ -42373,39 +42208,6 @@
                           "cancelledAt",
                           "version"
                         ]
-                      },
-                      "warnings": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "code": {
-                              "type": "string",
-                              "const": "wip_exceeded"
-                            },
-                            "statusId": {
-                              "type": "string",
-                              "pattern": "^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
-                            },
-                            "count": {
-                              "type": "integer",
-                              "exclusiveMinimum": 0,
-                              "maximum": 9007199254740991
-                            },
-                            "limit": {
-                              "type": "integer",
-                              "exclusiveMinimum": 0,
-                              "maximum": 9007199254740991
-                            }
-                          },
-                          "required": [
-                            "code",
-                            "statusId",
-                            "count",
-                            "limit"
-                          ],
-                          "description": "A soft warning: the write was applied. wip_exceeded means the target status now holds more top-level tasks than its WIP limit."
-                        }
                       }
                     },
                     "required": [

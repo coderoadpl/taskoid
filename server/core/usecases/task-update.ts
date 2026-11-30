@@ -106,14 +106,15 @@ export const liveActor = (ctx: Ctx, tenantId: string): Result<NonNullable<Ctx['i
 export interface TaskPlan { rows: CatalogRow[]; before: CatalogRow[]; task: Task; action: string; jobs: JobRequest[] }
 const taskSelection = (operation: Operation, idOrRef: string, patch: TaskUpdateInput) => ({ taskWrite: { idOrRef, externalRefs: patch.externalRefs ?? [],
   descendants: operation !== 'update' || patch.statusId !== undefined || patch.projectId !== undefined || patch.epicId !== undefined || patch.parentId !== undefined,
-  tree: operation !== 'update' || patch.statusId !== undefined || patch.projectId !== undefined || patch.parentId !== undefined || patch.position !== undefined } });
+  tree: patch.projectId !== undefined || patch.parentId !== undefined || patch.position !== undefined },
+  ...(operation !== 'update' || patch.statusId !== undefined ? { wipCounts: { idOrRef, projectId: patch.projectId === undefined ? null : decodePublicId('prj', patch.projectId) } } : {}) });
 
 const wipWarnings = (snapshot: CatalogSnapshot, previousStatusId: string | undefined, task: Task): z.infer<typeof taskWarningSchema>[] => {
   if (task.parentId !== null || task.statusId === previousStatusId) return [];
   const status = snapshot.statuses.find((s) => s.id === task.statusId);
   const statusId = status === undefined ? null : encodePublicId('sts', status.id);
   if (status === undefined || status.wipLimit === null || statusId === null) return [];
-  const count = 1 + snapshot.taskTree.filter((t) => t.statusId === task.statusId && t.parentId === null && t.deletedAt === null && t.id !== task.id).length;
+  const count = 1 + (snapshot.wipCounts[task.statusId] ?? 0);
   return count > status.wipLimit ? [{ code: 'wip_exceeded', statusId, count, limit: status.wipLimit }] : [];
 };
 

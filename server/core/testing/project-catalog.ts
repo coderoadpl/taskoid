@@ -18,6 +18,8 @@ export const catalogFixture = () => {
     if (link === 'keep' && before.deletedAt !== null && next.deletedAt === null && before.parentId === next.parentId) return before.epicLinkSeq;
     return before.epicId !== next.epicId || before.parentId !== next.parentId ? String(at) : before.epicLinkSeq;
   };
+  const wipCounts = (tenantId: string) => Object.fromEntries(state.statuses.filter((s) => s.tenantId === tenantId && s.deletedAt === null && s.wipLimit !== null)
+    .map((s) => [s.id, state.tasks.filter((t) => t.statusId === s.id && t.parentId === null && t.deletedAt === null).length]));
   const liveProjects = (tenantId: string) => state.projects.filter((p) => p.tenantId === tenantId && p.deletedAt === null);
   const children = (tenantId: string, kind: 'status' | 'section') => (kind === 'status' ? state.statuses.map((value) => ({ kind, value })) : state.sections.map((value) => ({ kind, value })))
     .filter((row) => row.value.tenantId === tenantId && row.value.deletedAt === null && liveProjects(tenantId).some((p) => p.id === row.value.projectId));
@@ -53,7 +55,7 @@ export const catalogFixture = () => {
       .filter(({ value }) => value.projectId === projectId && (page.includeArchived || value.archivedAt === null))
       .filter(({ value }) => page.after === null || value.rank > page.after.rank || (value.rank === page.after.rank && value.id > page.after.id))
       .sort((a, b) => a.value.rank < b.value.rank ? -1 : a.value.rank > b.value.rank ? 1 : a.value.id < b.value.id ? -1 : 1).slice(0, page.limit + 1),
-    snapshot: async (tenantId) => structuredClone({ ...state, relationEndpoints: state.tasks.filter((task) => task.tenantId === tenantId), epicStates: state.epics.filter((e) => e.tenantId === tenantId && e.deletedAt === null).map((e) => ({ id: e.id, state: e.state, deletedAt: e.deletedAt })), taskTree: state.tasks.filter((t) => t.tenantId === tenantId && t.deletedAt === null), externalRefOwners: state.tasks.flatMap((t) => t.externalRefs.map((r) => ({ ...r, taskId: t.id }))), cascadeTasks: state.tasks.map((task) => taskCascadeSchema.parse(task)), projects: state.projects.filter((p) => p.tenantId === tenantId), statuses: state.statuses.filter((p) => p.tenantId === tenantId), sections: state.sections.filter((p) => p.tenantId === tenantId) }),
+    snapshot: async (tenantId) => structuredClone({ ...state, relationEndpoints: state.tasks.filter((task) => task.tenantId === tenantId), epicStates: state.epics.filter((e) => e.tenantId === tenantId && e.deletedAt === null).map((e) => ({ id: e.id, state: e.state, deletedAt: e.deletedAt })), taskTree: state.tasks.filter((t) => t.tenantId === tenantId && t.deletedAt === null), wipCounts: wipCounts(tenantId), externalRefOwners: state.tasks.flatMap((t) => t.externalRefs.map((r) => ({ ...r, taskId: t.id }))), cascadeTasks: state.tasks.map((task) => taskCascadeSchema.parse(task)), projects: state.projects.filter((p) => p.tenantId === tenantId), statuses: state.statuses.filter((p) => p.tenantId === tenantId), sections: state.sections.filter((p) => p.tenantId === tenantId) }),
     replay: async (tenantId, request) => receipt(tenantId, request),
     statusReferences: async (tenantId, statusId) => state.tasks.filter((t) => t.tenantId === tenantId && t.statusId === statusId && t.deletedAt === null).length,
     apply: async (plan, revision) => {

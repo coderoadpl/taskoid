@@ -85,6 +85,7 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
     const create = selection.taskCreate;
     const write = selection.taskWrite;
     const bulk = selection.taskBulk;
+    const wip = selection.wipCounts;
     const tree = (write && write.tree !== false) || selection.taskTree || !!selection.taskStatusId || !!bulk;
     // OFFSET 0 keeps stale tenant statistics from turning each subtree lookup into a workspace scan.
     const taskWriteCascade = write && write.descendants !== false ? sql`(WITH RECURSIVE subtree AS (
@@ -125,7 +126,11 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
       : create?.externalRefs.length ? sql`id IN (SELECT e.task_id FROM task_external_refs e JOIN jsonb_to_recordset(${JSON.stringify(create.externalRefs)}::jsonb) AS r(source text, id text) ON e.source = r.source AND e.external_id = r.id WHERE e.tenant_id = ${tenantId})` : sql`false`;
     const result = await db.execute(sql`SELECT catalog_version AS revision, public_id AS "workspaceId",
       ${relationSelection(tenantId, selection.relationWrite)},
-      COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id,'parentId',parent_id,'projectId',project_id,'tenantId',tenant_id,'rank',rank,'statusId',status_id,'statusCategory',status_category,'deletedAt',deleted_at,'ref',ref,'epicId',epic_id)) FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND ${tree ? sql`true` : sql`false`}), '[]'::jsonb) AS "taskTree",
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id,'parentId',parent_id,'projectId',project_id,'tenantId',tenant_id,'rank',rank,'statusCategory',status_category,'deletedAt',deleted_at,'ref',ref,'epicId',epic_id)) FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND ${tree ? sql`true` : sql`false`}), '[]'::jsonb) AS "taskTree",
+      ${wip ? sql`COALESCE((SELECT jsonb_object_agg(status_id, n) FROM (SELECT t.status_id, count(*)::integer AS n FROM statuses s JOIN tasks t ON t.tenant_id = s.tenant_id AND t.project_id = s.project_id AND t.status_id = s.id
+        WHERE s.tenant_id = ${tenantId} AND s.deleted_at IS NULL AND s.wip_limit IS NOT NULL AND t.deleted_at IS NULL AND t.parent_id IS NULL
+          AND s.project_id IN (SELECT project_id FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND (id = ${decodePublicId('tsk', wip.idOrRef)}::uuid OR ref = ${wip.idOrRef.toUpperCase()}) UNION ALL SELECT ${wip.projectId}::uuid)
+        GROUP BY t.status_id) counts), '{}'::jsonb)` : sql`'{}'::jsonb`} AS "wipCounts",
       COALESCE((SELECT jsonb_agg(jsonb_build_object('taskId',e.task_id,'source',e.source,'id',e.external_id)) FROM task_external_refs e JOIN jsonb_to_recordset(${JSON.stringify(write?.externalRefs ?? bulk?.externalRefs ?? create?.externalRefs ?? [])}::jsonb) r(source text,id text) ON e.source=r.source AND e.external_id=r.id WHERE e.tenant_id=${tenantId}), '[]'::jsonb) AS "externalRefOwners",
       COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'state', state, 'deletedAt', deleted_at)) FROM epics WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND ${epicStates ? sql`true` : sql`false`}), '[]'::jsonb) AS "epicStates",
       COALESCE((SELECT jsonb_agg(${epicRecord}) FROM epics WHERE tenant_id=${tenantId} AND (deleted_at IS NULL OR id IN (SELECT id FROM (${epicTarget}) target)) AND ${epic ? sql`true` : sql`false`}), '[]'::jsonb) AS epics,
