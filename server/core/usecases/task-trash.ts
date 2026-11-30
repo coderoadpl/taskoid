@@ -5,7 +5,7 @@ import type { Ctx } from '../context.js';
 import { trashPurgeJob } from '../jobs.js';
 import { isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
 import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
-import { checkTaskVersion, chooseStatus, liveActor, matchesTask, taskKey, taskOutput, type TaskPlan } from './task-update.js';
+import { checkTaskVersion, chooseStatus, liveActor, matchesTask, recordingEvent, taskKey, type TaskPlan } from './task-update.js';
 import { rootOf, taskDescendants, validateTaskTree } from './task-tree.js';
 
 export const planTaskDelete = (ctx: Ctx, idOrRef: string, snapshot: CatalogSnapshot, at: string, ifMatch: string | undefined, deletionId: string): Result<TaskPlan, AppError> => {
@@ -103,7 +103,7 @@ export const trashTask = async (ctx: Ctx, operation: TrashOperation, idOrRef: st
     const planned = operation === 'delete' ? planTaskDelete(ctx, idOrRef, snapshot, at, request.ifMatch, deps.ids.nextId()) : planTaskRestore(ctx, idOrRef, snapshot, at, request.ifMatch);
     if (!planned.ok) return planned;
     const plan = { ...planCatalog(scope.value, planned.value.rows, planned.value.before, planned.value.action, deps), jobs: planned.value.jobs };
-    const result = await executePlan(plan, request, taskOutput, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
+    const result = await executePlan(plan, request, recordingEvent(plan, request), serialize, (write) => deps.catalog.apply(write, snapshot.revision));
     if (!isCatalogRetry(result)) return result;
   }
   return err(appError('conflict', 'Workspace is changing; retry the request'));

@@ -158,7 +158,7 @@ export const planTaskChange = (ctx: Ctx, operation: Operation, idOrRef: string, 
     const updated = { ...child, ...timestamps.value, projectId: next.value.projectId, statusId: status.id, statusCategory: status.category,
       sectionId: moving ? null : child.sectionId, rank, ref: moving ? next.value.ref.split('-')[0] + '-' + nextRef++ : child.ref,
       updatedAt: at, updatedByActorId: actor.value.id, version: child.version + 1 };
-    rows.push({ kind: 'task-cascade', value: updated, advanceRefCounter: moving }); before.push({ kind: 'task-cascade', value: child });
+    rows.push({ kind: 'task-cascade', value: updated, advanceRefCounter: moving, ...(moving ? { causedBy: { kind: 'task' as const, id: current.id } } : {}) }); before.push({ kind: 'task-cascade', value: child });
   }
   if (next.value.epicId !== current.epicId || next.value.parentId !== current.parentId) inheritEpic(rows, before, descendants, next.value, at, actor.value.id);
   const treeRows = new Map(snapshot.taskTree.map((t) => [t.id, t]));
@@ -172,6 +172,11 @@ export const planTaskChange = (ctx: Ctx, operation: Operation, idOrRef: string, 
 export const taskOutput = (row: CatalogRow) => {
   if (row.kind !== 'task') throw new Error('Expected task plan');
   return { task: taskToWire(row.value) };
+};
+
+export const recordingEvent = (plan: { audit: readonly { id: string }[] }, request: WriteRequest) => {
+  const auditEventId = encodePublicId('aud', plan.audit[0]?.id);
+  return (row: CatalogRow) => ({ ...taskOutput(row), ...(request.dryRun || auditEventId === null ? {} : { auditEventId }) });
 };
 
 export const writeTask = async (ctx: Ctx, operation: Operation, idOrRef: string, input: unknown, deps: CatalogDeps, request: WriteRequest,
@@ -195,8 +200,8 @@ export const writeTask = async (ctx: Ctx, operation: Operation, idOrRef: string,
     if (!planned.ok) return planned;
     const plan = planCatalog(scope.value, planned.value.rows, planned.value.before, planned.value.action, deps);
     const warnings = wipWarnings(snapshot, snapshot.tasks.find((t) => t.id === planned.value.task.id)?.statusId, planned.value.task);
-    const auditEventId = encodePublicId('aud', plan.audit[0]?.id);
-    const output = (row: CatalogRow) => ({ ...taskOutput(row), ...(warnings.length === 0 ? {} : { warnings }), ...(request.dryRun || auditEventId === null ? {} : { auditEventId }) });
+    const recorded = recordingEvent(plan, request);
+    const output = (row: CatalogRow) => ({ ...recorded(row), ...(warnings.length === 0 ? {} : { warnings }) });
     const result = await executePlan(plan, request, output, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
     if (!isCatalogRetry(result)) return result;
   }

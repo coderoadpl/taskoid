@@ -266,6 +266,25 @@ describe('US-018 audit revert', () => {
     expect(revertEvent.changes).toEqual(expect.arrayContaining([{ field: 'title', before: 'Changed', after: 'Original' }]));
   });
 
+  it('reverting a move restores the refs of the moved subtree, and reverting a delete restores the trashed subtree', async () => {
+    const away = await data(await request(API_ROUTES.projectCreate.path, 'POST', { key: 'AWB', name: 'Away' }), projectWireSchema);
+    const parent = await task({ title: 'Parent' });
+    const child = await task({ title: 'Child', parentId: parent.id });
+    const moved = await request(at(API_ROUTES.taskUpdate, parent.id), 'PATCH', { projectId: away.id });
+    const move = z.object({ data: z.object({ auditEventId: z.string() }) }).parse(await moved.json()).data.auditEventId;
+    expect(await lastEvent(child.id)).toMatchObject({ causeEventId: move });
+    expect((await revert(move)).status).toBe(200);
+    const readBack = async (id: string) => (await data(await request(at(API_ROUTES.taskGet, id)), taskCreateOutputSchema)).task;
+    expect([await readBack(parent.id), await readBack(child.id)]).toEqual([
+      expect.objectContaining({ ref: parent.ref, projectId: parent.projectId }), expect.objectContaining({ ref: child.ref, rank: child.rank, projectId: child.projectId }),
+    ]);
+
+    const deleted = await request(at(API_ROUTES.taskDelete, parent.id), 'DELETE', {});
+    const removal = z.object({ data: z.object({ auditEventId: z.string() }) }).parse(await deleted.json()).data.auditEventId;
+    expect((await revert(removal)).status).toBe(200);
+    expect(await listIds()).toEqual(expect.arrayContaining([parent.id, child.id]));
+  });
+
   it('revert of a changed entity returns conflict stale_revert', async () => {
     const created = await task({ title: 'First' });
     expect((await request(at(API_ROUTES.taskUpdate, created.id), 'PATCH', { title: 'Second' })).status).toBe(200);

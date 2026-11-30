@@ -56,7 +56,7 @@ const fromTaskPlan = (planned: Result<{ rows: CatalogRow[]; before: CatalogRow[]
   return planned.error.code === 'conflict' || planned.error.code === 'not_found' ? stale(planned.error.message) : planned;
 };
 
-interface RevertInput { ctx: Ctx; event: AuditEvent; entityId: string; snapshot: CatalogSnapshot; at: string; actorId: string; deletionId: string; human: boolean }
+interface RevertInput { ctx: Ctx; event: AuditEvent; entityId: string; snapshot: CatalogSnapshot; at: string; actorId: string; deletionId: string; human: boolean; cascade: readonly AuditEvent[] }
 const lifecycleOf = (event: AuditEvent) => {
   const field = (name: string) => event.changes.find((change) => change.field === name);
   const version = field('version');
@@ -85,7 +85,14 @@ const revertedEpic = (event: AuditEvent, snapshot: CatalogSnapshot, value: Task)
   return isClosedEpicState(epic.state) ? err(appError('conflict', 'The previous epic is closed; reopen it first', { reason: 'epic_closed' })) : ok(before);
 };
 
-const revertTaskFields = ({ event, entityId, snapshot, at, actorId }: RevertInput, base: Task, version: number): Revert => {
+const cascadedBefore = (cascade: readonly AuditEvent[], child: Task) => {
+  const event = cascade.find((e) => e.entityId === encodePublicId('tsk', child.id));
+  if (!event || lifecycleOf(event).version?.after !== child.version) return null;
+  const prior = taskSchema.safeParse(overlay('task', child, revertedFields(event)));
+  return prior.success ? prior.data : null;
+};
+
+const revertTaskFields = ({ event, entityId, snapshot, at, actorId, cascade }: RevertInput, base: Task, version: number): Revert => {
   const next = taskSchema.safeParse({ ...overlay('task', base, revertedFields(event)), updatedAt: at, updatedByActorId: actorId, version });
   if (!next.success) return stale('The task can no longer hold these values');
   const epicId = revertedEpic(event, snapshot, next.data);
@@ -112,13 +119,26 @@ const revertTaskFields = ({ event, entityId, snapshot, at, actorId }: RevertInpu
   if (lastRank === null || rank > lastRank) lastRank = rank;
   const rows: CatalogRow[] = [{ kind: 'task', value: { ...value, ref, rank } }];
   const before: CatalogRow[] = [{ kind: 'task', value: base }];
-  if (moving) for (const child of descendants) {
-    const status = chooseStatus(snapshot, project.id, child.statusCategory, true);
-    if (!status) return stale('The previous project has no status for a subtask');
-    lastRank = generateKeyBetween(lastRank, null);
-    rows.push({ kind: 'task-cascade', advanceRefCounter: true, value: { ...taskCascadeSchema.parse(child), projectId: project.id, statusId: status.id, statusCategory: status.category,
-      sectionId: null, rank: lastRank, ref: `${project.key}-${nextRef++}`, updatedAt: at, updatedByActorId: actorId, version: child.version + 1 } });
-    before.push({ kind: 'task-cascade', value: taskCascadeSchema.parse(child) });
+  if (moving) {
+    const subtree = new Set(descendants.map((child) => child.id));
+    const takenRefs = new Set([ref, ...others.filter((t) => !subtree.has(t.id)).flatMap((t) => t.ref ?? [])]);
+    const takenRanks = new Set([rank, ...ranks]);
+    for (const child of descendants) {
+      const prior = cascadedBefore(cascade, child);
+      const kept = prior?.projectId === project.id ? prior : null;
+      const status = (kept && snapshot.statuses.find((s) => s.id === kept.statusId && usable(s, true))) ?? chooseStatus(snapshot, project.id, child.statusCategory, true);
+      if (!status) return stale('The previous project has no status for a subtask');
+      const sectionId = kept !== null && kept.sectionId !== null && snapshot.sections.some((s) => s.id === kept.sectionId && usable(s, true)) ? kept.sectionId : null;
+      const keepRef = kept !== null && !takenRefs.has(kept.ref);
+      const childRef = keepRef ? kept.ref : `${project.key}-${nextRef++}`;
+      takenRefs.add(childRef);
+      const childRank: string = kept !== null && !takenRanks.has(kept.rank) ? kept.rank : generateKeyBetween(lastRank, null);
+      takenRanks.add(childRank);
+      if (lastRank === null || childRank > lastRank) lastRank = childRank;
+      rows.push({ kind: 'task-cascade', advanceRefCounter: !keepRef, causedBy: { kind: 'task', id: entityId }, value: { ...taskCascadeSchema.parse(child), projectId: project.id,
+        statusId: status.id, statusCategory: status.category, sectionId, rank: childRank, ref: childRef, updatedAt: at, updatedByActorId: actorId, version: child.version + 1 } });
+      before.push({ kind: 'task-cascade', value: taskCascadeSchema.parse(child) });
+    }
   }
   if (value.epicId !== base.epicId || value.parentId !== base.parentId) inheritEpic(rows, before, descendants.map((d) => taskCascadeSchema.parse(d)), value, at, actorId);
   const tree = new Map(snapshot.taskTree.map((t) => [t.id, t]));
@@ -270,8 +290,11 @@ export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, dep
   const entityId = decodePublicId(KIND_PREFIX[kind.data], event.entityId);
   if (!entityId) return err(validation('The audit event names no revertible entity'));
   if (event.causeEventId) return unsupported('This change belongs to another write; revert the event that owns it', encodePublicId('aud', event.causeEventId));
+  const moved = kind.data === 'task' && event.changes.some((change) => change.field === 'projectId');
   for (let attempt = 0; attempt < 32; attempt++) {
     const snapshot = await deps.catalog.snapshot(scope.value, selectionFor(kind.data, entityId, event));
+    const subtree = moved ? taskDescendants(snapshot.tasks.filter((t) => t.deletedAt === null), entityId).flatMap((t) => encodePublicId('tsk', t.id) ?? []) : [];
+    const cascade = await deps.audit.caused(scope.value, event.id, subtree);
     const comment = kind.data === 'comment' ? authorizeCommentRevert(ctx, snapshot, actor.value, event) : null;
     if (comment && !comment.ok) return comment;
     const replay = await deps.catalog.replay(scope.value, request);
@@ -289,7 +312,7 @@ export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, dep
       const entity = kind.data === 'task_relation' ? 'task relation' : kind.data;
       return stale(`The ${entity} changed after this event`);
     }
-    const revert: RevertInput = { ctx, event, entityId, snapshot, at, actorId: actor.value.id, deletionId: deps.ids.nextId(), human: actor.value.kind === 'human' && request.sessionId !== null };
+    const revert: RevertInput = { ctx, event, entityId, snapshot, at, actorId: actor.value.id, deletionId: deps.ids.nextId(), human: actor.value.kind === 'human' && request.sessionId !== null, cascade };
     const epicPlan = kind.data === 'epic' ? planEpicRevert(ctx, event, entityId, snapshot, { at, nextId: () => deps.ids.nextId() }) : null;
     const planned = comment?.ok ? planCommentRevert(comment.value, event, at) : kind.data === 'task_relation' ? planTaskRelationRevert(ctx, event, entityId, snapshot, { createdByActorId: actor.value.id, createdAt: at }) : epicPlan ? fromEpicPlan(epicPlan) : kind.data === 'task' ? revertTask(revert) : kind.data === 'project' ? revertProject(revert) : kind.data === 'label' ? revertLabel(revert)
       : kind.data === 'epic' || kind.data === 'comment' ? err(validation('Unexpected audit revert')) : revertChild(kind.data, revert);
