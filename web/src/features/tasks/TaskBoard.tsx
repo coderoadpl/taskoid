@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { Alert, IconButton, InputBase, Snackbar, Button } from '@mui/material';
 import { styled } from '@mui/material/styles';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -8,7 +8,9 @@ import { actions } from '../../api.js';
 import { BoardCanvas, BoardCard, BoardColumn, BoardColumns, BoardRail, DragLayer, DropSlot, StatusDot, SubtaskProgress } from '../../components/ui/BoardCard.js';
 import { EmptyState } from '../../components/ui/EmptyState.js';
 import { LoadingLine } from '../../components/ui/LoadingLine.js';
+import { useInspectorList, useTaskInspector } from '../../components/ui/task-inspector-context.js';
 import { LabelMeta, SrOnly } from '../../components/ui/TaskMeta.js';
+import { opensFrom } from '../../components/ui/TaskRow.js';
 import { useMinuteClock } from '../../components/ui/useMinuteClock.js';
 import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
@@ -47,6 +49,7 @@ const FilterField = styled('label')(({ theme }) => ({
 }));
 
 const RECENT_POLICY_DAYS = 7;
+const CLICK_SLOP = 4;
 
 interface TaskBoardProps {
   projectId?: string | undefined;
@@ -158,6 +161,13 @@ export const TaskBoard = ({ projectId, epicId, renderEpic }: TaskBoardProps) => 
   });
 
   const lifted = drag.drag;
+  const inspector = useTaskInspector();
+  const press = useRef<{ x: number; y: number; lifted: boolean } | null>(null);
+  useEffect(() => {
+    if (lifted !== null && press.current !== null) press.current = { ...press.current, lifted: true };
+  }, [lifted]);
+  useInspectorList((columns ?? []).flatMap((column) => column.cards.map((card) => card.ref)));
+  const openCard = (task: Card, invoker: HTMLElement) => inspector?.open(task.ref, invoker);
   useEffect(() => {
     if (focus === null) return;
     const board = boardRef.current;
@@ -193,6 +203,7 @@ export const TaskBoard = ({ projectId, epicId, renderEpic }: TaskBoardProps) => 
         actions={ghost ? null : view.actions}
         {...(ghost || view.onToggle === undefined ? {} : { onToggle: view.onToggle })}
         dragging={dragging}
+        selected={!ghost && inspector?.openRef === task.ref}
         draggable={!task.saving && !ghost}
         aria-busy={task.saving}
         {...(ghost ? { 'aria-hidden': true } : {
@@ -200,8 +211,24 @@ export const TaskBoard = ({ projectId, epicId, renderEpic }: TaskBoardProps) => 
           'data-task-card': task.id,
           'aria-roledescription': t('draggableCard'),
           'aria-describedby': hintId,
-          onPointerDown: drag.onPointerDown(task.id),
-          onKeyDown: drag.onKeyDown(task.id),
+          onPointerDown: (event: PointerEvent<HTMLLIElement>) => {
+            press.current = { x: event.clientX, y: event.clientY, lifted: false };
+            drag.onPointerDown(task.id)(event);
+          },
+          onClick: (event: MouseEvent<HTMLLIElement>) => {
+            const start = press.current;
+            press.current = null;
+            if (start === null || start.lifted || Math.hypot(event.clientX - start.x, event.clientY - start.y) > CLICK_SLOP || !opensFrom(event)) return;
+            openCard(task, event.currentTarget);
+          },
+          onKeyDown: (event: KeyboardEvent<HTMLLIElement>) => {
+            if (lifted === null && event.key === 'Enter' && event.target === event.currentTarget && inspector !== null) {
+              event.preventDefault();
+              openCard(task, event.currentTarget);
+              return;
+            }
+            drag.onKeyDown(task.id)(event);
+          },
         })}
       />
     );

@@ -9,6 +9,7 @@ import { PageColumn } from '../../components/layout/PageColumn.js';
 import { EmptyState } from '../../components/ui/EmptyState.js';
 import { LoadingLine } from '../../components/ui/LoadingLine.js';
 import { Section, SectionHeader } from '../../components/ui/SectionHeader.js';
+import { useInspectorList } from '../../components/ui/task-inspector-context.js';
 import { TaskList } from '../../components/ui/TaskRow.js';
 import { useMinuteClock } from '../../components/ui/useMinuteClock.js';
 import { errorMessage } from '../../i18n/errors.js';
@@ -72,6 +73,7 @@ export const TodayPage = () => {
   const loaded = due.data !== undefined && deadline.data !== undefined;
   const groups = groupToday(mergeById(due.data?.items ?? [], deadline.data?.items ?? []), today);
   const empty = loaded && groups.overdue.length === 0 && groups.today.length === 0;
+  useInspectorList([...groups.overdue, ...groups.today].map((task) => task.ref));
   return (
     <DayPage title={t('today')} pending={due.isPending || deadline.isPending} error={due.error ?? deadline.error} rows={rows}>
       {groups.overdue.length === 0 ? null : <DaySection title={t('overdue')} tasks={groups.overdue} rows={rows} />}
@@ -94,6 +96,7 @@ export const UpcomingPage = () => {
   const rows = useTaskRows(now, renderEpicLink);
   const days = groupAgenda(agenda.data?.items ?? [], today, UPCOMING_DAYS);
   const empty = agenda.data !== undefined && agenda.data.items.length === 0;
+  useInspectorList(days.flatMap(({ tasks }) => tasks.map((task) => task.ref)));
   return (
     <DayPage title={t('upcoming')} pending={agenda.isPending} error={agenda.error} rows={rows}>
       {empty ? <EmptyState icon={CalendarRange}>{t('upcomingEmpty')}</EmptyState> : null}

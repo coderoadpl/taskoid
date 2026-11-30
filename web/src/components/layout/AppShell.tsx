@@ -55,6 +55,7 @@ interface AppShellProps {
   location: string;
   fab?: ReactNode;
   state?: PageState;
+  aside?: ReactNode;
   children?: ReactNode;
 }
 
@@ -63,7 +64,7 @@ const isLinkClick = (event: MouseEvent) => event.target instanceof Element && ev
 // The temporary drawer is open only for the location it was opened on, so a
 // navigation closes it without the layout reading the router; a link click
 // closes it too, because a link to the current location changes nothing.
-export const AppShell = ({ sidebar, topBar, location, fab, state, children }: AppShellProps) => {
+export const AppShell = ({ sidebar, topBar, location, fab, state, aside, children }: AppShellProps) => {
   const { t } = useI18n();
   const [openAt, setOpenAt] = useState<string | null>(null);
   const isDesktop = useMediaQuery(useTheme().breakpoints.up('md'), { noSsr: true });
@@ -106,6 +107,7 @@ export const AppShell = ({ sidebar, topBar, location, fab, state, children }: Ap
           )}
         </Box>
       </Box>
+      {aside}
       {fab}
     </Box>
   );

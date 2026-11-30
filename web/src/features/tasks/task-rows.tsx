@@ -9,6 +9,7 @@ import type { epicWireSchema, taskListItemSchema } from '@taskoid/contract';
 import { actions } from '../../api.js';
 import { EpicChip } from '../../components/ui/EpicChip.js';
 import { EpicMenu } from '../../components/ui/EpicMenu.js';
+import { useTaskInspector } from '../../components/ui/task-inspector-context.js';
 import { DeadlineMeta, DueMeta, TaskBlockingMeta, TaskMeta } from '../../components/ui/TaskMeta.js';
 import type { TaskState } from '../../components/ui/TaskCheckbox.js';
 import { TaskRow } from '../../components/ui/TaskRow.js';
@@ -51,17 +52,21 @@ export const taskMeta = ({ task, now, epic, renderEpic, labels = null }: Pick<Ta
   );
 };
 
-export const TaskItemRow = ({ task, actions: rowActions, onToggle, ...meta }: TaskViewProps) => (
-  <TaskRow
-    title={task.title}
-    priority={task.priority}
-    state={stateOf(task)}
-    taskRef={task.ref}
-    meta={taskMeta({ task, ...meta })}
-    actions={rowActions}
-    {...(onToggle === undefined ? {} : { onToggle })}
-  />
-);
+export const TaskItemRow = ({ task, actions: rowActions, onToggle, ...meta }: TaskViewProps) => {
+  const inspector = useTaskInspector();
+  return (
+    <TaskRow
+      title={task.title}
+      priority={task.priority}
+      state={stateOf(task)}
+      taskRef={task.ref}
+      meta={taskMeta({ task, ...meta })}
+      actions={rowActions}
+      {...(onToggle === undefined ? {} : { onToggle })}
+      {...(inspector === null ? {} : { onOpen: (invoker: HTMLElement) => inspector.open(task.ref, invoker), selected: inspector.openRef === task.ref })}
+    />
+  );
+};
 
 export const useTaskRows = (now: Date, renderEpic: (epic: EpicSummary) => ReactNode = defaultRenderEpic) => {
   const { f } = useI18n();

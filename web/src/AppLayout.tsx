@@ -1,5 +1,5 @@
 import { LocaleProvider, useI18n } from './i18n/locale.js';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Box, Button, Divider, Fab, Link, MenuItem, Stack, ThemeProvider, Typography } from '@mui/material';
 import { styled, type Theme } from '@mui/material/styles';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -30,6 +30,7 @@ import { tk } from './theme/taskoid-theme.js';
 import { EmailVerificationBanner, type Account } from './features/auth/EmailVerificationBanner.js';
 import { CreateTenantForm } from './features/settings/CreateTenantForm.js';
 import { EpicRestoreSync } from './features/epics/EpicRestoreSync.js';
+import { InspectorHost } from './features/inspector/InspectorHost.js';
 import { QuickAddHost } from './features/tasks/QuickAddHost.js';
 import { useQuickAddRequest } from './features/tasks/quick-add-context.js';
 import { groupToday, mergeById } from './lib/day-groups.js';
@@ -245,9 +246,10 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
   );
   const workspaceName = tenant?.name ?? 'taskoid';
 
-  const shell = (
+  const shell = (aside: ReactNode) => (
     <AppShell
       location={href}
+      aside={aside}
       sidebar={
         <Sidebar
           header={
@@ -300,7 +302,9 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
 
   return (
     <ThemeProvider theme={accentTheme}>
-      <QuickAddHost projectId={project} location={href}>{shell}</QuickAddHost>
+      <QuickAddHost projectId={project} location={href}>
+        <InspectorHost isOwner={tenant?.staffRole === 'owner'}>{shell}</InspectorHost>
+      </QuickAddHost>
     </ThemeProvider>
   );
 };

@@ -1,0 +1,109 @@
+import { useRef, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+
+import { ApiError } from '@taskoid/client';
+
+import { actions } from '../../api.js';
+import { emptyOverlay, followOwnWrites, shownBase, withSaved } from '../../lib/versioned-overlay.js';
+import { writeConfirmedTask } from './optimistic.js';
+import type { TaskFields, TaskRecord, TaskWire } from './types.js';
+
+type OverlayFields = TaskFields & Partial<Pick<TaskWire, 'statusCategory'>>;
+type Scope = keyof OverlayFields;
+
+export interface TaskWriteFailure {
+  readonly id: number;
+  readonly scopes: readonly Scope[];
+  readonly error: unknown;
+  readonly attempted: OverlayFields | null;
+}
+
+type Written = { task: TaskRecord } | { result: { task: TaskRecord } };
+
+const isConflict = (error: unknown) => error instanceof ApiError && error.code === 'precondition_failed';
+const outside = (scopes: readonly Scope[]) => (failure: TaskWriteFailure) => !failure.scopes.some((scope) => scopes.includes(scope));
+const keysOf = (fields: OverlayFields): Scope[] => {
+  const keys: Scope[] = [];
+  for (const key of ['title', 'description', 'statusId', 'priority', 'due', 'deadline', 'labelIds', 'epicId', 'assigneeActorId', 'estimate', 'statusCategory'] as const) {
+    if (key in fields) keys.push(key);
+  }
+  return keys;
+};
+
+export const useTaskWrites = (server: TaskWire) => {
+  const queryClient = useQueryClient();
+  const ownWrites = useRef(new Map<number, number>());
+  const editBases = useRef(new Map<Scope, number>());
+  const tail = useRef<Promise<unknown>>(Promise.resolve());
+  const queued = useRef(0);
+  const failureIds = useRef(0);
+  const [overlay, setOverlay] = useState(emptyOverlay<OverlayFields>);
+  const [failures, setFailures] = useState<readonly TaskWriteFailure[]>([]);
+
+  const refresh = () =>
+    Promise.all([...actions.taskWriteInvalidates(), actions.auditInvalidates()].map((filter) => queryClient.invalidateQueries(filter))).finally(() => {
+      if (queued.current > 0) return;
+      setOverlay(emptyOverlay<OverlayFields>());
+    });
+  const learn = (data: Written, variables: { version?: number | undefined }) => {
+    const task = 'result' in data ? data.result.task : data.task;
+    if (variables.version !== undefined) ownWrites.current.set(variables.version, task.version);
+    writeConfirmedTask(queryClient, server.ref, task);
+  };
+  const enqueue = (fields: OverlayFields, step: (ifMatch: number) => Promise<unknown>) => {
+    const scopes = keysOf(fields);
+    const base = Math.min(server.version, ...scopes.map((scope) => {
+      const started = editBases.current.get(scope) ?? shownBase(overlay, scope, server.version);
+      editBases.current.delete(scope);
+      return started;
+    }));
+    setOverlay((current) => withSaved(current, fields, scopes, base));
+    queued.current += 1;
+    setFailures((current) => current.filter(outside(scopes)));
+    tail.current = tail.current
+      .then(() => step(followOwnWrites(ownWrites.current, base)))
+      .then(
+        () => setFailures((current) => current.filter(outside(scopes))),
+        (error: unknown) => {
+          failureIds.current += 1;
+          const failure = { id: failureIds.current, scopes, error, attempted: isConflict(error) ? fields : null };
+          setFailures((current) => [...current.filter(outside(scopes)), failure]);
+        },
+      )
+      .finally(() => {
+        queued.current -= 1;
+        if (queued.current === 0) void refresh();
+      });
+  };
+
+  const update = useMutation({ ...actions.updateTask, onSuccess: learn });
+  const complete = useMutation({ ...actions.completeTask, onSuccess: learn });
+  const reopen = useMutation({ ...actions.reopenTask, onSuccess: learn });
+
+  const save = (fields: TaskFields) =>
+    enqueue(fields, (ifMatch) => update.mutateAsync({ id: server.id, version: ifMatch, input: fields }));
+  const setCompleted = (completed: boolean) =>
+    enqueue({ statusCategory: completed ? 'completed' : 'unstarted' }, (ifMatch) =>
+      (completed ? complete : reopen).mutateAsync({ taskId: server.id, version: ifMatch }));
+
+  return {
+    shown: { ...server, ...overlay.values },
+    failures,
+    save,
+    setCompleted,
+    edit: (field: Scope) => {
+      editBases.current.set(field, shownBase(overlay, field, server.version));
+    },
+    discard: (field: Scope) => {
+      editBases.current.delete(field);
+    },
+    dismissFailure: (id: number) => setFailures((current) => current.filter((failure) => failure.id !== id)),
+    reapply: (failure: TaskWriteFailure) => {
+      const attempted = failure.attempted;
+      if (attempted === null) return;
+      const { statusCategory, ...fields } = attempted;
+      if (statusCategory !== undefined) setCompleted(statusCategory === 'completed');
+      if (keysOf(fields).length > 0) save(fields);
+    },
+  };
+};
