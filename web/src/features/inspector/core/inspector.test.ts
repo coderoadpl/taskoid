@@ -8,9 +8,10 @@ import {
   inspectorMode,
   neighbours,
   nextCommentCursor,
-  onTab,
   TASK_REF_PATTERN,
   type CommentPage,
+  type GatewayResult,
+  type InspectorGateway,
 } from './index.js';
 
 interface Comment { id: string; createdAt: string; deletedAt: string | null }
@@ -25,6 +26,7 @@ const keys = (items: readonly { key: string }[]) => items.map((item) => item.key
 describe('inspector timeline', () => {
   it('orders every source oldest first', () => {
     const timeline = buildTimeline({
+      tab: 'all',
       commentPages: [page([comment('cmt_b', 5), comment('cmt_a', 1)])],
       audit: [audit(1, 0), audit(2, 3)],
       workLog: [{ id: 'wlg_1', at: at(4), minutes: 30, sample: true }],
@@ -34,6 +36,7 @@ describe('inspector timeline', () => {
 
   it('breaks a tie on time by kind, then by audit sequence or id', () => {
     const timeline = buildTimeline({
+      tab: 'all',
       commentPages: [page([comment('cmt_b', 2), comment('cmt_a', 2)])],
       audit: [audit(10, 2), audit(9, 2)],
       workLog: [{ id: 'wlg_1', at: at(2), minutes: 15, sample: true }],
@@ -42,42 +45,59 @@ describe('inspector timeline', () => {
   });
 
   it('orders audit sequences numerically, not as text', () => {
-    const timeline = buildTimeline({ commentPages: [], audit: [audit(10, 2), audit(9, 2)], workLog: [] });
+    const timeline = buildTimeline({ tab: 'all', commentPages: [], audit: [audit(10, 2), audit(9, 2)], workLog: [] });
     expect(keys(timeline)).toEqual(['aud_9', 'aud_10']);
   });
 
   it('leaves deleted comments out', () => {
-    const timeline = buildTimeline({ commentPages: [page([comment('cmt_a', 1), comment('cmt_gone', 2, at(3))])], audit: [], workLog: [] });
+    const timeline = buildTimeline({ tab: 'all', commentPages: [page([comment('cmt_a', 1), comment('cmt_gone', 2, at(3))])], audit: [], workLog: [] });
     expect(keys(timeline)).toEqual(['cmt_a']);
   });
 
   it('keeps one copy of a comment seen on two pages, the later read winning', () => {
     const first = { ...comment('cmt_a', 1), body: 'old' };
     const again = { ...comment('cmt_a', 1), body: 'new' };
-    const timeline = buildTimeline({ commentPages: [page([first], 'c1'), page([again])], audit: [], workLog: [] });
+    const timeline = buildTimeline({ tab: 'all', commentPages: [page([first], 'c1'), page([again])], audit: [], workLog: [] });
     expect(timeline).toEqual([{ kind: 'comment', at: at(1), key: 'cmt_a', comment: again }]);
   });
 
   it('places nothing after the last loaded comment while older comment pages remain', () => {
     const commentPages = [page([comment('cmt_a', 1), comment('cmt_b', 4)], 'c1')];
-    const timeline = buildTimeline({ commentPages, audit: [audit(1, 0), audit(2, 5)], workLog: [{ id: 'wlg_1', at: at(9), minutes: 15, sample: true }] });
+    const timeline = buildTimeline({ tab: 'all', commentPages, audit: [audit(1, 0), audit(2, 5)], workLog: [{ id: 'wlg_1', at: at(9), minutes: 15, sample: true }] });
     expect(keys(timeline)).toEqual(['aud_1', 'cmt_a', 'cmt_b']);
     expect(hasMoreComments(commentPages)).toBe(true);
     expect(nextCommentCursor(commentPages)).toBe('c1');
-    const all = buildTimeline({ commentPages: [...commentPages, page([comment('cmt_c', 6)])], audit: [audit(1, 0), audit(2, 5)], workLog: [] });
+    const all = buildTimeline({ tab: 'all', commentPages: [...commentPages, page([comment('cmt_c', 6)])], audit: [audit(1, 0), audit(2, 5)], workLog: [] });
     expect(keys(all)).toEqual(['aud_1', 'cmt_a', 'cmt_b', 'aud_2', 'cmt_c']);
     expect(nextCommentCursor([])).toBeNull();
   });
 
   it('filters the timeline by tab', () => {
-    const timeline = buildTimeline({
+    const sources = {
       commentPages: [page([comment('cmt_a', 1)])],
       audit: [audit(1, 0)],
       workLog: [{ id: 'wlg_1', at: at(2), minutes: 15, sample: true }],
-    });
-    expect(keys(onTab(timeline, 'all'))).toEqual(['aud_1', 'cmt_a', 'wlg_1']);
-    expect(keys(onTab(timeline, 'comments'))).toEqual(['cmt_a']);
-    expect(keys(onTab(timeline, 'history'))).toEqual(['aud_1', 'wlg_1']);
+    };
+    expect(keys(buildTimeline({ ...sources, tab: 'all' }))).toEqual(['aud_1', 'cmt_a', 'wlg_1']);
+    expect(keys(buildTimeline({ ...sources, tab: 'comments' }))).toEqual(['cmt_a']);
+    expect(keys(buildTimeline({ ...sources, tab: 'history' }))).toEqual(['aud_1', 'wlg_1']);
+  });
+
+  it('shows the whole history on the History tab while newer comment pages remain', () => {
+    const commentPages = [page([comment('cmt_a', 1)], 'c1')];
+    const timeline = buildTimeline({ tab: 'history', commentPages, audit: [audit(1, 0), audit(2, 5)], workLog: [{ id: 'wlg_1', at: at(9), minutes: 15, sample: true }] });
+    expect(keys(timeline)).toEqual(['aud_1', 'aud_2', 'wlg_1']);
+  });
+
+  it('cuts at the newest loaded comment even when every loaded comment is deleted', () => {
+    const commentPages = [page([comment('cmt_gone', 3, at(4))], 'c1')];
+    const timeline = buildTimeline({ tab: 'all', commentPages, audit: [audit(1, 0), audit(2, 3), audit(3, 5)], workLog: [] });
+    expect(keys(timeline)).toEqual(['aud_1', 'aud_2']);
+  });
+
+  it('cuts nothing while no comment has loaded yet', () => {
+    const timeline = buildTimeline({ tab: 'all', commentPages: [page([], 'c1')], audit: [audit(1, 0), audit(2, 5)], workLog: [] });
+    expect(keys(timeline)).toEqual(['aud_1', 'aud_2']);
   });
 });
 
@@ -110,9 +130,108 @@ describe('inspector work log seam', () => {
 
   it('threads the injected descriptors and work log through the core', () => {
     const descriptors = { task: { queryKey: ['task'] }, comments: { queryKey: ['comments'] }, audit: { queryKey: ['audit'] } };
-    const core = createInspectorCore({ descriptors, workLog: fixtureWorkLog });
+    const core = createInspectorCore({ descriptors, workLog: fixtureWorkLog, gateway: { addComment: () => Promise.resolve({ ok: true }) } });
     expect(core.inspectorSelectors.task).toBe(descriptors.task);
     expect(core.inspectorSelectors.workLog).toBe(fixtureWorkLog);
-    expect(() => core.send({ type: 'refreshRequested' })).not.toThrow();
+  });
+});
+
+const flush = (): Promise<void> => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+const deferredGateway = () => {
+  const calls: { taskId: string; body: string; idempotencyKey: string; settle: (result: GatewayResult) => void }[] = [];
+  const gateway: InspectorGateway = {
+    addComment: (input) => new Promise<GatewayResult>((resolve) => {
+      calls.push({ ...input, settle: resolve });
+    }),
+  };
+  const descriptors = { task: null, comments: null, audit: null };
+  return { calls, core: createInspectorCore({ descriptors, workLog: fixtureWorkLog, gateway }) };
+};
+
+const statuses = (core: ReturnType<typeof deferredGateway>['core'], taskId: string) =>
+  core.inspectorSelectors.activity(taskId).pending.map((comment) => `${comment.key}:${comment.status}`);
+
+describe('inspector activity store', () => {
+  it('settles every rapid submit on its own, so an earlier failure still offers Retry', async () => {
+    const { core, calls } = deferredGateway();
+    core.send({ type: 'commentSendRequested', taskId: 'tsk_1', key: 'k1', body: 'First' });
+    core.send({ type: 'commentSendRequested', taskId: 'tsk_1', key: 'k2', body: 'Second' });
+    expect(statuses(core, 'tsk_1')).toEqual(['k1:sending', 'k2:sending']);
+
+    calls[1]?.settle({ ok: true });
+    calls[0]?.settle({ ok: false, error: new Error('down') });
+    await flush();
+    expect(statuses(core, 'tsk_1')).toEqual(['k1:failed', 'k2:sent']);
+
+    core.send({ type: 'commentRefreshSucceeded', taskId: 'tsk_1', key: 'k2' });
+    core.send({ type: 'commentRetryRequested', taskId: 'tsk_1', key: 'k1' });
+    expect(calls.map((call) => call.idempotencyKey)).toEqual(['k1', 'k2', 'k1']);
+    expect(statuses(core, 'tsk_1')).toEqual(['k1:sending']);
+  });
+
+  it('leaves no pending entry once two rapid submits both succeed and the list has refreshed', async () => {
+    const { core, calls } = deferredGateway();
+    core.send({ type: 'commentSendRequested', taskId: 'tsk_1', key: 'k1', body: 'First' });
+    core.send({ type: 'commentSendRequested', taskId: 'tsk_1', key: 'k2', body: 'Second' });
+    for (const call of calls) call.settle({ ok: true });
+    await flush();
+    core.send({ type: 'commentRefreshSucceeded', taskId: 'tsk_1', key: 'k1' });
+    core.send({ type: 'commentRefreshSucceeded', taskId: 'tsk_1', key: 'k2' });
+    expect(statuses(core, 'tsk_1')).toEqual([]);
+  });
+
+  it('treats a rejected gateway call as a failed send', async () => {
+    const descriptors = { task: null, comments: null, audit: null };
+    const core = createInspectorCore({ descriptors, workLog: fixtureWorkLog, gateway: { addComment: () => Promise.reject(new Error('offline')) } });
+    core.send({ type: 'commentSendRequested', taskId: 'tsk_1', key: 'k1', body: 'Note' });
+    await flush();
+    expect(core.inspectorSelectors.activity('tsk_1').pending).toEqual([{ key: 'k1', body: 'Note', status: 'failed' }]);
+  });
+
+  it('ignores blank and repeated submits, retries only failures and discards only failures', async () => {
+    const { core, calls } = deferredGateway();
+    core.send({ type: 'commentSendRequested', taskId: 'tsk_1', key: 'k0', body: '   ' });
+    core.send({ type: 'commentSendRequested', taskId: 'tsk_1', key: 'k1', body: '  Note  ' });
+    core.send({ type: 'commentSendRequested', taskId: 'tsk_1', key: 'k1', body: 'Note' });
+    core.send({ type: 'commentRetryRequested', taskId: 'tsk_1', key: 'k1' });
+    core.send({ type: 'commentDiscardRequested', taskId: 'tsk_1', key: 'k1' });
+    core.send({ type: 'commentRefreshSucceeded', taskId: 'tsk_1', key: 'k1' });
+    expect(calls.map((call) => call.body)).toEqual(['Note']);
+    expect(statuses(core, 'tsk_1')).toEqual(['k1:sending']);
+
+    calls[0]?.settle({ ok: false, error: null });
+    await flush();
+    core.send({ type: 'commentDiscardRequested', taskId: 'tsk_1', key: 'k1' });
+    expect(statuses(core, 'tsk_1')).toEqual([]);
+  });
+
+  it('keeps the tab, loaded comment pages and draft per task and clears the draft on send', () => {
+    const { core } = deferredGateway();
+    expect(core.inspectorSelectors.activity('tsk_1')).toEqual({ tab: 'all', cursors: [null], draft: '', pending: [] });
+    core.send({ type: 'tabSelected', taskId: 'tsk_1', tab: 'history' });
+    core.send({ type: 'commentsPageRequested', taskId: 'tsk_1', cursor: 'c1' });
+    core.send({ type: 'commentsPageRequested', taskId: 'tsk_1', cursor: 'c1' });
+    core.send({ type: 'draftChanged', taskId: 'tsk_1', body: 'Half a thought' });
+    core.send({ type: 'draftChanged', taskId: 'tsk_2', body: 'Other task' });
+    expect(core.inspectorSelectors.activity('tsk_1')).toMatchObject({ tab: 'history', cursors: [null, 'c1'], draft: 'Half a thought' });
+    expect(core.inspectorSelectors.activity('tsk_2')).toMatchObject({ tab: 'all', cursors: [null], draft: 'Other task' });
+
+    const before = core.inspectorSelectors.activity('tsk_3');
+    expect(core.inspectorSelectors.activity('tsk_3')).toBe(before);
+    core.send({ type: 'commentSendRequested', taskId: 'tsk_1', key: 'k1', body: 'Half a thought' });
+    expect(core.inspectorSelectors.activity('tsk_1').draft).toBe('');
+  });
+
+  it('notifies subscribers until they unsubscribe', () => {
+    const { core } = deferredGateway();
+    let calls = 0;
+    const unsubscribe = core.subscribe(() => {
+      calls += 1;
+    });
+    core.send({ type: 'tabSelected', taskId: 'tsk_1', tab: 'comments' });
+    unsubscribe();
+    core.send({ type: 'tabSelected', taskId: 'tsk_1', tab: 'all' });
+    expect(calls).toBe(1);
   });
 });

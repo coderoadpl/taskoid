@@ -11,13 +11,14 @@ import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
 import { toPriority } from '../../theme/taskoid-tokens.js';
 import { InspectorActivity, type ActorNames } from './InspectorActivity.js';
-import { InspectorComposer, useCommentComposer } from './InspectorComposer.js';
+import { InspectorComposer } from './InspectorComposer.js';
 import { InspectorProperties } from './InspectorProperties.js';
 import { neighbours } from './index.web.js';
 import {
   Bar, Body, Crumbs, DescriptionBox, DescriptionInput, Dot, focusAtEnd, Ghost, Header, Notice, Panel, RefPill, SectionTitle, SubRow, TitleInput, TitleRow,
 } from './parts.js';
 import type { TaskListItem, TaskWire } from './types.js';
+import { useTaskActivity } from './use-task-activity.js';
 import { useTaskWrites, type TaskWriteFailure } from './use-task-writes.js';
 
 const stateOf = (category: TaskWire['statusCategory']): TaskState =>
@@ -223,7 +224,7 @@ const Subtasks = ({ task, onOpen }: { task: TaskWire; onOpen: (ref: string) => v
 
 const InspectorContent = ({ server, names, navigation }: { server: TaskWire; names: ActorNames; navigation: InspectorNavigation }) => {
   const writes = useTaskWrites(server);
-  const composer = useCommentComposer(server.id);
+  const activity = useTaskActivity(server.id);
   const task = writes.shown;
   return (
     <>
@@ -247,9 +248,9 @@ const InspectorContent = ({ server, names, navigation }: { server: TaskWire; nam
         />
         <InspectorProperties task={task} meActorId={names.meActorId} save={writes.save} edit={writes.edit} />
         <Subtasks task={task} onOpen={(ref) => navigation.onNavigate(ref, 'push')} />
-        <InspectorActivity task={task} names={names} isOwner={navigation.isOwner} pending={composer.pending} onRetry={composer.retry} onDiscard={composer.discard} />
+        <InspectorActivity task={task} names={names} isOwner={navigation.isOwner} activity={activity} />
       </Body>
-      <InspectorComposer names={names} onSubmit={composer.submit} />
+      <InspectorComposer taskId={server.id} draft={activity.draft} names={names} />
     </>
   );
 };

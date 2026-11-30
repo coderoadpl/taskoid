@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useInspectorList, useTaskInspector } from '../../components/ui/task-inspector-context.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
+import { send } from './index.web.js';
 import { InspectorHost } from './InspectorHost.js';
 import { inspectorSearchSchema } from './search.js';
 
@@ -31,7 +32,10 @@ const setWidth = (width: number) => vi.stubGlobal('matchMedia', (query: string) 
   const min = /min-width:\s*(\d+)/u.exec(query)?.[1];
   return { matches: min === undefined ? true : width >= Number(min), media: query, addEventListener: () => undefined, removeEventListener: () => undefined };
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  send({ type: 'tabSelected', taskId: wireTask(1).id, tab: 'all' });
+});
 
 const serve = (numbers: readonly number[], tasks: ReturnType<typeof wireTask>[], comments: ReturnType<typeof comment>[] = []) => {
   const posted: { body: unknown; key: string | null }[] = [];

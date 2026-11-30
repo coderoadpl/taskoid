@@ -7,15 +7,9 @@ import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
 import { intlLocale } from '../../lib/copy.js';
 import { actions } from '../../api.js';
-import { buildTimeline, commentPageQueries, hasMoreComments, inspectorSelectors, nextCommentCursor, onTab, type ActivityTab, type TimelineItem, type WorkLogEntry } from './index.web.js';
+import { buildTimeline, commentPageQueries, hasMoreComments, inspectorSelectors, nextCommentCursor, send, type ActivityTab, type PendingComment, type TaskActivity, type TimelineItem, type WorkLogEntry } from './index.web.js';
 import { Avatar, CommentBody, ComposerField, focusAtEnd, Ghost, HollowDot, hueForActor, initialOf, InlineToggle, Meta, SampleTag, Spine, Tabs, WorkCard } from './parts.js';
 import type { AuditWire, CommentWire, TaskWire } from './types.js';
-
-export interface PendingComment {
-  readonly key: string;
-  readonly body: string;
-  readonly failed: boolean;
-}
 
 export interface ActorNames {
   readonly meActorId: string | null;
@@ -161,14 +155,15 @@ const WorkLogItem = ({ entry }: { entry: WorkLogEntry }) => {
 
 const PendingItem = ({ comment, names, onRetry, onDiscard }: { comment: PendingComment; names: ActorNames; onRetry: () => void; onDiscard: () => void }) => {
   const { t } = useI18n();
+  const failed = comment.status === 'failed';
   return (
-    <li data-kind="comment" data-pending={comment.failed ? 'failed' : 'sending'} aria-label={names.meName}>
+    <li data-kind="comment" data-pending={failed ? 'failed' : 'sending'} aria-label={names.meName}>
       <Avatar hue={hueForActor(names.meActorId ?? '')} aria-hidden>{initialOf(names.meName)}</Avatar>
-      <div style={{ flex: 1, minWidth: 0, opacity: comment.failed ? 1 : 0.6 }}>
+      <div style={{ flex: 1, minWidth: 0, opacity: failed ? 1 : 0.6 }}>
         <Meta>
           <strong>{names.meName}</strong>
-          <span role="status">{comment.failed ? t('commentNotSent') : t('commentSending')}</span>
-          {comment.failed ? (
+          <span role="status">{failed ? t('commentNotSent') : t('commentSending')}</span>
+          {failed ? (
             <>
               <Ghost onClick={onRetry}>{t('retryAction')}</Ghost>
               <Ghost onClick={onDiscard}>{t('discardAction')}</Ghost>
@@ -185,24 +180,21 @@ interface ActivityProps {
   task: TaskWire;
   names: ActorNames;
   isOwner: boolean;
-  pending: readonly PendingComment[];
-  onRetry: (key: string) => void;
-  onDiscard: (key: string) => void;
+  activity: TaskActivity;
 }
 
-export const InspectorActivity = ({ task, names, isOwner, pending, onRetry, onDiscard }: ActivityProps) => {
+export const InspectorActivity = ({ task, names, isOwner, activity }: ActivityProps) => {
   const { t } = useI18n();
-  const [tab, setTab] = useState<ActivityTab>('all');
-  const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
+  const { tab, cursors, pending } = activity;
   const pages = useQueries(commentPageQueries(task.id, cursors));
   const audit = useQuery(inspectorSelectors.audit(task.id));
   const commentPages = pages.flatMap((page) => (page.data === undefined ? [] : [page.data]));
-  const timeline: TimelineItem<CommentWire, AuditWire>[] = buildTimeline({
+  const shown: TimelineItem<CommentWire, AuditWire>[] = buildTimeline({
     commentPages,
     audit: audit.data ?? [],
     workLog: inspectorSelectors.workLog.entries(task),
+    tab,
   });
-  const shown = onTab(timeline, tab);
   const more = hasMoreComments(commentPages);
   const commentError = pages.find((page) => page.isError)?.error;
   const pendingShown = tab === 'history' ? [] : pending;
@@ -211,32 +203,44 @@ export const InspectorActivity = ({ task, names, isOwner, pending, onRetry, onDi
     <section aria-label={t('activityLabel')}>
       <Tabs role="tablist" aria-label={t('activityLabel')}>
         {TABS.map(({ tab: value, copyKey }) => (
-          <ButtonBase key={value} role="tab" aria-selected={tab === value} onClick={() => setTab(value)}>{t(copyKey)}</ButtonBase>
+          <ButtonBase key={value} role="tab" aria-selected={tab === value} onClick={() => send({ type: 'tabSelected', taskId: task.id, tab: value })}>{t(copyKey)}</ButtonBase>
         ))}
       </Tabs>
       {commentError === undefined ? null : <Alert severity="error">{t(errorMessage(commentError))}</Alert>}
       {shown.length === 0 && pendingShown.length === 0 && !pages.some((page) => page.isPending) ? <Meta>{t('noActivity')}</Meta> : null}
-      <Spine role="tabpanel" aria-label={t(TABS.find((entry) => entry.tab === tab)?.copyKey ?? 'activityAll')}>
-        {shown.map((item) =>
-          item.kind === 'audit' ? <AuditLine key={item.key} event={item.event} names={names} />
-            : item.kind === 'comment' ? <CommentItem key={item.key} comment={item.comment} names={names} canManage={isOwner || item.comment.authorActorId === names.meActorId} />
-              : <WorkLogItem key={item.key} entry={item.entry} />)}
-        {more ? null : pendingShown.map((comment) => (
-          <PendingItem key={comment.key} comment={comment} names={names} onRetry={() => onRetry(comment.key)} onDiscard={() => onDiscard(comment.key)} />
-        ))}
-      </Spine>
-      {more ? (
-        <Button
-          variant="text"
-          size="small"
-          onClick={() => {
-            const next = nextCommentCursor(commentPages);
-            if (next !== null) setCursors([...cursors, next]);
-          }}
-        >
-          {t('loadMoreComments')}
-        </Button>
-      ) : null}
+      <div role="tabpanel" aria-label={t(TABS.find((entry) => entry.tab === tab)?.copyKey ?? 'activityAll')}>
+        <Spine>
+          {shown.map((item) =>
+            item.kind === 'audit' ? <AuditLine key={item.key} event={item.event} names={names} />
+              : item.kind === 'comment' ? <CommentItem key={item.key} comment={item.comment} names={names} canManage={isOwner || item.comment.authorActorId === names.meActorId} />
+                : <WorkLogItem key={item.key} entry={item.entry} />)}
+        </Spine>
+        {more ? (
+          <Button
+            variant="text"
+            size="small"
+            onClick={() => {
+              const next = nextCommentCursor(commentPages);
+              if (next !== null) send({ type: 'commentsPageRequested', taskId: task.id, cursor: next });
+            }}
+          >
+            {t('loadMoreComments')}
+          </Button>
+        ) : null}
+        {pendingShown.length === 0 ? null : (
+          <Spine data-pending-comments="">
+            {pendingShown.map((comment) => (
+              <PendingItem
+                key={comment.key}
+                comment={comment}
+                names={names}
+                onRetry={() => send({ type: 'commentRetryRequested', taskId: task.id, key: comment.key })}
+                onDiscard={() => send({ type: 'commentDiscardRequested', taskId: task.id, key: comment.key })}
+              />
+            ))}
+          </Spine>
+        )}
+      </div>
     </section>
   );
 };

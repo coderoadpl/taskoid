@@ -1,3 +1,4 @@
+import { EMPTY_ACTIVITY, type InspectorState, type TaskActivity } from './store.js';
 import type { WorkLogSource } from './work-log.js';
 
 export interface InspectorDescriptors<TTask, TComments, TAudit> {
@@ -8,9 +9,15 @@ export interface InspectorDescriptors<TTask, TComments, TAudit> {
 
 export interface InspectorSelectors<TTask, TComments, TAudit> extends InspectorDescriptors<TTask, TComments, TAudit> {
   readonly workLog: WorkLogSource;
+  activity(taskId: string): TaskActivity;
 }
 
 export const inspectorSelectorsOf = <TTask, TComments, TAudit>(
   descriptors: InspectorDescriptors<TTask, TComments, TAudit>,
   workLog: WorkLogSource,
-): InspectorSelectors<TTask, TComments, TAudit> => ({ ...descriptors, workLog });
+  state: () => InspectorState,
+): InspectorSelectors<TTask, TComments, TAudit> => ({
+  ...descriptors,
+  workLog,
+  activity: (taskId) => state().tasks[taskId] ?? EMPTY_ACTIVITY,
+});

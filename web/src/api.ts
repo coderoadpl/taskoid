@@ -233,6 +233,12 @@ export const epicsGateway = {
     apiClient.restoreEpic(input.id).then((result) => (result.ok ? { ok: true as const } : { ok: false as const, error: new ApiError(result.error) })),
 };
 
+export const inspectorGateway = {
+  addComment: (input: { taskId: string; body: string; idempotencyKey: string }) =>
+    apiClient.addComment(input.taskId, { body: input.body }, false, undefined, input.idempotencyKey)
+      .then((result) => (result.ok ? { ok: true as const } : { ok: false as const, error: new ApiError(result.error) })),
+};
+
 export const taskBoardGateway = {
   moveTask: async (input: { taskId: string; statusId: string; position: { after?: string; before?: string }; version: number }) => {
     const result = await apiClient.updateTask(input.taskId, { statusId: input.statusId, position: input.position }, `"${input.version}"`);
