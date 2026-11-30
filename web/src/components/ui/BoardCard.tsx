@@ -6,6 +6,7 @@ import { Flag } from 'lucide-react';
 import { useI18n } from '../../i18n/locale.js';
 import { tk } from '../../theme/taskoid-theme.js';
 import { hueOf, toPriority } from '../../theme/taskoid-tokens.js';
+import { LivePresenceMarks } from './LivePresence.js';
 import { useShortcutRow } from './shortcut-context.js';
 import { TaskCheckbox, type TaskState } from './TaskCheckbox.js';
 import { SrOnly } from './TaskMeta.js';
@@ -299,6 +300,7 @@ export const BoardCard = ({ title, priority = 4, state = 'open', blocked = false
       data-cursor={cursor ? '' : undefined}
       data-marked={marked ? '' : undefined}
     >
+      <LivePresenceMarks id={shortcutId} placement="card" />
       <Top>
         <TaskCheckbox
           title={title}

@@ -515,6 +515,13 @@ export const changeInvalidates = (entityType: string): { queryKey: QueryKey }[] 
   return scopes === undefined ? liveResetInvalidates() : [...scopes, auditScopes.all()].map((queryKey) => ({ queryKey }));
 };
 
+/** One deduplicated filter list for a batch of live changes. */
+export const liveInvalidates = (entityTypes: readonly string[] | 'all'): { queryKey: QueryKey }[] => {
+  const filters = entityTypes === 'all' ? [] : entityTypes.flatMap(changeInvalidates);
+  if (entityTypes === 'all' || filters.some((filter) => filter.queryKey.length === 0)) return liveResetInvalidates();
+  return [...new Map(filters.map((filter) => [JSON.stringify(filter.queryKey), filter])).values()];
+};
+
 export const epicsQuery = (api: ApiClient) =>
   defineQuery({
     queryKey: epicsScopes.lists(),

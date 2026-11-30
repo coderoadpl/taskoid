@@ -5,6 +5,7 @@ import { useI18n } from '../../i18n/locale.js';
 import { useThemeMode } from '../../theme-mode.js';
 import { tk } from '../../theme/taskoid-theme.js';
 import { toPriority } from '../../theme/taskoid-tokens.js';
+import { LivePresenceMarks } from './LivePresence.js';
 import { useShortcutRow } from './shortcut-context.js';
 import { TaskCheckbox, type TaskState } from './TaskCheckbox.js';
 import { SrOnly } from './TaskMeta.js';
@@ -171,6 +172,7 @@ export const TaskRow = ({
         },
       })}
     >
+      <LivePresenceMarks id={shortcutId} placement="row" />
       <TaskCheckbox
         title={title}
         priority={toPriority(priority)}

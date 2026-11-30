@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { LiveEvent } from '@taskoid/contract';
 
 import { openLiveStream, type LiveEventSource } from './live.js';
-import { changeInvalidates, liveResetInvalidates } from './queries.js';
+import { changeInvalidates, liveInvalidates, liveResetInvalidates } from './queries.js';
 
 class FakeSource implements LiveEventSource {
   readonly listeners = new Map<string, (event: MessageEvent) => void>();
@@ -147,5 +147,11 @@ describe('changeInvalidates', () => {
   it('refreshes everything for an entity type it does not know', () => {
     expect(changeInvalidates('constructor')).toEqual(liveResetInvalidates());
     expect(liveResetInvalidates()).toEqual([{ queryKey: [] }]);
+  });
+
+  it('merges a batch of entity types into one deduplicated filter list', () => {
+    expect(liveInvalidates(['task', 'comment', 'task']).map((filter) => filter.queryKey)).toEqual([['tasks'], ['epics'], ['projects', 'all'], ['audit']]);
+    expect(liveInvalidates(['task', 'constructor'])).toEqual(liveResetInvalidates());
+    expect(liveInvalidates('all')).toEqual(liveResetInvalidates());
   });
 });

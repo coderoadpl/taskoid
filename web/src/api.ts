@@ -1,6 +1,7 @@
 import { context, trace } from '@opentelemetry/api';
 
 import { createBetterAuthClientAdapter } from '@taskoid/auth-client';
+import { PAGE_LIMIT_MAX, changesPageSchema, type LiveEvent } from '@taskoid/contract';
 import {
   addDomainMutation,
   addTodoInvalidates,
@@ -88,6 +89,7 @@ import {
   transitionEpicMutation,
   updateEpicMutation,
   ApiError,
+  openLiveStream,
   type TaskDayFilter,
   type TasksPageFilter,
   verifyBackupCodeMutation,
@@ -255,5 +257,20 @@ export const taskBoardGateway = {
     if (!result.ok) return { ok: false as const, error: new ApiError(result.error), retryable: !STALE_VERSION_CODES.has(result.error.code) };
     if ('dryRun' in result.value) return { ok: false as const, error: null };
     return { ok: true as const, version: result.value.task.version, wipExceeded: (result.value.warnings ?? []).some((warning) => warning.code === 'wip_exceeded') };
+  },
+};
+
+const ACCESS_LOST_CODES: ReadonlySet<string> = new Set(['unauthorized', 'forbidden', 'workspace_not_found']);
+const expiredCursorSchema = changesPageSchema.pick({ nextSeq: true });
+
+export const liveGateway = {
+  open: (since: string | null, handlers: { onEvent(event: LiveEvent): void; onError(state: 'retrying' | 'closed'): void }) =>
+    openLiveStream({ baseUrl: '', since: since ?? undefined }, handlers),
+  poll: async (since: string | null) => {
+    const result = await apiClient.listChanges(since === null ? {} : { since, limit: PAGE_LIMIT_MAX });
+    if (result.ok) return { kind: 'ok' as const, ...result.value };
+    if (ACCESS_LOST_CODES.has(result.error.code)) return { kind: 'denied' as const };
+    const expired = result.error.code === 'cursor_expired' ? expiredCursorSchema.safeParse(result.error.details) : null;
+    return expired?.success === true ? { kind: 'expired' as const, seq: expired.data.nextSeq } : { kind: 'failed' as const };
   },
 };
