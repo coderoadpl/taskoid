@@ -20,22 +20,25 @@ it('only one strong quoted positive version is a conditional token', () => {
   for (const value of ['*', 'W/"1"', '"1", "2"', '1', '"01"', '"0"', '"-1"', '"1.5"', '"9007199254740992"']) expect(ifMatchSchema.safeParse(value).success).toBe(false);
   expect(ifMatchSchema.parse('"12"')).toBe('"12"');
 });
-it('registry task mutations describe If-Match, 412 and no-store ETags without 304', () => {
+it('registry task and comment routes describe If-Match, 412 and no-store ETags without 304', () => {
   const document = buildOpenApiDocument('test');
   for (const [name, route] of Object.entries(API_ROUTES)) {
-    if (!route.path.startsWith('/api/v1/tasks')) continue;
+    if (!route.path.startsWith('/api/v1/tasks') && !route.path.startsWith('/api/v1/comments')) continue;
     const operation = document.paths[route.path.replace(':id', '{id}').replace(':relationId', '{relationId}')]?.[route.method.toLowerCase()];
     expect(operation).toBeDefined();
     expect(operation?.responses).not.toHaveProperty('304');
     expect(operation?.parameters.some((p) => p.name === 'If-None-Match')).toBe(false);
-    if (name === 'tasks' || name === 'tasksBulk' || name === 'tasksQuick' || name.startsWith('taskRelation')) {
+    if (name === 'tasks' || name === 'tasksBulk' || name === 'tasksQuick' || name === 'taskComments' || name.startsWith('taskRelation')) {
       expect(operation?.parameters.some((p) => p.name === 'If-Match')).toBe(false);
       expect(operation?.responses['200']?.headers ?? {}).not.toHaveProperty('ETag');
-      if (name.startsWith('taskRelation')) expect(operation?.responses).not.toHaveProperty('412');
+      if (name.startsWith('taskRelation') || name === 'taskComments') expect(operation?.responses).not.toHaveProperty('412');
       continue;
     }
     expect(operation?.responses['200']?.headers).toMatchObject({ ETag: { schema: { type: 'string' } }, 'Cache-Control': { schema: { const: 'no-store' } } });
-    if (name !== 'tasksCreate' && name !== 'taskGet') {
+    if (name === 'commentCreate') {
+      expect(operation?.parameters.some((p) => p.name === 'If-Match')).toBe(false);
+      expect(operation?.responses).not.toHaveProperty('412');
+    } else if (name !== 'tasksCreate' && name !== 'taskGet') {
       expect(operation?.parameters).toContainEqual(expect.objectContaining({ name: 'If-Match', in: 'header', required: false }));
       expect(operation?.responses).toHaveProperty('412');
     }
