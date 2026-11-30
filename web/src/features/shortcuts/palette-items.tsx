@@ -76,13 +76,15 @@ export const usePaletteItems = ({ layer, active, canSeeMembers, commands, naviga
   const labels = useQuery({ ...actions.labels, enabled: open && field === 'labels' });
   const epics = useQuery({ ...actions.epics, enabled: open && field === 'epic' });
   const me = useQuery({ ...actions.currentMe, enabled: open && field === 'assignee' });
-  const targetTasks = useQueries(actions.tasksByRef(open && (field === 'status' || field === 'labels') ? targets : []))
-    .flatMap((query) => (query.data === undefined ? [] : [query.data.task]));
+  const targetQueries = useQueries(actions.tasksByRef(open && (field === 'status' || field === 'labels') ? targets : []));
+  const targetTasks = targetQueries.flatMap((query) => (query.data === undefined ? [] : [query.data.task]));
   const firstTask = targetTasks[0];
   const projectIds = [...new Set(targetTasks.map((task) => task.projectId))];
   const statusQueries = useQueries(actions.statusesOfProjects(open && field === 'status' ? projectIds : []));
   const statusesOf = new Map(projectIds.map((projectId, index) => [projectId, (statusQueries[index]?.data?.items ?? []).filter((status) => status.archivedAt === null)]));
-  const statusesPending = open && field === 'status' && (targetTasks.length < targets.length || statusQueries.some((query) => query.isPending));
+  const statusCatalog = [...targetQueries, ...statusQueries].some((query) => query.isError)
+    ? 'failed'
+    : targetTasks.length === targets.length && statusQueries.length === projectIds.length && statusQueries.every((query) => query.isSuccess) ? 'ready' : 'loading';
 
   const projectItems = projects.data?.items ?? [];
   const projectName = new Map(projectItems.map((project) => [project.id, project.name]));
@@ -161,7 +163,7 @@ export const usePaletteItems = ({ layer, active, canSeeMembers, commands, naviga
       ({ key, group, label, secondary, icon: icon(PICKER_ICON[picked]), run: () => void commands.change(targets, apply, followed), ...extra });
     switch (picked) {
       case 'status':
-        return (firstTask === undefined ? [] : statusesOf.get(firstTask.projectId) ?? []).map((status) => item(`status:${status.id}`, status.name, (task) => {
+        return (firstTask === undefined || statusCatalog !== 'ready' ? [] : statusesOf.get(firstTask.projectId) ?? []).map((status) => item(`status:${status.id}`, status.name, (task) => {
           const match = statusesOf.get(task.projectId)?.find((candidate) => sameName(candidate.name, status.name));
           if (match === undefined) return 'skipped';
           return task.statusId === match.id ? null : { statusId: match.id };
@@ -217,8 +219,12 @@ export const usePaletteItems = ({ layer, active, canSeeMembers, commands, naviga
     return mode === null ? [] : [...commandItems(), ...taskItems()];
   };
 
-  const loading = field === null ? mode !== null && mode !== 'commands' && tasks.isPending : statusesPending;
+  const status = (): string | null => {
+    if (field === null) return mode !== null && mode !== 'commands' && tasks.isPending ? t('paletteLoading') : null;
+    if (field !== 'status' || statusCatalog === 'ready') return null;
+    return t(statusCatalog === 'failed' ? 'paletteStatusesFailed' : 'paletteStatusesLoading');
+  };
   const label = field === null ? t('commandPalette') : t(PICKER_LABEL[field]);
   const placeholder = field === null ? t(mode === 'tasks' ? 'paletteTaskInput' : 'paletteInput') : t(PICKER_LABEL[field]);
-  return { items, label, placeholder, scope: mode === null ? null : t(SCOPE_LABEL[mode]), status: loading ? t('paletteLoading') : null };
+  return { items, label, placeholder, scope: mode === null ? null : t(SCOPE_LABEL[mode]), status: status() };
 };

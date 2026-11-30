@@ -419,6 +419,41 @@ describe('keyboard layer in the app', () => {
     expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(3);
   });
 
+  it('offers no status until every target project has its statuses, and names a failed catalog instead of an empty one', async () => {
+    const tasks = [task(2), task(3, OTHER_PROJECT)];
+    const calls = serve(undefined, tasks);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let refuseOther = false;
+    server.use(http.get('*/api/v1/statuses', async ({ request }) => {
+      const projectId = new URL(request.url).searchParams.get('projectId');
+      if (projectId === encodePublicId('prj', OTHER_PROJECT)) {
+        if (refuseOther) return problem('not_found', 404);
+        await gate;
+      }
+      return HttpResponse.json({ ok: true, data: { items: STATUSES.map(statusToWire).filter((status) => status.projectId === projectId), nextCursor: null } });
+    }));
+    await renderLayer('en', tasks);
+    await userEvent.keyboard('jxjx');
+    await userEvent.keyboard('s');
+    const picker = await screen.findByRole('dialog', { name: 'Change status' });
+    expect(await within(picker).findByRole('status')).toHaveTextContent('Loading statuses…');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(within(picker).queryAllByRole('option')).toHaveLength(0);
+    release();
+    expect(await within(picker).findByRole('option', { name: /^Review/u })).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    refuseOther = true;
+    expect(row('INB-3', tasks)).toHaveAttribute('data-marked');
+    await userEvent.keyboard('s');
+    const again = await screen.findByRole('dialog', { name: 'Change status' });
+    expect(await within(again).findByRole('status')).toHaveTextContent('Could not load the statuses');
+    expect(within(again).queryAllByRole('option')).toHaveLength(0);
+    expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(0);
+  });
+
   it('moves the task under the cursor and keeps the inspector on a subtask the move renumbered, then undoes the move by its event', async () => {
     const calls = serve();
     const moved = { ...TASKS[1], ref: 'OTH-7' };
