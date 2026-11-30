@@ -85,6 +85,13 @@ const HTTP_GLOBALS = ['fetch', 'XMLHttpRequest', 'EventSource', 'WebSocket'].map
   message: NO_HTTP,
 }));
 
+const STREAM_MESSAGE =
+  'Only packages/client/src/live.ts opens an EventSource (ADR-0002); WebSockets stay banned.';
+const STREAM_GLOBALS = ['EventSource', 'WebSocket'].map((name) => ({
+  name,
+  message: STREAM_MESSAGE,
+}));
+
 const STORAGE_MESSAGE =
   'localStorage/sessionStorage are banned outside the designated persistence helper (lib/browser-storage.ts).';
 const STORAGE_GLOBALS = ['localStorage', 'sessionStorage'].map((name) => ({
@@ -559,6 +566,18 @@ export default tseslint.config(
     files: ['packages/**/*.{ts,tsx,js,mjs,cjs}'],
     rules: {
       'boundaries/no-unknown': 'error',
+    },
+  },
+  {
+    files: ['packages/**/*.{ts,tsx,js,mjs,cjs}'],
+    rules: {
+      'no-restricted-globals': ['error', ...STREAM_GLOBALS],
+    },
+  },
+  {
+    files: ['packages/client/src/live.ts'],
+    rules: {
+      'no-restricted-globals': ['error', ...STREAM_GLOBALS.filter((global) => global.name !== 'EventSource')],
     },
   },
   {
