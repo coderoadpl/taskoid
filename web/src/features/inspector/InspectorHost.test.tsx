@@ -1,0 +1,225 @@
+import { taskToWire, toProblem } from '@taskoid/contract';
+import { taskFixture } from '@taskoid/domain/task-fixture.js';
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { useInspectorList, useTaskInspector } from '../../components/ui/task-inspector-context.js';
+import { renderWithProviders } from '../../test/render.js';
+import { server } from '../../test/server.js';
+import { InspectorHost } from './InspectorHost.js';
+import { inspectorSearchSchema } from './search.js';
+
+const ME = 'act_01kc000000e008000000000001';
+const OTHER = 'act_01kc000000e008000000000002';
+const plainTask = (number: number, patch: Parameters<typeof taskFixture>[0] = {}) =>
+  taskToWire(taskFixture({ id: `018f1234-5678-7000-8000-0000000001${String(number).padStart(2, '0')}`, ref: `INB-${number}`, title: `Task ${number}`, ...patch }));
+const wireTask = (number: number, patch: Parameters<typeof taskFixture>[0] = {}) => ({ ...plainTask(number, patch), openBlockerCount: 0, openBlockerRef: null });
+const comment = (id: string, body: string, createdAt: string, author = ME) => ({
+  id, taskId: wireTask(1).id, kind: 'note', body, authorActorId: author, createdAt, editedAt: null, deletedAt: null, version: 1,
+});
+const auditEvent = (taskId: string) => ({
+  id: 'aud_01kc000000e008000000000001', tenantId: 'acme', seq: '7', at: '2026-07-04T10:00:00.000Z', actorUserId: 'u1', actorId: OTHER,
+  tokenId: null, sessionId: null, host: null, source: 'web', requestId: 'r1', idempotencyKey: null, planId: null,
+  entityType: 'task', entityId: taskId, action: 'task.update', changes: [{ field: 'priority', before: 4, after: 2 }],
+  revertedEventId: null, causeEventId: null,
+});
+
+const setWidth = (width: number) => vi.stubGlobal('matchMedia', (query: string) => {
+  const min = /min-width:\s*(\d+)/u.exec(query)?.[1];
+  return { matches: min === undefined ? true : width >= Number(min), media: query, addEventListener: () => undefined, removeEventListener: () => undefined };
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const serve = (numbers: readonly number[], tasks: ReturnType<typeof wireTask>[], comments: ReturnType<typeof comment>[] = []) => {
+  const posted: { body: unknown; key: string | null }[] = [];
+  server.use(
+    http.get('*/api/v1/tasks/:id', ({ params }) => {
+      const task = tasks.find((candidate) => candidate.ref === params.id || candidate.id === params.id);
+      return task === undefined
+        ? HttpResponse.json(toProblem({ code: 'not_found', message: 'gone' }, { instance: '/api/test', requestId: 'r' }), { status: 404, headers: { 'content-type': 'application/problem+json' } })
+        : HttpResponse.json({ ok: true, data: { task, labels: [], relations: [] } });
+    }),
+    http.get('*/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: numbers.map((number) => plainTask(number)), nextCursor: null } })),
+    http.get('*/api/v1/tasks/:id/comments', () => HttpResponse.json({ ok: true, data: { items: comments, nextCursor: null } })),
+    http.post('*/api/v1/tasks/:id/comments', async ({ request }) => {
+      const body = await request.json();
+      posted.push({ body, key: request.headers.get('Idempotency-Key') });
+      comments.push(comment(`cmt_01kc000000e00800000000000${posted.length}`, 'Posted note', '2026-07-05T00:00:00.000Z'));
+      return HttpResponse.json({ ok: true, data: { comment: comments.at(-1) } });
+    }),
+    http.get('*/api/v1/audit', () => HttpResponse.json({ ok: true, data: { items: tasks.map((task) => auditEvent(task.id)), nextCursor: null } })),
+    http.get('*/api/v1/sections', () => HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } })),
+    http.get('*/api/v1/me', () => HttpResponse.json({ ok: true, data: {
+      user: { id: 'u1' }, email: 'me@taskoid.test', name: 'Me', emailVerified: true,
+      actor: { id: ME, kind: 'human', displayName: 'Mira Owner' },
+      workspace: { id: 'wsp_01kc000000e008000000000001', name: 'Acme', slug: 'acme', timezone: 'UTC', weekStart: 1, locale: 'en' },
+      inboxProjectId: 'prj_01kc000000e008000000000001', scopes: [],
+    } })),
+  );
+  return posted;
+};
+
+const Opener = ({ refs }: { refs: readonly string[] }) => {
+  const inspector = useTaskInspector();
+  useInspectorList(refs);
+  return refs.map((ref) => (
+    <button key={ref} type="button" onClick={(event) => inspector?.open(ref, event.currentTarget)}>{`Open ${ref}`}</button>
+  ));
+};
+
+const renderHost = async (initial: string, refs: readonly string[] = []) => {
+  const rootRoute = createRootRoute({ component: Outlet });
+  const appRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/app',
+    validateSearch: inspectorSearchSchema,
+    component: () => (
+      <InspectorHost isOwner={false}>
+        {(aside) => (
+          <>
+            <main><Opener refs={refs} /></main>
+            {aside}
+          </>
+        )}
+      </InspectorHost>
+    ),
+  });
+  const tasksRoute = createRoute({ getParentRoute: () => appRoute, path: 'tasks', component: () => null });
+  const router = createRouter({ routeTree: rootRoute.addChildren([appRoute.addChildren([tasksRoute])]), history: createMemoryHistory({ initialEntries: [initial] }) });
+  await router.load();
+  renderWithProviders(<RouterProvider router={router} />);
+  return router;
+};
+
+describe('InspectorHost', () => {
+  it('docks beside the list at 1440, opens from a row, steps with j/k and closes on Escape back to the invoker', async () => {
+    setWidth(1440);
+    serve([1, 2], [wireTask(1), wireTask(2)]);
+    const router = await renderHost('/app/tasks', ['INB-1', 'INB-2']);
+
+    const invoker = await screen.findByRole('button', { name: 'Open INB-1' });
+    await userEvent.click(invoker);
+    const panel = await screen.findByRole('complementary', { name: 'Task INB-1' });
+    expect(await within(panel).findByDisplayValue('Task 1')).toBeInTheDocument();
+    expect(router.state.location.search).toEqual({ task: 'INB-1' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    await userEvent.keyboard('j');
+    await waitFor(() => expect(router.state.location.search).toEqual({ task: 'INB-2' }));
+    expect(await screen.findByDisplayValue('Task 2')).toBeInTheDocument();
+    await userEvent.keyboard('k');
+    await waitFor(() => expect(router.state.location.search).toEqual({ task: 'INB-1' }));
+
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+    await waitFor(() => expect(invoker).toHaveFocus());
+  });
+
+  it('overlays a modal drawer between 900 and 1439', async () => {
+    serve([1], [wireTask(1)]);
+    setWidth(1000);
+    await renderHost('/app/tasks?task=INB-1');
+    const drawer = await screen.findByRole('dialog', { name: 'Task INB-1' });
+    expect(await within(drawer).findByDisplayValue('Task 1')).toBeInTheDocument();
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+  });
+
+  it('opens full screen under 900 from the URL and closes from its button', async () => {
+    serve([1], [wireTask(1)]);
+    setWidth(600);
+    const router = await renderHost('/app/tasks?task=INB-1');
+    const dialog = await screen.findByRole('dialog', { name: 'Task INB-1' });
+    expect(dialog).toHaveClass('MuiDialog-paperFullScreen');
+    expect(await within(dialog).findByDisplayValue('Task 1')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close task details' }));
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+  });
+
+  it('merges comments, history and the sample work log into one oldest-first timeline', async () => {
+    setWidth(1440);
+    const task = wireTask(1);
+    serve([1], [task], [comment('cmt_01kc000000e008000000000009', 'Kickoff **notes**', '2026-07-03T12:00:00.000Z', OTHER)]);
+    await renderHost('/app/tasks?task=INB-1');
+    const timeline = await screen.findByRole('tabpanel', { name: 'All' });
+    await within(timeline).findByText('notes');
+    await within(timeline).findByText('Changed priority');
+    const kinds = within(timeline).getAllByRole('listitem').map((item) => item.getAttribute('data-kind'));
+    expect(kinds).toEqual(['worklog', 'comment', 'audit']);
+    expect(within(timeline).getByText('Sample')).toBeInTheDocument();
+    expect(within(timeline).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('tab', { name: 'History' }));
+    const history = screen.getByRole('tabpanel', { name: 'History' });
+    expect(within(history).getAllByRole('listitem').map((item) => item.getAttribute('data-kind'))).toEqual(['worklog', 'audit']);
+    await userEvent.click(within(history).getByRole('button', { name: 'Show' }));
+    expect(within(history).getByText(/priority: 4 → 2/u)).toBeInTheDocument();
+  });
+
+  it('sends a comment with an idempotency key on Enter and shows it once the server has it', async () => {
+    setWidth(1440);
+    const posted = serve([1], [wireTask(1)]);
+    await renderHost('/app/tasks?task=INB-1');
+    const field = await screen.findByRole('textbox', { name: 'New comment' });
+    await userEvent.type(field, 'Posted note{Enter}');
+    expect(field).toHaveValue('');
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]?.body).toEqual({ body: 'Posted note' });
+    expect(posted[0]?.key).toMatch(/^[0-9a-f-]{36}$/u);
+    const timeline = screen.getByRole('tabpanel', { name: 'All' });
+    await waitFor(() => expect(within(timeline).getAllByText('Posted note')).toHaveLength(1));
+    expect(within(timeline).queryByText('Sending…')).not.toBeInTheDocument();
+  });
+
+  it('keeps a failed comment with a retry that reuses its idempotency key', async () => {
+    setWidth(1440);
+    serve([1], [wireTask(1)]);
+    const keys: (string | null)[] = [];
+    server.use(http.post('*/api/v1/tasks/:id/comments', ({ request }) => {
+      keys.push(request.headers.get('Idempotency-Key'));
+      return HttpResponse.json(toProblem({ code: 'internal', message: 'down' }, { instance: '/api/test', requestId: 'r' }), { status: 500, headers: { 'content-type': 'application/problem+json' } });
+    }));
+    await renderHost('/app/tasks?task=INB-1');
+    await userEvent.type(await screen.findByRole('textbox', { name: 'New comment' }), 'Lost note{Enter}');
+    expect(await screen.findByText('Not sent.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(keys).toHaveLength(2));
+    expect(keys[1]).toBe(keys[0]);
+    await screen.findByText('Not sent.');
+    await userEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.queryByText('Lost note')).not.toBeInTheDocument();
+  });
+
+  it('sends a title edit with If-Match and, on 412, shows the server value with a way to apply the change again', async () => {
+    setWidth(1440);
+    const tasks = [wireTask(1, { version: 3 })];
+    serve([1], tasks);
+    const matches: (string | null)[] = [];
+    server.use(http.patch('*/api/v1/tasks/:id', async ({ request }) => {
+      matches.push(request.headers.get('If-Match'));
+      if (matches.length === 1) {
+        tasks[0] = wireTask(1, { version: 4, title: 'Renamed elsewhere' });
+        return HttpResponse.json(toProblem({ code: 'precondition_failed', message: 'Task version has changed' }, { instance: '/api/test', requestId: 'r' }), { status: 412, headers: { 'content-type': 'application/problem+json' } });
+      }
+      const input = await request.json();
+      const title = typeof input === 'object' && input !== null && 'title' in input && typeof input.title === 'string' ? input.title : 'Task 1';
+      tasks[0] = wireTask(1, { version: 5, title });
+      return HttpResponse.json({ ok: true, data: { task: plainTask(1, { version: 5, title }) } });
+    }));
+    await renderHost('/app/tasks?task=INB-1');
+    const title = await screen.findByDisplayValue('Task 1');
+    await userEvent.clear(title);
+    await userEvent.type(title, 'My title{Enter}');
+
+    expect(await screen.findByText('This task changed elsewhere, so the latest version is shown and your change was not saved.')).toBeInTheDocument();
+    expect(await screen.findByDisplayValue('Renamed elsewhere')).toBeInTheDocument();
+    expect(matches[0]).toBe('"3"');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Apply my change again' }));
+    await waitFor(() => expect(matches).toHaveLength(2));
+    expect(matches[1]).toBe('"4"');
+    expect(await screen.findByDisplayValue('My title')).toBeInTheDocument();
+  });
+});
