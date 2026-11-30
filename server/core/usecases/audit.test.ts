@@ -28,3 +28,12 @@ describe('audit authorization', () => {
     expect(list).not.toHaveBeenCalled();
   });
 });
+
+it('requires audit:read from a token even when it has task and comment read access', async () => {
+  const list = vi.fn(async () => []);
+  const identity = { ...context.identity, staffRole: 'admin' as const, scopes: ['tasks:read', 'comments:read'] };
+  expect(await listAudit({ ...context, identity }, '0', 1, { audit: { list } })).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+  expect(list).not.toHaveBeenCalled();
+  expect(await listAudit({ ...context, identity: { ...identity, scopes: [...identity.scopes, 'audit:read'] } }, '0', 1, { audit: { list } })).toEqual({ ok: true, value: [] });
+  expect(list).toHaveBeenCalledExactlyOnceWith('t1', '0', 1, undefined);
+});
