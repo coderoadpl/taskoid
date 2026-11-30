@@ -10,9 +10,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { actions } from '../../api.js';
 import { useInspectorList, useTaskInspector } from '../../components/ui/task-inspector-context.js';
+import { useShortcutHandlers } from '../../components/ui/shortcut-context.js';
+import { ShortcutLayerFixture } from '../../components/ui/shortcut-layer.fixture.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
-import { send } from './index.web.js';
+import { endInspectorSession, send } from './index.web.js';
 import { InspectorHost } from './InspectorHost.js';
 import { commentsPageRedirect, inspectorSearchSchema } from './search.js';
 
@@ -53,6 +55,7 @@ const liveWidth = (initial: number) => {
   });
 };
 afterEach(() => {
+  endInspectorSession();
   vi.unstubAllGlobals();
   send({ type: 'tabSelected', taskId: wireTask(1).id, tab: 'all' });
 });
@@ -86,9 +89,9 @@ const serve = (numbers: readonly number[], tasks: ReturnType<typeof wireTask>[],
   return posted;
 };
 
-const imeEscape = (isComposing: boolean) => {
-  const event = new KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, isComposing, bubbles: true, cancelable: true });
-  Object.defineProperty(event, 'which', { value: 229 });
+const imeEscape = (isComposing: boolean, keyCode = 229) => {
+  const event = new KeyboardEvent('keydown', { key: 'Escape', keyCode, isComposing, bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'which', { value: keyCode });
   return event;
 };
 
@@ -108,6 +111,16 @@ const Opener = ({ refs }: { refs: readonly string[] }) => {
   return refs.map((ref) => (
     <button key={ref} type="button" onClick={(event) => inspector?.open(ref, event.currentTarget)}>{`Open ${ref}`}</button>
   ));
+};
+
+const dispatched: { id: string; targets: readonly string[] | undefined }[] = [];
+const record = (id: string) => (targets?: readonly string[]) => {
+  dispatched.push({ id, targets });
+  return true;
+};
+const ShortcutRecorder = () => {
+  useShortcutHandlers({ complete: record('complete'), status: record('status'), priority: record('priority'), due: record('due'), delete: record('delete') }, { priority: 0 });
+  return null;
 };
 
 interface Access { isOwner: boolean; canReadAudit: boolean; session: string; signedIn: boolean }
@@ -130,25 +143,28 @@ const accessStore = (initial: Access) => {
   };
 };
 
-const renderHost = async (initial: string, refs: readonly string[] = [], { isOwner = false, canReadAudit = true, session = 'u1:acme' }: Partial<Access> = {}) => {
+const renderHost = async (initial: string | readonly string[], refs: readonly string[] = [], { isOwner = false, canReadAudit = true, session = 'u1:acme' }: Partial<Access> = {}) => {
   const store = accessStore({ isOwner, canReadAudit, session, signedIn: true });
   const App = () => {
     const access = useSyncExternalStore(store.subscribe, store.get);
     return !access.signedIn ? <p>Signed out</p> : (
-      <InspectorHost isOwner={access.isOwner} canReadAudit={access.canReadAudit} session={access.session}>
-        {(aside) => (
-          <>
-            <main><Opener refs={refs} /></main>
-            {aside}
-          </>
-        )}
-      </InspectorHost>
+      <ShortcutLayerFixture>
+        <InspectorHost isOwner={access.isOwner} canReadAudit={access.canReadAudit} session={access.session}>
+          {(aside) => (
+            <>
+              <main><Opener refs={refs} /><ShortcutRecorder /></main>
+              {aside}
+            </>
+          )}
+        </InspectorHost>
+      </ShortcutLayerFixture>
     );
   };
   const rootRoute = createRootRoute({ component: Outlet });
   const appRoute = createRoute({ getParentRoute: () => rootRoute, path: '/app', validateSearch: inspectorSearchSchema, component: App });
   const tasksRoute = createRoute({ getParentRoute: () => appRoute, path: 'tasks', component: () => null });
-  const router = createRouter({ routeTree: rootRoute.addChildren([appRoute.addChildren([tasksRoute])]), history: createMemoryHistory({ initialEntries: [initial] }) });
+  const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: 'login', component: () => <p>Sign in</p> });
+  const router = createRouter({ routeTree: rootRoute.addChildren([appRoute.addChildren([tasksRoute]), loginRoute]), history: createMemoryHistory({ initialEntries: typeof initial === 'string' ? [initial] : [...initial], initialIndex: typeof initial === 'string' ? 0 : initial.length - 1 }) });
   await router.load();
   const { queryClient } = renderWithProviders(<RouterProvider router={router} />);
   return { router, queryClient, changeAccess: (patch: Partial<Access>) => act(() => store.change(patch)) };
@@ -275,6 +291,50 @@ describe('InspectorHost', () => {
     expect(screen.getByRole('dialog', { name: 'Task INB-1' })).toBeInTheDocument();
   });
 
+  it.each([1000, 600])('keeps the overlay open at %i when an IME composition ends on an Escape that reports keyCode 27 (#35)', async (width) => {
+    setWidth(width);
+    serve([1], [wireTask(1)]);
+    const { router } = await renderHost('/app/tasks?task=INB-1');
+    const panel = await screen.findByRole('dialog', { name: 'Task INB-1' });
+    const field = await within(panel).findByRole('textbox', { name: 'New comment' });
+    const seen = vi.fn();
+    window.addEventListener('keydown', seen);
+    act(() => {
+      field.dispatchEvent(imeEscape(true, 27));
+    });
+    window.removeEventListener('keydown', seen);
+    expect(seen).not.toHaveBeenCalled();
+    expect(router.state.location.search).toEqual({ task: 'INB-1' });
+    expect(screen.getByRole('dialog', { name: 'Task INB-1' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['Task title', 'Task 1 漢字', async (panel: HTMLElement) => within(panel).findByRole('textbox', { name: 'Task title' })],
+    ['Description', ' 漢字', async (panel: HTMLElement) => {
+      await userEvent.click(await within(panel).findByRole('button', { name: 'Add a description…' }));
+      return within(panel).findByRole('textbox', { name: 'Description' });
+    }],
+  ])('keeps the %s draft and the overlay when an IME composition ends on an Escape that reports keyCode 27 (#35)', async (_name, draft, open) => {
+    setWidth(1000);
+    serve([1], [wireTask(1, { description: '' })]);
+    const { router } = await renderHost('/app/tasks?task=INB-1');
+    const panel = await screen.findByRole('dialog', { name: 'Task INB-1' });
+    const field = await open(panel);
+    await userEvent.click(field);
+    await userEvent.keyboard('{End} 漢字');
+    const seen = vi.fn();
+    window.addEventListener('keydown', seen);
+    act(() => {
+      field.dispatchEvent(imeEscape(true, 27));
+    });
+    window.removeEventListener('keydown', seen);
+    expect(seen).not.toHaveBeenCalled();
+    expect(field).toBeInTheDocument();
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue(draft);
+    expect(router.state.location.search).toEqual({ task: 'INB-1' });
+  });
+
   it('opens full screen under 900 from the URL and closes from its button', async () => {
     serve([1], [wireTask(1)]);
     setWidth(600);
@@ -368,12 +428,32 @@ describe('InspectorHost', () => {
     expect(await screen.findByText('Not sent.')).toBeInTheDocument();
     await userEvent.type(field, 'Half a thought');
 
+    act(() => endInspectorSession());
     changeAccess({ signedIn: false });
     expect(await screen.findByText('Signed out')).toBeInTheDocument();
     changeAccess({ signedIn: true });
     expect(await screen.findByRole('textbox', { name: 'New comment' })).toHaveValue('');
     expect(screen.queryByText('Private note')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the draft and the unsent comment across Back to the login page and Forward again while still signed in (#35)', async () => {
+    setWidth(1440);
+    serve([1], [wireTask(1)]);
+    server.use(http.post('*/api/v1/tasks/:id/comments', () =>
+      HttpResponse.json(toProblem({ code: 'internal', message: 'down' }, { instance: '/api/test', requestId: 'r' }), { status: 500, headers: { 'content-type': 'application/problem+json' } })));
+    const { router } = await renderHost(['/login', '/app/tasks?task=INB-1'], [], { session: 'userA:acme' });
+    const field = await screen.findByRole('textbox', { name: 'New comment' });
+    await userEvent.type(field, 'Private note{Enter}');
+    expect(await screen.findByText('Not sent.')).toBeInTheDocument();
+    await userEvent.type(field, 'Half a thought');
+
+    act(() => router.history.back());
+    expect(await screen.findByText('Sign in')).toBeInTheDocument();
+    act(() => router.history.forward());
+    expect(await screen.findByRole('textbox', { name: 'New comment' })).toHaveValue('Half a thought');
+    expect(screen.getByText('Private note')).toBeInTheDocument();
+    expect(screen.getByText('Not sent.')).toBeInTheDocument();
   });
 
   it('sends a title edit with If-Match and, on 412, shows the server value with a way to apply the change again', async () => {
@@ -792,6 +872,22 @@ describe('InspectorHost', () => {
     expect(await within(subtask).findByText('No epic · Set on the parent task')).toBeInTheDocument();
     expect(within(subtask).queryByRole('button', { name: 'Epic' })).not.toBeInTheDocument();
   });
+  it.each([['Complete or reopen', 'complete', 'E'], ['Change status', 'status', 'S'], ['Set priority', 'priority', 'P'], ['Set the due date', 'due', 'D'], ['Delete the task', 'delete', '⌫']] as const)('offers %s in its actions menu with its key and runs it on the open task', async (name, id, key) => {
+    setWidth(1440);
+    serve([1], [wireTask(1)]);
+    dispatched.length = 0;
+    await renderHost('/app/tasks?task=INB-1');
+    const panel = await screen.findByRole('complementary', { name: 'Task INB-1' });
+    expect(await within(panel).findByDisplayValue('Task 1')).toBeInTheDocument();
+
+    await userEvent.click(within(panel).getByRole('button', { name: 'Task actions' }));
+    const item = await screen.findByRole('menuitem', { name: new RegExp(`^${name}`, 'u') });
+    expect(item.querySelector('[data-kbd]')).toHaveTextContent(key);
+    await userEvent.click(item);
+    expect(dispatched).toEqual([{ id, targets: ['INB-1'] }]);
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+  });
+
   it('gives focus back to the row that opened it when Back closes the inspector', async () => {
     setWidth(1440);
     serve([1], [wireTask(1)]);

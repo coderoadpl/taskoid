@@ -60,6 +60,7 @@ export const TaskItemRow = ({ task, actions: rowActions, onToggle, ...meta }: Ta
       priority={task.priority}
       state={stateOf(task)}
       taskRef={task.ref}
+      shortcutId={task.id}
       meta={taskMeta({ task, ...meta })}
       actions={rowActions}
       {...(onToggle === undefined ? {} : { onToggle })}

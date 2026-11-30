@@ -1,10 +1,13 @@
 import type { MouseEvent, ReactNode } from 'react';
 import { styled } from '@mui/material/styles';
 
+import { useI18n } from '../../i18n/locale.js';
 import { useThemeMode } from '../../theme-mode.js';
 import { tk } from '../../theme/taskoid-theme.js';
 import { toPriority } from '../../theme/taskoid-tokens.js';
+import { useShortcutRow } from './shortcut-context.js';
 import { TaskCheckbox, type TaskState } from './TaskCheckbox.js';
+import { SrOnly } from './TaskMeta.js';
 
 export const TaskList = styled('ul')({ listStyle: 'none', margin: 0, padding: 0 });
 
@@ -22,9 +25,14 @@ const RowRoot = styled('li')(({ theme }) => ({
     backgroundColor: tk(theme).bg.rowSelected,
     boxShadow: `-12px 0 0 ${tk(theme).bg.rowSelected}, 12px 0 0 ${tk(theme).bg.rowSelected}`,
   },
+  '&[data-marked]': {
+    backgroundColor: tk(theme).bg.selected,
+    boxShadow: `-12px 0 0 ${tk(theme).bg.selected}, 12px 0 0 ${tk(theme).bg.selected}`,
+  },
+  '&[data-cursor]': { outline: `2px solid ${tk(theme).accent}`, outlineOffset: -2, borderRadius: 6 },
 }));
 
-const TitleButton = styled('button')({
+const TitleButton = styled('button')(({ theme }) => ({
   display: 'block',
   width: '100%',
   padding: 0,
@@ -34,8 +42,9 @@ const TitleButton = styled('button')({
   color: 'inherit',
   textAlign: 'left',
   cursor: 'pointer',
-  '&:focus-visible': { outline: 'none', textDecoration: 'underline' },
-});
+  borderRadius: 4,
+  '&:focus-visible': { outline: `2px solid ${tk(theme).accent}`, outlineOffset: 2 },
+}));
 
 const INTERACTIVE = 'button, a, input, textarea, select, label, [role="checkbox"], [role="button"], [role="menuitem"]';
 
@@ -124,6 +133,7 @@ interface TaskRowProps {
   onToggle?: (completed: boolean) => void;
   onOpen?: ((invoker: HTMLElement) => void) | undefined;
   selected?: boolean;
+  shortcutId?: string | undefined;
 }
 
 export const TaskRow = ({
@@ -138,8 +148,11 @@ export const TaskRow = ({
   onToggle,
   onOpen,
   selected = false,
+  shortcutId,
 }: TaskRowProps) => {
+  const { t } = useI18n();
   const { density } = useThemeMode();
+  const { cursor, marked } = useShortcutRow(shortcutId);
   const compact = density === 'compact';
   const Content = compact ? CompactBody : Body;
   const hasActions = actions !== undefined && actions !== null;
@@ -147,6 +160,9 @@ export const TaskRow = ({
     <RowRoot
       data-density={density}
       {...(selected ? { 'data-selected': '' } : {})}
+      {...(shortcutId === undefined ? {} : { 'data-shortcut-row': shortcutId })}
+      {...(cursor ? { 'data-cursor': '' } : {})}
+      {...(marked ? { 'data-marked': '' } : {})}
       {...(onOpen === undefined ? {} : {
         'data-opens': '',
         onClick: (event: MouseEvent<HTMLLIElement>) => {
@@ -165,6 +181,7 @@ export const TaskRow = ({
           {onOpen === undefined ? title : (
             <TitleButton type="button" data-row-open="" aria-current={selected ? 'true' : undefined} onClick={(event) => onOpen(event.currentTarget)}>
               {title}
+              {marked ? <SrOnly>{` ${t('rowSelected')}`}</SrOnly> : null}
             </TitleButton>
           )}
         </Title>

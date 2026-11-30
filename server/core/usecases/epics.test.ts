@@ -31,7 +31,7 @@ const setup = () => {
     progress: async (tenantId, ids, projects) => ids.flatMap((epicId) => f.state.tasks.filter((t) => t.tenantId === tenantId && t.epicId === epicId && t.deletedAt === null && f.state.projects.some((p) => p.id === t.projectId && p.deletedAt === null) && (projects === null || projects.includes(t.projectId)))
       .map((t) => ({ epicId, root: t.parentId === null, statusCategory: t.statusCategory, pointsScheme: false, count: 1, estimate: 0, unestimated: 1 }))),
   };
-  const deps = { ...f.deps, epics, audit: { list: async () => [], find: async (_tenantId: string, id: string) => { record(); return events.get(id) ?? null; }, latestFor: async () => null } };
+  const deps = { ...f.deps, epics, audit: { list: async () => [], find: async (_tenantId: string, id: string) => { record(); return events.get(id) ?? null; }, latestFor: async () => null, caused: async () => [] } };
   const write = (command: EpicCommand, id: string | null, input: unknown = {}, request = writeRequest, ctx: Ctx = f.ctx) => writeEpic(ctx, command, id, input, deps, request, serializeTestWrite);
   const epic = async (name = 'Launch') => {
     const result = await write('create', null, { name });

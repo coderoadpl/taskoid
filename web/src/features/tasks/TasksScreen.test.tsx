@@ -16,6 +16,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ShortcutLayerFixture } from '../../components/ui/shortcut-layer.fixture.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
 import { TasksScreen } from './TasksScreen.js';
@@ -38,10 +39,10 @@ afterEach(() => vi.unstubAllGlobals());
 const renderTasksScreen = async (initial = '/app/tasks') => {
   const rootRoute = createRootRoute({
     component: () => (
-      <QuickAddHost>
+      <ShortcutLayerFixture><QuickAddHost>
         <ShellEntry />
         <Outlet />
-      </QuickAddHost>
+      </QuickAddHost></ShortcutLayerFixture>
     ),
   });
   const tasksRoute = createRoute({ getParentRoute: () => rootRoute, path: '/app/tasks', component: TasksScreen });

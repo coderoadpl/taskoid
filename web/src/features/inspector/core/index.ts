@@ -3,7 +3,6 @@ import { inspectorSelectorsOf, type InspectorDescriptors, type InspectorSelector
 import { createInspectorStore, type InspectorGateway } from './store.js';
 import type { WorkLogSource } from './work-log.js';
 
-export { withDate } from './dates.js';
 export type { InspectorEvent } from './events.js';
 export type { InspectorDescriptors, InspectorSelectors } from './selectors.js';
 export type { GatewayResult, InspectorGateway, PendingComment, PendingStatus, TaskActivity } from './store.js';

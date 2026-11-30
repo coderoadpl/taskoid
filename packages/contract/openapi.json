@@ -35082,6 +35082,11 @@
                       ],
                       "description": "A soft warning: the write was applied. wip_exceeded means the target status now holds more top-level tasks than its WIP limit."
                     }
+                  },
+                  "auditEventId": {
+                    "type": "string",
+                    "pattern": "^aud_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$",
+                    "description": "The audit event this write recorded for the task; POST /api/v1/audit/{id}/revert with it undoes the write. Absent when an Idempotency-Key replays a response stored before the field existed."
                   }
                 },
                 "required": [
@@ -36282,6 +36287,11 @@
                       ],
                       "description": "A soft warning: the write was applied. wip_exceeded means the target status now holds more top-level tasks than its WIP limit."
                     }
+                  },
+                  "auditEventId": {
+                    "type": "string",
+                    "pattern": "^aud_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$",
+                    "description": "The audit event this write recorded for the task; POST /api/v1/audit/{id}/revert with it undoes the write. Absent when an Idempotency-Key replays a response stored before the field existed."
                   }
                 },
                 "required": [
@@ -37328,6 +37338,11 @@
                       "cancelledAt",
                       "version"
                     ]
+                  },
+                  "auditEventId": {
+                    "type": "string",
+                    "pattern": "^aud_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$",
+                    "description": "The audit event this write recorded for the task; POST /api/v1/audit/{id}/revert with it undoes the write. Absent when an Idempotency-Key replays a response stored before the field existed."
                   }
                 },
                 "required": [
@@ -39545,6 +39560,11 @@
                       ],
                       "description": "A soft warning: the write was applied. wip_exceeded means the target status now holds more top-level tasks than its WIP limit."
                     }
+                  },
+                  "auditEventId": {
+                    "type": "string",
+                    "pattern": "^aud_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$",
+                    "description": "The audit event this write recorded for the task; POST /api/v1/audit/{id}/revert with it undoes the write. Absent when an Idempotency-Key replays a response stored before the field existed."
                   }
                 },
                 "required": [
@@ -40591,6 +40611,11 @@
                       "cancelledAt",
                       "version"
                     ]
+                  },
+                  "auditEventId": {
+                    "type": "string",
+                    "pattern": "^aud_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$",
+                    "description": "The audit event this write recorded for the task; POST /api/v1/audit/{id}/revert with it undoes the write. Absent when an Idempotency-Key replays a response stored before the field existed."
                   }
                 },
                 "required": [
@@ -50604,6 +50629,11 @@
                       ],
                       "description": "A soft warning: the write was applied. wip_exceeded means the target status now holds more top-level tasks than its WIP limit."
                     }
+                  },
+                  "auditEventId": {
+                    "type": "string",
+                    "pattern": "^aud_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$",
+                    "description": "The audit event this write recorded for the task; POST /api/v1/audit/{id}/revert with it undoes the write. Absent when an Idempotency-Key replays a response stored before the field existed."
                   }
                 },
                 "required": [

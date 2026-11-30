@@ -9,6 +9,7 @@ import { Markdown } from '../../components/ui/Markdown.js';
 import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
 import { intlLocale } from '../../lib/copy.js';
+import { isComposing } from '../../lib/keys.js';
 import { actions } from '../../api.js';
 import { buildTimeline, commentPageQueries, hasMoreComments, inspectorSelectors, nextCommentCursor, send, type ActivityTab, type PendingComment, type TaskActivity, type TimelineItem, type WorkLogEntry } from './index.web.js';
 import { Avatar, CommentBody, ComposerField, focusAtEnd, Ghost, HollowDot, hueForActor, initialOf, InlineToggle, Meta, SampleTag, Spine, Tabs, WorkCard } from './parts.js';
@@ -142,7 +143,7 @@ const CommentItem = ({ comment, names, canManage }: { comment: CommentWire; name
               ref={focusAtEnd}
               onChange={(event) => setDraft({ ...draft, body: event.target.value })}
               onKeyDown={(event) => {
-                if (event.key === 'Escape') {
+                if (event.key === 'Escape' && !isComposing(event.nativeEvent)) {
                   event.stopPropagation();
                   closeEditor();
                 }

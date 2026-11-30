@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { withDate } from './index.js';
+import { withDate } from './calendar.js';
 
 describe('withDate', () => {
   it('sets a calendar date when there was none or only a date', () => {

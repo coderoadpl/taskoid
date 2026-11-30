@@ -36,4 +36,10 @@ export const createAuditRepository = (db: Db): AuditRepository => ({
       .where(and(eq(auditEvents.tenantId, tenantId), eq(auditEvents.entityId, entityId))).orderBy(desc(auditEvents.seq)).limit(1);
     return rows[0]?.id ?? null;
   },
+  caused: async (tenantId, causeEventId, entityIds) => {
+    if (entityIds.length === 0) return [];
+    const rows = await db.select().from(auditEvents)
+      .where(and(eq(auditEvents.tenantId, tenantId), inArray(auditEvents.entityId, [...entityIds]), eq(auditEvents.causeEventId, causeEventId)));
+    return rows.map(readEvent);
+  },
 });

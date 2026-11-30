@@ -10,12 +10,13 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { delay, http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import { actions } from './api.js';
 import { renderWithProviders } from './test/render.js';
 import { server } from './test/server.js';
 import { AppLayout } from './AppLayout.js';
@@ -343,6 +344,34 @@ describe('AppLayout', () => {
 
     expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
     expect(screen.queryByLabelText('New tenant name')).not.toBeInTheDocument();
+  });
+
+  it('keeps the workspace and an open quick-add draft when a refetch of me fails internally', async () => {
+    server.use(...tenantHandlers());
+    const { queryClient } = await renderApp('/app/board');
+    expect(await screen.findByText('board page')).toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('button', { name: 'Add task' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Quick add' });
+    await userEvent.type(within(dialog).getByLabelText('New task title'), 'Half-written task');
+
+    let refetched = false;
+    server.use(
+      http.get('/api/me', () => {
+        refetched = true;
+        return HttpResponse.json(toProblem({ code: 'internal', message: 'boom' }, { instance: '/api/test', requestId: 'test-request' }), { status: 500, headers: { 'content-type': 'application/problem+json' } });
+      }),
+    );
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: actions.me.queryKey });
+      await new Promise((flushed) => setTimeout(flushed, 0));
+    });
+
+    expect(queryClient.getQueryState(actions.me.queryKey)?.status).toBe('error');
+
+    expect(refetched).toBe(true);
+    expect(screen.queryByText('Something went wrong')).not.toBeInTheDocument();
+    expect(screen.getByText('board page')).toBeInTheDocument();
+    expect(within(screen.getByRole('dialog', { name: 'Quick add' })).getByLabelText('New task title')).toHaveValue('Half-written task');
   });
 
   it('redirects an anonymous visitor to /login', async () => {

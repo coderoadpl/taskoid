@@ -62,5 +62,14 @@ export const zonedEpochMs = (moment: LocalMoment, timezone: string): number => {
 };
 
 export const instantIso = (epochMs: number) => new Date(epochMs).toISOString();
-export const localDateOf = (spec: { kind: 'date'; date: string } | { kind: 'instant'; at: string; tz: string }) =>
+export type CalendarSpec = { kind: 'date'; date: string } | { kind: 'instant'; at: string; tz: string };
+
+export const localDateOf = (spec: CalendarSpec) =>
   spec.kind === 'date' ? spec.date : formatPlainDate(zonedMoment(Date.parse(spec.at), spec.tz).date);
+
+export const withDate = (current: CalendarSpec | null, date: string): CalendarSpec => {
+  if (current === null || current.kind === 'date') return { kind: 'date', date };
+  const { hour, minute } = zonedMoment(Date.parse(current.at), current.tz);
+  const [year = 1970, month = 1, day = 1] = date.split('-').map(Number);
+  return { kind: 'instant', at: instantIso(zonedEpochMs({ date: { year, month, day }, hour, minute }, current.tz)), tz: current.tz };
+};

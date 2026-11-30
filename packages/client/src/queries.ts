@@ -370,6 +370,10 @@ export const deleteCommentMutation = (api: ApiClient) =>
 export const taskQuery = (api: ApiClient, idOrRef: string) =>
   defineQuery({ queryKey: tasksScopes.detail(idOrRef), call: ({ signal }) => api.getTask(idOrRef, signal) });
 
+export const tasksQueries = (api: ApiClient, idsOrRefs: readonly string[]) => ({
+  queries: idsOrRefs.map((idOrRef) => taskQuery(api, idOrRef)),
+});
+
 type AuditWireEvent = z.infer<typeof auditEventWireSchema>;
 
 interface TaskAuditFeed {
@@ -465,6 +469,24 @@ export const reopenTaskMutation = (api: ApiClient) =>
   defineMutation({
     mutationKey: [...tasksScopes.all(), 'reopen'],
     call: ({ taskId, version }: { taskId: string; version?: number }) => api.reopenTask(taskId, {}, version === undefined ? undefined : versionTag(version)),
+  });
+
+export const deleteTaskMutation = (api: ApiClient) =>
+  defineMutation({
+    mutationKey: [...tasksScopes.all(), 'delete'],
+    call: ({ taskId, version }: { taskId: string; version?: number }) => api.deleteTask(taskId, version === undefined ? undefined : versionTag(version)),
+  });
+
+export const restoreTaskMutation = (api: ApiClient) =>
+  defineMutation({
+    mutationKey: [...tasksScopes.all(), 'restore'],
+    call: ({ taskId, version }: { taskId: string; version?: number }) => api.restoreTask(taskId, version === undefined ? undefined : versionTag(version)),
+  });
+
+export const revertAuditMutation = (api: ApiClient) =>
+  defineMutation({
+    mutationKey: [...auditScopes.all(), 'revert'],
+    call: ({ eventId }: { eventId: string }) => api.revertAudit(eventId),
   });
 
 /** A task write can move an epic's progress and a project's open count, so it refreshes task lists, every epic read and the project counts. */

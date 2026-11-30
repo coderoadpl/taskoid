@@ -15,7 +15,7 @@ const FieldShell = styled('label')(({ theme }) => ({
   fontSize: '13px',
   color: tk(theme).text.secondary,
   cursor: 'text',
-  '&:focus-within': { boxShadow: `inset 0 0 0 1px ${tk(theme).borderStrong}` },
+  '&:focus-within': { boxShadow: `inset 0 0 0 2px ${tk(theme).accent}` },
 }));
 
 const Input = styled('input')(({ theme }) => ({

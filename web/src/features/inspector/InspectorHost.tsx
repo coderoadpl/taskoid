@@ -4,8 +4,10 @@ import { Dialog, Drawer, useMediaQuery } from '@mui/material';
 import { styled } from '@mui/material/styles';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 
+import { useShortcutHandlers } from '../../components/ui/shortcut-context.js';
 import { TaskInspectorContext, type TaskInspectorValue } from '../../components/ui/task-inspector-context.js';
 import { useI18n } from '../../i18n/locale.js';
+import { isComposing, isTyping } from '../../lib/keys.js';
 import { tk } from '../../theme/taskoid-theme.js';
 import { DOCKED_MIN_WIDTH, inspectorSelectors, neighbours, OVERLAY_MIN_WIDTH, send, subscribe, type InspectorMode } from './index.web.js';
 import { inspectorSearchSchema } from './search.js';
@@ -23,12 +25,6 @@ const DockedDrawer = styled(Drawer)(({ theme }) => ({
 const OverlayDrawer = styled(Drawer)({
   '& .MuiDrawer-paper': { width: PANEL_WIDTH, maxWidth: '100vw', boxSizing: 'border-box', border: 'none', borderRadius: 0 },
 });
-
-const isTyping = (target: EventTarget | null) =>
-  target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
-
-const IME_PROCESSING = 229;
-const isComposing = (event: KeyboardEvent) => event.isComposing || event.keyCode === IME_PROCESSING;
 
 const otherLayerOpen = () => document.querySelector(`[role="dialog"]:not(.${INSPECTOR_CLASS}), [role="menu"]`) !== null;
 
@@ -75,7 +71,6 @@ const useBoundSession = (session: string) => {
   const bound = useSyncExternalStore(subscribe, inspectorSelectors.session);
   useLayoutEffect(() => {
     send({ type: 'sessionChanged', session });
-    return () => send({ type: 'sessionClosed' });
   }, [session]);
   return bound === session;
 };
@@ -124,24 +119,24 @@ export const InspectorHost = ({ isOwner, canReadAudit, session, children }: Insp
   };
 
   const step = openRef === null ? { previous: null, next: null } : neighbours(list, openRef);
-  const keys = useRef({ step, close, mode, go });
-  useEffect(() => {
-    keys.current = { step, close, mode, go };
-  });
   const isOpen = openRef !== null;
+  const stepTo = (target: string | null) => {
+    if (target === null) return false;
+    go(target, true);
+    return true;
+  };
+  useShortcutHandlers({ next: () => stepTo(step.next), previous: () => stepTo(step.previous) }, { scope: 'inspector', enabled: isOpen });
+  const keys = useRef({ close, mode });
+  useEffect(() => {
+    keys.current = { close, mode };
+  });
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || isTyping(event.target) || otherLayerOpen()) return;
-      const { step: around, close: shut, mode: current, go: move } = keys.current;
-      const target = event.key === 'k' ? around.previous : event.key === 'j' ? around.next : null;
-      if (target !== null) {
-        event.preventDefault();
-        move(target, true);
-      } else if (event.key === 'Escape' && current === 'docked') {
-        event.preventDefault();
-        shut();
-      }
+      if (event.key !== 'Escape' || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || isComposing(event) || otherLayerOpen()) return;
+      if (keys.current.mode !== 'docked' || isTyping(event.target)) return;
+      event.preventDefault();
+      keys.current.close();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -166,7 +161,11 @@ export const InspectorHost = ({ isOwner, canReadAudit, session, children }: Insp
       tabIndex={-1}
       style={{ height: '100%', outline: 'none' }}
       onKeyDown={(event) => {
-        if (event.key !== 'Escape' || event.defaultPrevented || mode === 'docked' || isComposing(event.nativeEvent)) return;
+        if (event.key !== 'Escape' || event.defaultPrevented || mode === 'docked') return;
+        if (isComposing(event.nativeEvent)) {
+          event.stopPropagation();
+          return;
+        }
         event.preventDefault();
         close();
       }}

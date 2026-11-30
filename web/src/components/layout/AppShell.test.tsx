@@ -48,6 +48,17 @@ const renderShell = (props: Partial<Parameters<typeof AppShell>[0]> = {}) =>
   );
 
 describe('AppShell', () => {
+  it('puts the sidebar header and footer inside the sidebar focus region, so F6 counts them as the sidebar', () => {
+    render(
+      <Sidebar header={<button type="button">Acme workspace</button>} footer={<SidebarItem href="/settings" label="Settings" />}>
+        <SidebarItem href="/tasks" label="Tasks" />
+      </Sidebar>,
+    );
+    for (const element of [screen.getByRole('button', { name: 'Acme workspace' }), screen.getByRole('link', { name: 'Tasks' }), screen.getByRole('link', { name: 'Settings' })]) {
+      expect(element.closest('[data-focus-region]')?.getAttribute('data-focus-region')).toBe('sidebar');
+    }
+  });
+
   it('opens and dismisses the mobile display controls without showing the drawer', async () => {
     viewport(false);
     renderShell();

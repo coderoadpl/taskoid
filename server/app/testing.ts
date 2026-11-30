@@ -24,7 +24,7 @@ export const baseDeps = (): AppDeps => ({
   authPort: { getAuthenticatedUser: async () => null },
   email: { sendMail: async () => {} },
   googleEnabled: false,
-  audit: { list: async () => [], find: async () => null, latestFor: async () => null },
+  audit: { list: async () => [], find: async () => null, latestFor: async () => null, caused: async () => [] },
   trash: { list: async () => [] },
   maintenance: { purgeTrash: async () => ({ tasks: 0, projects: 0, labels: 0, epics: 0, comments: 0 }), purgeIdempotencyRecords: async () => {} },
   jobs: { enqueue: async () => {}, schedule: async () => {} },

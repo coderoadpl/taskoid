@@ -53,7 +53,7 @@ interface SidebarProps {
 export const Sidebar = ({ header, children, footer }: SidebarProps) => {
   const { t } = useI18n();
   return (
-    <Root>
+    <Root data-focus-region="sidebar">
       <Header>{header}</Header>
       <ScrollableNav aria-label={t('mainNav')}>{children}</ScrollableNav>
       <Footer>

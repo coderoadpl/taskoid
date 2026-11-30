@@ -71,7 +71,7 @@ export const QuickAddFrame = styled('form', { shouldForwardProp: (prop) => prop 
   borderRadius: flat ? 0 : 10,
   backgroundColor: tk(theme).bg.raised,
   boxShadow: flat ? 'none' : `0 0 0 1px ${tk(theme).border}, 0 2px 8px rgba(17, 19, 22, 0.05)`,
-  '&:focus-within': { boxShadow: flat ? 'none' : `0 0 0 1px ${tk(theme).borderStrong}, ${tk(theme).shadow.s2}` },
+  '&:focus-within': { boxShadow: flat ? 'none' : `0 0 0 2px ${tk(theme).accent}, ${tk(theme).shadow.s2}` },
 }));
 
 export const QuickAddBody = styled('div')({ padding: '12px 14px 10px' });

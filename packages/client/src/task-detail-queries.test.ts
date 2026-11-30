@@ -10,10 +10,14 @@ import {
   auditScopes,
   completeTaskMutation,
   deleteCommentMutation,
+  deleteTaskMutation,
   editCommentMutation,
   reopenTaskMutation,
+  restoreTaskMutation,
+  revertAuditMutation,
   taskAuditQuery,
   taskQuery,
+  tasksQueries,
   updateTaskMutation,
   type MutationDescriptor,
 } from './queries.js';
@@ -46,7 +50,8 @@ const recordingApi = () => {
           : { items: [event(3, 'task', 'tsk_01jd0000000000000000000000'), event(4, 'task', task.id)].filter((item) => BigInt(item.seq) > BigInt(decodeAuditCursor(url.searchParams.get('cursor') ?? undefined))), nextCursor: null }
         : url.pathname.startsWith('/api/v1/comments') || url.pathname.endsWith('/comments') ? { comment }
         : init?.method === 'GET' ? { task: { ...task, openBlockerCount: 0, openBlockerRef: null }, labels: [], relations: [] }
-        : { task };
+        : url.pathname.endsWith('/revert') ? { revertedEventId: 'aud_01jd0000000000000000000001', entityType: 'task', entity: task }
+        : { task, auditEventId: 'aud_01jd0000000000000000000002' };
       return new Response(JSON.stringify({ ok: true, data }), { status: 200, headers: { 'content-type': 'application/json' } });
     },
   });
@@ -60,6 +65,7 @@ describe('task detail descriptors', () => {
     const { api, calls } = recordingApi();
     const client = newClient();
     expect(taskQuery(api, 'INB-1').queryKey).toEqual(['tasks', 'detail', 'INB-1']);
+    expect(tasksQueries(api, ['INB-1', 'KAM-2']).queries.map((query) => query.queryKey)).toEqual([['tasks', 'detail', 'INB-1'], ['tasks', 'detail', 'KAM-2']]);
     expect(taskAuditQuery(api, task.id).queryKey).toEqual(['audit', 'task', task.id]);
     expect(auditInvalidates()).toEqual({ queryKey: ['audit'] });
     expect((await client.fetchQuery(taskQuery(api, 'INB-1'))).task.ref).toBe('INB-1');
@@ -153,6 +159,10 @@ describe('task detail descriptors', () => {
     await run(updateTaskMutation(api), { id: task.id, version: 4, input: { priority: 1 } });
     await run(completeTaskMutation(api), { taskId: task.id, version: 5 });
     await run(reopenTaskMutation(api), { taskId: task.id, version: 6 });
+    await run(deleteTaskMutation(api), { taskId: task.id, version: 7 });
+    await run(restoreTaskMutation(api), { taskId: task.id });
+    await run(restoreTaskMutation(api), { taskId: task.id, version: 8 });
+    await run(revertAuditMutation(api), { eventId: 'aud_01jd0000000000000000000001' });
     await run(addCommentMutation(api), { taskId: task.id, input: { body: 'Hi' }, idempotencyKey: 'key-1' });
     await run(addCommentMutation(api), { taskId: task.id, input: { body: 'Hi' } });
     await run(editCommentMutation(api), { id: comment.id, version: 2, input: { body: 'Edited' } });
@@ -161,6 +171,10 @@ describe('task detail descriptors', () => {
       ['PATCH', `/api/v1/tasks/${task.id}`, '"4"', null],
       ['POST', `/api/v1/tasks/${task.id}/complete`, '"5"', null],
       ['POST', `/api/v1/tasks/${task.id}/reopen`, '"6"', null],
+      ['DELETE', `/api/v1/tasks/${task.id}`, '"7"', null],
+      ['POST', `/api/v1/tasks/${task.id}/restore`, null, null],
+      ['POST', `/api/v1/tasks/${task.id}/restore`, '"8"', null],
+      ['POST', '/api/v1/audit/aud_01jd0000000000000000000001/revert', null, null],
       ['POST', `/api/v1/tasks/${task.id}/comments`, null, 'key-1'],
       ['POST', `/api/v1/tasks/${task.id}/comments`, null, null],
       ['PATCH', `/api/v1/comments/${comment.id}`, '"2"', null],

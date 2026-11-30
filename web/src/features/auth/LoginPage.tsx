@@ -42,7 +42,7 @@ export const LoginPage = () => {
 
   const finishSignIn = async () => {
     await queryClient.invalidateQueries();
-    await navigate({ to: '/app' });
+    await navigate({ to: '/app', replace: true });
   };
 
   const signIn = useMutation({

@@ -65,7 +65,7 @@ rejected.)
 - `pnpm run e2e` = the **browser** gate: Playwright drives a real Chromium over
   the real stack (isolated `taskoid_e2e` DB, `localhost` registered as a
   single-tenant custom domain, `entry.node.ts` serving the built bundle) across
-  <!--count:e2e-specs-->14<!--/count--> spec files (<!--count:e2e-tests-->30<!--/count--> tests): `app.spec.ts` (login → seeded todos → add-todo →
+  <!--count:e2e-specs-->16<!--/count--> spec files (<!--count:e2e-tests-->46<!--/count--> tests): `app.spec.ts` (login → seeded todos → add-todo →
   failed-login → cache headers → liveness/readiness → anonymous redirect to
   login), `board.spec.ts` (the personal board: add,
   reorder, persist across reload, move across columns, undo) and
@@ -81,7 +81,11 @@ rejected.)
   groups seven days) and `task-board.spec.ts` (the two US-026 checks: a drag to Review in one status + rank
   request, the amber `visible / full · limit` WIP header; plus the keyboard drag and its Undo) and `inspector.spec.ts`
   (the task inspector docked at 1440, as an overlay at 1000 and full screen at 600: a comment, a priority change and the
-  sample work log in one oldest-first timeline that survives a reload). The harness boots the
+  sample work log in one oldest-first timeline that survives a reload; the epic row and PL/EN date order, #37),
+  `shortcuts.spec.ts` (every available shortcut: q, the `g` sequences and their timeout, j/k/x/e/o/Enter,
+  the s/p/d/l/a/m pickers with undo, Backspace/Delete with undo, the `?` cheat sheet, the typing/IME/modifier
+  guard and both #35 sequences) and `palette.spec.ts` (⌘K/Ctrl+K: groups, kbd, arrows, Enter, focus return,
+  project and task search, every command, the phone-width key hints, appearance and language, sign out). The harness boots the
   server with `AUTH_RATE_LIMIT: 'off'` (`scripts/e2e-server.ts`) — the baseline
   is on (including dev), but the specs replay many logins that would otherwise
   trip the limiter and flake the run. It needs a browser and Postgres, so it is

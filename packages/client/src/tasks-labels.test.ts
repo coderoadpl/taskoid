@@ -28,7 +28,7 @@ describe('task and label client contract', () => {
 });
 
 it('forwards mutation fields, intent bodies, headers and If-Match through the shared client', async () => {
-  const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ ok: true, data: { task } }), { headers: { 'content-type': 'application/json', etag: '"1"' } }));
+  const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ ok: true, data: { task, auditEventId: 'aud_01kc000000e0080000000000a1' } }), { headers: { 'content-type': 'application/json', etag: '"1"' } }));
   const api = createApiClient({ baseUrl: 'https://example.test', fetchImpl, headers: () => ({ 'x-tenant': 'tenant' }) });
   expect((await api.updateTask('INB-1', { title: 'Updated' }, '"1"')).ok).toBe(true);
   expect(fetchImpl.mock.calls.at(-1)?.[1]).toMatchObject({ method: 'PATCH', headers: { 'If-Match': '"1"', 'x-tenant': 'tenant' }, body: '{"title":"Updated"}' });

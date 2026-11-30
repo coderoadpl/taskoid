@@ -31,6 +31,9 @@ import { EmailVerificationBanner, type Account } from './features/auth/EmailVeri
 import { CreateTenantForm } from './features/settings/CreateTenantForm.js';
 import { EpicRestoreSync } from './features/epics/EpicRestoreSync.js';
 import { InspectorHost } from './features/inspector/InspectorHost.js';
+import { endInspectorSession } from './features/inspector/index.web.js';
+import { ShortcutActions, ShortcutMenuItems } from './features/shortcuts/ShortcutActions.js';
+import { ShortcutLayer } from './features/shortcuts/ShortcutLayer.js';
 import { QuickAddHost } from './features/tasks/QuickAddHost.js';
 import { useQuickAddRequest } from './features/tasks/quick-add-context.js';
 import { groupToday, mergeById } from './lib/day-groups.js';
@@ -53,6 +56,7 @@ const useSignOut = () => {
   return useMutation({
     ...actions.signOut,
     onSuccess: async () => {
+      endInspectorSession();
       await queryClient.invalidateQueries();
       await navigate({ to: '/login' });
     },
@@ -67,7 +71,9 @@ export const AppLayout = () => {
   const unauthorized = code === 'unauthorized';
 
   useEffect(() => {
-    if (unauthorized) void navigate({ to: '/login' });
+    if (!unauthorized) return;
+    endInspectorSession();
+    void navigate({ to: '/login', replace: true });
   }, [unauthorized, navigate]);
 
   // Nothing authenticated may render before the session resolves — the shell
@@ -85,7 +91,7 @@ export const AppLayout = () => {
     );
   }
 
-  if (me.isError || !me.data) {
+  if (!me.data) {
     return (
       <Shell
         state={{ kind: 'error', message: t(errorMessage(me.error)) }}
@@ -263,7 +269,13 @@ const Shell = ({ tenant = null, account = null, session = 'none', state }: Shell
               signingOut={signOut.isPending}
               onSignOut={() => signOut.mutate()}
               ready={tenant === null || !tenants.isPending}
-              renderItems={(close) => <TenantItems activeSlug={tenant?.slug ?? null} onPick={close} />}
+              renderItems={(close) => (
+                <>
+                  <TenantItems activeSlug={tenant?.slug ?? null} onPick={close} />
+                  <Divider />
+                  <ShortcutMenuItems onPick={close} />
+                </>
+              )}
             />
           }
           footer={<SidebarLink to="/app/settings" icon={<Settings {...ICON} />} label={t('settings')} />}
@@ -300,14 +312,17 @@ const Shell = ({ tenant = null, account = null, session = 'none', state }: Shell
       <Outlet />
       <RefreshSnackbar />
       <EpicRestoreSync />
+      <ShortcutActions canSeeMembers={tenant?.staffRole != null} onSignOut={() => signOut.mutate()} />
     </AppShell>
   );
 
   return (
     <ThemeProvider theme={accentTheme}>
-      <QuickAddHost projectId={project} location={href}>
-        <InspectorHost isOwner={tenant?.staffRole === 'owner'} canReadAudit={tenant?.staffRole === 'owner' || tenant?.staffRole === 'admin'} session={session}>{shell}</InspectorHost>
-      </QuickAddHost>
+      <ShortcutLayer>
+        <QuickAddHost projectId={project} location={href}>
+          <InspectorHost isOwner={tenant?.staffRole === 'owner'} canReadAudit={tenant?.staffRole === 'owner' || tenant?.staffRole === 'admin'} session={session}>{shell}</InspectorHost>
+        </QuickAddHost>
+      </ShortcutLayer>
     </ThemeProvider>
   );
 };

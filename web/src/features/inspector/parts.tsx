@@ -81,7 +81,8 @@ export const TitleInput = styled('textarea')(({ theme }) => ({
   color: tk(theme).text.primary,
   outline: 'none',
   '&:hover': { backgroundColor: tk(theme).bg.hover },
-  '&:focus': { boxShadow: `inset 0 0 0 1px ${tk(theme).borderStrong}`, backgroundColor: 'transparent' },
+  '&:focus': { backgroundColor: 'transparent' },
+  '&:focus-visible': { boxShadow: `inset 0 0 0 2px ${tk(theme).accent}` },
 }));
 
 export const DescriptionBox = styled('div')(({ theme }) => ({
@@ -111,6 +112,7 @@ export const DescriptionInput = styled('textarea')(({ theme }) => ({
   background: 'none',
   boxShadow: `inset 0 0 0 1px ${tk(theme).borderStrong}`,
   outline: 'none',
+  '&:focus-visible': { boxShadow: `inset 0 0 0 2px ${tk(theme).accent}` },
 }));
 
 export const Ghost = styled(ButtonBase)(({ theme }) => ({
@@ -306,7 +308,7 @@ export const ComposerField = styled('textarea')(({ theme }) => ({
   backgroundColor: tk(theme).bg.input,
   boxShadow: `inset 0 0 0 1px ${tk(theme).border}`,
   outline: 'none',
-  '&:focus': { boxShadow: `inset 0 0 0 1px ${tk(theme).borderStrong}` },
+  '&:focus-visible': { boxShadow: `inset 0 0 0 2px ${tk(theme).accent}` },
 }));
 
 export const Notice = styled('div')(({ theme }) => ({

@@ -1,8 +1,9 @@
 import { expect, it } from 'vitest';
 import { encodePublicId } from '@taskoid/domain';
+import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { API_ROUTES } from './routes.js';
 import { buildOpenApiDocument } from './openapi.js';
-import { ifMatchSchema, taskCreateInputSchema, taskIntentInputSchema, taskUpdateInputSchema } from './task.js';
+import { ifMatchSchema, taskCreateInputSchema, taskIntentInputSchema, taskToWire, taskUpdateInputSchema } from './task.js';
 
 it('no task move input accepts a numeric position or index', () => {
   const id = encodePublicId('tsk', '019b0000-0000-7000-8000-000000000001');
@@ -47,4 +48,12 @@ it('registry task and comment routes describe If-Match, 412 and no-store ETags w
 it('intents accept cascade and reject unknown writable fields', () => {
   expect(taskIntentInputSchema.parse({ cascade: 'cancel' })).toEqual({ cascade: 'cancel' });
   expect(taskIntentInputSchema.safeParse({ title: 'No' }).success).toBe(false);
+});
+it('task change responses replayed from before the audit event id existed still parse', () => {
+  const task = taskToWire(taskFixture());
+  const auditEventId = encodePublicId('aud', '019b0000-0000-7000-8000-000000000009');
+  for (const route of [API_ROUTES.taskUpdate, API_ROUTES.taskComplete, API_ROUTES.taskReopen, API_ROUTES.taskCancel, API_ROUTES.taskDelete, API_ROUTES.taskRestore]) {
+    expect(route.contract.output.safeParse({ task }).success).toBe(true);
+    expect(route.contract.output.parse({ task, auditEventId })).toMatchObject({ auditEventId });
+  }
 });

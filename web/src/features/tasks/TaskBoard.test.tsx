@@ -5,6 +5,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 
+import { ShortcutLayerContext } from '../../components/ui/shortcut-context.js';
 import { TaskInspectorContext } from '../../components/ui/task-inspector-context.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
@@ -36,7 +37,7 @@ interface Patch { id: string; body: unknown; ifMatch: string | null }
 
 const serve = (tasks: Wire[], answer: (patch: Patch, index: number) => Response | Promise<Response> = (patch, index) => {
   const current = tasks.find((candidate) => candidate.id === patch.id);
-  return HttpResponse.json({ ok: true, data: { task: { ...current, version: index + 2 }, ...(index === 0 ? { warnings: [{ code: 'wip_exceeded', statusId: encodePublicId('sts', statusNamed('Review').id), count: 1, limit: 1 }] } : {}) } });
+  return HttpResponse.json({ ok: true, data: { task: { ...current, version: index + 2 }, auditEventId: 'aud_01kc000000e0080000000000a1', ...(index === 0 ? { warnings: [{ code: 'wip_exceeded', statusId: encodePublicId('sts', statusNamed('Review').id), count: 1, limit: 1 }] } : {}) } });
 }) => {
   const patches: Patch[] = [];
   server.use(
@@ -107,7 +108,7 @@ describe('TaskBoard', () => {
     const inspector = { openRef: 'TSK-104', open, publishList: (refs: readonly string[]) => { lists.push(refs); return () => undefined; } };
     renderWithProviders(<TaskInspectorContext value={inspector}><TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} /></TaskInspectorContext>);
     await screen.findByText('Write the spec');
-    expect(lists.at(-1)).toEqual(['TSK-104', 'TSK-101', 'TSK-102', 'TSK-103', 'TSK-107']);
+    expect(lists.at(-1)).toEqual(['TSK-104', 'TSK-101', 'TSK-102', 'TSK-103']);
     expect(card('Plan the week')).toHaveAttribute('data-selected');
     expect(card('Write the spec')).not.toHaveAttribute('data-selected');
 
@@ -124,6 +125,28 @@ describe('TaskBoard', () => {
     fireEvent.pointerDown(spec, { clientX: 10, clientY: 10 });
     fireEvent.click(spec, { clientX: 40, clientY: 10 });
     expect(open).toHaveBeenCalledTimes(2);
+  });
+
+  it('publishes the cards of a terminal column to the keyboard only while the column is expanded', async () => {
+    wipBoard();
+    const published: (readonly string[])[] = [];
+    const layer = {
+      register: () => () => undefined,
+      dispatch: () => false,
+      publishRows: (_scope: string, rows: readonly { ref: string }[]) => {
+        published.push(rows.map((row) => row.ref));
+        return () => undefined;
+      },
+      rows: () => [],
+      subscribeRows: () => () => undefined,
+      rowMarks: () => '',
+    };
+    renderWithProviders(<ShortcutLayerContext value={layer}><TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} /></ShortcutLayerContext>);
+    await screen.findByText('Write the spec');
+    expect(published.at(-1)).toEqual(['TSK-104', 'TSK-101', 'TSK-102', 'TSK-103']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Done, 1 task' }));
+    await waitFor(() => expect(published.at(-1)).toEqual(['TSK-104', 'TSK-101', 'TSK-102', 'TSK-103', 'TSK-107']));
   });
 
   it('collapses done to a rail of recent cards that expands and collapses again', async () => {
@@ -191,7 +214,7 @@ describe('TaskBoard', () => {
   it('rolls a refused move back, shows why and refetches so the retry carries the current version', async () => {
     const tasks = [task(401, 'Stale card', 'Todo', 'V1')];
     const patches = serve(tasks, (patch, index) => {
-      if (index > 0) return HttpResponse.json({ ok: true, data: { task: { ...tasks[0], version: 6 } } });
+      if (index > 0) return HttpResponse.json({ ok: true, data: { task: { ...tasks[0], version: 6 }, auditEventId: 'aud_01kc000000e0080000000000a1' } });
       tasks[0] = task(401, 'Stale card', 'Todo', 'V1', { version: 5 });
       return HttpResponse.json(
         toProblem({ code: 'precondition_failed', message: 'Task version has changed' }, { instance: '/api/test', requestId: 'test-request' }),
@@ -381,7 +404,7 @@ describe('TaskBoard', () => {
   it('closes the Undo of a move whose undo was refused, so dismissing the error never offers the stale undo again', async () => {
     const tasks = [task(1501, 'Edited elsewhere', 'Todo', 'V1')];
     const patches = serve(tasks, (patch, index) => index === 0
-      ? HttpResponse.json({ ok: true, data: { task: { ...tasks[0], version: 2 } } })
+      ? HttpResponse.json({ ok: true, data: { task: { ...tasks[0], version: 2 }, auditEventId: 'aud_01kc000000e0080000000000a1' } })
       : HttpResponse.json(
         toProblem({ code: 'precondition_failed', message: 'Task version has changed' }, { instance: '/api/test', requestId: 'test-request' }),
         { status: 412, headers: { 'content-type': 'application/problem+json' } },
@@ -408,7 +431,7 @@ describe('TaskBoard', () => {
     const patches = serve(tasks, (patch, index) => {
       if (index === 1) return new Promise<Response>((resolve) => { refuseUndo = resolve; });
       const current = tasks.find((candidate) => candidate.id === patch.id);
-      return HttpResponse.json({ ok: true, data: { task: { ...current, version: 2 } } });
+      return HttpResponse.json({ ok: true, data: { task: { ...current, version: 2 }, auditEventId: 'aud_01kc000000e0080000000000a1' } });
     });
     renderWithProviders(<TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} />);
 

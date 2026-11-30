@@ -127,6 +127,8 @@ const en = {
   subtaskCount: (done: number, total: number) => `${done}/${total}`,
   estimateValue: (estimate: number) => `${estimate} pt`,
   commentFrom: (name: string) => `Comment from ${name}`,
+  tasksToast: (verb: string, refs: readonly string[]) => `${verb} ${refs.join(', ')}`,
+  taskInProject: (ref: string, project: string) => `${ref} · ${project}`,
 };
 
 const pl: typeof en = {
@@ -208,6 +210,8 @@ const pl: typeof en = {
   subtaskCount: (done, total) => `${done}/${total}`,
   estimateValue: (estimate) => `${estimate} pkt`,
   commentFrom: (name) => `Komentarz: ${name}`,
+  tasksToast: (verb, refs) => `${verb}: ${refs.join(', ')}`,
+  taskInProject: (ref, project) => `${ref} · ${project}`,
 };
 
 const phrases = { en, pl };

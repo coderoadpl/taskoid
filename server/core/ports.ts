@@ -13,6 +13,7 @@ export interface AuditRepository {
   list(tenantId: string, after: string, limit: number, commentProjectIds: readonly string[] | undefined): Promise<AuditEvent[]>;
   find(tenantId: string, id: string): Promise<AuditEvent | null>;
   latestFor(tenantId: string, entityId: string): Promise<string | null>;
+  caused(tenantId: string, causeEventId: string, entityIds: readonly string[]): Promise<AuditEvent[]>;
 }
 
 export interface TrashItem {

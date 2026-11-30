@@ -6,6 +6,7 @@ import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import { ShortcutLayerFixture } from '../../components/ui/shortcut-layer.fixture.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
 import { previewFor, refuseQuickAdd } from './quick-add.fixture.js';
@@ -26,11 +27,11 @@ const Fab = () => {
 const renderHost = (withInline: boolean) => {
   server.use(http.post('/api/v1/tasks/quick', () => HttpResponse.json({ ok: false }, { status: 500 })));
   return renderWithProviders(
-    <QuickAddHost>
+    <ShortcutLayerFixture><QuickAddHost>
       <input aria-label="Search" />
       <Fab />
       {withInline ? <QuickAdd /> : null}
-    </QuickAddHost>,
+    </QuickAddHost></ShortcutLayerFixture>,
   );
 };
 
@@ -91,10 +92,10 @@ describe('QuickAddHost', () => {
       return HttpResponse.json({ ok: true, data: { mode: 'preview', preview: previewFor(body.text) } });
     }));
     const page = (inline: ReactNode) => (
-      <QuickAddHost projectId="prj_route">
+      <ShortcutLayerFixture><QuickAddHost projectId="prj_route">
         <Fab />
         {inline}
-      </QuickAddHost>
+      </QuickAddHost></ShortcutLayerFixture>
     );
     const addFromSheet = async (text: string) => {
       await userEvent.click(screen.getByRole('button', { name: 'Fab' }));
@@ -135,10 +136,10 @@ describe('QuickAddHost', () => {
       return null;
     };
     const page = (location: string, content: ReactNode) => (
-      <QuickAddHost projectId="prj_route" location={location}>
+      <ShortcutLayerFixture><QuickAddHost projectId="prj_route" location={location}>
         <Fab />
         {content}
-      </QuickAddHost>
+      </QuickAddHost></ShortcutLayerFixture>
     );
     const { queryClient, rerender: rerenderBare } = renderWithProviders(<></>);
     const rerender = (ui: ReactNode) => rerenderBare(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
@@ -177,9 +178,9 @@ describe('QuickAddHost', () => {
       return null;
     };
     const page = (location: string, content: ReactNode) => (
-      <QuickAddHost projectId="prj_route" location={location}>
+      <ShortcutLayerFixture><QuickAddHost projectId="prj_route" location={location}>
         {content}
-      </QuickAddHost>
+      </QuickAddHost></ShortcutLayerFixture>
     );
     const { queryClient, rerender: rerenderBare } = renderWithProviders(<></>);
     const rerender = (ui: ReactNode) => rerenderBare(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
@@ -215,7 +216,7 @@ describe('QuickAddHost', () => {
       }
       return HttpResponse.json({ ok: true, data: { mode: 'preview', preview: previewFor(body.text) } });
     }));
-    renderWithProviders(<QuickAddHost><Fab /></QuickAddHost>);
+    renderWithProviders(<ShortcutLayerFixture><QuickAddHost><Fab /></QuickAddHost></ShortcutLayerFixture>);
 
     await userEvent.keyboard('q');
     const dialog = await screen.findByRole('dialog', { name: 'Quick add' });
@@ -249,9 +250,9 @@ describe('QuickAddHost', () => {
       return null;
     };
     const page = (location: string, content: ReactNode) => (
-      <QuickAddHost projectId="prj_route" location={location}>
+      <ShortcutLayerFixture><QuickAddHost projectId="prj_route" location={location}>
         {content}
-      </QuickAddHost>
+      </QuickAddHost></ShortcutLayerFixture>
     );
     const { queryClient, rerender: rerenderBare } = renderWithProviders(<></>);
     const rerender = (ui: ReactNode) => rerenderBare(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);

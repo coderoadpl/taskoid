@@ -6,7 +6,9 @@ import { Flag } from 'lucide-react';
 import { useI18n } from '../../i18n/locale.js';
 import { tk } from '../../theme/taskoid-theme.js';
 import { hueOf, toPriority } from '../../theme/taskoid-tokens.js';
+import { useShortcutRow } from './shortcut-context.js';
 import { TaskCheckbox, type TaskState } from './TaskCheckbox.js';
+import { SrOnly } from './TaskMeta.js';
 
 type Category = 'backlog' | 'unstarted' | 'started' | 'completed' | 'cancelled';
 
@@ -212,6 +214,8 @@ const CardRoot = styled('li')(({ theme }) => ({
   '&[data-dragging][data-blocked]': { boxShadow: `inset 3px 0 ${tk(theme).due.overdue}, ${tk(theme).shadow.s3}` },
   '&[aria-busy="true"]': { opacity: 0.72 },
   '&[data-selected]': { backgroundColor: tk(theme).bg.rowSelected, boxShadow: `0 0 0 1px ${tk(theme).accent}, ${tk(theme).shadow.s1}` },
+  '&[data-marked]': { backgroundColor: tk(theme).bg.selected },
+  '&[data-cursor]': { outline: `2px solid ${tk(theme).accent}`, outlineOffset: 2 },
   '@media (prefers-reduced-motion: reduce)': { transition: 'none', '&[data-dragging]': { transform: 'none' } },
 }));
 
@@ -277,31 +281,39 @@ interface BoardCardProps extends Omit<ComponentPropsWithRef<'li'>, 'title' | 'on
   dragging?: boolean;
   draggable?: boolean;
   selected?: boolean;
+  shortcutId?: string | undefined;
   onToggle?: (completed: boolean) => void;
 }
 
-export const BoardCard = ({ title, priority = 4, state = 'open', blocked = false, meta, taskRef, footer, actions, dragging = false, draggable = false, selected = false, onToggle, ...root }: BoardCardProps) => (
-  <CardRoot
-    {...root}
-    data-blocked={blocked ? '' : undefined}
-    data-dragging={dragging ? '' : undefined}
-    data-draggable={draggable ? '' : undefined}
-    data-selected={selected ? '' : undefined}
-  >
-    <Top>
-      <TaskCheckbox
-        title={title}
-        priority={toPriority(priority)}
-        state={state}
-        {...(onToggle === undefined ? {} : { onChange: onToggle })}
-      />
-      <Title state={state}>{title}</Title>
-    </Top>
-    {meta ? <Indented>{meta}</Indented> : null}
-    <Footer>
-      {taskRef === undefined ? null : <span>{taskRef}</span>}
-      {footer}
-      {actions === undefined || actions === null ? null : <span className="taskoid-card-actions">{actions}</span>}
-    </Footer>
-  </CardRoot>
-);
+export const BoardCard = ({ title, priority = 4, state = 'open', blocked = false, meta, taskRef, footer, actions, dragging = false, draggable = false, selected = false, shortcutId, onToggle, ...root }: BoardCardProps) => {
+  const { t } = useI18n();
+  const { cursor, marked } = useShortcutRow(shortcutId);
+  return (
+    <CardRoot
+      {...root}
+      data-blocked={blocked ? '' : undefined}
+      data-dragging={dragging ? '' : undefined}
+      data-draggable={draggable ? '' : undefined}
+      data-selected={selected ? '' : undefined}
+      data-shortcut-row={shortcutId}
+      data-cursor={cursor ? '' : undefined}
+      data-marked={marked ? '' : undefined}
+    >
+      <Top>
+        <TaskCheckbox
+          title={title}
+          priority={toPriority(priority)}
+          state={state}
+          {...(onToggle === undefined ? {} : { onChange: onToggle })}
+        />
+        <Title state={state}>{title}{marked ? <SrOnly>{` ${t('rowSelected')}`}</SrOnly> : null}</Title>
+      </Top>
+      {meta ? <Indented>{meta}</Indented> : null}
+      <Footer>
+        {taskRef === undefined ? null : <span>{taskRef}</span>}
+        {footer}
+        {actions === undefined || actions === null ? null : <span className="taskoid-card-actions">{actions}</span>}
+      </Footer>
+    </CardRoot>
+  );
+};

@@ -17,7 +17,8 @@ const setup = () => {
   const f = taskCatalogFixture();
   const events = new Map<string, AuditEvent>();
   const deps = { ...f.deps, audit: { list: async () => [], find: async (_tenantId: string, id: string) => events.get(id) ?? null,
-    latestFor: async (_tenantId: string, entityId: string) => [...events.values()].filter((e) => e.entityId === entityId).sort((a, b) => Number(a.seq) - Number(b.seq)).at(-1)?.id ?? null } };
+    latestFor: async (_tenantId: string, entityId: string) => [...events.values()].filter((e) => e.entityId === entityId).sort((a, b) => Number(a.seq) - Number(b.seq)).at(-1)?.id ?? null,
+    caused: async (_tenantId: string, causeEventId: string, entityIds: readonly string[]) => [...events.values()].filter((e) => e.causeEventId === causeEventId && entityIds.includes(e.entityId)) } };
   const record = (at = '2026-11-23T00:00:00.000Z') => {
     const write = f.writes.at(-1);
     if (!write) throw new Error('Nothing was written');
@@ -25,7 +26,7 @@ const setup = () => {
       const event: AuditEvent = {
         id: entry.id, tenantId: 'tenant', seq: String(events.size + i + 1), at, actorUserId: 'user', actorId: f.ctx.identity.actor?.id ?? null,
         tokenId: null, sessionId: 'session-1', host: null, source: 'api', requestId: 'request', idempotencyKey: null, planId: null, revertedEventId: null,
-        entityType: entry.entityType, entityId: entry.entityId, action: entry.action, changes: entry.changes,
+        entityType: entry.entityType, entityId: entry.entityId, action: entry.action, changes: entry.changes, causeEventId: entry.causeEventId ?? null,
       };
       events.set(event.id, event);
       return encodePublicId('aud', event.id) ?? '';
@@ -202,15 +203,39 @@ describe('audit revert', () => {
     const f = setup();
     await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite));
     const away = f.publicId('prj', f.state.projects.at(-1)?.id);
+    await f.expectOk(writeSection(f.ctx, 'create', null, { projectId: f.publicId('prj', f.project.id), name: 'Lane' }, f.deps, writeRequest, serializeTestWrite));
+    const lane = f.publicId('sec', f.state.sections.at(-1)?.id);
     const parent = await f.task({ title: 'Parent' });
     const child = await f.task({ title: 'Child', parentId: parent.id });
+    const grandchild = await f.task({ title: 'Grandchild', parentId: child.id });
+    await f.expectOk(writeTask(f.ctx, 'update', child.id, { sectionId: lane }, f.deps, writeRequest, serializeTestWrite));
+    const original = [child.uuid, grandchild.uuid].map((uuid) => ({ ...f.row(uuid) }));
     await f.expectOk(writeTask(f.ctx, 'update', parent.id, { projectId: away }, f.deps, writeRequest, serializeTestWrite));
-    const [move] = f.record();
+    const [move, childMove, grandchildMove] = f.record();
     expect(f.row(child.uuid)?.ref).toMatch(/^AWAY-/);
+    for (const cascaded of [childMove, grandchildMove]) {
+      expect(await f.revert(cascaded)).toMatchObject({ ok: false, error: { details: { reason: 'revert_unsupported', revertEventId: move } } });
+    }
     await f.expectOk(f.revert(move));
     expect(f.row(parent.uuid)).toMatchObject({ projectId: f.project.id, ref: 'INB-1' });
-    expect(f.row(child.uuid)).toMatchObject({ projectId: f.project.id, parentId: parent.uuid, ref: expect.stringMatching(/^INB-/) });
-    expect(f.writes.at(-1)?.audit.map((e) => e.action)).toEqual(['task.revert', 'task.update']);
+    for (const before of original) {
+      expect(f.row(before.id ?? '')).toMatchObject({ projectId: f.project.id, parentId: before.parentId, ref: before.ref, rank: before.rank, sectionId: before.sectionId, statusId: before.statusId });
+    }
+    expect(f.row(child.uuid)?.sectionId).not.toBeNull();
+    expect(f.writes.at(-1)?.audit.map((e) => e.action)).toEqual(['task.revert', 'task.update', 'task.update']);
+    expect(f.writes.at(-1)?.audit.slice(1).every((e) => e.causeEventId === f.writes.at(-1)?.audit[0]?.id)).toBe(true);
+
+    await f.expectOk(writeTask(f.ctx, 'update', parent.id, { projectId: away }, f.deps, writeRequest, serializeTestWrite));
+    const [again] = f.record();
+    await f.expectOk(writeTask(f.ctx, 'update', grandchild.id, { title: 'Edited after the move' }, f.deps, writeRequest, serializeTestWrite));
+    f.record();
+    await f.expectOk(f.revert(again));
+    expect(f.row(child.uuid)).toMatchObject({ ref: original[0]?.ref, sectionId: original[0]?.sectionId });
+    expect(f.row(grandchild.uuid)).toMatchObject({ projectId: f.project.id, sectionId: null });
+    expect(f.row(grandchild.uuid)?.ref).not.toBe(original[1]?.ref);
+    expect(f.row(grandchild.uuid)?.ref).toMatch(/^INB-/);
+    await f.expectOk(writeTask(f.ctx, 'update', grandchild.id, { parentId: null }, f.deps, writeRequest, serializeTestWrite));
+    await f.expectOk(trashTask(f.ctx, 'delete', grandchild.id, {}, f.deps, writeRequest, serializeTestWrite));
 
     await f.expectOk(writeTask(f.ctx, 'complete', child.id, {}, f.deps, writeRequest, serializeTestWrite));
     await f.expectOk(writeTask(f.ctx, 'complete', parent.id, {}, f.deps, writeRequest, serializeTestWrite));
@@ -232,6 +257,87 @@ describe('audit revert', () => {
     const [leave] = f.record();
     f.state.projects = f.state.projects.map((p) => p.id === f.project.id ? { ...p, archivedAt: '2026-11-24T00:00:00.000Z' } : p);
     expect(await f.revert(leave)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+  });
+
+  it('names the recorded event in every task change response, so reverting it restores the ref and the completion time', async () => {
+    const f = setup();
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite));
+    const away = f.publicId('prj', f.state.projects.at(-1)?.id);
+    const task = await f.task({ title: 'Linked' });
+    const eventOf = async (written: ReturnType<typeof writeTask>) => {
+      const result = await written;
+      if (!result.ok || 'dryRun' in result.value) throw new Error(JSON.stringify(result));
+      const [recorded] = f.record();
+      expect(JSON.parse(result.value.response.body)).toMatchObject({ data: { auditEventId: recorded } });
+      return recorded;
+    };
+    const move = await eventOf(writeTask(f.ctx, 'update', task.id, { projectId: away }, f.deps, writeRequest, serializeTestWrite));
+    expect(f.row(task.uuid)?.ref).toMatch(/^AWAY-/);
+    await f.expectOk(f.revert(move));
+    expect(f.row(task.uuid)).toMatchObject({ projectId: f.project.id, ref: 'INB-1' });
+
+    await eventOf(writeTask(f.ctx, 'complete', task.id, {}, f.deps, writeRequest, serializeTestWrite));
+    const completedAt = f.row(task.uuid)?.completedAt;
+    expect(completedAt).toEqual(expect.any(String));
+    const reopen = await eventOf(writeTask(f.ctx, 'reopen', task.id, {}, f.deps, writeRequest, serializeTestWrite));
+    expect(f.row(task.uuid)?.completedAt).toBeNull();
+    await f.expectOk(f.revert(reopen));
+    expect(f.row(task.uuid)).toMatchObject({ statusCategory: 'completed', completedAt });
+
+    const dry = await writeTask(f.ctx, 'update', task.id, { title: 'Dry' }, f.deps, { ...writeRequest, dryRun: true }, serializeTestWrite);
+    expect(dry.ok && 'dryRun' in dry.value && 'auditEventId' in dry.value.result).toBe(false);
+  });
+
+  it('names the delete event in the trash response, and reverting it restores the task with its subtree', async () => {
+    const f = setup();
+    const parent = await f.task({ title: 'Parent' });
+    const child = await f.task({ title: 'Child', parentId: parent.id });
+    const deleted = await trashTask(f.ctx, 'delete', parent.id, {}, f.deps, writeRequest, serializeTestWrite);
+    if (!deleted.ok || 'dryRun' in deleted.value) throw new Error(JSON.stringify(deleted));
+    const [event] = f.record();
+    expect(JSON.parse(deleted.value.response.body)).toMatchObject({ data: { auditEventId: event } });
+    expect(f.row(child.uuid)?.deletedAt).not.toBeNull();
+    await f.expectOk(f.revert(event));
+    expect([f.row(parent.uuid), f.row(child.uuid)]).toEqual([
+      expect.objectContaining({ deletedAt: null, ref: 'INB-1' }), expect.objectContaining({ deletedAt: null, ref: 'INB-2', parentId: parent.uuid }),
+    ]);
+    expect(f.writes.at(-1)?.audit[0]).toMatchObject({ action: 'task.revert', revertedEventId: decodePublicId('aud', event) });
+  });
+
+  it('gives a subtask a ref under the current project key when a move is reverted after the key was reused', async () => {
+    const f = setup();
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'OLD', name: 'Old' }, f.deps, writeRequest, serializeTestWrite));
+    const home = f.publicId('prj', f.state.projects.at(-1)?.id);
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite));
+    const away = f.publicId('prj', f.state.projects.at(-1)?.id);
+    const parent = await f.task({ title: 'Parent', projectId: home });
+    const child = await f.task({ title: 'Child', parentId: parent.id, projectId: home });
+    expect(f.row(child.uuid)?.ref).toBe('OLD-2');
+    await f.expectOk(writeTask(f.ctx, 'update', parent.id, { projectId: away }, f.deps, writeRequest, serializeTestWrite));
+    const [move] = f.record();
+    await f.expectOk(writeProject(f.ctx, 'update', home, { key: 'NEW' }, f.deps, writeRequest, serializeTestWrite));
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'OLD', name: 'Reused' }, f.deps, writeRequest, serializeTestWrite));
+    f.record();
+    await f.expectOk(f.revert(move));
+    expect(f.row(parent.uuid)?.ref).toMatch(/^NEW-/);
+    expect(f.row(child.uuid)?.ref).toMatch(/^NEW-/);
+  });
+
+  it('clears the completion time of a subtask reopened by reverting a move that completed it', async () => {
+    const f = setup();
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite));
+    const awayId = f.state.projects.at(-1)?.id;
+    const away = f.publicId('prj', awayId);
+    const done = f.publicId('sts', f.state.statuses.find((s) => s.projectId === awayId && s.category === 'completed')?.id);
+    const parent = await f.task({ title: 'Parent' });
+    const child = await f.task({ title: 'Child', parentId: parent.id });
+    for (const [cascade, field] of [['complete', 'completedAt'], ['cancel', 'cancelledAt']] as const) {
+      await f.expectOk(writeTask(f.ctx, 'update', parent.id, { projectId: away, statusId: done, cascade }, f.deps, writeRequest, serializeTestWrite));
+      const [move] = f.record();
+      expect(f.row(child.uuid)?.[field]).toEqual(expect.any(String));
+      await f.expectOk(f.revert(move));
+      expect(f.row(child.uuid)).toMatchObject({ projectId: f.project.id, statusCategory: 'unstarted', completedAt: null, cancelledAt: null });
+    }
   });
 
   it('guards a status revert the way the planner guards completion, not every terminal move', async () => {
