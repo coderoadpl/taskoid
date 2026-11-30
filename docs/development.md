@@ -244,7 +244,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
-  **<!--count:test-files-->218<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->227<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
@@ -257,9 +257,9 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   `check` green AND `smoke` green.**
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->232<!--/count--> integration tests against a real
-Postgres and <!--count:e2e-tests-->46<!--/count--> Playwright tests across
-<!--count:e2e-specs-->16<!--/count--> spec files. `task-relations.spec.ts`
+<!--count:integration-tests-->234<!--/count--> integration tests against a real
+Postgres and <!--count:e2e-tests-->47<!--/count--> Playwright tests across
+<!--count:e2e-specs-->17<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and
 board, and verifies that unlinking clears relation-only blocking without
 removing an independent manual lock. `quick-add.spec.ts` runs the two US-025
@@ -279,6 +279,10 @@ Done column and drives both #35 sequences; `palette.spec.ts` runs every
 command palette group and command, including the language switch to Polish
 and back, the Tab scope cycle, the copy commands, the F6 focus cycle and the
 key hints wrapping at phone width.
+`live.spec.ts` covers US-028: a card created from a second browser context
+appears on an open board within 2 s, and an agent edit written straight into
+the `taskoid_e2e` audit log (there is no agent sign-in path yet) shows the
+amber agent pulse on the card and on the sidebar project count.
 
 ```bash
 pnpm run test:integration   # repositories, against a real Postgres
@@ -289,6 +293,21 @@ pnpm run e2e                # real Chromium over the real stack
 boundary (the license boundary between `packages/` and `server/` included), license allow-list, island-core and migration rules — most feed a violating fixture and
 assert the gate still goes red
 ([ADR-0004](foundation/decisions/0004-no-exceptions-enforcement.md)).
+
+## Live updates
+
+Every signed-in tab opens one `GET /api/v1/events/stream` (server-sent events)
+and turns each `change` into TanStack Query invalidations, batched per 100 ms;
+events carry ids and sequence numbers, never entity state. The island lives in
+`web/src/features/live/` (`core/` is the pure state machine): it reconnects
+with `Last-Event-ID`, backs off from 1 s to 30 s, falls back to polling
+`GET /api/v1/changes` every 15 s after three failed opens, and closes the
+stream once a tab has been hidden for 30 s (a refetch of everything follows
+when it is shown again). A `reset` event, an expired cursor or a resume
+refetches every query. Vercel functions cannot hold a stream, so there the
+stream answers `unavailable` and the tabs poll. Another actor's change flashes
+the row or card for 180 ms; an agent's change adds an amber dot to the row,
+the card and the sidebar project count for 60 s.
 
 ## Web language and appearance
 
