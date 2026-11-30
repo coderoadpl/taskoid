@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useSyncExternalStore } from 'react';
 
-import { TaskInspectorContext } from './task-inspector-context.js';
+import { useInspectorList } from './task-inspector-context.js';
 
 /** `targets` are task refs a caller picked itself (a task's own menu); without them the handler acts on the cursor, the marks or the open task. */
 export type ShortcutHandler = (targets?: readonly string[]) => boolean;
@@ -63,18 +63,13 @@ export const useShortcutRow = (id: string | undefined) => {
 
 export const useTaskListRows = (scope: 'list' | 'board', rows: readonly ShortcutRow[]) => {
   const layer = useContext(ShortcutLayerContext);
-  const inspector = useContext(TaskInspectorContext);
   const joined = rows.map((row) => `${row.id}=${row.ref}`).join(' ');
   useEffect(() => {
     const published = joined === '' ? [] : joined.split(' ').map((pair) => {
       const [id = '', ref = ''] = pair.split('=');
       return { id, ref };
     });
-    const unpublishRows = layer?.publishRows(scope, published);
-    const unpublishList = inspector?.publishList(published.map((row) => row.ref));
-    return () => {
-      unpublishRows?.();
-      unpublishList?.();
-    };
-  }, [layer, inspector, scope, joined]);
+    return layer?.publishRows(scope, published);
+  }, [layer, scope, joined]);
+  useInspectorList(rows.map((row) => row.ref));
 };

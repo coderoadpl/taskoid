@@ -12,7 +12,8 @@ const ACTIVATES_ON_ENTER = 'button, a[href], summary, [role="button"], [role="li
 const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
-const otherLayerOpen = () => document.querySelector(`[role="dialog"]:not(.${INSPECTOR_CLASS}), [role="menu"]`) !== null;
+// Modal layers trap focus, so focus tells which one is open; a closing dialog still in the DOM for its exit transition no longer holds it.
+const otherLayerOpen = () => document.activeElement?.closest(`[role="dialog"]:not(.${INSPECTOR_CLASS}), [role="menu"]`) != null;
 
 const pressOf = (event: KeyboardEvent): KeyPress => ({
   key: event.key,
@@ -39,11 +40,17 @@ export const ShortcutLayer = ({ children }: { children: ReactNode }) => {
   const registrations = useRef<ShortcutRegistration[]>([]);
   const published = useRef<PublishedRows[]>([]);
   const keys = useRef(0);
+  const announced = useRef('');
 
   const value = useMemo<ShortcutLayerValue>(() => {
     const announceRows = () => {
       const top = published.current.at(-1);
-      send({ type: 'rowsChanged', scope: top?.scope ?? 'list', ids: top?.rows.map((row) => row.id) ?? [] });
+      const scope = top?.scope ?? 'list';
+      const ids = top?.rows.map((row) => row.id) ?? [];
+      const signature = `${scope}:${ids.join(' ')}`;
+      if (signature === announced.current) return;
+      announced.current = signature;
+      send({ type: 'rowsChanged', scope, ids });
     };
     return {
       register: (registration) => {
@@ -63,7 +70,8 @@ export const ShortcutLayer = ({ children }: { children: ReactNode }) => {
         announceRows();
         return () => {
           published.current = published.current.filter((candidate) => candidate !== entry);
-          announceRows();
+          // A list re-publishing its rows unpublishes first; announcing that gap at once would drop the cursor it means to keep.
+          queueMicrotask(announceRows);
         };
       },
       rows: () => published.current.at(-1)?.rows ?? [],
