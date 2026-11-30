@@ -244,11 +244,7 @@ describe('TaskBoard', () => {
     ]));
   });
 
-  it('cancels a pointer drag released over a dimmed column after passing a legal one', async () => {
-    const patches = serve([task(901, 'Closed card', 'Done', 'V1', { completedAt: new Date().toISOString() }), task(902, 'Under review', 'Review', 'V1')]);
-    renderWithProviders(<TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} />);
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Expand Done, 1 task' }));
+  const withLayout = (run: (at: (name: string) => number) => void) => {
     const columnBox = (element: Element) => {
       const host = element.closest('[data-board-column]');
       const index = host === null ? -1 : [...document.querySelectorAll('[data-board-column]')].indexOf(host);
@@ -262,7 +258,18 @@ describe('TaskBoard', () => {
     });
     try {
       const keys = [...document.querySelectorAll<HTMLElement>('[data-board-column]')].map((element) => element.dataset['boardColumn']);
-      const at = (name: string) => keys.indexOf(encodePublicId('sts', statusNamed(name).id) ?? '') * 300 + 140;
+      run((name) => keys.indexOf(encodePublicId('sts', statusNamed(name).id) ?? '') * 300 + 140);
+    } finally {
+      layout.mockRestore();
+    }
+  };
+
+  it('cancels a pointer drag released over a dimmed column after passing a legal one', async () => {
+    const patches = serve([task(901, 'Closed card', 'Done', 'V1', { completedAt: new Date().toISOString() }), task(902, 'Under review', 'Review', 'V1')]);
+    renderWithProviders(<TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand Done, 1 task' }));
+    withLayout((at) => {
       const doneCard = card('Closed card');
       const start = at('Done');
       fireEvent.pointerDown(doneCard, { button: 0, pointerType: 'mouse', clientX: start, clientY: 130 });
@@ -272,12 +279,34 @@ describe('TaskBoard', () => {
       fireEvent.pointerMove(window, { clientX: at('Cancelled'), clientY: 300 });
       expect(column('Review')).not.toHaveAttribute('data-target');
       fireEvent.pointerUp(window, { clientX: at('Cancelled'), clientY: 300 });
-    } finally {
-      layout.mockRestore();
-    }
+    });
     expect(within(column('Done')).getByText('Closed card')).toBeInTheDocument();
     expect(screen.getByText('Move of Closed card cancelled.')).toBeInTheDocument();
     expect(patches).toHaveLength(0);
+  });
+
+  it('commits a pointer drop only where the pointer is released, inside the board and over a legal column', async () => {
+    const patches = serve([task(1001, 'Closed card', 'Done', 'V1', { completedAt: new Date().toISOString() }), task(1002, 'Under review', 'Review', 'V1')]);
+    renderWithProviders(<TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand Done, 1 task' }));
+    withLayout((at) => {
+      const drag = (release: { clientX: number; clientY: number }) => {
+        fireEvent.pointerDown(card('Closed card'), { button: 0, pointerType: 'mouse', clientX: at('Done'), clientY: 130 });
+        fireEvent.pointerMove(window, { clientX: at('Done') - 20, clientY: 130 });
+        fireEvent.pointerMove(window, { clientX: at('Review'), clientY: 300 });
+        expect(column('Review')).toHaveAttribute('data-target');
+        fireEvent.pointerUp(window, release);
+      };
+      drag({ clientX: at('Review'), clientY: 1200 });
+      expect(screen.getByText('Move of Closed card cancelled.')).toBeInTheDocument();
+      drag({ clientX: at('Cancelled'), clientY: 300 });
+      expect(patches).toHaveLength(0);
+      drag({ clientX: at('Review'), clientY: 300 });
+    });
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]?.body).toMatchObject({ statusId: encodePublicId('sts', statusNamed('Review').id) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
   });
 
   it('groups a cross-project board by status category and picks the task project status of the target category', async () => {

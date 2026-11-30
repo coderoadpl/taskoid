@@ -31,7 +31,11 @@ const EDGE = 56;
 const INTERACTIVE = 'button, a, input, textarea, select, [role="checkbox"], [role="menuitem"]';
 const KEYS: Partial<Record<string, 'up' | 'down' | 'left' | 'right'>> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
 
+const scrollerOf = (board: HTMLElement) => board.querySelector<HTMLElement>('[data-board-scroller]') ?? board;
+
 const hitTest = (board: HTMLElement, x: number, y: number, taskId: string, legal: (key: string) => boolean): KeyboardTarget | null => {
+  const area = scrollerOf(board).getBoundingClientRect();
+  if (y < area.top || y > area.bottom) return null;
   for (const column of board.querySelectorAll<HTMLElement>('[data-board-column]')) {
     const rect = column.getBoundingClientRect();
     const key = column.dataset['boardColumn'];
@@ -100,14 +104,18 @@ export const useBoardDrag = ({ boardRef, columnsFor, originOf, onDrop, onAnnounc
       }
       const current = dragRef.current;
       if (current === null || current.pointer === null) return;
-      const scroller = board.querySelector<HTMLElement>('[data-board-scroller]') ?? board;
+      const scroller = scrollerOf(board);
       const bounds = scroller.getBoundingClientRect();
       if (moveEvent.clientX > bounds.right - EDGE) scroller.scrollLeft += 16;
       else if (moveEvent.clientX < bounds.left + EDGE) scroller.scrollLeft -= 16;
       const target = hitTest(board, moveEvent.clientX, moveEvent.clientY, taskId, legal) ?? current.origin;
       update({ ...current, target, pointer: { ...current.pointer, x: moveEvent.clientX, y: moveEvent.clientY } });
     };
-    const up = () => finish(lifted);
+    const up = (upEvent: globalThis.PointerEvent) => {
+      const current = dragRef.current;
+      if (lifted && current !== null) update({ ...current, target: hitTest(board, upEvent.clientX, upEvent.clientY, taskId, legal) ?? current.origin });
+      finish(lifted);
+    };
     const cancel = () => finish(false);
     const key = (keyEvent: globalThis.KeyboardEvent) => {
       if (keyEvent.key === 'Escape') finish(false);
