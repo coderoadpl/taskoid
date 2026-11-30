@@ -31,6 +31,7 @@ import { EmailVerificationBanner, type Account } from './features/auth/EmailVeri
 import { CreateTenantForm } from './features/settings/CreateTenantForm.js';
 import { EpicRestoreSync } from './features/epics/EpicRestoreSync.js';
 import { InspectorHost } from './features/inspector/InspectorHost.js';
+import { endInspectorSession } from './features/inspector/index.web.js';
 import { ShortcutActions, ShortcutMenuItems } from './features/shortcuts/ShortcutActions.js';
 import { ShortcutLayer } from './features/shortcuts/ShortcutLayer.js';
 import { QuickAddHost } from './features/tasks/QuickAddHost.js';
@@ -55,6 +56,7 @@ const useSignOut = () => {
   return useMutation({
     ...actions.signOut,
     onSuccess: async () => {
+      endInspectorSession();
       await queryClient.invalidateQueries();
       await navigate({ to: '/login' });
     },
@@ -69,7 +71,9 @@ export const AppLayout = () => {
   const unauthorized = code === 'unauthorized';
 
   useEffect(() => {
-    if (unauthorized) void navigate({ to: '/login' });
+    if (!unauthorized) return;
+    endInspectorSession();
+    void navigate({ to: '/login', replace: true });
   }, [unauthorized, navigate]);
 
   // Nothing authenticated may render before the session resolves — the shell

@@ -14,6 +14,9 @@ export const send = core.send;
 export const subscribe = core.subscribe;
 export const inspectorSelectors = core.inspectorSelectors;
 
+/** Drafts and unsent comments outlive leaving `/app` by history; only a sign-out or an expired session drops them. */
+export const endInspectorSession = () => core.send({ type: 'sessionClosed' });
+
 export const commentPageQueries = (taskId: string, cursors: readonly (string | null)[]) => ({
   queries: cursors.map((cursor) => inspectorSelectors.comments(taskId, cursor ?? undefined)),
 });

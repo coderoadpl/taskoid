@@ -76,7 +76,6 @@ const useBoundSession = (session: string) => {
   const bound = useSyncExternalStore(subscribe, inspectorSelectors.session);
   useLayoutEffect(() => {
     send({ type: 'sessionChanged', session });
-    return () => send({ type: 'sessionClosed' });
   }, [session]);
   return bound === session;
 };
@@ -167,7 +166,11 @@ export const InspectorHost = ({ isOwner, canReadAudit, session, children }: Insp
       tabIndex={-1}
       style={{ height: '100%', outline: 'none' }}
       onKeyDown={(event) => {
-        if (event.key !== 'Escape' || event.defaultPrevented || mode === 'docked' || isComposing(event.nativeEvent)) return;
+        if (event.key !== 'Escape' || event.defaultPrevented || mode === 'docked') return;
+        if (isComposing(event.nativeEvent)) {
+          event.stopPropagation();
+          return;
+        }
         event.preventDefault();
         close();
       }}
