@@ -167,6 +167,9 @@ describe('palette filtering', () => {
     expect(fuzzyMatch('zolta', 'Żółta łódź')).toMatchObject({ indices: [0, 1, 2, 3, 4] });
     expect(fuzzyMatch('lodz', 'Żółta łódź')).toMatchObject({ indices: [6, 7, 8, 9] });
     expect(fuzzyMatch('xyz', 'Kamper')).toBeNull();
+    expect(fuzzyMatch('Complete or reopen', 'Complete or reopen')).toMatchObject({ indices: [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 12, 13, 14, 15, 16, 17] });
+    expect(fuzzyMatch('comre', 'Complete or reopen')).toMatchObject({ indices: [0, 1, 2, 12, 13] });
+    expect(fuzzyMatch('jęz eng', 'Język: English')?.indices).toHaveLength(6);
     expect(fuzzyMatch('  ', 'Kamper')).toEqual({ score: 0, indices: [] });
   });
 

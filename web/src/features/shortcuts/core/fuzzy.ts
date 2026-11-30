@@ -18,26 +18,37 @@ const CONTIGUOUS = 100;
 const WORD_START = 30;
 const ADJACENT = 10;
 
+const fits = (hay: readonly string[], needle: readonly string[], from: number) => {
+  let at = from;
+  for (const char of needle) {
+    at = hay.indexOf(char, at) + 1;
+    if (at === 0) return false;
+  }
+  return true;
+};
+
 /** Ranks `text` against `query`: a contiguous hit beats a scattered one, word starts and early hits score higher; null when `query` is not a subsequence. */
 export const fuzzyMatch = (query: string, text: string): FuzzyMatch | null => {
-  const needle = fold(query.trim()).filter((char) => char !== ' ');
+  const spaced = fold(query.trim().replace(/\s+/gu, ' '));
+  const needle = spaced.filter((char) => char !== ' ');
   if (needle.length === 0) return { score: 0, indices: [] };
   const hay = fold(text);
   const joined = hay.join('');
-  const flat = needle.join('');
-  const at = hay.length === joined.length ? joined.indexOf(flat) : -1;
+  const at = hay.length === joined.length ? joined.indexOf(spaced.join('')) : -1;
   if (at >= 0) {
-    return { score: CONTIGUOUS + (isWordStart(hay, at) ? WORD_START : 0) - at / 100, indices: needle.map((_, offset) => at + offset) };
+    const indices = spaced.flatMap((char, offset) => (char === ' ' ? [] : [at + offset]));
+    return { score: CONTIGUOUS + (isWordStart(hay, at) ? WORD_START : 0) - at / 100, indices };
   }
   const indices: number[] = [];
   let score = 0;
   let from = 0;
-  for (const char of needle) {
+  for (const [position, char] of needle.entries()) {
+    const rest = needle.slice(position + 1);
     let found = -1;
     for (let index = from; index < hay.length; index += 1) {
       if (hay[index] !== char) continue;
       if (found < 0) found = index;
-      if (isWordStart(hay, index)) {
+      if (isWordStart(hay, index) && fits(hay, rest, index + 1)) {
         found = index;
         break;
       }
