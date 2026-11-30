@@ -13,7 +13,7 @@ import { dateOf, formatCalendarDate, type DueSpec } from '../../lib/due.js';
 import { isOpenEpic } from '../../lib/epic.js';
 import { tk } from '../../theme/taskoid-theme.js';
 import { withDate } from './index.web.js';
-import { Dot, Ghost, Grid, Term, Value } from './parts.js';
+import { Dot, Ghost, Grid, Meta, Term, Value } from './parts.js';
 import type { TaskField, TaskFields, TaskWire } from './types.js';
 
 const DateInput = styled('input')(({ theme }) => ({
@@ -195,14 +195,18 @@ export const InspectorProperties = ({ task, meActorId, save, edit }: PropertiesP
             {epic.targetOn === null ? null : <span>{formatCalendarDate(epic.targetOn, now, locale)}</span>}
           </>
         )}
-        <Picker
-          label={t('propEpic')}
-          display={epic === undefined ? t('noEpic') : null}
-          choices={[
-            { key: 'none', label: t('noEpic'), onPick: () => save({ epicId: null }) },
-            ...pickableEpics.map((candidate) => ({ key: candidate.id, label: candidate.name, icon: <Dot hue={candidate.color} />, onPick: () => save({ epicId: candidate.id }) })),
-          ]}
-        />
+        {task.parentId !== null ? (
+          <Meta>{epic === undefined ? `${t('noEpic')} · ${t('epicFromParent')}` : t('epicFromParent')}</Meta>
+        ) : (
+          <Picker
+            label={t('propEpic')}
+            display={epic === undefined ? t('noEpic') : null}
+            choices={[
+              { key: 'none', label: t('noEpic'), onPick: () => save({ epicId: null }) },
+              ...pickableEpics.map((candidate) => ({ key: candidate.id, label: candidate.name, icon: <Dot hue={candidate.color} />, onPick: () => save({ epicId: candidate.id }) })),
+            ]}
+          />
+        )}
       </Value>
 
       <Term>{t('propAssignee')}</Term>

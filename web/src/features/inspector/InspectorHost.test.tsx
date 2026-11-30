@@ -438,4 +438,16 @@ describe('InspectorHost', () => {
     expect(await screen.findByRole('img', { name: /cancelled$/u })).toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: 'Complete Task 1' })).not.toBeInTheDocument();
   });
+  it('shows a subtask epic as inherited from its parent, with no epic picker', async () => {
+    setWidth(1440);
+    serve([1, 2], [wireTask(1), wireTask(2, { parentId: '018f1234-5678-7000-8000-000000000101' })]);
+    const router = await renderHost('/app/tasks?task=INB-1');
+    const properties = await screen.findByLabelText('Properties');
+    expect(within(properties).getByRole('button', { name: 'Epic' })).toBeInTheDocument();
+
+    await router.navigate({ to: '/app/tasks', search: { task: 'INB-2' } });
+    const subtask = await screen.findByLabelText('Properties');
+    expect(await within(subtask).findByText('No epic · Set on the parent task')).toBeInTheDocument();
+    expect(within(subtask).queryByRole('button', { name: 'Epic' })).not.toBeInTheDocument();
+  });
 });
