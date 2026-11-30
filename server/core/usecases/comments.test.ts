@@ -170,7 +170,7 @@ describe('task comments use cases', () => {
 describe('comment audit revert', () => {
   it('requires a proposal for an agent to undo creation or restoration, but not to undo an edit', () => {
     const f = setup();
-    const ctx = ownerContext({ ...f.agent, scopes: ['audit:revert', 'tasks:read', 'comments:delete', 'comments:update'] });
+    const ctx = ownerContext({ ...f.agent, scopes: ['tasks:read', 'tasks:update', 'comments:delete', 'comments:update'] });
     const create = f.revertEvent('comment.create', []);
     const restore = f.revertEvent('comment.restore', [{ field: 'deletedAt', before: f.at, after: null }]);
     for (const event of [create, restore]) {
@@ -179,16 +179,21 @@ describe('comment audit revert', () => {
     expect(authorizeCommentRevert(ctx, f.state, f.agent.actor, f.revertEvent('comment.update', []))).toEqual(ok(f.record));
   });
 
-  it('requires both token scopes and the author or workspace owner', () => {
+  it('requires tasks:update and the relevant comment scope for tokens, plus author or workspace owner', () => {
     const f = setup();
     const update = f.revertEvent('comment.update', []);
     const deleted = f.revertEvent('comment.delete', [{ field: 'deletedAt', before: null, after: f.at }]);
     for (const [event, scopes] of [
       [update, ['tasks:read', 'comments:update']],
-      [update, ['audit:revert', 'tasks:read', 'comments:delete']],
-      [deleted, ['audit:revert', 'tasks:read', 'comments:update']],
+      [update, ['tasks:read', 'tasks:update', 'comments:delete']],
+      [deleted, ['tasks:read', 'tasks:update', 'comments:update']],
     ] as const) {
       expect(authorizeCommentRevert(ownerContext({ ...f.member, scopes }), f.state, f.actor, event)).toMatchObject(forbidden);
+    }
+    for (const [event, commentScope] of [[update, 'comments:update'], [deleted, 'comments:delete']] as const) {
+      const authorToken = { ...f.member, scopes: ['tasks:read', 'tasks:update', commentScope],
+        projectAccess: { mode: 'listed', projectIds: [f.task.projectId] } as const };
+      expect(authorizeCommentRevert(ownerContext(authorToken), f.state, f.actor, event)).toEqual(ok(f.record));
     }
     expect(authorizeCommentRevert(ownerContext({ ...f.member, memberId: null }), f.state, f.actor, update)).toMatchObject(forbidden);
     expect(authorizeCommentRevert(ownerContext(f.stranger), f.state, f.stranger.actor, update)).toMatchObject(forbidden);

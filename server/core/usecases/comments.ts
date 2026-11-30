@@ -121,12 +121,12 @@ const revertLifecycle = (event: AuditEvent) => {
 export const authorizeCommentRevert = (ctx: Ctx, snapshot: CatalogSnapshot, actor: Actor, event: AuditEvent) => {
   const scope = authorizeTenant(ctx, 'audit:revert');
   if (!scope.ok) return scope;
-  if (ctx.identity.scopes?.includes('audit:revert') === false) return err(appError('forbidden', 'The token cannot revert audit events'));
   const current = snapshot.comment;
   if (!current) return missingComment();
   const { deleted, deleting } = revertLifecycle(event);
   const permission = canChange(ctx, snapshot, deleting || deleted ? 'comment:delete' : 'comment:update', actor.id, current.authorActorId);
   if (!permission.ok) return permission;
+  if (!mayOnProject(ctx, 'task:update', permission.value.projectId)) return err(appError('forbidden', 'The token cannot update the parent task'));
   if (deleting && actor.kind === 'agent') return err(appError('proposal_required', 'Deleting a comment requires a human-approved proposal'));
   return ok(current);
 };
