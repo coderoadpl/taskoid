@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, IconButton, Menu, MenuItem } from '@mui/material';
+import { Alert, Button, Divider, IconButton, Menu, MenuItem } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronUp, MoreHorizontal, X } from 'lucide-react';
 
 import { ApiError } from '@taskoid/client';
+import { shortcutById, type ShortcutId } from '@taskoid/domain';
 
 import { actions } from '../../api.js';
 import { InlineAdd } from '../../components/ui/InlineAdd.js';
+import { Kbd } from '../../components/ui/Kbd.js';
 import { Markdown } from '../../components/ui/Markdown.js';
+import { useShortcutLayer } from '../../components/ui/shortcut-context.js';
 import { TaskCheckbox, type TaskState } from '../../components/ui/TaskCheckbox.js';
 import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
@@ -22,6 +25,8 @@ import {
 import type { TaskListItem, TaskWire } from './types.js';
 import { useTaskActivity } from './use-task-activity.js';
 import { useTaskWrites, type TaskWriteFailure } from './use-task-writes.js';
+
+const MENU_SHORTCUTS = ['complete', 'status', 'priority', 'due', 'delete'] as const satisfies readonly ShortcutId[];
 
 const stateOf = (category: TaskWire['statusCategory']): TaskState =>
   category === 'completed' || category === 'cancelled' ? category : 'open';
@@ -38,6 +43,7 @@ export interface InspectorNavigation {
 
 const InspectorHeader = ({ task, navigation }: { task: TaskWire | null; navigation: InspectorNavigation }) => {
   const { t } = useI18n();
+  const layer = useShortcutLayer();
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const projects = useQuery(actions.projects);
   const sections = useQuery({ ...actions.sections(task?.projectId ?? ''), enabled: task !== null && task.sectionId !== null });
@@ -47,6 +53,10 @@ const InspectorHeader = ({ task, navigation }: { task: TaskWire | null; navigati
   const copy = (text: string) => {
     setMenu(null);
     void navigator.clipboard?.writeText(text).catch(() => undefined);
+  };
+  const run = (id: ShortcutId) => {
+    setMenu(null);
+    if (task !== null) layer?.dispatch(id, [task.ref]);
   };
   return (
     <Header>
@@ -69,6 +79,16 @@ const InspectorHeader = ({ task, navigation }: { task: TaskWire | null; navigati
       <Menu anchorEl={menu} open={menu !== null} onClose={() => setMenu(null)} slotProps={{ list: { 'aria-label': t('taskActions'), dense: true } }}>
         <MenuItem onClick={() => copy(window.location.href)}>{t('copyTaskLink')}</MenuItem>
         <MenuItem onClick={() => task !== null && copy(task.ref)}>{t('copyTaskRef')}</MenuItem>
+        {layer === null ? null : <Divider />}
+        {layer === null ? null : MENU_SHORTCUTS.flatMap((id) => {
+          const binding = shortcutById(id);
+          return binding === undefined ? [] : [
+            <MenuItem key={id} onClick={() => run(id)}>
+              {t(binding.labelKey)}
+              <Kbd keys={binding.keys[0] ?? []} />
+            </MenuItem>,
+          ];
+        })}
       </Menu>
       <IconButton size="small" aria-label={t('closeInspector')} aria-keyshortcuts="Escape" onClick={navigation.onClose}>
         <X size={16} strokeWidth={1.8} />

@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { actions } from '../../api.js';
 import { useInspectorList, useTaskInspector } from '../../components/ui/task-inspector-context.js';
+import { useShortcutHandlers } from '../../components/ui/shortcut-context.js';
 import { ShortcutLayerFixture } from '../../components/ui/shortcut-layer.fixture.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
@@ -112,6 +113,16 @@ const Opener = ({ refs }: { refs: readonly string[] }) => {
   ));
 };
 
+const dispatched: { id: string; targets: readonly string[] | undefined }[] = [];
+const record = (id: string) => (targets?: readonly string[]) => {
+  dispatched.push({ id, targets });
+  return true;
+};
+const ShortcutRecorder = () => {
+  useShortcutHandlers({ complete: record('complete'), status: record('status'), priority: record('priority'), due: record('due'), delete: record('delete') }, { priority: 0 });
+  return null;
+};
+
 interface Access { isOwner: boolean; canReadAudit: boolean; session: string; signedIn: boolean }
 
 const accessStore = (initial: Access) => {
@@ -141,7 +152,7 @@ const renderHost = async (initial: string | readonly string[], refs: readonly st
         <InspectorHost isOwner={access.isOwner} canReadAudit={access.canReadAudit} session={access.session}>
           {(aside) => (
             <>
-              <main><Opener refs={refs} /></main>
+              <main><Opener refs={refs} /><ShortcutRecorder /></main>
               {aside}
             </>
           )}
@@ -834,6 +845,24 @@ describe('InspectorHost', () => {
     expect(await within(subtask).findByText('No epic · Set on the parent task')).toBeInTheDocument();
     expect(within(subtask).queryByRole('button', { name: 'Epic' })).not.toBeInTheDocument();
   });
+  it('offers the task shortcuts in its actions menu, each with its key, and runs them on the open task', async () => {
+    setWidth(1440);
+    serve([1], [wireTask(1)]);
+    dispatched.length = 0;
+    await renderHost('/app/tasks?task=INB-1');
+    const panel = await screen.findByRole('complementary', { name: 'Task INB-1' });
+    expect(await within(panel).findByDisplayValue('Task 1')).toBeInTheDocument();
+
+    for (const [name, id, key] of [['Complete or reopen', 'complete', 'E'], ['Change status', 'status', 'S'], ['Set priority', 'priority', 'P'], ['Set the due date', 'due', 'D'], ['Delete the task', 'delete', '⌫']] as const) {
+      await userEvent.click(within(panel).getByRole('button', { name: 'Task actions' }));
+      const item = await screen.findByRole('menuitem', { name: new RegExp(`^${name}`, 'u') });
+      expect(item.querySelector('[data-kbd]')).toHaveTextContent(key);
+      await userEvent.click(item);
+      expect(dispatched.at(-1)).toEqual({ id, targets: ['INB-1'] });
+      await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    }
+  });
+
   it('gives focus back to the row that opened it when Back closes the inspector', async () => {
     setWidth(1440);
     serve([1], [wireTask(1)]);
