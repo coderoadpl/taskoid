@@ -1,7 +1,8 @@
+import { useState } from 'react';
 import { taskToWire, toProblem } from '@taskoid/contract';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -84,14 +85,15 @@ const Opener = ({ refs }: { refs: readonly string[] }) => {
   ));
 };
 
-const renderHost = async (initial: string, refs: readonly string[] = [], { isOwner = false, canReadAudit = true } = {}) => {
-  const rootRoute = createRootRoute({ component: Outlet });
-  const appRoute = createRoute({
-    getParentRoute: () => rootRoute,
-    path: '/app',
-    validateSearch: inspectorSearchSchema,
-    component: () => (
-      <InspectorHost isOwner={isOwner} canReadAudit={canReadAudit}>
+interface Access { isOwner: boolean; canReadAudit: boolean }
+
+const renderHost = async (initial: string, refs: readonly string[] = [], { isOwner = false, canReadAudit = true }: Partial<Access> = {}) => {
+  let setAccess: (access: Access) => void = () => undefined;
+  const App = () => {
+    const [access, changeAccess] = useState<Access>({ isOwner, canReadAudit });
+    setAccess = changeAccess;
+    return (
+      <InspectorHost isOwner={access.isOwner} canReadAudit={access.canReadAudit}>
         {(aside) => (
           <>
             <main><Opener refs={refs} /></main>
@@ -99,20 +101,22 @@ const renderHost = async (initial: string, refs: readonly string[] = [], { isOwn
           </>
         )}
       </InspectorHost>
-    ),
-  });
+    );
+  };
+  const rootRoute = createRootRoute({ component: Outlet });
+  const appRoute = createRoute({ getParentRoute: () => rootRoute, path: '/app', validateSearch: inspectorSearchSchema, component: App });
   const tasksRoute = createRoute({ getParentRoute: () => appRoute, path: 'tasks', component: () => null });
   const router = createRouter({ routeTree: rootRoute.addChildren([appRoute.addChildren([tasksRoute])]), history: createMemoryHistory({ initialEntries: [initial] }) });
   await router.load();
-  renderWithProviders(<RouterProvider router={router} />);
-  return router;
+  const { queryClient } = renderWithProviders(<RouterProvider router={router} />);
+  return { router, queryClient, changeAccess: (patch: Partial<Access>) => act(() => setAccess({ isOwner, canReadAudit, ...patch })) };
 };
 
 describe('InspectorHost', () => {
   it('docks beside the list at 1440, opens from a row, steps with j/k and closes on Escape back to the invoker', async () => {
     setWidth(1440);
     serve([1, 2], [wireTask(1), wireTask(2)]);
-    const router = await renderHost('/app/tasks', ['INB-1', 'INB-2']);
+    const { router } = await renderHost('/app/tasks', ['INB-1', 'INB-2']);
 
     const invoker = await screen.findByRole('button', { name: 'Open INB-1' });
     await userEvent.click(invoker);
@@ -144,7 +148,7 @@ describe('InspectorHost', () => {
   it('opens full screen under 900 from the URL and closes from its button', async () => {
     serve([1], [wireTask(1)]);
     setWidth(600);
-    const router = await renderHost('/app/tasks?task=INB-1');
+    const { router } = await renderHost('/app/tasks?task=INB-1');
     const dialog = await screen.findByRole('dialog', { name: 'Task INB-1' });
     expect(dialog).toHaveClass('MuiDialog-paperFullScreen');
     expect(await within(dialog).findByDisplayValue('Task 1')).toBeInTheDocument();
@@ -251,6 +255,29 @@ describe('InspectorHost', () => {
     expect(screen.getByText('Change history is visible to owners and admins.')).toBeInTheDocument();
     expect(screen.queryByText('Changed priority')).not.toBeInTheDocument();
     expect(auditReads).toBe(0);
+  });
+
+  it('hides history already loaded once the viewer loses the admin role', async () => {
+    setWidth(1440);
+    serve([1], [wireTask(1)]);
+    const { changeAccess } = await renderHost('/app/tasks?task=INB-1');
+    const timeline = await screen.findByRole('tabpanel', { name: 'All' });
+    expect(await within(timeline).findByText('Changed priority')).toBeInTheDocument();
+
+    changeAccess({ canReadAudit: false });
+    expect(screen.getByText('Change history is visible to owners and admins.')).toBeInTheDocument();
+    expect(within(timeline).queryByText('Changed priority')).not.toBeInTheDocument();
+  });
+
+  it('hides a failed history read once the viewer loses the admin role', async () => {
+    setWidth(1440);
+    serve([1], [wireTask(1)]);
+    server.use(http.get('*/api/v1/audit', () => HttpResponse.json(toProblem({ code: 'internal', message: 'down' }, { instance: '/api/test', requestId: 'r' }), { status: 500, headers: { 'content-type': 'application/problem+json' } })));
+    const { changeAccess } = await renderHost('/app/tasks?task=INB-1');
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+
+    changeAccess({ canReadAudit: false });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('shows history loading and then a failed history read as an error', async () => {
@@ -441,7 +468,7 @@ describe('InspectorHost', () => {
   it('shows a subtask epic as inherited from its parent, with no epic picker', async () => {
     setWidth(1440);
     serve([1, 2], [wireTask(1), wireTask(2, { parentId: '018f1234-5678-7000-8000-000000000101' })]);
-    const router = await renderHost('/app/tasks?task=INB-1');
+    const { router } = await renderHost('/app/tasks?task=INB-1');
     const properties = await screen.findByLabelText('Properties');
     expect(within(properties).getByRole('button', { name: 'Epic' })).toBeInTheDocument();
 
@@ -453,7 +480,7 @@ describe('InspectorHost', () => {
   it('gives focus back to the row that opened it when Back closes the inspector', async () => {
     setWidth(1440);
     serve([1], [wireTask(1)]);
-    const router = await renderHost('/app/tasks', ['INB-1']);
+    const { router } = await renderHost('/app/tasks', ['INB-1']);
     const invoker = await screen.findByRole('button', { name: 'Open INB-1' });
     await userEvent.click(invoker);
     expect(await screen.findByDisplayValue('Task 1')).toBeInTheDocument();
@@ -486,7 +513,7 @@ describe('InspectorHost', () => {
   it('opens on the activity tab named in the URL and then drops it from the URL', async () => {
     setWidth(1440);
     serve([1], [wireTask(1)]);
-    const router = await renderHost('/app/tasks?task=INB-1&tab=history');
+    const { router } = await renderHost('/app/tasks?task=INB-1&tab=history');
     expect(await screen.findByRole('tab', { name: 'History', selected: true })).toBeInTheDocument();
     await waitFor(() => expect(router.state.location.search).toEqual({ task: 'INB-1' }));
     await userEvent.click(screen.getByRole('tab', { name: 'Comments' }));

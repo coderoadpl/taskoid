@@ -230,7 +230,7 @@ export const InspectorActivity = ({ task, names, isOwner, canReadAudit, activity
   const commentPages = pages.flatMap((page) => (page.data === undefined ? [] : [page.data]));
   const shown: TimelineItem<CommentWire, AuditWire>[] = buildTimeline({
     commentPages,
-    audit: audit.data ?? [],
+    audit: canReadAudit ? audit.data ?? [] : [],
     workLog: inspectorSelectors.workLog.entries(task),
     tab,
   });
@@ -248,7 +248,7 @@ export const InspectorActivity = ({ task, names, isOwner, canReadAudit, activity
         ))}
       </Tabs>
       {commentError === undefined ? null : <Alert severity="error">{t(errorMessage(commentError))}</Alert>}
-      {showsHistory && audit.isError ? <Alert severity="error">{t(errorMessage(audit.error))}</Alert> : null}
+      {showsHistory && canReadAudit && audit.isError ? <Alert severity="error">{t(errorMessage(audit.error))}</Alert> : null}
       {showsHistory && !canReadAudit ? <Meta>{t('historyAdminsOnly')}</Meta> : null}
       {showsHistory && canReadAudit && audit.isPending ? <Meta role="status">{t('loadingHistory')}</Meta> : null}
       {shown.length === 0 && pendingShown.length === 0 && !loading ? <Meta>{t('noActivity')}</Meta> : null}
