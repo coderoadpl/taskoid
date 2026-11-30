@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { decodePublicId, encodePublicId, type PublicIdPrefix } from '@taskoid/domain';
 import type { ChangeFeed, ChangeRecord } from '#core/index.js';
@@ -22,6 +22,7 @@ const decoded = (prefix: PublicIdPrefix, entityId: string): string[] => {
 };
 
 interface FeedRow {
+  seq: bigint;
   entityType: string;
   entityId: string;
   changes: unknown;
@@ -34,6 +35,20 @@ interface Resolution {
 }
 
 const NONE: Resolution = { projectIds: [], projectMatch: 'any', taskIds: [] };
+
+interface ProjectMove {
+  readonly seq: bigint;
+  readonly before: string | null;
+  readonly after: string | null;
+}
+
+const projectMoveOf = (seq: bigint, changes: unknown): ProjectMove | null => {
+  const parsed = auditChangesSchema.safeParse(changes);
+  const change = parsed.success ? parsed.data.find((entry) => entry.field === 'projectId') : undefined;
+  if (change === undefined) return null;
+  const project = (value: unknown) => (typeof value === 'string' ? decodePublicId('prj', value) : null);
+  return { seq, before: project(change.before), after: project(change.after) };
+};
 
 const liveAndTrashed = async <T>(read: (trashed: boolean) => Promise<T[]>) => (await Promise.all([read(false), read(true)])).flat();
 
@@ -68,18 +83,37 @@ export const createChangeFeed = (db: Db): ChangeFeed => {
     const rowTasks = rows.map(tasksOf);
     const taskProjects = await byId(rowTasks.flat(), (ids) => liveAndTrashed((trashed) => db.select({ id: tasks.id, projectId: tasks.projectId }).from(tasks)
       .where(and(eq(tasks.tenantId, tenantId), inArray(tasks.id, ids), trashed ? isNotNull(tasks.deletedAt) : isNull(tasks.deletedAt)))), 'projectId');
+    const movedTasks = unique(rowTasks.flat()).flatMap((id) => encodePublicId('tsk', id) ?? []);
+    const moves = new Map<string, ProjectMove[]>();
+    if (movedTasks.length > 0) {
+      const moveRows = await db.select({ seq: auditEvents.seq, entityId: auditEvents.entityId, changes: auditEvents.changes }).from(auditEvents)
+        .where(and(eq(auditEvents.tenantId, tenantId), eq(auditEvents.entityType, 'task'), inArray(auditEvents.entityId, movedTasks),
+          sql`${auditEvents.changes} @> ${JSON.stringify([{ field: 'projectId' }])}::jsonb`))
+        .orderBy(asc(auditEvents.seq));
+      for (const moveRow of moveRows) {
+        const taskId = decodePublicId('tsk', moveRow.entityId);
+        const move = projectMoveOf(moveRow.seq, moveRow.changes);
+        if (taskId !== null && move !== null) moves.set(taskId, [...(moves.get(taskId) ?? []), move]);
+      }
+    }
+    const projectAt = (taskId: string, seq: bigint): string | undefined => {
+      const history = moves.get(taskId) ?? [];
+      return history.findLast((move) => move.seq <= seq && move.after !== null)?.after
+        ?? history.find((move) => move.seq > seq && move.before !== null)?.before
+        ?? taskProjects.get(taskId);
+    };
 
     return rows.map((row, index): Resolution => {
       const taskIds = rowTasks[index] ?? [];
       const history = recorded(row.changes, ['projectId'], 'prj');
       if (row.entityType === 'project') return { ...NONE, projectIds: decoded('prj', row.entityId) };
-      if (row.entityType === 'task') return { ...NONE, projectIds: unique([...taskIds.flatMap((id) => taskProjects.get(id) ?? []), ...history]) };
+      if (row.entityType === 'task') return { ...NONE, projectIds: history.length > 0 ? history : taskIds.flatMap((id) => projectAt(id, row.seq) ?? []) };
       if (row.entityType === 'status' || row.entityType === 'section') {
         const current = (row.entityType === 'status' ? statusProjects : sectionProjects).get(decoded(row.entityType === 'status' ? 'sts' : 'sec', row.entityId)[0] ?? '');
-        return { ...NONE, projectIds: unique([...(current === undefined ? [] : [current]), ...history]) };
+        return { ...NONE, projectIds: history.length > 0 || current === undefined ? history : [current] };
       }
       if (row.entityType !== 'comment' && row.entityType !== 'task_relation') return NONE;
-      const projects = taskIds.map((id) => taskProjects.get(id));
+      const projects = taskIds.map((id) => projectAt(id, row.seq));
       const wireTasks = taskIds.flatMap((id) => encodePublicId('tsk', id) ?? []);
       if (taskIds.length === 0 || projects.some((projectId) => projectId === undefined)) return { projectIds: [], projectMatch: 'all', taskIds: wireTasks };
       return { projectIds: unique(projects.flatMap((projectId) => projectId ?? [])), projectMatch: row.entityType === 'task_relation' ? 'all' : 'any', taskIds: wireTasks };

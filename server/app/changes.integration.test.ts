@@ -155,28 +155,38 @@ describe('the change feed with Postgres', () => {
     stop.abort();
   });
 
-  it('reads relation endpoints and a task move from the audit row, so a listed reader sees only what both sides allow', async () => {
+  it('resolves every change to the projects it had when it was written, through consecutive moves and an unlink before an endpoint move', async () => {
     const first = await createTask('First in A');
     const second = await createTask('Second in A');
-    const moved = await createTask('Moved to B');
+    const moved = await createTask('Travels A to B to C to A');
     const projectA = internal('prj', first.projectId);
-    const projectB = randomUUID();
-    await pool.query("INSERT INTO projects(id,tenant_id,key,name) VALUES($1,$2,'BEE','Project B')", [projectB, tenant]);
-    await pool.query('UPDATE tasks SET project_id = $1 WHERE id = $2', [projectB, internal('tsk', moved.id)]);
+    const [projectB, projectC] = [randomUUID(), randomUUID()];
+    await pool.query("INSERT INTO projects(id,tenant_id,key,name) VALUES($1,$3,'BEE','Project B'),($2,$3,'CEE','Project C')", [projectB, projectC, tenant]);
+    const moveTo = async (from: string, to: string) => {
+      await pool.query('UPDATE tasks SET project_id = $1 WHERE id = $2', [to, internal('tsk', moved.id)]);
+      return insertEvent('task', moved.id, 'task.update', [{ field: 'projectId', before: encodePublicId('prj', from), after: encodePublicId('prj', to) }]);
+    };
+    const relation = (action: 'create' | 'delete', from: string, to: string) => insertEvent('task_relation', encodePublicId('rel', randomUUID()) ?? '', `task_relation.${action}`,
+      action === 'create'
+        ? [{ field: 'fromTaskId', before: null, after: from }, { field: 'toTaskId', before: null, after: to }]
+        : [{ field: 'fromTaskId', before: from, after: null }, { field: 'toTaskId', before: to, after: null }]);
     const start = await changes();
 
-    const across = await insertEvent('task_relation', encodePublicId('rel', randomUUID()) ?? '', 'task_relation.create', [
-      { field: 'fromTaskId', before: null, after: first.id }, { field: 'toTaskId', before: null, after: moved.id }]);
-    const deletedInA = await insertEvent('task_relation', encodePublicId('rel', randomUUID()) ?? '', 'task_relation.delete', [
-      { field: 'fromTaskId', before: first.id, after: null }, { field: 'toTaskId', before: second.id, after: null }]);
-    const move = await insertEvent('task', moved.id, 'task.update', [
-      { field: 'projectId', before: first.projectId, after: encodePublicId('prj', projectB) }]);
+    const toB = await moveTo(projectA, projectB);
+    const across = await relation('create', first.id, moved.id);
+    const deletedInA = await relation('delete', first.id, second.id);
+    const toC = await moveTo(projectB, projectC);
+    const unlinked = await relation('delete', first.id, moved.id);
+    const backToA = await moveTo(projectC, projectA);
 
     const records = await deps.changes.list(tenant, start.nextSeq, 50);
     expect(records.map(({ seq, projectIds, projectMatch, taskIds }) => ({ seq, projectIds, projectMatch, taskIds }))).toEqual([
+      { seq: toB, projectIds: [projectB, projectA], projectMatch: 'any', taskIds: [] },
       { seq: across, projectIds: [projectA, projectB], projectMatch: 'all', taskIds: [first.id, moved.id] },
       { seq: deletedInA, projectIds: [projectA], projectMatch: 'all', taskIds: [first.id, second.id] },
-      { seq: move, projectIds: [projectB, projectA], projectMatch: 'any', taskIds: [] },
+      { seq: toC, projectIds: [projectC, projectB], projectMatch: 'any', taskIds: [] },
+      { seq: unlinked, projectIds: [projectA, projectC], projectMatch: 'all', taskIds: [first.id, moved.id] },
+      { seq: backToA, projectIds: [projectA, projectC], projectMatch: 'any', taskIds: [] },
     ]);
 
     const seen = async (projectIds: string[]) => {
@@ -184,9 +194,14 @@ describe('the change feed with Postgres', () => {
       if (!result.ok) throw new Error(result.error.code);
       return result.value.items.map(({ seq, projectId }) => ({ seq, projectId }));
     };
-    expect(await seen([projectA])).toEqual([{ seq: deletedInA, projectId: projectA }, { seq: move, projectId: projectA }]);
-    expect(await seen([projectB])).toEqual([{ seq: move, projectId: projectB }]);
+    expect(await seen([projectA])).toEqual([{ seq: toB, projectId: projectA }, { seq: deletedInA, projectId: projectA }, { seq: backToA, projectId: projectA }]);
+    expect(await seen([projectB])).toEqual([{ seq: toB, projectId: projectB }, { seq: toC, projectId: projectB }]);
+    expect(await seen([projectC])).toEqual([{ seq: toC, projectId: projectC }, { seq: backToA, projectId: projectC }]);
     expect(await seen([projectA, projectB])).toEqual([
-      { seq: across, projectId: projectA }, { seq: deletedInA, projectId: projectA }, { seq: move, projectId: projectB }]);
+      { seq: toB, projectId: projectB }, { seq: across, projectId: projectA }, { seq: deletedInA, projectId: projectA }, { seq: toC, projectId: projectB },
+      { seq: backToA, projectId: projectA }]);
+    expect(await seen([projectA, projectC])).toEqual([
+      { seq: toB, projectId: projectA }, { seq: deletedInA, projectId: projectA }, { seq: toC, projectId: projectC },
+      { seq: unlinked, projectId: projectA }, { seq: backToA, projectId: projectA }]);
   });
 });
