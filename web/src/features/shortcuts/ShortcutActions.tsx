@@ -13,7 +13,7 @@ import { CheatSheet } from './CheatSheet.js';
 import { CommandPalette } from './CommandPalette.js';
 import { send, shortcutsSelectors, subscribe, type Layer, type PickerField } from './index.web.js';
 import { usePaletteItems, type Destination } from './palette-items.js';
-import { useTaskCommands } from './use-task-commands.js';
+import { useTaskCommands, type FollowedTask } from './use-task-commands.js';
 
 const BUILT_IN_PRIORITY = 0;
 const UNDO_WINDOW_MS = 10_000;
@@ -96,10 +96,9 @@ export const ShortcutActions = ({ canSeeMembers, onSignOut }: ShortcutActionsPro
     send({ type: 'marksCancelled' });
     void commands.remove(refs);
   };
-  const followRenamed = (renamed: ReadonlyMap<string, string>) => {
-    const current = latestOpenRef.current;
-    const next = current === null ? undefined : renamed.get(current);
-    if (next !== undefined) void navigateTo({ to: '.', search: (previous) => ({ ...previous, task: next }), replace: true });
+  const followed: FollowedTask = {
+    current: () => latestOpenRef.current,
+    moved: (next) => void navigateTo({ to: '.', search: (previous) => ({ ...previous, task: next }), replace: true }),
   };
   const onTargets = (act: (refs: readonly string[]) => void): ShortcutHandler => (given) => {
     const refs = targets(given);
@@ -170,7 +169,7 @@ export const ShortcutActions = ({ canSeeMembers, onSignOut }: ShortcutActionsPro
     openTask: (ref) => inspector?.open(ref, null),
     openPicker: (field, refs) => send({ type: 'pickerOpened', field, targets: refs }),
     remove: removeTasks,
-    followRenamed,
+    followed,
     run: (id: ShortcutId) => {
       layer?.dispatch(id);
     },

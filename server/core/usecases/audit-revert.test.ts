@@ -234,6 +234,35 @@ describe('audit revert', () => {
     expect(await f.revert(leave)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
   });
 
+  it('names the recorded event in every task change response, so reverting it restores the ref and the completion time', async () => {
+    const f = setup();
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite));
+    const away = f.publicId('prj', f.state.projects.at(-1)?.id);
+    const task = await f.task({ title: 'Linked' });
+    const eventOf = async (written: ReturnType<typeof writeTask>) => {
+      const result = await written;
+      if (!result.ok || 'dryRun' in result.value) throw new Error(JSON.stringify(result));
+      const [recorded] = f.record();
+      expect(JSON.parse(result.value.response.body)).toMatchObject({ data: { auditEventId: recorded } });
+      return recorded;
+    };
+    const move = await eventOf(writeTask(f.ctx, 'update', task.id, { projectId: away }, f.deps, writeRequest, serializeTestWrite));
+    expect(f.row(task.uuid)?.ref).toMatch(/^AWAY-/);
+    await f.expectOk(f.revert(move));
+    expect(f.row(task.uuid)).toMatchObject({ projectId: f.project.id, ref: 'INB-1' });
+
+    await eventOf(writeTask(f.ctx, 'complete', task.id, {}, f.deps, writeRequest, serializeTestWrite));
+    const completedAt = f.row(task.uuid)?.completedAt;
+    expect(completedAt).toEqual(expect.any(String));
+    const reopen = await eventOf(writeTask(f.ctx, 'reopen', task.id, {}, f.deps, writeRequest, serializeTestWrite));
+    expect(f.row(task.uuid)?.completedAt).toBeNull();
+    await f.expectOk(f.revert(reopen));
+    expect(f.row(task.uuid)).toMatchObject({ statusCategory: 'completed', completedAt });
+
+    const dry = await writeTask(f.ctx, 'update', task.id, { title: 'Dry' }, f.deps, { ...writeRequest, dryRun: true }, serializeTestWrite);
+    expect(dry.ok && 'dryRun' in dry.value && 'auditEventId' in dry.value.result).toBe(false);
+  });
+
   it('guards a status revert the way the planner guards completion, not every terminal move', async () => {
     const f = setup();
     const parent = await f.task({ title: 'Parent' });

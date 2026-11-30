@@ -15,7 +15,7 @@ import { epicCloseInputSchema, epicCreateInputSchema, epicListQuerySchema, epics
 import { taskBulkInputSchema, taskBulkWriteOutputSchema } from './bulk.js';
 import { quickAddInputSchema, quickAddOutputSchema } from './quick-add.js';
 import { taskRelationCreateInputSchema, taskRelationsOutputSchema, taskRelationWriteOutputSchema } from './task-relation.js';
-import { auditRevertWriteOutputSchema } from './revert.js';
+import { auditEventIdSchema, auditRevertWriteOutputSchema } from './revert.js';
 import { newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
 
 import {
@@ -158,7 +158,11 @@ export const taskGetOutputSchema = taskRelationsOutputSchema.extend({ labels: z.
 
 export const taskWriteOutputSchema = z.union([taskCreateOutputSchema, dryRunSchema(taskCreateOutputSchema)]);
 
-const taskChangeWriteOutputSchema = z.union([taskChangeOutputSchema, dryRunSchema(taskChangeOutputSchema)]);
+const taskChangeAppliedSchema = taskChangeOutputSchema.extend({
+  auditEventId: auditEventIdSchema.meta({ description: 'The audit event this write recorded for the task; POST /api/v1/audit/{id}/revert with it undoes the write.' }),
+});
+
+const taskChangeWriteOutputSchema = z.union([taskChangeAppliedSchema, dryRunSchema(taskChangeOutputSchema)]);
 
 export const todoCreateInputSchema = newTodoSchema;
 

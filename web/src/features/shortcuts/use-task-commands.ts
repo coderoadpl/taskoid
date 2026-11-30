@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
-import { ApiError } from '@taskoid/client';
 import type { TaskUpdateInput } from '@taskoid/contract';
 
 import { actions } from '../../api.js';
@@ -14,7 +13,12 @@ export interface Toast {
   readonly undo: (() => Promise<void>) | null;
 }
 
-export type TaskEdit = { readonly input: TaskUpdateInput; readonly undo: TaskUpdateInput } | null | 'skipped';
+export type TaskEdit = TaskUpdateInput | null | 'skipped';
+
+export interface FollowedTask {
+  readonly current: () => string | null;
+  readonly moved: (ref: string) => void;
+}
 
 interface Settled<T, R> {
   readonly done: readonly { readonly item: T; readonly value: R }[];
@@ -36,12 +40,22 @@ const settle = async <T, R>(items: readonly T[], work: (item: T) => Promise<R>):
   return { done, failed };
 };
 
-type WriteOutput = { readonly task: { readonly version: number; readonly ref: string } } | { readonly dryRun: true };
+type WriteOutput = { readonly auditEventId: string } | { readonly dryRun: true };
 
-const versionOf = (output: WriteOutput, fallback: number) =>
-  'task' in output ? output.task.version : fallback;
+const eventOf = (output: WriteOutput) => ('auditEventId' in output ? [output.auditEventId] : []);
 
-const isMissing = (error: unknown) => error instanceof ApiError && error.code === 'not_found';
+const settleInOrder = async <T, R>(items: readonly T[], work: (item: T) => Promise<R>): Promise<Settled<T, R>> => {
+  const done: { item: T; value: R }[] = [];
+  const failed: { item: T; error: unknown }[] = [];
+  for (const item of items) {
+    try {
+      done.push({ item, value: await work(item) });
+    } catch (error) {
+      failed.push({ item, error });
+    }
+  }
+  return { done, failed };
+};
 
 export const useTaskCommands = () => {
   const { t, f } = useI18n();
@@ -52,6 +66,7 @@ export const useTaskCommands = () => {
   const reopen = useMutation(actions.reopenTask);
   const remove = useMutation(actions.deleteTask);
   const restore = useMutation(actions.restoreTask);
+  const revert = useMutation(actions.revertAudit);
 
   const load = async (idOrRef: string) => (await queryClient.fetchQuery(fresh(actions.task(idOrRef)))).task;
   type Task = Awaited<ReturnType<typeof load>>;
@@ -84,32 +99,25 @@ export const useTaskCommands = () => {
     const loaded = await settle(refs, load);
     return { tasks: loaded.done.map(({ value }) => value), failed: loaded.failed };
   };
-  const undoing = (work: () => Promise<Settled<{ readonly ref: string }, unknown>>) => async () => {
-    const { failed } = await work();
-    report(failures(failed.map(({ item, error }) => ({ item: item.ref, error }))), null);
+  const reverting = (written: readonly { readonly ref: string; readonly output: WriteOutput }[], around: (work: () => Promise<void>) => Promise<void> = (work) => work()) => {
+    const events = written.flatMap(({ ref, output }) => eventOf(output).map((eventId) => ({ ref, eventId })));
+    return events.length === 0 ? null : () => around(async () => {
+      const { failed } = await settleInOrder(events, ({ eventId }) => revert.mutateAsync({ eventId }));
+      report(failures(failed.map(({ item, error }) => ({ item: item.ref, error }))), null);
+    });
+  };
+  const following = (followed: FollowedTask | undefined, moving: boolean) => async <R>(work: () => Promise<R>): Promise<R> => {
+    const from = moving ? followed?.current() ?? null : null;
+    const id = from === null ? undefined : (await load(from).catch(() => undefined))?.id;
+    const result = await work();
+    if (id === undefined || followed?.current() !== from) return result;
+    const to = (await load(id).catch(() => undefined))?.ref;
+    if (to !== undefined && to !== from) followed.moved(to);
+    return result;
   };
 
-  const neighbours = async (projectId: string, task: Task): Promise<TaskUpdateInput['position']> => {
-    const others = (await queryClient.fetchQuery(fresh(actions.boardTasks(projectId)))).items
-      .filter((other) => other.id !== task.id && other.projectId === projectId)
-      .toSorted((left, right) => (left.rank < right.rank ? -1 : left.rank > right.rank ? 1 : 0));
-    const after = others.findLast((other) => other.rank < task.rank);
-    if (after !== undefined) return { after: after.id };
-    const before = others.find((other) => other.rank > task.rank);
-    return before === undefined ? undefined : { before: before.id };
-  };
-
-  const setCompleted = (task: Task, completed: boolean, version: number) =>
-    (completed ? complete : reopen).mutateAsync({ taskId: task.id, version });
-
-  const restoreStatus = async (task: Task, completed: boolean, version: number) => {
-    try {
-      return await update.mutateAsync({ id: task.id, version, input: { statusId: task.statusId } });
-    } catch (error) {
-      if (!isMissing(error)) throw error;
-      return setCompleted(task, !completed, version);
-    }
-  };
+  const setCompleted = (task: Task, completed: boolean) =>
+    (completed ? complete : reopen).mutateAsync({ taskId: task.id, version: task.version });
 
   return {
     toast,
@@ -119,51 +127,36 @@ export const useTaskCommands = () => {
       const { tasks, failed: unread } = await loadAll(refs);
       const completing = tasks.some((task) => task.statusCategory !== 'completed');
       const chosen = completing ? tasks.filter((task) => task.statusCategory !== 'completed') : tasks;
-      const { done, failed } = await settle(chosen, (task) => setCompleted(task, completing, task.version));
-      const undo = done.length === 0 ? null : undoing(() =>
-        settle(done.map(({ item, value }) => ({ ref: item.ref, task: item, version: versionOf(value, item.version) })),
-          ({ task, version }) => restoreStatus(task, completing, version)));
+      const { done, failed } = await settle(chosen, (task) => setCompleted(task, completing));
       report([
         done.length === 0 ? '' : f.tasksToast(t(completing ? 'toastCompleted' : 'toastReopened'), done.map(({ item }) => item.ref)),
         ...failures([...unread, ...failed.map(({ item, error }) => ({ item: item.ref, error }))]),
-      ], undo);
+      ], reverting(done.map(({ item, value }) => ({ ref: item.ref, output: value }))));
     }),
     remove: (refs: readonly string[]) => attempt(async () => {
       const { tasks, failed: unread } = await loadAll(refs);
       const { done, failed } = await settle(tasks, (task) => remove.mutateAsync({ taskId: task.id, version: task.version }));
-      const undo = done.length === 0 ? null : undoing(() =>
-        settle(done.map(({ item, value }) => ({ ref: item.ref, id: item.id, version: versionOf(value, item.version) })),
-          ({ id, version }) => restore.mutateAsync({ taskId: id, version })));
+      const undo = done.length === 0 ? null : async () => {
+        const restored = await settleInOrder(done, ({ item, value }) => restore.mutateAsync({ taskId: item.id, version: 'task' in value ? value.task.version : item.version }));
+        report(failures(restored.failed.map(({ item, error }) => ({ item: item.item.ref, error }))), null);
+      };
       report([
         done.length === 0 ? '' : f.tasksToast(t('toastDeleted'), done.map(({ item }) => item.ref)),
         ...failures([...unread, ...failed.map(({ item, error }) => ({ item: item.ref, error }))]),
       ], undo);
     }),
-    change: (refs: readonly string[], change: (task: Task) => TaskEdit, onRenamed?: (renamed: ReadonlyMap<string, string>) => void) => attempt(async () => {
+    change: (refs: readonly string[], change: (task: Task) => TaskEdit, followed?: FollowedTask) => attempt(async () => {
       const { tasks, failed: unread } = await loadAll(refs);
       const edits = tasks.map((task) => ({ task, edit: change(task) }));
       const skipped = edits.flatMap(({ task, edit }) => (edit === 'skipped' ? [task.ref] : []));
-      const changed = edits.flatMap(({ task, edit }) => (edit === null || edit === 'skipped' ? [] : [{ task, ...edit }]));
-      const { done, failed } = await settle(changed, ({ task, input }) => update.mutateAsync({ id: task.id, version: task.version, input }));
-      const follow = (written: readonly { readonly from: string; readonly output: WriteOutput }[]) => {
-        const renamed = new Map(written.flatMap(({ from, output }) => ('task' in output && output.task.ref !== from ? [[from, output.task.ref] as const] : [])));
-        if (renamed.size > 0) onRenamed?.(renamed);
-      };
-      follow(done.map(({ item, value }) => ({ from: item.task.ref, output: value })));
-      const moved = new Map(done.map(({ item, value }) => [item.task.ref, 'task' in value ? value.task.ref : item.task.ref]));
-      const undo = done.length === 0 ? null : undoing(async () => {
-        const reverted = await settle(done.map(({ item, value }) => ({ ref: item.task.ref, ...item, version: versionOf(value, item.task.version) })), async ({ task, undo: back, version }) => {
-          const position = back.projectId === undefined ? undefined : await neighbours(back.projectId, task);
-          return update.mutateAsync({ id: task.id, version, input: position === undefined ? back : { ...back, position } });
-        });
-        follow(reverted.done.map(({ item, value }) => ({ from: moved.get(item.ref) ?? item.ref, output: value })));
-        return reverted;
-      });
+      const changed = edits.flatMap(({ task, edit }) => (edit === null || edit === 'skipped' ? [] : [{ task, input: edit }]));
+      const follow = following(followed, changed.some(({ input }) => input.projectId !== undefined));
+      const { done, failed } = await follow(() => settle(changed, ({ task, input }) => update.mutateAsync({ id: task.id, version: task.version, input })));
       report([
         done.length === 0 ? '' : f.tasksToast(t('toastUpdated'), done.map(({ item }) => item.task.ref)),
         skipped.length === 0 ? '' : f.tasksToast(t('toastSkipped'), skipped),
         ...failures([...unread, ...failed.map(({ item, error }) => ({ item: item.task.ref, error }))]),
-      ], undo);
+      ], reverting(done.map(({ item, value }) => ({ ref: item.task.ref, output: value })), follow));
     }),
     undo: (offer: Toast) => {
       setToast(null);

@@ -47,7 +47,7 @@ const recordingApi = () => {
       const cursor = url.searchParams.get('cursor');
       const data = url.pathname === '/api/v1/tasks' && init?.method === 'GET'
         ? cursor === null ? { items: [task], nextCursor: 'next' } : { items: [task], nextCursor: null }
-        : url.pathname.startsWith('/api/v1/tasks/') ? { task }
+        : url.pathname.startsWith('/api/v1/tasks/') ? { task, auditEventId: 'aud_01kc000000e0080000000000a1' }
         : url.pathname === '/api/v1/epics' && init?.method === 'GET' ? { items: [epic], nextCursor: null }
         : init?.method === 'GET' ? epic : { epic, tasks: [] };
       return new Response(JSON.stringify({ ok: true, data }), { status: 200, headers: { 'content-type': 'application/json' } });

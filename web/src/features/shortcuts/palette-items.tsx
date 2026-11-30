@@ -16,7 +16,7 @@ import { localDate } from '../../lib/due.js';
 import { isOpenEpic } from '../../lib/epic.js';
 import type { PaletteItem } from './CommandPalette.js';
 import type { Layer, PaletteMode, PickerField } from './index.web.js';
-import type { TaskCommands } from './use-task-commands.js';
+import type { FollowedTask, TaskCommands } from './use-task-commands.js';
 
 const icon = (Icon: LucideIcon) => <Icon size={16} strokeWidth={1.7} />;
 
@@ -45,7 +45,7 @@ interface PaletteSource {
   readonly openTask: (ref: string) => void;
   readonly openPicker: (field: PickerField, targets: readonly string[]) => void;
   readonly remove: (targets: readonly string[]) => void;
-  readonly followRenamed: (renamed: ReadonlyMap<string, string>) => void;
+  readonly followed: FollowedTask;
   readonly run: (id: ShortcutId) => void;
   readonly onSignOut: () => void;
 }
@@ -65,7 +65,7 @@ const PICKER_ICON = {
 
 const sameName = (left: string, right: string) => left.localeCompare(right, undefined, { sensitivity: 'accent' }) === 0;
 
-export const usePaletteItems = ({ layer, active, canSeeMembers, commands, navigate, openTask, openPicker, remove, followRenamed, run, onSignOut }: PaletteSource) => {
+export const usePaletteItems = ({ layer, active, canSeeMembers, commands, navigate, openTask, openPicker, remove, followed, run, onSignOut }: PaletteSource) => {
   const { t, f, locale } = useI18n();
   const appearance = useAppearanceControls();
   const open = active && (layer.kind === 'palette' || layer.kind === 'picker');
@@ -158,17 +158,17 @@ export const usePaletteItems = ({ layer, active, canSeeMembers, commands, naviga
     const group = t(PICKER_LABEL[picked]);
     const secondary = targets.join(', ');
     const item = (key: string, label: string, apply: Parameters<TaskCommands['change']>[1], extra: Partial<PaletteItem> = {}): PaletteItem =>
-      ({ key, group, label, secondary, icon: icon(PICKER_ICON[picked]), run: () => void commands.change(targets, apply, followRenamed), ...extra });
+      ({ key, group, label, secondary, icon: icon(PICKER_ICON[picked]), run: () => void commands.change(targets, apply, followed), ...extra });
     switch (picked) {
       case 'status':
         return (firstTask === undefined ? [] : statusesOf.get(firstTask.projectId) ?? []).map((status) => item(`status:${status.id}`, status.name, (task) => {
           const match = statusesOf.get(task.projectId)?.find((candidate) => sameName(candidate.name, status.name));
           if (match === undefined) return 'skipped';
-          return task.statusId === match.id ? null : { input: { statusId: match.id }, undo: { statusId: task.statusId } };
+          return task.statusId === match.id ? null : { statusId: match.id };
         }, { checked: firstTask?.statusId === status.id }));
       case 'priority':
         return PRIORITIES.map((priority) => item(`priority:${priority}`, f.priorityChip(priority), (task) =>
-          task.priority === priority ? null : { input: { priority }, undo: { priority: task.priority } }));
+          task.priority === priority ? null : { priority }));
       case 'due': {
         const typed = parseDayInput(query);
         const days: { key: string; label: string; date: string | null; search?: readonly string[] }[] = [
@@ -178,36 +178,33 @@ export const usePaletteItems = ({ layer, active, canSeeMembers, commands, naviga
           { key: 'due:week', label: t('dueNextWeek'), date: dayFromToday(7) },
           { key: 'due:none', label: t('dueClear'), date: null },
         ];
-        return days.map((day) => item(day.key, day.label, (task) => ({
-          input: { due: day.date === null ? null : withDate(task.due, day.date) },
-          undo: { due: task.due },
-        }), { ...(day.date === null ? {} : { secondary: formatDayInput(day.date, locale) }), ...(day.search === undefined ? {} : { search: day.search }) }));
+        return days.map((day) => item(day.key, day.label, (task) => ({ due: day.date === null ? null : withDate(task.due, day.date) }), { ...(day.date === null ? {} : { secondary: formatDayInput(day.date, locale) }), ...(day.search === undefined ? {} : { search: day.search }) }));
       }
       case 'labels': {
         const chosen = new Set(firstTask?.labelIds ?? []);
         return (labels.data?.items ?? []).map((label) => item(`label:${label.id}`, label.name, (task) => {
           const has = task.labelIds.includes(label.id);
           if (has === !chosen.has(label.id)) return null;
-          return { input: { labelIds: has ? { remove: [label.id] } : { add: [label.id] } }, undo: { labelIds: task.labelIds } };
+          return { labelIds: has ? { remove: [label.id] } : { add: [label.id] } };
         }, { checked: chosen.has(label.id) }));
       }
       case 'assignee': {
         const meActorId = me.data?.actor.id ?? null;
         return [
           ...(meActorId === null ? [] : [item('assignee:me', t('assignToMe'), (task) =>
-            task.assigneeActorId === meActorId ? null : { input: { assigneeActorId: meActorId }, undo: { assigneeActorId: task.assigneeActorId } })]),
+            task.assigneeActorId === meActorId ? null : { assigneeActorId: meActorId })]),
           item('assignee:none', t('unassign'), (task) =>
-            task.assigneeActorId === null ? null : { input: { assigneeActorId: null }, undo: { assigneeActorId: task.assigneeActorId } }),
+            task.assigneeActorId === null ? null : { assigneeActorId: null }),
         ];
       }
       case 'move':
         return projectItems.map((project) => item(`move:${project.id}`, project.isInbox ? t('inbox') : project.name, (task) =>
-          task.projectId === project.id ? null : { input: { projectId: project.id }, undo: { projectId: task.projectId, statusId: task.statusId, sectionId: task.sectionId } }));
+          task.projectId === project.id ? null : { projectId: project.id }));
       case 'epic':
         return [
-          item('epic:none', t('noEpic'), (task) => task.parentId !== null || task.epicId === null ? null : { input: { epicId: null }, undo: { epicId: task.epicId } }),
+          item('epic:none', t('noEpic'), (task) => task.parentId !== null || task.epicId === null ? null : { epicId: null }),
           ...(epics.data?.items ?? []).filter((epic) => isOpenEpic(epic.state)).map((epic) => item(`epic:${epic.id}`, epic.name, (task) =>
-            task.parentId !== null || task.epicId === epic.id ? null : { input: { epicId: epic.id }, undo: { epicId: task.epicId } })),
+            task.parentId !== null || task.epicId === epic.id ? null : { epicId: epic.id })),
         ];
     }
   };

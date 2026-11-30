@@ -9,7 +9,7 @@
   "stdout": {
     "ok": true,
     "data": {
-      "revertedEventId": "<aud#4>",
+      "revertedEventId": "<aud#5>",
       "entityType": "task",
       "entity": {
         "title": "Write homepage copy",

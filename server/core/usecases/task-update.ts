@@ -195,7 +195,8 @@ export const writeTask = async (ctx: Ctx, operation: Operation, idOrRef: string,
     if (!planned.ok) return planned;
     const plan = planCatalog(scope.value, planned.value.rows, planned.value.before, planned.value.action, deps);
     const warnings = wipWarnings(snapshot, snapshot.tasks.find((t) => t.id === planned.value.task.id)?.statusId, planned.value.task);
-    const output = (row: CatalogRow) => ({ ...taskOutput(row), ...(warnings.length === 0 ? {} : { warnings }) });
+    const auditEventId = encodePublicId('aud', plan.audit[0]?.id);
+    const output = (row: CatalogRow) => ({ ...taskOutput(row), ...(warnings.length === 0 ? {} : { warnings }), ...(request.dryRun || auditEventId === null ? {} : { auditEventId }) });
     const result = await executePlan(plan, request, output, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
     if (!isCatalogRetry(result)) return result;
   }

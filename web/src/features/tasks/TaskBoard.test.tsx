@@ -37,7 +37,7 @@ interface Patch { id: string; body: unknown; ifMatch: string | null }
 
 const serve = (tasks: Wire[], answer: (patch: Patch, index: number) => Response | Promise<Response> = (patch, index) => {
   const current = tasks.find((candidate) => candidate.id === patch.id);
-  return HttpResponse.json({ ok: true, data: { task: { ...current, version: index + 2 }, ...(index === 0 ? { warnings: [{ code: 'wip_exceeded', statusId: encodePublicId('sts', statusNamed('Review').id), count: 1, limit: 1 }] } : {}) } });
+  return HttpResponse.json({ ok: true, data: { task: { ...current, version: index + 2 }, auditEventId: 'aud_01kc000000e0080000000000a1', ...(index === 0 ? { warnings: [{ code: 'wip_exceeded', statusId: encodePublicId('sts', statusNamed('Review').id), count: 1, limit: 1 }] } : {}) } });
 }) => {
   const patches: Patch[] = [];
   server.use(
@@ -214,7 +214,7 @@ describe('TaskBoard', () => {
   it('rolls a refused move back, shows why and refetches so the retry carries the current version', async () => {
     const tasks = [task(401, 'Stale card', 'Todo', 'V1')];
     const patches = serve(tasks, (patch, index) => {
-      if (index > 0) return HttpResponse.json({ ok: true, data: { task: { ...tasks[0], version: 6 } } });
+      if (index > 0) return HttpResponse.json({ ok: true, data: { task: { ...tasks[0], version: 6 }, auditEventId: 'aud_01kc000000e0080000000000a1' } });
       tasks[0] = task(401, 'Stale card', 'Todo', 'V1', { version: 5 });
       return HttpResponse.json(
         toProblem({ code: 'precondition_failed', message: 'Task version has changed' }, { instance: '/api/test', requestId: 'test-request' }),
@@ -404,7 +404,7 @@ describe('TaskBoard', () => {
   it('closes the Undo of a move whose undo was refused, so dismissing the error never offers the stale undo again', async () => {
     const tasks = [task(1501, 'Edited elsewhere', 'Todo', 'V1')];
     const patches = serve(tasks, (patch, index) => index === 0
-      ? HttpResponse.json({ ok: true, data: { task: { ...tasks[0], version: 2 } } })
+      ? HttpResponse.json({ ok: true, data: { task: { ...tasks[0], version: 2 }, auditEventId: 'aud_01kc000000e0080000000000a1' } })
       : HttpResponse.json(
         toProblem({ code: 'precondition_failed', message: 'Task version has changed' }, { instance: '/api/test', requestId: 'test-request' }),
         { status: 412, headers: { 'content-type': 'application/problem+json' } },
@@ -431,7 +431,7 @@ describe('TaskBoard', () => {
     const patches = serve(tasks, (patch, index) => {
       if (index === 1) return new Promise<Response>((resolve) => { refuseUndo = resolve; });
       const current = tasks.find((candidate) => candidate.id === patch.id);
-      return HttpResponse.json({ ok: true, data: { task: { ...current, version: 2 } } });
+      return HttpResponse.json({ ok: true, data: { task: { ...current, version: 2 }, auditEventId: 'aud_01kc000000e0080000000000a1' } });
     });
     renderWithProviders(<TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} />);
 

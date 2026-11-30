@@ -42,7 +42,8 @@
         "completedAt": "<timestamp>",
         "cancelledAt": null,
         "version": 2
-      }
+      },
+      "auditEventId": "<aud#2>"
     }
   }
 }

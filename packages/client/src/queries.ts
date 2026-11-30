@@ -483,6 +483,12 @@ export const restoreTaskMutation = (api: ApiClient) =>
     call: ({ taskId, version }: { taskId: string; version?: number }) => api.restoreTask(taskId, version === undefined ? undefined : versionTag(version)),
   });
 
+export const revertAuditMutation = (api: ApiClient) =>
+  defineMutation({
+    mutationKey: [...auditScopes.all(), 'revert'],
+    call: ({ eventId }: { eventId: string }) => api.revertAudit(eventId),
+  });
+
 /** A task write can move an epic's progress and a project's open count, so it refreshes task lists, every epic read and the project counts. */
 export const taskWriteInvalidates = (): { queryKey: QueryKey }[] => [{ queryKey: tasksScopes.all() }, { queryKey: epicsScopes.all() }, projectCountsInvalidates()];
 

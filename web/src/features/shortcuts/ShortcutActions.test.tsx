@@ -1,5 +1,5 @@
-import { statusToWire, taskToWire, toProblem } from '@taskoid/contract';
-import { availableShortcuts, defaultStatuses, encodePublicId, SHORTCUTS } from '@taskoid/domain';
+import { projectListItemToWire, statusToWire, taskToWire, toProblem } from '@taskoid/contract';
+import { availableShortcuts, defaultStatuses, encodePublicId, projectSchema, SHORTCUTS } from '@taskoid/domain';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -47,9 +47,18 @@ const task = (number: number, projectId = PROJECT) => {
 };
 const TASKS = [task(1), task(2)];
 
+const project = (id: string, key: string, name: string, isInbox = false) => projectListItemToWire({ ...projectSchema.parse({
+  tenantId: 't1', id, parentId: null, key, name, color: 'gray', description: '', icon: null, sensitivity: 'normal', estimateScheme: 'count', isInbox, version: 1,
+  archivedAt: null, deletedAt: null, createdAt: '2026-11-24T00:00:00.000Z', updatedAt: '2026-11-24T00:00:00.000Z',
+}), openTaskCount: 0 });
+const PROJECTS = [project(PROJECT, 'INB', 'Inbox', true), project(OTHER_PROJECT, 'OTH', 'Other')];
+
+const auditEventId = (index: number) => `aud_01kc000000e00800000000${String(index).padStart(4, '0')}`;
+const CHANGES = new Set(['PATCH', 'complete', 'reopen']);
+
 interface Call { readonly method: string; readonly path: string; readonly body: unknown; readonly ifMatch: string | null }
 
-const problem = (code: 'precondition_failed' | 'not_found', status: number) =>
+const problem = (code: 'precondition_failed' | 'not_found' | 'conflict', status: number) =>
   HttpResponse.json(toProblem({ code, message: code }, { instance: '/api/test', requestId: 'test-request' }), { status, headers: { 'content-type': 'application/problem+json' } });
 
 const serve = (refuse: (call: Call) => Response | undefined = () => undefined, tasks: readonly Wire[] = TASKS) => {
@@ -60,8 +69,10 @@ const serve = (refuse: (call: Call) => Response | undefined = () => undefined, t
     calls.push(call);
     const refused = refuse(call);
     if (refused !== undefined) return refused;
+    if (call.path.endsWith('/revert')) return HttpResponse.json({ ok: true, data: { revertedEventId: params['id'], entityType: 'task', entity: tasks[0] } });
     const found = tasks.find((candidate) => candidate.id === params['id']) ?? tasks[0];
-    return HttpResponse.json({ ok: true, data: { task: { ...found, version: Number(call.ifMatch?.replaceAll('"', '') ?? '0') + 1 } } });
+    const changed = CHANGES.has(call.method) || CHANGES.has(call.path.split('/').at(-1) ?? '');
+    return HttpResponse.json({ ok: true, data: { task: { ...found, version: Number(call.ifMatch?.replaceAll('"', '') ?? '0') + 1 }, ...(changed ? { auditEventId: auditEventId(calls.length) } : {}) } });
   };
   server.use(
     http.get('*/api/v1/statuses', ({ request }) => {
@@ -78,6 +89,8 @@ const serve = (refuse: (call: Call) => Response | undefined = () => undefined, t
     http.post('*/api/v1/tasks/:id/restore', ({ request, params }) => answer(request, params)),
     http.delete('*/api/v1/tasks/:id', ({ request, params }) => answer(request, params)),
     http.patch('*/api/v1/tasks/:id', ({ request, params }) => answer(request, params)),
+    http.post('*/api/v1/audit/:id/revert', ({ request, params }) => answer(request, params)),
+    http.get('*/api/v1/projects', () => HttpResponse.json({ ok: true, data: { items: PROJECTS, nextCursor: null } })),
     http.get('*/api/v1/audit', () => HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } })),
     http.get('*/api/v1/me', () => HttpResponse.json({ ok: true, data: {
       user: { id: 'u1' }, email: 'me@taskoid.test', name: 'Me', emailVerified: true,
@@ -142,6 +155,8 @@ const renderLayer = async (locale: Locale = 'en', items: readonly Wire[] = TASKS
   await screen.findByRole('textbox', { name: 'Notes' });
   return { router, onSignOut };
 };
+
+const reverts = (calls: readonly Call[]) => calls.filter((call) => call.path.endsWith('/revert')).map((call) => call.path.split('/').at(-2));
 
 const row = (ref: string, items: readonly Wire[] = TASKS) => {
   const found = items.find((candidate) => candidate.ref === ref);
@@ -291,15 +306,10 @@ describe('keyboard layer in the app', () => {
     await userEvent.keyboard('e');
     expect(await screen.findByRole('status')).toHaveTextContent('Completed INB-1, INB-2');
     expect(calls.filter((call) => call.path.endsWith('/complete')).map((call) => call.path)).toEqual([`/api/v1/tasks/${TASKS[0]?.id}/complete`, `/api/v1/tasks/${TASKS[1]?.id}/complete`]);
+    const completions = calls.filter((call) => call.path.endsWith('/complete')).map((call) => calls.indexOf(call) + 1);
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
-    await waitFor(() => expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(2));
-    expect(calls.filter((call) => call.method === 'PATCH').map(({ path, body, ifMatch }) => ({ path, body, ifMatch }))).toEqual(TASKS.map((item) => ({
-      path: `/api/v1/tasks/${item.id}`,
-      body: { statusId: item.statusId },
-      ifMatch: '"2"',
-    })));
-    expect(TASKS[0]?.statusId).toBe(encodePublicId('sts', STARTED.id));
-    expect(calls.filter((call) => call.path.endsWith('/reopen'))).toHaveLength(0);
+    await waitFor(() => expect(reverts(calls)).toEqual(completions.map(auditEventId)));
+    expect(calls.filter((call) => call.method === 'PATCH' || call.path.endsWith('/reopen'))).toHaveLength(0);
 
     await userEvent.keyboard('{Escape}');
     expect(row('INB-1')).not.toHaveAttribute('data-marked');
@@ -347,17 +357,10 @@ describe('keyboard layer in the app', () => {
     await userEvent.click(within(picker).getByRole('option', { name: /^P1/u }));
     expect(await screen.findByRole('status')).toHaveTextContent('Updated INB-1');
     expect(calls.filter((call) => call.method === 'PATCH').map((call) => call.body)).toEqual([{ priority: 1 }]);
+    const write = calls.findIndex((call) => call.method === 'PATCH') + 1;
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
-    await waitFor(() => expect(calls.filter((call) => call.method === 'PATCH').map((call) => call.body)).toEqual([{ priority: 1 }, { priority: 4 }]));
-  });
-
-  it('reopens when the status a task left is gone by the time Undo runs', async () => {
-    const calls = serve((call) => (call.method === 'PATCH' ? problem('not_found', 404) : undefined));
-    await renderLayer();
-    await userEvent.keyboard('je');
-    expect(await screen.findByRole('status')).toHaveTextContent('Completed INB-1');
-    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
-    await waitFor(() => expect(calls.filter((call) => call.path.endsWith('/reopen')).map((call) => call.ifMatch)).toEqual(['"2"']));
+    await waitFor(() => expect(reverts(calls)).toEqual([auditEventId(write)]));
+    expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(1);
   });
 
   it('keeps Undo for the deletes that went through and names the one the server refused', async () => {
@@ -370,7 +373,7 @@ describe('keyboard layer in the app', () => {
   });
 
   it('fails the Undo with the conflict when someone edited the task after the write', async () => {
-    serve((call) => (call.method === 'PATCH' && call.ifMatch === '"2"' ? problem('precondition_failed', 412) : undefined));
+    serve((call) => (call.path.endsWith('/revert') ? problem('conflict', 409) : undefined));
     await renderLayer();
     await userEvent.keyboard('jp');
     await userEvent.click(within(await screen.findByRole('dialog', { name: 'Set priority' })).getByRole('option', { name: /^P1/u }));
@@ -414,6 +417,34 @@ describe('keyboard layer in the app', () => {
     await pick('In progress');
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Updated INB-2 · No status with that name in the project of INB-3'));
     expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(3);
+  });
+
+  it('moves the task under the cursor and keeps the inspector on a subtask the move renumbered, then undoes the move by its event', async () => {
+    const calls = serve();
+    const moved = { ...TASKS[1], ref: 'OTH-7' };
+    server.use(http.get('*/api/v1/tasks/:id', ({ params }) => {
+      const wasMoved = calls.some((call) => call.method === 'PATCH');
+      const found = params['id'] === 'INB-2' ? TASKS[1] : params['id'] === TASKS[1]?.id && wasMoved ? moved : TASKS.find((candidate) => candidate.ref === params['id'] || candidate.id === params['id']);
+      return HttpResponse.json({ ok: true, data: { task: found, labels: [], relations: [] } });
+    }));
+    const { router } = await renderLayer();
+    await userEvent.click(screen.getByRole('button', { name: 'Step the inspector' }));
+    await waitFor(() => expect(row('INB-2')).toHaveAttribute('data-cursor'));
+    await userEvent.keyboard('k');
+    expect(row('INB-1')).toHaveAttribute('data-cursor');
+    await userEvent.keyboard('m');
+    const picker = await screen.findByRole('dialog', { name: 'Move to a project' });
+    await userEvent.click(await within(picker).findByRole('option', { name: /^Other/u }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Updated INB-1');
+    expect(calls.filter((call) => call.method === 'PATCH').map(({ path, body }) => ({ path, body }))).toEqual([
+      { path: `/api/v1/tasks/${TASKS[0]?.id}`, body: { projectId: encodePublicId('prj', OTHER_PROJECT) } },
+    ]);
+    await waitFor(() => expect(router.state.location.search).toEqual({ task: 'OTH-7' }));
+
+    const write = calls.findIndex((call) => call.method === 'PATCH') + 1;
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(reverts(calls)).toEqual([auditEventId(write)]));
+    expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(1);
   });
 
   it('cycles the palette scope with Tab and Shift+Tab, keeps the query and spells the keys in the footer', async () => {

@@ -52,7 +52,8 @@
         "completedAt": null,
         "cancelledAt": null,
         "version": 3
-      }
+      },
+      "auditEventId": "<aud#5>"
     }
   }
 }
