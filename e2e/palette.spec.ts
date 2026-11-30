@@ -293,6 +293,29 @@ test('Tab cycles the scope with a labelled footer, the copy commands fill the cl
   }
 });
 
+test('wraps the palette key hints at phone width so none is clipped by the paper', async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 360, height: 780 });
+  const { palette } = await openPalette(page);
+  const footer = palette.getByRole('note', { name: 'Palette keys' });
+  await expect(footer).toHaveText('↑↓navigate↵openTabscopeEscclose');
+  const paper = await palette.boundingBox();
+  const area = await footer.boundingBox();
+  if (paper === null || area === null) throw new Error('Palette not laid out');
+  expect(paper.width).toBeLessThanOrEqual(360);
+  const hints = footer.locator(':scope > span');
+  await expect(hints).toHaveCount(4);
+  for (const hint of await hints.all()) {
+    const box = await hint.boundingBox();
+    if (box === null) throw new Error('Hint not laid out');
+    expect(box.x).toBeGreaterThanOrEqual(paper.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(paper.x + paper.width);
+    expect(box.y + box.height).toBeLessThanOrEqual(area.y + area.height);
+  }
+  expect(area.y + area.height).toBeLessThanOrEqual(paper.y + paper.height + 0.5);
+  expect(await footer.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+});
+
 test('switches color, density, theme and language from the palette and speaks Polish once the language changes', async ({ page }) => {
   await signIn(page);
   await page.goto('/app/settings');

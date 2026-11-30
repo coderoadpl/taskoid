@@ -38,10 +38,13 @@ const Scope = styled('span')(({ theme }) => ({ flex: 'none', fontSize: 12, color
 
 const Footer = styled('div')(({ theme }) => ({
   display: 'flex',
+  flexWrap: 'wrap',
   alignItems: 'center',
-  gap: 16,
-  height: 40,
-  padding: '0 16px',
+  alignContent: 'center',
+  columnGap: 16,
+  rowGap: 4,
+  minHeight: 40,
+  padding: '6px 16px',
   boxSizing: 'border-box',
   borderTop: `1px solid ${tk(theme).divider}`,
   backgroundColor: tk(theme).bg.sidebar,
