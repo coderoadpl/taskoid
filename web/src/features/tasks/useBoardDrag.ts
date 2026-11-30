@@ -35,7 +35,7 @@ const scrollerOf = (board: HTMLElement) => board.querySelector<HTMLElement>('[da
 
 const hitTest = (board: HTMLElement, x: number, y: number, taskId: string, legal: (key: string) => boolean): KeyboardTarget | null => {
   const area = scrollerOf(board).getBoundingClientRect();
-  if (y < area.top || y > area.bottom) return null;
+  if (x < area.left || x > area.right || y < area.top || y > area.bottom) return null;
   for (const column of board.querySelectorAll<HTMLElement>('[data-board-column]')) {
     const rect = column.getBoundingClientRect();
     const key = column.dataset['boardColumn'];

@@ -259,7 +259,7 @@ describe('TaskBoard', () => {
     ]));
   });
 
-  const withLayout = (run: (at: (name: string) => number) => void) => {
+  const withLayout = (run: (at: (name: string) => number) => void, scroller = new DOMRect(0, 0, 3000, 900)) => {
     const columnBox = (element: Element) => {
       const host = element.closest('[data-board-column]');
       const index = host === null ? -1 : [...document.querySelectorAll('[data-board-column]')].indexOf(host);
@@ -269,6 +269,7 @@ describe('TaskBoard', () => {
       const { host, left } = columnBox(this);
       if (host === this) return new DOMRect(left, 0, 280, 800);
       if (host !== null && this.hasAttribute('data-task-card')) return new DOMRect(left, 100 + [...host.querySelectorAll('[data-task-card]')].indexOf(this) * 80, 280, 72);
+      if (this.hasAttribute('data-board-scroller')) return scroller;
       return new DOMRect(0, 0, 3000, 900);
     });
     try {
@@ -319,6 +320,31 @@ describe('TaskBoard', () => {
       expect(patches).toHaveLength(0);
       drag({ clientX: at('Review'), clientY: 300 });
     });
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]?.body).toMatchObject({ statusId: encodePublicId('sts', statusNamed('Review').id) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+  });
+
+  it('cancels a pointer drop released beside the board over the part of a column scrolled out of view', async () => {
+    const patches = serve([task(1401, 'Closed card', 'Done', 'V1', { completedAt: new Date().toISOString() }), task(1402, 'Under review', 'Review', 'V1')]);
+    renderWithProviders(<TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand Done, 1 task' }));
+    const keys = [...document.querySelectorAll<HTMLElement>('[data-board-column]')].map((element) => element.dataset['boardColumn']);
+    const reviewLeft = keys.indexOf(encodePublicId('sts', statusNamed('Review').id) ?? '') * 300;
+    withLayout((at) => {
+      const drag = (release: { clientX: number; clientY: number }) => {
+        fireEvent.pointerDown(card('Closed card'), { button: 0, pointerType: 'mouse', clientX: at('Done'), clientY: 130 });
+        fireEvent.pointerMove(window, { clientX: at('Done') - 20, clientY: 130 });
+        fireEvent.pointerMove(window, { clientX: at('Review'), clientY: 300 });
+        expect(column('Review')).toHaveAttribute('data-target');
+        fireEvent.pointerUp(window, release);
+      };
+      drag({ clientX: reviewLeft + 20, clientY: 300 });
+      expect(screen.getByText('Move of Closed card cancelled.')).toBeInTheDocument();
+      expect(patches).toHaveLength(0);
+      drag({ clientX: at('Review'), clientY: 300 });
+    }, new DOMRect(reviewLeft + 60, 0, 3000, 900));
     await waitFor(() => expect(patches).toHaveLength(1));
     expect(patches[0]?.body).toMatchObject({ statusId: encodePublicId('sts', statusNamed('Review').id) });
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
