@@ -309,6 +309,49 @@ describe('TaskBoard', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
   });
 
+  it('moves a card out of an archived status without offering an Undo back into it', async () => {
+    const parked: Status = { ...statusNamed('In progress'), id: uuid(9100), name: 'Parked', rank: `${statusNamed('In progress').rank}V`, archivedAt: '2026-11-01T00:00:00.000Z' };
+    const tasks = [taskToWire(taskFixture({ id: uuid(1101), title: 'Parked card', ref: 'TSK-1101', projectId: PROJECT, statusId: parked.id, statusCategory: 'started', rank: 'V1' }))];
+    const patches = serve(tasks);
+    server.use(http.get('/api/v1/statuses', () => HttpResponse.json({ ok: true, data: { items: [...statuses, parked].map(statusToWire), nextCursor: null } })));
+    renderWithProviders(<TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} />);
+
+    const item = card((await screen.findByText('Parked card')).textContent ?? '');
+    expect(column('Parked')).toBeInTheDocument();
+    act(() => item.focus());
+    fireEvent.keyDown(item, { key: ' ' });
+    fireEvent.keyDown(card('Parked card'), { key: 'ArrowRight' });
+    expect(within(column('Review')).getByText('Parked card')).toBeInTheDocument();
+    fireEvent.keyDown(card('Parked card'), { key: ' ' });
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]?.body).toMatchObject({ statusId: encodePublicId('sts', statusNamed('Review').id) });
+    expect(await screen.findByText('Moved “Parked card” to Review — over the WIP limit')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+  });
+
+  it('holds a cross-project card in place while its project statuses are unknown', async () => {
+    const patches = serve([task(1201, 'First started', 'In progress', 'V1'), task(1202, 'Second started', 'In progress', 'V2')]);
+    server.use(http.get('/api/v1/statuses', () => HttpResponse.json(
+      toProblem({ code: 'internal', message: 'Statuses unavailable' }, { instance: '/api/test', requestId: 'test-request' }),
+      { status: 500, headers: { 'content-type': 'application/problem+json' } },
+    )));
+    renderWithProviders(<TaskBoard renderEpic={defaultRenderEpic} />);
+
+    const item = card((await screen.findByText('First started')).textContent ?? '');
+    act(() => item.focus());
+    fireEvent.keyDown(item, { key: ' ' });
+    expect(column('In progress')).toHaveAttribute('data-dimmed');
+    fireEvent.keyDown(card('First started'), { key: 'ArrowDown' });
+    fireEvent.keyDown(card('First started'), { key: 'ArrowRight' });
+    fireEvent.keyDown(card('First started'), { key: ' ' });
+    expect(screen.getByText('Move of First started cancelled.')).toBeInTheDocument();
+    expect(within(column('In progress')).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      expect.stringContaining('First started'), expect.stringContaining('Second started'),
+    ]);
+    expect(patches).toHaveLength(0);
+  });
+
   it('groups a cross-project board by status category and picks the task project status of the target category', async () => {
     const patches = serve([task(501, 'Cross card', 'Todo', 'V1')]);
     renderWithProviders(<TaskBoard renderEpic={defaultRenderEpic} />);

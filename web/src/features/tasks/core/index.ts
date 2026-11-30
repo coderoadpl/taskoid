@@ -10,6 +10,7 @@ export interface UndoOffer {
   readonly title: string;
   readonly columnName: string;
   readonly wipExceeded: boolean;
+  readonly undoable: boolean;
   readonly canUndo: boolean;
 }
 
@@ -47,7 +48,7 @@ export const applyMoves = <T extends BoardTask>(state: TaskBoardState, tasks: re
 export const undoOfferOf = (state: TaskBoardState, now: number): UndoOffer | null => {
   const undo = state.undo;
   if (undo === null || now >= undo.at + UNDO_WINDOW_MS) return null;
-  return { title: undo.title, columnName: undo.columnName, wipExceeded: undo.wipExceeded, canUndo: state.restoringOpId === null };
+  return { title: undo.title, columnName: undo.columnName, wipExceeded: undo.wipExceeded, undoable: undo.back !== null, canUndo: undo.back !== null && state.restoringOpId === null };
 };
 
 export const createTaskBoardCore = (deps: TaskBoardDeps): TaskBoardCore => {

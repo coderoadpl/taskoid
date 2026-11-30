@@ -28,7 +28,7 @@ interface UndoRecord {
   readonly title: string;
   readonly columnName: string;
   readonly version: number;
-  readonly back: MoveTarget;
+  readonly back: MoveTarget | null;
   readonly at: number;
   readonly wipExceeded: boolean;
 }
@@ -97,16 +97,17 @@ export const createTaskBoardStore = (deps: TaskBoardDeps): TaskBoardStore => {
 
       undoRequested: (ctx, event: { at: number }, enq) => {
         const undo = ctx.undo;
-        if (undo === null || ctx.restoringOpId !== null || event.at >= undo.at + UNDO_WINDOW_MS || isPending(ctx.ops, undo.taskId)) return;
+        const back = undo?.back ?? null;
+        if (undo === null || back === null || ctx.restoringOpId !== null || event.at >= undo.at + UNDO_WINDOW_MS || isPending(ctx.ops, undo.taskId)) return;
         const opId = deps.generateId();
         enq.effect(({ send }) => {
           void deps.gateway
-            .moveTask({ taskId: undo.taskId, statusId: undo.back.statusId, position: undo.back.position, version: undo.version })
+            .moveTask({ taskId: undo.taskId, statusId: back.statusId, position: back.position, version: undo.version })
             .then((result) => send(undoSettled(opId, undo.taskId, result)));
         });
         return {
           ...ctx,
-          ops: [...ctx.ops.filter((op) => op.taskId !== undo.taskId), opFor(opId, undo.taskId, undo.back, event.at)],
+          ops: [...ctx.ops.filter((op) => op.taskId !== undo.taskId), opFor(opId, undo.taskId, back, event.at)],
           restoringOpId: opId,
           failure: null,
         };

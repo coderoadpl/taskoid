@@ -113,13 +113,16 @@ type Target = Pick<BoardColumn<BoardTask>, 'statusId' | 'category'>;
 const isArchived = (statusId: string, statuses: readonly BoardStatus[] | undefined) =>
   (statuses ?? []).some((status) => status.id === statusId && status.archivedAt !== null);
 
+export const isLiveStatus = (statusId: string, statuses: readonly BoardStatus[] | undefined) =>
+  (statuses ?? []).some((status) => status.id === statusId && status.archivedAt === null);
+
 const liveStatusOf = (task: BoardTask, category: Category, statuses: readonly BoardStatus[] | undefined) =>
   (statuses ?? []).filter((status) => status.projectId === task.projectId && status.archivedAt === null && status.category === category)
     .sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || byRank(a, b))[0]?.id ?? null;
 
 export const targetStatusId = (target: Target, task: BoardTask, statuses: readonly BoardStatus[] | undefined): string | null => {
   if (target.statusId !== null) return isArchived(target.statusId, statuses) ? null : target.statusId;
-  if (task.statusCategory === target.category && !isArchived(task.statusId, statuses)) return task.statusId;
+  if (task.statusCategory === target.category && isLiveStatus(task.statusId, statuses)) return task.statusId;
   return liveStatusOf(task, target.category, statuses);
 };
 
@@ -170,6 +173,7 @@ export const keyboardStep = (
   const index = columns.findIndex((column) => column.key === current.key);
   const here = columns[index];
   if (here === undefined) return current;
+  if (!here.legal && (direction === 'up' || direction === 'down')) return current;
   if (direction === 'up') return { key: current.key, slot: Math.max(0, current.slot - 1) };
   if (direction === 'down') return { key: current.key, slot: Math.min(here.size, current.slot + 1) };
   const step = direction === 'left' ? -1 : 1;

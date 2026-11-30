@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  applyMoves, boardColumns, canDropOn, createTaskBoardCore, keyboardStep, placementAt, restorePosition, slotOf, targetStatusId, undoOfferOf, UNDO_WINDOW_MS, wipOf,
+  applyMoves, boardColumns, canDropOn, createTaskBoardCore, isLiveStatus, keyboardStep, placementAt, restorePosition, slotOf, targetStatusId, undoOfferOf, UNDO_WINDOW_MS, wipOf,
   type BoardStatus, type BoardTask, type MoveResult, type TaskBoardGateway,
 } from './index.js';
 
@@ -36,6 +36,10 @@ describe('board model', () => {
     expect(keyboardStep(columns, { key: 'review', slot: 1 }, 'right')).toEqual({ key: 'review', slot: 1 });
     expect(keyboardStep(columns, { key: 'review', slot: 0 }, 'left')).toEqual({ key: 'todo', slot: 0 });
     expect(keyboardStep(columns, { key: 'missing', slot: 3 }, 'left')).toEqual({ key: 'missing', slot: 3 });
+    const parked = [{ key: 'old', size: 2, legal: false }, ...columns];
+    expect(keyboardStep(parked, { key: 'old', slot: 0 }, 'down')).toEqual({ key: 'old', slot: 0 });
+    expect(keyboardStep(parked, { key: 'old', slot: 1 }, 'up')).toEqual({ key: 'old', slot: 1 });
+    expect(keyboardStep(parked, { key: 'old', slot: 1 }, 'right')).toEqual({ key: 'todo', slot: 1 });
   });
 
   it('maps live statuses to rank-ordered columns of top-level cards and drops archived statuses with no cards', () => {
@@ -121,6 +125,19 @@ describe('board model', () => {
     expect(targetStatusId({ statusId: null, category: 'unstarted' }, task('t', 'todo', 'V1'), STATUSES)).toBe('todo');
     expect(targetStatusId({ statusId: null, category: 'started' }, task('t', 'todo', 'V1', { projectId: 'p2' }), undefined)).toBeNull();
   });
+
+  it('keeps a cross-project card in its own status only once its project statuses show that status live', () => {
+    const elsewhere = task('x', 'theirs', 'V1', { projectId: 'p2', statusCategory: 'started' });
+    const target = { statusId: null, category: 'started' as const };
+    expect(targetStatusId(target, elsewhere, STATUSES)).toBeNull();
+    expect(canDropOn(target, elsewhere, undefined)).toBe(false);
+    expect(targetStatusId(target, elsewhere, [...STATUSES, status('theirs', 'started', 'V1', { projectId: 'p2' })])).toBe('theirs');
+    const archived = [...STATUSES, status('theirs', 'started', 'V1', { projectId: 'p2', archivedAt: daysAgo(1) }), status('live', 'started', 'V2', { projectId: 'p2' })];
+    expect(targetStatusId(target, elsewhere, archived)).toBe('live');
+    expect(isLiveStatus('theirs', archived)).toBe(false);
+    expect(isLiveStatus('live', archived)).toBe(true);
+    expect(isLiveStatus('live', undefined)).toBe(false);
+  });
 });
 
 const clock = (start = NOW) => {
@@ -157,7 +174,7 @@ describe('task board core', () => {
     expect(core.boardSelectors.snapshot().committedRev).toBe(1);
     expect(core.boardSelectors.withMoves([task('a', 'todo', 'V2')])[0]).toMatchObject({ statusId: 'review', version: 2, saving: false });
     expect(core.boardSelectors.withMoves([task('a', 'review', 'V5', { version: 2 })])[0]).toMatchObject({ rank: 'V5', saving: false });
-    expect(core.boardSelectors.undoOffer(NOW + 1)).toEqual({ title: 'Task A', columnName: 'Review', wipExceeded: true, canUndo: true });
+    expect(core.boardSelectors.undoOffer(NOW + 1)).toEqual({ title: 'Task A', columnName: 'Review', wipExceeded: true, undoable: true, canUndo: true });
     expect(core.boardSelectors.undoOffer(NOW + UNDO_WINDOW_MS)).toBeNull();
     core.send({ type: 'undoRequested', at: NOW + UNDO_WINDOW_MS });
     expect(calls).toHaveLength(1);
@@ -213,9 +230,21 @@ describe('task board core', () => {
     expect(core.boardSelectors.undoOffer(NOW)).toMatchObject({ title: 'Task B', canUndo: false });
     calls[1]?.resolve({ ok: true, version: 3, wipExceeded: false });
     await flush();
-    expect(core.boardSelectors.undoOffer(NOW)).toEqual({ title: 'Task B', columnName: 'Review', wipExceeded: false, canUndo: true });
+    expect(core.boardSelectors.undoOffer(NOW)).toEqual({ title: 'Task B', columnName: 'Review', wipExceeded: false, undoable: true, canUndo: true });
     core.send({ type: 'undoRequested', at: NOW });
     expect(calls[3]?.input).toMatchObject({ taskId: 'b', version: 2 });
+  });
+
+  it('confirms a move out of an archived status without an undo, since that status takes no new tasks', async () => {
+    const { gateway, calls } = deferred();
+    const core = createTaskBoardCore({ gateway, generateId: () => crypto.randomUUID(), now: () => NOW });
+    core.send({ ...moved(), from: null });
+    calls[0]?.resolve({ ok: true, version: 2, wipExceeded: false });
+    await flush();
+    expect(core.boardSelectors.undoOffer(NOW)).toEqual({ title: 'Task A', columnName: 'Review', wipExceeded: false, undoable: false, canUndo: false });
+    core.send({ type: 'undoRequested', at: NOW });
+    expect(calls).toHaveLength(1);
+    expect(core.boardSelectors.snapshot().restoringOpId).toBeNull();
   });
 
   it('counts the undo window from when the move is confirmed, not from the drop', async () => {

@@ -14,7 +14,7 @@ import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
 import { tk } from '../../theme/taskoid-theme.js';
 import {
-  applyMoves, boardColumns, boardSelectors, canDropOn, placementAt, restorePosition, send, slotOf, subscribe, targetStatusId, UNDO_WINDOW_MS,
+  applyMoves, boardColumns, boardSelectors, canDropOn, isLiveStatus, placementAt, restorePosition, send, slotOf, subscribe, targetStatusId, UNDO_WINDOW_MS,
   type BoardColumn as Column, type BoardStatus,
 } from './index.web.js';
 import { stateOf, taskMeta, useTaskRows, type EpicSummary, type TaskItem } from './task-rows.js';
@@ -135,7 +135,7 @@ export const TaskBoard = ({ projectId, epicId, renderEpic }: TaskBoardProps) => 
       const placement = placementAt(to.cards, target.slot, task);
       send({
         type: 'cardMoved', taskId, title: task.title, columnName: columnName(to), version: task.version, at: Date.now(),
-        from: { statusId: task.statusId, category: task.statusCategory, rank: task.rank, position: restorePosition(everyTask, task) },
+        from: isLiveStatus(task.statusId, statuses.all) ? { statusId: task.statusId, category: task.statusCategory, rank: task.rank, position: restorePosition(everyTask, task) } : null,
         to: { statusId, category: to.category, rank: placement.rank, position: placement.position },
       });
     },
@@ -288,7 +288,7 @@ export const TaskBoard = ({ projectId, epicId, renderEpic }: TaskBoardProps) => 
         slotProps={{ content: { role: 'status', 'aria-live': 'polite' } }}
         action={
           <>
-            {failure === null && offer !== null ? (
+            {failure === null && offer?.undoable === true ? (
               <Button size="small" disabled={!offer.canUndo} onClick={() => send({ type: 'undoRequested', at: Date.now() })}>
                 {t('undoAction')}
               </Button>
