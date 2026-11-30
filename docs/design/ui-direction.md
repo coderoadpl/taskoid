@@ -707,13 +707,14 @@ undo) holds the move in flight, rolls it back on an error and offers a 10 s
 Undo that puts the card back in its old status next to its old rank neighbour
 in the project (taken from every loaded task, not only the filtered cards); the
 10 s window starts when the server confirms the move. A refused move refetches
-the board so a retry carries the current version; dismissing that error brings
-back the Undo of a newer move still inside its window.
+the board so a retry carries the current version; a refused Undo closes its own
+offer (its saved version is stale), and dismissing an error brings back the Undo
+of a newer move with the time the error hid it added back to its window.
 Drag needs no library: pointer events (mouse and pen after 5 px, touch after a
 250 ms hold) and the keyboard path of §9.3 with live-region announcements; a
 keyboard lift ends on a pointer press or focus outside the card, a pointer
-released off every legal column or outside the board cancels (the target is
-taken from where it is released), and a keyboard drop into a collapsed
+released off every legal column or outside the board's visible scroll area
+cancels (the target is taken from where it is released), and a keyboard drop into a collapsed
 column expands it and keeps focus on the card.
 Targets the shared transition table refuses (completed ↔ cancelled), or a
 category the task's project has no status for, are dimmed and skipped; on the
