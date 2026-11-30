@@ -169,16 +169,22 @@ describe('keyboard layer in the app', () => {
     await waitFor(() => expect(notes).toHaveFocus());
   });
 
-  it('closes the palette on Escape and gives focus back to the row that had it', async () => {
+  it('closes the palette on Escape, gives focus back to the row that had it and opens empty again', async () => {
     serve();
     await renderLayer();
     const invoker = screen.getByRole('button', { name: 'Task 2' });
     invoker.focus();
     await userEvent.keyboard('{Control>}k{/Control}');
-    await screen.findByRole('dialog', { name: 'Command palette' });
+    const palette = await screen.findByRole('dialog', { name: 'Command palette' });
+    await userEvent.type(within(palette).getByRole('combobox'), 'upcoming');
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(invoker).toHaveFocus());
+
+    await userEvent.keyboard('{Control>}k{/Control}');
+    const again = await screen.findByRole('dialog', { name: 'Command palette' });
+    expect(within(again).getByRole('combobox')).toHaveValue('');
+    expect(within(again).getByRole('option', { name: /^Quick add/u })).toBeInTheDocument();
   });
 
   it('searches tasks by number on / and finds projects, views and commands in the full palette', async () => {

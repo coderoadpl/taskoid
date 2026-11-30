@@ -103,6 +103,14 @@ export const CommandPalette = ({ open, label, placeholder, items, status = null,
   const id = useId();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setQuery('');
+      setActive(0);
+    }
+  }
   const input = useRef<HTMLInputElement>(null);
   const groups = useMemo(() => rank(items(query), query), [items, query]);
   const flat = groups.flatMap((group) => group.items);
@@ -159,10 +167,10 @@ export const CommandPalette = ({ open, label, placeholder, items, status = null,
         />
       </Field>
       <List id={`${id}-list`} role="listbox" aria-label={label}>
-        {groups.map((group) => (
+        {groups.map((group, index) => (
           <li key={group.group} role="presentation">
-            <GroupLabel id={`${id}-${group.group}`}>{group.group}</GroupLabel>
-            <Group role="group" aria-labelledby={`${id}-${group.group}`}>
+            <GroupLabel id={`${id}-group-${index}`}>{group.group}</GroupLabel>
+            <Group role="group" aria-labelledby={`${id}-group-${index}`}>
               {group.items.map((item) => (
                 <Option
                   key={item.key}
