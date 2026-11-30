@@ -1,5 +1,6 @@
 import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
+import { ArrowLeft } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import {
   Alert,
@@ -154,7 +155,7 @@ export const StaffSettingsPage = () => {
       </Dialog>
 
       <Box sx={{ mt: '2rem' }}>
-        <Button variant="text" onClick={() => window.history.back()}>
+        <Button variant="text" startIcon={<ArrowLeft size={14} aria-hidden />} onClick={() => window.history.back()}>
           {t('backSettings')}
         </Button>
       </Box>

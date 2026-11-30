@@ -493,7 +493,7 @@ describe('MembersPage states and mutations', () => {
 
     await userEvent.type(email, 'new@example.com');
     await userEvent.type(name, 'New Member');
-    await userEvent.click(screen.getByRole('button', { name: 'ensure ↵' }));
+    await userEvent.click(screen.getByRole('button', { name: 'ensure' }));
 
     expect(await screen.findByText('New Member')).toBeInTheDocument();
     expect(email).toHaveValue('');
@@ -521,7 +521,7 @@ describe('MembersPage states and mutations', () => {
 
     await userEvent.type(email, 'bad@example.com');
     await userEvent.type(name, 'Still Here');
-    await userEvent.click(screen.getByRole('button', { name: 'ensure ↵' }));
+    await userEvent.click(screen.getByRole('button', { name: 'ensure' }));
 
     expect(await screen.findByText('That request was invalid')).toBeInTheDocument();
     expect(email).toHaveValue('bad@example.com');

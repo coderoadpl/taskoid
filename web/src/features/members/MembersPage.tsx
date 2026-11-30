@@ -1,5 +1,6 @@
 import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
+import { ArrowLeft } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import {
   Alert,
@@ -114,7 +115,7 @@ export const MembersPage = () => {
       {ensure.isError ? <Alert sx={{ mt: '0.6rem' }}>{t(errorMessage(ensure.error))}</Alert> : null}
 
       <Box sx={{ mt: '2rem' }}>
-        <Button component="a" href="/app" variant="text">
+        <Button component="a" href="/app" variant="text" startIcon={<ArrowLeft size={14} aria-hidden />}>
           {t('backLedger')}
         </Button>
       </Box>

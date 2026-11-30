@@ -86,8 +86,8 @@ const en = {
   memberEmail: "Member email",
   displayNameOptional: "display name (optional)…",
   memberDisplayName: "Member display name",
-  ensureMember: "ensure ↵",
-  backLedger: "← back to the ledger",
+  ensureMember: "ensure",
+  backLedger: "back to the ledger",
   build: "build",
   browserVersion: "browser version:",
   browserSha: "browser sha:",
@@ -115,7 +115,7 @@ const en = {
   addDomain: "add domain",
   removeDomain: "Remove this domain?",
   removeConfirm: "Remove",
-  backSettings: "← back to settings",
+  backSettings: "back to settings",
   passkeys: "passkeys",
   passkeyExplanation: "Register a device or security key to sign in without a password.",
   passkeyName: "passkey name",
@@ -136,8 +136,8 @@ const en = {
   currentTenant: "current tenant",
   member: "member",
   noTenantSelected: "no tenant selected on this host",
-  staffLink: "staff →",
-  domainsLink: "domains →",
+  staffLink: "staff",
+  domainsLink: "domains",
   adminNotice: "You are an admin. Granting staff and changing domains are owner-only.",
   newTenant: "create a new tenant",
   appearanceSection: "appearance",
@@ -146,7 +146,7 @@ const en = {
   grantPlaceholder: "grant admin to a registered email…",
   grantEmail: "Grant admin email",
   granting: "granting…",
-  grant: "grant ↵",
+  grant: "grant",
   ownerOnly: "Only an owner can grant or revoke staff access.",
   revokeAccess: "Revoke staff access?",
   revokeConfirm: "Revoke",
@@ -537,8 +537,8 @@ const pl: Record<Message, string> = {
   memberEmail: "Adres e-mail członka",
   displayNameOptional: "Nazwa wyświetlana (opcjonalnie)…",
   memberDisplayName: "Nazwa wyświetlana członka",
-  ensureMember: "Dodaj ↵",
-  backLedger: "← Wróć do rejestru",
+  ensureMember: "Dodaj",
+  backLedger: "Wróć do rejestru",
   build: "Wersja aplikacji",
   browserVersion: "Wersja przeglądarkowa:",
   browserSha: "Identyfikator wersji przeglądarkowej:",
@@ -566,7 +566,7 @@ const pl: Record<Message, string> = {
   addDomain: "Dodaj domenę",
   removeDomain: "Usunąć tę domenę?",
   removeConfirm: "Usuń",
-  backSettings: "← Wróć do ustawień",
+  backSettings: "Wróć do ustawień",
   passkeys: "Klucze dostępu",
   passkeyExplanation: "Zarejestruj urządzenie lub klucz bezpieczeństwa, aby logować się bez hasła.",
   passkeyName: "Nazwa klucza",
@@ -587,8 +587,8 @@ const pl: Record<Message, string> = {
   currentTenant: "Bieżąca przestrzeń",
   member: "Członek",
   noTenantSelected: "Pod tym adresem nie wybrano przestrzeni",
-  staffLink: "Uprawnienia →",
-  domainsLink: "Domeny →",
+  staffLink: "Uprawnienia",
+  domainsLink: "Domeny",
   adminNotice: "Masz uprawnienia administratora. Tylko właściciel może nadawać uprawnienia i zmieniać domeny.",
   newTenant: "Utwórz przestrzeń",
   appearanceSection: "Wygląd",
@@ -597,7 +597,7 @@ const pl: Record<Message, string> = {
   grantPlaceholder: "E-mail osoby, której chcesz nadać uprawnienia…",
   grantEmail: "Adres e-mail nowego administratora",
   granting: "Nadawanie uprawnień…",
-  grant: "Nadaj ↵",
+  grant: "Nadaj",
   ownerOnly: "Tylko właściciel może nadawać lub odbierać uprawnienia.",
   revokeAccess: "Odebrać uprawnienia?",
   revokeConfirm: "Odbierz dostęp",
@@ -901,7 +901,7 @@ const pl: Record<Message, string> = {
 export type Locale = 'en' | 'pl';
 export type Translate = (message: Message) => string;
 
-const copy = { en, pl };
+export const copy = { en, pl };
 
 export const translator = (locale: Locale): Translate => (message) => copy[locale][message];
 

@@ -104,7 +104,7 @@ describe('StaffSettingsPage', () => {
 
     await renderStaff();
     await userEvent.type(await screen.findByLabelText('Grant admin email'), 'new@acme.dev');
-    await userEvent.click(screen.getByRole('button', { name: 'grant ↵' }));
+    await userEvent.click(screen.getByRole('button', { name: 'grant' }));
 
     await screen.findByText('admin@acme.dev');
     expect(granted).toBe('new@acme.dev');
@@ -117,7 +117,7 @@ describe('StaffSettingsPage', () => {
     const email = await screen.findByLabelText('Adres e-mail nowego administratora');
     expect(email.closest('form')).toHaveAttribute('novalidate');
     await userEvent.type(email, 'niepoprawny');
-    await userEvent.click(screen.getByRole('button', { name: 'Nadaj ↵' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Nadaj' }));
 
     expect(email).toHaveAccessibleDescription('Wpisz poprawny adres e-mail');
   });
@@ -135,7 +135,7 @@ describe('StaffSettingsPage', () => {
 
     await renderStaff();
     await userEvent.type(await screen.findByLabelText('Grant admin email'), 'ghost@acme.dev');
-    await userEvent.click(screen.getByRole('button', { name: 'grant ↵' }));
+    await userEvent.click(screen.getByRole('button', { name: 'grant' }));
 
     expect(await screen.findByText(/must register first/)).toBeInTheDocument();
   });

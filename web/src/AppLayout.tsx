@@ -4,7 +4,7 @@ import { Box, Button, Divider, Fab, Link, MenuItem, Stack, ThemeProvider, Typogr
 import { styled, type Theme } from '@mui/material/styles';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createLink, Link as RouterLink, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
-import { Calendar, CalendarDays, Columns3, Inbox, ListTodo, NotebookPen, Plus, Settings, SquareKanban, Users } from 'lucide-react';
+import { ArrowRight, Calendar, CalendarDays, Columns3, Inbox, ListTodo, NotebookPen, Plus, Settings, SquareKanban, Users } from 'lucide-react';
 
 import { ApiError } from '@taskoid/client';
 import { z } from 'zod';
@@ -380,8 +380,8 @@ const Onboarding = ({ account }: { account: Account | null }) => {
                 {membership.tenant.name} — {f.cliWorkspace(membership.tenant.slug)}
               </Typography>
             ) : (
-              <Link key={membership.tenant.id} href={url} variant="body2">
-                {membership.tenant.name} →
+              <Link key={membership.tenant.id} href={url} variant="body2" sx={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                {membership.tenant.name}<ArrowRight size={14} aria-hidden />
               </Link>
             );
           })}
