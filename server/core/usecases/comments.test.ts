@@ -3,9 +3,10 @@ import { auditEventSchema, commentSchema, encodePublicId, err, appError, ok, typ
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { catalogFixture } from '../testing/project-catalog.js';
 import { writeRequest } from '../testing/write.js';
+import { matchesTask } from './task-update.js';
 import { authorizeCommentRevert, listComments, planCommentRevert, writeComment } from './comments.js';
 
-const serialize = (data: unknown) => ({ status: 200, headers: {}, body: JSON.stringify(data) });
+const serialize = (data: unknown) => ({ status: 200, headers: {}, body: JSON.stringify({ ok: true, data }) });
 const ownerContext = (identity: Identity) => ({ identity, tenantCreationMode: 'closed' as const });
 const invalid = { ok: false, error: { code: 'validation' } };
 const missing = { ok: false, error: { code: 'not_found' } };
@@ -120,21 +121,37 @@ describe('task comments use cases', () => {
     expect(await f.call('restore', f.id, {})).toMatchObject(missing);
   });
 
-  it('replays a comment creation keyed to a task reference even after the task moves', async () => {
+  it('replays creation only with current access to the original task ID, not the original ref', async () => {
     const f = setup();
-    const snapshot = vi.spyOn(f.deps.catalog, 'snapshot');
+    f.state.tasks = [f.task];
+    const baseSnapshot = f.deps.catalog.snapshot;
+    const snapshot = vi.spyOn(f.deps.catalog, 'snapshot').mockImplementation(async (tenantId, selection) => {
+      const result = await baseSnapshot(tenantId, selection);
+      const write = selection?.commentWrite;
+      if (!write || !('task' in write)) return result;
+      const task = f.state.tasks.find((t) => t.tenantId === tenantId && t.deletedAt === null && matchesTask(t, write.task));
+      return { ...result, commentTask: task ? { id: task.id, projectId: task.projectId } : null };
+    });
     const request = { idempotencyKey: 'comment-create', requestHash: 'original-path-and-body' };
     const body = { body: 'Keep my receipt' };
     const created = await f.call('create', f.task.ref, body, f.member, request);
     expect(created).toMatchObject({ ok: true, value: { replayed: false } });
-    expect(f.writes[0]?.request.requestHash).toBe(request.requestHash);
-    f.state.tasks = [{ ...f.task, ref: 'NEW-1', projectId: f.deps.ids.nextId() }];
-    f.state.commentTask = null;
-    expect(await f.call('create', f.task.ref, body, f.member)).toMatchObject(missing);
-    snapshot.mockClear();
     if (!created.ok || !('response' in created.value)) throw new Error('Missing create receipt');
-    expect(await f.call('create', f.task.ref, body, f.member, request)).toEqual(ok({ response: created.value.response, replayed: true }));
-    expect(snapshot).not.toHaveBeenCalled();
+    expect(f.writes[0]?.request.requestHash).toBe(request.requestHash);
+    const moved = { ...f.task, ref: 'NEW-1', projectId: f.deps.ids.nextId() };
+    const replacement = { ...f.task, id: f.deps.ids.nextId() };
+    f.state.tasks = [moved, replacement];
+    const replay = { response: created.value.response, replayed: true };
+    expect(await f.call('create', f.task.ref, body, f.member, request)).toEqual(ok(replay));
+    expect(snapshot).toHaveBeenLastCalledWith('tenant', { commentWrite: { task: { id: f.task.id } } });
+    const originalProjectOnly: Identity = { ...f.member, projectAccess: { mode: 'listed', projectIds: [f.task.projectId] } };
+    expect(await f.call('create', f.task.ref, body, originalProjectOnly, request)).toMatchObject(missing);
+    expect(await f.call('create', f.task.ref, body, { ...f.member, scopes: ['tasks:read'] }, request)).toMatchObject(forbidden);
+    vi.spyOn(f.deps.catalog, 'replay').mockResolvedValueOnce(ok(null));
+    vi.spyOn(f.deps.catalog, 'apply').mockResolvedValueOnce(ok(replay));
+    expect(await f.call('create', f.task.ref, body, originalProjectOnly, request)).toMatchObject(missing);
+    f.state.tasks = [{ ...moved, deletedAt: f.at }, replacement];
+    expect(await f.call('create', f.task.ref, body, f.member, request)).toMatchObject(missing);
     expect(f.writes).toHaveLength(1);
   });
 

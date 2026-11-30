@@ -1,13 +1,13 @@
 import { appError, commentSchema, decodePublicId, editCommentSchema, err, newCommentSchema, ok, validation, validationDetails,
   type Actor, type AppError, type AuditEvent, type Capability, type Comment, type Result } from '@taskoid/domain';
-import { commentToWire, emptyProjectInputSchema, encodeCursor, pageQuerySchema, type commentWriteResultSchema } from '@taskoid/contract';
-import type { z } from 'zod';
+import { commentToWire, emptyProjectInputSchema, encodeCursor, pageQuerySchema, taskIdInputSchema, type commentWriteResultSchema } from '@taskoid/contract';
+import { z } from 'zod';
 import { authorizeTenant, mayOnProject } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import { daysBefore, TRASH_RETENTION_DAYS, trashPurgeJob } from '../jobs.js';
 import type { CommentRepository, TaskRepository } from '../ports.js';
 import { checkCatalogCondition, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogSnapshot } from '../project-catalog.js';
-import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
+import { executePlan, type AppliedWrite, type StoredResponse, type WriteRequest } from '../write.js';
 import { liveActor, taskKey } from './task-update.js';
 
 const missingTask = () => err(appError('not_found', 'Task not found'));
@@ -47,6 +47,14 @@ const parseInput = (operation: Operation, input: unknown) => {
   return parsed.success ? ok(parsed.data) : err(validation('Invalid comment payload', validationDetails(parsed.error)));
 };
 
+const createReceiptSchema = z.object({ ok: z.literal(true), data: z.object({ comment: z.object({ taskId: taskIdInputSchema }) }) });
+const authorizeCreateReplay = async (ctx: Ctx, tenantId: string, actorId: string, deps: CatalogDeps, replay: AppliedWrite) => {
+  const { data } = createReceiptSchema.parse(JSON.parse(replay.response.body));
+  const snapshot = await deps.catalog.snapshot(tenantId, { commentWrite: { task: { id: data.comment.taskId } } });
+  const permission = canChange(ctx, snapshot, 'comment:create', actorId);
+  return permission.ok ? ok(replay) : permission;
+};
+
 export const writeComment = async (ctx: Ctx, operation: Operation, ref: string, input: unknown, deps: CatalogDeps, request: WriteRequest,
   serialize: (data: z.infer<typeof commentWriteResultSchema>) => StoredResponse) => {
   const scope = authorizeTenant(ctx, CAPABILITY[operation]);
@@ -64,7 +72,7 @@ export const writeComment = async (ctx: Ctx, operation: Operation, ref: string, 
     if (operation === 'create') {
       const replay = await deps.catalog.replay(scope.value, request);
       if (!replay.ok) return replay;
-      if (replay.value) return ok(replay.value);
+      if (replay.value) return authorizeCreateReplay(ctx, scope.value, actor.value.id, deps, replay.value);
     }
     const snapshot = await deps.catalog.snapshot(scope.value, { commentWrite: selection });
     const current = operation === 'create' ? null : snapshot.comment;
@@ -96,6 +104,9 @@ export const writeComment = async (ctx: Ctx, operation: Operation, ref: string, 
     const plan = { ...planCatalog(scope.value, [row(next)], current === null ? [] : [row(current)], operation, deps),
       ...(operation === 'delete' ? { jobs: [trashPurgeJob(now)] } : {}) };
     const result = await executePlan(plan, request, () => ({ comment: commentToWire(next) }), serialize, (write) => deps.catalog.apply(write, snapshot.revision));
+    if (operation === 'create' && result.ok && 'replayed' in result.value && result.value.replayed) {
+      return authorizeCreateReplay(ctx, scope.value, actor.value.id, deps, result.value);
+    }
     if (!isCatalogRetry(result)) return result;
   }
   return err(appError('conflict', 'Workspace is changing; retry the request'));
