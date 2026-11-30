@@ -246,6 +246,7 @@ const PREVIEWABLE_COMMANDS = new Set([
   'status-set create', 'status-set update', 'status-set delete',
   'section create', 'section update', 'section archive', 'section delete',
   'task add', 'task update', 'task move', 'task complete', 'task reopen', 'task cancel', 'task delete', 'task restore', 'task bulk',
+  'task comment add', 'comment edit', 'comment delete', 'comment restore',
   'label create', 'label update', 'label rename', 'label delete', 'label restore',
   'epic create', 'epic update', 'epic start', 'epic complete', 'epic cancel', 'epic reopen', 'epic delete', 'epic restore',
 ]);
@@ -1429,11 +1430,6 @@ publicCmd
     );
   });
 
-const leafPaths = (command: Command): string[] =>
-  command.commands.flatMap((child) => child.commands.length === 0 ? [commandPath(child)] : leafPaths(child));
-const unregisteredPreviews = [...PREVIEWABLE_COMMANDS].filter((path) => !leafPaths(program).includes(path));
-if (unregisteredPreviews.length > 0) throw new Error(`taskoid: previewable commands are not registered: ${unregisteredPreviews.join(', ')}`);
-
 const taskComment = task.command('comment').description('Comments on a task');
 taskComment.command('add <ref> <body...>').option('--kind <note|question|answer>').description('Add a Markdown comment')
   .action(async (ref: string, words: string[], options: unknown) => {
@@ -1472,3 +1468,8 @@ for (const [verb, method] of [['delete', 'deleteComment'], ['restore', 'restoreC
       emit(await ctx.api[method](id, condition.data, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `${verb}d comment: ${data.comment.id}`);
     });
 }
+
+const leafPaths = (command: Command): string[] =>
+  command.commands.flatMap((child) => child.commands.length === 0 ? [commandPath(child)] : leafPaths(child));
+const unregisteredPreviews = [...PREVIEWABLE_COMMANDS].filter((path) => !leafPaths(program).includes(path));
+if (unregisteredPreviews.length > 0) throw new Error(`taskoid: previewable commands are not registered: ${unregisteredPreviews.join(', ')}`);

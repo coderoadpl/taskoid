@@ -1,0 +1,47 @@
+{
+  "argv": [
+    "--json",
+    "--dry-run",
+    "comment",
+    "restore",
+    "{{comment}}"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "dryRun": true,
+      "result": {
+        "comment": {
+          "id": "<cmt#2>",
+          "tenantId": "tenant-acme",
+          "taskId": "<tsk#1>",
+          "kind": "question",
+          "body": "Edited question",
+          "authorActorId": "<act#1>",
+          "createdAt": "<timestamp>",
+          "editedAt": "<timestamp>",
+          "deletedAt": null,
+          "version": 4
+        }
+      },
+      "changes": [
+        {
+          "field": "deletedAt",
+          "before": "<timestamp>",
+          "after": null,
+          "entity": "comment",
+          "id": "<cmt#2>"
+        },
+        {
+          "field": "version",
+          "before": 3,
+          "after": 4,
+          "entity": "comment",
+          "id": "<cmt#2>"
+        }
+      ],
+      "warnings": []
+    }
+  }
+}
