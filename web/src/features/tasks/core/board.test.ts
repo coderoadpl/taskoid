@@ -270,7 +270,7 @@ describe('task board core', () => {
     calls[1]?.resolve({ ok: false, error: 'conflict' });
     await flush();
     expect(core.boardSelectors.snapshot().failure).toEqual({ error: 'conflict' });
-    core.send({ type: 'failureDismissed' });
+    core.send({ type: 'failureClosed' });
     expect(core.boardSelectors.snapshot().failure).toBeNull();
     expect(core.boardSelectors.undoOffer(NOW)).toMatchObject({ title: 'Task B', canUndo: true });
     core.send({ type: 'undoRequested', at: NOW });
