@@ -35086,12 +35086,11 @@
                   "auditEventId": {
                     "type": "string",
                     "pattern": "^aud_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$",
-                    "description": "The audit event this write recorded for the task; POST /api/v1/audit/{id}/revert with it undoes the write."
+                    "description": "The audit event this write recorded for the task; POST /api/v1/audit/{id}/revert with it undoes the write. Absent when an Idempotency-Key replays a response stored before the field existed."
                   }
                 },
                 "required": [
-                  "task",
-                  "auditEventId"
+                  "task"
                 ]
               },
               {
@@ -36292,12 +36291,11 @@
                   "auditEventId": {
                     "type": "string",
                     "pattern": "^aud_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$",
-                    "description": "The audit event this write recorded for the task; POST /api/v1/audit/{id}/revert with it undoes the write."
+                    "description": "The audit event this write recorded for the task; POST /api/v1/audit/{id}/revert with it undoes the write. Absent when an Idempotency-Key replays a response stored before the field existed."
                   }
                 },
                 "required": [
-                  "task",
-                  "auditEventId"
+                  "task"
                 ]
               },
               {
@@ -37340,6 +37338,11 @@
                       "cancelledAt",
                       "version"
                     ]
+                  },
+                  "auditEventId": {
+                    "type": "string",
+                    "pattern": "^aud_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$",
+                    "description": "The audit event this write recorded for the task; POST /api/v1/audit/{id}/revert with it undoes the write. Absent when an Idempotency-Key replays a response stored before the field existed."
                   }
                 },
                 "required": [
@@ -39561,12 +39564,11 @@
                   "auditEventId": {
                     "type": "string",
                     "pattern": "^aud_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$",
-                    "description": "The audit event this write recorded for the task; POST /api/v1/audit/{id}/revert with it undoes the write."
+                    "description": "The audit event this write recorded for the task; POST /api/v1/audit/{id}/revert with it undoes the write. Absent when an Idempotency-Key replays a response stored before the field existed."
                   }
                 },
                 "required": [
-                  "task",
-                  "auditEventId"
+                  "task"
                 ]
               },
               {
@@ -40609,6 +40611,11 @@
                       "cancelledAt",
                       "version"
                     ]
+                  },
+                  "auditEventId": {
+                    "type": "string",
+                    "pattern": "^aud_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$",
+                    "description": "The audit event this write recorded for the task; POST /api/v1/audit/{id}/revert with it undoes the write. Absent when an Idempotency-Key replays a response stored before the field existed."
                   }
                 },
                 "required": [
@@ -50626,12 +50633,11 @@
                   "auditEventId": {
                     "type": "string",
                     "pattern": "^aud_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$",
-                    "description": "The audit event this write recorded for the task; POST /api/v1/audit/{id}/revert with it undoes the write."
+                    "description": "The audit event this write recorded for the task; POST /api/v1/audit/{id}/revert with it undoes the write. Absent when an Idempotency-Key replays a response stored before the field existed."
                   }
                 },
                 "required": [
-                  "task",
-                  "auditEventId"
+                  "task"
                 ]
               },
               {
