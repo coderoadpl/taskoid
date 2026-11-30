@@ -541,7 +541,9 @@ describe('keyboard layer in the app', () => {
     const input = within(palette).getByRole('combobox');
     const scope = () => within(palette).getByLabelText('Zakres wyszukiwania');
     expect(scope()).toHaveTextContent('Wszystko');
-    expect(within(palette).getByRole('note', { name: 'Klawisze palety' })).toHaveTextContent('↑↓wybór↵otwórzTabzakresEsczamknij');
+    const legend = within(palette).getByRole('note', { name: 'Klawisze palety' });
+    expect(legend).toHaveTextContent('↑↓wybórotwórzTabzakresEsczamknij');
+    expect(within(legend).getByRole('img', { name: 'Enter' })).toBeInTheDocument();
     await userEvent.type(input, 'task');
     await within(palette).findByRole('option', { name: /^Task 1/u });
 

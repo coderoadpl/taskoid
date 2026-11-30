@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest';
 
-import { isComposing, isTyping, keyCaps, keysText, platformOf } from './keys.js';
+import { isComposing, isTyping, keyCaps, platformOf } from './keys.js';
 
 describe('key caps', () => {
   it('spells the palette chord for the platform', () => {
-    expect(keyCaps(['mod+k'], 'mac')).toEqual(['⌘K']);
-    expect(keyCaps(['mod+k'], 'other')).toEqual(['Ctrl+K']);
+    expect(keyCaps(['mod+k'], 'mac')).toEqual([[{ glyph: 'command', label: 'Command' }, { text: 'K' }]]);
+    expect(keyCaps(['mod+k'], 'other')).toEqual([[{ text: 'Ctrl' }, { text: '+' }, { text: 'K' }]]);
   });
 
   it('gives each key of a sequence its own cap and names the special keys', () => {
-    expect(keyCaps(['g', 'i'], 'other')).toEqual(['G', 'I']);
-    expect(keyCaps(['Enter'], 'mac')).toEqual(['↵']);
-    expect(keysText(['Backspace'], 'other')).toBe('⌫');
-    expect(keysText(['Delete'], 'other')).toBe('Del');
-    expect(keysText(['?'], 'mac')).toBe('?');
-    expect(keyCaps(['ArrowUp', 'ArrowDown', 'Tab'], 'other')).toEqual(['↑', '↓', 'Tab']);
+    expect(keyCaps(['g', 'i'], 'other')).toEqual([[{ text: 'G' }], [{ text: 'I' }]]);
+    expect(keyCaps(['Enter'], 'mac')).toEqual([[{ glyph: 'enter', label: 'Enter' }]]);
+    expect(keyCaps(['Backspace', 'Delete', '?'], 'other')).toEqual([[{ glyph: 'backspace', label: 'Backspace' }], [{ text: 'Del' }], [{ text: '?' }]]);
+    expect(keyCaps(['ArrowUp', 'ArrowDown', 'Tab'], 'other')).toEqual([[{ text: '↑' }], [{ text: '↓' }], [{ text: 'Tab' }]]);
+    expect(keyCaps(['shift+Enter'], 'mac')).toEqual([[{ glyph: 'shift', label: 'Shift' }, { glyph: 'enter', label: 'Enter' }]]);
+    expect(keyCaps(['shift+Enter'], 'other')).toEqual([[{ text: 'Shift' }, { text: '+' }, { glyph: 'enter', label: 'Enter' }]]);
   });
 
   it('reads Apple platforms from the user agent', () => {

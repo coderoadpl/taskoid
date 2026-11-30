@@ -44,6 +44,7 @@ const TitleButton = styled('button')(({ theme }) => ({
   cursor: 'pointer',
   borderRadius: 4,
   '&:focus-visible': { outline: `2px solid ${tk(theme).accent}`, outlineOffset: 2 },
+  '[data-cursor] &:focus-visible': { outline: 'none' },
 }));
 
 const INTERACTIVE = 'button, a, input, textarea, select, label, [role="checkbox"], [role="button"], [role="menuitem"]';
