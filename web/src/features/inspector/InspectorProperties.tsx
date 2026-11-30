@@ -4,6 +4,8 @@ import { styled } from '@mui/material/styles';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, Plus } from 'lucide-react';
 
+import { withDate } from '@taskoid/domain';
+
 import { actions } from '../../api.js';
 import { EpicChip } from '../../components/ui/EpicChip.js';
 import { EpicProgress } from '../../components/ui/EpicProgress.js';
@@ -13,7 +15,6 @@ import { formatDayInput, parseDayInput } from '../../lib/day-input.js';
 import { dateOf, formatCalendarDate, type DueSpec } from '../../lib/due.js';
 import { isOpenEpic } from '../../lib/epic.js';
 import { tk } from '../../theme/taskoid-theme.js';
-import { withDate } from './index.web.js';
 import { Dot, Ghost, Grid, Meta, Term, Value } from './parts.js';
 import type { TaskField, TaskFields, TaskWire } from './types.js';
 

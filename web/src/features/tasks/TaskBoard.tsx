@@ -167,7 +167,9 @@ export const TaskBoard = ({ projectId, epicId, renderEpic }: TaskBoardProps) => 
   useEffect(() => {
     if (lifted !== null && press.current !== null) press.current = { ...press.current, lifted: true };
   }, [lifted]);
-  useTaskListRows('board', (columns ?? []).flatMap((column) => column.cards.map((card) => ({ id: card.id, ref: card.ref }))));
+  useTaskListRows('board', (columns ?? [])
+    .filter((column) => !column.terminal || expanded.has(column.key))
+    .flatMap((column) => column.cards.map((card) => ({ id: card.id, ref: card.ref }))));
   const openCard = (task: Card, invoker: HTMLElement) => inspector?.open(task.ref, invoker);
   useEffect(() => {
     if (focus === null) return;

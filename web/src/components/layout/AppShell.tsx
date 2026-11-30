@@ -97,7 +97,7 @@ export const AppShell = ({ sidebar, topBar, location, fab, state, aside, childre
           {state === undefined ? <MobileDisplay /> : null}
         </MobileBar>
         <DesktopOnly>{topBar}</DesktopOnly>
-        <Box component="main" sx={{ flex: 1, minWidth: 0 }}>
+        <Box component="main" data-focus-region="main" sx={{ flex: 1, minWidth: 0 }}>
           {state === undefined ? (
             children
           ) : (

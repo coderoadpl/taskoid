@@ -2,7 +2,7 @@ export type Platform = 'mac' | 'other';
 
 export const platformOf = (userAgent: string): Platform => (/Mac|iPhone|iPad|iPod/u.test(userAgent) ? 'mac' : 'other');
 
-const NAMED: Readonly<Record<string, string>> = { Enter: '↵', Backspace: '⌫', Delete: 'Del', Escape: 'Esc' };
+const NAMED: Readonly<Record<string, string>> = { Enter: '↵', Backspace: '⌫', Delete: 'Del', Escape: 'Esc', ArrowUp: '↑', ArrowDown: '↓' };
 
 const capOf = (part: string, platform: Platform) => {
   if (part === 'mod') return platform === 'mac' ? '⌘' : 'Ctrl';

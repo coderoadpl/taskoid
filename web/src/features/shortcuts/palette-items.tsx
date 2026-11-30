@@ -1,20 +1,21 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import {
-  Calendar, CalendarClock, CalendarDays, CircleCheck, CircleDot, Diamond, Flag, Folder, FolderInput, Hash, Inbox, Keyboard, Layers, ListTodo,
-  LogOut, Palette, Plus, Settings, SquareKanban, Tag, Trash2, UserRound, Users, type LucideIcon,
+  Calendar, CalendarClock, CalendarDays, CircleCheck, CircleDot, Copy, Diamond, Flag, Folder, FolderInput, Hash, Inbox, Keyboard, Layers, Link,
+  ListTodo, LogOut, Palette, Plus, Settings, SquareKanban, Tag, Trash2, UserRound, Users, type LucideIcon,
 } from 'lucide-react';
 
-import { shortcutById, type ShortcutId } from '@taskoid/domain';
+import { shortcutById, withDate, type ShortcutId } from '@taskoid/domain';
 
 import { actions } from '../../api.js';
 import { useAppearanceControls } from '../../components/ui/ThemeSwitcher.js';
 import { useI18n } from '../../i18n/locale.js';
+import { copyText, taskLink } from '../../lib/clipboard.js';
 import type { Message } from '../../lib/copy.js';
 import { formatDayInput, parseDayInput } from '../../lib/day-input.js';
 import { localDate } from '../../lib/due.js';
 import { isOpenEpic } from '../../lib/epic.js';
 import type { PaletteItem } from './CommandPalette.js';
-import type { Layer, PickerField } from './index.web.js';
+import type { Layer, PaletteMode, PickerField } from './index.web.js';
 import type { TaskCommands } from './use-task-commands.js';
 
 const icon = (Icon: LucideIcon) => <Icon size={16} strokeWidth={1.7} />;
@@ -37,12 +38,14 @@ export type Destination =
 
 interface PaletteSource {
   readonly layer: Layer;
-  readonly targets: readonly string[];
+  readonly active: boolean;
   readonly canSeeMembers: boolean;
   readonly commands: TaskCommands;
   readonly navigate: (destination: Destination) => void;
   readonly openTask: (ref: string) => void;
   readonly openPicker: (field: PickerField, targets: readonly string[]) => void;
+  readonly remove: (targets: readonly string[]) => void;
+  readonly followRenamed: (renamed: ReadonlyMap<string, string>) => void;
   readonly run: (id: ShortcutId) => void;
   readonly onSignOut: () => void;
 }
@@ -52,24 +55,34 @@ const PICKER_LABEL = {
   assignee: 'shortcutAssignee', move: 'shortcutMove', epic: 'commandSetEpic',
 } satisfies Record<PickerField, Message>;
 
+const SCOPE_LABEL = {
+  everything: 'paletteScopeEverything', tasks: 'paletteScopeTasks', commands: 'paletteScopeCommands',
+} satisfies Record<PaletteMode, Message>;
+
 const PICKER_ICON = {
   status: CircleDot, priority: Flag, due: CalendarClock, labels: Tag, assignee: UserRound, move: FolderInput, epic: Diamond,
 } satisfies Record<PickerField, LucideIcon>;
 
-export const usePaletteItems = ({ layer, targets, canSeeMembers, commands, navigate, openTask, openPicker, run, onSignOut }: PaletteSource) => {
+const sameName = (left: string, right: string) => left.localeCompare(right, undefined, { sensitivity: 'accent' }) === 0;
+
+export const usePaletteItems = ({ layer, active, canSeeMembers, commands, navigate, openTask, openPicker, remove, followRenamed, run, onSignOut }: PaletteSource) => {
   const { t, f, locale } = useI18n();
   const appearance = useAppearanceControls();
-  const open = layer.kind === 'palette' || layer.kind === 'picker';
+  const open = active && (layer.kind === 'palette' || layer.kind === 'picker');
   const field = layer.kind === 'picker' ? layer.field : null;
-  const pickerTargets = layer.kind === 'picker' ? layer.targets : [];
+  const targets = layer.kind === 'palette' || layer.kind === 'picker' ? layer.targets : [];
   const projects = useQuery({ ...actions.projects, enabled: open });
-  const tasks = useQuery({ ...actions.boardTasks(undefined), enabled: layer.kind === 'palette' });
-  const labels = useQuery({ ...actions.labels, enabled: field === 'labels' });
-  const epics = useQuery({ ...actions.epics, enabled: field === 'epic' });
-  const me = useQuery({ ...actions.currentMe, enabled: field === 'assignee' });
-  const first = useQuery({ ...actions.task(pickerTargets[0] ?? ''), enabled: field === 'status' || field === 'labels' });
-  const firstTask = first.data?.task;
-  const statuses = useQuery({ ...actions.projectStatuses(firstTask?.projectId ?? ''), enabled: field === 'status' && firstTask !== undefined });
+  const tasks = useQuery({ ...actions.boardTasks(undefined), enabled: open && layer.kind === 'palette' && layer.mode !== 'commands' });
+  const labels = useQuery({ ...actions.labels, enabled: open && field === 'labels' });
+  const epics = useQuery({ ...actions.epics, enabled: open && field === 'epic' });
+  const me = useQuery({ ...actions.currentMe, enabled: open && field === 'assignee' });
+  const targetTasks = useQueries(actions.tasksByRef(open && (field === 'status' || field === 'labels') ? targets : []))
+    .flatMap((query) => (query.data === undefined ? [] : [query.data.task]));
+  const firstTask = targetTasks[0];
+  const projectIds = [...new Set(targetTasks.map((task) => task.projectId))];
+  const statusQueries = useQueries(actions.statusesOfProjects(open && field === 'status' ? projectIds : []));
+  const statusesOf = new Map(projectIds.map((projectId, index) => [projectId, (statusQueries[index]?.data?.items ?? []).filter((status) => status.archivedAt === null)]));
+  const statusesPending = open && field === 'status' && (targetTasks.length < targets.length || statusQueries.some((query) => query.isPending));
 
   const projectItems = projects.data?.items ?? [];
   const projectName = new Map(projectItems.map((project) => [project.id, project.name]));
@@ -95,7 +108,7 @@ export const usePaletteItems = ({ layer, targets, canSeeMembers, commands, navig
     run: () => openTask(task.ref),
   }));
 
-  const everything = (): PaletteItem[] => {
+  const commandItems = (): PaletteItem[] => {
     const commandGroup = t('paletteCommands');
     const onTargets = targets.length === 0 ? [] : [
       { key: 'cmd:complete', label: t('shortcutComplete'), icon: icon(CircleCheck), keys: keysOf('complete'), run: () => void commands.toggleComplete(targets) },
@@ -106,7 +119,9 @@ export const usePaletteItems = ({ layer, targets, canSeeMembers, commands, navig
         keys: picked === 'epic' ? undefined : keysOf(picked),
         run: () => openPicker(picked, targets),
       })),
-      { key: 'cmd:delete', label: t('shortcutDelete'), icon: icon(Trash2), keys: keysOf('delete'), run: () => void commands.remove(targets) },
+      { key: 'cmd:copyLink', label: t('copyTaskLink'), icon: icon(Link), run: () => copyText(targets.map((ref) => taskLink(ref)).join('\n')) },
+      { key: 'cmd:copyRef', label: t('copyTaskRef'), icon: icon(Copy), run: () => copyText(targets.join(', ')) },
+      { key: 'cmd:delete', label: t('shortcutDelete'), icon: icon(Trash2), keys: keysOf('delete'), run: () => remove(targets) },
     ].map((item) => ({ ...item, group: commandGroup, secondary: targets.join(', ') }));
     return [
       { key: 'cmd:quickAdd', group: commandGroup, label: t('shortcutQuickAdd'), icon: icon(Plus), keys: keysOf('quickAdd'), run: () => run('quickAdd') },
@@ -136,22 +151,21 @@ export const usePaletteItems = ({ layer, targets, canSeeMembers, commands, navig
         checked: option.selected,
         run: option.pick,
       }))),
-      ...taskItems(),
     ];
   };
 
   const choices = (picked: PickerField, query: string): PaletteItem[] => {
     const group = t(PICKER_LABEL[picked]);
-    const secondary = pickerTargets.join(', ');
+    const secondary = targets.join(', ');
     const item = (key: string, label: string, apply: Parameters<TaskCommands['change']>[1], extra: Partial<PaletteItem> = {}): PaletteItem =>
-      ({ key, group, label, secondary, icon: icon(PICKER_ICON[picked]), run: () => void commands.change(pickerTargets, apply), ...extra });
+      ({ key, group, label, secondary, icon: icon(PICKER_ICON[picked]), run: () => void commands.change(targets, apply, followRenamed), ...extra });
     switch (picked) {
-      case 'status': {
-        const projectId = firstTask?.projectId;
-        return (statuses.data?.items ?? []).filter((status) => status.archivedAt === null).map((status) => item(`status:${status.id}`, status.name, (task) =>
-          task.projectId !== projectId || task.statusId === status.id ? null : { input: { statusId: status.id }, undo: { statusId: task.statusId } },
-        { checked: firstTask?.statusId === status.id }));
-      }
+      case 'status':
+        return (firstTask === undefined ? [] : statusesOf.get(firstTask.projectId) ?? []).map((status) => item(`status:${status.id}`, status.name, (task) => {
+          const match = statusesOf.get(task.projectId)?.find((candidate) => sameName(candidate.name, status.name));
+          if (match === undefined) return 'skipped';
+          return task.statusId === match.id ? null : { input: { statusId: match.id }, undo: { statusId: task.statusId } };
+        }, { checked: firstTask?.statusId === status.id }));
       case 'priority':
         return PRIORITIES.map((priority) => item(`priority:${priority}`, f.priorityChip(priority), (task) =>
           task.priority === priority ? null : { input: { priority }, undo: { priority: task.priority } }));
@@ -165,7 +179,7 @@ export const usePaletteItems = ({ layer, targets, canSeeMembers, commands, navig
           { key: 'due:none', label: t('dueClear'), date: null },
         ];
         return days.map((day) => item(day.key, day.label, (task) => ({
-          input: { due: day.date === null ? null : { kind: 'date', date: day.date } },
+          input: { due: day.date === null ? null : withDate(task.due, day.date) },
           undo: { due: task.due },
         }), { ...(day.date === null ? {} : { secondary: formatDayInput(day.date, locale) }), ...(day.search === undefined ? {} : { search: day.search }) }));
       }
@@ -188,7 +202,7 @@ export const usePaletteItems = ({ layer, targets, canSeeMembers, commands, navig
       }
       case 'move':
         return projectItems.map((project) => item(`move:${project.id}`, project.isInbox ? t('inbox') : project.name, (task) =>
-          task.projectId === project.id ? null : { input: { projectId: project.id }, undo: { projectId: task.projectId } }));
+          task.projectId === project.id ? null : { input: { projectId: project.id }, undo: { projectId: task.projectId, statusId: task.statusId, sectionId: task.sectionId } }));
       case 'epic':
         return [
           item('epic:none', t('noEpic'), (task) => task.parentId !== null || task.epicId === null ? null : { input: { epicId: null }, undo: { epicId: task.epicId } }),
@@ -198,14 +212,16 @@ export const usePaletteItems = ({ layer, targets, canSeeMembers, commands, navig
     }
   };
 
+  const mode = layer.kind === 'palette' ? layer.mode : null;
   const items = (query: string): readonly PaletteItem[] => {
     if (field !== null) return choices(field, query);
-    if (layer.kind === 'palette' && layer.mode === 'tasks') return taskItems();
-    return open ? everything() : [];
+    if (mode === 'tasks') return taskItems();
+    if (mode === 'commands') return commandItems();
+    return mode === null ? [] : [...commandItems(), ...taskItems()];
   };
 
-  const loading = field === null ? layer.kind === 'palette' && tasks.isPending : field === 'status' ? statuses.isPending : false;
+  const loading = field === null ? mode !== null && mode !== 'commands' && tasks.isPending : statusesPending;
   const label = field === null ? t('commandPalette') : t(PICKER_LABEL[field]);
-  const placeholder = field === null ? t(layer.kind === 'palette' && layer.mode === 'tasks' ? 'paletteTaskInput' : 'paletteInput') : t(PICKER_LABEL[field]);
-  return { items, label, placeholder, status: loading ? t('paletteLoading') : null };
+  const placeholder = field === null ? t(mode === 'tasks' ? 'paletteTaskInput' : 'paletteInput') : t(PICKER_LABEL[field]);
+  return { items, label, placeholder, scope: mode === null ? null : t(SCOPE_LABEL[mode]), status: loading ? t('paletteLoading') : null };
 };

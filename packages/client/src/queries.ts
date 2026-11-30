@@ -370,6 +370,10 @@ export const deleteCommentMutation = (api: ApiClient) =>
 export const taskQuery = (api: ApiClient, idOrRef: string) =>
   defineQuery({ queryKey: tasksScopes.detail(idOrRef), call: ({ signal }) => api.getTask(idOrRef, signal) });
 
+export const tasksQueries = (api: ApiClient, idsOrRefs: readonly string[]) => ({
+  queries: idsOrRefs.map((idOrRef) => taskQuery(api, idOrRef)),
+});
+
 type AuditWireEvent = z.infer<typeof auditEventWireSchema>;
 
 interface TaskAuditFeed {
@@ -476,7 +480,7 @@ export const deleteTaskMutation = (api: ApiClient) =>
 export const restoreTaskMutation = (api: ApiClient) =>
   defineMutation({
     mutationKey: [...tasksScopes.all(), 'restore'],
-    call: ({ taskId }: { taskId: string }) => api.restoreTask(taskId),
+    call: ({ taskId, version }: { taskId: string; version?: number }) => api.restoreTask(taskId, version === undefined ? undefined : versionTag(version)),
   });
 
 /** A task write can move an epic's progress and a project's open count, so it refreshes task lists, every epic read and the project counts. */

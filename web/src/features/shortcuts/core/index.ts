@@ -3,7 +3,7 @@ import { createShortcutsStore, type ShortcutsState } from './store.js';
 
 export type { ShortcutsEvent } from './events.js';
 export type { PaletteMode, PickerField, RowScope } from './layer.js';
-export { fuzzyMatch, rankByFuzzy, type FuzzyMatch, type Ranked } from './fuzzy.js';
+export { fuzzyMatch, rankByFuzzy, rankGroups, type FuzzyMatch, type Ranked } from './fuzzy.js';
 export { chordOf, resolveKey, SEQUENCE_TIMEOUT_MS, type KeyPress } from './keymap.js';
 export type { Layer, ShortcutsState } from './store.js';
 

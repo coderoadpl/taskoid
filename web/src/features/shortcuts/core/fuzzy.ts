@@ -84,3 +84,13 @@ export const rankByFuzzy = <T>(items: readonly T[], query: string, fields: (item
     })
     .sort((left, right) => right.match.score - left.match.score || left.order - right.order)
     .map(({ item, match, field }) => ({ item, match, field }));
+
+export const rankGroups = <T extends { readonly group: string }>(items: readonly T[], query: string, fields: (item: T) => readonly string[], limit: number) =>
+  [...new Set(items.map((item) => item.group))]
+    .flatMap((group) => {
+      const ranked = rankByFuzzy(items.filter((item) => item.group === group), query, fields).slice(0, limit);
+      const best = ranked[0];
+      return best === undefined ? [] : [{ group, best: best.match.score, items: ranked.map((entry) => entry.item) }];
+    })
+    .sort((left, right) => right.best - left.best)
+    .map(({ group, items: ranked }) => ({ group, items: ranked }));

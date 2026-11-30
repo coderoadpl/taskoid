@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ShortcutScope } from '@taskoid/domain';
 
-import { createShortcutsCore, fuzzyMatch, rankByFuzzy, resolveKey, SEQUENCE_TIMEOUT_MS, type KeyPress } from './index.js';
+import { createShortcutsCore, fuzzyMatch, rankByFuzzy, rankGroups, resolveKey, SEQUENCE_TIMEOUT_MS, type KeyPress } from './index.js';
 
 const press = (key: string, at = 0, extra: Partial<KeyPress> = {}): KeyPress => ({
   key, meta: false, ctrl: false, alt: false, shift: false, repeat: false, composing: false, typing: false, at, mac: false, ...extra,
@@ -164,12 +164,25 @@ describe('keyboard layer: rows', () => {
     expect(instance.shortcutsSelectors.snapshot().layer).toEqual({ kind: 'none' });
     instance.send({ type: 'pickerOpened', field: 'priority', targets: ['a'] });
     expect(instance.shortcutsSelectors.snapshot().layer).toEqual({ kind: 'picker', field: 'priority', targets: ['a'] });
-    instance.send({ type: 'paletteOpened', mode: 'tasks' });
-    expect(instance.shortcutsSelectors.snapshot().layer).toEqual({ kind: 'palette', mode: 'tasks' });
+    instance.send({ type: 'paletteOpened', mode: 'tasks', targets: ['INB-1'] });
+    expect(instance.shortcutsSelectors.snapshot().layer).toEqual({ kind: 'palette', mode: 'tasks', targets: ['INB-1'] });
     instance.send({ type: 'cheatSheetOpened' });
     expect(instance.shortcutsSelectors.snapshot().layer).toEqual({ kind: 'cheatSheet' });
     instance.send({ type: 'layerClosed' });
     expect(instance.shortcutsSelectors.snapshot().layer).toEqual({ kind: 'none' });
+  });
+
+  it('cycles the palette scope both ways, keeps the targets taken at open and leaves other layers alone', () => {
+    const instance = core();
+    instance.send({ type: 'paletteScopeChanged', step: 1 });
+    expect(instance.shortcutsSelectors.snapshot().layer).toEqual({ kind: 'none' });
+    instance.send({ type: 'paletteOpened', mode: 'everything', targets: ['INB-1'] });
+    const modes = [1, 1, 1, -1, -1].map((step) => {
+      instance.send({ type: 'paletteScopeChanged', step: step === 1 ? 1 : -1 });
+      const { layer } = instance.shortcutsSelectors.snapshot();
+      return layer.kind === 'palette' ? `${layer.mode}:${layer.targets.join(',')}` : layer.kind;
+    });
+    expect(modes).toEqual(['tasks:INB-1', 'commands:INB-1', 'everything:INB-1', 'commands:INB-1', 'tasks:INB-1']);
   });
 });
 
@@ -196,5 +209,17 @@ describe('palette filtering', () => {
     const tasks = [{ ref: 'KAM-14', title: 'Book the ferry' }, { ref: 'INB-2', title: 'Kamper insurance' }];
     const ranked = rankByFuzzy(tasks, 'kam', (task) => [task.ref, task.title]);
     expect(ranked.map((entry) => [entry.item.ref, entry.field])).toEqual([['KAM-14', 0], ['INB-2', 1]]);
+  });
+
+  it('puts the group with the best hit first and keeps the given group order when nothing is typed', () => {
+    const items = [
+      { group: 'Commands', label: 'Keyboard shortcuts' },
+      { group: 'Commands', label: 'Delete the task' },
+      { group: 'Views', label: 'Inbox' },
+      { group: 'Views', label: 'Board' },
+    ];
+    const ranked = (query: string, limit = 30) => rankGroups(items, query, (item) => [item.label], limit).map((entry) => `${entry.group}: ${entry.items.map((item) => item.label).join(', ')}`);
+    expect(ranked('Board')).toEqual(['Views: Board', 'Commands: Keyboard shortcuts']);
+    expect(ranked('', 1)).toEqual(['Commands: Keyboard shortcuts', 'Views: Inbox']);
   });
 });

@@ -14,6 +14,7 @@ import { useShortcutLayer } from '../../components/ui/shortcut-context.js';
 import { TaskCheckbox, type TaskState } from '../../components/ui/TaskCheckbox.js';
 import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
+import { copyText } from '../../lib/clipboard.js';
 import { toPriority } from '../../theme/taskoid-tokens.js';
 import { InspectorActivity, type ActorNames } from './InspectorActivity.js';
 import { InspectorComposer } from './InspectorComposer.js';
@@ -52,7 +53,7 @@ const InspectorHeader = ({ task, navigation }: { task: TaskWire | null; navigati
   const { previous, next } = task === null ? { previous: null, next: null } : neighbours(navigation.list, task.ref);
   const copy = (text: string) => {
     setMenu(null);
-    void navigator.clipboard?.writeText(text).catch(() => undefined);
+    copyText(text);
   };
   const run = (id: ShortcutId) => {
     setMenu(null);

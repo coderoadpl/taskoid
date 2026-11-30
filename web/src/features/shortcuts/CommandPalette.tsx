@@ -1,12 +1,13 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Dialog } from '@mui/material';
 import { styled } from '@mui/material/styles';
 import { Check, Search } from 'lucide-react';
 
 import { Kbd } from '../../components/ui/Kbd.js';
 import { useI18n } from '../../i18n/locale.js';
+import { isComposing } from '../../lib/keys.js';
 import { tk } from '../../theme/taskoid-theme.js';
-import { rankByFuzzy } from './index.web.js';
+import { rankGroups } from './index.web.js';
 
 export interface PaletteItem {
   readonly key: string;
@@ -21,7 +22,6 @@ export interface PaletteItem {
 }
 
 const GROUP_LIMIT = 30;
-const IME_PROCESSING = 229;
 
 const Field = styled('label')(({ theme }) => ({
   display: 'flex',
@@ -31,7 +31,26 @@ const Field = styled('label')(({ theme }) => ({
   height: 52,
   borderBottom: `1px solid ${tk(theme).divider}`,
   color: tk(theme).text.secondary,
+  '&:focus-within': { boxShadow: `inset 0 0 0 2px ${tk(theme).accent}` },
 }));
+
+const Scope = styled('span')(({ theme }) => ({ flex: 'none', fontSize: 12, color: tk(theme).text.tertiary }));
+
+const Footer = styled('div')(({ theme }) => ({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 16,
+  height: 40,
+  padding: '0 16px',
+  boxSizing: 'border-box',
+  borderTop: `1px solid ${tk(theme).divider}`,
+  backgroundColor: tk(theme).bg.sidebar,
+  color: tk(theme).text.secondary,
+  fontSize: 12,
+  '& [data-kbd]': { marginLeft: 0, paddingLeft: 0 },
+}));
+
+const Legend = styled('span')({ display: 'inline-flex', alignItems: 'center', gap: 6 });
 
 const Input = styled('input')(({ theme }) => ({
   flex: 1,
@@ -79,15 +98,7 @@ const Secondary = styled('span')(({ theme }) => ({ fontSize: 12, color: tk(theme
 
 const Empty = styled('p')(({ theme }) => ({ margin: 0, padding: '18px 16px', fontSize: 13, color: tk(theme).text.secondary }));
 
-const rank = (items: readonly PaletteItem[], query: string) => {
-  const groups = [...new Set(items.map((item) => item.group))];
-  return groups.flatMap((group) => {
-    const ranked = rankByFuzzy(items.filter((item) => item.group === group), query, (item) => item.search ?? [item.label, item.secondary ?? ''])
-      .slice(0, GROUP_LIMIT)
-      .map((entry) => entry.item);
-    return ranked.length === 0 ? [] : [{ group, items: ranked }];
-  });
-};
+const searchOf = (item: PaletteItem) => item.search ?? [item.label, item.secondary ?? ''];
 
 interface CommandPaletteProps {
   readonly open: boolean;
@@ -95,10 +106,12 @@ interface CommandPaletteProps {
   readonly placeholder: string;
   readonly items: (query: string) => readonly PaletteItem[];
   readonly status?: string | null;
+  readonly scope?: string | null;
+  readonly onCycleScope?: (step: 1 | -1) => void;
   readonly onClose: () => void;
 }
 
-export const CommandPalette = ({ open, label, placeholder, items, status = null, onClose }: CommandPaletteProps) => {
+export const CommandPalette = ({ open, label, placeholder, items, status = null, scope = null, onCycleScope, onClose }: CommandPaletteProps) => {
   const { t } = useI18n();
   const id = useId();
   const [query, setQuery] = useState('');
@@ -112,7 +125,7 @@ export const CommandPalette = ({ open, label, placeholder, items, status = null,
     }
   }
   const input = useRef<HTMLInputElement>(null);
-  const groups = useMemo(() => rank(items(query), query), [items, query]);
+  const groups = rankGroups(items(query), query, searchOf, GROUP_LIMIT);
   const flat = groups.flatMap((group) => group.items);
   const current = flat[Math.min(active, flat.length - 1)];
   const optionId = (key: string) => `${id}-${key}`;
@@ -151,8 +164,14 @@ export const CommandPalette = ({ open, label, placeholder, items, status = null,
             setActive(0);
           }}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === IME_PROCESSING) {
+            if (isComposing(event.nativeEvent)) {
               event.stopPropagation();
+              return;
+            }
+            if (event.key === 'Tab' && onCycleScope !== undefined && !event.altKey && !event.ctrlKey && !event.metaKey) {
+              event.preventDefault();
+              onCycleScope(event.shiftKey ? -1 : 1);
+              setActive(0);
               return;
             }
             const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
@@ -165,6 +184,7 @@ export const CommandPalette = ({ open, label, placeholder, items, status = null,
             }
           }}
         />
+        {scope === null ? null : <Scope aria-label={t('paletteScope')} data-palette-scope="">{scope}</Scope>}
       </Field>
       <List id={`${id}-list`} role="listbox" aria-label={label}>
         {groups.map((group, index) => (
@@ -194,6 +214,12 @@ export const CommandPalette = ({ open, label, placeholder, items, status = null,
         ))}
       </List>
       {flat.length === 0 ? <Empty role="status">{status ?? t('paletteEmpty')}</Empty> : null}
+      <Footer aria-label={t('paletteKeys')} role="note">
+        <Legend><Kbd keys={['ArrowUp', 'ArrowDown']} />{t('paletteKeyNavigate')}</Legend>
+        <Legend><Kbd keys={['Enter']} />{t('paletteKeyOpen')}</Legend>
+        {onCycleScope === undefined ? null : <Legend><Kbd keys={['Tab']} />{t('paletteKeyScope')}</Legend>}
+        <Legend><Kbd keys={['Escape']} />{t('paletteKeyClose')}</Legend>
+      </Footer>
     </Dialog>
   );
 };

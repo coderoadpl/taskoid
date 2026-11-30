@@ -10,7 +10,8 @@ export type ShortcutsEvent =
   | { type: 'cursorSelected'; id: string }
   | { type: 'rowMarkRequested' }
   | { type: 'marksCancelled' }
-  | { type: 'paletteOpened'; mode: PaletteMode }
+  | { type: 'paletteOpened'; mode: PaletteMode; targets: readonly string[] }
+  | { type: 'paletteScopeChanged'; step: 1 | -1 }
   | { type: 'pickerOpened'; field: PickerField; targets: readonly string[] }
   | { type: 'cheatSheetOpened' }
   | { type: 'layerClosed' };

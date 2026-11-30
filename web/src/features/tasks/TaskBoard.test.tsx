@@ -5,6 +5,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 
+import { ShortcutLayerContext } from '../../components/ui/shortcut-context.js';
 import { TaskInspectorContext } from '../../components/ui/task-inspector-context.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
@@ -107,7 +108,7 @@ describe('TaskBoard', () => {
     const inspector = { openRef: 'TSK-104', open, publishList: (refs: readonly string[]) => { lists.push(refs); return () => undefined; } };
     renderWithProviders(<TaskInspectorContext value={inspector}><TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} /></TaskInspectorContext>);
     await screen.findByText('Write the spec');
-    expect(lists.at(-1)).toEqual(['TSK-104', 'TSK-101', 'TSK-102', 'TSK-103', 'TSK-107']);
+    expect(lists.at(-1)).toEqual(['TSK-104', 'TSK-101', 'TSK-102', 'TSK-103']);
     expect(card('Plan the week')).toHaveAttribute('data-selected');
     expect(card('Write the spec')).not.toHaveAttribute('data-selected');
 
@@ -124,6 +125,28 @@ describe('TaskBoard', () => {
     fireEvent.pointerDown(spec, { clientX: 10, clientY: 10 });
     fireEvent.click(spec, { clientX: 40, clientY: 10 });
     expect(open).toHaveBeenCalledTimes(2);
+  });
+
+  it('publishes the cards of a terminal column to the keyboard only while the column is expanded', async () => {
+    wipBoard();
+    const published: (readonly string[])[] = [];
+    const layer = {
+      register: () => () => undefined,
+      dispatch: () => false,
+      publishRows: (_scope: string, rows: readonly { ref: string }[]) => {
+        published.push(rows.map((row) => row.ref));
+        return () => undefined;
+      },
+      rows: () => [],
+      subscribeRows: () => () => undefined,
+      rowMarks: () => '',
+    };
+    renderWithProviders(<ShortcutLayerContext value={layer}><TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} /></ShortcutLayerContext>);
+    await screen.findByText('Write the spec');
+    expect(published.at(-1)).toEqual(['TSK-104', 'TSK-101', 'TSK-102', 'TSK-103']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Done, 1 task' }));
+    await waitFor(() => expect(published.at(-1)).toEqual(['TSK-104', 'TSK-101', 'TSK-102', 'TSK-103', 'TSK-107']));
   });
 
   it('collapses done to a rail of recent cards that expands and collapses again', async () => {

@@ -2,12 +2,12 @@ import { createStore } from '@xstate/store';
 import type { ShortcutId, ShortcutScope } from '@taskoid/domain';
 
 import type { ShortcutsEvent } from './events.js';
-import type { PaletteMode, PickerField, RowScope } from './layer.js';
+import { PALETTE_MODES, type PaletteMode, type PickerField, type RowScope } from './layer.js';
 import { resolveKey, type KeyPress, type PendingSequence } from './keymap.js';
 
 export type Layer =
   | { readonly kind: 'none' }
-  | { readonly kind: 'palette'; readonly mode: PaletteMode }
+  | { readonly kind: 'palette'; readonly mode: PaletteMode; readonly targets: readonly string[] }
   | { readonly kind: 'picker'; readonly field: PickerField; readonly targets: readonly string[] }
   | { readonly kind: 'cheatSheet' };
 
@@ -83,7 +83,14 @@ export const createShortcutsStore = (): ShortcutsStore => {
         return { ...ctx, marked: ctx.marked.includes(cursor) ? ctx.marked.filter((id) => id !== cursor) : [...ctx.marked, cursor] };
       },
       marksCancelled: (ctx): ShortcutsState => (ctx.marked.length === 0 ? ctx : { ...ctx, marked: [] }),
-      paletteOpened: (ctx, event: { mode: PaletteMode }): ShortcutsState => ({ ...ctx, pending: null, layer: { kind: 'palette', mode: event.mode } }),
+      paletteOpened: (ctx, event: { mode: PaletteMode; targets: readonly string[] }): ShortcutsState =>
+        ({ ...ctx, pending: null, layer: { kind: 'palette', mode: event.mode, targets: event.targets } }),
+      paletteScopeChanged: (ctx, event: { step: 1 | -1 }): ShortcutsState => {
+        if (ctx.layer.kind !== 'palette') return ctx;
+        const index = PALETTE_MODES.indexOf(ctx.layer.mode);
+        const mode = PALETTE_MODES[(index + event.step + PALETTE_MODES.length) % PALETTE_MODES.length] ?? ctx.layer.mode;
+        return { ...ctx, layer: { ...ctx.layer, mode } };
+      },
       pickerOpened: (ctx, event: { field: PickerField; targets: readonly string[] }): ShortcutsState =>
         event.targets.length === 0 ? ctx : { ...ctx, pending: null, layer: { kind: 'picker', field: event.field, targets: event.targets } },
       cheatSheetOpened: (ctx): ShortcutsState => ({ ...ctx, pending: null, layer: { kind: 'cheatSheet' } }),

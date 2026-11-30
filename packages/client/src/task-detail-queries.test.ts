@@ -16,6 +16,7 @@ import {
   restoreTaskMutation,
   taskAuditQuery,
   taskQuery,
+  tasksQueries,
   updateTaskMutation,
   type MutationDescriptor,
 } from './queries.js';
@@ -62,6 +63,7 @@ describe('task detail descriptors', () => {
     const { api, calls } = recordingApi();
     const client = newClient();
     expect(taskQuery(api, 'INB-1').queryKey).toEqual(['tasks', 'detail', 'INB-1']);
+    expect(tasksQueries(api, ['INB-1', 'KAM-2']).queries.map((query) => query.queryKey)).toEqual([['tasks', 'detail', 'INB-1'], ['tasks', 'detail', 'KAM-2']]);
     expect(taskAuditQuery(api, task.id).queryKey).toEqual(['audit', 'task', task.id]);
     expect(auditInvalidates()).toEqual({ queryKey: ['audit'] });
     expect((await client.fetchQuery(taskQuery(api, 'INB-1'))).task.ref).toBe('INB-1');
@@ -157,6 +159,7 @@ describe('task detail descriptors', () => {
     await run(reopenTaskMutation(api), { taskId: task.id, version: 6 });
     await run(deleteTaskMutation(api), { taskId: task.id, version: 7 });
     await run(restoreTaskMutation(api), { taskId: task.id });
+    await run(restoreTaskMutation(api), { taskId: task.id, version: 8 });
     await run(addCommentMutation(api), { taskId: task.id, input: { body: 'Hi' }, idempotencyKey: 'key-1' });
     await run(addCommentMutation(api), { taskId: task.id, input: { body: 'Hi' } });
     await run(editCommentMutation(api), { id: comment.id, version: 2, input: { body: 'Edited' } });
@@ -167,6 +170,7 @@ describe('task detail descriptors', () => {
       ['POST', `/api/v1/tasks/${task.id}/reopen`, '"6"', null],
       ['DELETE', `/api/v1/tasks/${task.id}`, '"7"', null],
       ['POST', `/api/v1/tasks/${task.id}/restore`, null, null],
+      ['POST', `/api/v1/tasks/${task.id}/restore`, '"8"', null],
       ['POST', `/api/v1/tasks/${task.id}/comments`, null, 'key-1'],
       ['POST', `/api/v1/tasks/${task.id}/comments`, null, null],
       ['PATCH', `/api/v1/comments/${comment.id}`, '"2"', null],

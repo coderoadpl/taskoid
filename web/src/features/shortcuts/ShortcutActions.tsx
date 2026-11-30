@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, IconButton, MenuItem, Snackbar } from '@mui/material';
 import { useNavigate } from '@tanstack/react-router';
 import { Command, Keyboard, X } from 'lucide-react';
@@ -16,8 +16,11 @@ import { usePaletteItems, type Destination } from './palette-items.js';
 import { useTaskCommands } from './use-task-commands.js';
 
 const BUILT_IN_PRIORITY = 0;
-const TOAST_MS = 8000;
+const UNDO_WINDOW_MS = 10_000;
 const INSPECTOR = '.task-inspector';
+const ROW = '[data-shortcut-row]';
+const FOCUS_REGIONS = ['[data-focus-region="sidebar"]', '[data-focus-region="main"]', INSPECTOR] as const;
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 const rowElement = (id: string) => document.querySelector<HTMLElement>(`[data-shortcut-row="${CSS.escape(id)}"]`);
 
@@ -29,8 +32,32 @@ const focusRow = (id: string | null) => {
   target.scrollIntoView({ block: 'nearest' });
 };
 
-const layerKey = (layer: Layer) =>
-  layer.kind === 'palette' ? `palette:${layer.mode}` : layer.kind === 'picker' ? `picker:${layer.field}:${layer.targets.join(',')}` : layer.kind;
+const layerKey = (layer: Layer) => (layer.kind === 'picker' ? `picker:${layer.field}:${layer.targets.join(',')}` : layer.kind);
+
+const isShown = (element: Element) => element.getClientRects().length > 0;
+
+const cycleFocus = (cursor: string | null) => {
+  const regions = FOCUS_REGIONS.flatMap((selector) => [...document.querySelectorAll<HTMLElement>(selector)].filter(isShown).slice(0, 1));
+  const at = regions.findIndex((region) => region.contains(document.activeElement));
+  const region = regions[(at + 1) % regions.length];
+  if (region === undefined) return false;
+  const row = cursor === null ? null : rowElement(cursor);
+  if (row !== null && region.contains(row)) focusRow(cursor);
+  else (region.querySelector<HTMLElement>('[aria-current="page"]') ?? region.querySelector<HTMLElement>(FOCUSABLE) ?? region).focus();
+  return true;
+};
+
+const usePaletteTargets = () => {
+  const layer = useShortcutLayer();
+  const openRef = useTaskInspector()?.openRef ?? null;
+  return (given?: readonly string[]): readonly string[] => {
+    if (given !== undefined) return given;
+    const marked = shortcutsSelectors.targets().flatMap((id) => layer?.rows().find((row) => row.id === id)?.ref ?? []);
+    const inInspector = document.activeElement?.closest(INSPECTOR) != null;
+    if (openRef !== null && (inInspector || marked.length === 0)) return [openRef];
+    return marked;
+  };
+};
 
 interface ShortcutActionsProps {
   readonly canSeeMembers: boolean;
@@ -47,11 +74,16 @@ export const ShortcutActions = ({ canSeeMembers, onSignOut }: ShortcutActionsPro
   const [shown, setShown] = useState(state.layer);
   if (state.layer.kind !== 'none' && state.layer !== shown) setShown(state.layer);
 
+  const targets = usePaletteTargets();
   const openRef = inspector?.openRef ?? null;
+  const latestOpenRef = useRef(openRef);
   useEffect(() => {
+    latestOpenRef.current = openRef;
     if (openRef === null || layer === null) return;
     const row = layer.rows().find((candidate) => candidate.ref === openRef);
-    if (row !== undefined) send({ type: 'cursorSelected', id: row.id });
+    if (row === undefined) return;
+    send({ type: 'cursorSelected', id: row.id });
+    if (document.activeElement?.closest(ROW) != null) focusRow(row.id);
   }, [openRef, layer]);
 
   const navigate = (destination: Destination) => {
@@ -59,15 +91,15 @@ export const ShortcutActions = ({ canSeeMembers, onSignOut }: ShortcutActionsPro
     else void navigateTo({ to: destination.to });
   };
   const refOf = (id: string) => layer?.rows().find((row) => row.id === id)?.ref;
-  const targets = (given?: readonly string[]): readonly string[] => {
-    if (given !== undefined) return given;
-    const marked = shortcutsSelectors.targets().flatMap((id) => refOf(id) ?? []);
-    const inInspector = document.activeElement?.closest(INSPECTOR) != null;
-    if (openRef !== null && (inInspector || marked.length === 0)) return [openRef];
-    return marked;
-  };
-  const closeInspectorOn = (refs: readonly string[]) => {
+  const removeTasks = (refs: readonly string[]) => {
     if (openRef !== null && refs.includes(openRef)) void navigateTo({ to: '.', search: (previous) => ({ ...previous, task: undefined, tab: undefined }) });
+    send({ type: 'marksCancelled' });
+    void commands.remove(refs);
+  };
+  const followRenamed = (renamed: ReadonlyMap<string, string>) => {
+    const current = latestOpenRef.current;
+    const next = current === null ? undefined : renamed.get(current);
+    if (next !== undefined) void navigateTo({ to: '.', search: (previous) => ({ ...previous, task: next }), replace: true });
   };
   const onTargets = (act: (refs: readonly string[]) => void): ShortcutHandler => (given) => {
     const refs = targets(given);
@@ -89,13 +121,14 @@ export const ShortcutActions = ({ canSeeMembers, onSignOut }: ShortcutActionsPro
 
   useShortcutHandlers({
     palette: () => {
-      send({ type: 'paletteOpened', mode: 'everything' });
+      send({ type: 'paletteOpened', mode: 'everything', targets: targets() });
       return true;
     },
     search: () => {
-      send({ type: 'paletteOpened', mode: 'tasks' });
+      send({ type: 'paletteOpened', mode: 'tasks', targets: targets() });
       return true;
     },
+    cycleFocus: () => cycleFocus(shortcutsSelectors.snapshot().cursor),
     cheatSheet: () => {
       send({ type: 'cheatSheetOpened' });
       return true;
@@ -119,11 +152,7 @@ export const ShortcutActions = ({ canSeeMembers, onSignOut }: ShortcutActionsPro
       return true;
     },
     complete: onTargets((refs) => void commands.toggleComplete(refs)),
-    delete: onTargets((refs) => {
-      closeInspectorOn(refs);
-      send({ type: 'marksCancelled' });
-      void commands.remove(refs);
-    }),
+    delete: onTargets(removeTasks),
     status: picker('status'),
     priority: picker('priority'),
     due: picker('due'),
@@ -134,12 +163,14 @@ export const ShortcutActions = ({ canSeeMembers, onSignOut }: ShortcutActionsPro
 
   const palette = usePaletteItems({
     layer: shown,
-    targets: targets(),
+    active: state.layer.kind === 'palette' || state.layer.kind === 'picker',
     canSeeMembers,
     commands,
     navigate,
     openTask: (ref) => inspector?.open(ref, null),
     openPicker: (field, refs) => send({ type: 'pickerOpened', field, targets: refs }),
+    remove: removeTasks,
+    followRenamed,
     run: (id: ShortcutId) => {
       layer?.dispatch(id);
     },
@@ -158,13 +189,15 @@ export const ShortcutActions = ({ canSeeMembers, onSignOut }: ShortcutActionsPro
         placeholder={palette.placeholder}
         items={palette.items}
         status={palette.status}
+        scope={palette.scope}
+        {...(shown.kind === 'palette' ? { onCycleScope: (direction: 1 | -1) => send({ type: 'paletteScopeChanged', step: direction }) } : {})}
         onClose={close}
       />
       <CheatSheet open={state.layer.kind === 'cheatSheet'} onClose={close} />
       <Snackbar
         key={toast?.id}
         open={toast !== null}
-        autoHideDuration={TOAST_MS}
+        autoHideDuration={UNDO_WINDOW_MS}
         onClose={(_event, reason) => {
           if (reason !== 'clickaway') commands.dismiss();
         }}
@@ -191,9 +224,10 @@ const kbdOf = (id: ShortcutId) => shortcutById(id)?.keys[0] ?? [];
 
 export const ShortcutMenuItems = ({ onPick }: { onPick: () => void }) => {
   const { t } = useI18n();
+  const targets = usePaletteTargets();
   const open = (layer: 'palette' | 'cheatSheet') => {
     onPick();
-    send(layer === 'palette' ? { type: 'paletteOpened', mode: 'everything' } : { type: 'cheatSheetOpened' });
+    send(layer === 'palette' ? { type: 'paletteOpened', mode: 'everything', targets: targets() } : { type: 'cheatSheetOpened' });
   };
   return (
     <>

@@ -55,7 +55,7 @@ export const Sidebar = ({ header, children, footer }: SidebarProps) => {
   return (
     <Root>
       <Header>{header}</Header>
-      <ScrollableNav aria-label={t('mainNav')}>{children}</ScrollableNav>
+      <ScrollableNav aria-label={t('mainNav')} data-focus-region="sidebar">{children}</ScrollableNav>
       <Footer>
         <Nav aria-label={t('workspaceNav')}>{footer}</Nav>
         <Stamp>

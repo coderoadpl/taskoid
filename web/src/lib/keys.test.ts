@@ -14,6 +14,7 @@ describe('key caps', () => {
     expect(keysText(['Backspace'], 'other')).toBe('⌫');
     expect(keysText(['Delete'], 'other')).toBe('Del');
     expect(keysText(['?'], 'mac')).toBe('?');
+    expect(keyCaps(['ArrowUp', 'ArrowDown', 'Tab'], 'other')).toEqual(['↑', '↓', 'Tab']);
   });
 
   it('reads Apple platforms from the user agent', () => {

@@ -1,5 +1,5 @@
-import { taskToWire } from '@taskoid/contract';
-import { availableShortcuts, SHORTCUTS } from '@taskoid/domain';
+import { statusToWire, taskToWire, toProblem } from '@taskoid/contract';
+import { availableShortcuts, defaultStatuses, encodePublicId, SHORTCUTS } from '@taskoid/domain';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -7,7 +7,10 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 
+import { useMemo, useState, type ReactNode } from 'react';
+
 import { useShortcutRow, useTaskListRows } from '../../components/ui/shortcut-context.js';
+import { TaskInspectorContext } from '../../components/ui/task-inspector-context.js';
 import { LocaleProvider } from '../../i18n/locale.js';
 import { translator, type Locale } from '../../lib/copy.js';
 import { renderWithProviders } from '../../test/render.js';
@@ -15,29 +18,61 @@ import { server } from '../../test/server.js';
 import { ShortcutActions } from './ShortcutActions.js';
 import { ShortcutLayer } from './ShortcutLayer.js';
 
-const task = (number: number) => ({
-  ...taskToWire(taskFixture({ id: `018f1234-5678-7000-8000-0000000002${String(number).padStart(2, '0')}`, ref: `INB-${number}`, title: `Task ${number}` })),
-  openBlockerCount: 0,
-  openBlockerRef: null,
-});
+const PROJECT = '018f1234-5678-7000-8000-000000000003';
+const OTHER_PROJECT = '018f1234-5678-7000-8000-000000000303';
+const STATUSES = [
+  ...defaultStatuses(PROJECT, 't1', '2026-11-29T00:00:00.000Z', (() => {
+    let next = 0;
+    return () => `018f1234-5678-7000-8000-0000000009${String(++next).padStart(2, '0')}`;
+  })()),
+  ...defaultStatuses(OTHER_PROJECT, 't1', '2026-11-29T00:00:00.000Z', (() => {
+    let next = 0;
+    return () => `018f1234-5678-7000-8000-0000000008${String(++next).padStart(2, '0')}`;
+  })()).map((status) => (status.name === 'In progress' ? { ...status, name: 'Doing' } : status)),
+];
+const statusIn = (projectId: string, category: string) => {
+  const found = STATUSES.find((status) => status.projectId === projectId && status.category === category);
+  if (found === undefined) throw new Error(category);
+  return found;
+};
+const STARTED = statusIn(PROJECT, 'started');
+
+const task = (number: number, projectId = PROJECT) => {
+  const status = number === 1 ? STARTED : statusIn(projectId, 'unstarted');
+  return {
+    ...taskToWire(taskFixture({ id: `018f1234-5678-7000-8000-0000000002${String(number).padStart(2, '0')}`, ref: `INB-${number}`, title: `Task ${number}`, projectId, statusId: status.id, statusCategory: status.category })),
+    openBlockerCount: 0,
+    openBlockerRef: null,
+  };
+};
 const TASKS = [task(1), task(2)];
 
-interface Call { readonly method: string; readonly path: string; readonly body: unknown }
+interface Call { readonly method: string; readonly path: string; readonly body: unknown; readonly ifMatch: string | null }
 
-const serve = () => {
+const problem = (code: 'precondition_failed' | 'not_found', status: number) =>
+  HttpResponse.json(toProblem({ code, message: code }, { instance: '/api/test', requestId: 'test-request' }), { status, headers: { 'content-type': 'application/problem+json' } });
+
+const serve = (refuse: (call: Call) => Response | undefined = () => undefined, tasks: readonly Wire[] = TASKS) => {
   const calls: Call[] = [];
   const answer = async (request: Request, params: Record<string, unknown>) => {
     const text = await request.text();
-    calls.push({ method: request.method, path: new URL(request.url).pathname, body: text === '' ? null : JSON.parse(text) });
-    const found = TASKS.find((candidate) => candidate.id === params['id']) ?? TASKS[0];
-    return HttpResponse.json({ ok: true, data: { task: found } });
+    const call = { method: request.method, path: new URL(request.url).pathname, body: text === '' ? null : JSON.parse(text), ifMatch: request.headers.get('if-match') };
+    calls.push(call);
+    const refused = refuse(call);
+    if (refused !== undefined) return refused;
+    const found = tasks.find((candidate) => candidate.id === params['id']) ?? tasks[0];
+    return HttpResponse.json({ ok: true, data: { task: { ...found, version: Number(call.ifMatch?.replaceAll('"', '') ?? '0') + 1 } } });
   };
   server.use(
+    http.get('*/api/v1/statuses', ({ request }) => {
+      const projectId = new URL(request.url).searchParams.get('projectId');
+      return HttpResponse.json({ ok: true, data: { items: STATUSES.map(statusToWire).filter((status) => status.projectId === projectId), nextCursor: null } });
+    }),
     http.get('*/api/v1/tasks/:id', ({ params }) => {
-      const found = TASKS.find((candidate) => candidate.ref === params['id'] || candidate.id === params['id']);
+      const found = tasks.find((candidate) => candidate.ref === params['id'] || candidate.id === params['id']);
       return HttpResponse.json({ ok: true, data: { task: found, labels: [], relations: [] } });
     }),
-    http.get('*/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: TASKS, nextCursor: null } })),
+    http.get('*/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: tasks, nextCursor: null } })),
     http.post('*/api/v1/tasks/:id/complete', ({ request, params }) => answer(request, params)),
     http.post('*/api/v1/tasks/:id/reopen', ({ request, params }) => answer(request, params)),
     http.post('*/api/v1/tasks/:id/restore', ({ request, params }) => answer(request, params)),
@@ -58,27 +93,43 @@ const Row = ({ id, title }: { id: string; title: string }) => {
   const { cursor, marked } = useShortcutRow(id);
   return (
     <li data-shortcut-row={id} {...(cursor ? { 'data-cursor': '' } : {})} {...(marked ? { 'data-marked': '' } : {})}>
+      <input type="checkbox" aria-label={`Complete ${title}`} />
       <button type="button" data-row-open="">{title}</button>
     </li>
   );
 };
 
-const Rows = () => {
-  useTaskListRows('list', TASKS.map((item) => ({ id: item.id, ref: item.ref })));
-  return <ul>{TASKS.map((item) => <Row key={item.id} id={item.id} title={item.title} />)}</ul>;
+type Wire = ReturnType<typeof task>;
+
+const Rows = ({ items }: { items: readonly Wire[] }) => {
+  useTaskListRows('list', items.map((item) => ({ id: item.id, ref: item.ref })));
+  return <ul>{items.map((item) => <Row key={item.id} id={item.id} title={item.title} />)}</ul>;
 };
 
-const renderLayer = async (locale: Locale = 'en') => {
+const Inspector = ({ children }: { children: ReactNode }) => {
+  const [openRef, setOpenRef] = useState<string | null>(null);
+  const value = useMemo(() => ({ openRef, open: (ref: string) => setOpenRef(ref), publishList: () => () => undefined }), [openRef]);
+  return (
+    <TaskInspectorContext value={value}>
+      <button type="button" onClick={() => setOpenRef('INB-2')}>Step the inspector</button>
+      {children}
+    </TaskInspectorContext>
+  );
+};
+
+const renderLayer = async (locale: Locale = 'en', items: readonly Wire[] = TASKS) => {
   const onSignOut = vi.fn();
   const App = () => (
     <LocaleProvider workspaceLocale={locale}>
       <ShortcutLayer>
-        <ShortcutActions canSeeMembers onSignOut={onSignOut} />
-        <main>
-          <input aria-label="Notes" />
-          <Rows />
-        </main>
-        <Outlet />
+        <Inspector>
+          <ShortcutActions canSeeMembers onSignOut={onSignOut} />
+          <main>
+            <input aria-label="Notes" />
+            <Rows items={items} />
+          </main>
+          <Outlet />
+        </Inspector>
       </ShortcutLayer>
     </LocaleProvider>
   );
@@ -92,8 +143,8 @@ const renderLayer = async (locale: Locale = 'en') => {
   return { router, onSignOut };
 };
 
-const row = (ref: string) => {
-  const found = TASKS.find((candidate) => candidate.ref === ref);
+const row = (ref: string, items: readonly Wire[] = TASKS) => {
+  const found = items.find((candidate) => candidate.ref === ref);
   const element = found === undefined ? null : document.querySelector<HTMLElement>(`[data-shortcut-row="${found.id}"]`);
   if (element === null) throw new Error(`row ${ref} missing`);
   return element;
@@ -241,7 +292,14 @@ describe('keyboard layer in the app', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Completed INB-1, INB-2');
     expect(calls.filter((call) => call.path.endsWith('/complete')).map((call) => call.path)).toEqual([`/api/v1/tasks/${TASKS[0]?.id}/complete`, `/api/v1/tasks/${TASKS[1]?.id}/complete`]);
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
-    await waitFor(() => expect(calls.filter((call) => call.path.endsWith('/reopen'))).toHaveLength(2));
+    await waitFor(() => expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(2));
+    expect(calls.filter((call) => call.method === 'PATCH').map(({ path, body, ifMatch }) => ({ path, body, ifMatch }))).toEqual(TASKS.map((item) => ({
+      path: `/api/v1/tasks/${item.id}`,
+      body: { statusId: item.statusId },
+      ifMatch: '"2"',
+    })));
+    expect(TASKS[0]?.statusId).toBe(encodePublicId('sts', STARTED.id));
+    expect(calls.filter((call) => call.path.endsWith('/reopen'))).toHaveLength(0);
 
     await userEvent.keyboard('{Escape}');
     expect(row('INB-1')).not.toHaveAttribute('data-marked');
@@ -257,6 +315,7 @@ describe('keyboard layer in the app', () => {
     expect(calls.filter((call) => call.method === 'DELETE').map((call) => call.path)).toEqual([`/api/v1/tasks/${TASKS[0]?.id}`]);
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(calls.filter((call) => call.path.endsWith('/restore'))).toHaveLength(1));
+    expect(calls.find((call) => call.path.endsWith('/restore'))?.ifMatch).toBe('"2"');
 
     await userEvent.keyboard('j{Delete}');
     await waitFor(() => expect(calls.filter((call) => call.method === 'DELETE').map((call) => call.path)).toEqual([`/api/v1/tasks/${TASKS[0]?.id}`, `/api/v1/tasks/${TASKS[1]?.id}`]));
@@ -290,6 +349,117 @@ describe('keyboard layer in the app', () => {
     expect(calls.filter((call) => call.method === 'PATCH').map((call) => call.body)).toEqual([{ priority: 1 }]);
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(calls.filter((call) => call.method === 'PATCH').map((call) => call.body)).toEqual([{ priority: 1 }, { priority: 4 }]));
+  });
+
+  it('reopens when the status a task left is gone by the time Undo runs', async () => {
+    const calls = serve((call) => (call.method === 'PATCH' ? problem('not_found', 404) : undefined));
+    await renderLayer();
+    await userEvent.keyboard('je');
+    expect(await screen.findByRole('status')).toHaveTextContent('Completed INB-1');
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(calls.filter((call) => call.path.endsWith('/reopen')).map((call) => call.ifMatch)).toEqual(['"2"']));
+  });
+
+  it('keeps Undo for the deletes that went through and names the one the server refused', async () => {
+    const calls = serve((call) => (call.method === 'DELETE' && call.path.endsWith(TASKS[1]?.id ?? '') ? problem('precondition_failed', 412) : undefined));
+    await renderLayer();
+    await userEvent.keyboard('jxjx{Delete}');
+    expect(await screen.findByRole('status')).toHaveTextContent('Deleted INB-1 · A conflicting change happened INB-2');
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(calls.filter((call) => call.path.endsWith('/restore')).map((call) => call.path)).toEqual([`/api/v1/tasks/${TASKS[0]?.id}/restore`]));
+  });
+
+  it('fails the Undo with the conflict when someone edited the task after the write', async () => {
+    serve((call) => (call.method === 'PATCH' && call.ifMatch === '"2"' ? problem('precondition_failed', 412) : undefined));
+    await renderLayer();
+    await userEvent.keyboard('jp');
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Set priority' })).getByRole('option', { name: /^P1/u }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Updated INB-1');
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('A conflicting change happened INB-1'));
+  });
+
+  it('shows no toast when the picked value is what the task already has', async () => {
+    const calls = serve();
+    await renderLayer();
+    await userEvent.keyboard('jp');
+    await userEvent.click(within(await screen.findByRole('dialog', { name: 'Set priority' })).getByRole('option', { name: /^P4/u }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(0);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('sets a status by name across projects and names the task whose project has no such status', async () => {
+    const tasks = [task(2), task(3, OTHER_PROJECT)];
+    const calls = serve(undefined, tasks);
+    await renderLayer('en', tasks);
+    const pick = async (name: string) => {
+      await userEvent.keyboard('s');
+      const picker = await screen.findByRole('dialog', { name: 'Change status' });
+      await userEvent.click(await within(picker).findByRole('option', { name: new RegExp(`^${name}`, 'u') }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    };
+    await userEvent.keyboard('jxjx');
+    expect(row('INB-3', tasks)).toHaveAttribute('data-marked');
+
+    await pick('Review');
+    expect(await screen.findByRole('status')).toHaveTextContent('Updated INB-2, INB-3');
+    const review = (projectId: string) => encodePublicId('sts', STATUSES.find((status) => status.projectId === projectId && status.name === 'Review')?.id ?? '');
+    expect(calls.filter((call) => call.method === 'PATCH').map(({ path, body }) => ({ path, body }))).toEqual([
+      { path: `/api/v1/tasks/${tasks[0]?.id}`, body: { statusId: review(PROJECT) } },
+      { path: `/api/v1/tasks/${tasks[1]?.id}`, body: { statusId: review(OTHER_PROJECT) } },
+    ]);
+
+    await pick('In progress');
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Updated INB-2 · No status with that name in the project of INB-3'));
+    expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(3);
+  });
+
+  it('cycles the palette scope with Tab and Shift+Tab, keeps the query and spells the keys in the footer', async () => {
+    serve();
+    await renderLayer('pl');
+    await userEvent.keyboard('{Control>}k{/Control}');
+    const palette = await screen.findByRole('dialog', { name: 'Paleta poleceń' });
+    const input = within(palette).getByRole('combobox');
+    const scope = () => within(palette).getByLabelText('Zakres wyszukiwania');
+    expect(scope()).toHaveTextContent('Wszystko');
+    expect(within(palette).getByRole('note', { name: 'Klawisze palety' })).toHaveTextContent('↑↓wybór↵otwórzTabzakresEsczamknij');
+    await userEvent.type(input, 'task');
+    await within(palette).findByRole('option', { name: /^Task 1/u });
+
+    await userEvent.keyboard('{Tab}');
+    expect(scope()).toHaveTextContent('Zadania');
+    expect(input).toHaveValue('task');
+    expect(input).toHaveFocus();
+    await userEvent.keyboard('{Tab}');
+    expect(scope()).toHaveTextContent('Polecenia');
+    expect(within(palette).queryByRole('option', { name: /^Task 1/u })).not.toBeInTheDocument();
+    await userEvent.keyboard('{Shift>}{Tab}{/Shift}');
+    expect(scope()).toHaveTextContent('Zadania');
+    expect(within(palette).getByRole('option', { name: /^Task 1/u })).toBeInTheDocument();
+  });
+
+  it('moves focus to the row of the task the inspector stepped to when focus was in the list', async () => {
+    serve();
+    await renderLayer();
+    const step = screen.getByRole('button', { name: 'Step the inspector' });
+    await userEvent.keyboard('j');
+    expect(within(row('INB-1')).getByRole('button')).toHaveFocus();
+    act(() => {
+      step.click();
+    });
+    await waitFor(() => expect(row('INB-2')).toHaveAttribute('data-cursor'));
+    expect(within(row('INB-2')).getByRole('button')).toHaveFocus();
+  });
+
+  it('steps with j from a focused row checkbox instead of treating it as typing', async () => {
+    serve();
+    await renderLayer();
+    within(row('INB-1')).getByRole('checkbox').focus();
+    await userEvent.keyboard('j');
+    expect(row('INB-2')).toHaveAttribute('data-cursor');
+    expect(within(row('INB-2')).getByRole('button')).toHaveFocus();
   });
 
   it('fires nothing while typing, during an IME composition or with an undeclared modifier', async () => {
