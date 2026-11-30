@@ -224,7 +224,7 @@ describe('task board core', () => {
     calls[1]?.resolve({ ok: false, error: 'precondition_failed' });
     await flush();
     expect(core.boardSelectors.snapshot()).toMatchObject({ restoringOpId: null, undo: null, failure: { error: 'precondition_failed' }, failureRev: 1 });
-    core.send({ type: 'failureClosed' });
+    core.send({ type: 'failureClosed', at: NOW });
     expect(core.boardSelectors.undoOffer(NOW)).toBeNull();
     core.send({ type: 'undoRequested', at: NOW });
     expect(calls).toHaveLength(2);
@@ -272,12 +272,73 @@ describe('task board core', () => {
     await flush();
     calls[1]?.resolve({ ok: false, error: 'conflict' });
     await flush();
-    expect(core.boardSelectors.snapshot().failure).toEqual({ error: 'conflict' });
-    core.send({ type: 'failureClosed' });
+    expect(core.boardSelectors.snapshot().failure).toEqual({ error: 'conflict', at: NOW });
+    core.send({ type: 'failureClosed', at: NOW });
     expect(core.boardSelectors.snapshot().failure).toBeNull();
     expect(core.boardSelectors.undoOffer(NOW)).toMatchObject({ title: 'Task B', canUndo: true });
     core.send({ type: 'undoRequested', at: NOW });
     expect(calls[3]?.input).toMatchObject({ taskId: 'b', version: 2 });
+  });
+
+  it('pauses the undo window of a newer move while a refused older undo hides it', async () => {
+    const { gateway, calls } = deferred();
+    const time = clock();
+    const core = createTaskBoardCore({ gateway, generateId: () => crypto.randomUUID(), now: time.now });
+    core.send(moved());
+    calls[0]?.resolve({ ok: true, version: 2, wipExceeded: false });
+    await flush();
+    core.send({ type: 'undoRequested', at: NOW });
+    core.send({ ...moved(NOW + 500), taskId: 'b', title: 'Task B' });
+    time.set(NOW + 1_000);
+    calls[2]?.resolve({ ok: true, version: 2, wipExceeded: false });
+    await flush();
+    time.set(NOW + 2_000);
+    calls[1]?.resolve({ ok: false, error: 'conflict' });
+    await flush();
+    time.set(NOW + 2_500);
+    core.send({ ...moved(NOW + 2_500), taskId: 'c', title: 'Task C' });
+    time.set(NOW + 3_000);
+    calls[3]?.resolve({ ok: false, error: 'precondition_failed' });
+    await flush();
+    expect(core.boardSelectors.snapshot().failure).toEqual({ error: 'precondition_failed', at: NOW + 3_000 });
+    core.send({ type: 'failureClosed', at: NOW + 15_000 });
+    expect(core.boardSelectors.undoOffer(NOW + 15_000)).toMatchObject({ title: 'Task B', canUndo: true });
+    expect(core.boardSelectors.undoOffer(NOW + 15_000 + 8_499)).not.toBeNull();
+    expect(core.boardSelectors.undoOffer(NOW + 15_000 + 8_500)).toBeNull();
+    core.send({ type: 'undoRequested', at: NOW + 15_001 });
+    expect(calls[4]?.input).toMatchObject({ taskId: 'b', version: 2 });
+  });
+
+  it('pauses the undo window of a move confirmed while an error is already showing from that moment on', async () => {
+    const { gateway, calls } = deferred();
+    const time = clock();
+    const core = createTaskBoardCore({ gateway, generateId: () => crypto.randomUUID(), now: time.now });
+    core.send({ ...moved(), taskId: 'b', title: 'Task B' });
+    core.send(moved());
+    time.set(NOW + 1_000);
+    calls[1]?.resolve({ ok: false, error: 'conflict' });
+    await flush();
+    time.set(NOW + 2_000);
+    calls[0]?.resolve({ ok: true, version: 2, wipExceeded: false });
+    await flush();
+    core.send({ type: 'failureClosed', at: NOW + 30_000 });
+    expect(core.boardSelectors.undoOffer(NOW + 30_000 + UNDO_WINDOW_MS - 1)).toMatchObject({ title: 'Task B', canUndo: true });
+    expect(core.boardSelectors.undoOffer(NOW + 30_000 + UNDO_WINDOW_MS)).toBeNull();
+  });
+
+  it('does not bring back an undo offer that had already expired before the error appeared', async () => {
+    const { gateway, calls } = deferred();
+    const time = clock();
+    const core = createTaskBoardCore({ gateway, generateId: () => crypto.randomUUID(), now: time.now });
+    core.send({ ...moved(), taskId: 'b', title: 'Task B' });
+    calls[0]?.resolve({ ok: true, version: 2, wipExceeded: false });
+    await flush();
+    core.send(moved(NOW + 11_000));
+    time.set(NOW + 12_000);
+    calls[1]?.resolve({ ok: false, error: 'conflict' });
+    await flush();
+    core.send({ type: 'failureClosed', at: NOW + 20_000 });
+    expect(core.boardSelectors.undoOffer(NOW + 20_000)).toBeNull();
   });
 
   it('counts the undo window from when the move is confirmed, not from the drop', async () => {

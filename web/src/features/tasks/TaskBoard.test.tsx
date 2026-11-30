@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
+import { UNDO_WINDOW_MS } from './index.web.js';
 import { TaskBoard } from './TaskBoard.js';
 import { defaultRenderEpic } from './task-rows.js';
 
@@ -374,7 +375,7 @@ describe('TaskBoard', () => {
     expect(patches).toHaveLength(2);
   });
 
-  it('brings back the Undo of a newer move once a refused older undo is dismissed', async () => {
+  it('brings back the Undo of a newer move once a refused older undo is dismissed, however long the error stayed up', async () => {
     const tasks = [task(1301, 'Card A', 'Todo', 'V1'), task(1302, 'Card B', 'Todo', 'V2')];
     let refuseUndo: (response: Response) => void = () => undefined;
     const patches = serve(tasks, (patch, index) => {
@@ -403,10 +404,16 @@ describe('TaskBoard', () => {
     ));
     await waitFor(() => expect(screen.queryByText('Moved “Card B” to In progress')).not.toBeInTheDocument());
     expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-    expect(await screen.findByText('Moved “Card B” to In progress')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
-    await waitFor(() => expect(patches).toHaveLength(4));
+    const later = Date.now() + UNDO_WINDOW_MS + 1_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(later);
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+      expect(await screen.findByText('Moved “Card B” to In progress')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+      await waitFor(() => expect(patches).toHaveLength(4));
+    } finally {
+      clock.mockRestore();
+    }
     expect(patches[3]).toMatchObject({ id: encodePublicId('tsk', uuid(1302)), body: { statusId: encodePublicId('sts', statusNamed('Todo').id) } });
   });
 

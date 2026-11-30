@@ -252,7 +252,7 @@ export const TaskBoard = ({ projectId, epicId, renderEpic }: TaskBoardProps) => 
   };
 
   const failure = overlay.failure;
-  const dismissToast = () => send(failure === null ? { type: 'undoClosed' } : { type: 'failureClosed' });
+  const dismissToast = () => send(failure === null ? { type: 'undoClosed' } : { type: 'failureClosed', at: Date.now() });
   const toast = failure !== null ? t(errorMessage(failure.error)) : offer === null ? null : offer.wipExceeded ? f.cardMovedOverWip(offer.title, offer.columnName) : f.cardMovedTo(offer.title, offer.columnName);
 
   return (
