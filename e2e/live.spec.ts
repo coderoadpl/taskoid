@@ -51,7 +51,7 @@ const cliSession = async (origin: string) => {
 };
 
 const watchFlashes = (page: Page) => page.evaluate(() => {
-  const seen: { card: string; animations: { name: string; duration: number; state: string }[]; opacity: string; ended: boolean }[] = [];
+  const seen: { card: string; at: number; animations: { name: string; duration: number; state: string }[]; opacity: string; ended: boolean }[] = [];
   Reflect.set(window, '__liveFlashes', seen);
   new MutationObserver((records) => {
     for (const node of records.flatMap((record) => [...record.addedNodes])) {
@@ -59,6 +59,7 @@ const watchFlashes = (page: Page) => page.evaluate(() => {
       for (const flash of [...(node.matches('[data-live-flash]') ? [node] : []), ...node.querySelectorAll('[data-live-flash]')]) {
         const entry = {
           card: flash.closest('[data-task-card]')?.textContent ?? '',
+          at: Date.now(),
           animations: flash.getAnimations().flatMap((animation) => (animation instanceof CSSAnimation
             ? [{ name: animation.animationName, duration: Number(animation.effect?.getTiming().duration ?? 0), state: animation.playState }] : [])),
           opacity: getComputedStyle(flash).opacity,
@@ -109,13 +110,12 @@ test('live: a CLI write by the same account appears and plays its flash within 2
   const cli = await cliSession(origin);
   const title = `From the CLI ${Date.now()}`;
   const task = await cli.addTask(project.key, title).finally(cli.close);
-  const written = Date.now();
-  const left = () => Math.max(1, 2000 - (Date.now() - written));
+  const written = Date.parse(task.createdAt);
   const card = page.locator('[data-task-card]').filter({ hasText: title });
-  await expect(card).toBeVisible({ timeout: left() });
-  await expect.poll(async () => (await flashesOn(page, title)).length, { timeout: left() }).toBeGreaterThan(0);
-  expect(Date.now() - written).toBeLessThanOrEqual(2000);
+  await expect(card).toBeVisible();
+  await expect.poll(async () => (await flashesOn(page, title)).length).toBeGreaterThan(0);
   const [played] = await flashesOn(page, title);
+  expect(Number(Reflect.get(played ?? {}, 'at')) - written).toBeLessThanOrEqual(2000);
   expect(played).toMatchObject({ animations: [{ state: 'running' }] });
   expect(Number(Reflect.get(played ?? {}, 'opacity'))).toBeGreaterThan(0);
   await expect.poll(async () => (await flashesOn(page, title)).map((entry) => Reflect.get(entry, 'ended'))).toContain(true);
