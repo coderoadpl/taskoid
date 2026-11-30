@@ -66,6 +66,23 @@ describe('task update plan/apply', () => {
     expect(await writeStatus(f.ctx, 'update', statusId, { wipLimit: null }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
     expect(f.state.statuses.find((s) => s.id === review.id)?.wipLimit).toBeNull();
   });
+  it('a project move without a statusId warns when the destination status the server picks is over its WIP limit', async () => {
+    const f = await setup();
+    await writeProject(f.ctx, 'create', null, { name: 'Target', key: 'TGT' }, f.deps, writeRequest, serializeTestWrite);
+    const project = f.state.projects.at(-1);
+    if (!project) throw new Error('Missing project');
+    const projectId = f.publicId('prj', project.id);
+    const landing = f.state.statuses.find((s) => s.projectId === project.id && s.isDefault);
+    if (!landing) throw new Error('Missing default status');
+    const statusId = f.publicId('sts', landing.id);
+    expect(await writeStatus(f.ctx, 'update', statusId, { wipLimit: 2 }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    await f.add({ title: 'There 1', projectId });
+    await f.add({ title: 'There 2', projectId });
+    const result = await f.write({ projectId });
+    if (!result.ok || 'dryRun' in result.value) throw new Error(JSON.stringify(result));
+    expect(z.object({ data: z.object({ warnings: z.array(z.unknown()).optional() }) }).parse(JSON.parse(result.value.response.body)).data.warnings)
+      .toEqual([{ code: 'wip_exceeded', statusId, count: 3, limit: 2 }]);
+  });
   it('moving a task between sections does not change its status', async () => {
     const f = await setup(); const first = await f.section('First'); const second = await f.section('Second');
     const statusId = f.state.tasks[0]?.statusId;

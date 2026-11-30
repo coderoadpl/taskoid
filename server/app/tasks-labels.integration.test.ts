@@ -644,6 +644,21 @@ it('a status move counts live top-level tasks of the limited statuses in the tas
   expect(moved.data.warnings).toEqual([{ code: 'wip_exceeded', statusId: review.id, count: 3, limit: 2 }]);
 });
 
+it('a project move without a statusId warns over the WIP limit of the destination status the server picks', async () => {
+  const project = envelopeSchema(projectWireSchema).parse(await (await request('/api/v1/projects', 'POST', { key: 'WIPTO', name: 'Wip target' })).json());
+  if (!project.ok) throw new Error('Missing project');
+  const listed = envelopeSchema(pageSchema(statusWireSchema)).parse(await (await request('/api/v1/statuses?projectId=' + project.data.id)).json());
+  if (!listed.ok) throw new Error('Missing statuses');
+  const landing = listed.data.items.find((s) => s.isDefault);
+  if (!landing) throw new Error('Missing default status');
+  expect((await request('/api/v1/statuses/' + landing.id, 'PATCH', { wipLimit: 2 })).status).toBe(200);
+  await task({ title: 'There 1', projectId: project.data.id });
+  await task({ title: 'There 2', projectId: project.data.id });
+  const moving = await task({ title: 'Arriving' });
+  const moved = z.object({ data: z.object({ warnings: z.array(z.unknown()) }) }).parse(await (await request('/api/v1/tasks/' + moving.id, 'PATCH', { projectId: project.data.id })).json());
+  expect(moved.data.warnings).toEqual([{ code: 'wip_exceeded', statusId: landing.id, count: 3, limit: 2 }]);
+});
+
 it('database tree constraints reject cycles cross-project parents and excess depth', async () => {
   const parent = await task({ title: 'Root' }); let child = parent;
   for (let i = 1; i <= 4; i++) child = await task({ title: `Depth ${i}`, parentId: child.id });

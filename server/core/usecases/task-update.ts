@@ -107,7 +107,7 @@ export interface TaskPlan { rows: CatalogRow[]; before: CatalogRow[]; task: Task
 const taskSelection = (operation: Operation, idOrRef: string, patch: TaskUpdateInput) => ({ taskWrite: { idOrRef, externalRefs: patch.externalRefs ?? [],
   descendants: operation !== 'update' || patch.statusId !== undefined || patch.projectId !== undefined || patch.epicId !== undefined || patch.parentId !== undefined,
   tree: patch.projectId !== undefined || patch.parentId !== undefined || patch.position !== undefined },
-  ...(operation !== 'update' || patch.statusId !== undefined ? { wipCounts: { idOrRef, projectId: patch.projectId === undefined ? null : decodePublicId('prj', patch.projectId) } } : {}) });
+  ...(operation !== 'update' || patch.statusId !== undefined || patch.projectId !== undefined ? { wipCounts: { idOrRef, projectId: patch.projectId === undefined ? null : decodePublicId('prj', patch.projectId) } } : {}) });
 
 const wipWarnings = (snapshot: CatalogSnapshot, previousStatusId: string | undefined, task: Task): z.infer<typeof taskWarningSchema>[] => {
   if (task.parentId !== null || task.statusId === previousStatusId) return [];
