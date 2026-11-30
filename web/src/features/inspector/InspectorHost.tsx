@@ -4,6 +4,7 @@ import { Dialog, Drawer, useMediaQuery } from '@mui/material';
 import { styled } from '@mui/material/styles';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 
+import { useShortcutHandlers } from '../../components/ui/shortcut-context.js';
 import { TaskInspectorContext, type TaskInspectorValue } from '../../components/ui/task-inspector-context.js';
 import { useI18n } from '../../i18n/locale.js';
 import { tk } from '../../theme/taskoid-theme.js';
@@ -124,24 +125,24 @@ export const InspectorHost = ({ isOwner, canReadAudit, session, children }: Insp
   };
 
   const step = openRef === null ? { previous: null, next: null } : neighbours(list, openRef);
-  const keys = useRef({ step, close, mode, go });
-  useEffect(() => {
-    keys.current = { step, close, mode, go };
-  });
   const isOpen = openRef !== null;
+  const stepTo = (target: string | null) => {
+    if (target === null) return false;
+    go(target, true);
+    return true;
+  };
+  useShortcutHandlers({ next: () => stepTo(step.next), previous: () => stepTo(step.previous) }, { scope: 'inspector', enabled: isOpen });
+  const keys = useRef({ close, mode });
+  useEffect(() => {
+    keys.current = { close, mode };
+  });
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || isTyping(event.target) || otherLayerOpen()) return;
-      const { step: around, close: shut, mode: current, go: move } = keys.current;
-      const target = event.key === 'k' ? around.previous : event.key === 'j' ? around.next : null;
-      if (target !== null) {
-        event.preventDefault();
-        move(target, true);
-      } else if (event.key === 'Escape' && current === 'docked') {
-        event.preventDefault();
-        shut();
-      }
+      if (event.key !== 'Escape' || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || isComposing(event) || otherLayerOpen()) return;
+      if (keys.current.mode !== 'docked' || isTyping(event.target)) return;
+      event.preventDefault();
+      keys.current.close();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);

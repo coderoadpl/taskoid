@@ -8,7 +8,8 @@ import { actions } from '../../api.js';
 import { BoardCanvas, BoardCard, BoardColumn, BoardColumns, BoardRail, DragLayer, DropSlot, StatusDot, SubtaskProgress } from '../../components/ui/BoardCard.js';
 import { EmptyState } from '../../components/ui/EmptyState.js';
 import { LoadingLine } from '../../components/ui/LoadingLine.js';
-import { useInspectorList, useTaskInspector } from '../../components/ui/task-inspector-context.js';
+import { useTaskListRows } from '../../components/ui/shortcut-context.js';
+import { useTaskInspector } from '../../components/ui/task-inspector-context.js';
 import { LabelMeta, SrOnly } from '../../components/ui/TaskMeta.js';
 import { opensFrom } from '../../components/ui/TaskRow.js';
 import { useMinuteClock } from '../../components/ui/useMinuteClock.js';
@@ -166,7 +167,7 @@ export const TaskBoard = ({ projectId, epicId, renderEpic }: TaskBoardProps) => 
   useEffect(() => {
     if (lifted !== null && press.current !== null) press.current = { ...press.current, lifted: true };
   }, [lifted]);
-  useInspectorList((columns ?? []).flatMap((column) => column.cards.map((card) => card.ref)));
+  useTaskListRows('board', (columns ?? []).flatMap((column) => column.cards.map((card) => ({ id: card.id, ref: card.ref }))));
   const openCard = (task: Card, invoker: HTMLElement) => inspector?.open(task.ref, invoker);
   useEffect(() => {
     if (focus === null) return;
@@ -194,6 +195,7 @@ export const TaskBoard = ({ projectId, epicId, renderEpic }: TaskBoardProps) => 
         priority={task.priority}
         state={stateOf(task)}
         taskRef={task.ref}
+        {...(ghost ? {} : { shortcutId: task.id })}
         blocked={stateOf(task) === 'open' && (task.blocked || (task.openBlockerCount ?? 0) > 0)}
         meta={taskMeta({ task, now, epic: view.epic, renderEpic, labels: labelChips.length === 0 ? null : <>{labelChips}</> })}
         footer={<>

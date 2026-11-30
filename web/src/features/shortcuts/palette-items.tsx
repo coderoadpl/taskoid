@@ -1,0 +1,211 @@
+import { useQuery } from '@tanstack/react-query';
+import {
+  Calendar, CalendarClock, CalendarDays, CircleCheck, CircleDot, Diamond, Flag, Folder, FolderInput, Hash, Inbox, Keyboard, Layers, ListTodo,
+  LogOut, Palette, Plus, Settings, SquareKanban, Tag, Trash2, UserRound, Users, type LucideIcon,
+} from 'lucide-react';
+
+import { shortcutById, type ShortcutId } from '@taskoid/domain';
+
+import { actions } from '../../api.js';
+import { useAppearanceControls } from '../../components/ui/ThemeSwitcher.js';
+import { useI18n } from '../../i18n/locale.js';
+import type { Message } from '../../lib/copy.js';
+import { formatDayInput, parseDayInput } from '../../lib/day-input.js';
+import { localDate } from '../../lib/due.js';
+import { isOpenEpic } from '../../lib/epic.js';
+import type { PaletteItem } from './CommandPalette.js';
+import type { Layer, PickerField } from './index.web.js';
+import type { TaskCommands } from './use-task-commands.js';
+
+const icon = (Icon: LucideIcon) => <Icon size={16} strokeWidth={1.7} />;
+
+const keysOf = (id: ShortcutId) => shortcutById(id)?.keys[0];
+
+const PRIORITIES = [1, 2, 3, 4] as const;
+
+const dayFromToday = (days: number) => {
+  const day = new Date();
+  day.setDate(day.getDate() + days);
+  return localDate(day);
+};
+
+type View = { id: string; labelKey: Message; icon: LucideIcon; shortcut?: ShortcutId; go: () => void };
+
+export type Destination =
+  | { readonly to: '/app/inbox' | '/app/today' | '/app/upcoming' | '/app/epics' | '/app/members' | '/app/settings' }
+  | { readonly to: '/app/tasks'; readonly search: { readonly project?: string; readonly view?: 'board' } };
+
+interface PaletteSource {
+  readonly layer: Layer;
+  readonly targets: readonly string[];
+  readonly canSeeMembers: boolean;
+  readonly commands: TaskCommands;
+  readonly navigate: (destination: Destination) => void;
+  readonly openTask: (ref: string) => void;
+  readonly openPicker: (field: PickerField, targets: readonly string[]) => void;
+  readonly run: (id: ShortcutId) => void;
+  readonly onSignOut: () => void;
+}
+
+const PICKER_LABEL = {
+  status: 'shortcutStatus', priority: 'shortcutPriority', due: 'shortcutDue', labels: 'shortcutLabels',
+  assignee: 'shortcutAssignee', move: 'shortcutMove', epic: 'commandSetEpic',
+} satisfies Record<PickerField, Message>;
+
+const PICKER_ICON = {
+  status: CircleDot, priority: Flag, due: CalendarClock, labels: Tag, assignee: UserRound, move: FolderInput, epic: Diamond,
+} satisfies Record<PickerField, LucideIcon>;
+
+export const usePaletteItems = ({ layer, targets, canSeeMembers, commands, navigate, openTask, openPicker, run, onSignOut }: PaletteSource) => {
+  const { t, f, locale } = useI18n();
+  const appearance = useAppearanceControls();
+  const open = layer.kind === 'palette' || layer.kind === 'picker';
+  const field = layer.kind === 'picker' ? layer.field : null;
+  const pickerTargets = layer.kind === 'picker' ? layer.targets : [];
+  const projects = useQuery({ ...actions.projects, enabled: open });
+  const tasks = useQuery({ ...actions.boardTasks(undefined), enabled: layer.kind === 'palette' });
+  const labels = useQuery({ ...actions.labels, enabled: field === 'labels' });
+  const epics = useQuery({ ...actions.epics, enabled: field === 'epic' });
+  const me = useQuery({ ...actions.currentMe, enabled: field === 'assignee' });
+  const first = useQuery({ ...actions.task(pickerTargets[0] ?? ''), enabled: field === 'status' || field === 'labels' });
+  const firstTask = first.data?.task;
+  const statuses = useQuery({ ...actions.projectStatuses(firstTask?.projectId ?? ''), enabled: field === 'status' && firstTask !== undefined });
+
+  const projectItems = projects.data?.items ?? [];
+  const projectName = new Map(projectItems.map((project) => [project.id, project.name]));
+
+  const views: View[] = [
+    { id: 'inbox', labelKey: 'inbox', icon: Inbox, shortcut: 'goInbox', go: () => navigate({ to: '/app/inbox' }) },
+    { id: 'today', labelKey: 'today', icon: Calendar, shortcut: 'goToday', go: () => navigate({ to: '/app/today' }) },
+    { id: 'upcoming', labelKey: 'upcoming', icon: CalendarDays, shortcut: 'goUpcoming', go: () => navigate({ to: '/app/upcoming' }) },
+    { id: 'epics', labelKey: 'epics', icon: Layers, go: () => navigate({ to: '/app/epics' }) },
+    { id: 'tasks', labelKey: 'tasks', icon: ListTodo, go: () => navigate({ to: '/app/tasks', search: {} }) },
+    { id: 'board', labelKey: 'boardView', icon: SquareKanban, shortcut: 'goBoard', go: () => navigate({ to: '/app/tasks', search: { view: 'board' } }) },
+    ...(canSeeMembers ? [{ id: 'members', labelKey: 'members', icon: Users, go: () => navigate({ to: '/app/members' }) } satisfies View] : []),
+    { id: 'settings', labelKey: 'settings', icon: Settings, go: () => navigate({ to: '/app/settings' }) },
+  ];
+
+  const taskItems = (): PaletteItem[] => (tasks.data?.items ?? []).map((task) => ({
+    key: `task:${task.id}`,
+    group: t('paletteTasks'),
+    label: task.title,
+    secondary: f.taskInProject(task.ref, projectName.get(task.projectId) ?? ''),
+    icon: icon(Hash),
+    search: [task.ref, task.title],
+    run: () => openTask(task.ref),
+  }));
+
+  const everything = (): PaletteItem[] => {
+    const commandGroup = t('paletteCommands');
+    const onTargets = targets.length === 0 ? [] : [
+      { key: 'cmd:complete', label: t('shortcutComplete'), icon: icon(CircleCheck), keys: keysOf('complete'), run: () => void commands.toggleComplete(targets) },
+      ...(['status', 'priority', 'due', 'labels', 'assignee', 'move', 'epic'] as const).map((picked) => ({
+        key: `cmd:${picked}`,
+        label: t(PICKER_LABEL[picked]),
+        icon: icon(PICKER_ICON[picked]),
+        keys: picked === 'epic' ? undefined : keysOf(picked),
+        run: () => openPicker(picked, targets),
+      })),
+      { key: 'cmd:delete', label: t('shortcutDelete'), icon: icon(Trash2), keys: keysOf('delete'), run: () => void commands.remove(targets) },
+    ].map((item) => ({ ...item, group: commandGroup, secondary: targets.join(', ') }));
+    return [
+      { key: 'cmd:quickAdd', group: commandGroup, label: t('shortcutQuickAdd'), icon: icon(Plus), keys: keysOf('quickAdd'), run: () => run('quickAdd') },
+      ...onTargets,
+      { key: 'cmd:cheatSheet', group: commandGroup, label: t('shortcutCheatSheet'), icon: icon(Keyboard), keys: keysOf('cheatSheet'), run: () => run('cheatSheet') },
+      { key: 'cmd:signOut', group: commandGroup, label: t('commandSignOut'), icon: icon(LogOut), run: onSignOut },
+      ...views.map((view) => ({
+        key: `view:${view.id}`,
+        group: t('paletteViews'),
+        label: t(view.labelKey),
+        icon: icon(view.icon),
+        keys: view.shortcut === undefined ? undefined : keysOf(view.shortcut),
+        run: view.go,
+      })),
+      ...projectItems.filter((project) => !project.isInbox).map((project) => ({
+        key: `project:${project.id}`,
+        group: t('paletteProjects'),
+        label: project.name,
+        icon: icon(Folder),
+        run: () => navigate({ to: '/app/tasks', search: { project: project.id } }),
+      })),
+      ...appearance.flatMap((group) => group.options.filter((option) => !('disabled' in option) || !option.disabled).map((option) => ({
+        key: `appearance:${group.id}:${option.id}`,
+        group: t('paletteAppearance'),
+        label: `${group.label}: ${option.label}`,
+        icon: icon(Palette),
+        checked: option.selected,
+        run: option.pick,
+      }))),
+      ...taskItems(),
+    ];
+  };
+
+  const choices = (picked: PickerField, query: string): PaletteItem[] => {
+    const group = t(PICKER_LABEL[picked]);
+    const secondary = pickerTargets.join(', ');
+    const item = (key: string, label: string, apply: Parameters<TaskCommands['change']>[1], extra: Partial<PaletteItem> = {}): PaletteItem =>
+      ({ key, group, label, secondary, icon: icon(PICKER_ICON[picked]), run: () => void commands.change(pickerTargets, apply), ...extra });
+    switch (picked) {
+      case 'status': {
+        const projectId = firstTask?.projectId;
+        return (statuses.data?.items ?? []).filter((status) => status.archivedAt === null).map((status) => item(`status:${status.id}`, status.name, (task) =>
+          task.projectId !== projectId || task.statusId === status.id ? null : { input: { statusId: status.id }, undo: { statusId: task.statusId } },
+        { checked: firstTask?.statusId === status.id }));
+      }
+      case 'priority':
+        return PRIORITIES.map((priority) => item(`priority:${priority}`, f.priorityChip(priority), (task) =>
+          task.priority === priority ? null : { input: { priority }, undo: { priority: task.priority } }));
+      case 'due': {
+        const typed = parseDayInput(query);
+        const days: { key: string; label: string; date: string | null; search?: readonly string[] }[] = [
+          ...(typed.kind === 'day' ? [{ key: 'due:typed', label: t('dueTyped'), date: typed.date, search: [query] }] : []),
+          { key: 'due:today', label: t('dueToday'), date: dayFromToday(0) },
+          { key: 'due:tomorrow', label: t('dueTomorrow'), date: dayFromToday(1) },
+          { key: 'due:week', label: t('dueNextWeek'), date: dayFromToday(7) },
+          { key: 'due:none', label: t('dueClear'), date: null },
+        ];
+        return days.map((day) => item(day.key, day.label, (task) => ({
+          input: { due: day.date === null ? null : { kind: 'date', date: day.date } },
+          undo: { due: task.due },
+        }), { ...(day.date === null ? {} : { secondary: formatDayInput(day.date, locale) }), ...(day.search === undefined ? {} : { search: day.search }) }));
+      }
+      case 'labels': {
+        const chosen = new Set(firstTask?.labelIds ?? []);
+        return (labels.data?.items ?? []).map((label) => item(`label:${label.id}`, label.name, (task) => {
+          const has = task.labelIds.includes(label.id);
+          if (has === !chosen.has(label.id)) return null;
+          return { input: { labelIds: has ? { remove: [label.id] } : { add: [label.id] } }, undo: { labelIds: task.labelIds } };
+        }, { checked: chosen.has(label.id) }));
+      }
+      case 'assignee': {
+        const meActorId = me.data?.actor.id ?? null;
+        return [
+          ...(meActorId === null ? [] : [item('assignee:me', t('assignToMe'), (task) =>
+            task.assigneeActorId === meActorId ? null : { input: { assigneeActorId: meActorId }, undo: { assigneeActorId: task.assigneeActorId } })]),
+          item('assignee:none', t('unassign'), (task) =>
+            task.assigneeActorId === null ? null : { input: { assigneeActorId: null }, undo: { assigneeActorId: task.assigneeActorId } }),
+        ];
+      }
+      case 'move':
+        return projectItems.map((project) => item(`move:${project.id}`, project.isInbox ? t('inbox') : project.name, (task) =>
+          task.projectId === project.id ? null : { input: { projectId: project.id }, undo: { projectId: task.projectId } }));
+      case 'epic':
+        return [
+          item('epic:none', t('noEpic'), (task) => task.parentId !== null || task.epicId === null ? null : { input: { epicId: null }, undo: { epicId: task.epicId } }),
+          ...(epics.data?.items ?? []).filter((epic) => isOpenEpic(epic.state)).map((epic) => item(`epic:${epic.id}`, epic.name, (task) =>
+            task.parentId !== null || task.epicId === epic.id ? null : { input: { epicId: epic.id }, undo: { epicId: task.epicId } })),
+        ];
+    }
+  };
+
+  const items = (query: string): readonly PaletteItem[] => {
+    if (field !== null) return choices(field, query);
+    if (layer.kind === 'palette' && layer.mode === 'tasks') return taskItems();
+    return open ? everything() : [];
+  };
+
+  const loading = field === null ? layer.kind === 'palette' && tasks.isPending : field === 'status' ? statuses.isPending : false;
+  const label = field === null ? t('commandPalette') : t(PICKER_LABEL[field]);
+  const placeholder = field === null ? t(layer.kind === 'palette' && layer.mode === 'tasks' ? 'paletteTaskInput' : 'paletteInput') : t(PICKER_LABEL[field]);
+  return { items, label, placeholder, status: loading ? t('paletteLoading') : null };
+};

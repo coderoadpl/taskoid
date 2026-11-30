@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { actions } from '../../api.js';
 import { useInspectorList, useTaskInspector } from '../../components/ui/task-inspector-context.js';
+import { ShortcutLayerFixture } from '../../components/ui/shortcut-layer.fixture.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
 import { send } from './index.web.js';
@@ -135,14 +136,16 @@ const renderHost = async (initial: string, refs: readonly string[] = [], { isOwn
   const App = () => {
     const access = useSyncExternalStore(store.subscribe, store.get);
     return !access.signedIn ? <p>Signed out</p> : (
-      <InspectorHost isOwner={access.isOwner} canReadAudit={access.canReadAudit} session={access.session}>
-        {(aside) => (
-          <>
-            <main><Opener refs={refs} /></main>
-            {aside}
-          </>
-        )}
-      </InspectorHost>
+      <ShortcutLayerFixture>
+        <InspectorHost isOwner={access.isOwner} canReadAudit={access.canReadAudit} session={access.session}>
+          {(aside) => (
+            <>
+              <main><Opener refs={refs} /></main>
+              {aside}
+            </>
+          )}
+        </InspectorHost>
+      </ShortcutLayerFixture>
     );
   };
   const rootRoute = createRootRoute({ component: Outlet });

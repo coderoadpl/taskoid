@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Dialog, Drawer, useMediaQuery } from '@mui/material';
 import { styled, useTheme } from '@mui/material/styles';
 
+import { useShortcutHandlers } from '../../components/ui/shortcut-context.js';
 import { useI18n } from '../../i18n/locale.js';
 import { QuickAddContext, type QuickAddPage, type QuickAddSurfaceKind } from './quick-add-context.js';
 import { QuickAddEditor } from './QuickAdd.js';
@@ -9,12 +10,6 @@ import { QuickAddEditor } from './QuickAdd.js';
 const Sheet = styled(Drawer)({
   '& .MuiDrawer-paper': { borderRadius: '14px 14px 0 0', paddingBottom: 'env(safe-area-inset-bottom)' },
 });
-
-const isTyping = (target: EventTarget | null) =>
-  target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
-
-const isPlainQ = (event: KeyboardEvent) =>
-  event.key.toLowerCase() === 'q' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.repeat;
 
 interface QuickAddHostProps {
   projectId?: string | undefined;
@@ -56,15 +51,12 @@ export const QuickAddHost = ({ projectId, location, children }: QuickAddHostProp
   }, []);
   const host = useMemo(() => ({ request, registerPage, registerInline }), [request, registerPage, registerInline]);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!isPlainQ(event) || isTyping(event.target) || document.querySelector('[role="dialog"], [role="menu"]') !== null) return;
-      event.preventDefault();
+  useShortcutHandlers({
+    quickAdd: () => {
       request();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [request]);
+      return true;
+    },
+  });
 
   const routePage = useMemo<QuickAddPage>(() => ({ defaults: { projectId }, defaultDue: undefined, notice: undefined }), [projectId]);
   // The page's context wins over the route: it alone knows a Today default due or an epic filter. It may settle while the surface is open,

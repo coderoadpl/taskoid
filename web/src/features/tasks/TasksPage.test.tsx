@@ -18,6 +18,7 @@ import { actions } from '../../api.js';
 import { LocaleProvider } from '../../i18n/locale.js';
 import type { DueSpec } from '../../lib/due.js';
 import { taskoidLight } from '../../theme/taskoid-tokens.js';
+import { ShortcutLayerFixture } from '../../components/ui/shortcut-layer.fixture.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
 
@@ -391,7 +392,7 @@ describe('TasksPage', () => {
         return <button type="button" onClick={() => request('sheet')}>Fab</button>;
       };
       try {
-        renderWithProviders(<QuickAddHost projectId="prj_route"><Fab /><TasksPage epicId={epicWire(1).id} view={view} /></QuickAddHost>);
+        renderWithProviders(<ShortcutLayerFixture><QuickAddHost projectId="prj_route"><Fab /><TasksPage epicId={epicWire(1).id} view={view} /></QuickAddHost></ShortcutLayerFixture>);
         expect(await screen.findByText('Linked task')).toBeInTheDocument();
         if (desktop) await userEvent.keyboard('q');
         else await userEvent.click(screen.getByRole('button', { name: 'Fab' }));
@@ -459,7 +460,7 @@ describe('TasksPage', () => {
         return <button type="button" onClick={() => request('sheet')}>Fab</button>;
       };
       try {
-        renderWithProviders(<QuickAddHost projectId="prj_route"><Fab /><TasksPage epicId={epicWire(3).id} /></QuickAddHost>);
+        renderWithProviders(<ShortcutLayerFixture><QuickAddHost projectId="prj_route"><Fab /><TasksPage epicId={epicWire(3).id} /></QuickAddHost></ShortcutLayerFixture>);
         expect(await screen.findByText('Linked task')).toBeInTheDocument();
         await userEvent.click(screen.getByRole('button', { name: 'Fab' }));
         const surface = await screen.findByRole('dialog', { name: 'Quick add' });
@@ -500,7 +501,7 @@ describe('TasksPage', () => {
         return <button type="button" onClick={() => request('sheet')}>Fab</button>;
       };
       try {
-        renderWithProviders(<QuickAddHost projectId="prj_route"><Fab /><TasksPage epicId={epicWire(3).id} /></QuickAddHost>);
+        renderWithProviders(<ShortcutLayerFixture><QuickAddHost projectId="prj_route"><Fab /><TasksPage epicId={epicWire(3).id} /></QuickAddHost></ShortcutLayerFixture>);
         expect(await screen.findByText('Linked task')).toBeInTheDocument();
         if (desktop) await userEvent.keyboard('q');
         else await userEvent.click(screen.getByRole('button', { name: 'Fab' }));

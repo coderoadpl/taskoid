@@ -41,6 +41,9 @@ globalThis.Request = class extends OriginalRequest {
   }
 };
 
+// jsdom does not lay out, so it ships no `scrollIntoView`; the palette and the row cursor call it on every move.
+Element.prototype.scrollIntoView = () => undefined;
+
 afterEach(() => {
   cleanup();
   server.resetHandlers();
