@@ -376,7 +376,7 @@ interface TaskAuditFeed {
 }
 
 /**
- * The audit API has no entity filter (a server follow-up in the PRD M2 decisions), so task history comes
+ * The audit API has no entity filter (a server follow-up in PRD §16.3), so task history comes
  * from one shared feed of task events per session: the first read scans the log once, every later read
  * asks only for the events after the last `seq` it holds.
  */
