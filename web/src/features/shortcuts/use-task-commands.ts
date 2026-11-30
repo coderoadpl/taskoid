@@ -25,8 +25,8 @@ export const useTaskCommands = () => {
   const remove = useMutation(actions.deleteTask);
   const restore = useMutation(actions.restoreTask);
 
-  const load = async (ref: string) => (await queryClient.fetchQuery(fresh(actions.task(ref)))).task;
-  const loadAll = (refs: readonly string[]) => Promise.all(refs.map(load));
+  const load = async (idOrRef: string) => (await queryClient.fetchQuery(fresh(actions.task(idOrRef)))).task;
+  const loadAll = (idsOrRefs: readonly string[]) => Promise.all(idsOrRefs.map(load));
   type Task = Awaited<ReturnType<typeof load>>;
 
   const refresh = () => {
@@ -56,9 +56,8 @@ export const useTaskCommands = () => {
       const completing = tasks.some((task) => task.statusCategory !== 'completed');
       const chosen = completing ? tasks.filter((task) => task.statusCategory !== 'completed') : tasks;
       await setCompleted(chosen, completing);
-      const chosenRefs = chosen.map((task) => task.ref);
-      show(f.tasksToast(t(completing ? 'toastCompleted' : 'toastReopened'), chosenRefs), async () => {
-        await setCompleted(await loadAll(chosenRefs), !completing);
+      show(f.tasksToast(t(completing ? 'toastCompleted' : 'toastReopened'), chosen.map((task) => task.ref)), async () => {
+        await setCompleted(await loadAll(chosen.map((task) => task.id)), !completing);
       });
     }),
     remove: (refs: readonly string[]) => attempt(async () => {
@@ -76,7 +75,7 @@ export const useTaskCommands = () => {
       });
       await Promise.all(changed.map(({ task, input }) => update.mutateAsync({ id: task.id, version: task.version, input })));
       show(f.tasksToast(t('toastUpdated'), changed.map(({ task }) => task.ref)), async () => {
-        const current = await loadAll(changed.map(({ task }) => task.ref));
+        const current = await loadAll(changed.map(({ task }) => task.id));
         await Promise.all(current.map((task, index) => {
           const undo = changed[index]?.undo;
           return undo === undefined ? undefined : update.mutateAsync({ id: task.id, version: task.version, input: undo });
