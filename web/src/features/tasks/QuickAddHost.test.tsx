@@ -229,6 +229,51 @@ describe('QuickAddHost', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('keeps a newer draft on the page it was opened on when an earlier save lands late', async () => {
+    viewport(true);
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const sent: unknown[] = [];
+    server.use(http.post('/api/v1/tasks/quick', async ({ request }) => {
+      const body = z.object({ text: z.string(), mode: z.string() }).loose().parse(await request.json());
+      if (body.mode === 'create') {
+        sent.push(body);
+        if (sent.length === 1) await held;
+      }
+      return HttpResponse.json({ ok: true, data: { mode: 'preview', preview: previewFor(body.text) } });
+    }));
+    const EpicPage = () => {
+      useQuickAddPage({ projectId: 'prj_epic', epicId: 'epc_open' }, undefined);
+      return null;
+    };
+    const page = (location: string, content: ReactNode) => (
+      <QuickAddHost projectId="prj_route" location={location}>
+        {content}
+      </QuickAddHost>
+    );
+    const { queryClient, rerender: rerenderBare } = renderWithProviders(<></>);
+    const rerender = (ui: ReactNode) => rerenderBare(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
+    rerender(page('/app/tasks?epic=E-1', <EpicPage />));
+
+    await userEvent.keyboard('q');
+    await userEvent.type(within(await screen.findByRole('dialog', { name: 'Quick add' })).getByLabelText('New task title'), 'Late{Enter}');
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    await userEvent.keyboard('q');
+    const field = within(await screen.findByRole('dialog', { name: 'Quick add' })).getByLabelText('New task title');
+    await userEvent.type(field, 'Newer');
+    rerender(page('/app/tasks', null));
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await userEvent.type(field, '{Enter}');
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent.at(-1)).toMatchObject({ text: 'Newer', projectId: 'prj_epic', epicId: 'epc_open' });
+  });
+
   it('answers q with a dialog where no list editor is mounted, and ignores q typed into a field', async () => {
     viewport(true);
     renderHost(false);

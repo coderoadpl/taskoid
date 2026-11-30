@@ -80,12 +80,12 @@ export const QuickAddHost = ({ projectId, location, children }: QuickAddHostProp
     openRef.current = null;
     setOpenedAt(null);
   };
-  const reopenHere = () => {
-    if (openRef.current === null) return;
+  const reopenHere = (opening: typeof openedAt) => {
+    if (opening === null || openRef.current !== opening) return;
     setKept(null);
     setOpenedAt({ location: currentLocation.current });
   };
-  const editor = open ? <QuickAddEditor flat defaults={page.defaults} defaultDue={page.defaultDue} notice={page.notice} onClose={close} onCreated={reopenHere} /> : null;
+  const editor = open ? <QuickAddEditor flat defaults={page.defaults} defaultDue={page.defaultDue} notice={page.notice} onClose={close} onCreated={() => reopenHere(openedAt)} /> : null;
 
   return (
     <QuickAddContext value={host}>
