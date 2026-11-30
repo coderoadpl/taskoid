@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const pageKeySchema = z.object({
-  createdAt: z.string().datetime(),
+  createdAt: z.string().datetime().refine((value) => !value.startsWith('0000-'), 'A cursor timestamp must be in year 0001 or later'),
   id: z.uuid(),
 });
 
