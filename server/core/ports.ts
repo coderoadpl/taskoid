@@ -10,7 +10,7 @@ import type { JobRequest } from './jobs.js';
 import type { AppError, AuditEvent, Result } from '@taskoid/domain';
 
 export interface AuditRepository {
-  list(tenantId: string, after: string, limit: number): Promise<AuditEvent[]>;
+  list(tenantId: string, after: string, limit: number, commentProjectIds: readonly string[] | undefined): Promise<AuditEvent[]>;
   find(tenantId: string, id: string): Promise<AuditEvent | null>;
   latestFor(tenantId: string, entityId: string): Promise<string | null>;
 }

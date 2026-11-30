@@ -1,5 +1,5 @@
 import { ok, type AppError, type AuditEvent, type Result } from '@taskoid/domain';
-import { authorizeTenant } from '../authorize.js';
+import { authorizeTenant, commentReadProjectIds } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import type { AuditRepository } from '../ports.js';
 
@@ -8,5 +8,5 @@ export const listAudit = async (
 ): Promise<Result<AuditEvent[], AppError>> => {
   const scope = authorizeTenant(ctx, 'audit:read');
   if (!scope.ok) return scope;
-  return ok(await deps.audit.list(scope.value, after, limit));
+  return ok(await deps.audit.list(scope.value, after, limit, commentReadProjectIds(ctx)));
 };

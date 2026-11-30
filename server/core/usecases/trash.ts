@@ -1,6 +1,6 @@
 import { encodePublicId, err, ok, validation } from '@taskoid/domain';
 import { encodeCursor, pageQuerySchema, trashItemSchema, trashQuerySchema } from '@taskoid/contract';
-import { authorize, authorizeTenant } from '../authorize.js';
+import { authorizeTenant, commentReadProjectIds } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import type { TrashItem, TrashRepository } from '../ports.js';
 
@@ -16,11 +16,7 @@ export const listTrash = async (ctx: Ctx, input: unknown, deps: { trash: TrashRe
   const page = pageQuerySchema.safeParse(input);
   if (!query.success || !page.success) return err(validation('Invalid trash query'));
   const after = page.data.after === null ? null : { deletedAt: page.data.after.createdAt, id: page.data.after.id };
-  const scopes = ctx.identity.scopes;
-  const canReadComments = authorize(ctx, 'comment:read') === null && authorize(ctx, 'task:read') === null
-    && (scopes === undefined || (scopes.includes('tasks:read') && scopes.includes('comments:read')));
-  const access = ctx.identity.projectAccess;
-  const commentProjectIds = !canReadComments ? [] : access?.mode === 'listed' ? access.projectIds : undefined;
+  const commentProjectIds = commentReadProjectIds(ctx);
   const rows = await deps.trash.list(scope.value, { after, limit: page.data.limit + 1, entityType: query.data.entityType,
     ...(commentProjectIds === undefined ? {} : { commentProjectIds }) });
   const items = rows.slice(0, page.data.limit);

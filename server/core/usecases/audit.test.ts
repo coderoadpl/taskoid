@@ -10,7 +10,17 @@ describe('audit authorization', () => {
   it.each(['owner', 'admin'] as const)('allows %s and scopes the cursor read to the workspace', async (staffRole) => {
     const list = vi.fn(async () => []);
     expect(await listAudit({ ...context, identity: { ...context.identity, staffRole } }, '123', 51, { audit: { list } })).toEqual({ ok: true, value: [] });
-    expect(list).toHaveBeenCalledExactlyOnceWith('t1', '123', 51);
+    expect(list).toHaveBeenCalledExactlyOnceWith('t1', '123', 51, undefined);
+  });
+  it.each([
+    [['audit:read', 'tasks:read', 'comments:read'], ['p1']],
+    [['audit:read', 'tasks:read'], []],
+    [['audit:read', 'comments:read'], []],
+  ] as const)('passes only the comment projects allowed by token scopes %j', async (scopes, expected) => {
+    const list = vi.fn(async () => []);
+    const identity = { ...context.identity, scopes, projectAccess: { mode: 'listed', projectIds: ['p1'] } as const };
+    await listAudit({ ...context, identity }, '123', 51, { audit: { list } });
+    expect(list).toHaveBeenCalledExactlyOnceWith('t1', '123', 51, expected);
   });
   it.each([null, 'member'])('denies member or visitor %s before accessing the repository', async (memberId) => {
     const list = vi.fn(async () => []);

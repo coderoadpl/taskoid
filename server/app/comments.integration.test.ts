@@ -4,7 +4,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Hono } from 'hono';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { API_PATHS, auditPageSchema, auditRevertOutputSchema, commentsPageSchema, commentWriteResultSchema, envelopeSchema, taskCreateOutputSchema, trashPageSchema } from '@taskoid/contract';
+import { API_PATHS, auditPageSchema, auditRevertOutputSchema, commentsPageSchema, commentWriteResultSchema, envelopeSchema, projectWireSchema, taskCreateOutputSchema, trashPageSchema } from '@taskoid/contract';
 import { encodePublicId, decodePublicId, type Identity } from '@taskoid/domain';
 import { createAuditRepository } from '#adapters/db/audit-repository.js';
 import { createCommentRepository } from '#adapters/db/comments-repository.js';
@@ -15,6 +15,7 @@ import { createTaskRepository } from '#adapters/db/tasks-repository.js';
 import { createMaintenanceRepository, createTrashRepository } from '#adapters/db/trash-repository.js';
 import { createUuidV7Generator } from '#adapters/db/uuid-v7.js';
 import { createWorkspaceRepository } from '#adapters/db/workspace-repository.js';
+import { listAudit } from '#core/index.js';
 import { buildApp } from './app.js';
 import { registerCommentRoutes } from './comment-routes.js';
 import { baseDeps } from './testing.js';
@@ -153,6 +154,38 @@ describe('task comments with Postgres', () => {
     await problem(await restricted(['tasks:read', 'comments:read'], true)(path(API_PATHS.commentUpdate, comment.id), 'PATCH', { body: 'No edit scope' }), 403, 'forbidden');
     await problem(await restricted(['tasks:read', 'comments:update'], true)(path(API_PATHS.commentDelete, comment.id), 'DELETE'), 403, 'forbidden');
     expect((await readComment(await restricted(['tasks:read', 'comments:update'], true)(path(API_PATHS.commentUpdate, comment.id), 'PATCH', { body: 'Allowed' }))).comment.body).toBe('Allowed');
+  });
+
+  it('filters comment audit bodies by task visibility and token scopes before applying the limit', async () => {
+    const visibleTask = await createTask();
+    const hiddenProject = await success(await send(API_PATHS.projects, 'POST', { name: 'Hidden project', key: 'HID' }), envelopeSchema(projectWireSchema));
+    const hiddenTask = (await success(await send(API_PATHS.tasks, 'POST', { title: 'Hidden task', projectId: hiddenProject.id }), envelopeSchema(taskCreateOutputSchema))).task;
+    const visibleComment = await note(visibleTask.id, 'Visible body');
+    const hiddenComment = await note(hiddenTask.id, 'Hidden body');
+    expect((await send(path(API_PATHS.commentDelete, visibleComment.id), 'DELETE')).status).toBe(200);
+    const projectId = decodePublicId('prj', visibleTask.projectId);
+    if (!projectId) throw new Error('Expected visible project UUID');
+    const admin: Identity = { userId: 'admin', name: 'Admin', email: 'admin@example.test', emailVerified: true,
+      tenantId: tenant, tenantName: tenant, tenantSlug: tenant, staffRole: 'admin', memberId: null,
+      projectAccess: { mode: 'listed', projectIds: [projectId] } };
+    const read = async (identity: Identity, after = '0', limit = 100) => {
+      const result = await listAudit({ identity, tenantCreationMode: 'closed' }, after, limit, deps);
+      if (!result.ok) throw new Error(result.error.message);
+      return result.value;
+    };
+    const allowed = { ...admin, scopes: ['audit:read', 'tasks:read', 'comments:read'] };
+    const [created, removed] = (await read(allowed)).filter((event) => event.entityType === 'comment');
+    if (!created || !removed) throw new Error('Expected visible comment creation and deletion');
+    expect(created).toMatchObject({ entityId: visibleComment.id, action: 'comment.create', changes: expect.arrayContaining([{ field: 'body', before: null, after: 'Visible body' }]) });
+    expect((await read(allowed, created.seq, 1)).map(({ entityId, action }) => ({ entityId, action }))).toEqual([{ entityId: visibleComment.id, action: 'comment.delete' }]);
+    expect((await read(allowed)).some(({ entityId }) => entityId === hiddenComment.id)).toBe(false);
+    for (const scopes of [['audit:read', 'tasks:read'], ['audit:read', 'comments:read']]) {
+      const rows = await read({ ...admin, scopes });
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.every(({ entityType }) => entityType !== 'comment')).toBe(true);
+    }
+    expect((await send(path(API_PATHS.taskDelete, visibleTask.id), 'DELETE')).status).toBe(200);
+    expect((await read(allowed)).every(({ entityType }) => entityType !== 'comment')).toBe(true);
   });
 
   it('serializes competing If-Match writes, replays the exact ETag and adds no duplicate audit', async () => {
