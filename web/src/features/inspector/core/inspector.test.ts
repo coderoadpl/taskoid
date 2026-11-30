@@ -246,6 +246,22 @@ describe('inspector activity store', () => {
     expect(calls).toHaveLength(2);
   });
 
+  it('forgets drafts and unsent comments when the bound session ends, even if the same session binds again', async () => {
+    const { core, calls } = deferredGateway();
+    core.send({ type: 'sessionChanged', session: 'userA:acme' });
+    core.send({ type: 'draftChanged', taskId: 'tsk_1', body: 'Half a thought' });
+    core.send({ type: 'commentSendRequested', taskId: 'tsk_2', key: 'k1', body: 'Lost note' });
+    calls[0]?.settle({ ok: false, error: null });
+    await flush();
+    expect(statuses(core, 'tsk_2')).toEqual(['k1:failed']);
+
+    core.send({ type: 'sessionEnded' });
+    expect(core.inspectorSelectors.session()).toBeNull();
+    core.send({ type: 'sessionChanged', session: 'userA:acme' });
+    expect(core.inspectorSelectors.activity('tsk_1').draft).toBe('');
+    expect(statuses(core, 'tsk_2')).toEqual([]);
+  });
+
   it('notifies subscribers until they unsubscribe', () => {
     const { core } = deferredGateway();
     let calls = 0;

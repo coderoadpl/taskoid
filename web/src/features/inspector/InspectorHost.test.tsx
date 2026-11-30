@@ -109,7 +109,7 @@ const Opener = ({ refs }: { refs: readonly string[] }) => {
   ));
 };
 
-interface Access { isOwner: boolean; canReadAudit: boolean; session: string }
+interface Access { isOwner: boolean; canReadAudit: boolean; session: string; signedIn: boolean }
 
 const accessStore = (initial: Access) => {
   let current = initial;
@@ -130,10 +130,10 @@ const accessStore = (initial: Access) => {
 };
 
 const renderHost = async (initial: string, refs: readonly string[] = [], { isOwner = false, canReadAudit = true, session = 'u1:acme' }: Partial<Access> = {}) => {
-  const store = accessStore({ isOwner, canReadAudit, session });
+  const store = accessStore({ isOwner, canReadAudit, session, signedIn: true });
   const App = () => {
     const access = useSyncExternalStore(store.subscribe, store.get);
-    return (
+    return !access.signedIn ? <p>Signed out</p> : (
       <InspectorHost isOwner={access.isOwner} canReadAudit={access.canReadAudit} session={access.session}>
         {(aside) => (
           <>
@@ -351,6 +351,25 @@ describe('InspectorHost', () => {
     await userEvent.type(field, 'Half a thought');
 
     changeAccess({ session: 'userB:acme' });
+    expect(await screen.findByRole('textbox', { name: 'New comment' })).toHaveValue('');
+    expect(screen.queryByText('Private note')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  });
+
+  it('shows a new sign-in to the same account neither the draft nor the unsent comment left before signing out', async () => {
+    setWidth(1440);
+    serve([1], [wireTask(1)]);
+    server.use(http.post('*/api/v1/tasks/:id/comments', () =>
+      HttpResponse.json(toProblem({ code: 'internal', message: 'down' }, { instance: '/api/test', requestId: 'r' }), { status: 500, headers: { 'content-type': 'application/problem+json' } })));
+    const { changeAccess } = await renderHost('/app/tasks?task=INB-1', [], { session: 'userA:acme' });
+    const field = await screen.findByRole('textbox', { name: 'New comment' });
+    await userEvent.type(field, 'Private note{Enter}');
+    expect(await screen.findByText('Not sent.')).toBeInTheDocument();
+    await userEvent.type(field, 'Half a thought');
+
+    changeAccess({ signedIn: false });
+    expect(await screen.findByText('Signed out')).toBeInTheDocument();
+    changeAccess({ signedIn: true });
     expect(await screen.findByRole('textbox', { name: 'New comment' })).toHaveValue('');
     expect(screen.queryByText('Private note')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
