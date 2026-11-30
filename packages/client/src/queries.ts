@@ -414,9 +414,11 @@ const taskAuditFeedQuery = (api: ApiClient) =>
     },
   });
 
+/** A task's history is a view of the shared feed, dropped as soon as nothing shows it, so the feed's cap bounds every event held. */
 export const taskAuditQuery = (api: ApiClient, taskId: string) =>
   defineQuery({
     queryKey: auditScopes.task(taskId),
+    gcTime: 0,
     call: async ({ client }) => {
       const feed = await client.fetchQuery(taskAuditFeedQuery(api));
       return ok<TaskAuditHistory>({ items: feed.events.filter((event) => event.entityId === taskId), hasMore: feed.hasMore, olderDropped: feed.olderDropped });

@@ -1,12 +1,13 @@
 import { decodeAuditCursor, taskToWire } from '@taskoid/contract';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
-import { MutationObserver, QueryClient } from '@tanstack/query-core';
-import { describe, expect, it } from 'vitest';
+import { MutationObserver, QueryClient, QueryObserver } from '@tanstack/query-core';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createApiClient } from './http.js';
 import {
   addCommentMutation,
   auditInvalidates,
+  auditScopes,
   completeTaskMutation,
   deleteCommentMutation,
   editCommentMutation,
@@ -130,6 +131,18 @@ describe('task detail descriptors', () => {
     expect(history.items).toHaveLength(5000);
     expect([history.items[0]?.seq, history.items.at(-1)?.seq]).toEqual(['1001', '6000']);
     expect(history).toMatchObject({ hasMore: true, olderDropped: true });
+    client.clear();
+  });
+
+  it('holds no task history once nothing shows it, so the feed cap bounds every event held', async () => {
+    const { api } = recordingApi();
+    const client = newClient();
+    const history = new QueryObserver(client, taskAuditQuery(api, task.id));
+    const stop = history.subscribe(() => undefined);
+    await vi.waitFor(() => expect(history.getCurrentResult().data?.items.map((item) => item.seq)).toEqual(['1', '4']));
+    stop();
+    await vi.waitFor(() => expect(client.getQueryCache().find({ queryKey: taskAuditQuery(api, task.id).queryKey })).toBeUndefined());
+    expect(client.getQueryData(auditScopes.taskFeed())).toBeDefined();
     client.clear();
   });
 
