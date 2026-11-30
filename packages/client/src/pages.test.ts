@@ -15,6 +15,12 @@ describe('collectPages', () => {
     expect(fetchPage.mock.calls).toEqual([[undefined], ['c1'], ['c2']]);
   });
 
+  it('stops after the page budget and hands back the cursor it stopped at', async () => {
+    const fetchPage = vi.fn(async (cursor: string | undefined) => ok({ items: [cursor ?? 'c0'], nextCursor: `c${String(fetchPage.mock.calls.length)}` }));
+    expect(await collectPages(fetchPage, 2)).toEqual(ok({ items: ['c0', 'c1'], nextCursor: 'c2' }));
+    expect(fetchPage.mock.calls).toEqual([[undefined], ['c1']]);
+  });
+
   it('stops at the first failed page and returns its error', async () => {
     const failure = err(appError('forbidden', 'Task access denied'));
     const fetchPage = vi.fn(async (cursor: string | undefined) =>

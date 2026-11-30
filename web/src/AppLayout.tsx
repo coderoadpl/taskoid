@@ -1,5 +1,5 @@
 import { LocaleProvider, useI18n } from './i18n/locale.js';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Box, Button, Divider, Fab, Link, MenuItem, Stack, ThemeProvider, Typography } from '@mui/material';
 import { styled, type Theme } from '@mui/material/styles';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -30,6 +30,7 @@ import { tk } from './theme/taskoid-theme.js';
 import { EmailVerificationBanner, type Account } from './features/auth/EmailVerificationBanner.js';
 import { CreateTenantForm } from './features/settings/CreateTenantForm.js';
 import { EpicRestoreSync } from './features/epics/EpicRestoreSync.js';
+import { InspectorHost } from './features/inspector/InspectorHost.js';
 import { QuickAddHost } from './features/tasks/QuickAddHost.js';
 import { useQuickAddRequest } from './features/tasks/quick-add-context.js';
 import { groupToday, mergeById } from './lib/day-groups.js';
@@ -43,6 +44,8 @@ const RoleLabel = styled('span')(({ theme }) => ({
 
 const errorCodeOf = (error: unknown): string | null =>
   error instanceof ApiError ? error.appError.code : null;
+
+const sessionOf = (userId: string, tenant: { id: string } | null | undefined) => `${userId}:${tenant?.id ?? 'none'}`;
 
 const useSignOut = () => {
   const queryClient = useQueryClient();
@@ -90,7 +93,7 @@ export const AppLayout = () => {
     );
   }
 
-  return <WorkspaceShell key={`${me.data.userId}:${me.data.tenant?.id ?? 'none'}`} tenant={me.data.tenant} account={me.data} />;
+  return <WorkspaceShell key={sessionOf(me.data.userId, me.data.tenant)} tenant={me.data.tenant} account={me.data} />;
 };
 
 type Tenant = {
@@ -104,6 +107,7 @@ type Tenant = {
 interface ShellProps {
   tenant?: Tenant | null;
   account?: Account | null;
+  session?: string;
   state?: PageState;
 }
 
@@ -118,7 +122,7 @@ const WorkspaceShell = ({ tenant, account }: { tenant: Tenant | null; account: A
   const workspace = useQuery({ ...actions.workspace, enabled: tenant !== null });
   return (
     <LocaleProvider userId={account.userId} {...(tenant === null ? {} : { workspaceId: tenant.id })} workspaceLocale={workspace.data?.locale}>
-      <Shell tenant={tenant} account={account} />
+      <Shell tenant={tenant} account={account} session={sessionOf(account.userId, tenant)} />
     </LocaleProvider>
   );
 };
@@ -228,7 +232,7 @@ const WorkspaceEpics = () => {
   return <EpicsLink to="/app/epics" openCount={epics.data === undefined ? undefined : openEpicCount(epics.data.items)} />;
 };
 
-const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
+const Shell = ({ tenant = null, account = null, session = 'none', state }: ShellProps) => {
   const { t } = useI18n();
   const { mode } = useThemeMode();
   const signOut = useSignOut();
@@ -245,9 +249,10 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
   );
   const workspaceName = tenant?.name ?? 'taskoid';
 
-  const shell = (
+  const shell = (aside: ReactNode) => (
     <AppShell
       location={href}
+      aside={aside}
       sidebar={
         <Sidebar
           header={
@@ -300,7 +305,9 @@ const Shell = ({ tenant = null, account = null, state }: ShellProps) => {
 
   return (
     <ThemeProvider theme={accentTheme}>
-      <QuickAddHost projectId={project} location={href}>{shell}</QuickAddHost>
+      <QuickAddHost projectId={project} location={href}>
+        <InspectorHost isOwner={tenant?.staffRole === 'owner'} canReadAudit={tenant?.staffRole === 'owner' || tenant?.staffRole === 'admin'} session={session}>{shell}</InspectorHost>
+      </QuickAddHost>
     </ThemeProvider>
   );
 };

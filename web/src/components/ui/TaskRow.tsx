@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { styled } from '@mui/material/styles';
 
 import { useThemeMode } from '../../theme-mode.js';
@@ -17,7 +17,35 @@ const RowRoot = styled('li')(({ theme }) => ({
   padding: '10px 0 9px',
   borderBottom: `1px solid ${tk(theme).divider}`,
   '&[data-density="compact"]': { minHeight: 32, padding: '6px 0 5px' },
+  '&[data-opens]': { cursor: 'pointer' },
+  '&[data-selected]': {
+    backgroundColor: tk(theme).bg.rowSelected,
+    boxShadow: `-12px 0 0 ${tk(theme).bg.rowSelected}, 12px 0 0 ${tk(theme).bg.rowSelected}`,
+  },
 }));
+
+const TitleButton = styled('button')({
+  display: 'block',
+  width: '100%',
+  padding: 0,
+  border: 'none',
+  background: 'none',
+  font: 'inherit',
+  color: 'inherit',
+  textAlign: 'left',
+  cursor: 'pointer',
+  '&:focus-visible': { outline: 'none', textDecoration: 'underline' },
+});
+
+const INTERACTIVE = 'button, a, input, textarea, select, label, [role="checkbox"], [role="button"], [role="menuitem"]';
+
+/** React bubbles portal events (menus, dialogs, their backdrops) through the row, so only a click on the row's own DOM opens it. */
+export const opensFrom = (event: MouseEvent<HTMLElement>) => {
+  const target = event.target;
+  if (!(target instanceof Element) || !event.currentTarget.contains(target)) return false;
+  const hit = target.closest(INTERACTIVE);
+  return hit === null || hit === event.currentTarget || !event.currentTarget.contains(hit);
+};
 
 const Body = styled('div')({ flex: 1, minWidth: 0 });
 const CompactBody = styled(Body)({
@@ -94,6 +122,8 @@ interface TaskRowProps {
   aside?: ReactNode;
   actions?: ReactNode;
   onToggle?: (completed: boolean) => void;
+  onOpen?: ((invoker: HTMLElement) => void) | undefined;
+  selected?: boolean;
 }
 
 export const TaskRow = ({
@@ -106,13 +136,24 @@ export const TaskRow = ({
   aside,
   actions,
   onToggle,
+  onOpen,
+  selected = false,
 }: TaskRowProps) => {
   const { density } = useThemeMode();
   const compact = density === 'compact';
   const Content = compact ? CompactBody : Body;
   const hasActions = actions !== undefined && actions !== null;
   return (
-    <RowRoot data-density={density}>
+    <RowRoot
+      data-density={density}
+      {...(selected ? { 'data-selected': '' } : {})}
+      {...(onOpen === undefined ? {} : {
+        'data-opens': '',
+        onClick: (event: MouseEvent<HTMLLIElement>) => {
+          if (opensFrom(event)) onOpen(event.currentTarget.querySelector<HTMLElement>('[data-row-open]') ?? event.currentTarget);
+        },
+      })}
+    >
       <TaskCheckbox
         title={title}
         priority={toPriority(priority)}
@@ -120,7 +161,13 @@ export const TaskRow = ({
         {...(onToggle === undefined ? {} : { onChange: onToggle })}
       />
       <Content>
-        <Title state={state}>{title}</Title>
+        <Title state={state}>
+          {onOpen === undefined ? title : (
+            <TitleButton type="button" data-row-open="" aria-current={selected ? 'true' : undefined} onClick={(event) => onOpen(event.currentTarget)}>
+              {title}
+            </TitleButton>
+          )}
+        </Title>
         {!compact && description ? <Description>{description}</Description> : null}
         {compact && meta ? <CompactMeta>{meta}</CompactMeta> : meta}
       </Content>

@@ -211,6 +211,7 @@ const CardRoot = styled('li')(({ theme }) => ({
   '&[data-dragging]': { transform: 'rotate(2deg)', boxShadow: tk(theme).shadow.s3, cursor: 'grabbing' },
   '&[data-dragging][data-blocked]': { boxShadow: `inset 3px 0 ${tk(theme).due.overdue}, ${tk(theme).shadow.s3}` },
   '&[aria-busy="true"]': { opacity: 0.72 },
+  '&[data-selected]': { backgroundColor: tk(theme).bg.rowSelected, boxShadow: `0 0 0 1px ${tk(theme).accent}, ${tk(theme).shadow.s1}` },
   '@media (prefers-reduced-motion: reduce)': { transition: 'none', '&[data-dragging]': { transform: 'none' } },
 }));
 
@@ -275,15 +276,17 @@ interface BoardCardProps extends Omit<ComponentPropsWithRef<'li'>, 'title' | 'on
   actions?: ReactNode;
   dragging?: boolean;
   draggable?: boolean;
+  selected?: boolean;
   onToggle?: (completed: boolean) => void;
 }
 
-export const BoardCard = ({ title, priority = 4, state = 'open', blocked = false, meta, taskRef, footer, actions, dragging = false, draggable = false, onToggle, ...root }: BoardCardProps) => (
+export const BoardCard = ({ title, priority = 4, state = 'open', blocked = false, meta, taskRef, footer, actions, dragging = false, draggable = false, selected = false, onToggle, ...root }: BoardCardProps) => (
   <CardRoot
     {...root}
     data-blocked={blocked ? '' : undefined}
     data-dragging={dragging ? '' : undefined}
     data-draggable={draggable ? '' : undefined}
+    data-selected={selected ? '' : undefined}
   >
     <Top>
       <TaskCheckbox

@@ -11,6 +11,7 @@ import type {
 
 import type {
   CommentCreateInput,
+  CommentEditInput,
   DomainAddInput,
   DomainCheckInput,
   DomainRemoveInput,
@@ -21,13 +22,15 @@ import type {
   QuickAddInput,
   TaskCreateInput,
   TaskRelationCreateInput,
+  TaskUpdateInput,
   EpicCloseInput,
   EpicCreateInput,
   EpicUpdateInput,
 } from '@taskoid/contract';
-import { err } from '@taskoid/domain';
+import { err, ok } from '@taskoid/domain';
 import type { BoardId, CardMove, NewCard, NewTodo } from '@taskoid/domain';
-import { PAGE_LIMIT_MAX } from '@taskoid/contract';
+import { encodeAuditCursor, PAGE_LIMIT_MAX, type auditEventWireSchema } from '@taskoid/contract';
+import type { z } from 'zod';
 
 import type {
   AuthClientPort,
@@ -135,6 +138,13 @@ export const tasksScopes = {
   relationList: (id: string) => ['tasks', 'relations', id] as const,
   epic: (epicId: string) => ['tasks', 'list', 'epic', epicId] as const,
   board: (projectId: string | undefined) => ['tasks', 'list', 'board', projectId ?? null] as const,
+  detail: (idOrRef: string) => ['tasks', 'detail', idOrRef] as const,
+};
+
+export const auditScopes = {
+  all: () => ['audit'] as const,
+  taskFeed: () => ['audit', 'tasks'] as const,
+  task: (taskId: string) => ['audit', 'task', taskId] as const,
 };
 
 export const statusesScopes = {
@@ -342,12 +352,86 @@ export const epicTasksQuery = (api: ApiClient, epicId: string) =>
     call: ({ signal }) => collectPages((cursor) => api.listTasks({ epicId, cursor, limit: PAGE_LIMIT_MAX }, signal)),
   });
 
+const versionTag = (version: number) => `"${version}"`;
+
 const taskCommentsKey = (taskId: string) => [...tasksScopes.all(), 'comments', taskId] as const;
 export const taskCommentsQuery = (api: ApiClient, taskId: string, cursor?: string) =>
   defineQuery({ queryKey: [...taskCommentsKey(taskId), cursor ?? null], call: ({ signal }) => api.listComments(taskId, { cursor }, signal) });
 
 export const addCommentMutation = (api: ApiClient) =>
-  defineMutation({ mutationKey: [...tasksScopes.all(), 'comments', 'create'], call: ({ taskId, input }: { taskId: string; input: CommentCreateInput }) => api.addComment(taskId, input) });
+  defineMutation({ mutationKey: [...tasksScopes.all(), 'comments', 'create'], call: ({ taskId, input, idempotencyKey }: { taskId: string; input: CommentCreateInput; idempotencyKey?: string }) => api.addComment(taskId, input, false, undefined, idempotencyKey) });
+
+export const editCommentMutation = (api: ApiClient) =>
+  defineMutation({ mutationKey: [...tasksScopes.all(), 'comments', 'edit'], call: ({ id, version, input }: { id: string; version: number; input: CommentEditInput }) => api.editComment(id, input, versionTag(version)) });
+
+export const deleteCommentMutation = (api: ApiClient) =>
+  defineMutation({ mutationKey: [...tasksScopes.all(), 'comments', 'delete'], call: ({ id, version }: { id: string; version: number }) => api.deleteComment(id, versionTag(version)) });
+
+export const taskQuery = (api: ApiClient, idOrRef: string) =>
+  defineQuery({ queryKey: tasksScopes.detail(idOrRef), call: ({ signal }) => api.getTask(idOrRef, signal) });
+
+type AuditWireEvent = z.infer<typeof auditEventWireSchema>;
+
+interface TaskAuditFeed {
+  events: AuditWireEvent[];
+  lastSeq: string | null;
+  hasMore: boolean;
+  olderDropped: boolean;
+}
+
+export interface TaskAuditHistory {
+  items: AuditWireEvent[];
+  hasMore: boolean;
+  olderDropped: boolean;
+}
+
+const AUDIT_PAGES_PER_READ = 10;
+const AUDIT_TASK_EVENTS_HELD = 5000;
+
+/**
+ * The audit API has no entity filter (a server follow-up in PRD §16.3), so task history comes
+ * from one shared feed of task events per session: each read scans at most a page budget of the log
+ * and every later read continues after the last `seq` it holds, keeping only the newest task events.
+ */
+const taskAuditFeedQuery = (api: ApiClient) =>
+  defineQuery({
+    queryKey: auditScopes.taskFeed(),
+    gcTime: Number.POSITIVE_INFINITY,
+    call: async ({ client, queryKey, signal }) => {
+      const held = client.getQueryData<TaskAuditFeed>(queryKey) ?? { events: [], lastSeq: null, hasMore: false, olderDropped: false };
+      const after = held.lastSeq === null ? undefined : encodeAuditCursor(held.lastSeq);
+      const pages = await collectPages((cursor) => api.listAudit({ cursor: cursor ?? after, limit: PAGE_LIMIT_MAX }, signal), AUDIT_PAGES_PER_READ);
+      if (!pages.ok) return pages;
+      const fresh = pages.value.items;
+      const events = [...held.events, ...fresh.filter((event) => event.entityType === 'task')];
+      const dropped = Math.max(0, events.length - AUDIT_TASK_EVENTS_HELD);
+      return ok({
+        events: events.slice(dropped),
+        lastSeq: fresh.at(-1)?.seq ?? held.lastSeq,
+        hasMore: pages.value.nextCursor !== null,
+        olderDropped: held.olderDropped || dropped > 0,
+      });
+    },
+  });
+
+/** A task's history is a view of the shared feed, dropped as soon as nothing shows it, so the feed's cap bounds every event held. */
+export const taskAuditQuery = (api: ApiClient, taskId: string) =>
+  defineQuery({
+    queryKey: auditScopes.task(taskId),
+    gcTime: 0,
+    call: async ({ client }) => {
+      const feed = await client.fetchQuery(taskAuditFeedQuery(api));
+      return ok<TaskAuditHistory>({ items: feed.events.filter((event) => event.entityId === taskId), hasMore: feed.hasMore, olderDropped: feed.olderDropped });
+    },
+  });
+
+export const auditInvalidates = () => ({ queryKey: auditScopes.all() });
+
+export const updateTaskMutation = (api: ApiClient) =>
+  defineMutation({
+    mutationKey: [...tasksScopes.all(), 'update'],
+    call: ({ id, version, input }: { id: string; version: number; input: TaskUpdateInput }) => api.updateTask(id, input, versionTag(version)),
+  });
 
 export const taskCommentsInvalidates = (taskId: string) => ({ queryKey: taskCommentsKey(taskId) });
 
@@ -374,13 +458,13 @@ export const setTaskEpicMutation = (api: ApiClient) =>
 export const completeTaskMutation = (api: ApiClient) =>
   defineMutation({
     mutationKey: [...tasksScopes.all(), 'complete'],
-    call: ({ taskId }: { taskId: string }) => api.completeTask(taskId, {}),
+    call: ({ taskId, version }: { taskId: string; version?: number }) => api.completeTask(taskId, {}, version === undefined ? undefined : versionTag(version)),
   });
 
 export const reopenTaskMutation = (api: ApiClient) =>
   defineMutation({
     mutationKey: [...tasksScopes.all(), 'reopen'],
-    call: ({ taskId }: { taskId: string }) => api.reopenTask(taskId, {}),
+    call: ({ taskId, version }: { taskId: string; version?: number }) => api.reopenTask(taskId, {}, version === undefined ? undefined : versionTag(version)),
   });
 
 /** A task write can move an epic's progress and a project's open count, so it refreshes task lists, every epic read and the project counts. */
@@ -397,8 +481,6 @@ export const epicQuery = (api: ApiClient, idOrRef: string) =>
     queryKey: epicsScopes.detail(idOrRef),
     call: ({ signal }) => api.getEpic(idOrRef, signal),
   });
-
-const versionTag = (version: number) => `"${version}"`;
 
 export const createEpicMutation = (api: ApiClient) =>
   defineMutation({

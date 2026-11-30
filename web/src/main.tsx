@@ -35,8 +35,8 @@ import { SettingsRoute } from './routes/settings.js';
 import { TeamBoardRoute } from './routes/team-board.js';
 import { TodayRoute } from './routes/today.js';
 import { TodosRoute } from './routes/todos.js';
-import { CommentsRoute } from './routes/comments.js';
 import { TasksRoute, tasksSearchSchema } from './routes/tasks.js';
+import { commentsPageRedirect, inspectorSearchSchema } from './features/inspector/search.js';
 import { UpcomingRoute } from './routes/upcoming.js';
 import { ThemeModeProvider } from './theme-mode.js';
 
@@ -90,6 +90,7 @@ const appLayoutRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/app',
   component: AppLayout,
+  validateSearch: inspectorSearchSchema,
 });
 const appIndexRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
@@ -137,7 +138,9 @@ const tasksRoute = createRoute({
 const commentsRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
   path: 'tasks/$taskRef/comments',
-  component: CommentsRoute,
+  beforeLoad: ({ params }) => {
+    throw redirect({ to: '/app/tasks', search: commentsPageRedirect(params.taskRef), replace: true });
+  },
 });
 
 const inboxRoute = createRoute({

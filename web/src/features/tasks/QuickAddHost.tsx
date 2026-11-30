@@ -30,10 +30,14 @@ export const QuickAddHost = ({ projectId, location, children }: QuickAddHostProp
   const [kept, setKept] = useState<QuickAddPage | null>(null);
   const inlines = useRef<(() => void)[]>([]);
   const currentLocation = useRef(location);
+  const openRef = useRef(openedAt);
 
   useEffect(() => {
     currentLocation.current = location;
   }, [location]);
+  useEffect(() => {
+    openRef.current = openedAt;
+  }, [openedAt]);
 
   const request = useCallback((kind: QuickAddSurfaceKind = 'nearest') => {
     const inline = inlines.current.at(-1);
@@ -72,8 +76,16 @@ export const QuickAddHost = ({ projectId, location, children }: QuickAddHostProp
   }, [onOpenedPage, live]);
   const page = onOpenedPage ? live : kept ?? live;
   const open = openedAt !== null;
-  const close = () => setOpenedAt(null);
-  const editor = open ? <QuickAddEditor flat defaults={page.defaults} defaultDue={page.defaultDue} notice={page.notice} onClose={close} /> : null;
+  const close = () => {
+    openRef.current = null;
+    setOpenedAt(null);
+  };
+  const reopenHere = (opening: typeof openedAt) => {
+    if (opening === null || openRef.current !== opening) return;
+    setKept(null);
+    setOpenedAt({ location: currentLocation.current });
+  };
+  const editor = open ? <QuickAddEditor flat defaults={page.defaults} defaultDue={page.defaultDue} notice={page.notice} onClose={close} onCreated={() => reopenHere(openedAt)} /> : null;
 
   return (
     <QuickAddContext value={host}>

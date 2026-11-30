@@ -28,6 +28,27 @@ const durationText = (minutes: number) => {
   return hours === 0 ? `${rest} min` : rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
 };
 
+const englishField: Record<string, string> = {
+  title: 'title', description: 'description', statusId: 'status', priority: 'priority', due: 'due date', deadline: 'deadline',
+  labelIds: 'labels', epicId: 'epic', assigneeActorId: 'assignee', estimate: 'estimate', projectId: 'project', sectionId: 'section',
+  parentId: 'parent', blocked: 'blocked', blockedReason: 'blocked reason', rank: 'position',
+};
+const polishField: Record<string, string> = {
+  title: 'tytuł', description: 'opis', statusId: 'status', priority: 'priorytet', due: 'termin', deadline: 'termin ostateczny',
+  labelIds: 'etykiety', epicId: 'epik', assigneeActorId: 'osoba', estimate: 'estymacja', projectId: 'projekt', sectionId: 'sekcja',
+  parentId: 'zadanie nadrzędne', blocked: 'blokada', blockedReason: 'powód blokady', rank: 'pozycja',
+};
+const fieldList = (fields: readonly string[], names: Record<string, string>) => fields.map((field) => names[field] ?? field).join(', ');
+
+const englishAction: Record<string, string> = {
+  'task.create': 'Task created', 'task.completed': 'Task completed', 'task.delete': 'Moved to the trash',
+  'task.restore': 'Restored from the trash', 'task.revert': 'Change reverted',
+};
+const polishAction: Record<string, string> = {
+  'task.create': 'Utworzono zadanie', 'task.completed': 'Ukończono zadanie', 'task.delete': 'Przeniesiono do kosza',
+  'task.restore': 'Przywrócono z kosza', 'task.revert': 'Cofnięto zmianę',
+};
+
 const en = {
   refreshFailure: (detail: string) => `couldn't refresh — ${detail}`,
   cliWorkspace: (slug: string) => `open via the CLI (--tenant ${slug})`,
@@ -98,6 +119,14 @@ const en = {
   cardDropCancelled: (title: string) => `Move of ${title} cancelled.`,
   cardMovedTo: (title: string, column: string) => `Moved “${title}” to ${column}`,
   cardMovedOverWip: (title: string, column: string) => `Moved “${title}” to ${column} — over the WIP limit`,
+  inspectorTitle: (ref: string) => `Task ${ref}`,
+  auditSummary: (action: string, fields: readonly string[]) =>
+    englishAction[action] ?? (fields.length === 0 ? action : `Changed ${fieldList(fields, englishField)}`),
+  auditChange: (field: string) => englishField[field] ?? field,
+  workLogged: (minutes: number) => `Logged ${durationText(minutes)}`,
+  subtaskCount: (done: number, total: number) => `${done}/${total}`,
+  estimateValue: (estimate: number) => `${estimate} pt`,
+  commentFrom: (name: string) => `Comment from ${name}`,
 };
 
 const pl: typeof en = {
@@ -171,6 +200,14 @@ const pl: typeof en = {
   cardDropCancelled: (title) => `Anulowano przenoszenie „${title}”.`,
   cardMovedTo: (title, column) => `Przeniesiono „${title}” do kolumny ${column}`,
   cardMovedOverWip: (title, column) => `Przeniesiono „${title}” do kolumny ${column} — limit prac w toku przekroczony`,
+  inspectorTitle: (ref) => `Zadanie ${ref}`,
+  auditSummary: (action, fields) =>
+    polishAction[action] ?? (fields.length === 0 ? action : `Zmieniono: ${fieldList(fields, polishField)}`),
+  auditChange: (field) => polishField[field] ?? field,
+  workLogged: (minutes) => `Zarejestrowano ${durationText(minutes)}`,
+  subtaskCount: (done, total) => `${done}/${total}`,
+  estimateValue: (estimate) => `${estimate} pkt`,
+  commentFrom: (name) => `Komentarz: ${name}`,
 };
 
 const phrases = { en, pl };

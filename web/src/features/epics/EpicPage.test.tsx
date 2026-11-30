@@ -350,6 +350,96 @@ describe('EpicPage', () => {
     await waitFor(() => expect(screen.getByRole('radio', { name: 'Rose' })).toBeChecked());
   });
 
+  it('keeps a draft started on an optimistic value on that value\'s version after the failed write clears it (#24)', async () => {
+    const patches: unknown[] = [];
+    let version = 1;
+    let name = 'Alpha';
+    let releaseFirst: () => void = () => undefined;
+    const firstHeld = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    server.use(
+      http.get('/api/v1/epics/:id', () => ok(epicWire(1, { name, version }))),
+      http.get('/api/v1/tasks', () => ok({ items: [], nextCursor: null })),
+      http.patch('/api/v1/epics/:id', async ({ request }) => {
+        patches.push([request.headers.get('If-Match'), await request.json()]);
+        if (patches.length === 1) await firstHeld;
+        return problem('precondition_failed');
+      }),
+    );
+    const { queryClient } = await renderEpic();
+
+    const nameInput = await screen.findByLabelText('Epic name');
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, 'Bravo{Enter}');
+    await waitFor(() => expect(patches).toHaveLength(1));
+    name = 'Charlie';
+    version = 2;
+    await act(() => queryClient.invalidateQueries({ queryKey: actions.epic('E-1').queryKey }));
+    expect(nameInput).toHaveValue('Bravo');
+    await userEvent.type(nameInput, ' two');
+    releaseFirst();
+    await waitFor(() => expect(queryClient.getQueryData(actions.epic('E-1').queryKey)).toMatchObject({ name: 'Charlie' }));
+    expect(nameInput).toHaveValue('Bravo two');
+    await userEvent.type(nameInput, '{Enter}');
+
+    await waitFor(() => expect(patches).toEqual([['"1"', { name: 'Bravo' }], ['"1"', { name: 'Bravo two' }]]));
+    await waitFor(() => expect(screen.getByLabelText('Epic name')).toHaveValue('Charlie'));
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+  });
+
+  it('writes a confirmed rename into the epic detail cache, and never over a newer version read meanwhile (#24)', async () => {
+    let reads = 0;
+    let readVersion = 1;
+    let releasePatch: () => void = () => undefined;
+    const patchHeld = new Promise<void>((resolve) => {
+      releasePatch = resolve;
+    });
+    server.use(
+      http.get('/api/v1/epics/:id', () => {
+        reads += 1;
+        return reads <= 2 ? ok(epicWire(1, { name: readVersion === 1 ? 'Old' : 'Outside', version: readVersion })) : problem('conflict');
+      }),
+      http.get('/api/v1/tasks', () => ok({ items: [], nextCursor: null })),
+      http.patch('/api/v1/epics/:id', async () => {
+        await patchHeld;
+        return ok({ epic: epicWire(1, { name: 'New', version: 2 }), tasks: [] });
+      }),
+    );
+    const { queryClient } = await renderEpic();
+    const cached = () => queryClient.getQueryData(actions.epic('E-1').queryKey);
+
+    const nameInput = await screen.findByLabelText('Epic name');
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, 'New{Enter}');
+    readVersion = 3;
+    await act(() => queryClient.invalidateQueries({ queryKey: actions.epic('E-1').queryKey }));
+    expect(cached()).toMatchObject({ name: 'Outside', version: 3 });
+    releasePatch();
+    await waitFor(() => expect(reads).toBeGreaterThan(2));
+    expect(cached()).toMatchObject({ name: 'Outside', version: 3 });
+  });
+
+  it('keeps the confirmed rename in the epic detail cache when the refetch after it fails (#24)', async () => {
+    let reads = 0;
+    server.use(
+      http.get('/api/v1/epics/:id', () => {
+        reads += 1;
+        return reads === 1 ? ok(epicWire(1, { name: 'Old', version: 1 })) : problem('conflict');
+      }),
+      http.get('/api/v1/tasks', () => ok({ items: [], nextCursor: null })),
+      http.patch('/api/v1/epics/:id', () => ok({ epic: epicWire(1, { name: 'New', version: 2 }), tasks: [] })),
+    );
+    const { queryClient } = await renderEpic();
+
+    const nameInput = await screen.findByLabelText('Epic name');
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, 'New{Enter}');
+    await waitFor(() => expect(reads).toBeGreaterThan(1));
+    expect(queryClient.getQueryData(actions.epic('E-1').queryKey)).toMatchObject({ name: 'New', version: 2 });
+    expect(screen.getByLabelText('Epic name')).toHaveValue('New');
+  });
+
   it('keeps a field failure on screen when an unrelated save is queued after the failure arrived', async () => {
     const patches: unknown[] = [];
     let version = 1;

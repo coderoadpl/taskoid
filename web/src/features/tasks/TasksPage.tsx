@@ -10,6 +10,7 @@ import { PageColumn } from '../../components/layout/PageColumn.js';
 import { EmptyState } from '../../components/ui/EmptyState.js';
 import { Section, SectionHeader } from '../../components/ui/SectionHeader.js';
 import { TaskList } from '../../components/ui/TaskRow.js';
+import { useInspectorList } from '../../components/ui/task-inspector-context.js';
 import { LoadingLine } from '../../components/ui/LoadingLine.js';
 import { isOpenEpic } from '../../lib/epic.js';
 import { QuickAdd } from './QuickAdd.js';
@@ -73,14 +74,17 @@ const TaskListPage = ({
   const nextCursor = tasks.data?.nextCursor;
   const filterEpic = epicId === undefined ? undefined : rows.epicById.get(epicId);
   const closedFilter = filterEpic !== undefined && !isOpenEpic(filterEpic.state);
-  const addBlocked = epicId !== undefined && (filterEpic === undefined || closedFilter);
-  useQuickAddPage({ projectId, epicId: closedFilter ? undefined : epicId }, undefined, closedFilter ? 'closedEpicQuickAddNotice' : undefined);
+  const openFilter = filterEpic !== undefined && isOpenEpic(filterEpic.state);
+  const addBlocked = epicId !== undefined && !openFilter;
+  useQuickAddPage({ projectId, epicId: openFilter ? epicId : undefined }, undefined, closedFilter ? 'closedEpicQuickAddNotice' : undefined);
 
   const items = tasks.data?.items ?? [];
   const title = filterEpic?.name ?? heading ?? name ?? t('tasks');
+  const sections = SECTIONS.map((category) => ({ category, tasks: items.filter((task) => task.statusCategory === category) }))
+    .filter((section) => section.tasks.length > 0);
+  useInspectorList(sections.flatMap((section) => section.tasks.map((task) => task.ref)));
   const content = (
-    SECTIONS.map((category) => ({ category, tasks: items.filter((task) => task.statusCategory === category) }))
-      .filter((section) => section.tasks.length > 0)
+    sections
       .map((section) => (
         <Section key={section.category}>
           <SectionHeader title={t(section.category)} count={section.tasks.length} />

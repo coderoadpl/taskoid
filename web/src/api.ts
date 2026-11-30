@@ -54,7 +54,13 @@ import {
   quickAddCreateMutation,
   taskCommentsQuery,
   addCommentMutation,
+  auditInvalidates,
+  deleteCommentMutation,
+  editCommentMutation,
+  taskAuditQuery,
   taskCommentsInvalidates,
+  taskQuery,
+  updateTaskMutation,
   taskRelationsQuery,
   addTaskRelationMutation,
   deleteTaskRelationMutation,
@@ -125,7 +131,13 @@ export const actions = {
   quickAddCreate: quickAddCreateMutation(apiClient),
   comments: (taskId: string, cursor?: string) => taskCommentsQuery(apiClient, taskId, cursor),
   addComment: addCommentMutation(apiClient),
+  editComment: editCommentMutation(apiClient),
+  deleteComment: deleteCommentMutation(apiClient),
   taskCommentsInvalidates,
+  task: (idOrRef: string) => taskQuery(apiClient, idOrRef),
+  taskAudit: (taskId: string) => taskAuditQuery(apiClient, taskId),
+  auditInvalidates,
+  updateTask: updateTaskMutation(apiClient),
   taskRelations: (id: string) => taskRelationsQuery(apiClient, id),
   addTaskRelation: addTaskRelationMutation(apiClient),
   deleteTaskRelation: deleteTaskRelationMutation(apiClient),
@@ -219,6 +231,12 @@ export const teamBoardGateway = {
 export const epicsGateway = {
   restoreEpic: (input: { id: string }) =>
     apiClient.restoreEpic(input.id).then((result) => (result.ok ? { ok: true as const } : { ok: false as const, error: new ApiError(result.error) })),
+};
+
+export const inspectorGateway = {
+  addComment: (input: { taskId: string; body: string; idempotencyKey: string }) =>
+    apiClient.addComment(input.taskId, { body: input.body }, false, undefined, input.idempotencyKey)
+      .then((result) => (result.ok ? { ok: true as const } : { ok: false as const, error: new ApiError(result.error) })),
 };
 
 export const taskBoardGateway = {

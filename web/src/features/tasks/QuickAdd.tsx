@@ -66,11 +66,12 @@ interface QuickAddEditorProps {
   notice?: Message | undefined;
   flat?: boolean;
   onClose: () => void;
+  onCreated?: () => void;
 }
 
 const ENTER_SUBMITS = (event: KeyboardEvent) => event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing;
 
-export const QuickAddEditor = ({ defaults = {}, defaultDue, notice, flat = false, onClose }: QuickAddEditorProps) => {
+export const QuickAddEditor = ({ defaults = {}, defaultDue, notice, flat = false, onClose, onCreated }: QuickAddEditorProps) => {
   const { t, locale } = useI18n();
   const queryClient = useQueryClient();
   const fieldRef = useRef<HTMLTextAreaElement>(null);
@@ -92,6 +93,7 @@ export const QuickAddEditor = ({ defaults = {}, defaultDue, notice, flat = false
     ...actions.quickAddCreate,
     onSuccess: () => {
       for (const filter of actions.taskWriteInvalidates()) void queryClient.invalidateQueries(filter);
+      onCreated?.();
       if (liveText.current !== submitted.current) return;
       liveText.current = '';
       setText('');
