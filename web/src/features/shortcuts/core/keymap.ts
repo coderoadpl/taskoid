@@ -12,6 +12,7 @@ export interface KeyPress {
   readonly composing: boolean;
   readonly typing: boolean;
   readonly at: number;
+  readonly mac: boolean;
 }
 
 export interface PendingSequence {
@@ -24,14 +25,16 @@ export type KeyResolution =
   | { readonly kind: 'pending'; readonly pending: PendingSequence }
   | { readonly kind: 'ignored' };
 
-const NAMED_KEYS: ReadonlySet<string> = new Set(['Enter', 'Backspace', 'Delete']);
+const NAMED_KEYS: ReadonlySet<string> = new Set(['Enter', 'Backspace', 'Delete', 'F6']);
+
+const FIELD_KEYS: ReadonlySet<string> = new Set(['F6']);
 
 const isLetter = (key: string) => key.length === 1 && key.toLowerCase() !== key.toUpperCase();
 
-/** The chord a press spells in the table's notation, or null when it carries a modifier no binding declares. */
 export const chordOf = (press: KeyPress): string | null => {
-  if (press.composing || press.alt || (press.meta && press.ctrl)) return null;
-  const mod = press.meta || press.ctrl;
+  const mod = press.mac ? press.meta : press.ctrl;
+  const other = press.mac ? press.ctrl : press.meta;
+  if (press.composing || press.alt || other) return null;
   if (isLetter(press.key)) {
     if (press.shift) return null;
     const letter = press.key.toLowerCase();
@@ -60,11 +63,16 @@ export const resolveKey = (
   bindings: readonly ShortcutBinding[] = availableShortcuts(),
 ): KeyResolution => {
   const chord = chordOf(press);
-  if (chord === null || (press.typing && !chord.startsWith(`${MOD_KEY}+`))) return { kind: 'ignored' };
+  const modChord = chord?.startsWith(`${MOD_KEY}+`) === true;
+  if (chord === null || (press.typing && !modChord && !FIELD_KEYS.has(chord))) return { kind: 'ignored' };
   const live = pending !== null && press.at - pending.at <= SEQUENCE_TIMEOUT_MS ? pending.keys : [];
-  const sequence = [...live, chord];
-  const { exact, longer } = lookup(sequence, bindings.filter((binding) => inScope(binding, scopes)));
-  if (exact !== undefined) return press.repeat && exact.repeats !== true ? { kind: 'ignored' } : { kind: 'matched', id: exact.id };
-  if (longer && !press.repeat) return { kind: 'pending', pending: { keys: sequence, at: press.at } };
-  return { kind: 'ignored' };
+  const scoped = bindings.filter((binding) => inScope(binding, scopes));
+  const resolve = (sequence: readonly string[]): KeyResolution => {
+    const { exact, longer } = lookup(sequence, scoped);
+    if (exact !== undefined) return press.repeat && exact.repeats !== true ? { kind: 'ignored' } : { kind: 'matched', id: exact.id };
+    if (longer && !press.repeat) return { kind: 'pending', pending: { keys: sequence, at: press.at } };
+    return { kind: 'ignored' };
+  };
+  const resolved = resolve([...live, chord]);
+  return resolved.kind === 'ignored' && live.length > 0 && modChord ? resolve([chord]) : resolved;
 };

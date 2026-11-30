@@ -5,7 +5,7 @@ import type { ShortcutScope } from '@taskoid/domain';
 import { createShortcutsCore, fuzzyMatch, rankByFuzzy, resolveKey, SEQUENCE_TIMEOUT_MS, type KeyPress } from './index.js';
 
 const press = (key: string, at = 0, extra: Partial<KeyPress> = {}): KeyPress => ({
-  key, meta: false, ctrl: false, alt: false, shift: false, repeat: false, composing: false, typing: false, at, ...extra,
+  key, meta: false, ctrl: false, alt: false, shift: false, repeat: false, composing: false, typing: false, at, mac: false, ...extra,
 });
 
 const LIST: readonly ShortcutScope[] = ['global', 'list'];
@@ -42,18 +42,30 @@ describe('keyboard layer: sequences', () => {
     expect(typeKeys(['x', 'Enter', 'e'], ['global', 'inspector'])).toEqual([null, null, 'complete']);
   });
 
-  it('opens the palette with Cmd+K or Ctrl+K but not with both, Alt or Shift', () => {
-    expect(typeKeys([press('k', 0, { meta: true }), press('K', 1, { ctrl: true })])).toEqual(['palette', 'palette']);
+  it('opens the palette with Cmd+K on a Mac and Ctrl+K elsewhere, but not with the other modifier, both, Alt or Shift', () => {
+    expect(typeKeys([press('k', 0, { meta: true, mac: true }), press('K', 1, { ctrl: true })])).toEqual(['palette', 'palette']);
     expect(typeKeys([
-      press('k', 0, { meta: true, ctrl: true }),
-      press('k', 1, { meta: true, alt: true }),
-      press('K', 2, { meta: true, shift: true }),
-    ])).toEqual([null, null, null]);
+      press('k', 0, { ctrl: true, mac: true }),
+      press('k', 1, { meta: true }),
+      press('k', 2, { meta: true, ctrl: true, mac: true }),
+      press('k', 3, { ctrl: true, alt: true }),
+      press('K', 4, { ctrl: true, shift: true }),
+    ])).toEqual([null, null, null, null, null]);
+  });
+
+  it('opens the palette while a g sequence is pending', () => {
+    expect(typeKeys(['g', press('k', 100, { ctrl: true })])).toEqual([null, 'palette']);
+    expect(typeKeys(['g', press('k', 100, { meta: true, mac: true }), 'i'])).toEqual([null, 'palette', null]);
+  });
+
+  it('cycles focus with F6 even from a field, but not with a modifier', () => {
+    expect(typeKeys([press('F6', 0), press('F6', 1, { typing: true }), press('F6', 2, { shift: true }), press('F6', 3, { ctrl: true })]))
+      .toEqual(['cycleFocus', 'cycleFocus', null, null]);
   });
 
   it('never fires a letter with an undeclared modifier', () => {
     expect(typeKeys([
-      press('e', 0, { meta: true }),
+      press('e', 0, { ctrl: true }),
       press('E', 1, { shift: true }),
       press('e', 2, { alt: true }),
       press('Enter', 3, { shift: true }),

@@ -7,6 +7,7 @@ import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useShortcutHandlers } from '../../components/ui/shortcut-context.js';
 import { TaskInspectorContext, type TaskInspectorValue } from '../../components/ui/task-inspector-context.js';
 import { useI18n } from '../../i18n/locale.js';
+import { isComposing, isTyping } from '../../lib/keys.js';
 import { tk } from '../../theme/taskoid-theme.js';
 import { DOCKED_MIN_WIDTH, inspectorSelectors, neighbours, OVERLAY_MIN_WIDTH, send, subscribe, type InspectorMode } from './index.web.js';
 import { inspectorSearchSchema } from './search.js';
@@ -24,12 +25,6 @@ const DockedDrawer = styled(Drawer)(({ theme }) => ({
 const OverlayDrawer = styled(Drawer)({
   '& .MuiDrawer-paper': { width: PANEL_WIDTH, maxWidth: '100vw', boxSizing: 'border-box', border: 'none', borderRadius: 0 },
 });
-
-const isTyping = (target: EventTarget | null) =>
-  target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
-
-const IME_PROCESSING = 229;
-const isComposing = (event: KeyboardEvent) => event.isComposing || event.keyCode === IME_PROCESSING;
 
 const otherLayerOpen = () => document.querySelector(`[role="dialog"]:not(.${INSPECTOR_CLASS}), [role="menu"]`) !== null;
 

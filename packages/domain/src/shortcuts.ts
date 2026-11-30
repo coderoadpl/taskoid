@@ -23,6 +23,7 @@ export const SHORTCUT_IDS = [
   'move',
   'delete',
   'cheatSheet',
+  'cycleFocus',
 ] as const;
 export type ShortcutId = (typeof SHORTCUT_IDS)[number];
 
@@ -66,18 +67,19 @@ export const SHORTCUTS: readonly ShortcutBinding[] = [
   { id: 'move', keys: [['m']], scopes: TASK, labelKey: 'shortcutMove', available: true },
   { id: 'delete', keys: [['Backspace'], ['Delete']], scopes: TASK, labelKey: 'shortcutDelete', available: true },
   { id: 'cheatSheet', keys: [['?']], scopes: ['global'], labelKey: 'shortcutCheatSheet', available: true },
+  { id: 'cycleFocus', keys: [['F6']], scopes: ['global'], labelKey: 'shortcutCycleFocus', available: true },
 ];
 
 export const availableShortcuts = (): readonly ShortcutBinding[] => SHORTCUTS.filter((binding) => binding.available);
 
 export const shortcutById = (id: ShortcutId): ShortcutBinding | undefined => SHORTCUTS.find((binding) => binding.id === id);
 
-/** Two bindings collide when they share a scope and one key sequence equals or begins the other. */
 export const shortcutCollisions = (bindings: readonly ShortcutBinding[] = SHORTCUTS): readonly string[] => {
   const collisions: string[] = [];
   bindings.forEach((left, leftIndex) => {
     bindings.slice(leftIndex + 1).forEach((right) => {
-      if (!left.scopes.some((scope) => right.scopes.includes(scope))) return;
+      const global = left.scopes.includes('global') || right.scopes.includes('global');
+      if (!global && !left.scopes.some((scope) => right.scopes.includes(scope))) return;
       for (const a of left.keys) {
         for (const b of right.keys) {
           const shorter = a.length <= b.length ? a : b;
