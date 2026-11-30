@@ -155,10 +155,11 @@ test('runs the task commands on the cursor task with their keys, including delet
   const commands = listed.palette.getByRole('group', { name: 'Commands', exact: true });
   for (const [label, kbd] of [
     ['Quick add a task', 'Q'], ['Complete or reopen', 'E'], ['Change status', 'S'], ['Set priority', 'P'], ['Set the due date', 'D'],
-    ['Edit labels', 'L'], ['Assign', 'A'], ['Move to a project', 'M'], ['Delete the task', '⌫'], ['Keyboard shortcuts', '?'],
+    ['Edit labels', 'L'], ['Assign', 'A'], ['Move to a project', 'M'], ['Delete the task', ''], ['Keyboard shortcuts', '?'],
   ] as const) {
     await expect(option(commands, label).locator('[data-kbd]')).toHaveText(kbd);
   }
+  await expect(option(commands, 'Delete the task').locator('[data-kbd]').getByRole('img', { name: 'Backspace' })).toBeVisible();
   for (const label of ['Set the epic', 'Sign out']) await expect(option(commands, label)).toBeVisible();
   await page.keyboard.press('Escape');
 
@@ -226,7 +227,8 @@ test('Tab cycles the scope with a labelled footer, the copy commands fill the cl
   const found = palette.getByRole('group', { name: 'Tasks', exact: true });
   await expect(scope).toHaveText('Everything');
   const footer = palette.getByRole('note', { name: 'Palette keys' });
-  await expect(footer).toHaveText('↑↓navigate↵openTabscopeEscclose');
+  await expect(footer).toHaveText('↑↓navigateopenTabscopeEscclose');
+  await expect(footer.getByRole('img', { name: 'Enter' })).toBeVisible();
   expect((await footer.boundingBox())?.height).toBe(40);
   await field.fill('Scoped');
   await expect(found).toBeVisible();
@@ -298,7 +300,8 @@ test('wraps the palette key hints at phone width so none is clipped by the paper
   await page.setViewportSize({ width: 360, height: 780 });
   const { palette } = await openPalette(page);
   const footer = palette.getByRole('note', { name: 'Palette keys' });
-  await expect(footer).toHaveText('↑↓navigate↵openTabscopeEscclose');
+  await expect(footer).toHaveText('↑↓navigateopenTabscopeEscclose');
+  await expect(footer.getByRole('img', { name: 'Enter' })).toBeVisible();
   const paper = await palette.boundingBox();
   const area = await footer.boundingBox();
   if (paper === null || area === null) throw new Error('Palette not laid out');
