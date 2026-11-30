@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { actions } from '../../api.js';
 import { useInspectorList, useTaskInspector } from '../../components/ui/task-inspector-context.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
@@ -213,6 +214,34 @@ describe('InspectorHost', () => {
     expect(within(dialog).getByDisplayValue('Saved title')).toBeInTheDocument();
     await userEvent.keyboard('{Escape}');
     expect(within(dialog).queryByRole('textbox', { name: 'Description' })).not.toBeInTheDocument();
+  });
+
+  it('keeps an unsaved title draft and the version it was started on when the width crosses a breakpoint', async () => {
+    const resize = liveWidth(1180);
+    const tasks = [wireTask(1, { version: 3 })];
+    serve([1], tasks);
+    const matches: (string | null)[] = [];
+    server.use(http.patch('*/api/v1/tasks/:id', ({ request }) => {
+      matches.push(request.headers.get('If-Match'));
+      return HttpResponse.json(toProblem({ code: 'precondition_failed', message: 'Task version has changed' }, { instance: '/api/test', requestId: 'r' }), { status: 412, headers: { 'content-type': 'application/problem+json' } });
+    }));
+    const { queryClient } = await renderHost('/app/tasks?task=INB-1');
+    const drawer = await screen.findByRole('dialog', { name: 'Task INB-1' });
+    const title = await within(drawer).findByDisplayValue('Task 1');
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Half a title');
+    tasks[0] = wireTask(1, { version: 4, title: 'Renamed elsewhere' });
+    await act(() => queryClient.refetchQueries(actions.task('INB-1')));
+
+    await resize(820);
+    const dialog = await screen.findByRole('dialog', { name: 'Task INB-1' });
+    expect(dialog).toHaveClass('MuiDialog-paperFullScreen');
+    const moved = within(dialog).getByRole('textbox', { name: 'Task title' });
+    expect(moved).toHaveFocus();
+    expect(moved).toHaveValue('Half a title');
+
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(matches).toEqual(['"3"']));
   });
 
   it('closes the overlay drawer on Escape from inside the panel', async () => {

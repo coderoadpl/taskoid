@@ -86,6 +86,7 @@ const TitleField = ({ value, onEdit, onDiscard, onCommit }: { value: string; onE
       rows={1}
       value={draft ?? value}
       onFocus={() => {
+        if (draft !== null) return;
         onEdit();
         setDraft(value);
       }}
