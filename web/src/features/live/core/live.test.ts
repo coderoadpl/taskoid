@@ -51,7 +51,7 @@ const harness = (polls: LivePoll[] = []) => {
       timers.push(timer);
       return () => { timer.live = false; };
     },
-    isOwn: (actorId) => actorId === 'act_01h0000000000000000000000m',
+    isOwn: (change) => change.actorId === 'act_01h0000000000000000000000m',
   });
   const advance = async (ms: number) => {
     const until = clock + ms;
@@ -90,12 +90,13 @@ describe('live island core', () => {
     const live = harness();
     live.core.send({ type: 'startRequested' });
     live.last().emit({ event: 'ready', data: { seq: '1' } });
+    await live.advance(INVALIDATE_BATCH_MS);
     live.last().emit({ event: 'change', data: change(2) });
     live.last().emit({ event: 'change', data: change(3, { entityType: 'label', entityId: 'lbl_3' }) });
     live.last().emit({ event: 'change', data: change(4) });
-    expect(live.invalidated).toEqual([]);
+    expect(live.invalidated).toEqual(['all']);
     await live.advance(INVALIDATE_BATCH_MS);
-    expect(live.invalidated).toEqual([['task', 'label']]);
+    expect(live.invalidated).toEqual(['all', ['task', 'label']]);
     expect(live.core.liveSelectors.cursor()).toBe('4');
   });
 
@@ -159,7 +160,7 @@ describe('live island core', () => {
     expect(live.pollCalls).toEqual([null, '3', '5']);
     expect(live.core.liveSelectors.cursor()).toBe('6');
     await live.advance(INVALIDATE_BATCH_MS);
-    expect(live.invalidated).toEqual([['task', 'comment']]);
+    expect(live.invalidated).toEqual(['all', ['task', 'comment']]);
     expect(live.streams).toHaveLength(FALLBACK_AFTER_FAILURES);
   });
 
@@ -211,11 +212,14 @@ describe('live island core', () => {
     expect(live.core.liveSelectors.phase()).toBe('paused');
     expect(live.last().closed).toBe(true);
 
+    await live.advance(INVALIDATE_BATCH_MS);
+    expect(live.invalidated).toEqual(['all']);
     live.core.send({ type: 'visibilityChanged', visible: true, at: live.now() });
     expect(live.streams).toHaveLength(2);
     expect(live.last().since).toBeNull();
+    live.last().emit({ event: 'ready', data: { seq: '12' } });
     await live.advance(INVALIDATE_BATCH_MS);
-    expect(live.invalidated).toEqual(['all']);
+    expect(live.invalidated).toEqual(['all', 'all']);
   });
 
   it('gives the stream another chance when a polling tab becomes visible again', async () => {
@@ -278,6 +282,55 @@ describe('live island core', () => {
     expect(selectors.agentActive('tsk_4')).toBe(true);
     await live.advance(1);
     expect(selectors.agentActive('tsk_4')).toBe(false);
+  });
+
+  it('refetches everything once when it adopts its first cursor, from the stream or the first poll, and never on a reconnect', async () => {
+    const live = harness();
+    live.core.send({ type: 'startRequested' });
+    live.last().emit({ event: 'ready', data: { seq: '5' } });
+    await live.advance(INVALIDATE_BATCH_MS);
+    expect(live.invalidated).toEqual(['all']);
+    live.last().fail('closed');
+    await live.advance(retryDelay(1));
+    live.last().emit({ event: 'ready', data: { seq: '6' } });
+    await live.advance(INVALIDATE_BATCH_MS);
+    expect(live.invalidated).toEqual(['all']);
+
+    const polled = harness([{ kind: 'ok', items: [], nextSeq: '3', hasMore: false }, { kind: 'ok', items: [], nextSeq: '3', hasMore: false }]);
+    polled.core.send({ type: 'startRequested' });
+    for (let failure = 1; failure <= FALLBACK_AFTER_FAILURES; failure += 1) polled.last().fail('retrying');
+    await polled.advance(INVALIDATE_BATCH_MS);
+    expect(polled.invalidated).toEqual(['all']);
+    await polled.advance(POLL_INTERVAL_MS + INVALIDATE_BATCH_MS);
+    expect(polled.pollCalls).toEqual([null, '3']);
+    expect(polled.invalidated).toEqual(['all']);
+  });
+
+  it('marks the tasks behind a comment or relation change, flashing them and showing agent work on them', () => {
+    const live = harness();
+    live.core.send({ type: 'startRequested' });
+    live.last().emit({ event: 'ready', data: { seq: '1' } });
+    const at = live.now();
+    live.last().emit({ event: 'change', data: change(2, { entityType: 'comment', entityId: 'cmt_2', taskIds: ['tsk_a'] }) });
+    live.last().emit({ event: 'change', data: change(3, { entityType: 'task_relation', entityId: 'rel_3', actorKind: 'agent', taskIds: ['tsk_b', 'tsk_c'] }) });
+    const selectors = live.core.liveSelectors;
+    expect(['tsk_a', 'tsk_b', 'tsk_c', 'cmt_2'].map(selectors.touchedAt)).toEqual([at, at, at, at]);
+    expect(['tsk_a', 'tsk_b', 'tsk_c', 'rel_3'].map(selectors.agentActive)).toEqual([false, true, true, true]);
+  });
+
+  it('dates agent work from the change itself and skips a change already older than the agent window', async () => {
+    const live = harness();
+    live.core.send({ type: 'startRequested' });
+    live.last().emit({ event: 'ready', data: { seq: '1' } });
+    const ago = (ms: number) => new Date(live.now() - ms).toISOString();
+    live.last().emit({ event: 'change', data: change(2, { actorKind: 'agent', entityId: 'tsk_recent', projectId: null, at: ago(AGENT_WINDOW_MS - 10_000) }) });
+    live.last().emit({ event: 'change', data: change(3, { actorKind: 'agent', entityId: 'tsk_stale', projectId: null, at: ago(AGENT_WINDOW_MS) }) });
+    const selectors = live.core.liveSelectors;
+    expect([selectors.agentActive('tsk_recent'), selectors.agentActive('tsk_stale'), selectors.touchedAt('tsk_stale')]).toEqual([true, false, live.now()]);
+    await live.advance(10_000 - 1);
+    expect(selectors.agentActive('tsk_recent')).toBe(true);
+    await live.advance(1);
+    expect(selectors.agentActive('tsk_recent')).toBe(false);
   });
 
   it('treats a stream that cannot even be opened as a refused one', async () => {

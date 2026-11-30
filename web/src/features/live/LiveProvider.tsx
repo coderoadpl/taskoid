@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { liveInvalidates } from '@taskoid/client';
 
-import { actions } from '../../api.js';
+import { actions, ownWrites } from '../../api.js';
 import { LivePresenceContext, type LivePresenceValue } from '../../components/ui/live-presence-context.js';
 import { createLive } from './index.web.js';
 
@@ -13,7 +13,7 @@ export const LiveProvider = ({ enabled, children }: { enabled: boolean; children
     invalidate: (entityTypes) => {
       for (const filter of liveInvalidates(entityTypes)) void queryClient.invalidateQueries(filter);
     },
-    isOwn: (actorId) => actorId !== null && actorId === ownActorId.current,
+    isOwn: (change) => ownWrites.isOwn(change, ownActorId.current),
   }));
   const phase = useSyncExternalStore(core.subscribe, core.liveSelectors.phase);
   const me = useQuery({ ...actions.currentMe, enabled: enabled && (phase === 'live' || phase === 'polling') });

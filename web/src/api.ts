@@ -12,6 +12,7 @@ import {
   changePasswordMutation,
   configQuery,
   createApiClient,
+  createOwnWrites,
   createTenantMutation,
   disableTwoFactorMutation,
   domainsInvalidates,
@@ -109,7 +110,8 @@ const traceparent = (): string | undefined => {
 };
 
 /** Same-origin: the SPA is always served from the tenant's own domain. */
-const apiClient = createApiClient({ baseUrl: '', traceparent, headers: () => ({ 'Taskoid-Source': 'web' }) });
+export const ownWrites = createOwnWrites(() => Date.now());
+const apiClient = createApiClient({ baseUrl: '', fetchImpl: ownWrites.fetch, traceparent, headers: () => ({ 'Taskoid-Source': 'web' }) });
 const authClient = createBetterAuthClientAdapter('');
 
 /**

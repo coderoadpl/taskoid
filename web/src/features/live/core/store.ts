@@ -45,9 +45,9 @@ export const retryDelay = (failures: number): number => Math.min(RETRY_MAX_MS, R
 const recent = (marks: ReadonlyMap<string, number>, windowMs: number, at: number): Map<string, number> =>
   new Map([...marks].filter(([, markedAt]) => at - markedAt < windowMs));
 
-const mark = (marks: ReadonlyMap<string, number>, windowMs: number, ids: readonly (string | null)[], at: number): ReadonlyMap<string, number> => {
+const mark = (marks: ReadonlyMap<string, number>, windowMs: number, ids: readonly (string | null)[], at: number, stamp = at): ReadonlyMap<string, number> => {
   const next = recent(marks, windowMs, at);
-  for (const id of ids) if (id !== null) next.set(id, at);
+  for (const id of ids) if (id !== null) next.set(id, Math.max(next.get(id) ?? stamp, stamp));
   return next;
 };
 
@@ -59,12 +59,20 @@ const expire = (ctx: LiveState, at: number): LiveState => {
 
 const connect = (ctx: LiveState): LiveState => ({ ...ctx, phase: 'connecting', attempt: ctx.attempt + 1, retryAt: null, pollAt: null });
 
-const changeAdded = (ctx: LiveState, change: ChangeItem, own: boolean, at: number): LiveState => ({
-  ...ctx,
-  cursor: change.seq,
-  touched: own ? ctx.touched : mark(ctx.touched, HIGHLIGHT_WINDOW_MS, [change.entityId], at),
-  agents: change.actorKind === 'agent' ? mark(ctx.agents, AGENT_WINDOW_MS, [change.entityId, change.projectId], at) : ctx.agents,
-});
+const adopt = (ctx: LiveState, seq: string): Pick<LiveState, 'cursor' | 'resets'> =>
+  ({ cursor: seq, resets: ctx.cursor === null ? ctx.resets + 1 : ctx.resets });
+
+const changeAdded = (ctx: LiveState, change: ChangeItem, own: boolean, at: number): LiveState => {
+  const changedAt = Date.parse(change.at);
+  const stamp = Number.isNaN(changedAt) ? at : Math.min(at, changedAt);
+  const ids = [change.entityId, ...change.taskIds];
+  return {
+    ...ctx,
+    ...adopt(ctx, change.seq),
+    touched: own ? ctx.touched : mark(ctx.touched, HIGHLIGHT_WINDOW_MS, ids, at),
+    agents: change.actorKind === 'agent' && at - stamp < AGENT_WINDOW_MS ? mark(ctx.agents, AGENT_WINDOW_MS, [...ids, change.projectId], at, stamp) : ctx.agents,
+  };
+};
 
 export const createLiveStore = (): LiveStore => {
   const store = createStore({
@@ -77,13 +85,13 @@ export const createLiveStore = (): LiveStore => {
       visibilityChanged: (ctx, event: { visible: boolean; at: number }) => {
         if (!event.visible) return { ...ctx, hiddenAt: ctx.hiddenAt ?? event.at };
         const shown = { ...ctx, hiddenAt: null };
-        if (ctx.phase === 'paused') return connect({ ...shown, failures: 0, cursor: null, resets: ctx.resets + 1 });
+        if (ctx.phase === 'paused') return connect({ ...shown, failures: 0, cursor: null });
         if (ctx.phase === 'polling') return connect({ ...shown, failures: 0 });
         return shown;
       },
 
       streamOpened: (ctx, event: { seq: string }) =>
-        STREAMING.has(ctx.phase) ? { ...ctx, phase: 'live' as const, failures: 0, retryAt: null, cursor: event.seq } : ctx,
+        STREAMING.has(ctx.phase) ? { ...ctx, ...adopt(ctx, event.seq), phase: 'live' as const, failures: 0, retryAt: null } : ctx,
 
       streamFailed: (ctx, event: { closed: boolean; at: number }) => {
         if (!STREAMING.has(ctx.phase)) return ctx;
@@ -101,7 +109,7 @@ export const createLiveStore = (): LiveStore => {
         RUNNING.has(ctx.phase) ? { ...ctx, cursor: event.seq, resets: ctx.resets + 1 } : ctx,
 
       pollSucceeded: (ctx, event: { seq: string; at: number }) =>
-        ctx.phase === 'polling' ? { ...ctx, cursor: event.seq, pollAt: event.at + POLL_INTERVAL_MS } : ctx,
+        ctx.phase === 'polling' ? { ...ctx, ...adopt(ctx, event.seq), pollAt: event.at + POLL_INTERVAL_MS } : ctx,
 
       pollFailed: (ctx, event: { at: number }) =>
         ctx.phase === 'polling' ? { ...ctx, pollAt: event.at + POLL_INTERVAL_MS } : ctx,
