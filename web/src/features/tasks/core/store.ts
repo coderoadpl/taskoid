@@ -128,14 +128,9 @@ export const createTaskBoardStore = (deps: TaskBoardDeps): TaskBoardStore => {
       },
 
       _undoSettled: (ctx, event: Settled) => {
-        const restored = { ...ctx, restoringOpId: ctx.restoringOpId === event.opId ? null : ctx.restoringOpId };
+        const restored = { ...ctx, restoringOpId: ctx.restoringOpId === event.opId ? null : ctx.restoringOpId, undo: ctx.undo?.taskId === event.taskId ? null : ctx.undo };
         if (!event.result.ok) return refused(restored, event.opId, event.result.error);
-        return {
-          ...restored,
-          ops: withOpCommitted(ctx.ops, event.opId, event.result.version),
-          undo: ctx.undo?.taskId === event.taskId ? null : ctx.undo,
-          committedRev: ctx.committedRev + 1,
-        };
+        return { ...restored, ops: withOpCommitted(ctx.ops, event.opId, event.result.version), committedRev: ctx.committedRev + 1 };
       },
     },
   });

@@ -350,6 +350,30 @@ describe('TaskBoard', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
   });
 
+  it('closes the Undo of a move whose undo was refused, so dismissing the error never offers the stale undo again', async () => {
+    const tasks = [task(1501, 'Edited elsewhere', 'Todo', 'V1')];
+    const patches = serve(tasks, (patch, index) => index === 0
+      ? HttpResponse.json({ ok: true, data: { task: { ...tasks[0], version: 2 } } })
+      : HttpResponse.json(
+        toProblem({ code: 'precondition_failed', message: 'Task version has changed' }, { instance: '/api/test', requestId: 'test-request' }),
+        { status: 412, headers: { 'content-type': 'application/problem+json' } },
+      ));
+    renderWithProviders(<TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} />);
+
+    const item = card((await screen.findByText('Edited elsewhere')).textContent ?? '');
+    act(() => item.focus());
+    fireEvent.keyDown(item, { key: ' ' });
+    fireEvent.keyDown(card('Edited elsewhere'), { key: 'ArrowRight' });
+    fireEvent.keyDown(card('Edited elsewhere'), { key: ' ' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText('A conflicting change happened')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(screen.queryByText('A conflicting change happened')).not.toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Moved “Edited elsewhere” to In progress')).not.toBeInTheDocument();
+    expect(patches).toHaveLength(2);
+  });
+
   it('brings back the Undo of a newer move once a refused older undo is dismissed', async () => {
     const tasks = [task(1301, 'Card A', 'Todo', 'V1'), task(1302, 'Card B', 'Todo', 'V2')];
     let refuseUndo: (response: Response) => void = () => undefined;

@@ -214,17 +214,20 @@ describe('task board core', () => {
     unsubscribe();
   });
 
-  it('keeps the undo offer and reports the error when the undo is refused', async () => {
+  it('reports a refused undo and closes its offer, since a retry would resend the same stale version', async () => {
     const { gateway, calls } = deferred();
     const core = createTaskBoardCore({ gateway, generateId: () => crypto.randomUUID(), now: () => NOW });
     core.send(moved());
     calls[0]?.resolve({ ok: true, version: 2, wipExceeded: false });
     await flush();
     core.send({ type: 'undoRequested', at: NOW });
-    calls[1]?.resolve({ ok: false, error: 'conflict' });
+    calls[1]?.resolve({ ok: false, error: 'precondition_failed' });
     await flush();
-    expect(core.boardSelectors.snapshot()).toMatchObject({ restoringOpId: null, failure: { error: 'conflict' }, failureRev: 1 });
-    expect(core.boardSelectors.undoOffer(NOW)?.canUndo).toBe(true);
+    expect(core.boardSelectors.snapshot()).toMatchObject({ restoringOpId: null, undo: null, failure: { error: 'precondition_failed' }, failureRev: 1 });
+    core.send({ type: 'failureClosed' });
+    expect(core.boardSelectors.undoOffer(NOW)).toBeNull();
+    core.send({ type: 'undoRequested', at: NOW });
+    expect(calls).toHaveLength(2);
   });
 
   it('keeps the undo offer of a newer move when an older undo settles', async () => {
