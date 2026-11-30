@@ -169,7 +169,7 @@ export const planTaskChange = (ctx: Ctx, operation: Operation, idOrRef: string, 
   return ok({ rows, before, task: next.value, action, jobs: [] });
 };
 
-export const taskOutput = (row: CatalogRow) => {
+const taskOutput = (row: CatalogRow) => {
   if (row.kind !== 'task') throw new Error('Expected task plan');
   return { task: taskToWire(row.value) };
 };
