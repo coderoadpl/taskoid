@@ -120,6 +120,24 @@ describe('task comments use cases', () => {
     expect(await f.call('restore', f.id, {})).toMatchObject(missing);
   });
 
+  it('replays a comment creation keyed to a task reference even after the task moves', async () => {
+    const f = setup();
+    const snapshot = vi.spyOn(f.deps.catalog, 'snapshot');
+    const request = { idempotencyKey: 'comment-create', requestHash: 'original-path-and-body' };
+    const body = { body: 'Keep my receipt' };
+    const created = await f.call('create', f.task.ref, body, f.member, request);
+    expect(created).toMatchObject({ ok: true, value: { replayed: false } });
+    expect(f.writes[0]?.request.requestHash).toBe(request.requestHash);
+    f.state.tasks = [{ ...f.task, ref: 'NEW-1', projectId: f.deps.ids.nextId() }];
+    f.state.commentTask = null;
+    expect(await f.call('create', f.task.ref, body, f.member)).toMatchObject(missing);
+    snapshot.mockClear();
+    if (!created.ok || !('response' in created.value)) throw new Error('Missing create receipt');
+    expect(await f.call('create', f.task.ref, body, f.member, request)).toEqual(ok({ response: created.value.response, replayed: true }));
+    expect(snapshot).not.toHaveBeenCalled();
+    expect(f.writes).toHaveLength(1);
+  });
+
   it('replans optimistic catalog conflicts and honors a saved receipt without writing', async () => {
     const f = setup();
     const response = serialize({ saved: true });

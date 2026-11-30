@@ -61,16 +61,22 @@ export const writeComment = async (ctx: Ctx, operation: Operation, ref: string, 
   if (id === null && key.value === null) return err(validation('Invalid comment id'));
   const selection = key.value !== null ? { task: key.value } : { id: id ?? '' };
   for (let attempt = 0; attempt < 32; attempt++) {
+    if (operation === 'create') {
+      const replay = await deps.catalog.replay(scope.value, request);
+      if (!replay.ok) return replay;
+      if (replay.value) return ok(replay.value);
+    }
     const snapshot = await deps.catalog.snapshot(scope.value, { commentWrite: selection });
     const current = operation === 'create' ? null : snapshot.comment;
     if (operation !== 'create' && !current) return missingComment();
     const permission = canChange(ctx, snapshot, CAPABILITY[operation], actor.value.id, current?.authorActorId);
     if (!permission.ok) return permission;
     if (operation === 'delete' && actor.value.kind === 'agent') return err(appError('proposal_required', 'Deleting a comment requires a human-approved proposal'));
-    const scopedRequest = operation === 'create' ? { ...request, requestHash: request.requestHash + ':' + permission.value.id } : request;
-    const replay = await deps.catalog.replay(scope.value, scopedRequest);
-    if (!replay.ok) return replay;
-    if (replay.value) return ok(replay.value);
+    if (operation !== 'create') {
+      const replay = await deps.catalog.replay(scope.value, request);
+      if (!replay.ok) return replay;
+      if (replay.value) return ok(replay.value);
+    }
     const now = deps.clock.nowIso();
     if (current && operation !== 'restore' && current.deletedAt !== null) return missingComment();
     if (current && operation === 'restore' && current.deletedAt === null) return err(appError('conflict', 'Comment is not in the trash', { reason: 'not_trashed' }));
@@ -89,7 +95,7 @@ export const writeComment = async (ctx: Ctx, operation: Operation, ref: string, 
     });
     const plan = { ...planCatalog(scope.value, [row(next)], current === null ? [] : [row(current)], operation, deps),
       ...(operation === 'delete' ? { jobs: [trashPurgeJob(now)] } : {}) };
-    const result = await executePlan(plan, scopedRequest, () => ({ comment: commentToWire(next) }), serialize, (write) => deps.catalog.apply(write, snapshot.revision));
+    const result = await executePlan(plan, request, () => ({ comment: commentToWire(next) }), serialize, (write) => deps.catalog.apply(write, snapshot.revision));
     if (!isCatalogRetry(result)) return result;
   }
   return err(appError('conflict', 'Workspace is changing; retry the request'));
