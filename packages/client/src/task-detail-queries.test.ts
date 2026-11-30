@@ -27,6 +27,7 @@ const event = (seq: number, entityType: string, entityId: string) => ({
   actorUserId: 'u1', actorId: null, tokenId: null, sessionId: null, host: null, source: 'web', requestId: 'r', idempotencyKey: null,
   planId: null, entityType, entityId, action: `${entityType}.update`, changes: [], revertedEventId: null, causeEventId: null,
 });
+const taskEvent = (seq: number) => ({ ...event(seq, 'task', task.id), id: `aud_01jd${String(seq).padStart(22, '0')}` });
 
 interface Call { url: string; method: string; ifMatch: string | null; idempotencyKey: string | null; body: string | null }
 
@@ -61,7 +62,7 @@ describe('task detail descriptors', () => {
     expect(taskAuditQuery(api, task.id).queryKey).toEqual(['audit', 'task', task.id]);
     expect(auditInvalidates()).toEqual({ queryKey: ['audit'] });
     expect((await client.fetchQuery(taskQuery(api, 'INB-1'))).task.ref).toBe('INB-1');
-    expect((await client.fetchQuery(taskAuditQuery(api, task.id))).map((item) => item.seq)).toEqual(['1', '4']);
+    expect((await client.fetchQuery(taskAuditQuery(api, task.id))).items.map((item) => item.seq)).toEqual(['1', '4']);
     expect(calls.map((call) => call.url)).toEqual(['/api/v1/tasks/INB-1', '/api/v1/audit?limit=200', '/api/v1/audit?cursor=seq_2&limit=200']);
     client.clear();
   });
@@ -69,9 +70,9 @@ describe('task detail descriptors', () => {
   it('shares one task audit feed across tasks and asks only for events after the last seq it holds', async () => {
     const { api, calls } = recordingApi();
     const client = newClient();
-    expect((await client.fetchQuery(taskAuditQuery(api, task.id))).map((item) => item.seq)).toEqual(['1', '4']);
+    expect((await client.fetchQuery(taskAuditQuery(api, task.id))).items.map((item) => item.seq)).toEqual(['1', '4']);
     const other = await client.fetchQuery(taskAuditQuery(api, 'tsk_01jd0000000000000000000000'));
-    expect(other.map((item) => item.seq)).toEqual(['3']);
+    expect(other.items.map((item) => item.seq)).toEqual(['3']);
     await client.invalidateQueries(auditInvalidates());
     await client.fetchQuery(taskAuditQuery(api, task.id));
     expect(calls.map((call) => call.url)).toEqual([
@@ -79,6 +80,56 @@ describe('task detail descriptors', () => {
       '/api/v1/audit?cursor=seq_4&limit=200',
       '/api/v1/audit?cursor=seq_4&limit=200',
     ]);
+    client.clear();
+  });
+
+  it('reads at most ten audit pages at a time, says so, and continues from where it stopped', async () => {
+    const calls: string[] = [];
+    const total = 12 * 200 + 3;
+    const api = createApiClient({
+      baseUrl: 'https://example.test',
+      fetchImpl: async (input) => {
+        const url = new URL(String(input));
+        calls.push(url.search);
+        const from = Number(decodeAuditCursor(url.searchParams.get('cursor') ?? undefined)) + 1;
+        const to = Math.min(total, from + 199);
+        const items = Array.from({ length: Math.max(0, to - from + 1) }, (_, index) => taskEvent(from + index));
+        const data = { items, nextCursor: to < total ? `seq_${to.toString(36)}` : null };
+        return new Response(JSON.stringify({ ok: true, data }), { status: 200, headers: { 'content-type': 'application/json' } });
+      },
+    });
+    const client = newClient();
+    const first = await client.fetchQuery(taskAuditQuery(api, task.id));
+    expect(calls).toHaveLength(10);
+    expect(first.items).toHaveLength(2000);
+    expect(first.items.at(-1)?.seq).toBe('2000');
+    expect(first).toMatchObject({ hasMore: true, olderDropped: false });
+    await client.invalidateQueries(auditInvalidates());
+    const second = await client.fetchQuery(taskAuditQuery(api, task.id));
+    expect(calls.slice(10)).toEqual([`?cursor=seq_${(2000).toString(36)}&limit=200`, `?cursor=seq_${(2200).toString(36)}&limit=200`, `?cursor=seq_${(2400).toString(36)}&limit=200`]);
+    expect(second.items).toHaveLength(total);
+    expect(second).toMatchObject({ hasMore: false, olderDropped: false });
+    client.clear();
+  });
+
+  it('keeps only the newest 5000 task events and says older ones were dropped', async () => {
+    let served = 0;
+    const api = createApiClient({
+      baseUrl: 'https://example.test',
+      fetchImpl: async () => {
+        const items = Array.from({ length: 200 }, (_, index) => taskEvent(served + index + 1));
+        served += 200;
+        return new Response(JSON.stringify({ ok: true, data: { items, nextCursor: `seq_${served.toString(36)}` } }), { status: 200, headers: { 'content-type': 'application/json' } });
+      },
+    });
+    const client = newClient();
+    await client.fetchQuery(taskAuditQuery(api, task.id));
+    await client.fetchQuery(taskAuditQuery(api, task.id));
+    const history = await client.fetchQuery(taskAuditQuery(api, task.id));
+    expect(served).toBe(6000);
+    expect(history.items).toHaveLength(5000);
+    expect([history.items[0]?.seq, history.items.at(-1)?.seq]).toEqual(['1001', '6000']);
+    expect(history).toMatchObject({ hasMore: true, olderDropped: true });
     client.clear();
   });
 

@@ -354,6 +354,32 @@ describe('InspectorHost', () => {
     expect(auditReads).toBe(0);
   });
 
+  it('says history is partial when the log is longer than one read and reads on when asked', async () => {
+    setWidth(1440);
+    serve([1], [wireTask(1)]);
+    const cursors: (string | null)[] = [];
+    server.use(http.get('*/api/v1/audit', ({ request }) => {
+      const cursor = new URL(request.url).searchParams.get('cursor');
+      cursors.push(cursor);
+      const seq = cursor === null ? 1 : parseInt(cursor.slice(4), 36) + 1;
+      const id = `aud_01kc000000e0080000000000${String(seq).padStart(2, '0')}`;
+      const item = seq <= 10
+        ? { ...auditEvent('prj_01kc000000e008000000000001'), id, seq: String(seq), entityType: 'project' }
+        : { ...auditEvent(wireTask(1).id), id, seq: String(seq) };
+      return HttpResponse.json({ ok: true, data: { items: [item], nextCursor: seq <= 10 ? `seq_${seq.toString(36)}` : null } });
+    }));
+    await renderHost('/app/tasks?task=INB-1');
+    expect(await screen.findByText(/History is partial/u)).toBeInTheDocument();
+    expect(cursors).toHaveLength(10);
+    expect(screen.queryByText('Changed priority')).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Read more history' }));
+    const timeline = await screen.findByRole('tabpanel', { name: 'All' });
+    expect(await within(timeline).findByText('Changed priority')).toBeInTheDocument();
+    expect(cursors.slice(10)).toEqual([`seq_${(10).toString(36)}`]);
+    expect(screen.queryByText(/History is partial/u)).not.toBeInTheDocument();
+  });
+
   it('hides history already loaded once the viewer loses the admin role', async () => {
     setWidth(1440);
     serve([1], [wireTask(1)]);

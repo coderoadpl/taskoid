@@ -227,10 +227,11 @@ export const InspectorActivity = ({ task, names, isOwner, canReadAudit, activity
   const { tab, cursors, pending } = activity;
   const pages = useQueries(commentPageQueries(task.id, cursors));
   const audit = useQuery({ ...inspectorSelectors.audit(task.id), enabled: canReadAudit });
+  const queryClient = useQueryClient();
   const commentPages = pages.flatMap((page) => (page.data === undefined ? [] : [page.data]));
   const shown: TimelineItem<CommentWire, AuditWire>[] = buildTimeline({
     commentPages,
-    audit: canReadAudit ? audit.data ?? [] : [],
+    audit: canReadAudit ? audit.data?.items ?? [] : [],
     workLog: inspectorSelectors.workLog.entries(task),
     tab,
   });
@@ -251,6 +252,13 @@ export const InspectorActivity = ({ task, names, isOwner, canReadAudit, activity
       {showsHistory && canReadAudit && audit.isError ? <Alert severity="error">{t(errorMessage(audit.error))}</Alert> : null}
       {showsHistory && !canReadAudit ? <Meta>{t('historyAdminsOnly')}</Meta> : null}
       {showsHistory && canReadAudit && audit.isPending ? <Meta role="status">{t('loadingHistory')}</Meta> : null}
+      {showsHistory && canReadAudit && audit.data?.olderDropped === true ? <Meta>{t('historyTrimmed')}</Meta> : null}
+      {showsHistory && canReadAudit && audit.data?.hasMore === true ? (
+        <Meta>
+          {t('historyPartial')}
+          <Ghost disabled={audit.isFetching} onClick={() => void queryClient.invalidateQueries(actions.auditInvalidates())}>{t('readMoreHistory')}</Ghost>
+        </Meta>
+      ) : null}
       {shown.length === 0 && pendingShown.length === 0 && !loading ? <Meta>{t('noActivity')}</Meta> : null}
       <div role="tabpanel" aria-label={t(TABS.find((entry) => entry.tab === tab)?.copyKey ?? 'activityAll')}>
         <Spine>

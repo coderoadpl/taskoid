@@ -370,29 +370,46 @@ export const deleteCommentMutation = (api: ApiClient) =>
 export const taskQuery = (api: ApiClient, idOrRef: string) =>
   defineQuery({ queryKey: tasksScopes.detail(idOrRef), call: ({ signal }) => api.getTask(idOrRef, signal) });
 
+type AuditWireEvent = z.infer<typeof auditEventWireSchema>;
+
 interface TaskAuditFeed {
-  events: z.infer<typeof auditEventWireSchema>[];
+  events: AuditWireEvent[];
   lastSeq: string | null;
+  hasMore: boolean;
+  olderDropped: boolean;
 }
+
+export interface TaskAuditHistory {
+  items: AuditWireEvent[];
+  hasMore: boolean;
+  olderDropped: boolean;
+}
+
+const AUDIT_PAGES_PER_READ = 10;
+const AUDIT_TASK_EVENTS_HELD = 5000;
 
 /**
  * The audit API has no entity filter (a server follow-up in PRD §16.3), so task history comes
- * from one shared feed of task events per session: the first read scans the log once, every later read
- * asks only for the events after the last `seq` it holds.
+ * from one shared feed of task events per session: each read scans at most a page budget of the log
+ * and every later read continues after the last `seq` it holds, keeping only the newest task events.
  */
 const taskAuditFeedQuery = (api: ApiClient) =>
   defineQuery({
     queryKey: auditScopes.taskFeed(),
     gcTime: Number.POSITIVE_INFINITY,
     call: async ({ client, queryKey, signal }) => {
-      const held = client.getQueryData<TaskAuditFeed>(queryKey) ?? { events: [], lastSeq: null };
+      const held = client.getQueryData<TaskAuditFeed>(queryKey) ?? { events: [], lastSeq: null, hasMore: false, olderDropped: false };
       const after = held.lastSeq === null ? undefined : encodeAuditCursor(held.lastSeq);
-      const pages = await collectPages((cursor) => api.listAudit({ cursor: cursor ?? after, limit: PAGE_LIMIT_MAX }, signal));
+      const pages = await collectPages((cursor) => api.listAudit({ cursor: cursor ?? after, limit: PAGE_LIMIT_MAX }, signal), AUDIT_PAGES_PER_READ);
       if (!pages.ok) return pages;
       const fresh = pages.value.items;
+      const events = [...held.events, ...fresh.filter((event) => event.entityType === 'task')];
+      const dropped = Math.max(0, events.length - AUDIT_TASK_EVENTS_HELD);
       return ok({
-        events: [...held.events, ...fresh.filter((event) => event.entityType === 'task')],
+        events: events.slice(dropped),
         lastSeq: fresh.at(-1)?.seq ?? held.lastSeq,
+        hasMore: pages.value.nextCursor !== null,
+        olderDropped: held.olderDropped || dropped > 0,
       });
     },
   });
@@ -402,7 +419,7 @@ export const taskAuditQuery = (api: ApiClient, taskId: string) =>
     queryKey: auditScopes.task(taskId),
     call: async ({ client }) => {
       const feed = await client.fetchQuery(taskAuditFeedQuery(api));
-      return ok(feed.events.filter((event) => event.entityId === taskId));
+      return ok<TaskAuditHistory>({ items: feed.events.filter((event) => event.entityId === taskId), hasMore: feed.hasMore, olderDropped: feed.olderDropped });
     },
   });
 
