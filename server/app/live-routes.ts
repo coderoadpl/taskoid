@@ -94,27 +94,29 @@ export const registerLiveRoutes = (app: Hono<Vars>, deps: AppDeps) => {
           }
           write(`retry: ${settings.retryMs}\n`);
           write(frame('ready', cursor, { seq: cursor }));
-          const reauthorize = async (): Promise<boolean> => {
+          const reauthorize = async (): Promise<'revoked' | 'kept' | 'changed'> => {
             checkedAt = Date.now();
             const user = await deps.authPort.getAuthenticatedUser(headers, { dryRun: true });
             const fresh = await resolveIdentity(user, recheck, deps);
             if (!fresh.ok) {
               revoke(fresh.error.code);
-              return false;
+              return 'revoked';
             }
             if (fresh.value.tenantId !== current.tenantId || fresh.value.userId !== current.userId) {
               revoke('forbidden');
-              return false;
+              return 'revoked';
             }
-            if (grantsOf(fresh.value) !== grantsOf(current)) write(frame('reset', cursor, { seq: cursor }));
+            const changed = grantsOf(fresh.value) !== grantsOf(current);
             current = fresh.value;
-            return true;
+            if (!changed) return 'kept';
+            write(frame('reset', cursor, { seq: cursor }));
+            return 'changed';
           };
           while (!stop.signal.aborted) {
             const peek = await listChanges(ctxOf(current), undefined, 1, deps);
             if (!peek.ok) return revoke(peek.error.code);
             const arrived = peek.value.nextSeq !== cursor;
-            if ((arrived || Date.now() - checkedAt >= settings.recheckMs) && !(await reauthorize())) return;
+            if (!arrived && Date.now() - checkedAt >= settings.recheckMs && (await reauthorize()) === 'revoked') return;
             for (let page = 0; arrived && page < PAGES_PER_TICK && !stop.signal.aborted; page += 1) {
               const result = await listChanges(ctxOf(current), cursor, PAGE_LIMIT_MAX, deps);
               if (!result.ok) {
@@ -124,6 +126,9 @@ export const registerLiveRoutes = (app: Hono<Vars>, deps: AppDeps) => {
                 write(frame('reset', reset, { seq: reset }));
                 break;
               }
+              const access = await reauthorize();
+              if (access === 'revoked') return;
+              if (access === 'changed') continue;
               for (const change of result.value.items) write(frame('change', change.seq, changeToWire(change)));
               cursor = result.value.nextSeq;
               if (!result.value.hasMore) break;

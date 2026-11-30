@@ -17,10 +17,10 @@ const change = (seq: number, overrides: Partial<ChangeRecord> = {}): ChangeRecor
 const setup = (settings: Partial<LiveStreamSettings> | null = {}) => {
   const state: {
     user: AuthenticatedUser | null; staff: boolean; role: 'owner' | 'admin'; tenant: typeof acme; rows: ChangeRecord[];
-    head: string | null; failList: boolean; authChecks: number; heads: number;
+    head: string | null; failList: boolean; authChecks: number; heads: number; onList: (() => void) | null;
   } = {
     user: { sessionId: 'session-1', userId: 'user-1', email: 'demo@taskoid.test', name: 'Demo', emailVerified: true },
-    staff: true, role: 'owner', tenant: acme, rows: [], head: null, failList: false, authChecks: 0, heads: 0,
+    staff: true, role: 'owner', tenant: acme, rows: [], head: null, failList: false, authChecks: 0, heads: 0, onList: null,
   };
   const changes: ChangeFeed = {
     head: async () => {
@@ -29,6 +29,7 @@ const setup = (settings: Partial<LiveStreamSettings> | null = {}) => {
     },
     list: async (_tenantId, after, limit) => {
       if (state.failList) throw new Error('feed down');
+      state.onList?.();
       return state.rows.filter((row) => BigInt(row.seq) > BigInt(after)).slice(0, limit);
     },
   };
@@ -217,6 +218,39 @@ describe('GET /api/v1/events/stream', () => {
     expect(await stream.end()).toBe(false);
     expect(stream.text()).toContain('event: revoked\ndata: {"reason":"forbidden"}\n\n');
     expect(stream.text()).not.toContain('id: 2\n');
+  });
+
+  it('never delivers a page read while the access was being removed', async () => {
+    const live = setup();
+    live.state.rows = [change(1)];
+    const stream = sse(await live.get(API_PATHS.eventsStream));
+    expect(await stream.until((text) => text.includes('event: ready'))).toBe(true);
+    live.state.onList = () => {
+      live.state.staff = false;
+      live.state.rows.push(change(3));
+    };
+    live.state.rows.push(change(2));
+    expect(await stream.end()).toBe(false);
+    expect(stream.text()).toContain('event: revoked\ndata: {"reason":"forbidden"}\n\n');
+    expect(stream.text()).not.toContain('event: change');
+  });
+
+  it('re-reads under the new grants a page read while the grants changed, after the reset', async () => {
+    const live = setup({ recheckMs: 60_000 });
+    live.state.rows = [change(1)];
+    const stream = sse(await live.get(API_PATHS.eventsStream));
+    expect(await stream.until((text) => text.includes('event: ready'))).toBe(true);
+    live.state.onList = () => {
+      live.state.role = 'admin';
+      live.state.onList = null;
+    };
+    live.state.rows.push(change(2));
+    expect(await stream.until((text) => text.includes('id: 2\n'))).toBe(true);
+    const text = stream.text();
+    expect(text.indexOf('event: reset\nid: 1\n')).toBeGreaterThan(-1);
+    expect(text.indexOf('event: reset\nid: 1\n')).toBeLessThan(text.indexOf('event: change\nid: 2\n'));
+    expect(text.match(/event: change\nid: 2\n/g)).toHaveLength(1);
+    await stream.cancel();
   });
 
   it('closes a stream whose reader stopped draining once the queue passes the byte cap', async () => {
