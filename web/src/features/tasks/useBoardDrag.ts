@@ -37,7 +37,7 @@ const insideScrollport = (scroller: HTMLElement, x: number, y: number) => {
   const box = scroller.getBoundingClientRect();
   const left = box.left + scroller.clientLeft;
   const top = box.top + scroller.clientTop;
-  return x >= left && x <= left + scroller.clientWidth && y >= top && y <= top + scroller.clientHeight;
+  return x >= left && x < left + scroller.clientWidth && y >= top && y < top + scroller.clientHeight;
 };
 
 export const hitTest = (board: HTMLElement, x: number, y: number, taskId: string, legal: (key: string) => boolean): KeyboardTarget | null => {

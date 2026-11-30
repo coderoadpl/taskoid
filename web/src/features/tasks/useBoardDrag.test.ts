@@ -34,4 +34,11 @@ describe('board drag hit test', () => {
   it('cancels a release over the native horizontal scrollbar strip under a legal column', () => {
     expect(hitTest(board(), 450, 392, 'tsk_a', () => true)).toBeNull();
   });
+
+  it('treats the far edges of the scrollport as outside, so the first scrollbar pixel row and column cancel', () => {
+    expect(hitTest(board(), 450, 384, 'tsk_a', () => true)).toEqual({ key: 'doing', slot: 0 });
+    expect(hitTest(board(), 450, 385, 'tsk_a', () => true)).toBeNull();
+    expect(hitTest(board(), 599, 200, 'tsk_a', () => true)).toEqual({ key: 'doing', slot: 0 });
+    expect(hitTest(board(), 600, 200, 'tsk_a', () => true)).toBeNull();
+  });
 });
