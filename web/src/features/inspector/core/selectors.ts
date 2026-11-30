@@ -10,6 +10,7 @@ export interface InspectorDescriptors<TTask, TComments, TAudit> {
 export interface InspectorSelectors<TTask, TComments, TAudit> extends InspectorDescriptors<TTask, TComments, TAudit> {
   readonly workLog: WorkLogSource;
   activity(taskId: string): TaskActivity;
+  session(): string | null;
 }
 
 export const inspectorSelectorsOf = <TTask, TComments, TAudit>(
@@ -20,4 +21,5 @@ export const inspectorSelectorsOf = <TTask, TComments, TAudit>(
   ...descriptors,
   workLog,
   activity: (taskId) => state().tasks[taskId] ?? EMPTY_ACTIVITY,
+  session: () => state().session,
 });

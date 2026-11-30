@@ -1,6 +1,7 @@
 import type { ActivityTab } from './timeline.js';
 
 export type InspectorEvent =
+  | { type: 'sessionChanged'; session: string }
   | { type: 'tabSelected'; taskId: string; tab: ActivityTab }
   | { type: 'commentsPageRequested'; taskId: string; cursor: string }
   | { type: 'draftChanged'; taskId: string; body: string }

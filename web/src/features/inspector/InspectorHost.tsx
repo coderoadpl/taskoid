@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Dialog, Drawer, useMediaQuery } from '@mui/material';
 import { styled } from '@mui/material/styles';
 import { useNavigate, useSearch } from '@tanstack/react-router';
@@ -6,7 +6,7 @@ import { useNavigate, useSearch } from '@tanstack/react-router';
 import { TaskInspectorContext, type TaskInspectorValue } from '../../components/ui/task-inspector-context.js';
 import { useI18n } from '../../i18n/locale.js';
 import { tk } from '../../theme/taskoid-theme.js';
-import { DOCKED_MIN_WIDTH, neighbours, OVERLAY_MIN_WIDTH, type InspectorMode } from './index.web.js';
+import { DOCKED_MIN_WIDTH, inspectorSelectors, neighbours, OVERLAY_MIN_WIDTH, send, subscribe, type InspectorMode } from './index.web.js';
 import { inspectorSearchSchema } from './search.js';
 import { TaskInspector, type InspectorNavigation } from './TaskInspector.js';
 
@@ -34,12 +34,28 @@ const useInspectorMode = (): InspectorMode => {
   return docked ? 'docked' : overlay ? 'overlay' : 'fullscreen';
 };
 
-export const InspectorHost = ({ isOwner, canReadAudit, children }: { isOwner: boolean; canReadAudit: boolean; children: (aside: ReactNode) => ReactNode }) => {
+interface InspectorHostProps {
+  isOwner: boolean;
+  canReadAudit: boolean;
+  session: string;
+  children: (aside: ReactNode) => ReactNode;
+}
+
+const useBoundSession = (session: string) => {
+  const bound = useSyncExternalStore(subscribe, inspectorSelectors.session);
+  useLayoutEffect(() => {
+    send({ type: 'sessionChanged', session });
+  }, [session]);
+  return bound === session;
+};
+
+export const InspectorHost = ({ isOwner, canReadAudit, session, children }: InspectorHostProps) => {
   const { f } = useI18n();
   const openRef = useSearch({ strict: false, select: (raw) => inspectorSearchSchema.parse(raw).task ?? null });
   const requestedTab = useSearch({ strict: false, select: (raw) => inspectorSearchSchema.parse(raw).tab ?? null });
   const navigate = useNavigate();
   const mode = useInspectorMode();
+  const bound = useBoundSession(session);
   const invoker = useRef<HTMLElement | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
   const lists = useRef(0);
@@ -111,7 +127,7 @@ export const InspectorHost = ({ isOwner, canReadAudit, children }: { isOwner: bo
     });
   }, [isOpen]);
 
-  const content = openRef === null ? null : (
+  const content = openRef === null || !bound ? null : (
     <div ref={panel} tabIndex={-1} style={{ height: '100%', outline: 'none' }}>
       <TaskInspector taskRef={openRef} navigation={navigation} />
     </div>

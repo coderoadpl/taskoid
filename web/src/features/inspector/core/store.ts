@@ -27,6 +27,8 @@ export interface TaskActivity {
 }
 
 export interface InspectorState {
+  readonly session: string | null;
+  readonly epoch: number;
   readonly tasks: Readonly<Record<string, TaskActivity>>;
 }
 
@@ -41,29 +43,37 @@ export const EMPTY_ACTIVITY: TaskActivity = { tab: 'all', cursors: [null], draft
 const activityOf = (state: InspectorState, taskId: string) => state.tasks[taskId] ?? EMPTY_ACTIVITY;
 
 const withActivity = (state: InspectorState, taskId: string, change: (activity: TaskActivity) => TaskActivity): InspectorState => ({
+  ...state,
   tasks: { ...state.tasks, [taskId]: change(activityOf(state, taskId)) },
 });
 
 const withStatus = (pending: readonly PendingComment[], key: string, status: PendingStatus) =>
   pending.map((comment) => (comment.key === key ? { ...comment, status } : comment));
 
-const initial: InspectorState = { tasks: {} };
+const initial: InspectorState = { session: null, epoch: 0, tasks: {} };
 
-type SendEffect = (send: (event: { type: '_commentSendSucceeded' | '_commentSendFailed'; taskId: string; key: string }) => void) => void;
+interface SendSettled { taskId: string; key: string; epoch: number }
+type SendEffect = (send: (event: SendSettled & { type: '_commentSendSucceeded' | '_commentSendFailed' }) => void) => void;
+
+const settle = (ctx: InspectorState, event: SendSettled, status: PendingStatus) =>
+  event.epoch !== ctx.epoch ? ctx : withActivity(ctx, event.taskId, (activity) => ({ ...activity, pending: withStatus(activity.pending, event.key, status) }));
 
 export const createInspectorStore = (deps: { readonly gateway: InspectorGateway }): InspectorStore => {
-  const deliver = (taskId: string, comment: PendingComment): SendEffect => (send) => {
+  const deliver = (epoch: number, taskId: string, comment: PendingComment): SendEffect => (send) => {
     void deps.gateway
       .addComment({ taskId, body: comment.body, idempotencyKey: comment.key })
       .then(
-        (result) => send({ type: result.ok ? '_commentSendSucceeded' : '_commentSendFailed', taskId, key: comment.key }),
-        () => send({ type: '_commentSendFailed', taskId, key: comment.key }),
+        (result) => send({ type: result.ok ? '_commentSendSucceeded' : '_commentSendFailed', taskId, key: comment.key, epoch }),
+        () => send({ type: '_commentSendFailed', taskId, key: comment.key, epoch }),
       );
   };
 
   const store = createStore({
     context: initial,
     on: {
+      sessionChanged: (ctx, event: { session: string }) =>
+        ctx.session === event.session ? ctx : { session: event.session, epoch: ctx.epoch + 1, tasks: {} },
+
       tabSelected: (ctx, event: { taskId: string; tab: ActivityTab }) =>
         withActivity(ctx, event.taskId, (activity) => ({ ...activity, tab: event.tab })),
 
@@ -79,14 +89,14 @@ export const createInspectorStore = (deps: { readonly gateway: InspectorGateway 
         const body = event.body.trim();
         if (body === '' || activityOf(ctx, event.taskId).pending.some((comment) => comment.key === event.key)) return ctx;
         const comment: PendingComment = { key: event.key, body, status: 'sending' };
-        enq.effect(({ send }) => deliver(event.taskId, comment)(send));
+        enq.effect(({ send }) => deliver(ctx.epoch, event.taskId, comment)(send));
         return withActivity(ctx, event.taskId, (activity) => ({ ...activity, draft: '', pending: [...activity.pending, comment] }));
       },
 
       commentRetryRequested: (ctx, event: { taskId: string; key: string }, enq) => {
         const comment = activityOf(ctx, event.taskId).pending.find((candidate) => candidate.key === event.key);
         if (comment?.status !== 'failed') return ctx;
-        enq.effect(({ send }) => deliver(event.taskId, comment)(send));
+        enq.effect(({ send }) => deliver(ctx.epoch, event.taskId, comment)(send));
         return withActivity(ctx, event.taskId, (activity) => ({ ...activity, pending: withStatus(activity.pending, event.key, 'sending') }));
       },
 
@@ -102,11 +112,9 @@ export const createInspectorStore = (deps: { readonly gateway: InspectorGateway 
           pending: activity.pending.filter((comment) => comment.key !== event.key || comment.status !== 'sent'),
         })),
 
-      _commentSendSucceeded: (ctx, event: { taskId: string; key: string }) =>
-        withActivity(ctx, event.taskId, (activity) => ({ ...activity, pending: withStatus(activity.pending, event.key, 'sent') })),
+      _commentSendSucceeded: (ctx, event: SendSettled) => settle(ctx, event, 'sent'),
 
-      _commentSendFailed: (ctx, event: { taskId: string; key: string }) =>
-        withActivity(ctx, event.taskId, (activity) => ({ ...activity, pending: withStatus(activity.pending, event.key, 'failed') })),
+      _commentSendFailed: (ctx, event: SendSettled) => settle(ctx, event, 'failed'),
     },
   });
 

@@ -223,6 +223,29 @@ describe('inspector activity store', () => {
     expect(core.inspectorSelectors.activity('tsk_1').draft).toBe('');
   });
 
+  it('forgets drafts and unsent comments when another session binds, and ignores sends that settle afterwards', async () => {
+    const { core, calls } = deferredGateway();
+    core.send({ type: 'sessionChanged', session: 'userA:acme' });
+    core.send({ type: 'draftChanged', taskId: 'tsk_1', body: 'A typed this' });
+    core.send({ type: 'commentSendRequested', taskId: 'tsk_2', key: 'k1', body: 'A sent this' });
+    core.send({ type: 'commentSendRequested', taskId: 'tsk_2', key: 'k2', body: 'A lost this' });
+    calls[1]?.settle({ ok: false, error: null });
+    await flush();
+    core.send({ type: 'sessionChanged', session: 'userA:acme' });
+    expect(core.inspectorSelectors.activity('tsk_1').draft).toBe('A typed this');
+    expect(statuses(core, 'tsk_2')).toEqual(['k1:sending', 'k2:failed']);
+
+    core.send({ type: 'sessionChanged', session: 'userB:acme' });
+    expect(core.inspectorSelectors.session()).toBe('userB:acme');
+    expect(core.inspectorSelectors.activity('tsk_1').draft).toBe('');
+    expect(statuses(core, 'tsk_2')).toEqual([]);
+    core.send({ type: 'commentRetryRequested', taskId: 'tsk_2', key: 'k2' });
+    calls[0]?.settle({ ok: false, error: null });
+    await flush();
+    expect(statuses(core, 'tsk_2')).toEqual([]);
+    expect(calls).toHaveLength(2);
+  });
+
   it('notifies subscribers until they unsubscribe', () => {
     const { core } = deferredGateway();
     let calls = 0;

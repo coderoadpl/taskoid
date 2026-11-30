@@ -23,7 +23,7 @@ export interface InspectorCore<TTask, TComments, TAudit> {
   readonly inspectorSelectors: InspectorSelectors<TTask, TComments, TAudit>;
 }
 
-/** Rung 2: per-task activity state (tab, comment pages, composer draft, comments in flight) lives in an island store keyed by task id, so it outlives the inspector's container switching between docked, overlay and full screen. */
+/** Rung 2: per-task activity state (tab, comment pages, composer draft, comments in flight) lives in an island store keyed by task id, so it outlives the inspector's container switching between docked, overlay and full screen. Binding a different session empties it, so one account never sees or resends another's unsent comments. */
 export const createInspectorCore = <TTask, TComments, TAudit>(
   deps: InspectorCoreDeps<TTask, TComments, TAudit>,
 ): InspectorCore<TTask, TComments, TAudit> => {

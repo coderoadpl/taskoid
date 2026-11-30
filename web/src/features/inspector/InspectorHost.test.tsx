@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { taskToWire, toProblem } from '@taskoid/contract';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
@@ -85,15 +85,32 @@ const Opener = ({ refs }: { refs: readonly string[] }) => {
   ));
 };
 
-interface Access { isOwner: boolean; canReadAudit: boolean }
+interface Access { isOwner: boolean; canReadAudit: boolean; session: string }
 
-const renderHost = async (initial: string, refs: readonly string[] = [], { isOwner = false, canReadAudit = true }: Partial<Access> = {}) => {
-  let setAccess: (access: Access) => void = () => undefined;
+const accessStore = (initial: Access) => {
+  let current = initial;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => current,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    change: (patch: Partial<Access>) => {
+      current = { ...current, ...patch };
+      for (const listener of listeners) listener();
+    },
+  };
+};
+
+const renderHost = async (initial: string, refs: readonly string[] = [], { isOwner = false, canReadAudit = true, session = 'u1:acme' }: Partial<Access> = {}) => {
+  const store = accessStore({ isOwner, canReadAudit, session });
   const App = () => {
-    const [access, changeAccess] = useState<Access>({ isOwner, canReadAudit });
-    setAccess = changeAccess;
+    const access = useSyncExternalStore(store.subscribe, store.get);
     return (
-      <InspectorHost isOwner={access.isOwner} canReadAudit={access.canReadAudit}>
+      <InspectorHost isOwner={access.isOwner} canReadAudit={access.canReadAudit} session={access.session}>
         {(aside) => (
           <>
             <main><Opener refs={refs} /></main>
@@ -109,7 +126,7 @@ const renderHost = async (initial: string, refs: readonly string[] = [], { isOwn
   const router = createRouter({ routeTree: rootRoute.addChildren([appRoute.addChildren([tasksRoute])]), history: createMemoryHistory({ initialEntries: [initial] }) });
   await router.load();
   const { queryClient } = renderWithProviders(<RouterProvider router={router} />);
-  return { router, queryClient, changeAccess: (patch: Partial<Access>) => act(() => setAccess({ isOwner, canReadAudit, ...patch })) };
+  return { router, queryClient, changeAccess: (patch: Partial<Access>) => act(() => store.change(patch)) };
 };
 
 describe('InspectorHost', () => {
@@ -208,6 +225,23 @@ describe('InspectorHost', () => {
     await screen.findByText('Not sent.');
     await userEvent.click(screen.getByRole('button', { name: 'Discard' }));
     expect(screen.queryByText('Lost note')).not.toBeInTheDocument();
+  });
+
+  it('shows another account neither the draft nor the unsent comment left by the previous one', async () => {
+    setWidth(1440);
+    serve([1], [wireTask(1)]);
+    server.use(http.post('*/api/v1/tasks/:id/comments', () =>
+      HttpResponse.json(toProblem({ code: 'internal', message: 'down' }, { instance: '/api/test', requestId: 'r' }), { status: 500, headers: { 'content-type': 'application/problem+json' } })));
+    const { changeAccess } = await renderHost('/app/tasks?task=INB-1', [], { session: 'userA:acme' });
+    const field = await screen.findByRole('textbox', { name: 'New comment' });
+    await userEvent.type(field, 'Private note{Enter}');
+    expect(await screen.findByText('Not sent.')).toBeInTheDocument();
+    await userEvent.type(field, 'Half a thought');
+
+    changeAccess({ session: 'userB:acme' });
+    expect(await screen.findByRole('textbox', { name: 'New comment' })).toHaveValue('');
+    expect(screen.queryByText('Private note')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   });
 
   it('sends a title edit with If-Match and, on 412, shows the server value with a way to apply the change again', async () => {
