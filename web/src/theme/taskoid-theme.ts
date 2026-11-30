@@ -111,7 +111,7 @@ export const createTaskoidTheme = (): Theme =>
             },
             ':focus-visible': { outline: `2px solid ${tk(theme).accent}`, outlineOffset: '2px' },
             '@media (prefers-reduced-motion: reduce)': {
-              '*, *::before, *::after': { transitionDuration: '0ms !important', animationDuration: '0ms !important' },
+              '*:not([data-live-flash]), *::before, *::after': { transitionDuration: '0ms !important', animationDuration: '0ms !important' },
             },
           },
         ],

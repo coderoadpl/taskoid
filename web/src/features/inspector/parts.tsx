@@ -167,6 +167,7 @@ export const Bar = styled('span')(({ theme }) => ({
 }));
 
 export const SubRow = styled('li')(({ theme }) => ({
+  position: 'relative',
   display: 'flex',
   alignItems: 'center',
   gap: 8,

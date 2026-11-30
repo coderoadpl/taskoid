@@ -3,7 +3,6 @@ import { keyframes, styled } from '@mui/material/styles';
 import { useI18n } from '../../i18n/locale.js';
 import { tk } from '../../theme/taskoid-theme.js';
 import { MOTION } from '../../theme/taskoid-tokens.js';
-import { useLivePresence } from './live-presence-context.js';
 import { SrOnly } from './TaskMeta.js';
 
 const flash = keyframes({ from: { opacity: 1, transform: 'scaleX(0.98)' }, to: { opacity: 0, transform: 'scaleX(1)' } });
@@ -22,11 +21,13 @@ const Flash = styled('span')(({ theme }) => ({
   '@media (prefers-reduced-motion: reduce)': { transform: 'none', animation: `${fade} ${MOTION.fast}ms linear` },
 }));
 
+const AgentWrap = styled('span')({ display: 'inline-flex', alignItems: 'center', flex: 'none' });
+
 const AgentDot = styled('span')(({ theme }) => ({
   display: 'inline-block',
   flex: 'none',
-  width: 8,
-  height: 8,
+  width: 6,
+  height: 6,
   borderRadius: '50%',
   color: tk(theme).hue.amber,
   backgroundColor: 'currentColor',
@@ -34,26 +35,15 @@ const AgentDot = styled('span')(({ theme }) => ({
   '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
 }));
 
-const Corner = styled('span')({
-  position: 'absolute',
-  display: 'flex',
-  pointerEvents: 'none',
-  '&[data-placement="card"]': { top: 6, right: 6 },
-  '&[data-placement="row"]': { top: 18, left: -10 },
-  '[data-density="compact"] > &[data-placement="row"]': { top: 12 },
-});
-
-export const AgentMark = ({ active }: { active: boolean }) => {
+export const AgentMark = ({ active, className }: { active: boolean; className?: string }) => {
   const { t } = useI18n();
-  return active ? <><AgentDot aria-hidden data-agent-pulse="" /><SrOnly>{` ${t('liveAgentActive')}`}</SrOnly></> : null;
+  return active ? (
+    <AgentWrap {...(className === undefined ? {} : { className })}>
+      <AgentDot aria-hidden data-agent-pulse="" />
+      <SrOnly>{` ${t('liveAgentActive')}`}</SrOnly>
+    </AgentWrap>
+  ) : null;
 };
 
-export const LivePresenceMarks = ({ id, placement }: { id: string | undefined; placement: 'row' | 'card' }) => {
-  const { touchedAt, agent } = useLivePresence(id);
-  return (
-    <>
-      {touchedAt === null ? null : <Flash key={touchedAt} aria-hidden data-live-flash="" />}
-      {agent ? <Corner data-placement={placement}><AgentMark active /></Corner> : null}
-    </>
-  );
-};
+export const LiveFlash = ({ touchedAt }: { touchedAt: number | null }) =>
+  touchedAt === null ? null : <Flash key={touchedAt} aria-hidden data-live-flash="" />;

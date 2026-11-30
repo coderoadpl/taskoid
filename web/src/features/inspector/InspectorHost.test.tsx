@@ -9,6 +9,8 @@ import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { actions } from '../../api.js';
+import { LivePresenceContext, type LivePresenceValue } from '../../components/ui/live-presence-context.js';
+import { fakePresence } from '../../components/ui/live-presence.fixture.js';
 import { useInspectorList, useTaskInspector } from '../../components/ui/task-inspector-context.js';
 import { useShortcutHandlers } from '../../components/ui/shortcut-context.js';
 import { ShortcutLayerFixture } from '../../components/ui/shortcut-layer.fixture.js';
@@ -143,7 +145,7 @@ const accessStore = (initial: Access) => {
   };
 };
 
-const renderHost = async (initial: string | readonly string[], refs: readonly string[] = [], { isOwner = false, canReadAudit = true, session = 'u1:acme' }: Partial<Access> = {}) => {
+const renderHost = async (initial: string | readonly string[], refs: readonly string[] = [], { isOwner = false, canReadAudit = true, session = 'u1:acme', presence = null }: Partial<Access> & { presence?: LivePresenceValue | null } = {}) => {
   const store = accessStore({ isOwner, canReadAudit, session, signedIn: true });
   const App = () => {
     const access = useSyncExternalStore(store.subscribe, store.get);
@@ -166,7 +168,7 @@ const renderHost = async (initial: string | readonly string[], refs: readonly st
   const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: 'login', component: () => <p>Sign in</p> });
   const router = createRouter({ routeTree: rootRoute.addChildren([appRoute.addChildren([tasksRoute]), loginRoute]), history: createMemoryHistory({ initialEntries: typeof initial === 'string' ? [initial] : [...initial], initialIndex: typeof initial === 'string' ? 0 : initial.length - 1 }) });
   await router.load();
-  const { queryClient } = renderWithProviders(<RouterProvider router={router} />);
+  const { queryClient } = renderWithProviders(<LivePresenceContext value={presence}><RouterProvider router={router} /></LivePresenceContext>);
   return { router, queryClient, changeAccess: (patch: Partial<Access>) => act(() => store.change(patch)) };
 };
 
@@ -851,6 +853,24 @@ describe('InspectorHost', () => {
     await userEvent.click(within(subtasks).getByRole('button', { name: 'Apply my change again' }));
     await waitFor(() => expect(matches).toEqual(['"2"', '"3"']));
     expect(await within(subtasks).findByText('2/2')).toBeInTheDocument();
+  });
+
+  it('flashes a sub-task changed live and shows the agent pulse after its title', async () => {
+    setWidth(1440);
+    const parentId = '018f1234-5678-7000-8000-000000000101';
+    const watched = plainTask(2, { parentId });
+    serve([1], [wireTask(1)]);
+    server.use(http.get('*/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [watched, plainTask(3, { parentId })], nextCursor: null } })));
+    const presence = fakePresence();
+    presence.touched.set(watched.id, 1);
+    presence.agents.add(watched.id);
+    await renderHost('/app/tasks?task=INB-1', [], { presence: presence.value });
+
+    const subtasks = await screen.findByRole('region', { name: 'Sub-tasks' });
+    const row = (await within(subtasks).findByRole('button', { name: 'Task 2' })).closest('li');
+    expect(row?.querySelector('[data-live-flash]')).not.toBeNull();
+    expect(row?.querySelector('[data-agent-pulse]')?.parentElement?.previousElementSibling?.textContent).toBe('Task 2');
+    expect(within(subtasks).getByRole('button', { name: 'Task 3' }).closest('li')?.querySelector('[data-live-flash]')).toBeNull();
   });
 
   it('shows a cancelled task as a read-only mark instead of a checkbox', async () => {

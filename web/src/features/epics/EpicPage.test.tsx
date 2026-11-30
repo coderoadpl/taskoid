@@ -11,6 +11,8 @@ import { projectListItemToWire, taskListItem, toProblem } from '@taskoid/contrac
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 
 import { actions } from '../../api.js';
+import { LivePresenceContext, type LivePresenceValue } from '../../components/ui/live-presence-context.js';
+import { fakePresence } from '../../components/ui/live-presence.fixture.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
 import { epicsSelectors, send } from './index.web.js';
@@ -26,7 +28,7 @@ const EpicRoute = () => {
   return <EpicPage epicRef={epicRef} renderAdd={renderAdd} />;
 };
 
-const renderEpic = async (ref = 'E-1') => {
+const renderEpic = async (ref = 'E-1', presence: LivePresenceValue | null = null) => {
   const rootRoute = createRootRoute({ component: Outlet });
   const epicsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/app/epics', component: () => <p>epics index</p> });
   const epicRoute = createRoute({ getParentRoute: () => rootRoute, path: '/app/epics/$epicRef', component: EpicRoute });
@@ -35,7 +37,7 @@ const renderEpic = async (ref = 'E-1') => {
     history: createMemoryHistory({ initialEntries: [`/app/epics/${ref}`] }),
   });
   await router.load();
-  const { queryClient } = renderWithProviders(<RouterProvider router={router} />);
+  const { queryClient } = renderWithProviders(<LivePresenceContext value={presence}><RouterProvider router={router} /></LivePresenceContext>);
   return { router, queryClient };
 };
 
@@ -83,6 +85,24 @@ describe('EpicPage', () => {
     expect(screen.queryByText('A subtask')).not.toBeInTheDocument();
     expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual(['To do', 'Done']);
     expect(await screen.findAllByText('Taskoid')).toHaveLength(2);
+  });
+
+  it('flashes and pulses a linked task row changed live, keyed by the task id', async () => {
+    const billing = linked(2, { title: 'Billing API' });
+    server.use(
+      http.get('/api/v1/epics/:id', () => ok(epicWire(1))),
+      http.get('/api/v1/tasks', () => ok({ items: [linked(1, { title: 'Pricing page' }), billing], nextCursor: null })),
+      http.get('/api/v1/projects', () => ok({ items: [project], nextCursor: null })),
+    );
+    const presence = fakePresence();
+    presence.touched.set(billing.id, 1);
+    presence.agents.add(billing.id);
+    await renderEpic('E-1', presence.value);
+
+    const row = (await screen.findByText('Billing API')).closest('li');
+    expect(row?.querySelector('[data-live-flash]')).not.toBeNull();
+    expect(row?.querySelector('[data-agent-pulse]')).not.toBeNull();
+    expect(screen.getByText('Pricing page').closest('li')?.querySelector('[data-live-flash]')).toBeNull();
   });
 
   it('asks whether to keep or detach open tasks when completing answers open_epic_tasks', async () => {

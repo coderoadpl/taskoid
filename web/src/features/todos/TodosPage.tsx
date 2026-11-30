@@ -52,6 +52,7 @@ export const TodosPage = () => {
               <TaskRow
                 key={todo.id}
                 title={todo.title}
+                liveId={todo.id}
                 meta={
                   <TaskMeta>
                     <MetaItem icon={CalendarPlus} srPrefix={t('added')}>

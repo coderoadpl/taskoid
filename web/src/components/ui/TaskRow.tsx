@@ -5,7 +5,8 @@ import { useI18n } from '../../i18n/locale.js';
 import { useThemeMode } from '../../theme-mode.js';
 import { tk } from '../../theme/taskoid-theme.js';
 import { toPriority } from '../../theme/taskoid-tokens.js';
-import { LivePresenceMarks } from './LivePresence.js';
+import { AgentMark, LiveFlash } from './LivePresence.js';
+import { useLivePresence } from './live-presence-context.js';
 import { useShortcutRow } from './shortcut-context.js';
 import { TaskCheckbox, type TaskState } from './TaskCheckbox.js';
 import { SrOnly } from './TaskMeta.js';
@@ -100,7 +101,7 @@ const Aside = styled('div')(({ theme }) => ({
   marginLeft: 8,
   flex: 'none',
   'li:hover &[data-actions] > .taskoid-row-ref, li:focus-within &[data-actions] > .taskoid-row-ref': { visibility: 'hidden' },
-  [theme.breakpoints.down('md')]: { '& > :not(.taskoid-row-actions)': { display: 'none' } },
+  [theme.breakpoints.down('md')]: { '& > :not(.taskoid-row-actions, .taskoid-row-live)': { display: 'none' } },
 }));
 
 const Ref = styled('span')(({ theme }) => ({
@@ -136,6 +137,7 @@ interface TaskRowProps {
   onOpen?: ((invoker: HTMLElement) => void) | undefined;
   selected?: boolean;
   shortcutId?: string | undefined;
+  liveId?: string | undefined;
 }
 
 export const TaskRow = ({
@@ -151,6 +153,7 @@ export const TaskRow = ({
   onOpen,
   selected = false,
   shortcutId,
+  liveId = shortcutId,
 }: TaskRowProps) => {
   const { t } = useI18n();
   const { density } = useThemeMode();
@@ -158,6 +161,7 @@ export const TaskRow = ({
   const compact = density === 'compact';
   const Content = compact ? CompactBody : Body;
   const hasActions = actions !== undefined && actions !== null;
+  const live = useLivePresence(liveId);
   return (
     <RowRoot
       data-density={density}
@@ -172,7 +176,7 @@ export const TaskRow = ({
         },
       })}
     >
-      <LivePresenceMarks id={shortcutId} placement="row" />
+      <LiveFlash touchedAt={live.touchedAt} />
       <TaskCheckbox
         title={title}
         priority={toPriority(priority)}
@@ -191,9 +195,10 @@ export const TaskRow = ({
         {!compact && description ? <Description>{description}</Description> : null}
         {compact && meta ? <CompactMeta>{meta}</CompactMeta> : meta}
       </Content>
-      {taskRef === undefined && aside === undefined && !hasActions ? null : (
+      {taskRef === undefined && aside === undefined && !hasActions && !live.agent ? null : (
         <Aside {...(hasActions ? { 'data-actions': '' } : {})}>
           {taskRef === undefined ? null : <Ref className="taskoid-row-ref">{taskRef}</Ref>}
+          <AgentMark active={live.agent} className="taskoid-row-live" />
           {aside}
           {hasActions ? <Actions className="taskoid-row-actions">{actions}</Actions> : null}
         </Aside>

@@ -5,6 +5,8 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 
+import { LivePresenceContext, type LivePresenceValue } from '../../components/ui/live-presence-context.js';
+import { fakePresence } from '../../components/ui/live-presence.fixture.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
 import { TodosPage } from './TodosPage.js';
@@ -30,14 +32,14 @@ const makeTodo = (id: string, title: string) => ({
   createdAt: '2026-07-11T00:00:00.000Z',
 });
 
-const renderTodosPage = async () => {
+const renderTodosPage = async (presence: LivePresenceValue | null = null) => {
   const rootRoute = createRootRoute({ component: TodosPage });
   const router = createRouter({
     routeTree: rootRoute,
     history: createMemoryHistory({ initialEntries: ['/'] }),
   });
   await router.load();
-  return renderWithProviders(<RouterProvider router={router} />);
+  return renderWithProviders(<LivePresenceContext value={presence}><RouterProvider router={router} /></LivePresenceContext>);
 };
 
 describe('TodosPage', () => {
@@ -82,6 +84,20 @@ describe('TodosPage', () => {
 
     expect(await screen.findByText('second entry')).toBeInTheDocument();
     expect(screen.getByLabelText('New todo title')).toHaveValue('');
+  });
+
+  it('flashes a todo row changed live, keyed by the todo id', async () => {
+    server.use(
+      http.get('/api/me', () => HttpResponse.json({ ok: true, data: meWithTenant })),
+      http.get('/api/tenants', () => HttpResponse.json({ ok: true, data: tenantsBody })),
+      http.get('/api/todos', () => HttpResponse.json({ ok: true, data: { todos: [makeTodo('1', 'first entry'), makeTodo('2', 'second entry')] } })),
+    );
+    const presence = fakePresence();
+    presence.touched.set('2', 1);
+    await renderTodosPage(presence.value);
+
+    expect((await screen.findByText('second entry')).closest('li')?.querySelector('[data-live-flash]')).not.toBeNull();
+    expect(screen.getByText('first entry').closest('li')?.querySelector('[data-live-flash]')).toBeNull();
   });
 
   it('shows the empty state for a tenant without entries', async () => {
