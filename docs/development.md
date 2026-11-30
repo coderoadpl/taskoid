@@ -257,7 +257,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   `check` green AND `smoke` green.**
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->231<!--/count--> integration tests against a real
+<!--count:integration-tests-->232<!--/count--> integration tests against a real
 Postgres and <!--count:e2e-tests-->46<!--/count--> Playwright tests across
 <!--count:e2e-specs-->16<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and
