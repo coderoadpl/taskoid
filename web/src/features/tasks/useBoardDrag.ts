@@ -22,7 +22,7 @@ interface DragOptions {
   readonly columnsFor: (taskId: string) => readonly DragColumn[];
   readonly originOf: (taskId: string) => KeyboardTarget | null;
   readonly onDrop: (taskId: string, target: KeyboardTarget) => void;
-  readonly onAnnounce: (event: { kind: 'lifted' | 'moved' | 'dropped' | 'cancelled'; mode: DragState['mode']; taskId: string; target: KeyboardTarget }) => void;
+  readonly onAnnounce: (event: { kind: 'lifted' | 'moved' | 'dropped' | 'cancelled'; mode: DragState['mode']; taskId: string; target: KeyboardTarget; restoreFocus: boolean }) => void;
 }
 
 const DRAG_THRESHOLD = 5;
@@ -62,7 +62,7 @@ export const useBoardDrag = ({ boardRef, columnsFor, originOf, onDrop, onAnnounc
 
   useEffect(() => () => cleanup.current?.(), []);
 
-  const finish = (commit: boolean) => {
+  const finish = (commit: boolean, restoreFocus = true) => {
     const current = dragRef.current;
     cleanup.current?.();
     cleanup.current = null;
@@ -70,9 +70,9 @@ export const useBoardDrag = ({ boardRef, columnsFor, originOf, onDrop, onAnnounc
     if (current === null) return;
     if (commit && !sameTarget(current.origin, current.target)) {
       options.current.onDrop(current.taskId, current.target);
-      options.current.onAnnounce({ kind: 'dropped', mode: current.mode, taskId: current.taskId, target: current.target });
+      options.current.onAnnounce({ kind: 'dropped', mode: current.mode, taskId: current.taskId, target: current.target, restoreFocus });
     } else {
-      options.current.onAnnounce({ kind: 'cancelled', mode: current.mode, taskId: current.taskId, target: current.origin });
+      options.current.onAnnounce({ kind: 'cancelled', mode: current.mode, taskId: current.taskId, target: current.origin, restoreFocus });
     }
   };
 
@@ -104,7 +104,7 @@ export const useBoardDrag = ({ boardRef, columnsFor, originOf, onDrop, onAnnounc
       const bounds = scroller.getBoundingClientRect();
       if (moveEvent.clientX > bounds.right - EDGE) scroller.scrollLeft += 16;
       else if (moveEvent.clientX < bounds.left + EDGE) scroller.scrollLeft -= 16;
-      const target = hitTest(board, moveEvent.clientX, moveEvent.clientY, taskId, legal) ?? current.target;
+      const target = hitTest(board, moveEvent.clientX, moveEvent.clientY, taskId, legal) ?? current.origin;
       update({ ...current, target, pointer: { ...current.pointer, x: moveEvent.clientX, y: moveEvent.clientY } });
     };
     const up = () => finish(lifted);
@@ -139,8 +139,17 @@ export const useBoardDrag = ({ boardRef, columnsFor, originOf, onDrop, onAnnounc
       const origin = options.current.originOf(taskId);
       if (origin === null) return;
       event.preventDefault();
+      const away = (outside: Event) => {
+        if (!(outside.target instanceof Element) || outside.target.closest('[data-task-card]')?.getAttribute('data-task-card') !== taskId) finish(false, false);
+      };
+      window.addEventListener('pointerdown', away, true);
+      window.addEventListener('focusin', away);
+      cleanup.current = () => {
+        window.removeEventListener('pointerdown', away, true);
+        window.removeEventListener('focusin', away);
+      };
       update({ taskId, mode: 'keyboard', origin, target: origin, height: event.currentTarget.getBoundingClientRect().height, pointer: null });
-      options.current.onAnnounce({ kind: 'lifted', mode: 'keyboard', taskId, target: origin });
+      options.current.onAnnounce({ kind: 'lifted', mode: 'keyboard', taskId, target: origin, restoreFocus: true });
       return;
     }
     if (current.mode !== 'keyboard' || current.taskId !== taskId) return;
@@ -150,13 +159,13 @@ export const useBoardDrag = ({ boardRef, columnsFor, originOf, onDrop, onAnnounc
       const target = keyboardStep(options.current.columnsFor(taskId), current.target, direction);
       if (sameTarget(target, current.target)) return;
       update({ ...current, target });
-      options.current.onAnnounce({ kind: 'moved', mode: 'keyboard', taskId, target });
+      options.current.onAnnounce({ kind: 'moved', mode: 'keyboard', taskId, target, restoreFocus: true });
     } else if (event.key === ' ' || event.key === 'Enter') {
       event.preventDefault();
       finish(true);
     } else if (event.key === 'Escape' || event.key === 'Tab') {
       if (event.key === 'Escape') event.preventDefault();
-      finish(false);
+      finish(false, event.key === 'Escape');
     }
   };
 

@@ -14,7 +14,7 @@ import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
 import { tk } from '../../theme/taskoid-theme.js';
 import {
-  applyMoves, boardColumns, boardSelectors, canDropOn, placementAt, send, slotOf, subscribe, targetStatusId, UNDO_WINDOW_MS,
+  applyMoves, boardColumns, boardSelectors, canDropOn, placementAt, restorePosition, send, slotOf, subscribe, targetStatusId, UNDO_WINDOW_MS,
   type BoardColumn as Column, type BoardStatus,
 } from './index.web.js';
 import { stateOf, taskMeta, useTaskRows, type EpicSummary, type TaskItem } from './task-rows.js';
@@ -73,7 +73,7 @@ export const TaskBoard = ({ projectId, epicId, renderEpic }: TaskBoardProps) => 
   const [filter, setFilter] = useState('');
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [announcement, setAnnouncement] = useState('');
-  const [focusId, setFocusId] = useState<string | null>(null);
+  const [focus, setFocus] = useState<{ readonly taskId: string; readonly key: string } | null>(null);
   const [clock, setClock] = useState(() => Date.now());
   const now = useMinuteClock(tasks.dataUpdatedAt);
   const rows = useTaskRows(now, renderEpic);
@@ -81,9 +81,9 @@ export const TaskBoard = ({ projectId, epicId, renderEpic }: TaskBoardProps) => 
   const statuses = useStatuses(projectId, items);
 
   useEffect(() => {
-    if (overlay.committedRev === 0) return;
+    if (overlay.committedRev === 0 && overlay.failureRev === 0) return;
     for (const scope of actions.taskWriteInvalidates()) void queryClient.invalidateQueries(scope);
-  }, [overlay.committedRev, queryClient]);
+  }, [overlay.committedRev, overlay.failureRev, queryClient]);
 
   const offer = boardSelectors.undoOffer(clock);
   const undoAt = overlay.undo?.at ?? null;
@@ -94,7 +94,8 @@ export const TaskBoard = ({ projectId, epicId, renderEpic }: TaskBoardProps) => 
     return () => clearTimeout(timer);
   }, [undoAt]);
 
-  const moved: Card[] = applyMoves(overlay, items);
+  const everyTask = applyMoves(overlay, tasks.data?.items ?? []);
+  const moved: Card[] = everyTask.filter((task) => epicId === undefined || task.epicId === epicId);
   const needle = filter.trim().toLocaleLowerCase();
   const matches = (task: TaskItem) => needle === '' || task.title.toLocaleLowerCase().includes(needle) || task.ref.toLocaleLowerCase().includes(needle);
   const columns = statuses.columns === undefined ? null : boardColumns({ statuses: statuses.columns, tasks: moved, matches, now: now.getTime(), recentDays: RECENT_POLICY_DAYS });
@@ -129,17 +130,16 @@ export const TaskBoard = ({ projectId, epicId, renderEpic }: TaskBoardProps) => 
     onDrop: (taskId, target) => {
       const task = byId.get(taskId);
       const to = columnOf(target.key);
-      const from = columns?.find((candidate) => candidate.cards.some((card) => card.id === taskId));
       const statusId = task === undefined || to === undefined ? null : targetStatusId(to, task, statuses.all);
-      if (task === undefined || to === undefined || from === undefined || statusId === null) return;
+      if (task === undefined || to === undefined || statusId === null) return;
       const placement = placementAt(to.cards, target.slot, task);
       send({
         type: 'cardMoved', taskId, title: task.title, columnName: columnName(to), version: task.version, at: Date.now(),
-        from: { statusId: task.statusId, category: task.statusCategory, rank: task.rank, position: placementAt(from.cards, slotOf(from.cards, taskId), task).position },
+        from: { statusId: task.statusId, category: task.statusCategory, rank: task.rank, position: restorePosition(everyTask, task) },
         to: { statusId, category: to.category, rank: placement.rank, position: placement.position },
       });
     },
-    onAnnounce: ({ kind, mode, taskId, target }) => {
+    onAnnounce: ({ kind, mode, taskId, target, restoreFocus }) => {
       const title = byId.get(taskId)?.title ?? '';
       const column = columnOf(target.key);
       const name = column === undefined ? '' : columnName(column);
@@ -149,21 +149,25 @@ export const TaskBoard = ({ projectId, epicId, renderEpic }: TaskBoardProps) => 
         : kind === 'moved' ? f.cardOver(name, position, total)
           : kind === 'dropped' ? f.cardDropped(title, name, position, total)
             : f.cardDropCancelled(title));
-      if (mode === 'keyboard') setFocusId(taskId);
+      if (mode !== 'keyboard') return;
+      setFocus(restoreFocus ? { taskId, key: target.key } : null);
+      if (!restoreFocus) return;
+      if (kind === 'dropped' && column?.terminal === true) setExpanded((open) => new Set([...open, target.key]));
     },
   });
 
   const lifted = drag.drag;
   useEffect(() => {
-    if (focusId === null) return;
-    const card = boardRef.current?.querySelector<HTMLElement>(`[data-task-card="${focusId}"]`);
+    if (focus === null) return;
+    const board = boardRef.current;
+    const card = board?.querySelector<HTMLElement>(`[data-task-card="${focus.taskId}"]`) ?? board?.querySelector<HTMLElement>(`[data-rail][data-board-column="${focus.key}"]`);
     if (card !== null && card !== undefined && document.activeElement !== card) card.focus();
-    if (lifted === null) setFocusId(null);
-  }, [focusId, lifted]);
+    if (lifted === null) setFocus(null);
+  }, [focus, lifted]);
 
   const liftedTask = lifted === null ? undefined : byId.get(lifted.taskId);
   const visible = columns?.reduce((sum, column) => sum + column.visible, 0) ?? 0;
-  const total = columns?.reduce((sum, column) => sum + column.full, 0) ?? 0;
+  const total = columns?.reduce((sum, column) => sum + column.inScope, 0) ?? 0;
 
   const renderCard = (task: Card, dragging: boolean, ghost = false) => {
     const view = rows.viewProps(task);

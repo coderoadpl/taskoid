@@ -3,7 +3,7 @@ import { defaultStatuses, encodePublicId, type Status } from '@taskoid/domain';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
@@ -95,7 +95,7 @@ describe('TaskBoard', () => {
   });
 
   it('moves a card with the keyboard in one PATCH of status and position, announces it and undoes it', async () => {
-    const patches = serve([task(201, 'Draft the notes', 'Todo', 'V1'), task(202, 'Review the copy', 'Review', 'V1'), task(203, 'Check links', 'Review', 'V2')]);
+    const patches = serve([task(201, 'Draft the notes', 'Todo', 'V1'), task(202, 'Review the copy', 'Review', 'V2'), task(203, 'Check links', 'Review', 'V3')]);
     renderWithProviders(<TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} />);
 
     await screen.findByText('Draft the notes');
@@ -121,7 +121,7 @@ describe('TaskBoard', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(patches).toHaveLength(2));
-    expect(patches[1]).toEqual({ id: encodePublicId('tsk', uuid(201)), ifMatch: '"2"', body: { statusId: encodePublicId('sts', statusNamed('Todo').id), position: {} } });
+    expect(patches[1]).toEqual({ id: encodePublicId('tsk', uuid(201)), ifMatch: '"2"', body: { statusId: encodePublicId('sts', statusNamed('Todo').id), position: { before: encodePublicId('tsk', uuid(202)) } } });
     await waitFor(() => expect(within(column('Todo')).getByText('Draft the notes')).toBeInTheDocument());
   });
 
@@ -145,11 +145,21 @@ describe('TaskBoard', () => {
     expect(patches).toHaveLength(0);
   });
 
-  it('rolls a refused move back and shows why', async () => {
-    const patches = serve([task(401, 'Stale card', 'Todo', 'V1')], () => HttpResponse.json(
-      toProblem({ code: 'precondition_failed', message: 'Task version has changed' }, { instance: '/api/test', requestId: 'test-request' }),
-      { status: 412, headers: { 'content-type': 'application/problem+json' } },
-    ));
+  it('rolls a refused move back, shows why and refetches so the retry carries the current version', async () => {
+    const tasks = [task(401, 'Stale card', 'Todo', 'V1')];
+    const patches = serve(tasks, (patch, index) => {
+      if (index > 0) return HttpResponse.json({ ok: true, data: { task: { ...tasks[0], version: 6 } } });
+      tasks[0] = task(401, 'Stale card', 'Todo', 'V1', { version: 5 });
+      return HttpResponse.json(
+        toProblem({ code: 'precondition_failed', message: 'Task version has changed' }, { instance: '/api/test', requestId: 'test-request' }),
+        { status: 412, headers: { 'content-type': 'application/problem+json' } },
+      );
+    });
+    let reads = 0;
+    server.use(http.get('/api/v1/tasks', () => {
+      reads += 1;
+      return HttpResponse.json({ ok: true, data: { items: tasks, nextCursor: null } });
+    }));
     renderWithProviders(<TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} />);
 
     const item = card((await screen.findByText('Stale card')).textContent ?? '');
@@ -162,6 +172,112 @@ describe('TaskBoard', () => {
     expect(within(column('Todo')).getByText('Stale card')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(reads).toBe(2));
+
+    const retry = card('Stale card');
+    act(() => retry.focus());
+    fireEvent.keyDown(retry, { key: ' ' });
+    fireEvent.keyDown(card('Stale card'), { key: 'ArrowRight' });
+    fireEvent.keyDown(card('Stale card'), { key: 'Enter' });
+    await waitFor(() => expect(patches).toHaveLength(2));
+    expect(patches[1]?.ifMatch).toBe('"5"');
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+  });
+
+  it('cancels a keyboard lift when the pointer presses outside it, so the board takes a new lift', async () => {
+    const patches = serve([task(601, 'First card', 'Todo', 'V1'), task(602, 'Second card', 'Todo', 'V2')]);
+    renderWithProviders(<TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} />);
+
+    const first = card((await screen.findByText('First card')).textContent ?? '');
+    act(() => first.focus());
+    fireEvent.keyDown(first, { key: ' ' });
+    expect(card('First card')).toHaveAttribute('data-dragging');
+    fireEvent.pointerDown(screen.getByRole('textbox', { name: 'Filter cards' }));
+    expect(card('First card')).not.toHaveAttribute('data-dragging');
+    expect(screen.getByText('Move of First card cancelled.')).toBeInTheDocument();
+
+    const second = card('Second card');
+    act(() => second.focus());
+    fireEvent.keyDown(second, { key: ' ' });
+    expect(screen.getByRole('status', { hidden: true, name: '' })).toHaveTextContent('Picked up Second card. Todo, position 2 of 2.');
+    act(() => screen.getByRole('textbox', { name: 'Filter cards' }).focus());
+    expect(card('Second card')).not.toHaveAttribute('data-dragging');
+    expect(screen.getByRole('textbox', { name: 'Filter cards' })).toHaveFocus();
+    expect(patches).toHaveLength(0);
+  });
+
+  it('keeps focus on a card dropped with the keyboard into the collapsed Done column', async () => {
+    serve([task(701, 'Finish me', 'Todo', 'V1')]);
+    renderWithProviders(<TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} />);
+
+    const item = card((await screen.findByText('Finish me')).textContent ?? '');
+    act(() => item.focus());
+    fireEvent.keyDown(item, { key: ' ' });
+    for (let step = 0; step < 3; step += 1) fireEvent.keyDown(card('Finish me'), { key: 'ArrowRight' });
+    expect(within(column('Done')).getByText('Finish me')).toBeInTheDocument();
+    fireEvent.keyDown(card('Finish me'), { key: ' ' });
+
+    expect(within(column('Done')).getByText('Finish me')).toBeInTheDocument();
+    expect(card('Finish me')).toHaveFocus();
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+  });
+
+  it('puts the card back between its old neighbours on Undo even while the filter hides them', async () => {
+    const patches = serve([task(801, 'Alpha', 'Todo', 'V1'), task(802, 'Bravo', 'Todo', 'V2'), task(803, 'Charlie', 'Todo', 'V3')]);
+    renderWithProviders(<TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} />);
+
+    await screen.findByText('Bravo');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Filter cards' }), { target: { value: 'bravo' } });
+    const item = card('Bravo');
+    act(() => item.focus());
+    fireEvent.keyDown(item, { key: ' ' });
+    fireEvent.keyDown(card('Bravo'), { key: 'ArrowRight' });
+    fireEvent.keyDown(card('Bravo'), { key: ' ' });
+    await waitFor(() => expect(patches).toHaveLength(1));
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(patches).toHaveLength(2));
+    expect(patches[1]?.body).toEqual({ statusId: encodePublicId('sts', statusNamed('Todo').id), position: { after: encodePublicId('tsk', uuid(801)) } });
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Filter cards' }), { target: { value: '' } });
+    await waitFor(() => expect(within(column('Todo')).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      expect.stringContaining('Alpha'), expect.stringContaining('Bravo'), expect.stringContaining('Charlie'),
+    ]));
+  });
+
+  it('cancels a pointer drag released over a dimmed column after passing a legal one', async () => {
+    const patches = serve([task(901, 'Closed card', 'Done', 'V1', { completedAt: new Date().toISOString() }), task(902, 'Under review', 'Review', 'V1')]);
+    renderWithProviders(<TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand Done, 1 task' }));
+    const columnBox = (element: Element) => {
+      const host = element.closest('[data-board-column]');
+      const index = host === null ? -1 : [...document.querySelectorAll('[data-board-column]')].indexOf(host);
+      return { host, left: index * 300 };
+    };
+    const layout = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function box(this: Element) {
+      const { host, left } = columnBox(this);
+      if (host === this) return new DOMRect(left, 0, 280, 800);
+      if (host !== null && this.hasAttribute('data-task-card')) return new DOMRect(left, 100 + [...host.querySelectorAll('[data-task-card]')].indexOf(this) * 80, 280, 72);
+      return new DOMRect(0, 0, 3000, 900);
+    });
+    try {
+      const keys = [...document.querySelectorAll<HTMLElement>('[data-board-column]')].map((element) => element.dataset['boardColumn']);
+      const at = (name: string) => keys.indexOf(encodePublicId('sts', statusNamed(name).id) ?? '') * 300 + 140;
+      const doneCard = card('Closed card');
+      const start = at('Done');
+      fireEvent.pointerDown(doneCard, { button: 0, pointerType: 'mouse', clientX: start, clientY: 130 });
+      fireEvent.pointerMove(window, { clientX: start - 20, clientY: 130 });
+      fireEvent.pointerMove(window, { clientX: at('Review'), clientY: 300 });
+      expect(column('Review')).toHaveAttribute('data-target');
+      fireEvent.pointerMove(window, { clientX: at('Cancelled'), clientY: 300 });
+      expect(column('Review')).not.toHaveAttribute('data-target');
+      fireEvent.pointerUp(window, { clientX: at('Cancelled'), clientY: 300 });
+    } finally {
+      layout.mockRestore();
+    }
+    expect(within(column('Done')).getByText('Closed card')).toBeInTheDocument();
+    expect(screen.getByText('Move of Closed card cancelled.')).toBeInTheDocument();
+    expect(patches).toHaveLength(0);
   });
 
   it('groups a cross-project board by status category and picks the task project status of the target category', async () => {
