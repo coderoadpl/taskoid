@@ -82,7 +82,7 @@ export const usePaletteItems = ({ layer, active, canSeeMembers, commands, naviga
   const projectIds = [...new Set(targetTasks.map((task) => task.projectId))];
   const statusQueries = useQueries(actions.statusesOfProjects(open && field === 'status' ? projectIds : []));
   const statusesOf = new Map(projectIds.map((projectId, index) => [projectId, (statusQueries[index]?.data?.items ?? []).filter((status) => status.archivedAt === null)]));
-  const statusCatalog = [...targetQueries, ...statusQueries].some((query) => query.isError)
+  const statusCatalog = targetQueries.some((query) => query.isError) || statusQueries.some((query) => query.isError)
     ? 'failed'
     : targetTasks.length === targets.length && statusQueries.length === projectIds.length && statusQueries.every((query) => query.isSuccess) ? 'ready' : 'loading';
 
