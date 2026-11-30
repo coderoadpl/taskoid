@@ -5,6 +5,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 
+import { TaskInspectorContext } from '../../components/ui/task-inspector-context.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
 import { UNDO_WINDOW_MS } from './index.web.js';
@@ -97,6 +98,32 @@ describe('TaskBoard', () => {
     expect(within(progress).queryByText('Outside one')).not.toBeInTheDocument();
     expect(within(progress).getByTestId('wip-count')).toHaveTextContent('1 / 3 · 2');
     expect(within(progress).getByTestId('wip-count').parentElement).toHaveAttribute('data-over');
+  });
+
+  it('opens a card in the inspector on a click or Enter, publishes the card order and marks the open card, but not after a drag', async () => {
+    wipBoard();
+    const open = vi.fn();
+    const lists: (readonly string[])[] = [];
+    const inspector = { openRef: 'TSK-104', open, publishList: (refs: readonly string[]) => { lists.push(refs); return () => undefined; } };
+    renderWithProviders(<TaskInspectorContext value={inspector}><TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} /></TaskInspectorContext>);
+    await screen.findByText('Write the spec');
+    expect(lists.at(-1)).toEqual(['TSK-104', 'TSK-101', 'TSK-102', 'TSK-103', 'TSK-107']);
+    expect(card('Plan the week')).toHaveAttribute('data-selected');
+    expect(card('Write the spec')).not.toHaveAttribute('data-selected');
+
+    const spec = card('Write the spec');
+    fireEvent.pointerDown(spec, { clientX: 10, clientY: 10 });
+    fireEvent.click(spec, { clientX: 11, clientY: 10 });
+    expect(open).toHaveBeenLastCalledWith('TSK-101', spec);
+
+    const parser = card('Fix the parser');
+    parser.focus();
+    fireEvent.keyDown(parser, { key: 'Enter' });
+    expect(open).toHaveBeenLastCalledWith('TSK-102', parser);
+
+    fireEvent.pointerDown(spec, { clientX: 10, clientY: 10 });
+    fireEvent.click(spec, { clientX: 40, clientY: 10 });
+    expect(open).toHaveBeenCalledTimes(2);
   });
 
   it('collapses done to a rail of recent cards that expands and collapses again', async () => {

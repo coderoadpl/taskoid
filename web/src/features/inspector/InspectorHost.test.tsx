@@ -497,4 +497,60 @@ describe('InspectorHost', () => {
     expect(commentsPageRedirect('inb-7')).toEqual({ task: 'INB-7', tab: 'comments' });
     expect(inspectorSearchSchema.parse(commentsPageRedirect('inb-7'))).toEqual({ task: 'INB-7', tab: 'comments' });
   });
+  it('settles two comments sent back to back each on its own answer, even when the second lands first', async () => {
+    setWidth(1440);
+    const comments: ReturnType<typeof comment>[] = [];
+    serve([1], [wireTask(1)], comments);
+    const held = gate();
+    const bodies: string[] = [];
+    server.use(http.post('*/api/v1/tasks/:id/comments', async ({ request }) => {
+      const input = await request.json();
+      const body = typeof input === 'object' && input !== null && 'body' in input && typeof input.body === 'string' ? input.body : '';
+      bodies.push(body);
+      if (body === 'First note') await held.opened;
+      comments.push(comment(`cmt_01kc000000e00800000000001${comments.length + 1}`, body, `2026-07-05T00:00:0${comments.length + 1}.000Z`));
+      return HttpResponse.json({ ok: true, data: { comment: comments.at(-1) } });
+    }));
+    await renderHost('/app/tasks?task=INB-1');
+    const field = await screen.findByRole('textbox', { name: 'New comment' });
+    await userEvent.type(field, 'First note{Enter}');
+    await userEvent.type(field, 'Second note{Enter}');
+    const timeline = screen.getByRole('tabpanel', { name: 'All' });
+    await waitFor(() => expect(comments.map((entry) => entry.body)).toEqual(['Second note']));
+    await waitFor(() => expect(within(timeline).getAllByText('Sending…')).toHaveLength(1));
+    await waitFor(() => expect(within(timeline).getAllByText('Second note')).toHaveLength(1));
+
+    held.open();
+    await waitFor(() => expect(within(timeline).queryByText('Sending…')).not.toBeInTheDocument());
+    expect(within(timeline).getAllByText('First note')).toHaveLength(1);
+    expect(within(timeline).getAllByText('Second note')).toHaveLength(1);
+  });
+
+  it('offers edit and delete on my own comments only, to a member', async () => {
+    setWidth(1440);
+    const comments = [
+      comment('cmt_01kc000000e008000000000021', 'My note', '2026-07-03T12:00:00.000Z'),
+      comment('cmt_01kc000000e008000000000022', 'Their note', '2026-07-03T13:00:00.000Z', OTHER),
+    ];
+    serve([1], [wireTask(1)], comments);
+    await renderHost('/app/tasks?task=INB-1');
+    const itemOf = async (text: string) => {
+      const item = (await screen.findByText(text)).closest('li');
+      if (item === null) throw new Error(text);
+      return item;
+    };
+    expect(within(await itemOf('My note')).getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+    expect(within(await itemOf('Their note')).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    expect(within(await itemOf('Their note')).queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+  });
+
+  it('lets the owner edit and delete a comment someone else wrote', async () => {
+    setWidth(1440);
+    serve([1], [wireTask(1)], [comment('cmt_01kc000000e008000000000022', 'Their note', '2026-07-03T13:00:00.000Z', OTHER)]);
+    await renderHost('/app/tasks?task=INB-1', [], { isOwner: true });
+    const item = (await screen.findByText('Their note')).closest('li');
+    if (item === null) throw new Error('Their note');
+    expect(within(item).getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+    expect(within(item).getByRole('button', { name: 'Delete' })).toBeInTheDocument();
+  });
 });
