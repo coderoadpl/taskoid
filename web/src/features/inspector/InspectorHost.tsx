@@ -27,6 +27,9 @@ const OverlayDrawer = styled(Drawer)({
 const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
+const IME_PROCESSING = 229;
+const isComposing = (event: KeyboardEvent) => event.isComposing || event.keyCode === IME_PROCESSING;
+
 const otherLayerOpen = () => document.querySelector(`[role="dialog"]:not(.${INSPECTOR_CLASS}), [role="menu"]`) !== null;
 
 const useInspectorMode = (): InspectorMode => {
@@ -162,7 +165,7 @@ export const InspectorHost = ({ isOwner, canReadAudit, session, children }: Insp
       tabIndex={-1}
       style={{ height: '100%', outline: 'none' }}
       onKeyDown={(event) => {
-        if (event.key !== 'Escape' || event.defaultPrevented || mode === 'docked') return;
+        if (event.key !== 'Escape' || event.defaultPrevented || mode === 'docked' || isComposing(event.nativeEvent)) return;
         event.preventDefault();
         close();
       }}

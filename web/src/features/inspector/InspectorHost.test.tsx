@@ -85,6 +85,12 @@ const serve = (numbers: readonly number[], tasks: ReturnType<typeof wireTask>[],
   return posted;
 };
 
+const imeEscape = (isComposing: boolean) => {
+  const event = new KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, isComposing, bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'which', { value: 229 });
+  return event;
+};
+
 const gate = () => {
   let open: () => void = () => undefined;
   const opened = new Promise<void>((resolve) => { open = resolve; });
@@ -252,6 +258,20 @@ describe('InspectorHost', () => {
     await userEvent.click(await within(drawer).findByRole('tab', { name: 'History' }));
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(router.state.location.search).toEqual({}));
+  });
+
+  it('keeps the overlay drawer open when Escape only ends an IME composition', async () => {
+    setWidth(1000);
+    serve([1], [wireTask(1)]);
+    const { router } = await renderHost('/app/tasks?task=INB-1');
+    const drawer = await screen.findByRole('dialog', { name: 'Task INB-1' });
+    const field = await within(drawer).findByRole('textbox', { name: 'New comment' });
+    act(() => {
+      field.dispatchEvent(imeEscape(true));
+      field.dispatchEvent(imeEscape(false));
+    });
+    expect(router.state.location.search).toEqual({ task: 'INB-1' });
+    expect(screen.getByRole('dialog', { name: 'Task INB-1' })).toBeInTheDocument();
   });
 
   it('opens full screen under 900 from the URL and closes from its button', async () => {
