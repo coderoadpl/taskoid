@@ -1,8 +1,13 @@
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
 import pg from 'pg';
 
-import { API_PATHS, API_ROUTES, envelopeSchema, pageSchema, projectWireSchema, statusWireSchema, taskCreateOutputSchema } from '@taskoid/contract';
+import { API_PATHS, API_ROUTES, envelopeSchema, projectWireSchema, taskCreateOutputSchema } from '@taskoid/contract';
 
 test.use({ viewport: { width: 1680, height: 900 } });
 
@@ -22,21 +27,54 @@ const signIn = async (page: Page) => {
 
 const projectKey = () => Array.from({ length: 5 }, () => String.fromCharCode(65 + Math.floor(Math.random() * 26))).join('');
 
-const writer = (page: Page, origin: string) => ({
-  project: async () => {
-    const created = envelopeSchema(projectWireSchema).parse(await (await page.request.post(API_ROUTES.projects.path, { headers: { origin }, data: { key: projectKey(), name: `Live ${Date.now()}` } })).json());
-    if (!created.ok) throw new Error('Project fixture failed');
-    return created.data;
-  },
-  task: async (projectId: string, title: string) => {
-    const statuses = envelopeSchema(pageSchema(statusWireSchema)).parse(await (await page.request.get(`${API_ROUTES.statuses.path}?projectId=${projectId}`)).json());
-    const todo = statuses.ok ? statuses.data.items.find((status) => status.name === 'Todo') : undefined;
-    if (todo === undefined) throw new Error('Statuses fixture failed');
-    const created = envelopeSchema(taskCreateOutputSchema).parse(await (await page.request.post(API_ROUTES.tasks.path, { headers: { origin }, data: { projectId, statusId: todo.id, title } })).json());
-    if (!created.ok) throw new Error('Task fixture failed');
-    return created.data.task;
-  },
+const createProject = async (page: Page, origin: string) => {
+  const created = envelopeSchema(projectWireSchema).parse(await (await page.request.post(API_ROUTES.projects.path, { headers: { origin }, data: { key: projectKey(), name: `Live ${Date.now()}` } })).json());
+  if (!created.ok) throw new Error('Project fixture failed');
+  return created.data;
+};
+
+const cliSession = async (origin: string) => {
+  const home = await mkdtemp(join(tmpdir(), 'taskoid-e2e-live-'));
+  const cli = async (...args: string[]) => {
+    const { stdout } = await promisify(execFile)(join(process.cwd(), 'node_modules/.bin/tsx'), ['packages/cli/src/main.ts', '--json', '--api-url', origin, ...args], { env: { ...process.env, HOME: home } });
+    return JSON.parse(stdout);
+  };
+  await cli('login', '--email', 'demo@taskoid.test', '--password', 'demo-taskoid-1234');
+  return {
+    addTask: async (projectKey: string, title: string) => {
+      const created = envelopeSchema(taskCreateOutputSchema).parse(await cli('--tenant', 'acme', 'task', 'add', title, '--project', projectKey));
+      if (!created.ok) throw new Error('The CLI write failed');
+      return created.data.task;
+    },
+    close: () => rm(home, { recursive: true, force: true }),
+  };
+};
+
+const watchFlashes = (page: Page) => page.evaluate(() => {
+  const seen: { card: string; animations: { name: string; duration: number; state: string }[]; opacity: string; ended: boolean }[] = [];
+  Reflect.set(window, '__liveFlashes', seen);
+  new MutationObserver((records) => {
+    for (const node of records.flatMap((record) => [...record.addedNodes])) {
+      if (!(node instanceof Element)) continue;
+      for (const flash of [...(node.matches('[data-live-flash]') ? [node] : []), ...node.querySelectorAll('[data-live-flash]')]) {
+        const entry = {
+          card: flash.closest('[data-task-card]')?.textContent ?? '',
+          animations: flash.getAnimations().flatMap((animation) => (animation instanceof CSSAnimation
+            ? [{ name: animation.animationName, duration: Number(animation.effect?.getTiming().duration ?? 0), state: animation.playState }] : [])),
+          opacity: getComputedStyle(flash).opacity,
+          ended: false,
+        };
+        flash.addEventListener('animationend', () => { entry.ended = true; });
+        seen.push(entry);
+      }
+    }
+  }).observe(document.body, { childList: true, subtree: true });
 });
+
+const flashesOn = (page: Page, title: string) => page.evaluate((text) => {
+  const seen: unknown = Reflect.get(window, '__liveFlashes');
+  return Array.isArray(seen) ? seen.filter((entry) => typeof entry === 'object' && entry !== null && String(Reflect.get(entry, 'card')).includes(text)) : [];
+}, title);
 
 const recordAgentEdit = async (taskId: string) => {
   const client = new pg.Client({ connectionString: e2eDatabaseUrl() });
@@ -56,29 +94,32 @@ const recordAgentEdit = async (taskId: string) => {
   }
 };
 
-test('live: another tab\'s card appears and flashes within 2 s without a reload, and an agent edit pulses the card and the sidebar', async ({ page, browser, baseURL }) => {
+test('live: a CLI write by the same account appears and plays its flash within 2 s without a reload, and an agent edit pulses the card and the sidebar', async ({ page, baseURL }) => {
   const origin = new URL(baseURL ?? '').origin;
   await signIn(page);
-  const project = await writer(page, origin).project();
+  const project = await createProject(page, origin);
   const stream = page.waitForResponse((response) => response.url().includes(API_PATHS.eventsStream));
   await page.goto(`/app/tasks?project=${project.id}&view=board`);
   await expect(page.getByRole('heading', { name: project.name, level: 1 })).toBeVisible();
   await expect(page.getByText('No tasks yet.')).toBeVisible();
   expect((await stream).status()).toBe(200);
   await page.evaluate(() => Reflect.set(window, '__liveMarker', 'kept'));
+  await watchFlashes(page);
 
-  const other = await browser.newPage({ baseURL: baseURL ?? '' });
-  await signIn(other);
-  const title = `From the other tab ${Date.now()}`;
-  const task = await writer(other, origin).task(project.id, title);
+  const cli = await cliSession(origin);
+  const title = `From the CLI ${Date.now()}`;
+  const task = await cli.addTask(project.key, title).finally(cli.close);
   const written = Date.now();
   const left = () => Math.max(1, 2000 - (Date.now() - written));
   const card = page.locator('[data-task-card]').filter({ hasText: title });
   await expect(card).toBeVisible({ timeout: left() });
-  await expect(card.locator('[data-live-flash]')).toHaveCount(1, { timeout: left() });
+  await expect.poll(async () => (await flashesOn(page, title)).length, { timeout: left() }).toBeGreaterThan(0);
   expect(Date.now() - written).toBeLessThanOrEqual(2000);
+  const [played] = await flashesOn(page, title);
+  expect(played).toMatchObject({ animations: [{ state: 'running' }] });
+  expect(Number(Reflect.get(played ?? {}, 'opacity'))).toBeGreaterThan(0);
+  await expect.poll(async () => (await flashesOn(page, title)).map((entry) => Reflect.get(entry, 'ended'))).toContain(true);
   expect(await page.evaluate(() => Reflect.get(window, '__liveMarker'))).toBe('kept');
-  await other.close();
   await expect(card.locator('[data-agent-pulse]')).toHaveCount(0);
 
   await recordAgentEdit(task.id);
