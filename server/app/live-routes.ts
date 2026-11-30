@@ -94,17 +94,28 @@ export const registerLiveRoutes = (app: Hono<Vars>, deps: AppDeps) => {
           }
           write(`retry: ${settings.retryMs}\n`);
           write(frame('ready', cursor, { seq: cursor }));
-          while (!stop.signal.aborted) {
-            if (Date.now() - checkedAt >= settings.recheckMs) {
-              checkedAt = Date.now();
-              const user = await deps.authPort.getAuthenticatedUser(headers, { dryRun: true });
-              const fresh = await resolveIdentity(user, recheck, deps);
-              if (!fresh.ok) return revoke(fresh.error.code);
-              if (fresh.value.tenantId !== current.tenantId || fresh.value.userId !== current.userId) return revoke('forbidden');
-              if (grantsOf(fresh.value) !== grantsOf(current)) write(frame('reset', cursor, { seq: cursor }));
-              current = fresh.value;
+          const reauthorize = async (): Promise<boolean> => {
+            checkedAt = Date.now();
+            const user = await deps.authPort.getAuthenticatedUser(headers, { dryRun: true });
+            const fresh = await resolveIdentity(user, recheck, deps);
+            if (!fresh.ok) {
+              revoke(fresh.error.code);
+              return false;
             }
-            for (let page = 0; page < PAGES_PER_TICK && !stop.signal.aborted; page += 1) {
+            if (fresh.value.tenantId !== current.tenantId || fresh.value.userId !== current.userId) {
+              revoke('forbidden');
+              return false;
+            }
+            if (grantsOf(fresh.value) !== grantsOf(current)) write(frame('reset', cursor, { seq: cursor }));
+            current = fresh.value;
+            return true;
+          };
+          while (!stop.signal.aborted) {
+            const peek = await listChanges(ctxOf(current), undefined, 1, deps);
+            if (!peek.ok) return revoke(peek.error.code);
+            const arrived = peek.value.nextSeq !== cursor;
+            if ((arrived || Date.now() - checkedAt >= settings.recheckMs) && !(await reauthorize())) return;
+            for (let page = 0; arrived && page < PAGES_PER_TICK && !stop.signal.aborted; page += 1) {
               const result = await listChanges(ctxOf(current), cursor, PAGE_LIMIT_MAX, deps);
               if (!result.ok) {
                 if (result.error.code !== 'cursor_expired') return revoke(result.error.code);

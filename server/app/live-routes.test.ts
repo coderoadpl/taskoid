@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { API_PATHS, TENANT_HEADER, changesPageSchema, looseEnvelopeSchema } from '@taskoid/contract';
 import type { AuthenticatedUser, ChangeFeed, ChangeRecord } from '#core/index.js';
 import { buildApp } from './app.js';
-import type { AppDeps, LiveStreamSettings } from './composition.js';
+import { LIVE_STREAM_DEFAULTS, type AppDeps, type LiveStreamSettings } from './composition.js';
 import { baseDeps } from './testing.js';
 
 const acme = { id: 't-acme', slug: 'acme', name: 'Acme Inc' };
@@ -17,13 +17,16 @@ const change = (seq: number, overrides: Partial<ChangeRecord> = {}): ChangeRecor
 const setup = (settings: Partial<LiveStreamSettings> | null = {}) => {
   const state: {
     user: AuthenticatedUser | null; staff: boolean; role: 'owner' | 'admin'; tenant: typeof acme; rows: ChangeRecord[];
-    head: string | null; failList: boolean; authChecks: number;
+    head: string | null; failList: boolean; authChecks: number; heads: number;
   } = {
     user: { sessionId: 'session-1', userId: 'user-1', email: 'demo@taskoid.test', name: 'Demo', emailVerified: true },
-    staff: true, role: 'owner', tenant: acme, rows: [], head: null, failList: false, authChecks: 0,
+    staff: true, role: 'owner', tenant: acme, rows: [], head: null, failList: false, authChecks: 0, heads: 0,
   };
   const changes: ChangeFeed = {
-    head: async () => state.head ?? state.rows.at(-1)?.seq ?? '0',
+    head: async () => {
+      state.heads += 1;
+      return state.head ?? state.rows.at(-1)?.seq ?? '0';
+    },
     list: async (_tenantId, after, limit) => {
       if (state.failList) throw new Error('feed down');
       return state.rows.filter((row) => BigInt(row.seq) > BigInt(after)).slice(0, limit);
@@ -190,15 +193,30 @@ describe('GET /api/v1/events/stream', () => {
     await stream.cancel();
   });
 
-  it('re-resolves the identity only once per recheck interval', async () => {
+  it('re-resolves the identity before it delivers new changes, and idle only once per recheck interval', async () => {
     const live = setup({ recheckMs: 60_000 });
     live.state.rows = [change(1)];
     const stream = sse(await live.get(API_PATHS.eventsStream));
     expect(await stream.until((text) => text.includes('event: ready'))).toBe(true);
+    const idleFrom = live.state.heads;
+    await vi.waitFor(() => expect(live.state.heads).toBeGreaterThan(idleFrom + 3));
+    expect(live.state.authChecks).toBe(1);
     live.state.rows.push(change(2), change(3));
     expect(await stream.until((text) => text.includes('id: 3\n'))).toBe(true);
-    expect(live.state.authChecks).toBe(1);
+    expect(live.state.authChecks).toBe(2);
     await stream.cancel();
+  });
+
+  it('never delivers a change written after the access was removed, at the production intervals', async () => {
+    const live = setup(LIVE_STREAM_DEFAULTS);
+    live.state.rows = [change(1)];
+    const stream = sse(await live.get(API_PATHS.eventsStream));
+    expect(await stream.until((text) => text.includes('event: ready'))).toBe(true);
+    live.state.staff = false;
+    live.state.rows.push(change(2));
+    expect(await stream.end()).toBe(false);
+    expect(stream.text()).toContain('event: revoked\ndata: {"reason":"forbidden"}\n\n');
+    expect(stream.text()).not.toContain('id: 2\n');
   });
 
   it('closes a stream whose reader stopped draining once the queue passes the byte cap', async () => {
@@ -221,6 +239,7 @@ describe('GET /api/v1/events/stream', () => {
     const stream = sse(await live.get(API_PATHS.eventsStream));
     expect(await stream.until((text) => text.includes('event: ready'))).toBe(true);
     live.state.failList = true;
+    live.state.rows.push(change(1));
     expect(await stream.end()).toBe(false);
     expect(stream.text()).not.toContain('event: revoked');
   });

@@ -66,7 +66,7 @@ export interface LiveStreamSettings {
   maxQueuedBytes: number;
 }
 
-const LIVE_STREAM_DEFAULTS: LiveStreamSettings = {
+export const LIVE_STREAM_DEFAULTS: LiveStreamSettings = {
   pollMs: 1000, heartbeatMs: 25_000, retryMs: 3000, maxPerIdentity: 6, recheckMs: 5000, maxQueuedBytes: 1024 * 1024,
 };
 
