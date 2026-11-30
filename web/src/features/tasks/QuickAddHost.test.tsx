@@ -200,6 +200,35 @@ describe('QuickAddHost', () => {
     expect(sent.at(-1)).not.toHaveProperty('epicId');
   });
 
+  it('stays closed when a save lands after the dialog was closed', async () => {
+    viewport(true);
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const sent: unknown[] = [];
+    server.use(http.post('/api/v1/tasks/quick', async ({ request }) => {
+      const body = z.object({ text: z.string(), mode: z.string() }).loose().parse(await request.json());
+      if (body.mode === 'create') {
+        sent.push(body);
+        await held;
+      }
+      return HttpResponse.json({ ok: true, data: { mode: 'preview', preview: previewFor(body.text) } });
+    }));
+    renderWithProviders(<QuickAddHost><Fab /></QuickAddHost>);
+
+    await userEvent.keyboard('q');
+    const dialog = await screen.findByRole('dialog', { name: 'Quick add' });
+    await userEvent.type(within(dialog).getByLabelText('New task title'), 'Late{Enter}');
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('answers q with a dialog where no list editor is mounted, and ignores q typed into a field', async () => {
     viewport(true);
     renderHost(false);
