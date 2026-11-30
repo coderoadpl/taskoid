@@ -12,6 +12,7 @@ import { useI18n } from '../../i18n/locale.js';
 import { dateOf, formatCalendarDate, type DueSpec } from '../../lib/due.js';
 import { isOpenEpic } from '../../lib/epic.js';
 import { tk } from '../../theme/taskoid-theme.js';
+import { withDate } from './index.web.js';
 import { Dot, Ghost, Grid, Term, Value } from './parts.js';
 import type { TaskField, TaskFields, TaskWire } from './types.js';
 
@@ -166,12 +167,12 @@ export const InspectorProperties = ({ task, meActorId, save, edit }: PropertiesP
 
       <Term>{t('due')}</Term>
       <Value>
-        <DateValue label={t('due')} value={task.due} onEdit={() => edit('due')} onCommit={(date) => save({ due: date === null ? null : { kind: 'date', date } })} />
+        <DateValue label={t('due')} value={task.due} onEdit={() => edit('due')} onCommit={(date) => save({ due: date === null ? null : withDate(task.due, date) })} />
       </Value>
 
       <Term>{t('deadline')}</Term>
       <Value>
-        <DateValue label={t('deadline')} value={task.deadline} onEdit={() => edit('deadline')} onCommit={(date) => save({ deadline: date === null ? null : { kind: 'date', date } })} />
+        <DateValue label={t('deadline')} value={task.deadline} onEdit={() => edit('deadline')} onCommit={(date) => save({ deadline: date === null ? null : withDate(task.deadline, date) })} />
       </Value>
 
       <Term>{t('labels')}</Term>
