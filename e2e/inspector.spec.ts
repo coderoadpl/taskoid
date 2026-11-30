@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page, type PlaywrightTestArgs, type TestInfo } from '@playwright/test';
-import { API_ROUTES, envelopeSchema, projectWireSchema, taskCreateOutputSchema } from '@taskoid/contract';
+import { API_ROUTES, envelopeSchema, epicWriteResultSchema, projectWireSchema, taskCreateOutputSchema } from '@taskoid/contract';
 
 interface Viewport {
   readonly width: number;
@@ -111,3 +111,68 @@ test('inspector overlay at 1000px: comment, field change and work log share one 
   openCommentAndEdit({ width: 1000, key: 'INSO', role: 'dialog', mode: 'overlay' }));
 test('inspector full screen at 600px: comment, field change and work log share one timeline that survives reload',
   openCommentAndEdit({ width: 600, key: 'INSF', role: 'dialog', mode: 'fullscreen' }));
+
+const centerY = async (locator: Locator) => {
+  const box = await locator.boundingBox();
+  return box === null ? Number.NaN : box.y + box.height / 2;
+};
+
+const epicRowAndLocaleDates = (viewport: Viewport) => async ({ page, baseURL }: PlaywrightTestArgs & { baseURL: string | undefined }, testInfo: TestInfo) => {
+  const origin = new URL(baseURL ?? '').origin;
+  await signIn(page);
+  await page.setViewportSize({ width: viewport.width, height: 900 });
+  const key = testInfo.retry === 0 ? viewport.key : `${viewport.key}R`;
+  const project = envelopeSchema(projectWireSchema).parse(await (await page.request.post(API_ROUTES.projects.path, { headers: { origin }, data: { key, name: `Epic row ${key}` } })).json());
+  if (!project.ok) throw new Error('Project fixture failed');
+  const epicResponse = await page.request.post(API_ROUTES.epicCreate.path, { headers: { origin }, data: { name: `Release train ${key} with a long name`, color: 'violet', targetOn: '2026-12-24' } });
+  expect(epicResponse.status(), await epicResponse.text()).toBe(200);
+  const epic = envelopeSchema(epicWriteResultSchema).parse(await epicResponse.json());
+  if (!epic.ok) throw new Error('Epic fixture failed');
+  const title = `Ship the epic row ${viewport.width}`;
+  const response = await page.request.post(API_ROUTES.tasks.path, {
+    headers: { origin },
+    data: { projectId: project.data.id, title, epicId: epic.data.epic.id, due: { kind: 'date', date: '2026-12-24' } },
+  });
+  expect(response.status(), await response.text()).toBe(200);
+  const task = envelopeSchema(taskCreateOutputSchema).parse(await response.json());
+  if (!task.ok) throw new Error('Task fixture failed');
+
+  await page.goto(`/app/tasks?project=${project.data.id}&task=${task.data.task.ref}`);
+  const inspector = page.getByRole(viewport.role, { name: `Task ${task.data.task.ref}` });
+  const properties = inspector.getByLabel('Properties');
+  const term = properties.locator('dt', { hasText: /^Epic$/u });
+  const row = term.locator('+ dd');
+  const chip = row.getByText(epic.data.epic.name);
+  await expect(chip).toBeVisible();
+  await expect(row.getByRole('progressbar')).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Epic', exact: true })).toBeVisible();
+  const line = await centerY(term);
+  for (const part of [chip, row.getByRole('progressbar'), row.getByRole('button', { name: 'Epic', exact: true })]) {
+    expect(Math.abs((await centerY(part)) - line)).toBeLessThanOrEqual(3);
+  }
+  const rowBox = await row.boundingBox();
+  const chipBox = await chip.boundingBox();
+  expect(rowBox !== null && chipBox !== null && chipBox.x + chipBox.width <= rowBox.x + rowBox.width + 0.5).toBe(true);
+
+  const due = properties.getByRole('textbox', { name: 'Due', exact: true });
+  await expect(due).toHaveValue('24/12/2026');
+  await expect(due).toHaveAttribute('placeholder', 'dd/mm/yyyy');
+
+  await page.getByRole('button', { name: 'Switch tenant' }).click();
+  await page.getByRole('menuitemradio', { name: 'Polski', exact: true }).check();
+  await page.keyboard.press('Escape');
+  const termin = properties.getByRole('textbox', { name: 'Termin', exact: true });
+  await expect(termin).toHaveValue('24.12.2026');
+  await expect(termin).toHaveAttribute('placeholder', 'dd.mm.rrrr');
+  const saved = page.waitForResponse((answer) => answer.request().method() === 'PATCH' && answer.url().includes('/api/v1/tasks/'));
+  await termin.fill('5.1.2027');
+  await termin.press('Enter');
+  expect((await saved).status()).toBe(200);
+  await page.reload();
+  await expect(page.getByRole(viewport.role).getByRole('textbox', { name: 'Termin', exact: true })).toHaveValue('05.01.2027');
+};
+
+test('inspector docked at 1440px keeps the epic chip and progress in the Epic row and shows dates in the PL/EN order (#37)',
+  epicRowAndLocaleDates({ width: 1440, key: 'EPRD', role: 'complementary', mode: 'docked' }));
+test('inspector overlay at 1000px keeps the epic chip and progress in the Epic row and shows dates in the PL/EN order (#37)',
+  epicRowAndLocaleDates({ width: 1000, key: 'EPRO', role: 'dialog', mode: 'overlay' }));

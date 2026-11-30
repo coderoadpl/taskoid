@@ -9,6 +9,7 @@ import { EpicChip } from '../../components/ui/EpicChip.js';
 import { EpicProgress } from '../../components/ui/EpicProgress.js';
 import { LabelMeta } from '../../components/ui/TaskMeta.js';
 import { useI18n } from '../../i18n/locale.js';
+import { formatDayInput, parseDayInput } from '../../lib/day-input.js';
 import { dateOf, formatCalendarDate, type DueSpec } from '../../lib/due.js';
 import { isOpenEpic } from '../../lib/epic.js';
 import { tk } from '../../theme/taskoid-theme.js';
@@ -28,10 +29,19 @@ const DateInput = styled('input')(({ theme }) => ({
   colorScheme: 'light dark',
   outline: 'none',
   '&:hover': { backgroundColor: tk(theme).bg.hover },
-  '&:focus': { boxShadow: `inset 0 0 0 1px ${tk(theme).borderStrong}` },
+  '&:focus-visible': { outline: `2px solid ${tk(theme).accent}`, outlineOffset: -2 },
+  '&[aria-invalid="true"]': { boxShadow: `inset 0 0 0 1px ${tk(theme).due.overdue}` },
 }));
 
+const DayInput = styled(DateInput)({ width: 112 });
+
 const NumberInput = styled(DateInput)({ width: 88 });
+
+const EpicValue = styled(Value)({ flexWrap: 'nowrap' });
+
+const Keep = styled('span')({ display: 'flex', flex: 'none' });
+
+const Shrink = styled('span')({ display: 'flex', flex: '0 1 auto', minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' });
 
 const PRIORITIES = [1, 2, 3, 4] as const;
 
@@ -73,22 +83,32 @@ const Picker = ({ label, display, choices, keepOpen = false }: { label: string; 
 };
 
 const DateValue = ({ label, value, onEdit, onCommit }: { label: string; value: DueSpec | null; onEdit: () => void; onCommit: (date: string | null) => void }) => {
+  const { t, locale } = useI18n();
   const [draft, setDraft] = useState<string | null>(null);
-  const shown = value === null ? '' : dateOf(value);
+  const current = value === null ? null : dateOf(value);
+  const commit = () => {
+    if (draft === null) return;
+    setDraft(null);
+    const typed = parseDayInput(draft);
+    if (typed.kind === 'invalid') return;
+    const next = typed.kind === 'empty' ? null : typed.date;
+    if (next !== current) onCommit(next);
+  };
   return (
-    <DateInput
-      type="date"
+    <DayInput
+      type="text"
+      autoComplete="off"
       aria-label={label}
-      value={draft ?? shown}
+      aria-invalid={draft !== null && parseDayInput(draft).kind === 'invalid'}
+      placeholder={t('dayInputHint')}
+      value={draft ?? (current === null ? '' : formatDayInput(current, locale))}
       onChange={(event) => {
         if (draft === null) onEdit();
         setDraft(event.target.value);
       }}
-      onBlur={(event) => {
-        if (draft === null) return;
-        setDraft(null);
-        if (event.currentTarget.validity.badInput) return;
-        if (draft !== shown && (draft === '' || /^\d{4}-\d{2}-\d{2}$/u.test(draft))) onCommit(draft === '' ? null : draft);
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') event.currentTarget.blur();
       }}
     />
   );
@@ -187,12 +207,12 @@ export const InspectorProperties = ({ task, meActorId, save, edit }: PropertiesP
       </Value>
 
       <Term>{t('propEpic')}</Term>
-      <Value>
+      <EpicValue>
         {epic === undefined ? null : (
           <>
-            <EpicChip epic={epic} />
-            <EpicProgress progress={epic.progress} color={epic.color} />
-            {epic.targetOn === null ? null : <span>{formatCalendarDate(epic.targetOn, now, locale)}</span>}
+            <Shrink><EpicChip epic={epic} /></Shrink>
+            <Keep><EpicProgress progress={epic.progress} color={epic.color} /></Keep>
+            {epic.targetOn === null ? null : <Shrink>{formatCalendarDate(epic.targetOn, now, locale)}</Shrink>}
           </>
         )}
         {task.parentId !== null ? (
@@ -207,7 +227,7 @@ export const InspectorProperties = ({ task, meActorId, save, edit }: PropertiesP
             ]}
           />
         )}
-      </Value>
+      </EpicValue>
 
       <Term>{t('propAssignee')}</Term>
       <Value>
