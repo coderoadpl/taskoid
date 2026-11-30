@@ -56,7 +56,7 @@ const recordAgentEdit = async (taskId: string) => {
   }
 };
 
-test('live: another client\'s card appears within 2 s and an agent edit pulses the card and the sidebar', async ({ page, browser, baseURL }) => {
+test('live: another tab\'s card appears and flashes within 2 s without a reload, and an agent edit pulses the card and the sidebar', async ({ page, browser, baseURL }) => {
   const origin = new URL(baseURL ?? '').origin;
   await signIn(page);
   const project = await writer(page, origin).project();
@@ -65,18 +65,26 @@ test('live: another client\'s card appears within 2 s and an agent edit pulses t
   await expect(page.getByRole('heading', { name: project.name, level: 1 })).toBeVisible();
   await expect(page.getByText('No tasks yet.')).toBeVisible();
   expect((await stream).status()).toBe(200);
+  await page.evaluate(() => Reflect.set(window, '__liveMarker', 'kept'));
 
   const other = await browser.newPage({ baseURL: baseURL ?? '' });
   await signIn(other);
   const title = `From the other tab ${Date.now()}`;
   const task = await writer(other, origin).task(project.id, title);
-  await other.close();
+  const written = Date.now();
+  const left = () => Math.max(1, 2000 - (Date.now() - written));
   const card = page.locator('[data-task-card]').filter({ hasText: title });
-  await expect(card).toBeVisible({ timeout: 2000 });
+  await expect(card).toBeVisible({ timeout: left() });
+  await expect(card.locator('[data-live-flash]')).toHaveCount(1, { timeout: left() });
+  expect(Date.now() - written).toBeLessThanOrEqual(2000);
+  expect(await page.evaluate(() => Reflect.get(window, '__liveMarker'))).toBe('kept');
+  await other.close();
   await expect(card.locator('[data-agent-pulse]')).toHaveCount(0);
 
   await recordAgentEdit(task.id);
   await expect(card.locator('[data-agent-pulse]')).toBeVisible({ timeout: 5000 });
+  await expect(card.locator('[data-live-flash]')).toHaveCount(1);
   await expect(page.locator(`a[href*="${project.id}"] [data-agent-pulse]`)).toBeVisible();
   await expect(card).toContainText('An agent is working here');
+  expect(await page.evaluate(() => Reflect.get(window, '__liveMarker'))).toBe('kept');
 });
