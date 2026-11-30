@@ -285,6 +285,12 @@ test('Tab cycles the scope with a labelled footer, the copy commands fill the cl
   await expect.poll(region).toBe('inspector');
   await page.keyboard.press('F6');
   await expect.poll(region).toBe('sidebar');
+  for (const edge of [page.getByRole('button', { name: 'Switch tenant' }), page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Settings' })]) {
+    await edge.focus();
+    await expect.poll(region).toBe('sidebar');
+    await page.keyboard.press('F6');
+    await expect.poll(region).toBe('main');
+  }
 });
 
 test('switches color, density, theme and language from the palette and speaks Polish once the language changes', async ({ page }) => {
