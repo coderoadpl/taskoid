@@ -66,6 +66,16 @@ const serve = (numbers: readonly number[], tasks: ReturnType<typeof wireTask>[],
   return posted;
 };
 
+const gate = () => {
+  let open: () => void = () => undefined;
+  const opened = new Promise<void>((resolve) => { open = resolve; });
+  return { opened, open };
+};
+const taskConflict = (current: unknown) => HttpResponse.json(
+  toProblem({ code: 'precondition_failed', message: 'Task version has changed', details: { current } }, { instance: '/api/test', requestId: 'r' }),
+  { status: 412, headers: { 'content-type': 'application/problem+json' } },
+);
+
 const Opener = ({ refs }: { refs: readonly string[] }) => {
   const inspector = useTaskInspector();
   useInspectorList(refs);
@@ -328,5 +338,104 @@ describe('InspectorHost', () => {
     expect(matches).toEqual(['"1"']);
     await userEvent.click(within(within(item).getByRole('group', { name: 'Delete this comment?' })).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(matches).toEqual(['"1"', '"2"']));
+  });
+  it('shows the server task from a 412 at once, before the detail refetch answers', async () => {
+    setWidth(1440);
+    const tasks = [wireTask(1, { version: 3 })];
+    serve([1], tasks);
+    const held = gate();
+    let detailReads = 0;
+    server.use(
+      http.get('*/api/v1/tasks/:id', async () => {
+        detailReads += 1;
+        if (detailReads > 1) await held.opened;
+        return HttpResponse.json({ ok: true, data: { task: tasks[0], labels: [], relations: [] } });
+      }),
+      http.patch('*/api/v1/tasks/:id', () => {
+        tasks[0] = wireTask(1, { version: 4, title: 'Renamed elsewhere' });
+        return taskConflict(plainTask(1, { version: 4, title: 'Renamed elsewhere' }));
+      }),
+    );
+    await renderHost('/app/tasks?task=INB-1');
+    const title = await screen.findByDisplayValue('Task 1');
+    await userEvent.clear(title);
+    await userEvent.type(title, 'My title{Enter}');
+
+    expect(await screen.findByDisplayValue('Renamed elsewhere')).toBeInTheDocument();
+    expect(detailReads).toBe(2);
+    held.open();
+  });
+
+  it('drops the pending overlay once the detail refetch lands, even while history never answers', async () => {
+    setWidth(1440);
+    const tasks = [wireTask(1)];
+    serve([1], tasks);
+    const held = gate();
+    let auditReads = 0;
+    server.use(
+      http.get('*/api/v1/audit', async () => {
+        auditReads += 1;
+        if (auditReads > 1) await held.opened;
+        return HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } });
+      }),
+      http.patch('*/api/v1/tasks/:id', () => {
+        tasks[0] = wireTask(1, { version: 2, title: 'Trimmed by server' });
+        return HttpResponse.json({ ok: true, data: { task: plainTask(1, { version: 2, title: 'Trimmed by server' }) } });
+      }),
+    );
+    await renderHost('/app/tasks?task=INB-1');
+    const title = await screen.findByDisplayValue('Task 1');
+    await userEvent.clear(title);
+    await userEvent.type(title, 'typed title{Enter}');
+
+    expect(await screen.findByDisplayValue('Trimmed by server')).toBeInTheDocument();
+    expect(auditReads).toBeGreaterThan(1);
+    held.open();
+  });
+
+  it('completes a subtask optimistically with If-Match and recovers from a 412 by applying the change again', async () => {
+    setWidth(1440);
+    const parent = wireTask(1);
+    const parentId = '018f1234-5678-7000-8000-000000000101';
+    const board = [plainTask(2, { parentId, version: 2 }), plainTask(3, { parentId, statusCategory: 'completed' })];
+    serve([1], [parent]);
+    const held = gate();
+    const matches: (string | null)[] = [];
+    server.use(
+      http.get('*/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: board, nextCursor: null } })),
+      http.post('*/api/v1/tasks/:id/complete', async ({ request }) => {
+        matches.push(request.headers.get('If-Match'));
+        if (matches.length === 1) {
+          await held.opened;
+          board[0] = plainTask(2, { parentId, version: 3 });
+          return taskConflict(board[0]);
+        }
+        board[0] = plainTask(2, { parentId, version: 4, statusCategory: 'completed' });
+        return HttpResponse.json({ ok: true, data: { task: board[0] } });
+      }),
+    );
+    await renderHost('/app/tasks?task=INB-1');
+    const subtasks = await screen.findByRole('region', { name: 'Sub-tasks' });
+    expect(await within(subtasks).findByText('1/2')).toBeInTheDocument();
+    const checkbox = within(subtasks).getByRole('checkbox', { name: 'Complete Task 2' });
+    await userEvent.click(checkbox);
+
+    expect(checkbox).toBeChecked();
+    expect(matches).toEqual(['"2"']);
+    held.open();
+    expect(await within(subtasks).findByText('This task changed elsewhere, so the latest version is shown and your change was not saved.')).toBeInTheDocument();
+    expect(within(subtasks).getByRole('checkbox', { name: 'Complete Task 2' })).not.toBeChecked();
+
+    await userEvent.click(within(subtasks).getByRole('button', { name: 'Apply my change again' }));
+    await waitFor(() => expect(matches).toEqual(['"2"', '"3"']));
+    expect(await within(subtasks).findByText('2/2')).toBeInTheDocument();
+  });
+
+  it('shows a cancelled task as a read-only mark instead of a checkbox', async () => {
+    setWidth(1440);
+    serve([1], [wireTask(1, { statusCategory: 'cancelled', cancelledAt: '2026-07-04T00:00:00.000Z' })]);
+    await renderHost('/app/tasks?task=INB-1');
+    expect(await screen.findByRole('img', { name: /cancelled$/u })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Complete Task 1' })).not.toBeInTheDocument();
   });
 });

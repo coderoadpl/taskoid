@@ -174,13 +174,31 @@ const Failures = ({ failures, onReapply, onDismiss }: { failures: readonly TaskW
   ));
 };
 
+const SubtaskRow = ({ child, onOpen }: { child: TaskListItem; onOpen: (ref: string) => void }) => {
+  const writes = useTaskWrites(child, actions.boardTasks(child.projectId));
+  const shown = writes.shown;
+  return (
+    <SubRow data-done={shown.statusCategory === 'completed' ? '' : undefined}>
+      <TaskCheckbox
+        title={shown.title}
+        priority={toPriority(shown.priority)}
+        state={stateOf(shown.statusCategory)}
+        {...(shown.statusCategory === 'cancelled' ? {} : { onChange: writes.setCompleted })}
+      />
+      <Ghost onClick={() => onOpen(child.ref)} sx={{ flex: 1, justifyContent: 'flex-start' }}>{shown.title}</Ghost>
+      {writes.failures.length === 0 ? null : (
+        <div style={{ flexBasis: '100%' }}>
+          <Failures failures={writes.failures} onReapply={writes.reapply} onDismiss={writes.dismissFailure} />
+        </div>
+      )}
+    </SubRow>
+  );
+};
+
 const Subtasks = ({ task, onOpen }: { task: TaskWire; onOpen: (ref: string) => void }) => {
   const { t, f } = useI18n();
   const queryClient = useQueryClient();
   const board = useQuery(actions.boardTasks(task.projectId));
-  const refresh = () => Promise.all([...actions.taskWriteInvalidates(), actions.auditInvalidates()].map((filter) => queryClient.invalidateQueries(filter)));
-  const complete = useMutation({ ...actions.completeTask, onSettled: refresh });
-  const reopen = useMutation({ ...actions.reopenTask, onSettled: refresh });
   const add = useMutation({ ...actions.addTask, onSettled: () => queryClient.invalidateQueries(actions.addTaskInvalidates()) });
   const children: TaskListItem[] = (board.data?.items ?? []).filter((candidate) => candidate.parentId === task.id && candidate.statusCategory !== 'cancelled');
   const done = children.filter((child) => child.statusCategory === 'completed').length;
@@ -199,17 +217,7 @@ const Subtasks = ({ task, onOpen }: { task: TaskWire; onOpen: (ref: string) => v
         )}
       </SectionTitle>
       <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-        {children.map((child) => (
-          <SubRow key={child.id} data-done={child.statusCategory === 'completed' ? '' : undefined}>
-            <TaskCheckbox
-              title={child.title}
-              priority={toPriority(child.priority)}
-              state={stateOf(child.statusCategory)}
-              onChange={(checked) => (checked ? complete : reopen).mutate({ taskId: child.id, version: child.version })}
-            />
-            <Ghost onClick={() => onOpen(child.ref)} sx={{ flex: 1, justifyContent: 'flex-start' }}>{child.title}</Ghost>
-          </SubRow>
-        ))}
+        {children.map((child) => <SubtaskRow key={child.id} child={child} onOpen={onOpen} />)}
       </ul>
       <InlineAdd
         actionLabel={t('addSubtask')}
@@ -233,7 +241,7 @@ const InspectorContent = ({ server, names, navigation }: { server: TaskWire; nam
       <Body>
         <Failures failures={writes.failures} onReapply={writes.reapply} onDismiss={writes.dismissFailure} />
         <TitleRow>
-          <TaskCheckbox title={task.title} priority={toPriority(task.priority)} state={stateOf(task.statusCategory)} onChange={writes.setCompleted} />
+          <TaskCheckbox title={task.title} priority={toPriority(task.priority)} state={stateOf(task.statusCategory)} {...(task.statusCategory === 'cancelled' ? {} : { onChange: writes.setCompleted })} />
           <TitleField
             value={task.title}
             onEdit={() => writes.edit('title')}

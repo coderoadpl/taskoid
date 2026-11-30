@@ -1,7 +1,9 @@
 import { useRef, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
 
 import { ApiError } from '@taskoid/client';
+import { taskWireSchema } from '@taskoid/contract';
+import { z } from 'zod';
 
 import { actions } from '../../api.js';
 import { emptyOverlay, followOwnWrites, shownBase, withSaved } from '../../lib/versioned-overlay.js';
@@ -21,7 +23,17 @@ export interface TaskWriteFailure {
 type Written = { task: TaskRecord } | { result: { task: TaskRecord } };
 
 const isConflict = (error: unknown) => error instanceof ApiError && error.code === 'precondition_failed';
+const conflictCurrent = (error: unknown) => {
+  if (!(error instanceof ApiError)) return null;
+  const parsed = z.object({ current: taskWireSchema }).safeParse(error.details);
+  return parsed.success ? parsed.data.current : null;
+};
 const outside = (scopes: readonly Scope[]) => (failure: TaskWriteFailure) => !failure.scopes.some((scope) => scopes.includes(scope));
+const fieldsOf = (task: TaskRecord, scopes: readonly Scope[]): OverlayFields => {
+  const fields: OverlayFields = {};
+  for (const scope of scopes) Object.assign(fields, { [scope]: task[scope] });
+  return fields;
+};
 const keysOf = (fields: OverlayFields): Scope[] => {
   const keys: Scope[] = [];
   for (const key of ['title', 'description', 'statusId', 'priority', 'due', 'deadline', 'labelIds', 'epicId', 'assigneeActorId', 'estimate', 'statusCategory'] as const) {
@@ -30,7 +42,9 @@ const keysOf = (fields: OverlayFields): Scope[] => {
   return keys;
 };
 
-export const useTaskWrites = (server: TaskWire) => {
+type WritableTask = Pick<TaskRecord, 'id' | 'ref' | 'version' | 'projectId'>;
+
+export const useTaskWrites = <T extends WritableTask>(server: T, settle: { queryKey: QueryKey } = actions.task(server.ref)) => {
   const queryClient = useQueryClient();
   const ownWrites = useRef(new Map<number, number>());
   const editBases = useRef(new Map<Scope, number>());
@@ -40,11 +54,14 @@ export const useTaskWrites = (server: TaskWire) => {
   const [overlay, setOverlay] = useState(emptyOverlay<OverlayFields>);
   const [failures, setFailures] = useState<readonly TaskWriteFailure[]>([]);
 
-  const refresh = () =>
-    Promise.all([...actions.taskWriteInvalidates(), actions.auditInvalidates()].map((filter) => queryClient.invalidateQueries(filter))).finally(() => {
+  const refresh = () => {
+    const settled = queryClient.invalidateQueries(settle);
+    for (const filter of [...actions.taskWriteInvalidates(), actions.auditInvalidates()]) void queryClient.invalidateQueries(filter, { cancelRefetch: false });
+    return settled.finally(() => {
       if (queued.current > 0) return;
       setOverlay(emptyOverlay<OverlayFields>());
     });
+  };
   const learn = (data: Written, variables: { version?: number | undefined }) => {
     const task = 'result' in data ? data.result.task : data.task;
     if (variables.version !== undefined) ownWrites.current.set(variables.version, task.version);
@@ -65,6 +82,11 @@ export const useTaskWrites = (server: TaskWire) => {
       .then(
         () => setFailures((current) => current.filter(outside(scopes))),
         (error: unknown) => {
+          const current = conflictCurrent(error);
+          if (current !== null) {
+            writeConfirmedTask(queryClient, server.ref, current);
+            setOverlay((shown) => withSaved(shown, fieldsOf(current, scopes), scopes, current.version));
+          }
           failureIds.current += 1;
           const failure = { id: failureIds.current, scopes, error, attempted: isConflict(error) ? fields : null };
           setFailures((current) => [...current.filter(outside(scopes)), failure]);
