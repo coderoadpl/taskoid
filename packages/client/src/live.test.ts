@@ -137,8 +137,8 @@ describe('changeInvalidates', () => {
     expect(keys('task_relation')).toEqual([['tasks'], ['audit']]);
     expect(keys('epic')).toEqual([['epics'], ['tasks'], ['audit']]);
     expect(keys('label')).toEqual([['labels'], ['tasks'], ['audit']]);
-    expect(keys('project')).toEqual([['projects', 'all'], ['statuses'], ['sections'], ['tasks'], ['audit']]);
-    expect(keys('status')).toEqual([['statuses'], ['tasks'], ['projects', 'all'], ['audit']]);
+    expect(keys('project')).toEqual([['projects', 'all'], ['statuses'], ['sections'], ['tasks'], ['epics'], ['audit']]);
+    expect(keys('status')).toEqual([['statuses'], ['tasks'], ['projects', 'all'], ['epics'], ['audit']]);
     expect(keys('section')).toEqual([['sections'], ['tasks'], ['audit']]);
     expect(keys('actor')).toEqual([['workspace'], ['me'], ['tasks'], ['audit']]);
     expect(keys('workspace')).toEqual([['workspace'], ['me'], ['tenants'], ['audit']]);

@@ -499,17 +499,15 @@ const CHANGE_SCOPES: ReadonlyMap<string, readonly QueryKey[]> = new Map<string, 
   ['task_relation', [tasksScopes.all()]],
   ['epic', [epicsScopes.all(), tasksScopes.all()]],
   ['label', [labelsScopes.all(), tasksScopes.all()]],
-  ['project', [projectListKey, statusesScopes.all(), sectionsScopes.all(), tasksScopes.all()]],
-  ['status', [statusesScopes.all(), tasksScopes.all(), projectListKey]],
+  ['project', [projectListKey, statusesScopes.all(), sectionsScopes.all(), tasksScopes.all(), epicsScopes.all()]],
+  ['status', [statusesScopes.all(), tasksScopes.all(), projectListKey, epicsScopes.all()]],
   ['section', [sectionsScopes.all(), tasksScopes.all()]],
   ['actor', [workspaceKey, meScopes.all(), tasksScopes.all()]],
   ['workspace', [workspaceKey, meScopes.all(), tenantsScopes.all()]],
 ]);
 
-/** A gap in the change stream (a reset, a refused cursor) refreshes every cached read. */
 export const liveResetInvalidates = (): { queryKey: QueryKey }[] => [{ queryKey: [] }];
 
-/** Every query a live change can stale, plus the audit feeds; an unknown entity type refreshes everything. */
 export const changeInvalidates = (entityType: string): { queryKey: QueryKey }[] => {
   const scopes = CHANGE_SCOPES.get(entityType);
   return scopes === undefined ? liveResetInvalidates() : [...scopes, auditScopes.all()].map((queryKey) => ({ queryKey }));
