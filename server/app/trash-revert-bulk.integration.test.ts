@@ -204,7 +204,7 @@ describe('US-019 trash', () => {
     const second = await trash('?limit=2&cursor=' + first.nextCursor);
     expect(second.items.map((item) => item.id)).toEqual([ids[0]]);
     expect(second.nextCursor).toBeNull();
-    expect((await request(API_ROUTES.trash.path + '?entityType=comment')).status).toBe(400);
+    expect((await request(API_ROUTES.trash.path + '?entityType=invalid')).status).toBe(400);
   });
 
   it('purge removes only >30-day trash and keeps audit events', async () => {
