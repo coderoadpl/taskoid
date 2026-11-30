@@ -401,6 +401,8 @@ Rules: completing a task with open subtasks returns 409 `open_subtasks` unless t
 
 `id`, `taskId | projectId`, `kind` (`note`/`question`/`answer`/`system`), `body` (markdown ≤ 15,000 chars), `authorActorId`, `createdAt`, `editedAt?`, `deletedAt?`. Only the author or the workspace owner edits/deletes. `question` comments by agents raise a Needs-decision item.
 
+M2 implements task-scoped comments only. Public writes (including PATs) may create notes, questions and answers, never system comments. Comment edits accept ADR-0015 `If-Match`; deleted comments can be restored from trash for 30 days, or reverted via the standard seven-day audit window. A comment inherits its task’s access; agent deletions require a human-approved Plan (§23 Q12). Project comments and agent questions raising Needs-decision items remain separate work.
+
 ### 6.11 Ordering
 
 `task_orders(orderingScopeId, taskId, rank)` with byte-order collation (`COLLATE "C"`). Clients send `{before?: tsk_…, after?: tsk_…}`; the server computes the key with `generateKeyBetween` semantics, writes the grouping field change and the rank in one statement, and retries on unique-key collision [R07 Recommendation C; https://github.com/rocicorp/fractional-indexing]. This replaces the foundation's contiguous integer `position` (divergence D7, §11.2).
@@ -1998,11 +2000,12 @@ taskoid
   task list [--query <rql>] [--epic <id|ref>] | get (show) | add [--quick "<text>" [--preview] [--accept-one-off]] [--epic <id|ref>] | update (edit) [--epic <id|ref|null>] | move | complete | reopen | cancel | delete | restore | bulk --file
   task link|unlink <ref> --blocks|--blocked-by|--relates-to|--duplicate-of <ref>
   task unlink <ref> --relation <rel_>
-  comment list|add|edit|delete
+  task comment add <ref> <body…> [--kind <note|question|answer>] | list <ref>
+  comment edit <id> <body…> | delete <id> | restore <id>
   attach file|url|path
   label list|create|update|delete
   epic list [--state <s>] | get (show) | create (add) | update (edit) | start | complete (close) [--open-tasks keep|detach] | cancel [--open-tasks keep|detach] | reopen | delete | restore
-  trash list [--type task|project|label|epic]
+  trash list [--type task|project|label|epic|comment]
   view list|get|create|update|delete|results
   sprint list|create|start|close|report|add|remove
   worklog list|get|upsert|route|end|link-thread <url>

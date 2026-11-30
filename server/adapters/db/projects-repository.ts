@@ -2,6 +2,7 @@ import { and, asc, count, eq, exists, gt, inArray, isNull, notInArray, or, sql }
 import { z } from 'zod';
 import { appError, decodePublicId, err, projectSchema, sectionSchema, statusSchema } from '@taskoid/domain';
 import { catalogSnapshotSchema, type ProjectCatalog } from '#core/index.js';
+import { commentSelection, commentWrites } from './comment-storage.js';
 import { labelRecord, readLabelRow } from './label-storage.js';
 import { taskCascadeRecord, taskRecord, taskWrites } from './task-storage.js';
 import { epicRecord, epicWrites, nextEpicNumber } from './epic-storage.js';
@@ -83,6 +84,7 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
   replay: (tenantId, request) => findWriteReceipt(db, tenantId, request),
   snapshot: async (tenantId, selection = {}) => {
     const create = selection.taskCreate;
+    const comment = selection.commentWrite;
     const write = selection.taskWrite;
     const bulk = selection.taskBulk;
     const wip = selection.wipCounts;
@@ -125,6 +127,7 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
       : selection.taskLabelId ? sql`label_ids @> ${JSON.stringify([selection.taskLabelId])}::jsonb`
       : create?.externalRefs.length ? sql`id IN (SELECT e.task_id FROM task_external_refs e JOIN jsonb_to_recordset(${JSON.stringify(create.externalRefs)}::jsonb) AS r(source text, id text) ON e.source = r.source AND e.external_id = r.id WHERE e.tenant_id = ${tenantId})` : sql`false`;
     const result = await db.execute(sql`SELECT catalog_version AS revision, public_id AS "workspaceId",
+      ${comment ? commentSelection(tenantId, 'id' in comment ? comment.id : undefined, 'task' in comment ? comment.task : undefined) : sql`NULL AS comment, NULL AS "commentTask"`},
       ${relationSelection(tenantId, selection.relationWrite)},
       COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id,'parentId',parent_id,'projectId',project_id,'tenantId',tenant_id,'rank',rank,'statusCategory',status_category,'deletedAt',deleted_at,'ref',ref,'epicId',epic_id)) FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND ${tree ? sql`true` : sql`false`}), '[]'::jsonb) AS "taskTree",
       ${wip ? sql`COALESCE((SELECT jsonb_object_agg(status_id, n) FROM (SELECT t.status_id, count(*)::integer AS n FROM statuses s JOIN tasks t ON t.tenant_id = s.tenant_id AND t.project_id = s.project_id AND t.status_id = s.id
@@ -157,11 +160,12 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
   apply: async (plan, revision) => {
     try {
       return await applyWrite(db, plan, sql`
-        SELECT id FROM written_task UNION ALL SELECT id FROM updated_task UNION ALL SELECT id FROM written_epic UNION ALL SELECT id FROM written_label UNION ALL SELECT id FROM written_project UNION ALL SELECT id FROM written_status UNION ALL SELECT id FROM written_section UNION ALL SELECT id FROM deleted_status UNION ALL SELECT id FROM deleted_section UNION ALL SELECT id FROM written_relation UNION ALL SELECT id FROM deleted_relation
+        SELECT id FROM written_comment UNION ALL SELECT id FROM written_task UNION ALL SELECT id FROM updated_task UNION ALL SELECT id FROM written_epic UNION ALL SELECT id FROM written_label UNION ALL SELECT id FROM written_project UNION ALL SELECT id FROM written_status UNION ALL SELECT id FROM written_section UNION ALL SELECT id FROM deleted_status UNION ALL SELECT id FROM deleted_section UNION ALL SELECT id FROM written_relation UNION ALL SELECT id FROM deleted_relation
       `, sql`
     ${taskWrites(plan)}
     ${epicWrites(plan)}
     ${relationWrites(plan)}
+    ${commentWrites(plan)}
     written_label AS (
       INSERT INTO labels(id,tenant_id,workspace_id,name,color,rank,created_at,updated_at,deleted_at,version)
       SELECT r.id,${plan.tenantId},r."workspaceId",r.name,r.color,r.rank,r."createdAt",r."updatedAt",r."deletedAt",r.version

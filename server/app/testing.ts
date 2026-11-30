@@ -26,9 +26,10 @@ export const baseDeps = (): AppDeps => ({
   googleEnabled: false,
   audit: { list: async () => [], find: async () => null, latestFor: async () => null },
   trash: { list: async () => [] },
-  maintenance: { purgeTrash: async () => ({ tasks: 0, projects: 0, labels: 0, epics: 0 }), purgeIdempotencyRecords: async () => {} },
+  maintenance: { purgeTrash: async () => ({ tasks: 0, projects: 0, labels: 0, epics: 0, comments: 0 }), purgeIdempotencyRecords: async () => {} },
   jobs: { enqueue: async () => {}, schedule: async () => {} },
   worker: { start: async () => {} },
+  comments: { listByTask: async () => ({ items: [], next: null }) },
   tasks: { relations: async () => [], find: async () => null, listPageByTenant: async () => ({ items: [], next: null }), quickAddDirectory: async () => ({ projects: [], sections: [], labels: [], actors: [] }) },
   epics: { list: async () => [], find: async () => null, progress: async () => [] },
   todos: {

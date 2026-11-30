@@ -10,6 +10,7 @@ import type {
 } from '@tanstack/query-core';
 
 import type {
+  CommentCreateInput,
   DomainAddInput,
   DomainCheckInput,
   DomainRemoveInput,
@@ -340,6 +341,15 @@ export const epicTasksQuery = (api: ApiClient, epicId: string) =>
     queryKey: tasksScopes.epic(epicId),
     call: ({ signal }) => collectPages((cursor) => api.listTasks({ epicId, cursor, limit: PAGE_LIMIT_MAX }, signal)),
   });
+
+const taskCommentsKey = (taskId: string) => [...tasksScopes.all(), 'comments', taskId] as const;
+export const taskCommentsQuery = (api: ApiClient, taskId: string, cursor?: string) =>
+  defineQuery({ queryKey: [...taskCommentsKey(taskId), cursor ?? null], call: ({ signal }) => api.listComments(taskId, { cursor }, signal) });
+
+export const addCommentMutation = (api: ApiClient) =>
+  defineMutation({ mutationKey: [...tasksScopes.all(), 'comments', 'create'], call: ({ taskId, input }: { taskId: string; input: CommentCreateInput }) => api.addComment(taskId, input) });
+
+export const taskCommentsInvalidates = (taskId: string) => ({ queryKey: taskCommentsKey(taskId) });
 
 export const taskRelationsQuery = (api: ApiClient, id: string) =>
   defineQuery({ queryKey: tasksScopes.relationList(id), call: ({ signal }) => api.listTaskRelations(id, signal) });

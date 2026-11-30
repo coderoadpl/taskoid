@@ -1,0 +1,30 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "comment",
+    "list",
+    "WEB-1"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "items": [
+        {
+          "id": "<cmt#1>",
+          "tenantId": "tenant-acme",
+          "taskId": "<tsk#1>",
+          "kind": "question",
+          "body": "**Why** this title?",
+          "authorActorId": "<act#1>",
+          "createdAt": "<timestamp>",
+          "editedAt": null,
+          "deletedAt": null,
+          "version": 1
+        }
+      ],
+      "nextCursor": null
+    }
+  }
+}

@@ -22,7 +22,7 @@ describe('trash listing', () => {
     const f = catalogFixture();
     const list = vi.fn(async () => [{ ...item('019b0000-0000-7000-8000-000000000001', '2026-11-24T00:00:02.000Z'), entityType: 'label' as const, ref: null, projectId: null, deletedByActorId: null }]);
     expect(await listTrash(f.ctx, {}, { trash: { list } })).toMatchObject({ ok: true, value: { items: [{ id: expect.stringMatching(/^lbl_/), projectId: null, deletedByActorId: null }], nextCursor: null } });
-    expect(await listTrash(f.ctx, { entityType: 'comment' }, { trash: { list } })).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await listTrash(f.ctx, { entityType: 'invalid' }, { trash: { list } })).toMatchObject({ ok: false, error: { code: 'validation' } });
     const visitor = { ...f.ctx, identity: { ...f.ctx.identity, staffRole: null, memberId: null } };
     list.mockClear();
     expect(await listTrash(visitor, {}, { trash: { list } })).toMatchObject({ ok: false, error: { code: 'forbidden' } });

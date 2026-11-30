@@ -1,0 +1,26 @@
+{
+  "argv": [
+    "--json",
+    "comment",
+    "delete",
+    "{{comment}}"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "comment": {
+        "id": "<cmt#1>",
+        "tenantId": "tenant-acme",
+        "taskId": "<tsk#1>",
+        "kind": "question",
+        "body": "Edited question",
+        "authorActorId": "<act#1>",
+        "createdAt": "<timestamp>",
+        "editedAt": "<timestamp>",
+        "deletedAt": "<timestamp>",
+        "version": 3
+      }
+    }
+  }
+}

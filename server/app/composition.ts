@@ -1,3 +1,4 @@
+import { createCommentRepository } from '#adapters/db/comments-repository.js';
 import { createProjectCatalog } from '#adapters/db/projects-repository.js';
 import type { ProjectCatalog } from '#core/index.js';
 import { createWorkspaceRepository } from '#adapters/db/workspace-repository.js';
@@ -46,6 +47,7 @@ import type {
   TenantRepository,
   TodoRepository,
   TaskRepository,
+  CommentRepository,
   EpicRepository,
   UserDirectory,
 } from '#core/index.js';
@@ -60,6 +62,7 @@ export interface AppDeps {
   authPort: AuthPort;
   todos: TodoRepository;
   tasks: TaskRepository;
+  comments: CommentRepository;
   epics: EpicRepository;
   audit: AuditRepository;
   trash: TrashRepository;
@@ -239,6 +242,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort } =
     authPort: createAuthPort(auth, ensureWorkspace),
     todos: createTodoRepository(db),
     tasks: createTaskRepository(db),
+    comments: createCommentRepository(db),
     epics: createEpicRepository(db),
     audit: createAuditRepository(db),
     cards: createCardRepository(db),

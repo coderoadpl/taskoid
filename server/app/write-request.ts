@@ -38,3 +38,14 @@ export const parseWriteRequest = (
   };
   return ok(value);
 };
+
+export const readJsonBody = async (req: { text(): Promise<string> }) => {
+  const text = await req.text();
+  if (text === '') return ok({});
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return ok(parsed);
+  } catch {
+    return err(validation('Invalid JSON'));
+  }
+};
