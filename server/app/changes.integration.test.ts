@@ -126,6 +126,12 @@ describe('the change feed with Postgres', () => {
     const ahead = await send(`${API_PATHS.changes}?since=${BigInt(agentSeq) + 5n}`);
     expect(ahead.status).toBe(410);
     expect(await ahead.json()).toMatchObject({ code: 'cursor_expired', details: { nextSeq: agentSeq } });
+
+    expect((await send(API_PATHS.taskDelete.replace(':id', task.id), 'DELETE')).status).toBe(200);
+    const afterDelete = await changes(`?since=${agentSeq}`);
+    const trashed = afterDelete.items.filter((item) => item.entityId === task.id);
+    expect(trashed.length).toBeGreaterThan(0);
+    expect(trashed.every((item) => item.projectId === task.projectId)).toBe(true);
   });
 
   it('streams another write within a poll tick after ready', async () => {

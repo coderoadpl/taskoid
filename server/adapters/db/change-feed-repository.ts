@@ -1,10 +1,13 @@
-import { and, asc, eq, gt, inArray } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { decodePublicId, type PublicIdPrefix } from '@taskoid/domain';
 import type { ChangeFeed, ChangeRecord } from '#core/index.js';
 import type { Db } from './client.js';
 import { actors, auditCounters, auditEvents, comments, sections, statuses, taskRelations, tasks } from './schema.js';
 
-type ProjectRows = (tenantId: string, ids: string[]) => Promise<{ id: string; projectId: string }[]>;
+type ProjectRow = { id: string; projectId: string };
+type ProjectRows = (tenantId: string, ids: string[]) => Promise<ProjectRow[]>;
+
+const liveAndTrashed = async (read: (trashed: boolean) => Promise<ProjectRow[]>) => (await Promise.all([read(false), read(true)])).flat();
 
 const decodedIds = (prefix: PublicIdPrefix, entityIds: readonly string[]) =>
   [...new Set(entityIds.flatMap((entityId) => decodePublicId(prefix, entityId) ?? []))];
@@ -12,11 +15,11 @@ const decodedIds = (prefix: PublicIdPrefix, entityIds: readonly string[]) =>
 export const createChangeFeed = (db: Db): ChangeFeed => {
   const lookups: Readonly<Record<string, { prefix: PublicIdPrefix; rows: ProjectRows }>> = {
     project: { prefix: 'prj', rows: async (_tenantId, ids) => ids.map((id) => ({ id, projectId: id })) },
-    task: { prefix: 'tsk', rows: (tenantId, ids) => db.select({ id: tasks.id, projectId: tasks.projectId }).from(tasks)
-      .where(and(eq(tasks.tenantId, tenantId), inArray(tasks.id, ids))) },
-    comment: { prefix: 'cmt', rows: (tenantId, ids) => db.select({ id: comments.id, projectId: tasks.projectId }).from(comments)
+    task: { prefix: 'tsk', rows: (tenantId, ids) => liveAndTrashed((trashed) => db.select({ id: tasks.id, projectId: tasks.projectId }).from(tasks)
+      .where(and(eq(tasks.tenantId, tenantId), inArray(tasks.id, ids), trashed ? isNotNull(tasks.deletedAt) : isNull(tasks.deletedAt)))) },
+    comment: { prefix: 'cmt', rows: (tenantId, ids) => liveAndTrashed((trashed) => db.select({ id: comments.id, projectId: tasks.projectId }).from(comments)
       .innerJoin(tasks, and(eq(tasks.tenantId, comments.tenantId), eq(tasks.id, comments.taskId)))
-      .where(and(eq(comments.tenantId, tenantId), inArray(comments.id, ids))) },
+      .where(and(eq(comments.tenantId, tenantId), inArray(comments.id, ids), trashed ? isNotNull(comments.deletedAt) : isNull(comments.deletedAt)))) },
     status: { prefix: 'sts', rows: (tenantId, ids) => db.select({ id: statuses.id, projectId: statuses.projectId }).from(statuses)
       .where(and(eq(statuses.tenantId, tenantId), inArray(statuses.id, ids))) },
     section: { prefix: 'sec', rows: (tenantId, ids) => db.select({ id: sections.id, projectId: sections.projectId }).from(sections)
