@@ -74,7 +74,7 @@ export const createInspectorStore = (deps: { readonly gateway: InspectorGateway 
       sessionChanged: (ctx, event: { session: string }) =>
         ctx.session === event.session ? ctx : { session: event.session, epoch: ctx.epoch + 1, tasks: {} },
 
-      sessionEnded: (ctx) => ({ session: null, epoch: ctx.epoch + 1, tasks: {} }),
+      sessionClosed: (ctx) => ({ session: null, epoch: ctx.epoch + 1, tasks: {} }),
 
       tabSelected: (ctx, event: { taskId: string; tab: ActivityTab }) =>
         withActivity(ctx, event.taskId, (activity) => ({ ...activity, tab: event.tab })),

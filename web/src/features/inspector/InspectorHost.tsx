@@ -75,7 +75,7 @@ const useBoundSession = (session: string) => {
   const bound = useSyncExternalStore(subscribe, inspectorSelectors.session);
   useLayoutEffect(() => {
     send({ type: 'sessionChanged', session });
-    return () => send({ type: 'sessionEnded' });
+    return () => send({ type: 'sessionClosed' });
   }, [session]);
   return bound === session;
 };

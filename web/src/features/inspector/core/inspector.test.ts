@@ -255,7 +255,7 @@ describe('inspector activity store', () => {
     await flush();
     expect(statuses(core, 'tsk_2')).toEqual(['k1:failed']);
 
-    core.send({ type: 'sessionEnded' });
+    core.send({ type: 'sessionClosed' });
     expect(core.inspectorSelectors.session()).toBeNull();
     core.send({ type: 'sessionChanged', session: 'userA:acme' });
     expect(core.inspectorSelectors.activity('tsk_1').draft).toBe('');
