@@ -27,7 +27,6 @@ const fits = (hay: readonly string[], needle: readonly string[], from: number) =
   return true;
 };
 
-/** Ranks `text` against `query`: a contiguous hit beats a scattered one, word starts and early hits score higher; null when `query` is not a subsequence. */
 export const fuzzyMatch = (query: string, text: string): FuzzyMatch | null => {
   const spaced = fold(query.trim().replace(/\s+/gu, ' '));
   const needle = spaced.filter((char) => char !== ' ');
@@ -77,7 +76,6 @@ const bestField = (query: string, texts: readonly string[]) => {
   return best;
 };
 
-/** Keeps the items whose best field matches `query`, best first; ties keep the input order. */
 export const rankByFuzzy = <T>(items: readonly T[], query: string, fields: (item: T) => readonly string[]): readonly Ranked<T>[] =>
   items
     .flatMap((item, order) => {

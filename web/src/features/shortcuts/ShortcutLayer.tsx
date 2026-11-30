@@ -35,7 +35,6 @@ interface PublishedRows {
   readonly rows: readonly ShortcutRow[];
 }
 
-/** The one window key listener of the app: it resolves keys against the shortcut table and runs the handler registered for the match. */
 export const ShortcutLayer = ({ children }: { children: ReactNode }) => {
   const registrations = useRef<ShortcutRegistration[]>([]);
   const published = useRef<PublishedRows[]>([]);
