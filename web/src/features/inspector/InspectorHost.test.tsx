@@ -11,7 +11,7 @@ import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
 import { send } from './index.web.js';
 import { InspectorHost } from './InspectorHost.js';
-import { inspectorSearchSchema } from './search.js';
+import { commentsPageRedirect, inspectorSearchSchema } from './search.js';
 
 const ME = 'act_01kc000000e008000000000001';
 const OTHER = 'act_01kc000000e008000000000002';
@@ -449,5 +449,52 @@ describe('InspectorHost', () => {
     const subtask = await screen.findByLabelText('Properties');
     expect(await within(subtask).findByText('No epic · Set on the parent task')).toBeInTheDocument();
     expect(within(subtask).queryByRole('button', { name: 'Epic' })).not.toBeInTheDocument();
+  });
+  it('gives focus back to the row that opened it when Back closes the inspector', async () => {
+    setWidth(1440);
+    serve([1], [wireTask(1)]);
+    const router = await renderHost('/app/tasks', ['INB-1']);
+    const invoker = await screen.findByRole('button', { name: 'Open INB-1' });
+    await userEvent.click(invoker);
+    expect(await screen.findByDisplayValue('Task 1')).toBeInTheDocument();
+    expect(invoker).not.toHaveFocus();
+
+    router.history.back();
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+    await waitFor(() => expect(invoker).toHaveFocus());
+  });
+
+  it('shows a task that was deleted or hidden since it loaded as unavailable, not the cached copy', async () => {
+    setWidth(1440);
+    const tasks = [wireTask(1)];
+    serve([1], tasks);
+    server.use(http.patch('*/api/v1/tasks/:id', () => {
+      tasks.length = 0;
+      return HttpResponse.json(toProblem({ code: 'not_found', message: 'gone' }, { instance: '/api/test', requestId: 'r' }), { status: 404, headers: { 'content-type': 'application/problem+json' } });
+    }));
+    await renderHost('/app/tasks?task=INB-1');
+    const title = await screen.findByDisplayValue('Task 1');
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Late edit{Enter}');
+
+    const panel = await screen.findByRole('complementary', { name: 'Task INB-1' });
+    expect(await within(panel).findByText('Nothing here')).toBeInTheDocument();
+    expect(within(panel).queryByDisplayValue('Late edit')).not.toBeInTheDocument();
+    expect(within(panel).queryByDisplayValue('Task 1')).not.toBeInTheDocument();
+  });
+
+  it('opens on the activity tab named in the URL and then drops it from the URL', async () => {
+    setWidth(1440);
+    serve([1], [wireTask(1)]);
+    const router = await renderHost('/app/tasks?task=INB-1&tab=history');
+    expect(await screen.findByRole('tab', { name: 'History', selected: true })).toBeInTheDocument();
+    await waitFor(() => expect(router.state.location.search).toEqual({ task: 'INB-1' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Comments' }));
+    expect(screen.getByRole('tab', { name: 'Comments', selected: true })).toBeInTheDocument();
+  });
+
+  it('sends an old comments page link to the inspector on its Comments tab, whatever the ref case', () => {
+    expect(commentsPageRedirect('inb-7')).toEqual({ task: 'INB-7', tab: 'comments' });
+    expect(inspectorSearchSchema.parse(commentsPageRedirect('inb-7'))).toEqual({ task: 'INB-7', tab: 'comments' });
   });
 });

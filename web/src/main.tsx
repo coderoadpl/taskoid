@@ -36,7 +36,7 @@ import { TeamBoardRoute } from './routes/team-board.js';
 import { TodayRoute } from './routes/today.js';
 import { TodosRoute } from './routes/todos.js';
 import { TasksRoute, tasksSearchSchema } from './routes/tasks.js';
-import { inspectorSearchSchema } from './features/inspector/search.js';
+import { commentsPageRedirect, inspectorSearchSchema } from './features/inspector/search.js';
 import { UpcomingRoute } from './routes/upcoming.js';
 import { ThemeModeProvider } from './theme-mode.js';
 
@@ -139,7 +139,7 @@ const commentsRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
   path: 'tasks/$taskRef/comments',
   beforeLoad: ({ params }) => {
-    throw redirect({ to: '/app/tasks', search: { task: params.taskRef }, replace: true });
+    throw redirect({ to: '/app/tasks', search: commentsPageRedirect(params.taskRef), replace: true });
   },
 });
 

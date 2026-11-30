@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Button, IconButton, Menu, MenuItem } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronUp, MoreHorizontal, X } from 'lucide-react';
+
+import { ApiError } from '@taskoid/client';
 
 import { actions } from '../../api.js';
 import { InlineAdd } from '../../components/ui/InlineAdd.js';
@@ -13,7 +15,7 @@ import { toPriority } from '../../theme/taskoid-tokens.js';
 import { InspectorActivity, type ActorNames } from './InspectorActivity.js';
 import { InspectorComposer } from './InspectorComposer.js';
 import { InspectorProperties } from './InspectorProperties.js';
-import { neighbours } from './index.web.js';
+import { neighbours, send, type ActivityTab } from './index.web.js';
 import {
   Bar, Body, Crumbs, DescriptionBox, DescriptionInput, Dot, focusAtEnd, Ghost, Header, Notice, Panel, RefPill, SectionTitle, SubRow, TitleInput, TitleRow,
 } from './parts.js';
@@ -28,6 +30,8 @@ export interface InspectorNavigation {
   readonly list: readonly string[];
   readonly isOwner: boolean;
   readonly canReadAudit: boolean;
+  readonly requestedTab: ActivityTab | null;
+  onTabApplied(): void;
   onNavigate(ref: string, how: 'push' | 'replace'): void;
   onClose(): void;
 }
@@ -235,6 +239,12 @@ const InspectorContent = ({ server, names, navigation }: { server: TaskWire; nam
   const writes = useTaskWrites(server);
   const activity = useTaskActivity(server.id);
   const task = writes.shown;
+  const { requestedTab, onTabApplied } = navigation;
+  useEffect(() => {
+    if (requestedTab === null) return;
+    send({ type: 'tabSelected', taskId: server.id, tab: requestedTab });
+    onTabApplied();
+  }, [requestedTab, server.id, onTabApplied]);
   return (
     <>
       <InspectorHeader task={task} navigation={navigation} />
@@ -269,9 +279,10 @@ export const TaskInspector = ({ taskRef, navigation }: { taskRef: string; naviga
   const detail = useQuery(actions.task(taskRef));
   const me = useQuery(actions.currentMe);
   const names: ActorNames = { meActorId: me.data?.actor.id ?? null, meName: me.data?.actor.displayName ?? t('actorYou') };
+  const unavailable = detail.error instanceof ApiError && (detail.error.code === 'not_found' || detail.error.code === 'forbidden');
   return (
     <Panel aria-label={f.inspectorTitle(taskRef)} data-task-ref={taskRef}>
-      {detail.data === undefined ? (
+      {detail.data === undefined || unavailable ? (
         <>
           <InspectorHeader task={null} navigation={navigation} />
           <Body>

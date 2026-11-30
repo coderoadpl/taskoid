@@ -37,6 +37,7 @@ const useInspectorMode = (): InspectorMode => {
 export const InspectorHost = ({ isOwner, canReadAudit, children }: { isOwner: boolean; canReadAudit: boolean; children: (aside: ReactNode) => ReactNode }) => {
   const { f } = useI18n();
   const openRef = useSearch({ strict: false, select: (raw) => inspectorSearchSchema.parse(raw).task ?? null });
+  const requestedTab = useSearch({ strict: false, select: (raw) => inspectorSearchSchema.parse(raw).tab ?? null });
   const navigate = useNavigate();
   const mode = useInspectorMode();
   const invoker = useRef<HTMLElement | null>(null);
@@ -46,7 +47,10 @@ export const InspectorHost = ({ isOwner, canReadAudit, children }: { isOwner: bo
   const list = stack.at(-1)?.refs ?? [];
 
   const go = useCallback((task: string | undefined, replace: boolean) => {
-    void navigate({ to: '.', search: (previous) => ({ ...previous, task }), replace });
+    void navigate({ to: '.', search: (previous) => ({ ...previous, task, tab: undefined }), replace });
+  }, [navigate]);
+  const onTabApplied = useCallback(() => {
+    void navigate({ to: '.', search: (previous) => ({ ...previous, tab: undefined }), replace: true });
   }, [navigate]);
   const open = useCallback((ref: string, from?: HTMLElement | null) => {
     invoker.current = from ?? null;
@@ -60,18 +64,13 @@ export const InspectorHost = ({ isOwner, canReadAudit, children }: { isOwner: bo
   }, []);
   const value = useMemo<TaskInspectorValue>(() => ({ openRef, open, publishList }), [openRef, open, publishList]);
 
-  const close = useCallback(() => {
-    go(undefined, false);
-    const target = invoker.current;
-    invoker.current = null;
-    if (target !== null) requestAnimationFrame(() => {
-      if (target.isConnected) target.focus();
-    });
-  }, [go]);
+  const close = useCallback(() => go(undefined, false), [go]);
   const navigation: InspectorNavigation = {
     list,
     isOwner,
     canReadAudit,
+    requestedTab,
+    onTabApplied,
     onNavigate: (ref, how) => go(ref, how === 'replace'),
     onClose: close,
   };
@@ -103,6 +102,14 @@ export const InspectorHost = ({ isOwner, canReadAudit, children }: { isOwner: bo
   useEffect(() => {
     if (isOpen && mode === 'docked' && invoker.current !== null) panel.current?.focus();
   }, [isOpen, mode]);
+  useEffect(() => {
+    if (isOpen) return;
+    const target = invoker.current;
+    invoker.current = null;
+    if (target !== null) requestAnimationFrame(() => {
+      if (target.isConnected) target.focus();
+    });
+  }, [isOpen]);
 
   const content = openRef === null ? null : (
     <div ref={panel} tabIndex={-1} style={{ height: '100%', outline: 'none' }}>
