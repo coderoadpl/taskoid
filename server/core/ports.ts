@@ -16,6 +16,22 @@ export interface AuditRepository {
   caused(tenantId: string, causeEventId: string, entityIds: readonly string[]): Promise<AuditEvent[]>;
 }
 
+export interface ChangeRecord {
+  seq: string;
+  entityType: string;
+  entityId: string;
+  action: string;
+  at: string;
+  actorId: string | null;
+  actorKind: 'human' | 'agent' | null;
+  projectId: string | null;
+}
+
+export interface ChangeFeed {
+  head(tenantId: string): Promise<string>;
+  list(tenantId: string, after: string, limit: number): Promise<ChangeRecord[]>;
+}
+
 export interface TrashItem {
   entityType: 'task' | 'project' | 'label' | 'epic' | 'comment';
   id: string;

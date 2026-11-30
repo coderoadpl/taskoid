@@ -6,7 +6,7 @@ import { ifMatchSchema } from './task.js';
 import { writeHeadersSchema } from './write.js';
 import { problemSchema } from './envelope.js';
 import { HTTP_STATUS_BY_ERROR_CODE } from './http-status.js';
-import { API_ROUTES, PUBLIC_API_ROUTES } from './routes.js';
+import { API_ROUTES, PUBLIC_API_ROUTES, STREAM_API_ROUTES } from './routes.js';
 
 type Schema = Record<string, unknown>;
 
@@ -17,7 +17,7 @@ interface Route {
     output: z.ZodType;
     input?: z.ZodType;
     query?: z.ZodObject;
-    response: 'raw' | 'envelope';
+    response: 'raw' | 'envelope' | 'event-stream';
     errors: readonly ErrorCode[];
   };
 }
@@ -49,7 +49,7 @@ const responseSchema = (schema: z.ZodType, name: string): Schema => {
 
 export const buildOpenApiDocument = (
   version: string,
-  registry: Readonly<Record<string, Route>> = { ...API_ROUTES, ...PUBLIC_API_ROUTES },
+  registry: Readonly<Record<string, Route>> = { ...API_ROUTES, ...PUBLIC_API_ROUTES, ...STREAM_API_ROUTES },
 ) => {
   const schemas: Record<string, Schema> = { Problem: responseSchema(problemSchema, 'Problem') };
   const paths: Record<string, Record<string, Operation>> = {};
@@ -74,14 +74,18 @@ export const buildOpenApiDocument = (
     const singleResource = ['taskGet', 'tasksCreate', 'taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore'].includes(name)
       || /^(label|project|status|section|epic|comment)(Get|Create|Update|Delete|Archive|Unarchive|Restore|Start|Complete|Cancel|Reopen)$/.test(name);
     if (singleResource && contract.errors.includes('precondition_failed')) parameters.push({ name: 'If-Match', in: 'header', required: false, schema: z.toJSONSchema(ifMatchSchema) });
-    schemas[`${name}Response`] = responseSchema(contract.response === 'raw'
-      ? contract.output
-      : z.object({ ok: z.literal(true), data: contract.output }), `${name}Response`);
+    const stream = contract.response === 'event-stream';
+    if (stream) parameters.push({ name: 'Last-Event-ID', in: 'header', required: false, schema: { type: 'string', pattern: '^(0|[1-9][0-9]{0,18})$' } });
+    schemas[stream ? `${name}Event` : `${name}Response`] = responseSchema(contract.response === 'envelope'
+      ? z.object({ ok: z.literal(true), data: contract.output })
+      : contract.output, stream ? `${name}Event` : `${name}Response`);
     const operation: Operation = {
       operationId: name,
       parameters,
       responses: {
-        '200': { description: 'Success', ...(route.method === 'GET' ? {} : { headers: { 'Idempotent-Replayed': { schema: { type: 'string', enum: ['true'] } } } }), content: { 'application/json': { schema: schemaRef(`${name}Response`) } } },
+        '200': stream
+          ? { description: `A text/event-stream of ${name}Event frames`, content: { 'text/event-stream': { schema: { type: 'string', description: `Each frame's event name and JSON data follow #/components/schemas/${name}Event.` } } } }
+          : { description: 'Success', ...(route.method === 'GET' ? {} : { headers: { 'Idempotent-Replayed': { schema: { type: 'string', enum: ['true'] } } } }), content: { 'application/json': { schema: schemaRef(`${name}Response`) } } },
       },
     };
     if (singleResource) {

@@ -12,6 +12,7 @@ export * from './label.js';
 export * from './epic-id.js';
 export * from './epic.js';
 export * from './write.js';
+export * from './changes.js';
 export * from './workspace.js';
 export * from './project.js';
 export * from './status.js';

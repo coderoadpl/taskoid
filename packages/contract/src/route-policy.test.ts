@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { API_COLLECTION_INTENTS, API_ITEM_INTENTS, API_ROUTES, PUBLIC_API_ROUTES } from './routes.js';
+import { API_COLLECTION_INTENTS, API_ITEM_INTENTS, API_ROUTES, PUBLIC_API_ROUTES, STREAM_API_ROUTES } from './routes.js';
 
 const LEGACY_ROUTES: readonly string[] = Object.freeze([
   'health GET /api/health',
@@ -31,7 +31,7 @@ const LEGACY_ROUTES: readonly string[] = Object.freeze([
   'tenantProfile GET /api/public/tenants/:slug/v/:version',
 ]);
 
-const NON_COLLECTION_V1_PATHS: readonly string[] = ['/api/v1/openapi.json', '/api/v1/audit', '/api/v1/me', '/api/v1/workspaces/current', '/api/v1/trash'];
+const NON_COLLECTION_V1_PATHS: readonly string[] = ['/api/v1/openapi.json', '/api/v1/audit', '/api/v1/me', '/api/v1/workspaces/current', '/api/v1/trash', '/api/v1/events/stream'];
 const NON_COLLECTION_V1_INTENTS: readonly string[] = ['POST /api/v1/audit/:id/revert'];
 const NESTED_V1_ITEM_ROUTES: readonly string[] = ['DELETE /api/v1/tasks/:id/relations/:relationId'];
 
@@ -63,7 +63,7 @@ const violations = (name: string, method: string, path: string): string[] => {
   return errors;
 };
 
-const registry = { ...API_ROUTES, ...PUBLIC_API_ROUTES };
+const registry = { ...API_ROUTES, ...PUBLIC_API_ROUTES, ...STREAM_API_ROUTES };
 
 describe('ADR-0009 registry-wide route policy', () => {
   it.each(Object.entries(registry))('%s is v1 or an exact grandfathered route', (name, route) => {
