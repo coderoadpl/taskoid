@@ -73,8 +73,9 @@ const TaskListPage = ({
   const nextCursor = tasks.data?.nextCursor;
   const filterEpic = epicId === undefined ? undefined : rows.epicById.get(epicId);
   const closedFilter = filterEpic !== undefined && !isOpenEpic(filterEpic.state);
-  const addBlocked = epicId !== undefined && (filterEpic === undefined || closedFilter);
-  useQuickAddPage({ projectId, epicId: closedFilter ? undefined : epicId }, undefined, closedFilter ? 'closedEpicQuickAddNotice' : undefined);
+  const openFilter = filterEpic !== undefined && isOpenEpic(filterEpic.state);
+  const addBlocked = epicId !== undefined && !openFilter;
+  useQuickAddPage({ projectId, epicId: openFilter ? epicId : undefined }, undefined, closedFilter ? 'closedEpicQuickAddNotice' : undefined);
 
   const items = tasks.data?.items ?? [];
   const title = filterEpic?.name ?? heading ?? name ?? t('tasks');

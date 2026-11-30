@@ -73,7 +73,11 @@ export const QuickAddHost = ({ projectId, location, children }: QuickAddHostProp
   const page = onOpenedPage ? live : kept ?? live;
   const open = openedAt !== null;
   const close = () => setOpenedAt(null);
-  const editor = open ? <QuickAddEditor flat defaults={page.defaults} defaultDue={page.defaultDue} notice={page.notice} onClose={close} /> : null;
+  const reopenHere = () => {
+    setKept(null);
+    setOpenedAt({ location: currentLocation.current });
+  };
+  const editor = open ? <QuickAddEditor flat defaults={page.defaults} defaultDue={page.defaultDue} notice={page.notice} onClose={close} onCreated={reopenHere} /> : null;
 
   return (
     <QuickAddContext value={host}>

@@ -164,6 +164,42 @@ describe('QuickAddHost', () => {
     expect(sent.at(-1)).not.toHaveProperty('epicId');
   });
 
+  it('takes the next title after a save from the page shown now, not from the epic page the dialog was opened on (#30)', async () => {
+    viewport(true);
+    const sent: unknown[] = [];
+    server.use(http.post('/api/v1/tasks/quick', async ({ request }) => {
+      const body = z.object({ text: z.string(), mode: z.string() }).loose().parse(await request.json());
+      if (body.mode === 'create') sent.push(body);
+      return HttpResponse.json({ ok: true, data: { mode: 'preview', preview: previewFor(body.text) } });
+    }));
+    const EpicPage = () => {
+      useQuickAddPage({ projectId: 'prj_epic', epicId: 'epc_open' }, undefined);
+      return null;
+    };
+    const page = (location: string, content: ReactNode) => (
+      <QuickAddHost projectId="prj_route" location={location}>
+        {content}
+      </QuickAddHost>
+    );
+    const { queryClient, rerender: rerenderBare } = renderWithProviders(<></>);
+    const rerender = (ui: ReactNode) => rerenderBare(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
+    rerender(page('/app/tasks?epic=E-1', <EpicPage />));
+
+    await userEvent.keyboard('q');
+    const field = within(await screen.findByRole('dialog', { name: 'Quick add' })).getByLabelText('New task title');
+    await userEvent.type(field, 'First');
+    rerender(page('/app/tasks', null));
+    await userEvent.type(field, '{Enter}');
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent.at(-1)).toMatchObject({ text: 'First', projectId: 'prj_epic', epicId: 'epc_open' });
+    await waitFor(() => expect(field).toHaveValue(''));
+
+    await userEvent.type(field, 'Second{Enter}');
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent.at(-1)).toMatchObject({ text: 'Second', projectId: 'prj_route' });
+    expect(sent.at(-1)).not.toHaveProperty('epicId');
+  });
+
   it('answers q with a dialog where no list editor is mounted, and ignores q typed into a field', async () => {
     viewport(true);
     renderHost(false);

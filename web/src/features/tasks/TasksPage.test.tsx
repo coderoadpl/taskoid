@@ -434,6 +434,44 @@ describe('TasksPage', () => {
       expect(bodies).toEqual([]);
     });
 
+    it('sends no filter epic from a draft saved before the epic has loaded (#30)', async () => {
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
+      let releaseEpics: () => void = () => undefined;
+      const epicsReady = new Promise<void>((resolve) => {
+        releaseEpics = resolve;
+      });
+      const bodies: unknown[] = [];
+      server.use(
+        http.get('/api/v1/epics', async () => {
+          await epicsReady;
+          return epicsPage();
+        }),
+        http.get('/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: [linkedTask()], nextCursor: null } })),
+        http.post('/api/v1/tasks/quick', async ({ request }) => {
+          const body = z.object({ mode: z.string(), text: z.string() }).loose().parse(await request.json());
+          if (body.mode === 'preview') return HttpResponse.json({ ok: true, data: { mode: 'preview', preview: previewFor(body.text) } });
+          bodies.push(body);
+          return HttpResponse.json({ ok: true, data: { mode: 'create', task: linkedTask(), preview: previewFor(body.text) } });
+        }),
+      );
+      const Fab = () => {
+        const request = useQuickAddRequest();
+        return <button type="button" onClick={() => request('sheet')}>Fab</button>;
+      };
+      try {
+        renderWithProviders(<QuickAddHost projectId="prj_route"><Fab /><TasksPage epicId={epicWire(3).id} /></QuickAddHost>);
+        expect(await screen.findByText('Linked task')).toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', { name: 'Fab' }));
+        const surface = await screen.findByRole('dialog', { name: 'Quick add' });
+        await userEvent.type(within(surface).getByLabelText('New task title'), 'Early{Enter}');
+        await waitFor(() => expect(bodies).toEqual([expect.objectContaining({ text: 'Early', mode: 'create' })]));
+        expect(bodies[0]).not.toHaveProperty('epicId');
+        releaseEpics();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it.each([
       ['q', true],
       ['the FAB', false],
