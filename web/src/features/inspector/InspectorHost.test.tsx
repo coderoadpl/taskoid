@@ -260,4 +260,73 @@ describe('InspectorHost', () => {
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(screen.queryByText('Loading history…')).not.toBeInTheDocument();
   });
+
+  it('edits a comment against the version seen when editing started and shows the newer text on 412', async () => {
+    setWidth(1440);
+    const original = comment('cmt_01kc000000e008000000000009', 'Original note', '2026-07-03T12:00:00.000Z');
+    const comments = [original];
+    serve([1], [wireTask(1)], comments);
+    const matches: (string | null)[] = [];
+    server.use(http.patch('*/api/v1/comments/:id', async ({ request }) => {
+      matches.push(request.headers.get('If-Match'));
+      const current = comments[0] ?? original;
+      if (request.headers.get('If-Match') !== `"${current.version}"`) {
+        return HttpResponse.json(
+          toProblem({ code: 'precondition_failed', message: 'Comment version has changed', details: { current } }, { instance: '/api/test', requestId: 'r' }),
+          { status: 412, headers: { 'content-type': 'application/problem+json' } },
+        );
+      }
+      const input = await request.json();
+      const body = typeof input === 'object' && input !== null && 'body' in input && typeof input.body === 'string' ? input.body : '';
+      comments[0] = { ...current, body, version: current.version + 1 };
+      return HttpResponse.json({ ok: true, data: { comment: comments[0] } });
+    }));
+    await renderHost('/app/tasks?task=INB-1');
+    const item = await screen.findByRole('listitem', { name: 'Mira Owner' });
+    await userEvent.click(within(item).getByRole('button', { name: 'Edit' }));
+
+    comments[0] = { ...original, body: 'Changed elsewhere', version: 2 };
+    await userEvent.type(screen.getByRole('textbox', { name: 'New comment' }), 'Nudge{Enter}');
+    await waitFor(() => expect(comments).toHaveLength(2));
+
+    const editor = within(item).getByRole('textbox', { name: 'Edit' });
+    await userEvent.clear(editor);
+    await userEvent.type(editor, 'Mine');
+    await userEvent.click(within(item).getByRole('button', { name: 'Save' }));
+    expect(await within(item).findByText('This comment changed elsewhere. Its latest text is below; save again to replace it.')).toBeInTheDocument();
+    expect(within(item).getByText('Changed elsewhere')).toBeInTheDocument();
+    expect(matches).toEqual(['"1"']);
+
+    await userEvent.click(within(item).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(matches).toEqual(['"1"', '"2"']));
+    expect(await within(item).findByText('Mine')).toBeInTheDocument();
+  });
+
+  it('deletes a comment against the version seen when the confirmation opened', async () => {
+    setWidth(1440);
+    const original = comment('cmt_01kc000000e008000000000009', 'Original note', '2026-07-03T12:00:00.000Z');
+    const comments = [original];
+    serve([1], [wireTask(1)], comments);
+    const matches: (string | null)[] = [];
+    server.use(http.delete('*/api/v1/comments/:id', ({ request }) => {
+      matches.push(request.headers.get('If-Match'));
+      const current = comments[0] ?? original;
+      return HttpResponse.json(
+        toProblem({ code: 'precondition_failed', message: 'Comment version has changed', details: { current } }, { instance: '/api/test', requestId: 'r' }),
+        { status: 412, headers: { 'content-type': 'application/problem+json' } },
+      );
+    }));
+    await renderHost('/app/tasks?task=INB-1');
+    const item = await screen.findByRole('listitem', { name: 'Mira Owner' });
+    await userEvent.click(within(item).getByRole('button', { name: 'Delete' }));
+    comments[0] = { ...original, body: 'Rewritten elsewhere', version: 2 };
+    await userEvent.type(screen.getByRole('textbox', { name: 'New comment' }), 'Nudge{Enter}');
+    await waitFor(() => expect(comments).toHaveLength(2));
+
+    await userEvent.click(within(within(item).getByRole('group', { name: 'Delete this comment?' })).getByRole('button', { name: 'Delete' }));
+    expect(await within(item).findByText('This comment changed elsewhere. Its latest text is below; delete again to remove it.')).toBeInTheDocument();
+    expect(matches).toEqual(['"1"']);
+    await userEvent.click(within(within(item).getByRole('group', { name: 'Delete this comment?' })).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(matches).toEqual(['"1"', '"2"']));
+  });
 });

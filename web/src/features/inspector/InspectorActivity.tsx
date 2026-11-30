@@ -1,6 +1,9 @@
 import { useState } from 'react';
 import { Alert, Button, ButtonBase } from '@mui/material';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiError } from '@taskoid/client';
+import { commentWireSchema } from '@taskoid/contract';
+import { z } from 'zod';
 
 import { Markdown } from '../../components/ui/Markdown.js';
 import { errorMessage } from '../../i18n/errors.js';
@@ -67,18 +70,48 @@ const AuditLine = ({ event, names }: { event: AuditWire; names: ActorNames }) =>
   );
 };
 
+const conflictOf = (error: unknown): CommentWire | null => {
+  if (!(error instanceof ApiError) || error.code !== 'precondition_failed') return null;
+  const parsed = z.object({ current: commentWireSchema }).safeParse(error.details);
+  return parsed.success ? parsed.data.current : null;
+};
+
 const CommentItem = ({ comment, names, canManage }: { comment: CommentWire; names: ActorNames; canManage: boolean }) => {
   const { t } = useI18n();
   const when = useWhen();
   const nameOf = useActorName(names);
   const queryClient = useQueryClient();
-  const [draft, setDraft] = useState<string | null>(null);
-  const [confirming, setConfirming] = useState(false);
+  const [draft, setDraft] = useState<{ body: string; version: number } | null>(null);
+  const [deleting, setDeleting] = useState<number | null>(null);
   const refresh = () => queryClient.invalidateQueries(actions.taskCommentsInvalidates(comment.taskId));
-  const edit = useMutation({ ...actions.editComment, onSuccess: () => setDraft(null), onSettled: refresh });
-  const remove = useMutation({ ...actions.deleteComment, onSettled: refresh });
+  const edit = useMutation({
+    ...actions.editComment,
+    onSuccess: () => setDraft(null),
+    onError: (error) => {
+      const current = conflictOf(error);
+      if (current !== null) setDraft((open) => (open === null ? null : { ...open, version: current.version }));
+    },
+    onSettled: refresh,
+  });
+  const remove = useMutation({
+    ...actions.deleteComment,
+    onError: (error) => {
+      const current = conflictOf(error);
+      if (current !== null) setDeleting((open) => (open === null ? null : current.version));
+    },
+    onSettled: refresh,
+  });
   const name = nameOf(comment.authorActorId);
-  const error = edit.error ?? remove.error;
+  const failed = edit.error ?? remove.error;
+  const conflict = conflictOf(failed);
+  const closeEditor = () => {
+    setDraft(null);
+    edit.reset();
+  };
+  const closeDelete = () => {
+    setDeleting(null);
+    remove.reset();
+  };
   return (
     <li data-kind="comment" aria-label={name}>
       <Avatar hue={hueForActor(comment.authorActorId)} aria-hidden>{initialOf(name)}</Avatar>
@@ -87,10 +120,10 @@ const CommentItem = ({ comment, names, canManage }: { comment: CommentWire; name
           <strong>{name}</strong>
           <time dateTime={comment.createdAt}>{when(comment.createdAt)}</time>
           {comment.editedAt === null ? null : <span>· {t('commentEdited')}</span>}
-          {canManage && draft === null && !confirming ? (
+          {canManage && draft === null && deleting === null ? (
             <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 2 }}>
-              <Ghost onClick={() => setDraft(comment.body)}>{t('editCommentAction')}</Ghost>
-              <Ghost onClick={() => setConfirming(true)}>{t('deleteCommentAction')}</Ghost>
+              <Ghost onClick={() => setDraft({ body: comment.body, version: comment.version })}>{t('editCommentAction')}</Ghost>
+              <Ghost onClick={() => setDeleting(comment.version)}>{t('deleteCommentAction')}</Ghost>
             </span>
           ) : null}
         </Meta>
@@ -100,38 +133,43 @@ const CommentItem = ({ comment, names, canManage }: { comment: CommentWire; name
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              if (draft.trim() !== '') edit.mutate({ id: comment.id, version: comment.version, input: { body: draft } });
+              if (draft.body.trim() !== '') edit.mutate({ id: comment.id, version: draft.version, input: { body: draft.body } });
             }}
           >
             <ComposerField
               aria-label={t('editCommentAction')}
-              value={draft}
+              value={draft.body}
               ref={focusAtEnd}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => setDraft({ ...draft, body: event.target.value })}
               onKeyDown={(event) => {
                 if (event.key === 'Escape') {
                   event.stopPropagation();
-                  setDraft(null);
+                  closeEditor();
                 }
               }}
               style={{ width: '100%' }}
             />
             <span style={{ display: 'inline-flex', gap: 6, marginTop: 6 }}>
               <Button type="submit" size="small" variant="contained" disabled={edit.isPending}>{t('saveAction')}</Button>
-              <Button size="small" variant="text" onClick={() => setDraft(null)}>{t('cancel')}</Button>
+              <Button size="small" variant="text" onClick={closeEditor}>{t('cancel')}</Button>
             </span>
           </form>
         )}
-        {confirming ? (
+        {deleting === null ? null : (
           <Meta role="group" aria-label={t('deleteCommentQuestion')} sx={{ mt: '4px' }}>
             <span>{t('deleteCommentQuestion')}</span>
-            <Button size="small" color="error" variant="outlined" disabled={remove.isPending} onClick={() => remove.mutate({ id: comment.id, version: comment.version })}>
+            <Button size="small" color="error" variant="outlined" disabled={remove.isPending} onClick={() => remove.mutate({ id: comment.id, version: deleting })}>
               {t('deleteCommentAction')}
             </Button>
-            <Button size="small" variant="text" onClick={() => setConfirming(false)}>{t('cancel')}</Button>
+            <Button size="small" variant="text" onClick={closeDelete}>{t('cancel')}</Button>
           </Meta>
-        ) : null}
-        {error === null ? null : <Alert severity="error" sx={{ mt: '6px' }}>{t(errorMessage(error))}</Alert>}
+        )}
+        {conflict !== null ? (
+          <Alert severity="warning" sx={{ mt: '6px' }}>
+            {t(remove.error === null ? 'commentChangedBeforeEdit' : 'commentChangedBeforeDelete')}
+            <CommentBody><Markdown source={conflict.body} /></CommentBody>
+          </Alert>
+        ) : failed === null ? null : <Alert severity="error" sx={{ mt: '6px' }}>{t(errorMessage(failed))}</Alert>}
       </div>
     </li>
   );
