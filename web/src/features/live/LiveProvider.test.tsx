@@ -46,8 +46,13 @@ describe('LiveProvider', () => {
   it('streams changes into invalidations, flashes everything this tab did not write, pulses agents and closes on unmount', async () => {
     vi.stubGlobal('EventSource', ControlledSource);
     let meReads = 0;
-    server.use(http.get('*/api/v1/me', () => {
+    let releaseMe: () => void = () => undefined;
+    const meHeld = new Promise<void>((resolve) => {
+      releaseMe = resolve;
+    });
+    server.use(http.get('*/api/v1/me', async () => {
       meReads += 1;
+      await meHeld;
       return HttpResponse.json({ ok: true, data: {
         user: { id: 'u1' }, email: 'me@taskoid.test', name: 'Me', emailVerified: true,
         actor: { id: ME, kind: 'human', displayName: 'Mira Owner' },
@@ -72,6 +77,8 @@ describe('LiveProvider', () => {
     expect(meReads).toBe(0);
 
     source.emit('ready', { seq: '5' });
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: [] }));
+    releaseMe();
     await waitFor(() => expect(view.queryClient.getQueryState(actions.currentMe.queryKey)?.status).toBe('success'));
     expect(meReads).toBe(1);
 

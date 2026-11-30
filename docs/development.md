@@ -244,7 +244,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
-  **<!--count:test-files-->227<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->229<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
@@ -257,7 +257,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   `check` green AND `smoke` green.**
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->234<!--/count--> integration tests against a real
+<!--count:integration-tests-->235<!--/count--> integration tests against a real
 Postgres and <!--count:e2e-tests-->47<!--/count--> Playwright tests across
 <!--count:e2e-specs-->17<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and
@@ -289,7 +289,7 @@ pnpm run test:integration   # repositories, against a real Postgres
 pnpm run e2e                # real Chromium over the real stack
 ```
 
-<!--count:config-regression-->103<!--/count--> config-regression probes guard the
+<!--count:config-regression-->107<!--/count--> config-regression probes guard the
 boundary (the license boundary between `packages/` and `server/` included), license allow-list, island-core and migration rules — most feed a violating fixture and
 assert the gate still goes red
 ([ADR-0004](foundation/decisions/0004-no-exceptions-enforcement.md)).
