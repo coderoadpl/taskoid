@@ -179,17 +179,6 @@ beforeAll(async () => {
     }
   }
 
-  await Promise.all(stdinProbeFiles.map(async (rel) => {
-    const run = await runProbe(eslintBin, ['--format', 'json', '--stdin', '--stdin-filename', join(demoRoot, rel)], {
-      cwd: demoRoot,
-      encoding: 'utf8',
-      timeout: remaining(), maxBuffer: 32 * 1024 * 1024,
-      input: `${readFileSync(join(demoRoot, rel), 'utf8')}\n${STDIN_PROBE}`,
-    });
-    const results: EslintResult[] = JSON.parse(run.stdout);
-    stdinMessages.set(rel, results[0]?.messages ?? []);
-  }));
-
   const depBin = join(demoRoot, 'node_modules', '.bin', 'depcruise');
   const depRun = await runProbe(depBin, ['--output-type', 'json', dcDir, featureCoreDir, layoutDir], {
     cwd: demoRoot,
@@ -262,6 +251,21 @@ describe('ESLint gate still rejects violations', () => {
 });
 
 describe('the one sanctioned EventSource stays the only one (ADR-0002)', () => {
+  beforeAll(async () => {
+    const deadline = performance.now() + GATES_HOOK_BUDGET_MS - 2_000;
+    const eslintBin = join(demoRoot, 'node_modules', '.bin', 'eslint');
+    await Promise.all(stdinProbeFiles.map(async (rel) => {
+      const run = await runProbe(eslintBin, ['--format', 'json', '--stdin', '--stdin-filename', join(demoRoot, rel)], {
+        cwd: demoRoot,
+        encoding: 'utf8',
+        timeout: Math.floor(deadline - performance.now()), maxBuffer: 32 * 1024 * 1024,
+        input: `${readFileSync(join(demoRoot, rel), 'utf8')}\n${STDIN_PROBE}`,
+      });
+      const results: EslintResult[] = JSON.parse(run.stdout);
+      stdinMessages.set(rel, results[0]?.messages ?? []);
+    }));
+  }, GATES_HOOK_BUDGET_MS);
+
   it('bans EventSource in web/src', () => {
     expect(findMessage('webEventSource', 'no-restricted-globals')).toBeDefined();
   });
