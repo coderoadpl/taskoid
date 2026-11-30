@@ -4,7 +4,7 @@ import { Box, Button, Divider, Fab, Link, MenuItem, Stack, ThemeProvider, Typogr
 import { styled, type Theme } from '@mui/material/styles';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createLink, Link as RouterLink, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
-import { Calendar, CalendarDays, Columns3, Inbox, ListTodo, NotebookPen, Plus, Settings, SquareKanban, Users } from 'lucide-react';
+import { ArrowRight, Calendar, CalendarDays, Columns3, Inbox, ListTodo, NotebookPen, Plus, Settings, SquareKanban, Users } from 'lucide-react';
 
 import { ApiError } from '@taskoid/client';
 import { z } from 'zod';
@@ -30,6 +30,8 @@ import { tk } from './theme/taskoid-theme.js';
 import { EmailVerificationBanner, type Account } from './features/auth/EmailVerificationBanner.js';
 import { CreateTenantForm } from './features/settings/CreateTenantForm.js';
 import { EpicRestoreSync } from './features/epics/EpicRestoreSync.js';
+import { LiveCount } from './features/live/LiveCount.js';
+import { LiveProvider } from './features/live/LiveProvider.js';
 import { InspectorHost } from './features/inspector/InspectorHost.js';
 import { endInspectorSession } from './features/inspector/index.web.js';
 import { ShortcutActions, ShortcutMenuItems } from './features/shortcuts/ShortcutActions.js';
@@ -163,7 +165,7 @@ const WorkspaceProjects = ({ collapsed, toggle }: ReturnType<typeof useCollapsed
         return (
           <SidebarLink to="/app/tasks" search={{ project: project.id }} activeOptions={{ exact: true }}
             icon={dot} label={project.name} title={project.name}
-            count={open === undefined ? undefined : <span aria-label={f.openTaskCount(open)}>{number.format(open)}</span>} />
+            count={<LiveCount id={project.id}>{open === undefined ? null : <span aria-label={f.openTaskCount(open)}>{number.format(open)}</span>}</LiveCount>} />
         );
       }}
     />
@@ -318,11 +320,13 @@ const Shell = ({ tenant = null, account = null, session = 'none', state }: Shell
 
   return (
     <ThemeProvider theme={accentTheme}>
-      <ShortcutLayer>
-        <QuickAddHost projectId={project} location={href}>
-          <InspectorHost isOwner={tenant?.staffRole === 'owner'} canReadAudit={tenant?.staffRole === 'owner' || tenant?.staffRole === 'admin'} session={session}>{shell}</InspectorHost>
-        </QuickAddHost>
-      </ShortcutLayer>
+      <LiveProvider enabled={tenant != null}>
+        <ShortcutLayer>
+          <QuickAddHost projectId={project} location={href}>
+            <InspectorHost isOwner={tenant?.staffRole === 'owner'} canReadAudit={tenant?.staffRole === 'owner' || tenant?.staffRole === 'admin'} session={session}>{shell}</InspectorHost>
+          </QuickAddHost>
+        </ShortcutLayer>
+      </LiveProvider>
     </ThemeProvider>
   );
 };
@@ -376,8 +380,8 @@ const Onboarding = ({ account }: { account: Account | null }) => {
                 {membership.tenant.name} — {f.cliWorkspace(membership.tenant.slug)}
               </Typography>
             ) : (
-              <Link key={membership.tenant.id} href={url} variant="body2">
-                {membership.tenant.name} →
+              <Link key={membership.tenant.id} href={url} variant="body2" sx={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                {membership.tenant.name}<ArrowRight size={14} aria-hidden />
               </Link>
             );
           })}

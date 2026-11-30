@@ -6,6 +6,8 @@ import { Flag } from 'lucide-react';
 import { useI18n } from '../../i18n/locale.js';
 import { tk } from '../../theme/taskoid-theme.js';
 import { hueOf, toPriority } from '../../theme/taskoid-tokens.js';
+import { AgentMark, LiveFlash } from './LivePresence.js';
+import { useLivePresence } from './live-presence-context.js';
 import { useShortcutRow } from './shortcut-context.js';
 import { TaskCheckbox, type TaskState } from './TaskCheckbox.js';
 import { SrOnly } from './TaskMeta.js';
@@ -246,7 +248,8 @@ const Footer = styled('div')(({ theme }) => ({
   ...theme.typography.caption,
   color: tk(theme).text.tertiary,
   fontVariantNumeric: 'tabular-nums',
-  '& > .taskoid-card-actions': { display: 'inline-flex', gap: 2, marginLeft: 'auto', opacity: 0, transition: `opacity ${theme.transitions.duration.shortest}ms` },
+  '& > .taskoid-card-spacer': { flex: 1 },
+  '& > .taskoid-card-actions': { display: 'inline-flex', gap: 2, opacity: 0, transition: `opacity ${theme.transitions.duration.shortest}ms` },
   'li:hover & > .taskoid-card-actions, li:focus-within & > .taskoid-card-actions': { opacity: 1 },
   [theme.breakpoints.down('md')]: { '& > .taskoid-card-actions': { opacity: 1 } },
 }));
@@ -282,12 +285,14 @@ interface BoardCardProps extends Omit<ComponentPropsWithRef<'li'>, 'title' | 'on
   draggable?: boolean;
   selected?: boolean;
   shortcutId?: string | undefined;
+  liveId?: string | undefined;
   onToggle?: (completed: boolean) => void;
 }
 
-export const BoardCard = ({ title, priority = 4, state = 'open', blocked = false, meta, taskRef, footer, actions, dragging = false, draggable = false, selected = false, shortcutId, onToggle, ...root }: BoardCardProps) => {
+export const BoardCard = ({ title, priority = 4, state = 'open', blocked = false, meta, taskRef, footer, actions, dragging = false, draggable = false, selected = false, shortcutId, liveId = shortcutId, onToggle, ...root }: BoardCardProps) => {
   const { t } = useI18n();
   const { cursor, marked } = useShortcutRow(shortcutId);
+  const live = useLivePresence(liveId);
   return (
     <CardRoot
       {...root}
@@ -299,6 +304,7 @@ export const BoardCard = ({ title, priority = 4, state = 'open', blocked = false
       data-cursor={cursor ? '' : undefined}
       data-marked={marked ? '' : undefined}
     >
+      <LiveFlash touchedAt={live.touchedAt} />
       <Top>
         <TaskCheckbox
           title={title}
@@ -312,6 +318,8 @@ export const BoardCard = ({ title, priority = 4, state = 'open', blocked = false
       <Footer>
         {taskRef === undefined ? null : <span>{taskRef}</span>}
         {footer}
+        <span className="taskoid-card-spacer" />
+        <AgentMark active={live.agent} />
         {actions === undefined || actions === null ? null : <span className="taskoid-card-actions">{actions}</span>}
       </Footer>
     </CardRoot>

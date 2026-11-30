@@ -9,6 +9,8 @@ import { shortcutById, type ShortcutId } from '@taskoid/domain';
 import { actions } from '../../api.js';
 import { InlineAdd } from '../../components/ui/InlineAdd.js';
 import { Kbd } from '../../components/ui/Kbd.js';
+import { useLivePresence } from '../../components/ui/live-presence-context.js';
+import { AgentMark, LiveFlash } from '../../components/ui/LivePresence.js';
 import { Markdown } from '../../components/ui/Markdown.js';
 import { useShortcutLayer } from '../../components/ui/shortcut-context.js';
 import { TaskCheckbox, type TaskState } from '../../components/ui/TaskCheckbox.js';
@@ -206,8 +208,10 @@ const Failures = ({ failures, onReapply, onDismiss }: { failures: readonly TaskW
 const SubtaskRow = ({ child, onOpen }: { child: TaskListItem; onOpen: (ref: string) => void }) => {
   const writes = useTaskWrites(child, actions.boardTasks(child.projectId));
   const shown = writes.shown;
+  const live = useLivePresence(child.id);
   return (
     <SubRow data-done={shown.statusCategory === 'completed' ? '' : undefined}>
+      <LiveFlash touchedAt={live.touchedAt} />
       <TaskCheckbox
         title={shown.title}
         priority={toPriority(shown.priority)}
@@ -215,6 +219,7 @@ const SubtaskRow = ({ child, onOpen }: { child: TaskListItem; onOpen: (ref: stri
         {...(shown.statusCategory === 'cancelled' ? {} : { onChange: writes.setCompleted })}
       />
       <Ghost onClick={() => onOpen(child.ref)} sx={{ flex: 1, justifyContent: 'flex-start' }}>{shown.title}</Ghost>
+      <AgentMark active={live.agent} />
       {writes.failures.length === 0 ? null : (
         <div style={{ flexBasis: '100%' }}>
           <Failures failures={writes.failures} onReapply={writes.reapply} onDismiss={writes.dismissFailure} />

@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 
 import { cleanup, configure } from '@testing-library/react';
-import { afterAll, afterEach } from 'vitest';
+import { afterAll, afterEach, vi } from 'vitest';
 
 import { server } from './server.js';
 
@@ -31,9 +31,11 @@ server.listen({ onUnhandledRequest: 'error' });
 const dropSignal = (init?: RequestInit): RequestInit | undefined =>
   init === undefined ? init : { ...init, signal: null };
 
+/* eslint-disable no-restricted-globals -- the harness wraps MSW's fetch itself; app code never reaches it. */
 const patchedFetch = globalThis.fetch;
 globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) =>
   patchedFetch(input, dropSignal(init));
+/* eslint-enable no-restricted-globals */
 const OriginalRequest = globalThis.Request;
 globalThis.Request = class extends OriginalRequest {
   constructor(input: RequestInfo | URL, init?: RequestInit) {
@@ -43,6 +45,17 @@ globalThis.Request = class extends OriginalRequest {
 
 // jsdom does not lay out, so it ships no `scrollIntoView`; the palette and the row cursor call it on every move.
 Element.prototype.scrollIntoView = () => undefined;
+
+// jsdom ships no EventSource; a stream that never connects keeps the live island quiet in every page test.
+class PendingEventSource {
+  readyState = 0;
+  onerror = null;
+  addEventListener() {}
+  close() {
+    this.readyState = 2;
+  }
+}
+vi.stubGlobal('EventSource', PendingEventSource);
 
 afterEach(() => {
   cleanup();

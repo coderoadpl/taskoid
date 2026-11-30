@@ -75,6 +75,7 @@ const EXPECTED: Record<Capability, Record<Principal, boolean>> = {
   'workspace:update': { owner: true, admin: false, member: false, visitor: false },
   'todo:read': { owner: true, admin: true, member: true, visitor: false },
   'audit:read': { owner: true, admin: true, member: false, visitor: false },
+  'change:read': { owner: true, admin: true, member: true, visitor: false },
   'label:read': { owner: true, admin: true, member: true, visitor: false },
   'label:write': { owner: true, admin: true, member: true, visitor: false },
   'epic:read': { owner: true, admin: true, member: true, visitor: false },

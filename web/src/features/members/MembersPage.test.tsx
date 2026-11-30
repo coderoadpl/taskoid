@@ -15,7 +15,7 @@ it('rejects an invalid member email with a Polish message', async () => {
   const email = screen.getByLabelText('Adres e-mail członka');
   expect(email.closest('form')).toHaveAttribute('novalidate');
   await userEvent.type(email, 'niepoprawny');
-  await userEvent.click(screen.getByRole('button', { name: 'Dodaj ↵' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Dodaj' }));
 
   expect(email).toHaveAccessibleDescription('Wpisz poprawny adres e-mail');
 });

@@ -7,7 +7,7 @@ export const UNDO_WINDOW_MS = 10_000;
 
 export type MoveResult =
   | { readonly ok: true; readonly version: number; readonly wipExceeded: boolean }
-  | { readonly ok: false; readonly error: unknown };
+  | { readonly ok: false; readonly error: unknown; readonly retryable?: boolean };
 
 export interface TaskBoardGateway {
   moveTask(input: { readonly taskId: string; readonly statusId: string; readonly position: Position; readonly version: number }): Promise<MoveResult>;
@@ -132,7 +132,8 @@ export const createTaskBoardStore = (deps: TaskBoardDeps): TaskBoardStore => {
       },
 
       _undoSettled: (ctx, event: Settled) => {
-        const restored = { ...ctx, restoringOpId: ctx.restoringOpId === event.opId ? null : ctx.restoringOpId, undo: ctx.undo?.taskId === event.taskId ? null : ctx.undo };
+        const offerSpent = ctx.undo?.taskId === event.taskId && (event.result.ok || event.result.retryable !== true);
+        const restored = { ...ctx, restoringOpId: ctx.restoringOpId === event.opId ? null : ctx.restoringOpId, undo: offerSpent ? null : ctx.undo };
         if (!event.result.ok) return refused(restored, event.opId, event.result.error, event.at);
         return { ...restored, ops: withOpCommitted(ctx.ops, event.opId, event.result.version), committedRev: ctx.committedRev + 1 };
       },

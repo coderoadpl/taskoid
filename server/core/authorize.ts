@@ -44,6 +44,7 @@ const RESOURCE_SCOPES: Partial<Record<Capability, string>> = {
   'task:read': 'tasks:read', 'task:update': 'tasks:update',
   'comment:read': 'comments:read', 'comment:create': 'comments:create',
   'comment:update': 'comments:update', 'comment:delete': 'comments:delete',
+  'change:read': 'changes:read',
 };
 const mayWithToken = (ctx: Ctx, capability: Capability) => {
   const scope = RESOURCE_SCOPES[capability];
@@ -53,6 +54,9 @@ const mayWithToken = (ctx: Ctx, capability: Capability) => {
 
 export const mayOnProject = (ctx: Ctx, capability: Capability, projectId: string): boolean =>
   mayWithToken(ctx, capability) && allowsProject(ctx.identity.projectAccess, projectId);
+
+export const mayOnUnresolvedProject = (ctx: Ctx, capability: Capability): boolean =>
+  mayWithToken(ctx, capability) && ctx.identity.projectAccess?.mode !== 'listed';
 
 export const commentReadProjectIds = (ctx: Ctx): readonly string[] | undefined => {
   if (!mayWithToken(ctx, 'task:read') || !mayWithToken(ctx, 'comment:read')) return [];

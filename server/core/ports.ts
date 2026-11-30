@@ -16,6 +16,27 @@ export interface AuditRepository {
   caused(tenantId: string, causeEventId: string, entityIds: readonly string[]): Promise<AuditEvent[]>;
 }
 
+export interface ChangeRecord {
+  seq: string;
+  entityType: string;
+  entityId: string;
+  action: string;
+  at: string;
+  actorId: string | null;
+  actorKind: 'human' | 'agent' | null;
+  requestId: string;
+  /** The projects the change touched as of its sequence, a move's destination first; empty when none resolves. */
+  projectIds: readonly string[];
+  /** `all` when the entity links several projects and is readable only through every one of them. */
+  projectMatch: 'any' | 'all';
+  taskIds: readonly string[];
+}
+
+export interface ChangeFeed {
+  head(tenantId: string): Promise<string>;
+  list(tenantId: string, after: string, limit: number): Promise<ChangeRecord[]>;
+}
+
 export interface TrashItem {
   entityType: 'task' | 'project' | 'label' | 'epic' | 'comment';
   id: string;

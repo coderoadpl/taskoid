@@ -230,6 +230,22 @@ describe('task board core', () => {
     expect(calls).toHaveLength(2);
   });
 
+  it('keeps the undo offer after a transport failure so the user can retry within the window', async () => {
+    const { gateway, calls } = deferred();
+    const core = createTaskBoardCore({ gateway, generateId: () => crypto.randomUUID(), now: () => NOW });
+    core.send(moved());
+    calls[0]?.resolve({ ok: true, version: 2, wipExceeded: false });
+    await flush();
+    core.send({ type: 'undoRequested', at: NOW + 1 });
+    calls[1]?.resolve({ ok: false, error: 'internal', retryable: true });
+    await flush();
+    expect(core.boardSelectors.snapshot()).toMatchObject({ restoringOpId: null, failure: { error: 'internal' }, failureRev: 1, undo: { taskId: 'a', version: 2 } });
+    core.send({ type: 'failureClosed', at: NOW + 2 });
+    expect(core.boardSelectors.undoOffer(NOW + 2)?.canUndo).toBe(true);
+    core.send({ type: 'undoRequested', at: NOW + 2 });
+    expect(calls[2]?.input).toEqual({ taskId: 'a', statusId: 'todo', position: { after: 'b' }, version: 2 });
+  });
+
   it('keeps the undo offer of a newer move when an older undo settles', async () => {
     const { gateway, calls } = deferred();
     const core = createTaskBoardCore({ gateway, generateId: () => crypto.randomUUID(), now: () => NOW });

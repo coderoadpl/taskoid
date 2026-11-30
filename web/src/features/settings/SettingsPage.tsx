@@ -1,4 +1,5 @@
 import { useI18n } from '../../i18n/locale.js';
+import { ArrowRight } from 'lucide-react';
 import { Alert, Box, Chip, Divider, Link, Paper, Stack, Typography } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
 import { Link as RouterLink } from '@tanstack/react-router';
@@ -19,6 +20,8 @@ import { tenantUrl } from '../../lib/tenant.js';
  * tenant-management surface (switch to another tenant, or create a new one) and
  * the appearance switcher.
  */
+const ARROW_LINK = { display: 'inline-flex', alignItems: 'center', gap: '4px' } as const;
+
 export const SettingsPage = () => {
   const { t } = useI18n();
   const me = useQuery(actions.me);
@@ -47,11 +50,11 @@ export const SettingsPage = () => {
         )}
         {isStaff ? (
           <Stack direction="row" useFlexGap sx={{ columnGap: '1.2rem', mt: '1rem' }}>
-            <Link component={RouterLink} to="/app/settings/staff" variant="body2">
-              {t('staffLink')}
+            <Link component={RouterLink} to="/app/settings/staff" variant="body2" sx={ARROW_LINK}>
+              {t('staffLink')}<ArrowRight size={14} aria-hidden />
             </Link>
-            <Link component={RouterLink} to="/app/settings/domains" variant="body2">
-              {t('domainsLink')}
+            <Link component={RouterLink} to="/app/settings/domains" variant="body2" sx={ARROW_LINK}>
+              {t('domainsLink')}<ArrowRight size={14} aria-hidden />
             </Link>
           </Stack>
         ) : null}
@@ -74,8 +77,8 @@ export const SettingsPage = () => {
                 {label}
               </Typography>
             ) : (
-              <Link key={m.tenant.id} href={url} variant="body2">
-                {label} →
+              <Link key={m.tenant.id} href={url} variant="body2" sx={ARROW_LINK}>
+                {label}<ArrowRight size={14} aria-hidden />
               </Link>
             );
           })}

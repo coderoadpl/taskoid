@@ -85,6 +85,17 @@ const HTTP_GLOBALS = ['fetch', 'XMLHttpRequest', 'EventSource', 'WebSocket'].map
   message: NO_HTTP,
 }));
 
+const STREAM_MESSAGE =
+  'Only packages/client/src/live.ts opens an EventSource (ADR-0002); WebSockets stay banned.';
+const STREAM_GLOBALS = ['EventSource', 'WebSocket'].map((name) => ({
+  name,
+  message: STREAM_MESSAGE,
+}));
+
+const restrictGlobals = (...globals) => ['error', { globals, checkGlobalObject: true }];
+// checkGlobalObject follows only global objects declared as variables; globalThis is built in, the browser ones are not.
+const BROWSER_GLOBAL_OBJECTS = { window: 'readonly', self: 'readonly' };
+
 const STORAGE_MESSAGE =
   'localStorage/sessionStorage are banned outside the designated persistence helper (lib/browser-storage.ts).';
 const STORAGE_GLOBALS = ['localStorage', 'sessionStorage'].map((name) => ({
@@ -562,6 +573,22 @@ export default tseslint.config(
     },
   },
   {
+    files: ['packages/**/*.{ts,tsx,js,mjs,cjs}', 'web/**/*.{ts,tsx}'],
+    languageOptions: { globals: BROWSER_GLOBAL_OBJECTS },
+  },
+  {
+    files: ['packages/**/*.{ts,tsx,js,mjs,cjs}'],
+    rules: {
+      'no-restricted-globals': restrictGlobals(...STREAM_GLOBALS),
+    },
+  },
+  {
+    files: ['packages/client/src/live.ts'],
+    rules: {
+      'no-restricted-globals': restrictGlobals(...STREAM_GLOBALS.filter((global) => global.name !== 'EventSource')),
+    },
+  },
+  {
     files: ['server/adapters/auth/**/*.{ts,tsx}', 'packages/auth-client/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-syntax': ['error', AS_BAN],
@@ -601,7 +628,7 @@ export default tseslint.config(
       'react-hooks/rules-of-hooks': 'error',
       'react/no-unstable-nested-components': 'error',
       'no-console': ['error', { allow: ['warn', 'error'] }],
-      'no-restricted-globals': ['error', ...HTTP_GLOBALS, ...STORAGE_GLOBALS],
+      'no-restricted-globals': restrictGlobals(...HTTP_GLOBALS, ...STORAGE_GLOBALS),
       'no-restricted-imports': [
         'error',
         {
@@ -673,7 +700,7 @@ export default tseslint.config(
   {
     files: ['web/src/lib/browser-storage.ts'],
     rules: {
-      'no-restricted-globals': ['error', ...HTTP_GLOBALS],
+      'no-restricted-globals': restrictGlobals(...HTTP_GLOBALS),
     },
   },
   {

@@ -7,6 +7,7 @@ import { editCommentSchema, newCommentSchema, workspaceUpdateSchema } from '@tas
 import { workspaceWireSchema, workspaceWriteOutputSchema, currentMeSchema } from './workspace.js';
 
 import { auditPageSchema, auditQuerySchema, dryRunSchema, writeQuerySchema } from './write.js';
+import { changesPageSchema, changesQuerySchema, eventsStreamQuerySchema, liveEventSchema } from './changes.js';
 import { taskWireSchema, taskListItemSchema, taskCreateInputSchema, taskUpdateInputSchema, taskIntentInputSchema, tasksFilterSchema } from './task.js';
 import { labelWireSchema, labelWriteOutputSchema } from './label.js';
 import { commentsPageSchema, commentWriteOutputSchema } from './comment.js';
@@ -451,6 +452,13 @@ export const API_ROUTES = {
       errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'],
     },
   },
+  changes: {
+    method: 'GET', path: '/api/v1/changes',
+    contract: {
+      output: changesPageSchema, query: changesQuerySchema, response: 'envelope',
+      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'cursor_expired', 'payload_too_large', 'internal', 'idempotency_in_progress'],
+    },
+  },
   tasksCreate: {
     method: 'POST', path: '/api/v1/tasks',
     contract: {
@@ -473,6 +481,16 @@ export const API_ROUTES = {
   domainsAdd: { method: 'POST', path: '/api/domains' },
   domainsCheck: { method: 'POST', path: '/api/domains/check' },
   domainsRemove: { method: 'POST', path: '/api/domains/remove' },
+} as const;
+
+export const STREAM_API_ROUTES = {
+  eventsStream: {
+    method: 'GET', path: '/api/v1/events/stream',
+    contract: {
+      output: liveEventSchema, query: eventsStreamQuerySchema, response: 'event-stream',
+      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'rate_limited', 'unavailable', 'internal'],
+    },
+  },
 } as const;
 
 export type HttpMethod = (typeof API_ROUTES)[keyof typeof API_ROUTES]['method'];
@@ -503,6 +521,8 @@ export const API_PATHS = {
   workspace: API_ROUTES.workspace.path,
   openapi: API_ROUTES.openapi.path,
   audit: API_ROUTES.audit.path,
+  changes: API_ROUTES.changes.path,
+  eventsStream: STREAM_API_ROUTES.eventsStream.path,
   health: API_ROUTES.health.path,
   healthLive: API_ROUTES.healthLive.path,
   healthReady: API_ROUTES.healthReady.path,

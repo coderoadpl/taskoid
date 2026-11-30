@@ -47,6 +47,16 @@ describe('createApiClient', () => {
     expect(await client.listAudit({ cursor: 'seq_z', limit: 2 })).toEqual({ ok: true, value: { items: [], nextCursor: null } });
     expect(await client.listAudit()).toMatchObject({ ok: true });
   });
+  it('reads the change feed with since and limit and validates the page', async () => {
+    const urls: string[] = [];
+    const client = createApiClient({ baseUrl: '', fetchImpl: async (url) => {
+      urls.push(String(url));
+      return jsonResponse({ ok: true, data: { items: [], nextSeq: urls.length === 1 ? '9' : 'nine', hasMore: false } });
+    } });
+    expect(await client.listChanges({ since: '4', limit: 50 })).toEqual({ ok: true, value: { items: [], nextSeq: '9', hasMore: false } });
+    expect(await client.listChanges()).toMatchObject({ ok: false, error: { code: 'internal' } });
+    expect(urls).toEqual(['/api/v1/changes?since=4&limit=50', '/api/v1/changes']);
+  });
   it('reads the raw OpenAPI document with a read tag and forwards cancellation', async () => {
     const document = buildOpenApiDocument('1.2.3');
     const signal = new AbortController().signal;

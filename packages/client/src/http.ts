@@ -53,6 +53,7 @@ import {
   type MemberRemoveInput,
   type MemberUpdateInput,
   type PageQuery,
+  type ChangesQuery,
   type ReadMethod,
   type StaffGrantInput,
   type StaffRevokeInput,
@@ -231,6 +232,8 @@ export const createApiClient = (options: ApiClientOptions) => ({
     request(options, API_ROUTES.todos.method, API_ROUTES.todos.path, todoListOutputSchema, undefined, signal),
   addTodo: (input: NewTodo, signal?: AbortSignal) =>
     request(options, API_ROUTES.todosCreate.method, API_ROUTES.todosCreate.path, todoCreateOutputSchema, input, signal),
+  listChanges: (query: ChangesQuery = {}, signal?: AbortSignal) =>
+    request(options, API_ROUTES.changes.method, API_ROUTES.changes.path + catalogQueryString(query), API_ROUTES.changes.contract.output, undefined, signal),
   listAudit: (query: PageQuery = {}, signal?: AbortSignal) =>
     request(options, API_ROUTES.audit.method, API_ROUTES.audit.path + pageQueryString(query), auditPageSchema, undefined, signal),
   updateTask: (id: string, input: TaskUpdateInput, ifMatch?: string, signal?: AbortSignal, dryRun = false) => request({ ...options, headers: () => ({ ...options.headers?.(), ...(ifMatch === undefined ? {} : { 'If-Match': ifMatch }) }) }, API_ROUTES.taskUpdate.method, API_ROUTES.taskUpdate.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.taskUpdate.contract.output, input, signal),

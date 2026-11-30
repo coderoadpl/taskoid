@@ -293,6 +293,7 @@ const LinkedTasks = ({ epic, renderAdd }: { epic: EpicItem; renderAdd: RenderAdd
                   priority={task.priority}
                   state={stateOf(task)}
                   taskRef={task.ref}
+                  liveId={task.id}
                   meta={project === undefined ? null : <TaskMeta><ProjectTag name={project.name} color={project.color} /></TaskMeta>}
                   {...(task.statusCategory === 'cancelled' ? {} : {
                     onToggle: (completed: boolean) => (completed ? writes.complete : writes.reopen).mutate({ taskId: task.id }),

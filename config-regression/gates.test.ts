@@ -24,12 +24,15 @@ const webDir = join('web', 'src', token);
 const dcDir = join('packages', 'domain', 'src', `${token}_dc`);
 const featureCoreDir = join('web', 'src', 'features', `${token}_core`, 'core');
 const layoutDir = join('web', 'src', 'components', 'layout', `${token}_layout`);
+const clientDir = join('packages', 'client', 'src', token);
+const liveModule = join('packages', 'client', 'src', 'live.ts');
 
 const SWEEP_BASES = [
   join(demoRoot, 'packages', 'domain', 'src'),
   join(demoRoot, 'web', 'src'),
   join(demoRoot, 'web', 'src', 'features'),
   join(demoRoot, 'web', 'src', 'components', 'layout'),
+  join(demoRoot, 'packages', 'client', 'src'),
 ];
 
 const sweep = () => {
@@ -88,6 +91,26 @@ const fixtures = {
     rel: join(webDir, 'console-probe.ts'),
     content: "console.log('x');\n",
   },
+  webEventSource: {
+    rel: join(webDir, 'event-source-probe.ts'),
+    content: "export const probe = () => new EventSource('x');\n",
+  },
+  clientEventSource: {
+    rel: join(clientDir, 'event-source-probe.ts'),
+    content: "export const probe = () => new EventSource('x');\n",
+  },
+  clientWebSocket: {
+    rel: join(clientDir, 'web-socket-probe.ts'),
+    content: "export const probe = () => new WebSocket('x');\n",
+  },
+  webQualifiedStreams: {
+    rel: join(webDir, 'qualified-stream-probe.ts'),
+    content: "export const probe = () => [new globalThis.EventSource('x'), new window.WebSocket('x')];\n",
+  },
+  clientQualifiedStreams: {
+    rel: join(clientDir, 'qualified-stream-probe.ts'),
+    content: "export const probe = () => [new globalThis.EventSource('x'), new self.WebSocket('x')];\n",
+  },
 } satisfies Record<string, { rel: string; content: string }>;
 
 const dcFixtures = [
@@ -114,6 +137,9 @@ interface EslintResult {
 }
 
 const messagesByFixture = new Map<string, EslintMessage[]>();
+const STDIN_PROBE = "export const probe = () => [new globalThis.EventSource('x'), new globalThis.WebSocket('x')];\n";
+const stdinProbeFiles = [liveModule, join('web', 'src', 'api.ts')];
+const stdinMessages = new Map<string, EslintMessage[]>();
 const depcruiseRules = new Set<string>();
 
 const write = (rel: string, content: string) => {
@@ -138,13 +164,14 @@ beforeAll(async () => {
   for (const fixture of dcFixtures) write(fixture.rel, fixture.content);
 
   const eslintBin = join(demoRoot, 'node_modules', '.bin', 'eslint');
-  const eslintRun = await runProbe(eslintBin, ['--format', 'json', ...eslintTargets], {
+  const eslintRun = await runProbe(eslintBin, ['--format', 'json', ...eslintTargets, join(demoRoot, liveModule)], {
     cwd: demoRoot,
     encoding: 'utf8',
     timeout: remaining(), maxBuffer: 32 * 1024 * 1024,
   });
   const eslintResults: EslintResult[] = JSON.parse(eslintRun.stdout);
   for (const result of eslintResults) {
+    if (result.filePath === join(demoRoot, liveModule)) messagesByFixture.set(liveModule, result.messages);
     for (const fixture of allFixtures) {
       if (result.filePath === join(demoRoot, fixture.rel)) {
         messagesByFixture.set(fixture.rel, result.messages);
@@ -174,6 +201,7 @@ afterAll(() => {
     force: true,
   });
   rmSync(join(demoRoot, layoutDir), { recursive: true, force: true });
+  rmSync(join(demoRoot, clientDir), { recursive: true, force: true });
   sweep();
 });
 
@@ -219,6 +247,54 @@ describe('ESLint gate still rejects violations', () => {
     const message = findMessage('setQueryDataOutsideFeatures', 'no-restricted-syntax');
     expect(message).toBeDefined();
     expect(message?.message).toContain('optimistic.ts');
+  });
+});
+
+describe('the one sanctioned EventSource stays the only one (ADR-0002)', () => {
+  beforeAll(async () => {
+    const deadline = performance.now() + GATES_HOOK_BUDGET_MS - 2_000;
+    const eslintBin = join(demoRoot, 'node_modules', '.bin', 'eslint');
+    await Promise.all(stdinProbeFiles.map(async (rel) => {
+      const run = await runProbe(eslintBin, ['--format', 'json', '--stdin', '--stdin-filename', join(demoRoot, rel)], {
+        cwd: demoRoot,
+        encoding: 'utf8',
+        timeout: Math.floor(deadline - performance.now()), maxBuffer: 32 * 1024 * 1024,
+        input: `${readFileSync(join(demoRoot, rel), 'utf8')}\n${STDIN_PROBE}`,
+      });
+      const results: EslintResult[] = JSON.parse(run.stdout);
+      stdinMessages.set(rel, results[0]?.messages ?? []);
+    }));
+  }, GATES_HOOK_BUDGET_MS);
+
+  it('bans EventSource in web/src', () => {
+    expect(findMessage('webEventSource', 'no-restricted-globals')).toBeDefined();
+  });
+
+  it('bans EventSource in packages/client/src outside live.ts', () => {
+    expect(findMessage('clientEventSource', 'no-restricted-globals')?.message).toContain('ADR-0002');
+  });
+
+  it('keeps WebSocket banned in packages', () => {
+    expect(findMessage('clientWebSocket', 'no-restricted-globals')).toBeDefined();
+  });
+
+  it('lets packages/client/src/live.ts open the stream', () => {
+    const messages = messagesByFixture.get(liveModule);
+    expect(messages).toBeDefined();
+    expect(messages?.filter((message) => message.ruleId === 'no-restricted-globals')).toEqual([]);
+  });
+
+  const bannedNames = (messages: readonly EslintMessage[] | undefined) =>
+    (messages ?? []).filter((message) => message.ruleId === 'no-restricted-globals').map((message) => /'(\w+)'/.exec(message.message)?.[1]).sort();
+
+  it('bans the constructors reached through a global object in web/src and packages', () => {
+    expect(bannedNames(messagesByFixture.get(fixtures.webQualifiedStreams.rel))).toEqual(['EventSource', 'WebSocket']);
+    expect(bannedNames(messagesByFixture.get(fixtures.clientQualifiedStreams.rel))).toEqual(['EventSource', 'WebSocket']);
+  });
+
+  it('bans both qualified constructors in web/src/api.ts and only the WebSocket in live.ts', () => {
+    expect(bannedNames(stdinMessages.get(join('web', 'src', 'api.ts')))).toEqual(['EventSource', 'WebSocket']);
+    expect(bannedNames(stdinMessages.get(liveModule))).toEqual(['WebSocket']);
   });
 });
 

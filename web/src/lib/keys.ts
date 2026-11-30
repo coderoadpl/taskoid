@@ -2,17 +2,35 @@ export type Platform = 'mac' | 'other';
 
 export const platformOf = (userAgent: string): Platform => (/Mac|iPhone|iPad|iPod/u.test(userAgent) ? 'mac' : 'other');
 
-const NAMED: Readonly<Record<string, string>> = { Enter: '↵', Backspace: '⌫', Delete: 'Del', Escape: 'Esc', ArrowUp: '↑', ArrowDown: '↓' };
+export type KeyGlyph = 'enter' | 'backspace' | 'command' | 'shift' | 'option' | 'arrowLeft' | 'arrowRight';
 
-const capOf = (part: string, platform: Platform) => {
-  if (part === 'mod') return platform === 'mac' ? '⌘' : 'Ctrl';
-  return NAMED[part] ?? (part.length === 1 ? part.toUpperCase() : part);
+export type CapPart = { readonly text: string } | { readonly glyph: KeyGlyph; readonly label: string };
+
+const NAMED: Readonly<Record<string, CapPart>> = {
+  Enter: { glyph: 'enter', label: 'Enter' },
+  Backspace: { glyph: 'backspace', label: 'Backspace' },
+  ArrowLeft: { glyph: 'arrowLeft', label: 'Left' },
+  ArrowRight: { glyph: 'arrowRight', label: 'Right' },
+  Delete: { text: 'Del' },
+  Escape: { text: 'Esc' },
+  ArrowUp: { text: '↑' },
+  ArrowDown: { text: '↓' },
 };
 
-export const keyCaps = (keys: readonly string[], platform: Platform): readonly string[] =>
-  keys.map((key) => key.split('+').map((part) => capOf(part, platform)).join(platform === 'mac' ? '' : '+'));
+const MODIFIERS: Readonly<Record<string, Readonly<Record<Platform, CapPart>>>> = {
+  mod: { mac: { glyph: 'command', label: 'Command' }, other: { text: 'Ctrl' } },
+  shift: { mac: { glyph: 'shift', label: 'Shift' }, other: { text: 'Shift' } },
+  alt: { mac: { glyph: 'option', label: 'Option' }, other: { text: 'Alt' } },
+};
 
-export const keysText = (keys: readonly string[], platform: Platform) => keyCaps(keys, platform).join(' ');
+const partOf = (part: string, platform: Platform): CapPart =>
+  MODIFIERS[part]?.[platform] ?? NAMED[part] ?? { text: part.length === 1 ? part.toUpperCase() : part };
+
+export const keyCaps = (keys: readonly string[], platform: Platform): readonly (readonly CapPart[])[] =>
+  keys.map((key) => key.split('+').flatMap((part, index) => [
+    ...(index > 0 && platform === 'other' ? [{ text: '+' }] : []),
+    partOf(part, platform),
+  ]));
 
 const IME_PROCESSING = 229;
 

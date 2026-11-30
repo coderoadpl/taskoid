@@ -35,3 +35,4 @@ export * from './usecases/task-bulk.js';
 export * from './usecases/quick-add.js';
 export * from './usecases/maintenance.js';
 export { readRelations, writeTaskRelation } from './usecases/task-relations.js';
+export * from './usecases/changes.js';

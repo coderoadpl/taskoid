@@ -263,8 +263,9 @@ export const addTodoInvalidates = () => ({ queryKey: todosScopes.lists() });
 export const currentMeQuery = (api: ApiClient) =>
   defineQuery({ queryKey: [...meScopes.all(), 'current'], call: ({ signal }) => api.currentMe(signal) });
 
+const workspaceKey = ['workspace'] as const;
 export const workspaceQuery = (api: ApiClient) =>
-  defineQuery({ queryKey: ['workspace'], call: ({ signal }) => api.workspace(signal) });
+  defineQuery({ queryKey: workspaceKey, call: ({ signal }) => api.workspace(signal) });
 
 const projectListKey = ['projects', 'all'] as const;
 
@@ -491,6 +492,32 @@ export const revertAuditMutation = (api: ApiClient) =>
 
 /** A task write can move an epic's progress and a project's open count, so it refreshes task lists, every epic read and the project counts. */
 export const taskWriteInvalidates = (): { queryKey: QueryKey }[] => [{ queryKey: tasksScopes.all() }, { queryKey: epicsScopes.all() }, projectCountsInvalidates()];
+
+const CHANGE_SCOPES: ReadonlyMap<string, readonly QueryKey[]> = new Map<string, readonly QueryKey[]>([
+  ['task', [tasksScopes.all(), epicsScopes.all(), projectListKey]],
+  ['comment', [tasksScopes.all()]],
+  ['task_relation', [tasksScopes.all()]],
+  ['epic', [epicsScopes.all(), tasksScopes.all()]],
+  ['label', [labelsScopes.all(), tasksScopes.all()]],
+  ['project', [projectListKey, statusesScopes.all(), sectionsScopes.all(), tasksScopes.all(), epicsScopes.all()]],
+  ['status', [statusesScopes.all(), tasksScopes.all(), projectListKey, epicsScopes.all()]],
+  ['section', [sectionsScopes.all(), tasksScopes.all()]],
+  ['actor', [workspaceKey, meScopes.all(), tasksScopes.all()]],
+  ['workspace', [workspaceKey, meScopes.all(), tenantsScopes.all()]],
+]);
+
+export const liveResetInvalidates = (): { queryKey: QueryKey }[] => [{ queryKey: [] }];
+
+export const changeInvalidates = (entityType: string): { queryKey: QueryKey }[] => {
+  const scopes = CHANGE_SCOPES.get(entityType);
+  return scopes === undefined ? liveResetInvalidates() : [...scopes, auditScopes.all()].map((queryKey) => ({ queryKey }));
+};
+
+export const liveInvalidates = (entityTypes: readonly string[] | 'all'): { queryKey: QueryKey }[] => {
+  const filters = entityTypes === 'all' ? [] : entityTypes.flatMap(changeInvalidates);
+  if (entityTypes === 'all' || filters.some((filter) => filter.queryKey.length === 0)) return liveResetInvalidates();
+  return [...new Map(filters.map((filter) => [JSON.stringify(filter.queryKey), filter])).values()];
+};
 
 export const epicsQuery = (api: ApiClient) =>
   defineQuery({

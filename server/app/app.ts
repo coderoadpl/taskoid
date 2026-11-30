@@ -3,6 +3,7 @@ import { registerLabelRoutes } from './label-routes.js';
 import { registerEpicRoutes } from './epic-routes.js';
 import { registerTaskRelationRoutes } from './task-relation-routes.js';
 import { registerProjectRoutes } from './project-routes.js';
+import { registerLiveRoutes } from './live-routes.js';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
@@ -259,6 +260,7 @@ export const buildApp = (deps: AppDeps) => {
   registerEpicRoutes(app, deps);
   registerTaskRelationRoutes(app, deps);
   registerCommentRoutes(app, deps);
+  registerLiveRoutes(app, deps);
 
   app.get(API_PATHS.currentMe, async (c) => respond(c.req, await getCurrentMe(ctxOf(c.get('identity')), deps)));
   app.get(API_PATHS.workspace, async (c) => respond(c.req, await getWorkspace(ctxOf(c.get('identity')), deps)));

@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import { buildOpenApiDocument, serializeOpenApiDocument } from './openapi.js';
 import { openApiDocumentSchema } from './openapi-schema.js';
-import { API_ROUTES, PUBLIC_API_ROUTES, TENANT_HEADER } from './routes.js';
+import { API_ROUTES, PUBLIC_API_ROUTES, STREAM_API_ROUTES, TENANT_HEADER } from './routes.js';
 
 const children = (value: unknown): [string, unknown][] =>
   typeof value === 'object' && value !== null ? Object.entries(value) : [];
@@ -43,8 +43,22 @@ describe('OpenAPI 3.1 builder', () => {
     expect(operation?.responses).toHaveProperty('422');
     expect(buildOpenApiDocument('1.2.3').paths['/api/v1/audit']?.['get']?.operationId).toBe('audit');
   });
+  it('describes the live event stream as text/event-stream with a resumable Last-Event-ID and a named event schema', () => {
+    const document = buildOpenApiDocument('1.2.3');
+    const operation = document.paths['/api/v1/events/stream']?.['get'];
+    expect(operation?.operationId).toBe('eventsStream');
+    expect(Object.keys(operation?.responses['200']?.content ?? {})).toEqual(['text/event-stream']);
+    expect(operation?.parameters).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'since', in: 'query', required: false }),
+      expect.objectContaining({ name: 'Last-Event-ID', in: 'header', required: false }),
+    ]));
+    expect(document.components.schemas).toHaveProperty('eventsStreamEvent');
+    expect(document.components.schemas).not.toHaveProperty('eventsStreamResponse');
+    expect(document.paths['/api/v1/changes']?.['get']?.responses).toHaveProperty('410');
+  });
   const structuralDocument = buildOpenApiDocument('1.2.3', {
     ...API_ROUTES,
+    ...STREAM_API_ROUTES,
     item: { method: 'PATCH', path: '/api/v1/tasks/:id', contract: {
       input: z.object({ title: z.string() }), output: z.object({ id: z.string() }), response: 'envelope', errors: ['not_found'],
     } },
@@ -92,7 +106,7 @@ describe('OpenAPI 3.1 builder', () => {
   it('publishes every v1 registry operation and no frozen legacy route', () => {
     const document = buildOpenApiDocument('1.2.3');
     const names = [];
-    for (const [name, route] of Object.entries({ ...API_ROUTES, ...PUBLIC_API_ROUTES })) {
+    for (const [name, route] of Object.entries({ ...API_ROUTES, ...PUBLIC_API_ROUTES, ...STREAM_API_ROUTES })) {
       const operation = document.paths[route.path.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, '{$1}')]?.[route.method.toLowerCase()];
       if (route.path.startsWith('/api/v1/')) {
         names.push(name);
@@ -174,7 +188,7 @@ describe('OpenAPI 3.1 builder', () => {
   it('generates byte-identical JSON twice with no timestamps', () => {
     expect(serializeOpenApiDocument('1.2.3')).toBe(serializeOpenApiDocument('1.2.3'));
     expect(serializeOpenApiDocument('1.2.3')).toBe(`${JSON.stringify(buildOpenApiDocument('1.2.3'), null, 2)}\n`);
-    expect(buildOpenApiDocument('1.2.3', Object.fromEntries(Object.entries(API_ROUTES).reverse())))
+    expect(buildOpenApiDocument('1.2.3', Object.fromEntries(Object.entries({ ...API_ROUTES, ...STREAM_API_ROUTES }).reverse())))
       .toEqual(buildOpenApiDocument('1.2.3'));
   });
 

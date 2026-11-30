@@ -89,7 +89,7 @@ test('an owner grants then revokes admin access, gated by a confirmation dialog'
   await signInDemo(page);
   await page.goto('/app/settings/staff');
   await page.getByLabel('Grant admin email').fill(email);
-  await page.getByRole('button', { name: 'grant ↵' }).click();
+  await page.getByRole('button', { name: 'grant', exact: true }).click();
   await expect(page.getByText(email)).toBeVisible();
 
   const row = page.getByRole('listitem').filter({ hasText: email });

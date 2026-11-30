@@ -85,6 +85,11 @@ const press = async (page: Page, keys: string) => {
   for (const key of keys.split(' ')) await page.keyboard.press(key);
 };
 
+const ringsIn = (root: Locator) => root.evaluate((element) => [element, ...element.querySelectorAll('*')].filter((node) => {
+  const style = getComputedStyle(node);
+  return (style.outlineStyle !== 'none' && style.outlineWidth !== '0px') || /(^|, )rgba?\([^)]*\) 0px 0px 0px 2px/u.test(style.boxShadow);
+}).length);
+
 const cursorOn = async (row: Locator) => {
   await expect(row).toHaveAttribute('data-cursor', '');
   await expect(row.locator('[data-row-open]')).toBeFocused();
@@ -147,6 +152,8 @@ test('j/k move the cursor, x marks, Escape clears the marks, e completes them wi
 
   await press(page, 'j');
   await cursorOn(rowOf(page, one));
+  await expect(rowOf(page, one).locator('[data-row-open]')).toHaveCSS('outline-style', 'none');
+  expect(await ringsIn(rowOf(page, one))).toBe(1);
   await press(page, 'j j');
   await cursorOn(rowOf(page, three));
   await press(page, 'k');
@@ -203,6 +210,7 @@ test('on the board j/k walk the cards column by column past a collapsed Done col
 
   await press(page, 'j');
   await cursorAt(todo);
+  expect(await ringsIn(cardOf(todo))).toBe(1);
   await press(page, 'j');
   await cursorAt(doing);
   await press(page, 'j');
