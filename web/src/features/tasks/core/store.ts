@@ -36,9 +36,10 @@ interface UndoRecord {
 export interface TaskBoardState {
   readonly ops: readonly MoveOp[];
   readonly undo: UndoRecord | null;
-  readonly restoring: boolean;
+  readonly restoringOpId: string | null;
   readonly failure: { readonly error: unknown } | null;
   readonly committedRev: number;
+  readonly failureRev: number;
 }
 
 export interface TaskBoardStore {
@@ -47,16 +48,16 @@ export interface TaskBoardStore {
   getState(): TaskBoardState;
 }
 
-type Settled = { readonly opId: string; readonly result: MoveResult };
+type Settled = { readonly opId: string; readonly taskId: string; readonly result: MoveResult };
 type PendingUndo = Omit<UndoRecord, 'version' | 'wipExceeded'>;
 type SettleEvent =
   | ({ readonly type: '_moveSettled'; readonly undo: PendingUndo } & Settled)
   | ({ readonly type: '_undoSettled' } & Settled);
 
-const moveSettled = (opId: string, result: MoveResult, undo: PendingUndo): SettleEvent => ({ type: '_moveSettled', opId, result, undo });
-const undoSettled = (opId: string, result: MoveResult): SettleEvent => ({ type: '_undoSettled', opId, result });
+const moveSettled = (opId: string, result: MoveResult, undo: PendingUndo): SettleEvent => ({ type: '_moveSettled', opId, taskId: undo.taskId, result, undo });
+const undoSettled = (opId: string, taskId: string, result: MoveResult): SettleEvent => ({ type: '_undoSettled', opId, taskId, result });
 
-const initial: TaskBoardState = { ops: [], undo: null, restoring: false, failure: null, committedRev: 0 };
+const initial: TaskBoardState = { ops: [], undo: null, restoringOpId: null, failure: null, committedRev: 0, failureRev: 0 };
 
 const isPending = (ops: readonly MoveOp[], taskId: string) => ops.some((op) => op.taskId === taskId && op.committedVersion === null);
 
@@ -66,7 +67,16 @@ const opFor = (opId: string, taskId: string, target: MoveTarget, at: number): Mo
 const withOpCommitted = (ops: readonly MoveOp[], opId: string, version: number) =>
   ops.map((op) => (op.opId === opId ? { ...op, committedVersion: version } : op));
 
-export const createTaskBoardStore = (deps: { readonly gateway: TaskBoardGateway; readonly generateId: () => string }): TaskBoardStore => {
+const refused = (ctx: TaskBoardState, opId: string, error: unknown): TaskBoardState =>
+  ({ ...ctx, ops: ctx.ops.filter((op) => op.opId !== opId), failure: { error }, failureRev: ctx.failureRev + 1 });
+
+export interface TaskBoardDeps {
+  readonly gateway: TaskBoardGateway;
+  readonly generateId: () => string;
+  readonly now: () => number;
+}
+
+export const createTaskBoardStore = (deps: TaskBoardDeps): TaskBoardStore => {
   const store = createStore({
     context: initial,
     on: {
@@ -76,7 +86,7 @@ export const createTaskBoardStore = (deps: { readonly gateway: TaskBoardGateway;
         enq.effect(({ send }) => {
           void deps.gateway
             .moveTask({ taskId: event.taskId, statusId: event.to.statusId, position: event.to.position, version: event.version })
-            .then((result) => send(moveSettled(opId, result, { taskId: event.taskId, title: event.title, columnName: event.columnName, back: event.from, at: event.at })));
+            .then((result) => send(moveSettled(opId, result, { taskId: event.taskId, title: event.title, columnName: event.columnName, back: event.from, at: deps.now() })));
         });
         return {
           ...ctx,
@@ -87,17 +97,17 @@ export const createTaskBoardStore = (deps: { readonly gateway: TaskBoardGateway;
 
       undoRequested: (ctx, event: { at: number }, enq) => {
         const undo = ctx.undo;
-        if (undo === null || ctx.restoring || event.at >= undo.at + UNDO_WINDOW_MS || isPending(ctx.ops, undo.taskId)) return;
+        if (undo === null || ctx.restoringOpId !== null || event.at >= undo.at + UNDO_WINDOW_MS || isPending(ctx.ops, undo.taskId)) return;
         const opId = deps.generateId();
         enq.effect(({ send }) => {
           void deps.gateway
             .moveTask({ taskId: undo.taskId, statusId: undo.back.statusId, position: undo.back.position, version: undo.version })
-            .then((result) => send(undoSettled(opId, result)));
+            .then((result) => send(undoSettled(opId, undo.taskId, result)));
         });
         return {
           ...ctx,
           ops: [...ctx.ops.filter((op) => op.taskId !== undo.taskId), opFor(opId, undo.taskId, undo.back, event.at)],
-          restoring: true,
+          restoringOpId: opId,
           failure: null,
         };
       },
@@ -105,19 +115,24 @@ export const createTaskBoardStore = (deps: { readonly gateway: TaskBoardGateway;
       undoClosed: (ctx) => ({ ...ctx, undo: null, failure: null }),
 
       _moveSettled: (ctx, event: Settled & { undo: PendingUndo }) => {
-        if (!event.result.ok) return { ...ctx, ops: ctx.ops.filter((op) => op.opId !== event.opId), failure: { error: event.result.error } };
+        if (!event.result.ok) return refused(ctx, event.opId, event.result.error);
         return {
           ...ctx,
           ops: withOpCommitted(ctx.ops, event.opId, event.result.version),
           undo: { ...event.undo, version: event.result.version, wipExceeded: event.result.wipExceeded },
-          restoring: false,
           committedRev: ctx.committedRev + 1,
         };
       },
 
       _undoSettled: (ctx, event: Settled) => {
-        if (!event.result.ok) return { ...ctx, ops: ctx.ops.filter((op) => op.opId !== event.opId), restoring: false, failure: { error: event.result.error } };
-        return { ...ctx, ops: withOpCommitted(ctx.ops, event.opId, event.result.version), undo: null, restoring: false, committedRev: ctx.committedRev + 1 };
+        const restored = { ...ctx, restoringOpId: ctx.restoringOpId === event.opId ? null : ctx.restoringOpId };
+        if (!event.result.ok) return refused(restored, event.opId, event.result.error);
+        return {
+          ...restored,
+          ops: withOpCommitted(ctx.ops, event.opId, event.result.version),
+          undo: ctx.undo?.taskId === event.taskId ? null : ctx.undo,
+          committedRev: ctx.committedRev + 1,
+        };
       },
     },
   });

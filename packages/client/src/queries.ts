@@ -302,10 +302,11 @@ export const labelsQuery = (api: ApiClient) =>
     call: ({ signal }) => collectPages((cursor) => api.listLabels({ limit: PAGE_LIMIT_MAX, ...(cursor === undefined ? {} : { cursor }) }, signal)),
   });
 
+/** Archived statuses too: a task can still sit in one, and the board shows that column read-only. */
 export const projectStatusesQuery = (api: ApiClient, projectId: string) =>
   defineQuery({
     queryKey: statusesScopes.project(projectId),
-    call: ({ signal }) => collectPages((cursor) => api.statuses({ projectId, limit: PAGE_LIMIT_MAX, ...(cursor === undefined ? {} : { cursor }) }, signal)),
+    call: ({ signal }) => collectPages((cursor) => api.statuses({ projectId, includeArchived: 'true', limit: PAGE_LIMIT_MAX, ...(cursor === undefined ? {} : { cursor }) }, signal)),
   });
 
 export const projectsStatusesQueries = (api: ApiClient, projectIds: readonly string[]) => ({

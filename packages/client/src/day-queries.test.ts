@@ -67,7 +67,7 @@ describe('day view descriptors', () => {
     client.clear();
   });
 
-  it('reads every page of a board, keyed under the task lists a task write refreshes, and the statuses of one project', async () => {
+  it('reads every page of a board, keyed under the task lists a task write refreshes, and the live and archived statuses of one project', async () => {
     const { api, calls } = recordingApi();
     const client = newClient();
     expect(boardTasksQuery(api, undefined).queryKey).toEqual(['tasks', 'list', 'board', null]);
@@ -79,7 +79,7 @@ describe('day view descriptors', () => {
     expect(calls.map((call) => call.url)).toEqual([
       `/api/v1/tasks?limit=200&projectId=${task.projectId}`,
       `/api/v1/tasks?limit=200&cursor=next&projectId=${task.projectId}`,
-      `/api/v1/statuses?projectId=${task.projectId}&limit=200`,
+      `/api/v1/statuses?projectId=${task.projectId}&includeArchived=true&limit=200`,
       '/api/v1/labels?limit=200',
     ]);
     client.clear();

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  applyMoves, boardColumns, canDropOn, createTaskBoardCore, keyboardStep, placementAt, slotOf, targetStatusId, undoOfferOf, UNDO_WINDOW_MS, wipOf,
+  applyMoves, boardColumns, canDropOn, createTaskBoardCore, keyboardStep, placementAt, restorePosition, slotOf, targetStatusId, undoOfferOf, UNDO_WINDOW_MS, wipOf,
   type BoardStatus, type BoardTask, type MoveResult, type TaskBoardGateway,
 } from './index.js';
 
@@ -46,15 +46,31 @@ describe('board model', () => {
     expect(columns.map((c) => c.terminal)).toEqual([false, false, false, true, true]);
   });
 
-  it('shows only completed cards closed within the recent window', () => {
-    const done = boardColumns({ statuses: STATUSES, tasks: TASKS, matches: () => true, now: NOW }).find((c) => c.key === 'done');
+  it('shows only completed cards closed within the recent window but counts every one of them as full, like the server WIP warning', () => {
+    const limited = STATUSES.map((s) => (s.id === 'done' ? { ...s, wipLimit: 1 } : s));
+    const done = boardColumns({ statuses: limited, tasks: TASKS, matches: () => true, now: NOW }).find((c) => c.key === 'done');
+    expect(done).toMatchObject({ visible: 1, inScope: 1, full: 2, wipLimit: 1, exceeded: true, overBy: 1 });
     expect(done?.cards.map((c) => c.id)).toEqual(['fresh']);
-    expect(boardColumns({ statuses: STATUSES, tasks: TASKS, matches: () => true, now: NOW, recentDays: 30 }).find((c) => c.key === 'done')?.full).toBe(2);
+    expect(boardColumns({ statuses: limited, tasks: TASKS, matches: () => true, now: NOW, recentDays: 30 }).find((c) => c.key === 'done')).toMatchObject({ visible: 2, full: 2 });
+  });
+
+  it('shows a task in an archived status as a read-only column and moves it out to a live status', () => {
+    const parked = task('p', 'old', 'V7');
+    const columns = boardColumns({ statuses: STATUSES, tasks: [...TASKS, parked], matches: () => true, now: NOW });
+    const archived = columns.find((c) => c.key === 'old');
+    expect(archived?.cards.map((c) => c.id)).toEqual(['p']);
+    expect(columns.map((c) => c.key)).toEqual(['old', 'todo', 'doing', 'review', 'done', 'gone']);
+    expect(canDropOn({ statusId: 'old', category: 'started' }, parked, STATUSES)).toBe(false);
+    expect(canDropOn({ statusId: 'old', category: 'started' }, task('a', 'todo', 'V2'), STATUSES)).toBe(false);
+    expect(targetStatusId({ statusId: 'old', category: 'started' }, parked, STATUSES)).toBeNull();
+    expect(canDropOn({ statusId: 'review', category: 'started' }, parked, STATUSES)).toBe(true);
+    expect(targetStatusId({ statusId: null, category: 'started' }, parked, STATUSES)).toBe('doing');
+    expect(targetStatusId({ statusId: null, category: 'started' }, parked, STATUSES.filter((s) => s.category !== 'started' || s.id === 'old'))).toBeNull();
   });
 
   it('counts WIP as visible / full · limit, exceeded only when the full count is over the limit', () => {
     const columns = boardColumns({ statuses: STATUSES, tasks: TASKS, matches: (t) => t.id !== 'e', now: NOW });
-    expect(columns[1]).toMatchObject({ visible: 2, full: 3, wipLimit: 2, exceeded: true, overBy: 1 });
+    expect(columns[1]).toMatchObject({ visible: 2, inScope: 3, full: 3, wipLimit: 2, exceeded: true, overBy: 1 });
     expect(columns[0]).toMatchObject({ visible: 2, full: 2, wipLimit: null, exceeded: false, overBy: 0 });
     expect(wipOf(3, 3)).toEqual({ exceeded: false, overBy: 0 });
     expect(wipOf(5, 3)).toEqual({ exceeded: true, overBy: 2 });
@@ -83,6 +99,10 @@ describe('board model', () => {
     expect(placementAt(mixed, 2, moving).position).toEqual({ after: 'a', before: 'b' });
     expect(placementAt([task('s', 'review', 'V1'), task('t', 'review', 'V1')], 1, moving).rank).toBe('V9');
     expect(slotOf(column, 'b')).toBe(1);
+    const project = [task('a', 'todo', 'V1'), task('h', 'review', 'V2'), moving, task('q', 'todo', 'V3', { projectId: 'p2' }), task('z', 'done', 'W1')];
+    expect(restorePosition(project, task('m', 'todo', 'V3'))).toEqual({ after: 'h' });
+    expect(restorePosition(project, task('m', 'todo', 'V0'))).toEqual({ before: 'a' });
+    expect(restorePosition([moving], moving)).toEqual({});
     expect(slotOf(column, 'missing')).toBe(3);
   });
 
@@ -103,6 +123,11 @@ describe('board model', () => {
   });
 });
 
+const clock = (start = NOW) => {
+  let at = start;
+  return { now: () => at, set: (next: number) => { at = next; } };
+};
+
 const deferred = () => {
   const calls: { input: Parameters<TaskBoardGateway['moveTask']>[0]; resolve: (result: MoveResult) => void }[] = [];
   const gateway: TaskBoardGateway = { moveTask: (input) => new Promise((resolve) => calls.push({ input, resolve })) };
@@ -121,7 +146,7 @@ describe('task board core', () => {
   it('moves optimistically, writes status and position in one request and offers a 10 s undo that moves back', async () => {
     const { gateway, calls } = deferred();
     let id = 0;
-    const core = createTaskBoardCore({ gateway, generateId: () => String(++id) });
+    const core = createTaskBoardCore({ gateway, generateId: () => String(++id), now: () => NOW });
     core.send(moved());
     expect(core.boardSelectors.withMoves([task('a', 'todo', 'V2')])[0]).toMatchObject({ statusId: 'review', statusCategory: 'started', rank: 'V5', saving: true });
     expect(calls.map((c) => c.input)).toEqual([{ taskId: 'a', statusId: 'review', position: {}, version: 1 }]);
@@ -145,16 +170,16 @@ describe('task board core', () => {
     expect(core.boardSelectors.withMoves([task('a', 'review', 'V5', { version: 2 })])[0]).toMatchObject({ statusId: 'todo', rank: 'V2', version: 3 });
   });
 
-  it('rolls back a refused move and keeps the error until the next intent', async () => {
+  it('rolls back a refused move, asks for a refetch and keeps the error until the next intent', async () => {
     const { gateway, calls } = deferred();
-    const core = createTaskBoardCore({ gateway, generateId: () => crypto.randomUUID() });
+    const core = createTaskBoardCore({ gateway, generateId: () => crypto.randomUUID(), now: () => NOW });
     let notified = 0;
     const unsubscribe = core.subscribe(() => { notified += 1; });
     core.send(moved());
     calls[0]?.resolve({ ok: false, error: 'precondition_failed' });
     await flush();
     expect(core.boardSelectors.withMoves([task('a', 'todo', 'V2')])[0]).toMatchObject({ statusId: 'todo', saving: false });
-    expect(core.boardSelectors.snapshot().failure).toEqual({ error: 'precondition_failed' });
+    expect(core.boardSelectors.snapshot()).toMatchObject({ failure: { error: 'precondition_failed' }, failureRev: 1, committedRev: 0 });
     expect(core.boardSelectors.undoOffer(NOW)).toBeNull();
     core.send({ type: 'undoClosed' });
     expect(core.boardSelectors.snapshot().failure).toBeNull();
@@ -164,19 +189,51 @@ describe('task board core', () => {
 
   it('keeps the undo offer and reports the error when the undo is refused', async () => {
     const { gateway, calls } = deferred();
-    const core = createTaskBoardCore({ gateway, generateId: () => crypto.randomUUID() });
+    const core = createTaskBoardCore({ gateway, generateId: () => crypto.randomUUID(), now: () => NOW });
     core.send(moved());
     calls[0]?.resolve({ ok: true, version: 2, wipExceeded: false });
     await flush();
     core.send({ type: 'undoRequested', at: NOW });
     calls[1]?.resolve({ ok: false, error: 'conflict' });
     await flush();
-    expect(core.boardSelectors.snapshot()).toMatchObject({ restoring: false, failure: { error: 'conflict' } });
+    expect(core.boardSelectors.snapshot()).toMatchObject({ restoringOpId: null, failure: { error: 'conflict' }, failureRev: 1 });
     expect(core.boardSelectors.undoOffer(NOW)?.canUndo).toBe(true);
   });
 
+  it('keeps the undo offer of a newer move when an older undo settles', async () => {
+    const { gateway, calls } = deferred();
+    const core = createTaskBoardCore({ gateway, generateId: () => crypto.randomUUID(), now: () => NOW });
+    core.send(moved());
+    calls[0]?.resolve({ ok: true, version: 2, wipExceeded: false });
+    await flush();
+    core.send({ type: 'undoRequested', at: NOW });
+    core.send({ ...moved(), taskId: 'b', title: 'Task B' });
+    calls[2]?.resolve({ ok: true, version: 2, wipExceeded: false });
+    await flush();
+    expect(core.boardSelectors.undoOffer(NOW)).toMatchObject({ title: 'Task B', canUndo: false });
+    calls[1]?.resolve({ ok: true, version: 3, wipExceeded: false });
+    await flush();
+    expect(core.boardSelectors.undoOffer(NOW)).toEqual({ title: 'Task B', columnName: 'Review', wipExceeded: false, canUndo: true });
+    core.send({ type: 'undoRequested', at: NOW });
+    expect(calls[3]?.input).toMatchObject({ taskId: 'b', version: 2 });
+  });
+
+  it('counts the undo window from when the move is confirmed, not from the drop', async () => {
+    const { gateway, calls } = deferred();
+    const time = clock();
+    const core = createTaskBoardCore({ gateway, generateId: () => crypto.randomUUID(), now: time.now });
+    core.send(moved(NOW));
+    time.set(NOW + 12_000);
+    calls[0]?.resolve({ ok: true, version: 2, wipExceeded: false });
+    await flush();
+    expect(core.boardSelectors.undoOffer(NOW + 12_001)?.canUndo).toBe(true);
+    expect(core.boardSelectors.undoOffer(NOW + 12_000 + UNDO_WINDOW_MS)).toBeNull();
+    core.send({ type: 'undoRequested', at: NOW + 12_001 });
+    expect(calls).toHaveLength(2);
+  });
+
   it('stamps a completion time on a card moved into a completed status so the recent filter keeps it', () => {
-    const state = { ops: [{ opId: '1', taskId: 'a', statusId: 'done', category: 'completed' as const, rank: 'V1', at: NOW, committedVersion: null }], undo: null, restoring: false, failure: null, committedRev: 0 };
+    const state = { ops: [{ opId: '1', taskId: 'a', statusId: 'done', category: 'completed' as const, rank: 'V1', at: NOW, committedVersion: null }], undo: null, restoringOpId: null, failure: null, committedRev: 0, failureRev: 0 };
     expect(applyMoves(state, [task('a', 'todo', 'V2')])[0]).toMatchObject({ completedAt: new Date(NOW).toISOString(), cancelledAt: null });
     expect(undoOfferOf(state, NOW)).toBeNull();
   });

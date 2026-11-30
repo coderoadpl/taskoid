@@ -1,6 +1,6 @@
 import { isTerminal, type BoardTask } from './board.js';
 import type { TaskBoardEvent } from './events.js';
-import { createTaskBoardStore, UNDO_WINDOW_MS, type TaskBoardGateway, type TaskBoardState } from './store.js';
+import { createTaskBoardStore, UNDO_WINDOW_MS, type TaskBoardDeps, type TaskBoardState } from './store.js';
 
 export * from './board.js';
 export type { MoveTarget, TaskBoardEvent } from './events.js';
@@ -47,10 +47,10 @@ export const applyMoves = <T extends BoardTask>(state: TaskBoardState, tasks: re
 export const undoOfferOf = (state: TaskBoardState, now: number): UndoOffer | null => {
   const undo = state.undo;
   if (undo === null || now >= undo.at + UNDO_WINDOW_MS) return null;
-  return { title: undo.title, columnName: undo.columnName, wipExceeded: undo.wipExceeded, canUndo: !state.restoring };
+  return { title: undo.title, columnName: undo.columnName, wipExceeded: undo.wipExceeded, canUndo: state.restoringOpId === null };
 };
 
-export const createTaskBoardCore = (deps: { readonly gateway: TaskBoardGateway; readonly generateId: () => string }): TaskBoardCore => {
+export const createTaskBoardCore = (deps: TaskBoardDeps): TaskBoardCore => {
   const store = createTaskBoardStore(deps);
   return {
     send: (event) => {
