@@ -5,7 +5,23 @@ interface Viewport {
   readonly width: number;
   readonly key: string;
   readonly role: 'complementary' | 'dialog';
+  readonly mode: 'docked' | 'overlay' | 'fullscreen';
 }
+
+const PANEL_WIDTH = 560;
+
+const edges = async (locator: Locator) => {
+  const box = await locator.boundingBox();
+  return box === null ? null : { left: Math.round(box.x), right: Math.round(box.x + box.width) };
+};
+
+const expectGeometry = async (page: Page, inspector: Locator, viewport: Viewport) => {
+  const width = await page.evaluate(() => document.documentElement.clientWidth);
+  const left = viewport.mode === 'fullscreen' ? 0 : width - PANEL_WIDTH;
+  await expect.poll(() => edges(inspector)).toEqual({ left, right: width });
+  if (viewport.mode !== 'docked') return;
+  await expect.poll(async () => (await edges(page.getByRole('main')))?.right).toBeLessThanOrEqual(left);
+};
 
 const signIn = async (page: Page) => {
   await page.goto('/login');
@@ -27,7 +43,7 @@ const seedTask = async (page: Page, origin: string, key: string, title: string) 
 };
 
 const kindIndex = async (timeline: Locator, kind: string, text?: string) => {
-  const items = timeline.locator(':scope > li');
+  const items = timeline.locator('li[data-kind]:not([data-pending])');
   const count = await items.count();
   for (let index = 0; index < count; index += 1) {
     const item = items.nth(index);
@@ -45,11 +61,13 @@ const openCommentAndEdit = (viewport: Viewport) => async ({ page, baseURL }: Pla
   const { projectId, task } = await seedTask(page, origin, testInfo.retry === 0 ? viewport.key : `${viewport.key}R`, title);
 
   await page.goto(`/app/tasks?project=${projectId}`);
-  await page.getByRole('button', { name: title, exact: true }).click();
+  const row = page.getByRole('button', { name: title, exact: true });
+  await row.click();
   const inspector = page.getByRole(viewport.role, { name: `Task ${task.ref}` });
   await expect(inspector.getByRole('textbox', { name: 'Task title' })).toHaveValue(title);
   await expect(page).toHaveURL(new RegExp(`[?&]task=${task.ref}`, 'u'));
   if (viewport.role === 'complementary') await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expectGeometry(page, inspector, viewport);
 
   const note = `Checked the notes at ${viewport.width}`;
   await inspector.getByRole('textbox', { name: 'New comment' }).fill(note);
@@ -73,6 +91,13 @@ const openCommentAndEdit = (viewport: Viewport) => async ({ page, baseURL }: Pla
   expect(order.every((index) => index >= 0), JSON.stringify(order)).toBe(true);
   expect([...order].sort((left, right) => left - right)).toEqual(order);
 
+  await page.goBack();
+  await expect(inspector).toHaveCount(0);
+  await expect(page).not.toHaveURL(/[?&]task=/u);
+  await expect(row).toBeFocused();
+  await page.goForward();
+  await expect(inspector.getByRole('textbox', { name: 'Task title' })).toHaveValue(title);
+
   await page.reload();
   const reopened = page.getByRole(viewport.role, { name: `Task ${task.ref}` });
   await expect(reopened.getByRole('textbox', { name: 'Task title' })).toHaveValue(title);
@@ -81,8 +106,8 @@ const openCommentAndEdit = (viewport: Viewport) => async ({ page, baseURL }: Pla
 };
 
 test('inspector docked at 1440px: comment, field change and work log share one timeline that survives reload',
-  openCommentAndEdit({ width: 1440, key: 'INSD', role: 'complementary' }));
+  openCommentAndEdit({ width: 1440, key: 'INSD', role: 'complementary', mode: 'docked' }));
 test('inspector overlay at 1000px: comment, field change and work log share one timeline that survives reload',
-  openCommentAndEdit({ width: 1000, key: 'INSO', role: 'dialog' }));
+  openCommentAndEdit({ width: 1000, key: 'INSO', role: 'dialog', mode: 'overlay' }));
 test('inspector full screen at 600px: comment, field change and work log share one timeline that survives reload',
-  openCommentAndEdit({ width: 600, key: 'INSF', role: 'dialog' }));
+  openCommentAndEdit({ width: 600, key: 'INSF', role: 'dialog', mode: 'fullscreen' }));
