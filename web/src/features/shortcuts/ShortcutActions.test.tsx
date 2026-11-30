@@ -512,7 +512,7 @@ describe('keyboard layer in the app', () => {
 
   it('leaves the inspector alone when it was closed while the moved task was still being read back', async () => {
     const calls = serve();
-    let release = () => undefined as void;
+    let release: () => void = () => undefined;
     const held = new Promise<void>((resolve) => { release = resolve; });
     server.use(http.get('*/api/v1/tasks/:id', async ({ params }) => {
       const afterMove = calls.some((call) => call.method === 'PATCH');
