@@ -258,7 +258,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
 
 Two more levels run outside `check` (browser + Postgres) —
 <!--count:integration-tests-->231<!--/count--> integration tests against a real
-Postgres and <!--count:e2e-tests-->45<!--/count--> Playwright tests across
+Postgres and <!--count:e2e-tests-->46<!--/count--> Playwright tests across
 <!--count:e2e-specs-->16<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and
 board, and verifies that unlinking clears relation-only blocking without
@@ -277,7 +277,8 @@ every available shortcut on a pinned browser clock (so the `g` sequence
 timeout is deterministic), walks the board column by column past a collapsed
 Done column and drives both #35 sequences; `palette.spec.ts` runs every
 command palette group and command, including the language switch to Polish
-and back, the Tab scope cycle, the copy commands and the F6 focus cycle.
+and back, the Tab scope cycle, the copy commands, the F6 focus cycle and the
+key hints wrapping at phone width.
 
 ```bash
 pnpm run test:integration   # repositories, against a real Postgres
