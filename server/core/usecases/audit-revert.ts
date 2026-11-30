@@ -129,14 +129,16 @@ const revertTaskFields = ({ event, entityId, snapshot, at, actorId, cascade }: R
       const status = (kept && snapshot.statuses.find((s) => s.id === kept.statusId && usable(s, true))) ?? chooseStatus(snapshot, project.id, child.statusCategory, true);
       if (!status) return stale('The previous project has no status for a subtask');
       const sectionId = kept !== null && kept.sectionId !== null && snapshot.sections.some((s) => s.id === kept.sectionId && usable(s, true)) ? kept.sectionId : null;
-      const keepRef = kept !== null && !takenRefs.has(kept.ref);
+      const keepRef = kept !== null && kept.ref.startsWith(project.key + '-') && !takenRefs.has(kept.ref);
       const childRef = keepRef ? kept.ref : `${project.key}-${nextRef++}`;
       takenRefs.add(childRef);
       const childRank: string = kept !== null && !takenRanks.has(kept.rank) ? kept.rank : generateKeyBetween(lastRank, null);
       takenRanks.add(childRank);
       if (lastRank === null || childRank > lastRank) lastRank = childRank;
+      const stamps = kept?.statusCategory === status.category ? kept : child.statusCategory === status.category ? child : null;
       rows.push({ kind: 'task-cascade', advanceRefCounter: !keepRef, causedBy: { kind: 'task', id: entityId }, value: { ...taskCascadeSchema.parse(child), projectId: project.id,
-        statusId: status.id, statusCategory: status.category, sectionId, rank: childRank, ref: childRef, updatedAt: at, updatedByActorId: actorId, version: child.version + 1 } });
+        statusId: status.id, statusCategory: status.category, sectionId, rank: childRank, ref: childRef,
+        completedAt: status.category === 'completed' ? stamps?.completedAt ?? at : null, cancelledAt: status.category === 'cancelled' ? stamps?.cancelledAt ?? at : null, updatedAt: at, updatedByActorId: actorId, version: child.version + 1 } });
       before.push({ kind: 'task-cascade', value: taskCascadeSchema.parse(child) });
     }
   }

@@ -304,6 +304,42 @@ describe('audit revert', () => {
     expect(f.writes.at(-1)?.audit[0]).toMatchObject({ action: 'task.revert', revertedEventId: decodePublicId('aud', event) });
   });
 
+  it('gives a subtask a ref under the current project key when a move is reverted after the key was reused', async () => {
+    const f = setup();
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'OLD', name: 'Old' }, f.deps, writeRequest, serializeTestWrite));
+    const home = f.publicId('prj', f.state.projects.at(-1)?.id);
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite));
+    const away = f.publicId('prj', f.state.projects.at(-1)?.id);
+    const parent = await f.task({ title: 'Parent', projectId: home });
+    const child = await f.task({ title: 'Child', parentId: parent.id, projectId: home });
+    expect(f.row(child.uuid)?.ref).toBe('OLD-2');
+    await f.expectOk(writeTask(f.ctx, 'update', parent.id, { projectId: away }, f.deps, writeRequest, serializeTestWrite));
+    const [move] = f.record();
+    await f.expectOk(writeProject(f.ctx, 'update', home, { key: 'NEW' }, f.deps, writeRequest, serializeTestWrite));
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'OLD', name: 'Reused' }, f.deps, writeRequest, serializeTestWrite));
+    f.record();
+    await f.expectOk(f.revert(move));
+    expect(f.row(parent.uuid)?.ref).toMatch(/^NEW-/);
+    expect(f.row(child.uuid)?.ref).toMatch(/^NEW-/);
+  });
+
+  it('clears the completion time of a subtask reopened by reverting a move that completed it', async () => {
+    const f = setup();
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite));
+    const awayId = f.state.projects.at(-1)?.id;
+    const away = f.publicId('prj', awayId);
+    const done = f.publicId('sts', f.state.statuses.find((s) => s.projectId === awayId && s.category === 'completed')?.id);
+    const parent = await f.task({ title: 'Parent' });
+    const child = await f.task({ title: 'Child', parentId: parent.id });
+    for (const [cascade, field] of [['complete', 'completedAt'], ['cancel', 'cancelledAt']] as const) {
+      await f.expectOk(writeTask(f.ctx, 'update', parent.id, { projectId: away, statusId: done, cascade }, f.deps, writeRequest, serializeTestWrite));
+      const [move] = f.record();
+      expect(f.row(child.uuid)?.[field]).toEqual(expect.any(String));
+      await f.expectOk(f.revert(move));
+      expect(f.row(child.uuid)).toMatchObject({ projectId: f.project.id, statusCategory: 'unstarted', completedAt: null, cancelledAt: null });
+    }
+  });
+
   it('guards a status revert the way the planner guards completion, not every terminal move', async () => {
     const f = setup();
     const parent = await f.task({ title: 'Parent' });
