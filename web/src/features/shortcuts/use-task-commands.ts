@@ -40,21 +40,24 @@ const settle = async <T, R>(items: readonly T[], work: (item: T) => Promise<R>):
   return { done, failed };
 };
 
-type WriteOutput = { readonly auditEventId: string } | { readonly dryRun: true };
+type WriteOutput = { readonly auditEventId?: string | undefined } | { readonly dryRun: true };
 
-const eventOf = (output: WriteOutput) => ('auditEventId' in output ? [output.auditEventId] : []);
+const eventOf = (output: WriteOutput) => ('auditEventId' in output && output.auditEventId !== undefined ? output.auditEventId : null);
 
-const settleInOrder = async <T, R>(items: readonly T[], work: (item: T) => Promise<R>): Promise<Settled<T, R>> => {
-  const done: { item: T; value: R }[] = [];
-  const failed: { item: T; error: unknown }[] = [];
-  for (const item of items) {
-    try {
-      done.push({ item, value: await work(item) });
-    } catch (error) {
-      failed.push({ item, error });
+const untilSettled = async <T>(items: readonly T[], work: (item: T) => Promise<unknown>): Promise<readonly { readonly item: T; readonly error: unknown }[]> => {
+  let pending = [...items].reverse();
+  for (;;) {
+    const failed: { item: T; error: unknown }[] = [];
+    for (const item of pending) {
+      try {
+        await work(item);
+      } catch (error) {
+        failed.push({ item, error });
+      }
     }
+    if (failed.length === 0 || failed.length === pending.length) return failed;
+    pending = failed.map(({ item }) => item);
   }
-  return { done, failed };
 };
 
 export const useTaskCommands = () => {
@@ -99,10 +102,14 @@ export const useTaskCommands = () => {
     const loaded = await settle(refs, load);
     return { tasks: loaded.done.map(({ value }) => value), failed: loaded.failed };
   };
-  const reverting = (written: readonly { readonly ref: string; readonly output: WriteOutput }[], around: (work: () => Promise<void>) => Promise<void> = (work) => work()) => {
-    const events = written.flatMap(({ ref, output }) => eventOf(output).map((eventId) => ({ ref, eventId })));
-    return events.length === 0 ? null : () => around(async () => {
-      const { failed } = await settleInOrder(events, ({ eventId }) => revert.mutateAsync({ eventId }));
+  const reverting = (written: readonly { readonly ref: string; readonly output: WriteOutput; readonly fallback?: () => Promise<unknown> }[], around: (work: () => Promise<void>) => Promise<void> = (work) => work()) => {
+    const steps = written.flatMap(({ ref, output, fallback }) => {
+      const eventId = eventOf(output);
+      if (eventId !== null) return [{ ref, run: () => revert.mutateAsync({ eventId }) }];
+      return fallback === undefined ? [] : [{ ref, run: fallback }];
+    });
+    return steps.length === 0 ? null : () => around(async () => {
+      const failed = await untilSettled(steps, ({ run }) => run());
       report(failures(failed.map(({ item, error }) => ({ item: item.ref, error }))), null);
     });
   };
@@ -110,9 +117,10 @@ export const useTaskCommands = () => {
     const from = moving ? followed?.current() ?? null : null;
     const id = from === null ? undefined : (await load(from).catch(() => undefined))?.id;
     const result = await work();
-    if (id === undefined || followed?.current() !== from) return result;
+    const stillOn = () => followed?.current() === from;
+    if (id === undefined || !stillOn()) return result;
     const to = (await load(id).catch(() => undefined))?.ref;
-    if (to !== undefined && to !== from) followed.moved(to);
+    if (to !== undefined && to !== from && stillOn()) followed?.moved(to);
     return result;
   };
 
@@ -136,14 +144,11 @@ export const useTaskCommands = () => {
     remove: (refs: readonly string[]) => attempt(async () => {
       const { tasks, failed: unread } = await loadAll(refs);
       const { done, failed } = await settle(tasks, (task) => remove.mutateAsync({ taskId: task.id, version: task.version }));
-      const undo = done.length === 0 ? null : async () => {
-        const restored = await settleInOrder(done, ({ item, value }) => restore.mutateAsync({ taskId: item.id, version: 'task' in value ? value.task.version : item.version }));
-        report(failures(restored.failed.map(({ item, error }) => ({ item: item.item.ref, error }))), null);
-      };
       report([
         done.length === 0 ? '' : f.tasksToast(t('toastDeleted'), done.map(({ item }) => item.ref)),
         ...failures([...unread, ...failed.map(({ item, error }) => ({ item: item.ref, error }))]),
-      ], undo);
+      ], reverting(done.map(({ item, value }) => ({ ref: item.ref, output: value,
+        fallback: () => restore.mutateAsync({ taskId: item.id, version: 'task' in value ? value.task.version : item.version }) }))));
     }),
     change: (refs: readonly string[], change: (task: Task) => TaskEdit, followed?: FollowedTask) => attempt(async () => {
       const { tasks, failed: unread } = await loadAll(refs);

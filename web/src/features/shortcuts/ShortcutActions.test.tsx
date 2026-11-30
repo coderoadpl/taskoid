@@ -54,7 +54,7 @@ const project = (id: string, key: string, name: string, isInbox = false) => proj
 const PROJECTS = [project(PROJECT, 'INB', 'Inbox', true), project(OTHER_PROJECT, 'OTH', 'Other')];
 
 const auditEventId = (index: number) => `aud_01kc000000e00800000000${String(index).padStart(4, '0')}`;
-const CHANGES = new Set(['PATCH', 'complete', 'reopen']);
+const CHANGES = new Set(['PATCH', 'DELETE', 'complete', 'reopen']);
 
 interface Call { readonly method: string; readonly path: string; readonly body: unknown; readonly ifMatch: string | null }
 
@@ -125,6 +125,7 @@ const Inspector = ({ children }: { children: ReactNode }) => {
   return (
     <TaskInspectorContext value={value}>
       <button type="button" onClick={() => setOpenRef('INB-2')}>Step the inspector</button>
+      <button type="button" onClick={() => setOpenRef(null)}>Close the inspector</button>
       {children}
     </TaskInspectorContext>
   );
@@ -308,7 +309,7 @@ describe('keyboard layer in the app', () => {
     expect(calls.filter((call) => call.path.endsWith('/complete')).map((call) => call.path)).toEqual([`/api/v1/tasks/${TASKS[0]?.id}/complete`, `/api/v1/tasks/${TASKS[1]?.id}/complete`]);
     const completions = calls.filter((call) => call.path.endsWith('/complete')).map((call) => calls.indexOf(call) + 1);
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
-    await waitFor(() => expect(reverts(calls)).toEqual(completions.map(auditEventId)));
+    await waitFor(() => expect(reverts(calls)).toEqual(completions.map(auditEventId).reverse()));
     expect(calls.filter((call) => call.method === 'PATCH' || call.path.endsWith('/reopen'))).toHaveLength(0);
 
     await userEvent.keyboard('{Escape}');
@@ -316,16 +317,17 @@ describe('keyboard layer in the app', () => {
     expect(row('INB-2')).not.toHaveAttribute('data-marked');
   });
 
-  it('deletes the cursor task on Backspace and Delete, and Undo restores it', async () => {
+  it('deletes the cursor task on Backspace and Delete, and Undo reverts the delete event', async () => {
     const calls = serve();
     await renderLayer();
     await userEvent.keyboard('j');
     await userEvent.keyboard('{Backspace}');
     expect(await screen.findByRole('status')).toHaveTextContent('Deleted INB-1');
     expect(calls.filter((call) => call.method === 'DELETE').map((call) => call.path)).toEqual([`/api/v1/tasks/${TASKS[0]?.id}`]);
+    const write = calls.findIndex((call) => call.method === 'DELETE') + 1;
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
-    await waitFor(() => expect(calls.filter((call) => call.path.endsWith('/restore'))).toHaveLength(1));
-    expect(calls.find((call) => call.path.endsWith('/restore'))?.ifMatch).toBe('"2"');
+    await waitFor(() => expect(reverts(calls)).toEqual([auditEventId(write)]));
+    expect(calls.filter((call) => call.path.endsWith('/restore'))).toHaveLength(0);
 
     await userEvent.keyboard('j{Delete}');
     await waitFor(() => expect(calls.filter((call) => call.method === 'DELETE').map((call) => call.path)).toEqual([`/api/v1/tasks/${TASKS[0]?.id}`, `/api/v1/tasks/${TASKS[1]?.id}`]));
@@ -368,8 +370,34 @@ describe('keyboard layer in the app', () => {
     await renderLayer();
     await userEvent.keyboard('jxjx{Delete}');
     expect(await screen.findByRole('status')).toHaveTextContent('Deleted INB-1 · A conflicting change happened INB-2');
+    const write = calls.findIndex((call) => call.method === 'DELETE' && call.path.endsWith(TASKS[0]?.id ?? '')) + 1;
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
-    await waitFor(() => expect(calls.filter((call) => call.path.endsWith('/restore')).map((call) => call.path)).toEqual([`/api/v1/tasks/${TASKS[0]?.id}/restore`]));
+    await waitFor(() => expect(reverts(calls)).toEqual([auditEventId(write)]));
+  });
+
+  it('restores from the trash when a replayed delete response names no audit event', async () => {
+    const calls = serve((call) => (call.method === 'DELETE' ? HttpResponse.json({ ok: true, data: { task: { ...TASKS[0], version: 2 } } }) : undefined));
+    await renderLayer();
+    await userEvent.keyboard('j{Delete}');
+    expect(await screen.findByRole('status')).toHaveTextContent('Deleted INB-1');
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(calls.filter((call) => call.path.endsWith('/restore')).map((call) => call.ifMatch)).toEqual(['"2"']));
+    expect(reverts(calls)).toEqual([]);
+  });
+
+  it('retries a revert the server refused until the others of the same Undo went through', async () => {
+    const calls = serve((call) => {
+      if (!call.path.endsWith('/revert')) return undefined;
+      const [first, second] = calls.filter((write) => write.path.endsWith('/reopen')).map((write) => auditEventId(calls.indexOf(write) + 1));
+      return call.path.includes(second ?? '') && !reverts(calls).includes(first) ? problem('conflict', 409) : undefined;
+    }, TASKS.map((item) => ({ ...item, statusCategory: 'completed' as const })));
+    await renderLayer();
+    await userEvent.keyboard('jxjxe');
+    expect(await screen.findByRole('status')).toHaveTextContent('Reopened INB-1, INB-2');
+    const [first, second] = calls.filter((call) => call.path.endsWith('/reopen')).map((call) => auditEventId(calls.indexOf(call) + 1));
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(reverts(calls)).toEqual([second, first, second]));
+    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
   });
 
   it('fails the Undo with the conflict when someone edited the task after the write', async () => {
@@ -480,6 +508,29 @@ describe('keyboard layer in the app', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(reverts(calls)).toEqual([auditEventId(write)]));
     expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(1);
+  });
+
+  it('leaves the inspector alone when it was closed while the moved task was still being read back', async () => {
+    const calls = serve();
+    let release = () => undefined as void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    server.use(http.get('*/api/v1/tasks/:id', async ({ params }) => {
+      const afterMove = calls.some((call) => call.method === 'PATCH');
+      if (afterMove && params['id'] === TASKS[1]?.id) await held;
+      const found = params['id'] === TASKS[1]?.id && afterMove ? { ...TASKS[1], ref: 'OTH-7' } : TASKS.find((candidate) => candidate.ref === params['id'] || candidate.id === params['id']);
+      return HttpResponse.json({ ok: true, data: { task: found, labels: [], relations: [] } });
+    }));
+    const { router } = await renderLayer();
+    await userEvent.click(screen.getByRole('button', { name: 'Step the inspector' }));
+    await waitFor(() => expect(row('INB-2')).toHaveAttribute('data-cursor'));
+    await userEvent.keyboard('km');
+    await userEvent.click(await within(await screen.findByRole('dialog', { name: 'Move to a project' })).findByRole('option', { name: /^Other/u }));
+    await waitFor(() => expect(calls.some((call) => call.method === 'PATCH')).toBe(true));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Close the inspector' }));
+    act(() => release());
+    expect(await screen.findByRole('status')).toHaveTextContent('Updated INB-1');
+    expect(router.state.location.search).not.toHaveProperty('task');
   });
 
   it('cycles the palette scope with Tab and Shift+Tab, keeps the query and spells the keys in the footer', async () => {
