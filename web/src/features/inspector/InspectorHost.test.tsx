@@ -872,7 +872,7 @@ describe('InspectorHost', () => {
     expect(await within(subtask).findByText('No epic · Set on the parent task')).toBeInTheDocument();
     expect(within(subtask).queryByRole('button', { name: 'Epic' })).not.toBeInTheDocument();
   });
-  it('offers the task shortcuts in its actions menu, each with its key, and runs them on the open task', async () => {
+  it.each([['Complete or reopen', 'complete', 'E'], ['Change status', 'status', 'S'], ['Set priority', 'priority', 'P'], ['Set the due date', 'due', 'D'], ['Delete the task', 'delete', '⌫']] as const)('offers %s in its actions menu with its key and runs it on the open task', async (name, id, key) => {
     setWidth(1440);
     serve([1], [wireTask(1)]);
     dispatched.length = 0;
@@ -880,14 +880,12 @@ describe('InspectorHost', () => {
     const panel = await screen.findByRole('complementary', { name: 'Task INB-1' });
     expect(await within(panel).findByDisplayValue('Task 1')).toBeInTheDocument();
 
-    for (const [name, id, key] of [['Complete or reopen', 'complete', 'E'], ['Change status', 'status', 'S'], ['Set priority', 'priority', 'P'], ['Set the due date', 'due', 'D'], ['Delete the task', 'delete', '⌫']] as const) {
-      await userEvent.click(within(panel).getByRole('button', { name: 'Task actions' }));
-      const item = await screen.findByRole('menuitem', { name: new RegExp(`^${name}`, 'u') });
-      expect(item.querySelector('[data-kbd]')).toHaveTextContent(key);
-      await userEvent.click(item);
-      expect(dispatched.at(-1)).toEqual({ id, targets: ['INB-1'] });
-      await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
-    }
+    await userEvent.click(within(panel).getByRole('button', { name: 'Task actions' }));
+    const item = await screen.findByRole('menuitem', { name: new RegExp(`^${name}`, 'u') });
+    expect(item.querySelector('[data-kbd]')).toHaveTextContent(key);
+    await userEvent.click(item);
+    expect(dispatched).toEqual([{ id, targets: ['INB-1'] }]);
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
   });
 
   it('gives focus back to the row that opened it when Back closes the inspector', async () => {
