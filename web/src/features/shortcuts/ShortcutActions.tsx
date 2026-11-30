@@ -34,7 +34,7 @@ const focusRow = (id: string | null) => {
 
 const layerKey = (layer: Layer) => (layer.kind === 'picker' ? `picker:${layer.field}:${layer.targets.join(',')}` : layer.kind);
 
-const isShown = (element: Element) => element.getClientRects().length > 0;
+const isShown = (element: Element) => element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden';
 
 const cycleFocus = (cursor: string | null) => {
   const regions = FOCUS_REGIONS.flatMap((selector) => [...document.querySelectorAll<HTMLElement>(selector)].filter(isShown).slice(0, 1));

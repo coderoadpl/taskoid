@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import {
-  API_ROUTES, envelopeSchema, labelWriteOutputSchema, projectWireSchema, taskCreateOutputSchema, taskGetOutputSchema, toProblem,
+  API_ROUTES, envelopeSchema, labelWriteOutputSchema, pageSchema, projectWireSchema, sectionWriteOutputSchema, statusWireSchema, taskCreateOutputSchema,
+  taskGetOutputSchema, toProblem,
 } from '@taskoid/contract';
 import { availableShortcuts, SHORTCUTS } from '@taskoid/domain';
 
@@ -44,6 +45,23 @@ const readTask = async (page: Page, idOrRef: string) => {
   const result = envelopeSchema(taskGetOutputSchema).parse(await response.json());
   if (!result.ok) throw new Error(`Task read failed: ${result.detail}`);
   return result.data.task;
+};
+
+const statusesOf = async (page: Page, projectId: string) => {
+  const statuses = envelopeSchema(pageSchema(statusWireSchema)).parse(await (await page.request.get(`${API_ROUTES.statuses.path}?projectId=${projectId}`)).json());
+  if (!statuses.ok) throw new Error('Statuses fixture failed');
+  return (name: string) => {
+    const found = statuses.data.items.find((status) => status.name === name);
+    if (found === undefined) throw new Error(`Missing status ${name}`);
+    return found.id;
+  };
+};
+
+const patchTask = async (page: Page, id: string, data: Record<string, string>) => {
+  const task = await readTask(page, id);
+  if (task === null) throw new Error('Task to patch is missing');
+  const response = await page.request.patch(API_ROUTES.taskUpdate.path.replace(':id', id), { headers: { origin: originOf(page), 'if-match': `"${task.version}"` }, data });
+  expect(response.status(), await response.text()).toBe(200);
 };
 
 const rowOf = (page: Page, task: Seeded) => page.locator(`[data-shortcut-row="${task.id}"]`);
@@ -165,6 +183,61 @@ test('j/k move the cursor, x marks, Escape clears the marks, e completes them wi
   await expect(page.getByRole('complementary', { name: `Task ${three.ref}` })).toBeVisible();
 });
 
+test('on the board j/k walk the cards column by column past a collapsed Done column, x marks, e completes with undo and Enter or o opens the cursor card', async ({ page }, testInfo) => {
+  await signIn(page);
+  const { projectId, tasks } = await seedProject(page, keyFor('KBB', testInfo), ['Board todo', 'Board doing', 'Board done']);
+  const [todo, doing, done] = tasks;
+  if (todo === undefined || doing === undefined || done === undefined) throw new Error('Fixture cards missing');
+  const status = await statusesOf(page, projectId);
+  await patchTask(page, doing.id, { statusId: status('In progress') });
+  await patchTask(page, done.id, { statusId: status('Done') });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/app/tasks?project=${projectId}&view=board`);
+  const cardOf = (task: Seeded) => page.locator(`[data-task-card="${task.id}"]`);
+  const cursorAt = async (task: Seeded) => {
+    await expect(cardOf(task)).toHaveAttribute('data-cursor', '');
+    await expect(cardOf(task)).toBeFocused();
+  };
+  await expect(cardOf(doing)).toBeVisible();
+  await expect(cardOf(done)).toHaveCount(0);
+
+  await press(page, 'j');
+  await cursorAt(todo);
+  await press(page, 'j');
+  await cursorAt(doing);
+  await press(page, 'j');
+  await cursorAt(doing);
+  await press(page, 'k');
+  await cursorAt(todo);
+
+  await press(page, 'x j x');
+  await expect(cardOf(todo)).toHaveAttribute('data-marked', '');
+  await expect(cardOf(doing)).toHaveAttribute('data-marked', '');
+  await press(page, 'e');
+  await expect(toast(page, `Completed ${todo.ref}, ${doing.ref}`)).toBeVisible();
+  await expect.poll(async () => (await readTask(page, doing.ref))?.completedAt ?? null).not.toBeNull();
+  await undo(page, 'Completed');
+  await expect.poll(async () => (await readTask(page, todo.ref))?.statusId).toBe(status('Todo'));
+  await expect.poll(async () => (await readTask(page, doing.ref))?.statusId).toBe(status('In progress'));
+  await expect(cardOf(doing)).toBeVisible();
+
+  await page.getByRole('button', { name: /^Expand Done/u }).click();
+  await expect(cardOf(done)).toBeVisible();
+  await cardOf(doing).focus();
+  await cursorAt(doing);
+  await press(page, 'j');
+  await cursorAt(done);
+
+  await press(page, 'o');
+  await expect(page).toHaveURL(new RegExp(`[?&]task=${done.ref}`, 'u'));
+  await expect(page.getByRole('complementary', { name: `Task ${done.ref}` })).toBeVisible();
+  await cardOf(todo).focus();
+  await cursorAt(todo);
+  await press(page, 'Enter');
+  await expect(page).toHaveURL(new RegExp(`[?&]task=${todo.ref}`, 'u'));
+  await expect(page.getByRole('complementary', { name: `Task ${todo.ref}` })).toBeVisible();
+});
+
 test('s/p/d/l/a/m open their pickers on the cursor task and change it with undo; Backspace and Delete delete with undo', async ({ page }, testInfo) => {
   await signIn(page);
   const key = keyFor('KBP', testInfo);
@@ -226,11 +299,19 @@ test('s/p/d/l/a/m open their pickers on the cursor task and change it with undo;
   await undo(page, `Updated ${one.ref}`);
   await expect.poll(async () => (await current()).assigneeActorId).toBe(before.assigneeActorId);
 
+  const sectionResponse = await page.request.post(API_ROUTES.sectionCreate.path, { headers: { origin }, data: { projectId, name: `Kept ${key}` } });
+  expect(sectionResponse.status(), await sectionResponse.text()).toBe(200);
+  const section = envelopeSchema(sectionWriteOutputSchema).parse(await sectionResponse.json());
+  if (!section.ok || !('id' in section.data)) throw new Error('Section fixture failed');
+  const sectionId = section.data.id;
+  const review = (await statusesOf(page, projectId))('Review');
+  await patchTask(page, one.id, { statusId: review, sectionId });
   await pick('m', 'Move to a project', (picker) => picker.getByRole('option', { name: new RegExp(`^${target.name}`, 'u') }).click());
   await expect.poll(async () => (await current()).projectId).toBe(target.projectId);
   await expect(rowOf(page, one)).toHaveCount(0);
   await undo(page, `Updated ${one.ref}`);
   await expect.poll(async () => (await current()).projectId).toBe(projectId);
+  expect(await current()).toMatchObject({ statusId: review, sectionId });
   await expect(rowOf(page, one)).toBeVisible();
 
   for (const [deleted, keyName] of [[two, 'Backspace'], [three, 'Delete']] as const) {

@@ -206,6 +206,87 @@ test('runs the task commands on the cursor task with their keys, including delet
   await expect(sheet).toBeHidden();
 });
 
+test('Tab cycles the scope with a labelled footer, the copy commands fill the clipboard and F6 steps focus through the regions', async ({ page }, testInfo) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await signIn(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { projectId, tasks } = await seedProject(page, keyFor('PLS', testInfo), ['Scoped target']);
+  const [task] = tasks;
+  if (task === undefined) throw new Error('Fixture task missing');
+  await page.goto(`/app/tasks?project=${projectId}`);
+  const row = page.locator(`[data-shortcut-row="${task.id}"]`);
+  await expect(row).toBeVisible();
+  await page.keyboard.press('j');
+  await expect(row).toHaveAttribute('data-cursor', '');
+
+  const { palette } = await openPalette(page);
+  const field = palette.getByRole('combobox');
+  const scope = palette.getByLabel('Search scope');
+  const commands = palette.getByRole('group', { name: 'Commands', exact: true });
+  const found = palette.getByRole('group', { name: 'Tasks', exact: true });
+  await expect(scope).toHaveText('Everything');
+  const footer = palette.getByRole('note', { name: 'Palette keys' });
+  await expect(footer).toHaveText('↑↓navigate↵openTabscopeEscclose');
+  expect((await footer.boundingBox())?.height).toBe(40);
+  await field.fill('Scoped');
+  await expect(found).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(scope).toHaveText('Tasks');
+  await expect(field).toHaveAccessibleName('Search tasks by number or title');
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('Scoped');
+  await expect(found.getByRole('option', { name: new RegExp(`^Scoped target ${task.ref}`, 'u') })).toBeVisible();
+  await expect(commands).toHaveCount(0);
+  await field.fill('');
+  await page.keyboard.press('Tab');
+  await expect(scope).toHaveText('Commands');
+  await expect(commands).toBeVisible();
+  await expect(found).toHaveCount(0);
+  await expect(palette.getByRole('group', { name: 'Views', exact: true })).toBeVisible();
+  await page.keyboard.press('Shift+Tab');
+  await expect(scope).toHaveText('Tasks');
+  await page.keyboard.press('Escape');
+  await expect(palette).toBeHidden();
+
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  for (const [label, expected] of [
+    ['Copy reference', (text: string) => expect(text).toBe(task.ref)],
+    ['Copy link', (text: string) => {
+      const link = new URL(text);
+      expect(link.pathname).toBe('/app/tasks');
+      expect(link.searchParams.get('task')).toBe(task.ref);
+      expect(link.searchParams.get('project')).toBe(projectId);
+    }],
+  ] as const) {
+    const opened = await openPalette(page);
+    await opened.field.fill(label);
+    await option(opened.palette, label).click();
+    await expect(opened.palette).toBeHidden();
+    await expect.poll(clipboard).not.toBe('');
+    expected(await clipboard());
+    await page.evaluate(() => navigator.clipboard.writeText(''));
+  }
+
+  const region = () => page.evaluate(() => {
+    const active = document.activeElement;
+    if (active?.closest('.task-inspector') instanceof Element) return 'inspector';
+    return active?.closest('[data-focus-region]')?.getAttribute('data-focus-region') ?? null;
+  });
+  await row.locator('[data-row-open]').focus();
+  await page.keyboard.press('F6');
+  await expect.poll(region).toBe('sidebar');
+  await page.keyboard.press('F6');
+  await expect.poll(region).toBe('main');
+  await expect(row.locator('[data-row-open]')).toBeFocused();
+  await page.keyboard.press('o');
+  await expect(page.getByRole('complementary', { name: `Task ${task.ref}` })).toBeVisible();
+  await row.locator('[data-row-open]').focus();
+  await page.keyboard.press('F6');
+  await expect.poll(region).toBe('inspector');
+  await page.keyboard.press('F6');
+  await expect.poll(region).toBe('sidebar');
+});
+
 test('switches color, density, theme and language from the palette and speaks Polish once the language changes', async ({ page }) => {
   await signIn(page);
   await page.goto('/app/settings');

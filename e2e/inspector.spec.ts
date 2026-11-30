@@ -112,6 +112,12 @@ test('inspector overlay at 1000px: comment, field change and work log share one 
 test('inspector full screen at 600px: comment, field change and work log share one timeline that survives reload',
   openCommentAndEdit({ width: 600, key: 'INSF', role: 'dialog', mode: 'fullscreen' }));
 
+type Box = { x: number; y: number; width: number; height: number };
+
+const contains = (outer: Box | null, inner: Box | null) => outer !== null && inner !== null
+  && inner.x >= outer.x - 0.5 && inner.y >= outer.y - 0.5
+  && inner.x + inner.width <= outer.x + outer.width + 0.5 && inner.y + inner.height <= outer.y + outer.height + 0.5;
+
 const centerY = async (locator: Locator) => {
   const box = await locator.boundingBox();
   return box === null ? Number.NaN : box.y + box.height / 2;
@@ -150,9 +156,11 @@ const epicRowAndLocaleDates = (viewport: Viewport) => async ({ page, baseURL }: 
   for (const part of [chip, row.getByRole('progressbar'), row.getByRole('button', { name: 'Epic', exact: true })]) {
     expect(Math.abs((await centerY(part)) - line)).toBeLessThanOrEqual(3);
   }
+  const bar = row.getByRole('progressbar');
+  const meta = bar.locator('xpath=following-sibling::span[1]');
+  await expect(meta).toHaveText(/^0 \/ 1/u);
   const rowBox = await row.boundingBox();
-  const chipBox = await chip.boundingBox();
-  expect(rowBox !== null && chipBox !== null && chipBox.x + chipBox.width <= rowBox.x + rowBox.width + 0.5).toBe(true);
+  for (const part of [chip, bar, meta]) expect(contains(rowBox, await part.boundingBox())).toBe(true);
 
   const due = properties.getByRole('textbox', { name: 'Due', exact: true });
   await expect(due).toHaveValue('24/12/2026');
