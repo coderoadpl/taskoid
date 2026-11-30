@@ -1,0 +1,97 @@
+{
+  "argv": [
+    "--json",
+    "--dry-run",
+    "task",
+    "comment",
+    "add",
+    "WEB-1",
+    "Do not persist"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "dryRun": true,
+      "result": {
+        "comment": {
+          "id": "<cmt#1>",
+          "taskId": "<tsk#1>",
+          "kind": "note",
+          "body": "Do not persist",
+          "authorActorId": "<act#1>",
+          "createdAt": "<timestamp>",
+          "editedAt": null,
+          "deletedAt": null,
+          "version": 1
+        }
+      },
+      "changes": [
+        {
+          "field": "id",
+          "before": null,
+          "after": "<cmt#1>",
+          "entity": "comment",
+          "id": "<cmt#1>"
+        },
+        {
+          "field": "taskId",
+          "before": null,
+          "after": "<tsk#1>",
+          "entity": "comment",
+          "id": "<cmt#1>"
+        },
+        {
+          "field": "kind",
+          "before": null,
+          "after": "note",
+          "entity": "comment",
+          "id": "<cmt#1>"
+        },
+        {
+          "field": "body",
+          "before": null,
+          "after": "Do not persist",
+          "entity": "comment",
+          "id": "<cmt#1>"
+        },
+        {
+          "field": "authorActorId",
+          "before": null,
+          "after": "<act#1>",
+          "entity": "comment",
+          "id": "<cmt#1>"
+        },
+        {
+          "field": "createdAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "comment",
+          "id": "<cmt#1>"
+        },
+        {
+          "field": "editedAt",
+          "before": null,
+          "after": null,
+          "entity": "comment",
+          "id": "<cmt#1>"
+        },
+        {
+          "field": "deletedAt",
+          "before": null,
+          "after": null,
+          "entity": "comment",
+          "id": "<cmt#1>"
+        },
+        {
+          "field": "version",
+          "before": null,
+          "after": 1,
+          "entity": "comment",
+          "id": "<cmt#1>"
+        }
+      ],
+      "warnings": []
+    }
+  }
+}

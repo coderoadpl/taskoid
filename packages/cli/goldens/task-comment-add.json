@@ -1,0 +1,29 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "comment",
+    "add",
+    "WEB-1",
+    "**Why** this title?",
+    "--kind",
+    "question"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "comment": {
+        "id": "<cmt#2>",
+        "taskId": "<tsk#1>",
+        "kind": "question",
+        "body": "**Why** this title?",
+        "authorActorId": "<act#1>",
+        "createdAt": "<timestamp>",
+        "editedAt": null,
+        "deletedAt": null,
+        "version": 1
+      }
+    }
+  }
+}

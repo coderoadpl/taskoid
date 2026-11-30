@@ -35,14 +35,14 @@ describe('trash repository statements', () => {
     const execute = vi.spyOn(db, 'execute').mockResolvedValueOnce(result([]));
     expect(await createTrashRepository(db).list('tenant', { after: null, limit: 1, entityType: undefined })).toEqual([]);
     expect(execute).toHaveBeenCalledTimes(1);
-    execute.mockResolvedValueOnce(result([{ tasks: 2, projects: 1, labels: 0, epics: 0 }])).mockResolvedValueOnce(result([])).mockResolvedValueOnce(result([]));
+    execute.mockResolvedValueOnce(result([{ tasks: 2, projects: 1, labels: 0, epics: 0, comments: 0 }])).mockResolvedValueOnce(result([])).mockResolvedValueOnce(result([]));
     const maintenance = createMaintenanceRepository(db);
-    expect(await maintenance.purgeTrash('2026-10-25T00:00:00.000Z')).toEqual({ tasks: 2, projects: 1, labels: 0, epics: 0 });
+    expect(await maintenance.purgeTrash('2026-10-25T00:00:00.000Z')).toEqual({ tasks: 2, projects: 1, labels: 0, epics: 0, comments: 0 });
     const purge = sqlAt(execute, 1);
     expect(purge.sql).toContain('DELETE FROM tasks WHERE deleted_at <');
     expect(purge.sql).toMatch(/locked_tenants AS MATERIALIZED \([\s\S]*ORDER BY id FOR UPDATE[\s\S]*UPDATE tenants SET catalog_version = catalog_version \+ 1/);
     expect(purge.sql).not.toContain('jobs');
-    expect(await maintenance.purgeTrash('2026-10-25T00:00:00.000Z')).toEqual({ tasks: 0, projects: 0, labels: 0, epics: 0 });
+    expect(await maintenance.purgeTrash('2026-10-25T00:00:00.000Z')).toEqual({ tasks: 0, projects: 0, labels: 0, epics: 0, comments: 0 });
     await maintenance.purgeIdempotencyRecords();
     expect(sqlAt(execute, 3).sql).toBe('SELECT purge_idempotency_records()');
   });

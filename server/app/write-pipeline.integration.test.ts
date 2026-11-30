@@ -13,7 +13,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { API_ROUTES, auditPageSchema, envelopeSchema, taskCreateOutputSchema, taskRelationWriteResultSchema } from '@taskoid/contract';
+import { API_ROUTES, auditPageSchema, commentWriteResultSchema, envelopeSchema, taskCreateOutputSchema, taskRelationWriteResultSchema } from '@taskoid/contract';
 import { buildApp } from './app.js';
 import { baseDeps } from './testing.js';
 import { createTaskRepository } from '#adapters/db/tasks-repository.js';
@@ -69,13 +69,23 @@ afterAll(async () => {
 describe('v1 shared write pipeline with real Postgres', () => {
   it.each(Object.entries(API_ROUTES).filter(([, route]) => route.path.startsWith('/api/v1/') && route.method !== 'GET'))(
     'registry write %s replays three times byte-for-byte without repeating its resource delta or audit', async (name, route) => {
-      let projectId = '', statusId = '', sectionId = '', labelId = '', taskId = '', eventId = '', epicId = '', relatedTaskId = '', relationId = '';
+      let projectId = '', statusId = '', sectionId = '', labelId = '', taskId = '', eventId = '', epicId = '', relatedTaskId = '', relationId = '', commentId = '';
       let taskVersion = 1;
-      if (['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore', 'auditRevert', 'taskRelationCreate', 'taskRelationDelete'].includes(name)) {
+      if (name.startsWith('comment') || ['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore', 'auditRevert', 'taskRelationCreate', 'taskRelationDelete'].includes(name)) {
         const created = await app.request(API_ROUTES.tasksCreate.path, { method: 'POST', headers, body: JSON.stringify({ title: 'Base task' }) });
         const result = envelopeSchema(taskCreateOutputSchema).parse(await created.json());
         if (!result.ok) throw new Error('Task fixture failed');
         taskId = result.data.task.id;
+        if (name.startsWith('comment') && name !== 'commentCreate') {
+          const createdComment = await app.request(API_ROUTES.commentCreate.path.replace(':id', taskId), { method: 'POST', headers, body: JSON.stringify({ body: 'Base comment' }) });
+          const parsedComment = envelopeSchema(commentWriteResultSchema).parse(await createdComment.json());
+          if (!parsedComment.ok) throw new Error('Comment fixture failed');
+          commentId = parsedComment.data.comment.id;
+          if (name === 'commentRestore') {
+            expect((await app.request(API_ROUTES.commentDelete.path.replace(':id', commentId), { method: 'DELETE', headers, body: '{}' })).status).toBe(200);
+            taskVersion = 2;
+          }
+        }
         if (name.startsWith('taskRelation')) {
           const other = await app.request(API_ROUTES.tasksCreate.path, { method: 'POST', headers, body: JSON.stringify({ title: 'Other task' }) });
           const parsed = envelopeSchema(taskCreateOutputSchema).parse(await other.json());
@@ -146,6 +156,10 @@ describe('v1 shared write pipeline with real Postgres', () => {
         sectionDelete: { input: {}, action: 'section.delete', table: 'sections', added: -1 },
         sectionArchive: { input: {}, action: 'section.archive', table: 'sections', added: 0 },
         tasksCreate: { input: { title: 'Registry replay' }, action: 'task.create', table: 'tasks', added: 1 },
+        commentCreate: { input: { body: 'Replay comment' }, action: 'comment.create', table: 'comments', added: 1 },
+        commentUpdate: { input: { body: 'Updated comment' }, action: 'comment.update', table: 'comments', added: 0 },
+        commentDelete: { input: {}, action: 'comment.delete', table: 'comments', added: 0 },
+        commentRestore: { input: {}, action: 'comment.restore', table: 'comments', added: 0 },
         taskRelationCreate: { input: { kind: 'blocks', taskId: relatedTaskId }, action: 'task_relation.create', table: 'task_relations', added: 1 },
         taskRelationDelete: { input: {}, action: 'task_relation.delete', table: 'task_relations', added: -1 },
         taskDelete: { input: {}, action: 'task.delete', table: 'tasks', added: 0 },
@@ -168,7 +182,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
       const fixture = fixtures[name];
       if (!fixture) throw new Error('Add a registry write fixture for ' + name);
       const key = randomUUID();
-      const send = (suffix = '') => app.request(route.path.replace(':id', eventId || taskId || epicId || (name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId)).replace(':relationId', relationId) + suffix, { method: route.method, headers: { ...headers, ...(taskId && !name.startsWith('taskRelation') ? { 'If-Match': `"${taskVersion}"` } : {}), 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(fixture.input) });
+      const send = (suffix = '') => app.request(route.path.replace(':id', eventId || commentId || taskId || epicId || (name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId)).replace(':relationId', relationId) + suffix, { method: route.method, headers: { ...headers, ...(taskId && name !== 'commentCreate' && !name.startsWith('taskRelation') ? { 'If-Match': `"${taskVersion}"` } : {}), 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(fixture.input) });
       const before = await counts(fixture.table);
       const preview = await send('?dryRun=true');
       expect(preview.status).toBe(200);

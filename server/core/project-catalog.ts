@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import {
-  epicSchema, epicStateSchema, labelSchema, quickAddMetadataSchema, taskRelationSchema, taskSchema, taskStatusAction, encodePublicId, appError, err, fieldChangeSchema, generateKeyBetween, ok, projectSchema, sectionSchema, statusSchema,
+  commentSchema, epicSchema, epicStateSchema, labelSchema, quickAddMetadataSchema, taskRelationSchema, taskSchema, taskStatusAction, encodePublicId, appError, err, fieldChangeSchema, generateKeyBetween, ok, projectSchema, sectionSchema, statusSchema,
   type AppError, type Result, type Project, type ProjectListItem, type PageRequest, type Label,
 } from '@taskoid/domain';
-import { epicRecordToWire, taskRelationToWire, ifMatchSchema, labelToWire, taskToWire, taskWireSchema, projectToWire, sectionToWire, statusToWire } from '@taskoid/contract';
+import { commentToWire, epicRecordToWire, taskRelationToWire, ifMatchSchema, labelToWire, taskToWire, taskWireSchema, projectToWire, sectionToWire, statusToWire } from '@taskoid/contract';
 import type { Clock, IdGenerator } from './ports.js';
 import { executePlan, type AppliedWrite, type ChangeSet, type PlannedWrite, type StoredResponse, type WriteRequest } from './write.js';
 
@@ -24,6 +24,7 @@ export type CascadeTask = z.infer<typeof taskCascadeSchema>;
 const causeSchema = z.object({ kind: z.enum(['task', 'epic']), id: z.uuid() }).optional();
 const detachGroupSchema = z.object({ groupId: z.uuid(), taskIds: z.array(z.uuid()) });
 const catalogRowSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('comment'), value: commentSchema }),
   z.object({ kind: z.literal('task_relation'), value: taskRelationSchema, operation: z.literal('delete').optional() }),
   z.object({ kind: z.literal('task'), value: taskSchema, causedBy: causeSchema, epicLink: z.enum(['keep', 'advance']).optional(), quickAdd: quickAddMetadataSchema.optional() }),
   z.object({ kind: z.literal('task-cascade'), value: taskCascadeSchema, advanceRefCounter: z.boolean().optional(), causedBy: causeSchema }),
@@ -36,6 +37,8 @@ const catalogRowSchema = z.discriminatedUnion('kind', [
 export type CatalogRow = z.infer<typeof catalogRowSchema>;
 const fieldChangesSchema = fieldChangeSchema.array();
 export const catalogSnapshotSchema = z.object({
+  comment: commentSchema.nullable().default(null),
+  commentTask: z.object({ id: z.uuid(), projectId: z.uuid() }).nullable().default(null),
   workspaceId: z.uuid().nullable().default(null), actors: z.array(z.object({ id: z.uuid(), disabledAt: z.string().nullable() })).default([]),
   lastTaskRanks: z.record(z.string(), z.string()).default({}), reservedTaskKeys: z.array(z.string()).default([]),
   taskTree: z.array(taskSchema.pick({ id: true, parentId: true, projectId: true, tenantId: true, rank: true, statusCategory: true, deletedAt: true, epicId: true }).extend({ ref: taskSchema.shape.ref.optional() })).default([]),
@@ -54,6 +57,7 @@ export type CatalogSnapshot = z.infer<typeof catalogSnapshotSchema>;
 type CatalogChild = Extract<CatalogRow, { kind: 'status' | 'section' }>;
 interface CatalogChildPage { after: { rank: string; id: string } | null; limit: number; includeArchived: boolean }
 interface CatalogSelection {
+  commentWrite?: { id: string } | { task: { id: string } | { ref: string } };
   relationWrite?: { keys: readonly ({ id: string } | { ref: string })[]; relationId?: string; checkGraph?: boolean; includeTrashed?: boolean };
   taskWrite?: { descendants?: boolean; tree?: boolean; idOrRef: string; externalRefs: { source: string; id: string }[] };
   taskTree?: boolean;
@@ -89,6 +93,7 @@ export interface CatalogDeps { catalog: ProjectCatalog; ids: IdGenerator; clock:
 type VersionedCatalogRow = Exclude<CatalogRow, { kind: 'task_relation' }>;
 export const catalogWire = (row: VersionedCatalogRow) => {
   switch (row.kind) {
+    case 'comment': return commentToWire(row.value);
     case 'task': return taskToWire(row.value);
     case 'task-cascade': return taskCascadeWire(row.value);
     case 'label': return labelToWire(row.value);
@@ -98,7 +103,7 @@ export const catalogWire = (row: VersionedCatalogRow) => {
     case 'epic': return epicRecordToWire(row.value);
   }
 };
-const catalogAuditState = (row: CatalogRow) => row.kind === 'task_relation' ? taskRelationToWire(row.value) : ({
+const catalogAuditState = (row: CatalogRow) => row.kind === 'task_relation' ? taskRelationToWire(row.value) : row.kind === 'comment' ? commentToWire(row.value) : ({
   ...catalogWire(row), deletedAt: row.value.deletedAt,
   createdAt: row.value.createdAt, updatedAt: row.value.updatedAt, version: row.value.version,
   ...(row.kind === 'epic' ? { detachGroupId: row.detachGroup?.groupId ?? null } : {}),

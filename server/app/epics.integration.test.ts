@@ -517,7 +517,7 @@ describe('US-092 epics API', () => {
     const uuid = (id: string) => decodePublicId('tsk', id);
     await pool.query("UPDATE epics SET deleted_at = now() - interval '31 days' WHERE id = $1", [decodePublicId('epc', epic.id)]);
     await pool.query("UPDATE tasks SET deleted_at = now() - interval '31 days' WHERE id = $1", [uuid(aged.id)]);
-    expect(await deps.maintenance.purgeTrash(new Date(Date.now() - 30 * 86_400_000).toISOString())).toEqual({ tasks: 1, projects: 0, labels: 0, epics: 1 });
+    expect(await deps.maintenance.purgeTrash(new Date(Date.now() - 30 * 86_400_000).toISOString())).toEqual({ tasks: 1, projects: 0, labels: 0, epics: 1, comments: 0 });
     expect(await counts()).toMatchObject({ epics: 0, groups: 0, linked: 0 });
     const rows = await pool.query('SELECT id, epic_id, deleted_at IS NOT NULL AS trashed FROM tasks WHERE id = ANY($1) ORDER BY title', [[uuid(live.id), uuid(aged.id), uuid(recent.id)]]);
     expect(rows.rows).toEqual([{ id: uuid(live.id), epic_id: null, trashed: false }, { id: uuid(recent.id), epic_id: null, trashed: true }]);

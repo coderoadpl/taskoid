@@ -169,6 +169,13 @@
       "when": 1795498597023,
       "tag": "0023_status_wip_limit",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795498597024,
+      "tag": "0024_comments",
+      "breakpoints": true
     }
   ]
 }

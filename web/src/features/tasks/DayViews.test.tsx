@@ -114,19 +114,19 @@ describe('TodayPage', () => {
     expect(within(chips).queryByText(/^Ignored/u)).not.toBeInTheDocument();
     expect(screen.getByLabelText('New task title')).toHaveValue('Call Sam tomorrow');
     await userEvent.keyboard('{Enter}');
-    await waitFor(() => expect(sent.at(-1)).toMatchObject({ mode: 'create', text: 'Call Sam tomorrow' }));
+    await waitFor(() => expect(sent.filter((request) => request.mode === 'create').at(-1)?.text).toBe('Call Sam tomorrow'));
 
-    await userEvent.clear(screen.getByLabelText('New task title'));
+    await waitFor(() => expect(screen.getByLabelText('New task title')).toHaveValue(''));
     await userEvent.type(screen.getByLabelText('New task title'), 'Call');
     expect(within(screen.getByRole('group', { name: 'Recognized details' })).getByText('Today')).toBeInTheDocument();
     await userEvent.keyboard('{Enter}');
-    await waitFor(() => expect(sent.at(-1)).toMatchObject({ mode: 'create', text: 'Call today' }));
+    await waitFor(() => expect(sent.filter((request) => request.mode === 'create').at(-1)?.text).toBe('Call today'));
 
-    await userEvent.clear(screen.getByLabelText('New task title'));
+    await waitFor(() => expect(screen.getByLabelText('New task title')).toHaveValue(''));
     await userEvent.type(screen.getByLabelText('New task title'), 'Call Sam start:');
     expect(within(screen.getByRole('group', { name: 'Recognized details' })).getByText('Today')).toBeInTheDocument();
     await userEvent.keyboard('{Enter}');
-    await waitFor(() => expect(sent.at(-1)).toMatchObject({ mode: 'create', text: 'Call Sam start: due:today' }));
+    await waitFor(() => expect(sent.filter((request) => request.mode === 'create').at(-1)?.text).toBe('Call Sam start: due:today'));
   });
 
   it('lets the default due chip be removed for the current draft only', async () => {
@@ -142,7 +142,7 @@ describe('TodayPage', () => {
     await userEvent.type(screen.getByLabelText('New task title'), ' now');
     expect(within(screen.getByRole('group', { name: 'Recognized details' })).queryByText('Today')).not.toBeInTheDocument();
     await userEvent.keyboard('{Enter}');
-    await waitFor(() => expect(sent.at(-1)).toMatchObject({ mode: 'create', text: 'Call Sam now' }));
+    await waitFor(() => expect(sent.filter((request) => request.mode === 'create').at(-1)?.text).toBe('Call Sam now'));
 
     await waitFor(() => expect(screen.getByLabelText('New task title')).toHaveValue(''));
     await userEvent.type(screen.getByLabelText('New task title'), 'Next');
@@ -160,7 +160,7 @@ describe('TodayPage', () => {
     expect(within(screen.getByRole('group', { name: 'Recognized details' })).queryByText('Today')).not.toBeInTheDocument();
     expect(screen.getByLabelText('New task title')).toHaveValue('Call Sam  ');
     await userEvent.type(screen.getByLabelText('New task title'), '{Enter}');
-    await waitFor(() => expect(sent.at(-1)).toMatchObject({ mode: 'create', text: 'Call Sam  ' }));
+    await waitFor(() => expect(sent.filter((request) => request.mode === 'create').at(-1)?.text).toBe('Call Sam  '));
   });
 });
 

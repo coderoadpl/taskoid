@@ -40,9 +40,22 @@ export const authorizeTenant = (ctx: Ctx, capability: Capability): Result<string
     : ok(ctx.identity.tenantId);
 };
 
-const TASK_SCOPES: Partial<Record<Capability, string>> = { 'task:read': 'tasks:read', 'task:update': 'tasks:update' };
-export const mayOnProject = (ctx: Ctx, capability: Capability, projectId: string): boolean => {
-  const scope = TASK_SCOPES[capability];
+const RESOURCE_SCOPES: Partial<Record<Capability, string>> = {
+  'task:read': 'tasks:read', 'task:update': 'tasks:update',
+  'comment:read': 'comments:read', 'comment:create': 'comments:create',
+  'comment:update': 'comments:update', 'comment:delete': 'comments:delete',
+};
+const mayWithToken = (ctx: Ctx, capability: Capability) => {
+  const scope = RESOURCE_SCOPES[capability];
   const scoped = ctx.identity.scopes === undefined || scope === undefined || ctx.identity.scopes.includes(scope);
-  return scoped && authorize(ctx, capability) === null && allowsProject(ctx.identity.projectAccess, projectId);
+  return scoped && authorize(ctx, capability) === null;
+};
+
+export const mayOnProject = (ctx: Ctx, capability: Capability, projectId: string): boolean =>
+  mayWithToken(ctx, capability) && allowsProject(ctx.identity.projectAccess, projectId);
+
+export const commentReadProjectIds = (ctx: Ctx): readonly string[] | undefined => {
+  if (!mayWithToken(ctx, 'task:read') || !mayWithToken(ctx, 'comment:read')) return [];
+  const access = ctx.identity.projectAccess;
+  return access?.mode === 'listed' ? access.projectIds : undefined;
 };

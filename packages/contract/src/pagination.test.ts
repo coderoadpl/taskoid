@@ -51,6 +51,14 @@ describe('pageQuerySchema', () => {
     },
   );
 
+  it('rejects year zero and accepts the first year supported by the cursor queries', () => {
+    const cursor = encodeCursor({ ...key, createdAt: '0000-01-01T00:00:00.000Z' });
+    expect(decodeCursor(cursor)).toBeNull();
+    expect(pageQuerySchema.safeParse({ cursor }).error?.issues).toMatchObject([{ message: 'Invalid cursor' }]);
+    const firstYear = { ...key, createdAt: '0001-01-01T00:00:00.000Z' };
+    expect(decodeCursor(encodeCursor(firstYear))).toEqual(firstYear);
+  });
+
   it('accepts the same limits on the client side', () => {
     expect(pageQueryInputSchema.parse({ limit: '2' })).toEqual({ limit: 2 });
     expect(pageQueryInputSchema.safeParse({ limit: '201' }).success).toBe(false);

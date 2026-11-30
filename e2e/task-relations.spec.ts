@@ -11,7 +11,7 @@ const createTask = async (page: Page, origin: string, projectId: string, title: 
   return result.data.task;
 };
 
-test('task relations: an edge alone blocks the list and board, and unlinking keeps an independent manual lock', async ({ page, baseURL }) => {
+test('task relations: an edge alone blocks the list and board, and unlinking keeps an independent manual lock', async ({ page, baseURL }, testInfo) => {
   const origin = new URL(baseURL ?? '').origin;
   await page.goto('/login');
   await page.locator('#login-email').fill('demo@taskoid.test');
@@ -19,7 +19,7 @@ test('task relations: an edge alone blocks the list and board, and unlinking kee
   await page.getByRole('button', { name: /sign in/i }).click();
   await expect(page.getByRole('button', { name: 'Switch tenant' })).toContainText('Acme');
 
-  const response = await page.request.post(API_ROUTES.projects.path, { headers: { origin }, data: { key: 'REL', name: 'Relation test project' } });
+  const response = await page.request.post(API_ROUTES.projects.path, { headers: { origin }, data: { key: testInfo.retry === 0 ? 'REL' : 'RELR', name: 'Relation test project' } });
   const project = envelopeSchema(projectWireSchema).parse(await response.json());
   if (!project.ok) throw new Error('Project fixture failed');
   const blocker = await createTask(page, origin, project.data.id, 'Review the release notes');

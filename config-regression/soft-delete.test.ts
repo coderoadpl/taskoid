@@ -3,14 +3,14 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
- * ADR-0005 (M1, US-019). Comments, attachments and views are soft-deleted
+ * ADR-0005 (M1, US-019). Attachments and views are soft-deleted
  * aggregates too but have no repositories yet; add them to SOFT_DELETED when
  * they land. Honest limit: a regex scan over SQL text, not a query planner — a
  * read behind a variable table name escapes it and stays a review lever.
  */
 
 const root = join(import.meta.dirname, '..');
-const SOFT_DELETED = ['tasks', 'projects', 'labels', 'epics'] as const;
+const SOFT_DELETED = ['tasks', 'projects', 'labels', 'epics', 'comments'] as const;
 const adaptersDir = join(root, 'server', 'adapters', 'db');
 const migrationsDir = join(root, 'server', 'drizzle');
 
@@ -84,17 +84,25 @@ const migrations = readdirSync(migrationsDir).filter((file) => file.endsWith('.s
 describe('ADR-0005 soft-delete probe', () => {
   it('finds the reads of the soft-deleted repositories (guards against a vacuous scan)', () => {
     const files = new Set(adapterSources.filter(({ source }) => [...source.matchAll(READ)].length > 0).map(({ file }) => file));
-    for (const file of ['tasks-repository.ts', 'projects-repository.ts', 'trash-repository.ts', 'workspace-repository.ts', 'epics-repository.ts']) expect(files.has(file)).toBe(true);
+    for (const file of ['tasks-repository.ts', 'projects-repository.ts', 'trash-repository.ts', 'workspace-repository.ts', 'epics-repository.ts', 'comments-repository.ts']) expect(files.has(file)).toBe(true);
     expect(adapterSources.reduce((count, { source }) => count + [...source.matchAll(READ)].length, 0)).toBeGreaterThan(30);
   });
 
-  it('every read of tasks, projects, labels and epics states its liveness', () => {
-    expect(adapterSources.flatMap(({ file, source }) => unfilteredReads(source).map((problem) => `${file} ${problem}`))).toEqual([]);
+  it('every read of a soft-deleted aggregate states its liveness, except the comment restore and revert lookups', () => {
+    const unfiltered = adapterSources.flatMap(({ file, source }) =>
+      unfilteredReads(source).map((problem) => `${file} ${problem.replace(/ @ line \d+:/, ':')}`));
+    // Restore and audit revert resolve the parent and before-state from the same trashed comment row.
+    expect(unfiltered).toEqual([
+      'comment-storage.ts comments: FROM comments WHERE tenant_id = ${tenantId} AND id = ${id ?? null}::uuid)',
+      'comment-storage.ts comments: FROM comments WHERE tenant_id = ${tenantId} AND id = ${id ?? null}::uuid) AS comment',
+    ]);
   });
 
   it('fails on a planted unfiltered read and ignores deletes', () => {
     expect(unfilteredReads('db.select().from(tasks).where(eq(tasks.tenantId, tenantId))')).toHaveLength(1);
     expect(unfilteredReads('sql`SELECT * FROM labels WHERE tenant_id = ${tenantId}`')).toHaveLength(1);
+    expect(unfilteredReads('db.select().from(comments).where(eq(comments.tenantId, tenantId))')).toHaveLength(1);
+    expect(unfilteredReads('db.select().from(comments).where(and(eq(comments.tenantId, tenantId), isNull(comments.deletedAt)))')).toEqual([]);
     expect(unfilteredReads('sql`SELECT 1 FROM projects p JOIN tasks t ON t.project_id = p.id WHERE p.deleted_at IS NULL`')).toHaveLength(1);
     expect(unfilteredReads('db.select().from(projects).where(and(eq(projects.id, id), isNull(projects.deletedAt)))')).toEqual([]);
     expect(unfilteredReads('sql`DELETE FROM tasks WHERE id = ${id}`')).toEqual([]);

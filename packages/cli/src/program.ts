@@ -1,5 +1,5 @@
 import { taskCliUpdate } from './task-input.js';
-import { newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
+import { editCommentSchema, newCommentSchema, newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
 import { tasksFilterSchema, trashQuerySchema, taskBulkEnvelopeSchema, epicCreateInputSchema, epicUpdateInputSchema, epicListQuerySchema, epicCloseInputSchema, quickAddInputSchema, type EpicWire, type QuickAddPreview } from '@taskoid/contract';
 import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInputSchema, projectUpdateInputSchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema } from '@taskoid/contract';
 import { workspaceUpdateSchema } from '@taskoid/domain';
@@ -13,7 +13,7 @@ import { createCliAuthAdapter, followMagicLink } from '@taskoid/auth-client';
 import type { AuthClientPort } from '@taskoid/client';
 import { collectPages, createApiClient, type ApiClient } from '@taskoid/client';
 import {
-  idempotencyKeySchema,
+  idempotencyKeySchema, pageQueryInputSchema,
   auditQuerySchema,
   TENANT_HEADER,
   cardCreateInputSchema,
@@ -246,6 +246,7 @@ const PREVIEWABLE_COMMANDS = new Set([
   'status-set create', 'status-set update', 'status-set delete',
   'section create', 'section update', 'section archive', 'section delete',
   'task add', 'task update', 'task move', 'task complete', 'task reopen', 'task cancel', 'task delete', 'task restore', 'task bulk',
+  'task comment add', 'comment edit', 'comment delete', 'comment restore',
   'label create', 'label update', 'label rename', 'label delete', 'label restore',
   'epic create', 'epic update', 'epic start', 'epic complete', 'epic cancel', 'epic reopen', 'epic delete', 'epic restore',
 ]);
@@ -603,8 +604,8 @@ audit.command('revert <audId>').description('Restore the values an audit event r
   });
 
 const trashListArgsSchema = trashQuerySchema.omit({ entityType: true }).extend({ type: trashQuerySchema.shape.entityType, all: z.boolean() });
-program.command('trash').description('Deleted tasks, projects, labels and epics (kept 30 days)')
-  .command('list').description('List deleted items, newest first').option('--type <task|project|label|epic>').option('--cursor <cursor>').option('--limit <n>').option('--all', 'follow every page', false)
+program.command('trash').description('Deleted tasks, projects, labels, epics and comments (kept 30 days)')
+  .command('list').description('List deleted items, newest first').option('--type <task|project|label|epic|comment>').option('--cursor <cursor>').option('--limit <n>').option('--all', 'follow every page', false)
   .action(async (options: unknown) => {
     const ctx = cliCtx();
     const input = parseArgs(trashListArgsSchema, options, ctx.output);
@@ -1428,6 +1429,45 @@ publicCmd
       (profile) => `${profile.slug}\t${profile.displayName}\t(v${profile.contentVersion})`,
     );
   });
+
+const taskComment = task.command('comment').description('Comments on a task');
+taskComment.command('add <ref> <body...>').option('--kind <note|question|answer>').description('Add a Markdown comment')
+  .action(async (ref: string, words: string[], options: unknown) => {
+    const ctx = cliCtx();
+    const input = parseArgs(newCommentSchema, { body: words.join(' '), kind: optionsRecord(options)['kind'] }, ctx.output);
+    if (input) emit(await ctx.api.addComment(ref, input, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `added comment: ${data.comment.id}`);
+  });
+taskComment.command('list <ref>').description('List comments oldest first').option('--cursor <cursor>').option('--limit <n>').option('--all', 'follow every page', false)
+  .action(async (ref: string, options: unknown) => {
+    const ctx = cliCtx();
+    const { all, ...raw } = optionsRecord(options);
+    const page = parseArgs(pageQueryInputSchema, raw, ctx.output);
+    if (!page) return;
+    const result = all === true ? await collectPages((cursor) => ctx.api.listComments(ref, { ...page, ...(cursor === undefined ? {} : { cursor }) })) : await ctx.api.listComments(ref, page);
+    emit(result, ctx.output, (data) => pageLines(data, 'no comments', (row) => `${row.id} [${row.kind}] ${row.body}`,
+      moreCommand(`taskoid task comment list ${ref}`, { '--limit': page.limit })));
+  });
+
+const comment = program.command('comment').description('Manage a comment by ID');
+const commentCondition = (options: unknown) => ifMatchSchema.optional().safeParse(optionsRecord(options)['ifMatch']);
+comment.command('edit <id> <body...>').description('Replace the Markdown body').option('--if-match <etag>')
+  .action(async (id: string, words: string[], options: unknown) => {
+    const ctx = cliCtx();
+    const input = parseArgs(editCommentSchema, { body: words.join(' ') }, ctx.output);
+    if (!input) return;
+    const condition = commentCondition(options);
+    if (!condition.success) { emit(err(validation('Invalid If-Match validator')), ctx.output, () => ''); return; }
+    emit(await ctx.api.editComment(id, input, condition.data, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `edited comment: ${data.comment.id}`);
+  });
+for (const [verb, method] of [['delete', 'deleteComment'], ['restore', 'restoreComment']] as const) {
+  comment.command(`${verb} <id>`).description(verb === 'delete' ? 'Move a comment to the trash' : 'Restore a comment from the trash').option('--if-match <etag>')
+    .action(async (id: string, options: unknown) => {
+      const ctx = cliCtx();
+      const condition = commentCondition(options);
+      if (!condition.success) { emit(err(validation('Invalid If-Match validator')), ctx.output, () => ''); return; }
+      emit(await ctx.api[method](id, condition.data, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `${verb}d comment: ${data.comment.id}`);
+    });
+}
 
 const leafPaths = (command: Command): string[] =>
   command.commands.flatMap((child) => child.commands.length === 0 ? [commandPath(child)] : leafPaths(child));

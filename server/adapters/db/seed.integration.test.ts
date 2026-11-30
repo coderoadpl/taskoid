@@ -113,11 +113,14 @@ const truncateAfter = async (client: pg.Client, stage: string): Promise<void> =>
 };
 
 let client: pg.Client;
+let expected: Awaited<ReturnType<typeof readDataset>>;
 
 beforeAll(async () => {
   await recreateDatabase();
   client = new pg.Client({ connectionString: seedDatabaseUrl });
   await client.connect();
+  runSeed();
+  expected = await readDataset(client);
 }, 60_000);
 
 afterAll(async () => {
@@ -127,10 +130,8 @@ afterAll(async () => {
 
 describe('seed convergence', () => {
   it(
-    'converges from every stage boundary to one exact idempotent dataset',
+    'creates the exact baseline demo dataset',
     async () => {
-      runSeed();
-      const expected = await readDataset(client);
       const demoUserId = expected.users[0]?.id;
 
       expect(expected.users).toEqual([
@@ -232,22 +233,25 @@ describe('seed convergence', () => {
           created_by: demoUserId,
         },
       ]);
-
-      for (const stage of ['user', 'tenants', 'tenant-admins', 'members', 'tenant-domains']) {
-        await truncateAfter(client, stage);
-        runSeed();
-        expect(await readDataset(client)).toEqual(expected);
-      }
-
-      runSeed();
-      expect(await readDataset(client)).toEqual(expected);
-      expect((await client.query('SELECT tenant_id, count(*)::int AS count FROM projects WHERE is_inbox GROUP BY tenant_id ORDER BY tenant_id')).rows).toEqual([
-        { tenant_id: 'tenant-acme', count: 1 }, { tenant_id: 'tenant-globex', count: 1 },
-      ]);
-      expect((await client.query("SELECT tenant_id, count(*)::int AS count FROM actors WHERE user_id=$1 AND kind='human' GROUP BY tenant_id ORDER BY tenant_id", [demoUserId])).rows).toEqual([
-        { tenant_id: 'tenant-acme', count: 1 }, { tenant_id: 'tenant-globex', count: 1 },
-      ]);
     },
     30_000,
   );
+
+  it.each(['user', 'tenants', 'tenant-admins', 'members', 'tenant-domains'])('converges from the %s stage', async (stage) => {
+    await truncateAfter(client, stage);
+    runSeed();
+    expect(await readDataset(client)).toEqual(expected);
+  }, 30_000);
+
+  it('preserves the dataset and unique workspace records on replay', async () => {
+    const demoUserId = expected.users[0]?.id;
+    runSeed();
+    expect(await readDataset(client)).toEqual(expected);
+    expect((await client.query('SELECT tenant_id, count(*)::int AS count FROM projects WHERE is_inbox GROUP BY tenant_id ORDER BY tenant_id')).rows).toEqual([
+      { tenant_id: 'tenant-acme', count: 1 }, { tenant_id: 'tenant-globex', count: 1 },
+    ]);
+    expect((await client.query("SELECT tenant_id, count(*)::int AS count FROM actors WHERE user_id=$1 AND kind='human' GROUP BY tenant_id ORDER BY tenant_id", [demoUserId])).rows).toEqual([
+      { tenant_id: 'tenant-acme', count: 1 }, { tenant_id: 'tenant-globex', count: 1 },
+    ]);
+  }, 30_000);
 });

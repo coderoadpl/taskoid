@@ -1,0 +1,56 @@
+{
+  "argv": [
+    "--json",
+    "--dry-run",
+    "comment",
+    "edit",
+    "{{comment}}",
+    "Do not persist",
+    "--if-match",
+    "\"1\""
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "dryRun": true,
+      "result": {
+        "comment": {
+          "id": "<cmt#2>",
+          "taskId": "<tsk#1>",
+          "kind": "question",
+          "body": "Do not persist",
+          "authorActorId": "<act#1>",
+          "createdAt": "<timestamp>",
+          "editedAt": "<timestamp>",
+          "deletedAt": null,
+          "version": 2
+        }
+      },
+      "changes": [
+        {
+          "field": "body",
+          "before": "**Why** this title?",
+          "after": "Do not persist",
+          "entity": "comment",
+          "id": "<cmt#2>"
+        },
+        {
+          "field": "editedAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "comment",
+          "id": "<cmt#2>"
+        },
+        {
+          "field": "version",
+          "before": 1,
+          "after": 2,
+          "entity": "comment",
+          "id": "<cmt#2>"
+        }
+      ],
+      "warnings": []
+    }
+  }
+}

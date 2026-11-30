@@ -353,6 +353,12 @@ describe('buildApp routes', () => {
     const statusId = fixture.publicId('sts', fixture.state.statuses.find((s) => s.name === 'Review')?.id);
     const storedTask = taskFixture({ tenantId: acme.id });
     deps.tasks.find = async () => ({ task: storedTask, labels: [] });
+    const commentId = fixture.deps.ids.nextId();
+    const comment = { id: commentId, taskId: storedTask.id, authorActorId: '018f1234-5678-7000-8000-000000000001', tenantId: acme.id,
+      kind: 'note' as const, body: 'Initial comment', createdAt: deps.clock.nowIso(), editedAt: null, deletedAt: name === 'commentRestore' ? deps.clock.nowIso() : null, version: 1 };
+    fixture.state.commentTask = { id: storedTask.id, projectId: storedTask.projectId };
+    fixture.state.comment = name === 'commentCreate' ? null : comment;
+    deps.comments.listByTask = async () => ({ items: [comment], next: null });
     if (name === 'tasksCreate') fixture.state.projects = fixture.state.projects.map((p) => ({ ...p, isInbox: true }));
     await writeLabel(fixture.ctx, 'create', null, { name: 'Base' }, fixture.deps, writeRequest, serializeTestWrite);
     const labelId = fixture.publicId('lbl', fixture.state.labels[0]?.id);
@@ -394,6 +400,7 @@ describe('buildApp routes', () => {
     });
     const catalogInputs: Record<string, unknown> = {
       taskUpdate: { title: 'Updated' }, taskComplete: {}, taskCancel: {}, taskReopen: {},
+      commentCreate: { body: 'Markdown' }, commentUpdate: { body: 'Edited' }, commentDelete: {}, commentRestore: {},
       taskRelationCreate: { kind: 'blocks', taskId: fixture.publicId('tsk', otherTaskId) }, taskRelationDelete: {},
       labelCreate: { name: 'New' }, labelUpdate: { name: 'Updated' }, labelDelete: {},
       projectCreate: { key: 'NEW', name: 'New' }, projectUpdate: { name: 'Updated' }, projectDelete: {}, projectArchive: {}, projectUnarchive: {}, projectRestore: {}, labelRestore: {},
@@ -402,11 +409,11 @@ describe('buildApp routes', () => {
       sectionCreate: { projectId, name: 'New' }, sectionUpdate: { name: 'Updated' }, sectionDelete: {}, sectionArchive: {},
       epicCreate: { name: 'New' }, epicUpdate: { name: 'Updated' }, epicDelete: {}, epicStart: {}, epicComplete: {}, epicCancel: {}, epicReopen: {}, epicRestore: {},
     };
-    const catalogId = name === 'auditRevert' ? encodePublicId('aud', auditEventId) ?? '' : name.startsWith('task') ? 'INB-1' : name.startsWith('label') ? labelId : name.startsWith('epic') ? epicId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
+    const catalogId = name === 'auditRevert' ? encodePublicId('aud', auditEventId) ?? '' : name === 'commentCreate' ? 'INB-1' : name.startsWith('comment') ? encodePublicId('cmt', commentId) ?? '' : name.startsWith('task') ? 'INB-1' : name.startsWith('label') ? labelId : name.startsWith('epic') ? epicId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
     const operation = openApiDocument.paths[route.path.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, '{$1}')]?.[route.method.toLowerCase()];
     expect(operation?.operationId).toBe(name);
     const singleResource = ['taskGet', 'tasksCreate', 'taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore'].includes(name)
-      || /^(label|project|status|section|epic)(Get|Create|Update|Delete|Archive|Unarchive|Restore|Start|Complete|Cancel|Reopen)$/.test(name);
+      || /^(label|project|status|section|epic|comment)(Get|Create|Update|Delete|Archive|Unarchive|Restore|Start|Complete|Cancel|Reopen)$/.test(name);
     const check = async (response: Response, status: number, preview = false) => {
       expect(response.status).toBe(status);
       const mediaType = response.headers.get('content-type')?.split(';')[0] ?? '';
@@ -433,8 +440,8 @@ describe('buildApp routes', () => {
       expect(validate({ unexpected: true })).toBe(false);
       if (name !== 'openapi' || status >= 400) expect(response.headers.get('cache-control')).toBe('no-store');
       if (status === 200 && singleResource && !preview) {
-        const version = z.union([z.object({ version: z.number() }), z.object({ task: z.object({ version: z.number() }) }), z.object({ epic: z.object({ version: z.number() }) })]).parse(object['data']);
-        expect(response.headers.get('etag')).toBe('"' + ('version' in version ? version.version : 'task' in version ? version.task.version : version.epic.version) + '"');
+        const version = z.union([z.object({ version: z.number() }), z.object({ task: z.object({ version: z.number() }) }), z.object({ epic: z.object({ version: z.number() }) }), z.object({ comment: z.object({ version: z.number() }) })]).parse(object['data']);
+        expect(response.headers.get('etag')).toBe('"' + ('version' in version ? version.version : 'task' in version ? version.task.version : 'comment' in version ? version.comment.version : version.epic.version) + '"');
         expect(operation?.responses['200']?.headers).toHaveProperty('ETag');
         expect(operation?.responses['200']?.headers).toHaveProperty('Cache-Control');
       }

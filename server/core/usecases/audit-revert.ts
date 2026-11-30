@@ -18,10 +18,11 @@ import { rootOf, taskDescendants, validateTaskTree } from './task-tree.js';
 import { concealedTasks, detachGroupOf, epicSelection, planEpicRevert, type EpicPlan } from './epics.js';
 import { planTaskRelationRevert, taskRelationRevertSelection } from './task-relations.js';
 import { mayOnProject } from '../authorize.js';
+import { authorizeCommentRevert, planCommentRevert } from './comments.js';
 
 const REVERT_WINDOW_DAYS = 7;
 type RevertKind = (typeof REVERTIBLE_ENTITY_TYPES)[number];
-const KIND_PREFIX: Record<RevertKind, PublicIdPrefix> = { task: 'tsk', project: 'prj', label: 'lbl', status: 'sts', section: 'sec', epic: 'epc', task_relation: 'rel' };
+const KIND_PREFIX: Record<RevertKind, PublicIdPrefix> = { task: 'tsk', project: 'prj', label: 'lbl', status: 'sts', section: 'sec', epic: 'epc', task_relation: 'rel', comment: 'cmt' };
 const FIELD_PREFIX: Record<string, PublicIdPrefix> = {
   projectId: 'prj', statusId: 'sts', sectionId: 'sec', workspaceId: 'wsp', assigneeActorId: 'act', createdByActorId: 'act', updatedByActorId: 'act',
 };
@@ -240,6 +241,7 @@ const revertChild = (kind: 'status' | 'section', { ctx, event, entityId, snapsho
 const selectionFor = (kind: RevertKind, entityId: string, event: AuditEvent) => {
   const publicId = encodePublicId(KIND_PREFIX[kind], entityId) ?? '';
   switch (kind) {
+    case 'comment': return { commentWrite: { id: entityId } };
     case 'task_relation': return taskRelationRevertSelection(event, entityId);
     case 'task': return { taskBulk: { live: [publicId], trashed: [publicId], externalRefs: eventExternalRefs(event) } };
     case 'project': return { reservedTaskKeys: true, taskProjectId: entityId, trashedProjectId: entityId };
@@ -270,6 +272,8 @@ export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, dep
   if (event.causeEventId) return unsupported('This change belongs to another write; revert the event that owns it', encodePublicId('aud', event.causeEventId));
   for (let attempt = 0; attempt < 32; attempt++) {
     const snapshot = await deps.catalog.snapshot(scope.value, selectionFor(kind.data, entityId, event));
+    const comment = kind.data === 'comment' ? authorizeCommentRevert(ctx, snapshot, actor.value, event) : null;
+    if (comment && !comment.ok) return comment;
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
@@ -287,8 +291,8 @@ export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, dep
     }
     const revert: RevertInput = { ctx, event, entityId, snapshot, at, actorId: actor.value.id, deletionId: deps.ids.nextId(), human: actor.value.kind === 'human' && request.sessionId !== null };
     const epicPlan = kind.data === 'epic' ? planEpicRevert(ctx, event, entityId, snapshot, { at, nextId: () => deps.ids.nextId() }) : null;
-    const planned = kind.data === 'task_relation' ? planTaskRelationRevert(ctx, event, entityId, snapshot, { createdByActorId: actor.value.id, createdAt: at }) : epicPlan ? fromEpicPlan(epicPlan) : kind.data === 'task' ? revertTask(revert) : kind.data === 'project' ? revertProject(revert) : kind.data === 'label' ? revertLabel(revert)
-      : kind.data === 'epic' ? err(validation('Unexpected epic revert')) : revertChild(kind.data, revert);
+    const planned = comment?.ok ? planCommentRevert(comment.value, event, at) : kind.data === 'task_relation' ? planTaskRelationRevert(ctx, event, entityId, snapshot, { createdByActorId: actor.value.id, createdAt: at }) : epicPlan ? fromEpicPlan(epicPlan) : kind.data === 'task' ? revertTask(revert) : kind.data === 'project' ? revertProject(revert) : kind.data === 'label' ? revertLabel(revert)
+      : kind.data === 'epic' || kind.data === 'comment' ? err(validation('Unexpected audit revert')) : revertChild(kind.data, revert);
     if (!planned.ok) return planned;
     const changed = epicPlan?.ok ? epicPlan.value.changed : [];
     const plan = { ...planCatalog(scope.value, planned.value.rows, planned.value.before, 'revert', deps, event.id), jobs: planned.value.jobs, concealed: concealedTasks(ctx, changed) };

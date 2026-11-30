@@ -1269,6 +1269,9 @@ code.
   read the message back over Mailpit's HTTP API to recover the link, so there is
   no in-app dev route to keep off production. The magic-link sender in
   `create-auth.ts` is one consumer of `sendMail`, not the port's shape.
+- `CommentRepository`: tenant- and task-scoped live comment pages. Comment writes
+  use the project catalog so task visibility, optimistic concurrency, audit and
+  idempotent receipts are coordinated against the same catalog revision.
 - `TodoRepository`, `CardRepository`, `TenantDomainRepository`,
   `TenantRepository`, `TenantAccessReader`: the per-aggregate repository ports
   (todos, board cards, tenant domains, tenants + owner grants, staff/member

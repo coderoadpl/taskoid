@@ -1,3 +1,4 @@
+import { registerCommentRoutes } from './comment-routes.js';
 import { registerLabelRoutes } from './label-routes.js';
 import { registerEpicRoutes } from './epic-routes.js';
 import { registerTaskRelationRoutes } from './task-relation-routes.js';
@@ -82,21 +83,10 @@ import { requestContext, requestIdMiddleware, respond, storedResponse } from './
 import { recordException, telemetryMiddleware } from './telemetry.js';
 import { getWorkspace, getCurrentMe, updateWorkspace } from '#core/index.js';
 import { workspaceUpdateSchema } from '@taskoid/domain';
-import { parseWriteRequest } from './write-request.js';
+import { parseWriteRequest, readJsonBody } from './write-request.js';
 import { APP_VERSION } from './version.js';
 
 type Vars = { Variables: { identity: Identity; sessionId: string | null } };
-
-const readJsonBody = async (req: { text(): Promise<string> }) => {
-  const text = await req.text();
-  if (text === '') return ok({});
-  try {
-    const parsed: unknown = JSON.parse(text);
-    return ok(parsed);
-  } catch {
-    return err(validation('Invalid JSON'));
-  }
-};
 
 // The Better Auth namespace prefix, derived from the one sanctioned pattern so no
 // route string is spelled by hand (lint bans literal auth routes outside adapters).
@@ -268,6 +258,7 @@ export const buildApp = (deps: AppDeps) => {
   registerLabelRoutes(app, deps);
   registerEpicRoutes(app, deps);
   registerTaskRelationRoutes(app, deps);
+  registerCommentRoutes(app, deps);
 
   app.get(API_PATHS.currentMe, async (c) => respond(c.req, await getCurrentMe(ctxOf(c.get('identity')), deps)));
   app.get(API_PATHS.workspace, async (c) => respond(c.req, await getWorkspace(ctxOf(c.get('identity')), deps)));

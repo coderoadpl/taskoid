@@ -160,6 +160,7 @@ alias):
 | sections | `section list\|get\|create\|update\|archive\|delete --project <KEY\|prj_>` (aliases `show`, `add`) |
 
 | tasks | `task list\|get\|add\|update\|move\|complete\|reopen\|cancel\|delete\|restore\|bulk` (alias `show`; `task add --quick "<text>"`) |
+| comments | `task comment add <ref> <body…> [--kind <kind>]`, `task comment list <ref>`, `comment edit\|delete\|restore <cmt_…>` |
 | labels | `label list\|create\|update\|delete\|restore`, plus `label rename <id> <name>` (alias `add`) |
 | audit, trash | `audit list\|revert <aud_…>`, `trash list` |
 | identity | `me`, `whoami`, `workspace show\|update`, `version`, `health` |
@@ -243,7 +244,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
-  **<!--count:test-files-->204<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->205<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
@@ -256,7 +257,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   `check` green AND `smoke` green.**
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->222<!--/count--> integration tests against a real
+<!--count:integration-tests-->231<!--/count--> integration tests against a real
 Postgres and <!--count:e2e-tests-->27<!--/count--> Playwright tests across
 <!--count:e2e-specs-->13<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and
@@ -349,9 +350,9 @@ and actors, and do not delete data. See [ADR-0016](decisions/0016-personal-works
 
 - `taskoid task delete <id|ref>` moves a task and its live subtasks to the trash
   in one write, with one audit event per task. `taskoid task restore
-  <id|ref>` restores exactly that group. `taskoid trash list [--type task|project|label] [--all]`
+  <id|ref>` restores exactly that group. `taskoid trash list [--type task|project|label|epic|comment] [--all]`
   lists trashed items with `deletedAt` and the actor who deleted them. Projects
-  and labels use `project restore` and `label restore`.
+  and labels use `project restore` and `label restore`; comments use `comment restore`.
 - `taskoid audit revert <aud_…>` restores the event's `before` values within
   seven days, provided the entity has not changed since the event. If it has,
   the request returns 409 `stale_revert`. A bulk event that both moves a task to

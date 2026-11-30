@@ -35,6 +35,7 @@ import { SettingsRoute } from './routes/settings.js';
 import { TeamBoardRoute } from './routes/team-board.js';
 import { TodayRoute } from './routes/today.js';
 import { TodosRoute } from './routes/todos.js';
+import { CommentsRoute } from './routes/comments.js';
 import { TasksRoute, tasksSearchSchema } from './routes/tasks.js';
 import { UpcomingRoute } from './routes/upcoming.js';
 import { ThemeModeProvider } from './theme-mode.js';
@@ -133,6 +134,12 @@ const tasksRoute = createRoute({
   validateSearch: tasksSearchSchema,
 });
 
+const commentsRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: 'tasks/$taskRef/comments',
+  component: CommentsRoute,
+});
+
 const inboxRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
   path: 'inbox',
@@ -187,6 +194,7 @@ const router = createRouter({
       todayRoute,
       upcomingRoute,
       tasksRoute,
+      commentsRoute,
       epicsRoute,
       epicRoute,
       boardRoute,

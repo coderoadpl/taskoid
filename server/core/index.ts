@@ -6,6 +6,7 @@ export * from './usecases/audit.js';
 export * from './authorize.js';
 export * from './usecases/resolve-identity.js';
 export * from './usecases/todos.js';
+export * from './usecases/comments.js';
 export * from './usecases/tasks.js';
 export * from './usecases/members.js';
 export * from './usecases/bind-member.js';

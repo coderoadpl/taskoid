@@ -1,4 +1,4 @@
-import type { Actor, Epic, EpicProgressBucket, EpicState, Label, Inbox, Status, Workspace, WorkspaceUpdate, BoardId, Card, Member, Membership, Page, PageRequest, StaffMember, StaffRole, Tenant, TenantDomain, Task, TaskRelation, RelationTask, Todo, QuickAddDirectory } from '@taskoid/domain';
+import type { Actor, Comment, Epic, EpicProgressBucket, EpicState, Label, Inbox, Status, Workspace, WorkspaceUpdate, BoardId, Card, Member, Membership, Page, PageRequest, StaffMember, StaffRole, Tenant, TenantDomain, Task, TaskRelation, RelationTask, Todo, QuickAddDirectory } from '@taskoid/domain';
 
 /**
  * Ports: interfaces the core depends on, implemented in `adapters/`.
@@ -10,13 +10,13 @@ import type { JobRequest } from './jobs.js';
 import type { AppError, AuditEvent, Result } from '@taskoid/domain';
 
 export interface AuditRepository {
-  list(tenantId: string, after: string, limit: number): Promise<AuditEvent[]>;
+  list(tenantId: string, after: string, limit: number, commentProjectIds: readonly string[] | undefined): Promise<AuditEvent[]>;
   find(tenantId: string, id: string): Promise<AuditEvent | null>;
   latestFor(tenantId: string, entityId: string): Promise<string | null>;
 }
 
 export interface TrashItem {
-  entityType: 'task' | 'project' | 'label' | 'epic';
+  entityType: 'task' | 'project' | 'label' | 'epic' | 'comment';
   id: string;
   name: string;
   ref: string | null;
@@ -27,7 +27,7 @@ export interface TrashItem {
 }
 
 export interface TrashRepository {
-  list(tenantId: string, page: { after: { deletedAt: string; id: string } | null; limit: number; entityType: TrashItem['entityType'] | undefined }): Promise<TrashItem[]>;
+  list(tenantId: string, page: { after: { deletedAt: string; id: string } | null; limit: number; entityType: TrashItem['entityType'] | undefined; commentProjectIds?: readonly string[] }): Promise<TrashItem[]>;
 }
 
 /**
@@ -43,8 +43,12 @@ export interface JobsPort {
 }
 
 export interface MaintenancePort {
-  purgeTrash(cutoffIso: string): Promise<{ tasks: number; projects: number; labels: number; epics: number }>;
+  purgeTrash(cutoffIso: string): Promise<{ tasks: number; projects: number; labels: number; epics: number; comments: number }>;
   purgeIdempotencyRecords(): Promise<void>;
+}
+
+export interface CommentRepository {
+  listByTask(tenantId: string, taskId: string, projectId: string, page: PageRequest): Promise<Page<Comment>>;
 }
 
 export interface TaskRepository {
