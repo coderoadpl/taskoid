@@ -75,6 +75,7 @@ interface ColumnsInput<T extends BoardTask> {
   readonly statuses: readonly BoardStatus[] | null;
   readonly tasks: readonly T[];
   readonly matches: (task: T) => boolean;
+  readonly scope?: (task: T) => boolean;
   readonly now: number;
   readonly recentDays?: number;
 }
@@ -88,24 +89,24 @@ interface ColumnSpec {
   readonly wipLimit: number | null;
 }
 
-const column = <T extends BoardTask>(spec: ColumnSpec, members: readonly T[], recent: (task: T) => boolean, matches: (task: T) => boolean): BoardColumn<T> => {
+const column = <T extends BoardTask>(spec: ColumnSpec, members: readonly T[], shown: (task: T) => boolean, matches: (task: T) => boolean): BoardColumn<T> => {
   const sorted = [...members].sort(byRank);
-  const scoped = sorted.filter(recent);
+  const scoped = sorted.filter(shown);
   const cards = scoped.filter(matches);
   return { ...spec, cards, full: sorted.length, inScope: scoped.length, visible: cards.length, terminal: isTerminal(spec.category), ...wipOf(sorted.length, spec.wipLimit) };
 };
 
-export const boardColumns = <T extends BoardTask>({ statuses, tasks, matches, now, recentDays = RECENT_DAYS }: ColumnsInput<T>): BoardColumn<T>[] => {
+export const boardColumns = <T extends BoardTask>({ statuses, tasks, matches, scope = () => true, now, recentDays = RECENT_DAYS }: ColumnsInput<T>): BoardColumn<T>[] => {
   const topLevel = tasks.filter((task) => (task.parentId ?? null) === null);
-  const recent = (task: T) => isRecent(task, now, recentDays);
+  const shown = (task: T) => scope(task) && isRecent(task, now, recentDays);
   if (statuses === null) {
-    return CATEGORIES.map((category) => column({ key: category, statusId: null, category, name: null, color: 'gray', wipLimit: null }, topLevel.filter((task) => task.statusCategory === category), recent, matches));
+    return CATEGORIES.map((category) => column({ key: category, statusId: null, category, name: null, color: 'gray', wipLimit: null }, topLevel.filter((task) => task.statusCategory === category), shown, matches));
   }
   return [...statuses]
-    .filter((status) => status.archivedAt === null || topLevel.some((task) => task.statusId === status.id && recent(task)))
+    .filter((status) => status.archivedAt === null || topLevel.some((task) => task.statusId === status.id && shown(task)))
     .sort(byRank)
     .map((status) => column({ key: status.id, statusId: status.id, category: status.category, name: status.name, color: status.color, wipLimit: status.wipLimit ?? null },
-      topLevel.filter((task) => task.statusId === status.id), recent, matches));
+      topLevel.filter((task) => task.statusId === status.id), shown, matches));
 };
 
 type Target = Pick<BoardColumn<BoardTask>, 'statusId' | 'category'>;

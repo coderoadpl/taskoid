@@ -77,7 +77,8 @@ export const TaskBoard = ({ projectId, epicId, renderEpic }: TaskBoardProps) => 
   const [clock, setClock] = useState(() => Date.now());
   const now = useMinuteClock(tasks.dataUpdatedAt);
   const rows = useTaskRows(now, renderEpic);
-  const items = (tasks.data?.items ?? []).filter((task) => epicId === undefined || task.epicId === epicId);
+  const inEpic = (task: TaskItem) => epicId === undefined || task.epicId === epicId;
+  const items = (tasks.data?.items ?? []).filter(inEpic);
   const statuses = useStatuses(projectId, items);
 
   useEffect(() => {
@@ -95,10 +96,10 @@ export const TaskBoard = ({ projectId, epicId, renderEpic }: TaskBoardProps) => 
   }, [undoAt]);
 
   const everyTask = applyMoves(overlay, tasks.data?.items ?? []);
-  const moved: Card[] = everyTask.filter((task) => epicId === undefined || task.epicId === epicId);
+  const moved: Card[] = everyTask.filter(inEpic);
   const needle = filter.trim().toLocaleLowerCase();
   const matches = (task: TaskItem) => needle === '' || task.title.toLocaleLowerCase().includes(needle) || task.ref.toLocaleLowerCase().includes(needle);
-  const columns = statuses.columns === undefined ? null : boardColumns({ statuses: statuses.columns, tasks: moved, matches, now: now.getTime(), recentDays: RECENT_POLICY_DAYS });
+  const columns = statuses.columns === undefined ? null : boardColumns({ statuses: statuses.columns, tasks: everyTask, scope: inEpic, matches, now: now.getTime(), recentDays: RECENT_POLICY_DAYS });
   const byId = new Map(moved.map((task) => [task.id, task]));
   const labelById = new Map((labels.data?.items ?? []).map((label) => [label.id, label]));
   const subtasks = new Map<string, { done: number; total: number }>();

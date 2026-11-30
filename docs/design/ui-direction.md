@@ -684,15 +684,16 @@ List / Board switch already land; without `project` it is the cross-project
 board grouped by status category. Columns are the project's live statuses in
 rank order; an archived status still holding a card shows as a read-only column
 (no drop or reorder into it, and its cards move out to a live status of the
-target category). A status carries a nullable soft `wipLimit` (set with
+target category with no Undo, since the archived status takes no task back). A status carries a nullable soft `wipLimit` (set with
 `taskoid status-set update --wip-limit`); until saved views (US-055, PRD §6.6
 `View.wip`) exist, the limit lives on the status. The header then reads
 `visible / full · limit`: `full` counts every live top-level task in the status,
 the same count the server warns on (in a completed or cancelled column it
-includes cards closed before the recent window), `visible` the cards the column
-shows after the recent window and the personal quick filter, and the header
+includes cards closed before the recent window and, on an epic-filtered board,
+cards outside the epic), `visible` the cards the column shows after the epic
+filter, the recent window and the personal quick filter, and the header
 turns amber once `full` passes the limit. `PATCH /api/v1/tasks/:id` (and the
-complete, cancel and reopen intents) answer a move past the limit with
+complete, cancel and reopen intents) answer a move past the limit (a project move without `statusId` included) with
 `warnings: [{code: "wip_exceeded", statusId, count, limit}]` and the Undo toast
 says so; nothing is blocked. v1 warns on moves only: creating or restoring a
 task straight into a full status answers no warning, and only the task change
@@ -706,14 +707,17 @@ undo) holds the move in flight, rolls it back on an error and offers a 10 s
 Undo that puts the card back in its old status next to its old rank neighbour
 in the project (taken from every loaded task, not only the filtered cards); the
 10 s window starts when the server confirms the move. A refused move refetches
-the board so a retry carries the current version.
+the board so a retry carries the current version; dismissing that error brings
+back the Undo of a newer move still inside its window.
 Drag needs no library: pointer events (mouse and pen after 5 px, touch after a
 250 ms hold) and the keyboard path of §9.3 with live-region announcements; a
 keyboard lift ends on a pointer press or focus outside the card, a pointer
-released off every legal column cancels, and a keyboard drop into a collapsed
+released off every legal column or outside the board cancels (the target is
+taken from where it is released), and a keyboard drop into a collapsed
 column expands it and keeps focus on the card.
 Targets the shared transition table refuses (completed ↔ cancelled), or a
-category the task's project has no status for, are dimmed and skipped. The
+category the task's project has no status for, are dimmed and skipped; on the
+cross-project board a card stays put until its project's statuses have loaded. The
 filter row is a plain quick filter over title and ref until the query language
 (PRD §7.9) ships its field. What waits: the column `+ Add task` and `⋯`,
 assignee avatars (no actor directory yet), swimlanes, a column field other than

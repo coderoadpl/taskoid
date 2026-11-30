@@ -58,6 +58,16 @@ describe('board model', () => {
     expect(boardColumns({ statuses: limited, tasks: TASKS, matches: () => true, now: NOW, recentDays: 30 }).find((c) => c.key === 'done')).toMatchObject({ visible: 2, full: 2 });
   });
 
+  it('counts every live top-level task of a status as full while an epic scope picks which cards show, like the server WIP warning', () => {
+    const limited = STATUSES.map((s) => (s.id === 'done' ? { ...s, wipLimit: 2 } : s));
+    const tasks = [...TASKS, task('mine', 'done', 'V3', { completedAt: daysAgo(1) }), task('parkedOther', 'old', 'V1')];
+    const columns = boardColumns({ statuses: limited, tasks, scope: (t) => t.id === 'mine', matches: () => true, now: NOW });
+    expect(columns.find((c) => c.key === 'done')).toMatchObject({ visible: 1, inScope: 1, full: 3, wipLimit: 2, exceeded: true, overBy: 1 });
+    expect(columns.find((c) => c.key === 'done')?.cards.map((c) => c.id)).toEqual(['mine']);
+    expect(columns.find((c) => c.key === 'doing')).toMatchObject({ visible: 0, full: 3, exceeded: true });
+    expect(columns.map((c) => c.key)).not.toContain('old');
+  });
+
   it('shows a task in an archived status as a read-only column and moves it out to a live status', () => {
     const parked = task('p', 'old', 'V7');
     const columns = boardColumns({ statuses: STATUSES, tasks: [...TASKS, parked], matches: () => true, now: NOW });

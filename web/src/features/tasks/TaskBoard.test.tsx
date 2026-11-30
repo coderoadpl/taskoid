@@ -83,6 +83,21 @@ describe('TaskBoard', () => {
     expect(screen.getByRole('button', { name: 'Expand Done, 0 tasks' })).toBeInTheDocument();
   });
 
+  it('counts WIP over every top-level task of the status on an epic-filtered board', async () => {
+    const epicId = uuid(7001);
+    serve([
+      task(1401, 'Outside one', 'In progress', 'V1'), task(1402, 'Outside two', 'In progress', 'V2'),
+      task(1403, 'In the epic', 'In progress', 'V3', { epicId }),
+    ]);
+    renderWithProviders(<TaskBoard projectId={projectId} epicId={encodePublicId('epc', epicId) ?? ''} renderEpic={defaultRenderEpic} />);
+
+    const progress = await screen.findByRole('region', { name: 'In progress' });
+    expect(within(progress).getByText('In the epic')).toBeInTheDocument();
+    expect(within(progress).queryByText('Outside one')).not.toBeInTheDocument();
+    expect(within(progress).getByTestId('wip-count')).toHaveTextContent('1 / 3 · 2');
+    expect(within(progress).getByTestId('wip-count').parentElement).toHaveAttribute('data-over');
+  });
+
   it('collapses done to a rail of recent cards that expands and collapses again', async () => {
     wipBoard();
     renderWithProviders(<TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} />);
