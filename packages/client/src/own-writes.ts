@@ -1,6 +1,7 @@
 import { type ChangeItem } from '@taskoid/contract';
 
 export const OWN_WRITE_WINDOW_MS = 5 * 60_000;
+export const OWN_WRITE_SETTLE_MS = 500;
 const READS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 export interface OwnWrites {
@@ -28,6 +29,14 @@ export const createOwnWrites = (now: () => number, inner: typeof fetch = (input,
     return request;
   };
 
+  const settleInFlight = () => new Promise<void>((resolve) => {
+    const giveUp = setTimeout(resolve, OWN_WRITE_SETTLE_MS);
+    void Promise.all([...inFlight]).then(() => {
+      clearTimeout(giveUp);
+      resolve();
+    });
+  });
+
   const knows = (requestId: string) => {
     prune(now());
     return answered.has(requestId);
@@ -38,8 +47,8 @@ export const createOwnWrites = (now: () => number, inner: typeof fetch = (input,
     isOwn: async (change) => {
       const { requestId } = change;
       if (requestId === null) return false;
-      // The stream can deliver a change before the write's response names its request id, so wait for the writes already in flight.
-      if (!knows(requestId)) await Promise.all([...inFlight]);
+      // The stream can deliver a change before the write's response names its request id, so wait briefly for the writes already in flight; a stalled one must not hold back a remote change.
+      if (!knows(requestId)) await settleInFlight();
       return knows(requestId);
     },
   };

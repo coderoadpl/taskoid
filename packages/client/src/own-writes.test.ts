@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ChangeItem } from '@taskoid/contract';
 
-import { OWN_WRITE_WINDOW_MS, createOwnWrites } from './own-writes.js';
+import { OWN_WRITE_SETTLE_MS, OWN_WRITE_WINDOW_MS, createOwnWrites } from './own-writes.js';
 
 const ME = 'act_01kc000000e008000000000001';
 const TASK = 'tsk_01kc000000e008000000000001';
@@ -33,6 +33,10 @@ const harness = () => {
 };
 
 describe('own writes', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('claims only the change its own write request made, within the window', async () => {
     const tab = harness();
     await tab.own.fetch(`/api/v1/tasks/${TASK}`, { method: 'PATCH', body: JSON.stringify({ title: 'x' }) });
@@ -60,6 +64,19 @@ describe('own writes', () => {
     await pending;
     expect(await mine).toBe(true);
     expect(await remote).toBe(false);
+  });
+
+  it('gives up on a stalled unrelated write so a remote change is not held back', async () => {
+    vi.useFakeTimers();
+    const tab = harness();
+    void tab.own.fetch('/api/v1/hold', { method: 'POST', body: '{}' });
+    let verdict: boolean | undefined;
+    void tab.own.isOwn(change('req-cli')).then((own) => { verdict = own; });
+    await vi.advanceTimersByTimeAsync(OWN_WRITE_SETTLE_MS - 1);
+    expect(verdict).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(verdict).toBe(false);
+    tab.release();
   });
 
   it('stops waiting on a write that failed without an answer', async () => {
