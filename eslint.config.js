@@ -92,6 +92,10 @@ const STREAM_GLOBALS = ['EventSource', 'WebSocket'].map((name) => ({
   message: STREAM_MESSAGE,
 }));
 
+const restrictGlobals = (...globals) => ['error', { globals, checkGlobalObject: true }];
+// checkGlobalObject follows only global objects declared as variables; globalThis is built in, the browser ones are not.
+const BROWSER_GLOBAL_OBJECTS = { window: 'readonly', self: 'readonly' };
+
 const STORAGE_MESSAGE =
   'localStorage/sessionStorage are banned outside the designated persistence helper (lib/browser-storage.ts).';
 const STORAGE_GLOBALS = ['localStorage', 'sessionStorage'].map((name) => ({
@@ -569,15 +573,19 @@ export default tseslint.config(
     },
   },
   {
+    files: ['packages/**/*.{ts,tsx,js,mjs,cjs}', 'web/**/*.{ts,tsx}'],
+    languageOptions: { globals: BROWSER_GLOBAL_OBJECTS },
+  },
+  {
     files: ['packages/**/*.{ts,tsx,js,mjs,cjs}'],
     rules: {
-      'no-restricted-globals': ['error', ...STREAM_GLOBALS],
+      'no-restricted-globals': restrictGlobals(...STREAM_GLOBALS),
     },
   },
   {
     files: ['packages/client/src/live.ts'],
     rules: {
-      'no-restricted-globals': ['error', ...STREAM_GLOBALS.filter((global) => global.name !== 'EventSource')],
+      'no-restricted-globals': restrictGlobals(...STREAM_GLOBALS.filter((global) => global.name !== 'EventSource')),
     },
   },
   {
@@ -620,7 +628,7 @@ export default tseslint.config(
       'react-hooks/rules-of-hooks': 'error',
       'react/no-unstable-nested-components': 'error',
       'no-console': ['error', { allow: ['warn', 'error'] }],
-      'no-restricted-globals': ['error', ...HTTP_GLOBALS, ...STORAGE_GLOBALS],
+      'no-restricted-globals': restrictGlobals(...HTTP_GLOBALS, ...STORAGE_GLOBALS),
       'no-restricted-imports': [
         'error',
         {
@@ -692,7 +700,7 @@ export default tseslint.config(
   {
     files: ['web/src/lib/browser-storage.ts'],
     rules: {
-      'no-restricted-globals': ['error', ...HTTP_GLOBALS],
+      'no-restricted-globals': restrictGlobals(...HTTP_GLOBALS),
     },
   },
   {

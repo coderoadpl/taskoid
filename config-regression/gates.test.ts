@@ -103,6 +103,14 @@ const fixtures = {
     rel: join(clientDir, 'web-socket-probe.ts'),
     content: "export const probe = () => new WebSocket('x');\n",
   },
+  webQualifiedStreams: {
+    rel: join(webDir, 'qualified-stream-probe.ts'),
+    content: "export const probe = () => [new globalThis.EventSource('x'), new window.WebSocket('x')];\n",
+  },
+  clientQualifiedStreams: {
+    rel: join(clientDir, 'qualified-stream-probe.ts'),
+    content: "export const probe = () => [new globalThis.EventSource('x'), new self.WebSocket('x')];\n",
+  },
 } satisfies Record<string, { rel: string; content: string }>;
 
 const dcFixtures = [
@@ -129,6 +137,9 @@ interface EslintResult {
 }
 
 const messagesByFixture = new Map<string, EslintMessage[]>();
+const STDIN_PROBE = "export const probe = () => [new globalThis.EventSource('x'), new globalThis.WebSocket('x')];\n";
+const stdinProbeFiles = [liveModule, join('web', 'src', 'api.ts')];
+const stdinMessages = new Map<string, EslintMessage[]>();
 const depcruiseRules = new Set<string>();
 
 const write = (rel: string, content: string) => {
@@ -167,6 +178,17 @@ beforeAll(async () => {
       }
     }
   }
+
+  await Promise.all(stdinProbeFiles.map(async (rel) => {
+    const run = await runProbe(eslintBin, ['--format', 'json', '--stdin', '--stdin-filename', join(demoRoot, rel)], {
+      cwd: demoRoot,
+      encoding: 'utf8',
+      timeout: remaining(), maxBuffer: 32 * 1024 * 1024,
+      input: `${readFileSync(join(demoRoot, rel), 'utf8')}\n${STDIN_PROBE}`,
+    });
+    const results: EslintResult[] = JSON.parse(run.stdout);
+    stdinMessages.set(rel, results[0]?.messages ?? []);
+  }));
 
   const depBin = join(demoRoot, 'node_modules', '.bin', 'depcruise');
   const depRun = await runProbe(depBin, ['--output-type', 'json', dcDir, featureCoreDir, layoutDir], {
@@ -256,6 +278,19 @@ describe('the one sanctioned EventSource stays the only one (ADR-0002)', () => {
     const messages = messagesByFixture.get(liveModule);
     expect(messages).toBeDefined();
     expect(messages?.filter((message) => message.ruleId === 'no-restricted-globals')).toEqual([]);
+  });
+
+  const bannedNames = (messages: readonly EslintMessage[] | undefined) =>
+    (messages ?? []).filter((message) => message.ruleId === 'no-restricted-globals').map((message) => /'(\w+)'/.exec(message.message)?.[1]).sort();
+
+  it('bans the constructors reached through a global object in web/src and packages', () => {
+    expect(bannedNames(messagesByFixture.get(fixtures.webQualifiedStreams.rel))).toEqual(['EventSource', 'WebSocket']);
+    expect(bannedNames(messagesByFixture.get(fixtures.clientQualifiedStreams.rel))).toEqual(['EventSource', 'WebSocket']);
+  });
+
+  it('bans both qualified constructors in web/src/api.ts and only the WebSocket in live.ts', () => {
+    expect(bannedNames(stdinMessages.get(join('web', 'src', 'api.ts')))).toEqual(['EventSource', 'WebSocket']);
+    expect(bannedNames(stdinMessages.get(liveModule))).toEqual(['WebSocket']);
   });
 });
 

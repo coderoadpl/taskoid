@@ -31,9 +31,11 @@ server.listen({ onUnhandledRequest: 'error' });
 const dropSignal = (init?: RequestInit): RequestInit | undefined =>
   init === undefined ? init : { ...init, signal: null };
 
+/* eslint-disable no-restricted-globals -- the harness wraps MSW's fetch itself; app code never reaches it. */
 const patchedFetch = globalThis.fetch;
 globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) =>
   patchedFetch(input, dropSignal(init));
+/* eslint-enable no-restricted-globals */
 const OriginalRequest = globalThis.Request;
 globalThis.Request = class extends OriginalRequest {
   constructor(input: RequestInfo | URL, init?: RequestInit) {
