@@ -467,6 +467,18 @@ export const reopenTaskMutation = (api: ApiClient) =>
     call: ({ taskId, version }: { taskId: string; version?: number }) => api.reopenTask(taskId, {}, version === undefined ? undefined : versionTag(version)),
   });
 
+export const deleteTaskMutation = (api: ApiClient) =>
+  defineMutation({
+    mutationKey: [...tasksScopes.all(), 'delete'],
+    call: ({ taskId, version }: { taskId: string; version?: number }) => api.deleteTask(taskId, version === undefined ? undefined : versionTag(version)),
+  });
+
+export const restoreTaskMutation = (api: ApiClient) =>
+  defineMutation({
+    mutationKey: [...tasksScopes.all(), 'restore'],
+    call: ({ taskId }: { taskId: string }) => api.restoreTask(taskId),
+  });
+
 /** A task write can move an epic's progress and a project's open count, so it refreshes task lists, every epic read and the project counts. */
 export const taskWriteInvalidates = (): { queryKey: QueryKey }[] => [{ queryKey: tasksScopes.all() }, { queryKey: epicsScopes.all() }, projectCountsInvalidates()];
 

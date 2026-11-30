@@ -10,8 +10,10 @@ import {
   auditScopes,
   completeTaskMutation,
   deleteCommentMutation,
+  deleteTaskMutation,
   editCommentMutation,
   reopenTaskMutation,
+  restoreTaskMutation,
   taskAuditQuery,
   taskQuery,
   updateTaskMutation,
@@ -153,6 +155,8 @@ describe('task detail descriptors', () => {
     await run(updateTaskMutation(api), { id: task.id, version: 4, input: { priority: 1 } });
     await run(completeTaskMutation(api), { taskId: task.id, version: 5 });
     await run(reopenTaskMutation(api), { taskId: task.id, version: 6 });
+    await run(deleteTaskMutation(api), { taskId: task.id, version: 7 });
+    await run(restoreTaskMutation(api), { taskId: task.id });
     await run(addCommentMutation(api), { taskId: task.id, input: { body: 'Hi' }, idempotencyKey: 'key-1' });
     await run(addCommentMutation(api), { taskId: task.id, input: { body: 'Hi' } });
     await run(editCommentMutation(api), { id: comment.id, version: 2, input: { body: 'Edited' } });
@@ -161,6 +165,8 @@ describe('task detail descriptors', () => {
       ['PATCH', `/api/v1/tasks/${task.id}`, '"4"', null],
       ['POST', `/api/v1/tasks/${task.id}/complete`, '"5"', null],
       ['POST', `/api/v1/tasks/${task.id}/reopen`, '"6"', null],
+      ['DELETE', `/api/v1/tasks/${task.id}`, '"7"', null],
+      ['POST', `/api/v1/tasks/${task.id}/restore`, null, null],
       ['POST', `/api/v1/tasks/${task.id}/comments`, null, 'key-1'],
       ['POST', `/api/v1/tasks/${task.id}/comments`, null, null],
       ['PATCH', `/api/v1/comments/${comment.id}`, '"2"', null],
