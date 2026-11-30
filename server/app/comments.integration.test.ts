@@ -188,6 +188,29 @@ describe('task comments with Postgres', () => {
     expect((await read(allowed)).every(({ entityType }) => entityType !== 'comment')).toBe(true);
   });
 
+  it('reads one bounded audit page in one query across 10,000 hidden comment events', async () => {
+    const visibleTask = await createTask();
+    const hiddenProject = await success(await send(API_PATHS.projects, 'POST', { name: 'Hidden project', key: 'HID' }), envelopeSchema(projectWireSchema));
+    const hiddenTask = (await success(await send(API_PATHS.tasks, 'POST', { title: 'Hidden task', projectId: hiddenProject.id }), envelopeSchema(taskCreateOutputSchema))).task;
+    const visibleComment = await note(visibleTask.id, 'Visible body');
+    const hiddenComment = await note(hiddenTask.id, 'Hidden body');
+    const seed = (await audit()).find((event) => event.entityId === hiddenComment.id);
+    const visibleProjectId = decodePublicId('prj', visibleTask.projectId);
+    if (!seed || !visibleProjectId) throw new Error('Missing audit seed');
+    const first = BigInt(seed.seq);
+    await pool.query(`INSERT INTO audit_events (id, tenant_id, seq, at, actor_user_id, source, request_id, entity_type, entity_id, action, changes)
+      SELECT gen_random_uuid(), $1, $2::bigint + offset_seq, now(), 'owner', 'api', 'audit-page', 'comment',
+        CASE offset_seq WHEN 10001 THEN 'invalid-comment-id' WHEN 10002 THEN $3 ELSE $4 END,
+        'comment.update', '[]'::jsonb
+      FROM generate_series(1, 10002) AS offset_seq`, [tenant, first, visibleComment.id, hiddenComment.id]);
+    const queries: string[] = [];
+    const repository = createAuditRepository(drizzle(pool, { schema, logger: { logQuery: (query) => { queries.push(query); } } }));
+    const page = await repository.list(tenant, seed.seq, 1, [visibleProjectId]);
+    expect(queries).toHaveLength(1);
+    expect(page).toMatchObject([{ seq: String(first + 10002n), entityId: visibleComment.id }]);
+    expect(await repository.list(tenant, String(first + 10002n), 1, [visibleProjectId])).toEqual([]);
+  });
+
   it('serializes competing If-Match writes, replays the exact ETag and adds no duplicate audit', async () => {
     const task = await createTask();
     const created = await send(commentPath(task.id), 'POST', { body: 'Initial', kind: 'question' });
