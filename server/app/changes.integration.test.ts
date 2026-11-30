@@ -31,7 +31,7 @@ const foreignOwner = '019b0000-0000-7000-8000-0000000d0002';
 const agent = '019b0000-0000-7000-8000-0000000d0003';
 const deps = { ...baseDeps(), ids: createUuidV7Generator(), catalog: createProjectCatalog(db), tasks: createTaskRepository(db), comments: createCommentRepository(db),
   workspaces: createWorkspaceRepository(db), audit: createAuditRepository(db), changes: createChangeFeed(db),
-  liveStream: { pollMs: 20, heartbeatMs: 60_000, retryMs: 3000, maxPerIdentity: 6 },
+  liveStream: { pollMs: 20, heartbeatMs: 60_000, retryMs: 3000, maxPerIdentity: 6, recheckMs: 0, maxQueuedBytes: 1024 * 1024 },
   tenants: createTenantRepository(db), tenantAccess: createTenantAccessReader(db), tenantDomains: createTenantDomainRepository(db),
   authPort: { getAuthenticatedUser: async (headers: Headers) => {
     const userId = headers.get('x-test-user');

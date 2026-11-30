@@ -24,6 +24,9 @@ const changeToWire = (change: ChangeRecord): ChangeItem => changeItemSchema.pars
 const frame = (event: LiveEventName, id: string | null, data: unknown) =>
   `event: ${event}\n${id === null ? '' : `id: ${id}\n`}data: ${JSON.stringify(data)}\n\n`;
 
+const grantsOf = (identity: Identity) =>
+  JSON.stringify([identity.staffRole, identity.memberId, identity.scopes ?? null, identity.projectAccess ?? null]);
+
 const pause = (ms: number, signal: AbortSignal) => sleep(ms, undefined, { signal }).catch(() => undefined);
 
 export const registerLiveRoutes = (app: Hono<Vars>, deps: AppDeps) => {
@@ -70,6 +73,10 @@ export const registerLiveRoutes = (app: Hono<Vars>, deps: AppDeps) => {
         let lastWrite = Date.now();
         const write = (text: string) => {
           if (stop.signal.aborted) return;
+          if (controller.desiredSize === null || controller.desiredSize <= 0) {
+            stop.abort();
+            return;
+          }
           controller.enqueue(encoder.encode(text));
           lastWrite = Date.now();
         };
@@ -78,6 +85,8 @@ export const registerLiveRoutes = (app: Hono<Vars>, deps: AppDeps) => {
           stop.abort();
         };
         const run = async () => {
+          let current = identity;
+          let checkedAt = Date.now();
           let cursor = since ?? head;
           if (BigInt(cursor) > BigInt(head)) {
             cursor = head;
@@ -86,11 +95,17 @@ export const registerLiveRoutes = (app: Hono<Vars>, deps: AppDeps) => {
           write(`retry: ${settings.retryMs}\n`);
           write(frame('ready', cursor, { seq: cursor }));
           while (!stop.signal.aborted) {
-            const user = await deps.authPort.getAuthenticatedUser(headers, { dryRun: true });
-            const fresh = await resolveIdentity(user, recheck, deps);
-            if (!fresh.ok) return revoke(fresh.error.code);
+            if (Date.now() - checkedAt >= settings.recheckMs) {
+              checkedAt = Date.now();
+              const user = await deps.authPort.getAuthenticatedUser(headers, { dryRun: true });
+              const fresh = await resolveIdentity(user, recheck, deps);
+              if (!fresh.ok) return revoke(fresh.error.code);
+              if (fresh.value.tenantId !== current.tenantId || fresh.value.userId !== current.userId) return revoke('forbidden');
+              if (grantsOf(fresh.value) !== grantsOf(current)) write(frame('reset', cursor, { seq: cursor }));
+              current = fresh.value;
+            }
             for (let page = 0; page < PAGES_PER_TICK && !stop.signal.aborted; page += 1) {
-              const result = await listChanges(ctxOf(identity), cursor, PAGE_LIMIT_MAX, deps);
+              const result = await listChanges(ctxOf(current), cursor, PAGE_LIMIT_MAX, deps);
               if (!result.ok) {
                 if (result.error.code !== 'cursor_expired') return revoke(result.error.code);
                 const reset = changeSeqSchema.parse(result.error.details !== null && typeof result.error.details === 'object' && 'nextSeq' in result.error.details ? result.error.details.nextSeq : head);
@@ -121,7 +136,7 @@ export const registerLiveRoutes = (app: Hono<Vars>, deps: AppDeps) => {
         cancelled = true;
         abort();
       },
-    });
+    }, new ByteLengthQueuingStrategy({ highWaterMark: settings.maxQueuedBytes }));
 
     return new Response(body, { status: 200, headers: {
       'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no',

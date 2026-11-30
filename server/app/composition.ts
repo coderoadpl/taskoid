@@ -62,9 +62,13 @@ export interface LiveStreamSettings {
   heartbeatMs: number;
   retryMs: number;
   maxPerIdentity: number;
+  recheckMs: number;
+  maxQueuedBytes: number;
 }
 
-const LIVE_STREAM_DEFAULTS: LiveStreamSettings = { pollMs: 1000, heartbeatMs: 25_000, retryMs: 3000, maxPerIdentity: 6 };
+const LIVE_STREAM_DEFAULTS: LiveStreamSettings = {
+  pollMs: 1000, heartbeatMs: 25_000, retryMs: 3000, maxPerIdentity: 6, recheckMs: 5000, maxQueuedBytes: 1024 * 1024,
+};
 
 export interface AppDeps {
   auth: Auth;

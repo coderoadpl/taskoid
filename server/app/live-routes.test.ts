@@ -15,9 +15,12 @@ const change = (seq: number, overrides: Partial<ChangeRecord> = {}): ChangeRecor
 });
 
 const setup = (settings: Partial<LiveStreamSettings> | null = {}) => {
-  const state: { user: AuthenticatedUser | null; staff: boolean; rows: ChangeRecord[]; head: string | null; failList: boolean } = {
+  const state: {
+    user: AuthenticatedUser | null; staff: boolean; role: 'owner' | 'admin'; tenant: typeof acme; rows: ChangeRecord[];
+    head: string | null; failList: boolean; authChecks: number;
+  } = {
     user: { sessionId: 'session-1', userId: 'user-1', email: 'demo@taskoid.test', name: 'Demo', emailVerified: true },
-    staff: true, rows: [], head: null, failList: false,
+    staff: true, role: 'owner', tenant: acme, rows: [], head: null, failList: false, authChecks: 0,
   };
   const changes: ChangeFeed = {
     head: async () => state.head ?? state.rows.at(-1)?.seq ?? '0',
@@ -30,10 +33,13 @@ const setup = (settings: Partial<LiveStreamSettings> | null = {}) => {
   const deps: AppDeps = {
     ...base,
     changes,
-    liveStream: settings === null ? null : { pollMs: 5, heartbeatMs: 60_000, retryMs: 3000, maxPerIdentity: 6, ...settings },
-    authPort: { getAuthenticatedUser: async () => state.user },
-    tenants: { ...base.tenants, findBySlug: async (slug) => (slug === acme.slug ? acme : null) },
-    tenantAccess: { ...base.tenantAccess, findStaffGrant: async () => (state.staff ? { tenant: acme, staffRole: 'owner' } : null) },
+    liveStream: settings === null ? null : { pollMs: 5, heartbeatMs: 60_000, retryMs: 3000, maxPerIdentity: 6, recheckMs: 0, maxQueuedBytes: 1024 * 1024, ...settings },
+    authPort: { getAuthenticatedUser: async () => {
+      state.authChecks += 1;
+      return state.user;
+    } },
+    tenants: { ...base.tenants, findBySlug: async (slug) => (slug === acme.slug ? state.tenant : null) },
+    tenantAccess: { ...base.tenantAccess, findStaffGrant: async () => (state.staff ? { tenant: state.tenant, staffRole: state.role } : null) },
   };
   const app = buildApp(deps);
   const get = (path: string, headers: Record<string, string> = {}, signal?: AbortSignal) =>
@@ -159,6 +165,55 @@ describe('GET /api/v1/events/stream', () => {
     live.state.staff = false;
     expect(await stream.end()).toBe(false);
     expect(stream.text()).toContain('event: revoked\ndata: {"reason":"forbidden"}\n\n');
+  });
+
+  it('sends revoked when the workspace host now resolves to another tenant', async () => {
+    const live = setup();
+    const stream = sse(await live.get(API_PATHS.eventsStream));
+    expect(await stream.until((text) => text.includes('event: ready'))).toBe(true);
+    live.state.tenant = { ...acme, id: 't-other' };
+    expect(await stream.end()).toBe(false);
+    expect(stream.text()).toContain('event: revoked\ndata: {"reason":"forbidden"}\n\n');
+  });
+
+  it('sends reset at the cursor when the grants change, so the client refetches under the new role', async () => {
+    const live = setup();
+    live.state.rows = [change(1)];
+    const stream = sse(await live.get(API_PATHS.eventsStream));
+    expect(await stream.until((text) => text.includes('event: ready'))).toBe(true);
+    live.state.role = 'admin';
+    expect(await stream.until((text) => text.includes('event: reset'))).toBe(true);
+    expect(stream.text()).toContain('event: reset\nid: 1\ndata: {"seq":"1"}\n\n');
+    live.state.rows.push(change(2));
+    expect(await stream.until((text) => text.includes('id: 2\n'))).toBe(true);
+    expect(stream.text().match(/event: reset/g)).toHaveLength(1);
+    await stream.cancel();
+  });
+
+  it('re-resolves the identity only once per recheck interval', async () => {
+    const live = setup({ recheckMs: 60_000 });
+    live.state.rows = [change(1)];
+    const stream = sse(await live.get(API_PATHS.eventsStream));
+    expect(await stream.until((text) => text.includes('event: ready'))).toBe(true);
+    live.state.rows.push(change(2), change(3));
+    expect(await stream.until((text) => text.includes('id: 3\n'))).toBe(true);
+    expect(live.state.authChecks).toBe(1);
+    await stream.cancel();
+  });
+
+  it('closes a stream whose reader stopped draining once the queue passes the byte cap', async () => {
+    const live = setup({ maxQueuedBytes: 600, maxPerIdentity: 1 });
+    const response = await live.get(API_PATHS.eventsStream);
+    expect(response.status).toBe(200);
+    live.state.rows = Array.from({ length: 50 }, (_, index) => change(index + 1));
+    await vi.waitFor(async () => {
+      const next = await live.get(API_PATHS.eventsStream, {}, AbortSignal.abort());
+      expect(next.status).toBe(200);
+    });
+    const stream = sse(response);
+    expect(await stream.end()).toBe(false);
+    expect(stream.text()).not.toContain('id: 50\n');
+    expect(new TextEncoder().encode(stream.text()).byteLength).toBeLessThan(600 + 400);
   });
 
   it('closes without a frame when the feed fails', async () => {
