@@ -1,0 +1,307 @@
+import { taskToWire } from '@taskoid/contract';
+import { availableShortcuts, SHORTCUTS } from '@taskoid/domain';
+import { taskFixture } from '@taskoid/domain/task-fixture.js';
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { describe, expect, it, vi } from 'vitest';
+
+import { useShortcutRow, useTaskListRows } from '../../components/ui/shortcut-context.js';
+import { LocaleProvider } from '../../i18n/locale.js';
+import { translator, type Locale } from '../../lib/copy.js';
+import { renderWithProviders } from '../../test/render.js';
+import { server } from '../../test/server.js';
+import { ShortcutActions } from './ShortcutActions.js';
+import { ShortcutLayer } from './ShortcutLayer.js';
+
+const task = (number: number) => ({
+  ...taskToWire(taskFixture({ id: `018f1234-5678-7000-8000-0000000002${String(number).padStart(2, '0')}`, ref: `INB-${number}`, title: `Task ${number}` })),
+  openBlockerCount: 0,
+  openBlockerRef: null,
+});
+const TASKS = [task(1), task(2)];
+
+interface Call { readonly method: string; readonly path: string; readonly body: unknown }
+
+const serve = () => {
+  const calls: Call[] = [];
+  const answer = async (request: Request, params: Record<string, unknown>) => {
+    const text = await request.text();
+    calls.push({ method: request.method, path: new URL(request.url).pathname, body: text === '' ? null : JSON.parse(text) });
+    const found = TASKS.find((candidate) => candidate.id === params['id']) ?? TASKS[0];
+    return HttpResponse.json({ ok: true, data: { task: found } });
+  };
+  server.use(
+    http.get('*/api/v1/tasks/:id', ({ params }) => {
+      const found = TASKS.find((candidate) => candidate.ref === params['id'] || candidate.id === params['id']);
+      return HttpResponse.json({ ok: true, data: { task: found, labels: [], relations: [] } });
+    }),
+    http.get('*/api/v1/tasks', () => HttpResponse.json({ ok: true, data: { items: TASKS, nextCursor: null } })),
+    http.post('*/api/v1/tasks/:id/complete', ({ request, params }) => answer(request, params)),
+    http.post('*/api/v1/tasks/:id/reopen', ({ request, params }) => answer(request, params)),
+    http.post('*/api/v1/tasks/:id/restore', ({ request, params }) => answer(request, params)),
+    http.delete('*/api/v1/tasks/:id', ({ request, params }) => answer(request, params)),
+    http.patch('*/api/v1/tasks/:id', ({ request, params }) => answer(request, params)),
+    http.get('*/api/v1/audit', () => HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } })),
+    http.get('*/api/v1/me', () => HttpResponse.json({ ok: true, data: {
+      user: { id: 'u1' }, email: 'me@taskoid.test', name: 'Me', emailVerified: true,
+      actor: { id: 'act_01kc000000e008000000000001', kind: 'human', displayName: 'Mira Owner' },
+      workspace: { id: 'wsp_01kc000000e008000000000001', name: 'Acme', slug: 'acme', timezone: 'UTC', weekStart: 1, locale: 'en' },
+      inboxProjectId: 'prj_01kc000000e008000000000001', scopes: [],
+    } })),
+  );
+  return calls;
+};
+
+const Row = ({ id, title }: { id: string; title: string }) => {
+  const { cursor, marked } = useShortcutRow(id);
+  return (
+    <li data-shortcut-row={id} {...(cursor ? { 'data-cursor': '' } : {})} {...(marked ? { 'data-marked': '' } : {})}>
+      <button type="button" data-row-open="">{title}</button>
+    </li>
+  );
+};
+
+const Rows = () => {
+  useTaskListRows('list', TASKS.map((item) => ({ id: item.id, ref: item.ref })));
+  return <ul>{TASKS.map((item) => <Row key={item.id} id={item.id} title={item.title} />)}</ul>;
+};
+
+const renderLayer = async (locale: Locale = 'en') => {
+  const onSignOut = vi.fn();
+  const App = () => (
+    <LocaleProvider workspaceLocale={locale}>
+      <ShortcutLayer>
+        <ShortcutActions canSeeMembers onSignOut={onSignOut} />
+        <main>
+          <input aria-label="Notes" />
+          <Rows />
+        </main>
+        <Outlet />
+      </ShortcutLayer>
+    </LocaleProvider>
+  );
+  const rootRoute = createRootRoute({ component: Outlet });
+  const appRoute = createRoute({ getParentRoute: () => rootRoute, path: '/app', component: App });
+  const pages = ['tasks', 'inbox', 'today', 'upcoming', 'epics', 'members', 'settings'].map((path) => createRoute({ getParentRoute: () => appRoute, path, component: () => null }));
+  const router = createRouter({ routeTree: rootRoute.addChildren([appRoute.addChildren(pages)]), history: createMemoryHistory({ initialEntries: ['/app/tasks'] }) });
+  await router.load();
+  renderWithProviders(<RouterProvider router={router} />);
+  await screen.findByRole('textbox', { name: 'Notes' });
+  return { router, onSignOut };
+};
+
+const row = (ref: string) => {
+  const found = TASKS.find((candidate) => candidate.ref === ref);
+  const element = found === undefined ? null : document.querySelector<HTMLElement>(`[data-shortcut-row="${found.id}"]`);
+  if (element === null) throw new Error(`row ${ref} missing`);
+  return element;
+};
+
+describe('keyboard layer in the app', () => {
+  it.each(['en', 'pl'] as const)('labels every available binding in %s', (locale) => {
+    const t = translator(locale);
+    for (const binding of availableShortcuts()) {
+      expect(t(binding.labelKey).trim(), binding.id).not.toBe('');
+      expect(t(binding.labelKey), binding.id).not.toBe(binding.labelKey);
+    }
+    expect(new Set(availableShortcuts().map((binding) => t(binding.labelKey))).size).toBe(availableShortcuts().length);
+  });
+
+  it.each([
+    ['en', 'Keyboard shortcuts', 'Anywhere', 'Lists, board and task'],
+    ['pl', 'Skróty klawiszowe', 'Wszędzie', 'Listy, tablica i zadanie'],
+  ] as const)('opens the %s cheat sheet on ? with every available binding in two columns and gives focus back on Escape', async (locale, title, global, tasks) => {
+    serve();
+    await renderLayer(locale);
+    const t = translator(locale);
+    const invoker = screen.getByRole('button', { name: 'Task 1' });
+    invoker.focus();
+
+    await userEvent.keyboard('?');
+    const sheet = await screen.findByRole('dialog', { name: title });
+    expect(within(sheet).getByRole('heading', { name: global })).toBeInTheDocument();
+    expect(within(sheet).getByRole('heading', { name: tasks })).toBeInTheDocument();
+    for (const binding of SHORTCUTS) {
+      const entry = sheet.querySelector(`[data-shortcut="${binding.id}"]`);
+      if (!binding.available) {
+        expect(entry, binding.id).toBeNull();
+        continue;
+      }
+      expect(entry, binding.id).toHaveTextContent(t(binding.labelKey));
+      expect(entry?.querySelectorAll('kbd').length, binding.id).toBeGreaterThan(0);
+    }
+
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(invoker).toHaveFocus());
+  });
+
+  it('opens the palette with Ctrl+K even from a field, filters it, steps with the arrows, runs a view on Enter and gives focus back', async () => {
+    serve();
+    const { router } = await renderLayer();
+    const notes = screen.getByRole('textbox', { name: 'Notes' });
+    notes.focus();
+
+    await userEvent.keyboard('{Control>}k{/Control}');
+    const palette = await screen.findByRole('dialog', { name: 'Command palette' });
+    const input = within(palette).getByRole('combobox', { name: 'Type a command or search' });
+    await waitFor(() => expect(input).toHaveFocus());
+    expect(within(palette).getByRole('option', { name: /^Quick add/u })).toBeInTheDocument();
+
+    await userEvent.type(input, 'up');
+    const upcoming = within(palette).getByRole('option', { name: /^Upcoming/u });
+    expect(upcoming.querySelector('[data-kbd]')).toHaveTextContent('GU');
+    const options = within(palette).getAllByRole('option');
+    expect(options[0]).toHaveAttribute('aria-selected', 'true');
+    await userEvent.keyboard('{ArrowDown}');
+    expect(options[1]).toHaveAttribute('aria-selected', 'true');
+    expect(input).toHaveAttribute('aria-activedescendant', options[1]?.id);
+    await userEvent.keyboard('{ArrowUp}');
+    await userEvent.clear(input);
+    await userEvent.type(input, 'upcoming');
+    expect(within(palette).getAllByRole('option')[0]).toHaveTextContent(/^Upcoming/u);
+    await userEvent.keyboard('{Enter}');
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/app/upcoming'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(notes).toHaveFocus());
+  });
+
+  it('closes the palette on Escape and gives focus back to the row that had it', async () => {
+    serve();
+    await renderLayer();
+    const invoker = screen.getByRole('button', { name: 'Task 2' });
+    invoker.focus();
+    await userEvent.keyboard('{Control>}k{/Control}');
+    await screen.findByRole('dialog', { name: 'Command palette' });
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(invoker).toHaveFocus());
+  });
+
+  it('searches tasks by number on / and finds projects, views and commands in the full palette', async () => {
+    serve();
+    const { onSignOut } = await renderLayer();
+    await userEvent.keyboard('/');
+    const search = await screen.findByRole('dialog', { name: 'Command palette' });
+    const input = within(search).getByRole('combobox', { name: 'Search tasks by number or title' });
+    await within(search).findByRole('option', { name: /^Task 1/u });
+    await userEvent.type(input, 'inb-2');
+    expect(within(search).getAllByRole('option')[0]).toHaveTextContent(/^Task 2INB-2/u);
+    expect(within(search).queryByRole('option', { name: /^Upcoming/u })).not.toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    await userEvent.keyboard('{Control>}k{/Control}');
+    const palette = await screen.findByRole('dialog', { name: 'Command palette' });
+    await userEvent.type(within(palette).getByRole('combobox'), 'sign out');
+    await userEvent.keyboard('{Enter}');
+    expect(onSignOut).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['gi', '/app/inbox', {}],
+    ['gt', '/app/today', {}],
+    ['gu', '/app/upcoming', {}],
+    ['gb', '/app/tasks', { view: 'board' }],
+  ] as const)('goes on the %s sequence', async (keys, pathname, search) => {
+    serve();
+    const { router } = await renderLayer();
+    await userEvent.keyboard(keys);
+    await waitFor(() => expect(router.state.location.pathname).toBe(pathname));
+    expect(router.state.location.search).toEqual(search);
+  });
+
+  it('moves the cursor with j/k, marks with x and completes the marks on e with an undo toast', async () => {
+    const calls = serve();
+    await renderLayer();
+
+    await userEvent.keyboard('j');
+    expect(row('INB-1')).toHaveAttribute('data-cursor');
+    expect(within(row('INB-1')).getByRole('button')).toHaveFocus();
+    await userEvent.keyboard('j');
+    expect(row('INB-2')).toHaveAttribute('data-cursor');
+    expect(row('INB-1')).not.toHaveAttribute('data-cursor');
+    await userEvent.keyboard('k');
+    expect(row('INB-1')).toHaveAttribute('data-cursor');
+    await userEvent.keyboard('x');
+    expect(row('INB-1')).toHaveAttribute('data-marked');
+    await userEvent.keyboard('jx');
+    expect(row('INB-2')).toHaveAttribute('data-marked');
+
+    await userEvent.keyboard('e');
+    expect(await screen.findByRole('status')).toHaveTextContent('Completed INB-1, INB-2');
+    expect(calls.filter((call) => call.path.endsWith('/complete')).map((call) => call.path)).toEqual([`/api/v1/tasks/${TASKS[0]?.id}/complete`, `/api/v1/tasks/${TASKS[1]?.id}/complete`]);
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(calls.filter((call) => call.path.endsWith('/reopen'))).toHaveLength(2));
+
+    await userEvent.keyboard('{Escape}');
+    expect(row('INB-1')).not.toHaveAttribute('data-marked');
+    expect(row('INB-2')).not.toHaveAttribute('data-marked');
+  });
+
+  it('deletes the cursor task on Backspace and Delete, and Undo restores it', async () => {
+    const calls = serve();
+    await renderLayer();
+    await userEvent.keyboard('j');
+    await userEvent.keyboard('{Backspace}');
+    expect(await screen.findByRole('status')).toHaveTextContent('Deleted INB-1');
+    expect(calls.filter((call) => call.method === 'DELETE').map((call) => call.path)).toEqual([`/api/v1/tasks/${TASKS[0]?.id}`]);
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(calls.filter((call) => call.path.endsWith('/restore'))).toHaveLength(1));
+
+    await userEvent.keyboard('j{Delete}');
+    await waitFor(() => expect(calls.filter((call) => call.method === 'DELETE').map((call) => call.path)).toEqual([`/api/v1/tasks/${TASKS[0]?.id}`, `/api/v1/tasks/${TASKS[1]?.id}`]));
+  });
+
+  it.each([
+    ['s', 'Change status'],
+    ['p', 'Set priority'],
+    ['d', 'Set the due date'],
+    ['l', 'Edit labels'],
+    ['a', 'Assign'],
+    ['m', 'Move to a project'],
+  ] as const)('opens the picker on %s for the cursor task', async (key, label) => {
+    serve();
+    await renderLayer();
+    await userEvent.keyboard('j');
+    await userEvent.keyboard(key);
+    const picker = await screen.findByRole('dialog', { name: label });
+    expect(within(picker).getByRole('combobox', { name: label })).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('sets a priority from its picker and undoes it from the toast', async () => {
+    const calls = serve();
+    await renderLayer();
+    await userEvent.keyboard('jp');
+    const picker = await screen.findByRole('dialog', { name: 'Set priority' });
+    await userEvent.click(within(picker).getByRole('option', { name: /^P1/u }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Updated INB-1');
+    expect(calls.filter((call) => call.method === 'PATCH').map((call) => call.body)).toEqual([{ priority: 1 }]);
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(calls.filter((call) => call.method === 'PATCH').map((call) => call.body)).toEqual([{ priority: 1 }, { priority: 4 }]));
+  });
+
+  it('fires nothing while typing, during an IME composition or with an undeclared modifier', async () => {
+    const { router } = await renderLayer();
+    const notes = screen.getByRole('textbox', { name: 'Notes' });
+    await userEvent.type(notes, 'gi j?');
+    expect(router.state.location.pathname).toBe('/app/tasks');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    notes.blur();
+
+    act(() => {
+      fireEvent.keyDown(window, { key: 'j', isComposing: true });
+      fireEvent.keyDown(window, { key: 'j', keyCode: 229 });
+      fireEvent.keyDown(window, { key: 'j', altKey: true });
+      fireEvent.keyDown(window, { key: 'j', ctrlKey: true });
+      fireEvent.keyDown(window, { key: '?', metaKey: true });
+    });
+    expect(document.querySelector('[data-cursor]')).toBeNull();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
