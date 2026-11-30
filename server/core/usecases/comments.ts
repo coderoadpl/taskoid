@@ -104,6 +104,7 @@ const revertLifecycle = (event: AuditEvent) => {
 export const authorizeCommentRevert = (ctx: Ctx, snapshot: CatalogSnapshot, actor: Actor, event: AuditEvent) => {
   const scope = authorizeTenant(ctx, 'audit:revert');
   if (!scope.ok) return scope;
+  if (ctx.identity.scopes?.includes('audit:revert') === false) return err(appError('forbidden', 'The token cannot revert audit events'));
   const current = snapshot.comment;
   if (!current) return missingComment();
   const { deleted, deleting } = revertLifecycle(event);
@@ -120,9 +121,10 @@ export const planCommentRevert = (current: Comment, event: AuditEvent, at: strin
   const version = event.changes.find(({ field }) => field === 'version');
   if (current.version !== version?.after) return err(appError('conflict', 'The comment changed after this event', { reason: 'stale_revert' }));
   const body = event.changes.find(({ field }) => field === 'body');
+  const edited = event.changes.find(({ field }) => field === 'editedAt');
   const parsed = commentSchema.safeParse({ ...current, version: current.version + 1,
     body: creating ? current.body : body?.before ?? current.body,
-    editedAt: body && !creating ? at : current.editedAt,
+    editedAt: creating || !edited ? current.editedAt : edited.before,
     deletedAt: deleting ? at : deleted?.after != null ? null : current.deletedAt,
   });
   if (!parsed.success) return err(appError('conflict', 'The previous comment values cannot be restored', { reason: 'stale_revert' }));

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { auditEventSchema, commentSchema, encodePublicId, err, appError, ok, type Identity } from '@taskoid/domain';
+import { auditEventSchema, commentSchema, encodePublicId, err, appError, ok, type FieldChange, type Identity } from '@taskoid/domain';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { catalogFixture } from '../testing/project-catalog.js';
 import { writeRequest } from '../testing/write.js';
-import { listComments, planCommentRevert, writeComment } from './comments.js';
+import { authorizeCommentRevert, listComments, planCommentRevert, writeComment } from './comments.js';
 
 const serialize = (data: unknown) => ({ status: 200, headers: {}, body: JSON.stringify(data) });
 const ownerContext = (identity: Identity) => ({ identity, tenantCreationMode: 'closed' as const });
@@ -28,7 +28,10 @@ const setup = () => {
   const agent = { ...member, actor: { ...actor, kind: 'agent' as const, userId: null, agentKind: 'other' as const, hostLabel: 'test' } };
   const call = (op: Parameters<typeof writeComment>[1], ref: string, input: unknown, identity = f.ctx.identity, options: Partial<typeof writeRequest> = {}) =>
     writeComment(ownerContext(identity), op, ref, input, f.deps, { ...writeRequest, ...options }, serialize);
-  return { ...f, actor, member, stranger, agent, task, record, read, at, id, call };
+  const revertEvent = (action: string, changes: FieldChange[]) => auditEventSchema.parse({ id: f.deps.ids.nextId(),
+    tenantId: 'tenant', seq: '1', at, actorUserId: actor.userId, actorId: actor.id, tokenId: null, sessionId: null, host: null,
+    source: 'api', requestId: 'id', idempotencyKey: null, planId: null, entityType: 'comment', entityId: id, action, changes });
+  return { ...f, actor, member, stranger, agent, task, record, read, at, id, call, revertEvent };
 };
 
 describe('task comments use cases', () => {
@@ -126,5 +129,57 @@ describe('task comments use cases', () => {
     const apply = vi.spyOn(f.deps.catalog, 'apply').mockResolvedValueOnce(err(appError('conflict', 'Retry', { reason: 'workspace_changed' })));
     expect(await f.call('update', f.id, { body: 'Fresh' }, f.member)).toMatchObject({ ok: true });
     expect(apply).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('comment audit revert', () => {
+  it('requires a proposal for an agent to undo creation or restoration, but not to undo an edit', () => {
+    const f = setup();
+    const ctx = ownerContext({ ...f.agent, scopes: ['audit:revert', 'tasks:read', 'comments:delete', 'comments:update'] });
+    const create = f.revertEvent('comment.create', []);
+    const restore = f.revertEvent('comment.restore', [{ field: 'deletedAt', before: f.at, after: null }]);
+    for (const event of [create, restore]) {
+      expect(authorizeCommentRevert(ctx, f.state, f.agent.actor, event)).toMatchObject({ ok: false, error: { code: 'proposal_required' } });
+    }
+    expect(authorizeCommentRevert(ctx, f.state, f.agent.actor, f.revertEvent('comment.update', []))).toEqual(ok(f.record));
+  });
+
+  it('requires both token scopes and the author or workspace owner', () => {
+    const f = setup();
+    const update = f.revertEvent('comment.update', []);
+    const deleted = f.revertEvent('comment.delete', [{ field: 'deletedAt', before: null, after: f.at }]);
+    for (const [event, scopes] of [
+      [update, ['tasks:read', 'comments:update']],
+      [update, ['audit:revert', 'tasks:read', 'comments:delete']],
+      [deleted, ['audit:revert', 'tasks:read', 'comments:update']],
+    ] as const) {
+      expect(authorizeCommentRevert(ownerContext({ ...f.member, scopes }), f.state, f.actor, event)).toMatchObject(forbidden);
+    }
+    expect(authorizeCommentRevert(ownerContext({ ...f.member, memberId: null }), f.state, f.actor, update)).toMatchObject(forbidden);
+    expect(authorizeCommentRevert(ownerContext(f.stranger), f.state, f.stranger.actor, update)).toMatchObject(forbidden);
+    expect(authorizeCommentRevert(ownerContext({ ...f.stranger, staffRole: 'owner' }), f.state, f.stranger.actor, update)).toEqual(ok(f.record));
+  });
+
+  it('conceals missing comments, deleted parent tasks and tasks outside the project grant', () => {
+    const f = setup();
+    const event = f.revertEvent('comment.update', []);
+    const hidden = ownerContext({ ...f.member, projectAccess: { mode: 'listed', projectIds: [] } });
+    expect(authorizeCommentRevert(hidden, f.state, f.actor, event)).toMatchObject(missing);
+    expect(authorizeCommentRevert(f.ctx, { ...f.state, commentTask: null }, f.actor, event)).toMatchObject(missing);
+    expect(authorizeCommentRevert(f.ctx, { ...f.state, comment: null }, f.actor, event)).toMatchObject(missing);
+  });
+
+  it('restores editedAt for both a body edit and an editedAt-only event', () => {
+    const f = setup();
+    const current = { ...f.record, version: 2, body: 'New body', editedAt: f.at };
+    const previous = '2026-11-23T00:00:00.000Z';
+    const version = { field: 'version', before: 1, after: 2 };
+    const edit = f.revertEvent('comment.update', [version, { field: 'body', before: f.record.body, after: current.body },
+      { field: 'editedAt', before: null, after: f.at }]);
+    const onlyTimestamp = f.revertEvent('comment.update', [version, { field: 'editedAt', before: previous, after: f.at }]);
+    expect(planCommentRevert(current, edit, f.at)).toMatchObject({ ok: true, value: { rows: [{ value: { body: f.record.body, editedAt: null, version: 3 } }] } });
+    expect(planCommentRevert(current, onlyTimestamp, f.at)).toMatchObject({ ok: true, value: { rows: [{ value: { body: current.body, editedAt: previous, version: 3 } }] } });
+    const invalidTimestamp = f.revertEvent('comment.update', [version, { field: 'editedAt', before: 'invalid', after: f.at }]);
+    expect(planCommentRevert(current, invalidTimestamp, f.at)).toMatchObject({ ok: false, error: { code: 'conflict' } });
   });
 });
