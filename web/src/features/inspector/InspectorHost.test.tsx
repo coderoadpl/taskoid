@@ -308,6 +308,33 @@ describe('InspectorHost', () => {
     expect(screen.getByRole('dialog', { name: 'Task INB-1' })).toBeInTheDocument();
   });
 
+  it.each([
+    ['Task title', 'Task 1 漢字', async (panel: HTMLElement) => within(panel).findByRole('textbox', { name: 'Task title' })],
+    ['Description', ' 漢字', async (panel: HTMLElement) => {
+      await userEvent.click(await within(panel).findByRole('button', { name: 'Add a description…' }));
+      return within(panel).findByRole('textbox', { name: 'Description' });
+    }],
+  ])('keeps the %s draft and the overlay when an IME composition ends on an Escape that reports keyCode 27 (#35)', async (_name, draft, open) => {
+    setWidth(1000);
+    serve([1], [wireTask(1, { description: '' })]);
+    const { router } = await renderHost('/app/tasks?task=INB-1');
+    const panel = await screen.findByRole('dialog', { name: 'Task INB-1' });
+    const field = await open(panel);
+    await userEvent.click(field);
+    await userEvent.keyboard('{End} 漢字');
+    const seen = vi.fn();
+    window.addEventListener('keydown', seen);
+    act(() => {
+      field.dispatchEvent(imeEscape(true, 27));
+    });
+    window.removeEventListener('keydown', seen);
+    expect(seen).not.toHaveBeenCalled();
+    expect(field).toBeInTheDocument();
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue(draft);
+    expect(router.state.location.search).toEqual({ task: 'INB-1' });
+  });
+
   it('opens full screen under 900 from the URL and closes from its button', async () => {
     serve([1], [wireTask(1)]);
     setWidth(600);

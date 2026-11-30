@@ -15,6 +15,7 @@ import { TaskCheckbox, type TaskState } from '../../components/ui/TaskCheckbox.j
 import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
 import { copyText } from '../../lib/clipboard.js';
+import { isComposing } from '../../lib/keys.js';
 import { toPriority } from '../../theme/taskoid-tokens.js';
 import { InspectorActivity, type ActorNames } from './InspectorActivity.js';
 import { InspectorComposer } from './InspectorComposer.js';
@@ -119,6 +120,7 @@ const TitleField = ({ value, onEdit, onDiscard, onCommit }: { value: string; onE
         else onDiscard();
       }}
       onKeyDown={(event) => {
+        if (isComposing(event.nativeEvent)) return;
         if (event.key === 'Enter') {
           event.preventDefault();
           event.currentTarget.blur();
@@ -175,6 +177,7 @@ const DescriptionField = ({ value, onEdit, onDiscard, onCommit }: { value: strin
         onChange={(event) => setDraft(event.target.value)}
         onBlur={() => finish(true)}
         onKeyDown={(event) => {
+          if (isComposing(event.nativeEvent)) return;
           if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
             event.preventDefault();
             finish(true);

@@ -91,7 +91,7 @@ export const AppLayout = () => {
     );
   }
 
-  if (me.isError || !me.data) {
+  if (!me.data) {
     return (
       <Shell
         state={{ kind: 'error', message: t(errorMessage(me.error)) }}
