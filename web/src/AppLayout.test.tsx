@@ -184,6 +184,26 @@ describe('AppLayout', () => {
     expect(within(nav).queryByRole('link', { name: 'Team board' })).not.toBeInTheDocument();
   });
 
+  it('opens Legacy on a legacy page and lets its toggle close it there without storing the choice', async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => store.set(key, value) });
+    server.use(...tenantHandlers());
+
+    await renderApp('/app/board');
+
+    expect(await screen.findByText('board page')).toBeInTheDocument();
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    const legacy = within(nav).getByRole('button', { name: 'Legacy' });
+    expect(legacy).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(legacy);
+    expect(legacy).toHaveAttribute('aria-expanded', 'false');
+    expect(within(nav).queryByRole('link', { name: 'Board' })).not.toBeInTheDocument();
+    expect([...store.values()].join()).not.toContain('legacy:open');
+    await userEvent.click(legacy);
+    expect(legacy).toHaveAttribute('aria-expanded', 'true');
+    expect([...store.values()].join()).not.toContain('legacy:open');
+  });
+
   it('shows the open-epic count on the Epics entry and crumbs an epic page', async () => {
     server.use(...tenantHandlers(), http.get('/api/v1/epics', () => HttpResponse.json({ ok: true, data: {
       items: [epicWire(1, { state: 'active' }), epicWire(2), epicWire(3, { state: 'completed' })],
