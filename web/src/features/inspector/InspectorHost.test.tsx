@@ -516,6 +516,82 @@ describe('InspectorHost', () => {
     held.open();
   });
 
+  it('reads history again after a write when a read that started before it was still in flight', async () => {
+    setWidth(1440);
+    const tasks = [wireTask(1)];
+    serve([1], tasks);
+    const held = gate();
+    const log: unknown[] = [];
+    let auditReads = 0;
+    let patched = 0;
+    server.use(
+      http.get('*/api/v1/audit', async () => {
+        auditReads += 1;
+        const snapshot = [...log];
+        if (auditReads === 1) await held.opened;
+        return HttpResponse.json({ ok: true, data: { items: snapshot, nextCursor: null } });
+      }),
+      http.patch('*/api/v1/tasks/:id', () => {
+        patched += 1;
+        log.push({ ...auditEvent(tasks[0]?.id ?? ''), changes: [{ field: 'title', before: 'Task 1', after: 'New title' }] });
+        tasks[0] = wireTask(1, { version: 2, title: 'New title' });
+        return HttpResponse.json({ ok: true, data: { task: plainTask(1, { version: 2, title: 'New title' }) } });
+      }),
+    );
+    await renderHost('/app/tasks?task=INB-1');
+    const title = await screen.findByDisplayValue('Task 1');
+    await waitFor(() => expect(auditReads).toBe(1));
+    await userEvent.clear(title);
+    await userEvent.type(title, 'New title{Enter}');
+    await waitFor(() => expect(patched).toBe(1));
+    expect(await screen.findByDisplayValue('New title')).toBeInTheDocument();
+
+    held.open();
+    const timeline = await screen.findByRole('tabpanel', { name: 'All' });
+    expect(await within(timeline).findByText('Changed title')).toBeInTheDocument();
+    expect(auditReads).toBe(2);
+  });
+
+  it('keeps a newer cached task shown when a 412 answers with an older current version', async () => {
+    setWidth(1440);
+    const tasks = [wireTask(1)];
+    serve([1], tasks);
+    const patchHeld = gate();
+    const detailHeld = gate();
+    let holdDetail = false;
+    const matches: (string | null)[] = [];
+    server.use(
+      http.get('*/api/v1/tasks/:id', async () => {
+        const task = tasks[0];
+        if (holdDetail) await detailHeld.opened;
+        return HttpResponse.json({ ok: true, data: { task, labels: [], relations: [] } });
+      }),
+      http.patch('*/api/v1/tasks/:id', async ({ request }) => {
+        matches.push(request.headers.get('If-Match'));
+        if (matches.length > 1) return HttpResponse.json({ ok: true, data: { task: plainTask(1, { version: 4, title: 'My title' }) } });
+        await patchHeld.opened;
+        return taskConflict(plainTask(1, { version: 2, title: 'Second' }));
+      }),
+    );
+    const { queryClient } = await renderHost('/app/tasks?task=INB-1');
+    const title = await screen.findByDisplayValue('Task 1');
+    await userEvent.clear(title);
+    await userEvent.type(title, 'My title{Enter}');
+    await waitFor(() => expect(matches).toHaveLength(1));
+
+    tasks[0] = wireTask(1, { version: 3, title: 'Third' });
+    await act(() => queryClient.invalidateQueries({ queryKey: ['tasks', 'detail'] }));
+    holdDetail = true;
+    patchHeld.open();
+
+    expect(await screen.findByText('This task changed elsewhere, so the latest version is shown and your change was not saved.')).toBeInTheDocument();
+    expect(await screen.findByDisplayValue('Third')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Apply my change again' }));
+    await waitFor(() => expect(matches).toHaveLength(2));
+    expect(matches[1]).toBe('"3"');
+    detailHeld.open();
+  });
+
   it('drops the pending overlay once the detail refetch lands, even while history never answers', async () => {
     setWidth(1440);
     const tasks = [wireTask(1)];

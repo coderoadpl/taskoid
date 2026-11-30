@@ -12,6 +12,16 @@ export const withSaved = <T>(overlay: VersionedOverlay<T>, fields: Partial<T>, k
   return { values: { ...overlay.values, ...fields }, bases };
 };
 
+/** Drops only the values a rejected write put there, so a later queued edit of the same field stays shown. */
+export const withoutOwn = <T>(overlay: VersionedOverlay<T>, fields: Partial<T>, keys: readonly (keyof T)[]): VersionedOverlay<T> => {
+  const kept = (key: keyof T) => !keys.includes(key) || !Object.is(overlay.values[key], fields[key]);
+  const values: Partial<T> = {};
+  const bases: Partial<Record<keyof T, number>> = {};
+  for (const key in overlay.values) if (kept(key)) values[key] = overlay.values[key];
+  for (const key in overlay.bases) if (kept(key)) bases[key] = overlay.bases[key];
+  return { values, bases };
+};
+
 export const shownBase = <T>(overlay: VersionedOverlay<T>, field: keyof T, settled: number): number => overlay.bases[field] ?? settled;
 
 export const followOwnWrites = (chain: ReadonlyMap<number, number>, base: number): number => {

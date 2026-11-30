@@ -6,7 +6,7 @@ import { taskWireSchema } from '@taskoid/contract';
 import { z } from 'zod';
 
 import { actions } from '../../api.js';
-import { emptyOverlay, followOwnWrites, shownBase, withSaved } from '../../lib/versioned-overlay.js';
+import { emptyOverlay, followOwnWrites, shownBase, withoutOwn, withSaved } from '../../lib/versioned-overlay.js';
 import { writeConfirmedTask } from './optimistic.js';
 import type { TaskFields, TaskRecord, TaskWire } from './types.js';
 
@@ -29,11 +29,6 @@ const conflictCurrent = (error: unknown) => {
   return parsed.success ? parsed.data.current : null;
 };
 const outside = (scopes: readonly Scope[]) => (failure: TaskWriteFailure) => !failure.scopes.some((scope) => scopes.includes(scope));
-const fieldsOf = (task: TaskRecord, scopes: readonly Scope[]): OverlayFields => {
-  const fields: OverlayFields = {};
-  for (const scope of scopes) Object.assign(fields, { [scope]: task[scope] });
-  return fields;
-};
 const keysOf = (fields: OverlayFields): Scope[] => {
   const keys: Scope[] = [];
   for (const key of ['title', 'description', 'statusId', 'priority', 'due', 'deadline', 'labelIds', 'epicId', 'assigneeActorId', 'estimate', 'statusCategory'] as const) {
@@ -56,7 +51,12 @@ export const useTaskWrites = <T extends WritableTask>(server: T, settle: { query
 
   const refresh = () => {
     const settled = queryClient.invalidateQueries(settle);
-    for (const filter of [...actions.taskWriteInvalidates(), actions.auditInvalidates()]) void queryClient.invalidateQueries(filter, { cancelRefetch: false });
+    for (const filter of actions.taskWriteInvalidates()) void queryClient.invalidateQueries(filter, { cancelRefetch: false });
+    const audit = actions.auditInvalidates();
+    const joined = queryClient.isFetching(audit) > 0;
+    const history = queryClient.invalidateQueries(audit, { cancelRefetch: false });
+    // A read already in flight began before this write, so its answer can miss the write's event.
+    if (joined) void history.then(() => queryClient.invalidateQueries(audit, { cancelRefetch: false }));
     return settled.finally(() => {
       if (queued.current > 0) return;
       setOverlay(emptyOverlay<OverlayFields>());
@@ -85,7 +85,7 @@ export const useTaskWrites = <T extends WritableTask>(server: T, settle: { query
           const current = conflictCurrent(error);
           if (current !== null) {
             writeConfirmedTask(queryClient, server.ref, current);
-            setOverlay((shown) => withSaved(shown, fieldsOf(current, scopes), scopes, current.version));
+            setOverlay((shown) => withoutOwn(shown, fields, scopes));
           }
           failureIds.current += 1;
           const failure = { id: failureIds.current, scopes, error, attempted: isConflict(error) ? fields : null };

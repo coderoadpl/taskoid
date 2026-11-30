@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { emptyOverlay, followOwnWrites, newerOf, shownBase, withSaved } from './versioned-overlay.js';
+import { emptyOverlay, followOwnWrites, newerOf, shownBase, withoutOwn, withSaved } from './versioned-overlay.js';
 
 interface Fields { name: string; description: string }
 
@@ -11,6 +11,14 @@ describe('versioned overlay', () => {
     expect(second).toEqual({ values: { name: 'A', description: 'B' }, bases: { name: 1, description: 2 } });
     expect(shownBase(second, 'name', 5)).toBe(1);
     expect(shownBase(emptyOverlay<Fields>(), 'name', 5)).toBe(5);
+  });
+
+  it('drops only the values a rejected write put there and keeps a later edit of the same field', () => {
+    const rejected = { name: 'A' };
+    const overlay = withSaved(withSaved(emptyOverlay<Fields>(), rejected, ['name'], 1), { description: 'B' }, ['description'], 2);
+    expect(withoutOwn(overlay, rejected, ['name'])).toEqual({ values: { description: 'B' }, bases: { description: 2 } });
+    const later = withSaved(overlay, { name: 'C' }, ['name'], 3);
+    expect(withoutOwn(later, rejected, ['name'])).toEqual(later);
   });
 
   it('walks a chain of own writes to the newest version and stops at an unknown one', () => {
