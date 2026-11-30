@@ -3,8 +3,9 @@ import { authorizeTenant, mayOnProject, mayOnUnresolvedProject } from '../author
 import type { Ctx } from '../context.js';
 import type { ChangeFeed, ChangeRecord } from '../ports.js';
 
-export interface ChangeView extends Omit<ChangeRecord, 'projectIds' | 'projectMatch'> {
+export interface ChangeView extends Omit<ChangeRecord, 'projectIds' | 'projectMatch' | 'requestId'> {
   projectId: string | null;
+  requestId: string | null;
 }
 
 export interface ChangePage {
@@ -22,7 +23,8 @@ const PROJECT_READS: Readonly<Record<string, readonly Capability[]>> = {
   section: ['section:read'],
 };
 
-const viewFor = (ctx: Ctx) => ({ projectIds, projectMatch, ...change }: ChangeRecord): ChangeView[] => {
+const viewFor = (ctx: Ctx) => ({ projectIds, projectMatch, requestId, ...record }: ChangeRecord): ChangeView[] => {
+  const change = { ...record, requestId: record.actorId !== null && record.actorId === ctx.identity.actor?.id ? requestId : null };
   const reads = PROJECT_READS[change.entityType];
   if (reads === undefined) return [{ ...change, projectId: projectIds[0] ?? null }];
   if (projectIds.length === 0) return reads.every((capability) => mayOnUnresolvedProject(ctx, capability)) ? [{ ...change, projectId: null }] : [];

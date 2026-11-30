@@ -1,51 +1,46 @@
 import { type ChangeItem } from '@taskoid/contract';
 
-export const OWN_WRITE_WINDOW_MS = 30_000;
-const PUBLIC_ID = /\b[a-z]{2,3}_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}\b/g;
+export const OWN_WRITE_WINDOW_MS = 5 * 60_000;
 const READS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS']);
-
-interface Write {
-  readonly ids: Set<string>;
-  settledAt: number | null;
-}
 
 export interface OwnWrites {
   readonly fetch: typeof fetch;
-  isOwn(change: ChangeItem, actorId: string | null): boolean;
+  isOwn(change: ChangeItem): Promise<boolean>;
 }
 
-const idsIn = (text: string): string[] => text.match(PUBLIC_ID) ?? [];
-
-const urlOf = (input: RequestInfo | URL): string => (typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
-
 export const createOwnWrites = (now: () => number, inner: typeof fetch = (input, init) => fetch(input, init)): OwnWrites => {
-  const writes = new Set<Write>();
+  const answered = new Map<string, number>();
+  const inFlight = new Set<Promise<unknown>>();
   const prune = (at: number) => {
-    for (const write of writes) if (write.settledAt !== null && at - write.settledAt >= OWN_WRITE_WINDOW_MS) writes.delete(write);
+    for (const [requestId, settledAt] of answered) if (at - settledAt >= OWN_WRITE_WINDOW_MS) answered.delete(requestId);
   };
 
   const tracked: typeof fetch = async (input, init) => {
     if (READS.has((init?.method ?? 'GET').toUpperCase())) return inner(input, init);
-    prune(now());
-    const write: Write = { ids: new Set(idsIn(`${urlOf(input)} ${typeof init?.body === 'string' ? init.body : ''}`)), settledAt: null };
-    writes.add(write);
-    try {
-      const response = await inner(input, init);
-      for (const id of idsIn(await response.clone().text().catch(() => ''))) write.ids.add(id);
+    const request = inner(input, init).then((response) => {
+      const requestId = response.headers.get('x-request-id');
+      if (requestId !== null) answered.set(requestId, now());
       return response;
-    } finally {
-      write.settledAt = now();
-    }
+    });
+    const settled = request.catch(() => undefined);
+    inFlight.add(settled);
+    void settled.then(() => inFlight.delete(settled));
+    return request;
+  };
+
+  const knows = (requestId: string) => {
+    prune(now());
+    return answered.has(requestId);
   };
 
   return {
     fetch: tracked,
-    isOwn: (change, actorId) => {
-      if (actorId === null || change.actorId !== actorId) return false;
-      prune(now());
-      const ids = [change.entityId, ...change.taskIds];
-      // The stream can deliver a create before its response names the new id, so a write still in flight claims it.
-      return [...writes].some((write) => write.settledAt === null || ids.some((id) => write.ids.has(id)));
+    isOwn: async (change) => {
+      const { requestId } = change;
+      if (requestId === null) return false;
+      // The stream can deliver a change before the write's response names its request id, so wait for the writes already in flight.
+      if (!knows(requestId)) await Promise.all([...inFlight]);
+      return knows(requestId);
     },
   };
 };

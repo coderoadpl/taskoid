@@ -17,6 +17,8 @@ export const changeItemSchema = z.object({
   at: z.iso.datetime({ offset: true }),
   actorId: z.string().regex(/^act_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/).nullable(),
   actorKind: z.enum(['human', 'agent']).nullable(),
+  requestId: z.string().min(1).max(200).nullable()
+    .meta({ description: 'The X-Request-Id of the write that made this change; null unless the reader is the actor who made it.' }),
   projectId: z.string().regex(/^prj_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/).nullable(),
   taskIds: z.array(taskIdSchema).max(2).meta({ description: 'The tasks a comment or relation change belongs to; empty for every other entity type.' }),
 });

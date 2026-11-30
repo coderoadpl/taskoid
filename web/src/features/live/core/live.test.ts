@@ -3,7 +3,7 @@ import { type ChangeItem, type LiveEvent } from '@taskoid/contract';
 
 import {
   AGENT_WINDOW_MS, FALLBACK_AFTER_FAILURES, HIGHLIGHT_WINDOW_MS, INVALIDATE_BATCH_MS, PAUSE_GRACE_MS, POLL_INTERVAL_MS,
-  createLiveCore, retryDelay, type LiveGateway, type LivePoll,
+  createLiveCore, retryDelay, type LiveCoreDeps, type LiveGateway, type LivePoll,
 } from './index.js';
 
 const actor = 'act_01h00000000000000000000001';
@@ -11,7 +11,7 @@ const project = 'prj_01h00000000000000000000001';
 
 const change = (seq: number, overrides: Partial<ChangeItem> = {}): ChangeItem => ({
   seq: String(seq), entityType: 'task', entityId: `tsk_${seq}`, action: 'task.update', at: '2026-11-30T10:00:00.000Z',
-  actorId: actor, actorKind: 'human', projectId: project, taskIds: [], ...overrides,
+  actorId: actor, actorKind: 'human', requestId: null, projectId: project, taskIds: [], ...overrides,
 });
 
 interface OpenStream {
@@ -21,7 +21,7 @@ interface OpenStream {
   closed: boolean;
 }
 
-const harness = (polls: LivePoll[] = []) => {
+const harness = (polls: LivePoll[] = [], isOwn: LiveCoreDeps['isOwn'] = async (change) => change.actorId === 'act_01h0000000000000000000000m') => {
   let clock = 1_000_000;
   const timers: { at: number; run: () => void; live: boolean }[] = [];
   const streams: OpenStream[] = [];
@@ -51,7 +51,7 @@ const harness = (polls: LivePoll[] = []) => {
       timers.push(timer);
       return () => { timer.live = false; };
     },
-    isOwn: (change) => change.actorId === 'act_01h0000000000000000000000m',
+    isOwn,
   });
   const advance = async (ms: number) => {
     const until = clock + ms;
@@ -70,7 +70,8 @@ const harness = (polls: LivePoll[] = []) => {
     if (stream === undefined) throw new Error('no stream opened');
     return stream;
   };
-  return { core, gateway, streams, pollCalls, invalidated, advance, last, now: () => clock };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  return { core, gateway, streams, pollCalls, invalidated, advance, last, settle, now: () => clock };
 };
 
 describe('live island core', () => {
@@ -265,6 +266,7 @@ describe('live island core', () => {
     const at = live.now();
     live.last().emit({ event: 'change', data: change(2, { actorKind: 'agent' }) });
     live.last().emit({ event: 'change', data: change(3, { actorId: 'act_01h0000000000000000000000m' }) });
+    await live.settle();
     const selectors = live.core.liveSelectors;
     expect([selectors.touchedAt('tsk_2'), selectors.agentActive('tsk_2'), selectors.agentActive(project)]).toEqual([at, true, true]);
     expect([selectors.touchedAt(project), selectors.touchedAt('tsk_3'), selectors.agentActive('tsk_3')]).toEqual([null, null, false]);
@@ -282,6 +284,27 @@ describe('live island core', () => {
     expect(selectors.agentActive('tsk_4')).toBe(true);
     await live.advance(1);
     expect(selectors.agentActive('tsk_4')).toBe(false);
+  });
+
+  it('advances the cursor at once and flashes a change only after it is confirmed as not this tab\'s write', async () => {
+    const answers: { resolve: (own: boolean) => void; reject: (error: Error) => void }[] = [];
+    const live = harness([], () => new Promise<boolean>((resolve, reject) => {
+      answers.push({ resolve, reject });
+    }));
+    live.core.send({ type: 'startRequested' });
+    live.last().emit({ event: 'ready', data: { seq: '1' } });
+    const at = live.now();
+    live.last().emit({ event: 'change', data: change(2) });
+    live.last().emit({ event: 'change', data: change(3) });
+    live.last().emit({ event: 'change', data: change(4) });
+    const selectors = live.core.liveSelectors;
+    expect([selectors.cursor(), selectors.touchedAt('tsk_2'), selectors.touchedAt('tsk_3')]).toEqual(['4', null, null]);
+    await live.advance(50);
+    answers[0]?.resolve(true);
+    answers[1]?.resolve(false);
+    answers[2]?.reject(new Error('lookup failed'));
+    await live.settle();
+    expect([selectors.touchedAt('tsk_2'), selectors.touchedAt('tsk_3'), selectors.touchedAt('tsk_4')]).toEqual([null, at + 50, at + 50]);
   });
 
   it('refetches everything once when it adopts its first cursor, from the stream or the first poll, and never on a reconnect', async () => {
@@ -306,13 +329,14 @@ describe('live island core', () => {
     expect(polled.invalidated).toEqual(['all']);
   });
 
-  it('marks the tasks behind a comment or relation change, flashing them and showing agent work on them', () => {
+  it('marks the tasks behind a comment or relation change, flashing them and showing agent work on them', async () => {
     const live = harness();
     live.core.send({ type: 'startRequested' });
     live.last().emit({ event: 'ready', data: { seq: '1' } });
     const at = live.now();
     live.last().emit({ event: 'change', data: change(2, { entityType: 'comment', entityId: 'cmt_2', taskIds: ['tsk_a'] }) });
     live.last().emit({ event: 'change', data: change(3, { entityType: 'task_relation', entityId: 'rel_3', actorKind: 'agent', taskIds: ['tsk_b', 'tsk_c'] }) });
+    await live.settle();
     const selectors = live.core.liveSelectors;
     expect(['tsk_a', 'tsk_b', 'tsk_c', 'cmt_2'].map(selectors.touchedAt)).toEqual([at, at, at, at]);
     expect(['tsk_a', 'tsk_b', 'tsk_c', 'rel_3'].map(selectors.agentActive)).toEqual([false, true, true, true]);
@@ -325,6 +349,7 @@ describe('live island core', () => {
     const ago = (ms: number) => new Date(live.now() - ms).toISOString();
     live.last().emit({ event: 'change', data: change(2, { actorKind: 'agent', entityId: 'tsk_recent', projectId: null, at: ago(AGENT_WINDOW_MS - 10_000) }) });
     live.last().emit({ event: 'change', data: change(3, { actorKind: 'agent', entityId: 'tsk_stale', projectId: null, at: ago(AGENT_WINDOW_MS) }) });
+    await live.settle();
     const selectors = live.core.liveSelectors;
     expect([selectors.agentActive('tsk_recent'), selectors.agentActive('tsk_stale'), selectors.touchedAt('tsk_stale')]).toEqual([true, false, live.now()]);
     await live.advance(10_000 - 1);

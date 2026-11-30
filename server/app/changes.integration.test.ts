@@ -112,7 +112,9 @@ describe('the change feed with Postgres', () => {
   it('pages one workspace in sequence order, resolves projects and names the actor kind', async () => {
     const start = await changes();
     expect(start.items).toEqual([]);
-    const task = await createTask('Watched task');
+    const created = await send(API_PATHS.tasks, 'POST', { title: 'Watched task' });
+    const requestId = created.headers.get('x-request-id');
+    const task = (await success(created, envelopeSchema(taskCreateOutputSchema))).task;
     const comment = (await success(await send(API_PATHS.taskComments.replace(':id', task.id), 'POST', { body: 'Hello' }),
       envelopeSchema(commentWriteResultSchema))).comment;
     const foreignTask = await createTask('Foreign task', { 'x-tenant': other });
@@ -123,9 +125,10 @@ describe('the change feed with Postgres', () => {
     expect(page.nextSeq).toBe(agentSeq);
     expect(page.items.map((item) => BigInt(item.seq))).toEqual([...page.items.map((item) => BigInt(item.seq))].sort((a, b) => (a < b ? -1 : 1)));
     const taskCreate = page.items.find((item) => item.entityId === task.id && item.actorKind === 'human');
-    expect(taskCreate).toMatchObject({ entityType: 'task', actorId: encodePublicId('act', owner), projectId: task.projectId });
+    expect(taskCreate).toMatchObject({ entityType: 'task', actorId: encodePublicId('act', owner), requestId, projectId: task.projectId });
+    expect(requestId).toMatch(/^[0-9a-f-]{36}$/);
     expect(page.items.find((item) => item.entityId === comment.id)).toMatchObject({ entityType: 'comment', projectId: task.projectId });
-    expect(page.items.at(-1)).toMatchObject({ seq: agentSeq, entityId: task.id, actorKind: 'agent', actorId: encodePublicId('act', agent), projectId: task.projectId });
+    expect(page.items.at(-1)).toMatchObject({ seq: agentSeq, entityId: task.id, actorKind: 'agent', actorId: encodePublicId('act', agent), requestId: null, projectId: task.projectId });
     expect(page.items.some((item) => item.entityId === foreignTask.id)).toBe(false);
     const foreign = await changes('?since=0', { 'x-tenant': other });
     expect(foreign.items.some((item) => item.entityId === task.id)).toBe(false);

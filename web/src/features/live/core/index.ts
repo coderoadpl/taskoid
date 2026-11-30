@@ -28,7 +28,7 @@ export interface LiveCoreDeps {
   invalidate(entityTypes: readonly string[] | 'all'): void;
   now(): number;
   setTimer(ms: number, run: () => void): () => void;
-  isOwn(change: ChangeItem): boolean;
+  isOwn(change: ChangeItem): Promise<boolean>;
 }
 
 export interface LiveSelectors {
@@ -76,12 +76,18 @@ export const createLiveCore = (deps: LiveCoreDeps): LiveCore => {
     store.send(event);
   };
 
+  const added = (change: ChangeItem) => {
+    queue(change.entityType);
+    send({ type: 'changeAdded', change, at: deps.now() });
+    void deps.isOwn(change).catch(() => false).then((own) => {
+      if (!own) send({ type: 'remoteChangeConfirmed', change, at: deps.now() });
+    });
+  };
+
   const handleStreamEvent = (event: LiveEvent) => {
     if (event.event === 'ready') send({ type: 'streamOpened', seq: event.data.seq });
-    else if (event.event === 'change') {
-      queue(event.data.entityType);
-      send({ type: 'changeAdded', change: event.data, own: deps.isOwn(event.data), at: deps.now() });
-    } else if (event.event === 'reset') send({ type: 'cursorMoved', seq: event.data.seq });
+    else if (event.event === 'change') added(event.data);
+    else if (event.event === 'reset') send({ type: 'cursorMoved', seq: event.data.seq });
     else {
       queue('all');
       send({ type: 'accessRemoved' });
@@ -134,10 +140,7 @@ export const createLiveCore = (deps: LiveCoreDeps): LiveCore => {
         cursor = result.seq;
         break;
       }
-      for (const change of result.items) {
-        queue(change.entityType);
-        send({ type: 'changeAdded', change, own: deps.isOwn(change), at: deps.now() });
-      }
+      for (const change of result.items) added(change);
       cursor = result.nextSeq;
       if (!result.hasMore) break;
     }

@@ -15,7 +15,7 @@ describe('change feed contract', () => {
   });
 
   it('carries public ids, never internal uuids', () => {
-    const item = { seq: '3', entityType: 'task', entityId: 'tsk_01', action: 'task.update', at: '2026-11-30T10:00:00.000Z', actorId: null, actorKind: null, projectId: null, taskIds: [] };
+    const item = { seq: '3', entityType: 'task', entityId: 'tsk_01', action: 'task.update', at: '2026-11-30T10:00:00.000Z', actorId: null, actorKind: null, requestId: null, projectId: null, taskIds: [] };
     expect(changeItemSchema.parse(item)).toEqual(item);
     expect(changeItemSchema.safeParse({ ...item, taskIds: ['0193b3c4-0000-7000-8000-000000000000'] }).success).toBe(false);
     expect(changeItemSchema.safeParse({ ...item, projectId: '0193b3c4-0000-7000-8000-000000000000' }).success).toBe(false);

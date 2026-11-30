@@ -24,6 +24,7 @@ export interface ChangeRecord {
   at: string;
   actorId: string | null;
   actorKind: 'human' | 'agent' | null;
+  requestId: string;
   /** Every project the write touched, the current one first; empty when none resolves. */
   projectIds: readonly string[];
   /** `all` when the entity links several projects and is readable only through every one of them. */

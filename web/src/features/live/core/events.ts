@@ -7,7 +7,8 @@ export type LiveIslandEvent =
   | { type: 'streamOpened'; seq: string }
   | { type: 'streamFailed'; closed: boolean; at: number }
   | { type: 'retryRequested' }
-  | { type: 'changeAdded'; change: ChangeItem; own: boolean; at: number }
+  | { type: 'changeAdded'; change: ChangeItem; at: number }
+  | { type: 'remoteChangeConfirmed'; change: ChangeItem; at: number }
   | { type: 'cursorMoved'; seq: string }
   | { type: 'pollSucceeded'; seq: string; at: number }
   | { type: 'pollFailed'; at: number }

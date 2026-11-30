@@ -10,11 +10,11 @@ const context: Ctx = { tenantCreationMode: 'open', identity: {
 
 const change = (seq: number, entityType: string, projectId: string | null, extra: Partial<ChangeRecord> = {}): ChangeRecord => ({
   seq: String(seq), entityType, entityId: `${entityType}-${seq}`, action: `${entityType}.update`,
-  at: '2026-11-30T10:00:00.000Z', actorId: null, actorKind: null, projectIds: projectId === null ? [] : [projectId], projectMatch: 'any', taskIds: [], ...extra,
+  at: '2026-11-30T10:00:00.000Z', actorId: null, actorKind: null, requestId: `req-${seq}`, projectIds: projectId === null ? [] : [projectId], projectMatch: 'any', taskIds: [], ...extra,
 });
 
 const view = ({ seq, entityType, entityId, action, at, actorId, actorKind, taskIds, projectIds }: ChangeRecord) =>
-  ({ seq, entityType, entityId, action, at, actorId, actorKind, taskIds, projectId: projectIds[0] ?? null });
+  ({ seq, entityType, entityId, action, at, actorId, actorKind, requestId: null, taskIds, projectId: projectIds[0] ?? null });
 
 const feed = (head: string, rows: ChangeRecord[]) => {
   const list = vi.fn<ChangeFeed['list']>(async (_tenantId, after, limit) => rows.filter((row) => BigInt(row.seq) > BigInt(after)).slice(0, limit));
@@ -143,5 +143,17 @@ describe('listChanges cross-project changes', () => {
     expect(item).toBeDefined();
     expect(item).not.toHaveProperty('projectIds');
     expect(item).not.toHaveProperty('projectMatch');
+  });
+
+  it('shows the write request id only to the actor who made the change', async () => {
+    const me = '018f1234-5678-7000-8000-000000000001';
+    const actor = { id: me, tenantId: 't1', kind: 'human' as const, displayName: 'User', userId: 'u1', agentKind: null, hostLabel: null, color: 'blue', disabledAt: null };
+    const rows = [change(1, 'task', 'p1', { actorId: me }), change(2, 'task', 'p1', { actorId: '018f1234-5678-7000-8000-000000000002' }), change(3, 'task', 'p1')];
+    const requestIds = async (ctx: Ctx) => {
+      const result = await listChanges(ctx, '0', 50, feed('3', rows));
+      return result.ok ? result.value.items.map((item) => item.requestId) : [];
+    };
+    expect(await requestIds({ ...context, identity: { ...context.identity, actor } })).toEqual(['req-1', null, null]);
+    expect(await requestIds(context)).toEqual([null, null, null]);
   });
 });

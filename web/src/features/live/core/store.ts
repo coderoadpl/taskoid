@@ -62,14 +62,15 @@ const connect = (ctx: LiveState): LiveState => ({ ...ctx, phase: 'connecting', a
 const adopt = (ctx: LiveState, seq: string): Pick<LiveState, 'cursor' | 'resets'> =>
   ({ cursor: seq, resets: ctx.cursor === null ? ctx.resets + 1 : ctx.resets });
 
-const changeAdded = (ctx: LiveState, change: ChangeItem, own: boolean, at: number): LiveState => {
+const idsOf = (change: ChangeItem) => [change.entityId, ...change.taskIds];
+
+const changeAdded = (ctx: LiveState, change: ChangeItem, at: number): LiveState => {
   const changedAt = Date.parse(change.at);
   const stamp = Number.isNaN(changedAt) ? at : Math.min(at, changedAt);
-  const ids = [change.entityId, ...change.taskIds];
+  const ids = idsOf(change);
   return {
     ...ctx,
     ...adopt(ctx, change.seq),
-    touched: own ? ctx.touched : mark(ctx.touched, HIGHLIGHT_WINDOW_MS, ids, at),
     agents: change.actorKind === 'agent' && at - stamp < AGENT_WINDOW_MS ? mark(ctx.agents, AGENT_WINDOW_MS, [...ids, change.projectId], at, stamp) : ctx.agents,
   };
 };
@@ -102,8 +103,11 @@ export const createLiveStore = (): LiveStore => {
 
       retryRequested: (ctx) => (ctx.phase === 'reconnecting' && ctx.retryAt !== null ? connect(ctx) : ctx),
 
-      changeAdded: (ctx, event: { change: ChangeItem; own: boolean; at: number }) =>
-        RUNNING.has(ctx.phase) ? changeAdded(ctx, event.change, event.own, event.at) : ctx,
+      changeAdded: (ctx, event: { change: ChangeItem; at: number }) =>
+        RUNNING.has(ctx.phase) ? changeAdded(ctx, event.change, event.at) : ctx,
+
+      remoteChangeConfirmed: (ctx, event: { change: ChangeItem; at: number }) =>
+        RUNNING.has(ctx.phase) ? { ...ctx, touched: mark(ctx.touched, HIGHLIGHT_WINDOW_MS, idsOf(event.change), event.at) } : ctx,
 
       cursorMoved: (ctx, event: { seq: string }) =>
         RUNNING.has(ctx.phase) ? { ...ctx, cursor: event.seq, resets: ctx.resets + 1 } : ctx,

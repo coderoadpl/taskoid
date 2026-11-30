@@ -14645,6 +14645,19 @@
                         }
                       ]
                     },
+                    "requestId": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The X-Request-Id of the write that made this change; null unless the reader is the actor who made it."
+                    },
                     "projectId": {
                       "anyOf": [
                         {
@@ -14674,6 +14687,7 @@
                     "at",
                     "actorId",
                     "actorKind",
+                    "requestId",
                     "projectId",
                     "taskIds"
                   ]
@@ -28954,6 +28968,19 @@
                       }
                     ]
                   },
+                  "requestId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The X-Request-Id of the write that made this change; null unless the reader is the actor who made it."
+                  },
                   "projectId": {
                     "anyOf": [
                       {
@@ -28983,6 +29010,7 @@
                   "at",
                   "actorId",
                   "actorKind",
+                  "requestId",
                   "projectId",
                   "taskIds"
                 ]

@@ -128,7 +128,7 @@ export const createChangeFeed = (db: Db): ChangeFeed => {
     list: async (tenantId, after, limit) => {
       const rows = await db.select({
         seq: auditEvents.seq, entityType: auditEvents.entityType, entityId: auditEvents.entityId, action: auditEvents.action,
-        at: auditEvents.at, actorId: auditEvents.actorId, actorKind: actors.kind, changes: auditEvents.changes,
+        at: auditEvents.at, actorId: auditEvents.actorId, actorKind: actors.kind, requestId: auditEvents.requestId, changes: auditEvents.changes,
       }).from(auditEvents)
         .leftJoin(actors, and(eq(actors.tenantId, auditEvents.tenantId), eq(actors.id, auditEvents.actorId)))
         .where(and(eq(auditEvents.tenantId, tenantId), gt(auditEvents.seq, BigInt(after))))
@@ -136,7 +136,7 @@ export const createChangeFeed = (db: Db): ChangeFeed => {
       const resolved = await resolve(tenantId, rows);
       return rows.map((row, index): ChangeRecord => ({
         seq: row.seq.toString(), entityType: row.entityType, entityId: row.entityId, action: row.action,
-        at: row.at.toISOString(), actorId: row.actorId, actorKind: row.actorKind, ...(resolved[index] ?? NONE),
+        at: row.at.toISOString(), actorId: row.actorId, actorKind: row.actorKind, requestId: row.requestId, ...(resolved[index] ?? NONE),
       }));
     },
   };
