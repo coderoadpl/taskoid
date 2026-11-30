@@ -12235,9 +12235,6 @@
                             "type": "string",
                             "pattern": "^cmt_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
                           },
-                          "tenantId": {
-                            "type": "string"
-                          },
                           "taskId": {
                             "type": "string",
                             "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
@@ -12305,7 +12302,6 @@
                         },
                         "required": [
                           "id",
-                          "tenantId",
                           "taskId",
                           "kind",
                           "body",
@@ -13711,9 +13707,6 @@
                                 "type": "string",
                                 "pattern": "^cmt_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
                               },
-                              "tenantId": {
-                                "type": "string"
-                              },
                               "taskId": {
                                 "type": "string",
                                 "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
@@ -13781,7 +13774,6 @@
                             },
                             "required": [
                               "id",
-                              "tenantId",
                               "taskId",
                               "kind",
                               "body",
@@ -14379,9 +14371,6 @@
                         "type": "string",
                         "pattern": "^cmt_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
                       },
-                      "tenantId": {
-                        "type": "string"
-                      },
                       "taskId": {
                         "type": "string",
                         "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
@@ -14449,7 +14438,6 @@
                     },
                     "required": [
                       "id",
-                      "tenantId",
                       "taskId",
                       "kind",
                       "body",
@@ -14481,9 +14469,6 @@
                           "id": {
                             "type": "string",
                             "pattern": "^cmt_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
-                          },
-                          "tenantId": {
-                            "type": "string"
                           },
                           "taskId": {
                             "type": "string",
@@ -14552,7 +14537,6 @@
                         },
                         "required": [
                           "id",
-                          "tenantId",
                           "taskId",
                           "kind",
                           "body",
@@ -14729,9 +14713,6 @@
                         "type": "string",
                         "pattern": "^cmt_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
                       },
-                      "tenantId": {
-                        "type": "string"
-                      },
                       "taskId": {
                         "type": "string",
                         "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
@@ -14799,7 +14780,6 @@
                     },
                     "required": [
                       "id",
-                      "tenantId",
                       "taskId",
                       "kind",
                       "body",
@@ -14831,9 +14811,6 @@
                           "id": {
                             "type": "string",
                             "pattern": "^cmt_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
-                          },
-                          "tenantId": {
-                            "type": "string"
                           },
                           "taskId": {
                             "type": "string",
@@ -14902,7 +14879,6 @@
                         },
                         "required": [
                           "id",
-                          "tenantId",
                           "taskId",
                           "kind",
                           "body",
@@ -15060,9 +15036,6 @@
                         "type": "string",
                         "pattern": "^cmt_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
                       },
-                      "tenantId": {
-                        "type": "string"
-                      },
                       "taskId": {
                         "type": "string",
                         "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
@@ -15130,7 +15103,6 @@
                     },
                     "required": [
                       "id",
-                      "tenantId",
                       "taskId",
                       "kind",
                       "body",
@@ -15162,9 +15134,6 @@
                           "id": {
                             "type": "string",
                             "pattern": "^cmt_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
-                          },
-                          "tenantId": {
-                            "type": "string"
                           },
                           "taskId": {
                             "type": "string",
@@ -15233,7 +15202,6 @@
                         },
                         "required": [
                           "id",
-                          "tenantId",
                           "taskId",
                           "kind",
                           "body",
@@ -15391,9 +15359,6 @@
                         "type": "string",
                         "pattern": "^cmt_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
                       },
-                      "tenantId": {
-                        "type": "string"
-                      },
                       "taskId": {
                         "type": "string",
                         "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
@@ -15461,7 +15426,6 @@
                     },
                     "required": [
                       "id",
-                      "tenantId",
                       "taskId",
                       "kind",
                       "body",
@@ -15493,9 +15457,6 @@
                           "id": {
                             "type": "string",
                             "pattern": "^cmt_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
-                          },
-                          "tenantId": {
-                            "type": "string"
                           },
                           "taskId": {
                             "type": "string",
@@ -15564,7 +15525,6 @@
                         },
                         "required": [
                           "id",
-                          "tenantId",
                           "taskId",
                           "kind",
                           "body",
@@ -35753,9 +35713,6 @@
                       "type": "string",
                       "pattern": "^cmt_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
                     },
-                    "tenantId": {
-                      "type": "string"
-                    },
                     "taskId": {
                       "type": "string",
                       "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
@@ -35823,7 +35780,6 @@
                   },
                   "required": [
                     "id",
-                    "tenantId",
                     "taskId",
                     "kind",
                     "body",

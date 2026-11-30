@@ -193,6 +193,9 @@ describe('task comments with Postgres', () => {
     const created = await send(commentPath(task.id), 'POST', { body: 'Initial', kind: 'question' });
     expect(created.headers.get('etag')).toBe('"1"');
     expect(created.headers.get('cache-control')).toBe('no-store');
+    expect(await created.clone().json()).not.toHaveProperty('data.comment.tenantId');
+    const event = (await audit()).at(-1);
+    expect(event?.changes.map(({ field }) => field)).not.toContain('tenantId');
     const comment = (await readComment(created)).comment;
     const edit = path(API_PATHS.commentUpdate, comment.id);
     await problem(await send(edit, 'PATCH', { body: 'Weak validator' }, { 'If-Match': 'W/"1"' }), 400, 'validation');

@@ -17,7 +17,6 @@
       "result": {
         "comment": {
           "id": "<cmt#2>",
-          "tenantId": "tenant-acme",
           "taskId": "<tsk#1>",
           "kind": "question",
           "body": "Do not persist",

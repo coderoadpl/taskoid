@@ -10,8 +10,7 @@
     "ok": true,
     "data": {
       "comment": {
-        "id": "<cmt#1>",
-        "tenantId": "tenant-acme",
+        "id": "<cmt#2>",
         "taskId": "<tsk#1>",
         "kind": "question",
         "body": "Edited question",

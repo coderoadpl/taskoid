@@ -16,7 +16,6 @@
       "result": {
         "comment": {
           "id": "<cmt#1>",
-          "tenantId": "tenant-acme",
           "taskId": "<tsk#1>",
           "kind": "note",
           "body": "Do not persist",
@@ -32,13 +31,6 @@
           "field": "id",
           "before": null,
           "after": "<cmt#1>",
-          "entity": "comment",
-          "id": "<cmt#1>"
-        },
-        {
-          "field": "tenantId",
-          "before": null,
-          "after": "tenant-acme",
           "entity": "comment",
           "id": "<cmt#1>"
         },
