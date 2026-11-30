@@ -682,23 +682,36 @@ Row 4 (US-026, m2-06) replaces that read-only category board. The route stays
 `/app/tasks?project=…&view=board`, where the sidebar's project links and the
 List / Board switch already land; without `project` it is the cross-project
 board grouped by status category. Columns are the project's live statuses in
-rank order. A status carries a nullable soft `wipLimit` (set with
+rank order; an archived status still holding a card shows as a read-only column
+(no drop or reorder into it, and its cards move out to a live status of the
+target category). A status carries a nullable soft `wipLimit` (set with
 `taskoid status-set update --wip-limit`); until saved views (US-055, PRD §6.6
 `View.wip`) exist, the limit lives on the status. The header then reads
-`visible / full · limit`: `full` counts the column's top-level cards before the
-personal quick filter, `visible` after it, and the header turns amber once
-`full` passes the limit. `PATCH /api/v1/tasks/:id` answers a move past the limit
-with `warnings: [{code: "wip_exceeded", statusId, count, limit}]` and the Undo
-toast says so; nothing is blocked. Completed and cancelled columns start as
+`visible / full · limit`: `full` counts every live top-level task in the status,
+the same count the server warns on (in a completed or cancelled column it
+includes cards closed before the recent window), `visible` the cards the column
+shows after the recent window and the personal quick filter, and the header
+turns amber once `full` passes the limit. `PATCH /api/v1/tasks/:id` (and the
+complete, cancel and reopen intents) answer a move past the limit with
+`warnings: [{code: "wip_exceeded", statusId, count, limit}]` and the Undo toast
+says so; nothing is blocked. v1 warns on moves only: creating or restoring a
+task straight into a full status answers no warning, and only the task change
+routes carry `warnings` in their output schema. Completed and cancelled columns start as
 48 px rails and show only cards closed in the last 7 days
 (`completedPolicy.recentDays` default). Cards are top-level tasks with their
 sub-task progress, labels and estimate. A drop is one `PATCH` with `statusId`
 and `position {after, before}` (the nearest same-project neighbours) under
 `If-Match` (ADR-0015); the `tasks` island core (rung 2: optimistic writes and
 undo) holds the move in flight, rolls it back on an error and offers a 10 s
-Undo that puts the card back in its old status between its old neighbours.
+Undo that puts the card back in its old status next to its old rank neighbour
+in the project (taken from every loaded task, not only the filtered cards); the
+10 s window starts when the server confirms the move. A refused move refetches
+the board so a retry carries the current version.
 Drag needs no library: pointer events (mouse and pen after 5 px, touch after a
-250 ms hold) and the keyboard path of §9.3 with live-region announcements.
+250 ms hold) and the keyboard path of §9.3 with live-region announcements; a
+keyboard lift ends on a pointer press or focus outside the card, a pointer
+released off every legal column cancels, and a keyboard drop into a collapsed
+column expands it and keeps focus on the card.
 Targets the shared transition table refuses (completed ↔ cancelled), or a
 category the task's project has no status for, are dimmed and skipped. The
 filter row is a plain quick filter over title and ref until the query language
