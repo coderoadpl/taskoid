@@ -247,10 +247,12 @@ export const inspectorGateway = {
       .then((result) => (result.ok ? { ok: true as const } : { ok: false as const, error: new ApiError(result.error) })),
 };
 
+const STALE_VERSION_CODES: ReadonlySet<string> = new Set(['precondition_failed', 'conflict']);
+
 export const taskBoardGateway = {
   moveTask: async (input: { taskId: string; statusId: string; position: { after?: string; before?: string }; version: number }) => {
     const result = await apiClient.updateTask(input.taskId, { statusId: input.statusId, position: input.position }, `"${input.version}"`);
-    if (!result.ok) return { ok: false as const, error: new ApiError(result.error) };
+    if (!result.ok) return { ok: false as const, error: new ApiError(result.error), retryable: !STALE_VERSION_CODES.has(result.error.code) };
     if ('dryRun' in result.value) return { ok: false as const, error: null };
     return { ok: true as const, version: result.value.task.version, wipExceeded: (result.value.warnings ?? []).some((warning) => warning.code === 'wip_exceeded') };
   },

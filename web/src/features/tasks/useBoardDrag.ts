@@ -33,9 +33,15 @@ const KEYS: Partial<Record<string, 'up' | 'down' | 'left' | 'right'>> = { ArrowU
 
 const scrollerOf = (board: HTMLElement) => board.querySelector<HTMLElement>('[data-board-scroller]') ?? board;
 
-const hitTest = (board: HTMLElement, x: number, y: number, taskId: string, legal: (key: string) => boolean): KeyboardTarget | null => {
-  const area = scrollerOf(board).getBoundingClientRect();
-  if (x < area.left || x > area.right || y < area.top || y > area.bottom) return null;
+const insideScrollport = (scroller: HTMLElement, x: number, y: number) => {
+  const box = scroller.getBoundingClientRect();
+  const left = box.left + scroller.clientLeft;
+  const top = box.top + scroller.clientTop;
+  return x >= left && x <= left + scroller.clientWidth && y >= top && y <= top + scroller.clientHeight;
+};
+
+export const hitTest = (board: HTMLElement, x: number, y: number, taskId: string, legal: (key: string) => boolean): KeyboardTarget | null => {
+  if (!insideScrollport(scrollerOf(board), x, y)) return null;
   for (const column of board.querySelectorAll<HTMLElement>('[data-board-column]')) {
     const rect = column.getBoundingClientRect();
     const key = column.dataset['boardColumn'];

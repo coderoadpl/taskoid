@@ -14,6 +14,7 @@ import { TaskBoard } from './TaskBoard.js';
 import { defaultRenderEpic } from './task-rows.js';
 
 const PROJECT = '018f1234-5678-7000-8000-000000000003';
+const SCROLLBAR = 15;
 const projectId = encodePublicId('prj', PROJECT) ?? '';
 let next = 0;
 const uuid = (n: number) => `018f1234-5678-7000-8000-${String(n).padStart(12, '0')}`;
@@ -323,13 +324,37 @@ describe('TaskBoard', () => {
       if (this.hasAttribute('data-board-scroller')) return scroller;
       return new DOMRect(0, 0, 3000, 900);
     });
+    const scrollport = (axis: 'width' | 'height') => function size(this: HTMLElement) {
+      return this.hasAttribute('data-board-scroller') ? scroller[axis] - SCROLLBAR : 0;
+    };
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(scrollport('width'));
+    const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(scrollport('height'));
     try {
       const keys = [...document.querySelectorAll<HTMLElement>('[data-board-column]')].map((element) => element.dataset['boardColumn']);
       run((name) => keys.indexOf(encodePublicId('sts', statusNamed(name).id) ?? '') * 300 + 140);
     } finally {
       layout.mockRestore();
+      width.mockRestore();
+      height.mockRestore();
     }
   };
+
+  it('cancels a pointer drop released over the native horizontal scrollbar strip under a legal column', async () => {
+    const patches = serve([task(1601, 'Closed card', 'Done', 'V1', { completedAt: new Date().toISOString() }), task(1602, 'Under review', 'Review', 'V1')]);
+    renderWithProviders(<TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand Done, 1 task' }));
+    withLayout((at) => {
+      fireEvent.pointerDown(card('Closed card'), { button: 0, pointerType: 'mouse', clientX: at('Done'), clientY: 130 });
+      fireEvent.pointerMove(window, { clientX: at('Done') - 20, clientY: 130 });
+      fireEvent.pointerMove(window, { clientX: at('Review'), clientY: 300 });
+      expect(column('Review')).toHaveAttribute('data-target');
+      fireEvent.pointerUp(window, { clientX: at('Review'), clientY: 900 - SCROLLBAR / 2 });
+    });
+    expect(screen.getByText('Move of Closed card cancelled.')).toBeInTheDocument();
+    await act(async () => { await Promise.resolve(); });
+    expect(patches).toHaveLength(0);
+  });
 
   it('cancels a pointer drag released over a dimmed column after passing a legal one', async () => {
     const patches = serve([task(901, 'Closed card', 'Done', 'V1', { completedAt: new Date().toISOString() }), task(902, 'Under review', 'Review', 'V1')]);
@@ -423,6 +448,26 @@ describe('TaskBoard', () => {
     expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
     expect(screen.queryByText('Moved “Edited elsewhere” to In progress')).not.toBeInTheDocument();
     expect(patches).toHaveLength(2);
+  });
+
+  it('keeps the Undo of a move whose undo failed in transport, so dismissing the error offers the retry', async () => {
+    const tasks = [task(1701, 'Flaky network', 'Todo', 'V1')];
+    const patches = serve(tasks, (_patch, index) => index === 0
+      ? HttpResponse.json({ ok: true, data: { task: { ...tasks[0], version: 2 }, auditEventId: 'aud_01kc000000e0080000000000a2' } })
+      : HttpResponse.error());
+    renderWithProviders(<TaskBoard projectId={projectId} renderEpic={defaultRenderEpic} />);
+
+    const item = card((await screen.findByText('Flaky network')).textContent ?? '');
+    act(() => item.focus());
+    fireEvent.keyDown(item, { key: ' ' });
+    fireEvent.keyDown(card('Flaky network'), { key: 'ArrowRight' });
+    fireEvent.keyDown(card('Flaky network'), { key: ' ' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(patches).toHaveLength(2));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(patches).toHaveLength(3));
+    expect(patches[2]).toEqual(patches[1]);
   });
 
   it('brings back the Undo of a newer move once a refused older undo is dismissed, however long the error stayed up', async () => {
