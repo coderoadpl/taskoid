@@ -15,6 +15,7 @@ interface EntryEnv {
   INTERNAL_PORT: number | undefined;
   WEB_DIST_DIR: string;
   ROLE: 'web' | 'worker' | 'all';
+  TASKOID_AUTH_MODE?: 'better-auth' | 'tailscale-single-owner';
 }
 
 const h = vi.hoisted(() => {
@@ -63,6 +64,7 @@ beforeEach(() => {
   h.env.INTERNAL_PORT = undefined;
   h.env.WEB_DIST_DIR = '/web-dist';
   h.env.ROLE = 'all';
+  h.env.TASKOID_AUTH_MODE = 'better-auth';
 });
 
 describe('entry.node composition', () => {
@@ -102,6 +104,16 @@ describe('entry.node composition', () => {
       expect.any(Function),
     );
     expect(h.serve.mock.calls[0]?.[0].fetch).not.toBe(h.app.fetch);
+    expect(h.buildInternalApp).not.toHaveBeenCalled();
+  });
+
+  it('binds only the native IPv4 loopback API when Tailscale mode is selected', async () => {
+    h.env.TASKOID_AUTH_MODE = 'tailscale-single-owner';
+    await importEntry();
+    expect(h.serve).toHaveBeenCalledExactlyOnceWith(
+      { fetch: expect.any(Function), port: 46317, hostname: '127.0.0.1' }, expect.any(Function),
+    );
+    expect(h.serveStatic).not.toHaveBeenCalled();
     expect(h.buildInternalApp).not.toHaveBeenCalled();
   });
 

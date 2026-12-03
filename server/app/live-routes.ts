@@ -41,6 +41,7 @@ export const registerLiveRoutes = (app: Hono<Vars>, deps: AppDeps) => {
   });
 
   app.get(API_PATHS.eventsStream, async (c) => {
+    if (deps.tailscaleOwner) return respond(c.req, err(unavailable('Poll GET /api/v1/changes in tailscale-single-owner mode')));
     const settings = deps.liveStream;
     if (settings === null) return respond(c.req, err(unavailable('Live updates need the long-running server; poll GET /api/v1/changes instead')));
     const query = eventsStreamQuerySchema.safeParse(c.req.query());

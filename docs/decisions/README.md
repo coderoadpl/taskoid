@@ -30,3 +30,4 @@ this index.
 | D16 | [0016 Personal workspace at sign-up](0016-personal-workspace-provisioning.md) | explicit tenant creation; text id; no automatic Inbox or actor | M1 (US-007) |
 | D17 | [0017 esbuild CLI bundle and single-file Node SEA binary](0017-cli-bundle-and-single-file-binary.md) | CLI from source through `tsx`; smoke runs the CLI from source | M1 (US-021) |
 | D18 | [0018 Epics: one flat, cross-project task grouping](0018-epics.md) | hard delete default (epics join the D5 soft-delete list) | M2 (US-092) |
+| D19 | [0019 Private Tailscale listener for one workspace](0019-tailscale-single-owner.md) | session-based identity and host-based tenant resolution | M2.5 (US-029) |

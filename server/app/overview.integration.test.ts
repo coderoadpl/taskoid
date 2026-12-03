@@ -1,0 +1,255 @@
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import pg from 'pg';
+import { z } from 'zod';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { API_ROUTES } from '@taskoid/contract';
+import { encodePublicId } from '@taskoid/domain';
+import * as schema from '#adapters/db/schema.js';
+import { actors, auditEvents, comments, epics, projects, statuses, tasks, taskRelations, tenantAdmins, tenants, workLogs, workLogTasks } from '#adapters/db/schema.js';
+import { buildApp } from './app.js';
+import { createDeps } from './composition.js';
+import { parseEnv } from './env.js';
+
+const database = `taskoid_overview_itest_${process.pid}`;
+const base = process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
+const url = new URL(base);
+url.pathname = `/${database}`;
+const admin = new pg.Client({ connectionString: base });
+const pool = new pg.Pool({ connectionString: url.toString() });
+const db = drizzle(pool, { schema });
+const origin = 'http://localhost:46317';
+const tenantId = 'overview-fixture';
+const outside = 'overview-foreign';
+const owner = { userId: 'owner', email: 'owner@example.test', name: 'Owner', emailVerified: true };
+const uuid = (n: number) => `019b0000-0000-7000-8000-${String(n).padStart(12, '0')}`;
+const workspaceId = uuid(1);
+const ownerActorId = uuid(2);
+const agentActorId = uuid(3);
+const epicId = uuid(4);
+const reviewId = uuid(5);
+const deletedReviewId = uuid(8);
+const createdAt = new Date('2026-11-25T10:00:00Z');
+const recent = new Date('2026-12-01T22:00:00Z');
+const linkedActivity = new Date('2026-12-01T23:00:00Z');
+const hiddenActivity = new Date('2026-12-01T23:30:00Z');
+const projectId = (n: number) => uuid(100 + n);
+const statusId = (n: number) => uuid(200 + n);
+const taskId = (n: number) => uuid(1000 + n);
+const workLogId = (n: number) => uuid(5000 + n);
+const key = (n: number) => `P${String.fromCharCode(65 + n)}`;
+const rank = (n: number) => `a${String(n).padStart(5, '0')}x`;
+const range = (n: number) => Array.from({ length: n }, (_, i) => i);
+const endpoint = API_ROUTES.overview;
+const headers = { host: new URL(origin).host, 'x-tenant': tenantId };
+const envelope = z.object({ ok: z.literal(true), data: endpoint.contract.output });
+const dues = new Map<number, NonNullable<typeof tasks.$inferInsert.due>>([
+  [0, { kind: 'instant', at: '2026-12-01T23:30:00Z', tz: 'Pacific/Honolulu' }],
+  [1, { kind: 'date', date: '2026-12-03' }],
+  [100, { kind: 'date', date: '0000-02-29' }],
+  [101, { kind: 'date', date: '0001-01-01' }],
+  [200, { kind: 'instant', at: '0000-03-01T23:30:00Z', tz: 'UTC' }],
+  [201, { kind: 'date', date: '0000-03-05' }],
+  [300, { kind: 'instant', at: '9999-12-31T23:30:00Z', tz: 'UTC' }],
+]);
+let app: ReturnType<typeof buildApp>;
+let databaseCreated = false;
+
+vi.mock(import('#core/index.js'), async (load) => {
+  const core = await load();
+  const resolveIdentity: typeof core.resolveIdentity = async (...args) => {
+    const result = await core.resolveIdentity(...args);
+    if (!result.ok) return result;
+    const listed = result.value.userId === 'listed-overview-reader';
+    if (!listed && result.value.userId !== 'redacted-overview-reader') return result;
+    return { ok: true, value: {
+      ...result.value, ...(listed ? { projectAccess: { mode: 'listed', projectIds: [projectId(0)] } } : {}),
+      scopes: ['projects:read', 'tasks:read', 'epics:read', 'worklogs:read'],
+    } };
+  };
+  return { ...core, resolveIdentity };
+});
+
+beforeAll(async () => {
+  await admin.connect();
+  await admin.query(`CREATE DATABASE ${database}`);
+  databaseCreated = true;
+  await migrate(db, { migrationsFolder: 'server/drizzle' });
+  const env = parseEnv({ DATABASE_URL: url.toString(), DB_DRIVER: 'node-postgres', APP_BASE_URL: origin });
+  if (!env.success) throw new Error(env.error.message);
+  const deps = createDeps({ ...env.data, APP_BASE_URL: origin }, { db, email: { sendMail: async () => {} } });
+  app = buildApp({ ...deps, authPort: { getAuthenticatedUser: async (requestHeaders) => {
+    const authorization = requestHeaders.get('authorization');
+    if (authorization === 'listed' || authorization === 'redacted') return { ...owner, userId: `${authorization}-overview-reader` };
+    return authorization === 'fixture' ? owner : null;
+  } } });
+  await db.insert(tenants).values([
+    { id: tenantId, slug: tenantId, publicId: workspaceId, name: 'Overview', createdAt: createdAt.toISOString(), timezone: 'Europe/Warsaw' },
+    { id: outside, slug: outside, name: 'Other workspace', createdAt: createdAt.toISOString() },
+  ]);
+  await db.insert(tenantAdmins).values([
+    { id: 'grant-owner', role: 'owner', userId: owner.userId, tenantId },
+    { id: 'grant-listed', role: 'admin', userId: 'listed-overview-reader', tenantId },
+    { id: 'grant-redacted', role: 'admin', userId: 'redacted-overview-reader', tenantId },
+  ]);
+  await db.insert(actors).values([
+    { id: ownerActorId, tenantId, kind: 'human', displayName: owner.name, userId: owner.userId },
+    { id: uuid(7), tenantId, kind: 'human', displayName: 'Listed reader', userId: 'listed-overview-reader' },
+    { id: uuid(9), tenantId, kind: 'human', displayName: 'Redacted reader', userId: 'redacted-overview-reader' },
+    { id: agentActorId, tenantId, kind: 'agent', displayName: 'Codex', agentKind: 'codex', hostLabel: 'local' },
+  ]);
+  await db.insert(projects).values([
+    ...range(20).map((n): typeof projects.$inferInsert => ({ id: projectId(n), tenantId, key: key(n), name: `Project ${n}`, createdAt, updatedAt: createdAt,
+      archivedAt: n === 19 ? recent : null, sensitivity: n === 18 ? 'sensitive' : 'normal' })),
+    { id: projectId(20), tenantId: outside, key: 'OUT', name: 'Other project' },
+  ]);
+  await db.insert(statuses).values([
+    ...range(20).map((n): typeof statuses.$inferInsert => ({ id: statusId(n), tenantId, projectId: projectId(n), name: 'Doing', rank: 'a1', category: 'started' })),
+    { id: reviewId, tenantId, projectId: projectId(0), name: 'rEvIeW', rank: 'a2', category: 'started', archivedAt: recent },
+    { id: uuid(6), tenantId, projectId: projectId(0), name: 'Done', rank: 'a3', category: 'completed' },
+    { id: deletedReviewId, tenantId, projectId: projectId(0), name: 'Review', rank: 'a4', category: 'started', deletedAt: recent },
+  ]);
+  await db.insert(epics).values({
+    id: epicId, tenantId, workspaceId, refNumber: 1, name: 'Overview epic', rank: 'a1', state: 'active', color: 'gray',
+    createdAt, updatedAt: createdAt, createdByActorId: ownerActorId, updatedByActorId: ownerActorId,
+  });
+  for (const project of range(20)) {
+    await db.insert(tasks).values(range(100).map((local): typeof tasks.$inferInsert => {
+      const n = project * 100 + local;
+      return {
+        id: taskId(n), tenantId, workspaceId, projectId: projectId(project),
+        statusId: [3, 6, 7, 8].includes(n) ? reviewId : n === 4 ? uuid(6) : n === 9 ? deletedReviewId : statusId(project),
+        statusCategory: n === 4 ? 'completed' : 'started', ref: `${key(project)}-${local + 1}`, title: `Task ${n}`,
+        rank: rank(n), createdAt, updatedAt: createdAt, createdBy: owner.userId, createdByActorId: ownerActorId, updatedByActorId: ownerActorId,
+        blocked: n === 1 || n === 4, epicId: n === 0 || n === 4 ? epicId : null, epicLinkSeq: n === 0 || n === 4 ? BigInt(n + 1) : null,
+        due: dues.get(n) ?? null,
+      };
+    }));
+  }
+  await db.insert(taskRelations).values([
+    { id: uuid(7000), tenantId, workspaceId, kind: 'blocks', fromTaskId: taskId(102), toTaskId: taskId(0), createdByActorId: ownerActorId, createdAt },
+    { id: uuid(7001), tenantId, workspaceId, kind: 'blocks', fromTaskId: taskId(4), toTaskId: taskId(2), createdByActorId: ownerActorId, createdAt },
+  ]);
+  await db.insert(comments).values([
+    { id: uuid(8000), tenantId, taskId: taskId(3), kind: 'question', body: 'Agent decision?', authorActorId: agentActorId, createdAt },
+    { id: uuid(8001), tenantId, taskId: taskId(5), kind: 'question', body: 'Human question?', authorActorId: ownerActorId, createdAt },
+    { id: uuid(8002), tenantId, taskId: taskId(3), kind: 'question', body: 'Another agent question?', authorActorId: agentActorId, createdAt },
+    { id: uuid(8003), tenantId, taskId: taskId(10), kind: 'question', body: 'Question without Review?', authorActorId: agentActorId, createdAt },
+    { id: uuid(8004), tenantId, taskId: taskId(2), kind: 'question', body: 'Deleted question?', authorActorId: agentActorId, createdAt, deletedAt: recent },
+    { id: uuid(8005), tenantId, taskId: taskId(1900), kind: 'question', body: 'Question in an archived project?', authorActorId: agentActorId, createdAt },
+  ]);
+  const taskEvent = (seq: number, task: number, actorId: string, action: string, changes: typeof auditEvents.$inferInsert.changes): typeof auditEvents.$inferInsert => ({
+    id: uuid(9000 + seq), tenantId, seq: BigInt(seq), at: recent, actorUserId: owner.userId, actorId, source: 'cli',
+    requestId: `event-${seq}`, entityType: 'task', entityId: z.string().parse(encodePublicId('tsk', taskId(task))), action, changes,
+  });
+  const statusChange = (before: string | null, after: string) => ({
+    field: 'statusId', before: before === null ? null : encodePublicId('sts', before), after: encodePublicId('sts', after),
+  });
+  await db.insert(auditEvents).values([
+    taskEvent(1, 3, agentActorId, 'task.update', [statusChange(statusId(0), reviewId)]),
+    taskEvent(2, 3, ownerActorId, 'task.update', [{ field: 'title', before: 'Old name', after: 'Task 3' }]),
+    taskEvent(3, 6, agentActorId, 'task.create', [statusChange(null, reviewId)]),
+    taskEvent(4, 7, agentActorId, 'task.create', [statusChange(null, statusId(0))]),
+    taskEvent(5, 7, ownerActorId, 'task.update', [statusChange(statusId(0), reviewId)]),
+    taskEvent(6, 8, agentActorId, 'task.update', [statusChange(reviewId, statusId(0))]),
+    taskEvent(7, 9, agentActorId, 'task.create', [statusChange(null, deletedReviewId)]),
+  ]);
+  const log = (n: number, project: number | null, state: 'active' | 'ended', lastActivityAt = recent): typeof workLogs.$inferInsert => ({
+    id: workLogId(n), tenantId, projectId: project === null ? null : projectId(project), agentKind: 'codex', state,
+    startedAt: createdAt, lastActivityAt, host: 'local', nativeSessionId: `session-${n}`,
+  });
+  const link = (n: number, task: number) => ({ tenantId, workLogId: workLogId(n), taskId: taskId(task) });
+  await db.insert(workLogs).values([
+    log(0, 0, 'active'), log(1, 0, 'ended'), { ...log(2, 20, 'active'), tenantId: outside },
+    log(3, 19, 'active'), log(4, null, 'active'), log(5, null, 'active'), log(6, 18, 'active'),
+    log(7, null, 'ended', linkedActivity), log(8, 18, 'ended', hiddenActivity), log(9, null, 'active'), log(10, 1, 'ended'),
+  ]);
+  await db.insert(workLogTasks).values([link(0, 0), link(0, 1800), link(4, 1900), link(6, 0), link(7, 200), link(8, 100), link(9, 1800)]);
+  for (const batch of range(20)) {
+    const history = range(200).map((i) => {
+      const n = batch * 200 + i;
+      const startedAt = new Date(createdAt.valueOf() + n * 120_000);
+      return { ...log(n + 100, i % 2 === 0 ? batch : null, 'ended', new Date(startedAt.valueOf() + 1_800_000)), startedAt };
+    });
+    await db.insert(workLogs).values(history);
+    await db.insert(workLogTasks).values(range(200).flatMap((i) => [
+      link(batch * 200 + i + 100, batch * 100 + i % 100),
+      link(batch * 200 + i + 100, batch * 100 + (i + 1) % 100),
+    ]));
+  }
+}, 30_000);
+
+afterAll(async () => {
+  await pool.end();
+  if (databaseCreated) await admin.query(`DROP DATABASE ${database}`);
+  await admin.end();
+});
+
+const overviewFor = async (authorization: string) => {
+  const response = await app.request(endpoint.path, { headers: { ...headers, authorization } });
+  expect(response.status).toBe(200);
+  return envelope.parse(await response.json()).data;
+};
+
+it('returns authorized summaries for 2,000 tasks and 4,000 completed work logs under one second', async () => {
+  const auth = { ...headers, authorization: 'fixture' };
+  expect((await app.request(endpoint.path, { headers: auth })).status).toBe(200);
+  const start = performance.now();
+  const response = await app.request(endpoint.path, { headers: auth });
+  const json: unknown = await response.json();
+  const elapsed = performance.now() - start;
+  expect(response.status).toBe(200);
+  const { data } = envelope.parse(json);
+  expect(data.projects.filter((project) => project.key !== 'INB')).toHaveLength(19);
+  expect(data.projects.find((project) => project.key === 'PA')).toMatchObject({ key: 'PA', openCount: 99, startedCount: 99, nextDueOn: '2026-12-02', lastActivityAt: recent.toISOString() });
+  expect(data.epics).toMatchObject([{ ref: 'E-1', progress: { total: 2, completed: 1, percent: 50 } }]);
+  expect(data.blocked).toMatchObject([{ ref: 'PA-1', blocked: false, openBlockerCount: 1 }, { ref: 'PA-2', blocked: true, openBlockerCount: 0 }]);
+  expect(elapsed, `Overview took ${elapsed.toFixed(1)} ms`).toBeLessThan(1000);
+});
+
+it('deduplicates agent questions and attributes archived Review assignments to the latest status change', async () => {
+  const { needsDecision } = await overviewFor('fixture');
+  expect(needsDecision.map(({ id, ref, reasons }) => ({ id, ref, reasons }))).toEqual([
+    { id: encodePublicId('tsk', taskId(10)), ref: 'PA-11', reasons: ['agentQuestion'] },
+    { id: encodePublicId('tsk', taskId(3)), ref: 'PA-4', reasons: ['agentQuestion', 'agentReview'] },
+    { id: encodePublicId('tsk', taskId(6)), ref: 'PA-7', reasons: ['agentReview'] },
+  ]);
+});
+
+it('orders representable legacy due dates locally and omits projections outside the wire date range', async () => {
+  const { projects: summaries } = await overviewFor('fixture');
+  const due = new Map(summaries.map(({ key: projectKey, nextDueOn }) => [projectKey, nextDueOn]));
+  expect([due.get('PB'), due.get('PC'), due.get('PD')]).toEqual(['0000-02-29', '0000-03-02', null]);
+});
+
+it('keeps active logs from archived projects and derives permitted activity from logs linked through tasks', async () => {
+  const data = await overviewFor('fixture');
+  expect(data.activeWorkLogs.map(({ id }) => id)).toEqual([0, 3, 4, 5, 6, 9].map((n) => encodePublicId('wl', workLogId(n))));
+  expect(data.activeWorkLogs.find(({ id }) => id === encodePublicId('wl', workLogId(3))))
+    .toMatchObject({ projectId: encodePublicId('prj', projectId(19)), taskIds: [] });
+  expect(data.activeWorkLogs.find(({ id }) => id === encodePublicId('wl', workLogId(4))))
+    .toMatchObject({ projectId: null, taskIds: [encodePublicId('tsk', taskId(1900))] });
+  expect(data.projects.find((project) => project.key === 'PB')?.lastActivityAt).toBe(hiddenActivity.toISOString());
+  expect(data.projects.find((project) => project.key === 'PC')?.lastActivityAt).toBe(linkedActivity.toISOString());
+});
+
+it('keeps sensitive WorkLogs out of visible task links and project activity', async () => {
+  const data = await overviewFor('redacted');
+  expect(data.activeWorkLogs.map(({ id }) => id)).toEqual([0, 3, 4].map((n) => encodePublicId('wl', workLogId(n))));
+  expect(data.activeWorkLogs[0]?.taskIds).toEqual([encodePublicId('tsk', taskId(0))]);
+  expect(data.projects.find((project) => project.key === 'PB')?.lastActivityAt).toBe(recent.toISOString());
+  expect(data.projects.find((project) => project.key === 'PC')?.lastActivityAt).toBe(linkedActivity.toISOString());
+});
+
+it('aggregates only readable projects and omits decision questions without comment scope', async () => {
+  const data = await overviewFor('listed');
+  expect(data.projects.map(({ key: projectKey }) => projectKey)).toEqual(['PA']);
+  expect(data.blocked.map(({ ref }) => ref)).toEqual(['PA-2']);
+  expect(data.needsDecision).toMatchObject([{ ref: 'PA-4', reasons: ['agentReview'] }, { ref: 'PA-7', reasons: ['agentReview'] }]);
+  expect(data.activeWorkLogs.map(({ id }) => id)).toEqual([encodePublicId('wl', workLogId(0))]);
+});
+
+it('requires identity and rejects a different workspace', async () => {
+  expect((await app.request(endpoint.path, { headers })).status).toBe(401);
+  expect((await app.request(endpoint.path, { headers: { ...headers, authorization: 'fixture', 'x-tenant': outside } })).status).toBe(404);
+});

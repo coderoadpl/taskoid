@@ -40,7 +40,7 @@ const clientMethods = {
   tasks: 'listTasks',
   epics: 'listEpics', epicGet: 'getEpic', epicCreate: 'createEpic', epicUpdate: 'updateEpic', epicDelete: 'deleteEpic',
   epicStart: 'startEpic', epicComplete: 'completeEpic', epicCancel: 'cancelEpic', epicReopen: 'reopenEpic', epicRestore: 'restoreEpic',
-  audit: 'listAudit', changes: 'listChanges', portfolio: 'portfolio',
+  audit: 'listAudit', changes: 'listChanges', portfolio: 'portfolio', overview: 'overview',
   tasksCreate: 'addTask',
   cards: 'listCards',
   cardsCreate: 'addCard',

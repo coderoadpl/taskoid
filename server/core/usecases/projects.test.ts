@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { appError, err, projectSchema } from '@taskoid/domain';
 import { catalogFixture } from '../testing/project-catalog.js';
 import { serializeTestWrite, writeRequest } from '../testing/write.js';
-import { getProject, listProjects, writeProject } from './projects.js';
+import { getProject, listProjects, projectProposalError, writeProject } from './projects.js';
 
 const setup = async () => {
   const f = catalogFixture();
@@ -49,6 +49,18 @@ describe('projects', () => {
     expect(read).not.toHaveBeenCalled();
     expect(await f.write('delete', f.id)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
     expect(await f.write('update', f.id, { sensitivity: 'sensitive' })).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+  });
+  it('requires a proposal when an agent action transitions a project into archival', () => {
+    const { ctx } = catalogFixture();
+    const human = ctx.identity.actor;
+    if (!human) throw new Error('Actor required');
+    const archive = { fromArchivedAt: null, toArchivedAt: '2026-11-25T10:00:00Z' };
+    expect(projectProposalError(ctx, archive)).toBeNull();
+    ctx.identity.actor = { ...human, kind: 'agent', userId: null, agentKind: 'other', hostLabel: 'test' };
+    expect(projectProposalError(ctx, archive)).toEqual(projectProposalError(ctx, 'archive'));
+    expect(projectProposalError(ctx, archive)).toMatchObject({ code: 'proposal_required' });
+    expect(projectProposalError(ctx, { fromArchivedAt: archive.toArchivedAt, toArchivedAt: null })).toBeNull();
+    expect(projectProposalError(ctx, { fromArchivedAt: archive.toArchivedAt, toArchivedAt: archive.toArchivedAt })).toBeNull();
   });
   it('protects Inbox archive, delete, re-parent and reserved key', async () => {
     const f = await setup();

@@ -1,0 +1,49 @@
+import { expect, it, vi } from 'vitest';
+import type { Identity } from '@taskoid/domain';
+import type { OverviewRepository } from '../overview-port.js';
+import { readOverview } from './overview.js';
+
+const identity: Identity = {
+  userId: 'owner', email: 'owner@example.test', name: 'Owner', emailVerified: true,
+  tenantId: 'workspace', tenantSlug: 'workspace', tenantName: 'Workspace', staffRole: 'owner', memberId: null,
+};
+
+const fixture = () => {
+  const read = vi.fn<OverviewRepository['read']>().mockResolvedValue({
+    projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [],
+  });
+  return { overview: { read } };
+};
+
+it('authorizes project read before requesting a workspace snapshot', async () => {
+  const deps = fixture();
+  expect(await readOverview({ tenantCreationMode: 'closed', identity: { ...identity, staffRole: null } }, deps)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+  expect(await readOverview({ tenantCreationMode: 'closed', identity: { ...identity, scopes: ['tasks:read'] } }, deps)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+  expect(deps.overview.read).not.toHaveBeenCalled();
+});
+
+it('passes only the permitted scope and project IDs to the read', async () => {
+  const deps = fixture();
+  const projectIds = ['018f1234-5678-7000-8000-000000000001'];
+  const result = await readOverview({ tenantCreationMode: 'closed', identity: { ...identity, projectAccess: { mode: 'listed', projectIds }, scopes: ['projects:read', 'tasks:read', 'worklogs:read'] } }, deps);
+  expect(result.ok).toBe(true);
+  expect(deps.overview.read).toHaveBeenCalledWith('workspace', {
+    projectIds, includeSensitive: false, withTasks: true, withComments: false, withEpics: false, withWorkLogs: true,
+  });
+});
+
+it('calculates epic progress without counting subtasks or cancelled roots', async () => {
+  const deps = fixture();
+  deps.overview.read.mockResolvedValueOnce({ projects: [], blocked: [], needsDecision: [], activeWorkLogs: [], epics: [{
+    id: 'epc_0199wkscz2e008000000000000', ref: 'E-1', name: 'First epic', state: 'active',
+    buckets: [
+      { root: true, statusCategory: 'completed', count: 1, pointsScheme: true, estimate: 5, unestimated: 0 },
+      { root: true, statusCategory: 'started', count: 1, pointsScheme: true, estimate: 3, unestimated: 0 },
+      { root: true, statusCategory: 'cancelled', count: 1, pointsScheme: true, estimate: 2, unestimated: 0 },
+      { root: false, statusCategory: 'started', count: 1, pointsScheme: true, estimate: 8, unestimated: 0 },
+    ],
+  }] });
+  expect(await readOverview({ tenantCreationMode: 'closed', identity }, deps)).toMatchObject({ ok: true, value: { epics: [{ progress: {
+    total: 3, started: 1, completed: 1, cancelled: 1, percent: 50, points: { total: 8, completed: 5 },
+  } }] } });
+});

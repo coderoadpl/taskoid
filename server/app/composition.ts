@@ -16,6 +16,8 @@ import { createTaskRepository } from '#adapters/db/tasks-repository.js';
 import { createEpicRepository } from '#adapters/db/epics-repository.js';
 import { createPortfolioRepository } from '#adapters/db/portfolio-repository.js';
 import type { PortfolioRepository } from '#core/portfolio-port.js';
+import { createOverviewRepository } from '#adapters/db/overview-repository.js';
+import type { OverviewRepository } from '#core/overview-port.js';
 import { createCardRepository } from '#adapters/db/cards-repository.js';
 import { createMemberRepository } from '#adapters/db/members-repository.js';
 import { createStaffRepository, createUserDirectory } from '#adapters/db/staff-repository.js';
@@ -56,8 +58,10 @@ import type {
   UserDirectory,
 } from '#core/index.js';
 
-import type { Env } from './env.js';
+import { createTailscaleOwnerReader } from '#adapters/db/tailscale-owner-repository.js';
+import { readTailscaleSettings, type Env } from './env.js';
 import { AUTH_TRUSTED_PROXIES } from './auth-network.js';
+import type { TailscaleOwner } from './tailscale-owner.js';
 
 export interface LiveStreamSettings {
   pollMs: number;
@@ -73,7 +77,8 @@ export const LIVE_STREAM_DEFAULTS: LiveStreamSettings = {
 };
 
 export interface AppDeps {
-  auth: Auth;
+  auth: Auth | null;
+  tailscaleOwner: TailscaleOwner | null;
   catalog: ProjectCatalog;
   workspaces: WorkspaceRepository;
   authPort: AuthPort;
@@ -82,6 +87,7 @@ export interface AppDeps {
   comments: CommentRepository;
   epics: EpicRepository;
   portfolio: PortfolioRepository;
+  overview: OverviewRepository;
   audit: AuditRepository;
   changes: ChangeFeed;
   /** Null on Vercel: a serverless function cannot hold a stream open, so clients poll `changes`. */
@@ -204,11 +210,12 @@ export const selectGoogleSettings = (env: Env): GoogleSettings | undefined =>
     : undefined;
 
 export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort } = {}): AppDeps => {
+  const tailscale = readTailscaleSettings(env);
   const db = overrides.db ?? createDb(env.DB_DRIVER, env.DATABASE_URL);
   const tenantDomains = createTenantDomainRepository(db);
   const domainPort = selectDomainPort(env);
   const email = overrides.email ?? selectEmailPort(env);
-  const google = selectGoogleSettings(env);
+  const google = tailscale ? undefined : selectGoogleSettings(env);
 
   const schemes = tenantOriginSchemes(env.APP_BASE_DOMAIN);
   const baseTrustedOrigins = [
@@ -231,7 +238,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort } =
     const result = await provisionWorkspace(user, { workspaces, ids, clock, baseDomain: env.APP_BASE_DOMAIN });
     if (!result.ok) throw new Error(result.error.message);
   };
-  const auth = createAuth(db, {
+  const auth = tailscale ? null : createAuth(db, {
     onUserCreated: ensureWorkspace,
     secret: env.BETTER_AUTH_SECRET,
     baseUrl: env.APP_BASE_URL,
@@ -260,15 +267,17 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort } =
 
   return {
     auth, workspaces, catalog: createProjectCatalog(db), trash: createTrashRepository(db), maintenance, jobs: jobQueue, worker,
-    authPort: createAuthPort(auth, ensureWorkspace),
+    authPort: auth ? createAuthPort(auth, ensureWorkspace) : { getAuthenticatedUser: async () => null },
+    tailscaleOwner: tailscale ? { settings: tailscale, reader: createTailscaleOwnerReader(db) } : null,
     todos: createTodoRepository(db),
     tasks: createTaskRepository(db),
     comments: createCommentRepository(db),
     epics: createEpicRepository(db),
     portfolio: createPortfolioRepository(db),
+    overview: createOverviewRepository(db),
     audit: createAuditRepository(db),
     changes: createChangeFeed(db),
-    liveStream: env.VERCEL === undefined ? LIVE_STREAM_DEFAULTS : null,
+    liveStream: env.VERCEL === undefined && !tailscale ? LIVE_STREAM_DEFAULTS : null,
     cards: createCardRepository(db),
     members: createMemberRepository(db),
     staff: createStaffRepository(db),
@@ -289,7 +298,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort } =
     ids, clock,
     baseDomain: env.APP_BASE_DOMAIN,
     publicProtocol: new URL(env.APP_BASE_URL).protocol,
-    tenantCreationMode: env.TENANT_CREATION,
+    tenantCreationMode: tailscale ? 'closed' : env.TENANT_CREATION,
     commitSha: env.APP_COMMIT_SHA ?? 'unknown',
   };
 };

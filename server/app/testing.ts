@@ -19,6 +19,7 @@ const auth = createAuth(
 
 export const baseDeps = (): AppDeps => ({
   auth,
+  tailscaleOwner: null,
   catalog: { findLabel: async () => null, listLabels: async () => [], labelNameExists: async () => false, recordReceipt: async (_tenantId, _revision, _resultingIds, _request, response) => ({ ok: true, value: { response, replayed: false } }), findProject: async () => null, listProjects: async () => [], findChild: async () => null, listChildren: async () => [], replay: async () => ({ ok: true, value: null }), snapshot: async () => catalogSnapshotSchema.parse({ revision: 0, projects: [], statuses: [], sections: [] }), statusReferences: async () => 0, apply: async (plan) => ({ ok: true, value: { response: plan.response, replayed: false } }) },
   workspaces: { applyHumanActor: async (plan) => ({ ok: true, value: plan.result }), find: async () => null, findActor: async (tenantId, userId) => ({ id: '018f1234-5678-7000-8000-000000000001', tenantId, userId, displayName: userId, kind: 'human', agentKind: null, hostLabel: null, color: 'gray', disabledAt: null }), findInbox: async () => null, applyUpdate: async (plan) => ({ ok: true, value: { response: plan.response, replayed: false } }), applyProvision: async (plan) => ({ ok: true, value: { response: plan.response, replayed: false } }) },
   authPort: { getAuthenticatedUser: async () => null },
@@ -34,6 +35,7 @@ export const baseDeps = (): AppDeps => ({
   comments: { listByTask: async () => ({ items: [], next: null }) },
   tasks: { relations: async () => [], find: async () => null, listPageByTenant: async () => ({ items: [], next: null }), quickAddDirectory: async () => ({ projects: [], sections: [], labels: [], actors: [] }) },
   epics: { list: async () => [], find: async () => null, progress: async () => [] },
+  overview: { read: async () => ({ projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [] }) },
   portfolio: { read: async () => ({ timezone: 'UTC', today: '2026-01-01', projects: [], epics: [], tasks: [], activity: [], ticks: [] }) },
   todos: {
     listByTenant: async () => [],

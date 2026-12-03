@@ -3,7 +3,7 @@ import { decodePublicId, encodePublicId, type AuditEvent } from '@taskoid/domain
 import { taskCatalogFixture } from '../testing/task-catalog.js';
 import { serializeTestWrite, writeRequest } from '../testing/write.js';
 import type { Ctx } from '../context.js';
-import { revertAudit } from './audit-revert.js';
+import { isAuditAuthorOrHumanOwner, revertAudit } from './audit-revert.js';
 import { addTask } from './tasks.js';
 import { writeTask } from './task-update.js';
 import { bulkTasks } from './task-bulk.js';
@@ -58,6 +58,15 @@ const setup = () => {
 };
 
 describe('audit revert', () => {
+  it('allows the author or a human workspace owner, but not a non-author with only one qualification', () => {
+    const human = { id: 'human', kind: 'human' } as const;
+    const agent = { id: 'agent', kind: 'agent' } as const;
+    expect(isAuditAuthorOrHumanOwner(human, 'owner', agent.id)).toBe(true);
+    expect(isAuditAuthorOrHumanOwner(human, 'admin', agent.id)).toBe(false);
+    expect(isAuditAuthorOrHumanOwner(agent, 'owner', human.id)).toBe(false);
+    expect(isAuditAuthorOrHumanOwner(agent, null, agent.id)).toBe(true);
+  });
+
   it('restores before values of an unchanged task, refuses a changed one and records the reverted event', async () => {
     const f = setup();
     const task = await f.task({ title: 'Before' });

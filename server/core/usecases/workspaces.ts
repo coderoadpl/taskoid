@@ -41,7 +41,7 @@ export const updateWorkspace = async (
 ) => {
   const scope = authorizeTenant(ctx, 'workspace:update');
   if (!scope.ok) return scope;
-  if (!request.sessionId || ctx.identity.actor?.disabledAt !== null) return err(appError('forbidden', 'Workspace settings require an active human session'));
+  if (!request.sessionId || ctx.identity.actor?.kind !== 'human' || ctx.identity.actor.disabledAt !== null) return err(appError('forbidden', 'Workspace settings require an active human session'));
   const parsed = workspaceUpdateSchema.safeParse(input);
   if (!parsed.success) return err(validation('Invalid workspace settings', parsed.error.flatten()));
   for (let attempt = 0; attempt < 3; attempt++) {
