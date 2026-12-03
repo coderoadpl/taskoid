@@ -56,24 +56,30 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
           (e.completed_at AT TIME ZONE w.timezone)::date AS "completedAt", (e.cancelled_at AT TIME ZONE w.timezone)::date AS "cancelledAt"
         FROM epics e CROSS JOIN workspace w WHERE ${options.withEpics} AND e.tenant_id = ${tenantId} AND e.deleted_at IS NULL
           AND (${options.projectIds === null && options.includeSensitive} OR EXISTS (SELECT 1 FROM live_tasks t WHERE t.epic_id = e.id))
+      ), visible_log_links AS (
+        SELECT DISTINCT t.project_id, t.epic_id, lt.work_log_id
+        FROM worklog_tasks lt JOIN live_tasks t ON t.id = lt.task_id
+        WHERE ${options.withTicks} AND lt.tenant_id = ${tenantId}
       ), linked_logs AS (
-        SELECT DISTINCT t.project_id AS "projectId", t.epic_id AS "epicId", l.id, l.started_at AS at,
+        SELECT a.project_id AS "projectId", a.epic_id AS "epicId", l.id, l.started_at AS at,
           (l.started_at AT TIME ZONE w.timezone)::date AS day, l.last_activity_at AS "lastActivityAt", l.agent_kind AS "agentKind", l.state, l.host,
           l.native_session_id AS "nativeSessionId", l.native_thread_id AS "nativeThreadId", l.t3_environment_id AS "t3EnvironmentId", l.t3_thread_id AS "t3ThreadId"
-        FROM work_logs l JOIN worklog_tasks lt ON lt.tenant_id = l.tenant_id AND lt.work_log_id = l.id
-          JOIN live_tasks t ON t.id = lt.task_id CROSS JOIN workspace w
-        WHERE ${options.withTicks} AND l.tenant_id = ${tenantId}
+        FROM visible_log_links a JOIN work_logs l ON l.id = a.work_log_id CROSS JOIN workspace w
+        WHERE l.tenant_id = ${tenantId}
           AND (l.project_id IS NULL OR EXISTS (SELECT 1 FROM active_projects p WHERE p.id = l.project_id))
       ), log_activity AS (
         SELECT "projectId", "epicId", min(day) AS "firstOn", max("lastActivityAt") AS "lastActivityAt"
         FROM linked_logs GROUP BY "projectId", "epicId"
+      ), tick_rows AS (
+        SELECT "projectId", "epicId", id, at, "agentKind", state, host, "nativeSessionId", "nativeThreadId", "t3EnvironmentId", "t3ThreadId"
+        FROM linked_logs WHERE day BETWEEN ${query.from}::date AND ${query.to}::date
       )
       SELECT timezone, today::text,
-        COALESCE((SELECT jsonb_agg(p) FROM active_projects p), '[]'::jsonb) AS projects,
-        COALESCE((SELECT jsonb_agg(e ORDER BY e.rank, e.id) FROM epic_rows e), '[]'::jsonb) AS epics,
-        COALESCE((SELECT jsonb_agg(t) FROM task_rows t), '[]'::jsonb) AS tasks,
-        COALESCE((SELECT jsonb_agg(a) FROM log_activity a), '[]'::jsonb) AS activity,
-        COALESCE((SELECT jsonb_agg(to_jsonb(l) - 'day' - 'lastActivityAt' ORDER BY l.at, l.id) FROM linked_logs l WHERE l.day BETWEEN ${query.from}::date AND ${query.to}::date), '[]'::jsonb) AS ticks
+        COALESCE((SELECT json_agg(p) FROM active_projects p), '[]'::json) AS projects,
+        COALESCE((SELECT json_agg(e ORDER BY e.rank, e.id) FROM epic_rows e), '[]'::json) AS epics,
+        COALESCE((SELECT json_agg(t) FROM task_rows t), '[]'::json) AS tasks,
+        COALESCE((SELECT json_agg(a) FROM log_activity a), '[]'::json) AS activity,
+        COALESCE((SELECT json_agg(t ORDER BY t.at, t.id) FROM tick_rows t), '[]'::json) AS ticks
       FROM workspace`);
     const row = rowsSchema.parse(result).rows[0];
     if (row === undefined) throw new Error('Resolved workspace disappeared before portfolio read');

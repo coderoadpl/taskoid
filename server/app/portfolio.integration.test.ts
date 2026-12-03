@@ -68,14 +68,18 @@ beforeAll(async () => {
     id: epicId(n), tenantId, workspaceId, refNumber: n + 1, name: `Epic ${n + 1}`, color: 'gray', rank: rank(n),
     state: 'active', startOn: '2026-11-25', targetOn: '2026-12-15', createdAt, updatedAt: createdAt, createdByActorId: actorId, updatedByActorId: actorId,
   })));
-  await db.insert(tasks).values(epicRows.map((n) => {
+  const taskRows = epicRows.map((n): typeof tasks.$inferInsert => {
     const p = Math.floor(n / 20);
     return {
       id: taskId(n), tenantId, workspaceId, projectId: projectId(p), statusId: statusId(p), statusCategory: 'started',
       ref: `${key(p)}-${n + 1}`, title: `Task ${n}`, rank: rank(n), createdAt, updatedAt: createdAt, createdBy: 'owner',
       createdByActorId: actorId, updatedByActorId: actorId, epicId: epicId(n), epicLinkSeq: BigInt(n + 1),
     };
-  }));
+  });
+  const firstRoot = taskRows[0];
+  if (!firstRoot) throw new Error('Missing fixture root task');
+  await db.insert(tasks).values(taskRows);
+  await db.insert(tasks).values({ ...firstRoot, id: taskId(600), parentId: taskId(0), ref: `${key(0)}-601`, title: 'Linked subtask', rank: rank(600) });
   await db.insert(taskRelations).values({
     id: uuid(7000), tenantId, workspaceId, kind: 'blocks', fromTaskId: taskId(20), toTaskId: taskId(0), createdByActorId: actorId, createdAt,
   });
@@ -88,6 +92,7 @@ beforeAll(async () => {
     })));
     await db.insert(workLogTasks).values(batch.map((n) => ({ tenantId, workLogId: workLogId(n), taskId: taskId(n % 600) })));
   }
+  await db.insert(workLogTasks).values({ tenantId, workLogId: workLogId(0), taskId: taskId(600) });
 }, 30_000);
 
 afterAll(async () => { await pool.end(); await admin.query('DROP DATABASE IF EXISTS taskoid_portfolio_itest'); await admin.end(); });

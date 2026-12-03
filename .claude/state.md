@@ -4,7 +4,7 @@ Repo bootstrapped 2026-11-10 from the PRD topic (claude-tmp/taskoid-prd). Servic
 
 ## M2.5 — backend pod aplikację natywną
 
-- 2026-12-03, US-094, `feat/m25-portfolio-api`: odczyt portfela, kontrakt i OpenAPI; test PostgreSQL sprawdza 30 projektów po 20 epik, Inbox i 2 000 znaczników w budżecie 1 s. US-029 i US-083 nie są częścią tego PR-a.
+- 2026-12-03, US-094, [`feat/m25-portfolio-api` / PR #41](https://github.com/coderoadpl/taskoid/pull/41): odczyt portfela, kontrakt i OpenAPI. Po optymalizacji odczytu zielone lokalnie: `check` (3 156 testów), integracja PostgreSQL (295) i `smoke`; fixture 30 projektów po 20 epik i 2 000 znaczników mieści się w 1 s. Na Macu do próby odtworzenia potrzebny jest klient PostgreSQL 16. US-029 i US-083 nie są częścią tego PR-a.
 - Decyzje podjęte za Ciebie: epiki bez projektu domowego mają osobne `unassignedEpics`, bez przypisywania do losowego projektu (`cofnij osobną grupę epik bez projektu`); prognoza bez historii kończy się dziś lub w dniu rozpoczęcia, jeśli jest późniejszy (`cofnij domyślną prognozę bez historii`).
 
 ## Phases (PRD §20.2)
