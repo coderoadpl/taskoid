@@ -19,6 +19,7 @@ Sources: Read-only audit of the owner's live Todoist account via REST API v1 (me
   - Deadlines: **8 (1.3%)**
   - Labels: **7 (1.1%)**
   - Duration: **0 (0%)**
+- **Who wrote these fields (owner clarification 2026-12-03):** the agents, not the owner. The owner rarely opens Todoist because it has no overview of projects, epics and progress. These counts size the importer and the agent-facing API; they say nothing about what the human needs. The human need is the portfolio timeline with links into agent threads (PRD §7.7, §8.9.1).
 
 ## 2. Critical Importer Findings & Gotchas (Verified on Live API v1)
 

@@ -14,6 +14,8 @@ Citation convention: `[Rnn §x]` points to `research/nn-*.md`, section x, follow
 
 **Pierwszy test w boju:** pełny import Twojego obecnego Todoista (audyt z 2026-12-03, [R10](research/10-todoist-usage-and-replacement-audit.md): **28 projektów, 101 sekcji, 618 aktywnych zadań, 20 projektów AI z `Session log`**) + przełączenie całej floty (5 maszyn, nie tylko MacBook!) z `todoist-sync` na Taskoid + codzienne używanie natywnej apki na Macu (z Raycastem i polskim quick-add pod VoiceInk) oraz iPhonie (z widgetami).
 
+**Kto czego używa (doprecyzowanie właściciela, 2026-12-03).** Todoista dziś używają **boty** (opisy, priorytety, sekcje-statusy, `Session log`) — właściciel prawie nie otwiera go jako człowiek, bo nie widzi w nim przeglądu. Dlatego statystyki z R10 opisują zapis agentów, a nie potrzeby człowieka. **Ekran domowy natywnej apki to Gantt portfela (§7.7):** wszystkie projekty → ich epiki jako paski na osi czasu z postępem → kliknięcie epiki pokazuje zadania i sesje agentów → jeden klik otwiera **konkretny wątek w T3 Code** (`https://app.t3.codes/threads/<env>/<thread>`) albo wznawia sesję Claude Code / Codex / Antigravity. Lista zadań w stylu Todoista jest drugorzędna (zapisują ją agenci przez MCP/CLI); człowiek dostaje przegląd i szybkie dodawanie.
+
 **Pięć największych decyzji (stan v0.4):**
 1. **Natywna apka macOS + iOS PRZED webem:** web jest już na etapie M2-09 i zostaje zamrożony na później. Wspólny rdzeń Swift (`TaskoidAPI` z OpenAPI + `TaskoidStore` GRDB + `TaskoidSync`) zasila naraz natywną apkę macOS (pasek menu, skrót `⌃⌥Space`, **wtyczka Raycast**, `taskoid://` deep linki) oraz iOS (widgety Home/Lock Screen, Share Extension, lokalne przypomnienia). Na tym MacBooku masz już Xcode 26.6 / Swift 6.3.3.
 2. **Tailscale-first bez logowania na start:** w fazie dogfoodingu serwer działa w trybie `tailscale-single-owner` w prywatnej sieci Tailscale (jedno konto właściciela + atrybucja aktora/maszyny/sesji w nagłówkach). Cały ciężki blok M4 (OAuth 2.1, oidc-provider, token UI, rate limits) przesuwamy na czas PO potwierdzeniu, że Taskoid realnie zastąpił Todoista.
@@ -21,7 +23,7 @@ Citation convention: `[Rnn §x]` points to `research/nn-*.md`, section x, follow
 4. **AI-first bez balastu Jiry/Todoista:** na v2 zostają odroczone rzeczy, które AI ogarnia przez MCP (TQL, kreator widoków, tabela, custom fields, kalendarz, sprinty Scrum, silnik cykliczności, szablony, silniki Plans/Sweep, webhooki, załączniki S3). Zostaje nasz już napisany parser polskiego quick-add (`packages/domain/src/quick-add*.ts`), dzięki czemu mówiony język polski (VoiceInk → Raycast / Mac / iOS) działa od razu.
 5. **Flota bez wąskiego gardła MacBooka:** dziś `todoist-sync` działa tylko na MacBooku (token w Keychain), więc 4 pozostałe maszyny floty nie logują nic. Taskoid na Tailscale + hooki dla **Claude Code, Codex, T3 Code (`T3CODE_THREAD_ID`) i Antigravity** zamykają tę lukę od pierwszego dnia.
 
-**Stan prac (2026-12-03):** M0 (5/5), M1 (18/18) i M2 PR 1–9 (8/11 — API, CLI, epiki, relacje, polski quick-add parser, board, komentarze, live SSE) są scalone na `main` (`ed17df0`). Do **zastąpienia Todoista w sieci Tailscale (Backend + MCP/Importer + Native macOS/iOS + Raycast)** zostało **19 historii** (3 fazy: M2.5 Backend `2` → M3 AI-First + Importer `10` → M4 Native macOS+iOS+Raycast `7`). Web polish, pełny Auth i Hosted (SIL-3) ruszają dopiero po **2–4 tyg. bramce dogfoodingu**.
+**Stan prac (2026-12-03):** M0 (5/5), M1 (18/18) i M2 PR 1–9 (8/11 — API, CLI, epiki, relacje, polski quick-add parser, board, komentarze, live SSE) są scalone na `main` (`ed17df0`). Do **zastąpienia Todoista w sieci Tailscale (Backend + MCP/Importer + Native macOS/iOS + Raycast)** zostało **27 historii** (3 fazy: M2.5 Backend + API portfela `3` → M3 AI-First + Importer + linki do wątków `13` → M4 Native macOS+iOS+Raycast z Ganttem na start `11`). Web polish, pełny Auth i Hosted (SIL-3) ruszają dopiero po **2–4 tyg. bramce dogfoodingu**.
 
 ## 1. Vision, positioning, principles
 
@@ -267,7 +269,7 @@ Workspace members with roles (owner/member/guest), shared projects, assignment t
 
 - Built-in LLM features that Taskoid pays inference for, or running Claude/Codex inside Taskoid on a user's subscription (Agent SDK terms) [R03 §1]; on-device LLM parsing (no Polish in Foundation Models) [R08 §8].
 - Karma/gamification, productivity scoring, ranking agents by tasks closed.
-- Enterprise SSO/SAML, org hierarchies, portfolio management, resource leveling, Gantt critical path. Epics (§6.18) are one flat grouping of tasks inside one workspace, with no epic of epics, capacity or dependency graph, so they are not portfolio management ([ADR-0018](decisions/0018-epics.md)).
+- Enterprise SSO/SAML, org hierarchies, portfolio management, resource leveling, Gantt critical path. Epics (§6.18) are one flat grouping of tasks inside one workspace, with no epic of epics, capacity or dependency graph, so they are not portfolio management ([ADR-0018](decisions/0018-epics.md)). The read-only portfolio timeline of §7.7 is in scope; it draws existing epics on a time axis and adds no capacity, dependency or epic-of-epics model.
 - Android, Windows, Linux native apps (web/PWA covers them).
 - Apple Watch app (later, separate decision).
 - Arbitrary scripting in filters or formulas (no JS, no SQL).
@@ -580,9 +582,19 @@ Typed system and custom columns, inline cell edit without a modal (Enter edits, 
 
 Day, week and month on web and macOS; agenda on iOS. All-day row for date-only `due`; timed tasks as blocks sized by `durationMinutes`; drag to move, resize to change duration; deadlines as markers, not blocks; unscheduled sidebar. No autoscheduler [R07 matrix].
 
-### 7.7 Timeline (v1.x)
+### 7.7 Portfolio timeline (Gantt) — the human home screen (M4)
 
-Bars from `start` to `deadline` (or `due`), grouped by project, zoom week/month/quarter. The data model ships in v1; the UI ships in v1.x.
+Owner clarification 2026-12-03: agents write the task data; the human opens Taskoid for one thing Todoist cannot show — every project with its epics and their progress on one time axis, and a way to jump from there into the agent thread that did the work. The portfolio timeline is therefore the default screen of the native macOS app and the first tab on iOS; the Overview panels of §7.1 sit in its right-hand inspector.
+
+- **Rows:** one group per active project (collapsible, sorted by last activity), one row per epic inside it. Epics are cross-project (§6.18), so an epic sits under its home project, the one holding most of its live root tasks (ties: the oldest link), with a chip per other project it touches; projects with no epic show one "Unplanned work" row built from their root tasks. A toggle shows completed and cancelled epics of the last 90 days.
+- **Bars:** an epic bar spans `startOn` (else `startedAt`, else its first linked task or WorkLog) to `targetOn` (else `completedAt`, else today + the median remaining span of the project's closed epics). A bar with any derived end is drawn dashed and its tooltip names the source. The fill is `percent` (§6.18) with the segmented colours of §7.12; red when a non-terminal epic passes `targetOn`, amber within 7 days.
+- **Agent activity on the bar:** one tick per WorkLog linked to the epic's tasks, coloured by agent kind, with a live pulse when the WorkLog is `active`; a blocked marker when any linked root task is blocked (§6.19).
+- **Axis:** today line; zoom week, month, quarter; pinch/scroll on trackpad; `t` jumps to today. No dependency arrows, critical path or resource levelling (still non-goals, §5.4).
+- **Drill-down:** clicking a bar opens the epic inspector: progress, linked root tasks grouped by status category, and the epic's WorkLogs newest first. Each WorkLog row has one primary **Open thread** action (§8.9.1) plus "Copy resume command".
+- **Data:** one read, `GET /api/v1/portfolio?from=&to=` (US-094), returning projects, epics with derived span fields and progress, and WorkLog ticks; the native client caches it in GRDB so the screen opens offline. Read < 1 s for 30 projects × 20 epics × 2 000 WorkLogs (NFR-3 class).
+- **iOS:** the same rows as a vertically scrolling list with a compact bar per epic; a Medium/Large widget "Epiki w toku" shows the five epics with the latest activity.
+
+Bars from `start` to `deadline` for single tasks (the former v1.x task timeline) stay deferred to v2.
 
 ### 7.8 Agent activity feed
 
@@ -849,6 +861,20 @@ Facts [R03 §3]: T3 runs Claude through the Agent SDK (default `settingSources` 
 Assumption (UNVERIFIED): T3's read-only MCP or CLI exposes each thread's native session id.
 
 Decision: hooks record the native session; `taskoid t3 sync` (read-only connector) joins matching native ids and writes `t3EnvironmentId`, `t3ThreadId`, `threadUrl`, `evidenceLevel: connector-observed`. Otherwise the WorkLog offers "Paste T3 link" / `taskoid worklog link-thread <url>`. No guessing from cwd or title; internal `t3-thread://` URIs are never stored (§23 Q11).
+
+#### 8.9.1 Open thread (WorkLog deep links)
+
+Every WorkLog read carries a derived `open` object, computed server-side from stored ids so clients never build provider URLs themselves:
+
+| `agentKind` / provider | `open.kind` | Target |
+|---|---|---|
+| T3 Code (any engine) with `t3EnvironmentId` + `t3ThreadId` | `url` | `https://app.t3.codes/threads/<environmentId>/<threadId>`; T3's "Copy thread" link, which opens the thread in the installed T3 Code app (verified in the T3 Code docs, `docs/user/prompt-links.md`, 2026-12-03) |
+| T3 Code with `t3ThreadId` only (legacy session-log imports) | `url` after resolution | The importer resolves `host → environmentId` through a one-time mapping table (`taskoid t3 map-host <host> <environmentId>`); until mapped, `open.kind = copy` with the thread id |
+| Claude Code outside T3 | `terminal` | `resume` argv (`claude --resume <id>`) run in a new Terminal window on the WorkLog's `host` when it is the local machine, else copied with an `ssh <host>` prefix |
+| Codex outside T3 | `terminal` | `codex resume <id>` (same rules) |
+| Antigravity | `copy` | Conversation id plus workspace path (no public deep link known; UNVERIFIED, revisit in US-095) |
+
+The native app shows **Open thread** as the primary action wherever a WorkLog appears (portfolio inspector, task detail, agent feed, widgets, Raycast). Taskoid never stores provider credentials and the link grants no access by itself.
 
 ### 8.10 Agent guardrails and proposals
 
@@ -1448,6 +1474,11 @@ Each FR is testable as written; the test type is implied by the area (contract t
 **P. Additions after v0.2**
 - FR-130 Epics (§6.18): workspace-wide, cross-project; ref `E-n`; state planned/active/completed/cancelled; one epic per task set on root tasks and inherited by subtasks; progress over root tasks with cancelled outside the denominator; soft delete that detaches and restore that re-attaches; audit, `Idempotency-Key` and `dryRun` on every epic write; ETag and `If-Match` per ADR-0015 (ETag on single reads and persisted writes, `If-Match` on `PATCH`, `DELETE` and the intents, never on create, no ETag on `dryRun`); CLI and web surfaces of §8.5 and §7.12.
 
+**Q. Additions after v0.4 (owner clarification 2026-12-03: agents write, the human reads a portfolio)**
+- FR-131 Portfolio timeline (§7.7): projects → epics as bars with progress, derived spans, WorkLog ticks and drill-down; the default screen of the native macOS app and the first iOS tab; one `GET /api/v1/portfolio` read.
+- FR-132 Every WorkLog read carries a server-derived `open` action (§8.9.1): T3 Code thread URL, terminal resume argv, or a copyable id; the native app, widgets and Raycast show it as **Open thread**.
+- FR-133 The Todoist import proposes epics (US-096): a dry-run list the owner accepts in one step, then agents keep epics current through MCP.
+
 ## 19. User stories
 
 Every story fits one focused agent session. Implicit acceptance criteria for every story: `pnpm run check` and `pnpm run smoke` green; zero code comments except a non-obvious WHY; UI stories add a browser verification step on the dev server and a visual baseline; API stories add a contract test; CLI stories add a golden test.
@@ -1586,6 +1617,10 @@ Delivery split: US-093 exposes `openBlockerCount` in the task read model. US-029
 **US-083 Sync snapshot and cursor reset.** FR-118, FR-59, FR-81.
 - [ ] An expired cursor gets 410; snapshot + replay of pending commands converges; a randomized disconnect test with two clients and an agent ends in identical state.
 
+**US-094 Portfolio timeline API.** FR-131 (§7.7).
+- [ ] `GET /api/v1/portfolio?from=&to=` returns active projects, each epic under its home project with `span {start, end, startSource, endSource}` (sources `startOn|startedAt|firstActivity` and `targetOn|completedAt|projected`), `percent`, blocked flag and WorkLog ticks `{at, agentKind, state, workLogId}`; contract tests cover every span source and the tie rule for the home project.
+- [ ] Answers in < 1 s for 30 projects × 20 epics × 2 000 WorkLogs on the seeded performance fixture.
+
 ### M3 — AI-First Core & 100% Todoist Replacement
 
 **US-032 WorkLog API.** FR-23, FR-24, FR-25.
@@ -1620,6 +1655,14 @@ Delivery split: US-093 exposes `openBlockerCount` in the task read model. US-029
 - [ ] Correctly classifies workflow-status sections (`Backlog`/`To do`/`📥 Backlog`, `In progress`/`🛠 W trakcie`, `Blocked`/`⛔ Zablokowane`, `Done`/`✅ Zrobione`) into Taskoid statuses vs grouping sections (`Issues (tests)`, `📚 Baza wiedzy`, `Kamper`, `Pomysły`, `Życie`) into Taskoid sections.
 - [ ] Parses all three real `📓 Session log` formats (current with `T3 thread:`, legacy with `id:`, and hand-edited/condensed history notes) into `WorkLog` entries and preserves `🤖 ` audit comments + regular comments with zero history loss.
 
+**US-095 Open thread links.** FR-132 (§8.9.1).
+- [ ] Every WorkLog read carries `open`; golden cases: T3 thread with environment id → `https://app.t3.codes/threads/<env>/<thread>`, legacy T3 id without environment → `copy` until `taskoid t3 map-host` maps the host, then `url`; Claude Code and Codex → `terminal` argv (never a shell string), with an `ssh <host>` prefix for a remote host; Antigravity → `copy`.
+- [ ] `taskoid worklog open <id>` runs the same action from the CLI; the Antigravity deep-link question is answered in the PR (link found and used, or `copy` kept with the source checked).
+
+**US-096 Epic proposals from the Todoist import.** FR-133 ([R10](research/10-todoist-usage-and-replacement-audit.md)).
+- [ ] After US-039, `taskoid import todoist --propose-epics --dry-run` lists candidate epics per project: every root task with at least two subtasks, plus one epic per AI project for the open work in its `In progress`/`Blocked` sections when no root task qualifies; each candidate shows its tasks, derived span and the WorkLogs that would attach.
+- [ ] `--commit` creates the accepted epics in one audited, revertible change; re-running proposes nothing already created; the MCP `epic` tools let agents keep them current afterwards.
+
 **US-040 Agent feed and unrouted queue.** FR-26, FR-41.
 - [ ] An unrouted WorkLog appears in Needs decision and routes with one click in the native app (and API).
 
@@ -1638,7 +1681,8 @@ Delivery split: US-093 exposes `openBlockerCount` in the task read model. US-029
 - [ ] A 410 `cursor_expired` triggers a snapshot reload that keeps pending outbox entries.
 
 **US-066 macOS main window.** FR-82.
-- [ ] Todoist-fast native macOS SwiftUI app: Sidebar, Cross-project Overview, Epics progress, Project List & Kanban Board, Inbox, Task Detail + WorkLog timeline (with clickable T3/resume actions) and keyboard shortcuts.
+- [ ] The app opens on the **portfolio timeline** (§7.7, data from US-094): project groups, epic bars with progress and WorkLog ticks, today line, week/month/quarter zoom, offline from the GRDB cache; clicking a bar opens the epic inspector, and **Open thread** on a WorkLog opens the T3 Code thread in the T3 app (US-095) — the owner's end-to-end check: from the Gantt to the right T3 thread in two clicks.
+- [ ] Secondary screens: Sidebar, Overview panels (in the inspector), Project List & Kanban Board, Inbox, Task Detail + WorkLog timeline, keyboard shortcuts.
 
 **US-067 macOS menu bar quick add & Raycast extension.** FR-82 ([R10 §4](research/10-todoist-usage-and-replacement-audit.md)).
 - [ ] Global hotkey (`⌃⌥Space`) opens native quick add backed by Taskoid's Polish natural-language parser (`/api/v1/quick-add/preview` — VoiceInk spoken-Polish friendly, offline raw capture queued in GRDB outbox).
@@ -1654,7 +1698,7 @@ Delivery split: US-093 exposes `openBlockerCount` in the task read model. US-029
 - [ ] Offline, a reminder due in 2 minutes fires via `UNUserNotificationCenter` on macOS and iOS; editing the due date reschedules it; a DST case passes.
 
 **US-070 iOS core views.** FR-83.
-- [ ] Shared SwiftUI views on iPhone/iPad: Cross-project Overview, Epics, Inbox, Project List & Board, Task Detail + WorkLog timeline.
+- [ ] Shared SwiftUI views on iPhone/iPad: the portfolio timeline as the first tab (compact epic bars, §7.7) with **Open thread** opening the T3 Code iOS app, then Overview, Epics, Inbox, Project List & Board, Task Detail + WorkLog timeline.
 
 **US-071 iOS capture and share extension.** FR-83, FR-81.
 - [ ] Share sheet from Safari and VoiceInk-friendly Quick Capture create Inbox/project tasks (with Polish quick-add), offline included.
@@ -1764,15 +1808,15 @@ Delivery split: US-093 exposes `openBlockerCount` in the task read model. US-029
 | M0 | Bootstrap from agentproofarch | US-001–005 (5 done) | CI green, ADRs D1–D14 merged | `taskoid task add "Pierwsze zadanie" --json` returns `ok:true` | Foundation drift |
 | M1 | Core domain, API, CLI, migrations, backups | US-006–023 (18 done) | All M1 contract/golden tests; restore drill < 30 min | CLI create/move/complete/revert + DR restore | Ordering concurrency |
 | M2 | Web shell, epics, task relations, quick-add parser, board, inspector, live SSE | US-024–028, US-030, US-092–093 (8 done; Web UI frozen at PR #39) | All 4 CI checks green on `ed17df0` | Live board + epics + Polish quick-add parser | — |
-| M2.5 | Backend for Native & Tailscale: Overview API + `tailscale-single-owner` zero-login mode + Sync snapshot/cursor | US-029 (API + Tailscale mode), US-083 (2 stories) | Overview API < 1 s (NFR-3); disconnect sync convergence test green | Native clients & 5 fleet hosts hit Taskoid on Tailscale without login friction | Cursor reset edge cases |
-| M3 | AI-First Core & 100% Todoist Replacement: WorkLog, non-blocking hooks (Claude/Codex/Antigravity), `.taskoid.json` + `.claude/todoist.json` converter, MCP (stdio + Tailscale HTTP), `T3CODE_THREAD_ID`, **Full Todoist Importer (28 projects / 618 tasks / comments / 3 session-log formats)**, Agent feed, `status`/`doctor`, `taskoid-sync` fleet skill | US-032–041, US-091 (11 stories) | Idempotent full import of live Todoist account; all 5 fleet hosts log WorkLogs cleanly; zero turn-blocking hooks | One-command import of all 28 Todoist projects + live Claude/Codex/Antigravity sessions writing to Taskoid | Todoist v1 rate limits when fetching comments (since `note_count` is always 0) |
-| M4 | Native Apple App (Shared SwiftUI macOS + iOS) & Raycast: `TaskoidAPI`/`Store`/`Sync` (pure Swift, no JSContext), macOS main window, Menu bar Quick Add (`⌃⌥Space`, spoken Polish) + **Raycast extension**, macOS & iOS widgets + App Intents + `taskoid://` deep links, local reminders (`UNUserNotificationCenter`), iOS core views & Share extension, local Mac build + TestFlight | US-064, US-066–072, US-074, US-086–087 (11 stories) | **🚦 Dogfood Gate:** 2–4 weeks of 100% Todoist replacement across Mac + Raycast + iPhone + 5 fleet hosts | VoiceInk/Raycast Polish quick-add → native Mac app + iPhone widget; `/summary` opens `taskoid://` natively | GRDB App Group sharing with WidgetKit; WidgetKit memory budgets |
+| M2.5 | Backend for Native & Tailscale: Overview API + portfolio timeline API + `tailscale-single-owner` zero-login mode + Sync snapshot/cursor | US-029 (API + Tailscale mode), US-083, US-094 portfolio API (3 stories) | Overview API < 1 s (NFR-3); disconnect sync convergence test green | Native clients & 5 fleet hosts hit Taskoid on Tailscale without login friction | Cursor reset edge cases |
+| M3 | AI-First Core & 100% Todoist Replacement: WorkLog, non-blocking hooks (Claude/Codex/Antigravity), `.taskoid.json` + `.claude/todoist.json` converter, MCP (stdio + Tailscale HTTP), `T3CODE_THREAD_ID`, **Full Todoist Importer (28 projects / 618 tasks / comments / 3 session-log formats)**, Agent feed, `status`/`doctor`, `taskoid-sync` fleet skill, **Open thread links (T3/Claude/Codex/Antigravity)**, **epic proposals from the import** | US-032–041, US-091, US-095–096 (13 stories) | Idempotent full import of live Todoist account; all 5 fleet hosts log WorkLogs cleanly; zero turn-blocking hooks | One-command import of all 28 Todoist projects + live Claude/Codex/Antigravity sessions writing to Taskoid | Todoist v1 rate limits when fetching comments (since `note_count` is always 0) |
+| M4 | Native Apple App (Shared SwiftUI macOS + iOS) & Raycast: `TaskoidAPI`/`Store`/`Sync` (pure Swift, no JSContext), macOS main window opening on the **portfolio Gantt**, Menu bar Quick Add (`⌃⌥Space`, spoken Polish) + **Raycast extension**, macOS & iOS widgets + App Intents + `taskoid://` deep links, local reminders (`UNUserNotificationCenter`), iOS core views & Share extension, local Mac build + TestFlight | US-064, US-066–072, US-074, US-086–087 (11 stories) | **🚦 Dogfood Gate:** 2–4 weeks of 100% Todoist replacement across Mac + Raycast + iPhone + 5 fleet hosts | VoiceInk/Raycast Polish quick-add → native Mac app + iPhone widget; `/summary` opens `taskoid://` natively | GRDB App Group sharing with WidgetKit; WidgetKit memory budgets |
 | M5 | Web Polish, Full Auth/Security & Portability (starts AFTER Dogfood Gate): Web Overview UI + visual baselines, scoped PATs, human-only scope boundaries, CLI login, token UI, sensitive project encryption/guards, rate limits, remote MCP + OAuth, JSON export, auth suite | US-031, US-043–046, US-050–051, US-053, US-063, US-085 (10 stories) | Generated scope tests 100%; R04 auth gates pass; Opus + Astra security review closed | Device login with project-scoped PAT; human-only endpoints reject PATs; full JSON export round-trips | CIMD draft drift; oidc-provider integration |
 | M6 | Hosted Beta, Distribution & Commercial Launch, SIL-3 (starts AFTER M5): push relay, macOS notarization/Sparkle, hosted infra, Paddle + StoreKit, tenant isolation, quotas, GDPR, monitoring, secret-scanning | US-073, US-075–082, US-088–090 (12 stories) | Promotion PR flow exercised; isolation suite green; notarized Mac + App Store iOS builds | Stranger signs up, pays in Paddle/StoreKit sandbox, receives widget push | Paddle KYC; App Review 3.1.3(b); Neon sizing |
 
-Deferred to v2 (16 stories): `US-042`, `US-047–049`, `US-052`, `US-054–062`, `US-065`, `US-084`. Total PRD accounting: `31 done + 24 to Todoist replacement (M2.5–M4) + 10 M5 + 12 M6 + 16 deferred = 93`.
+Deferred to v2 (16 stories): `US-042`, `US-047–049`, `US-052`, `US-054–062`, `US-065`, `US-084`. Total PRD accounting: `31 done + 27 to Todoist replacement (M2.5–M4) + 10 M5 + 12 M6 + 16 deferred = 96`.
 
-Order is strict: **M2.5 (2) → M3 (11) → M4 Native macOS+iOS+Raycast (11, Xcode 26.6 local or `mac-pro-m1`) → 🚦 2–4 week Todoist Replacement Dogfood Gate → M5 Web Polish & Auth (10) → M6 Hosted SIL-3 (12)**.
+Order is strict: **M2.5 (3) → M3 (13) → M4 Native macOS+iOS+Raycast (11, Xcode 26.6 local or `mac-pro-m1`) → 🚦 2–4 week Todoist Replacement Dogfood Gate → M5 Web Polish & Auth (10) → M6 Hosted SIL-3 (12)**.
 
 ### 20.3 Agent operating rules during the build
 
