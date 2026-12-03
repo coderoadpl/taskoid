@@ -8,6 +8,7 @@ import { workspaceWireSchema, workspaceWriteOutputSchema, currentMeSchema } from
 
 import { auditPageSchema, auditQuerySchema, dryRunSchema, writeQuerySchema } from './write.js';
 import { changesPageSchema, changesQuerySchema, eventsStreamQuerySchema, liveEventSchema } from './changes.js';
+import { portfolioQuerySchema, portfolioSchema } from './portfolio.js';
 import { taskWireSchema, taskListItemSchema, taskCreateInputSchema, taskUpdateInputSchema, taskIntentInputSchema, tasksFilterSchema } from './task.js';
 import { labelWireSchema, labelWriteOutputSchema } from './label.js';
 import { commentsPageSchema, commentWriteOutputSchema } from './comment.js';
@@ -449,6 +450,13 @@ export const API_ROUTES = {
     method: 'GET', path: '/api/v1/audit',
     contract: {
       output: auditPageSchema, query: auditQuerySchema, response: 'envelope',
+      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'],
+    },
+  },
+  portfolio: {
+    method: 'GET', path: '/api/v1/portfolio',
+    contract: {
+      output: portfolioSchema, query: portfolioQuerySchema, response: 'envelope',
       errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'],
     },
   },

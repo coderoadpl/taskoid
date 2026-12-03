@@ -14,6 +14,8 @@ import { runJobWorker } from '#adapters/jobs/worker.js';
 import { runJob, scheduleMaintenance, type JobsPort, type MaintenancePort, type TrashRepository } from '#core/index.js';
 import { createTaskRepository } from '#adapters/db/tasks-repository.js';
 import { createEpicRepository } from '#adapters/db/epics-repository.js';
+import { createPortfolioRepository } from '#adapters/db/portfolio-repository.js';
+import type { PortfolioRepository } from '#core/portfolio-port.js';
 import { createCardRepository } from '#adapters/db/cards-repository.js';
 import { createMemberRepository } from '#adapters/db/members-repository.js';
 import { createStaffRepository, createUserDirectory } from '#adapters/db/staff-repository.js';
@@ -79,6 +81,7 @@ export interface AppDeps {
   tasks: TaskRepository;
   comments: CommentRepository;
   epics: EpicRepository;
+  portfolio: PortfolioRepository;
   audit: AuditRepository;
   changes: ChangeFeed;
   /** Null on Vercel: a serverless function cannot hold a stream open, so clients poll `changes`. */
@@ -262,6 +265,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort } =
     tasks: createTaskRepository(db),
     comments: createCommentRepository(db),
     epics: createEpicRepository(db),
+    portfolio: createPortfolioRepository(db),
     audit: createAuditRepository(db),
     changes: createChangeFeed(db),
     liveStream: env.VERCEL === undefined ? LIVE_STREAM_DEFAULTS : null,

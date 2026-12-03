@@ -6,5 +6,6 @@ export * from './project-schema.js';
 export * from './label-schema.js';
 export * from './task-schema.js';
 export * from './epic-schema.js';
+export * from './work-log-schema.js';
 export * from './task-relation-schema.js';
 export * from './comment-schema.js';

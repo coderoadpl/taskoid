@@ -1618,8 +1618,8 @@ Delivery split: US-093 exposes `openBlockerCount` in the task read model. US-029
 - [ ] An expired cursor gets 410; snapshot + replay of pending commands converges; a randomized disconnect test with two clients and an agent ends in identical state.
 
 **US-094 Portfolio timeline API.** FR-131 (§7.7).
-- [ ] `GET /api/v1/portfolio?from=&to=` returns active projects, each epic under its home project with `span {start, end, startSource, endSource}` (sources `startOn|startedAt|firstActivity` and `targetOn|completedAt|projected`), `percent`, blocked flag and WorkLog ticks `{at, agentKind, state, workLogId}`; contract tests cover every span source and the tie rule for the home project.
-- [ ] Answers in < 1 s for 30 projects × 20 epics × 2 000 WorkLogs on the seeded performance fixture.
+- [x] `GET /api/v1/portfolio?from=&to=` returns active projects, each epic under its home project with `span {start, end, startSource, endSource}` (sources `startOn|startedAt|firstActivity` and `targetOn|completedAt|projected`), `percent`, blocked flag and WorkLog ticks `{at, agentKind, state, workLogId}`; contract tests cover every span source and the tie rule for the home project.
+- [x] Answers in < 1 s for 30 projects × 20 epics × 2 000 WorkLogs on the seeded performance fixture.
 
 ### M3 — AI-First Core & 100% Todoist Replacement
 

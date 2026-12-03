@@ -475,9 +475,13 @@ describe('buildApp routes', () => {
       method: route.method, headers: { [TENANT_HEADER]: 'acme', 'content-type': 'application/json' },
       ...(route.method === 'GET' ? {} : { body: JSON.stringify(catalogInputs[name] ?? (name === 'workspaceUpdate' ? { locale: 'pl' } : { title: 'Task' })) }),
     };
-    const path = name === 'tasks'
-      ? `${route.path}?limit=1&cursor=${encodeCursor({ createdAt: '2026-07-15T00:00:00.000Z', id: '018f1234-5678-7000-8000-000000000001' })}`
-      : route.path.replace(':id', catalogId).replace(':relationId', fixture.publicId('rel', relationId)) + (['statuses', 'sections'].includes(name) ? '?projectId=' + projectId : '');
+    const routeQueries: Record<string, string> = {
+      tasks: `?limit=1&cursor=${encodeCursor({ createdAt: '2026-07-15T00:00:00.000Z', id: '018f1234-5678-7000-8000-000000000001' })}`,
+      statuses: `?projectId=${projectId}`,
+      sections: `?projectId=${projectId}`,
+      portfolio: '?from=2026-11-01&to=2026-11-30',
+    };
+    const path = route.path.replace(':id', catalogId).replace(':relationId', fixture.publicId('rel', relationId)) + (routeQueries[name] ?? '');
     const state = structuredClone(fixture.state);
     const response = await request(buildApp(deps), path, init);
     const etag = response.headers.get('etag');

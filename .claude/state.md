@@ -2,6 +2,11 @@
 
 Repo bootstrapped 2026-11-10 from the PRD topic (claude-tmp/taskoid-prd). Service integrity class: SIL-0 while there is no hosted production (private repo coderoadpl/taskoid until the owner opens it); the hosted plan becomes a separate SIL-3 system per PRD §13.6.
 
+## M2.5 — backend pod aplikację natywną
+
+- 2026-12-03, US-094, `feat/m25-portfolio-api`: odczyt portfela, kontrakt i OpenAPI; test PostgreSQL sprawdza 30 projektów po 20 epik, Inbox i 2 000 znaczników w budżecie 1 s. US-029 i US-083 nie są częścią tego PR-a.
+- Decyzje podjęte za Ciebie: epiki bez projektu domowego mają osobne `unassignedEpics`, bez przypisywania do losowego projektu (`cofnij osobną grupę epik bez projektu`); prognoza bez historii kończy się dziś lub w dniu rozpoczęcia, jeśli jest późniejszy (`cofnij domyślną prognozę bez historii`).
+
 ## Phases (PRD §20.2)
 - [x] M0 Bootstrap from agentproofarch (US-001–005): copy `demo/` of chomamateusz/agentproofarch, rename, FOUNDATION.md, ADRs D1–D14, new ports (API 47100 → pick free random high ports, never 3000/8080/8000/5000/4200/5173/3001), `check` + `smoke` green, empty `task` resource through the `new:resource` path. Demo: `taskoid task add "Pierwsze zadanie" --json` returns `ok:true` on local Docker.
   - M0 progress (2026-11-18, thread on elitedesk-800-g5, session 5ed78474-fda7-4106-a596-6c67dbca9e9f): worktree `~/repositories/taskoid--wt-m0`, branch `feat/m0-bootstrap`; foundation fork from chomamateusz/agentproofarch at `19d31b1`. Workflow run `wf_46d11f3e-698` (U1 fork+rename+ports+native db:up → U2 workspace split → U3 ADRs → U4 task resource + demo → U5 CI). Resume with `resumeFromRunId`.

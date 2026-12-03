@@ -232,6 +232,8 @@ export const createApiClient = (options: ApiClientOptions) => ({
     request(options, API_ROUTES.todos.method, API_ROUTES.todos.path, todoListOutputSchema, undefined, signal),
   addTodo: (input: NewTodo, signal?: AbortSignal) =>
     request(options, API_ROUTES.todosCreate.method, API_ROUTES.todosCreate.path, todoCreateOutputSchema, input, signal),
+  portfolio: (query: z.input<typeof API_ROUTES.portfolio.contract.query>, signal?: AbortSignal) =>
+    request(options, API_ROUTES.portfolio.method, API_ROUTES.portfolio.path + catalogQueryString(query), API_ROUTES.portfolio.contract.output, undefined, signal),
   listChanges: (query: ChangesQuery = {}, signal?: AbortSignal) =>
     request(options, API_ROUTES.changes.method, API_ROUTES.changes.path + catalogQueryString(query), API_ROUTES.changes.contract.output, undefined, signal),
   listAudit: (query: PageQuery = {}, signal?: AbortSignal) =>
