@@ -1,52 +1,50 @@
 # PRD — Taskoid: an agent-native, open-source task manager
 
-Version: 0.2, 2026-11-09. Revision 0.2 integrates research 03, 04, 05, 06b and 08 and re-decides every choice v0.1 left pending research. Author: PRD drafter and reviser (opus-5.5) for Mateusz Choma. Input: `BRIEF.md` and `research/00`–`09`. Audience: the owner (section 0) and the execution agents that will build Taskoid on a Mac M1 (everything else).
+Version: 0.3, 2026-12-03. Revision 0.3 applies the owner's **AI-First + Human Overview + iOS** scope cut after M0, M1 and M2 PRs 1–9 (`ed17df0`): Taskoid focuses tightly on the gap between heavy team PM tools (Jira, Plane) and flat personal lists (Todoist) for solo developers working with AI coding agents. Heavy manual PM surfaces that an AI agent handles directly over MCP (TQL query language, saved view builder, table view, custom fields, calendar, Scrum sprints, recurrence/reminders, templates, Plans/Sweep engines, webhooks, Todoist importer, attachments/S3) and the separate native macOS app are deferred to v2; the path goes directly from web Overview + AI-First Core + Lean Auth to the **native iOS app + Home/Lock Screen widgets (M5)** and a 2–4 week personal dogfood gate before Hosted (M6). Revision 0.2 (2026-11-09) integrated research 03, 04, 05, 06b and 08. Input: `BRIEF.md` and `research/00`–`09`. Audience: the owner (section 0) and the execution agents building Taskoid (everything else).
 
-Citation convention: `[Rnn §x]` points to `research/nn-*.md`, section x, followed by the primary URL that research file cites. A fact marked **UNVERIFIED** was not confirmed by research; check it before relying on it. Decisions that rested on missing research in v0.1 were re-decided in v0.2; none remains pending.
+Citation convention: `[Rnn §x]` points to `research/nn-*.md`, section x, followed by the primary URL that research file cites. A fact marked **UNVERIFIED** was not confirmed by research; check it before relying on it. Decisions that rested on missing research in v0.1 were re-decided in v0.2; v0.3 defers non-core v1 items rather than deleting their story IDs so existing cross-references remain valid.
 
 ## 0. Streszczenie dla właściciela
 
-**Co.** Taskoid to otwartoźródłowy menedżer zadań w stylu Todoist, zbudowany od początku dla agentów AI (Claude Code, T3 Code, Codex) i dla jednego człowieka, który nimi steruje. Agenci zakładają i prowadzą zadania przez API, CLI, MCP i hooki; Ty dostajesz bardzo ładny przegląd wszystkich projektów: Overview z kolejką „czeka na Twoją decyzję", Kanban, sprinty, tabelę, kalendarz i dziennik pracy agentów. Każda sesja agenta jest rekordem (`WorkLog`: identyfikatory sesji/wątku, host, komenda resume, podsumowanie), a nie komentarzem-konwencją. Self-host jest pierwszorzędny (Docker Compose, własny Postgres, własny S3, przetestowany restore), a płatny plan hostowany finansuje projekt.
+**Co (kierunek v0.3: AI-First + Human Overview + iOS).** Taskoid to otwartoźródłowy, lekki kokpit projektowy dla solo devów pracujących z agentami AI (Claude Code, T3 Code, Codex) — dokładnie w luce między przeładowaną Jirą/Plane a zbyt płaskim Todoistem. Agenci AI zakładają, filtrują, porządkują i prowadzą zadania przez API, CLI, MCP i hooki; człowiek dostaje czysty przegląd między projektami (**Projekty → Epiki → Cross-project Overview**, Kanban, lista, dziennik pracy agentów `WorkLog` z linkami do sesji i wątków) na webie (PWA na Macu) oraz **natywną aplikację iOS z widgetami** na ekran główny i blokady. Self-host jest pierwszorzędny (Docker Compose, własny Postgres, przetestowany restore), a płatny plan hostowany (M6, SIL-3) startuje dopiero po 2–4 tygodniach codziennego dogfoodingu web + MCP + iOS.
 
-**Dlaczego.** Z 23 udokumentowanych bólów z Todoistem (research 00) najdroższe są: MCP i OAuth, które padały i wygasały; hook Stop wymuszający dodatkową turę (294 wstrzyknięcia); brak zaufania do synchronizacji; zgadywanie projektu we wspólnym katalogu; sekcje udające statusy; brak scopowanych tokenów; płacenie za miejsca; obawa o dane finansowe w cudzej chmurze.
+**Zasada cięcia v0.3 (2026-12-03):** jeśli agent AI potrafi coś zapytać, ustrukturyzować lub zaplanować przez MCP, **nie budujemy na to ciężkiego UI ani własnego DSL**. Z v1 wyleciały do v2 (23 historie, ~65% pozostałej złożoności): język zapytań TQL i builder widoków, tabela, custom fields, kalendarz, sprinty Scrum, cykliczność/przypomnienia, szablony, silniki Plans/Guardrails/Sweep, webhooki, importer z Todoist, załączniki S3 oraz osobna natywna aplikacja macOS (Mac pokrywa web/PWA; iOS rusza od razu jako M5 w czystym SwiftUI bez TQL i JSContext).
 
-**Pięć największych decyzji (po pełnym researchu 00–09):**
-1. **Budujemy NA agentproofarch** z jawnie spisanymi odstępstwami: OpenAPI 3.1, SSE, scopowane tokeny, idempotency keys, ETag/If-Match, audit log, błędy w formacie RFC 9457, i18n PL+EN, offline outbox w aplikacjach natywnych.
-2. **Agent pisze przez hooki i lokalny serwer MCP stdio** z tokenem per maszyna × rodzaj agenta (bez odświeżania co godzinę). Codex ma dziś własne hooki, więc te same `taskoid hook` obsługują Claude Code, Codex i T3 Code. Zdalny MCP celuje w specyfikację 2026-07-28 (bezstanowy Streamable HTTP, OAuth 2.1 z krótkimi tokenami i ścisłą rotacją refresh). MCP ma 10 narzędzi z adnotacjami.
-3. **Status ≠ sekcja**, a zmiany destrukcyjne agentów idą jako `Plan` do Twojej akceptacji. Uprawnienia tokenów są rozdzielone (create/update/complete/delete); zarządzanie tokenami, webhookami i akceptacja planów tylko w sesji człowieka.
-4. **Aplikacje Apple w SwiftUI** (iOS/iPadOS 26 i macOS 26, bez Catalyst), klient Swift generowany z OpenAPI, lokalna baza GRDB z kolejką offline, widgety, App Intents, przypomnienia lokalne. „Wspólny core" oznacza jeden autorytatywny rdzeń TypeScript (serwer + web), jeden kontrakt i wspólny korpus testów golden; TypeScript nie jest uruchamiany w Swift. Wariant zapasowy (mały kernel TS w JavaScriptCore) zostaje jako pytanie 4.
-5. **Licencja i biznes:** serwer AGPL-3.0-only, klienci i SDK Apache-2.0 (precedensy: Nextcloud, Element, Home Assistant, Bitwarden). Hosted Personal $6/mies. lub $48/rok przez Paddle (MoR akceptuje polskie spółki) plus StoreKit w aplikacjach. Hosting: Fly.io Frankfurt + Neon Frankfurt + Cloudflare R2 z jurysdykcją UE (model ok. $33/mies., do pomiaru).
+**Dlaczego.** Z 23 udokumentowanych bólów z Todoistem (research 00) najdroższe są: brak overview epików między projektami (przez co człowiek w ogóle nie otwiera Todoista dla projektów dev), brak natywnych widgetów w Linearze/Plane, zawodny MCP/OAuth, hook Stop wymuszający dodatkową turę, sekcje udające statusy, brak scopowanych tokenów i obawa o wrażliwe dane w cudzej chmurze.
 
-**Co musisz zdecydować:** pytania 1–17 w sekcji 23, zwłaszcza 4 (znaczenie „wspólnego core"), 3 (hosting), 5 (zakupy w iOS), 11 (wątki T3), 16 (ważność tokenów). Odpowiedz „1A, 2C".
+**Pięć największych decyzji (stan v0.3):**
+1. **Budujemy NA agentproofarch** z jawnie spisanymi odstępstwami (ADR-0001..0018): OpenAPI 3.1, SSE, epiki i relacje zadań, scopowane tokeny, idempotency keys, ETag/If-Match, audit log + soft delete, RFC 9457, i18n PL+EN, offline outbox w iOS i hookach.
+2. **Agent pisze przez hooki i MCP (stdio + remote)** z tokenem per maszyna × rodzaj agenta (bez wygasania co godzinę). Te same `taskoid hook` obsługują Claude Code, Codex i T3 Code. Każda sesja zapisuje `WorkLog` z ID wątku/sesji, hostem i komendą resume.
+3. **Status ≠ sekcja, lean bezpieczeństwo bez ciężkiego silnika Plans w v1.** Uprawnienia tokenów są rozdzielone (create/update/complete/delete); operacje destrukcyjne na projektach/workspace i zarządzanie tokenami są wyłącznie dla sesji człowieka (US-044), a pomyłki agentów chroni istniejący z M1 soft-delete + audit revert. Pełny silnik `Plans`/`Sweep` i webhooki czekają na v2.
+4. **Natywna aplikacja iOS w czystym SwiftUI (M5, bez macOS w v1)** — klient Swift generowany z OpenAPI (`TaskoidAPI`), lokalna baza GRDB w App Group (`TaskoidStore`), delta sync (`TaskoidSync`), szybki capture/Share oraz **Home/Lock Screen Widgets + App Intents**. Wycięcie TQL i cykliczności usuwa potrzebę JSContext / podwójnego korpusu logiki (US-065).
+5. **Licencja, dogfooding i biznes:** serwer AGPL-3.0-only, klienci i SDK Apache-2.0. Najpierw kończymy M2–M5 (28 pozostałych historii do Web + MCP + iOS + Widgety), potem **2–4 tygodnie realnego codziennego używania** na własnych projektach i iPhonie, i dopiero wtedy M6 Hosted (SIL-3, Paddle + StoreKit, Fly.io FRA + Neon).
 
-**Pierwszy kamień milowy (M0, ok. 1–2 sesje agentów):** repo `taskoid` z kopii agentproofarch, przemianowane, z zielonymi `check` i `smoke`, nowymi portami, ADR-ami odstępstw i pustym zasobem `task` przechodzącym ścieżkę `new:resource`. Demo: `taskoid task add "Pierwsze zadanie" --json` na lokalnym Dockerze zwraca kopertę `ok:true`.
-
-**Research:** pliki 00–09 komplet (06b uzupełnia 06); niepotwierdzone fakty mają znacznik UNVERIFIED. Szacunek R05: 29–49 agento-tygodni + 20–30% rezerwy.
+**Stan prac (2026-12-03):** M0 (5/5), M1 (18/18) i M2 PR 1–9 (8/11 — shell, epiki, relacje, lista, board, inspektor, paleta, live SSE) są scalone na `main` (`ed17df0`). Do dogfoodingu z iOS zostało **28 historii** (M2: 3 · M3: 10 · M4: 9 · M5 iOS: 6).
 
 ## 1. Vision, positioning, principles
 
 ### 1.1 Vision
 
-Taskoid is the task system where AI coding agents do the bookkeeping and one human does the deciding. Agents find or create the right task when they start work in a repository, record every session against it, move it through a real workflow, attach what they produced, and propose clean-ups. The human opens one screen in the morning and sees what needs a decision, what is running, what is stuck, and what is due, across every project, on web, Mac and iPhone, with widgets and notifications.
+Taskoid is the AI-first task cockpit where coding agents do the bookkeeping and one human gets a clean, high-signal overview. Agents create, query, groom and update work through MCP, CLI and hooks, recording every session in a structured `WorkLog` with thread/PR links. The human opens one screen in the morning — on web or via native iOS Home/Lock Screen widgets — and sees Projects, Epics, progress, blocked work and active agent runs at a glance, without Jira/Plane ceremony and without Todoist's flat task rot.
 
-The owner's words: "Klon Todoist, ale AI-native: agenci AI tworzą tam zadania, a człowiek ma bardzo ładny overview" and, from 2026-07-11, "tak jak mogę to robić na przykład w Jirze, ale Jira jest overkillem dla jednej osoby" [R00 §D].
+The owner's words: "Klon Todoist, ale AI-native: agenci AI tworzą tam zadania, a człowiek ma bardzo ładny overview" [R00 §D] and (2026-12-03): "jira i plane maja za duzo a todoist za malo funkcji dla nowych ai solo devow — to ma być AI-first + human overview + apka na iOS".
 
 ### 1.2 Positioning
 
-"Agent-native" is not a free niche: Plane markets "AI-native project management" with an official MCP, Vikunja ships an official MCP with scoped tokens since 2.7.0, and TickTick runs an official hosted MCP [R02 Summary, §1, §2, §19; https://vikunja.io/help/mcp/ ; https://developers.plane.so/dev-tools/mcp-server ; https://mcp.ticktick.com/.well-known/oauth-protected-resource]. MCP alone does not differentiate. Taskoid competes on four things the landscape does not combine [R02 Summary, "Najważniejsza przewaga"]:
+"Agent-native" is not a free niche: Plane markets "AI-native project management" with an official MCP, Vikunja ships an official MCP with scoped tokens, and Linear offers an official MCP and `actor=app` [R02 Summary, §1, §2, §17]. Taskoid v0.3 owns the specific gap for **AI solo developers**:
 
-1. The same safe commands and the same query language across UI, REST API, CLI and MCP, generated from one contract.
-2. A first-class identity for every agent (kind, host, session) on every write, plus a WorkLog of every session with a resume command.
-3. Project-scoped, capability-scoped, expiring tokens with proposals instead of destructive writes.
-4. Native Apple quality (SwiftUI, widgets, App Intents, deep links) on top of a self-hostable, AGPL server, with no bundled AI credits to pay for.
+1. **Right-sized hierarchy**: Projects → Epics → Tasks + WorkLogs — enough structure to oversee 15+ active repos, zero corporate Scrum/custom-fields/TQL bloat.
+2. **AI-first interface from one contract**: REST, CLI (`--json`), MCP and non-blocking hooks generated from one OpenAPI 3.1 contract, with first-class agent identity (kind, host, session, T3/PR link) on every write.
+3. **Lean agent-proof safety**: project-scoped, capability-scoped, expiring tokens, human-only destructive project/token actions, sensitive-project content guards, and M1 soft-delete + audit revert.
+4. **Native iOS + Widgets on top of self-hostable AGPL**: SwiftUI iPhone companion with Home/Lock Screen widgets and App Intents (the gap in both Linear and Plane), with web/PWA covering desktop and no bundled AI credits to pay for.
 
-Target user v1: a solo developer running several agents on several machines; not a team PM tool.
+Target user v1: a solo developer running several AI coding agents across multiple repositories; not a corporate team PM tool.
 
 ### 1.3 Definitions
 
 **Agent-native** means an agent can do every routine thing a human can, through a documented machine interface, without a browser, without guessing, and with its identity recorded. Concretely: every capability exists as a REST endpoint, a CLI command with `--json` and a deterministic exit code, and (for the routine subset) an MCP tool; every write is idempotent under retry; every response is machine-parseable, including errors.
 
-**Agent-proof** means a misbehaving, confused or prompt-injected agent cannot cause damage the human cannot see and undo. Concretely: tokens are least-privilege by default; destructive operations by agents go through a human-approved `Plan`; every write is attributed and appears in the audit log; soft delete with an undo window covers mistakes; rate limits stop runaway loops; sensitive projects reject content that violates their policy.
+**Agent-proof** means a misbehaving, confused or prompt-injected agent cannot cause damage the human cannot see and undo. Concretely: tokens are least-privilege by default; workspace/project deletion and token administration are human-only (US-044); every write is attributed and appears in the audit log; soft delete with an undo window covers mistakes; rate limits stop runaway loops; sensitive projects reject content that violates their policy. (Full multi-step `Plans` approval proposals are deferred to v2.)
 
 ### 1.4 Principles (each testable)
 
@@ -57,11 +55,11 @@ Target user v1: a solo developer running several agents on several machines; not
 | P3 | Retries never duplicate. | Contract test replays every POST with the same `Idempotency-Key` 3 times and asserts one resource and identical responses. |
 | P4 | Status is semantic; completion is one transition. | Domain test: a task is "done" iff its status category is `completed`; no endpoint requires two calls to complete a task. |
 | P5 | Least privilege by default. | New token defaults to no scopes; a token without `tasks:update` gets 403 `insufficient_scope` on every task update endpoint (generated test over the scope table). |
-| P6 | Agents propose, humans dispose, for destructive or bulk change. | A default agent token calling `DELETE /v1/tasks/{id}` gets 403 `proposal_required` with a hint to `POST /v1/plans`. |
+| P6 | Human-only destructive & admin boundaries, plus reversible writes (v0.3: full `Plans` engine deferred to v2). | Generated scope test: PATs/agent tokens calling human-only endpoints (project/workspace delete, token admin) get 403 `forbidden`; every task/epic write is soft-deleted and reversible via audit revert. |
 | P7 | Hooks never block and never cost an extra model turn. | Golden test: `taskoid hook claude-code Stop` exits 0 within 1500 ms with Taskoid unreachable, and never emits a `block` decision. |
 | P8 | The human sees agent changes live. | E2E: an agent write appears on an open board within 2 s via SSE, without a reload. |
 | P9 | Self-host is first-class and recoverable. | `dr-acceptance` CI restores a backup into a fresh compose stack and the smoke suite passes against it; restore drill completes in < 30 min. |
-| P10 | Data is the owner's. | `taskoid export` produces full JSON + Markdown that the importer round-trips with zero diff on the e2e corpus. |
+| P10 | Data is the owner's. | `taskoid export` produces complete JSON export that round-trips cleanly into a fresh instance (US-063, M4). |
 
 ## 2. Research digest
 
@@ -1585,7 +1583,7 @@ Delivery split: US-093 exposes `openBlockerCount` in the task read model. US-029
 **US-083 Sync snapshot and cursor reset.** FR-118, FR-59, FR-81.
 - [ ] An expired cursor gets 410; snapshot + replay of pending commands converges; a randomized disconnect test with two clients and an agent ends in identical state.
 
-### M3 — Agent surface and importer
+### M3 — AI-First Core (agent surface)
 
 **US-032 WorkLog API.** FR-23, FR-24, FR-25.
 - [ ] `PUT /worklogs/by-session/claude-code/{id}` twice yields one record.
@@ -1594,11 +1592,11 @@ Delivery split: US-093 exposes `openBlockerCount` in the task read model. US-029
 - [ ] With the server down, every hook exits 0 within 1.5 s and queues to the outbox; next hook flushes.
 - [ ] No hook output contains a blocking decision.
 
-**US-034 `.taskoid.json` resolution and converter.** FR-64, FR-113.
+**US-034 `.taskoid.json` resolution.** FR-64, FR-113.
 - [ ] Worktree cwd resolves the main repo mapping; shared mode never auto-selects.
 
 **US-035 MCP server (stdio + remote).** FR-60, FR-61, FR-123, NFR-7, NFR-18, NFR-34.
-- [ ] `tools/list` returns exactly the ten tools of §8.4 with the listed annotations and output schemas; killing the API makes tools return `unavailable` while the stdio process stays alive.
+- [ ] `tools/list` returns the documented tools of §8.4 with the listed annotations and output schemas; killing the API makes tools return `unavailable` while the stdio process stays alive.
 - [ ] Remote `/mcp` passes the 2026-07-28 conformance run and a 2025-11-25 client session; a mutation retried after a forced disconnect with the same `commandId` creates one task.
 
 **US-036 Claude Code plugin.** FR-65, FR-63.
@@ -1612,7 +1610,7 @@ Delivery split: US-093 exposes `openBlockerCount` in the task read model. US-029
 **US-038 T3 Code thread capture.** FR-65.
 - [ ] `taskoid t3 sync` with read-only T3 access fills `t3ThreadId` and `threadUrl` for a matching session or reports "no join possible" once; `taskoid worklog link-thread https://app.t3.codes/threads/<env>/<thread>` stores both ids and never a `t3-thread://` URI.
 
-**US-039 Todoist importer.** FR-110, FR-111, FR-112, FR-114.
+**US-039 Todoist importer.** `[DEFERRED v0.3 → v2]` FR-110, FR-111, FR-112, FR-114. Deferred: solo dev starts clean in Taskoid (keeping Todoist for personal life) or lets an AI agent migrate selected projects via MCP.
 - [ ] Dry run on a fixture account reports counts and warnings; commit then re-run creates zero duplicates.
 - [ ] Session-log comments become WorkLogs with host and resume command.
 
@@ -1622,20 +1620,20 @@ Delivery split: US-093 exposes `openBlockerCount` in the task read model. US-029
 **US-041 `taskoid status` and `doctor`.** FR-62, FR-77.
 - [ ] `taskoid status --json` reports current WorkLog id and last sync time.
 
-**US-042 Attachments.** FR-22 with `StoragePort` local and S3 (MinIO).
+**US-042 Attachments.** `[DEFERRED v0.3 → v2]` FR-22 with `StoragePort` local and S3 (MinIO). Deferred: GitHub PR/file links cover solo AI dev workflows in v1 and remove S3 ops from self-host MVP.
 - [ ] Upload via presigned URL, signed download expires; `local_path` directory reference renders host and path.
 
 **US-091 Agent docs.** FR-128.
 - [ ] `/llms.txt` lists all docs and `openapi.json`; `taskoid schema task.add` validates the golden inputs.
 
-### M4 — Tokens, audit, proposals, security
+### M4 — Lean security, scoped tokens, remote MCP and portability
 
 **US-043 Token model.** FR-70, FR-72.
 - [ ] Token matches the §9.2 regex and is shown once; DB holds only the digest and pepper version; the checksum validator rejects a mutated token; an unknown id and a wrong secret return identical 401 responses.
 
-**US-044 Scope enforcement.** FR-71, P5.
+**US-044 Scope enforcement and human-only boundaries.** FR-71, FR-125, P5, P6.
 - [ ] Generated test: for every endpoint, a token missing its scope gets `insufficient_scope`; out-of-allow-list resources return `not_found`.
-- [ ] A PAT calling a human-only endpoint (tokens, webhooks, plan decide) gets 403 `forbidden`; a project created after a listed token was issued is invisible to it.
+- [ ] A PAT calling a human-only endpoint (token admin, project/workspace delete) gets 403 `forbidden`; a project created after a listed token was issued is invisible to it.
 
 **US-045 CLI login.** FR-74, FR-75.
 - [ ] `taskoid login --agent claude-code` (browser) and `taskoid login --agent claude-code --device` (headless, honoring `slow_down`) each create a PAT bound to actor "claude-code @ <host>" stored in the keychain; the `pat:issue` grant cannot be used twice.
@@ -1643,14 +1641,14 @@ Delivery split: US-093 exposes `openBlockerCount` in the task read model. US-029
 **US-046 Token UI.** FR-73.
 - [ ] Revoke takes effect on the next request; the list shows last used IP/host; creating a token more than 5 minutes after the last authentication asks for re-authentication.
 
-**US-047 Plans.** FR-66, FR-27.
+**US-047 Plans.** `[DEFERRED v0.3 → v2]` FR-66, FR-27. Deferred: v1 relies on scoped tokens, human-only destructive boundaries (US-044) and M1 soft-delete + audit revert.
 - [ ] Partial approval applies only approved ops; "Undo all" reverts them within 7 days.
 - [ ] Changing an operation's payload after approval, or applying 11 minutes after approval, is rejected.
 
-**US-048 Guardrails.** FR-67.
+**US-048 Guardrails.** `[DEFERRED v0.3 → v2]` FR-67. Deferred with US-047 Plans.
 - [ ] Agent delete returns `proposal_required` with a valid Plan body in `details.hint`.
 
-**US-049 Sweep.** FR-68.
+**US-049 Sweep.** `[DEFERRED v0.3 → v2]` FR-68. Deferred: an AI agent grooms stale tasks directly over MCP on demand.
 - [ ] `taskoid sweep --stale 30d --json` returns a draft Plan touching only stale tasks.
 
 **US-050 Sensitive projects.** FR-105, FR-106.
@@ -1659,102 +1657,104 @@ Delivery split: US-093 exposes `openBlockerCount` in the task read model. US-029
 **US-051 Rate limits.** FR-57, NFR-27.
 - [ ] Exceeding the write limit returns 429 with `Retry-After` and headers.
 
-**US-052 Webhooks.** FR-58.
+**US-052 Webhooks.** `[DEFERRED v0.3 → v2]` FR-58. Deferred: SSE + MCP + hooks cover v1 solo AI workflows.
 - [ ] Signature verifies with the documented algorithm; failed endpoint receives six retries then auto-disables after 50 failures.
 
 **US-053 Remote MCP and OAuth.** FR-61, FR-78, FR-124.
 - [ ] An unauthenticated `/mcp` call returns 401 with `resource_metadata`; a CIMD client completes code + PKCE S256 with `resource` and calls `find_tasks`.
 - [ ] Reusing a rotated refresh token revokes the family; an access token issued for another audience is rejected.
 
-**US-084 Human-only operations and approval binding.** FR-125, FR-129.
+**US-063 Export and import round-trip (moved from old M5).** FR-98, P10.
+- [ ] Export → import into an empty instance → export again yields identical JSON (ids preserved).
+
+**US-084 Proposal approval binding.** `[DEFERRED v0.3 → v2]` FR-129. Deferred with US-047 Plans; human-only endpoint protection (FR-125) stays enforced in US-044.
 - [ ] Generated test: human-only endpoints reject PATs and agent grants; stale sessions are asked to re-authenticate.
 
 **US-085 Auth acceptance suite.** NFR-32.
 - [ ] Every §9.8 test runs in CI and passes.
 
-### M5 — Filters, table, calendar, Scrum, custom fields
+### Deferred to v2 (former M5 & M6 — manual PM bloat & native macOS)
 
-**US-054 TQL engine.** FR-42, NFR-22.
+> Per v0.3 (2026-12-03), AI agents handle querying, structuring and scheduling directly via MCP, and the web/PWA client covers desktop macOS in v1. These story IDs remain reserved for v2 and are not scheduled in v1.
+
+**US-054 TQL engine.** `[DEFERRED v0.3 → v2]` FR-42, NFR-22. Deferred: AI queries tasks via MCP without a custom DSL.
 - [ ] Parser round-trips all §7.9 examples; evaluator and SQL compiler agree on a 500-case corpus.
 - [ ] `blocked = true` matches a task with an open blocker (§6.19) whose stored `blocked` flag is false, and stops matching once the blocker is completed; the corpus covers both cases.
 
-**US-055 Saved views and builder.** FR-32.
+**US-055 Saved views and builder.** `[DEFERRED v0.3 → v2]` FR-32.
 - [ ] Builder edits and text edits produce identical ASTs; rename of a project keeps the view working.
 
-**US-056 Table.** FR-35.
+**US-056 Table.** `[DEFERRED v0.3 → v2]` FR-35.
 - [ ] Inline edit of a custom number field persists and re-sorts; keyboard-only editing works.
 
-**US-057 Custom fields.** FR-15.
+**US-057 Custom fields.** `[DEFERRED v0.3 → v2]` FR-15.
 - [ ] Changing a field type shows a migration preview before applying.
 
-**US-058 Calendar, Today, Upcoming.** FR-36, FR-37.
+**US-058 Calendar, Today, Upcoming.** `[DEFERRED v0.3 → v2]` FR-36, FR-37.
 - [ ] Dragging a task to Thursday 14:00 sets `due` instant; resizing changes `durationMinutes`.
 
-**US-059 Sprint planning.** FR-46, FR-47, FR-39.
+**US-059 Sprint planning.** `[DEFERRED v0.3 → v2]` FR-46, FR-47, FR-39. Deferred: solo AI devs organize by Epics, not team Scrum sprints.
 - [ ] Capacity suggestion equals the median of the last three completed sprints, or "not enough data".
 
-**US-060 Sprint close and reports.** FR-48, FR-49.
+**US-060 Sprint close and reports.** `[DEFERRED v0.3 → v2]` FR-48, FR-49.
 - [ ] Close moves unfinished tasks per choice atomically; velocity stays frozen after later reopen.
 
-**US-061 Recurrence, reminders, jobs.** FR-12, FR-28, FR-30.
+**US-061 Recurrence, reminders, jobs.** `[DEFERRED v0.3 → v2]` FR-12, FR-28, FR-30. Deferred: AI and personal tools handle recurring reminders; removes recurrence parser complexity from server and Swift.
 - [ ] Completing an occurrence twice with the same key creates one next occurrence; reminders fire within ±60 s.
 
-**US-062 Templates.** FR-29.
+**US-062 Templates.** `[DEFERRED v0.3 → v2]` FR-29. Deferred: AI generates project/epic breakdowns dynamically via MCP.
 - [ ] Applying a template twice with the same key creates one project.
 
-**US-063 Export and import round-trip.** FR-98, P10.
-- [ ] Export → import into an empty instance → export again yields identical JSON (ids preserved).
-
-### M6 — macOS app
-
-**US-064 Apple packages.** `TaskoidAPI` (swift-openapi-generator), `TaskoidStore` (GRDB in the App Group), `TaskoidSync` (FR-81, FR-59).
-- [ ] Offline create then reconnect syncs exactly once (idempotency key); a widget process reads the projection while the app writes.
-- [ ] A 410 `cursor_expired` triggers a snapshot reload that keeps pending outbox entries.
-
-**US-065 Golden corpus in Swift (and the Q4 B gate).** NFR-22, NFR-29.
+**US-065 Golden corpus in Swift (and the Q4 B gate).** `[DEFERRED v0.3 → v2]` NFR-22, NFR-29. Eliminated by cutting TQL and recurrence; iOS uses generated OpenAPI models and server-side parsing.
 - [ ] Swift Testing runs the `packages/fixtures` corpus for client-side logic with zero diffs to the TS reference.
 - [ ] Only if §23 Q4 = B: a JavaScriptCore prototype reports cold start, a 5,000-task board, time-zone cases and extension behaviour, and the kernel is adopted only if NFR-29 passes.
 
-**US-066 macOS main window.** FR-82.
+**US-066 macOS main window.** `[DEFERRED v0.3 → v2]` FR-82. Deferred: web/PWA covers macOS in v1.
 - [ ] Overview, board, list, table, calendar, sprint, task inspector reachable from sidebar; screenshots reviewed.
 
-**US-067 Menu bar quick add.** FR-82.
+**US-067 Menu bar quick add.** `[DEFERRED v0.3 → v2]` FR-82.
 - [ ] Global hotkey opens quick add; task created offline appears after reconnect.
 
-**US-068 macOS widgets and deep links.** FR-84, FR-86.
+**US-068 macOS widgets and deep links.** `[DEFERRED v0.3 → v2]` FR-84, FR-86.
 - [ ] Clicking a widget row opens the task in the app via `taskoid://task/{id}`.
 
-**US-069 Notifications.** FR-87, FR-90.
+**US-069 Notifications (macOS).** `[DEFERRED v0.3 → v2]` FR-87, FR-90.
 - [ ] A reminder produces a macOS notification that deep-links to the task.
 
-**US-086 Local reminders on Apple.** FR-119.
+**US-086 Local reminders on Apple.** `[DEFERRED v0.3 → v2]` FR-119.
 - [ ] Offline, a reminder due in 2 minutes fires on macOS and iOS; editing the due date reschedules it; a DST case passes.
 
-**US-088 macOS direct distribution.** FR-127.
+**US-088 macOS direct distribution.** `[DEFERRED v0.3 → v2]` FR-127.
 - [ ] The stapled build passes `spctl --assess`; Sparkle installs from a signed test appcast; the MAS configuration builds without Sparkle.
 
-### M7 — iOS app
+### M5 — iOS app and widgets (former M7; dogfood gate before Hosted)
 
-**US-070 iOS core views.** FR-83.
-- [ ] Overview, Inbox, Today, Upcoming, list, board, detail, agenda work on iPhone and iPad simulators.
+**US-064 Apple packages (moved from old M6).** `TaskoidAPI` (swift-openapi-generator), `TaskoidStore` (GRDB in the App Group), `TaskoidSync` (FR-81, FR-59). Pure Swift — no TQL engine, no JSContext.
+- [ ] Offline create then reconnect syncs exactly once (idempotency key); a widget process reads the projection while the app writes.
+- [ ] A 410 `cursor_expired` triggers a snapshot reload that keeps pending outbox entries.
+
+**US-070 iOS core views.** FR-83. Focused on AI solo dev human overview: Cross-project Overview, Epics progress, Projects list/board, Inbox, Task detail & WorkLog timeline.
+- [ ] Overview, Epics, Inbox, project list/board and task detail + WorkLog work on iPhone and iPad simulators.
 
 **US-071 Capture and share extension.** FR-83, FR-81.
-- [ ] Share sheet from Safari creates an Inbox task with URL attachment, offline included.
+- [ ] Share sheet from Safari creates an Inbox task with URL, offline included.
 
-**US-072 Widgets and App Intents.** FR-84, FR-85.
-- [ ] Shortcuts "Add task" with project and due parameters creates the task without opening the app.
+**US-072 Widgets and App Intents.** FR-84, FR-85. Primary human differentiator over Linear and Plane: Home Screen & Lock Screen widgets showing active Epics, blocked items and Needs-decision queue.
+- [ ] Home Screen / Lock Screen widgets render active Epics and blocked/decision items from the shared GRDB projection; Shortcuts "Add task" with project parameter creates the task without opening the app.
 
-**US-073 Push relay.** FR-87.
-- [ ] A self-hosted instance registered with the relay delivers a generic-text reminder push.
-- [ ] The instance never sees the APNs device token, only an opaque handle; a sensitive-project reminder arrives with generic text.
+**US-087 Widget refresh and Add-task control.** FR-120, FR-121.
+- [ ] Control Center / Lock Screen Add-task control opens quick capture; background timeline reload refreshes widget state on sync (APNs push relay lands in M6 Hosted).
 
 **US-074 TestFlight.** Distribution pipeline.
 - [ ] `xcodebuild archive` (§20.3) plus `-exportArchive` with options matching the installed Xcode [R08 §19] produce a build uploaded to TestFlight; internal testers receive it.
 
-**US-087 Widget push and Add-task control.** FR-120, FR-121.
-- [ ] A Needs-decision change sends one `widgets` push and the widget reloads on a device; the control opens the composer.
+> **Dogfood gate (M5 → M6):** before starting M6 Hosted (SIL-3), the owner uses Taskoid daily for 2–4 weeks across real repositories (Web Overview + MCP/Hooks + iOS App & Widgets via TestFlight) and confirms the core loop delivers daily value.
 
-### M8 — Hosted plan, billing, SIL-3
+### M6 — Hosted plan, billing, SIL-3 (former M8; starts after Dogfood gate)
+
+**US-073 Push relay (moved from old M7).** FR-87.
+- [ ] A self-hosted or hosted instance registered with the relay delivers a generic-text widget/alert push.
+- [ ] The instance never sees the APNs device token, only an opaque handle; a sensitive-project alert arrives with generic text.
 
 **US-075 Hosted infrastructure and promotion.** §13.6.
 - [ ] Production deploys only from an owner-approved `main → production` PR; post-deploy smoke attests SHA.
@@ -1794,21 +1794,21 @@ Delivery split: US-093 exposes `openBlockerCount` in the task read model. US-029
 - Owner provides: GitHub repo `taskoid` (public) and a separate commercial org/team for hosting (SIL-3); Apple Developer Program membership ($99/year [R08 §12]) with App IDs, App Group, APNs key, Developer ID certificate and a `notarytool` keychain profile, plus a Sparkle EdDSA key outside the repo — all keys stay with the owner; domains (product domain, `app.`, `push.`, demo); a self-host target (EliteDesk/ThinkCentre with Docker) for SIL-2; an S3-compatible bucket for offsite backups; GPG key for backup encryption; Paddle account (after KYC of the sp. z o.o. [R06b §4]); Fly.io, Neon and Cloudflare accounts in a separate commercial organization (§13.6); a Todoist personal token entered interactively during the import story. Agents never hold production or Apple signing secrets.
 - Reading list for M0 (code to study, not copy, because of AGPL): Vikunja token permissions and filter limits, Kan `packages/mcp`, Plane `cycle.py`, Super Productivity op-log [R02 "Codebases"; https://github.com/go-vikunja/vikunja/tree/main/pkg/models ; https://github.com/kanbn/kan/tree/main/packages].
 
-### 20.2 Milestones
+### 20.2 Milestones (v0.3 slim roadmap)
 
 | M | Scope | US ids | Exit criteria | Demo | Main risks |
 |---|---|---|---|---|---|
-| M0 | Bootstrap from agentproofarch | US-001–005 | CI green, ADRs D1–D14 merged | `taskoid task add "Pierwsze zadanie" --json` returns `ok:true` on local Docker | Foundation drift since 2026-08; workspace conversion breaking enforcers |
-| M1 | Core domain, API, CLI, migrations, backups | US-006–023 | All M1 contract and golden tests; restore drill < 30 min | Agent-style script creates, moves, completes and reverts tasks via CLI; restore into fresh stack | Ordering concurrency; audit volume |
-| M2 | Web shell, list, board, task detail, live updates, Overview, snapshot sync, epics, task relations | US-024–031, US-083, US-092–093 | NFR-3/NFR-4 measured; visual baselines approved | Owner watches a CLI write appear live on the board and Overview | SSE on the chosen deploy target |
-| M3 | WorkLog, hooks, `.taskoid.json`, MCP stdio + remote, Claude Code/Codex/T3, importer, attachments, agent docs | US-032–042, US-091 | Owner uses Taskoid instead of Todoist for dev projects for 7 days; NFR-18 green | Claude Code and Codex sessions recorded end-to-end; Todoist import | MCP 2026-07-28 client support; Codex fork ids; T3 join |
-| M4 | Tokens, scopes, device login, Plans, guardrails, sweep, sensitive, rate limits, webhooks, remote MCP | US-043–053, US-084–085 | Generated scope tests 100%; R04 auth gates pass (NFR-32); security review (Opus + Astra) findings closed | Codex proposes a sweep; owner approves partially in the web app | Token UX friction; CIMD draft drift; oidc-provider integration |
-| M5 | TQL, saved views, table, custom fields, calendar/Today/Upcoming, sprints, recurrence, templates, export | US-054–063 | Determinism corpus green; sprint math tests | Owner plans Sprint 1 of Taskoid itself in Taskoid | Scope creep in views |
-| M6 | macOS app (macOS 26+), Apple packages, local reminders, direct distribution | US-064–069, US-086, US-088 | Owner uses the notarized Mac app daily for 7 days; NFR-22/29 pass | Menu bar quick add, widget deep link, offline capture | GRDB shared with widgets; SwiftUI table |
-| M7 | iOS/iPadOS app (26+), widgets, controls, App Intents, push relay | US-070–074, US-087 | TestFlight build used by the owner for 7 days | Offline Polish capture; widget completes a task; relay push | Widget budgets; relay abuse |
-| M8 | Hosted beta, billing, SIL-3 | US-075–082, US-089–090 | Promotion PR flow exercised; isolation suite green; restore drill on hosted | Stranger signs up, pays in Paddle sandbox, exports data | Paddle KYC; App Review under 3.1.3(b); Neon sizing |
+| M0 | Bootstrap from agentproofarch | US-001–005 (done) | CI green, ADRs D1–D14 merged | `taskoid task add "Pierwsze zadanie" --json` returns `ok:true` on local Docker | Foundation drift; workspace conversion breaking enforcers |
+| M1 | Core domain, API, CLI, migrations, backups | US-006–023 (done) | All M1 contract and golden tests; restore drill < 30 min | Agent-style script creates, moves, completes and reverts tasks via CLI; restore into fresh stack | Ordering concurrency; audit volume |
+| M2 | Web shell, epics, task relations, list, board, inspector, live SSE, Cross-project Overview, snapshot sync | US-024–031, US-083, US-092–093 (PRs 1–9 done; rem: US-029, US-083, US-031) | NFR-3/NFR-4 measured; visual baselines approved | Owner watches a CLI write appear live on the board and Cross-project Overview | SSE on chosen deploy target; Overview latency at 20 × 100 tasks |
+| M3 | AI-First Core: WorkLog, hooks, `.taskoid.json`, MCP stdio + remote, Claude Code/Codex/T3, agent feed & unrouted queue, `status`/`doctor`, agent docs | US-032–038, US-040–041, US-091 (10 stories) | Owner runs Claude Code/Codex/T3 against Taskoid for 7 days; NFR-18 green | Agent sessions recorded end-to-end with T3/PR links visible in Overview | MCP 2026-07-28 client support; Codex fork ids; T3 join |
+| M4 | Lean security & portability: scoped tokens, human-only destructive boundaries, CLI login, token UI, sensitive projects, rate limits, remote MCP + OAuth, JSON export, auth acceptance suite | US-043–046, US-050–051, US-053, US-063, US-085 (9 stories) | Generated scope tests 100%; R04 auth gates pass (NFR-32); security review (Opus + Astra) findings closed | Agent authenticates via device login with project-scoped token; human-only endpoints reject PATs; full JSON export round-trips | Token UX friction; CIMD draft drift; oidc-provider integration |
+| M5 | Native iOS app & widgets: Swift packages (`TaskoidAPI`, `TaskoidStore`, `TaskoidSync`), iOS Overview/Epics/WorkLog views, quick capture & Share, Home/Lock Screen widgets & App Intents, Control Center add, TestFlight | US-064, US-070–072, US-074, US-087 (6 stories) | TestFlight build used daily by the owner for 2–4 weeks (**Dogfood gate** before M6) | iPhone Home/Lock Screen widget shows active Epics & blocked work; offline capture syncs once | GRDB App Group sharing with WidgetKit; WidgetKit memory budgets |
+| M6 | Hosted beta, billing, push relay, SIL-3 (starts ONLY after M5 Dogfood gate passes) | US-073, US-075–082, US-089–090 (11 stories) | Promotion PR flow exercised; isolation suite green; restore drill on hosted | Stranger signs up, pays in Paddle/StoreKit sandbox, receives widget push, exports data | Paddle KYC; App Review under 3.1.3(b); Neon sizing |
 
-Order is strict M0→M5; M6 may start after M3 (needs a stable `openapi.json` and the sync endpoints), M7 after M6's Apple packages; M8 after M4. Planning estimate: 29–49 agent-weeks plus 20–30% reserve for this breadth of v1 — R05's estimate, not a measurement [R05 estimates].
+Deferred to v2 (23 stories cut in v0.3): Todoist importer (US-039), Attachments/S3 (US-042), Plans/Guardrails/Sweep/Webhooks/Approval binding (US-047–049, US-052, US-084), TQL/Saved views/Table/Custom fields/Calendar/Sprints/Recurrence/Templates (US-054–062), and native macOS app / Swift JSContext corpus (US-065–069, US-086, US-088).
+
+Order is strict M2 finish → M3 → M4 → M5 (iOS on `mac-pro-m1`, may start `TaskoidAPI`/`TaskoidStore` as soon as M3 `openapi.json` stabilizes) → **2–4 week personal Dogfood gate** → M6 Hosted (SIL-3).
 
 ### 20.3 Agent operating rules during the build
 

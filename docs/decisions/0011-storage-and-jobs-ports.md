@@ -58,8 +58,8 @@ hosted on Fly with R2 storage under Q3 ★A, so the self-host path is the main p
 |---|---|
 | M0 | Nothing changes: neither port exists, and no rule is loosened. |
 | M1 (US-019, first deferred job), m1-09 | `JobsPort` (`enqueue`, `schedule`) lands in `server/core/ports.ts`. `config-regression/must-atomic.test.ts` proves the outbox insert (`enqueueJobsSql`) rides the single write-pipeline statement; `trash-revert-bulk.integration.test.ts` proves a failed audit insert rolls the job back with the delete. Depcruise `queue-library-only-in-adapters-jobs` and `jobs-adapter-only-from-composition` confine queue code to `server/adapters/jobs`, proven by `config-regression/jobs-boundary.test.ts`. `queue.integration.test.ts`: `two workers never run one job twice`, `a job whose lease expired runs again on another worker and the stale holder can no longer settle it`, `a duplicate trash purge running beside the first is harmless`, `a failed job retries then lands in dead state`; `trash-revert-bulk.integration.test.ts`: `purge removes only >30-day trash and keeps audit events`. |
-| M3 (US-042) | `StoragePort` lands; `smtp-sdk-only-in-adapters-email` narrows to the SES package while a new storage rule confines the S3 SDK to `server/adapters/storage`, both with probes; a fake-adapter test asserts the workspace prefix and rejects `..` and absolute keys. |
-| M4–M5 | Webhook delivery (US-052) and reminders and recurrence (US-061) run on `JobsPort`, with integration tests on the worker. |
+| v2 (US-042, deferred per PRD v0.3) | `StoragePort` lands when attachments are scheduled; `smtp-sdk-only-in-adapters-email` narrows to the SES package while a new storage rule confines the S3 SDK to `server/adapters/storage`, both with probes; a fake-adapter test asserts the workspace prefix and rejects `..` and absolute keys. |
+| v2 (US-052, US-061, deferred per PRD v0.3) | Webhook delivery (US-052) and reminders and recurrence (US-061) run on `JobsPort` if scheduled in v2, with integration tests on the worker. |
 
 ## JobsPort in M1 (m1-09)
 
