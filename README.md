@@ -1,8 +1,8 @@
 # Taskoid
 
-An open-source, agent-native task manager: AI coding agents (Claude Code, T3 Code, Codex) create and drive tasks through API, CLI, MCP and hooks; one human gets a cross-project overview, Kanban, sprints, table and calendar on web, macOS and iOS. Self-hosted first (Docker Compose, bring your own Postgres and S3-compatible storage), with a paid hosted plan.
+An open-source, native-first, AI-first task cockpit for solo developers: AI coding agents (Claude Code, T3 Code, Codex, Antigravity) create, query and drive tasks across the whole fleet through API, CLI, MCP and hooks; one human gets a Todoist-fast native macOS & iOS SwiftUI app (with spoken Polish Quick Add, Raycast extension, Home/Lock Screen widgets, local reminders, and cross-project Overview of Projects, Epics and WorkLogs). Tailscale self-hosted first (zero-login Phase 1 for 100% Todoist replacement), with web polish, full OAuth/PATs and a paid hosted plan after personal dogfooding.
 
-Status: M0 (bootstrap). The product requirements document is the contract: [docs/PRD.md](docs/PRD.md) (v0.2, 2026-11-09). Research inputs live in [docs/research/](docs/research/); the drafting brief in [docs/BRIEF.md](docs/BRIEF.md).
+Status: M2 PRs 1–9 merged (`ed17df0`); pivoting to Native-First + Tailscale Todoist Replacement. The product requirements document is the contract: [docs/PRD.md](docs/PRD.md) (v0.4, 2026-12-03). Research inputs live in [docs/research/](docs/research/) (including the 2026-12-03 live Todoist replacement audit [10-todoist-usage-and-replacement-audit.md](docs/research/10-todoist-usage-and-replacement-audit.md)); the drafting brief in [docs/BRIEF.md](docs/BRIEF.md).
 
 Built on [agentproofarch](https://github.com/chomamateusz/agentproofarch): the fork, its upstream commit and the foundation-owned paths are recorded in [FOUNDATION.md](FOUNDATION.md). Quickstart, gates and the dev stack: [docs/development.md](docs/development.md). Agent rules: [CLAUDE.md](CLAUDE.md). Delivery plan and agent operating rules: PRD section 20.
 
