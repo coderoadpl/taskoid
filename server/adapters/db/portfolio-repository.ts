@@ -83,8 +83,13 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
         SELECT a.project_id AS "projectId", a.epic_id AS "epicId", l.*
         FROM window_logs l CROSS JOIN LATERAL (
           SELECT DISTINCT t.project_id, t.epic_id
-          FROM worklog_tasks lt JOIN tasks t ON t.id = lt.task_id AND t.tenant_id = lt.tenant_id
-          WHERE ${options.withTasks} AND lt.tenant_id = ${tenantId} AND lt.work_log_id = l.id AND t.deleted_at IS NULL
+          -- OFFSET 0 prevents the planner from flattening these key lookups into per-log tenant scans.
+          FROM (
+            SELECT task_id, tenant_id FROM worklog_tasks WHERE work_log_id = l.id OFFSET 0
+          ) lt CROSS JOIN LATERAL (
+            SELECT project_id, epic_id, tenant_id FROM tasks WHERE id = lt.task_id AND deleted_at IS NULL OFFSET 0
+          ) t
+          WHERE ${options.withTasks} AND lt.tenant_id = ${tenantId} AND t.tenant_id = lt.tenant_id
             AND t.project_id IN (SELECT id FROM log_projects)
         ) a
       )
