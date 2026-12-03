@@ -14,7 +14,7 @@ this index.
 |---|---|---|---|
 | D1 | [0001 OpenAPI 3.1 generated from the contract registry](0001-openapi-generated-contract.md) | contract = TS registry only | M1 |
 | D2 | [0002 One sanctioned Server-Sent Events stream](0002-sse-live-updates.md) | no realtime; `EventSource` banned | M2 |
-| D3 | [0003 Offline outboxes for native apps and hooks](0003-offline-outboxes.md) | client state dies on reload | M3, M5 |
+| D3 | [0003 Offline outboxes for native apps and hooks](0003-offline-outboxes.md) | client state dies on reload | M3, M4 |
 | D4 | [0004 Domain-owned scoped personal access tokens](0004-scoped-api-tokens.md) | session token only; no env token (ADR-0012) | M4 |
 | D5 | [0005 Soft delete and an append-only audit log](0005-soft-delete-and-audit-log.md) | hard delete default; no audit trail | M1 |
 | D6 | [0006 Idempotency-Key on every write](0006-idempotency-keys.md) | natural-key idempotency only | M1 |

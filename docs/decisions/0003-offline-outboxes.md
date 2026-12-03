@@ -64,4 +64,4 @@ so an offline capture keeps its raw text and gets its dates parsed on sync.
 | M0 | Nothing is loosened. The `localStorage`/`sessionStorage` ban in `eslint.config.js` and the island persistence bans stay, with their probes. |
 | M2 (US-083) | Randomized disconnect tests on the web and server side; the web storage ban stays. |
 | M3 (US-033) | Golden tests: `taskoid hook claude-code Stop` exits 0 within 1500 ms with Taskoid unreachable and never emits a block decision (P7); a queued write lands exactly once after the flush (P3). |
-| M5 (US-064) | Swift store tests in `apple/`: outbox, cursor and projection commit atomically; a revoked token purges the cache (PRD v0.3 moves Apple packages directly into M5 iOS; native macOS deferred to v2). |
+| M4 (US-064) | Swift store tests in `apple/`: outbox, cursor and projection commit atomically for both macOS and iOS; a revoked token purges the cache (PRD v0.4 moves the shared SwiftUI macOS + iOS app directly into M4, ahead of web polish and full auth). |
