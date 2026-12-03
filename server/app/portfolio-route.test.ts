@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { expect, it, vi } from 'vitest';
 import { API_ROUTES } from '@taskoid/contract';
 import { encodePublicId, type Identity } from '@taskoid/domain';
-import type { PortfolioSnapshot, PortfolioTask } from '#core/portfolio-port.js';
+import type { PortfolioRepository, PortfolioSnapshot, PortfolioTask } from '#core/portfolio-port.js';
 import { baseDeps } from './testing.js';
 import { registerPortfolioRoute } from './portfolio-route.js';
 
@@ -13,10 +13,10 @@ const createdAt = '2026-11-01T10:00:00Z';
 const project = (n: number, key: string, updatedAt = createdAt): PortfolioSnapshot['projects'][number] => ({ id: uuid(n), key, name: key, createdAt, updatedAt, color: 'gray', estimateScheme: 'count' });
 const epic = (n: number, patch: Partial<PortfolioSnapshot['epics'][number]> = {}): PortfolioSnapshot['epics'][number] => ({
   id: uuid(n), name: `Epic ${n}`, ref: `E-${n}`, color: 'gray', state: 'planned', rank: `a${n}`,
-  createdAt: '2026-11-01', startOn: null, targetOn: null, startedAt: null, completedAt: null, cancelledAt: null, ...patch,
+  createdAt: '2026-11-01', updatedAt: createdAt, startOn: null, targetOn: null, startedAt: null, completedAt: null, cancelledAt: null, ...patch,
 });
 const task = (p: number, e: number, seq: string, patch: Partial<PortfolioTask> = {}): PortfolioTask => ({
-  projectId: uuid(p), epicId: uuid(e), root: true, statusCategory: 'started', estimate: null,
+  projectId: uuid(p), epicId: uuid(e), root: true, statusCategory: 'started', estimate: null, pointsScheme: false,
   createdOn: '2026-11-01', updatedAt: createdAt, linkSeq: seq, blocked: false, ...patch,
 });
 const snapshot: PortfolioSnapshot = {
@@ -47,12 +47,15 @@ const route = API_ROUTES.portfolio;
 const endpoint = `${route.path}?from=2026-10-01&to=2026-12-10`;
 const body = z.object({ ok: z.literal(true), data: route.contract.output });
 
-const fixture = (patch: Partial<Identity> = {}) => {
+const fixture = (patch: Partial<Identity> = {}, rows = snapshot) => {
   const app = new Hono<{ Variables: { identity: Identity; sessionId: string | null } }>();
   app.use('*', async (c, next) => { c.set('identity', { ...identity, ...patch }); await next(); });
-  const read = vi.fn(async () => snapshot);
+  const read = vi.fn(async (...[, , options]: Parameters<PortfolioRepository['read']>) => ({
+    ...rows, epics: options.withEpics ? rows.epics : [],
+  }));
   registerPortfolioRoute(app, { ...baseDeps(), clock: { nowIso: () => instant }, portfolio: { read } });
-  return { app, read };
+  const get = async (path = endpoint) => body.parse(await (await app.request(path)).json()).data;
+  return { app, read, get };
 };
 
 it('returns every span source, uses the oldest root link on a tie, and deduplicates session ticks', async () => {
@@ -67,7 +70,7 @@ it('returns every span source, uses the oldest root link on a tie, and deduplica
       percent: 50, blocked: true, otherProjectIds: [encodePublicId('prj', uuid(1))],
       ticks: [{ workLogId: encodePublicId('wl', uuid(21)), agentKind: 't3-code', host: 'dev-host', t3ThreadId: 't3-thread', t3EnvironmentId: 't3-environment', nativeSessionId: 'native-session' }] },
     { ref: 'E-12', span: { start: '2026-11-20', end: '2026-11-24', startSource: 'startedAt', endSource: 'completedAt' } },
-    { ref: 'E-13', span: { start: '2026-10-25', end: '2026-12-06', startSource: 'firstActivity', endSource: 'projected' } },
+    { ref: 'E-13', span: { start: '2026-11-01', end: '2026-12-05', startSource: 'firstActivity', endSource: 'projected' } },
   ]);
   expect(data.projects[2]?.unplanned?.percent).toBe(100);
   expect(data.unassignedEpics).toEqual([]);
@@ -90,10 +93,64 @@ it('rejects invalid date ranges and unauthorized access before hitting the read 
   expect(denied.read).not.toHaveBeenCalled();
 });
 
-it('passes the project and feature grants to the read port', async () => {
-  const { app, read } = fixture({ scopes: ['projects:read'], projectAccess: { mode: 'listed', projectIds: [uuid(1)] } });
-  expect((await app.request(endpoint)).status).toBe(200);
+it('omits epics for a listed-project principal with project and task scopes but no epic scope', async () => {
+  const { get, read } = fixture({ scopes: ['projects:read', 'tasks:read'], projectAccess: { mode: 'listed', projectIds: [uuid(1)] } });
+  const data = await get();
+  expect(data.projects.flatMap((p) => p.epics)).toEqual([]);
+  expect(data.unassignedEpics).toEqual([]);
   expect(read).toHaveBeenCalledWith('tenant', { from: '2026-10-01', to: '2026-12-10' }, {
-    projectIds: [uuid(1)], withTasks: false, withEpics: true, withTicks: false, includeSensitive: false, at: instant,
+    projectIds: [uuid(1)], withTasks: true, withEpics: false, withTicks: false, includeSensitive: false, at: instant,
   });
+});
+
+it('keeps unplanned membership independent of closed and off-window epics', async () => {
+  const { get } = fixture({}, { ...snapshot, ticks: [], tasks: [...snapshot.tasks, task(1, 0, '14', { epicId: null })] });
+  const projectRows = (await get(`${route.path}?from=2026-11-02&to=2026-11-02`)).projects;
+  expect(projectRows.find((p) => p.key === 'BB')?.unplanned).toBeNull();
+  expect(projectRows.find((p) => p.key === 'AA')?.unplanned?.progress.total).toBe(1);
+  expect(projectRows.find((p) => p.key === 'CC')?.unplanned?.progress.total).toBe(1);
+  const future = await get(`${route.path}?from=2026-12-20&to=2026-12-31`);
+  expect(future.projects.every((p) => p.unplanned === null)).toBe(true);
+});
+
+it('ends a recently cancelled epic on its cancellation day when it has no target', async () => {
+  const { get } = fixture({}, { ...snapshot, epics: [epic(14, { state: 'cancelled', cancelledAt: '2026-11-25' })] });
+  const data = await get(`${endpoint}&includeClosed=true`);
+  expect(data.projects.flatMap((p) => p.epics)).toMatchObject([{ ref: 'E-14', span: { end: '2026-11-25', endSource: 'cancelledAt' } }]);
+});
+
+it('clamps a late start to the explicit end before filtering and rejects inverted output', async () => {
+  const { get } = fixture({}, { ...snapshot, epics: [epic(11, { startedAt: '2026-11-30', targetOn: '2026-11-10' })], ticks: [] });
+  const middle = await get(`${route.path}?from=2026-11-15&to=2026-11-15`);
+  expect(middle.projects.flatMap((p) => p.epics)).toEqual([]);
+  const atEnd = await get(`${route.path}?from=2026-11-10&to=2026-11-10`);
+  const bar = atEnd.projects.flatMap((p) => p.epics)[0];
+  expect(bar?.span).toEqual({ start: '2026-11-10', end: '2026-11-10', startSource: 'startedAt', endSource: 'targetOn' });
+  if (!bar) throw new Error('Missing clamped epic');
+  expect(route.contract.output.safeParse({ ...atEnd, unassignedEpics: [{ ...bar, span: { ...bar.span, start: '2026-11-30' } }] }).success).toBe(false);
+});
+
+it('keeps an overdue bar when a linked WorkLog overlaps the requested window', async () => {
+  const { get } = fixture({}, { ...snapshot, epics: [epic(11, { startOn: '2026-11-01', targetOn: '2026-11-10' })] });
+  const data = await get(`${route.path}?from=2026-12-03&to=2026-12-03`);
+  expect(data.projects.flatMap((p) => p.epics)).toMatchObject([{ ref: 'E-11', span: { end: '2026-11-10' }, ticks: [{ at: instant }] }]);
+});
+
+it('does not start an epic before it was created even with older tasks and logs', async () => {
+  const { get } = fixture({}, { ...snapshot, epics: [epic(13, { createdAt: '2026-11-14' })] });
+  expect((await get()).projects.flatMap((p) => p.epics)).toMatchObject([{ ref: 'E-13', span: { start: '2026-11-14', startSource: 'firstActivity' } }]);
+});
+
+it('orders the home project by the epic update even when the epic is outside the window', async () => {
+  const changedAt = '2026-12-04T11:00:00Z';
+  const { get } = fixture({}, { ...snapshot, ticks: [], epics: [epic(11, { startOn: '2026-11-01', targetOn: '2026-11-05', updatedAt: changedAt })] });
+  const data = await get(`${route.path}?from=2026-12-03&to=2026-12-03`);
+  expect(data.projects[0]).toMatchObject({ key: 'BB', lastActivityAt: changedAt, epics: [] });
+});
+
+it('rejects year zero in either date before calling the repository', async () => {
+  const { app, read } = fixture();
+  expect((await app.request(`${route.path}?from=0000-01-01&to=2026-12-03`)).status).toBe(400);
+  expect((await app.request(`${route.path}?from=0000-01-01&to=0000-01-02`)).status).toBe(400);
+  expect(read).not.toHaveBeenCalled();
 });

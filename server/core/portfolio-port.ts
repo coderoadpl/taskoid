@@ -2,7 +2,7 @@ import type { Portfolio, PortfolioQuery } from '@taskoid/contract';
 import type { Epic, Project, Status } from '@taskoid/domain';
 
 type ProjectRow = Pick<Project, 'id' | 'key' | 'name' | 'color' | 'createdAt' | 'updatedAt' | 'estimateScheme'>;
-type EpicRow = Pick<Epic, 'id' | 'ref' | 'name' | 'color' | 'rank' | 'state' | 'createdAt' | 'startOn' | 'targetOn' | 'startedAt' | 'completedAt' | 'cancelledAt'>;
+type EpicRow = Pick<Epic, 'id' | 'ref' | 'name' | 'color' | 'rank' | 'state' | 'createdAt' | 'updatedAt' | 'startOn' | 'targetOn' | 'startedAt' | 'completedAt' | 'cancelledAt'>;
 type Tick = Portfolio['unassignedEpics'][number]['ticks'][number];
 
 export interface PortfolioTask {
@@ -11,6 +11,7 @@ export interface PortfolioTask {
   root: boolean;
   statusCategory: Status['category'];
   estimate: number | null;
+  pointsScheme: boolean;
   createdOn: string;
   updatedAt: string;
   linkSeq: string | null;

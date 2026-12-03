@@ -1,12 +1,12 @@
 import { z } from 'zod';
-import { colorTokenSchema, epicStateSchema } from '@taskoid/domain';
+import { colorTokenSchema, epicDateSchema, epicStateSchema } from '@taskoid/domain';
 import { epicProgressSchema } from './epic.js';
 import { epicIdSchema } from './epic-id.js';
 import { projectIdSchema } from './project.js';
 
 export const portfolioQuerySchema = z.object({
-  from: z.iso.date().meta({ description: 'First date on the timeline, inclusive, in the workspace timezone.' }),
-  to: z.iso.date().meta({ description: 'Last date on the timeline, inclusive, in the workspace timezone.' }),
+  from: epicDateSchema.meta({ description: 'First date on the timeline, inclusive, in the workspace timezone; year 0000 is invalid.' }),
+  to: epicDateSchema.meta({ description: 'Last date on the timeline, inclusive, in the workspace timezone; year 0000 is invalid.' }),
   includeClosed: z.enum(['true', 'false']).optional().meta({ description: 'Include epics closed in the last 90 days.' }),
 }).strict().refine(({ from, to }) => from <= to, { path: ['to'], message: 'to must be on or after from' });
 
@@ -29,8 +29,8 @@ const barSchema = z.object({
   span: z.object({
     start: z.iso.date(), end: z.iso.date(),
     startSource: z.enum(['startOn', 'startedAt', 'firstActivity']),
-    endSource: z.enum(['targetOn', 'completedAt', 'projected']),
-  }),
+    endSource: z.enum(['targetOn', 'completedAt', 'cancelledAt', 'projected']),
+  }).refine(({ start, end }) => end >= start, { path: ['end'], message: 'end must be on or after start' }),
   blocked: z.boolean(),
   percent: epicProgressSchema.shape.percent,
   progress: epicProgressSchema,

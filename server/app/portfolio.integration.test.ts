@@ -1,16 +1,19 @@
+import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { Hono } from 'hono';
 import pg from 'pg';
 import { z } from 'zod';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { API_ROUTES } from '@taskoid/contract';
-import { encodePublicId, type Identity } from '@taskoid/domain';
+import { encodePublicId } from '@taskoid/domain';
+import { emailAuthRequest } from '#adapters/auth/testing.js';
 import { createPortfolioRepository } from '#adapters/db/portfolio-repository.js';
 import * as schema from '#adapters/db/schema.js';
-import { epics, projects, statuses, tasks, taskRelations, tenants, workLogs, workLogTasks } from '#adapters/db/schema.js';
-import { baseDeps } from './testing.js';
-import { registerPortfolioRoute } from './portfolio-route.js';
+import { epics, projects, statuses, tasks, taskRelations, tenantAdmins, tenants, workLogs, workLogTasks } from '#adapters/db/schema.js';
+import type { PortfolioRepository } from '#core/portfolio-port.js';
+import { buildApp } from './app.js';
+import { createDeps } from './composition.js';
+import { parseEnv } from './env.js';
 
 const database = 'taskoid_portfolio_itest';
 const base = process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
@@ -19,41 +22,94 @@ url.pathname = `/${database}`;
 const admin = new pg.Client({ connectionString: base });
 const pool = new pg.Pool({ connectionString: url.toString() });
 const db = drizzle(pool, { schema });
+const baseUrl = 'http://localhost:46317';
 const tenantId = 'portfolio-tests';
+const ownerEmail = 'portfolio-owner@example.test';
+const listedEmail = 'portfolio-listed@example.test';
 const uuid = (n: number) => `019b0000-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const workspaceId = uuid(1);
 const actorId = uuid(2);
 const createdAt = new Date('2026-11-25T10:00:00Z');
 const regionBoundary = new Date('2026-12-01T23:15:00Z');
+const historicalAt = new Date('2026-08-25T10:00:00Z');
+const futureAt = new Date('2027-01-02T10:00:00Z');
 const key = (n: number) => `P${String.fromCharCode(65 + Math.floor(n / 26))}${String.fromCharCode(65 + n % 26)}`;
 const projectId = (n: number) => uuid(100 + n);
 const statusId = (n: number) => uuid(200 + n);
 const epicId = (n: number) => uuid(1000 + n);
-const taskId = (n: number) => uuid(2000 + n);
-const workLogId = (n: number) => uuid(4000 + n);
-const rank = (n: number) => `a${String(n).padStart(3, '0')}x`;
+const taskId = (n: number) => uuid(10_000 + n);
+const workLogId = (n: number) => uuid(20_000 + n);
+const rank = (n: number) => `a${String(n).padStart(5, '0')}x`;
 const sequence = (n: number) => Array.from({ length: n }, (_, i) => i);
-const identity: Identity = {
-  userId: 'owner', email: 'owner@example.test', name: 'Owner', emailVerified: true, tenantId, tenantSlug: tenantId, tenantName: 'Portfolio', staffRole: 'owner', memberId: null, actor: null,
-};
+const listedProjects = sequence(15).map((n) => projectId(n * 2));
+
+vi.mock(import('#core/index.js'), async (load) => {
+  const core = await load();
+  const resolveIdentity: typeof core.resolveIdentity = async (...args) => {
+    const result = await core.resolveIdentity(...args);
+    if (!result.ok || result.value.email !== listedEmail) return result;
+    return { ok: true, value: {
+      ...result.value, projectAccess: { mode: 'listed', projectIds: listedProjects },
+      scopes: ['projects:read', 'tasks:read', 'epics:read', 'worklogs:read'],
+    } };
+  };
+  return { ...core, resolveIdentity };
+});
 
 const route = API_ROUTES.portfolio;
 const envelope = z.object({ ok: z.literal(true), data: route.contract.output });
-const read = (grant: Partial<Identity> = {}, from = '2026-11-01', to = '2026-12-31') => {
-  const app = new Hono<{ Variables: { identity: Identity; sessionId: string | null } }>();
-  app.use('*', async (c, next) => { c.set('identity', { ...identity, ...grant }); await next(); });
-  registerPortfolioRoute(app, { ...baseDeps(), clock: { nowIso: () => '2026-12-03T11:00:00Z' }, portfolio: createPortfolioRepository(db) });
-  return app.request(`${route.path}?from=${from}&to=${to}`);
+const epicEnvelope = z.object({ ok: z.literal(true), data: API_ROUTES.epicGet.contract.output });
+const accountSchema = z.object({ user: z.object({ id: z.string() }), token: z.string().min(1) });
+let app: ReturnType<typeof buildApp>;
+let ownerHeaders: Record<string, string>;
+let listedHeaders: Record<string, string>;
+let repositoryElapsed = 0;
+const path = (from = '2026-11-01', to = '2026-12-31') => `${route.path}?from=${from}&to=${to}`;
+const read = async (headers = ownerHeaders, requestPath = path()) => {
+  const start = performance.now();
+  const response = await app.request(requestPath, { headers });
+  const json: unknown = await response.json();
+  const elapsed = performance.now() - start;
+  expect(response.status).toBe(200);
+  return { data: envelope.parse(json).data, elapsed };
 };
+
+const openSession = async (email: string) => {
+  const password = 'portfolio-integration-password';
+  const signup = await app.request(emailAuthRequest(baseUrl, 'signUp', { email, password, name: 'Portfolio Fixture' }));
+  expect(signup.status).toBe(200);
+  const account = accountSchema.parse(await signup.json());
+  await db.insert(tenantAdmins).values({ id: `grant-${account.user.id}`, role: 'owner', userId: account.user.id, tenantId });
+  const signin = await app.request(emailAuthRequest(baseUrl, 'signIn', { email, password }));
+  expect(signin.status).toBe(200);
+  const { token } = accountSchema.parse(await signin.json());
+  return { authorization: `Bearer ${token}`, 'x-tenant': tenantId };
+};
+
+const taskRow = (n: number, epicNumber: number, project: number, parent: number | null): typeof tasks.$inferInsert => ({
+  id: taskId(n), tenantId, workspaceId, projectId: projectId(project), statusId: statusId(project), statusCategory: 'started',
+  ref: `${key(project)}-${n + 1}`, title: `Task ${n}`, rank: rank(n), createdAt, updatedAt: createdAt, createdBy: 'owner',
+  createdByActorId: actorId, updatedByActorId: actorId, epicId: epicId(epicNumber), epicLinkSeq: BigInt(n + 1), parentId: parent === null ? null : taskId(parent),
+});
 
 beforeAll(async () => {
   await admin.connect();
   await admin.query('DROP DATABASE IF EXISTS taskoid_portfolio_itest WITH (FORCE)');
   await admin.query('CREATE DATABASE taskoid_portfolio_itest');
   await migrate(db, { migrationsFolder: 'server/drizzle' });
+  const env = parseEnv({ DATABASE_URL: url.toString(), DB_DRIVER: 'node-postgres', APP_BASE_URL: baseUrl, APP_BASE_DOMAIN: 'localhost', BETTER_AUTH_SECRET: 'portfolio-integration-secret-at-least-32-characters', AUTH_RATE_LIMIT: 'off' });
+  if (!env.success) throw new Error(env.error.message);
+  const deps = createDeps({ ...env.data, APP_BASE_URL: baseUrl }, { db, email: { sendMail: async () => {} } });
+  const repository = createPortfolioRepository(db);
+  const timedRead: PortfolioRepository['read'] = async (...args) => {
+    const start = performance.now();
+    const result = await repository.read(...args);
+    repositoryElapsed = performance.now() - start;
+    return result;
+  };
+  app = buildApp({ ...deps, clock: { nowIso: () => '2026-12-03T11:00:00Z' }, portfolio: { read: timedRead } });
   const projectRows = sequence(30);
   const epicRows = sequence(600);
-  const logRows = sequence(2000);
   await db.insert(tenants).values([
     { id: tenantId, slug: tenantId, publicId: workspaceId, name: 'Portfolio', createdAt: createdAt.toISOString(), timezone: 'Europe/Warsaw' },
     { id: 'foreign-tenant', slug: 'foreign-tenant', name: 'Foreign', createdAt: createdAt.toISOString() },
@@ -68,57 +124,93 @@ beforeAll(async () => {
     id: epicId(n), tenantId, workspaceId, refNumber: n + 1, name: `Epic ${n + 1}`, color: 'gray', rank: rank(n),
     state: 'active', startOn: '2026-11-25', targetOn: '2026-12-15', createdAt, updatedAt: createdAt, createdByActorId: actorId, updatedByActorId: actorId,
   })));
-  const taskRows = epicRows.map((n): typeof tasks.$inferInsert => {
-    const p = Math.floor(n / 20);
-    return {
-      id: taskId(n), tenantId, workspaceId, projectId: projectId(p), statusId: statusId(p), statusCategory: 'started',
-      ref: `${key(p)}-${n + 1}`, title: `Task ${n}`, rank: rank(n), createdAt, updatedAt: createdAt, createdBy: 'owner',
-      createdByActorId: actorId, updatedByActorId: actorId, epicId: epicId(n), epicLinkSeq: BigInt(n + 1),
-    };
-  });
-  const firstRoot = taskRows[0];
-  if (!firstRoot) throw new Error('Missing fixture root task');
-  await db.insert(tasks).values(taskRows);
-  await db.insert(tasks).values({ ...firstRoot, id: taskId(600), parentId: taskId(0), ref: `${key(0)}-601`, title: 'Linked subtask', rank: rank(600) });
-  await db.insert(taskRelations).values({
-    id: uuid(7000), tenantId, workspaceId, kind: 'blocks', fromTaskId: taskId(20), toTaskId: taskId(0), createdByActorId: actorId, createdAt,
-  });
-  for (const offset of [0, 1000]) {
-    const batch = logRows.slice(offset, offset + 1000);
+  for (const project of projectRows) {
+    const roots = sequence(20).flatMap((i) => {
+      const epicNumber = project * 20 + i;
+      return sequence(4).map((r) => taskRow(epicNumber * 8 + r, epicNumber, project, null));
+    });
+    await db.insert(tasks).values(roots);
+    await db.insert(tasks).values(sequence(20).flatMap((i) => {
+      const epicNumber = project * 20 + i;
+      return sequence(4).map((r) => taskRow(epicNumber * 8 + 4 + r, epicNumber, project, epicNumber * 8 + r));
+    }));
+  }
+  await db.insert(taskRelations).values([
+    { id: uuid(30_000), tenantId, workspaceId, kind: 'blocks', fromTaskId: taskId(20 * 8), toTaskId: taskId(0), createdByActorId: actorId, createdAt },
+    ...sequence(400).map((n): typeof taskRelations.$inferInsert => ({
+      id: uuid(30_001 + n), tenantId, workspaceId, kind: 'blocks', fromTaskId: taskId((n + 1) * 8 + 2), toTaskId: taskId((n + 1) * 8 + 3), createdByActorId: actorId, createdAt,
+    })),
+  ]);
+  for (const offset of sequence(8).map((n) => n * 1000)) {
+    const batch = sequence(1000).map((i) => offset + i);
     await db.insert(workLogs).values(batch.map((n): typeof workLogs.$inferInsert => ({
       id: workLogId(n), tenantId, projectId: projectId(Math.floor((n % 600) / 20)), agentKind: 't3-code',
-      state: n === 0 ? 'active' : 'ended', startedAt: n === 0 ? regionBoundary : createdAt, lastActivityAt: n === 0 ? regionBoundary : createdAt,
+      state: n === 0 ? 'active' : 'ended', startedAt: n < 2000 ? createdAt : historicalAt,
+      lastActivityAt: n === 0 ? regionBoundary : n < 2000 ? createdAt : historicalAt,
       host: 'dev-host', nativeSessionId: `native-${n}`, t3ThreadId: `thread-${n}`, t3EnvironmentId: 'environment',
     })));
-    await db.insert(workLogTasks).values(batch.map((n) => ({ tenantId, workLogId: workLogId(n), taskId: taskId(n % 600) })));
+    await db.insert(workLogTasks).values(batch.map((n) => ({ tenantId, workLogId: workLogId(n), taskId: taskId((n % 600) * 8) })));
   }
-  await db.insert(workLogTasks).values({ tenantId, workLogId: workLogId(0), taskId: taskId(600) });
+  await db.insert(workLogs).values({
+    id: workLogId(8000), tenantId, projectId: projectId(2), agentKind: 't3-code', state: 'ended', startedAt: futureAt, lastActivityAt: futureAt,
+    host: 'dev-host', nativeSessionId: 'future-session',
+  });
+  await db.insert(workLogTasks).values([
+    { tenantId, workLogId: workLogId(0), taskId: taskId(4) },
+    { tenantId, workLogId: workLogId(8000), taskId: taskId(40 * 8) },
+  ]);
+  ownerHeaders = await openSession(ownerEmail);
+  listedHeaders = await openSession(listedEmail);
 }, 30_000);
 
 afterAll(async () => { await pool.end(); await admin.query('DROP DATABASE IF EXISTS taskoid_portfolio_itest'); await admin.end(); });
 
-it('serves 30 projects, 20 epics per project and all 2,000 WorkLog ticks within one second', async () => {
-  const start = performance.now();
-  const response = await read();
-  expect(response.status).toBe(200);
-  const json: unknown = await response.json();
-  const elapsed = performance.now() - start;
-  const { data } = envelope.parse(json);
-  expect(data.projects).toHaveLength(31);
-  expect(data.projects.find((p) => p.key === 'INB')?.epics).toEqual([]);
-  expect(data.projects.filter((p) => p.key !== 'INB').every((p) => p.epics.length === 20)).toBe(true);
-  expect(data.projects.flatMap((p) => p.epics.flatMap((e) => e.ticks))).toHaveLength(2000);
-  expect(data.projects.find((p) => p.key === key(0))?.epics.find((e) => e.ref === 'E-1')?.blocked).toBe(true);
-  expect(elapsed, `Portfolio read took ${elapsed.toFixed(1)} ms`).toBeLessThan(1000);
+it('serves the owner and a listed-project principal with real sessions within one second each', async () => {
+  expect((await app.request(path(), { headers: { 'x-tenant': tenantId } })).status).toBe(401);
+  const owner = await read();
+  expect(owner.elapsed, `Owner HTTP read: ${owner.elapsed.toFixed(1)} ms (repository: ${repositoryElapsed.toFixed(1)} ms)`).toBeLessThan(1000);
+  expect(owner.data.projects).toHaveLength(31);
+  expect(owner.data.projects.find((p) => p.key === 'INB')?.epics).toEqual([]);
+  expect(owner.data.projects.filter((p) => p.key !== 'INB').every((p) => p.epics.length === 20)).toBe(true);
+  expect(owner.data.projects.flatMap((p) => p.epics.flatMap((e) => e.ticks))).toHaveLength(2000);
+  const listed = await read(listedHeaders);
+  expect(listed.elapsed, `Listed-project HTTP read: ${listed.elapsed.toFixed(1)} ms (repository: ${repositoryElapsed.toFixed(1)} ms)`).toBeLessThan(1000);
+  expect(listed.data.projects.map((p) => p.id).sort()).toEqual(listedProjects.map((id) => encodePublicId('prj', id)).sort());
+  expect(listed.data.projects.every((p) => p.epics.length === 20)).toBe(true);
+  expect(listed.data.unassignedEpics).toEqual([]);
 });
 
-it('filters dates in the workspace timezone and suppresses rows and blockers from inaccessible projects', async () => {
-  const response = await read({ projectAccess: { mode: 'listed', projectIds: [projectId(0)] } }, '2026-12-02', '2026-12-02');
-  const { data } = envelope.parse(await response.json());
-  expect(data.projects.map((p) => p.id)).toEqual([encodePublicId('prj', projectId(0))]);
-  expect(data.unassignedEpics).toEqual([]);
-  expect(data.projects[0]?.epics[0]?.blocked).toBe(false);
-  expect(data.projects[0]?.epics.flatMap((e) => e.ticks)).toMatchObject([
+it('includes a WorkLog begun before the window when its last activity overlaps in the workspace timezone', async () => {
+  const { data } = await read(listedHeaders, path('2026-12-02', '2026-12-02'));
+  const epic = data.projects.find((p) => p.key === key(0))?.epics.find((e) => e.ref === 'E-1');
+  expect(epic?.blocked).toBe(false);
+  expect(data.projects.flatMap((p) => p.epics.flatMap((e) => e.ticks))).toMatchObject([
     { workLogId: encodePublicId('wl', workLogId(0)), state: 'active', t3ThreadId: 'thread-0', t3EnvironmentId: 'environment' },
   ]);
+});
+
+it('includes out-of-window WorkLogs in activity without returning them as ticks', async () => {
+  const { data } = await read();
+  expect(data.projects[0]?.key).toBe(key(2));
+  expect(new Date(data.projects[0]?.lastActivityAt ?? '').toISOString()).toBe(futureAt.toISOString());
+  expect(data.projects[0]?.epics.flatMap((e) => e.ticks).some((t) => t.workLogId === encodePublicId('wl', workLogId(8000)))).toBe(false);
+});
+
+it('keeps progress and blockers consistent with epic detail after archiving a linked project', async () => {
+  await db.update(projects).set({ estimateScheme: 'points', sensitivity: 'sensitive' }).where(eq(projects.id, projectId(1)));
+  await db.insert(tasks).values({ ...taskRow(5000, 0, 1, null), estimate: 8 });
+  const compare = async () => {
+    const epicResponse = await app.request(API_ROUTES.epicGet.path.replace(':id', 'E-1'), { headers: ownerHeaders });
+    expect(epicResponse.status).toBe(200);
+    const detail = epicEnvelope.parse(await epicResponse.json()).data;
+    const { data } = await read();
+    const bar = data.projects.find((p) => p.key === key(0))?.epics.find((e) => e.ref === 'E-1');
+    expect(detail.progress).toMatchObject({ total: 5, points: { total: 8 } });
+    expect(bar?.progress).toEqual(detail.progress);
+    expect(bar?.blocked).toBe(true);
+    return data.projects.map((p) => p.key);
+  };
+  expect(await compare()).toContain(key(1));
+  await db.update(projects).set({ archivedAt: regionBoundary }).where(eq(projects.id, projectId(1)));
+  expect(await compare()).not.toContain(key(1));
 });

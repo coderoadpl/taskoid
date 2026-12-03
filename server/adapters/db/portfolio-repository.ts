@@ -12,9 +12,9 @@ const rowSchema = z.object({
   projects: z.array(projectSchema.pick({ id: true, key: true, name: true, color: true, estimateScheme: true })
     .extend({ createdAt: instant, updatedAt: instant })),
   epics: z.array(epicSchema.pick({ id: true, ref: true, name: true, color: true, rank: true, state: true, startOn: true, targetOn: true })
-    .extend({ createdAt: date, startedAt: date.nullable(), completedAt: date.nullable(), cancelledAt: date.nullable() })),
+    .extend({ createdAt: date, updatedAt: instant, startedAt: date.nullable(), completedAt: date.nullable(), cancelledAt: date.nullable() })),
   tasks: z.array(association.extend({
-    root: z.boolean(), statusCategory: statusCategorySchema, estimate: z.number().nullable(), createdOn: date,
+    root: z.boolean(), statusCategory: statusCategorySchema, estimate: z.number().nullable(), pointsScheme: z.boolean(), createdOn: date,
     updatedAt: instant, linkSeq: z.string().regex(/^[0-9]+$/).nullable(), blocked: z.boolean(),
   })),
   activity: z.array(association.extend({ firstOn: date, lastActivityAt: instant })),
@@ -33,46 +33,60 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
     const result = await db.execute(sql`
       WITH workspace AS (
         SELECT timezone, (${options.at}::timestamptz AT TIME ZONE timezone)::date AS today FROM tenants WHERE id = ${tenantId}
+      ), readable_projects AS (
+        SELECT id, key, name, color, created_at, updated_at, archived_at, sensitivity, estimate_scheme
+        FROM projects WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${projectScope}
+      ), log_projects AS (
+        SELECT id FROM readable_projects WHERE ${options.includeSensitive} OR sensitivity <> 'sensitive'
       ), active_projects AS (
         SELECT id, key, name, color, created_at AS "createdAt", updated_at AS "updatedAt", estimate_scheme AS "estimateScheme"
-        FROM projects WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND archived_at IS NULL AND ${projectScope}
-          AND (${options.includeSensitive} OR sensitivity <> 'sensitive')
-      ), live_tasks AS (
-        SELECT t.id, t.epic_id, t.project_id, t.parent_id, t.status_category, t.estimate, t.created_at, t.updated_at, t.epic_link_seq, t.blocked
-        FROM tasks t JOIN active_projects p ON p.id = t.project_id
+        FROM readable_projects WHERE archived_at IS NULL AND id IN (SELECT id FROM log_projects)
+      ), readable_tasks AS (
+        SELECT t.id, t.epic_id, t.project_id, t.parent_id, t.status_category, t.estimate, t.created_at, t.updated_at, t.epic_link_seq, t.blocked,
+          p.estimate_scheme = 'points' AS points_scheme
+        FROM tasks t JOIN readable_projects p ON p.id = t.project_id
         WHERE ${options.withTasks} AND t.tenant_id = ${tenantId} AND t.deleted_at IS NULL
+      ), blocked_tasks AS (
+        SELECT DISTINCT r.to_task_id FROM task_relations r JOIN readable_tasks b ON b.id = r.from_task_id
+        WHERE r.tenant_id = ${tenantId} AND r.kind = 'blocks' AND b.status_category NOT IN ('completed','cancelled')
       ), task_rows AS (
         SELECT t.project_id AS "projectId", t.epic_id AS "epicId", t.parent_id IS NULL AS root,
-          t.status_category AS "statusCategory", t.estimate, t.updated_at AS "updatedAt", t.epic_link_seq::text AS "linkSeq",
+          t.status_category AS "statusCategory", t.estimate, t.updated_at AS "updatedAt", t.epic_link_seq::text AS "linkSeq", t.points_scheme AS "pointsScheme",
           (t.created_at AT TIME ZONE w.timezone)::date AS "createdOn",
-          (t.status_category NOT IN ('completed','cancelled') AND (t.blocked OR EXISTS (
-            SELECT 1 FROM task_relations r JOIN live_tasks b ON b.id = r.from_task_id
-            WHERE r.tenant_id = ${tenantId} AND r.to_task_id = t.id AND r.kind = 'blocks' AND b.status_category NOT IN ('completed','cancelled')
-          ))) AS blocked
-        FROM live_tasks t CROSS JOIN workspace w
+          (t.status_category NOT IN ('completed','cancelled') AND (t.blocked OR t.id IN (SELECT to_task_id FROM blocked_tasks))) AS blocked
+        FROM readable_tasks t CROSS JOIN workspace w
       ), epic_rows AS (
         SELECT e.id, 'E-' || e.ref_number AS ref, e.name, e.color, e.rank, e.state, e.start_on AS "startOn", e.target_on AS "targetOn",
-          (e.created_at AT TIME ZONE w.timezone)::date AS "createdAt", (e.started_at AT TIME ZONE w.timezone)::date AS "startedAt",
+          (e.created_at AT TIME ZONE w.timezone)::date AS "createdAt", e.updated_at AS "updatedAt", (e.started_at AT TIME ZONE w.timezone)::date AS "startedAt",
           (e.completed_at AT TIME ZONE w.timezone)::date AS "completedAt", (e.cancelled_at AT TIME ZONE w.timezone)::date AS "cancelledAt"
         FROM epics e CROSS JOIN workspace w WHERE ${options.withEpics} AND e.tenant_id = ${tenantId} AND e.deleted_at IS NULL
-          AND (${options.projectIds === null && options.includeSensitive} OR EXISTS (SELECT 1 FROM live_tasks t WHERE t.epic_id = e.id))
+          AND (${options.projectIds === null && options.includeSensitive} OR EXISTS (SELECT 1 FROM readable_tasks t WHERE t.epic_id = e.id))
       ), visible_log_links AS (
         SELECT DISTINCT t.project_id, t.epic_id, lt.work_log_id
-        FROM worklog_tasks lt JOIN live_tasks t ON t.id = lt.task_id
+        FROM worklog_tasks lt JOIN readable_tasks t ON t.id = lt.task_id JOIN log_projects p ON p.id = t.project_id
         WHERE ${options.withTicks} AND lt.tenant_id = ${tenantId}
-      ), linked_logs AS (
-        SELECT a.project_id AS "projectId", a.epic_id AS "epicId", l.id, l.started_at AS at,
-          (l.started_at AT TIME ZONE w.timezone)::date AS day, l.last_activity_at AS "lastActivityAt", l.agent_kind AS "agentKind", l.state, l.host,
-          l.native_session_id AS "nativeSessionId", l.native_thread_id AS "nativeThreadId", l.t3_environment_id AS "t3EnvironmentId", l.t3_thread_id AS "t3ThreadId"
+      ), log_activity AS (
+        SELECT a.project_id AS "projectId", a.epic_id AS "epicId",
+          (min(l.started_at) AT TIME ZONE w.timezone)::date AS "firstOn", max(l.last_activity_at) AS "lastActivityAt"
         FROM visible_log_links a JOIN work_logs l ON l.id = a.work_log_id CROSS JOIN workspace w
         WHERE l.tenant_id = ${tenantId}
-          AND (l.project_id IS NULL OR EXISTS (SELECT 1 FROM active_projects p WHERE p.id = l.project_id))
-      ), log_activity AS (
-        SELECT "projectId", "epicId", min(day) AS "firstOn", max("lastActivityAt") AS "lastActivityAt"
-        FROM linked_logs GROUP BY "projectId", "epicId"
+          AND (l.project_id IS NULL OR l.project_id IN (SELECT id FROM log_projects))
+        GROUP BY a.project_id, a.epic_id, w.timezone
+      ), window_logs AS MATERIALIZED (
+        SELECT l.id, l.started_at AS at, l.agent_kind AS "agentKind", l.state, l.host,
+          l.native_session_id AS "nativeSessionId", l.native_thread_id AS "nativeThreadId", l.t3_environment_id AS "t3EnvironmentId", l.t3_thread_id AS "t3ThreadId"
+        FROM workspace w JOIN work_logs l ON l.tenant_id = ${tenantId}
+          AND l.started_at < ((${query.to}::date + 1)::timestamp AT TIME ZONE w.timezone)
+          AND l.last_activity_at >= (${query.from}::date::timestamp AT TIME ZONE w.timezone)
+        WHERE ${options.withTicks} AND (l.project_id IS NULL OR l.project_id IN (SELECT id FROM log_projects))
       ), tick_rows AS (
-        SELECT "projectId", "epicId", id, at, "agentKind", state, host, "nativeSessionId", "nativeThreadId", "t3EnvironmentId", "t3ThreadId"
-        FROM linked_logs WHERE day BETWEEN ${query.from}::date AND ${query.to}::date
+        SELECT a.project_id AS "projectId", a.epic_id AS "epicId", l.*
+        FROM window_logs l CROSS JOIN LATERAL (
+          SELECT DISTINCT t.project_id, t.epic_id
+          FROM worklog_tasks lt JOIN tasks t ON t.id = lt.task_id AND t.tenant_id = lt.tenant_id
+          WHERE ${options.withTasks} AND lt.tenant_id = ${tenantId} AND lt.work_log_id = l.id AND t.deleted_at IS NULL
+            AND t.project_id IN (SELECT id FROM log_projects)
+        ) a
       )
       SELECT timezone, today::text,
         COALESCE((SELECT json_agg(p) FROM active_projects p), '[]'::json) AS projects,

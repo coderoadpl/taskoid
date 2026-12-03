@@ -5,6 +5,7 @@ Repo bootstrapped 2026-11-10 from the PRD topic (claude-tmp/taskoid-prd). Servic
 ## M2.5 — backend pod aplikację natywną
 
 - 2026-12-03, US-094, [`feat/m25-portfolio-api` / PR #41](https://github.com/coderoadpl/taskoid/pull/41): odczyt portfela, kontrakt i OpenAPI. Po optymalizacji odczytu zielone lokalnie: `check` (3 156 testów), integracja PostgreSQL (295) i `smoke`; fixture 30 projektów po 20 epik i 2 000 znaczników mieści się w 1 s. Na Macu do próby odtworzenia potrzebny jest klient PostgreSQL 16. US-029 i US-083 nie są częścią tego PR-a.
+- 2026-12-03, runda poprawek US-094: stała kwalifikacja wiersza „Unplanned”, poprawne końce i zakresy dat, znaczniki z przecinających okno WorkLogów, widoczność zadań zgodna z detalem epiki oraz odrębne zapytania o znaczniki i historię. Lokalnie `check` (3 163), integracja PostgreSQL (297) i `smoke` zielone. Diagnostyka na 4 800 zadaniach i 8 001 WorkLogach: 755 ms właściciel, 391 ms sesja o ograniczonym zakresie projektów. Obie sesje uwierzytelnia Better Auth; przydział ograniczonych uprawnień jest atrapą, ponieważ docelowe tokeny są poza zakresem US-094.
 - Decyzje podjęte za Ciebie: epiki bez projektu domowego mają osobne `unassignedEpics`, bez przypisywania do losowego projektu (`cofnij osobną grupę epik bez projektu`); prognoza bez historii kończy się dziś lub w dniu rozpoczęcia, jeśli jest późniejszy (`cofnij domyślną prognozę bez historii`).
 
 ## Phases (PRD §20.2)

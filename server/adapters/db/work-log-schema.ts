@@ -17,6 +17,8 @@ export const workLogs = pgTable('work_logs', {
   unique('work_logs_tenant_id_id_key').on(t.tenantId, t.id),
   foreignKey({ name: 'work_logs_project_fk', columns: [t.tenantId, t.projectId], foreignColumns: [projects.tenantId, projects.id] }).onDelete('cascade'),
   index('work_logs_tenant_started_at_idx').on(t.tenantId, t.startedAt),
+  index('work_logs_tenant_last_activity_at_idx').on(t.tenantId, t.lastActivityAt),
+  index('work_logs_tenant_project_idx').on(t.tenantId, t.projectId),
   check('work_logs_kind_check', sql`${t.agentKind} IN ('claude-code', 'codex', 't3-code', 'antigravity', 'other')`),
   check('work_logs_state_check', sql`${t.state} IN ('active', 'idle', 'waiting', 'interrupted', 'failed', 'ended')`),
   check('work_logs_identity_check', sql`length(${t.host}) BETWEEN 1 AND 512 AND length(${t.nativeSessionId}) BETWEEN 1 AND 512 AND (${t.nativeThreadId} IS NULL OR length(${t.nativeThreadId}) BETWEEN 1 AND 512) AND (${t.t3EnvironmentId} IS NULL OR length(${t.t3EnvironmentId}) BETWEEN 1 AND 512) AND (${t.t3ThreadId} IS NULL OR length(${t.t3ThreadId}) BETWEEN 1 AND 512)`),

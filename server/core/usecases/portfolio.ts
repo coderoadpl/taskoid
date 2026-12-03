@@ -7,23 +7,32 @@ import type { Clock } from '../ports.js';
 
 const DAY_MS = 86_400_000;
 type Epic = PortfolioSnapshot['epics'][number];
-type Project = PortfolioSnapshot['projects'][number];
 type EpicBar = Portfolio['unassignedEpics'][number];
+type Span = EpicBar['span'];
 type Tick = EpicBar['ticks'][number];
 
 const earlier = (a: string | undefined, b: string): string => a === undefined || a > b ? b : a;
 const later = (a: string, b: string): string => Date.parse(a) < Date.parse(b) ? b : a;
 const isoDay = (at: number) => new Date(at).toISOString().slice(0, 10);
 
-const groupOf = (task: PortfolioTask, byId: ReadonlyMap<string, Project>) => ({
-  root: task.root, statusCategory: task.statusCategory, pointsScheme: byId.get(task.projectId)?.estimateScheme === 'points',
+const groupOf = (task: PortfolioTask) => ({
+  root: task.root, statusCategory: task.statusCategory, pointsScheme: task.pointsScheme,
   count: 1, estimate: task.estimate ?? 0, unestimated: task.estimate === null ? 1 : 0,
 });
 
 const startOf = (epic: Epic, firstActivity: string | undefined) => epic.startOn !== null
   ? { start: epic.startOn, startSource: 'startOn' as const }
   : epic.startedAt !== null ? { start: epic.startedAt, startSource: 'startedAt' as const }
-    : { start: firstActivity ?? epic.createdAt, startSource: 'firstActivity' as const };
+    : { start: firstActivity !== undefined && firstActivity > epic.createdAt ? firstActivity : epic.createdAt, startSource: 'firstActivity' as const };
+
+const endOf = (epic: Epic, projected: string, start: string): Pick<Span, 'end' | 'endSource'> | null => {
+  if (epic.targetOn !== null) return { end: epic.targetOn, endSource: 'targetOn' };
+  if (epic.completedAt !== null) return { end: epic.completedAt, endSource: 'completedAt' };
+  if (epic.cancelledAt !== null) return { end: epic.cancelledAt, endSource: 'cancelledAt' };
+  return isClosedEpicState(epic.state) ? null : { end: projected < start ? start : projected, endSource: 'projected' };
+};
+
+const overlaps = (span: Span, query: PortfolioQuery) => span.start <= query.to && span.end >= query.from;
 
 const median = (days: number[]): number => {
   const sorted = days.toSorted((a, b) => a - b);
@@ -55,7 +64,7 @@ const indexTasks = (data: PortfolioSnapshot) => {
   const firstEpicActivity = new Map<string, string>();
   const projectActivity = new Map(data.projects.map((p) => [p.id, p.updatedAt]));
   for (const row of data.tasks) {
-    if (row.root) append(projectTasks, row.projectId, row);
+    if (row.root && row.epicId === null) append(projectTasks, row.projectId, row);
     projectActivity.set(row.projectId, later(projectActivity.get(row.projectId) ?? row.updatedAt, row.updatedAt));
     if (row.epicId === null) continue;
     firstEpicActivity.set(row.epicId, earlier(firstEpicActivity.get(row.epicId), row.createdOn));
@@ -78,8 +87,8 @@ const indexTicks = (rows: PortfolioSnapshot['ticks']) => {
   };
   for (const { id, epicId, projectId, ...row } of rows) {
     const tick = { ...row, workLogId: encodePublicId('wl', id) ?? '' };
-    add(byProject, projectId, id, tick);
-    if (epicId !== null) add(byEpic, epicId, id, tick);
+    if (epicId === null) add(byProject, projectId, id, tick);
+    else add(byEpic, epicId, id, tick);
   }
   return { byEpic, byProject };
 };
@@ -87,14 +96,17 @@ const indexTicks = (rows: PortfolioSnapshot['ticks']) => {
 const projectTimeline = (data: PortfolioSnapshot, query: PortfolioQuery): Portfolio => {
   const index = indexTasks(data);
   const ticks = indexTicks(data.ticks);
-  const projectById = new Map(data.projects.map((project) => [project.id, project]));
+  const activeIds = new Set(data.projects.map((project) => project.id));
   const home = new Map<string, string>();
+  const hasHomeEpic = new Set<string>();
   const history = new Map<string, number[]>();
   const cutoff = isoDay(Date.parse(data.today) - 90 * DAY_MS);
   for (const epic of data.epics) {
-    const projectId = homeOf(index.epicTasks.get(epic.id)?.filter((task) => task.root) ?? []);
+    const projectId = homeOf(index.epicTasks.get(epic.id)?.filter((task) => task.root && activeIds.has(task.projectId)) ?? []);
     if (projectId === undefined) continue;
     home.set(epic.id, projectId);
+    hasHomeEpic.add(projectId);
+    index.projectActivity.set(projectId, later(index.projectActivity.get(projectId) ?? epic.updatedAt, epic.updatedAt));
     const closedOn = epic.completedAt ?? epic.cancelledAt;
     if (closedOn !== null) {
       const { start } = startOf(epic, index.firstEpicActivity.get(epic.id));
@@ -109,16 +121,18 @@ const projectTimeline = (data: PortfolioSnapshot, query: PortfolioQuery): Portfo
     const projectId = home.get(epic.id);
     const start = startOf(epic, index.firstEpicActivity.get(epic.id));
     const projected = (projectId === undefined ? undefined : projection.get(projectId)) ?? data.today;
-    const end = epic.targetOn ?? epic.completedAt ?? (projected < start.start ? start.start : projected);
-    const endSource = epic.targetOn !== null ? 'targetOn' : epic.completedAt !== null ? 'completedAt' : 'projected';
-    if ((start.start > query.to && end > query.to) || (start.start < query.from && end < query.from)) continue;
+    const end = endOf(epic, projected, start.start);
+    if (end === null) continue;
+    const span = { ...start, ...end, start: start.start > end.end ? end.end : start.start };
+    const epicTicks = [...(ticks.byEpic.get(epic.id)?.values() ?? [])];
+    if (!overlaps(span, query) && epicTicks.length === 0) continue;
     const tasks = index.epicTasks.get(epic.id) ?? [];
-    const progress = epicProgress(tasks.map((task) => groupOf(task, projectById)));
+    const progress = epicProgress(tasks.map(groupOf));
     const touched = [...new Set(tasks.map((task) => task.projectId))].filter((id) => id !== projectId).sort();
     const bar: EpicBar = {
       id: encodePublicId('epc', epic.id) ?? '', ref: epic.ref, name: epic.name, color: epic.color, state: epic.state,
-      span: { ...start, end, endSource }, blocked: tasks.some((task) => task.root && task.blocked), percent: progress.percent, progress,
-      otherProjectIds: touched.map((id) => encodePublicId('prj', id) ?? ''), ticks: [...(ticks.byEpic.get(epic.id)?.values() ?? [])],
+      span, blocked: tasks.some((task) => task.root && task.blocked), percent: progress.percent, progress,
+      otherProjectIds: touched.map((id) => encodePublicId('prj', id) ?? ''), ticks: epicTicks,
     };
     if (projectId === undefined) unassignedEpics.push(bar);
     else append(assigned, projectId, bar);
@@ -127,9 +141,10 @@ const projectTimeline = (data: PortfolioSnapshot, query: PortfolioQuery): Portfo
     const roots = index.projectTasks.get(project.id) ?? [];
     const epics = assigned.get(project.id) ?? [];
     const first = roots.reduce<string | undefined>((at, row) => earlier(at, row.createdOn), undefined) ?? data.today;
-    const progress = epicProgress(roots.map((task) => groupOf(task, projectById)));
-    const unplanned = epics.length > 0 ? null : {
-      span: { start: first, end: first > data.today ? first : data.today, startSource: 'firstActivity' as const, endSource: 'projected' as const },
+    const progress = epicProgress(roots.map(groupOf));
+    const span: Span = { start: first, end: first > data.today ? first : data.today, startSource: 'firstActivity', endSource: 'projected' };
+    const unplanned = hasHomeEpic.has(project.id) || !overlaps(span, query) ? null : {
+      span,
       blocked: roots.some((task) => task.blocked), percent: progress.percent, progress, ticks: [...(ticks.byProject.get(project.id)?.values() ?? [])],
     };
     return {
@@ -152,7 +167,7 @@ export const readPortfolio = async (ctx: Ctx, query: PortfolioQuery, deps: { por
     at: deps.clock.nowIso(), withTicks: grants?.includes('worklogs:read') !== false,
     includeSensitive: grants?.includes('sensitive:read') !== false,
     withTasks: authorize(ctx, 'task:read') === null && grants?.includes('tasks:read') !== false,
-    withEpics: authorize(ctx, 'epic:read') === null,
+    withEpics: authorize(ctx, 'epic:read') === null && grants?.includes('epics:read') !== false,
   });
   return ok(projectTimeline(data, query));
 };
