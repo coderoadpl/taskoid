@@ -72,13 +72,44 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
         WHERE l.tenant_id = ${tenantId}
           AND (l.project_id IS NULL OR l.project_id IN (SELECT id FROM log_projects))
         GROUP BY a.project_id, a.epic_id, w.timezone
+      ), window_dates AS (
+        SELECT timezone, ${query.from}::date AS first_day, ${query.to}::date + 1 AS after_last_day
+        FROM workspace WHERE ${options.withTicks}
+      ), window_bounds AS (
+        SELECT *, (first_day - 1)::timestamp AS padded_from, (first_day + 1)::timestamp AS interior_from,
+          (after_last_day - 1)::timestamp AS interior_until, (after_last_day + 1)::timestamp AS padded_until
+        FROM window_dates
+      ), window_changes AS (
+        -- PostgreSQL's IANA offsets and transitions use whole seconds, and all offsets are shorter than a day.
+        SELECT utc_second AT TIME ZONE 'UTC' AS at, current_day >= first_day AND current_day < after_last_day AS inside
+        FROM window_bounds
+        CROSS JOIN LATERAL (
+          SELECT generate_series(padded_from, interior_from, interval '1 second') AS utc_second
+          UNION ALL
+          SELECT generate_series(greatest(interior_from + interval '1 second', interior_until), padded_until, interval '1 second')
+        ) AS edges
+        CROSS JOIN LATERAL (
+          SELECT (utc_second AT TIME ZONE 'UTC' AT TIME ZONE timezone)::date AS current_day,
+            ((utc_second - interval '1 second') AT TIME ZONE 'UTC' AT TIME ZONE timezone)::date AS previous_day
+        ) AS local_days
+        WHERE (current_day >= first_day AND current_day < after_last_day)
+           <> (previous_day >= first_day AND previous_day < after_last_day)
+      ), window_ranges AS MATERIALIZED (
+        SELECT at AS starts_at, ends_at FROM (
+          SELECT at, inside, lead(at) OVER (ORDER BY at) AS ends_at FROM window_changes
+        ) AS segments WHERE inside
       ), window_logs AS MATERIALIZED (
         SELECT l.id, l.started_at AS at, l.agent_kind AS "agentKind", l.state, l.host,
           l.native_session_id AS "nativeSessionId", l.native_thread_id AS "nativeThreadId", l.t3_environment_id AS "t3EnvironmentId", l.t3_thread_id AS "t3ThreadId"
-        FROM workspace w JOIN work_logs l ON l.tenant_id = ${tenantId}
-          AND l.started_at < ((${query.to}::date + 1)::timestamp AT TIME ZONE w.timezone)
-          AND l.last_activity_at >= (${query.from}::date::timestamp AT TIME ZONE w.timezone)
-        WHERE ${options.withTicks} AND (l.project_id IS NULL OR l.project_id IN (SELECT id FROM log_projects))
+        FROM window_bounds b JOIN work_logs l ON l.tenant_id = ${tenantId}
+          AND l.started_at < ((${query.to}::date + 2)::timestamp AT TIME ZONE 'UTC')
+          AND l.last_activity_at >= ((${query.from}::date - 1)::timestamp AT TIME ZONE 'UTC')
+        WHERE (l.project_id IS NULL OR l.project_id IN (SELECT id FROM log_projects))
+          AND CASE WHEN b.interior_from < b.interior_until
+            AND l.started_at < (b.interior_until AT TIME ZONE 'UTC')
+            AND l.last_activity_at >= (b.interior_from AT TIME ZONE 'UTC') THEN true
+            ELSE EXISTS (SELECT 1 FROM window_ranges r WHERE l.started_at < r.ends_at AND l.last_activity_at >= r.starts_at)
+          END
       ), tick_rows AS (
         SELECT a.project_id AS "projectId", a.epic_id AS "epicId", l.*
         FROM window_logs l CROSS JOIN LATERAL (

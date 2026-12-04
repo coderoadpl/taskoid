@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
@@ -196,21 +196,93 @@ it('includes out-of-window WorkLogs in activity without returning them as ticks'
   expect(data.projects[0]?.epics.flatMap((e) => e.ticks).some((t) => t.workLogId === encodePublicId('wl', workLogId(8000)))).toBe(false);
 });
 
-it('keeps progress and blockers consistent with epic detail after archiving a linked project', async () => {
-  await db.update(projects).set({ estimateScheme: 'points', sensitivity: 'sensitive' }).where(eq(projects.id, projectId(1)));
-  await db.insert(tasks).values({ ...taskRow(5000, 0, 1, null), estimate: 8 });
-  const compare = async () => {
-    const epicResponse = await app.request(API_ROUTES.epicGet.path.replace(':id', 'E-1'), { headers: ownerHeaders });
+const withBoundaryLogs = async (intervals: (string | [string, string])[], timezone: string, verify: (ids: (string | null)[]) => Promise<void>) => {
+  const rows = intervals.map((interval, i): typeof workLogs.$inferInsert => {
+    const [start, end] = typeof interval === 'string' ? [interval, interval] : interval;
+    return {
+      id: workLogId(8001 + i), tenantId, projectId: projectId(0), agentKind: 't3-code', state: 'ended', host: 'dev-host',
+      nativeSessionId: `boundary-${i}`, startedAt: new Date(start), lastActivityAt: new Date(end),
+    };
+  });
+  try {
+    await db.update(tenants).set({ timezone }).where(eq(tenants.id, tenantId));
+    await db.insert(workLogs).values(rows);
+    await db.insert(workLogTasks).values(rows.map(({ id }) => ({ tenantId, workLogId: id, taskId: taskId(0) })));
+    await verify(rows.map(({ id }) => encodePublicId('wl', id)));
+  } finally {
+    await db.delete(workLogs).where(inArray(workLogs.id, rows.map(({ id }) => id)));
+    await db.update(tenants).set({ timezone: 'Europe/Warsaw' }).where(eq(tenants.id, tenantId));
+  }
+};
+
+const tickIdsInWindow = async (from: string, to = from) => {
+  const { data } = await read(listedHeaders, path(from, to));
+  return data.projects.flatMap((p) => p.epics.flatMap((e) => e.ticks.map((t) => t.workLogId)));
+};
+
+it('includes local 23:30 but not the next midnight, and includes a WorkLog ending at the requested midnight', async () => {
+  const midnight = '2026-12-10T23:00:00Z';
+  await withBoundaryLogs([
+    '2026-12-10T22:30:00Z', '2026-12-10T23:15:00Z', midnight, ['2026-12-10T22:59:59Z', midnight],
+  ], 'Europe/Warsaw', async ([lastEvening, nextMorning, startsAtMidnight, endsAtMidnight]) => {
+    expect(await tickIdsInWindow('2026-12-10')).toEqual([lastEvening, endsAtMidnight]);
+    expect(await tickIdsInWindow('2026-12-11')).toEqual([endsAtMidnight, startsAtMidnight, nextMorning]);
+  });
+});
+
+it('puts both occurrences of a repeated local midnight on the correct Havana date', async () => {
+  await withBoundaryLogs(['2025-11-02T03:45:00Z', '2025-11-02T04:15:00Z', '2025-11-02T05:15:00Z'], 'America/Havana', async ([priorEvening, firstMidnight, secondMidnight]) => {
+    expect(await tickIdsInWindow('2025-11-01')).toEqual([priorEvening]);
+    expect(await tickIdsInWindow('2025-11-02')).toEqual([firstMidnight, secondMidnight]);
+  });
+});
+
+it('includes a WorkLog crossing Newfoundland’s rollback to the previous day, not one wholly in the gap', async () => {
+  await withBoundaryLogs([
+    ['2009-11-01T02:30:30Z', '2009-11-01T02:32:00Z'],
+    ['2009-11-01T02:30:45Z', '2009-11-01T02:30:59.999Z'],
+    ['2009-11-01T02:30:59.999Z', '2009-11-01T02:31:00Z'],
+  ], 'America/St_Johns', async ([crossesRollback, , endsAtRollback]) => {
+    expect(await tickIdsInWindow('2009-10-31')).toEqual([crossesRollback, endsAtRollback]);
+    expect(await tickIdsInWindow('2009-10-24', '2009-10-31')).toEqual([crossesRollback, endsAtRollback]);
+  });
+});
+
+it('includes a WorkLog spanning Casey’s rollback even when both endpoints are on the next local date', async () => {
+  await withBoundaryLogs([
+    ['2010-03-04T14:30:00Z', '2010-03-04T16:30:00Z'],
+    ['2010-03-04T14:30:00Z', '2010-03-04T14:59:59.999Z'],
+  ], 'Antarctica/Casey', async ([crossesRollback]) => {
+    expect(await tickIdsInWindow('2010-03-04')).toEqual([crossesRollback]);
+  });
+});
+
+it('shows chips only for returned projects and preserves archived and sensitive epic-detail progress', async () => {
+  const linkedProjectId = encodePublicId('prj', projectId(2));
+  const scope = eq(projects.id, projectId(2));
+  const compare = async (headers: Record<string, string>, visible: boolean) => {
+    const epicResponse = await app.request(API_ROUTES.epicGet.path.replace(':id', 'E-1'), { headers });
     expect(epicResponse.status).toBe(200);
     const detail = epicEnvelope.parse(await epicResponse.json()).data;
-    const { data } = await read();
+    const { data } = await read(headers, path('2026-12-03', '2026-12-03'));
     const bar = data.projects.find((p) => p.key === key(0))?.epics.find((e) => e.ref === 'E-1');
     expect(detail.progress).toMatchObject({ total: 5, points: { total: 8 } });
     expect(bar?.progress).toEqual(detail.progress);
     expect(bar?.blocked).toBe(true);
-    return data.projects.map((p) => p.key);
+    expect(data.projects.some((p) => p.id === linkedProjectId)).toBe(visible);
+    expect(bar?.otherProjectIds).toEqual(visible ? [linkedProjectId] : []);
   };
-  expect(await compare()).toContain(key(1));
-  await db.update(projects).set({ archivedAt: regionBoundary }).where(eq(projects.id, projectId(1)));
-  expect(await compare()).not.toContain(key(1));
+  try {
+    await db.update(projects).set({ estimateScheme: 'points' }).where(scope);
+    await db.insert(tasks).values({ ...taskRow(5000, 0, 2, null), estimate: 8, blocked: true });
+    await compare(listedHeaders, true);
+    await db.update(projects).set({ sensitivity: 'sensitive' }).where(scope);
+    await compare(ownerHeaders, true);
+    await compare(listedHeaders, false);
+    await db.update(projects).set({ archivedAt: regionBoundary }).where(scope);
+    await compare(ownerHeaders, false);
+  } finally {
+    await db.delete(tasks).where(eq(tasks.id, taskId(5000)));
+    await db.update(projects).set({ archivedAt: null, sensitivity: 'normal', estimateScheme: 'count' }).where(scope);
+  }
 });

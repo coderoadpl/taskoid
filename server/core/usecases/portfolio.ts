@@ -20,16 +20,18 @@ const groupOf = (task: PortfolioTask) => ({
   count: 1, estimate: task.estimate ?? 0, unestimated: task.estimate === null ? 1 : 0,
 });
 
-const startOf = (epic: Epic, firstActivity: string | undefined) => epic.startOn !== null
-  ? { start: epic.startOn, startSource: 'startOn' as const }
-  : epic.startedAt !== null ? { start: epic.startedAt, startSource: 'startedAt' as const }
-    : { start: firstActivity !== undefined && firstActivity > epic.createdAt ? firstActivity : epic.createdAt, startSource: 'firstActivity' as const };
+const startOf = (epic: Epic, firstActivity: string | undefined): Pick<Span, 'start' | 'startSource'> => {
+  if (epic.startOn !== null) return { start: epic.startOn, startSource: 'startOn' };
+  if (epic.startedAt !== null) return { start: epic.startedAt, startSource: 'startedAt' };
+  if (firstActivity !== undefined) return { start: firstActivity, startSource: 'firstActivity' };
+  return { start: epic.createdAt, startSource: 'createdAt' };
+};
 
-const endOf = (epic: Epic, projected: string, start: string): Pick<Span, 'end' | 'endSource'> | null => {
+const endOf = (epic: Epic, projected: string): Pick<Span, 'end' | 'endSource'> | null => {
   if (epic.targetOn !== null) return { end: epic.targetOn, endSource: 'targetOn' };
   if (epic.completedAt !== null) return { end: epic.completedAt, endSource: 'completedAt' };
   if (epic.cancelledAt !== null) return { end: epic.cancelledAt, endSource: 'cancelledAt' };
-  return isClosedEpicState(epic.state) ? null : { end: projected < start ? start : projected, endSource: 'projected' };
+  return isClosedEpicState(epic.state) ? null : { end: projected, endSource: 'projected' };
 };
 
 const overlaps = (span: Span, query: PortfolioQuery) => span.start <= query.to && span.end >= query.from;
@@ -62,6 +64,7 @@ const indexTasks = (data: PortfolioSnapshot) => {
   const epicTasks = new Map<string, PortfolioTask[]>();
   const projectTasks = new Map<string, PortfolioTask[]>();
   const firstEpicActivity = new Map<string, string>();
+  const firstUnplannedActivity = new Map<string, string>();
   const projectActivity = new Map(data.projects.map((p) => [p.id, p.updatedAt]));
   for (const row of data.tasks) {
     if (row.root && row.epicId === null) append(projectTasks, row.projectId, row);
@@ -71,10 +74,11 @@ const indexTasks = (data: PortfolioSnapshot) => {
     append(epicTasks, row.epicId, row);
   }
   for (const row of data.activity) {
-    if (row.epicId !== null) firstEpicActivity.set(row.epicId, earlier(firstEpicActivity.get(row.epicId), row.firstOn));
+    if (row.epicId === null) firstUnplannedActivity.set(row.projectId, earlier(firstUnplannedActivity.get(row.projectId), row.firstOn));
+    else firstEpicActivity.set(row.epicId, earlier(firstEpicActivity.get(row.epicId), row.firstOn));
     projectActivity.set(row.projectId, later(projectActivity.get(row.projectId) ?? row.lastActivityAt, row.lastActivityAt));
   }
-  return { epicTasks, projectTasks, firstEpicActivity, projectActivity };
+  return { epicTasks, projectTasks, firstEpicActivity, firstUnplannedActivity, projectActivity };
 };
 
 const indexTicks = (rows: PortfolioSnapshot['ticks']) => {
@@ -105,7 +109,6 @@ const projectTimeline = (data: PortfolioSnapshot, query: PortfolioQuery): Portfo
     const projectId = homeOf(index.epicTasks.get(epic.id)?.filter((task) => task.root && activeIds.has(task.projectId)) ?? []);
     if (projectId === undefined) continue;
     home.set(epic.id, projectId);
-    hasHomeEpic.add(projectId);
     index.projectActivity.set(projectId, later(index.projectActivity.get(projectId) ?? epic.updatedAt, epic.updatedAt));
     const closedOn = epic.completedAt ?? epic.cancelledAt;
     if (closedOn !== null) {
@@ -119,19 +122,20 @@ const projectTimeline = (data: PortfolioSnapshot, query: PortfolioQuery): Portfo
   for (const epic of data.epics) {
     if (isClosedEpicState(epic.state) && (query.includeClosed !== 'true' || (epic.completedAt ?? epic.cancelledAt ?? '') < cutoff)) continue;
     const projectId = home.get(epic.id);
+    if (projectId !== undefined) hasHomeEpic.add(projectId);
     const start = startOf(epic, index.firstEpicActivity.get(epic.id));
     const projected = (projectId === undefined ? undefined : projection.get(projectId)) ?? data.today;
-    const end = endOf(epic, projected, start.start);
+    const end = endOf(epic, projected);
     if (end === null) continue;
-    const span = { ...start, ...end, start: start.start > end.end ? end.end : start.start };
+    const span: Span = { ...start, ...(end.end < start.start ? { end: start.start, endSource: 'clampedToStart' } : end) };
     const epicTicks = [...(ticks.byEpic.get(epic.id)?.values() ?? [])];
     if (!overlaps(span, query) && epicTicks.length === 0) continue;
     const tasks = index.epicTasks.get(epic.id) ?? [];
     const progress = epicProgress(tasks.map(groupOf));
-    const touched = [...new Set(tasks.map((task) => task.projectId))].filter((id) => id !== projectId).sort();
+    const touched = [...new Set(tasks.map((task) => task.projectId))].filter((id) => id !== projectId && activeIds.has(id)).sort();
     const bar: EpicBar = {
       id: encodePublicId('epc', epic.id) ?? '', ref: epic.ref, name: epic.name, color: epic.color, state: epic.state,
-      span, blocked: tasks.some((task) => task.root && task.blocked), percent: progress.percent, progress,
+      span, targetOn: epic.targetOn, blocked: tasks.some((task) => task.root && task.blocked), percent: progress.percent, progress,
       otherProjectIds: touched.map((id) => encodePublicId('prj', id) ?? ''), ticks: epicTicks,
     };
     if (projectId === undefined) unassignedEpics.push(bar);
@@ -140,13 +144,13 @@ const projectTimeline = (data: PortfolioSnapshot, query: PortfolioQuery): Portfo
   const projects: Portfolio['projects'] = data.projects.map((project) => {
     const roots = index.projectTasks.get(project.id) ?? [];
     const epics = assigned.get(project.id) ?? [];
-    const first = roots.reduce<string | undefined>((at, row) => earlier(at, row.createdOn), undefined) ?? data.today;
+    const first = roots.reduce((at, row) => earlier(at, row.createdOn), index.firstUnplannedActivity.get(project.id)) ?? data.today;
     const progress = epicProgress(roots.map(groupOf));
     const span: Span = { start: first, end: first > data.today ? first : data.today, startSource: 'firstActivity', endSource: 'projected' };
-    const unplanned = hasHomeEpic.has(project.id) || !overlaps(span, query) ? null : {
-      span,
-      blocked: roots.some((task) => task.blocked), percent: progress.percent, progress, ticks: [...(ticks.byProject.get(project.id)?.values() ?? [])],
-    };
+    const projectTicks = [...(ticks.byProject.get(project.id)?.values() ?? [])];
+    const unplanned = !hasHomeEpic.has(project.id) && (overlaps(span, query) || projectTicks.length > 0) ? {
+      span, blocked: roots.some((task) => task.blocked), percent: progress.percent, progress, ticks: projectTicks,
+    } : null;
     return {
       id: encodePublicId('prj', project.id) ?? '', key: project.key, name: project.name, color: project.color,
       lastActivityAt: index.projectActivity.get(project.id) ?? project.updatedAt, epics, unplanned,

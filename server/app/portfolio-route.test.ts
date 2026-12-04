@@ -25,7 +25,7 @@ const snapshot: PortfolioSnapshot = {
     epic(11, { startOn: '2026-11-29', targetOn: '2026-12-05' }),
     epic(12, { state: 'completed', startedAt: '2026-11-20', completedAt: '2026-11-24' }),
     epic(13, { state: 'active' }),
-    epic(14, { state: 'cancelled', cancelledAt: '2026-02-01' }),
+    epic(14, { state: 'cancelled', createdAt: '2026-01-15', cancelledAt: '2026-02-01' }),
     epic(15, { createdAt: '2026-12-16' }),
   ],
   tasks: [
@@ -66,11 +66,11 @@ it('returns every span source, uses the oldest root link on a tie, and deduplica
   expect(data.today).toBe('2026-12-03');
   expect(data.projects.map((p) => p.key)).toEqual(['BB', 'AA', 'CC']);
   expect(data.projects[0]?.epics).toMatchObject([
-    { ref: 'E-11', span: { start: '2026-11-29', end: '2026-12-05', startSource: 'startOn', endSource: 'targetOn' },
+    { ref: 'E-11', targetOn: '2026-12-05', span: { start: '2026-11-29', end: '2026-12-05', startSource: 'startOn', endSource: 'targetOn' },
       percent: 50, blocked: true, otherProjectIds: [encodePublicId('prj', uuid(1))],
       ticks: [{ workLogId: encodePublicId('wl', uuid(21)), agentKind: 't3-code', host: 'dev-host', t3ThreadId: 't3-thread', t3EnvironmentId: 't3-environment', nativeSessionId: 'native-session' }] },
-    { ref: 'E-12', span: { start: '2026-11-20', end: '2026-11-24', startSource: 'startedAt', endSource: 'completedAt' } },
-    { ref: 'E-13', span: { start: '2026-11-01', end: '2026-12-05', startSource: 'firstActivity', endSource: 'projected' } },
+    { ref: 'E-12', targetOn: null, span: { start: '2026-11-20', end: '2026-11-24', startSource: 'startedAt', endSource: 'completedAt' } },
+    { ref: 'E-13', span: { start: '2026-10-25', end: '2026-12-06', startSource: 'firstActivity', endSource: 'projected' } },
   ]);
   expect(data.projects[2]?.unplanned?.percent).toBe(100);
   expect(data.unassignedEpics).toEqual([]);
@@ -80,7 +80,7 @@ it('omits closed epics by default and returns unassigned epics only within the r
   const { app } = fixture();
   const { data } = body.parse(await (await app.request(`${route.path}?from=2026-11-01&to=2026-12-31`)).json());
   expect(data.projects[0]?.epics.map((e) => e.ref)).toEqual(['E-11', 'E-13']);
-  expect(data.unassignedEpics).toMatchObject([{ ref: 'E-15', span: { start: '2026-12-16', end: '2026-12-16' } }]);
+  expect(data.unassignedEpics).toMatchObject([{ ref: 'E-15', span: { start: '2026-12-16', end: '2026-12-16', startSource: 'createdAt', endSource: 'clampedToStart' } }]);
 });
 
 it('rejects invalid date ranges and unauthorized access before hitting the read port', async () => {
@@ -103,14 +103,38 @@ it('omits epics for a listed-project principal with project and task scopes but 
   });
 });
 
-it('keeps unplanned membership independent of closed and off-window epics', async () => {
-  const { get } = fixture({}, { ...snapshot, ticks: [], tasks: [...snapshot.tasks, task(1, 0, '14', { epicId: null })] });
-  const projectRows = (await get(`${route.path}?from=2026-11-02&to=2026-11-02`)).projects;
-  expect(projectRows.find((p) => p.key === 'BB')?.unplanned).toBeNull();
-  expect(projectRows.find((p) => p.key === 'AA')?.unplanned?.progress.total).toBe(1);
-  expect(projectRows.find((p) => p.key === 'CC')?.unplanned?.progress.total).toBe(1);
-  const future = await get(`${route.path}?from=2026-12-20&to=2026-12-31`);
+it.each(['false', 'true'] as const)('uses closed visibility, not the window, for Unplanned membership (includeClosed=%s)', async (includeClosed) => {
+  const { get } = fixture({}, {
+    ...snapshot, ticks: [],
+    epics: snapshot.epics.filter((e) => ['E-11', 'E-12', 'E-14'].includes(e.ref)),
+    tasks: [task(1, 11, '10'), task(2, 12, '11'), task(3, 14, '12', { createdOn: '2026-01-30' }),
+      ...[1, 2, 3].map((p) => task(p, 0, '13', { epicId: null }))],
+  });
+  const { projects } = await get(`${route.path}?from=2026-11-02&to=2026-11-02&includeClosed=${includeClosed}`);
+  expect(projects.every((p) => p.epics.length === 0)).toBe(true);
+  expect(projects.find((p) => p.key === 'AA')?.unplanned).toBeNull();
+  expect(projects.find((p) => p.key === 'BB')?.unplanned?.progress.total ?? null).toBe(includeClosed === 'true' ? null : 1);
+  expect(projects.find((p) => p.key === 'CC')?.unplanned?.progress.total).toBe(1);
+  const future = await get(`${route.path}?from=2026-12-20&to=2026-12-31&includeClosed=${includeClosed}`);
   expect(future.projects.every((p) => p.unplanned === null)).toBe(true);
+});
+
+it('starts Unplanned on the local day of an earlier unplanned WorkLog, not an epic WorkLog', async () => {
+  const firstOn = '2026-12-02';
+  const at = '2026-12-01T23:15:00Z';
+  const { get } = fixture({}, {
+    ...snapshot, epics: [], tasks: [task(3, 0, '13', { epicId: null, createdOn: '2026-12-04' })],
+    activity: [
+      { projectId: uuid(3), epicId: uuid(11), firstOn: '2026-11-29', lastActivityAt: instant },
+      { projectId: uuid(3), epicId: null, firstOn, lastActivityAt: at },
+    ],
+    ticks: snapshot.ticks.slice(0, 1).map((tick) => ({ ...tick, projectId: uuid(3), epicId: null, at })),
+  });
+  const data = await get(`${route.path}?from=${firstOn}&to=${firstOn}`);
+  expect(data.projects.find((p) => p.key === 'CC')?.unplanned).toMatchObject({
+    span: { start: firstOn, end: '2026-12-03', startSource: 'firstActivity' },
+    progress: { total: 1 }, blocked: false, ticks: [{ workLogId: encodePublicId('wl', uuid(21)), at }],
+  });
 });
 
 it('ends a recently cancelled epic on its cancellation day when it has no target', async () => {
@@ -119,15 +143,17 @@ it('ends a recently cancelled epic on its cancellation day when it has no target
   expect(data.projects.flatMap((p) => p.epics)).toMatchObject([{ ref: 'E-14', span: { end: '2026-11-25', endSource: 'cancelledAt' } }]);
 });
 
-it('clamps a late start to the explicit end before filtering and rejects inverted output', async () => {
+it('draws a late-starting epic on its real start day and keeps its original target', async () => {
   const { get } = fixture({}, { ...snapshot, epics: [epic(11, { startedAt: '2026-11-30', targetOn: '2026-11-10' })], ticks: [] });
-  const middle = await get(`${route.path}?from=2026-11-15&to=2026-11-15`);
-  expect(middle.projects.flatMap((p) => p.epics)).toEqual([]);
-  const atEnd = await get(`${route.path}?from=2026-11-10&to=2026-11-10`);
-  const bar = atEnd.projects.flatMap((p) => p.epics)[0];
-  expect(bar?.span).toEqual({ start: '2026-11-10', end: '2026-11-10', startSource: 'startedAt', endSource: 'targetOn' });
+  const beforeStart = await get(`${route.path}?from=2026-11-10&to=2026-11-29`);
+  expect(beforeStart.projects.flatMap((p) => p.epics)).toEqual([]);
+  const atStart = await get(`${route.path}?from=2026-11-30&to=2026-11-30`);
+  const bar = atStart.projects.flatMap((p) => p.epics)[0];
+  expect(bar).toMatchObject({
+    targetOn: '2026-11-10', span: { start: '2026-11-30', end: '2026-11-30', startSource: 'startedAt', endSource: 'clampedToStart' },
+  });
   if (!bar) throw new Error('Missing clamped epic');
-  expect(route.contract.output.safeParse({ ...atEnd, unassignedEpics: [{ ...bar, span: { ...bar.span, start: '2026-11-30' } }] }).success).toBe(false);
+  expect(route.contract.output.safeParse({ ...atStart, unassignedEpics: [{ ...bar, span: { ...bar.span, end: '2026-11-10' } }] }).success).toBe(false);
 });
 
 it('keeps an overdue bar when a linked WorkLog overlaps the requested window', async () => {
@@ -136,9 +162,9 @@ it('keeps an overdue bar when a linked WorkLog overlaps the requested window', a
   expect(data.projects.flatMap((p) => p.epics)).toMatchObject([{ ref: 'E-11', span: { end: '2026-11-10' }, ticks: [{ at: instant }] }]);
 });
 
-it('does not start an epic before it was created even with older tasks and logs', async () => {
-  const { get } = fixture({}, { ...snapshot, epics: [epic(13, { createdAt: '2026-11-14' })] });
-  expect((await get()).projects.flatMap((p) => p.epics)).toMatchObject([{ ref: 'E-13', span: { start: '2026-11-14', startSource: 'firstActivity' } }]);
+it('starts an epic at its first linked task if there is no earlier WorkLog', async () => {
+  const { get } = fixture({}, { ...snapshot, activity: [], epics: [epic(13, { createdAt: '2026-11-14' })] });
+  expect((await get()).projects.flatMap((p) => p.epics)).toMatchObject([{ ref: 'E-13', span: { start: '2026-11-01', startSource: 'firstActivity' } }]);
 });
 
 it('orders the home project by the epic update even when the epic is outside the window', async () => {

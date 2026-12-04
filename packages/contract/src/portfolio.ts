@@ -28,8 +28,8 @@ const workLogTickSchema = z.object({
 const barSchema = z.object({
   span: z.object({
     start: z.iso.date(), end: z.iso.date(),
-    startSource: z.enum(['startOn', 'startedAt', 'firstActivity']),
-    endSource: z.enum(['targetOn', 'completedAt', 'cancelledAt', 'projected']),
+    startSource: z.enum(['startOn', 'startedAt', 'firstActivity', 'createdAt']),
+    endSource: z.enum(['targetOn', 'completedAt', 'cancelledAt', 'projected', 'clampedToStart']),
   }).refine(({ start, end }) => end >= start, { path: ['end'], message: 'end must be on or after start' }),
   blocked: z.boolean(),
   percent: epicProgressSchema.shape.percent,
@@ -43,6 +43,7 @@ const epicBarSchema = barSchema.extend({
   name: z.string(),
   color: colorTokenSchema,
   state: epicStateSchema,
+  targetOn: epicDateSchema.nullable().meta({ description: 'Original epic target date, independent of the drawn span.' }),
   otherProjectIds: z.array(projectIdSchema),
 });
 
