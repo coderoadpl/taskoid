@@ -180,6 +180,19 @@ it('serves the owner and a listed-project principal with real sessions within on
   expect(listed.data.unassignedEpics).toEqual([]);
 });
 
+it('serves a one-day and a seven-day Newfoundland window ending on the busiest day within one second each', async () => {
+  try {
+    await db.update(tenants).set({ timezone: 'America/St_Johns' }).where(eq(tenants.id, tenantId));
+    for (const [from, label] of [['2026-11-25', 'One-day'], ['2026-11-19', 'Seven-day']] as const) {
+      const { data, elapsed } = await read(ownerHeaders, path(from, '2026-11-25'));
+      expect(elapsed, `${label} St_Johns HTTP read: ${elapsed.toFixed(1)} ms (repository: ${repositoryElapsed.toFixed(1)} ms)`).toBeLessThan(1000);
+      expect(data.projects.flatMap((p) => p.epics.flatMap((e) => e.ticks))).toHaveLength(2000);
+    }
+  } finally {
+    await db.update(tenants).set({ timezone: 'Europe/Warsaw' }).where(eq(tenants.id, tenantId));
+  }
+});
+
 it('includes a WorkLog begun before the window when its last activity overlaps in the workspace timezone', async () => {
   const { data } = await read(listedHeaders, path('2026-12-02', '2026-12-02'));
   const epic = data.projects.find((p) => p.key === key(0))?.epics.find((e) => e.ref === 'E-1');

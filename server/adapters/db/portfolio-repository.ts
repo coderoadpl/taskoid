@@ -73,43 +73,42 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
           AND (l.project_id IS NULL OR l.project_id IN (SELECT id FROM log_projects))
         GROUP BY a.project_id, a.epic_id, w.timezone
       ), window_dates AS (
-        SELECT timezone, ${query.from}::date AS first_day, ${query.to}::date + 1 AS after_last_day
+        SELECT timezone, ${query.from}::date AS first_day, ${query.to}::date + 1 AS after_last_day,
+          (${query.from}::date - 1)::timestamp AS padded_from, (${query.to}::date + 2)::timestamp AS padded_until
         FROM workspace WHERE ${options.withTicks}
-      ), window_bounds AS (
-        SELECT *, (first_day - 1)::timestamp AS padded_from, (first_day + 1)::timestamp AS interior_from,
-          (after_last_day - 1)::timestamp AS interior_until, (after_last_day + 1)::timestamp AS padded_until
-        FROM window_dates
-      ), window_changes AS (
-        -- PostgreSQL's IANA offsets and transitions use whole seconds, and all offsets are shorter than a day.
-        SELECT utc_second AT TIME ZONE 'UTC' AS at, current_day >= first_day AND current_day < after_last_day AS inside
-        FROM window_bounds
-        CROSS JOIN LATERAL (
-          SELECT generate_series(padded_from, interior_from, interval '1 second') AS utc_second
-          UNION ALL
-          SELECT generate_series(greatest(interior_from + interval '1 second', interior_until), padded_until, interval '1 second')
-        ) AS edges
-        CROSS JOIN LATERAL (
-          SELECT (utc_second AT TIME ZONE 'UTC' AT TIME ZONE timezone)::date AS current_day,
-            ((utc_second - interval '1 second') AT TIME ZONE 'UTC' AT TIME ZONE timezone)::date AS previous_day
-        ) AS local_days
-        WHERE (current_day >= first_day AND current_day < after_last_day)
-           <> (previous_day >= first_day AND previous_day < after_last_day)
+      ), changed_hours AS (
+        SELECT timezone, utc_hour
+        FROM window_dates CROSS JOIN LATERAL generate_series(padded_from, padded_until, interval '1 hour') AS utc_hour
+        WHERE ((utc_hour + interval '1 hour') AT TIME ZONE 'UTC' AT TIME ZONE timezone) - (utc_hour AT TIME ZONE 'UTC' AT TIME ZONE timezone) <> interval '1 hour'
+      ), offset_changes AS (
+        -- Assumes IANA offsets change on whole seconds, at most once per hour, and stay shorter than a day.
+        SELECT utc_second
+        FROM changed_hours CROSS JOIN LATERAL (
+          SELECT utc_hour + seconds * interval '1 second' AS utc_second FROM generate_series(1, 3600) AS seconds
+          WHERE ((utc_hour + seconds * interval '1 second') AT TIME ZONE 'UTC' AT TIME ZONE timezone)
+            - ((utc_hour + (seconds - 1) * interval '1 second') AT TIME ZONE 'UTC' AT TIME ZONE timezone) <> interval '1 second'
+          LIMIT 1
+        ) AS change
+      ), offset_segments AS (
+        SELECT segment_start, lead(segment_start, 1, padded_until) OVER (ORDER BY segment_start) AS segment_end,
+          (segment_start AT TIME ZONE 'UTC' AT TIME ZONE timezone) - segment_start AS utc_offset, first_day, after_last_day
+        FROM window_dates CROSS JOIN LATERAL (
+          SELECT padded_from AS segment_start UNION SELECT utc_second FROM offset_changes
+        ) AS starts
       ), window_ranges AS MATERIALIZED (
-        SELECT at AS starts_at, ends_at FROM (
-          SELECT at, inside, lead(at) OVER (ORDER BY at) AS ends_at FROM window_changes
-        ) AS segments WHERE inside
+        SELECT starts_at AT TIME ZONE 'UTC' AS starts_at, ends_at AT TIME ZONE 'UTC' AS ends_at FROM (
+          SELECT greatest(segment_start, first_day - utc_offset) AS starts_at, least(segment_end, after_last_day - utc_offset) AS ends_at
+          FROM offset_segments
+        ) AS clipped WHERE starts_at < ends_at
       ), window_logs AS MATERIALIZED (
         SELECT l.id, l.started_at AS at, l.agent_kind AS "agentKind", l.state, l.host,
           l.native_session_id AS "nativeSessionId", l.native_thread_id AS "nativeThreadId", l.t3_environment_id AS "t3EnvironmentId", l.t3_thread_id AS "t3ThreadId"
-        FROM window_bounds b JOIN work_logs l ON l.tenant_id = ${tenantId}
+        FROM work_logs l
+        WHERE l.tenant_id = ${tenantId}
           AND l.started_at < ((${query.to}::date + 2)::timestamp AT TIME ZONE 'UTC')
           AND l.last_activity_at >= ((${query.from}::date - 1)::timestamp AT TIME ZONE 'UTC')
-        WHERE (l.project_id IS NULL OR l.project_id IN (SELECT id FROM log_projects))
-          AND CASE WHEN b.interior_from < b.interior_until
-            AND l.started_at < (b.interior_until AT TIME ZONE 'UTC')
-            AND l.last_activity_at >= (b.interior_from AT TIME ZONE 'UTC') THEN true
-            ELSE EXISTS (SELECT 1 FROM window_ranges r WHERE l.started_at < r.ends_at AND l.last_activity_at >= r.starts_at)
-          END
+          AND (l.project_id IS NULL OR l.project_id IN (SELECT id FROM log_projects))
+          AND EXISTS (SELECT 1 FROM window_ranges r WHERE l.started_at < r.ends_at AND l.last_activity_at >= r.starts_at)
       ), tick_rows AS (
         SELECT a.project_id AS "projectId", a.epic_id AS "epicId", l.*
         FROM window_logs l CROSS JOIN LATERAL (
