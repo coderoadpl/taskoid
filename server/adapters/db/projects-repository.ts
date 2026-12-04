@@ -89,11 +89,11 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
     const bulk = selection.taskBulk;
     const wip = selection.wipCounts;
     const tree = (write && write.tree !== false) || selection.taskTree || !!selection.taskStatusId || !!bulk;
-    // OFFSET 0 keeps stale tenant statistics from turning each subtree lookup into a workspace scan.
+    // A closed UUID range avoids the dominant-parent estimate; OFFSET 0 keeps tenant indexes out of the parent lookup.
     const taskWriteCascade = write && write.descendants !== false ? sql`(WITH RECURSIVE subtree AS (
       SELECT id, ${taskCascadeRecord} AS value FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND (id=${decodePublicId('tsk', write.idOrRef)}::uuid OR ref=${write.idOrRef.toUpperCase()})
       UNION SELECT t.id, t.value FROM subtree s CROSS JOIN LATERAL (
-        SELECT id, tenant_id, deleted_at, ${taskCascadeRecord} AS value FROM tasks WHERE parent_id=s.id OFFSET 0
+        SELECT id, tenant_id, deleted_at, ${taskCascadeRecord} AS value FROM tasks WHERE parent_id BETWEEN s.id AND s.id OFFSET 0
       ) t WHERE t.tenant_id=${tenantId} AND t.deleted_at IS NULL
     ) SELECT jsonb_agg(value) FROM subtree)` : sql`'[]'::jsonb`;
     const keys = (list: readonly string[]) => sql`(id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(list.flatMap((v) => decodePublicId('tsk', v) ?? []))}::jsonb))
