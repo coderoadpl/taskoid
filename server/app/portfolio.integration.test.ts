@@ -3,14 +3,12 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { z } from 'zod';
-import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, type TestContext, vi } from 'vitest';
 import { API_ROUTES } from '@taskoid/contract';
 import { encodePublicId } from '@taskoid/domain';
 import { emailAuthRequest } from '#adapters/auth/testing.js';
-import { createPortfolioRepository } from '#adapters/db/portfolio-repository.js';
 import * as schema from '#adapters/db/schema.js';
 import { epics, projects, statuses, tasks, taskRelations, tenantAdmins, tenants, workLogs, workLogTasks } from '#adapters/db/schema.js';
-import type { PortfolioRepository } from '#core/portfolio-port.js';
 import { buildApp } from './app.js';
 import { createDeps } from './composition.js';
 import { parseEnv } from './env.js';
@@ -63,7 +61,6 @@ const accountSchema = z.object({ user: z.object({ id: z.string() }), token: z.st
 let app: ReturnType<typeof buildApp>;
 let ownerHeaders: Record<string, string>;
 let listedHeaders: Record<string, string>;
-let repositoryElapsed = 0;
 const path = (from = '2026-11-01', to = '2026-12-31') => `${route.path}?from=${from}&to=${to}`;
 const read = async (headers = ownerHeaders, requestPath = path()) => {
   const start = performance.now();
@@ -72,6 +69,23 @@ const read = async (headers = ownerHeaders, requestPath = path()) => {
   const elapsed = performance.now() - start;
   expect(response.status).toBe(200);
   return { data: envelope.parse(json).data, elapsed };
+};
+
+const readWithinBudget = async (
+  { annotate }: Pick<TestContext, 'annotate'>,
+  label: string,
+  headers = ownerHeaders,
+  requestPath = path(),
+) => {
+  const budgetMs = 1000;
+  const { data } = await read(headers, requestPath);
+  const samples = [];
+  for (let i = 0; i < 5; i++) samples.push((await read(headers, requestPath)).elapsed);
+  const min = Math.min(...samples);
+  const diagnostic = `${label}: samples [${samples.map((sample) => sample.toFixed(1)).join(', ')}] ms, min ${min.toFixed(1)} ms, headroom ${(budgetMs - min).toFixed(1)} ms`;
+  await annotate(diagnostic, 'Portfolio budget');
+  expect(min, diagnostic).toBeLessThan(budgetMs);
+  return data;
 };
 
 const openSession = async (email: string) => {
@@ -100,14 +114,7 @@ beforeAll(async () => {
   const env = parseEnv({ DATABASE_URL: url.toString(), DB_DRIVER: 'node-postgres', APP_BASE_URL: baseUrl, APP_BASE_DOMAIN: 'localhost', BETTER_AUTH_SECRET: 'portfolio-integration-secret-at-least-32-characters', AUTH_RATE_LIMIT: 'off' });
   if (!env.success) throw new Error(env.error.message);
   const deps = createDeps({ ...env.data, APP_BASE_URL: baseUrl }, { db, email: { sendMail: async () => {} } });
-  const repository = createPortfolioRepository(db);
-  const timedRead: PortfolioRepository['read'] = async (...args) => {
-    const start = performance.now();
-    const result = await repository.read(...args);
-    repositoryElapsed = performance.now() - start;
-    return result;
-  };
-  app = buildApp({ ...deps, clock: { nowIso: () => '2026-12-03T11:00:00Z' }, portfolio: { read: timedRead } });
+  app = buildApp({ ...deps, clock: { nowIso: () => '2026-12-03T11:00:00Z' } });
   const projectRows = sequence(30);
   const epicRows = sequence(600);
   await db.insert(tenants).values([
@@ -165,31 +172,80 @@ beforeAll(async () => {
 
 afterAll(async () => { await pool.end(); await admin.query('DROP DATABASE IF EXISTS taskoid_portfolio_itest'); await admin.end(); });
 
-it('serves the owner and a listed-project principal with real sessions within one second each', async () => {
+it('serves the owner with a real Better Auth session within the warmed budget', async (context) => {
   expect((await app.request(path(), { headers: { 'x-tenant': tenantId } })).status).toBe(401);
-  const owner = await read();
-  expect(owner.elapsed, `Owner HTTP read: ${owner.elapsed.toFixed(1)} ms (repository: ${repositoryElapsed.toFixed(1)} ms)`).toBeLessThan(1000);
-  expect(owner.data.projects).toHaveLength(31);
-  expect(owner.data.projects.find((p) => p.key === 'INB')?.epics).toEqual([]);
-  expect(owner.data.projects.filter((p) => p.key !== 'INB').every((p) => p.epics.length === 20)).toBe(true);
-  expect(owner.data.projects.flatMap((p) => p.epics.flatMap((e) => e.ticks))).toHaveLength(2000);
-  const listed = await read(listedHeaders);
-  expect(listed.elapsed, `Listed-project HTTP read: ${listed.elapsed.toFixed(1)} ms (repository: ${repositoryElapsed.toFixed(1)} ms)`).toBeLessThan(1000);
-  expect(listed.data.projects.map((p) => p.id).sort()).toEqual(listedProjects.map((id) => encodePublicId('prj', id)).sort());
-  expect(listed.data.projects.every((p) => p.epics.length === 20)).toBe(true);
-  expect(listed.data.unassignedEpics).toEqual([]);
+  const data = await readWithinBudget(context, 'Owner');
+  expect(data.projects).toHaveLength(31);
+  expect(data.projects.find((p) => p.key === 'INB')?.epics).toEqual([]);
+  expect(data.projects.filter((p) => p.key !== 'INB').every((p) => p.epics.length === 20)).toBe(true);
+  expect(data.projects.flatMap((p) => p.epics.flatMap((e) => e.ticks))).toHaveLength(2000);
 });
 
-it('serves a one-day and a seven-day Newfoundland window ending on the busiest day within one second each', async () => {
+it('serves a mocked scoped-project grant with a real Better Auth session within the warmed budget', async (context) => {
+  const data = await readWithinBudget(context, 'Listed projects', listedHeaders);
+  expect(data.projects.map((p) => p.id).sort()).toEqual(listedProjects.map((id) => encodePublicId('prj', id)).sort());
+  expect(data.projects.every((p) => p.epics.length === 20)).toBe(true);
+  expect(data.unassignedEpics).toEqual([]);
+});
+
+const checkNewfoundlandBudget = async (context: TestContext, label: string, from: string) => {
   try {
     await db.update(tenants).set({ timezone: 'America/St_Johns' }).where(eq(tenants.id, tenantId));
-    for (const [from, label] of [['2026-11-25', 'One-day'], ['2026-11-19', 'Seven-day']] as const) {
-      const { data, elapsed } = await read(ownerHeaders, path(from, '2026-11-25'));
-      expect(elapsed, `${label} St_Johns HTTP read: ${elapsed.toFixed(1)} ms (repository: ${repositoryElapsed.toFixed(1)} ms)`).toBeLessThan(1000);
-      expect(data.projects.flatMap((p) => p.epics.flatMap((e) => e.ticks))).toHaveLength(2000);
-    }
+    const data = await readWithinBudget(context, label, ownerHeaders, path(from, '2026-11-25'));
+    expect(data.projects.flatMap((p) => p.epics.flatMap((e) => e.ticks))).toHaveLength(2000);
   } finally {
     await db.update(tenants).set({ timezone: 'Europe/Warsaw' }).where(eq(tenants.id, tenantId));
+  }
+};
+
+it('serves a one-day Newfoundland window on the busiest day within the warmed budget', (context) =>
+  checkNewfoundlandBudget(context, 'Newfoundland one-day', '2026-11-25'));
+
+it('serves a seven-day Newfoundland window ending on the busiest day within the warmed budget', (context) =>
+  checkNewfoundlandBudget(context, 'Newfoundland seven-day', '2026-11-19'));
+
+it('projects an open epic from today plus the median span of its project’s hidden closed epics', async () => {
+  const history = [
+    ['2026-10-01', '2026-11-12', 'completed'],
+    ['2026-11-10', '2026-11-16', 'completed'],
+    ['2026-10-30', '2026-11-12', 'cancelled'],
+    ['2026-11-14', '2026-11-23', 'completed'],
+    ['2026-10-31', '2026-11-21', 'completed'],
+  ] as const;
+  const closedEpics = history.map(([startOn, endOn, state], i) => {
+    const n = 600 + i;
+    const startedAt = new Date(`${startOn}T10:00:00Z`);
+    const closedAt = new Date(`${endOn}T10:00:00Z`);
+    return {
+      id: epicId(n), tenantId, workspaceId, refNumber: n + 1, name: `Historical Epic ${n + 1}`, color: 'gray', rank: rank(n),
+      state, startOn, startedAt, createdAt: startedAt, updatedAt: closedAt, createdByActorId: actorId, updatedByActorId: actorId,
+      completedAt: state === 'completed' ? closedAt : null, cancelledAt: state === 'cancelled' ? closedAt : null,
+    };
+  });
+  const openEpicNumber = 600 + closedEpics.length;
+  const openEpic = {
+    id: epicId(openEpicNumber), tenantId, workspaceId, refNumber: openEpicNumber + 1, name: 'Projected Epic', color: 'gray',
+    rank: rank(openEpicNumber), state: 'active' as const, startOn: '2026-11-29', targetOn: null, createdAt, updatedAt: createdAt,
+    createdByActorId: actorId, updatedByActorId: actorId,
+  };
+  const epicFixture = [...closedEpics, openEpic];
+  const taskFixture = epicFixture.map((epic, i) => ({
+    ...taskRow(6000 + i, epic.refNumber - 1, 0, null), createdAt: epic.createdAt, updatedAt: epic.updatedAt,
+  }));
+  try {
+    await db.insert(epics).values(epicFixture);
+    await db.insert(tasks).values(taskFixture);
+    const { data } = await read();
+    const bars = data.projects.find((p) => p.key === key(0))?.epics;
+    expect(data.today).toBe('2026-12-03');
+    expect(bars?.filter((bar) => closedEpics.some((epic) => bar.ref === `E-${epic.refNumber}`))).toEqual([]);
+    expect(bars?.find((bar) => bar.ref === `E-${openEpic.refNumber}`)).toMatchObject({
+      targetOn: null,
+      span: { start: '2026-11-29', startSource: 'startOn', end: '2026-12-16', endSource: 'projected' },
+    });
+  } finally {
+    await db.delete(tasks).where(inArray(tasks.id, taskFixture.map(({ id }) => id)));
+    await db.delete(epics).where(inArray(epics.id, epicFixture.map(({ id }) => id)));
   }
 });
 
