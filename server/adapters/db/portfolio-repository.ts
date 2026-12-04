@@ -67,7 +67,7 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
         WHERE ${options.withTicks} AND lt.tenant_id = ${tenantId}
       ), log_activity AS (
         SELECT a.project_id AS "projectId", a.epic_id AS "epicId",
-          (min(l.started_at) AT TIME ZONE w.timezone)::date AS "firstOn", max(l.last_activity_at) AS "lastActivityAt"
+          min((l.started_at AT TIME ZONE w.timezone)::date) AS "firstOn", max(l.last_activity_at) AS "lastActivityAt"
         FROM visible_log_links a JOIN work_logs l ON l.id = a.work_log_id CROSS JOIN workspace w
         WHERE l.tenant_id = ${tenantId}
           AND (l.project_id IS NULL OR l.project_id IN (SELECT id FROM log_projects))

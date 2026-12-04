@@ -248,6 +248,20 @@ it('includes a WorkLog crossing Newfoundland’s rollback to the previous day, n
   });
 });
 
+it('starts an epic on the earliest local WorkLog date when Newfoundland rolls back past midnight', async () => {
+  const scope = eq(epics.id, epicId(0));
+  await db.update(epics).set({ startOn: null }).where(scope);
+  try {
+    await withBoundaryLogs(['2009-11-01T02:30:00Z', '2009-11-01T02:45:00Z'], 'America/St_Johns', async () => {
+      const { data } = await read();
+      const bar = data.projects.find((p) => p.key === key(0))?.epics.find((e) => e.ref === 'E-1');
+      expect(bar?.span).toMatchObject({ start: '2009-10-31', startSource: 'firstActivity' });
+    });
+  } finally {
+    await db.update(epics).set({ startOn: '2026-11-25' }).where(scope);
+  }
+});
+
 it('includes a WorkLog spanning Casey’s rollback even when both endpoints are on the next local date', async () => {
   await withBoundaryLogs([
     ['2010-03-04T14:30:00Z', '2010-03-04T16:30:00Z'],
