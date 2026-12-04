@@ -977,9 +977,10 @@ The TypeScript server alone decides authorization, invariants and the order of a
 ### 10.3 Change feed, snapshot and real-time
 
 - `seq` comes from a per-workspace counter row locked in the write's transaction (`UPDATE … RETURNING`), serializing commits per workspace so cursors never skip a late commit [R05 §3].
-- `GET /changes?since=` returns ordered changes. A cursor gets 410 `cursor_expired` if any missed event predates the 90-day replay window; audit history is not deleted. A cursor at the workspace head is valid even if the workspace has been idle for more than 90 days.
-- `GET /sync/snapshot` returns `{ snapshot, seq }` from one database image. It replaces the caller’s readable workspace, projects, statuses, sections, labels, tasks, epics, comments and task relations. The snapshot requires `changes:read` and applies both role capabilities and collection read grants to tokens. Archived projects remain; deleted projects and their tasks, comments and relations are absent. Without `sensitive:read`, the snapshot masks sensitive project and task descriptions and task blocker text, strips external references, and omits comments on sensitive tasks. After a reset, the client resumes `/changes` from the snapshot's `seq` and re-applies its pending outbox. Access can change without advancing `seq`.
-- SSE (§8.1 rule 13) is a signal; replay always comes from `/changes`. Clients invalidate TanStack Query scopes or patch the cache with zod-parsed payloads [R09 "Gaps"]. `LISTEN/NOTIFY` only wakes the broadcaster.
+- `GET /changes?since=` returns ordered changes. A cursor gets 410 `cursor_expired` if any missed event predates the 90-day replay window or the cursor is ahead of the workspace head. Audit history is not deleted. A cursor at the workspace head is valid even if the workspace has been idle for more than 90 days.
+- `GET /sync/snapshot` returns `{ snapshot, seq }` from one database image. It replaces the caller’s readable workspace, projects, statuses, sections, labels, tasks, epics, comments and task relations. The snapshot requires `changes:read` and applies both role capabilities and collection read grants to tokens. Archived projects remain; deleted projects and their tasks, comments and relations are absent. Without `sensitive:read`, the snapshot masks sensitive project and task descriptions and task blocker text, strips external references, and omits comments on sensitive tasks. Access can change without advancing `seq`.
+- The TypeScript reference client verifies scope and fetches a full snapshot on every sync. When it has a confirmed cursor and queued or attempted writes, it checks that cursor via `/changes` before fetching the snapshot; on 410 it drops the old projection. It uses the fresh snapshot as confirmed state, then replays pending writes separately. It does not apply `/changes` pages to the projection.
+- SSE (§8.1 rule 13) is a signal; incremental feed catch-up uses `/changes`. Clients invalidate TanStack Query scopes or patch the cache with zod-parsed payloads [R09 "Gaps"]. `LISTEN/NOTIFY` only wakes the broadcaster.
 - Stream auth: same-origin cookie or a 60-second ticket (`POST /events/tickets`) on the web, headers on native; no long-lived token in a URL; revocation or narrowed projects close affected streams [R05 §4].
 - One sanctioned `EventSource` module `packages/client/src/live.ts` (D2).
 - Vercel now has WebSockets and Daemons in public beta, but streams end at the function limit (800 s GA, 1800 s beta) and in-memory broadcast stays per instance [R05 §4; R06b §1; https://vercel.com/docs/functions/limitations]. The resident container stays primary (D12); the SIL-0 demo on Vercel polls `/changes` every 15 s.
@@ -1459,7 +1460,7 @@ Each FR is testable as written; the test type is implied by the area (contract t
 - FR-117 Undo toast (10 s) for every destructive UI action, backed by audit revert.
 
 **O. Additions in v0.2 (sync, Apple, auth, agents)**
-- FR-118 `GET /sync/snapshot` with its `seq`; cursors older than 90 days get 410 `cursor_expired`.
+- FR-118 `GET /sync/snapshot` returns the snapshot with its `seq`; `GET /changes` returns 410 `cursor_expired` if the cursor misses an event older than 90 days or is ahead of the workspace head (§10.3).
 - FR-119 Apple apps schedule reminders locally so they fire without network or relay.
 - FR-120 Widget pushes when Today or Needs decision changes; timelines stay the baseline.
 - FR-121 "Add task" `ControlWidget` on iOS and macOS.
