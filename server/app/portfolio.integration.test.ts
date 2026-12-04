@@ -264,7 +264,7 @@ it('shows chips only for returned projects and preserves archived and sensitive 
     const epicResponse = await app.request(API_ROUTES.epicGet.path.replace(':id', 'E-1'), { headers });
     expect(epicResponse.status).toBe(200);
     const detail = epicEnvelope.parse(await epicResponse.json()).data;
-    const { data } = await read(headers, path('2026-12-03', '2026-12-03'));
+    const { data } = await read(headers);
     const bar = data.projects.find((p) => p.key === key(0))?.epics.find((e) => e.ref === 'E-1');
     expect(detail.progress).toMatchObject({ total: 5, points: { total: 8 } });
     expect(bar?.progress).toEqual(detail.progress);
