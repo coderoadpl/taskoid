@@ -57,6 +57,19 @@ describe('createApiClient', () => {
     expect(await client.listChanges()).toMatchObject({ ok: false, error: { code: 'internal' } });
     expect(urls).toEqual(['/api/v1/changes?since=4&limit=50', '/api/v1/changes']);
   });
+  it('reads and validates the replacement snapshot and decimal cursor', async () => {
+    const signal = new AbortController().signal;
+    const payload = { seq: '9007199254740993', snapshot: {
+      workspace: null, projects: [], statuses: [], sections: [], labels: [], tasks: [taskToWire(taskFixture())],
+      epics: [], comments: [], taskRelations: [],
+    } };
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse({ ok: true, data: payload }))
+      .mockResolvedValueOnce(jsonResponse({ ok: true, data: { ...payload, seq: 4 } }));
+    const client = createApiClient({ baseUrl: '', fetchImpl });
+    expect(await client.getSyncSnapshot(signal)).toEqual({ ok: true, value: payload });
+    expect(fetchImpl).toHaveBeenLastCalledWith('/api/v1/sync/snapshot', expect.objectContaining({ method: 'GET', signal }));
+    expect(await client.getSyncSnapshot()).toMatchObject({ ok: false, error: { code: 'internal' } });
+  });
   it('reads the raw OpenAPI document with a read tag and forwards cancellation', async () => {
     const document = buildOpenApiDocument('1.2.3');
     const signal = new AbortController().signal;

@@ -6,7 +6,7 @@ import {
   type ChangeItem, type LiveEventName,
 } from '@taskoid/contract';
 import { appError, encodePublicId, err, ok, unavailable, validation, type Identity } from '@taskoid/domain';
-import { listChanges, resolveIdentity, type ChangeView, type Ctx } from '#core/index.js';
+import { authorize, listChanges, readSyncSnapshot, resolveIdentity, type ChangeView, type Ctx } from '#core/index.js';
 import type { AppDeps } from './composition.js';
 import { respond } from './respond.js';
 import { recordException } from './telemetry.js';
@@ -39,6 +39,8 @@ export const registerLiveRoutes = (app: Hono<Vars>, deps: AppDeps) => {
     const result = await listChanges(ctxOf(c.get('identity')), query.data.since, query.data.limit ?? PAGE_LIMIT_DEFAULT, deps);
     return respond(c.req, result.ok ? ok(changesPageSchema.parse({ ...result.value, items: result.value.items.map(changeToWire) })) : result);
   });
+
+  app.get(API_PATHS.syncSnapshot, async (c) => respond(c.req, await readSyncSnapshot(ctxOf(c.get('identity')), deps)));
 
   app.get(API_PATHS.eventsStream, async (c) => {
     const settings = deps.liveStream;
@@ -88,12 +90,7 @@ export const registerLiveRoutes = (app: Hono<Vars>, deps: AppDeps) => {
           let current = identity;
           let checkedAt = Date.now();
           let cursor = since ?? head;
-          if (BigInt(cursor) > BigInt(head)) {
-            cursor = head;
-            write(frame('reset', head, { seq: head }));
-          }
-          write(`retry: ${settings.retryMs}\n`);
-          write(frame('ready', cursor, { seq: cursor }));
+          const resetAtCursor = () => write(frame('reset', cursor, { seq: cursor }));
           const reauthorize = async (): Promise<'revoked' | 'kept' | 'changed'> => {
             checkedAt = Date.now();
             const user = await deps.authPort.getAuthenticatedUser(headers, { dryRun: true });
@@ -102,33 +99,45 @@ export const registerLiveRoutes = (app: Hono<Vars>, deps: AppDeps) => {
               revoke(fresh.error.code);
               return 'revoked';
             }
-            if (fresh.value.tenantId !== current.tenantId || fresh.value.userId !== current.userId) {
+            if (fresh.value.tenantId !== current.tenantId || fresh.value.userId !== current.userId ||
+              authorize(ctxOf(fresh.value), 'change:read') !== null || fresh.value.scopes?.includes('changes:read') === false) {
               revoke('forbidden');
               return 'revoked';
             }
             const changed = grantsOf(fresh.value) !== grantsOf(current);
             current = fresh.value;
-            if (!changed) return 'kept';
-            write(frame('reset', cursor, { seq: cursor }));
-            return 'changed';
+            return changed ? 'changed' : 'kept';
           };
+          if (BigInt(cursor) > BigInt(head)) {
+            if ((await reauthorize()) === 'revoked') return;
+            cursor = head;
+            resetAtCursor();
+          }
+          write(`retry: ${settings.retryMs}\n`);
+          write(frame('ready', cursor, { seq: cursor }));
           while (!stop.signal.aborted) {
             const peek = await listChanges(ctxOf(current), undefined, 1, deps);
             if (!peek.ok) return revoke(peek.error.code);
             const arrived = peek.value.nextSeq !== cursor;
-            if (!arrived && Date.now() - checkedAt >= settings.recheckMs && (await reauthorize()) === 'revoked') return;
-            for (let page = 0; arrived && page < PAGES_PER_TICK && !stop.signal.aborted; page += 1) {
-              const result = await listChanges(ctxOf(current), cursor, PAGE_LIMIT_MAX, deps);
-              if (!result.ok) {
-                if (result.error.code !== 'cursor_expired') return revoke(result.error.code);
-                const reset = changeSeqSchema.parse(result.error.details !== null && typeof result.error.details === 'object' && 'nextSeq' in result.error.details ? result.error.details.nextSeq : head);
-                cursor = reset;
-                write(frame('reset', reset, { seq: reset }));
-                break;
-              }
+            if (!arrived && Date.now() - checkedAt >= settings.recheckMs) {
               const access = await reauthorize();
               if (access === 'revoked') return;
-              if (access === 'changed') continue;
+              if (access === 'changed') resetAtCursor();
+            }
+            for (let page = 0; arrived && page < PAGES_PER_TICK && !stop.signal.aborted; page += 1) {
+              const result = await listChanges(ctxOf(current), cursor, PAGE_LIMIT_MAX, deps);
+              const access = await reauthorize();
+              if (access === 'revoked') return;
+              if (!result.ok) {
+                if (result.error.code !== 'cursor_expired') return revoke(result.error.code);
+                cursor = changeSeqSchema.parse(result.error.details !== null && typeof result.error.details === 'object' && 'nextSeq' in result.error.details ? result.error.details.nextSeq : head);
+                resetAtCursor();
+                break;
+              }
+              if (access === 'changed') {
+                resetAtCursor();
+                continue;
+              }
               for (const change of result.value.items) write(frame('change', change.seq, changeToWire(change)));
               cursor = result.value.nextSeq;
               if (!result.value.hasMore) break;

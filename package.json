@@ -74,6 +74,7 @@
     "@tanstack/eslint-plugin-query": "^5.101.2",
     "@tanstack/react-query-devtools": "^5.101.2",
     "@taskoid/auth-client": "workspace:*",
+    "@taskoid/client": "workspace:*",
     "@taskoid/contract": "workspace:*",
     "@taskoid/domain": "workspace:*",
     "@testing-library/jest-dom": "^6.9.1",

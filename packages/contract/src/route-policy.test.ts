@@ -31,7 +31,9 @@ const LEGACY_ROUTES: readonly string[] = Object.freeze([
   'tenantProfile GET /api/public/tenants/:slug/v/:version',
 ]);
 
-const NON_COLLECTION_V1_PATHS: readonly string[] = ['/api/v1/openapi.json', '/api/v1/audit', '/api/v1/me', '/api/v1/workspaces/current', '/api/v1/trash', '/api/v1/events/stream'];
+const NON_COLLECTION_V1_PATHS: readonly string[] = [
+  '/api/v1/openapi.json', '/api/v1/audit', '/api/v1/me', '/api/v1/workspaces/current', '/api/v1/trash', '/api/v1/events/stream', '/api/v1/sync/snapshot',
+];
 const NON_COLLECTION_V1_INTENTS: readonly string[] = ['POST /api/v1/audit/:id/revert'];
 const NESTED_V1_ITEM_ROUTES: readonly string[] = ['DELETE /api/v1/tasks/:id/relations/:relationId'];
 

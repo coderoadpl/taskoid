@@ -1,4 +1,4 @@
-import type { Actor, Comment, Epic, EpicProgressBucket, EpicState, Label, Inbox, Status, Workspace, WorkspaceUpdate, BoardId, Card, Member, Membership, Page, PageRequest, StaffMember, StaffRole, Tenant, TenantDomain, Task, TaskRelation, RelationTask, Todo, QuickAddDirectory } from '@taskoid/domain';
+import type { Actor, Comment, Epic, EpicProgressBucket, EpicState, Label, Inbox, Project, Section, Status, Workspace, WorkspaceUpdate, BoardId, Card, Member, Membership, Page, PageRequest, StaffMember, StaffRole, Tenant, TenantDomain, Task, TaskRelation, RelationTask, Todo, QuickAddDirectory } from '@taskoid/domain';
 
 /**
  * Ports: interfaces the core depends on, implemented in `adapters/`.
@@ -34,7 +34,36 @@ export interface ChangeRecord {
 
 export interface ChangeFeed {
   head(tenantId: string): Promise<string>;
-  list(tenantId: string, after: string, limit: number): Promise<ChangeRecord[]>;
+  replay(tenantId: string, after: string, limit: number, cutoff: string): Promise<{ head: string; expired: boolean; rows: ChangeRecord[] }>;
+}
+
+interface SyncSnapshotAccess {
+  projectIds: readonly string[] | null;
+  workspace: boolean;
+  projects: boolean;
+  statuses: boolean;
+  sections: boolean;
+  labels: boolean;
+  tasks: boolean;
+  epics: boolean;
+  comments: boolean;
+  sensitive: boolean;
+}
+
+export interface SyncSnapshotReader {
+  read(tenantId: string, access: SyncSnapshotAccess): Promise<{
+    seq: string;
+    workspace: Workspace | null;
+    projects: Project[];
+    statuses: Status[];
+    sections: Section[];
+    labels: Label[];
+    tasks: Task[];
+    epics: Epic[];
+    epicBuckets: (EpicProgressBucket & { epicId: string })[];
+    comments: Comment[];
+    taskRelations: TaskRelation[];
+  }>;
 }
 
 export interface TrashItem {
