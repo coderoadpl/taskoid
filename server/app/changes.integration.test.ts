@@ -9,7 +9,7 @@ import {
   type SyncSnapshot,
 } from '@taskoid/contract';
 import { decodePublicId, encodePublicId, type Actor } from '@taskoid/domain';
-import { exerciseSyncReplay } from '../../scripts/sync-replay-test-driver.js';
+import { exerciseReceiptWindowElapsed, exerciseStaleWriteRejection, exerciseSyncReplay } from '../../scripts/sync-replay-test-driver.js';
 import { createAuditRepository } from '#adapters/db/audit-repository.js';
 import { createChangeFeed } from '#adapters/db/change-feed-repository.js';
 import { createCommentRepository } from '#adapters/db/comments-repository.js';
@@ -151,6 +151,16 @@ describe('the sync snapshot with Postgres', () => {
       FROM audit_events WHERE tenant_id = $1 AND seq > $2 AND idempotency_key IS NOT NULL GROUP BY idempotency_key ORDER BY idempotency_key`, [tenant, start]);
     expect(effects.rows).toEqual(keys.sort().map((key) => ({ key, count: 1 })));
   }, 30_000);
+
+  it.each([
+    { scenario: 'rejects a stale queued edit after an agent edit and keeps the next write queued', seed: 0xc0f11c7, run: exerciseStaleWriteRejection },
+    { scenario: 'blocks an attempted write after the receipt window elapses', seed: 0xe7a1, run: exerciseReceiptWindowElapsed },
+  ])('$scenario (seed $seed)', async ({ seed, run }) => {
+    const task = await createTask('Sync fixture');
+    await run({ seed, workspace: tenant, taskId: task.id, taskVersion: task.version,
+      serve: async (input, init) => replayApp.request(input, init), authoritative: getSnapshot,
+    });
+  });
 
   it('returns the authoritative scoped catalog with the workspace head', async () => {
     const home = await success(await send(API_ROUTES.projectCreate.path, 'POST', { key: 'SHOW', name: 'Visible' }), envelopeSchema(projectWireSchema));

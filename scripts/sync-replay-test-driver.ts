@@ -22,41 +22,30 @@ const localStore = (): SyncStore => {
   };
 };
 
-export const exerciseSyncReplay = async ({ seed, workspace, taskId, taskVersion, ownerActorId, agentActorId, serve, expireCursor, authoritative }: {
+type ReplayFixture = {
   seed: number;
   workspace: string;
   taskId: string;
   taskVersion: number;
-  ownerActorId: string;
-  agentActorId: string;
   serve: typeof fetch;
-  expireCursor(): Promise<void>;
   authoritative(): Promise<SyncSnapshot>;
-}) => {
-  let randomState = seed;
-  const choose = (count: number) => {
-    randomState ^= randomState << 13;
-    randomState ^= randomState >>> 17;
-    randomState ^= randomState << 5;
-    return (randomState >>> 0) % count;
-  };
+};
+
+const initialTime = 1_000;
+
+const createReplayFixture = ({ seed, workspace, serve }: ReplayFixture) => {
   const origin = 'https://sync-fixture.example.test';
   const scope = { origin, workspaceId: workspace, accountId: 'owner' };
   const ownerAuthorization = 'Bearer fixture-owner';
   const agent = createApiClient({ baseUrl: origin, fetchImpl: serve, headers: () => ({ authorization: 'Bearer fixture-sync-agent', 'x-tenant': workspace, 'Taskoid-Source': 'mcp' }) });
-  const expectedComments = new Map<string, string>();
-  const keys: string[] = [];
-  const unique = (suffix: string) => {
-    const id = `sync-${seed}-${suffix}`;
-    keys.push(id);
-    return id;
-  };
+  let now = initialTime;
 
   const peer = (deviceId: string) => {
     let mode: 'connected' | 'offline' | 'lose_response' = 'connected';
     const expired: string[] = [];
     const lost: string[] = [];
     const recovered: string[] = [];
+    const sent: string[] = [];
     let disconnects = 0;
     const fetchImpl: typeof fetch = async (input, init) => {
       if (mode === 'offline') {
@@ -64,9 +53,10 @@ export const exerciseSyncReplay = async ({ seed, workspace, taskId, taskVersion,
         throw new TypeError('Fixture disconnected before sending');
       }
       const request = new Request(input, init);
+      const key = request.headers.get('Idempotency-Key');
+      if (key !== null) sent.push(key);
       const response = await serve(request);
       const url = new URL(request.url);
-      const key = request.headers.get('Idempotency-Key');
       if (url.pathname === API_PATHS.changes && response.status === 410) expired.push(url.searchParams.get('since') ?? '');
       if (key !== null && response.ok) {
         if (response.headers.get('Idempotent-Replayed') === 'true') recovered.push(key);
@@ -83,18 +73,45 @@ export const exerciseSyncReplay = async ({ seed, workspace, taskId, taskVersion,
     const receiptBinding = crypto.randomUUID();
     const openClient = () => createSyncClient(store, createSyncTransport(scope, {
       workspaceSlug: workspace, authorization: ownerAuthorization, fetchImpl, receiptBinding,
-    }), () => 1_000);
+    }), () => now);
     let client = openClient();
-    return { get client() { return client; }, expired, lost, recovered, disconnects: () => disconnects,
+    return { deviceId, get client() { return client; }, expired, lost, recovered, sent, disconnects: () => disconnects,
       connect: (next: typeof mode) => { mode = next; },
       restart: () => { client = openClient(); },
-      add: async (suffix: string) => {
-        const id = unique(`${deviceId}-${suffix}`);
-        expectedComments.set(id, ownerActorId);
-        await client.enqueue({ id, type: 'addComment', deviceId, taskId, input: { body: id } });
-        return id;
-      },
     };
+  };
+  return { left: peer('left'), right: peer('right'), agent,
+    key: (suffix: string) => `sync-${seed}-${suffix}`,
+    advanceClock: (elapsedMs: number) => { now += elapsedMs; },
+  };
+};
+
+export const exerciseSyncReplay = async (fixture: ReplayFixture & {
+  ownerActorId: string;
+  agentActorId: string;
+  expireCursor(): Promise<void>;
+}) => {
+  const { seed, taskId, taskVersion, ownerActorId, agentActorId, expireCursor, authoritative } = fixture;
+  const { left, right, agent, key } = createReplayFixture(fixture);
+  let randomState = seed;
+  const choose = (count: number) => {
+    randomState ^= randomState << 13;
+    randomState ^= randomState >>> 17;
+    randomState ^= randomState << 5;
+    return (randomState >>> 0) % count;
+  };
+  const expectedComments = new Map<string, string>();
+  const keys: string[] = [];
+  const unique = (suffix: string) => {
+    const id = key(suffix);
+    keys.push(id);
+    return id;
+  };
+  const add = async ({ client, deviceId }: typeof left, suffix: string) => {
+    const id = unique(`${deviceId}-${suffix}`);
+    expectedComments.set(id, ownerActorId);
+    await client.enqueue({ id, type: 'addComment', deviceId, taskId, input: { body: id } });
+    return id;
   };
   const addAgent = async (suffix: string) => {
     const id = unique(`agent-${suffix}`);
@@ -103,12 +120,10 @@ export const exerciseSyncReplay = async ({ seed, workspace, taskId, taskVersion,
     return id;
   };
 
-  const left = peer('left');
-  const right = peer('right');
   const from = value(await left.client.sync());
   assert.equal(value(await right.client.sync()), from);
-  await right.add('queued-before-reset');
-  const lost = await left.add('queued-before-reset');
+  await add(right, 'queued-before-reset');
+  const lost = await add(left, 'queued-before-reset');
   left.connect('offline');
   assert.equal((await left.client.sync()).ok, false);
   assert.equal((await left.client.read()).pending[0]?.state, 'queued');
@@ -120,7 +135,7 @@ export const exerciseSyncReplay = async ({ seed, workspace, taskId, taskVersion,
   assert.deepEqual(left.lost, [lost]);
   const interrupted = await left.client.read();
   assert.equal(interrupted.pending[0]?.state, 'attempted');
-  assert.equal(interrupted.pending[0].firstAttemptAt, 1_000);
+  assert.equal(interrupted.pending[0].firstAttemptAt, initialTime);
   assert.deepEqual(interrupted.pending[0].command, { id: lost, type: 'addComment', deviceId: 'left', taskId, input: { body: lost } });
   assert.equal(interrupted.confirmed?.seq, String(BigInt(from) + 2n));
   assert.deepEqual(interrupted.confirmed.snapshot.comments.map(({ body }) => body), [agentWhileOffline]);
@@ -137,7 +152,7 @@ export const exerciseSyncReplay = async ({ seed, workspace, taskId, taskVersion,
   const title = `Edited offline, seed ${seed}`;
   await left.client.enqueue({ id: unique('left-edit'), type: 'updateTask', deviceId: 'left', taskId, ifMatch: `"${taskVersion}"`, input: { title } });
   for (let step = 0; step < 8; step++) {
-    for (const actor of [left, right]) if (choose(3) !== 0) await actor.add(`step-${step}`);
+    for (const actor of [left, right]) if (choose(3) !== 0) await add(actor, `step-${step}`);
     if (choose(2) === 0) await addAgent(`step-${step}`);
     const actor = choose(2) === 0 ? left : right;
     const connection = choose(4);
@@ -174,7 +189,7 @@ export const exerciseSyncReplay = async ({ seed, workspace, taskId, taskVersion,
   const uncertain = (await left.client.read()).pending;
   assert.equal(uncertain.length, 1);
   assert.equal(uncertain[0]?.state, 'attempted');
-  assert.equal(uncertain[0].firstAttemptAt, 1_000);
+  assert.equal(uncertain[0].firstAttemptAt, initialTime);
   assert.deepEqual(uncertain[0].command, editAfterRestart);
   left.restart();
   assert.deepEqual(await left.client.read(), { confirmed: null, pending: uncertain });
@@ -189,4 +204,67 @@ export const exerciseSyncReplay = async ({ seed, workspace, taskId, taskVersion,
   assert.equal(editedTask?.title, editAfterRestart.input.title);
   assert.equal(editedTask.version, task.version + 1);
   return { start: from, keys };
+};
+
+export const exerciseStaleWriteRejection = async (fixture: ReplayFixture) => {
+  const { taskId, taskVersion, seed, authoritative } = fixture;
+  const { left, right, agent, key } = createReplayFixture(fixture);
+  assert.equal(value(await left.client.sync()), value(await right.client.sync()));
+  const edit = { id: key('stale-edit'), type: 'updateTask', deviceId: left.deviceId, taskId,
+    ifMatch: `"${taskVersion}"`, input: { title: `Offline edit, seed ${seed}` } } as const;
+  const later = { id: key('later-comment'), type: 'addComment', deviceId: left.deviceId, taskId,
+    input: { body: `Queued behind the edit, seed ${seed}` } } as const;
+  await left.client.enqueue(edit);
+  await left.client.enqueue(later);
+
+  const title = `Agent edit, seed ${seed}`;
+  value(await agent.updateTask(taskId, { title }, edit.ifMatch, undefined, false, key('agent-edit')));
+  const confirmed = await authoritative();
+  const task = confirmed.snapshot.tasks.find(({ id }) => id === taskId);
+  assert.equal(task?.title, title);
+  assert.equal(task.version, taskVersion + 1);
+
+  const result = await left.client.sync();
+  assert.ok(!result.ok && result.error.phase === 'replay' && result.error.issue.kind === 'rejected', JSON.stringify(result));
+  assert.equal(result.error.commandId, edit.id);
+  assert.equal(result.error.issue.error.code, 'precondition_failed');
+  assert.deepEqual(await left.client.read(), { confirmed, pending: [
+    { state: 'blocked', command: edit, firstAttemptAt: initialTime, issue: result.error.issue },
+    { state: 'queued', command: later },
+  ] });
+  assert.deepEqual(left.sent, [edit.id]);
+  assert.equal(value(await right.client.sync()), confirmed.seq);
+  assert.deepEqual(await right.client.read(), { confirmed, pending: [] });
+  assert.deepEqual(await authoritative(), confirmed);
+};
+
+export const exerciseReceiptWindowElapsed = async (fixture: ReplayFixture) => {
+  const { taskId, seed, authoritative } = fixture;
+  const { left, right, key, advanceClock } = createReplayFixture(fixture);
+  value(await left.client.sync());
+  const command = { id: key('expired-receipt'), type: 'addComment', deviceId: left.deviceId, taskId,
+    input: { body: `Committed before the response was lost, seed ${seed}` } } as const;
+  await left.client.enqueue(command);
+  left.connect('lose_response');
+  const interrupted = await left.client.sync();
+  assert.ok(!interrupted.ok && interrupted.error.phase === 'replay' && interrupted.error.issue.kind === 'retry', JSON.stringify(interrupted));
+  assert.deepEqual(left.lost, [command.id]);
+  const { pending } = await left.client.read();
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0]?.state, 'attempted');
+  assert.equal(pending[0].firstAttemptAt, initialTime);
+  assert.deepEqual(pending[0].command, command);
+
+  const confirmed = await authoritative();
+  assert.equal(confirmed.snapshot.comments.filter(({ body }) => body === command.input.body).length, 1);
+  left.restart();
+  advanceClock(24 * 60 * 60 * 1_000 + 1);
+  left.connect('connected');
+  const issue = { kind: 'receipt_window_elapsed' } as const;
+  assert.deepEqual(await left.client.sync(), { ok: false, error: { phase: 'replay', commandId: command.id, issue } });
+  assert.deepEqual(await left.client.read(), { confirmed, pending: [{ state: 'blocked', command, firstAttemptAt: initialTime, issue }] });
+  assert.deepEqual(left.sent, [command.id]);
+  assert.equal(value(await right.client.sync()), confirmed.seq);
+  assert.deepEqual(await right.client.read(), { confirmed, pending: [] });
+  assert.deepEqual(await authoritative(), confirmed);
 };
