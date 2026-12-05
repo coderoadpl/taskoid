@@ -103,6 +103,35 @@ describe('audit revert', () => {
     expect(await f.revert(f.plant({ entityId: 'prj_00000000000000000000000000' }))).toMatchObject({ ok: false, error: { code: 'validation' } });
   });
 
+  it('requires a non-author owner to be human and have an active session to revert a task update', async () => {
+    const f = setup();
+    const task = await f.task({ title: 'Before' });
+    await f.expectOk(writeTask(f.ctx, 'update', task.id, { title: 'After' }, f.deps, writeRequest, serializeTestWrite));
+    const [update] = f.record();
+    if (!update) throw new Error('Missing update event');
+    const actor = f.ctx.identity.actor;
+    if (!actor) throw new Error('Missing actor');
+    const agentId = '019b0000-0000-7000-8000-0000000aaaaa';
+    const ownerId = '019b0000-0000-7000-8000-0000000bbbbb';
+    const agentOwner: Ctx = {
+      ...f.ctx,
+      identity: { ...f.ctx.identity, staffRole: 'owner', actor: { ...actor, id: agentId, kind: 'agent', userId: null, agentKind: 'codex', hostLabel: 'host' } },
+    };
+    const humanOwner: Ctx = {
+      ...f.ctx,
+      identity: { ...f.ctx.identity, staffRole: 'owner', actor: { ...actor, id: ownerId } },
+    };
+    f.state.actors.push({ id: agentId, disabledAt: null }, { id: ownerId, disabledAt: null });
+
+    expect(await f.revert(update, agentOwner)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(f.row(task.uuid)?.title).toBe('After');
+    const sessionlessOwner = await revertAudit(humanOwner, update, {}, f.deps, { ...writeRequest, sessionId: null }, serializeTestWrite);
+    expect(sessionlessOwner).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(f.row(task.uuid)?.title).toBe('After');
+    await f.expectOk(f.revert(update, humanOwner));
+    expect(f.row(task.uuid)?.title).toBe('Before');
+  });
+
   it('turns task create and restore events into deletes and delete events into restores', async () => {
     const f = setup();
     const task = await f.task();
