@@ -11,6 +11,7 @@ export * from './comment.js';
 export * from './label.js';
 export * from './epic-id.js';
 export * from './epic.js';
+export * from './portfolio.js';
 export * from './write.js';
 export * from './changes.js';
 export * from './sync.js';

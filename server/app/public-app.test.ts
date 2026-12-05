@@ -50,6 +50,7 @@ const depsWith = (findBySlug: AppDeps['tenants']['findBySlug']): AppDeps => ({
   comments: { listByTask: async () => ({ items: [], next: null }) },
   tasks: { relations: async () => [], find: async () => null, listPageByTenant: async () => ({ items: [], next: null }), quickAddDirectory: async () => ({ projects: [], sections: [], labels: [], actors: [] }) },
   epics: { list: async () => [], find: async () => null, progress: async () => [] },
+  portfolio: { read: async () => ({ timezone: 'UTC', today: '2026-01-01', projects: [], epics: [], tasks: [], activity: [], ticks: [] }) },
   todos: { listByTenant: async () => [], create: async () => {} },
   cards: { listByTenant: async () => [], create: async () => {}, updatePositions: async () => {} },
   members: {

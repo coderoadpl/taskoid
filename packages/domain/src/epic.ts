@@ -11,7 +11,7 @@ export const epicStateSchema = z.enum(EPIC_STATES);
 export type EpicState = z.infer<typeof epicStateSchema>;
 export type EpicAction = 'start' | 'complete' | 'cancel' | 'reopen';
 
-const epicDateSchema = z.iso.date().refine((date) => !date.startsWith('0000'), 'Year 0000 is not a calendar year');
+export const epicDateSchema = z.iso.date().refine((date) => !date.startsWith('0000'), 'Year 0000 is not a calendar year');
 export const epicFieldsSchema = z.object({
   name: catalogNameSchema(120),
   description: catalogTextSchema.refine((s) => new TextEncoder().encode(s).length <= 32768, 'Description exceeds 32 KiB'),

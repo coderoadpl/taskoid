@@ -1,6 +1,7 @@
 import { registerCommentRoutes } from './comment-routes.js';
 import { registerLabelRoutes } from './label-routes.js';
 import { registerEpicRoutes } from './epic-routes.js';
+import { registerPortfolioRoute } from './portfolio-route.js';
 import { registerTaskRelationRoutes } from './task-relation-routes.js';
 import { registerProjectRoutes } from './project-routes.js';
 import { registerLiveRoutes } from './live-routes.js';
@@ -258,6 +259,7 @@ export const buildApp = (deps: AppDeps) => {
   registerProjectRoutes(app, deps);
   registerLabelRoutes(app, deps);
   registerEpicRoutes(app, deps);
+  registerPortfolioRoute(app, deps);
   registerTaskRelationRoutes(app, deps);
   registerCommentRoutes(app, deps);
   registerLiveRoutes(app, deps);
