@@ -7,6 +7,7 @@ import { createUuidV7Generator } from '#adapters/db/uuid-v7.js';
 
 import { createDb, type Db } from '#adapters/db/client.js';
 import { createAuditRepository } from '#adapters/db/audit-repository.js';
+import { createSyncSnapshotReader } from '#adapters/db/sync-snapshot-repository.js';
 import { createChangeFeed } from '#adapters/db/change-feed-repository.js';
 import { createMaintenanceRepository, createTrashRepository } from '#adapters/db/trash-repository.js';
 import { createPostgresJobQueue } from '#adapters/jobs/queue.js';
@@ -35,6 +36,7 @@ import type {
   AuthPort,
   AuditRepository,
   ChangeFeed,
+  SyncSnapshotReader,
   BackfillPort,
   CardRepository,
   Clock,
@@ -81,6 +83,7 @@ export interface AppDeps {
   epics: EpicRepository;
   audit: AuditRepository;
   changes: ChangeFeed;
+  syncSnapshots: SyncSnapshotReader;
   /** Null on Vercel: a serverless function cannot hold a stream open, so clients poll `changes`. */
   liveStream: LiveStreamSettings | null;
   trash: TrashRepository;
@@ -264,6 +267,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort } =
     epics: createEpicRepository(db),
     audit: createAuditRepository(db),
     changes: createChangeFeed(db),
+    syncSnapshots: createSyncSnapshotReader(db),
     liveStream: env.VERCEL === undefined ? LIVE_STREAM_DEFAULTS : null,
     cards: createCardRepository(db),
     members: createMemberRepository(db),

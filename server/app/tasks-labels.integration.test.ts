@@ -448,6 +448,7 @@ it('cascades across forty thousand maximum-description tasks without aggregating
     FROM tasks CROSS JOIN generate_series(2,$2::int) n WHERE id=$1`, [decodePublicId('tsk', first.id), count]);
   await pool.query('UPDATE projects SET next_ref_number=$2 WHERE id=$1', [decodePublicId('prj', projectId), count + 1]);
   await pool.query('UPDATE tenants SET catalog_version=catalog_version+1 WHERE id=$1', [tenantId]);
+  await pool.query('ANALYZE tasks');
   expect((await pool.query('SELECT sum(octet_length(description))::text AS bytes FROM tasks WHERE tenant_id=$1', [tenantId])).rows).toEqual([{ bytes: String(count * 32768) }]);
   const snapshot = await deps.catalog.snapshot(tenantId, { taskLabelId: decodePublicId('lbl', value.id) ?? '' });
   expect(snapshot.tasks).toEqual([]);

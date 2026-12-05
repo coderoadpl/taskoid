@@ -4,3 +4,4 @@ export * from './queries.js';
 export * from './pages.js';
 export * from './live.js';
 export * from './own-writes.js';
+export * from './sync.js';

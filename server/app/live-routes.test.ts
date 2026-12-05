@@ -17,20 +17,21 @@ const change = (seq: number, overrides: Partial<ChangeRecord> = {}): ChangeRecor
 const setup = (settings: Partial<LiveStreamSettings> | null = {}) => {
   const state: {
     user: AuthenticatedUser | null; staff: boolean; role: 'owner' | 'admin'; tenant: typeof acme; rows: ChangeRecord[];
-    head: string | null; failList: boolean; authChecks: number; heads: number; onList: (() => void) | null;
+    head: string | null; expired: boolean; failList: boolean; authChecks: number; heads: number; onList: (() => void) | null;
   } = {
     user: { sessionId: 'session-1', userId: 'user-1', email: 'demo@taskoid.test', name: 'Demo', emailVerified: true },
-    staff: true, role: 'owner', tenant: acme, rows: [], head: null, failList: false, authChecks: 0, heads: 0, onList: null,
+    staff: true, role: 'owner', tenant: acme, rows: [], head: null, expired: false, failList: false, authChecks: 0, heads: 0, onList: null,
   };
   const changes: ChangeFeed = {
     head: async () => {
       state.heads += 1;
       return state.head ?? state.rows.at(-1)?.seq ?? '0';
     },
-    list: async (_tenantId, after, limit) => {
+    replay: async (_tenantId, after, limit) => {
       if (state.failList) throw new Error('feed down');
       state.onList?.();
-      return state.rows.filter((row) => BigInt(row.seq) > BigInt(after)).slice(0, limit);
+      return { head: state.head ?? state.rows.at(-1)?.seq ?? '0', expired: state.expired,
+        rows: state.rows.filter((row) => BigInt(row.seq) > BigInt(after)).slice(0, limit) };
     },
   };
   const base = baseDeps();
@@ -144,6 +145,36 @@ describe('GET /api/v1/events/stream', () => {
     expect(stream.text()).toContain('event: ready\nid: 2\n');
     live.state.head = '1';
     expect(await stream.until((text) => text.includes('event: reset\nid: 1\n'))).toBe(true);
+    await stream.cancel();
+  });
+
+  it('revokes an expired stream without sending a reset after the workspace grant is removed', async () => {
+    const live = setup({ recheckMs: 60_000 });
+    live.state.rows = [change(1)];
+    const stream = sse(await live.get(API_PATHS.eventsStream));
+    expect(await stream.until((text) => text.includes('event: ready'))).toBe(true);
+    live.state.onList = () => { live.state.staff = false; };
+    live.state.expired = true;
+    live.state.rows.push(change(2));
+    expect(await stream.end()).toBe(false);
+    expect(stream.text().match(/event: \w+/g)).toEqual(['event: ready', 'event: revoked']);
+    expect(stream.text()).toContain('event: revoked\ndata: {"reason":"forbidden"}\n\n');
+  });
+
+  it('sends one reset at the replacement cursor when retention and a role change coincide', async () => {
+    const live = setup({ recheckMs: 60_000 });
+    live.state.rows = [change(1)];
+    const stream = sse(await live.get(API_PATHS.eventsStream));
+    expect(await stream.until((text) => text.includes('event: ready'))).toBe(true);
+    live.state.onList = () => { live.state.role = 'admin'; };
+    live.state.expired = true;
+    live.state.rows.push(change(2));
+    expect(await stream.until((text) => text.includes('event: reset\nid: 2\n'))).toBe(true);
+    live.state.expired = false;
+    live.state.rows.push(change(3));
+    expect(await stream.until((text) => text.includes('event: change\nid: 3\n'))).toBe(true);
+    expect(stream.text().match(/event: reset/g)).toHaveLength(1);
+    expect(stream.text()).not.toContain('event: change\nid: 2\n');
     await stream.cancel();
   });
 
