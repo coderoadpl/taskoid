@@ -591,7 +591,7 @@ Owner clarification 2026-12-03: agents write the task data; the human opens Task
 - **Agent activity on the bar:** one tick per WorkLog linked to the epic's tasks, coloured by agent kind, with a live pulse when the WorkLog is `active`; a blocked marker when any linked root task is blocked (§6.19).
 - **Axis:** today line; zoom week, month, quarter; pinch/scroll on trackpad; `t` jumps to today. No dependency arrows, critical path or resource levelling (still non-goals, §5.4).
 - **Drill-down:** clicking a bar opens the epic inspector: progress, linked root tasks grouped by status category, and the epic's WorkLogs newest first. Each WorkLog row has one primary **Open thread** action (§8.9.1) plus "Copy resume command".
-- **Data:** one read, `GET /api/v1/portfolio?from=&to=` (US-094), returning projects, epics with derived span fields and progress, and WorkLog ticks; the native client caches it in GRDB so the screen opens offline. Read < 1 s for 30 projects × 20 epics × 2 000 WorkLogs (NFR-3 class).
+- **Data:** one read, `GET /api/v1/portfolio?from=&to=` (US-094), returning projects, epics with derived span fields and progress, and WorkLog ticks; `from` and `to` are inclusive and the window may span at most 3 660 days. The native client caches it in GRDB so the screen opens offline. Read < 1 s for 30 projects × 20 epics × 2 000 WorkLogs (NFR-3 class).
 - **iOS:** the same rows as a vertically scrolling list with a compact bar per epic; a Medium/Large widget "Epiki w toku" shows the five epics with the latest activity.
 
 Bars from `start` to `deadline` for single tasks (the former v1.x task timeline) stay deferred to v2.
@@ -1618,7 +1618,7 @@ Delivery split: US-093 exposes `openBlockerCount` in the task read model. US-029
 - [ ] An expired cursor gets 410; snapshot + replay of pending commands converges; a randomized disconnect test with two clients and an agent ends in identical state.
 
 **US-094 Portfolio timeline API.** FR-131 (§7.7).
-- [ ] `GET /api/v1/portfolio?from=&to=` returns active projects, each epic under its home project with `span {start, end, startSource, endSource}` (sources as specified in §7.7), `percent`, blocked flag and WorkLog ticks `{at, agentKind, state, workLogId}`; contract tests cover every span source and the tie rule for the home project.
+- [ ] `GET /api/v1/portfolio?from=&to=` returns active projects, each epic under its home project with `span {start, end, startSource, endSource}` (sources as specified in §7.7), `percent`, blocked flag and WorkLog ticks `{at, agentKind, state, workLogId}`; the endpoint rejects windows longer than 3 660 days including both endpoints. Contract tests cover every span source and the tie rule for the home project.
 - [ ] Answers in < 1 s for 30 projects × 20 epics × 2 000 WorkLogs on the seeded performance fixture.
 
 ### M3 — AI-First Core & 100% Todoist Replacement

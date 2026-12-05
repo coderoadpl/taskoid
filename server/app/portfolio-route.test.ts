@@ -84,13 +84,22 @@ it('omits closed epics by default and returns unassigned epics only within the r
 });
 
 it('rejects invalid date ranges and unauthorized access before hitting the read port', async () => {
-  const { app, read } = fixture({ scopes: [] });
+  const { app, read } = fixture();
   expect((await app.request(`${route.path}?from=2026-12-05&to=2026-12-01`)).status).toBe(400);
-  expect((await app.request(endpoint)).status).toBe(403);
+  expect((await app.request(`${route.path}?from=2026-01-01&to=2036-01-09`)).status).toBe(400);
   expect(read).not.toHaveBeenCalled();
+  const unscoped = fixture({ scopes: [] });
+  expect((await unscoped.app.request(endpoint)).status).toBe(403);
+  expect(unscoped.read).not.toHaveBeenCalled();
   const denied = fixture({ staffRole: null, tenantId: null });
   expect((await denied.app.request(endpoint)).status).toBe(403);
   expect(denied.read).not.toHaveBeenCalled();
+});
+
+it('accepts a window of exactly 3660 inclusive days', async () => {
+  const { app, read } = fixture();
+  expect((await app.request(`${route.path}?from=2026-01-01&to=2036-01-08`)).status).toBe(200);
+  expect(read).toHaveBeenCalledOnce();
 });
 
 it('omits epics for a listed-project principal with project and task scopes but no epic scope', async () => {

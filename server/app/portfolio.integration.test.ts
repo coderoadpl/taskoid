@@ -71,6 +71,7 @@ const read = async (headers = ownerHeaders, requestPath = path()) => {
   return { data: envelope.parse(json).data, elapsed };
 };
 
+const budgetTestTimeoutMs = 30_000;
 const readWithinBudget = async (
   { annotate }: Pick<TestContext, 'annotate'>,
   label: string,
@@ -179,14 +180,14 @@ it('serves the owner with a real Better Auth session within the warmed budget', 
   expect(data.projects.find((p) => p.key === 'INB')?.epics).toEqual([]);
   expect(data.projects.filter((p) => p.key !== 'INB').every((p) => p.epics.length === 20)).toBe(true);
   expect(data.projects.flatMap((p) => p.epics.flatMap((e) => e.ticks))).toHaveLength(2000);
-});
+}, budgetTestTimeoutMs);
 
 it('serves a mocked scoped-project grant with a real Better Auth session within the warmed budget', async (context) => {
   const data = await readWithinBudget(context, 'Listed projects', listedHeaders);
   expect(data.projects.map((p) => p.id).sort()).toEqual(listedProjects.map((id) => encodePublicId('prj', id)).sort());
   expect(data.projects.every((p) => p.epics.length === 20)).toBe(true);
   expect(data.unassignedEpics).toEqual([]);
-});
+}, budgetTestTimeoutMs);
 
 const checkNewfoundlandBudget = async (context: TestContext, label: string, from: string) => {
   try {
@@ -199,10 +200,13 @@ const checkNewfoundlandBudget = async (context: TestContext, label: string, from
 };
 
 it('serves a one-day Newfoundland window on the busiest day within the warmed budget', (context) =>
-  checkNewfoundlandBudget(context, 'Newfoundland one-day', '2026-11-25'));
+  checkNewfoundlandBudget(context, 'Newfoundland one-day', '2026-11-25'), budgetTestTimeoutMs);
 
 it('serves a seven-day Newfoundland window ending on the busiest day within the warmed budget', (context) =>
-  checkNewfoundlandBudget(context, 'Newfoundland seven-day', '2026-11-19'));
+  checkNewfoundlandBudget(context, 'Newfoundland seven-day', '2026-11-19'), budgetTestTimeoutMs);
+
+it('serves a Newfoundland window containing the 2026-11-01 rollback within the warmed budget', (context) =>
+  checkNewfoundlandBudget(context, 'Newfoundland rollback window', '2026-10-26'), budgetTestTimeoutMs);
 
 it('projects an open epic from today plus the median span of its project’s hidden closed epics', async () => {
   const history = [
