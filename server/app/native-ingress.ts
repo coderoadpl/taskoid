@@ -3,6 +3,7 @@ import { trustedAuthHeaders } from './auth-network.js';
 
 type NativeFetch = Parameters<typeof serve>[0]['fetch'];
 const loopbackRequests = new WeakSet<Request>();
+const servePeers = new WeakMap<Request, string>();
 
 const matchesOriginForm = (target: string | undefined, url: URL) => {
   if (!target?.startsWith('/') || target.startsWith('//') || target.includes('#')) return false;
@@ -12,14 +13,19 @@ const matchesOriginForm = (target: string | undefined, url: URL) => {
 };
 
 export const isNativeLoopbackIngress = (req: Request) => loopbackRequests.has(req);
+export const nativeServePeer = (req: Request) => servePeers.get(req);
 
 export const nativePublicFetch = (fetch: NativeFetch, privateListener: boolean): NativeFetch => (request, bindings) => {
   const { incoming } = bindings;
   const { socket } = incoming;
+  const loopback = privateListener && socket.localAddress === '127.0.0.1' && socket.remoteAddress === '127.0.0.1' &&
+    matchesOriginForm(incoming.url, new URL(request.url));
+  const servePeer = loopback ? request.headers.get('x-forwarded-for') : null;
   const headers = trustedAuthHeaders(request.headers, socket.remoteAddress);
   const forwarded = new Request(request, { headers });
-  if (privateListener && socket.localAddress === '127.0.0.1' && socket.remoteAddress === '127.0.0.1') {
-    if (matchesOriginForm(incoming.url, new URL(forwarded.url))) loopbackRequests.add(forwarded);
+  if (loopback) {
+    loopbackRequests.add(forwarded);
+    if (servePeer !== null) servePeers.set(forwarded, servePeer);
   }
   return fetch(forwarded, bindings);
 };
