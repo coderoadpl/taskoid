@@ -65,6 +65,8 @@ export const serverEnvSchema = z.object({
   TASKOID_TAILSCALE_OWNER_LOGIN: z.string().regex(/^[\x21-\x2b\x2d-\x7e]{1,254}$/).optional(),
   TASKOID_TAILSCALE_OWNER_USER_ID: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/).optional(),
   TASKOID_TAILSCALE_WORKSPACE_ID: z.string().regex(/^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/).optional(),
+  TASKOID_TAILSCALE_TAGGED_AGENTS: z.string().optional(),
+  TASKOID_TAILSCALE_LOCALAPI_SOCKET: z.string().optional(),
   TENANT_CREATION: z.enum(TENANT_CREATION_MODES).default('open'),
   // Set by Vercel on every deployment (`VERCEL=1`). Presence is the "we are
   // deployed on Vercel" signal the hardening refinements key off.

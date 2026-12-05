@@ -7,7 +7,7 @@ import {
   seedEnvSchema,
 } from '#core/config.js';
 
-import { DEV_ONLY_SECRET, loadEnv, parseEnv } from './env.js';
+import { DEV_ONLY_SECRET, loadEnv, parseEnv, readTailscaleSettings } from './env.js';
 
 beforeEach(() => {
   vi.stubEnv('AUTH_RATE_LIMIT', undefined);
@@ -112,6 +112,39 @@ describe('Tailscale configuration', () => {
     ['INTERNAL_PORT', '46318'], ['INTERNAL_BACKFILL_SECRET', 'not-an-actual-secret-value'],
   ])('rejects incompatible %s=%s', (key, value) => {
     expect(parseEnv({ ...tailscaleEnv, [key]: value }).success).toBe(false);
+  });
+
+  it('leaves tagged agents disabled without an allow-list', () => {
+    const env = parseEnv(tailscaleEnv);
+    if (!env.success) throw env.error;
+    expect(readTailscaleSettings({ ...env.data, APP_BASE_URL: tailscaleEnv.APP_BASE_URL })).toMatchObject({
+      taggedAgents: new Map(), localApiSocket: null,
+    });
+    expect(parseEnv({ ...tailscaleEnv, TASKOID_TAILSCALE_LOCALAPI_SOCKET: '/run/tailscaled.sock' }).success).toBe(false);
+  });
+
+  it.each([undefined, '/run/custom-tailscaled.sock'])('resolves the allow-list, tailnet and socket (%s)', (socket) => {
+    const origin = tailscaleEnv.APP_BASE_URL + ':10443';
+    const env = parseEnv({
+      ...tailscaleEnv, APP_BASE_URL: origin, TASKOID_TAILSCALE_TAGGED_AGENTS: 'tag:my-host=fixture-host', TASKOID_TAILSCALE_LOCALAPI_SOCKET: socket,
+    });
+    if (!env.success) throw env.error;
+    expect(readTailscaleSettings({ ...env.data, APP_BASE_URL: origin })).toMatchObject({
+      host: 'service.example-tailnet.ts.net:10443', tailnetSuffix: 'example-tailnet.ts.net',
+      taggedAgents: new Map([['tag:my-host', 'fixture-host']]), localApiSocket: socket ?? '/var/run/tailscale/tailscaled.sock',
+    });
+  });
+
+  it.each(['relative.sock', '', '/run/bad\u0000.sock'])('rejects an invalid LocalAPI socket path (%j)', (socket) => {
+    expect(parseEnv({ ...tailscaleEnv, TASKOID_TAILSCALE_TAGGED_AGENTS: 'tag:my-host=fixture-host', TASKOID_TAILSCALE_LOCALAPI_SOCKET: socket }).success).toBe(false);
+  });
+
+  it('does not consume tagged-agent settings in Better Auth mode', () => {
+    const vars = { TASKOID_TAILSCALE_TAGGED_AGENTS: 'not-a-mapping', TASKOID_TAILSCALE_LOCALAPI_SOCKET: 'relative.sock' };
+    const env = parseEnv({ ...localDev(), ...vars });
+    if (!env.success) throw env.error;
+    expect(readTailscaleSettings({ ...env.data, APP_BASE_URL: tailscaleEnv.APP_BASE_URL })).toBeNull();
+    expect(parseEnv({ ...tailscaleEnv, TASKOID_TAILSCALE_TAGGED_AGENTS: vars.TASKOID_TAILSCALE_TAGGED_AGENTS }).success).toBe(false);
   });
 
   it('rejects the serverless entry even if there is no platform env marker', () => {

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { decodePublicId } from '@taskoid/domain';
 
 import { DEV_ONLY_SECRET, serverEnvSchema, type ServerEnvParsed } from '#core/config.js';
+import { taggedAgentsSchema } from '#core/tagged-agent.js';
 
 export { DEV_ONLY_SECRET };
 
@@ -16,21 +17,32 @@ const tailscaleRequirements = {
   TASKOID_TAILSCALE_OWNER_LOGIN: serverEnvSchema.shape.TASKOID_TAILSCALE_OWNER_LOGIN.unwrap(),
   TASKOID_TAILSCALE_OWNER_USER_ID: serverEnvSchema.shape.TASKOID_TAILSCALE_OWNER_USER_ID.unwrap(),
   TASKOID_TAILSCALE_WORKSPACE_ID: serverEnvSchema.shape.TASKOID_TAILSCALE_WORKSPACE_ID.unwrap(),
+  TASKOID_TAILSCALE_TAGGED_AGENTS: taggedAgentsSchema,
+  TASKOID_TAILSCALE_LOCALAPI_SOCKET: serverEnvSchema.shape.TASKOID_TAILSCALE_LOCALAPI_SOCKET.unwrap()
+    .refine((path) => path.startsWith('/') && !path.includes('\u0000'), 'Expected an absolute Unix socket path').optional(),
 };
-const tailscaleSettings = z.object(tailscaleRequirements);
+const tailscaleSettings = z.object(tailscaleRequirements).refine(
+  (settings) => settings.TASKOID_TAILSCALE_LOCALAPI_SOCKET === undefined || settings.TASKOID_TAILSCALE_TAGGED_AGENTS.size > 0,
+  { path: ['TASKOID_TAILSCALE_LOCALAPI_SOCKET'], message: 'Requires TASKOID_TAILSCALE_TAGGED_AGENTS' },
+);
 
 export const readTailscaleSettings = (env: Env) => {
   if (env.TASKOID_AUTH_MODE !== 'tailscale-single-owner') return null;
   const settings = tailscaleSettings.parse(env);
   const workspaceId = decodePublicId('wsp', settings.TASKOID_TAILSCALE_WORKSPACE_ID);
   if (workspaceId === null) throw new Error('Invalid configured Tailscale workspace ID');
+  const url = new URL(settings.APP_BASE_URL);
+  const taggedAgents: ReadonlyMap<string, string> = settings.TASKOID_TAILSCALE_TAGGED_AGENTS;
   return {
     origin: settings.APP_BASE_URL,
-    host: new URL(settings.APP_BASE_URL).host,
+    host: url.host,
     login: settings.TASKOID_TAILSCALE_OWNER_LOGIN,
     userId: settings.TASKOID_TAILSCALE_OWNER_USER_ID,
     workspaceId,
     port: env.PORT,
+    taggedAgents,
+    tailnetSuffix: url.hostname.split('.').slice(1).join('.'),
+    localApiSocket: taggedAgents.size > 0 ? settings.TASKOID_TAILSCALE_LOCALAPI_SOCKET ?? '/var/run/tailscale/tailscaled.sock' : null,
   };
 };
 

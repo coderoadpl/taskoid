@@ -66,7 +66,7 @@ describe('workspace use cases', () => {
     expect(uuidMe.ok && uuidMe.value.user.id.startsWith('usr_')).toBe(true);
     expect((await getWorkspace(ctx, deps)).ok).toBe(true);
   });
-  it('rejects missing workspaces, Inboxes and disabled or missing actors', async () => {
+  it('requires a workspace and Inbox and accepts no actor but rejects a disabled actor', async () => {
     const deps = makeDeps();
     vi.mocked(deps.workspaces.find).mockResolvedValue(null);
     expect((await getWorkspace(ctx, deps)).ok).toBe(false);
@@ -76,7 +76,10 @@ describe('workspace use cases', () => {
     vi.mocked(deps.workspaces.findInbox).mockResolvedValue(null);
     expect((await getCurrentMe(ctx, deps)).ok).toBe(false);
     vi.mocked(deps.workspaces.findInbox).mockResolvedValue({ id: uuid, tenantId: 'tenant', name: 'Inbox', key: 'INB' });
-    expect((await getCurrentMe({ ...ctx, identity: { ...identity, actor: null } }, deps)).ok).toBe(false);
+    const me = await getCurrentMe({ ...ctx, identity: { ...identity, actor: null } }, deps);
+    expect(me.ok).toBe(true);
+    if (!me.ok) throw new Error('Expected current user');
+    expect(currentMeSchema.parse(me.value).actor).toBeNull();
     expect((await getCurrentMe({ ...ctx, identity: { ...identity, actor: { ...actor, disabledAt: workspace.createdAt } } }, deps)).ok).toBe(false);
   });
   it('denies agent principals, missing sessions and disabled actors', async () => {

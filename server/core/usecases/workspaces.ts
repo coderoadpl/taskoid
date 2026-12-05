@@ -26,11 +26,11 @@ export const getCurrentMe = async (ctx: Ctx, deps: WorkspaceDeps) => {
   const workspace = await deps.workspaces.find(scope.value);
   const inbox = await deps.workspaces.findInbox(scope.value);
   const actor = ctx.identity.actor;
-  if (!workspace || !inbox || !actor || actor.disabledAt !== null) return err(appError('workspace_not_found', 'Workspace provisioning is incomplete'));
+  if (!workspace || !inbox || (actor && actor.disabledAt !== null)) return err(appError('workspace_not_found', 'Workspace provisioning is incomplete'));
   return ok(currentMeSchema.parse({
     user: { id: encodePublicId('usr', ctx.identity.userId) ?? ctx.identity.userId },
     email: ctx.identity.email, name: ctx.identity.name, emailVerified: ctx.identity.emailVerified,
-    actor: { id: encodePublicId('act', actor.id), kind: actor.kind, displayName: actor.displayName },
+    actor: actor ? { id: encodePublicId('act', actor.id), kind: actor.kind, displayName: actor.displayName } : null,
     workspace: workspaceToWire(workspace), inboxProjectId: encodePublicId('prj', inbox.id), scopes: [],
   }));
 };

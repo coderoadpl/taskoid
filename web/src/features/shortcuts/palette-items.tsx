@@ -191,7 +191,7 @@ export const usePaletteItems = ({ layer, active, canSeeMembers, commands, naviga
         }, { checked: chosen.has(label.id) }));
       }
       case 'assignee': {
-        const meActorId = me.data?.actor.id ?? null;
+        const meActorId = me.data?.actor?.id ?? null;
         return [
           ...(meActorId === null ? [] : [item('assignee:me', t('assignToMe'), (task) =>
             task.assigneeActorId === meActorId ? null : { assigneeActorId: meActorId })]),

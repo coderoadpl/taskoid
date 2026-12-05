@@ -1,7 +1,9 @@
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { Socket } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
-import { API_PATHS, API_ROUTES, publicTenantDiscoveryPath } from '@taskoid/contract';
+import { API_PATHS, API_ROUTES, currentMeSchema, envelopeSchema, publicTenantDiscoveryPath } from '@taskoid/contract';
+import { encodePublicId } from '@taskoid/domain';
+import type { TailnetPeer, TailnetPeerLookup } from '#core/tailnet-peer-port.js';
 import type { TailscaleOwnerReader } from '#core/tailscale-owner-port.js';
 import { BETTER_AUTH_API_PATH_PATTERN } from '#adapters/auth/create-auth.js';
 import { buildApp } from './app.js';
@@ -18,8 +20,14 @@ const tenantId = 'workspace-fixture';
 const workspaceId = '019b0000-0000-7000-8000-000000000022';
 const attribution = { 'Taskoid-Actor': 'human', 'Taskoid-Host': 'fixture-host', 'Taskoid-Session': 'session-1' };
 const authPath = BETTER_AUTH_API_PATH_PATTERN.replace('*', 'get-session');
+const tailnetSuffix = 'example-tailnet.ts.net';
+const taggedAddress = '100.100.1.2';
+const taggedHost = 'bound-host';
+const taggedPeer = {
+  kind: 'tagged', name: `untrusted-node-name.${tailnetSuffix}.`, tags: ['tag:bound'], sharer: false, stableId: 'nFixture',
+} as const;
 
-const fixture = () => {
+const fixture = (enableTagged = true) => {
   const deps = baseDeps();
   const actor = {
     id: '019b0000-0000-7000-8000-000000000011', tenantId, userId, kind: 'human' as const, displayName: 'Owner',
@@ -39,10 +47,15 @@ const fixture = () => {
   const ping = vi.spyOn(deps.health, 'pingDatabase');
   const provision = vi.spyOn(deps.workspaces, 'applyHumanActor');
   deps.liveStream = LIVE_STREAM_DEFAULTS;
-  deps.tailscaleOwner = { settings: { origin, host, login, userId, workspaceId, port }, reader };
+  const lookup = vi.fn<TailnetPeerLookup['lookup']>().mockResolvedValue(taggedPeer);
+  const taggedAgents = new Map(enableTagged ? [['tag:bound', taggedHost], ['tag:other', 'other-host']] : []);
+  deps.tailscaleOwner = {
+    settings: { origin, host, login, userId, workspaceId, port, taggedAgents, tailnetSuffix, localApiSocket: enableTagged ? '/fixture.sock' : null },
+    reader, peers: { lookup },
+  };
   const app = buildApp(deps);
   const fetch = nativePublicFetch(app.fetch, true);
-  const native = async (path: string, init?: RequestInit, network: { peer?: string; listener?: string; authority?: string; target?: string } = {}) => {
+  const native = async (path: string, init?: RequestInit, network: { peer?: string; listener?: string; authority?: string; target?: string; omitLogin?: boolean } = {}) => {
     const authority = network.authority ?? host;
     const socket = Object.defineProperties(new Socket(), {
       remoteAddress: { value: network.peer ?? '127.0.0.1' },
@@ -50,13 +63,14 @@ const fixture = () => {
     });
     const incoming = new IncomingMessage(socket);
     incoming.url = network.target ?? path;
-    const headers = new Headers({ host: authority, 'Tailscale-User-Login': login });
+    const headers = new Headers({ host: authority });
+    if (!network.omitLogin) headers.set('Tailscale-User-Login', login);
     new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
     const response = await fetch(new Request(`http://${authority}${path}`, { ...init, headers }), { incoming, outgoing: new ServerResponse(incoming) });
     if (!(response instanceof Response)) throw new Error('Expected HTTP response');
     return response;
   };
-  return { app, deps, actor, reader, native, betterAuth, legacyWrite, ping, provision };
+  return { app, deps, actor, reader, native, betterAuth, legacyWrite, ping, provision, lookup };
 };
 
 const write = (headers: Record<string, string> = {}) => ({
@@ -188,5 +202,151 @@ describe('Tailscale single-owner request boundary', () => {
     expect(provision).not.toHaveBeenCalled();
     expect((await native(API_PATHS.changes)).status).toBe(200);
     expect((await native(API_PATHS.eventsStream)).status).toBe(503);
+  });
+});
+
+const noLogin = { omitLogin: true };
+const tagged = (address = taggedAddress) => ({ headers: { 'X-Forwarded-For': address } });
+const labelWrite = (headers: Record<string, string> = {}) => ({
+  method: 'POST', headers: { ...tagged().headers, 'Taskoid-Actor': 'codex', 'Taskoid-Session': 'tagged-session', ...headers },
+  body: JSON.stringify({ name: 'Tagged label' }),
+});
+
+describe('Tailscale tagged-agent request boundary', () => {
+  it('resolves neither verified owner headers nor mismatching login headers through LocalAPI', async () => {
+    const { native, lookup } = fixture();
+    lookup.mockResolvedValue({ kind: 'unavailable', reason: 'down' });
+    expect((await native(API_PATHS.me, tagged())).status).toBe(200);
+    for (const value of ['not-the-owner@example.test', '']) {
+      expect((await native(API_PATHS.me, { headers: { ...tagged().headers, 'Tailscale-User-Login': value } })).status).toBe(401);
+    }
+    expect((await native(API_PATHS.healthLive, tagged(), noLogin)).status).toBe(200);
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it.each([taggedAddress, '100.64.0.0', '100.127.255.255', 'fd7a:115c:a1e0::12'])('accepts a tagged read from %s', async (address) => {
+    const { native, lookup, reader } = fixture();
+    const response = await native(API_PATHS.me, tagged(address), noLogin);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ data: { userId, tenant: { id: tenantId, staffRole: 'owner' } } });
+    expect(lookup).toHaveBeenCalledExactlyOnceWith(address);
+    expect(reader.findAgent).not.toHaveBeenCalled();
+  });
+
+  it('returns the workspace without selecting an actor for a tagged current-user read', async () => {
+    const { native, deps, reader, lookup } = fixture();
+    vi.spyOn(deps.workspaces, 'find').mockResolvedValue({
+      id: workspaceId, tenantId, slug: tenantId, name: 'Example Workspace', locale: 'en', timezone: 'UTC',
+      weekStart: 1, createdAt: '2026-12-05T00:00:00.000Z',
+    });
+    vi.spyOn(deps.workspaces, 'findInbox').mockResolvedValue({
+      id: '019b0000-0000-7000-8000-000000000033', tenantId, name: 'Inbox', key: 'INB',
+    });
+    const schema = envelopeSchema(currentMeSchema);
+    const agent = await native(API_PATHS.currentMe, tagged(), noLogin);
+    expect(agent.status).toBe(200);
+    expect(schema.parse(await agent.json())).toMatchObject({ ok: true, data: { actor: null, workspace: { id: encodePublicId('wsp', workspaceId) } } });
+    expect(reader.findAgent).not.toHaveBeenCalled();
+    const owner = await native(API_PATHS.currentMe);
+    expect(owner.status).toBe(200);
+    expect(schema.parse(await owner.json())).toMatchObject({ ok: true, data: { actor: { kind: 'human' } } });
+    expect(lookup).toHaveBeenCalledExactlyOnceWith(taggedAddress);
+  });
+
+  it('does not expose human actor-specific read metadata to a tag', async () => {
+    const { native, deps, actor } = fixture();
+    vi.spyOn(deps.changes, 'head').mockResolvedValue('1');
+    vi.spyOn(deps.changes, 'replay').mockResolvedValue({ head: '1', expired: false, rows: [{
+      seq: '1', entityType: 'label', entityId: actor.id, action: 'label.create', at: '2026-12-05T00:00:00.000Z',
+      actorId: actor.id, actorKind: 'human', requestId: 'owner-request', projectIds: [], projectMatch: 'any', taskIds: [],
+    }] });
+    const path = `${API_PATHS.changes}?since=0`;
+    const owner = await native(path);
+    expect(owner.status).toBe(200);
+    expect(await owner.json()).toMatchObject({ data: { items: [{ requestId: 'owner-request' }] } });
+    const agent = await native(path, tagged(), noLogin);
+    expect(agent.status).toBe(200);
+    expect(await agent.json()).toMatchObject({ data: { items: [{ requestId: null }] } });
+  });
+
+  it.each([undefined, taggedHost])('uses the bound actor and audit host for Taskoid-Host %s', async (claim) => {
+    const { native, actor, deps, reader } = fixture();
+    const agentId = '019b0000-0000-7000-8000-000000000033';
+    deps.ids.nextId = () => '019b0000-0000-7000-8000-000000000044';
+    const snapshot = deps.catalog.snapshot;
+    deps.catalog.snapshot = async (...args) => ({ ...await snapshot(...args), workspaceId });
+    const apply = vi.spyOn(deps.catalog, 'apply');
+    reader.findAgent.mockResolvedValue({ ...actor, id: agentId, kind: 'agent', userId: null, agentKind: 'codex', hostLabel: taggedHost });
+    const response = await native(API_PATHS.labelCreate, labelWrite(claim === undefined ? {} : { 'Taskoid-Host': claim }), noLogin);
+    expect(response.status).toBe(200);
+    expect(reader.findAgent).toHaveBeenCalledExactlyOnceWith(tenantId, 'codex', taggedHost);
+    expect(apply.mock.calls[0]?.[0].request).toMatchObject({ actorId: agentId, actorUserId: userId, host: taggedHost, sessionId: 'tagged-session' });
+  });
+
+  it.each([
+    { 'Taskoid-Actor': 'human' }, { 'Taskoid-Host': 'other-host' }, { 'Taskoid-Host': 'Bound-Host' },
+    { 'Taskoid-Host': '' }, { 'Taskoid-Host': 'invalid host' },
+  ])('refuses incorrect tagged attribution (%j)', async (headers) => {
+    const { native, reader, deps } = fixture();
+    const apply = vi.spyOn(deps.catalog, 'apply');
+    expect((await native(API_PATHS.labelCreate, labelWrite(headers), noLogin)).status).toBe(403);
+    expect(reader.findAgent).not.toHaveBeenCalled();
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it('requires an agent kind, session and enabled actor for the bound host', async () => {
+    const { native, reader } = fixture();
+    for (const headers of [{ 'Taskoid-Actor': '' }, { 'Taskoid-Session': '' }]) {
+      expect((await native(API_PATHS.labelCreate, labelWrite(headers), noLogin)).status).toBe(400);
+    }
+    expect(reader.findAgent).not.toHaveBeenCalled();
+    expect((await native(API_PATHS.labelCreate, labelWrite(), noLogin)).status).toBe(403);
+    expect(reader.findAgent).toHaveBeenCalledExactlyOnceWith(tenantId, 'codex', taggedHost);
+  });
+
+  const peerDenials: [TailnetPeer, number][] = [
+    [{ kind: 'unavailable', reason: 'down' }, 503], [{ kind: 'unknown' }, 401], [{ kind: 'user', login }, 401],
+    [{ ...taggedPeer, sharer: true }, 401], [{ ...taggedPeer, name: 'shared.other-tailnet.ts.net.' }, 401],
+    [{ ...taggedPeer, tags: ['tag:unlisted'] }, 401], [{ ...taggedPeer, tags: ['tag:bound', 'tag:other'] }, 403],
+  ];
+  it.each(peerDenials)('refuses a peer that did not resolve to one eligible tag (%j)', async (peer, status) => {
+    const { native, lookup, reader } = fixture();
+    lookup.mockResolvedValue(peer);
+    expect((await native(API_PATHS.me, tagged(), noLogin)).status).toBe(status);
+    expect(lookup).toHaveBeenCalledExactlyOnceWith(taggedAddress);
+    expect(reader.findOwner).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    undefined, '', '100.100.1.2, 100.100.1.2', '100.100.1.2:443', '[fd7a:115c:a1e0::12]', '[fd7a:115c:a1e0::12]:443',
+    'fd7a:115c:a1e0::12%en0', 'fd7a:115c:a1e1::12', '::ffff:100.100.1.2', '100.63.255.255', '100.128.0.0', '192.0.2.1',
+  ])('rejects invalid Serve address %s without LocalAPI', async (address) => {
+    const { native, lookup } = fixture();
+    const init = address === undefined ? undefined : tagged(address);
+    expect((await native(API_PATHS.me, init, noLogin)).status).toBe(401);
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it('does not look up a peer outside native loopback', async () => {
+    const { app, native, lookup } = fixture();
+    expect((await app.fetch(new Request(origin + API_PATHS.me, tagged()))).status).toBe(401);
+    expect((await native(API_PATHS.me, tagged(), { ...noLogin, listener: '0.0.0.0' })).status).toBe(401);
+    expect((await native(API_PATHS.me, tagged(), { ...noLogin, target: origin + API_PATHS.me })).status).toBe(401);
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it('does not look up a peer when the allow-list is empty', async () => {
+    const { native, lookup } = fixture(false);
+    expect((await native(API_PATHS.me, tagged(), noLogin)).status).toBe(401);
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it('keeps the authority, foreign origin and audited-write gates', async () => {
+    const { native, reader } = fixture();
+    expect((await native(API_PATHS.me, tagged(), { ...noLogin, authority: 'localhost:46317' })).status).toBe(403);
+    expect((await native(API_PATHS.labelCreate, labelWrite({ origin: 'https://other.example.test' }), noLogin)).status).toBe(403);
+    expect((await native(API_PATHS.labelCreate, labelWrite({ origin, 'sec-fetch-site': 'same-site' }), noLogin)).status).toBe(403);
+    expect((await native(API_PATHS.todos, labelWrite(), noLogin)).status).toBe(404);
+    expect(reader.findOwner).not.toHaveBeenCalled();
   });
 });

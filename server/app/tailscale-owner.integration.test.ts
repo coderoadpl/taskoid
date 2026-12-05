@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { createServer, request, type IncomingHttpHeaders } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +9,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { API_PATHS, API_ROUTES, auditPageSchema, envelopeSchema, problemSchema } from '@taskoid/contract';
+import { API_PATHS, API_ROUTES, auditPageSchema, currentMeSchema, envelopeSchema, problemSchema } from '@taskoid/contract';
 import { encodePublicId } from '@taskoid/domain';
 import * as schema from '#adapters/db/schema.js';
 import { actors, projects, tenantAdmins, tenantDomains, tenants, user } from '#adapters/db/schema.js';
@@ -41,9 +41,12 @@ const humanActorId = '019b0000-0000-7000-8000-000000000011';
 const agentKinds = ['claude-code', 'codex', 't3-code', 'antigravity'] as const;
 const actorKinds = ['human', ...agentKinds] as const;
 const agentHost = (kind: string) => `fixture-${kind}`;
+const taggedAddress = '100.100.1.2';
+const taggedHost = agentHost('codex');
 let port = 0;
 let server: ServerType | undefined;
 let databaseCreated = false;
+let localApiDir: string | undefined;
 
 beforeAll(async () => {
   await admin.connect();
@@ -74,9 +77,11 @@ beforeAll(async () => {
   }
   await provision('codex', 'only-other-tenant', otherTenantId);
 
+  localApiDir = mkdtempSync(join(tmpdir(), 'to-'));
   const env = parseEnv({
     APP_BASE_URL: origin, TASKOID_AUTH_MODE: 'tailscale-single-owner', TASKOID_TAILSCALE_OWNER_LOGIN: login,
     TASKOID_TAILSCALE_OWNER_USER_ID: userId, TASKOID_TAILSCALE_WORKSPACE_ID: encodePublicId('wsp', workspaceId) ?? undefined,
+    TASKOID_TAILSCALE_TAGGED_AGENTS: `tag:fixture-codex=${taggedHost}`, TASKOID_TAILSCALE_LOCALAPI_SOCKET: join(localApiDir, 'w'),
   });
   if (!env.success) throw env.error;
   const deps = createDeps({ ...env.data, APP_BASE_URL: origin }, { db });
@@ -96,19 +101,20 @@ afterAll(async () => {
       server?.close((error) => error ? reject(error) : resolve());
     });
   }
+  if (localApiDir !== undefined) rmdirSync(localApiDir);
   await pool.end();
   if (databaseCreated) await admin.query(`DROP DATABASE ${database}`);
   await admin.end();
 });
 
-const send = (path: string, headers: Record<string, string> = {}, body?: Record<string, string>) => new Promise<{
+const send = (path: string, headers: Record<string, string> = {}, body?: Record<string, string>, { omitLogin = false } = {}) => new Promise<{
   status: number | undefined;
   body: unknown;
   headers: IncomingHttpHeaders;
 }>((resolve, reject) => {
   const json = body === undefined ? undefined : JSON.stringify(body);
   const req = request({ hostname: '127.0.0.1', port, path, method: body === undefined ? 'GET' : 'POST', headers: {
-    Host: host, 'Tailscale-User-Login': login,
+    Host: host, ...(omitLogin ? {} : { 'Tailscale-User-Login': login }),
     ...(json === undefined ? {} : { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(json) }), ...headers,
   } }, (response) => {
     let data = '';
@@ -245,6 +251,62 @@ describe('Tailscale owner API across the native listener and Postgres', () => {
       if (proxy.listening) await new Promise<void>((resolve, reject) => proxy.close((error) => error ? reject(error) : resolve()));
       rmSync(home, { recursive: true, force: true });
     }
+  });
+
+  it('records a tagged write through LocalAPI and denies human claims and daemon loss without new audit rows', async () => {
+    if (localApiDir === undefined) throw new Error('Expected LocalAPI fixture directory');
+    const socketPath = join(localApiDir, 'w');
+    const lookups: (string | undefined)[] = [];
+    const localApi = createServer((incoming, outgoing) => {
+      lookups.push(incoming.url);
+      outgoing.end(JSON.stringify({
+        Node: { Name: 'not-the-audit-label.example-tailnet.ts.net.', Tags: ['tag:fixture-codex'], StableID: 'nFixture' },
+        UserProfile: { LoginName: 'tagged-devices' },
+      }));
+    });
+    const tagged = { 'X-Forwarded-For': taggedAddress };
+    const sessionId = 'tagged-codex/session';
+    const headers = { ...tagged, 'Taskoid-Actor': 'codex', 'Taskoid-Session': sessionId, 'Taskoid-Source': 'cli' };
+    const noLogin = { omitLogin: true };
+    const readAudit = async (viaTag: boolean) => {
+      const response = await send(API_PATHS.audit, viaTag ? tagged : {}, undefined, viaTag ? noLogin : {});
+      expect(response.status).toBe(200);
+      const result = envelopeSchema(auditPageSchema).parse(response.body);
+      if (!result.ok) throw new Error('Expected audit events');
+      return result.data.items;
+    };
+    const before = await readAudit(false);
+    let written: Awaited<ReturnType<typeof readAudit>>;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        localApi.once('error', reject);
+        localApi.listen(socketPath, resolve);
+      });
+      const me = await send(API_PATHS.currentMe, tagged, undefined, noLogin);
+      expect(me.status, JSON.stringify(me.body)).toBe(200);
+      expect(envelopeSchema(currentMeSchema).parse(me.body)).toMatchObject({ ok: true, data: { actor: null } });
+      const created = await send(API_PATHS.tasks, headers, { title: 'Tagged task' }, noLogin);
+      expect(created.status, JSON.stringify(created.body)).toBe(200);
+      const { id: actorId } = z.object({ id: z.uuid() }).parse((await pool.query(
+        'SELECT id FROM actors WHERE tenant_id=$1 AND agent_kind=$2 AND host_label=$3', [tenantId, 'codex', taggedHost],
+      )).rows[0]);
+      written = await readAudit(true);
+      expect(written).toHaveLength(before.length + 1);
+      expect(written.at(-1)).toMatchObject({
+        action: 'task.create', actorId: encodePublicId('act', actorId), actorUserId: userId, host: taggedHost, sessionId, source: 'cli',
+      });
+      const denied = await send(API_PATHS.tasks, { ...headers, 'Taskoid-Actor': 'human' }, { title: 'Not human' }, noLogin);
+      expect(denied.status).toBe(403);
+      expect(problemSchema.parse(denied.body)).toMatchObject({ code: 'forbidden', detail: 'Human writes require an owner device' });
+      expect(lookups).toEqual(Array<string>(4).fill(`/localapi/v0/whois?addr=${taggedAddress}`));
+      expect(await readAudit(false)).toEqual(written);
+    } finally {
+      if (localApi.listening) await new Promise<void>((resolve, reject) => localApi.close((error) => error ? reject(error) : resolve()));
+    }
+    const unavailable = await send(API_PATHS.tasks, headers, { title: 'Daemon offline' }, noLogin);
+    expect(unavailable.status).toBe(503);
+    expect(problemSchema.parse(unavailable.body)).toMatchObject({ code: 'unavailable', detail: 'Tailnet identity is unavailable' });
+    expect(await readAudit(false)).toEqual(written);
   });
 
   it('fails closed on mismatched scoping or revocation and leaves dry runs side-effect free', async () => {

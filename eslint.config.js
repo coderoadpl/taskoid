@@ -268,6 +268,7 @@ const BOUNDARY_SETTINGS = {
     // the element type is pre-wired so boundaries hold when the adapter lands.
     { type: 'adapter-domains', pattern: 'server/adapters/domain-provisioning/**', mode: 'full' },
     { type: 'adapter-email', pattern: 'server/adapters/email/**', mode: 'full' },
+    { type: 'adapter-tailscale', pattern: 'server/adapters/tailscale/**', mode: 'full' },
     { type: 'adapter-jobs', pattern: 'server/adapters/jobs/**', mode: 'full' },
     { type: 'app-server', pattern: 'server/app/**', mode: 'full' },
     { type: 'server-other', pattern: 'server/**', mode: 'full' },
@@ -319,7 +320,7 @@ const BOUNDARY_RULES = {
           allow: ['core-domain', 'core-contract', 'core-client', 'adapter-auth-client'],
         },
         {
-          from: ['adapter-db', 'adapter-auth', 'adapter-domains', 'adapter-email', 'adapter-jobs'],
+          from: ['adapter-db', 'adapter-auth', 'adapter-domains', 'adapter-email', 'adapter-tailscale', 'adapter-jobs'],
           allow: [
             'core-domain',
             'core-server',
@@ -327,6 +328,7 @@ const BOUNDARY_RULES = {
             'adapter-auth',
             'adapter-domains',
             'adapter-email',
+            'adapter-tailscale',
             'adapter-jobs',
           ],
         },
@@ -340,6 +342,7 @@ const BOUNDARY_RULES = {
             'adapter-auth',
             'adapter-domains',
             'adapter-email',
+            'adapter-tailscale',
             'adapter-jobs',
             'app-server',
           ],

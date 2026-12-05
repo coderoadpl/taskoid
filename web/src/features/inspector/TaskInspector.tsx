@@ -308,7 +308,7 @@ export const TaskInspector = ({ taskRef, navigation }: { taskRef: string; naviga
   const { t, f } = useI18n();
   const detail = useQuery(actions.task(taskRef));
   const me = useQuery(actions.currentMe);
-  const names: ActorNames = { meActorId: me.data?.actor.id ?? null, meName: me.data?.actor.displayName ?? t('actorYou') };
+  const names: ActorNames = { meActorId: me.data?.actor?.id ?? null, meName: me.data?.actor?.displayName ?? t('actorYou') };
   const unavailable = detail.error instanceof ApiError && (detail.error.code === 'not_found' || detail.error.code === 'forbidden');
   return (
     <Panel aria-label={f.inspectorTitle(taskRef)} data-task-ref={taskRef}>
