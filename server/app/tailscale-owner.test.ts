@@ -82,7 +82,19 @@ describe('Tailscale single-owner request boundary', () => {
     expect((await app.fetch(new Request(origin + API_PATHS.me, { headers }))).status).toBe(401);
     expect((await native(API_PATHS.me, undefined, { listener: '0.0.0.0' })).status).toBe(401);
     expect((await native(API_PATHS.me, undefined, { peer: '192.0.2.1' })).status).toBe(401);
-    expect((await native(API_PATHS.me, undefined, { target: origin + API_PATHS.me })).status).toBe(401);
+    expect(reader.findOwner).not.toHaveBeenCalled();
+  });
+
+  it('accepts origin-form queries that the URL parser percent-encodes', async () => {
+    const { native } = fixture();
+    expect((await native(`${API_PATHS.me}?q=O'Brien`)).status).toBe(200);
+  });
+
+  it('rejects absolute targets, authority prefixes and noncanonical paths', async () => {
+    const { native, reader } = fixture();
+    for (const target of [`http://other.example.test${API_PATHS.me}`, `//${host}${API_PATHS.me}`, `/./${API_PATHS.me.slice(1)}`]) {
+      expect((await native(API_PATHS.me, undefined, { target })).status).toBe(401);
+    }
     expect(reader.findOwner).not.toHaveBeenCalled();
   });
 
