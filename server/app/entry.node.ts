@@ -2,7 +2,7 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 
 import { buildApp } from './app.js';
-import { trustedAuthHeaders } from './auth-network.js';
+import { nativePublicFetch } from './native-ingress.js';
 import { createDeps } from './composition.js';
 import { warnIfDistStale } from './dist-freshness.js';
 import { loadEnv } from './env.js';
@@ -15,43 +15,41 @@ const env = loadEnv();
 const deps = createDeps(env);
 const app = buildApp(deps);
 
-warnIfDistStale(env.WEB_DIST_DIR, process.cwd());
+const tailscale = env.TASKOID_AUTH_MODE === 'tailscale-single-owner';
 
-// Same process serves the SPA build — one origin per tenant domain, no CORS.
-// Cache parity with the Vercel headers block (architecture §HTTP caching):
-// hashed assets are immutable; index.html carries Vercel's revalidate-always
-// default explicitly so a new deploy is picked up immediately on self-host too.
-const INDEX_CACHE_CONTROL = 'public, max-age=0, must-revalidate';
-app.use(
-  '*',
-  serveStatic({
-    root: env.WEB_DIST_DIR,
-    onFound: (path, c) => {
-      c.header(
-        'cache-control',
-        path.includes('/assets/') ? 'public, max-age=31536000, immutable' : INDEX_CACHE_CONTROL,
-      );
-    },
-  }),
-);
-app.get(
-  '*',
-  serveStatic({
-    path: `${env.WEB_DIST_DIR}/index.html`,
-    onFound: (_path, c) => {
-      c.header('cache-control', INDEX_CACHE_CONTROL);
-    },
-  }),
-);
+if (!tailscale) {
+  warnIfDistStale(env.WEB_DIST_DIR, process.cwd());
 
-const publicFetch: Parameters<typeof serve>[0]['fetch'] = (request, bindings) => {
-  const remoteAddress = bindings.incoming.socket.remoteAddress;
-  const headers = trustedAuthHeaders(request.headers, remoteAddress);
-  return app.fetch(new Request(request, { headers }), bindings);
-};
+  // Same process serves the SPA build — one origin per tenant domain, no CORS.
+  // Cache parity with the Vercel headers block (architecture §HTTP caching):
+  // hashed assets are immutable; index.html carries Vercel's revalidate-always
+  // default explicitly so a new deploy is picked up immediately on self-host too.
+  const INDEX_CACHE_CONTROL = 'public, max-age=0, must-revalidate';
+  app.use(
+    '*',
+    serveStatic({
+      root: env.WEB_DIST_DIR,
+      onFound: (path, c) => {
+        c.header(
+          'cache-control',
+          path.includes('/assets/') ? 'public, max-age=31536000, immutable' : INDEX_CACHE_CONTROL,
+        );
+      },
+    }),
+  );
+  app.get(
+    '*',
+    serveStatic({
+      path: `${env.WEB_DIST_DIR}/index.html`,
+      onFound: (_path, c) => {
+        c.header('cache-control', INDEX_CACHE_CONTROL);
+      },
+    }),
+  );
+}
 
 if (env.ROLE !== 'worker') {
-  serve({ fetch: publicFetch, port: env.PORT, hostname: '0.0.0.0' }, (info) => {
+  serve({ fetch: nativePublicFetch(app.fetch, tailscale), port: env.PORT, hostname: tailscale ? '127.0.0.1' : '0.0.0.0' }, (info) => {
     console.log(`taskoid listening on http://localhost:${info.port}`);
   });
 }

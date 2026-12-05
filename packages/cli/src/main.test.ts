@@ -21,8 +21,10 @@ import { appError, err, ok, type AppError, type Result } from '@taskoid/domain';
 
 import pkg from '../package.json' with { type: 'json' };
 
+import type * as ConfigModule from './config.js';
 import type {
   CliConfig,
+  CliProfile,
   ResolveCliConfigInput,
   ResolvedCliConfig,
 } from './config.js';
@@ -237,7 +239,8 @@ const h = vi.hoisted(
   }),
 );
 
-vi.mock('./config.js', () => ({
+vi.mock('./config.js', async (importOriginal) => ({
+  cliAuthModeSchema: (await importOriginal<typeof ConfigModule>()).cliAuthModeSchema,
   apiOrigin: (apiUrl: string): string => new URL(apiUrl).origin,
   loadConfig: (): CliConfig => {
     if (h.loadError) throw h.loadError;
@@ -267,7 +270,7 @@ vi.mock('./config.js', () => ({
   updateOriginProfile: (
     config: CliConfig,
     origin: string,
-    patch: { token?: string | null; tenant?: string | null },
+    patch: Partial<CliProfile>,
     setCurrent: boolean,
   ): CliConfig => ({
     ...config,
@@ -1324,6 +1327,40 @@ describe('global options feed the client and auth adapter', () => {
     expect(h.saved).toEqual([
       singleProfile('http://cfg-url', 'adapter-token', null),
     ]);
+  });
+});
+
+describe('Tailscale profiles', () => {
+  const origin = 'https://service.example-tailnet.ts.net';
+  const nativeProfile = { token: 'previous-session', tenant: null, authMode: 'tailscale-single-owner' } as const;
+
+  it('stores the auth mode per origin without a network call', async () => {
+    h.config = singleProfile(origin, nativeProfile.token, null);
+    await run('--json', 'origin', 'use', origin, '--auth-mode', 'tailscale-single-owner');
+    expect(h.saved).toEqual([{ version: 2, currentOrigin: origin, profiles: { [origin]: nativeProfile } }]);
+    expect(soleJson()).toMatchObject({ ok: true, data: { origin, authMode: 'tailscale-single-owner' } });
+  });
+
+  it('uses attribution flags before env and never sends the saved bearer token', async () => {
+    h.config = { version: 2, currentOrigin: origin, profiles: { [origin]: nativeProfile } };
+    vi.stubEnv('TASKOID_ACTOR', 'other');
+    vi.stubEnv('TASKOID_SESSION', 'invalid session');
+    try {
+      await run('--json', '--actor', 'human', '--session', 'run/XYZ', 'label', 'create', 'Example');
+      expect(h.apiOptions?.writeAttribution).toEqual({ actor: 'human', host: hostname().replace(/[^\x21-\x7e]/g, '').slice(0, 255), session: 'run/XYZ' });
+      expect(h.apiOptions?.headers?.()).not.toHaveProperty('authorization');
+      expect(h.api.addLabel).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('refuses password sign-in on a native profile', async () => {
+    h.config = { version: 2, currentOrigin: origin, profiles: { [origin]: nativeProfile } };
+    await run('--json', 'login', '--email', 'fixture@example.test', '--password', 'fixture-password');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: expect.stringContaining('Tailscale Serve') });
+    expect(process.exitCode).toBe(2);
+    expect(h.auth.signIn).not.toHaveBeenCalled();
   });
 });
 

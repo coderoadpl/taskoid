@@ -150,6 +150,8 @@ pnpm --silent run cli --workspace acme --json task get WEB-1
 pnpm --silent run cli logout
 ```
 
+For a Tailscale single-owner server, use `origin use <url> --auth-mode tailscale-single-owner` instead of `login`. Set `--actor` / `TASKOID_ACTOR` and `--session` / `TASKOID_SESSION` for writes. See the [Tailscale CLI setup](tailscale-single-owner.md#cli-bez-logowania).
+
 Command tree (PRD §24.6 names for the M1 resources; the older name stays as an
 alias):
 
@@ -171,6 +173,11 @@ alias):
 verbs it is optional; when given, the command refuses (`validation`, exit 2)
 a status or section that belongs to another project, and lets the server answer
 when the entity no longer exists, so an idempotent retry of a delete still replays.
+
+The `comment edit`, `comment delete` and `comment restore` commands require either
+comment authorship or a human workspace owner with an active session. Agent
+attribution to the owner’s account does not grant the owner exception, and agent
+deletions still require a human-approved proposal.
 
 Global flags work before or after the command: `--json` (exactly one envelope
 on stdout), `--origin <url>` (alias `--api-url`), `--workspace <slug>` (alias
@@ -244,7 +251,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
-  **<!--count:test-files-->233<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->235<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
@@ -257,7 +264,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   `check` green AND `smoke` green.**
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->254<!--/count--> integration tests against a real
+<!--count:integration-tests-->270<!--/count--> integration tests against a real
 Postgres and <!--count:e2e-tests-->47<!--/count--> Playwright tests across
 <!--count:e2e-specs-->17<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and

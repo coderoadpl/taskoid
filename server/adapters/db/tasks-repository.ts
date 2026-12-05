@@ -1,16 +1,14 @@
 import { z } from 'zod';
 import { addDays, labelSchema, quickAddDirectorySchema, taskSchema, timezoneSchema, zonedEpochMs } from '@taskoid/domain';
 import { labelRecord } from './label-storage.js';
-import { and, asc, eq, inArray, isNotNull, isNull, notInArray, sql, type AnyColumn, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, notInArray, sql, type AnyColumn } from 'drizzle-orm';
 import type { TaskRepository } from '#core/index.js';
 import type { Db } from './client.js';
 import { tasks } from './schema.js';
-import { readTaskRow, taskRecord } from './task-storage.js';
+import { readTaskRow, taskRecord, yearZeroAsBc } from './task-storage.js';
 import { readTaskRelations } from './task-relation-storage.js';
 
 const CLOSED = ['completed', 'cancelled'];
-// Rows written before date specs refused ISO year 0000 still hold it; PostgreSQL only reads that year as 1 BC.
-const yearZeroAsBc = (text: SQL) => sql`regexp_replace(${text}, '^0000(-.*)$', ${'0001\\1 BC'})`;
 const pad = (value: number, width = 2) => String(value).padStart(width, '0');
 const timestampLiteral = (epochMs: number) => {
   const at = new Date(epochMs);

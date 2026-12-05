@@ -77,6 +77,49 @@ const deployed = (): NodeJS.ProcessEnv => ({
   BETTER_AUTH_SECRET: 'a-real-production-secret-value',
 });
 
+const tailscaleEnv = {
+  TASKOID_AUTH_MODE: 'tailscale-single-owner',
+  APP_BASE_URL: 'https://service.example-tailnet.ts.net',
+  TASKOID_TAILSCALE_OWNER_LOGIN: 'owner@example.test',
+  TASKOID_TAILSCALE_OWNER_USER_ID: 'owner-fixture',
+  TASKOID_TAILSCALE_WORKSPACE_ID: 'wsp_01kc000000e008000000000022',
+};
+
+describe('Tailscale configuration', () => {
+  it('is off by default and accepts only known modes', () => {
+    expect(loadEnv().TASKOID_AUTH_MODE).toBe('better-auth');
+    expect(parseEnv({ TASKOID_AUTH_MODE: 'unknown' }).success).toBe(false);
+    expect(parseEnv(tailscaleEnv).success).toBe(true);
+    expect(parseEnv({ ...tailscaleEnv, APP_BASE_URL: tailscaleEnv.APP_BASE_URL + ':10443' }).success).toBe(true);
+  });
+
+  it.each(Object.keys(tailscaleEnv).filter((key) => key !== 'TASKOID_AUTH_MODE'))('requires %s explicitly', (key) => {
+    expect(parseEnv({ ...tailscaleEnv, [key]: undefined }).success).toBe(false);
+  });
+
+  it.each([
+    'http://service.example-tailnet.ts.net', 'https://service.example-tailnet.ts.net:443',
+    'https://service.example-tailnet.ts.net/', 'https://service.example-tailnet.ts.net/a',
+    'https://service.example-tailnet.ts.net?query=1', 'https://service.example-tailnet.ts.net#anchor',
+    'https://service.example-tailnet.ts.net.example.test', 'https://TS.NET',
+  ])('rejects a noncanonical origin %s', (url) => {
+    expect(parseEnv({ ...tailscaleEnv, APP_BASE_URL: url }).success).toBe(false);
+  });
+
+  it.each([
+    ['VERCEL', '1'], ['VERCEL_URL', 'fixture.example.test'], ['VERCEL_BRANCH_URL', 'fixture.example.test'],
+    ['DOMAIN_PROVISIONER', 'caddy'], ['DOMAIN_PROVISIONER', 'vercel'], ['ROLE', 'worker'],
+    ['INTERNAL_PORT', '46318'], ['INTERNAL_BACKFILL_SECRET', 'not-an-actual-secret-value'],
+  ])('rejects incompatible %s=%s', (key, value) => {
+    expect(parseEnv({ ...tailscaleEnv, [key]: value }).success).toBe(false);
+  });
+
+  it('rejects the serverless entry even if there is no platform env marker', () => {
+    for (const [key, value] of Object.entries(tailscaleEnv)) vi.stubEnv(key, value);
+    expect(() => loadEnv('serverless')).toThrow('requires the native Node listener');
+  });
+});
+
 describe('production env hardening (B2)', () => {
   it('accepts the dev-only defaults in local dev', () => {
     expect(parseEnv(localDev()).success).toBe(true);

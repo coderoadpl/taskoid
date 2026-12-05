@@ -3,7 +3,7 @@ import { decodePublicId, encodePublicId, type AuditEvent } from '@taskoid/domain
 import { taskCatalogFixture } from '../testing/task-catalog.js';
 import { serializeTestWrite, writeRequest } from '../testing/write.js';
 import type { Ctx } from '../context.js';
-import { revertAudit } from './audit-revert.js';
+import { isAuditAuthorOrHumanOwner, revertAudit } from './audit-revert.js';
 import { addTask } from './tasks.js';
 import { writeTask } from './task-update.js';
 import { bulkTasks } from './task-bulk.js';
@@ -58,6 +58,18 @@ const setup = () => {
 };
 
 describe('audit revert', () => {
+  it('allows the author or a human workspace owner with an active session', () => {
+    const human = { id: 'human', kind: 'human' } as const;
+    const agent = { id: 'agent', kind: 'agent' } as const;
+    const sessionId = 'session-1';
+    expect(isAuditAuthorOrHumanOwner(human, 'owner', agent.id, sessionId)).toBe(true);
+    expect(isAuditAuthorOrHumanOwner(human, 'admin', agent.id, sessionId)).toBe(false);
+    expect(isAuditAuthorOrHumanOwner(agent, 'owner', human.id, sessionId)).toBe(false);
+    expect(isAuditAuthorOrHumanOwner(agent, null, agent.id, sessionId)).toBe(true);
+    expect(isAuditAuthorOrHumanOwner(human, 'owner', agent.id, null)).toBe(false);
+    expect(isAuditAuthorOrHumanOwner(agent, null, agent.id, null)).toBe(true);
+  });
+
   it('restores before values of an unchanged task, refuses a changed one and records the reverted event', async () => {
     const f = setup();
     const task = await f.task({ title: 'Before' });
@@ -89,6 +101,35 @@ describe('audit revert', () => {
     expect(await f.revert(task.event, visitor)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
     expect(await f.revert(f.plant({ entityType: 'workspace' }))).toMatchObject({ ok: false, error: { code: 'validation' } });
     expect(await f.revert(f.plant({ entityId: 'prj_00000000000000000000000000' }))).toMatchObject({ ok: false, error: { code: 'validation' } });
+  });
+
+  it('requires a non-author owner to be human and have an active session to revert a task update', async () => {
+    const f = setup();
+    const task = await f.task({ title: 'Before' });
+    await f.expectOk(writeTask(f.ctx, 'update', task.id, { title: 'After' }, f.deps, writeRequest, serializeTestWrite));
+    const [update] = f.record();
+    if (!update) throw new Error('Missing update event');
+    const actor = f.ctx.identity.actor;
+    if (!actor) throw new Error('Missing actor');
+    const agentId = '019b0000-0000-7000-8000-0000000aaaaa';
+    const ownerId = '019b0000-0000-7000-8000-0000000bbbbb';
+    const agentOwner: Ctx = {
+      ...f.ctx,
+      identity: { ...f.ctx.identity, staffRole: 'owner', actor: { ...actor, id: agentId, kind: 'agent', userId: null, agentKind: 'codex', hostLabel: 'host' } },
+    };
+    const humanOwner: Ctx = {
+      ...f.ctx,
+      identity: { ...f.ctx.identity, staffRole: 'owner', actor: { ...actor, id: ownerId } },
+    };
+    f.state.actors.push({ id: agentId, disabledAt: null }, { id: ownerId, disabledAt: null });
+
+    expect(await f.revert(update, agentOwner)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(f.row(task.uuid)?.title).toBe('After');
+    const sessionlessOwner = await revertAudit(humanOwner, update, {}, f.deps, { ...writeRequest, sessionId: null }, serializeTestWrite);
+    expect(sessionlessOwner).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(f.row(task.uuid)?.title).toBe('After');
+    await f.expectOk(f.revert(update, humanOwner));
+    expect(f.row(task.uuid)?.title).toBe('Before');
   });
 
   it('turns task create and restore events into deletes and delete events into restores', async () => {

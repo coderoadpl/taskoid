@@ -37,6 +37,14 @@ describe('OpenAPI 3.1 builder', () => {
       expect.objectContaining({ name: 'Idempotency-Key', in: 'header', schema: expect.objectContaining({ maxLength: 255 }) }),
       expect.objectContaining({ name: 'Taskoid-Source', in: 'header' }),
       expect.objectContaining({ name: 'Taskoid-Host', in: 'header' }),
+      expect.objectContaining({ name: 'Taskoid-Actor', in: 'header', required: false, schema: expect.objectContaining({
+        enum: ['human', 'claude-code', 'codex', 't3-code', 'antigravity'],
+        description: expect.stringContaining('required in Tailscale single-owner mode'),
+      }) }),
+      expect.objectContaining({ name: 'Taskoid-Session', in: 'header', required: false, schema: expect.objectContaining({
+        pattern: expect.any(String),
+        description: expect.stringContaining('required in Tailscale single-owner mode'),
+      }) }),
     ]));
     expect(operation?.responses['200']?.headers).toHaveProperty('Idempotent-Replayed');
     expect(operation?.responses).toHaveProperty('409');

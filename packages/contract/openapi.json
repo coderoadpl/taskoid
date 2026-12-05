@@ -189,6 +189,34 @@
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
             }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
           }
         ],
         "responses": {
@@ -493,6 +521,34 @@
               "minLength": 1,
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
+            }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
             }
           }
         ],
@@ -799,6 +855,34 @@
             }
           },
           {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": false,
@@ -1011,6 +1095,34 @@
               "minLength": 1,
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
+            }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
             }
           },
           {
@@ -1228,6 +1340,34 @@
               "minLength": 1,
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
+            }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
             }
           },
           {
@@ -1526,6 +1666,34 @@
             }
           },
           {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": false,
@@ -1743,6 +1911,34 @@
             }
           },
           {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": false,
@@ -1949,6 +2145,34 @@
               "minLength": 1,
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
+            }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
             }
           }
         ],
@@ -2269,6 +2493,34 @@
               "minLength": 1,
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
+            }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
             }
           },
           {
@@ -2597,6 +2849,34 @@
             }
           },
           {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": false,
@@ -2811,6 +3091,34 @@
               "minLength": 1,
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
+            }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
             }
           },
           {
@@ -3031,6 +3339,34 @@
             }
           },
           {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": false,
@@ -3245,6 +3581,34 @@
               "minLength": 1,
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
+            }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
             }
           },
           {
@@ -3565,6 +3929,34 @@
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
             }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
           }
         ],
         "responses": {
@@ -3879,6 +4271,34 @@
               "minLength": 1,
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
+            }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
             }
           },
           {
@@ -4217,6 +4637,34 @@
             }
           },
           {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": false,
@@ -4434,6 +4882,34 @@
             }
           },
           {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": false,
@@ -4592,6 +5068,84 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/openapiResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/overview": {
+      "get": {
+        "operationId": "overview",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/overviewResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -4816,6 +5370,34 @@
             }
           },
           {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": false,
@@ -5022,6 +5604,34 @@
               "minLength": 1,
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
+            }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
             }
           }
         ],
@@ -5366,6 +5976,34 @@
             }
           },
           {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": false,
@@ -5701,6 +6339,34 @@
             }
           },
           {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": false,
@@ -5915,6 +6581,34 @@
               "minLength": 1,
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
+            }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
             }
           },
           {
@@ -6135,6 +6829,34 @@
             }
           },
           {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": false,
@@ -6352,6 +7074,34 @@
             }
           },
           {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": false,
@@ -6558,6 +7308,34 @@
               "minLength": 1,
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
+            }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
             }
           }
         ],
@@ -6899,6 +7677,34 @@
             }
           },
           {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": false,
@@ -7234,6 +8040,34 @@
             }
           },
           {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": false,
@@ -7440,6 +8274,34 @@
               "minLength": 1,
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
+            }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
             }
           }
         ],
@@ -7781,6 +8643,34 @@
             }
           },
           {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": false,
@@ -8116,6 +9006,34 @@
             }
           },
           {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": false,
@@ -8411,6 +9329,34 @@
             }
           },
           {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": false,
@@ -8628,6 +9574,34 @@
             }
           },
           {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": false,
@@ -8842,6 +9816,34 @@
               "minLength": 1,
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
+            }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
             }
           },
           {
@@ -9180,6 +10182,34 @@
             }
           },
           {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "required": false,
@@ -9394,6 +10424,34 @@
               "minLength": 1,
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
+            }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
             }
           }
         ],
@@ -9672,6 +10730,34 @@
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
             }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
           }
         ],
         "responses": {
@@ -9845,6 +10931,34 @@
               "minLength": 1,
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
+            }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
             }
           },
           {
@@ -10062,6 +11176,34 @@
               "minLength": 1,
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
+            }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
             }
           },
           {
@@ -10495,6 +11637,34 @@
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
             }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
           }
         ],
         "responses": {
@@ -10684,6 +11854,34 @@
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
             }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
+            }
           }
         ],
         "responses": {
@@ -10869,6 +12067,34 @@
               "minLength": 1,
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
+            }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
             }
           }
         ],
@@ -11247,6 +12473,34 @@
               "minLength": 1,
               "maxLength": 255,
               "pattern": "^[\\x21-\\x7e]+$"
+            }
+          },
+          {
+            "name": "Taskoid-Actor",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Actor kind; required in Tailscale single-owner mode.",
+              "type": "string",
+              "enum": [
+                "human",
+                "claude-code",
+                "codex",
+                "t3-code",
+                "antigravity"
+              ]
+            }
+          },
+          {
+            "name": "Taskoid-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Audit session identifier; required in Tailscale single-owner mode.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
             }
           }
         ],
@@ -30513,6 +31767,340 @@
           "components"
         ],
         "additionalProperties": {}
+      },
+      "overviewResponse": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "projects": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^prj_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                    },
+                    "key": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "color": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,39}$"
+                    },
+                    "openCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "startedCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "nextDueOn": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "lastActivityAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "key",
+                    "name",
+                    "color",
+                    "openCount",
+                    "startedCount",
+                    "nextDueOn",
+                    "lastActivityAt"
+                  ]
+                }
+              },
+              "epics": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^epc_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                    },
+                    "ref": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "planned",
+                        "active",
+                        "completed",
+                        "cancelled"
+                      ]
+                    },
+                    "progress": {
+                      "type": "object",
+                      "properties": {
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "notStarted": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "started": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "completed": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "cancelled": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "percent": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 100
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "points": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "total": {
+                                  "type": "number",
+                                  "minimum": 0
+                                },
+                                "completed": {
+                                  "type": "number",
+                                  "minimum": 0
+                                },
+                                "unestimated": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "total",
+                                "completed",
+                                "unestimated"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "notStarted",
+                        "started",
+                        "completed",
+                        "cancelled",
+                        "percent",
+                        "points"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "ref",
+                    "name",
+                    "state",
+                    "progress"
+                  ]
+                }
+              },
+              "blocked": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                    },
+                    "ref": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "projectId": {
+                      "type": "string",
+                      "pattern": "^prj_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                    },
+                    "blocked": {
+                      "type": "boolean"
+                    },
+                    "openBlockerCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "ref",
+                    "title",
+                    "projectId",
+                    "blocked",
+                    "openBlockerCount"
+                  ]
+                }
+              },
+              "needsDecision": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                    },
+                    "ref": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "projectId": {
+                      "type": "string",
+                      "pattern": "^prj_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                    },
+                    "reasons": {
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "agentQuestion",
+                          "agentReview"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "ref",
+                    "title",
+                    "projectId",
+                    "reasons"
+                  ]
+                }
+              },
+              "activeWorkLogs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^wl_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                    },
+                    "agentKind": {
+                      "type": "string",
+                      "enum": [
+                        "claude-code",
+                        "codex",
+                        "t3-code",
+                        "antigravity",
+                        "other"
+                      ]
+                    },
+                    "projectId": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^prj_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "taskIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                      }
+                    },
+                    "host": {
+                      "type": "string"
+                    },
+                    "lastActivityAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "agentKind",
+                    "projectId",
+                    "taskIds",
+                    "host",
+                    "lastActivityAt"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "projects",
+              "epics",
+              "blocked",
+              "needsDecision",
+              "activeWorkLogs"
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ]
       },
       "portfolioResponse": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

@@ -34,11 +34,21 @@ export const getProject = async (ctx: Ctx, id: string, deps: CatalogDeps) => {
   return value ? ok(projectToWire(value)) : err(appError('not_found', 'Project not found'));
 };
 
+type ProjectProposalAction = 'create' | 'archive' | { fromArchivedAt: string | null; toArchivedAt: string | null };
+
+export const projectProposalError = (ctx: Ctx, action: ProjectProposalAction) => {
+  const needsProposal = typeof action === 'string' || (action.fromArchivedAt === null && action.toArchivedAt !== null);
+  return needsProposal && ctx.identity.actor?.kind === 'agent'
+    ? appError('proposal_required', 'This action requires a human-approved proposal', { hint: 'Ask the workspace owner to create or archive the project; Plans arrive in M4.' })
+    : null;
+};
+
 export const writeProject = async (ctx: Ctx, command: 'create' | 'update' | 'delete' | 'restore' | 'archive' | 'unarchive', id: string | null, input: unknown,
   deps: CatalogDeps, request: WriteRequest, serialize: (data: ReturnType<typeof catalogWire>) => StoredResponse) => {
   const scope = authorizeTenant(ctx, command === 'create' ? 'project:create' : command === 'delete' || command === 'restore' ? 'project:delete' : command === 'update' ? 'project:update' : 'project:archive');
   if (!scope.ok) return scope;
-  if (ctx.identity.actor?.kind === 'agent' && ['create', 'archive'].includes(command)) return err(appError('proposal_required', 'This action requires a human-approved proposal', { hint: 'Ask the workspace owner to create or archive the project; Plans arrive in M4.' }));
+  const proposal = command === 'create' || command === 'archive' ? projectProposalError(ctx, command) : null;
+  if (proposal) return err(proposal);
   const parsed = command === 'create' ? projectCreateInputSchema.safeParse(input) : command === 'update' ? projectUpdateInputSchema.safeParse(input) : emptyProjectInputSchema.safeParse(input);
   if (!parsed.success) return err(validation('Invalid project', validationDetails(parsed.error)));
   const patch = parsed.data;

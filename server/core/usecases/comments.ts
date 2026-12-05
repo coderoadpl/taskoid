@@ -2,7 +2,7 @@ import { appError, commentSchema, decodePublicId, editCommentSchema, err, newCom
   type Actor, type AppError, type AuditEvent, type Capability, type Comment, type Result } from '@taskoid/domain';
 import { commentToWire, emptyProjectInputSchema, encodeCursor, pageQuerySchema, taskIdInputSchema, type commentWriteResultSchema } from '@taskoid/contract';
 import { z } from 'zod';
-import { authorizeTenant, mayOnProject } from '../authorize.js';
+import { authorizeTenant, isHumanWorkspaceOwner, mayOnProject } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import { daysBefore, TRASH_RETENTION_DAYS, trashPurgeJob } from '../jobs.js';
 import type { CommentRepository, TaskRepository } from '../ports.js';
@@ -32,12 +32,13 @@ export const listComments = async (ctx: Ctx, ref: string, input: unknown, deps: 
 const CAPABILITY = { create: 'comment:create', update: 'comment:update', delete: 'comment:delete', restore: 'comment:delete' } as const;
 type Operation = keyof typeof CAPABILITY;
 
-const canChange = (ctx: Ctx, snapshot: CatalogSnapshot, capability: Capability, actorId: string, authorId?: string) => {
+const canChange = (ctx: Ctx, snapshot: CatalogSnapshot, capability: Capability,
+  change?: { actor: Actor; authorId: string; sessionId: WriteRequest['sessionId'] }) => {
   const task = snapshot.commentTask;
-  if (!task || !canReadTask(ctx, task.projectId)) return authorId === undefined ? missingTask() : missingComment();
+  if (!task || !canReadTask(ctx, task.projectId)) return change === undefined ? missingTask() : missingComment();
   if (!mayOnProject(ctx, capability, task.projectId)) return err(appError('forbidden', 'The token cannot perform this comment action'));
-  if (authorId !== undefined && authorId !== actorId && ctx.identity.staffRole !== 'owner') {
-    return err(appError('forbidden', 'Only the comment author or workspace owner may change it'));
+  if (change && change.authorId !== change.actor.id && !(change.sessionId && isHumanWorkspaceOwner(change.actor, ctx.identity.staffRole))) {
+    return err(appError('forbidden', 'Only the comment author or a human workspace owner with an active session may change it'));
   }
   return ok(task);
 };
@@ -48,10 +49,10 @@ const parseInput = (operation: Operation, input: unknown) => {
 };
 
 const createReceiptSchema = z.object({ ok: z.literal(true), data: z.object({ comment: z.object({ taskId: taskIdInputSchema }) }) });
-const authorizeCreateReplay = async (ctx: Ctx, tenantId: string, actorId: string, deps: CatalogDeps, replay: AppliedWrite) => {
+const authorizeCreateReplay = async (ctx: Ctx, tenantId: string, deps: CatalogDeps, replay: AppliedWrite) => {
   const { data } = createReceiptSchema.parse(JSON.parse(replay.response.body));
   const snapshot = await deps.catalog.snapshot(tenantId, { commentWrite: { task: { id: data.comment.taskId } } });
-  const permission = canChange(ctx, snapshot, 'comment:create', actorId);
+  const permission = canChange(ctx, snapshot, 'comment:create');
   return permission.ok ? ok(replay) : permission;
 };
 
@@ -72,12 +73,12 @@ export const writeComment = async (ctx: Ctx, operation: Operation, ref: string, 
     if (operation === 'create') {
       const replay = await deps.catalog.replay(scope.value, request);
       if (!replay.ok) return replay;
-      if (replay.value) return authorizeCreateReplay(ctx, scope.value, actor.value.id, deps, replay.value);
+      if (replay.value) return authorizeCreateReplay(ctx, scope.value, deps, replay.value);
     }
     const snapshot = await deps.catalog.snapshot(scope.value, { commentWrite: selection });
     const current = operation === 'create' ? null : snapshot.comment;
     if (operation !== 'create' && !current) return missingComment();
-    const permission = canChange(ctx, snapshot, CAPABILITY[operation], actor.value.id, current?.authorActorId);
+    const permission = canChange(ctx, snapshot, CAPABILITY[operation], current ? { actor: actor.value, authorId: current.authorActorId, sessionId: request.sessionId } : undefined);
     if (!permission.ok) return permission;
     if (operation === 'delete' && actor.value.kind === 'agent') return err(appError('proposal_required', 'Deleting a comment requires a human-approved proposal'));
     if (operation !== 'create') {
@@ -105,7 +106,7 @@ export const writeComment = async (ctx: Ctx, operation: Operation, ref: string, 
       ...(operation === 'delete' ? { jobs: [trashPurgeJob(now)] } : {}) };
     const result = await executePlan(plan, request, () => ({ comment: commentToWire(next) }), serialize, (write) => deps.catalog.apply(write, snapshot.revision));
     if (operation === 'create' && result.ok && 'replayed' in result.value && result.value.replayed) {
-      return authorizeCreateReplay(ctx, scope.value, actor.value.id, deps, result.value);
+      return authorizeCreateReplay(ctx, scope.value, deps, result.value);
     }
     if (!isCatalogRetry(result)) return result;
   }
@@ -118,13 +119,13 @@ const revertLifecycle = (event: AuditEvent) => {
   return { creating, deleted, deleting: creating || (deleted?.before != null && deleted.after === null) };
 };
 
-export const authorizeCommentRevert = (ctx: Ctx, snapshot: CatalogSnapshot, actor: Actor, event: AuditEvent) => {
+export const authorizeCommentRevert = (ctx: Ctx, snapshot: CatalogSnapshot, actor: Actor, event: AuditEvent, sessionId: WriteRequest['sessionId']) => {
   const scope = authorizeTenant(ctx, 'audit:revert');
   if (!scope.ok) return scope;
   const current = snapshot.comment;
   if (!current) return missingComment();
   const { deleted, deleting } = revertLifecycle(event);
-  const permission = canChange(ctx, snapshot, deleting || deleted ? 'comment:delete' : 'comment:update', actor.id, current.authorActorId);
+  const permission = canChange(ctx, snapshot, deleting || deleted ? 'comment:delete' : 'comment:update', { actor, authorId: current.authorActorId, sessionId });
   if (!permission.ok) return permission;
   if (!mayOnProject(ctx, 'task:update', permission.value.projectId)) return err(appError('forbidden', 'The token cannot update the parent task'));
   if (deleting && actor.kind === 'agent') return err(appError('proposal_required', 'Deleting a comment requires a human-approved proposal'));

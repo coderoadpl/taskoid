@@ -13,7 +13,7 @@ import { startServerObservability } from '../server/app/observability.js';
 process.env.APP_COMMIT_SHA ??= process.env.VERCEL_GIT_COMMIT_SHA;
 
 const flush = startServerObservability();
-const app = buildApp(createDeps(loadEnv()));
+const app = buildApp(createDeps(loadEnv('serverless')));
 const handler = getRequestListener(app.fetch);
 
 // Requires NODEJS_HELPERS=0 on the Vercel project: with helpers on, the

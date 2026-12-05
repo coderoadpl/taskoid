@@ -5,7 +5,7 @@ import {
 } from '@taskoid/domain';
 import { auditRevertOutputSchema, emptyProjectInputSchema, REVERTIBLE_ENTITY_TYPES, taskListItem, taskRelationToWire, type AuditRevertOutput } from '@taskoid/contract';
 import { z } from 'zod';
-import { authorizeTenant } from '../authorize.js';
+import { authorizeTenant, isHumanWorkspaceOwner, mayOnProject } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import type { JobRequest } from '../jobs.js';
 import type { AuditRepository } from '../ports.js';
@@ -17,8 +17,8 @@ import { chooseStatus, inheritEpic, liveActor } from './task-update.js';
 import { rootOf, taskDescendants, validateTaskTree } from './task-tree.js';
 import { concealedTasks, detachGroupOf, epicSelection, planEpicRevert, type EpicPlan } from './epics.js';
 import { planTaskRelationRevert, taskRelationRevertSelection } from './task-relations.js';
-import { mayOnProject } from '../authorize.js';
 import { authorizeCommentRevert, planCommentRevert } from './comments.js';
+import { projectProposalError } from './projects.js';
 
 const REVERT_WINDOW_DAYS = 7;
 type RevertKind = (typeof REVERTIBLE_ENTITY_TYPES)[number];
@@ -178,7 +178,7 @@ const revertTask = (input: RevertInput): Revert => {
   return single([...merged.values()], before);
 };
 
-const revertProject = ({ event, entityId, snapshot, at, actorId, human }: RevertInput): Revert => {
+const revertProject = ({ ctx, event, entityId, snapshot, at, actorId, human }: RevertInput): Revert => {
   const change = lifecycleOf(event);
   const current = snapshot.projects.find((p) => p.id === entityId);
   if (!current || current.version !== change.version?.after) return stale('The project changed after this event');
@@ -193,6 +193,8 @@ const revertProject = ({ event, entityId, snapshot, at, actorId, human }: Revert
   const next = projectSchema.safeParse({ ...overlay('project', current, event.changes), deletedAt: change.softDeleted ? null : current.deletedAt, updatedAt: at, version: current.version + 1 });
   if (!next.success) return stale('The project can no longer hold these values');
   const value = next.data;
+  const proposal = projectProposalError(ctx, { fromArchivedAt: current.archivedAt, toArchivedAt: value.archivedAt });
+  if (proposal) return err(proposal);
   const live = snapshot.projects.filter((p) => p.deletedAt === null && p.id !== value.id);
   if (value.deletedAt === null && live.some((p) => p.key === value.key)) return stale('The previous project key is used by another project');
   if (value.deletedAt === null && !validateProjectTree([...live, value]).ok) return stale('The previous parent no longer fits the project tree');
@@ -274,6 +276,13 @@ const selectionFor = (kind: RevertKind, entityId: string, event: AuditEvent) => 
   }
 };
 
+export const isAuditAuthorOrHumanOwner = (
+  actor: Pick<NonNullable<Ctx['identity']['actor']>, 'id' | 'kind'>,
+  staffRole: Ctx['identity']['staffRole'],
+  eventActorId: AuditEvent['actorId'],
+  sessionId: WriteRequest['sessionId'],
+): boolean => eventActorId === actor.id || (sessionId !== null && isHumanWorkspaceOwner(actor, staffRole));
+
 export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, deps: CatalogDeps & { audit: AuditRepository }, request: WriteRequest,
   serialize: (data: AuditRevertOutput) => StoredResponse) => {
   const scope = authorizeTenant(ctx, 'audit:revert');
@@ -286,7 +295,7 @@ export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, dep
   if (!actor.ok) return actor;
   const event = await deps.audit.find(scope.value, id);
   if (!event) return err(appError('not_found', 'Audit event not found'));
-  if (event.actorId !== actor.value.id && ctx.identity.staffRole !== 'owner') return err(appError('forbidden', 'Only the actor of this event or a workspace owner may revert it'));
+  if (!isAuditAuthorOrHumanOwner(actor.value, ctx.identity.staffRole, event.actorId, request.sessionId)) return err(appError('forbidden', 'Only the actor of this event or a human workspace owner with an active session may revert it'));
   const kind = z.enum(REVERTIBLE_ENTITY_TYPES).safeParse(event.entityType);
   if (!kind.success) return err(validation('Events of this entity type cannot be reverted'));
   const entityId = decodePublicId(KIND_PREFIX[kind.data], event.entityId);
@@ -297,7 +306,7 @@ export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, dep
     const snapshot = await deps.catalog.snapshot(scope.value, selectionFor(kind.data, entityId, event));
     const subtree = moved ? taskDescendants(snapshot.tasks.filter((t) => t.deletedAt === null), entityId).flatMap((t) => encodePublicId('tsk', t.id) ?? []) : [];
     const cascade = await deps.audit.caused(scope.value, event.id, subtree);
-    const comment = kind.data === 'comment' ? authorizeCommentRevert(ctx, snapshot, actor.value, event) : null;
+    const comment = kind.data === 'comment' ? authorizeCommentRevert(ctx, snapshot, actor.value, event, request.sessionId) : null;
     if (comment && !comment.ok) return comment;
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;

@@ -190,6 +190,13 @@
       "when": 1795498597026,
       "tag": "0026_work_log_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1795498597027,
+      "tag": "0027_tailscale_actor_attribution",
+      "breakpoints": true
     }
   ]
 }

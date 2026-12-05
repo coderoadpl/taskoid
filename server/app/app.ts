@@ -2,6 +2,7 @@ import { registerCommentRoutes } from './comment-routes.js';
 import { registerLabelRoutes } from './label-routes.js';
 import { registerEpicRoutes } from './epic-routes.js';
 import { registerPortfolioRoute } from './portfolio-route.js';
+import { registerOverviewRoute } from './overview-route.js';
 import { registerTaskRelationRoutes } from './task-relation-routes.js';
 import { registerProjectRoutes } from './project-routes.js';
 import { registerLiveRoutes } from './live-routes.js';
@@ -87,6 +88,7 @@ import { getWorkspace, getCurrentMe, updateWorkspace } from '#core/index.js';
 import { workspaceUpdateSchema } from '@taskoid/domain';
 import { parseWriteRequest, readJsonBody } from './write-request.js';
 import { APP_VERSION } from './version.js';
+import { tailscaleAuthorization } from './tailscale-owner.js';
 
 type Vars = { Variables: { identity: Identity; sessionId: string | null } };
 
@@ -96,6 +98,7 @@ const BETTER_AUTH_PATH_PREFIX = BETTER_AUTH_API_PATH_PATTERN.slice(0, -1);
 
 export const buildApp = (deps: AppDeps) => {
   const app = new Hono<Vars>();
+  const { auth, tailscaleOwner } = deps;
 
   const ctxOf = (identity: Identity): Ctx => ({
     identity,
@@ -123,6 +126,7 @@ export const buildApp = (deps: AppDeps) => {
   );
   app.use('*', telemetryMiddleware);
   app.use('*', requestIdMiddleware);
+  if (tailscaleOwner) app.use('*', tailscaleAuthorization(tailscaleOwner));
 
   // JSON payloads are small; a 100KB cap is a cheap DoS floor under Vercel's
   // 4.5MB platform backstop. The over-limit response stays an envelope so
@@ -171,7 +175,7 @@ export const buildApp = (deps: AppDeps) => {
     ),
   );
 
-  app.on(['GET', 'POST'], BETTER_AUTH_API_PATH_PATTERN, (c) => deps.auth.handler(c.req.raw));
+  if (auth && !tailscaleOwner) app.on(['GET', 'POST'], BETTER_AUTH_API_PATH_PATTERN, (c) => auth.handler(c.req.raw));
 
   // Unauthenticated client config (which optional auth methods are wired), read
   // by the pre-auth login/register pages. Flags only, never a secret. Mounted
@@ -186,7 +190,7 @@ export const buildApp = (deps: AppDeps) => {
   // unreachable by construction (private network), while the Vercel surface is
   // reachable but authenticated — a cron carries the secret, an attacker does not.
   // Placed above the `/api/*` tenant middleware: it is a system op, not tenant-scoped.
-  if (deps.backfillSecret) {
+  if (!tailscaleOwner && deps.backfillSecret) {
     const secret = deps.backfillSecret;
     app.post('/api/internal/backfills/:name', async (c) => {
       if (c.req.header('x-internal-secret') !== secret) return respond(c.req, err(unauthorized()));
@@ -197,9 +201,9 @@ export const buildApp = (deps: AppDeps) => {
     });
   }
 
-  registerPublicRoutes(app, deps);
+  if (!tailscaleOwner) registerPublicRoutes(app, deps);
 
-  app.use('/api/*', async (c, next) => {
+  if (!tailscaleOwner) app.use('/api/*', async (c, next) => {
     if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && c.req.header('cookie')) {
       const target = new URL(c.req.url);
       target.protocol = deps.publicProtocol;
@@ -213,7 +217,7 @@ export const buildApp = (deps: AppDeps) => {
   // here lets the switcher and post-register onboarding work on ANY host,
   // including a tenant domain the caller has no access to (where the `/api/*`
   // middleware below would 403).
-  app.get(API_PATHS.tenants, async (c) => {
+  if (!tailscaleOwner) app.get(API_PATHS.tenants, async (c) => {
     const user = await deps.authPort.getAuthenticatedUser(c.req.raw.headers);
     if (!user) return respond(c.req, err(unauthorized()));
     const ctx = await tenantCreationContext(user, deps.tenantCreationMode, deps);
@@ -221,7 +225,7 @@ export const buildApp = (deps: AppDeps) => {
     return respond(c.req, result.ok ? ok(result.value) : result);
   });
 
-  app.post(API_PATHS.tenants, async (c) => {
+  if (!tailscaleOwner) app.post(API_PATHS.tenants, async (c) => {
     const user = await deps.authPort.getAuthenticatedUser(c.req.raw.headers);
     if (!user) return respond(c.req, err(unauthorized()));
     const body: unknown = await c.req.json().catch(() => null);
@@ -238,7 +242,7 @@ export const buildApp = (deps: AppDeps) => {
   });
 
   // Everything below is tenant-aware: authenticate, resolve tenant, inject identity.
-  app.use('/api/*', async (c, next) => {
+  if (!tailscaleOwner) app.use('/api/*', async (c, next) => {
     const dryRun = c.req.method !== 'GET' && c.req.method !== 'HEAD' && (c.req.queries('dryRun')?.includes('true') ?? false);
     const user = await deps.authPort.getAuthenticatedUser(c.req.raw.headers, { dryRun });
     const identity = await resolveIdentity(
@@ -260,6 +264,7 @@ export const buildApp = (deps: AppDeps) => {
   registerLabelRoutes(app, deps);
   registerEpicRoutes(app, deps);
   registerPortfolioRoute(app, deps);
+  registerOverviewRoute(app, deps);
   registerTaskRelationRoutes(app, deps);
   registerCommentRoutes(app, deps);
   registerLiveRoutes(app, deps);
@@ -313,7 +318,7 @@ export const buildApp = (deps: AppDeps) => {
     return respond(c.req, result.ok ? ok({ todos: result.value }) : result);
   });
 
-  app.post(API_PATHS.todos, async (c) => {
+  if (!tailscaleOwner) app.post(API_PATHS.todos, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = todoCreateInputSchema.safeParse(body);
     if (!parsed.success) {
@@ -442,7 +447,7 @@ export const buildApp = (deps: AppDeps) => {
     return respond(c.req, result.ok ? ok({ cards: result.value }) : result);
   });
 
-  app.post(API_PATHS.cards, async (c) => {
+  if (!tailscaleOwner) app.post(API_PATHS.cards, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = cardCreateInputSchema.safeParse(body);
     if (!parsed.success) {
@@ -452,7 +457,7 @@ export const buildApp = (deps: AppDeps) => {
     return respond(c.req, result.ok ? ok({ card: result.value }) : result);
   });
 
-  app.post(API_PATHS.cardsMove, async (c) => {
+  if (!tailscaleOwner) app.post(API_PATHS.cardsMove, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = cardMoveInputSchema.safeParse(body);
     if (!parsed.success) {
@@ -467,7 +472,7 @@ export const buildApp = (deps: AppDeps) => {
     return respond(c.req, result.ok ? ok({ members: result.value }) : result);
   });
 
-  app.post(API_PATHS.members, async (c) => {
+  if (!tailscaleOwner) app.post(API_PATHS.members, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = memberEnsureInputSchema.safeParse(body);
     if (!parsed.success) {
@@ -477,7 +482,7 @@ export const buildApp = (deps: AppDeps) => {
     return respond(c.req, result.ok ? ok(result.value) : result);
   });
 
-  app.post(API_PATHS.membersUpdate, async (c) => {
+  if (!tailscaleOwner) app.post(API_PATHS.membersUpdate, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = memberUpdateInputSchema.safeParse(body);
     if (!parsed.success) {
@@ -487,7 +492,7 @@ export const buildApp = (deps: AppDeps) => {
     return respond(c.req, result.ok ? ok({ member: result.value }) : result);
   });
 
-  app.post(API_PATHS.membersRemove, async (c) => {
+  if (!tailscaleOwner) app.post(API_PATHS.membersRemove, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = memberRemoveInputSchema.safeParse(body);
     if (!parsed.success) {
@@ -511,7 +516,7 @@ export const buildApp = (deps: AppDeps) => {
     return respond(c.req, result.ok ? ok({ staff: result.value }) : result);
   });
 
-  app.post(API_PATHS.staff, async (c) => {
+  if (!tailscaleOwner) app.post(API_PATHS.staff, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = staffGrantInputSchema.safeParse(body);
     if (!parsed.success) {
@@ -521,7 +526,7 @@ export const buildApp = (deps: AppDeps) => {
     return respond(c.req, result.ok ? ok(result.value) : result);
   });
 
-  app.post(API_PATHS.staffRevoke, async (c) => {
+  if (!tailscaleOwner) app.post(API_PATHS.staffRevoke, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = staffRevokeInputSchema.safeParse(body);
     if (!parsed.success) {
@@ -536,7 +541,7 @@ export const buildApp = (deps: AppDeps) => {
     return respond(c.req, result.ok ? ok({ domains: result.value, target: deps.domainTarget }) : result);
   });
 
-  app.post(API_PATHS.domains, async (c) => {
+  if (!tailscaleOwner) app.post(API_PATHS.domains, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = domainAddInputSchema.safeParse(body);
     if (!parsed.success) {
@@ -546,7 +551,7 @@ export const buildApp = (deps: AppDeps) => {
     return respond(c.req, result.ok ? ok(result.value) : result);
   });
 
-  app.post(API_PATHS.domainsCheck, async (c) => {
+  if (!tailscaleOwner) app.post(API_PATHS.domainsCheck, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = domainCheckInputSchema.safeParse(body);
     if (!parsed.success) {
@@ -556,7 +561,7 @@ export const buildApp = (deps: AppDeps) => {
     return respond(c.req, result.ok ? ok(result.value) : result);
   });
 
-  app.post(API_PATHS.domainsRemove, async (c) => {
+  if (!tailscaleOwner) app.post(API_PATHS.domainsRemove, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = domainRemoveInputSchema.safeParse(body);
     if (!parsed.success) {
@@ -574,8 +579,8 @@ export const buildApp = (deps: AppDeps) => {
   // namespace is carved out: it owns that prefix for every method, so defer to its
   // handler rather than masking a real auth route with our envelope.
   app.all('/api/*', (c) =>
-    c.req.path.startsWith(BETTER_AUTH_PATH_PREFIX)
-      ? deps.auth.handler(c.req.raw)
+    auth && !tailscaleOwner && c.req.path.startsWith(BETTER_AUTH_PATH_PREFIX)
+      ? auth.handler(c.req.raw)
       : respond(c.req, err(notFound(`No API route for ${c.req.method} ${new URL(c.req.url).pathname}`))),
   );
 

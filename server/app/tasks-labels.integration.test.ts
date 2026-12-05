@@ -561,7 +561,7 @@ describe('US-012/013/014/017 atomic task writes', () => {
     const stale = guarded.find((r) => r.status === 412);
     expect(await stale?.json()).toMatchObject({ code: 'precondition_failed', details: { current: { version: 4 } } });
   });
-  it('every task ETag is no-store, ignores If-None-Match and replays its original version', async () => {
+  it('task creation and reads return no-store ETags; reads ignore If-None-Match', async () => {
     const created = await request('/api/v1/tasks', 'POST', { title: 'Cache' });
     const result = envelopeSchema(taskCreateOutputSchema).parse(await created.json());
     if (!result.ok) throw new Error('Expected task');
@@ -569,17 +569,30 @@ describe('US-012/013/014/017 atomic task writes', () => {
     expect(created.headers.get('etag')).toBe('"1"'); expect(created.headers.get('cache-control')).toBe('no-store');
     const get = await app.request('/api/v1/tasks/' + t.id, { headers: { ...headers, 'If-None-Match': '"1"' } });
     expect(get.status).toBe(200); expect(get.headers.get('etag')).toBe('"1"'); expect(get.headers.get('cache-control')).toBe('no-store'); expect(get.headers.get('last-modified')).toBeNull();
+  });
+  it('an idempotent task update replays its original ETag and body after a later update', async () => {
+    const t = await task({ title: 'Replay' });
     const key = { 'Idempotency-Key': 'etag-replay', 'If-Match': '"1"' };
     const first = await update(t.id, { title: 'Updated' }, key); const body = await first.text();
     expect(first.headers.get('etag')).toBe('"2"');
-    await update(t.id, { description: 'Later' });
+    expect((await update(t.id, { description: 'Later' })).headers.get('etag')).toBe('"3"');
     const replay = await update(t.id, { title: 'Updated' }, key);
     expect(await replay.text()).toBe(body); expect(replay.headers.get('etag')).toBe('"2"'); expect(replay.headers.get('cache-control')).toBe('no-store'); expect(replay.headers.get('idempotent-replayed')).toBe('true');
+  });
+  it('task lifecycle writes ignore If-None-Match and return no-store ETags', async () => {
+    const t = await task({ title: 'Lifecycle cache' });
     for (const intent of ['complete', 'reopen', 'cancel', 'reopen']) {
       const r = await app.request(`/api/v1/tasks/${t.id}/${intent}`, { method: 'POST', headers: { ...headers, 'If-None-Match': '*' }, body: '{}' });
       expect(r.status).toBe(200); expect(r.headers.get('etag')).toMatch(/^"[1-9][0-9]*"$/); expect(r.headers.get('cache-control')).toBe('no-store'); expect(r.headers.get('last-modified')).toBeNull();
     }
+  });
+  it('task updates reject invalid If-Match formats', async () => {
+    const t = await task({ title: 'Invalid ETag' });
     for (const ifMatch of ['W/"1"', '*', '"1", "2"']) expect((await update(t.id, {}, { 'If-Match': ifMatch })).status).toBe(400);
+  });
+  it('task lifecycle writes reject a stale If-Match', async () => {
+    const t = await task({ title: 'Stale ETag' });
+    expect((await update(t.id, { title: 'Updated' })).headers.get('etag')).toBe('"2"');
     for (const intent of ['complete', 'cancel', 'reopen']) {
       const r = await app.request(`/api/v1/tasks/${t.id}/${intent}`, { method: 'POST', headers: { ...headers, 'If-Match': '"1"' }, body: '{}' });
       expect(r.status).toBe(412);

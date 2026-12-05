@@ -27,10 +27,12 @@ export const workspaceUpdateSchema = workspaceSettingsSchema.partial().strict().
 export type Workspace = z.infer<typeof workspaceSchema>;
 export type WorkspaceUpdate = z.infer<typeof workspaceUpdateSchema>;
 
+export const ACTOR_AGENT_KINDS = ['claude-code', 'codex', 't3-code', 'antigravity', 'other'] as const;
+
 export const actorSchema = z.object({
   id: z.uuid(), tenantId: z.string(), kind: z.enum(['human', 'agent']),
   displayName: boundedName(z.string()), userId: z.string().nullable(),
-  agentKind: z.enum(['claude-code', 't3-code', 'codex', 'other']).nullable(),
+  agentKind: z.enum(ACTOR_AGENT_KINDS).nullable(),
   hostLabel: z.string().nullable(), color: z.string(), disabledAt: z.iso.datetime().nullable(),
 });
 export type Actor = z.infer<typeof actorSchema>;

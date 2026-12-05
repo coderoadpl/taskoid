@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { ACTOR_AGENT_KINDS } from '@taskoid/domain';
 import { boolean, check, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { tenants } from './app-schema.js';
 
@@ -7,13 +8,14 @@ export const actors = pgTable('actors', {
   tenantId: text('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
   kind: text('kind', { enum: ['human', 'agent'] }).notNull(),
   displayName: text('display_name').notNull(), userId: text('user_id'),
-  agentKind: text('agent_kind', { enum: ['claude-code', 't3-code', 'codex', 'other'] }),
+  agentKind: text('agent_kind', { enum: ACTOR_AGENT_KINDS }),
   hostLabel: text('host_label'), color: text('color').notNull().default('gray'),
   disabledAt: timestamp('disabled_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   uniqueIndex('actors_human_uidx').on(t.tenantId, t.userId).where(sql`${t.kind} = 'human'`),
-  check('actors_kind_check', sql`(${t.kind} = 'human' AND ${t.userId} IS NOT NULL AND ${t.agentKind} IS NULL AND ${t.hostLabel} IS NULL) OR (${t.kind} = 'agent' AND ${t.userId} IS NULL AND ${t.agentKind} IN ('claude-code','t3-code','codex','other') AND ${t.agentKind} IS NOT NULL AND ${t.hostLabel} IS NOT NULL)`),
+  uniqueIndex('actors_agent_host_uidx').on(t.tenantId, t.agentKind, t.hostLabel).where(sql`${t.kind} = 'agent'`),
+  check('actors_kind_check', sql`(${t.kind} = 'human' AND ${t.userId} IS NOT NULL AND ${t.agentKind} IS NULL AND ${t.hostLabel} IS NULL) OR (${t.kind} = 'agent' AND ${t.userId} IS NULL AND ${t.agentKind} IN ('claude-code','codex','t3-code','antigravity','other') AND ${t.agentKind} IS NOT NULL AND ${t.hostLabel} IS NOT NULL)`),
 ]);
 
 export const projects = pgTable('projects', {
