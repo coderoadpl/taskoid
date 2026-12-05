@@ -401,7 +401,7 @@ Rules: completing a task with open subtasks returns 409 `open_subtasks` unless t
 
 ### 6.10 Comment
 
-`id`, `taskId | projectId`, `kind` (`note`/`question`/`answer`/`system`), `body` (markdown ≤ 15,000 chars), `authorActorId`, `createdAt`, `editedAt?`, `deletedAt?`. Only the author or the workspace owner edits/deletes. `question` comments by agents raise a Needs-decision item.
+`id`, `taskId | projectId`, `kind` (`note`/`question`/`answer`/`system`), `body` (markdown ≤ 15,000 chars), `authorActorId`, `createdAt`, `editedAt?`, `deletedAt?`. Only the author or a human workspace owner with an active session may edit, delete, or restore a comment. The same restriction applies when reverting a comment change; attribution to the owner’s account does not make an agent eligible for the owner exception. `question` comments by agents raise a Needs-decision item.
 
 M2 implements task-scoped comments only. Public writes (including PATs) may create notes, questions and answers, never system comments. Comment edits accept ADR-0015 `If-Match`; deleted comments can be restored from trash for 30 days, or reverted via the standard seven-day audit window. A comment inherits its task’s access; agent deletions require a human-approved Plan (§23 Q12). Agent questions raising Needs-decision items remain separate work.
 

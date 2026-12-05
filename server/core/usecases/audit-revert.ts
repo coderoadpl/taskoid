@@ -5,7 +5,7 @@ import {
 } from '@taskoid/domain';
 import { auditRevertOutputSchema, emptyProjectInputSchema, REVERTIBLE_ENTITY_TYPES, taskListItem, taskRelationToWire, type AuditRevertOutput } from '@taskoid/contract';
 import { z } from 'zod';
-import { authorizeTenant } from '../authorize.js';
+import { authorizeTenant, isHumanWorkspaceOwner, mayOnProject } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import type { JobRequest } from '../jobs.js';
 import type { AuditRepository } from '../ports.js';
@@ -17,7 +17,6 @@ import { chooseStatus, inheritEpic, liveActor } from './task-update.js';
 import { rootOf, taskDescendants, validateTaskTree } from './task-tree.js';
 import { concealedTasks, detachGroupOf, epicSelection, planEpicRevert, type EpicPlan } from './epics.js';
 import { planTaskRelationRevert, taskRelationRevertSelection } from './task-relations.js';
-import { mayOnProject } from '../authorize.js';
 import { authorizeCommentRevert, planCommentRevert } from './comments.js';
 import { projectProposalError } from './projects.js';
 
@@ -281,7 +280,7 @@ export const isAuditAuthorOrHumanOwner = (
   actor: Pick<NonNullable<Ctx['identity']['actor']>, 'id' | 'kind'>,
   staffRole: Ctx['identity']['staffRole'],
   eventActorId: AuditEvent['actorId'],
-): boolean => eventActorId === actor.id || (actor.kind === 'human' && staffRole === 'owner');
+): boolean => eventActorId === actor.id || isHumanWorkspaceOwner(actor, staffRole);
 
 export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, deps: CatalogDeps & { audit: AuditRepository }, request: WriteRequest,
   serialize: (data: AuditRevertOutput) => StoredResponse) => {
@@ -306,7 +305,7 @@ export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, dep
     const snapshot = await deps.catalog.snapshot(scope.value, selectionFor(kind.data, entityId, event));
     const subtree = moved ? taskDescendants(snapshot.tasks.filter((t) => t.deletedAt === null), entityId).flatMap((t) => encodePublicId('tsk', t.id) ?? []) : [];
     const cascade = await deps.audit.caused(scope.value, event.id, subtree);
-    const comment = kind.data === 'comment' ? authorizeCommentRevert(ctx, snapshot, actor.value, event) : null;
+    const comment = kind.data === 'comment' ? authorizeCommentRevert(ctx, snapshot, actor.value, event, request.sessionId) : null;
     if (comment && !comment.ok) return comment;
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;

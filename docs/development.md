@@ -172,6 +172,11 @@ verbs it is optional; when given, the command refuses (`validation`, exit 2)
 a status or section that belongs to another project, and lets the server answer
 when the entity no longer exists, so an idempotent retry of a delete still replays.
 
+The `comment edit`, `comment delete` and `comment restore` commands require either
+comment authorship or a human workspace owner with an active session. Agent
+attribution to the owner’s account does not grant the owner exception, and agent
+deletions still require a human-approved proposal.
+
 Global flags work before or after the command: `--json` (exactly one envelope
 on stdout), `--origin <url>` (alias `--api-url`), `--workspace <slug>` (alias
 `--tenant`), `--dry-run` (every write that has a server preview; any other

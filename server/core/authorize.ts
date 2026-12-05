@@ -40,6 +40,11 @@ export const authorizeTenant = (ctx: Ctx, capability: Capability): Result<string
     : ok(ctx.identity.tenantId);
 };
 
+export const isHumanWorkspaceOwner = (
+  actor: Pick<NonNullable<Ctx['identity']['actor']>, 'kind'>,
+  staffRole: Ctx['identity']['staffRole'],
+): boolean => actor.kind === 'human' && staffRole === 'owner';
+
 const RESOURCE_SCOPES: Partial<Record<Capability, string>> = {
   'task:read': 'tasks:read', 'task:update': 'tasks:update',
   'comment:read': 'comments:read', 'comment:create': 'comments:create',

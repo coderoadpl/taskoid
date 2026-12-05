@@ -99,6 +99,19 @@ describe('task comments use cases', () => {
     expect(await f.call('delete', f.id, {})).toMatchObject(missing);
   });
 
+  it('requires a human owner with a session to change another actor’s comment', async () => {
+    const f = setup();
+    const owner = { ...f.ctx.identity, actor: f.stranger.actor };
+    const agent = { ...owner, actor: { ...f.agent.actor, id: f.deps.ids.nextId() } };
+    for (const [action, payload] of [['update', { body: 'New' }], ['delete', {}], ['restore', {}]] as const) {
+      f.state.comment = action === 'restore' ? { ...f.record, deletedAt: f.at } : f.record;
+      expect(await f.call(action, f.id, payload, agent)).toMatchObject(forbidden);
+      expect(await f.call(action, f.id, payload, owner, { sessionId: null })).toMatchObject(forbidden);
+      expect(await f.call(action, f.id, payload, owner)).toMatchObject({ ok: true });
+    }
+    expect(f.writes).toHaveLength(3);
+  });
+
   it('guards version disclosure and records update, delete, restore and audit inversion plans', async () => {
     const f = setup();
     expect(await f.call('update', f.id, { body: 'New' }, f.stranger, { ifMatch: '"4"' })).toMatchObject(forbidden);
@@ -174,9 +187,9 @@ describe('comment audit revert', () => {
     const create = f.revertEvent('comment.create', []);
     const restore = f.revertEvent('comment.restore', [{ field: 'deletedAt', before: f.at, after: null }]);
     for (const event of [create, restore]) {
-      expect(authorizeCommentRevert(ctx, f.state, f.agent.actor, event)).toMatchObject({ ok: false, error: { code: 'proposal_required' } });
+      expect(authorizeCommentRevert(ctx, f.state, f.agent.actor, event, writeRequest.sessionId)).toMatchObject({ ok: false, error: { code: 'proposal_required' } });
     }
-    expect(authorizeCommentRevert(ctx, f.state, f.agent.actor, f.revertEvent('comment.update', []))).toEqual(ok(f.record));
+    expect(authorizeCommentRevert(ctx, f.state, f.agent.actor, f.revertEvent('comment.update', []), writeRequest.sessionId)).toEqual(ok(f.record));
   });
 
   it('requires tasks:update and the relevant comment scope for tokens, plus author or workspace owner', () => {
@@ -188,25 +201,34 @@ describe('comment audit revert', () => {
       [update, ['tasks:read', 'tasks:update', 'comments:delete']],
       [deleted, ['tasks:read', 'tasks:update', 'comments:update']],
     ] as const) {
-      expect(authorizeCommentRevert(ownerContext({ ...f.member, scopes }), f.state, f.actor, event)).toMatchObject(forbidden);
+      expect(authorizeCommentRevert(ownerContext({ ...f.member, scopes }), f.state, f.actor, event, writeRequest.sessionId)).toMatchObject(forbidden);
     }
     for (const [event, commentScope] of [[update, 'comments:update'], [deleted, 'comments:delete']] as const) {
       const authorToken = { ...f.member, scopes: ['tasks:read', 'tasks:update', commentScope],
         projectAccess: { mode: 'listed', projectIds: [f.task.projectId] } as const };
-      expect(authorizeCommentRevert(ownerContext(authorToken), f.state, f.actor, event)).toEqual(ok(f.record));
+      expect(authorizeCommentRevert(ownerContext(authorToken), f.state, f.actor, event, writeRequest.sessionId)).toEqual(ok(f.record));
     }
-    expect(authorizeCommentRevert(ownerContext({ ...f.member, memberId: null }), f.state, f.actor, update)).toMatchObject(forbidden);
-    expect(authorizeCommentRevert(ownerContext(f.stranger), f.state, f.stranger.actor, update)).toMatchObject(forbidden);
-    expect(authorizeCommentRevert(ownerContext({ ...f.stranger, staffRole: 'owner' }), f.state, f.stranger.actor, update)).toEqual(ok(f.record));
+    expect(authorizeCommentRevert(ownerContext({ ...f.member, memberId: null }), f.state, f.actor, update, writeRequest.sessionId)).toMatchObject(forbidden);
+    expect(authorizeCommentRevert(ownerContext(f.stranger), f.state, f.stranger.actor, update, writeRequest.sessionId)).toMatchObject(forbidden);
+  });
+
+  it('requires a human owner with a session to revert a change to another actor’s comment', () => {
+    const f = setup();
+    const update = f.revertEvent('comment.update', []);
+    const owner = { ...f.ctx.identity, actor: f.stranger.actor };
+    const agent = { ...owner, actor: { ...f.agent.actor, id: f.deps.ids.nextId() } };
+    expect(authorizeCommentRevert(ownerContext(agent), f.state, agent.actor, update, writeRequest.sessionId)).toMatchObject(forbidden);
+    expect(authorizeCommentRevert(ownerContext(owner), f.state, owner.actor, update, null)).toMatchObject(forbidden);
+    expect(authorizeCommentRevert(ownerContext(owner), f.state, owner.actor, update, writeRequest.sessionId)).toEqual(ok(f.record));
   });
 
   it('conceals missing comments, deleted parent tasks and tasks outside the project grant', () => {
     const f = setup();
     const event = f.revertEvent('comment.update', []);
     const hidden = ownerContext({ ...f.member, projectAccess: { mode: 'listed', projectIds: [] } });
-    expect(authorizeCommentRevert(hidden, f.state, f.actor, event)).toMatchObject(missing);
-    expect(authorizeCommentRevert(f.ctx, { ...f.state, commentTask: null }, f.actor, event)).toMatchObject(missing);
-    expect(authorizeCommentRevert(f.ctx, { ...f.state, comment: null }, f.actor, event)).toMatchObject(missing);
+    expect(authorizeCommentRevert(hidden, f.state, f.actor, event, writeRequest.sessionId)).toMatchObject(missing);
+    expect(authorizeCommentRevert(f.ctx, { ...f.state, commentTask: null }, f.actor, event, writeRequest.sessionId)).toMatchObject(missing);
+    expect(authorizeCommentRevert(f.ctx, { ...f.state, comment: null }, f.actor, event, writeRequest.sessionId)).toMatchObject(missing);
   });
 
   it('restores editedAt for both a body edit and an editedAt-only event', () => {
