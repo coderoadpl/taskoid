@@ -17,9 +17,13 @@ const view = ({ seq, entityType, entityId, action, at, actorId, actorKind, taskI
   ({ seq, entityType, entityId, action, at, actorId, actorKind, requestId: null, taskIds, projectId: projectIds[0] ?? null });
 
 const feed = (head: string, rows: ChangeRecord[]) => {
-  const list = vi.fn<ChangeFeed['list']>(async (_tenantId, after, limit) => rows.filter((row) => BigInt(row.seq) > BigInt(after)).slice(0, limit));
+  const replay = vi.fn<ChangeFeed['replay']>(async (_tenantId, after, limit, cutoff) => {
+    const missed = rows.filter((row) => BigInt(row.seq) > BigInt(after));
+    const expired = missed.some((row) => row.at < cutoff);
+    return { head, expired, rows: expired ? [] : missed.slice(0, limit) };
+  });
   const headRead = vi.fn<ChangeFeed['head']>(async () => head);
-  return { changes: { head: headRead, list }, list, headRead };
+  return { changes: { head: headRead, replay }, replay, headRead, clock: { nowIso: () => '2026-12-03T10:00:00.000Z' } };
 };
 
 describe('listChanges authorization', () => {
@@ -28,7 +32,7 @@ describe('listChanges authorization', () => {
     const result = await listChanges({ ...context, identity: { ...context.identity, memberId: null } }, '0', 10, deps);
     expect(result).toMatchObject({ ok: false, error: { code: 'forbidden' } });
     expect(deps.headRead).not.toHaveBeenCalled();
-    expect(deps.list).not.toHaveBeenCalled();
+    expect(deps.replay).not.toHaveBeenCalled();
   });
 
   it('refuses a tenant-less identity without reading', async () => {
@@ -45,11 +49,11 @@ describe('listChanges authorization', () => {
     expect(deps.headRead).not.toHaveBeenCalled();
   });
 
-  it('reads only the caller tenant', async () => {
+  it('reads the replay bounds and limit for the caller tenant using the repository clock', async () => {
     const deps = feed('2', [change(1, 'task', 'p1'), change(2, 'label', null)]);
     await listChanges(context, '0', 10, deps);
-    expect(deps.headRead).toHaveBeenCalledExactlyOnceWith('t1');
-    expect(deps.list).toHaveBeenCalledExactlyOnceWith('t1', '0', 11);
+    expect(deps.headRead).not.toHaveBeenCalled();
+    expect(deps.replay).toHaveBeenCalledExactlyOnceWith('t1', '0', 11, '2026-09-04T10:00:00.000Z');
   });
 });
 
@@ -59,7 +63,7 @@ describe('listChanges cursor semantics', () => {
   it('answers a missing since with the head and no items', async () => {
     const deps = feed('3', rows);
     expect(await listChanges(context, undefined, 10, deps)).toEqual({ ok: true, value: { items: [], nextSeq: '3', hasMore: false } });
-    expect(deps.list).not.toHaveBeenCalled();
+    expect(deps.replay).not.toHaveBeenCalled();
   });
 
   it('returns changes strictly after since, in order, and stops at the limit', async () => {
@@ -72,6 +76,12 @@ describe('listChanges cursor semantics', () => {
 
   it('keeps the cursor when nothing is new', async () => {
     expect(await listChanges(context, '3', 10, feed('3', rows))).toEqual({ ok: true, value: { items: [], nextSeq: '3', hasMore: false } });
+  });
+
+  it('requires a snapshot if any missed event predates retention', async () => {
+    const deps = feed('3', [rows[0], { ...rows[1], at: '2026-09-04T09:59:59.999Z' }, rows[2]]);
+    expect(await listChanges(context, '0', 1, deps)).toMatchObject({ ok: false, error: { code: 'cursor_expired', details: { nextSeq: '3' } } });
+    expect(await listChanges(context, '2', 1, deps)).toMatchObject({ ok: true, value: { nextSeq: '3', hasMore: false } });
   });
 
   it('answers a cursor ahead of the head with cursor_expired and the head', async () => {

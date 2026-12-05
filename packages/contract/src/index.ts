@@ -15,6 +15,7 @@ export * from './portfolio.js';
 export * from './overview.js';
 export * from './write.js';
 export * from './changes.js';
+export * from './sync.js';
 export * from './workspace.js';
 export * from './project.js';
 export * from './status.js';
