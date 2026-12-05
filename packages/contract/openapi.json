@@ -17451,27 +17451,34 @@
                 "type": "boolean"
               },
               "actor": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "pattern": "^act_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
-                  },
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "human",
-                      "agent"
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^act_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "human",
+                          "agent"
+                        ]
+                      },
+                      "displayName": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "kind",
+                      "displayName"
                     ]
                   },
-                  "displayName": {
-                    "type": "string"
+                  {
+                    "type": "null"
                   }
-                },
-                "required": [
-                  "id",
-                  "kind",
-                  "displayName"
                 ]
               },
               "workspace": {

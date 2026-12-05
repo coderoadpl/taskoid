@@ -56,9 +56,10 @@ native-loopback requests, before the generic forwarded-header normalization.
 A node must be tagged, not shared in, and in the Serve origin's tailnet. Exactly
 one allow-listed tag must match. Tags, not node names, bind host labels because
 only tag owners can assign tags. A tagged node can read with the owner's
-workspace permissions but does not inherit the owner's human actor. On writes
-it must use an enabled agent of the requested kind provisioned for the bound
-label. It must supply `Taskoid-Session`; it can omit `Taskoid-Host`, but if
+workspace permissions but does not inherit the owner's human actor. For a tagged
+node, `GET /api/v1/me` returns `actor: null` because a read selects no actor.
+On writes it must use an enabled agent of the requested kind provisioned for the
+bound label. It must supply `Taskoid-Session`; it can omit `Taskoid-Host`, but if
 supplied the host must exactly match the bound label. `Taskoid-Actor: human` is
 not accepted from a tagged node.
 

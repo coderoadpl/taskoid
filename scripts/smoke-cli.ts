@@ -551,7 +551,7 @@ export const driveCli = async (target: SmokeTarget, homes: string[]): Promise<vo
     );
 
   const me = currentMeSchema.parse(expectOk(await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, 'me'], authedHome), 'me'));
-  assert(me.workspace.id.startsWith('wsp_') && me.actor.id.startsWith('act_') && me.inboxProjectId.startsWith('prj_'), 'me must expose workspace, actor and Inbox public ids');
+  assert(me.workspace.id.startsWith('wsp_') && me.actor !== null && me.actor.id.startsWith('act_') && me.inboxProjectId.startsWith('prj_'), 'me must expose workspace, actor and Inbox public ids');
   await probeWorkspaceSettings(me, async (args) => expectOk(
     await cli(['--json', '--api-url', baseUrl, '--tenant', target.tenant, ...args], authedHome), 'workspace settings probe',
   ));
@@ -1213,7 +1213,7 @@ export const probeWorkspaceSettings = async (
     const events = audit.items.filter((event) => event.idempotencyKey === key);
     const event = events[0];
     assert(events.length === 1 && event?.action === 'workspace.update' && event.entityId === me.workspace.id
-      && event.actorId === me.actor.id && event.changes.length === 1 && event.changes[0]?.field === 'locale'
+      && me.actor !== null && event.actorId === me.actor.id && event.changes.length === 1 && event.changes[0]?.field === 'locale'
       && event.changes[0].before === before.locale && event.changes[0].after === locale,
     'workspace update must write exactly one matching attributed audit event');
   } finally {

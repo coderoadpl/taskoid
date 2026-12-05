@@ -2,7 +2,7 @@
 
 Tryb `tailscale-single-owner` jest opcjonalny. Używaj go wyłącznie na zaufanym hoście, na którym działają razem Taskoid i `tailscaled`. Zaufaj też wszystkim lokalnym procesom mającym dostęp do portu loopback. Na tym porcie nie może być żadnego innego proxy HTTP; nie włączaj Funnel ani przekierowań portu. W polityce tailnetu dopuść do usługi tylko zatwierdzone urządzenia właściciela i wybrane tagi floty. Wszystkie urządzenia uwierzytelnione jako to samo konto mają uprawnienia **jednego właściciela**, nie oddzielne role lub tożsamości bezpieczeństwa. Na urządzeniach właściciela etykietę hosta deklaruje klient; identyfikator sesji jest deklaracją klienta także na węzłach z tagami.
 
-Węzły z tagami nie dostają od Serve nagłówka `Tailscale-User-Login`. Taskoid rozpoznaje je przez lokalne API `tailscaled` (WhoIs), po adresie zapisanym przez Serve w `X-Forwarded-For`. Węzeł musi należeć do tailnetu usługi, nie może być udostępniony z zewnątrz i musi mieć dokładnie jeden tag z listy `TASKOID_TAILSCALE_TAGGED_AGENTS`. Może czytać z uprawnieniami właściciela, ale może zapisywać tylko jako agent przypisany do etykiety z tej listy, nigdy jako `human`.
+Węzły z tagami nie dostają od Serve nagłówka `Tailscale-User-Login`. Taskoid rozpoznaje je przez lokalne API `tailscaled` (WhoIs), po adresie zapisanym przez Serve w `X-Forwarded-For`. Węzeł musi należeć do tailnetu usługi, nie może być udostępniony z zewnątrz i musi mieć dokładnie jeden tag z listy `TASKOID_TAILSCALE_TAGGED_AGENTS`. Może czytać z uprawnieniami właściciela, ale może zapisywać tylko jako agent przypisany do etykiety z tej listy, nigdy jako `human`. Dla węzła z tagiem `GET /api/v1/me` zwraca `actor: null`, bo przy odczycie Taskoid nie wybiera aktora.
 
 ## Przygotowanie bazy
 

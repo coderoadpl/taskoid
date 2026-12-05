@@ -1,7 +1,8 @@
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { Socket } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
-import { API_PATHS, API_ROUTES, publicTenantDiscoveryPath } from '@taskoid/contract';
+import { API_PATHS, API_ROUTES, currentMeSchema, envelopeSchema, publicTenantDiscoveryPath } from '@taskoid/contract';
+import { encodePublicId } from '@taskoid/domain';
 import type { TailnetPeer, TailnetPeerLookup } from '#core/tailnet-peer-port.js';
 import type { TailscaleOwnerReader } from '#core/tailscale-owner-port.js';
 import { BETTER_AUTH_API_PATH_PATTERN } from '#adapters/auth/create-auth.js';
@@ -230,6 +231,26 @@ describe('Tailscale tagged-agent request boundary', () => {
     expect(await response.json()).toMatchObject({ data: { userId, tenant: { id: tenantId, staffRole: 'owner' } } });
     expect(lookup).toHaveBeenCalledExactlyOnceWith(address);
     expect(reader.findAgent).not.toHaveBeenCalled();
+  });
+
+  it('returns the workspace without selecting an actor for a tagged current-user read', async () => {
+    const { native, deps, reader, lookup } = fixture();
+    vi.spyOn(deps.workspaces, 'find').mockResolvedValue({
+      id: workspaceId, tenantId, slug: tenantId, name: 'Example Workspace', locale: 'en', timezone: 'UTC',
+      weekStart: 1, createdAt: '2026-12-05T00:00:00.000Z',
+    });
+    vi.spyOn(deps.workspaces, 'findInbox').mockResolvedValue({
+      id: '019b0000-0000-7000-8000-000000000033', tenantId, name: 'Inbox', key: 'INB',
+    });
+    const schema = envelopeSchema(currentMeSchema);
+    const agent = await native(API_PATHS.currentMe, tagged(), noLogin);
+    expect(agent.status).toBe(200);
+    expect(schema.parse(await agent.json())).toMatchObject({ ok: true, data: { actor: null, workspace: { id: encodePublicId('wsp', workspaceId) } } });
+    expect(reader.findAgent).not.toHaveBeenCalled();
+    const owner = await native(API_PATHS.currentMe);
+    expect(owner.status).toBe(200);
+    expect(schema.parse(await owner.json())).toMatchObject({ ok: true, data: { actor: { kind: 'human' } } });
+    expect(lookup).toHaveBeenCalledExactlyOnceWith(taggedAddress);
   });
 
   it('does not expose human actor-specific read metadata to a tag', async () => {

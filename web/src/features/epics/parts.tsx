@@ -89,7 +89,7 @@ export const OwnerBadge = ({ ownerActorId, withName = false }: { ownerActorId: s
   const { t } = useI18n();
   const me = useQuery({ ...actions.currentMe, enabled: ownerActorId !== null });
   if (ownerActorId === null) return null;
-  const name = me.data?.actor.id === ownerActorId ? me.data.actor.displayName : t('epicOwnerOther');
+  const name = me.data?.actor?.id === ownerActorId ? me.data.actor.displayName : t('epicOwnerOther');
   return (
     <OwnerRoot title={name}>
       <Avatar aria-hidden>{initials(name)}</Avatar>

@@ -245,7 +245,7 @@ describe('US-007 personal workspace', () => {
   it('workspace audit actorId equals the public actor id returned by me', async () => {
     const { headers } = await setup();
     const me = envelopeSchema(currentMeSchema).parse(await (await app.request(API_ROUTES.currentMe.path, { headers })).json());
-    if (!me.ok) throw new Error('Missing me');
+    if (!me.ok || me.data.actor === null) throw new Error('Missing me');
     expect((await app.request(API_ROUTES.workspace.path, { method: 'PATCH', headers, body: '{"locale":"pl"}' })).status).toBe(200);
     const audit = envelopeSchema(auditPageSchema).parse(await (await app.request(API_ROUTES.audit.path, { headers })).json());
     if (!audit.ok) throw new Error('Missing audit');
@@ -268,7 +268,7 @@ describe('US-007 personal workspace', () => {
     expect(body.ok).toBe(true);
     if (!body.ok) throw new Error('Expected me');
     expect(body.data.workspace.id).toMatch(/^wsp_/);
-    expect(body.data.actor.id).toMatch(/^act_/);
+    expect(body.data.actor?.id).toMatch(/^act_/);
     expect(body.data.inboxProjectId).toMatch(/^prj_/);
     expect(body.data.workspace.slug).toMatch(/^zazolc-gesla-jazn-/);
     expect(body.data.scopes).toEqual([]);
@@ -440,7 +440,7 @@ describe('US-007 personal workspace', () => {
     const response = await app.request(API_ROUTES.currentMe.path + '?dryRun=true', { headers: { ...headers, 'x-tenant': tenantId } });
     expect(response.status).toBe(200);
     const body = envelopeSchema(currentMeSchema).parse(await response.json());
-    if (!body.ok) throw new Error('expected a successful /me');
+    if (!body.ok || body.data.actor === null) throw new Error('expected a successful /me with an actor');
     const actor = await deps.workspaces.findActor(tenantId, account.user.id);
     expect(actor).not.toBeNull();
     expect(decodePublicId('act', body.data.actor.id)).toBe(actor?.id);

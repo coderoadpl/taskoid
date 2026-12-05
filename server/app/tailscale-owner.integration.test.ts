@@ -9,7 +9,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { API_PATHS, API_ROUTES, auditPageSchema, envelopeSchema, problemSchema } from '@taskoid/contract';
+import { API_PATHS, API_ROUTES, auditPageSchema, currentMeSchema, envelopeSchema, problemSchema } from '@taskoid/contract';
 import { encodePublicId } from '@taskoid/domain';
 import * as schema from '#adapters/db/schema.js';
 import { actors, projects, tenantAdmins, tenantDomains, tenants, user } from '#adapters/db/schema.js';
@@ -282,6 +282,9 @@ describe('Tailscale owner API across the native listener and Postgres', () => {
         localApi.once('error', reject);
         localApi.listen(socketPath, resolve);
       });
+      const me = await send(API_PATHS.currentMe, tagged, undefined, noLogin);
+      expect(me.status, JSON.stringify(me.body)).toBe(200);
+      expect(envelopeSchema(currentMeSchema).parse(me.body)).toMatchObject({ ok: true, data: { actor: null } });
       const created = await send(API_PATHS.tasks, headers, { title: 'Tagged task' }, noLogin);
       expect(created.status, JSON.stringify(created.body)).toBe(200);
       const { id: actorId } = z.object({ id: z.uuid() }).parse((await pool.query(
@@ -295,7 +298,7 @@ describe('Tailscale owner API across the native listener and Postgres', () => {
       const denied = await send(API_PATHS.tasks, { ...headers, 'Taskoid-Actor': 'human' }, { title: 'Not human' }, noLogin);
       expect(denied.status).toBe(403);
       expect(problemSchema.parse(denied.body)).toMatchObject({ code: 'forbidden', detail: 'Human writes require an owner device' });
-      expect(lookups).toEqual(Array<string>(3).fill(`/localapi/v0/whois?addr=${taggedAddress}`));
+      expect(lookups).toEqual(Array<string>(4).fill(`/localapi/v0/whois?addr=${taggedAddress}`));
       expect(await readAudit(false)).toEqual(written);
     } finally {
       if (localApi.listening) await new Promise<void>((resolve, reject) => localApi.close((error) => error ? reject(error) : resolve()));
