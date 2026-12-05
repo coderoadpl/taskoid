@@ -256,10 +256,10 @@ describe('Tailscale tagged-agent request boundary', () => {
   it('does not expose human actor-specific read metadata to a tag', async () => {
     const { native, deps, actor } = fixture();
     vi.spyOn(deps.changes, 'head').mockResolvedValue('1');
-    vi.spyOn(deps.changes, 'list').mockResolvedValue([{
+    vi.spyOn(deps.changes, 'replay').mockResolvedValue({ head: '1', expired: false, rows: [{
       seq: '1', entityType: 'label', entityId: actor.id, action: 'label.create', at: '2026-12-05T00:00:00.000Z',
       actorId: actor.id, actorKind: 'human', requestId: 'owner-request', projectIds: [], projectMatch: 'any', taskIds: [],
-    }]);
+    }] });
     const path = `${API_PATHS.changes}?since=0`;
     const owner = await native(path);
     expect(owner.status).toBe(200);
