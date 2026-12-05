@@ -280,7 +280,8 @@ export const isAuditAuthorOrHumanOwner = (
   actor: Pick<NonNullable<Ctx['identity']['actor']>, 'id' | 'kind'>,
   staffRole: Ctx['identity']['staffRole'],
   eventActorId: AuditEvent['actorId'],
-): boolean => eventActorId === actor.id || isHumanWorkspaceOwner(actor, staffRole);
+  sessionId: WriteRequest['sessionId'],
+): boolean => eventActorId === actor.id || (sessionId !== null && isHumanWorkspaceOwner(actor, staffRole));
 
 export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, deps: CatalogDeps & { audit: AuditRepository }, request: WriteRequest,
   serialize: (data: AuditRevertOutput) => StoredResponse) => {
@@ -294,7 +295,7 @@ export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, dep
   if (!actor.ok) return actor;
   const event = await deps.audit.find(scope.value, id);
   if (!event) return err(appError('not_found', 'Audit event not found'));
-  if (!isAuditAuthorOrHumanOwner(actor.value, ctx.identity.staffRole, event.actorId)) return err(appError('forbidden', 'Only the actor of this event or a human workspace owner may revert it'));
+  if (!isAuditAuthorOrHumanOwner(actor.value, ctx.identity.staffRole, event.actorId, request.sessionId)) return err(appError('forbidden', 'Only the actor of this event or a human workspace owner with an active session may revert it'));
   const kind = z.enum(REVERTIBLE_ENTITY_TYPES).safeParse(event.entityType);
   if (!kind.success) return err(validation('Events of this entity type cannot be reverted'));
   const entityId = decodePublicId(KIND_PREFIX[kind.data], event.entityId);

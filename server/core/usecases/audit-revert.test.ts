@@ -58,13 +58,16 @@ const setup = () => {
 };
 
 describe('audit revert', () => {
-  it('allows the author or a human workspace owner, but not a non-author with only one qualification', () => {
+  it('allows the author or a human workspace owner with an active session', () => {
     const human = { id: 'human', kind: 'human' } as const;
     const agent = { id: 'agent', kind: 'agent' } as const;
-    expect(isAuditAuthorOrHumanOwner(human, 'owner', agent.id)).toBe(true);
-    expect(isAuditAuthorOrHumanOwner(human, 'admin', agent.id)).toBe(false);
-    expect(isAuditAuthorOrHumanOwner(agent, 'owner', human.id)).toBe(false);
-    expect(isAuditAuthorOrHumanOwner(agent, null, agent.id)).toBe(true);
+    const sessionId = 'session-1';
+    expect(isAuditAuthorOrHumanOwner(human, 'owner', agent.id, sessionId)).toBe(true);
+    expect(isAuditAuthorOrHumanOwner(human, 'admin', agent.id, sessionId)).toBe(false);
+    expect(isAuditAuthorOrHumanOwner(agent, 'owner', human.id, sessionId)).toBe(false);
+    expect(isAuditAuthorOrHumanOwner(agent, null, agent.id, sessionId)).toBe(true);
+    expect(isAuditAuthorOrHumanOwner(human, 'owner', agent.id, null)).toBe(false);
+    expect(isAuditAuthorOrHumanOwner(agent, null, agent.id, null)).toBe(true);
   });
 
   it('restores before values of an unchanged task, refuses a changed one and records the reverted event', async () => {
