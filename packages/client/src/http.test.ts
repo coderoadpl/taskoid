@@ -32,6 +32,35 @@ describe('createApiClient', () => {
     expect((await client.updateWorkspace({ locale: 'en' })).ok).toBe(true);
     expect(requests).toEqual(['GET /api/v1/me', 'GET /api/v1/workspaces/current', 'PATCH /api/v1/workspaces/current']);
   });
+  it('sends configured attribution on every write without changing read headers', async () => {
+    const requests: { method: string | undefined; headers: Headers }[] = [];
+    const task = taskToWire(taskFixture());
+    const api = createApiClient({
+      baseUrl: '',
+      writeAttribution: { actor: 'codex', host: 'worker-1', session: 'run/ABC+123' },
+      headers: () => ({ 'x-tenant': 'acme' }),
+      fetchImpl: async (_url, init) => {
+        requests.push({ method: init?.method, headers: new Headers(init?.headers) });
+        return jsonResponse({ ok: true, data: init?.method === 'GET' ? { items: [], nextSeq: '0', hasMore: false } : { task } });
+      },
+    });
+    expect((await api.listChanges()).ok).toBe(true);
+    expect((await api.addTask({ title: 'One' })).ok).toBe(true);
+    expect((await api.addTask({ title: 'Two' })).ok).toBe(true);
+    expect(requests.map(({ method, headers }) => [method, ...['x-tenant', 'taskoid-actor', 'taskoid-host', 'taskoid-session'].map((name) => headers.get(name))])).toEqual([
+      ['GET', 'acme', null, null, null],
+      ['POST', 'acme', 'codex', 'worker-1', 'run/ABC+123'],
+      ['POST', 'acme', 'codex', 'worker-1', 'run/ABC+123'],
+    ]);
+  });
+  it('fails validation before fetching when a write has no session', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const api = createApiClient({ baseUrl: '', fetchImpl, writeAttribution: { actor: 'human', host: 'home' } });
+    expect(await api.addTask({ title: 'No session' })).toMatchObject({
+      ok: false, error: { code: 'validation', status: 400, message: expect.stringContaining('missing or invalid: session') },
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
   it('preserves replay metadata and reads the audit route with a seq cursor', async () => {
     const task = taskToWire(taskFixture());
     const client = createApiClient({ baseUrl: '', fetchImpl: async (url, init) => {

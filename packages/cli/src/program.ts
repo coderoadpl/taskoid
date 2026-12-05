@@ -13,7 +13,7 @@ import { createCliAuthAdapter, followMagicLink } from '@taskoid/auth-client';
 import type { AuthClientPort } from '@taskoid/client';
 import { collectPages, createApiClient, type ApiClient } from '@taskoid/client';
 import {
-  idempotencyKeySchema, pageQueryInputSchema,
+  idempotencyKeySchema, pageQueryInputSchema, tailscaleWriteAttributionSchema,
   auditQuerySchema,
   TENANT_HEADER,
   cardCreateInputSchema,
@@ -44,6 +44,7 @@ import {
 
 import {
   apiOrigin,
+  cliAuthModeSchema,
   loadConfig,
   resolveCliConfig,
   saveConfig,
@@ -65,6 +66,8 @@ export const program = new Command('taskoid')
   .addOption(new Option('--tenant <slug>', 'alias of --workspace').hideHelp())
   .option('--dry-run', 'preview a write: validate and plan it without applying', false)
   .option('--idempotency-key <key>', 'retry a v1 write with this key')
+  .option('--actor <kind>', 'actor kind for Tailscale writes (overrides TASKOID_ACTOR)')
+  .option('--session <id>', 'audit session for Tailscale writes (overrides TASKOID_SESSION)')
   .option('--quiet', 'print nothing on success (human output only; --json still prints)', false)
   .version(CLI_VERSION, '-V, --version', 'print the CLI version');
 
@@ -123,9 +126,12 @@ const globalOptionsSchema = z.object({
   apiUrl: z.string().optional(),
   workspace: z.string().optional(),
   tenant: z.string().optional(),
+  actor: z.string().optional(),
+  session: z.string().optional(),
 });
 const originUseArgsSchema = z.object({
   url: z.url('origin URL must be a valid URL'),
+  authMode: cliAuthModeSchema.optional(),
 });
 
 /**
@@ -171,7 +177,28 @@ const parseSetting = <T>(schema: z.ZodType<T, string>, setting: Setting | undefi
     : { ok: false, field: setting.name, messages: result.error.issues.map((issue) => issue.message) };
 };
 
-const cliCtx = (): CliCtx => {
+const rejectSettings = (output: OutputMode, ...results: SettingResult<unknown>[]): never => {
+  const fieldErrors = Object.fromEntries(results.flatMap((result) => result.ok ? [] : [[result.field, result.messages]]));
+  emit(err(validation('Invalid CLI arguments', { formErrors: [], fieldErrors })), output, () => '');
+  throw new CliBail();
+};
+
+const tailscaleWriteAttribution = (globals: z.output<typeof globalOptionsSchema>, env: NodeJS.ProcessEnv, output: OutputMode, host?: string) => {
+  const actor = parseSetting(tailscaleWriteAttributionSchema.shape.actor, winningSetting([
+    ['--actor', globals.actor, 'flag'], ['TASKOID_ACTOR', env['TASKOID_ACTOR'], 'env'],
+  ]));
+  const session = parseSetting(tailscaleWriteAttributionSchema.shape.session, winningSetting([
+    ['--session', globals.session, 'flag'], ['TASKOID_SESSION', env['TASKOID_SESSION'], 'env'],
+  ]));
+  if (!actor.ok || !session.ok) return rejectSettings(output, actor, session);
+  return {
+    ...(actor.value === undefined ? {} : { actor: actor.value }),
+    ...(session.value === undefined ? {} : { session: session.value }),
+    ...(host === undefined ? {} : { host }),
+  };
+};
+
+const cliCtx = (requireBetterAuth = false): CliCtx => {
   const config = loadConfig();
   const rawGlobals = program.opts<{ json: boolean }>();
   const globals = parseArgs(globalOptionsSchema, rawGlobals, rawGlobals.json);
@@ -188,13 +215,7 @@ const cliCtx = (): CliCtx => {
   ]);
   const originResult = parseSetting(originSettingSchema, originSetting);
   const workspaceResult = parseSetting(canonicalSlugSchema, workspaceSetting);
-  if (!originResult.ok || !workspaceResult.ok) {
-    const fieldErrors = Object.fromEntries(
-      [originResult, workspaceResult].flatMap((result) => (result.ok ? [] : [[result.field, result.messages]])),
-    );
-    emit(err(validation('Invalid CLI arguments', { formErrors: [], fieldErrors })), output, () => '');
-    throw new CliBail();
-  }
+  if (!originResult.ok || !workspaceResult.ok) return rejectSettings(output, originResult, workspaceResult);
   const apiUrl = originResult.value;
   const workspaceSlug = workspaceResult.value;
   const resolved = resolveCliConfig({
@@ -208,12 +229,19 @@ const cliCtx = (): CliCtx => {
     ...(workspaceSetting?.source === 'flag' && workspaceSlug !== undefined ? { tenant: workspaceSlug } : {}),
   });
   const { origin, originSource, profile, tenant } = resolved;
+  const native = profile.authMode === 'tailscale-single-owner';
+  if (native && requireBetterAuth) {
+    emit(err(validation('Tailscale single-owner profiles use Tailscale Serve instead of Taskoid login')), output, () => '');
+    throw new CliBail();
+  }
   const idempotencyKey = globals.idempotencyKey ?? randomUUID();
+  const host = hostHeaders(hostname());
   const api = createApiClient({
     baseUrl: resolved.apiUrl,
+    ...(native ? { writeAttribution: tailscaleWriteAttribution(globals, env, output, host['Taskoid-Host']) } : {}),
     headers: () => ({
-      'Idempotency-Key': idempotencyKey, 'Taskoid-Source': 'cli', ...hostHeaders(hostname()),
-      ...(profile.token ? { authorization: `Bearer ${profile.token}` } : {}),
+      'Idempotency-Key': idempotencyKey, 'Taskoid-Source': 'cli', ...(native ? {} : host),
+      ...(!native && profile.token ? { authorization: `Bearer ${profile.token}` } : {}),
       ...(tenant ? { [TENANT_HEADER]: tenant } : {}),
     }),
   });
@@ -222,7 +250,7 @@ const cliCtx = (): CliCtx => {
     (token) => {
       saveConfig(updateOriginProfile(config, origin, { token }, originSource !== 'repo'));
     },
-    () => profile.token,
+    () => native ? null : profile.token,
   );
   const publicApi = createApiClient({ baseUrl: resolved.apiUrl, headers: () => ({}) });
   return {
@@ -290,7 +318,7 @@ program
   .requiredOption('--email <email>')
   .requiredOption('--password <password>')
   .action(async (options: { name: string; email: string; password: string }) => {
-    const ctx = cliCtx();
+    const ctx = cliCtx(true);
     const input = parseArgs(registerArgsSchema, options, ctx.output);
     if (input === undefined) return;
     const result = await ctx.auth.signUp(input);
@@ -306,7 +334,7 @@ program
   .requiredOption('--email <email>')
   .requiredOption('--password <password>')
   .action(async (options: { email: string; password: string }) => {
-    const ctx = cliCtx();
+    const ctx = cliCtx(true);
     const input = parseArgs(loginArgsSchema, options, ctx.output);
     if (input === undefined) return;
     const result = await ctx.auth.signIn(input);
@@ -331,7 +359,7 @@ program
   .requiredOption('--email <email>')
   .option('--link <url>', 'follow a magic link (copied from Mailpit/inbox) and sign in with it')
   .action(async (options: { email: string; link?: string }) => {
-    const ctx = cliCtx();
+    const ctx = cliCtx(true);
     const input = parseArgs(magicLinkArgsSchema, { email: options.email }, ctx.output);
     if (input === undefined) return;
 
@@ -367,7 +395,7 @@ account
   .requiredOption('--new-password <password>')
   .option('--sign-out-other-sessions', 'invalidate every other active session', false)
   .action(async (options: { currentPassword: string; newPassword: string; signOutOtherSessions: boolean }) => {
-    const ctx = cliCtx();
+    const ctx = cliCtx(true);
     const input = parseArgs(changePasswordArgsSchema, options, ctx.output);
     if (input === undefined) return;
     const result = await ctx.auth.changePassword({
@@ -397,7 +425,7 @@ account
   )
   .requiredOption('--email <email>')
   .action(async (options: { email: string }) => {
-    const ctx = cliCtx();
+    const ctx = cliCtx(true);
     const input = parseArgs(passwordResetArgsSchema, options, ctx.output);
     if (input === undefined) return;
     const result = await ctx.auth.requestPasswordReset({
@@ -413,7 +441,7 @@ account
   });
 
 program.command('logout').description('Drop the stored session token').action(async () => {
-  const ctx = cliCtx();
+  const ctx = cliCtx(true);
   // Revoke the session server-side FIRST (the CLI is bearer-authenticated, so a
   // local-only clear leaves the session valid), then drop the stored token.
   const signedOut = await ctx.auth.signOut();
@@ -512,6 +540,7 @@ origin.command('list').description('List configured API origins').action(() => {
       origin: profileOrigin,
       current: profileOrigin === ctx.config.currentOrigin,
       hasToken: profile.token !== null,
+      ...(profile.authMode === undefined ? {} : { authMode: profile.authMode }),
       tenant: profile.tenant,
     }));
   emit(ok({ origins }), ctx.output, (data) =>
@@ -522,7 +551,7 @@ origin.command('list').description('List configured API origins').action(() => {
             (entry) =>
               `${entry.current ? '*' : ' '} ${entry.origin}\ttoken=${entry.hasToken ? 'present' : 'absent'}${
                 entry.tenant === null ? '' : `\ttenant=${entry.tenant}`
-              }`,
+              }${entry.authMode === undefined ? '' : `\tauth=${entry.authMode}`}`,
           )
           .join('\n'),
   );
@@ -531,13 +560,15 @@ origin.command('list').description('List configured API origins').action(() => {
 origin
   .command('use <url>')
   .description('Select an API origin without making a network call')
-  .action((url: string) => {
+  .option('--auth-mode <mode>', 'profile authentication: better-auth or tailscale-single-owner')
+  .action((url: string, options: { authMode?: string }) => {
     const ctx = cliCtx();
-    const input = parseArgs(originUseArgsSchema, { url }, ctx.output);
+    const input = parseArgs(originUseArgsSchema, { url, ...options }, ctx.output);
     if (input === undefined) return;
     const selectedOrigin = apiOrigin(input.url);
-    saveConfig(updateOriginProfile(ctx.config, selectedOrigin, {}, true));
-    emit(ok({ origin: selectedOrigin }), ctx.output, (data) => `active origin: ${data.origin}`);
+    const mode = input.authMode === undefined ? {} : { authMode: input.authMode };
+    saveConfig(updateOriginProfile(ctx.config, selectedOrigin, mode, true));
+    emit(ok({ origin: selectedOrigin, ...mode }), ctx.output, (data) => `active origin: ${data.origin}${data.authMode === undefined ? '' : ` (${data.authMode})`}`);
   });
 
 const todo = program.command('todo').description('Todos in the active tenant');

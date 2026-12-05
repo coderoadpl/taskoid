@@ -58,6 +58,22 @@ Na tym samym hoście ustaw **Serve**, przykładowo `tailscale serve --bg http://
 - Do zmiany, przywrócenia lub cofnięcia zmiany cudzego komentarza wymagany jest aktor `human` właściciela z `Taskoid-Session`. Agent nie uzyskuje tego wyjątku przez to, że jego zapis jest przypisany do konta właściciela.
 - `401` oznacza brak zaufanego wejścia lub niezgodny login; `403` m.in. niezgodny origin/workspace, utratę uprawnień lub brak aktywnego aktora; `400` m.in. brak lub błędny format atrybucji. Nie próbuj omijać błędów innym proxy ani przekierowaniem portu.
 
+### CLI bez logowania
+
+Na zatwierdzonym urządzeniu przypisz tryb Tailscale do dokładnego originu Serve. Nie wywołuj `taskoid login`: CLI nie wyśle zapisanego tokenu Better Auth dla tego profilu.
+
+```bash
+taskoid origin use https://task-server.example-tailnet.ts.net --auth-mode tailscale-single-owner
+taskoid --origin https://task-server.example-tailnet.ts.net me
+taskoid --origin https://task-server.example-tailnet.ts.net --actor human --session terminal-2026-12-05 label create "Przykładowa etykieta"
+```
+
+Poza checkoutem można pominąć `--origin`, jeśli zapisany profil jest aktywny i nie nadpisuje go `TASKOID_ORIGIN`. W checkoucie Taskoid domyślnie wybiera lokalne API: użyj tam `--origin` lub `TASKOID_ORIGIN`. Do odczytu nie trzeba podawać aktora ani sesji.
+
+Agent może przekazać rodzaj i identyfikator swojego przebiegu przez `TASKOID_ACTOR` i `TASKOID_SESSION`; flagi `--actor` i `--session` mają pierwszeństwo. CLI nie odgaduje rodzaju aktora ani sesji: brak którejkolwiek wartości przy zapisie kończy polecenie błędem walidacji (kod 2), bez wysłania zapisu. Etykieta hosta pochodzi z nazwy hosta systemu (tylko drukowalne znaki ASCII bez spacji, najwyżej 255 znaków); przy rejestracji agenta użyj dokładnie tej etykiety, zgodnej z formatem `Taskoid-Host` powyżej. Identyfikator sesji służy wyłącznie do audytu — nie wpisuj w niego sekretu.
+
+Aby wrócić do standardowego logowania dla danego originu, wybierz go przez `taskoid origin use <url> --auth-mode better-auth` po przywróceniu trybu Better Auth na serwerze.
+
 ## Wycofanie
 
 Wyłącz regułę Serve dla portu tej usługi i zatrzymaj prywatną instancję. Następnie przywróć ustawienia i uruchom standardowo z `TASKOID_AUTH_MODE=better-auth` (albo bez tej zmiennej). Nie przywracaj szerokiego nasłuchiwania, dopóki prywatna reguła Serve jest aktywna. Migracja i rekordy aktorów mogą zostać w bazie; historia audytu pozostaje nienaruszona.

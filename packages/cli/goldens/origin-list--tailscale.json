@@ -1,0 +1,22 @@
+{
+  "argv": [
+    "--json",
+    "origin",
+    "list"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "origins": [
+        {
+          "origin": "https://service.example-tailnet.ts.net",
+          "current": true,
+          "hasToken": false,
+          "authMode": "tailscale-single-owner",
+          "tenant": null
+        }
+      ]
+    }
+  }
+}

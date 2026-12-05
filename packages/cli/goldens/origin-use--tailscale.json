@@ -1,0 +1,18 @@
+{
+  "argv": [
+    "--json",
+    "origin",
+    "use",
+    "https://service.example-tailnet.ts.net",
+    "--auth-mode",
+    "tailscale-single-owner"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "origin": "https://service.example-tailnet.ts.net",
+      "authMode": "tailscale-single-owner"
+    }
+  }
+}

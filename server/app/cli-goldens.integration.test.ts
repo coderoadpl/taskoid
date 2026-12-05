@@ -23,6 +23,7 @@ interface Step {
 
 const OWNER = ['--email', 'demo@taskoid.test', '--password', 'demo-taskoid-1234'];
 const MEMBER_EMAIL = 'golden-member@taskoid.test';
+const TAILSCALE_ORIGIN = 'https://service.example-tailnet.ts.net';
 const MISSING_PROJECT = 'prj_01j0000000e008000000000000';
 
 const bindMember = async (_vars: Map<string, string>, db: pg.Client): Promise<void> => {
@@ -183,6 +184,9 @@ const SCENARIO: Step[] = [
   { name: 'tenant-switch', home: 'owner', argv: ['--json', 'tenant', 'switch', 'acme'] },
   { name: 'origin-list', home: 'owner', argv: ['--json', 'origin', 'list'] },
   { name: 'origin-use', home: 'owner', argv: ['--json', 'origin', 'use', '{{origin}}'] },
+  { name: 'origin-use--tailscale', home: 'anon', argv: ['--json', 'origin', 'use', TAILSCALE_ORIGIN, '--auth-mode', 'tailscale-single-owner'] },
+  { name: 'origin-list--tailscale', home: 'anon', argv: ['--json', 'origin', 'list'] },
+  { name: 'label-create--tailscale-invalid-attribution', home: 'anon', argv: ['--json', '--origin', TAILSCALE_ORIGIN, '--actor', 'other', '--session', 'invalid session', 'label', 'create', 'No write'] },
   { name: 'todo-list', home: 'owner', argv: ['--json', '--workspace', 'acme', 'todo', 'list'] },
   { name: 'todo-add', home: 'owner', argv: ['--json', '--tenant', 'acme', 'todo', 'add', 'Buy', 'milk'] },
   { name: 'card-list', home: 'owner', argv: ['--json', 'card', 'list'] },
@@ -266,7 +270,7 @@ describe('CLI golden corpus (NFR-17)', () => {
         const home = homes[step.home] ?? workDir;
         const result = await run(process.execPath, [bundle, ...argv], {
           HOME: home, TASKOID_ORIGIN: server.baseUrl, TASKOID_WORKSPACE: 'acme',
-          TASKOID_API_URL: undefined, TASKOID_TENANT: undefined,
+          TASKOID_API_URL: undefined, TASKOID_TENANT: undefined, TASKOID_ACTOR: undefined, TASKOID_SESSION: undefined,
         }, home);
         let parsed: unknown;
         try {

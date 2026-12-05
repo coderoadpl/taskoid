@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { auditEventSchema, auditSourceSchema, fieldChangeSchema, encodePublicId, type AuditEvent } from '@taskoid/domain';
+import { actorSchema, auditEventSchema, auditSourceSchema, fieldChangeSchema, encodePublicId, type AuditEvent } from '@taskoid/domain';
 import { pageQueryInputSchema } from './pagination.js';
 
 export const auditEventWireSchema = auditEventSchema.extend({
@@ -13,10 +13,18 @@ export const auditToWire = (event: AuditEvent) => auditEventWireSchema.parse({ .
   causeEventId: event.causeEventId ? encodePublicId('aud', event.causeEventId) : null });
 
 export const idempotencyKeySchema = z.string().min(1).max(255).regex(/^[\x21-\x7e]+$/);
+export const tailscaleWriteAttributionSchema = z.object({
+  actor: z.enum(['human', ...actorSchema.shape.agentKind.unwrap().exclude(['other']).options]),
+  host: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/),
+  session: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/@+\-]{0,254}$/),
+});
+
 export const writeHeadersSchema = z.object({
   'Idempotency-Key': idempotencyKeySchema.optional(),
   'Taskoid-Source': auditSourceSchema.optional(),
   'Taskoid-Host': z.string().min(1).max(255).regex(/^[\x21-\x7e]+$/).optional(),
+  'Taskoid-Actor': tailscaleWriteAttributionSchema.shape.actor.optional().describe('Actor kind; required in Tailscale single-owner mode.'),
+  'Taskoid-Session': tailscaleWriteAttributionSchema.shape.session.optional().describe('Audit session identifier; required in Tailscale single-owner mode.'),
 });
 export const writeQuerySchema = z.strictObject({ dryRun: z.enum(['true', 'false']).optional() });
 export const dryRunSchema = <T extends z.ZodType>(result: T) => z.object({

@@ -150,6 +150,8 @@ pnpm --silent run cli --workspace acme --json task get WEB-1
 pnpm --silent run cli logout
 ```
 
+For a Tailscale single-owner server, use `origin use <url> --auth-mode tailscale-single-owner` instead of `login`. Set `--actor` / `TASKOID_ACTOR` and `--session` / `TASKOID_SESSION` for writes. See the [Tailscale CLI setup](tailscale-single-owner.md#cli-bez-logowania).
+
 Command tree (PRD §24.6 names for the M1 resources; the older name stays as an
 alias):
 
@@ -262,7 +264,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   `check` green AND `smoke` green.**
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->263<!--/count--> integration tests against a real
+<!--count:integration-tests-->264<!--/count--> integration tests against a real
 Postgres and <!--count:e2e-tests-->47<!--/count--> Playwright tests across
 <!--count:e2e-specs-->17<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and

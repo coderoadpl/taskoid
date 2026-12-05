@@ -1,15 +1,20 @@
 import { randomUUID } from 'node:crypto';
-import { request, type IncomingHttpHeaders } from 'node:http';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, request, type IncomingHttpHeaders } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { serve, type ServerType } from '@hono/node-server';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { API_PATHS, API_ROUTES, auditPageSchema, envelopeSchema } from '@taskoid/contract';
+import { API_PATHS, API_ROUTES, auditPageSchema, envelopeSchema, problemSchema } from '@taskoid/contract';
 import { encodePublicId } from '@taskoid/domain';
 import * as schema from '#adapters/db/schema.js';
 import { actors, projects, tenantAdmins, tenantDomains, tenants, user } from '#adapters/db/schema.js';
+import { buildCliBundle } from '../../scripts/cli-binary.js';
+import { run } from '../../scripts/smoke-cli.js';
 import { buildApp } from './app.js';
 import { createDeps } from './composition.js';
 import { parseEnv } from './env.js';
@@ -156,6 +161,90 @@ describe('Tailscale owner API across the native listener and Postgres', () => {
     expect(result.data.items).toMatchObject(stored.map((row) => ({
       actorId: encodePublicId('act', row.id), actorUserId: userId, host: row.host, sessionId: row.session, source: 'cli',
     })));
+  });
+
+  it('records every human and agent write from the real no-login CLI', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'taskoid-native-cli-'));
+    const cliHost = agentHost('claude-code');
+    const seen: IncomingHttpHeaders[] = [];
+    const proxy = createServer((incoming, outgoing) => {
+      seen.push(incoming.headers);
+      const upstream = request({
+        hostname: '127.0.0.1', port, path: incoming.url, method: incoming.method,
+        headers: { ...incoming.headers, host, 'Tailscale-User-Login': login },
+      }, (response) => {
+        outgoing.writeHead(response.statusCode ?? 502, response.headers);
+        response.pipe(outgoing);
+      });
+      upstream.on('error', () => { outgoing.writeHead(502).end(); });
+      incoming.pipe(upstream);
+    });
+    try {
+      const proxyPort = await new Promise<number>((resolve, reject) => {
+        proxy.once('error', reject);
+        proxy.listen(0, '127.0.0.1', () => {
+          const address = proxy.address();
+          if (address && typeof address !== 'string') resolve(address.port);
+          else reject(new Error('No TCP address for the Serve fixture'));
+        });
+      });
+      const endpoint = `http://127.0.0.1:${String(proxyPort)}`;
+      const hostnameFixture = join(home, 'hostname.cjs');
+      writeFileSync(hostnameFixture, `require("node:os").hostname = () => ${JSON.stringify(cliHost)};`);
+      const configDir = join(home, '.config', 'taskoid');
+      mkdirSync(configDir, { recursive: true });
+      writeFileSync(join(configDir, 'config.json'), JSON.stringify({
+        version: 2, currentOrigin: endpoint, profiles: { [endpoint]: { token: 'unused-fixture-token', tenant: null } },
+      }));
+      const bundle = await buildCliBundle(join(home, 'taskoid.cjs'));
+      const cli = (args: string[], env: NodeJS.ProcessEnv = {}) => run(
+        process.execPath, ['--require', hostnameFixture, bundle, '--json', ...args],
+        { HOME: home, TASKOID_ORIGIN: undefined, TASKOID_API_URL: undefined, TASKOID_WORKSPACE: undefined,
+          TASKOID_TENANT: undefined, TASKOID_ACTOR: undefined, TASKOID_SESSION: undefined, ...env }, home,
+      );
+      const selected = await cli(['origin', 'use', endpoint, '--auth-mode', 'tailscale-single-owner']);
+      expect(selected.code, selected.stdout + selected.stderr).toBe(0);
+      expect(seen).toHaveLength(0);
+      const read = await cli(['me']);
+      expect(read.code, read.stdout + read.stderr).toBe(0);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).not.toHaveProperty('taskoid-actor');
+      expect(seen[0]).not.toHaveProperty('taskoid-session');
+
+      const before = z.object({ seq: z.string() }).parse((await pool.query(
+        'SELECT COALESCE(max(seq), 0)::text AS seq FROM audit_events WHERE tenant_id=$1', [tenantId],
+      )).rows[0]);
+      const incomplete = await cli(['--actor', 'human', 'label', 'create', 'No session']);
+      expect(incomplete.code, incomplete.stdout + incomplete.stderr).toBe(2);
+      expect(problemSchema.parse(JSON.parse(incomplete.stdout))).toMatchObject({
+        code: 'validation', detail: expect.stringContaining('missing or invalid: session'),
+      });
+      expect(seen).toHaveLength(1);
+
+      const humanSession = 'CLI/Human+fixture';
+      const agentSession = 'CLI/Agent@fixture';
+      const human = await cli(['--actor', 'human', '--session', humanSession, 'label', 'create', 'CLI human']);
+      expect(human.code, human.stdout + human.stderr).toBe(0);
+      const agent = await cli(['label', 'create', 'CLI agent'], { TASKOID_ACTOR: 'claude-code', TASKOID_SESSION: agentSession });
+      expect(agent.code, agent.stdout + agent.stderr).toBe(0);
+      expect(seen).toHaveLength(3);
+      for (const headers of seen) {
+        expect(headers).not.toHaveProperty('authorization');
+        expect(headers).not.toHaveProperty('tailscale-user-login');
+      }
+
+      const recorded = (await pool.query(`SELECT e.action, COALESCE(a.agent_kind, a.kind) AS actor,
+        e.actor_user_id AS "userId", e.host, e.session_id AS session, e.source
+        FROM audit_events e LEFT JOIN actors a ON a.id = e.actor_id AND a.tenant_id = e.tenant_id
+        WHERE e.tenant_id=$1 AND e.seq > $2 ORDER BY e.seq`, [tenantId, before.seq])).rows;
+      expect(recorded).toEqual([
+        { action: 'label.create', actor: 'human', userId, host: cliHost, session: humanSession, source: 'cli' },
+        { action: 'label.create', actor: 'claude-code', userId, host: cliHost, session: agentSession, source: 'cli' },
+      ]);
+    } finally {
+      if (proxy.listening) await new Promise<void>((resolve, reject) => proxy.close((error) => error ? reject(error) : resolve()));
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it('fails closed on mismatched scoping or revocation and leaves dry runs side-effect free', async () => {

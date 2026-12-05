@@ -1,8 +1,7 @@
 import type { MiddlewareHandler } from 'hono';
 import { TrieRouter } from 'hono/router/trie-router';
-import { z } from 'zod';
-import { API_PATHS, API_ROUTES, TENANT_HEADER, writeQuerySchema } from '@taskoid/contract';
-import { actorSchema, err, forbidden, notFound, unauthorized, validation, type Identity } from '@taskoid/domain';
+import { API_PATHS, API_ROUTES, TENANT_HEADER, tailscaleWriteAttributionSchema, writeQuerySchema } from '@taskoid/contract';
+import { err, forbidden, notFound, unauthorized, validation, type Identity } from '@taskoid/domain';
 import type { TailscaleOwnerReader } from '#core/tailscale-owner-port.js';
 import type { TailscaleSettings } from './env.js';
 import { isNativeLoopbackIngress } from './native-ingress.js';
@@ -23,11 +22,6 @@ for (const route of Object.values(API_ROUTES)) {
 }
 const healthPaths = new Set<string>([API_PATHS.health, API_PATHS.healthLive, API_PATHS.healthReady]);
 const readMethods = new Set(['GET', 'HEAD']);
-const writeAttribution = z.object({
-  actor: z.enum(['human', ...actorSchema.shape.agentKind.unwrap().exclude(['other']).options]),
-  host: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/),
-  session: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/@+\-]{0,254}$/),
-});
 
 export const tailscaleAuthorization = ({ settings, reader }: TailscaleOwner): MiddlewareHandler<Vars> => async (c, next) => {
   const native = isNativeLoopbackIngress(c.req.raw);
@@ -55,7 +49,7 @@ export const tailscaleAuthorization = ({ settings, reader }: TailscaleOwner): Mi
   c.set('identity', owner);
   c.set('sessionId', null);
   if (write) {
-    const attribution = writeAttribution.safeParse({ actor: c.req.header('Taskoid-Actor'), host: c.req.header('Taskoid-Host'), session: c.req.header('Taskoid-Session') });
+    const attribution = tailscaleWriteAttributionSchema.safeParse({ actor: c.req.header('Taskoid-Actor'), host: c.req.header('Taskoid-Host'), session: c.req.header('Taskoid-Session') });
     if (!attribution.success) return respond(c.req, err(validation('Writes require valid Taskoid-Actor, Taskoid-Host and Taskoid-Session headers')));
     const { actor: kind, host: claimedHost, session } = attribution.data;
     const actor = kind === 'human' ? owner.actor : await reader.findAgent(owner.tenantId, kind, claimedHost);

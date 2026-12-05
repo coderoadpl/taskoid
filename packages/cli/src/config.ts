@@ -15,10 +15,13 @@ import { DEFAULT_DEV_PORT } from '@taskoid/contract';
 
 export const DEFAULT_DEV_API_URL = `http://localhost:${String(DEFAULT_DEV_PORT)}`;
 
+export const cliAuthModeSchema = z.enum(['better-auth', 'tailscale-single-owner']);
+
 const profileSchema = z
   .object({
     token: z.string().nullable(),
     tenant: z.string().nullable(),
+    authMode: cliAuthModeSchema.optional(),
   })
   .strict();
 

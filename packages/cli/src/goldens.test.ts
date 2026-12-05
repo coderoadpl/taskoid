@@ -79,7 +79,8 @@ describe('CLI golden corpus (NFR-17)', () => {
   });
 
   it('an alias invocation does not cover its canonical command', () => {
-    const withoutCanonical = goldens.filter((golden) => golden.file !== 'label-create.json').map((golden) => golden.argv);
+    const withoutCanonical = goldens.map(({ argv }) => argv).filter((argv) =>
+      resolve(argv).tokens.map(({ used }) => used).join(' ') !== 'label create');
     expect(withoutCanonical).toContainEqual(expect.arrayContaining(['label', 'add']));
     expect(coverageGaps(withoutCanonical)).toEqual({ commands: ['label create'], aliases: [] });
   });

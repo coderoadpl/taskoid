@@ -8,6 +8,7 @@ import {
   type TasksFilter, type TrashQuery, type TaskBulkRequest, type QuickAddInput, type TaskCreateInput, type TaskUpdateInput, type TaskIntentInput, labelWriteOutputSchema, labelWireSchema, labelsListOutputSchema,
   currentMeSchema, workspaceWireSchema, workspaceWriteOutputSchema,
   auditPageSchema,
+  tailscaleWriteAttributionSchema,
   openApiDocumentSchema,
   authConfigOutputSchema,
   cardCreateOutputSchema,
@@ -64,6 +65,7 @@ import {
 import {
   err,
   internal,
+  validation,
   ok,
   type WorkspaceUpdate,
   type AppError,
@@ -93,6 +95,7 @@ export interface ApiClientOptions {
   fetchImpl?: typeof fetch;
   /** Extra headers per request: Authorization bearer token, X-Tenant, ... */
   headers?: () => Record<string, string>;
+  writeAttribution?: Partial<z.input<typeof tailscaleWriteAttributionSchema>>;
   /**
    * W3C `traceparent` for the currently active span, or `undefined` when no
    * trace is active. Injected header-provider (bound in the composition root)
@@ -101,6 +104,15 @@ export interface ApiClientOptions {
    */
   traceparent?: () => string | undefined;
 }
+
+const withAttribution = (headers: Record<string, string>, attribution?: z.output<typeof tailscaleWriteAttributionSchema>): HeadersInit => {
+  if (attribution === undefined) return headers;
+  const result = new Headers(headers);
+  result.set('Taskoid-Actor', attribution.actor);
+  result.set('Taskoid-Host', attribution.host);
+  result.set('Taskoid-Session', attribution.session);
+  return result;
+};
 
 const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
   options: ApiClientOptions,
@@ -111,21 +123,29 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
   signal?: AbortSignal,
   responseShape: 'envelope' | 'raw' = 'envelope',
 ): Promise<Branded<Result<z.output<S>, ClientError>, M>> => {
-  const localError = (message: string): ClientError => ({
-    ...toProblem(internal(message), { instance: path, requestId: `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` }),
-    message,
+  const localProblem = (error: AppError): ClientError => ({
+    ...toProblem(error, { instance: path, requestId: `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` }),
+    message: error.message,
   });
+  const localError = (message: string) => localProblem(internal(message));
+  const attribution = method === 'GET' || options.writeAttribution === undefined
+    ? undefined : tailscaleWriteAttributionSchema.safeParse(options.writeAttribution);
+  if (attribution && !attribution.success) {
+    const invalid = attribution.error.issues.map(({ path: [field] }) => String(field)).join(', ');
+    return err(localProblem(validation(`Tailscale writes require valid attribution (missing or invalid: ${invalid})`)));
+  }
   const fetchImpl = options.fetchImpl ?? fetch;
   const traceparent = options.traceparent?.();
   let response: Response;
   try {
+    const headers = {
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...(traceparent === undefined ? {} : { traceparent }),
+      ...options.headers?.(),
+    };
     response = await fetchImpl(`${options.baseUrl}${path}`, {
       method,
-      headers: {
-        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-        ...(traceparent === undefined ? {} : { traceparent }),
-        ...options.headers?.(),
-      },
+      headers: withAttribution(headers, attribution?.data),
       body: body === undefined ? null : JSON.stringify(body),
       credentials: 'include',
       signal: signal ?? null,
