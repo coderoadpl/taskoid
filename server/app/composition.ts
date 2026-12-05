@@ -59,6 +59,8 @@ import type {
 } from '#core/index.js';
 
 import { createTailscaleOwnerReader } from '#adapters/db/tailscale-owner-repository.js';
+import { createLocalApiPeerLookup } from '#adapters/tailscale/local-api-peer-lookup.js';
+import type { TailnetPeerLookup } from '#core/tailnet-peer-port.js';
 import { readTailscaleSettings, type Env } from './env.js';
 import { AUTH_TRUSTED_PROXIES } from './auth-network.js';
 import type { TailscaleOwner } from './tailscale-owner.js';
@@ -209,7 +211,7 @@ export const selectGoogleSettings = (env: Env): GoogleSettings | undefined =>
     ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET }
     : undefined;
 
-export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort } = {}): AppDeps => {
+export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort; peers?: TailnetPeerLookup } = {}): AppDeps => {
   const tailscale = readTailscaleSettings(env);
   const db = overrides.db ?? createDb(env.DB_DRIVER, env.DATABASE_URL);
   const tenantDomains = createTenantDomainRepository(db);
@@ -268,7 +270,11 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort } =
   return {
     auth, workspaces, catalog: createProjectCatalog(db), trash: createTrashRepository(db), maintenance, jobs: jobQueue, worker,
     authPort: auth ? createAuthPort(auth, ensureWorkspace) : { getAuthenticatedUser: async () => null },
-    tailscaleOwner: tailscale ? { settings: tailscale, reader: createTailscaleOwnerReader(db) } : null,
+    tailscaleOwner: tailscale ? {
+      settings: tailscale,
+      reader: createTailscaleOwnerReader(db),
+      peers: tailscale.localApiSocket === null ? null : overrides.peers ?? createLocalApiPeerLookup(tailscale.localApiSocket),
+    } : null,
     todos: createTodoRepository(db),
     tasks: createTaskRepository(db),
     comments: createCommentRepository(db),
