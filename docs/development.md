@@ -251,7 +251,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links) and
   vitest with coverage across
-  **<!--count:test-files-->232<!--/count--> test files**; coverage thresholds are
+  **<!--count:test-files-->235<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
@@ -264,7 +264,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   `check` green AND `smoke` green.**
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->265<!--/count--> integration tests against a real
+<!--count:integration-tests-->270<!--/count--> integration tests against a real
 Postgres and <!--count:e2e-tests-->47<!--/count--> Playwright tests across
 <!--count:e2e-specs-->17<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and
@@ -315,6 +315,77 @@ refetches every query. Vercel functions cannot hold a stream, so there the
 stream answers `unavailable` and the tabs poll. Another actor's change flashes
 the row or card for 180 ms; an agent's change adds an amber dot to the row,
 the card and the sidebar project count for 60 s.
+
+## Snapshot replay
+
+`@taskoid/client` exposes `createSyncClient` and `createSyncTransport`. Bind an
+instance to the account and workspace IDs from `/api/me`, an HTTPS origin,
+a fixed authorization header and a workspace selector. Plain HTTP is only
+for loopback development (`localhost`, `127.0.0.1`, `[::1]`). The transport
+checks the resolved account and workspace before each sync; it omits cookies
+and does not follow redirects. Create a new transport when credentials change.
+
+A `SyncStore` gives each canonical origin/account/workspace its own snapshot,
+cursor and ordered outbox. The store returns detached state and preserves the
+markers written by the client. `update` may wait for storage before or after
+an atomic commit; it must apply the transform to the latest state at the point
+of commit, with no asynchronous gap between the transform and the commit.
+`withSyncLock` serializes syncs for that scope but is not a transaction held over
+HTTP: enqueues can commit during sync. Use the same `SyncStore` object for all
+reference clients that share a store in one runtime.
+
+A new client exposes no cached projection until it verifies the scope online
+and installs its own authorized snapshot, even with the same receipt binding.
+An established client keeps its confirmed projection through a transient
+disconnect or until a routine refresh commits its replacement. A confirmed
+scope loss clears the matching stored projection without removing the outbox,
+even if a reset already hid the projection. An ambiguous task write denial
+(forbidden, insufficient scope or not found) blocks that command. If the sync
+is still current, it rechecks snapshot access: the read denial, not the write
+rejection alone, clears the projection. Otherwise the latest sync does its own
+authorization without an extra read by the superseded sync.
+
+Use `sync(true)` for an explicit reset. It hides the shared scope's projection
+before waiting for the sync lock; a known cursor's 410 also hides it and starts
+fresh in the same sync, without adopting the feed's cursor. The old projection
+stays hidden until a fresh authorized snapshot commits. A newer explicit reset
+cancels older work with `phase: 'superseded'` rather than a version conflict;
+cursor expiry and confirmed scope loss do not cancel queued ordinary syncs.
+A submitted write still records an acknowledgment or definitive rejection; a
+terminal rejection is returned as `phase: 'replay'`, even after a reset. No
+further command starts in the superseded sync. A successful snapshot replaces
+the projection and removes reconciled acknowledgments atomically. The sequence
+is not an access revision: every authorized online sync fetches a full snapshot
+even at an unchanged sequence, plus one after successful replay. When pending
+work has a visible cursor, one small feed request also checks for expiration.
+
+Replay supports adding a comment and updating a task with its original
+`If-Match`. Generate each command ID once. The client records the first
+possible dispatch before sending; retries preserve the ID, payload, first
+attempt and precondition. An uncertain command becomes blocked at 24 hours or
+on a clock rollback, before credential continuity is considered. Within the
+window it can replay on restart only if the trusted local credential lifecycle
+provides the same `receiptBinding` (a randomly generated UUIDv4, not a credential
+or a credential derivative). Persist and reuse the marker only for a provably
+unchanged credential/session and grant set; rotate or discard it on replacement,
+sign-out, grant changes or uncertain continuity. `/api/me` confirms account and
+workspace, not continuity of grants. Never derive the marker from those IDs.
+The built-in transport uses an instance-only marker by default because it binds
+a fixed authorization header. A custom transport that doesn't explicitly
+attest continuity cannot retry an uncertain dispatch, even on the same object.
+Absent or mismatched proof blocks the original entry with `receipt_binding_changed`;
+its ID and payload remain in the outbox and later entries wait for reconciliation.
+A blocked rejection keeps only an allow-listed error code and a fixed local
+message. Reads (including cold opens) expose the same classification; legacy
+rejection diagnostics are normalized when a snapshot commits or confirmed scope
+loss is applied. The original locally authored command is preserved. This
+client-side rule does not change server receipt lookup or authorization policy.
+
+This TypeScript reference coordinates invalidation and publication only in one
+runtime with the same store object. Durable credential binding, offline restore
+after cold start, and a cross-process generation fence with atomic snapshot and
+outbox reconciliation belong to the native store in US-064. This implementation
+provides neither the native storage nor a reconciliation UI.
 
 ## Web language and appearance
 
