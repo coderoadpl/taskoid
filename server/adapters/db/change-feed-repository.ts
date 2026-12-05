@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { decodePublicId, encodePublicId, type PublicIdPrefix } from '@taskoid/domain';
 import type { ChangeFeed, ChangeRecord } from '#core/index.js';
@@ -6,6 +6,16 @@ import type { Db } from './client.js';
 import { actors, auditCounters, auditEvents, comments, sections, statuses, taskRelations, tasks } from './schema.js';
 
 const auditChangesSchema = z.array(z.object({ field: z.string(), before: z.unknown(), after: z.unknown() }));
+const seqSchema = z.string().regex(/^\d+$/);
+const headResult = z.object({ rows: z.tuple([z.object({ head: seqSchema })]) });
+const replayResult = z.object({ rows: z.tuple([z.object({
+  head: seqSchema, expired: z.boolean(), events: z.array(z.object({
+    seq: seqSchema, entityType: z.string(), entityId: z.string(), action: z.string(), at: z.iso.datetime(),
+    actorId: z.uuid().nullable(), actorKind: z.enum(['human', 'agent']).nullable(), requestId: z.string(), changes: z.unknown(),
+  })),
+})]) });
+
+export const changeHead = (tenantId: string) => sql`COALESCE((SELECT seq FROM ${auditCounters} WHERE tenant_id = ${tenantId}), 0)::text`;
 
 const recorded = (changes: unknown, fields: readonly string[], prefix: PublicIdPrefix): string[] => {
   const parsed = auditChangesSchema.safeParse(changes);
@@ -121,23 +131,27 @@ export const createChangeFeed = (db: Db): ChangeFeed => {
   };
 
   return {
-    head: async (tenantId) => {
-      const rows = await db.select({ seq: auditCounters.seq }).from(auditCounters).where(eq(auditCounters.tenantId, tenantId)).limit(1);
-      return (rows[0]?.seq ?? 0n).toString();
-    },
-    list: async (tenantId, after, limit) => {
-      const rows = await db.select({
-        seq: auditEvents.seq, entityType: auditEvents.entityType, entityId: auditEvents.entityId, action: auditEvents.action,
-        at: auditEvents.at, actorId: auditEvents.actorId, actorKind: actors.kind, requestId: auditEvents.requestId, changes: auditEvents.changes,
-      }).from(auditEvents)
-        .leftJoin(actors, and(eq(actors.tenantId, auditEvents.tenantId), eq(actors.id, auditEvents.actorId)))
-        .where(and(eq(auditEvents.tenantId, tenantId), gt(auditEvents.seq, BigInt(after))))
-        .orderBy(asc(auditEvents.seq)).limit(limit);
-      const resolved = await resolve(tenantId, rows);
-      return rows.map((row, index): ChangeRecord => ({
-        seq: row.seq.toString(), entityType: row.entityType, entityId: row.entityId, action: row.action,
-        at: row.at.toISOString(), actorId: row.actorId, actorKind: row.actorKind, requestId: row.requestId, ...(resolved[index] ?? NONE),
+    head: async (tenantId) => headResult.parse(await db.execute(sql`SELECT ${changeHead(tenantId)} AS head`)).rows[0].head,
+    replay: async (tenantId, after, limit, cutoff) => {
+      const since = sql`${after}::bigint`;
+      const result = await db.execute(sql`WITH bounds AS (
+        SELECT ${changeHead(tenantId)} AS head, EXISTS (
+          SELECT 1 FROM audit_events WHERE tenant_id = ${tenantId} AND seq > ${since} AND at < ${cutoff}::timestamptz
+        ) AS expired
+      ) SELECT head, expired, COALESCE((SELECT jsonb_agg(to_jsonb(page) - 'order' ORDER BY page."order") FROM (
+        SELECT e.seq AS "order", e.seq::text AS seq, e.entity_type AS "entityType", e.entity_id AS "entityId", e.action,
+          to_char(e.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS at,
+          e.actor_id AS "actorId", a.kind AS "actorKind", e.request_id AS "requestId", e.changes
+        FROM audit_events e LEFT JOIN ${actors} a ON a.tenant_id = e.tenant_id AND a.id = e.actor_id
+        WHERE NOT bounds.expired AND e.tenant_id = ${tenantId} AND e.seq > ${since} AND e.seq <= bounds.head::bigint
+        ORDER BY e.seq LIMIT ${limit}
+      ) page), '[]'::jsonb) AS events FROM bounds`);
+      const { head, expired, events } = replayResult.parse(result).rows[0];
+      const resolved = await resolve(tenantId, events.map((row) => ({ ...row, seq: BigInt(row.seq) })));
+      const rows = events.map(({ seq, entityType, entityId, action, at, actorId, actorKind, requestId }, index): ChangeRecord => ({
+        seq, entityType, entityId, action, at, actorId, actorKind, requestId, ...(resolved[index] ?? NONE),
       }));
+      return { head, expired, rows };
     },
   };
 };

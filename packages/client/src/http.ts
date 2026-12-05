@@ -172,6 +172,8 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
 
 const withIfMatch = (options: ApiClientOptions, ifMatch: string | undefined): ApiClientOptions => ifMatch === undefined ? options
   : { ...options, headers: () => ({ ...options.headers?.(), 'If-Match': ifMatch }) };
+const withIdempotencyKey = (options: ApiClientOptions, key: string | undefined): ApiClientOptions => key === undefined ? options
+  : { ...options, headers: () => ({ ...options.headers?.(), 'Idempotency-Key': key }) };
 const versionedPath = (path: string, id: string, dryRun: boolean) => path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : '');
 
 const catalogQueryString = (query: Record<string, unknown>): string => {
@@ -234,17 +236,19 @@ export const createApiClient = (options: ApiClientOptions) => ({
     request(options, API_ROUTES.todosCreate.method, API_ROUTES.todosCreate.path, todoCreateOutputSchema, input, signal),
   portfolio: (query: z.input<typeof API_ROUTES.portfolio.contract.query>, signal?: AbortSignal) =>
     request(options, API_ROUTES.portfolio.method, API_ROUTES.portfolio.path + catalogQueryString(query), API_ROUTES.portfolio.contract.output, undefined, signal),
+  getSyncSnapshot: (signal?: AbortSignal) =>
+    request(options, API_ROUTES.syncSnapshot.method, API_ROUTES.syncSnapshot.path, API_ROUTES.syncSnapshot.contract.output, undefined, signal),
   listChanges: (query: ChangesQuery = {}, signal?: AbortSignal) =>
     request(options, API_ROUTES.changes.method, API_ROUTES.changes.path + catalogQueryString(query), API_ROUTES.changes.contract.output, undefined, signal),
   listAudit: (query: PageQuery = {}, signal?: AbortSignal) =>
     request(options, API_ROUTES.audit.method, API_ROUTES.audit.path + pageQueryString(query), auditPageSchema, undefined, signal),
-  updateTask: (id: string, input: TaskUpdateInput, ifMatch?: string, signal?: AbortSignal, dryRun = false) => request({ ...options, headers: () => ({ ...options.headers?.(), ...(ifMatch === undefined ? {} : { 'If-Match': ifMatch }) }) }, API_ROUTES.taskUpdate.method, API_ROUTES.taskUpdate.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.taskUpdate.contract.output, input, signal),
+  updateTask: (id: string, input: TaskUpdateInput, ifMatch?: string, signal?: AbortSignal, dryRun = false, idempotencyKey?: string) => request(withIdempotencyKey(withIfMatch(options, ifMatch), idempotencyKey), API_ROUTES.taskUpdate.method, versionedPath(API_ROUTES.taskUpdate.path, id, dryRun), API_ROUTES.taskUpdate.contract.output, input, signal),
   completeTask: (id: string, input: TaskIntentInput, ifMatch?: string, signal?: AbortSignal, dryRun = false) => request({ ...options, headers: () => ({ ...options.headers?.(), ...(ifMatch === undefined ? {} : { 'If-Match': ifMatch }) }) }, API_ROUTES.taskComplete.method, API_ROUTES.taskComplete.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.taskComplete.contract.output, input, signal),
   cancelTask: (id: string, input: TaskIntentInput, ifMatch?: string, signal?: AbortSignal, dryRun = false) => request({ ...options, headers: () => ({ ...options.headers?.(), ...(ifMatch === undefined ? {} : { 'If-Match': ifMatch }) }) }, API_ROUTES.taskCancel.method, API_ROUTES.taskCancel.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.taskCancel.contract.output, input, signal),
   reopenTask: (id: string, input: TaskIntentInput, ifMatch?: string, signal?: AbortSignal, dryRun = false) => request({ ...options, headers: () => ({ ...options.headers?.(), ...(ifMatch === undefined ? {} : { 'If-Match': ifMatch }) }) }, API_ROUTES.taskReopen.method, API_ROUTES.taskReopen.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.taskReopen.contract.output, input, signal),
   getTask: (id: string, signal?: AbortSignal) => request(options, API_ROUTES.taskGet.method, API_ROUTES.taskGet.path.replace(':id', encodeURIComponent(id)), taskGetOutputSchema, undefined, signal),
   listComments: (taskId: string, query: PageQuery = {}, signal?: AbortSignal) => request(options, API_ROUTES.taskComments.method, versionedPath(API_ROUTES.taskComments.path, taskId, false) + pageQueryString(query), API_ROUTES.taskComments.contract.output, undefined, signal),
-  addComment: (taskId: string, input: CommentCreateInput, dryRun = false, signal?: AbortSignal, idempotencyKey?: string) => request(idempotencyKey === undefined ? options : { ...options, headers: () => ({ ...options.headers?.(), 'Idempotency-Key': idempotencyKey }) }, API_ROUTES.commentCreate.method, versionedPath(API_ROUTES.commentCreate.path, taskId, dryRun), API_ROUTES.commentCreate.contract.output, input, signal),
+  addComment: (taskId: string, input: CommentCreateInput, dryRun = false, signal?: AbortSignal, idempotencyKey?: string) => request(withIdempotencyKey(options, idempotencyKey), API_ROUTES.commentCreate.method, versionedPath(API_ROUTES.commentCreate.path, taskId, dryRun), API_ROUTES.commentCreate.contract.output, input, signal),
   editComment: (id: string, input: CommentEditInput, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request(withIfMatch(options, ifMatch), API_ROUTES.commentUpdate.method, versionedPath(API_ROUTES.commentUpdate.path, id, dryRun), API_ROUTES.commentUpdate.contract.output, input, signal),
   deleteComment: (id: string, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request(withIfMatch(options, ifMatch), API_ROUTES.commentDelete.method, versionedPath(API_ROUTES.commentDelete.path, id, dryRun), API_ROUTES.commentDelete.contract.output, {}, signal),
   restoreComment: (id: string, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request(withIfMatch(options, ifMatch), API_ROUTES.commentRestore.method, versionedPath(API_ROUTES.commentRestore.path, id, dryRun), API_ROUTES.commentRestore.contract.output, {}, signal),
