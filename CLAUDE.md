@@ -19,7 +19,7 @@ register (from D15, [ADR-0015](docs/decisions/0015-etag-if-match-concurrency.md)
   `knip.jsonc`, as an `entry` or via a `@public` tag) +
   doc-lint (docs↔config enforcer coverage, injected count tokens,
   release-version tokens checked against `package.json`, env-schema ⊆
-  `.env.example`, dead relative and site-absolute links) + vitest with `--coverage` — the
+  `.env.example`, dead relative and site-absolute links) + vitest with `--coverage` (`node`/`web`/`config`) followed by `pnpm run test:probes` in a separate single-fork run without coverage — the
   **static** gate; coverage thresholds are a ratchet floor (measured minimum
   rounded down, per-metric) enforced here, so a coverage regression fails
   `pnpm run check`.

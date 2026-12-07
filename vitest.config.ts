@@ -1,3 +1,5 @@
+import { availableParallelism } from 'node:os';
+
 import { configDefaults, defineConfig } from 'vitest/config';
 
 import { compilerProbes } from './config-regression/compiler-probes.js';
@@ -16,6 +18,7 @@ export default defineConfig({
     __APP_COMMIT_SHA__: JSON.stringify('unknown'),
   },
   test: {
+    maxWorkers: Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2))),
     coverage: {
       provider: 'v8',
       reporter: ['text', 'text-summary', 'json-summary'],
@@ -86,7 +89,8 @@ export default defineConfig({
         'scripts/license-check.ts',
       ],
       // Ratchet floor, not aspiration: each threshold is the measured coverage
-      // of the default (database-free) `vitest run --coverage`, rounded DOWN to
+      // of `pnpm run test:coverage` (`node`/`web`/`config`, database-free;
+      // `probes` runs separately via `pnpm run test:probes`), rounded DOWN to
       // the whole percent. A regression below the floor fails `pnpm run check`;
       // raise the floor whenever coverage climbs. Integration-only files
       // (repositories.ts, cards-repository.ts, migrate.ts, …) read 0% here
