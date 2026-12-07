@@ -9,6 +9,7 @@ import type { TailscaleOwnerReader } from '#core/tailscale-owner-port.js';
 import type { TailscaleSettings } from './env.js';
 import { isNativeLoopbackIngress, nativeServePeer } from './native-ingress.js';
 import { respond } from './respond.js';
+import { MCP_PATH } from './mcp-path.js';
 
 export interface TailscaleOwner {
   settings: TailscaleSettings;
@@ -54,6 +55,7 @@ const tailnetPrincipal = async (request: Request, { settings, peers }: Tailscale
 
 export const tailscaleAuthorization = (deps: TailscaleOwner): MiddlewareHandler<Vars> => async (c, next) => {
   const { settings, reader } = deps;
+  if (c.req.path === MCP_PATH) return next();
   const native = isNativeLoopbackIngress(c.req.raw);
   const host = c.req.header('host');
   const url = new URL(c.req.url);

@@ -7,6 +7,7 @@ import type { TailnetPeer, TailnetPeerLookup } from '#core/tailnet-peer-port.js'
 import type { TailscaleOwnerReader } from '#core/tailscale-owner-port.js';
 import { BETTER_AUTH_API_PATH_PATTERN } from '#adapters/auth/create-auth.js';
 import { buildApp } from './app.js';
+import { MCP_PATH } from './mcp-path.js';
 import { LIVE_STREAM_DEFAULTS } from './composition.js';
 import { nativePublicFetch } from './native-ingress.js';
 import { baseDeps } from './testing.js';
@@ -347,6 +348,31 @@ describe('Tailscale tagged-agent request boundary', () => {
     expect((await native(API_PATHS.labelCreate, labelWrite({ origin: 'https://other.example.test' }), noLogin)).status).toBe(403);
     expect((await native(API_PATHS.labelCreate, labelWrite({ origin, 'sec-fetch-site': 'same-site' }), noLogin)).status).toBe(403);
     expect((await native(API_PATHS.todos, labelWrite(), noLogin)).status).toBe(404);
+    expect(reader.findOwner).not.toHaveBeenCalled();
+  });
+});
+
+describe('Tailscale MCP endpoint', () => {
+  const findTasks = (headers: Record<string, string> = {}) => ({
+    method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', ...headers },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'find_tasks', arguments: {} } }),
+  });
+
+  it('serves tools to a native tailnet caller through the pinned identity', async () => {
+    const { native, reader, betterAuth } = fixture();
+    const response = await native(MCP_PATH, findTasks({ origin }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ id: 1, result: { structuredContent: { ok: true } } });
+    expect(reader.findOwner).toHaveBeenCalledWith(workspaceId, userId, host);
+    expect(betterAuth).not.toHaveBeenCalled();
+  });
+
+  it('refuses callers outside the native ingress and foreign origins', async () => {
+    const { app, native, reader } = fixture();
+    const outside = await app.request(`${origin}${MCP_PATH}`, findTasks({ host }));
+    expect(outside.status).toBe(401);
+    expect(await outside.json()).toMatchObject({ code: 'auth_required' });
+    expect((await native(MCP_PATH, findTasks({ origin: 'https://other.example' }))).status).toBe(403);
     expect(reader.findOwner).not.toHaveBeenCalled();
   });
 });

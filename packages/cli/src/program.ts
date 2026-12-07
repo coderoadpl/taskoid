@@ -7,6 +7,7 @@ import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInput
 import { workspaceUpdateSchema } from '@taskoid/domain';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { Command, Option } from 'commander';
 import { z } from 'zod';
@@ -58,6 +59,7 @@ import {
 import { hostHeaders } from './host-label.js';
 import { emit, type OutputMode } from './output.js';
 import { CLI_VERSION } from './version.js';
+import { createMcpApi, createMcpServer, findRepoConfig, resilientFetch, runStdio, type McpApi } from '@taskoid/mcp';
 
 export const program = new Command('taskoid')
   .description('Reference client for the taskoid API — the agent feedback loop')
@@ -179,34 +181,38 @@ const parseSetting = <T>(schema: z.ZodType<T, string>, setting: Setting | undefi
     : { ok: false, field: setting.name, messages: result.error.issues.map((issue) => issue.message) };
 };
 
-const rejectSettings = (output: OutputMode, ...results: SettingResult<unknown>[]): never => {
-  const fieldErrors = Object.fromEntries(results.flatMap((result) => result.ok ? [] : [[result.field, result.messages]]));
-  emit(err(validation('Invalid CLI arguments', { formErrors: [], fieldErrors })), output, () => '');
+const settingsError = (results: SettingResult<unknown>[]): AppError => validation('Invalid CLI arguments', {
+  formErrors: [], fieldErrors: Object.fromEntries(results.flatMap((result) => result.ok ? [] : [[result.field, result.messages]])),
+});
+
+const bail = (error: AppError, output: OutputMode): never => {
+  emit(err(error), output, () => '');
   throw new CliBail();
 };
 
-const tailscaleWriteAttribution = (globals: z.output<typeof globalOptionsSchema>, env: NodeJS.ProcessEnv, output: OutputMode, host?: string) => {
+type GlobalOptions = z.output<typeof globalOptionsSchema>;
+
+const tailscaleAttribution = (globals: GlobalOptions, env: NodeJS.ProcessEnv, host?: string) => {
   const actor = parseSetting(tailscaleWriteAttributionSchema.shape.actor, winningSetting([
     ['--actor', globals.actor, 'flag'], ['TASKOID_ACTOR', env['TASKOID_ACTOR'], 'env'],
   ]));
   const session = parseSetting(tailscaleWriteAttributionSchema.shape.session, winningSetting([
     ['--session', globals.session, 'flag'], ['TASKOID_SESSION', env['TASKOID_SESSION'], 'env'],
   ]));
-  if (!actor.ok || !session.ok) return rejectSettings(output, actor, session);
-  return {
+  if (!actor.ok || !session.ok) return err(settingsError([actor, session]));
+  return ok({
     ...(actor.value === undefined ? {} : { actor: actor.value }),
     ...(session.value === undefined ? {} : { session: session.value }),
     ...(host === undefined ? {} : { host }),
-  };
+  });
 };
 
-const cliCtx = (requireBetterAuth = false): CliCtx => {
-  const config = loadConfig();
-  const rawGlobals = program.opts<{ json: boolean }>();
-  const globals = parseArgs(globalOptionsSchema, rawGlobals, rawGlobals.json);
-  if (globals === undefined) throw new CliBail();
-  const output = { json: globals.json, quiet: globals.quiet };
-  const env = process.env;
+const tailscaleWriteAttribution = (globals: GlobalOptions, env: NodeJS.ProcessEnv, output: OutputMode, host?: string) => {
+  const attribution = tailscaleAttribution(globals, env, host);
+  return attribution.ok ? attribution.value : bail(attribution.error, output);
+};
+
+const resolveSettings = (config: CliConfig, globals: GlobalOptions, env: NodeJS.ProcessEnv, cwd: string) => {
   const originSetting = winningSetting([
     ['--origin', globals.origin, 'flag'], ['--api-url', globals.apiUrl, 'flag'],
     ['TASKOID_ORIGIN', env['TASKOID_ORIGIN'], 'env'], ['TASKOID_API_URL', env['TASKOID_API_URL'], 'env'],
@@ -217,19 +223,30 @@ const cliCtx = (requireBetterAuth = false): CliCtx => {
   ]);
   const originResult = parseSetting(originSettingSchema, originSetting);
   const workspaceResult = parseSetting(canonicalSlugSchema, workspaceSetting);
-  if (!originResult.ok || !workspaceResult.ok) return rejectSettings(output, originResult, workspaceResult);
+  if (!originResult.ok || !workspaceResult.ok) return err(settingsError([originResult, workspaceResult]));
   const apiUrl = originResult.value;
   const workspaceSlug = workspaceResult.value;
-  const resolved = resolveCliConfig({
+  return ok(resolveCliConfig({
     config,
-    cwd: process.cwd(),
+    cwd,
     env: {
       ...(originSetting?.source === 'env' && apiUrl !== undefined ? { TASKOID_API_URL: apiUrl } : {}),
       ...(workspaceSetting?.source === 'env' && workspaceSlug !== undefined ? { TASKOID_TENANT: workspaceSlug } : {}),
     },
     ...(originSetting?.source === 'flag' && apiUrl !== undefined ? { apiUrl } : {}),
     ...(workspaceSetting?.source === 'flag' && workspaceSlug !== undefined ? { tenant: workspaceSlug } : {}),
-  });
+  }));
+};
+
+const cliCtx = (requireBetterAuth = false): CliCtx => {
+  const config = loadConfig();
+  const rawGlobals = program.opts<{ json: boolean }>();
+  const globals = parseArgs(globalOptionsSchema, rawGlobals, rawGlobals.json);
+  if (globals === undefined) throw new CliBail();
+  const output = { json: globals.json, quiet: globals.quiet };
+  const env = process.env;
+  const settings = resolveSettings(config, globals, env, process.cwd());
+  const resolved = settings.ok ? settings.value : bail(settings.error, output);
   const { origin, originSource, profile, tenant } = resolved;
   const native = profile.authMode === 'tailscale-single-owner';
   if (native && requireBetterAuth) {
@@ -1702,6 +1719,53 @@ worklog.command('route <id> <project>').description('Route a WorkLog to a projec
     if (!project.ok) { emit(project, ctx.output, () => ''); return; }
     emit(await ctx.api.routeWorkLog(id, project.value ?? null, workLogCall(ctx, condition)), ctx.output, workLogWritten('routed'));
   });
+
+const readRepoFile = async (path: string): Promise<string | null> => {
+  try {
+    return await readFile(path, 'utf8');
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return null;
+    throw error;
+  }
+};
+
+const mcpConnection = (globals: GlobalOptions, env: NodeJS.ProcessEnv): Result<McpApi, AppError> => {
+  let config: CliConfig;
+  try {
+    config = loadConfig();
+  } catch (error) {
+    return err(validation(error instanceof Error ? error.message : String(error)));
+  }
+  const settings = resolveSettings(config, globals, env, process.cwd());
+  if (!settings.ok) return settings;
+  const { profile, tenant, apiUrl } = settings.value;
+  const native = profile.authMode === 'tailscale-single-owner';
+  const host = hostHeaders(hostname());
+  const attribution = native ? tailscaleAttribution(globals, env, host['Taskoid-Host']) : ok(undefined);
+  if (!attribution.ok) return attribution;
+  return ok(createMcpApi({
+    baseUrl: apiUrl,
+    fetchImpl: resilientFetch(),
+    ...(attribution.value === undefined ? {} : { writeAttribution: attribution.value }),
+    headers: () => ({
+      'Taskoid-Source': 'mcp', ...(native ? {} : host),
+      ...(!native && profile.token ? { authorization: `Bearer ${profile.token}` } : {}),
+      ...(tenant ? { [TENANT_HEADER]: tenant } : {}),
+    }),
+  }));
+};
+
+program.command('mcp').description('Serve the Taskoid MCP tools over stdio (newline-delimited JSON-RPC)').action(async () => {
+  const globals = globalOptionsSchema.safeParse(program.opts());
+  const env = process.env;
+  const server = createMcpServer({
+    connect: async () => globals.success ? mcpConnection(globals.data, env) : err(validation('Invalid CLI arguments', z.treeifyError(globals.error))),
+    resolveRepoConfig: (cwd) => findRepoConfig(cwd ?? process.cwd(), readRepoFile),
+    workLogId: () => env['TASKOID_WORKLOG_ID'],
+    serverInfo: { name: 'taskoid', version: CLI_VERSION },
+  });
+  await runStdio(server, { input: process.stdin, write: (line) => { process.stdout.write(line); } });
+});
 
 const leafPaths = (command: Command): string[] =>
   command.commands.flatMap((child) => child.commands.length === 0 ? [commandPath(child)] : leafPaths(child));

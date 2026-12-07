@@ -19,6 +19,8 @@ separately licensed package with its own `LICENSE` and `package.json`.
 - `auth-client` (`@taskoid/auth-client`) — the Better Auth *client* adapter
   behind `AuthClientPort`, shared by the web SPA and the CLI.
 - `cli` (`@taskoid/cli`) — the `taskoid` binary, a pure API client.
+- `mcp` (`@taskoid/mcp`) — the MCP server (JSON-RPC engine, tools, stdio
+  transport), served by `taskoid mcp` and the server's `POST /mcp`.
 
 ## What it may import
 
@@ -27,7 +29,8 @@ separately licensed package with its own `LICENSE` and `package.json`.
 - `client` → `contract` + `domain`.
 - `auth-client` → `client` + `contract` + `domain`, plus the Better Auth client
   SDK (the only package here that may name it).
-- `cli` → `client` + `contract` + `domain` + `auth-client`.
+- `cli` → `client` + `contract` + `domain` + `auth-client` + `mcp`.
+- `mcp` → `client` + `contract` + `domain`, plus zod.
 - Nothing outside `packages/` except installed npm modules: `server/`, `web/`
   and every root path (`scripts/`, `e2e/`, `ops/`, root configs, the root
   `package.json`) are AGPL, so they are banned by path and by package name —
@@ -45,6 +48,7 @@ separately licensed package with its own `LICENSE` and `package.json`.
 
 - `server/` implements `server/core` ports against `domain` + `contract`.
 - `web/` and `cli` consume `client` + `contract` + `domain` + `auth-client`.
+- `cli` and `server/app/mcp.ts` consume `mcp`.
 
 ## Hard rules
 

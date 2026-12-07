@@ -2,6 +2,7 @@ import { taskCreateInputSchema } from '@taskoid/contract';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { toProblem } from '@taskoid/contract';
 import {
   afterAll,
@@ -14,6 +15,7 @@ import {
   type Mock,
   type MockInstance,
 } from 'vitest';
+import { z } from 'zod';
 
 import type * as ClientModule from '@taskoid/client';
 import type { ApiClientOptions } from '@taskoid/client';
@@ -2289,5 +2291,69 @@ describe('worklog commands', () => {
     await run('worklog', 'route', id, 'none', '--if-match', 'W/"6"', '--json');
     expect(process.exitCode).toBe(2);
     expect(h.api.routeWorkLog).not.toHaveBeenCalled();
+  });
+});
+
+describe('mcp command', () => {
+  const stdinDescriptor = Object.getOwnPropertyDescriptor(process, 'stdin');
+  const replySchema = z.object({
+    id: z.unknown().optional(),
+    result: z.record(z.string(), z.unknown()).optional(),
+    error: z.object({ code: z.number() }).optional(),
+  });
+  let written: string[];
+
+  const serve = async (...messages: unknown[]) => {
+    Object.defineProperty(process, 'stdin', {
+      configurable: true,
+      value: Readable.from([`${messages.map((message) => JSON.stringify(message)).join('\n')}\n`]),
+    });
+    await run('mcp');
+    return written.join('').split('\n').filter((line) => line !== '').map((line) => replySchema.parse(JSON.parse(line)));
+  };
+
+  beforeEach(() => {
+    written = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      written.push(String(chunk));
+      return true;
+    });
+  });
+
+  afterEach(() => {
+    if (stdinDescriptor) Object.defineProperty(process, 'stdin', stdinDescriptor);
+  });
+
+  it('answers initialize and tools/list on stdout without building a client', async () => {
+    const replies = await serve(
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 't', version: '1' } } },
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+    );
+    expect(replies).toHaveLength(2);
+    expect(replies.find((reply) => reply.id === 1)?.result).toMatchObject({ protocolVersion: '2025-11-25', serverInfo: { name: 'taskoid', version: pkg.version } });
+    expect(replies.find((reply) => reply.id === 2)?.result?.['tools']).toHaveLength(13);
+    expect(logSpy).not.toHaveBeenCalled();
+    expect(h.apiOptions).toBeNull();
+  });
+
+  it('calls the API with the stored profile and the mcp source header', async () => {
+    h.config = singleProfile('http://localhost:46317', 'tok-1', 'acme');
+    h.api.listTasks.mockResolvedValue(ok({ items: [{ id: 'tsk_1', title: 'Fix the pump' }, { id: 'tsk_2', title: 'Wash' }], nextCursor: null }));
+    const [reply] = await serve({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'find_tasks', arguments: { query: 'pump' } } });
+    expect(reply?.result).toMatchObject({ structuredContent: { ok: true, data: { items: [{ id: 'tsk_1', untrustedTitle: 'Fix the pump' }] } } });
+    expect(h.apiOptions?.baseUrl).toBe('http://localhost:46317');
+    expect(h.apiOptions?.headers?.()).toMatchObject({ 'Taskoid-Source': 'mcp', authorization: 'Bearer tok-1', 'x-tenant': 'acme' });
+  });
+
+  it('turns an unreadable config into an isError tool result and keeps serving', async () => {
+    h.loadError = new Error('taskoid: invalid ~/.config/taskoid/config.json: malformed JSON');
+    const replies = await serve(
+      { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'find_tasks', arguments: {} } },
+      { jsonrpc: '2.0', id: 2, method: 'ping' },
+    );
+    expect(replies.find((reply) => reply.id === 1)?.result).toMatchObject({ isError: true, structuredContent: { ok: false, error: { code: 'validation' } } });
+    expect(replies.find((reply) => reply.id === 2)?.result).toEqual({});
+    expect(logSpy).not.toHaveBeenCalled();
   });
 });
