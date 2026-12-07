@@ -233,6 +233,71 @@ describe('stdio transport', () => {
     expect(sink.replies().map((reply) => reply.id)).toEqual([3, 1, 2]);
   });
 
+  it('keeps reading a cancellation while the busy reply is stuck behind stdout backpressure', async () => {
+    const gated = gatedServer();
+    const out: string[] = [];
+    let writePending = true;
+    let drain = (): void => undefined;
+    const drained = new Promise<void>((resolve) => {
+      drain = () => {
+        writePending = false;
+        resolve();
+      };
+    });
+    const fallback = setTimeout(() => {
+      drain();
+      gated.release();
+    }, 500);
+    const cancel = { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1 } };
+    const input = lines(ping(1), ping(2), cancel);
+    let observed: { aborted: boolean | undefined; writePending: boolean } | undefined;
+    let pulled = 0;
+    await runStdio(gated.server, {
+      input: paced(input, async () => {
+        pulled += 1;
+        if (pulled !== input.length) return;
+        await tick();
+        observed = { aborted: gated.signals.get(1)?.aborted, writePending };
+        drain();
+      }),
+      write: (line) => {
+        out.push(line);
+        return drained;
+      },
+    }, { maxConcurrency: 1, maxQueued: 0 });
+    clearTimeout(fallback);
+    expect(observed).toEqual({ aborted: true, writePending: true });
+    expect(out.map((line) => lineSchema.parse(JSON.parse(line)))).toEqual([
+      { id: 2, error: { code: -32603, message: 'Server is busy: too many queued requests', data: { maxQueued: 0 } } },
+    ]);
+  });
+
+  it('answers malformed and invalid lines even while the queue is full', async () => {
+    const sink = collector();
+    const gated = gatedServer();
+    const fallback = setTimeout(gated.release, 500);
+    const input = [...lines(ping(1)), '{not json}\n', ...lines({ jsonrpc: '2.0', id: 5, method: 42 }, { jsonrpc: '2.0', result: {} })];
+    let beforeRelease: unknown[] = [];
+    let pulled = 0;
+    await runStdio(gated.server, {
+      input: paced(input, async () => {
+        pulled += 1;
+        if (pulled !== input.length) return;
+        await tick();
+        beforeRelease = sink.replies();
+        gated.release();
+      }),
+      write: sink.write,
+    }, { maxConcurrency: 1, maxQueued: 0 });
+    clearTimeout(fallback);
+    expect(beforeRelease).toEqual([
+      { id: null, error: { code: -32700, message: 'Parse error' } },
+      { id: 5, error: { code: -32600, message: 'Invalid JSON-RPC message' } },
+      { id: null, error: { code: -32600, message: 'Invalid JSON-RPC message' } },
+    ]);
+    expect(sink.replies().map((reply) => reply.id)).toEqual([null, 5, null, 1]);
+  });
+
   it('drops a queued request that is cancelled before it starts', async () => {
     const sink = collector();
     const gated = gatedServer();

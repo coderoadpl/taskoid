@@ -59,6 +59,8 @@ export const rpcResult = (id: JsonRpcId, result: unknown): JsonRpcResponse => ({
 export const rpcError = (id: JsonRpcId | null, code: number, message: string, data?: unknown): JsonRpcResponse =>
   ({ jsonrpc: '2.0', id, error: { code, message, ...(data === undefined ? {} : { data }) } });
 
+export const invalidMessage = (id: JsonRpcId | null): JsonRpcResponse => rpcError(id, JSON_RPC_ERRORS.invalidRequest, 'Invalid JSON-RPC message');
+
 const messageIdOf = (message: unknown): JsonRpcId | null => {
   const parsed = z.object({ id: jsonRpcIdSchema }).safeParse(message);
   return parsed.success ? parsed.data.id : null;

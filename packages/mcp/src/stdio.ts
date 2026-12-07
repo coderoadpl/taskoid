@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { JSON_RPC_ERRORS, classifyMessage, rpcError, type JsonRpcId, type JsonRpcOutbound } from './protocol.js';
+import { JSON_RPC_ERRORS, classifyMessage, invalidMessage, rpcError, type JsonRpcId, type JsonRpcOutbound } from './protocol.js';
 import type { McpServer } from './server.js';
 
 export interface StdioTransport {
@@ -124,23 +124,27 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
     }
   };
 
-  const enqueue = async (message: unknown) => {
+  const enqueue = (message: unknown) => {
     const classified = classifyMessage(message);
+    if (classified.kind === 'invalid') {
+      void send(invalidMessage(classified.id));
+      return;
+    }
     const id = classified.kind === 'request' ? classified.request.id : undefined;
     if (active >= maxConcurrency && queue.length >= maxQueued) {
-      if (id !== undefined) await send(rpcError(id, JSON_RPC_ERRORS.internalError, 'Server is busy: too many queued requests', { maxQueued }));
+      if (id !== undefined) void send(rpcError(id, JSON_RPC_ERRORS.internalError, 'Server is busy: too many queued requests', { maxQueued }));
       return;
     }
     queue.push({ message, id });
     pump();
   };
 
-  const handleLine = async (raw: string) => {
+  const handleLine = (raw: string) => {
     const line = raw.trim();
     if (line === '') return;
     const parsed = parseLine(line);
     if (!parsed.ok) {
-      await send(rpcError(null, JSON_RPC_ERRORS.parseError, 'Parse error'));
+      void send(rpcError(null, JSON_RPC_ERRORS.parseError, 'Parse error'));
       return;
     }
     const cancelled = cancelledRequest(parsed.message);
@@ -148,10 +152,12 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
       cancel(cancelled);
       return;
     }
-    await enqueue(parsed.message);
+    enqueue(parsed.message);
   };
 
-  const oversized = () => send(rpcError(null, JSON_RPC_ERRORS.invalidRequest, `Message exceeds the ${maxLineLength}-byte limit`));
+  const oversized = () => {
+    void send(rpcError(null, JSON_RPC_ERRORS.invalidRequest, `Message exceeds the ${maxLineLength}-byte limit`));
+  };
 
   let pieces: Uint8Array[] = [];
   let size = 0;
@@ -169,14 +175,14 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
     carried = last >= 0xd800 && last <= 0xdbff ? text.slice(-1) : '';
     return encoder.encode(carried === '' ? text : text.slice(0, -1));
   };
-  const consume = async (chunk: string | Uint8Array) => {
+  const consume = (chunk: string | Uint8Array) => {
     let bytes = bytesOf(chunk);
     let newline = bytes.indexOf(0x0a);
     while (newline !== -1) {
       const head = bytes.subarray(0, newline);
       if (discarding) discarding = false;
-      else if (size + head.length > maxLineLength) await oversized();
-      else await handleLine(decoder.decode(joined([...pieces, head], size + head.length)));
+      else if (size + head.length > maxLineLength) oversized();
+      else handleLine(decoder.decode(joined([...pieces, head], size + head.length)));
       pieces = [];
       size = 0;
       bytes = bytes.subarray(newline + 1);
@@ -186,15 +192,15 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
     pieces.push(bytes.slice());
     size += bytes.length;
     if (size > maxLineLength) {
-      await oversized();
+      oversized();
       discarding = true;
       pieces = [];
       size = 0;
     }
   };
-  for await (const chunk of transport.input) await consume(chunk);
-  if (carried !== '') await consume(new Uint8Array(0));
-  if (!discarding) await handleLine(decoder.decode(joined(pieces, size)));
+  for await (const chunk of transport.input) consume(chunk);
+  if (carried !== '') consume(new Uint8Array(0));
+  if (!discarding) handleLine(decoder.decode(joined(pieces, size)));
   while (pending.size > 0) await Promise.all(pending);
   await writing;
 };

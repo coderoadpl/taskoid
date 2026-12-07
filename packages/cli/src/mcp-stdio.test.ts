@@ -1,16 +1,22 @@
-import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
+import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { currentMeSchema } from '@taskoid/contract';
+import { encodePublicId } from '@taskoid/domain';
+
+import { migrateTodoistJson } from './todoist-json-migration.js';
 
 const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const tsxLoader = pathToFileURL(createRequire(join(rootDir, 'package.json')).resolve('tsx')).href;
 const replySchema = z.looseObject({
   id: z.union([z.string(), z.number()]),
   result: z.looseObject({ structuredContent: z.looseObject({ ok: z.boolean(), error: z.looseObject({ code: z.string() }).optional() }).optional() }).optional(),
@@ -33,6 +39,46 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
+const tempHome = () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'taskoid-mcp-stdio-')));
+  cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+  return home;
+};
+
+const startMcp = (cwd: string, home: string, port: number) => {
+  const child = spawn(process.execPath, ['--import', tsxLoader, join(rootDir, 'packages/cli/src/main.ts'), 'mcp'], {
+    cwd,
+    env: { ...process.env, HOME: home, TASKOID_API_URL: `http://127.0.0.1:${String(port)}`, TASKOID_WORKSPACE: 'acme', TASKOID_ORIGIN: undefined, TASKOID_WORKLOG_ID: undefined },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  cleanups.push(() => {
+    if (child.exitCode === null) child.kill('SIGKILL');
+  });
+  const exited = new Promise<number | null>((resolve) => child.on('close', (code) => resolve(code)));
+  const replies = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const exchange = async (message: unknown) => {
+    child.stdin.write(`${JSON.stringify(message)}\n`);
+    const next = await replies.next();
+    if (next.done === true) throw new Error('the MCP process closed stdout');
+    return replySchema.parse(JSON.parse(next.value));
+  };
+  return { child, exited, exchange };
+};
+
+const uuidFor = (n: number) => `018f1234-5678-7000-8000-${String(n).padStart(12, '0')}`;
+const publicId = (prefix: string, n: number) => z.string().parse(encodePublicId(prefix, uuidFor(n)));
+const PROJECT = publicId('prj', 30);
+const me = currentMeSchema.parse({
+  user: { id: 'user' }, email: 'agent@example.test', name: 'Agent', emailVerified: true,
+  actor: { id: publicId('act', 5), kind: 'agent', displayName: 'Agent' },
+  workspace: { id: publicId('wsp', 2), name: 'Acme', slug: 'acme', timezone: 'UTC', weekStart: 1, locale: 'en' },
+  inboxProjectId: publicId('prj', 3), scopes: [],
+});
+
+const git = (cwd: string, ...args: string[]) => {
+  execFileSync('git', ['-c', 'user.name=taskoid', '-c', 'user.email=taskoid@example.test', '-c', 'init.defaultBranch=main', ...args], { cwd, stdio: 'ignore' });
+};
+
 describe('taskoid mcp over stdio', () => {
   it('answers initialize, reports unavailable while the API is down and recovers without a restart', async () => {
     const api = createServer((_request, response) => {
@@ -40,25 +86,7 @@ describe('taskoid mcp over stdio', () => {
     });
     const port = await listen(api);
     await close(api);
-    const home = mkdtempSync(join(tmpdir(), 'taskoid-mcp-stdio-'));
-    cleanups.push(() => rmSync(home, { recursive: true, force: true }));
-
-    const child = spawn(process.execPath, ['--import', 'tsx', join(rootDir, 'packages/cli/src/main.ts'), 'mcp'], {
-      cwd: rootDir,
-      env: { ...process.env, HOME: home, TASKOID_API_URL: `http://127.0.0.1:${String(port)}`, TASKOID_WORKSPACE: 'acme', TASKOID_ORIGIN: undefined, TASKOID_WORKLOG_ID: undefined },
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    cleanups.push(() => {
-      if (child.exitCode === null) child.kill('SIGKILL');
-    });
-    const exited = new Promise<number | null>((resolve) => child.on('close', (code) => resolve(code)));
-    const replies = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-    const exchange = async (message: unknown) => {
-      child.stdin.write(`${JSON.stringify(message)}\n`);
-      const next = await replies.next();
-      if (next.done === true) throw new Error('the MCP process closed stdout');
-      return replySchema.parse(JSON.parse(next.value));
-    };
+    const { child, exited, exchange } = startMcp(rootDir, tempHome(), port);
     const findTasks = (id: number) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'find_tasks', arguments: {} } });
 
     expect(await exchange({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1' } } }))
@@ -69,6 +97,32 @@ describe('taskoid mcp over stdio', () => {
     await listen(api, port);
     cleanups.push(() => close(api));
     expect(await exchange(findTasks(3))).toMatchObject({ id: 3, result: { structuredContent: { ok: true, data: { items: [] } } } });
+
+    child.stdin.end();
+    expect(await exited).toBe(0);
+  }, 30_000);
+
+  it.each(['app', 'app '])('routes get_context by the .taskoid.json that migrate todoist-json wrote into %j', async (name) => {
+    const api = createServer((request, response) => {
+      const found = request.method === 'GET' && request.url === '/api/v1/me';
+      response.writeHead(found ? 200 : 404, { 'content-type': 'application/json' }).end(JSON.stringify(found ? { ok: true, data: me } : { ok: false }));
+    });
+    const port = await listen(api);
+    cleanups.push(() => close(api));
+    const home = tempHome();
+    const repo = join(home, name);
+    mkdirSync(join(repo, '.claude'), { recursive: true });
+    git(repo, 'init', '-q');
+    writeFileSync(join(repo, '.claude', 'todoist.json'), JSON.stringify({ projectId: 'a', projectName: 'App' }));
+    const report = migrateTodoistJson([repo], { workspaceId: 'acme', projectMap: { a: PROJECT }, write: true });
+    expect(report.items).toMatchObject([{ status: 'convert', write: 'written', target: join(repo, '.taskoid.json') }]);
+
+    const { child, exited, exchange } = startMcp(repo, home, port);
+    const context = await exchange({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_context', arguments: { include: [] } } });
+    expect(context).toMatchObject({ id: 1, result: { structuredContent: {
+      ok: true,
+      data: { routing: 'project', targetProjectId: PROJECT, repository: { path: join(repo, '.taskoid.json'), config: { workspaceId: 'acme', projectId: PROJECT } } },
+    } } });
 
     child.stdin.end();
     expect(await exited).toBe(0);

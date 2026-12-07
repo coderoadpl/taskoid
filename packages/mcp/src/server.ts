@@ -3,7 +3,7 @@ import { taskIdSchema, projectIdSchema } from '@taskoid/contract';
 import { internal, ok, type AppError, type Result } from '@taskoid/domain';
 import {
   JSON_RPC_ERRORS, LEGACY_PROTOCOL_VERSION, LATEST_PROTOCOL_VERSION, META_SERVER_INFO, META_SUBSCRIPTION_ID, SUPPORTED_PROTOCOL_VERSIONS,
-  classifyMessage, isSupportedProtocolVersion, requestedProtocolVersion, rpcError, rpcResult,
+  classifyMessage, invalidMessage, isSupportedProtocolVersion, requestedProtocolVersion, rpcError, rpcResult,
   type JsonRpcOutbound, type JsonRpcRequest, type JsonRpcResponse,
 } from './protocol.js';
 import type { RepoConfigResolver } from './repo-config.js';
@@ -190,7 +190,7 @@ export const createMcpServer = (options: McpServerOptions): McpServer => {
         case 'response':
           return null;
         case 'invalid':
-          return rpcError(classified.id, JSON_RPC_ERRORS.invalidRequest, 'Invalid JSON-RPC message');
+          return invalidMessage(classified.id);
       }
     },
   };

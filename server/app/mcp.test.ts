@@ -36,16 +36,33 @@ const toolsCall = { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name:
 const rpcErrorSchema = z.object({ jsonrpc: z.literal('2.0'), id: z.union([z.string(), z.number(), z.null()]), error: z.object({ code: z.number(), message: z.string() }) });
 
 describe('POST /mcp', () => {
-  it('never dispatches a REST write for a mutation whose HTTP request was aborted', async () => {
+  it('never dispatches a REST write for a mutation whose HTTP request is aborted after it was authenticated', async () => {
     const createCall = { jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'create_tasks', arguments: { commandId: 'abort-1', items: [{ clientItemId: 'a', title: 'T' }] } } };
-    const aborted: Headers[] = [];
-    const controller = new AbortController();
-    controller.abort();
-    await buildApp(signedIn(aborted)).request(MCP_PATH, { ...rpc(createCall), signal: controller.signal });
-    expect(aborted).toHaveLength(1);
-    const live: Headers[] = [];
-    await buildApp(signedIn(live)).request(MCP_PATH, rpc(createCall));
-    expect(live.length).toBeGreaterThan(1);
+    const run = async (abortOnAuth: boolean) => {
+      const controller = new AbortController();
+      const deps = signedIn();
+      const authenticate = deps.authPort.getAuthenticatedUser;
+      deps.authPort = {
+        getAuthenticatedUser: async (headers) => {
+          if (abortOnAuth) controller.abort();
+          return authenticate(headers);
+        },
+      };
+      const snapshots: unknown[] = [];
+      const { snapshot } = deps.catalog;
+      deps.catalog = { ...deps.catalog, snapshot: async (...args) => {
+        snapshots.push(args[1]);
+        return snapshot(...args);
+      } };
+      const response = await buildApp(deps).request(MCP_PATH, { ...rpc(createCall), signal: controller.signal });
+      return { response, snapshots, aborted: controller.signal.aborted };
+    };
+    const live = await run(false);
+    expect(live.response.status).toBe(200);
+    expect(live.snapshots).toHaveLength(1);
+    const aborted = await run(true);
+    expect(aborted.aborted).toBe(true);
+    expect(aborted.snapshots).toEqual([]);
   });
 
   it('rejects Mcp-Method and Mcp-Name headers that disagree with the body', async () => {
