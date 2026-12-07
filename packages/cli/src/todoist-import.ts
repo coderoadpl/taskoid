@@ -482,34 +482,30 @@ const execute = async (plan: ImportPlan, deps: ImportDeps, proposeEpics: boolean
     }
     return ok(open);
   };
-  let replayTried = false;
+  let replayFailure: AppError | undefined;
   const replay = async (): Promise<Result<string | undefined, AppError>> => {
     const replaced = supersededBy(batchKey);
     const replayable = pendingBatches().every((other) => other === batchKey || replaced.has(other));
-    if (replayTried || proposalKeys.length === 0 || data.pending[batchKey] === undefined || !replayable) return ok(undefined);
-    replayTried = true;
+    if (proposalKeys.length === 0 || data.pending[batchKey] === undefined || !replayable) return ok(undefined);
     const replayed = await commitBatch(batchKey, plan.epicProposals);
     if (replayed.ok) {
       recovered.push(...proposalKeys);
       return replayed;
     }
-    return replayed.error.code === 'conflict' || replayed.error.code === 'idempotency_key_reused' ? ok(undefined) : replayed;
+    if (replayed.error.code !== 'conflict' && replayed.error.code !== 'idempotency_key_reused') return replayed;
+    replayFailure = replayed.error;
+    return ok(undefined);
   };
-  const resolvable = ({ projectKey, rootTaskKeys, workLogKeys }: Proposal) => [projectKey, ...rootTaskKeys, ...workLogKeys].every((key) => data.markers[key] !== undefined);
-  if (proposeEpics && pendingBatches().length > 0) {
-    if (plan.epicProposals.every(resolvable)) {
-      const replayed = await replay();
-      if (!replayed.ok) return replayed;
-    }
-    if (pendingBatches().length > 0) {
+  if (proposeEpics) {
+    if (pendingBatches().length > 0 && steps.length > 0) {
       const settled = await settlePending(plan.epicProposals.filter((proposal) => proposal.rootTaskKeys.every((key) => data.markers[key] !== undefined)));
       if (!settled.ok) return settled;
       const checked = guard(settled.value.matched, settled.value.linked);
       if (!checked.ok) return checked;
+    } else if (pendingBatches().length === 0 && plan.epicProposals.some((proposal) => data.markers[proposal.idempotencyKey] === undefined)) {
+      const readable = await reads.listAudit({ limit: 1 });
+      if (!readable.ok) return readable;
     }
-  } else if (proposeEpics && plan.epicProposals.length > 0) {
-    const readable = await reads.listAudit({ limit: 1 });
-    if (!readable.ok) return readable;
   }
   for (const step of steps) {
     const done = await step();
@@ -528,6 +524,7 @@ const execute = async (plan: ImportPlan, deps: ImportDeps, proposeEpics: boolean
   const revertAuditId = audited.get(batchKey) ?? [...audited.values()][0];
   if (remaining.length === 0) return ok(report(plan, false, { recovered, ...(revertAuditId === undefined ? {} : { revertAuditId }) }));
   const idempotencyKey = batchKeyOf(remaining);
+  if (replayFailure !== undefined && idempotencyKey === batchKey) return err(replayFailure);
   const unsettled = pendingBatches();
   const retry = unsettled.includes(idempotencyKey);
   if (retry && unsettled.some((other) => other !== idempotencyKey && !supersededBy(idempotencyKey).has(other))) {

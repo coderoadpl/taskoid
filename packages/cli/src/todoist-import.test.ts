@@ -51,6 +51,7 @@ interface MockSetup {
   failOnce?: string; failMatching?: RegExp; loseResponse?: string; workspace?: string; loseBatchResponse?: boolean; expireBatchReplay?: boolean; loseUpdate?: boolean;
   loseMatching?: RegExp; batchAudit?: 'drop' | 'foreign' | 'impostor' | 'incomplete' | 'legacy'; refuseBatches?: number;
   meUser?: string; meActor?: string | null; auditUser?: string; auditActor?: string | null; duplicateAudit?: string; redactEvents?: 'forbidden' | 'legacy';
+  batchConflict?: string;
 }
 
 const problem = (code: Parameters<typeof appError>[0], message: string, details?: unknown) => {
@@ -174,6 +175,7 @@ const mockTaskoid = (setup: MockSetup = {}) => {
       refuseBatches -= 1;
       return unavailableProblem();
     }
+    if (path === API_PATHS.epicBatch && setup.batchConflict !== undefined) return problem('conflict', setup.batchConflict);
     if (path === API_PATHS.epicBatch) {
       const stored = batches.get(key);
       if (stored !== undefined) {
@@ -190,9 +192,11 @@ const mockTaskoid = (setup: MockSetup = {}) => {
       const epicIds = Object.fromEntries(proposals.map((proposal, i) => [z.string().parse(proposal['key']), id('epc', base + i)]));
       for (const [i, proposal] of proposals.entries()) {
         epics.push(epicToWire(epicFixture(1, { id: uuid(base + i), name: z.string().parse(proposal['name']) }), emptyProgress));
-        for (const root of z.array(z.string()).parse(proposal['rootTaskIds'])) {
-          const task = tasks.get(root);
-          if (task !== undefined) tasks.set(root, { ...task, epicId: id('epc', base + i) });
+        const tree = z.array(z.string()).parse(proposal['rootTaskIds']);
+        for (const node of tree) for (const [childId, child] of tasks) if (child['parentId'] === node) tree.push(childId);
+        for (const node of tree) {
+          const task = tasks.get(node);
+          if (task !== undefined) tasks.set(node, { ...task, epicId: id('epc', base + i) });
         }
       }
       const receipt = { epics: [], epicIds, revertAuditId: id('aud', 400 + batches.size) };
@@ -1004,6 +1008,50 @@ describe('Todoist import executor', () => {
     expect(mock.fetchImpl.mock.calls.slice(calls).some(([input]) => new URL(String(input)).pathname === API_PATHS.audit)).toBe(false);
     expect(batchWrites(mock)).toHaveLength(1);
     expect(mock.epics).toHaveLength(3);
+  });
+
+  it('updates the task tree before it replays an interrupted batch, so a subtask detached since is not linked to the epic', async () => {
+    const first = await fullBatchKey();
+    const receipts = memoryReceipts();
+    const mock = mockTaskoid({ failOnce: first });
+    const deps = { apiFor: mock.apiFor, fetchImpl: unexpectedFetch(), receipts };
+    await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), deps)).resolves.toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    expect(Object.keys(receipts.read().pendingBatches)).toEqual([first]);
+    const detached = await withTasks((tasks) => tasks.map((task) => task['id'] === 'child-b' ? { ...task, parent_id: null } : task));
+    const writes = mock.writes.length;
+    const result = await runTodoistImport(options({ commit: true, proposeEpics: true }), { ...deps, readText: detached });
+    expect(result).toMatchObject({ ok: true, value: { revertAuditId: id('aud', 400) } });
+    const childB = receipts.read().markers['todoist:v1:task:child-b'];
+    const root = receipts.read().markers['todoist:v1:task:root'];
+    const later = mock.writes.slice(writes);
+    const detach = later.findIndex(({ path, body }) => path === `/api/v1/tasks/${String(childB)}` && body['parentId'] === null);
+    const batch = later.findIndex(({ path }) => path === API_PATHS.epicBatch);
+    expect(detach).toBeGreaterThanOrEqual(0);
+    expect(batch).toBeGreaterThan(detach);
+    expect(batchWrites(mock).map(({ key }) => key)).toEqual([first]);
+    expect(mock.tasks.get(String(childB))).toMatchObject({ parentId: null, epicId: null });
+    expect(mock.tasks.get(String(root))?.['epicId']).toEqual(expect.stringMatching(/^epc_/u));
+    expect(receipts.read()).toEqual(expect.objectContaining({ pending: {}, pendingBatches: {} }));
+  });
+
+  it('returns the conflict of a replayed interrupted batch without sending it a second time, with and without task updates', async () => {
+    const first = await fullBatchKey();
+    for (const readText of [undefined, await retitled('h-one', 'Buy two lamps')]) {
+      const receipts = memoryReceipts();
+      const mock = mockTaskoid({ failOnce: first, batchConflict: 'Workspace epic reference range is exhausted' });
+      const deps = { apiFor: mock.apiFor, fetchImpl: unexpectedFetch(), receipts };
+      await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), deps)).resolves.toMatchObject({ ok: false, error: { code: 'unavailable' } });
+      const calls = mock.fetchImpl.mock.calls.length;
+      const writes = mock.writes.length;
+      const result = await runTodoistImport(options({ commit: true, proposeEpics: true }), { ...deps, ...(readText === undefined ? {} : { readText }) });
+      expect(result).toMatchObject({ ok: false, error: { code: 'conflict', message: 'Workspace epic reference range is exhausted' } });
+      const posts = mock.fetchImpl.mock.calls.slice(calls).filter(([input, init]) => init?.method === 'POST' && new URL(String(input)).pathname === API_PATHS.epicBatch);
+      expect(posts).toHaveLength(1);
+      expect(mock.writes.length - writes).toBe(readText === undefined ? 0 : 1);
+      expect(receipts.read().pending[first]).toBeDefined();
+      expect(Object.keys(receipts.read().pendingBatches)).toEqual([first]);
+      expect(mock.epics).toHaveLength(0);
+    }
   });
 
   it('retires a superseded batch when the batch that replaced it settles, even after the replacing response was lost', async () => {
