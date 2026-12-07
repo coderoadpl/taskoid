@@ -28,6 +28,7 @@ const MASKED_KEYS: Record<string, string> = {
   requestId: '<request-id>',
   nextCursor: '<cursor>',
   contentVersion: '<content-version>',
+  today: '<today>',
 };
 
 // The normalization contract lives in docs/development.md (CLI goldens). A

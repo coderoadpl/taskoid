@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { epicSchema, projectSchema, statusCategorySchema } from '@taskoid/domain';
 import type { PortfolioRepository } from '#core/portfolio-port.js';
 import type { Db } from './client.js';
+import { windowRanges } from './portfolio-window.js';
 
 const date = z.iso.date();
 const instant = z.iso.datetime({ offset: true });
@@ -26,10 +27,20 @@ const rowSchema = z.object({
   })),
 });
 const rowsSchema = z.object({ rows: z.array(rowSchema) });
+const timezoneRowsSchema = z.object({ rows: z.array(z.object({ timezone: z.string() })) });
+
+const WORKSPACE_GONE = 'Resolved workspace disappeared before portfolio read';
+
+const tenantTimezone = async (db: Db, tenantId: string) => {
+  const row = timezoneRowsSchema.parse(await db.execute(sql`SELECT timezone FROM tenants WHERE id = ${tenantId}`)).rows[0];
+  if (row === undefined) throw new Error(WORKSPACE_GONE);
+  return row.timezone;
+};
 
 export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
   read: async (tenantId, query, options) => {
     const projectScope = options.projectIds === null ? sql`true` : sql`id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(options.projectIds)}::jsonb))`;
+    const ranges = options.withTicks ? windowRanges(query.from, query.to, await tenantTimezone(db, tenantId)) : [];
     const result = await db.execute(sql`
       WITH workspace AS (
         SELECT timezone, (${options.at}::timestamptz AT TIME ZONE timezone)::date AS today FROM tenants WHERE id = ${tenantId}
@@ -40,7 +51,7 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
         SELECT id FROM readable_projects WHERE ${options.includeSensitive} OR sensitivity <> 'sensitive'
       ), active_projects AS (
         SELECT id, key, name, color, created_at AS "createdAt", updated_at AS "updatedAt", estimate_scheme AS "estimateScheme"
-        FROM readable_projects WHERE archived_at IS NULL AND id IN (SELECT id FROM log_projects)
+        FROM readable_projects WHERE archived_at IS NULL
       ), readable_tasks AS (
         SELECT t.id, t.epic_id, t.project_id, t.parent_id, t.status_category, t.estimate, t.created_at, t.updated_at, t.epic_link_seq, t.blocked,
           p.estimate_scheme = 'points' AS points_scheme
@@ -72,34 +83,9 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
         WHERE l.tenant_id = ${tenantId}
           AND (l.project_id IS NULL OR l.project_id IN (SELECT id FROM log_projects))
         GROUP BY a.project_id, a.epic_id, w.timezone
-      ), window_dates AS (
-        SELECT timezone, ${query.from}::date AS first_day, ${query.to}::date + 1 AS after_last_day,
-          (${query.from}::date - 1)::timestamp AS padded_from, (${query.to}::date + 2)::timestamp AS padded_until
-        FROM workspace WHERE ${options.withTicks}
-      ), changed_hours AS (
-        SELECT timezone, utc_hour
-        FROM window_dates CROSS JOIN LATERAL generate_series(padded_from, padded_until, interval '1 hour') AS utc_hour
-        WHERE ((utc_hour + interval '1 hour') AT TIME ZONE 'UTC' AT TIME ZONE timezone) - (utc_hour AT TIME ZONE 'UTC' AT TIME ZONE timezone) <> interval '1 hour'
-      ), offset_changes AS (
-        -- Assumes IANA offsets change on whole seconds, at most once per hour, and stay shorter than a day.
-        SELECT utc_second
-        FROM changed_hours CROSS JOIN LATERAL (
-          SELECT utc_hour + seconds * interval '1 second' AS utc_second FROM generate_series(1, 3600) AS seconds
-          WHERE ((utc_hour + seconds * interval '1 second') AT TIME ZONE 'UTC' AT TIME ZONE timezone)
-            - ((utc_hour + (seconds - 1) * interval '1 second') AT TIME ZONE 'UTC' AT TIME ZONE timezone) <> interval '1 second'
-          LIMIT 1
-        ) AS change
-      ), offset_segments AS (
-        SELECT segment_start, lead(segment_start, 1, padded_until) OVER (ORDER BY segment_start) AS segment_end,
-          (segment_start AT TIME ZONE 'UTC' AT TIME ZONE timezone) - segment_start AS utc_offset, first_day, after_last_day
-        FROM window_dates CROSS JOIN LATERAL (
-          SELECT padded_from AS segment_start UNION SELECT utc_second FROM offset_changes
-        ) AS starts
       ), window_ranges AS MATERIALIZED (
-        SELECT starts_at AT TIME ZONE 'UTC' AS starts_at, ends_at AT TIME ZONE 'UTC' AS ends_at FROM (
-          SELECT greatest(segment_start, first_day - utc_offset) AS starts_at, least(segment_end, after_last_day - utc_offset) AS ends_at
-          FROM offset_segments
-        ) AS clipped WHERE starts_at < ends_at
+        SELECT to_timestamp("startsAt" / 1000) AS starts_at, to_timestamp("endsAt" / 1000) AS ends_at
+        FROM jsonb_to_recordset(${JSON.stringify(ranges)}::jsonb) AS r("startsAt" double precision, "endsAt" double precision)
       ), window_logs AS MATERIALIZED (
         SELECT l.id, l.started_at AS at, l.agent_kind AS "agentKind", l.state, l.host,
           l.native_session_id AS "nativeSessionId", l.native_thread_id AS "nativeThreadId", l.t3_environment_id AS "t3EnvironmentId", l.t3_thread_id AS "t3ThreadId"
@@ -131,7 +117,7 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
         COALESCE((SELECT json_agg(t ORDER BY t.at, t.id) FROM tick_rows t), '[]'::json) AS ticks
       FROM workspace`);
     const row = rowsSchema.parse(result).rows[0];
-    if (row === undefined) throw new Error('Resolved workspace disappeared before portfolio read');
+    if (row === undefined) throw new Error(WORKSPACE_GONE);
     return row;
   },
 });

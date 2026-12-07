@@ -24,6 +24,7 @@ const baseUrl = 'http://localhost:46317';
 const tenantId = 'portfolio-tests';
 const ownerEmail = 'portfolio-owner@example.test';
 const listedEmail = 'portfolio-listed@example.test';
+const sensitiveEmail = 'portfolio-sensitive@example.test';
 const uuid = (n: number) => `019b0000-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const workspaceId = uuid(1);
 const actorId = uuid(2);
@@ -45,11 +46,16 @@ vi.mock(import('#core/index.js'), async (load) => {
   const core = await load();
   const resolveIdentity: typeof core.resolveIdentity = async (...args) => {
     const result = await core.resolveIdentity(...args);
-    if (!result.ok || result.value.email !== listedEmail) return result;
-    return { ok: true, value: {
+    if (!result.ok) return result;
+    if (result.value.email === listedEmail) return { ok: true, value: {
       ...result.value, projectAccess: { mode: 'listed', projectIds: listedProjects },
       scopes: ['projects:read', 'tasks:read', 'epics:read', 'worklogs:read'],
     } };
+    if (result.value.email === sensitiveEmail) return { ok: true, value: {
+      ...result.value, projectAccess: { mode: 'listed', projectIds: listedProjects },
+      scopes: ['projects:read', 'tasks:read', 'worklogs:read', 'sensitive:read'],
+    } };
+    return result;
   };
   return { ...core, resolveIdentity };
 });
@@ -61,6 +67,7 @@ const accountSchema = z.object({ user: z.object({ id: z.string() }), token: z.st
 let app: ReturnType<typeof buildApp>;
 let ownerHeaders: Record<string, string>;
 let listedHeaders: Record<string, string>;
+let sensitiveHeaders: Record<string, string>;
 const path = (from = '2026-11-01', to = '2026-12-31') => `${route.path}?from=${from}&to=${to}`;
 const read = async (headers = ownerHeaders, requestPath = path()) => {
   const start = performance.now();
@@ -169,6 +176,7 @@ beforeAll(async () => {
   ]);
   ownerHeaders = await openSession(ownerEmail);
   listedHeaders = await openSession(listedEmail);
+  sensitiveHeaders = await openSession(sensitiveEmail);
 }, 30_000);
 
 afterAll(async () => { await pool.end(); await admin.query('DROP DATABASE IF EXISTS taskoid_portfolio_itest'); await admin.end(); });
@@ -198,6 +206,11 @@ const checkNewfoundlandBudget = async (context: TestContext, label: string, from
     await db.update(tenants).set({ timezone: 'Europe/Warsaw' }).where(eq(tenants.id, tenantId));
   }
 };
+
+it('serves the longest allowed 3,660-day window within the warmed budget', async (context) => {
+  const data = await readWithinBudget(context, '3,660-day window', ownerHeaders, path('2017-01-01', '2027-01-08'));
+  expect(data.projects.flatMap((p) => p.epics.flatMap((e) => e.ticks))).toHaveLength(8001);
+}, budgetTestTimeoutMs);
 
 it('serves a one-day Newfoundland window on the busiest day within the warmed budget', (context) =>
   checkNewfoundlandBudget(context, 'Newfoundland one-day', '2026-11-25'), budgetTestTimeoutMs);
@@ -365,11 +378,75 @@ it('shows chips only for returned projects and preserves archived and sensitive 
     await compare(listedHeaders, true);
     await db.update(projects).set({ sensitivity: 'sensitive' }).where(scope);
     await compare(ownerHeaders, true);
-    await compare(listedHeaders, false);
+    await compare(listedHeaders, true);
     await db.update(projects).set({ archivedAt: regionBoundary }).where(scope);
     await compare(ownerHeaders, false);
   } finally {
     await db.delete(tasks).where(eq(tasks.id, taskId(5000)));
     await db.update(projects).set({ archivedAt: null, sensitivity: 'normal', estimateScheme: 'count' }).where(scope);
+  }
+});
+
+const withSensitiveProject = async (verify: () => Promise<void>) => {
+  const scope = eq(projects.id, projectId(0));
+  try {
+    await db.update(projects).set({ sensitivity: 'sensitive' }).where(scope);
+    await verify();
+  } finally {
+    await db.update(projects).set({ sensitivity: 'normal' }).where(scope);
+  }
+};
+
+it('lists a sensitive project with its nested epics but without WorkLog ticks for a caller without sensitive read', async () => {
+  await withSensitiveProject(async () => {
+    const hidden = (await read(listedHeaders)).data.projects.find((p) => p.key === key(0));
+    expect(hidden).toMatchObject({ name: 'Project 0', color: 'gray', unplanned: null });
+    expect(hidden?.epics).toHaveLength(20);
+    expect(hidden?.epics.flatMap((e) => e.ticks)).toEqual([]);
+    const shown = (await read(ownerHeaders)).data.projects.find((p) => p.key === key(0));
+    expect(shown?.epics).toHaveLength(20);
+    expect(shown?.epics.flatMap((e) => e.ticks).length).toBeGreaterThan(0);
+  });
+});
+
+it('keeps sensitive WorkLog dates out of epic starts for a caller without sensitive read', async () => {
+  const scope = eq(epics.id, epicId(0));
+  await db.update(epics).set({ startOn: null }).where(scope);
+  try {
+    await withSensitiveProject(() => withBoundaryLogs(['2009-11-01T02:30:00Z'], 'Europe/Warsaw', async () => {
+      const startOf = async (headers: Record<string, string>) =>
+        (await read(headers)).data.projects.find((p) => p.key === key(0))?.epics.find((e) => e.ref === 'E-1')?.span;
+      expect(await startOf(ownerHeaders)).toMatchObject({ start: '2009-11-01', startSource: 'firstActivity' });
+      expect(await startOf(listedHeaders)).toMatchObject({ start: '2026-11-25', startSource: 'firstActivity' });
+    }));
+  } finally {
+    await db.update(epics).set({ startOn: '2026-11-25' }).where(scope);
+  }
+});
+
+it('gives a sensitive-read caller without epic read Unplanned ticks and progress but no epics', async () => {
+  const unlinkedTask = { ...taskRow(5001, 0, 0, null), epicId: null, epicLinkSeq: null };
+  const unlinkedLog: typeof workLogs.$inferInsert = {
+    id: workLogId(8010), tenantId, projectId: projectId(0), agentKind: 't3-code', state: 'ended', host: 'dev-host',
+    nativeSessionId: 'unlinked-root', startedAt: createdAt, lastActivityAt: createdAt,
+  };
+  try {
+    await db.insert(tasks).values(unlinkedTask);
+    await db.insert(workLogs).values(unlinkedLog);
+    await db.insert(workLogTasks).values([
+      { tenantId, workLogId: workLogId(8010), taskId: taskId(5001) },
+      { tenantId, workLogId: workLogId(8010), taskId: taskId(0) },
+    ]);
+    await withSensitiveProject(async () => {
+      const { data } = await read(sensitiveHeaders);
+      expect(data.projects.flatMap((p) => p.epics)).toEqual([]);
+      expect(data.unassignedEpics).toEqual([]);
+      expect(data.projects.find((p) => p.key === key(0))?.unplanned).toMatchObject({
+        progress: { total: 1 }, ticks: [{ workLogId: encodePublicId('wl', workLogId(8010)) }],
+      });
+    });
+  } finally {
+    await db.delete(workLogs).where(eq(workLogs.id, workLogId(8010)));
+    await db.delete(tasks).where(eq(tasks.id, taskId(5001)));
   }
 });
