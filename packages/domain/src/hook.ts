@@ -4,6 +4,7 @@ import { validation, type AppError } from './errors.js';
 import { decodePublicId, encodePublicId } from './public-id.js';
 import { captureAntigravitySession, captureT3Thread } from './session-capture.js';
 import { workLogIdentityTextSchema, workLogTextSchema, type WorkLogState } from './work-log.js';
+import { resumeArgv, safeResumeSessionIdSchema } from './work-log-open.js';
 
 export const HOOK_HARNESSES = ['claude-code', 'codex', 'antigravity'] as const;
 export type HookHarness = (typeof HOOK_HARNESSES)[number];
@@ -77,6 +78,7 @@ export interface HookSession {
   nativeSessionId: string;
   nativeThreadId?: string | undefined;
   rootSessionId?: string | undefined;
+  forkedFromThreadId?: string | undefined;
   agentId?: string | undefined;
   agentType?: string | undefined;
   cwd?: string | undefined;
@@ -165,10 +167,13 @@ export const normalizeHook = (harness: HookHarness, event: HookEvent, payload: H
   const stopHookActive = payload['stop_hook_active'] === true || payload['stopHookActive'] === true;
   const modelFailed = event === 'PostModelRequest' && modelRequestFailed(payload);
   const failing = event === 'PostToolUseFailure' || event === 'StopFailure' || modelFailed;
+  const codex = harness === 'codex';
   return ok({
     harness, event, nativeSessionId, stopHookActive, modelFailed,
-    nativeThreadId: harness === 'codex' ? pick(payload, identityText, 'thread_id', 'threadId') : undefined,
-    rootSessionId: pick(payload, identityText, 'root_session_id', 'rootSessionId') ?? (harness === 'codex' ? nativeSessionId : undefined),
+    nativeThreadId: codex ? pick(payload, identityText, 'thread_id', 'threadId') : undefined,
+    rootSessionId: pick(payload, identityText, 'root_session_id', 'rootSessionId')
+      ?? (codex ? pick(payload, identityText, 'parent_session_id', 'parentSessionId') ?? nativeSessionId : undefined),
+    forkedFromThreadId: codex ? pick(payload, identityText, 'forked_from_thread_id', 'forkedFromThreadId', 'parent_thread_id', 'parentThreadId') : undefined,
     agentId: pick(payload, identityText, 'agent_id', 'agentId'),
     agentType: pick(payload, identityText, 'agent_type', 'agentType'),
     cwd, repoRoot: repoRoot ?? pick(payload, pathText, 'workspaceRoot', 'workspace_root'),
@@ -374,10 +379,19 @@ const routeFields = (route: HookRoute): Record<string, unknown> => {
   return defined({ repoRoot: route.repoRoot ?? undefined, worktreePath: route.worktreePath ?? undefined, projectId: route.kind === 'project' ? route.projectId : undefined });
 };
 
+const resumeFor = (session: HookSession, threadId: string | null): { executable: string; args: string[] } | undefined => {
+  if (session.harness === 'antigravity') return undefined;
+  const id = session.harness === 'codex' ? threadId ?? session.nativeSessionId : session.nativeSessionId;
+  if (!safeResumeSessionIdSchema.safeParse(id).success) return undefined;
+  const [executable = session.harness, ...args] = resumeArgv(session.harness, id);
+  return { executable, args };
+};
+
 const sessionFields = (input: HookPlanInput, threadId: string | null, nowIso: string): Record<string, unknown> => ({
   host: input.host, installationId: input.installationId, lastActivityAt: nowIso,
   ...defined({
-    nativeThreadId: threadId ?? undefined, rootSessionId: input.session.rootSessionId, provider: input.session.harness,
+    nativeThreadId: threadId ?? undefined, rootSessionId: input.session.rootSessionId, forkedFromThreadId: input.session.forkedFromThreadId,
+    resume: resumeFor(input.session, threadId), provider: input.session.harness,
     cwd: input.session.cwd, repoRoot: input.session.repoRoot, modelRequested: input.session.model,
     t3ThreadId: input.session.t3ThreadId, t3EnvironmentId: input.session.t3EnvironmentId,
   }),

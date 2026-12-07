@@ -1,0 +1,5 @@
+{
+  "name": "taskoid",
+  "description": "Record Claude Code sessions as Taskoid WorkLogs and work on Taskoid tasks through its MCP server.",
+  "version": "0.1.0"
+}

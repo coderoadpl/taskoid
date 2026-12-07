@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { resolve as resolvePath } from 'node:path';
-import { hostname } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { Command, Option } from 'commander';
 import { z } from 'zod';
 
@@ -54,6 +54,7 @@ import {
   apiOrigin,
   cliAuthModeSchema,
   loadConfig,
+  readConfigQuietly,
   resolveCliConfig,
   saveConfig,
   updateOriginProfile,
@@ -64,15 +65,18 @@ import {
 import { hostHeaders } from './host-label.js';
 import { collectStatus, doctorLines, doctorResult, runDoctor, statusLines, type AuthMode, type TokenExpiry } from './diagnostics.js';
 import { runHookInvocation } from './hook-entry.js';
+import { defaultOutboxDir } from './hook-outbox.js';
 import { HOOK_DEFAULT_BUDGET_MS, HOOK_INNER_ENV, superviseHookInvocation, type HookInvocation } from './hook-supervisor.js';
 import { describeOpen, localTrustedRoots, realDirectory, runOpen, type OpenExecutor } from './open-action.js';
 import { emit, type OutputMode } from './output.js';
+import { defaultCodexHome, initCodex, initCodexLines } from './init-codex.js';
 import { isDirectory, resolveRepoConfig, TASKOID_JSON, type RepoResolution } from './repo-config.js';
 import { commandSchema, listCommandSchemas } from './schema-command.js';
 import { renderTodoistImport, runTodoistImport, todoistImportOptionsSchema } from './todoist-import.js';
 import { fileTodoistImportReceipts, todoistReceiptFile } from './todoist-import-receipts.js';
 import { migrateTodoistJson, type MigrationReport } from './todoist-json-migration.js';
 import { CLI_VERSION } from './version.js';
+import { runWrap } from './wrap.js';
 import { createMcpApi, createMcpServer, findRepoConfig, resilientFetch, runStdio, type McpApi, type RepoFs } from '@taskoid/mcp';
 
 export const program = new Command('taskoid')
@@ -319,7 +323,7 @@ const PREVIEWABLE_COMMANDS = new Set([
   'epic create', 'epic update', 'epic start', 'epic complete', 'epic cancel', 'epic reopen', 'epic delete', 'epic restore',
   'worklog upsert', 'worklog update', 'worklog link-task', 'worklog event', 'worklog route', 'worklog link-thread',
   't3 map-host', 't3 unmap-host',
-  'migrate todoist-json',
+  'migrate todoist-json', 'init codex',
 ]);
 
 const commandPath = (command: Command): string =>
@@ -2058,6 +2062,46 @@ program.command('hook <harness> <event>')
       return;
     }
     await runHookInvocation(invocation);
+  });
+
+const initCodexOptionsSchema = z.object({ codexHome: z.string().min(1).optional(), projectDir: z.string().min(1).optional() });
+program.command('init').description('Set up an agent harness to record its sessions in Taskoid').command('codex')
+  .description('Install the Taskoid hooks, MCP server, AGENTS.md snippet and skill for Codex; re-running changes nothing')
+  .option('--codex-home <path>', 'Codex home directory (default: $CODEX_HOME, then ~/.codex)')
+  .option('--project-dir <path>', 'project that gets AGENTS.md and .agents/skills/taskoid (default: the current directory)')
+  .action((options: unknown) => {
+    const output = localOutput();
+    const input = parseArgs(initCodexOptionsSchema, optionsRecord(options), output);
+    if (input === undefined) return;
+    emit(initCodex({
+      codexHome: resolvePath(input.codexHome ?? defaultCodexHome(process.env, homedir())),
+      projectDir: resolvePath(input.projectDir ?? process.cwd()),
+      dryRun: program.opts<{ dryRun: boolean }>().dryRun,
+    }), output, initCodexLines);
+  });
+
+const rawArgsSchema = z.object({ rawArgs: z.array(z.string()) });
+program.command('wrap [command...]')
+  .description('Run an agent command (e.g. `taskoid wrap -- codex exec --json …`) with its I/O untouched and record its session from the JSONL events on stdout; exits with the command\'s exit code')
+  .option('--outbox-dir <path>', 'offline outbox directory (default: $TASKOID_OUTBOX_DIR, then $XDG_STATE_HOME/taskoid/outbox)')
+  .action(async (command: string[], options: unknown) => {
+    const output = localOutput();
+    const rawArgs = rawArgsSchema.safeParse(program).data?.rawArgs ?? [];
+    const [executable, ...args] = command;
+    if (executable === undefined || rawArgs.at(-(command.length + 1)) !== '--') {
+      emit(err(validation('Put the command after --, e.g. taskoid wrap -- codex exec --json "…"; nothing was run')), output, () => '');
+      return;
+    }
+    const globals = hookGlobalsSchema.parse(program.opts());
+    const input = hookOptionsSchema.safeParse(options);
+    const outboxDir = input.success && input.data.outboxDir !== undefined ? resolvePath(input.data.outboxDir) : defaultOutboxDir(process.env, homedir());
+    process.exitCode = await runWrap({
+      command: executable, args, outboxDir, budgetMs: HOOK_DEFAULT_BUDGET_MS,
+      origin: globals.origin ?? globals.apiUrl, workspace: globals.workspace ?? globals.tenant,
+    }, {
+      env: process.env, cwd: process.cwd(), hostname: hostname(), now: Date.now, monotonic: () => performance.now(),
+      loadConfig: readConfigQuietly, stdout: process.stdout, stderr: process.stderr,
+    });
   });
 
 const isMissing = (error: unknown) => error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR');

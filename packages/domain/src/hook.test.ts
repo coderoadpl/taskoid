@@ -110,6 +110,15 @@ describe('normalizeHook', () => {
     expect(session('codex', 'Stop', { session_id: 'cx-1', thread_id: 'th-1' }).rootSessionId).toBe('cx-1');
     expect(session('claude-code', 'Stop', { session_id: 'cc-1' }).rootSessionId).toBeUndefined();
   });
+
+  it('takes the Codex fork parent from the parent session and thread, for Codex only', () => {
+    expect(session('codex', 'SessionStart', { session_id: 'cx-2', thread_id: 'th-2', parent_session_id: 'cx-1', forked_from_thread_id: 'th-1' }))
+      .toMatchObject({ rootSessionId: 'cx-1', forkedFromThreadId: 'th-1' });
+    expect(session('codex', 'SessionStart', { session_id: 'cx-2', root_session_id: 'cx-0', parent_session_id: 'cx-1', parent_thread_id: 'th-1' }))
+      .toMatchObject({ rootSessionId: 'cx-0', forkedFromThreadId: 'th-1' });
+    const claude = session('claude-code', 'SessionStart', { session_id: 'cc-1', thread_id: 'th-1', parent_session_id: 'cc-0', forked_from_thread_id: 'th-0' });
+    expect(claude).toMatchObject({ nativeThreadId: undefined, rootSessionId: undefined, forkedFromThreadId: undefined });
+  });
 });
 
 describe('task references', () => {
@@ -339,6 +348,17 @@ describe('planHook', () => {
     const later = plan({ session: session('codex', 'Interrupt', { session_id: 's' }), state: fork.state, nowMs: NOW + 2 });
     expect(later.entry?.threadId).toBe('th-2');
     expect(Object.keys(fork.state.logs).sort()).toEqual([hookLogKey('th-1', null), hookLogKey('th-2', null)]);
+  });
+
+  it('sends the resume argv of the harness, resuming a Codex fork by its own thread', () => {
+    expect(plan({ session: session('claude-code', 'SessionStart', { session_id: 'cc-1' }) }).entry?.upsert)
+      .toMatchObject({ resume: { executable: 'claude', args: ['--resume', 'cc-1'] } });
+    const fork = plan({ session: session('codex', 'SessionStart', { session_id: 'cx-1', thread_id: 'th-2', forked_from_thread_id: 'th-1' }) });
+    expect(fork.entry?.upsert).toMatchObject({ resume: { executable: 'codex', args: ['resume', 'th-2'] }, forkedFromThreadId: 'th-1', rootSessionId: 'cx-1' });
+    expect(plan({ session: session('codex', 'Stop', { session_id: 'cx-1' }) }).entry?.upsert)
+      .toMatchObject({ resume: { executable: 'codex', args: ['resume', 'cx-1'] } });
+    expect(plan({ session: session('claude-code', 'SessionStart', { session_id: '-rf' }) }).entry?.upsert).not.toHaveProperty('resume');
+    expect(plan({ session: session('antigravity', 'SessionStart', { conversationId: 'ag-1' }) }).entry?.upsert).not.toHaveProperty('resume');
   });
 
   it('keeps the agent id on every event of a subagent', () => {

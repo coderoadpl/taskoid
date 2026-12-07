@@ -1,0 +1,205 @@
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { hostname, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { serve, type ServerType } from '@hono/node-server';
+import { and, eq, inArray } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import * as schema from '#adapters/db/schema.js';
+import { actors, tenantAdmins, tenants, workLogEvents, workLogs } from '#adapters/db/schema.js';
+import { buildCliBundle } from '../../scripts/cli-binary.js';
+import { buildApp } from './app.js';
+import { createDeps } from './composition.js';
+import { parseEnv } from './env.js';
+
+const database = `taskoid_agents_itest_${process.pid}`;
+const base = process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
+const url = new URL(base);
+url.pathname = `/${database}`;
+const admin = new pg.Client({ connectionString: base });
+const pool = new pg.Pool({ connectionString: url.toString() });
+const db = drizzle(pool, { schema });
+const tenantId = 'agents-fixture';
+const userId = 'agents-owner';
+const token = 'agents-itest-token';
+const host = hostname().replace(/[^\x21-\x7e]/gu, '').slice(0, 255);
+const MOCK_CODEX = `
+const out = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
+out({ type: 'thread.started', thread_id: process.argv[2] });
+out({ type: 'turn.started' });
+out({ type: 'item.completed', item: { type: 'agent_message', text: 'done' } });
+out({ type: 'turn.completed', usage: { input_tokens: 1 } });
+`;
+
+let server: ServerType | undefined;
+let origin = '';
+let root = '';
+let repo = '';
+let bundle = '';
+let databaseCreated = false;
+let closing = false;
+let outboxCounter = 0;
+pool.on('error', (error: unknown) => {
+  if (!closing || !(typeof error === 'object' && error !== null && 'code' in error && error.code === '57P01')) throw error;
+});
+
+interface Ran { code: number | null; stdout: string; stderr: string }
+
+const runCli = (args: readonly string[], options: { stdin?: string; env?: Record<string, string> } = {}): Promise<Ran> => new Promise((resolve, reject) => {
+  const child = spawn(process.execPath, [bundle, ...args], {
+    cwd: repo, stdio: ['pipe', 'pipe', 'pipe'],
+    env: { PATH: process.env['PATH'] ?? '', HOME: join(root, 'home'), TASKOID_TENANT: tenantId, ...options.env },
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk; });
+  child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; });
+  child.once('error', reject);
+  child.once('close', (code) => { resolve({ code, stdout, stderr }); });
+  child.stdin.end(options.stdin ?? '');
+});
+
+const newOutbox = () => {
+  outboxCounter += 1;
+  return join(root, `outbox-${String(outboxCounter)}`);
+};
+
+const hook = async (outboxDir: string, harness: 'claude-code' | 'codex', event: string, payload: Record<string, unknown>, env: Record<string, string> = {}) => {
+  const ran = await runCli(['hook', harness, event, '--outbox-dir', outboxDir], { stdin: JSON.stringify({ cwd: repo, hook_event_name: event, ...payload }), env });
+  expect(ran.code, ran.stderr).toBe(0);
+  return ran;
+};
+
+const logsFor = (agentKind: 'claude-code' | 'codex', sessions: readonly string[]) =>
+  db.select().from(workLogs).where(and(eq(workLogs.tenantId, tenantId), eq(workLogs.agentKind, agentKind), inArray(workLogs.nativeSessionId, [...sessions])));
+
+const eventCount = async (workLogIds: readonly string[]) =>
+  (await db.select({ id: workLogEvents.id }).from(workLogEvents).where(inArray(workLogEvents.workLogId, [...workLogIds]))).length;
+
+beforeAll(async () => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'taskoid-agents-')));
+  repo = join(root, 'repo');
+  mkdirSync(repo);
+  mkdirSync(join(root, 'home'));
+  execFileSync('git', ['-c', 'init.defaultBranch=main', 'init', '-q'], { cwd: repo });
+  writeFileSync(join(root, 'mock-codex.mjs'), MOCK_CODEX);
+  bundle = await buildCliBundle(join(root, 'taskoid.cjs'));
+  await admin.connect();
+  await admin.query(`CREATE DATABASE ${database}`);
+  databaseCreated = true;
+  await migrate(db, { migrationsFolder: 'server/drizzle' });
+  const appOrigin = 'http://localhost:46317';
+  const env = parseEnv({ DATABASE_URL: url.toString(), DB_DRIVER: 'node-postgres', APP_BASE_URL: appOrigin });
+  if (!env.success) throw new Error(env.error.message);
+  const deps = createDeps({ ...env.data, APP_BASE_URL: appOrigin }, { db, email: { sendMail: async () => {} } });
+  const app = buildApp({ ...deps, authPort: { getAuthenticatedUser: async (requestHeaders) => (
+    requestHeaders.get('authorization') === `Bearer ${token}` ? { userId, email: `${userId}@example.test`, name: userId, emailVerified: true } : null
+  ) } });
+  await db.insert(tenants).values({ id: tenantId, slug: tenantId, name: 'Agents', createdAt: new Date().toISOString() });
+  await db.insert(tenantAdmins).values({ id: 'grant-agents-owner', role: 'owner', userId, tenantId });
+  await db.insert(actors).values({ id: '019b0000-0000-7000-8000-000000000001', tenantId, kind: 'human', displayName: 'Owner', userId });
+  const started = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' });
+  server = started;
+  await new Promise<void>((resolve) => { started.once('listening', () => { resolve(); }); });
+  const address = started.address();
+  if (address === null || typeof address === 'string') throw new Error('the test server has no port');
+  origin = `http://127.0.0.1:${String((address satisfies AddressInfo).port)}`;
+  mkdirSync(join(root, 'home/.config/taskoid'), { recursive: true });
+  writeFileSync(join(root, 'home/.config/taskoid/config.json'), JSON.stringify({ version: 2, currentOrigin: origin, profiles: { [origin]: { token, tenant: tenantId } } }), { mode: 0o600 });
+}, 120_000);
+
+afterAll(async () => {
+  try {
+    closing = true;
+    await new Promise<void>((resolve) => { if (server === undefined) resolve(); else server.close(() => { resolve(); }); });
+    await pool.end();
+    if (databaseCreated) await admin.query(`DROP DATABASE ${database} WITH (FORCE)`);
+  } finally {
+    await admin.end();
+    if (root !== '') rmSync(root, { recursive: true, force: true });
+  }
+});
+
+describe('Claude Code plugin hooks against a live server', () => {
+  it('records one WorkLog per session with a child per subagent, and a replayed payload adds no event', async () => {
+    const outboxDir = newOutbox();
+    const session = 'cc-session-1';
+    const t3 = { T3CODE_THREAD_ID: 't3-thread-1', T3CODE_ENVIRONMENT_ID: 'env-1' };
+    const script: [string, Record<string, unknown>][] = [
+      ['SessionStart', { session_id: session, source: 'startup' }],
+      ['PostToolUse', { session_id: session, tool_name: 'mcp__taskoid__task_get', tool_use_id: 'tool-1' }],
+      ['SubagentStart', { session_id: session, agent_id: 'agent-1', agent_type: 'Explore' }],
+      ['SubagentStop', { session_id: session, agent_id: 'agent-1', agent_type: 'Explore' }],
+      ['Stop', { session_id: session, stop_hook_active: false }],
+    ];
+    const outputs: string[] = [];
+    for (const [event, payload] of script) outputs.push((await hook(outboxDir, 'claude-code', event, payload, t3)).stdout);
+    expect(outputs[4]).toBe('');
+    const replayed = await eventCount((await logsFor('claude-code', [session])).map((log) => log.id));
+    const replayOutputs: string[] = [];
+    for (const [event, payload] of script.filter(([event]) => event === 'PostToolUse' || event === 'Stop')) replayOutputs.push((await hook(outboxDir, 'claude-code', event, payload, t3)).stdout);
+    expect(replayOutputs.at(-1)).toBe('');
+    expect(await eventCount((await logsFor('claude-code', [session])).map((log) => log.id))).toBe(replayed);
+    await hook(outboxDir, 'claude-code', 'SessionEnd', { session_id: session, reason: 'exit' }, t3);
+
+    const logs = await logsFor('claude-code', [session]);
+    expect(logs).toHaveLength(2);
+    const parent = logs.find((log) => log.agentId === null);
+    const child = logs.find((log) => log.agentId === 'agent-1');
+    expect(parent).toMatchObject({
+      nativeSessionId: session, t3ThreadId: 't3-thread-1', t3EnvironmentId: 'env-1', host, state: 'ended',
+      resume: { executable: 'claude', args: ['--resume', session] }, cwd: repo,
+    });
+    expect(parent?.endedAt).not.toBeNull();
+    expect(child).toMatchObject({ nativeSessionId: session, parentWorkLogId: parent?.id, agentType: 'Explore' });
+    expect(await eventCount(logs.map((log) => log.id))).toBe(replayed + 1);
+  }, 60_000);
+});
+
+describe('Codex hooks against a live server', () => {
+  it('marks an interrupted session and a failed model request', async () => {
+    const outboxDir = newOutbox();
+    await hook(outboxDir, 'codex', 'SessionStart', { session_id: 'cx-int', thread_id: 'cx-int', source: 'startup' });
+    await hook(outboxDir, 'codex', 'Interrupt', { session_id: 'cx-int', thread_id: 'cx-int' });
+    await hook(outboxDir, 'codex', 'SessionStart', { session_id: 'cx-fail', thread_id: 'cx-fail', source: 'startup' });
+    await hook(outboxDir, 'codex', 'PostModelRequest', { session_id: 'cx-fail', thread_id: 'cx-fail', model: 'gpt-test', success: false, error: { type: 'rate_limit', status: 429 } });
+    const logs = await logsFor('codex', ['cx-int', 'cx-fail']);
+    expect(Object.fromEntries(logs.map((log) => [log.nativeSessionId, log.state]))).toEqual({ 'cx-int': 'interrupted', 'cx-fail': 'failed' });
+    expect(logs.find((log) => log.nativeSessionId === 'cx-int')?.resume).toEqual({ executable: 'codex', args: ['resume', 'cx-int'] });
+  }, 60_000);
+
+  it('keeps a fork as its own WorkLog sharing the root session and upserts later events of a thread', async () => {
+    const outboxDir = newOutbox();
+    await hook(outboxDir, 'codex', 'SessionStart', { session_id: 'th-root', thread_id: 'th-root', source: 'startup' });
+    const fork = { session_id: 'th-fork', thread_id: 'th-fork', parent_session_id: 'th-root', forked_from_thread_id: 'th-root' };
+    await hook(outboxDir, 'codex', 'SessionStart', { ...fork, source: 'resume' });
+    const [forkLog] = (await logsFor('codex', ['th-fork']));
+    await hook(outboxDir, 'codex', 'Stop', fork);
+    await hook(outboxDir, 'codex', 'Stop', { session_id: 'th-root', thread_id: 'th-root' });
+    const logs = await logsFor('codex', ['th-root', 'th-fork']);
+    expect(logs).toHaveLength(2);
+    const byThread = Object.fromEntries(logs.map((log) => [log.nativeThreadId, log]));
+    expect(byThread['th-root']).toMatchObject({ rootSessionId: 'th-root', forkedFromThreadId: null, resume: { executable: 'codex', args: ['resume', 'th-root'] } });
+    expect(byThread['th-fork']).toMatchObject({
+      id: forkLog?.id, rootSessionId: 'th-root', forkedFromThreadId: 'th-root', resume: { executable: 'codex', args: ['resume', 'th-fork'] },
+    });
+    expect(byThread['th-fork']?.version).toBeGreaterThan(forkLog?.version ?? Number.POSITIVE_INFINITY);
+  }, 60_000);
+});
+
+describe('taskoid wrap against a live server', () => {
+  it('mirrors codex exec and records the whole run as one WorkLog', async () => {
+    const thread = '019a0000-0000-7000-8000-0000000000aa';
+    const ran = await runCli(['wrap', '--outbox-dir', newOutbox(), '--', process.execPath, join(root, 'mock-codex.mjs'), thread]);
+    expect(ran.code, ran.stderr).toBe(0);
+    expect(ran.stdout.split('\n')[0]).toBe(JSON.stringify({ type: 'thread.started', thread_id: thread }));
+    const logs = await logsFor('codex', [thread]);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({ nativeThreadId: thread, state: 'ended', host, cwd: repo, resume: { executable: 'codex', args: ['resume', thread] } });
+    expect(logs[0]?.endedAt).not.toBeNull();
+  }, 60_000);
+});
