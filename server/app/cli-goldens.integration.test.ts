@@ -19,6 +19,7 @@ interface Step {
   home: Home;
   argv: string[];
   capture?: Record<string, string>;
+  env?: Record<string, string>;
   before?: (vars: Map<string, string>, db: pg.Client) => Promise<void>;
 }
 
@@ -100,6 +101,8 @@ const writeLocalFixtures = async (vars: Map<string, string>): Promise<void> => {
   });
   vars.set('local', root);
 };
+
+const T3_THREAD = 'https://app.t3.codes/threads/golden-env/golden-thread';
 
 const SCENARIO: Step[] = [
   { name: 'version', home: 'anon', argv: ['--json', 'version'] },
@@ -224,6 +227,26 @@ const SCENARIO: Step[] = [
   { name: 'worklog-get--alias-show', home: 'owner', argv: ['--json', 'worklog', 'show', '{{worklog}}'] },
   { name: 'worklog-list--task', home: 'owner', argv: ['--json', 'worklog', 'list', '--task', 'WEB-1'] },
   { name: 'worklog-route--unroute', home: 'owner', argv: ['--json', 'worklog', 'route', '{{worklog}}', 'none'] },
+  { name: 'worklog-upsert--t3-env', home: 'owner', argv: ['--json', 'worklog', 'upsert', 't3-code', 'golden-t3', '--host', 'golden-host'], env: { T3CODE_THREAD_ID: 'golden-thread', T3CODE_ENVIRONMENT_ID: 'golden-env' }, capture: { t3Log: 'data.workLog.id' } },
+  { name: 'worklog-upsert--t3-legacy', home: 'owner', argv: ['--json', 'worklog', 'upsert', 't3-code', 'golden-t3-legacy', '--host', 'golden-studio'], env: { T3CODE_THREAD_ID: 'legacy-thread' }, capture: { legacyLog: 'data.workLog.id' } },
+  { name: 'worklog-upsert--t3-internal-uri', home: 'owner', argv: ['--json', 'worklog', 'upsert', 't3-code', 'golden-t3-bad', '--host', 'golden-host'], env: { T3CODE_THREAD_ID: 't3-thread://golden-env/golden-thread' } },
+  { name: 't3-map-host--dry-run', home: 'owner', argv: ['--json', '--dry-run', 't3', 'map-host', 'golden-studio', 'studio-env'] },
+  { name: 't3-map-host', home: 'owner', argv: ['--json', 't3', 'map-host', 'golden-studio', 'https://app.t3.codes/threads/studio-env/any-thread'] },
+  { name: 't3-map-host--validation', home: 'owner', argv: ['--json', 't3', 'map-host', 'golden-studio', 'studio env'] },
+  { name: 't3-host-mappings', home: 'owner', argv: ['--json', 't3', 'host-mappings'] },
+  { name: 'worklog-get--t3-mapped', home: 'owner', argv: ['--json', 'worklog', 'get', '{{legacyLog}}'] },
+  { name: 'worklog-open--print-t3', home: 'owner', argv: ['--json', 'worklog', 'open', '{{t3Log}}', '--print', '--platform', 'linux', '--local-host', 'golden-host'] },
+  { name: 't3-unmap-host--dry-run', home: 'owner', argv: ['--json', '--dry-run', 't3', 'unmap-host', 'golden-studio'] },
+  { name: 't3-unmap-host', home: 'owner', argv: ['--json', 't3', 'unmap-host', 'golden-studio'] },
+  { name: 't3-unmap-host--not-found', home: 'owner', argv: ['--json', 't3', 'unmap-host', 'golden-studio'] },
+  { name: 'worklog-get--t3-unmapped', home: 'owner', argv: ['--json', 'worklog', 'get', '{{legacyLog}}'] },
+  { name: 'worklog-upsert--claude', home: 'owner', argv: ['--json', 'worklog', 'upsert', 'claude-code', 'golden-claude', '--host', 'golden-host', '--cwd', '/work/golden'], capture: { claudeLog: 'data.workLog.id' } },
+  { name: 'worklog-open--print-terminal', home: 'owner', argv: ['--json', 'worklog', 'open', '{{claudeLog}}', '--print', '--platform', 'linux', '--local-host', 'golden-host'] },
+  { name: 'worklog-open--print-remote', home: 'owner', argv: ['--json', 'worklog', 'open', '{{claudeLog}}', '--print', '--platform', 'linux', '--local-host', 'golden-other'] },
+  { name: 'worklog-upsert--antigravity', home: 'owner', argv: ['--json', 'worklog', 'upsert', 'antigravity', '-', '--host', 'golden-host', '--hook-payload', '{"conversationId":"golden-conversation","workspaceRoot":"/work/golden"}'] },
+  { name: 'worklog-link-thread--dry-run', home: 'owner', argv: ['--json', '--dry-run', 'worklog', 'link-thread', '{{claudeLog}}', T3_THREAD] },
+  { name: 'worklog-link-thread--internal-uri', home: 'owner', argv: ['--json', 'worklog', 'link-thread', '{{claudeLog}}', 't3-thread://golden-env/golden-thread'] },
+  { name: 'worklog-link-thread', home: 'owner', argv: ['--json', 'worklog', 'link-thread', '{{claudeLog}}', T3_THREAD] },
   { name: 'overview', home: 'owner', argv: ['--json', 'overview'] },
   { name: 'portfolio', home: 'owner', argv: ['--json', 'portfolio', '--from', '2020-01-01', '--to', '2020-01-31', '--include-closed'] },
   { name: 'portfolio--validation', home: 'owner', argv: ['--json', 'portfolio', '--from', '2026-12-05', '--to', '2026-12-01'] },
@@ -347,6 +370,7 @@ describe('CLI golden corpus (NFR-17)', () => {
         const result = await run(process.execPath, [bundle, ...argv], {
           HOME: home, TASKOID_ORIGIN: server.baseUrl, TASKOID_WORKSPACE: 'acme',
           TASKOID_API_URL: undefined, TASKOID_TENANT: undefined, TASKOID_ACTOR: undefined, TASKOID_SESSION: undefined,
+          T3CODE_THREAD_ID: undefined, T3CODE_ENVIRONMENT_ID: undefined, ANTIGRAVITY_CONVERSATION_ID: undefined, ...step.env,
         }, home);
         let parsed: unknown;
         try {

@@ -73,8 +73,9 @@ export const buildOpenApiDocument = (
     }
     const singleResource = ['taskGet', 'tasksCreate', 'taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore'].includes(name)
       || /^(label|project|status|section|epic|comment)(Get|Create|Update|Delete|Archive|Unarchive|Restore|Start|Complete|Cancel|Reopen)$/.test(name)
-      || /^workLog(Get|Upsert|Update|LinkTask|Event|Route)$/.test(name);
-    if (singleResource && contract.errors.includes('precondition_failed')) parameters.push({ name: 'If-Match', in: 'header', required: false, schema: z.toJSONSchema(ifMatchSchema) });
+      || /^workLog(Get|Upsert|Update|LinkTask|LinkThread|Event|Route)$/.test(name)
+      || name === 't3HostMappingPut';
+    if ((singleResource || name === 't3HostMappingDelete') && contract.errors.includes('precondition_failed')) parameters.push({ name: 'If-Match', in: 'header', required: false, schema: z.toJSONSchema(ifMatchSchema) });
     const stream = contract.response === 'event-stream';
     if (stream) parameters.push({ name: 'Last-Event-ID', in: 'header', required: false, schema: { type: 'string', pattern: '^(0|[1-9][0-9]{0,18})$' } });
     schemas[stream ? `${name}Event` : `${name}Response`] = responseSchema(contract.response === 'envelope'

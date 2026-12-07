@@ -30,6 +30,8 @@ export * from './quick-add.js';
 export * from './quick-add-resolve.js';
 export * from './shortcuts.js';
 export * from './work-log.js';
+export * from './work-log-open.js';
+export * from './session-capture.js';
 export * from './sensitive-content.js';
 export * from './repo-config.js';
 export * from './todoist-json-migration.js';

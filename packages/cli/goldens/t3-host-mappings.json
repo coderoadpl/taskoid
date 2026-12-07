@@ -1,0 +1,21 @@
+{
+  "argv": [
+    "--json",
+    "t3",
+    "host-mappings"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "items": [
+        {
+          "host": "<host>",
+          "environmentId": "studio-env",
+          "version": 1,
+          "updatedAt": "<timestamp>"
+        }
+      ]
+    }
+  }
+}

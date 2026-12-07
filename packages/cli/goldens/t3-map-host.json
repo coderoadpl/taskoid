@@ -1,0 +1,21 @@
+{
+  "argv": [
+    "--json",
+    "t3",
+    "map-host",
+    "golden-studio",
+    "https://app.t3.codes/threads/studio-env/any-thread"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "mapping": {
+        "host": "<host>",
+        "environmentId": "studio-env",
+        "version": 1,
+        "updatedAt": "<timestamp>"
+      }
+    }
+  }
+}

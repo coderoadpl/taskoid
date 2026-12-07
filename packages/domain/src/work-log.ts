@@ -57,8 +57,17 @@ export const stripUrlUserinfo = (value: string): string => {
   return value.startsWith('git@') && scp.password === undefined ? value : `${scp.host}:${scp.path}`;
 };
 
+export const T3_INTERNAL_URI_MESSAGE = 'Internal t3-thread:// URIs are never stored; use the https://app.t3.codes/threads/<environmentId>/<threadId> link';
+export const isT3InternalUri = (value: string) => /^\s*t3-thread:/iu.test(value);
 export const workLogThreadUrlSchema = workLogTextSchema(2048)
-  .refine((value) => ['http:', 'https:'].includes(parsedUrl(value, THREAD_URL)?.protocol ?? ''), 'Thread URL must be an http or https URL');
+  .refine((value) => !isT3InternalUri(value), T3_INTERNAL_URI_MESSAGE)
+  .refine((value) => isT3InternalUri(value) || ['http:', 'https:'].includes(parsedUrl(value, THREAD_URL)?.protocol ?? ''), 'Thread URL must be an http or https URL');
+export const workLogT3IdSchema = workLogIdentityTextSchema
+  .refine((value) => !isT3InternalUri(value), T3_INTERNAL_URI_MESSAGE)
+  .refine((value) => !value.includes('/'), 'A T3 id cannot contain "/"')
+  .refine((value) => value !== '.' && value !== '..', 'A T3 id cannot be "." or ".."');
+export const isT3IdSegment = (value: string) => workLogT3IdSchema.safeParse(value).success;
+export const isHttpsUrl = (value: string) => parsedUrl(value, THREAD_URL)?.protocol === 'https:';
 export const workLogRepositoryUrlSchema = workLogTextSchema(2048)
   .refine((value) => parsedUrl(value, REPOSITORY_URL) !== null || scpAddress(value) !== null, 'Repository URL must be an http, https, ssh or git URL or an scp-like git address');
 

@@ -1,0 +1,32 @@
+{
+  "argv": [
+    "--json",
+    "worklog",
+    "open",
+    "{{t3Log}}",
+    "--print",
+    "--platform",
+    "linux",
+    "--local-host",
+    "golden-host"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "open": {
+        "kind": "url",
+        "url": "https://app.t3.codes/threads/golden-env/golden-thread"
+      },
+      "step": {
+        "kind": "run",
+        "argv": [
+          "xdg-open",
+          "https://app.t3.codes/threads/golden-env/golden-thread"
+        ],
+        "cwd": null
+      },
+      "ran": false
+    }
+  }
+}
