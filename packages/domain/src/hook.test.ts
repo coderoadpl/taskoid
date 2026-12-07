@@ -362,6 +362,59 @@ describe('planHook', () => {
     expect(plan({ session: start, state: { ...emptyHookSessionState(), sentKeys: [startLegacy] } }).entry).toBeNull();
   });
 
+  describe('across the epoch a pre-upgrade end advanced', () => {
+    const legacyKey = (event: HookEvent, sourceId: string, agentId: string | null = null) =>
+      ['https://taskoid.example|acme', INSTALLATION, 'claude-code', 's', '', agentId ?? '', event, sourceId].map(encodeURIComponent).join('|');
+    const migrated = (sentKeys: readonly string[], agentId: string | null = null): HookSessionState =>
+      ({ ...emptyHookSessionState(), sentKeys: [...sentKeys], logs: { [hookLogKey(null, agentId)]: { epoch: 1 } } });
+    const end = session('claude-code', 'SessionEnd', { session_id: 's', reason: 'exit' });
+    const resume = session('claude-code', 'SessionStart', { session_id: 's', source: 'resume' });
+    const subStop = session('claude-code', 'SubagentStop', { session_id: 's', agent_id: 'agent-7' });
+    const startup = [legacyKey('SessionStart', 'digest'), legacyKey('SessionEnd', 'digest')];
+
+    it('dedupes a replayed SessionEnd that was sent or is still queued', () => {
+      expect(plan({ session: end, state: migrated(startup) }).entry).toBeNull();
+      const queued = plan({ session: end, state: migrated([]), pendingKeys: () => startup });
+      expect(queued.aliases).toEqual([legacyKey('SessionEnd', 'digest@1'), legacyKey('SessionEnd', 'digest')]);
+    });
+
+    it('dedupes a replayed SubagentStop that was sent or is still queued', () => {
+      const subagent = [legacyKey('SubagentStart', 'agent-7', 'agent-7'), legacyKey('SubagentStop', 'agent-7', 'agent-7')];
+      expect(plan({ session: subStop, state: migrated(subagent, 'agent-7') }).entry).toBeNull();
+      const queued = plan({ session: subStop, state: migrated([], 'agent-7'), pendingKeys: () => subagent });
+      expect(queued.aliases).toEqual([legacyKey('SubagentStop', 'agent-7@1', 'agent-7'), legacyKey('SubagentStop', 'agent-7', 'agent-7')]);
+    });
+
+    it('ends a session resumed before the upgrade, whether the resume was sent or is still queued', () => {
+      const resumed = [...startup, legacyKey('SessionStart', 'digest@1')];
+      const toolKey = hookDedupeKey({
+        destination: 'https://taskoid.example|acme', installationId: INSTALLATION, harness: 'claude-code', nativeSessionId: 's', threadId: null, agentId: null,
+        event: 'PostToolUse', sourceKind: 'tool', sourceId: 'tu-1', epoch: 1,
+      });
+      for (const input of [{ state: migrated(resumed) }, { state: migrated([]), pendingKeys: () => resumed }, { state: migrated([...startup, toolKey]) }]) {
+        const ended = plan({ session: end, ...input });
+        expect(ended.aliases).toEqual([legacyKey('SessionEnd', 'digest@1')]);
+        expect(ended.entry?.workLogEvent?.sourceEventId).toBe('hook:session.ended:e1:digest:digest');
+        expect(ended.state.logs[hookLogKey(null, null)]).toMatchObject({ epoch: 1, closed: true });
+      }
+    });
+
+    it('opens a new epoch for a resume identical to the pre-upgrade one once the resumed session ended', () => {
+      const ended = plan({ session: end, state: migrated([...startup, legacyKey('SessionStart', 'digest@1')]) });
+      const again = plan({ session: resume, state: rememberSentKey(ended.state, ended.entry?.key ?? ''), nowMs: NOW + 1 });
+      expect(again.aliases).toEqual([]);
+      expect(again.entry?.workLogEvent?.sourceEventId).toBe('hook:session.started:e2:digest:digest');
+      expect(again.state.logs[hookLogKey(null, null)]).toMatchObject({ epoch: 2, closed: false });
+    });
+
+    it('marks every SessionStart open, so a later end never reaches back to the pre-upgrade epoch', () => {
+      const started = plan({ session: resume, state: migrated(startup) });
+      expect(started.state.logs[hookLogKey(null, null)]).toMatchObject({ epoch: 1, closed: false });
+      expect(plan({ session: end, state: started.state, nowMs: NOW + 1 }).aliases).toEqual([legacyKey('SessionEnd', 'digest@1')]);
+      expect(plan({ session: session('claude-code', 'SessionStart', { session_id: 's' }) }).state.logs[hookLogKey(null, null)]).toMatchObject({ closed: false });
+    });
+  });
+
   it('dedupes a replayed SessionStart after it was sent', () => {
     const start = session('claude-code', 'SessionStart', { session_id: 's' });
     const first = plan({ session: start });

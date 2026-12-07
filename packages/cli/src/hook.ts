@@ -402,6 +402,8 @@ export const runHook = async (request: HookRequest, deps: HookDeps): Promise<Hoo
     const plan = planHook({
       session: session.value, route, state: outbox.readState(scope), nowMs: deps.now(), host, installationId: outbox.installationId,
       origin: target.origin, workspace: target.workspace, payloadDigest: hookPayloadDigest(payload),
+      pendingKeys: () => outbox.list().filter(({ entry }) => entry.origin === target.origin && entry.workspace === target.workspace
+        && entry.harness === harness && entry.nativeSessionId === session.value.nativeSessionId).map(({ entry }) => entry.key),
     });
     const enqueued = plan.entry === null ? null : outbox.enqueue(plan.entry, plan.aliases);
     if (enqueued !== 'full') outbox.writeState(scope, plan.state);

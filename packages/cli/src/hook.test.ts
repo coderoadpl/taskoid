@@ -6,12 +6,14 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
 import { toProblem, workLogEventToWire, workLogToWire } from '@taskoid/contract';
-import { decodePublicId, emptyHookSessionState, encodePublicId, legacyHookDedupeKey, type WorkLog } from '@taskoid/domain';
+import {
+  decodePublicId, emptyHookSessionState, encodePublicId, hookLogKey, hookPayloadDigest, legacyHookDedupeKey, type HookEvent, type WorkLog,
+} from '@taskoid/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import type { CliConfig } from './config.js';
-import { runHook, readProcessStdin, type HookDeps } from './hook.js';
+import { flushHookQueue, runHook, readProcessStdin, type HookDeps } from './hook.js';
 import { defaultOutboxDir, hookDestination, hookDigest, openHookOutbox, type HookStateScope } from './hook-outbox.js';
 
 const ORIGIN = 'http://taskoid.test';
@@ -488,6 +490,109 @@ describe('runHook across the dedupe key upgrade', () => {
     expect(readdirSync(join(harness.outboxDir, 'entries'))).toHaveLength(1);
     expect(await hook(harness, 'claude-code', 'PostToolUse', payload, downFetch, { config: longConfig })).toMatchObject({ queued: false, pending: 1 });
     expect(openHookOutbox(harness.outboxDir).list()).toHaveLength(1);
+  });
+
+  const DAY_MS = 86_400_000;
+  const entriesOf = (harness: Harness) => join(harness.outboxDir, 'entries');
+  const legacyKeyOf = (harness: Harness, sessionId: string, event: HookEvent, sourceId: string, epoch: number, agentId: string | null = null) => legacyHookDedupeKey({
+    destination: hookDestination(ORIGIN, 'acme'), installationId: openHookOutbox(harness.outboxDir).installationId, harness: 'claude-code', nativeSessionId: sessionId,
+    threadId: null, agentId, event, sourceId, epoch,
+  });
+  const digestOf = (harness: Harness, payload: Record<string, unknown>) => hookPayloadDigest({ cwd: harness.cwd, ...payload });
+  const preUpgradeState = (harness: Harness, sessionId: string, sentKeys: string[], agentId: string | null = null) => {
+    openHookOutbox(harness.outboxDir).writeState(scope(sessionId), { ...emptyHookSessionState(), sentKeys, logs: { [hookLogKey(null, agentId)]: { epoch: 1 } } });
+  };
+  const queueAs = async (harness: Harness, event: HookEvent, payload: Record<string, unknown>, legacy: string) => {
+    openHookOutbox(harness.outboxDir);
+    const before = new Set(readdirSync(entriesOf(harness)));
+    await hook(harness, 'claude-code', event, payload, downFetch);
+    const name = readdirSync(entriesOf(harness)).find((candidate) => !before.has(candidate)) ?? '';
+    const queued = z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(join(entriesOf(harness), name), 'utf8')));
+    rmSync(join(entriesOf(harness), name));
+    writeFileSync(join(entriesOf(harness), `${hookDigest(legacy)}.json`), JSON.stringify({ ...queued, key: legacy }), { mode: 0o600 });
+  };
+  const eventsNamed = (server: ReturnType<typeof fakeServer>, name: string) =>
+    server.requests.filter((request) => request.path.endsWith('/events') && request.body['eventName'] === name);
+  const flushUp = async (harness: Harness, server: ReturnType<typeof fakeServer>) => {
+    harness.clock.now += DAY_MS;
+    await flushHookQueue({ outboxDir: harness.outboxDir, budgetMs: 1200 }, deps(harness, {}, server.fetchImpl));
+  };
+  const endings = (sessionId: string) => [
+    { start: 'SessionStart', startPayload: { session_id: sessionId, source: 'startup' }, stop: 'SessionEnd', stopPayload: { session_id: sessionId, reason: 'exit' }, agentId: null, name: 'session.ended' },
+    { start: 'SubagentStart', startPayload: { session_id: sessionId, agent_id: 'agent-7' }, stop: 'SubagentStop', stopPayload: { session_id: sessionId, agent_id: 'agent-7' }, agentId: 'agent-7', name: 'subagent.stopped' },
+  ] as const;
+  const sourceOf = (harness: Harness, event: HookEvent, payload: Record<string, unknown>) =>
+    (event === 'SubagentStart' || event === 'SubagentStop' ? 'agent-7' : digestOf(harness, payload));
+
+  it('dedupes a SessionEnd or SubagentStop replayed after the upgrade when the pre-upgrade one was sent', async () => {
+    for (const ending of endings('pe-1')) {
+      const harness = setup();
+      preUpgradeState(harness, 'pe-1', [
+        legacyKeyOf(harness, 'pe-1', ending.start, sourceOf(harness, ending.start, ending.startPayload), 0, ending.agentId),
+        legacyKeyOf(harness, 'pe-1', ending.stop, sourceOf(harness, ending.stop, ending.stopPayload), 0, ending.agentId),
+      ], ending.agentId);
+      const server = fakeServer();
+      expect(await hook(harness, 'claude-code', ending.stop, ending.stopPayload, server.fetchImpl), ending.stop).toMatchObject({ queued: false, pending: 0 });
+      expect(eventsNamed(server, ending.name), ending.stop).toEqual([]);
+    }
+  });
+
+  it('dedupes a SessionEnd or SubagentStop replayed after the upgrade while the pre-upgrade one is still queued', async () => {
+    for (const ending of endings('pe-2')) {
+      const harness = setup();
+      await queueAs(harness, ending.start, ending.startPayload, legacyKeyOf(harness, 'pe-2', ending.start, sourceOf(harness, ending.start, ending.startPayload), 0, ending.agentId));
+      await queueAs(harness, ending.stop, ending.stopPayload, legacyKeyOf(harness, 'pe-2', ending.stop, sourceOf(harness, ending.stop, ending.stopPayload), 0, ending.agentId));
+      preUpgradeState(harness, 'pe-2', [], ending.agentId);
+      expect(await hook(harness, 'claude-code', ending.stop, ending.stopPayload, downFetch), ending.stop).toMatchObject({ queued: false, pending: 2 });
+      const server = fakeServer();
+      await flushUp(harness, server);
+      expect(eventsNamed(server, ending.name), ending.stop).toHaveLength(1);
+    }
+  });
+
+  it('ends a session resumed before the upgrade and reopens it for an identical resume once the resume was sent', async () => {
+    const harness = setup();
+    const start = { session_id: 'pe-3', source: 'startup' };
+    const end = { session_id: 'pe-3', reason: 'exit' };
+    const resume = { session_id: 'pe-3', source: 'resume' };
+    preUpgradeState(harness, 'pe-3', [
+      legacyKeyOf(harness, 'pe-3', 'SessionStart', digestOf(harness, start), 0), legacyKeyOf(harness, 'pe-3', 'SessionEnd', digestOf(harness, end), 0),
+      legacyKeyOf(harness, 'pe-3', 'SessionStart', digestOf(harness, resume), 1),
+    ]);
+    const server = fakeServer();
+    expect(await hook(harness, 'claude-code', 'SessionEnd', end, server.fetchImpl)).toMatchObject({ queued: true, pending: 0 });
+    expect(eventsNamed(server, 'session.ended').map((request) => request.body['sourceEventId'])).toEqual([`hook:session.ended:e1:digest:${digestOf(harness, end)}`]);
+    expect(await hook(harness, 'claude-code', 'SessionStart', resume, server.fetchImpl)).toMatchObject({ queued: true, pending: 0 });
+    expect(eventsNamed(server, 'session.started').map((request) => request.body['sourceEventId'])).toEqual([`hook:session.started:e2:digest:${digestOf(harness, resume)}`]);
+  });
+
+  it('ends a session resumed before the upgrade while the whole pre-upgrade script is still queued', async () => {
+    const harness = setup();
+    const start = { session_id: 'pe-4', source: 'startup' };
+    const end = { session_id: 'pe-4', reason: 'exit' };
+    const resume = { session_id: 'pe-4', source: 'resume' };
+    await queueAs(harness, 'SessionStart', start, legacyKeyOf(harness, 'pe-4', 'SessionStart', digestOf(harness, start), 0));
+    await queueAs(harness, 'SessionEnd', end, legacyKeyOf(harness, 'pe-4', 'SessionEnd', digestOf(harness, end), 0));
+    await queueAs(harness, 'SessionStart', resume, legacyKeyOf(harness, 'pe-4', 'SessionStart', digestOf(harness, resume), 1));
+    preUpgradeState(harness, 'pe-4', []);
+    expect(await hook(harness, 'claude-code', 'SessionEnd', end, downFetch)).toMatchObject({ queued: true, pending: 4 });
+    const server = fakeServer();
+    await flushUp(harness, server);
+    expect(new Set(eventsNamed(server, 'session.ended').map((request) => request.body['sourceEventId'])).size).toBe(2);
+  });
+
+  it('replaces a corrupt pre-upgrade entry at the alias path instead of dropping the event', async () => {
+    const harness = setup();
+    const payload = { session_id: 'cr-1', tool_name: 'mcp__taskoid__task_get', tool_use_id: '漢'.repeat(500) };
+    const legacy = legacyKeyOf(harness, 'cr-1', 'PostToolUse', payload.tool_use_id, 0);
+    expect(legacy.length).toBeGreaterThan(4096);
+    await queueAs(harness, 'PostToolUse', payload, legacy);
+    openHookOutbox(harness.outboxDir).writeState(scope('cr-1'), emptyHookSessionState());
+    expect(await hook(harness, 'claude-code', 'PostToolUse', payload, downFetch)).toMatchObject({ queued: true, pending: 1 });
+    const listed = openHookOutbox(harness.outboxDir).list();
+    expect(listed).toHaveLength(1);
+    expect(listed[0]?.entry.key).toMatch(/^h:[0-9a-f]{64}$/u);
+    expect(readdirSync(entriesOf(harness))).toEqual([`${hookDigest(listed[0]?.entry.key ?? '')}.json`]);
   });
 });
 

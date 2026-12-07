@@ -39,7 +39,8 @@ const snapshot = (dir: string): Record<string, string> => {
   const walk = (current: string) => {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
       const path = join(current, entry.name);
-      if (entry.isDirectory()) walk(path);
+      if (lstatSync(path).isSymbolicLink()) files[path] = `link:${readlinkSync(path)}`;
+      else if (entry.isDirectory()) walk(path);
       else files[path] = read(path);
     }
   };
@@ -368,6 +369,17 @@ describe('initCodex', () => {
     expect(snapshot(shared.projectDir)).toEqual(before);
     expect(readdirSync(shared.projectDir).sort()).toEqual(['AGENTS.md', 'config.toml']);
     expect(readlinkSync(join(shared.projectDir, 'AGENTS.md'))).toBe('CONFIG.toml');
+  });
+
+  it('snapshots a dangling link by its target instead of following it', () => {
+    const dangling = dirs();
+    mkdirSync(dangling.projectDir);
+    writeFileSync(join(dangling.projectDir, 'config.toml'), '# mine\n');
+    symlinkSync('missing.toml', join(dangling.projectDir, 'AGENTS.md'));
+    expect(snapshot(dangling.projectDir)).toEqual({
+      [join(dangling.projectDir, 'AGENTS.md')]: 'link:missing.toml',
+      [join(dangling.projectDir, 'config.toml')]: '# mine\n',
+    });
   });
 
   it('shares one directory between the Codex home and the project when the four files stay distinct', () => {

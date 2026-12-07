@@ -282,6 +282,23 @@ export const legacyHookDedupeKey = (parts: HookLegacyDedupeParts): string =>
     parts.destination, parts.installationId, parts.harness, parts.nativeSessionId, parts.threadId ?? '', parts.agentId ?? '', parts.event,
     parts.epoch === 0 ? parts.sourceId : `${parts.sourceId}@${String(parts.epoch)}`,
   ].map(encodeURIComponent).join('|');
+type HookLogIdentity = Pick<HookDedupeParts, 'destination' | 'installationId' | 'harness' | 'nativeSessionId' | 'threadId' | 'agentId'>;
+const keyEpochSuffix = encodeURIComponent('@');
+const keyInEpoch = (key: string, prefix: string, epoch: number): boolean => {
+  if (!key.startsWith(prefix)) return false;
+  const rest = key.slice(prefix.length).split('|');
+  if (rest.length === 4) return rest[3] === String(epoch);
+  if (rest.length !== 2) return false;
+  const source = rest[1] ?? '';
+  const at = source.lastIndexOf(keyEpochSuffix);
+  return at >= 0 && source.slice(at + keyEpochSuffix.length) === String(epoch);
+};
+const hasEpochKey = (keys: readonly string[], identity: HookLogIdentity, epoch: number): boolean => {
+  const prefix = `${[
+    identity.destination, identity.installationId, identity.harness, identity.nativeSessionId, identity.threadId ?? '', identity.agentId ?? '',
+  ].map(encodeURIComponent).join('|')}|`;
+  return keys.some((key) => keyInEpoch(key, prefix, epoch));
+};
 
 type HookLocation = { repoRoot: string | null; worktreePath: string | null };
 export type HookUnroutedReason = 'unmapped' | 'invalid' | 'git' | 'retargeted';
@@ -367,6 +384,7 @@ export interface HookPlanInput {
   origin: string;
   workspace: string | null;
   payloadDigest: string;
+  pendingKeys?: () => readonly string[];
 }
 export interface HookPlan {
   entry: HookOutboxEntry | null;
@@ -504,15 +522,20 @@ export const planHook = (input: HookPlanInput): HookPlan => {
     ...identity, epoch,
     ...(spec === 'activity' ? { sourceKind: 'stop', sourceId: String(sequence) } : { sourceKind: spec.sourceKind, sourceId: spec.sourceId }),
   });
-  const aliases = spec === 'activity'
+  const endsMigratedEpoch = spec !== 'activity' && spec.ended === true && !reopening && log.epoch > 0 && log.closed === undefined
+    && !hasEpochKey(state.sentKeys, identity, log.epoch) && !hasEpochKey(input.pendingKeys?.() ?? [], identity, log.epoch);
+  const aliases = spec === 'activity' || reopening
     ? []
-    : [legacyHookDedupeKey({ ...identity, epoch: log.epoch, sourceId: session.event === 'SessionStart' ? input.payloadDigest : spec.sourceId })];
+    : [
+      legacyHookDedupeKey({ ...identity, epoch: log.epoch, sourceId: session.event === 'SessionStart' ? input.payloadDigest : spec.sourceId }),
+      ...(endsMigratedEpoch ? [legacyHookDedupeKey({ ...identity, epoch: log.epoch - 1, sourceId: spec.sourceId })] : []),
+    ];
   if ([key, ...aliases].some((known) => state.sentKeys.includes(known))) return { entry: null, context, state };
   state = withHookLogState({ ...state, lastSequence: sequence }, logKey, spec === 'activity'
     ? { lastStopAt: nowMs, outcome: undefined }
     : {
       epoch,
-      ...(spec.ended === true ? { closed: true } : reopening ? { closed: false } : {}),
+      ...(spec.ended === true ? { closed: true } : spec.reopened === true ? { closed: false } : {}),
       ...(spec.state === 'failed' || spec.state === 'interrupted' ? { outcome: spec.state } : clearsOutcome(spec) ? { outcome: undefined } : {}),
       ...(runId === undefined ? {} : { seenRunIds: [...(log.seenRunIds ?? []), runId].slice(-RUN_IDS_KEPT) }),
     });
