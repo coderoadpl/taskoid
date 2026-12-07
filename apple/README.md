@@ -19,8 +19,81 @@ gates.
 | `Tools/` | A SwiftPM package that pins XcodeGen 2.49.0 with a committed `Package.resolved`. |
 | `scripts/` | `bootstrap.sh`, `gate.sh` and `pick-sim.sh`. |
 
-The module bodies are placeholders. They get real code from M4-02 onward
-(API codegen, then the GRDB store, sync, features and system integrations).
+`TaskoidAPI` holds the generated HTTP client (see [API codegen](#api-codegen)).
+The other module bodies are placeholders until the GRDB store, sync, features
+and system integrations land.
+
+## API codegen
+
+`TaskoidAPI` gets its types and client from
+[swift-openapi-generator](https://github.com/apple/swift-openapi-generator),
+run as a SwiftPM build plugin on every build. Its inputs sit next to the
+target sources:
+
+| File | What it is |
+|---|---|
+| `Sources/TaskoidAPI/openapi.json` | The Swift-facing OpenAPI document. Generated, committed, never edited by hand. |
+| `Sources/TaskoidAPI/openapi-generator-config.yaml` | `generate: [types, client]`, `accessModifier: package`, `namingStrategy: idiomatic`. |
+
+`pnpm run openapi:generate` writes the document next to
+`packages/contract/openapi.json`, and `pnpm run openapi:check` (part of
+`pnpm run check`) byte-compares both. The document comes from
+`toSwiftDocument` in [scripts/openapi-swift.ts](../scripts/openapi-swift.ts),
+which applies these rules in order:
+
+1. Keep only the operations in `SWIFT_OPERATION_IDS`, then drop the schemas
+   they no longer reach. A missing operation ID fails the script.
+2. Remove nested `$schema` keys.
+3. Drop `additionalProperties: false` from response schemas, so a new server
+   field does not break an older app. Request schemas stay closed.
+4. Drop `pattern` from `date` and `date-time` strings.
+5. Widen `state` (alongside `agentKind`), `agentKind`, `category`,
+   `statusCategory`, `displayState`, `entityType`, `startSource`, `endSource`,
+   and `Problem.code` to plain strings in responses. Quick-add blocker and
+   warning codes stay closed. Add a fallback branch to the `open` tagged
+   unions so new server values decode.
+6. In responses, rewrite `anyOf: [X, {type: null}]`, which the generator skips.
+   A plain `X` becomes `type: [t, "null"]`; a composite `X` replaces the `anyOf`
+   and its property is dropped from `required`.
+   In requests, preserve explicit null with free-form schemas for:
+   - `taskUpdateRequest`: `parentId`, `epicId`, `sectionId`, `due`, `deadline`,
+     `start`, `durationMinutes`, `estimate`, `blockedReason`, `assigneeActorId`.
+   - `workLogRouteRequest`: `projectId`, which stays required.
+
+   The other nullable fields in `tasksCreateRequest` keep their Swift types,
+   so `nil` omits the key. Nine of them default to null, and the transform
+   fails if one loses that default. `epicId` has no default, but an explicit
+   null never helps: without a parent it equals omission, and with a parent
+   only omission inherits the parent's epic. Unlisted nullable request
+   schemas fail the transform with their JSON pointer.
+7. Inline the recursive JSON-value `$defs` as `{}`, which the generator maps
+   to `OpenAPIValueContainer`.
+8. Reject any remaining `type: "null"` node in paths or component schemas,
+   reporting its JSON pointer.
+
+The generated Swift is not committed; it lives under `TaskoidKit/.build`.
+For a free-form request property, Swift `nil` omits an optional key, while a
+present `OpenAPIValueContainer` holding `nil` encodes JSON `null`. Use
+`.some(nil)` to clear an optional field such as `due`, and `projectId: nil`
+for the required container when unrouting a work log.
+
+The generator is pinned to 1.12.2. From 1.13.0 it emits `package import`
+lines and silences their unused-import warning only on Swift 6.4 or newer, so
+on Swift 6.3 the `-warnings-as-errors` build fails.
+
+When Xcode first opens the project it asks you to **Trust & Enable** the
+`OpenAPIGenerator` plugin. Accept once per machine. The gates pass
+`-skipPackagePluginValidation`, so they never stop on the prompt.
+
+Measured on the MacBook Pro (2026-12-07, Swift 6.3.3) with the `gate.sh spm`
+flags:
+
+| What | Result |
+|---|---|
+| Generated sources | 41,308 lines, 2,493,460 bytes (`Types.swift` 35,920 lines, `Client.swift` 5,388 lines) |
+| Clean `swift build` (dependencies included) | 67.8 s |
+| Incremental build after touching `TaskoidStore.swift` | 9.3 s |
+| Incremental build after touching `TaskoidAPI.swift` | 4.6 s |
 
 ## Toolchain
 

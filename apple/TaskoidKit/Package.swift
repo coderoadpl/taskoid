@@ -11,8 +11,22 @@ let package = Package(
         .library(name: "TaskoidFeatures", targets: ["TaskoidFeatures"]),
         .library(name: "TaskoidSystem", targets: ["TaskoidSystem"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/apple/swift-openapi-generator", exact: "1.12.2"),
+        .package(url: "https://github.com/apple/swift-openapi-runtime", exact: "1.13.4"),
+        .package(url: "https://github.com/apple/swift-openapi-urlsession", exact: "1.4.0"),
+        .package(url: "https://github.com/apple/swift-http-types", exact: "1.8.0"),
+    ],
     targets: [
-        .target(name: "TaskoidAPI"),
+        .target(
+            name: "TaskoidAPI",
+            dependencies: [
+                .product(name: "OpenAPIRuntime", package: "swift-openapi-runtime"),
+                .product(name: "OpenAPIURLSession", package: "swift-openapi-urlsession"),
+                .product(name: "HTTPTypes", package: "swift-http-types"),
+            ],
+            plugins: [.plugin(name: "OpenAPIGenerator", package: "swift-openapi-generator")]
+        ),
         .target(name: "TaskoidStore"),
         .target(name: "TaskoidSync", dependencies: ["TaskoidAPI", "TaskoidStore"]),
         .target(name: "TaskoidFeatures", dependencies: ["TaskoidSync", "TaskoidStore"]),

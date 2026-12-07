@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { isLicenseAllowed } from './license-policy.js';
 
 export interface SwiftPinPolicy {
-  readonly location: string;
+  readonly location: string | readonly string[];
   readonly license: string;
 }
 
@@ -16,15 +16,24 @@ const SWIFT_PACKAGE_DIRS: readonly string[] = ['apple/TaskoidKit', 'apple/Tools'
 const SWIFT_PIN_LICENSES: Readonly<Record<string, SwiftPinPolicy>> = {
   aexml: { location: 'https://github.com/tadija/AEXML.git', license: 'MIT' },
   jsonutilities: { location: 'https://github.com/yonaskolb/JSONUtilities.git', license: 'MIT' },
+  openapikit: { location: 'https://github.com/mattpolzin/OpenAPIKit', license: 'MIT' },
   pathkit: { location: 'https://github.com/kylef/PathKit.git', license: 'BSD-2-Clause' },
   rainbow: { location: 'https://github.com/onevcat/Rainbow.git', license: 'MIT' },
   spectre: { location: 'https://github.com/kylef/Spectre.git', license: 'BSD-2-Clause' },
+  'swift-algorithms': { location: 'https://github.com/apple/swift-algorithms', license: 'Apache-2.0' },
+  'swift-argument-parser': { location: 'https://github.com/apple/swift-argument-parser', license: 'Apache-2.0' },
+  'swift-collections': { location: 'https://github.com/apple/swift-collections', license: 'Apache-2.0' },
+  'swift-http-types': { location: 'https://github.com/apple/swift-http-types', license: 'Apache-2.0' },
+  'swift-numerics': { location: 'https://github.com/apple/swift-numerics.git', license: 'Apache-2.0' },
+  'swift-openapi-generator': { location: 'https://github.com/apple/swift-openapi-generator', license: 'Apache-2.0' },
+  'swift-openapi-runtime': { location: 'https://github.com/apple/swift-openapi-runtime', license: 'Apache-2.0' },
+  'swift-openapi-urlsession': { location: 'https://github.com/apple/swift-openapi-urlsession', license: 'Apache-2.0' },
   swiftcli: { location: 'https://github.com/jakeheis/SwiftCLI.git', license: 'MIT' },
   version: { location: 'https://github.com/mxcl/Version', license: 'Apache-2.0' },
   'xcode-project-format': { location: 'https://github.com/apple/xcode-project-format.git', license: 'Apache-2.0' },
   xcodegen: { location: 'https://github.com/yonaskolb/XcodeGen.git', license: 'MIT' },
   xcodeproj: { location: 'https://github.com/tuist/XcodeProj.git', license: 'MIT' },
-  yams: { location: 'https://github.com/jpsim/Yams.git', license: 'MIT' },
+  yams: { location: ['https://github.com/jpsim/Yams.git', 'https://github.com/jpsim/Yams'], license: 'MIT' },
 };
 
 const APACHE_LICENSE_HEADING = /Apache License\s+Version 2\.0, January 2004/;
@@ -166,8 +175,9 @@ export const pinProblems = (
     }
     const problems: string[] = [];
     if (pin.kind !== 'remoteSourceControl') problems.push(`${where} is a ${pin.kind} pin; only remoteSourceControl is allowed.`);
-    if (pin.location !== policy.location) {
-      problems.push(`${where} resolves from ${pin.location}, but its licence entry is for ${policy.location}.`);
+    const locations: readonly string[] = typeof policy.location === 'string' ? [policy.location] : policy.location;
+    if (!locations.includes(pin.location)) {
+      problems.push(`${where} resolves from ${pin.location}, but its licence entry is for ${locations.join(' or ')}.`);
     }
     if (pin.state.version === undefined) problems.push(`${where} is pinned to a branch or revision, not a tagged version.`);
     if (!isLicenseAllowed(policy.license)) problems.push(`${where} is ${policy.license}, which is not on the allow-list.`);
