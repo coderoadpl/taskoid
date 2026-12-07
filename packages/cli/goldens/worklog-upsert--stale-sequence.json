@@ -1,0 +1,31 @@
+{
+  "argv": [
+    "--json",
+    "worklog",
+    "upsert",
+    "codex",
+    "golden-session",
+    "--host",
+    "golden-host",
+    "--title",
+    "Older",
+    "--local-sequence",
+    "1"
+  ],
+  "exitCode": 6,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#conflict",
+    "title": "conflict",
+    "status": 409,
+    "detail": "A newer update from this session is already stored",
+    "instance": "/api/v1/worklogs/by-session/codex/golden-session",
+    "ok": false,
+    "code": "conflict",
+    "requestId": "<request-id>",
+    "retryable": false,
+    "details": {
+      "reason": "stale_local_sequence",
+      "localSequence": 2
+    }
+  }
+}

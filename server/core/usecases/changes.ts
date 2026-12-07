@@ -21,6 +21,7 @@ const PROJECT_READS: Readonly<Record<string, readonly Capability[]>> = {
   project: ['project:read'],
   status: ['status:read'],
   section: ['section:read'],
+  work_log: ['worklog:read'],
 };
 
 const viewFor = (ctx: Ctx) => ({ projectIds, projectMatch, requestId, ...record }: ChangeRecord): ChangeView[] => {

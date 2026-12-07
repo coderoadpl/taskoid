@@ -88,13 +88,16 @@ describe('ADR-0005 soft-delete probe', () => {
     expect(adapterSources.reduce((count, { source }) => count + [...source.matchAll(READ)].length, 0)).toBeGreaterThan(30);
   });
 
-  it('every read of a soft-deleted aggregate states its liveness, except the comment restore and revert lookups', () => {
+  it('every read of a soft-deleted aggregate states its liveness, except the comment and work log sensitivity lookups', () => {
     const unfiltered = adapterSources.flatMap(({ file, source }) =>
       unfilteredReads(source).map((problem) => `${file} ${problem.replace(/ @ line \d+:/, ':')}`));
-    // Restore and audit revert resolve the parent and before-state from the same trashed comment row.
+    // Restore and audit revert resolve the parent and before-state from the same trashed comment row;
+    // a work log keeps its project's sensitivity after that project is trashed, so those checks fail closed.
     expect(unfiltered).toEqual([
+      'audit-repository.ts projects: FROM projects p WHERE p.tenant_id = ${tenantId} AND p.id = c.project AND p.sensitivity = \'normal\')',
       'comment-storage.ts comments: FROM comments WHERE tenant_id = ${tenantId} AND id = ${id ?? null}::uuid)',
       'comment-storage.ts comments: FROM comments WHERE tenant_id = ${tenantId} AND id = ${id ?? null}::uuid) AS comment',
+      'work-logs-repository.ts projects: .from(projects) .where(and(eq(projects.tenantId, tenantId), eq(projects.id, projectId))).limit(1)',
     ]);
   });
 

@@ -1,29 +1,67 @@
-import { and, asc, desc, eq, exists, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { auditEventSchema } from '@taskoid/domain';
-import type { AuditRepository } from '#core/index.js';
+import type { AuditRepository, WorkLogAuditAccess } from '#core/index.js';
 import type { Db } from './client.js';
-import { auditEvents, comments, tasks } from './schema.js';
+import { auditEvents, comments, projects, tasks, workLogs } from './schema.js';
 
 const readEvent = (row: typeof auditEvents.$inferSelect) => auditEventSchema.parse({ ...row, seq: row.seq.toString(), at: row.at.toISOString() });
 
 const publicIdAlphabet = '0123456789abcdefghjkmnpqrstvwxyz';
-const publicIdHexHalf = (start: number, length: number, firstBit: number) => {
+const publicIdHexHalf = (text: SQL, start: number, length: number, firstBit: number) => {
   const digits = Array.from({ length }, (_, offset) => sql`
-    (strpos(${publicIdAlphabet}, substr(${auditEvents.entityId}, ${start + offset}, 1)) - 1)::bit(5)`);
+    (strpos(${publicIdAlphabet}, substr(${text}, ${start + offset}, 1)) - 1)::bit(5)`);
   return sql`lpad(to_hex(substring(${sql.join(digits, sql` || `)} from ${firstBit} for 64)::bit(64)::bigint), 16, '0')`;
 };
-const commentEntityUuid = sql`CASE WHEN ${auditEvents.entityId} ~ ${`^cmt_[0-7][${publicIdAlphabet}]{25}$`}
-  THEN (${publicIdHexHalf(5, 14, 3)} || ${publicIdHexHalf(18, 13, 2)})::uuid END`;
+const publicUuid = (text: SQL, prefix: string) => {
+  const start = prefix.length + 2;
+  return sql`CASE WHEN ${text} ~ ${`^${prefix}_[0-7][${publicIdAlphabet}]{25}$`}
+  THEN (${publicIdHexHalf(text, start, 14, 3)} || ${publicIdHexHalf(text, start + 13, 13, 2)})::uuid END`;
+};
+const commentEntityUuid = publicUuid(sql`${auditEvents.entityId}`, 'cmt');
+const workLogEntityUuid = publicUuid(sql`${auditEvents.entityId}`, 'wl');
+
+const historyAllowed = (tenantId: string, access: WorkLogAuditAccess) => {
+  const listed = access.projectIds === null ? sql`true`
+    : sql`c.project::text IN (${sql.join(access.projectIds.map((id) => sql`${id}`), sql`, `)})`;
+  const normal = access.includeSensitive ? sql`true`
+    : sql`EXISTS (SELECT 1 FROM projects p WHERE p.tenant_id = ${tenantId} AND p.id = c.project AND p.sensitivity = 'normal')`;
+  const unrouted = access.projectIds === null ? sql`true` : sql`false`;
+  return sql`NOT EXISTS (
+    SELECT 1 FROM (
+      SELECT raw.v, ${publicUuid(sql`raw.s`, 'prj')} AS project
+      FROM (SELECT cand.v, cand.v #>> '{}' AS s FROM (
+        SELECT moved.v FROM jsonb_array_elements(${auditEvents.changes}) AS ch(value)
+          CROSS JOIN LATERAL (VALUES ('before', ch.value -> 'before'), ('after', ch.value -> 'after')) AS moved(side, v)
+          WHERE ch.value ->> 'field' = 'projectId'
+            AND NOT (${auditEvents.action} = 'work_log.create' AND moved.side = 'before' AND jsonb_typeof(moved.v) = 'null')
+        UNION ALL
+        SELECT COALESCE((SELECT hc.value -> 'after' FROM audit_events h
+          CROSS JOIN LATERAL jsonb_array_elements(h.changes) AS hc(value)
+          WHERE h.tenant_id = ${tenantId} AND h.entity_type = 'work_log' AND h.entity_id = ${auditEvents.entityId}
+            AND h.seq <= ${auditEvents.seq} AND hc.value ->> 'field' = 'projectId'
+          ORDER BY h.seq DESC LIMIT 1), 'null'::jsonb)
+      ) AS cand(v)) AS raw
+    ) AS c
+    WHERE NOT (CASE WHEN c.project IS NULL THEN jsonb_typeof(c.v) = 'null' AND ${unrouted} ELSE ${listed} AND ${normal} END)
+  )`;
+};
 
 export const createAuditRepository = (db: Db): AuditRepository => ({
-  list: async (tenantId, after, limit, projectIds) => {
+  list: async (tenantId, after, limit, projectIds, workLogAccess) => {
     const nonComment = ne(auditEvents.entityType, 'comment');
-    const visible = projectIds?.length === 0 ? nonComment : or(nonComment, exists(db.select({ id: comments.id }).from(comments)
+    const commentVisible = projectIds?.length === 0 ? nonComment : or(nonComment, exists(db.select({ id: comments.id }).from(comments)
       .innerJoin(tasks, and(eq(tasks.tenantId, comments.tenantId), eq(tasks.id, comments.taskId)))
       .where(and(eq(comments.tenantId, tenantId), eq(comments.id, commentEntityUuid), isNull(tasks.deletedAt),
         projectIds === undefined ? undefined : inArray(tasks.projectId, projectIds)))));
+    const nonWorkLog = ne(auditEvents.entityType, 'work_log');
+    const workLogVisible = workLogAccess === null || workLogAccess.projectIds?.length === 0 ? nonWorkLog
+      : or(nonWorkLog, and(historyAllowed(tenantId, workLogAccess), exists(db.select({ id: workLogs.id }).from(workLogs)
+        .leftJoin(projects, and(eq(projects.tenantId, workLogs.tenantId), eq(projects.id, workLogs.projectId)))
+        .where(and(eq(workLogs.tenantId, tenantId), eq(workLogs.id, workLogEntityUuid),
+          workLogAccess.projectIds === null ? undefined : and(isNotNull(workLogs.projectId), inArray(workLogs.projectId, [...workLogAccess.projectIds])),
+          workLogAccess.includeSensitive ? undefined : or(isNull(workLogs.projectId), eq(projects.sensitivity, 'normal')))))));
     const rows = await db.select().from(auditEvents)
-      .where(and(eq(auditEvents.tenantId, tenantId), gt(auditEvents.seq, BigInt(after)), visible))
+      .where(and(eq(auditEvents.tenantId, tenantId), gt(auditEvents.seq, BigInt(after)), commentVisible, workLogVisible))
       .orderBy(asc(auditEvents.seq)).limit(limit);
     return rows.map(readEvent);
   },

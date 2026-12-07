@@ -18,6 +18,7 @@ import { buildApp } from './app.js';
 import { baseDeps } from './testing.js';
 import { createTaskRepository } from '#adapters/db/tasks-repository.js';
 import { createAuditRepository } from '#adapters/db/audit-repository.js';
+import { createWorkLogRepository } from '#adapters/db/work-logs-repository.js';
 import { createTenantRepository, createTenantAccessReader, createTenantDomainRepository } from '#adapters/db/repositories.js';
 import * as schema from '#adapters/db/schema.js';
 
@@ -33,6 +34,7 @@ deps.workspaces = createWorkspaceRepository(db);
 deps.tasks = createTaskRepository(db);
 deps.catalog = createProjectCatalog(db);
 deps.audit = createAuditRepository(db);
+deps.workLogs = createWorkLogRepository(db);
 deps.tenants = createTenantRepository(db);
 deps.tenantAccess = createTenantAccessReader(db);
 deps.tenantDomains = createTenantDomainRepository(db);
@@ -135,7 +137,24 @@ describe('v1 shared write pipeline with real Postgres', () => {
         sectionId = z.object({ data: z.object({ id: z.string() }) }).parse(await section.json()).data.id;
         if (name === 'projectRestore') expect((await app.request(API_ROUTES.projectDelete.path.replace(':id', projectId), { method: 'DELETE', headers, body: '{}' })).status).toBe(200);
       }
+      let workLogId = '', workLogTaskId = '';
+      if (name.startsWith('workLog')) {
+        const project = await app.request(API_ROUTES.projectCreate.path, { method: 'POST', headers, body: JSON.stringify({ key: 'WLOG', name: 'Work logs' }) });
+        projectId = z.object({ data: z.object({ id: z.string() }) }).parse(await project.json()).data.id;
+        const task = envelopeSchema(taskCreateOutputSchema).parse(await (await app.request(API_ROUTES.tasksCreate.path, { method: 'POST', headers, body: JSON.stringify({ title: 'Logged task' }) })).json());
+        if (!task.ok) throw new Error('Work log task fixture failed');
+        workLogTaskId = task.data.task.id;
+        if (name !== 'workLogUpsert') {
+          const created = await app.request(API_ROUTES.workLogUpsert.path.replace(':agentKind', 'codex').replace(':id', 'base-session'), { method: 'PUT', headers, body: JSON.stringify({ host: 'test-host' }) });
+          workLogId = z.object({ data: z.object({ workLog: z.object({ id: z.string() }) }) }).parse(await created.json()).data.workLog.id;
+        }
+      }
       const fixtures: Record<string, { input: unknown; action: string; table: string; added: number; events?: number }> = {
+        workLogUpsert: { input: { host: 'test-host', title: 'Replayed' }, action: 'work_log.create', table: 'work_logs', added: 1 },
+        workLogUpdate: { input: { title: 'Updated' }, action: 'work_log.update', table: 'work_logs', added: 0 },
+        workLogLinkTask: { input: { relation: 'primary' }, action: 'work_log.link_task', table: 'worklog_tasks', added: 1 },
+        workLogEvent: { input: { eventName: 'turn.completed', sourceEventId: 'replay-1' }, action: 'work_log.event', table: 'work_log_events', added: 1 },
+        workLogRoute: { input: { projectId }, action: 'work_log.route', table: 'work_logs', added: 0 },
         taskUpdate: { input: { title: 'Updated task' }, action: 'task.update', table: 'tasks', added: 0 },
         taskComplete: { input: {}, action: 'task.completed', table: 'tasks', added: 0 },
         taskCancel: { input: {}, action: 'task.cancelled', table: 'tasks', added: 0 },
@@ -182,7 +201,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
       const fixture = fixtures[name];
       if (!fixture) throw new Error('Add a registry write fixture for ' + name);
       const key = randomUUID();
-      const send = (suffix = '') => app.request(route.path.replace(':id', eventId || commentId || taskId || epicId || (name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId)).replace(':relationId', relationId) + suffix, { method: route.method, headers: { ...headers, ...(taskId && name !== 'commentCreate' && !name.startsWith('taskRelation') ? { 'If-Match': `"${taskVersion}"` } : {}), 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(fixture.input) });
+      const send = (suffix = '') => app.request(route.path.replace(':agentKind', 'codex').replace(':taskId', workLogTaskId).replace(':id', (name === 'workLogUpsert' ? 'replay-session' : workLogId) || eventId || commentId || taskId || epicId || (name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId)).replace(':relationId', relationId) + suffix, { method: route.method, headers: { ...headers, ...(taskId && name !== 'commentCreate' && !name.startsWith('taskRelation') ? { 'If-Match': `"${taskVersion}"` } : {}), 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(fixture.input) });
       const before = await counts(fixture.table);
       const preview = await send('?dryRun=true');
       expect(preview.status).toBe(200);

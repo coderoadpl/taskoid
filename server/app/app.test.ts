@@ -2,7 +2,7 @@ import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { taskCatalogFixture } from '#core/testing/task-catalog.js';
 import { taskListItem } from '@taskoid/contract';
 import { catalogFixture } from '#core/testing/project-catalog.js';
-import { writeEpic, writeLabel, writeProject, writeSection } from '#core/index.js';
+import { upsertWorkLog, writeEpic, writeLabel, writeProject, writeSection } from '#core/index.js';
 import { writeRequest, serializeTestWrite } from '#core/testing/write.js';
 import { baseDeps } from './testing.js';
 import { readFileSync } from 'node:fs';
@@ -37,8 +37,8 @@ import {
   tenantListOutputSchema,
 } from '@taskoid/contract';
 import type { AuthenticatedUser } from '#core/index.js';
-import type { PageRequest, Task } from '@taskoid/domain';
-import { encodePublicId } from '@taskoid/domain';
+import type { PageRequest, Task, WorkLog } from '@taskoid/domain';
+import { encodePublicId, ok } from '@taskoid/domain';
 
 import { buildApp } from './app.js';
 import type { AppDeps } from './composition.js';
@@ -412,7 +412,17 @@ describe('buildApp routes', () => {
       entityType: 'task', entityId: fixture.publicId('tsk', revertedTask.id), action: 'task.update',
       changes: [{ field: 'title', before: 'Original', after: 'Changed' }, { field: 'version', before: 1, after: 2 }],
     });
+    const workLogRows: WorkLog[] = [];
+    deps.workLogs = {
+      ...deps.workLogs, find: async () => { const log = workLogRows.at(-1); return log ? { log, sensitive: false } : null; },
+      liveProject: async () => ({ sensitive: false }), liveTask: async () => ({ projectId: storedTask.projectId, sensitive: false }),
+      write: async (plan) => { workLogRows.push(...plan.rows); return ok({ response: plan.response, replayed: false }); },
+      recordReceipt: async (_tenant, _log, _write, _request, response) => ok({ response, replayed: false }),
+    };
+    if (name.startsWith('workLog') && name !== 'workLogUpsert') await upsertWorkLog(fixture.ctx, 'codex', 'session-1', { host: 'mac', projectId }, deps, writeRequest, serializeTestWrite);
     const catalogInputs: Record<string, unknown> = {
+      workLogUpsert: { host: 'mac', projectId }, workLogUpdate: { title: 'Updated' }, workLogLinkTask: { relation: 'primary' },
+      workLogEvent: { eventName: 'turn.completed', sourceEventId: 'event-1' }, workLogRoute: { projectId },
       taskUpdate: { title: 'Updated' }, taskComplete: {}, taskCancel: {}, taskReopen: {},
       commentCreate: { body: 'Markdown' }, commentUpdate: { body: 'Edited' }, commentDelete: {}, commentRestore: {},
       taskRelationCreate: { kind: 'blocks', taskId: fixture.publicId('tsk', otherTaskId) }, taskRelationDelete: {},
@@ -423,11 +433,12 @@ describe('buildApp routes', () => {
       sectionCreate: { projectId, name: 'New' }, sectionUpdate: { name: 'Updated' }, sectionDelete: {}, sectionArchive: {},
       epicCreate: { name: 'New' }, epicUpdate: { name: 'Updated' }, epicDelete: {}, epicStart: {}, epicComplete: {}, epicCancel: {}, epicReopen: {}, epicRestore: {},
     };
-    const catalogId = name === 'auditRevert' ? encodePublicId('aud', auditEventId) ?? '' : name === 'commentCreate' ? 'INB-1' : name.startsWith('comment') ? encodePublicId('cmt', commentId) ?? '' : name.startsWith('task') ? 'INB-1' : name.startsWith('label') ? labelId : name.startsWith('epic') ? epicId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
+    const catalogId = name === 'workLogUpsert' ? 'session-1' : name.startsWith('workLog') ? fixture.publicId('wl', workLogRows[0]?.id) : name === 'auditRevert' ? encodePublicId('aud', auditEventId) ?? '' : name === 'commentCreate' ? 'INB-1' : name.startsWith('comment') ? encodePublicId('cmt', commentId) ?? '' : name.startsWith('task') ? 'INB-1' : name.startsWith('label') ? labelId : name.startsWith('epic') ? epicId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
     const operation = openApiDocument.paths[route.path.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, '{$1}')]?.[route.method.toLowerCase()];
     expect(operation?.operationId).toBe(name);
     const singleResource = ['taskGet', 'tasksCreate', 'taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore'].includes(name)
-      || /^(label|project|status|section|epic|comment)(Get|Create|Update|Delete|Archive|Unarchive|Restore|Start|Complete|Cancel|Reopen)$/.test(name);
+      || /^(label|project|status|section|epic|comment)(Get|Create|Update|Delete|Archive|Unarchive|Restore|Start|Complete|Cancel|Reopen)$/.test(name)
+      || /^workLog(Get|Upsert|Update|LinkTask|Event|Route)$/.test(name);
     const check = async (response: Response, status: number, preview = false) => {
       expect(response.status).toBe(status);
       const mediaType = response.headers.get('content-type')?.split(';')[0] ?? '';
@@ -454,8 +465,8 @@ describe('buildApp routes', () => {
       expect(validate({ unexpected: true })).toBe(false);
       if (name !== 'openapi' || status >= 400) expect(response.headers.get('cache-control')).toBe('no-store');
       if (status === 200 && singleResource && !preview) {
-        const version = z.union([z.object({ version: z.number() }), z.object({ task: z.object({ version: z.number() }) }), z.object({ epic: z.object({ version: z.number() }) }), z.object({ comment: z.object({ version: z.number() }) })]).parse(object['data']);
-        expect(response.headers.get('etag')).toBe('"' + ('version' in version ? version.version : 'task' in version ? version.task.version : 'comment' in version ? version.comment.version : version.epic.version) + '"');
+        const version = z.union([z.object({ version: z.number() }), z.object({ task: z.object({ version: z.number() }) }), z.object({ epic: z.object({ version: z.number() }) }), z.object({ comment: z.object({ version: z.number() }) }), z.object({ workLog: z.object({ version: z.number() }) })]).parse(object['data']);
+        expect(response.headers.get('etag')).toBe('"' + ('version' in version ? version.version : 'task' in version ? version.task.version : 'comment' in version ? version.comment.version : 'workLog' in version ? version.workLog.version : version.epic.version) + '"');
         expect(operation?.responses['200']?.headers).toHaveProperty('ETag');
         expect(operation?.responses['200']?.headers).toHaveProperty('Cache-Control');
       }
@@ -495,7 +506,7 @@ describe('buildApp routes', () => {
       sections: `?projectId=${projectId}`,
       portfolio: '?from=2026-11-01&to=2026-11-30',
     };
-    const path = route.path.replace(':id', catalogId).replace(':relationId', fixture.publicId('rel', relationId)) + (routeQueries[name] ?? '');
+    const path = route.path.replace(':id', catalogId).replace(':relationId', fixture.publicId('rel', relationId)).replace(':agentKind', 'codex').replace(':taskId', fixture.publicId('tsk', storedTask.id)) + (routeQueries[name] ?? '');
     const state = structuredClone(fixture.state);
     const response = await request(buildApp(deps), path, init);
     const etag = response.headers.get('etag');

@@ -1,0 +1,53 @@
+{
+  "argv": [
+    "--json",
+    "worklog",
+    "route",
+    "{{worklog}}",
+    "none"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "workLog": {
+        "id": "<wl#1>",
+        "projectId": null,
+        "actorId": "<act#1>",
+        "installationId": null,
+        "agentKind": "codex",
+        "provider": null,
+        "nativeSessionId": "golden-session",
+        "nativeThreadId": null,
+        "rootSessionId": null,
+        "forkedFromThreadId": null,
+        "agentId": null,
+        "agentType": null,
+        "parentWorkLogId": null,
+        "t3EnvironmentId": null,
+        "t3ThreadId": null,
+        "threadUrl": null,
+        "host": "<host>",
+        "cwd": null,
+        "repoRoot": null,
+        "repositoryUrl": null,
+        "gitBranch": null,
+        "commitSha": null,
+        "worktreePath": null,
+        "resume": null,
+        "modelRequested": null,
+        "modelServed": null,
+        "title": "Pricing page",
+        "summary": "Pricing copy drafted",
+        "artifacts": [],
+        "state": "ended",
+        "evidenceLevel": "client-reported",
+        "startedAt": "<timestamp>",
+        "lastActivityAt": "<timestamp>",
+        "endedAt": "<timestamp>",
+        "localSequence": 3,
+        "version": 7
+      }
+    }
+  }
+}

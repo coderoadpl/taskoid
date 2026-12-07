@@ -9,8 +9,14 @@ import type { AppliedWrite, PlannedWrite } from './write.js';
 import type { JobRequest } from './jobs.js';
 import type { AppError, AuditEvent, Result } from '@taskoid/domain';
 
+export interface WorkLogAuditAccess {
+  projectIds: readonly string[] | null;
+  includeSensitive: boolean;
+}
+
 export interface AuditRepository {
-  list(tenantId: string, after: string, limit: number, commentProjectIds: readonly string[] | undefined): Promise<AuditEvent[]>;
+  list(tenantId: string, after: string, limit: number, commentProjectIds: readonly string[] | undefined,
+    workLogAccess: WorkLogAuditAccess | null): Promise<AuditEvent[]>;
   find(tenantId: string, id: string): Promise<AuditEvent | null>;
   latestFor(tenantId: string, entityId: string): Promise<string | null>;
   caused(tenantId: string, causeEventId: string, entityIds: readonly string[]): Promise<AuditEvent[]>;

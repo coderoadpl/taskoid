@@ -6,6 +6,7 @@ import { registerOverviewRoute } from './overview-route.js';
 import { registerTaskRelationRoutes } from './task-relation-routes.js';
 import { registerProjectRoutes } from './project-routes.js';
 import { registerLiveRoutes } from './live-routes.js';
+import { registerWorkLogRoutes } from './work-log-routes.js';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
@@ -266,6 +267,7 @@ export const buildApp = (deps: AppDeps) => {
   registerOverviewRoute(app, deps);
   registerTaskRelationRoutes(app, deps);
   registerCommentRoutes(app, deps);
+  registerWorkLogRoutes(app, deps);
   registerLiveRoutes(app, deps);
 
   app.get(API_PATHS.currentMe, async (c) => respond(c.req, await getCurrentMe(ctxOf(c.get('identity')), deps)));

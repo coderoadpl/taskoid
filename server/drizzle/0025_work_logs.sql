@@ -1,4 +1,4 @@
-CREATE TABLE work_logs (
+CREATE TABLE IF NOT EXISTS work_logs (
   id uuid PRIMARY KEY,
   tenant_id text NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   project_id uuid,
@@ -21,9 +21,9 @@ CREATE TABLE work_logs (
     AND (t3_thread_id IS NULL OR length(t3_thread_id) BETWEEN 1 AND 512))
 );
 --> statement-breakpoint
-CREATE INDEX work_logs_tenant_started_at_idx ON work_logs (tenant_id, started_at);
+CREATE INDEX IF NOT EXISTS work_logs_tenant_started_at_idx ON work_logs (tenant_id, started_at);
 --> statement-breakpoint
-CREATE TABLE worklog_tasks (
+CREATE TABLE IF NOT EXISTS worklog_tasks (
   tenant_id text NOT NULL,
   work_log_id uuid NOT NULL,
   task_id uuid NOT NULL,
@@ -34,4 +34,4 @@ CREATE TABLE worklog_tasks (
   CONSTRAINT worklog_tasks_relation_check CHECK (relation IN ('primary', 'supporting', 'review'))
 );
 --> statement-breakpoint
-CREATE INDEX worklog_tasks_task_idx ON worklog_tasks (tenant_id, task_id);
+CREATE INDEX IF NOT EXISTS worklog_tasks_task_idx ON worklog_tasks (tenant_id, task_id);

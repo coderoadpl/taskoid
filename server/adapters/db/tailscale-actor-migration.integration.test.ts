@@ -16,6 +16,10 @@ const migrationsFolder = 'server/drizzle';
 const admin = new pg.Pool({ connectionString: baseDatabaseUrl });
 const pool = new pg.Pool({ connectionString: migrationDatabaseUrl.toString() });
 let databaseCreated = false;
+let closing = false;
+pool.on('error', (error: unknown) => {
+  if (!closing || !(typeof error === 'object' && error !== null && 'code' in error && error.code === '57P01')) throw error;
+});
 
 beforeAll(async () => {
   await admin.query(`CREATE DATABASE ${databaseName}`);
@@ -25,6 +29,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   try {
+    closing = true;
     await pool.end();
     if (databaseCreated) await admin.query(`DROP DATABASE ${databaseName} WITH (FORCE)`);
   } finally {

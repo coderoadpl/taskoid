@@ -37,3 +37,5 @@ export * from './usecases/maintenance.js';
 export { readRelations, writeTaskRelation } from './usecases/task-relations.js';
 export * from './usecases/changes.js';
 export * from './usecases/sync-snapshot.js';
+export * from './work-log-port.js';
+export { addWorkLogEvent, getWorkLog, linkWorkLogTask, listWorkLogs, routeWorkLog, updateWorkLog, upsertWorkLog } from './usecases/work-logs.js';
