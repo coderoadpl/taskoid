@@ -52,8 +52,8 @@ const nearestGitEntry = (directory: string): string | null => {
 
 type GitRun = { ok: true; stdout: string } | { ok: false; message: string; notARepository: boolean };
 
-const runGit = (cwd: string, args: readonly string[]): GitRun => {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8', env: gitEnv(), stdio: ['ignore', 'pipe', 'pipe'], timeout: GIT_TIMEOUT_MS });
+const runGit = (cwd: string, args: readonly string[], timeout: number): GitRun => {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', env: gitEnv(), stdio: ['ignore', 'pipe', 'pipe'], timeout });
   if (result.error !== undefined) return { ok: false, message: `git ${args[0] ?? ''} failed: ${result.error.message}`, notARepository: false };
   const stderr = result.stderr.trim();
   if (result.status !== 0) {
@@ -79,8 +79,8 @@ const gitdirOf = (worktree: string): string | null => {
   }
 };
 
-const listedMainWorktree = (topLevel: string, commonDir: string): string | null => {
-  const listed = runGit(topLevel, ['worktree', 'list', '--porcelain']);
+const listedMainWorktree = (topLevel: string, commonDir: string, timeout: number): string | null => {
+  const listed = runGit(topLevel, ['worktree', 'list', '--porcelain'], timeout);
   if (!listed.ok) return null;
   const [firstLine, ...rest] = listed.stdout.split('\n\n')[0]?.split('\n') ?? [];
   if (firstLine?.startsWith('worktree ') !== true || rest.includes('bare')) return null;
@@ -88,9 +88,9 @@ const listedMainWorktree = (topLevel: string, commonDir: string): string | null 
   return gitdirOf(path) === commonDir ? path : null;
 };
 
-export const discoverGit = (directory: string): GitDiscovery => {
+export const discoverGit = (directory: string, timeout = GIT_TIMEOUT_MS): GitDiscovery => {
   const gitEntry = nearestGitEntry(directory);
-  const located = runGit(directory, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', '--git-dir']);
+  const located = runGit(directory, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', '--git-dir'], timeout);
   if (!located.ok) {
     return gitEntry === null && located.notARepository ? { kind: 'not-git' } : gitError(directory, gitEntry, located.message);
   }
@@ -104,7 +104,7 @@ export const discoverGit = (directory: string): GitDiscovery => {
   }
   const commonDir = realpathOrSelf(commonDirLine);
   if (realpathOrSelf(gitDirLine) === commonDir) return { kind: 'repo', topLevel, mainRoot: topLevel, linkedWorktree: false };
-  const mainRoot = listedMainWorktree(topLevel, commonDir);
+  const mainRoot = listedMainWorktree(topLevel, commonDir, timeout);
   if (mainRoot === null) {
     return gitError(directory, gitEntry, `the main checkout of linked worktree ${topLevel} cannot be located from its git directory ${commonDir}`);
   }
@@ -191,9 +191,9 @@ const nearestAncestorConfig = (directory: string): string | null => {
   }
 };
 
-export const resolveRepoConfig = (directory: string): RepoResolution => {
+export const resolveRepoConfig = (directory: string, gitTimeoutMs = GIT_TIMEOUT_MS): RepoResolution => {
   const cwd = realpathSync(directory);
-  const git = discoverGit(cwd);
+  const git = discoverGit(cwd, gitTimeoutMs);
   if (git.kind === 'git-error') {
     return { cwd, repoRoot: null, mainRepoRoot: null, linkedWorktree: false, status: 'invalid', reason: 'git', configPath: git.gitPath, issues: [git.message] };
   }

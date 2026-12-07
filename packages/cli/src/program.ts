@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
-import { hostname } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { Command, Option } from 'commander';
 import { z } from 'zod';
 
@@ -60,6 +60,8 @@ import {
   type CliProfile,
 } from './config.js';
 import { hostHeaders } from './host-label.js';
+import { HOOK_DEFAULT_BUDGET_MS, readProcessStdin, runHook } from './hook.js';
+import { defaultOutboxDir } from './hook-outbox.js';
 import { describeOpen, localTrustedRoots, realDirectory, runOpen, type OpenExecutor } from './open-action.js';
 import { emit, type OutputMode } from './output.js';
 import { isDirectory, resolveRepoConfig, TASKOID_JSON, type RepoResolution } from './repo-config.js';
@@ -1896,6 +1898,38 @@ migrate.command('todoist-json [paths...]')
       projectMap: projectMap?.value,
       write: input.write && !globals.dryRun,
     })), output, migrationLines);
+  });
+
+const hookOptionsSchema = z.object({ outboxDir: z.string().min(1).optional(), budgetMs: z.coerce.number().int().min(0).max(HOOK_DEFAULT_BUDGET_MS).optional() });
+const hookGlobalsSchema = z.object({
+  json: z.boolean().catch(false), workspace: z.string().optional().catch(undefined), tenant: z.string().optional().catch(undefined),
+  origin: z.string().optional().catch(undefined), apiUrl: z.string().optional().catch(undefined),
+});
+
+program.command('hook <harness> <event>')
+  .description('Record an agent harness hook (claude-code, codex, antigravity) from its stdin payload; never blocks, queues offline and always exits 0')
+  .option('--outbox-dir <path>', 'offline outbox directory (default: $TASKOID_OUTBOX_DIR, then $XDG_STATE_HOME/taskoid/outbox)')
+  .option('--budget-ms <ms>', `time budget for the whole hook (default: ${String(HOOK_DEFAULT_BUDGET_MS)})`)
+  .action(async (harness: string, event: string, options: unknown) => {
+    const globals = hookGlobalsSchema.safeParse(program.opts());
+    const json = globals.success && globals.data.json;
+    const input = hookOptionsSchema.safeParse(options);
+    const outboxDir = input.success && input.data.outboxDir !== undefined ? resolvePath(input.data.outboxDir) : defaultOutboxDir(process.env, homedir());
+    try {
+      const result = await runHook({
+        harness, event, outboxDir,
+        budgetMs: input.success ? input.data.budgetMs ?? HOOK_DEFAULT_BUDGET_MS : HOOK_DEFAULT_BUDGET_MS,
+        origin: globals.success ? globals.data.origin ?? globals.data.apiUrl : undefined,
+        workspace: globals.success ? globals.data.workspace ?? globals.data.tenant : undefined,
+      }, { env: process.env, cwd: process.cwd(), hostname: hostname(), now: Date.now, loadConfig, readStdin: readProcessStdin });
+      if (json) {
+        emit(ok({ harness, event, action: result.action, queued: result.queued, flushed: result.flushed, dropped: result.dropped, pending: result.pending, hookOutput: result.output }), true, () => '');
+      } else if (result.output !== null) {
+        process.stdout.write(`${JSON.stringify(result.output)}\n`);
+      }
+    } catch (error) {
+      if (json) emit(ok({ harness, event, action: 'failed', error: error instanceof Error ? error.message : String(error) }), true, () => '');
+    }
   });
 
 const leafPaths = (command: Command): string[] =>
