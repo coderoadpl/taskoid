@@ -78,6 +78,12 @@ describe('createMigrationStatusReader', () => {
     expect(await createMigrationStatusReader(db, { entries: 'broken' })()).toEqual({ state: 'unknown', applied: 0, expected: 0 });
   });
 
+  it('reports unknown instead of ahead when an applied row carries a NULL timestamp', async () => {
+    const rows = [{ created_at: '100' }, { created_at: '200' }, { created_at: '300' }, { created_at: null }];
+    vi.spyOn(db, 'execute').mockResolvedValueOnce(result([{ present: true }])).mockResolvedValueOnce(result(rows));
+    expect(await createMigrationStatusReader(db, compiled)()).toEqual({ state: 'unknown', applied: 0, expected: 3 });
+  });
+
   it('reads the compiled journal by default', async () => {
     vi.spyOn(db, 'execute').mockResolvedValueOnce(result([{ present: false }]));
     const status = await createMigrationStatusReader(db)();

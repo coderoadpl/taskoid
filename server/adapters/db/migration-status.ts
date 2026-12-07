@@ -8,7 +8,7 @@ import type { Db } from './client.js';
 
 const journalSchema = z.object({ entries: z.array(z.object({ when: z.number().int() })) });
 const presenceSchema = z.object({ rows: z.tuple([z.object({ present: z.boolean() })]) });
-const appliedSchema = z.object({ rows: z.array(z.object({ created_at: z.coerce.number().int() })) });
+const appliedSchema = z.object({ rows: z.array(z.object({ created_at: z.string().regex(/^-?\d+$/u).transform((value) => Number(value)).pipe(z.number().int()) })) });
 
 export const compareMigrations = (journal: readonly { when: number }[], appliedTimestamps: readonly number[]): MigrationStatus => {
   const expected = journal.length;
