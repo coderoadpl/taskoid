@@ -1,6 +1,7 @@
 import { taskCliUpdate } from './task-input.js';
 import { editCommentSchema, newCommentSchema, newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
 import { tasksFilterSchema, trashQuerySchema, taskBulkEnvelopeSchema, epicCreateInputSchema, epicUpdateInputSchema, epicListQuerySchema, epicCloseInputSchema, quickAddInputSchema, type EpicWire, type QuickAddPreview } from '@taskoid/contract';
+import { workLogEventInputSchema, workLogLinkTaskInputSchema, workLogsQuerySchema, workLogUpdateInputSchema, workLogUpsertInputSchema, type WorkLogWire } from '@taskoid/contract';
 import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInputSchema, projectUpdateInputSchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema } from '@taskoid/contract';
 import { workspaceUpdateSchema } from '@taskoid/domain';
 import { randomUUID } from 'node:crypto';
@@ -277,6 +278,7 @@ const PREVIEWABLE_COMMANDS = new Set([
   'task comment add', 'comment edit', 'comment delete', 'comment restore',
   'label create', 'label update', 'label rename', 'label delete', 'label restore',
   'epic create', 'epic update', 'epic start', 'epic complete', 'epic cancel', 'epic reopen', 'epic delete', 'epic restore',
+  'worklog upsert', 'worklog update', 'worklog link-task', 'worklog event', 'worklog route',
 ]);
 
 const commandPath = (command: Command): string =>
@@ -1499,6 +1501,140 @@ for (const [verb, method] of [['delete', 'deleteComment'], ['restore', 'restoreC
       emit(await ctx.api[method](id, condition.data, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `${verb}d comment: ${data.comment.id}`);
     });
 }
+
+const worklog = program.command('worklog').description('Agent work sessions (WorkLogs) and their links to tasks');
+const workLogLine = (log: WorkLogWire): string =>
+  `${log.id}\t[${log.state}]\t${log.agentKind}\t${log.title ?? log.nativeThreadId ?? log.nativeSessionId}${log.projectId === null ? '\tunrouted' : `\t${log.projectId}`}`;
+const workLogWritten = (verb: string) => (data: { workLog: WorkLogWire } | { dryRun: true; changes: unknown[]; warnings: string[] }) =>
+  'dryRun' in data ? preview(data) : `${verb}: ${workLogLine(data.workLog)}`;
+const jsonObject = (value: unknown, flag: string): Result<Record<string, unknown>, AppError> => {
+  if (value === undefined) return ok({});
+  let parsed: unknown;
+  try { parsed = JSON.parse(z.string().parse(value)); } catch { return err(validation(`${flag} must be a JSON object`)); }
+  const object = z.record(z.string(), z.unknown()).safeParse(parsed);
+  return object.success ? ok(object.data) : err(validation(`${flag} must be a JSON object`));
+};
+const WORKLOG_TEXT_FLAGS = ['title', 'summary', 'provider', 'modelRequested', 'modelServed', 'gitBranch', 'commitSha', 'cwd', 'repoRoot', 'worktreePath', 'threadUrl', 'endedAt'] as const;
+const workLogFields = (command: Command): Command => command
+  .option('--title <text>', 'title; none clears it').option('--summary <text>', 'summary; none clears it').option('--state <active|idle|waiting|interrupted|failed|ended>')
+  .option('--provider <text>').option('--model-requested <model>').option('--model-served <model>').option('--git-branch <branch>').option('--commit-sha <sha>')
+  .option('--cwd <path>').option('--repo-root <path>').option('--worktree-path <path>').option('--thread-url <url>')
+  .option('--ended-at <iso>', 'end instant; none clears it').option('--last-activity-at <iso>')
+  .option('--fields <json>', 'any other WorkLog fields as a JSON object; flags win');
+const workLogInput = (ctx: CliCtx, raw: Record<string, unknown>): Record<string, unknown> | undefined => {
+  const fields = jsonObject(raw['fields'], '--fields');
+  if (!fields.ok) { emit(fields, ctx.output, () => ''); return undefined; }
+  const flags = Object.fromEntries([...WORKLOG_TEXT_FLAGS, 'state', 'lastActivityAt'].flatMap((key) => raw[key] === undefined ? [] : [[key, raw[key]]]));
+  return { ...fields.value, ...noneToNull(flags, ...WORKLOG_TEXT_FLAGS) };
+};
+const workLogProject = async (ctx: CliCtx, value: unknown): Promise<Result<string | null | undefined, AppError>> => {
+  const given = z.string().optional().parse(value);
+  return given === 'none' ? ok(null) : resolveProject(ctx.api, given, true);
+};
+const workLogTask = async (api: ApiClient, value: string): Promise<Result<string, AppError>> => {
+  if (value.startsWith('tsk_')) return ok(value);
+  const task = await api.getTask(value);
+  return task.ok ? ok(task.value.task.id) : task;
+};
+const workLogCondition = (ctx: CliCtx, raw: Record<string, unknown>): { ok: true; value: string | undefined } | null => {
+  const parsed = ifMatchSchema.optional().safeParse(raw['ifMatch']);
+  if (parsed.success) return ok(parsed.data);
+  emit(err(validation('Invalid If-Match validator')), ctx.output, () => '');
+  return null;
+};
+
+worklog.command('list').description('List WorkLogs by start time, one page at a time')
+  .option('--project <KEY|prj_>').option('--state <state>').option('--agent-kind <kind>').option('--task <ref|tsk_>')
+  .option('--unrouted', 'only WorkLogs without a project').option('--routed', 'only WorkLogs with a project')
+  .option('--cursor <cursor>').option('--limit <n>').option('--all', 'follow every page', false)
+  .action(async (options: unknown) => {
+    const ctx = cliCtx();
+    const { all, project: projectFlag, task: taskFlag, unrouted, routed, ...rest } = optionsRecord(options);
+    const project = await resolveProject(ctx.api, z.string().optional().parse(projectFlag), true);
+    if (!project.ok) { emit(project, ctx.output, () => ''); return; }
+    const task = typeof taskFlag === 'string' ? await workLogTask(ctx.api, taskFlag) : ok(undefined);
+    if (!task.ok) { emit(task, ctx.output, () => ''); return; }
+    const query = parseArgs(workLogsQuerySchema, {
+      ...rest, ...(project.value ? { projectId: project.value } : {}), ...(task.value ? { taskId: task.value } : {}),
+      ...(unrouted === true ? { unrouted: 'true' } : routed === true ? { unrouted: 'false' } : {}),
+    }, ctx.output);
+    if (!query) return;
+    const result = all === true ? await collectPages((cursor) => ctx.api.listWorkLogs({ ...query, ...(cursor === undefined ? {} : { cursor }) })) : await ctx.api.listWorkLogs(query);
+    emit(result, ctx.output, (data) => pageLines(data, 'no work logs', workLogLine, moreCommand('taskoid worklog list', {
+      '--project': z.string().optional().parse(projectFlag), '--state': query.state, '--agent-kind': query.agentKind, '--unrouted': unrouted === true, '--routed': routed === true, '--limit': query.limit,
+    })));
+  });
+worklog.command('get <id>').alias('show').description('Show one WorkLog with its linked tasks and recent events').action(async (id: string) => {
+  const ctx = cliCtx();
+  emit(await ctx.api.getWorkLog(id), ctx.output, (data) => [
+    workLogLine(data), ...(data.summary === null ? [] : [data.summary]),
+    ...data.tasks.map((link) => `  task ${link.taskId} (${link.relation})`),
+    ...data.events.map((event) => `  ${event.occurredAt} ${event.eventName} [${event.sourceEventId}]`),
+  ].join('\n'));
+});
+workLogFields(worklog.command('upsert <agentKind> <sessionId>').description('Create or update the WorkLog of one agent session (idempotent)'))
+  .option('--host <label>', 'host label (default: this machine)').option('--thread <id>', 'native thread id; groups sessions of one thread')
+  .option('--agent-id <id>').option('--installation <ins_>').option('--started-at <iso>').option('--local-sequence <n>', 'monotonic client sequence; older writes are refused')
+  .option('--project <KEY|prj_|none>')
+  .action(async (agentKind: string, sessionId: string, options: unknown) => {
+    const ctx = cliCtx(); const raw = optionsRecord(options);
+    const fields = workLogInput(ctx, raw);
+    if (!fields) return;
+    const project = await workLogProject(ctx, raw['project']);
+    if (!project.ok) { emit(project, ctx.output, () => ''); return; }
+    const host = raw['host'] ?? hostHeaders(hostname())['Taskoid-Host'] ?? 'unknown';
+    const sequence = raw['localSequence'] === undefined ? {} : { localSequence: Number(raw['localSequence']) };
+    const identity = Object.fromEntries(([['nativeThreadId', 'thread'], ['agentId', 'agentId'], ['installationId', 'installation'], ['startedAt', 'startedAt']] as const)
+      .flatMap(([key, flag]) => raw[flag] === undefined ? [] : [[key, raw[flag]]]));
+    const input = parseArgs(workLogUpsertInputSchema, {
+      ...fields, ...identity, ...sequence, host, ...(project.value === undefined ? {} : { projectId: project.value }),
+    }, ctx.output);
+    if (input) emit(await ctx.api.upsertWorkLog(agentKind, sessionId, input, { dryRun: ctx.dryRun }), ctx.output, workLogWritten('saved'));
+  });
+workLogFields(worklog.command('update <id>').alias('edit').description('Change WorkLog fields (not its project; use worklog route)'))
+  .option('--if-match <etag>')
+  .action(async (id: string, options: unknown) => {
+    const ctx = cliCtx(); const raw = optionsRecord(options);
+    const condition = workLogCondition(ctx, raw);
+    if (!condition) return;
+    const fields = workLogInput(ctx, raw);
+    if (!fields) return;
+    const input = parseArgs(workLogUpdateInputSchema, fields, ctx.output);
+    if (input) emit(await ctx.api.updateWorkLog(id, input, { ifMatch: condition.value, dryRun: ctx.dryRun }), ctx.output, workLogWritten('updated'));
+  });
+worklog.command('link-task <id> <task>').description('Link a task (ref or tsk_) to a WorkLog; never changes the task status')
+  .option('--relation <primary|supporting|review>', 'how the session relates to the task', 'primary')
+  .action(async (id: string, taskValue: string, options: unknown) => {
+    const ctx = cliCtx();
+    const input = parseArgs(workLogLinkTaskInputSchema, { relation: optionsRecord(options)['relation'] }, ctx.output);
+    if (!input) return;
+    const task = await workLogTask(ctx.api, taskValue);
+    if (!task.ok) { emit(task, ctx.output, () => ''); return; }
+    emit(await ctx.api.linkWorkLogTask(id, task.value, input, { dryRun: ctx.dryRun }), ctx.output,
+      (data) => 'dryRun' in data ? preview(data) : `linked: ${data.link.taskId} (${data.link.relation}) to ${data.workLog.id}`);
+  });
+worklog.command('event <id> <eventName>').description('Record one session event; a repeated --source-event-id is a no-op')
+  .requiredOption('--source-event-id <id>', 'client-side event id used for dedupe')
+  .option('--occurred-at <iso>').option('--data <json>', 'event payload as a JSON object')
+  .option('--title <text>', 'none clears it').option('--summary <text>', 'none clears it').option('--state <state>').option('--ended-at <iso>', 'none clears it')
+  .action(async (id: string, eventName: string, options: unknown) => {
+    const ctx = cliCtx(); const raw = optionsRecord(options);
+    const data = jsonObject(raw['data'], '--data');
+    if (!data.ok) { emit(data, ctx.output, () => ''); return; }
+    const flags = Object.fromEntries((['occurredAt', 'title', 'summary', 'state', 'endedAt'] as const).flatMap((key) => raw[key] === undefined ? [] : [[key, raw[key]]]));
+    const input = parseArgs(workLogEventInputSchema, {
+      sourceEventId: raw['sourceEventId'], eventName, ...noneToNull(flags, 'title', 'summary', 'endedAt'), ...(raw['data'] === undefined ? {} : { data: data.value }),
+    }, ctx.output);
+    if (input) emit(await ctx.api.addWorkLogEvent(id, input, { dryRun: ctx.dryRun }), ctx.output,
+      (result) => 'dryRun' in result ? preview(result) : `${result.duplicate ? 'duplicate' : 'recorded'}: ${result.event.eventName} [${result.event.sourceEventId}] on ${result.workLog.id}`);
+  });
+worklog.command('route <id> <project>').description('Route a WorkLog to a project (KEY or prj_), or none to unroute it')
+  .action(async (id: string, projectValue: string) => {
+    const ctx = cliCtx();
+    const project = await workLogProject(ctx, projectValue);
+    if (!project.ok) { emit(project, ctx.output, () => ''); return; }
+    emit(await ctx.api.routeWorkLog(id, project.value ?? null, { dryRun: ctx.dryRun }), ctx.output, workLogWritten('routed'));
+  });
 
 const leafPaths = (command: Command): string[] =>
   command.commands.flatMap((child) => child.commands.length === 0 ? [commandPath(child)] : leafPaths(child));

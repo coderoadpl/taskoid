@@ -1,0 +1,307 @@
+{
+  "argv": [
+    "--json",
+    "--dry-run",
+    "worklog",
+    "upsert",
+    "codex",
+    "golden-preview",
+    "--host",
+    "golden-host"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "dryRun": true,
+      "result": {
+        "workLog": {
+          "id": "<wl#2>",
+          "projectId": null,
+          "actorId": "<act#1>",
+          "installationId": null,
+          "agentKind": "codex",
+          "provider": null,
+          "nativeSessionId": "golden-preview",
+          "nativeThreadId": null,
+          "rootSessionId": null,
+          "forkedFromThreadId": null,
+          "agentId": null,
+          "agentType": null,
+          "parentWorkLogId": null,
+          "t3EnvironmentId": null,
+          "t3ThreadId": null,
+          "threadUrl": null,
+          "host": "<host>",
+          "cwd": null,
+          "repoRoot": null,
+          "repositoryUrl": null,
+          "gitBranch": null,
+          "commitSha": null,
+          "worktreePath": null,
+          "resume": null,
+          "modelRequested": null,
+          "modelServed": null,
+          "title": null,
+          "summary": null,
+          "artifacts": [],
+          "state": "active",
+          "evidenceLevel": "client-reported",
+          "startedAt": "<timestamp>",
+          "lastActivityAt": "<timestamp>",
+          "endedAt": null,
+          "localSequence": 0,
+          "version": 1
+        }
+      },
+      "changes": [
+        {
+          "field": "id",
+          "before": null,
+          "after": "<wl#2>",
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "projectId",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "actorId",
+          "before": null,
+          "after": "<act#1>",
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "installationId",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "agentKind",
+          "before": null,
+          "after": "codex",
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "provider",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "nativeSessionId",
+          "before": null,
+          "after": "golden-preview",
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "nativeThreadId",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "rootSessionId",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "forkedFromThreadId",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "agentId",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "agentType",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "parentWorkLogId",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "t3EnvironmentId",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "t3ThreadId",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "threadUrl",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "host",
+          "before": null,
+          "after": "golden-host",
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "cwd",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "repoRoot",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "repositoryUrl",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "gitBranch",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "commitSha",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "worktreePath",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "resume",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "modelRequested",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "modelServed",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "title",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "summary",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "artifacts",
+          "before": null,
+          "after": [],
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "state",
+          "before": null,
+          "after": "active",
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "evidenceLevel",
+          "before": null,
+          "after": "client-reported",
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "startedAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "lastActivityAt",
+          "before": null,
+          "after": "<timestamp>",
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "endedAt",
+          "before": null,
+          "after": null,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        },
+        {
+          "field": "localSequence",
+          "before": null,
+          "after": 0,
+          "entity": "work_log",
+          "id": "<wl#2>"
+        }
+      ],
+      "warnings": []
+    }
+  }
+}
