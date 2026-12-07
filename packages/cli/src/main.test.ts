@@ -1803,7 +1803,7 @@ describe('agent-feed command', () => {
     expect(logSpy).toHaveBeenLastCalledWith([
       `2026-12-07T11:00:00.000Z\tworklog\t${workLogItem.id}\t[stalled]\tcodex\tmac\t-\tunrouted`,
       `2026-12-07T10:00:00.000Z\ttask.update\t${auditItem.entityId}\tclaude-code\t-\t${projectId}`,
-      'more: taskoid agent-feed --agent-kind codex --host mac --project one --kind worklog --unrouted --limit 2 --cursor next',
+      `more: taskoid agent-feed --agent-kind codex --host mac --project ${projectId} --kind worklog --unrouted --limit 2 --cursor next`,
     ].join('\n'));
     logSpy.mockClear();
     await run('--json', 'agent-feed', '--action', 'task.update', '--cursor', 'next');
@@ -1830,6 +1830,20 @@ describe('agent-feed command', () => {
     expect(logSpy).toHaveBeenLastCalledWith(expect.stringContaining('more: taskoid --origin https://taskoid.test --workspace acme agent-feed --kind audit --cursor next'));
     await run('--api-url', 'https://alias.test', '--tenant', 'globex', 'agent-feed');
     expect(logSpy).toHaveBeenLastCalledWith(expect.stringContaining('more: taskoid --origin https://alias.test --workspace globex agent-feed --cursor next'));
+  });
+
+  it('keeps an origin and workspace set through the environment in the next page command', async () => {
+    h.api.agentFeed.mockResolvedValue(ok({ items: [auditItem], nextCursor: 'next' }));
+    vi.stubEnv('TASKOID_API_URL', 'https://env.test');
+    vi.stubEnv('TASKOID_WORKSPACE', 'initech');
+    try {
+      await run('agent-feed', '--project', 'one');
+      expect(logSpy).toHaveBeenLastCalledWith(expect.stringContaining(`more: taskoid --origin https://env.test --workspace initech agent-feed --project ${projectId} --cursor next`));
+      await run('--workspace', 'acme', 'agent-feed');
+      expect(logSpy).toHaveBeenLastCalledWith(expect.stringContaining('more: taskoid --origin https://env.test --workspace acme agent-feed --cursor next'));
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('rejects --routed together with --unrouted as a validation error', async () => {

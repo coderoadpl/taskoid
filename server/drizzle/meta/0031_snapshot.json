@@ -4105,6 +4105,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": 1
+        },
+        "sensitive_tainted": {
+          "name": "sensitive_tainted",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {

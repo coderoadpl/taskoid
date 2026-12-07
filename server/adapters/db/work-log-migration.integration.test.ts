@@ -30,7 +30,7 @@ const migrated = databasePool('taskoid_0028');
 const populated = databasePool('taskoid_0028_data');
 const pool = migrated.pool;
 
-const WORK_LOG_MIGRATIONS = ['0025_work_logs.sql', '0026_work_log_indexes.sql', '0027_tailscale_actor_attribution.sql', '0028_work_logs_api.sql'];
+const WORK_LOG_MIGRATIONS = ['0025_work_logs.sql', '0026_work_log_indexes.sql', '0027_tailscale_actor_attribution.sql', '0028_work_logs_api.sql', '0031_agent_feed_indexes.sql'];
 
 const statementsOf = async (file: string) =>
   (await readFile(join(migrationsFolder, file), 'utf8')).split('--> statement-breakpoint');
@@ -68,7 +68,7 @@ afterAll(async () => {
   }
 });
 
-it('replays the work log migrations 0025 to 0028 twice without changing the schema', async () => {
+it('replays the work log migrations 0025 to 0028 and 0031 twice without changing the schema', async () => {
   const before = await catalog();
   expect(before.constraints).toEqual(expect.arrayContaining([
     'work_logs_parent_fk', 'work_logs_evidence_level_check', 'work_logs_api_fields_check', 'work_log_events_source_key', 'work_log_events_log_fk',

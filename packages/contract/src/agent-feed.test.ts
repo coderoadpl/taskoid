@@ -57,6 +57,8 @@ describe('agent feed contract', () => {
       expect(decodeAgentFeedCursor(encodeAgentFeedCursor({ ...cursor, at: rolled }))).toBeNull();
     }
     expect(decodeAgentFeedCursor(encodeAgentFeedCursor({ ...cursor, at: '2026-12-07T10:00:00.123456+00:00' }))).toBeNull();
+    expect(decodeAgentFeedCursor(encodeAgentFeedCursor({ ...cursor, at: '0000-01-01T00:00:00.000000Z' }))).toBeNull();
+    expect(decodeAgentFeedCursor(encodeAgentFeedCursor({ ...cursor, at: '0001-01-01T00:00:00.000000Z' }))).toEqual({ ...cursor, at: '0001-01-01T00:00:00.000000Z' });
     expect(decodeAgentFeedCursor(encodeCursor({ createdAt: at, id: uuid(7) }))).toBeNull();
     expect(decodeAgentFeedCursor('%%%')).toBeNull();
   });

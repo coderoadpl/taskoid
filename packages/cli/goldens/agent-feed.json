@@ -1,0 +1,115 @@
+{
+  "argv": [
+    "--json",
+    "agent-feed",
+    "--kind",
+    "worklog",
+    "--unrouted"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "items": [
+        {
+          "kind": "worklog",
+          "id": "<wl#6>",
+          "occurredAt": "<timestamp>",
+          "agentKind": "antigravity",
+          "state": "active",
+          "displayState": "active",
+          "host": "<host>",
+          "projectId": null,
+          "title": null,
+          "summary": null,
+          "taskIds": [],
+          "open": {
+            "kind": "copy",
+            "text": "golden-conversation",
+            "label": "Antigravity conversation id (workspace /work/golden)"
+          }
+        },
+        {
+          "kind": "worklog",
+          "id": "<wl#5>",
+          "occurredAt": "<timestamp>",
+          "agentKind": "claude-code",
+          "state": "active",
+          "displayState": "active",
+          "host": "<host>",
+          "projectId": null,
+          "title": null,
+          "summary": null,
+          "taskIds": [],
+          "open": {
+            "kind": "url",
+            "url": "https://app.t3.codes/threads/golden-env/golden-thread"
+          }
+        },
+        {
+          "kind": "worklog",
+          "id": "<wl#4>",
+          "occurredAt": "<timestamp>",
+          "agentKind": "t3-code",
+          "state": "active",
+          "displayState": "active",
+          "host": "<host>",
+          "projectId": null,
+          "title": null,
+          "summary": null,
+          "taskIds": [],
+          "open": {
+            "kind": "copy",
+            "text": "legacy-thread",
+            "label": "T3 Code thread id (map host golden-studio to a T3 environment to open it)"
+          }
+        },
+        {
+          "kind": "worklog",
+          "id": "<wl#3>",
+          "occurredAt": "<timestamp>",
+          "agentKind": "t3-code",
+          "state": "active",
+          "displayState": "active",
+          "host": "<host>",
+          "projectId": null,
+          "title": null,
+          "summary": null,
+          "taskIds": [],
+          "open": {
+            "kind": "url",
+            "url": "https://app.t3.codes/threads/golden-env/golden-thread"
+          }
+        },
+        {
+          "kind": "worklog",
+          "id": "<wl#1>",
+          "occurredAt": "<timestamp>",
+          "agentKind": "codex",
+          "state": "ended",
+          "displayState": "ended",
+          "host": "<host>",
+          "projectId": null,
+          "title": "Pricing page",
+          "summary": "Pricing copy drafted",
+          "taskIds": [
+            "<tsk#1>"
+          ],
+          "open": {
+            "kind": "terminal",
+            "agentKind": "codex",
+            "sessionId": "golden-session",
+            "host": "<host>",
+            "cwd": null,
+            "argv": [
+              "codex",
+              "resume",
+              "golden-session"
+            ]
+          }
+        }
+      ],
+      "nextCursor": null
+    }
+  }
+}

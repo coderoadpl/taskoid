@@ -172,6 +172,15 @@ const winningSetting = (candidates: readonly (readonly [string, string | undefin
   for (const [name, value, source] of candidates) if (value !== undefined) return { name, value, source };
   return undefined;
 };
+interface LocationFlags { origin?: string | undefined; apiUrl?: string | undefined; workspace?: string | undefined; tenant?: string | undefined }
+const originSettingOf = (flags: LocationFlags, env: NodeJS.ProcessEnv) => winningSetting([
+  ['--origin', flags.origin, 'flag'], ['--api-url', flags.apiUrl, 'flag'],
+  ['TASKOID_ORIGIN', env['TASKOID_ORIGIN'], 'env'], ['TASKOID_API_URL', env['TASKOID_API_URL'], 'env'],
+]);
+const workspaceSettingOf = (flags: LocationFlags, env: NodeJS.ProcessEnv) => winningSetting([
+  ['--workspace', flags.workspace, 'flag'], ['--tenant', flags.tenant, 'flag'],
+  ['TASKOID_WORKSPACE', env['TASKOID_WORKSPACE'], 'env'], ['TASKOID_TENANT', env['TASKOID_TENANT'], 'env'],
+]);
 
 // The HTTP client appends `/api/...` to the base URL, so a trailing slash would become `//api/...`.
 const originSettingSchema = z.url().transform((url) => url.replace(/\/+$/, ''));
@@ -214,14 +223,8 @@ const cliCtx = (requireBetterAuth = false): CliCtx => {
   if (globals === undefined) throw new CliBail();
   const output = { json: globals.json, quiet: globals.quiet };
   const env = process.env;
-  const originSetting = winningSetting([
-    ['--origin', globals.origin, 'flag'], ['--api-url', globals.apiUrl, 'flag'],
-    ['TASKOID_ORIGIN', env['TASKOID_ORIGIN'], 'env'], ['TASKOID_API_URL', env['TASKOID_API_URL'], 'env'],
-  ]);
-  const workspaceSetting = winningSetting([
-    ['--workspace', globals.workspace, 'flag'], ['--tenant', globals.tenant, 'flag'],
-    ['TASKOID_WORKSPACE', env['TASKOID_WORKSPACE'], 'env'], ['TASKOID_TENANT', env['TASKOID_TENANT'], 'env'],
-  ]);
+  const originSetting = originSettingOf(globals, env);
+  const workspaceSetting = workspaceSettingOf(globals, env);
   const originResult = parseSetting(originSettingSchema, originSetting);
   const workspaceResult = parseSetting(canonicalSlugSchema, workspaceSetting);
   if (!originResult.ok || !workspaceResult.ok) return rejectSettings(output, originResult, workspaceResult);
@@ -625,8 +628,8 @@ const shellWord = (value: string): string => /^[A-Za-z0-9_@%+=:,./-]+$/.test(val
 const moreCommand = (base: string, flags: Record<string, string | number | boolean | undefined>): string =>
   [base, ...Object.entries(flags).flatMap(([flag, value]) => value === undefined || value === false ? [] : value === true ? [flag] : [flag, shellWord(String(value))])].join(' ');
 const invocationFlags = (): Record<string, string | undefined> => {
-  const { origin, apiUrl, workspace, tenant } = program.opts<{ origin?: string; apiUrl?: string; workspace?: string; tenant?: string }>();
-  return { '--origin': origin ?? apiUrl, '--workspace': workspace ?? tenant };
+  const flags = program.opts<LocationFlags>();
+  return { '--origin': originSettingOf(flags, process.env)?.value, '--workspace': workspaceSettingOf(flags, process.env)?.value };
 };
 
 const auditListArgsSchema = auditQuerySchema.extend({ all: z.boolean() });
@@ -1595,7 +1598,7 @@ program.command('agent-feed').description('Agent work sessions and agent audit e
     }, ctx.output);
     if (!query) return;
     emit(await ctx.api.agentFeed(query), ctx.output, (data) => pageLines(data, 'no agent activity', agentFeedLine, moreCommand(`${moreCommand('taskoid', invocationFlags())} agent-feed`, {
-      '--agent-kind': query.agentKind, '--host': query.host, '--project': z.string().optional().parse(projectFlag), '--action': query.action,
+      '--agent-kind': query.agentKind, '--host': query.host, '--project': query.projectId, '--action': query.action,
       '--kind': query.kind, '--unrouted': query.unrouted === 'true', '--routed': query.unrouted === 'false', '--limit': query.limit,
     })));
   });

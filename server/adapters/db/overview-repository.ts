@@ -83,7 +83,7 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
         GROUP BY t.project_id
       ), scoped_logs AS NOT MATERIALIZED (
         SELECT l.* FROM work_logs l WHERE ${access.withWorkLogs} AND l.tenant_id = ${tenantId}
-          AND ${workLogVisible({ tenantId: sql`l.tenant_id`, id: sql`l.id`, projectId: sql`l.project_id` }, access)}
+          AND ${workLogVisible({ tenantId: sql`l.tenant_id`, id: sql`l.id`, projectId: sql`l.project_id`, sensitiveTainted: sql`l.sensitive_tainted` }, access)}
       ), log_activity AS (
         SELECT project_id, max(activity) AS activity FROM (
           SELECT l.project_id, max(l.last_activity_at) AS activity FROM scoped_logs l

@@ -36,13 +36,28 @@ const projectEntity = publicUuid(sql`s.entity_id`, 'prj');
 const statusEntity = publicUuid(sql`s.entity_id`, 'sts');
 const sectionEntity = publicUuid(sql`s.entity_id`, 'sec');
 const commentTaskEntity = taskAuditEntityId(sql`ct.id`);
-const relationEntity = publicUuid(sql`x.entity_id`, 'rel');
+const relationEntity = publicUuid(sql`s.entity_id`, 'rel');
 const projectRef = (text: SQL) => sql`coalesce(${publicUuid(text, 'prj')}, CASE WHEN ${text} ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN ${text}::uuid END)`;
 const movedProject = projectRef(sql`(moved.v #>> '{}')`);
 const recordedProject = sql`(SELECT ${projectRef(sql`(rp.v #>> '{}')`)} FROM jsonb_array_elements(s.changes) AS rc(value)
   CROSS JOIN LATERAL (VALUES (1, rc.value -> 'after'), (2, rc.value -> 'before')) AS rp(side, v)
   WHERE rc.value ->> 'field' = 'projectId' AND jsonb_typeof(rp.v) = 'string' ORDER BY rp.side LIMIT 1)`;
 const linkedTask = publicUuid(sql`(link.v ->> 'taskId')`, 'tsk');
+const endpointTask = publicUuid(sql`(ep.v #>> '{}')`, 'tsk');
+const recordedEndpoint = (field: 'fromTaskId' | 'toTaskId') => sql`(SELECT ${endpointTask} FROM (
+    SELECT 0 AS origin, 0::bigint AS seq, rc.value FROM jsonb_array_elements(s.changes) AS rc(value)
+    UNION ALL
+    SELECT 1, ce.seq, rc.value FROM audit_events ce CROSS JOIN LATERAL jsonb_array_elements(ce.changes) AS rc(value)
+      WHERE ce.tenant_id = s.tenant_id AND ce.entity_type = 'task_relation' AND ce.entity_id = s.entity_id AND ce.action = 'task_relation.create'
+  ) known CROSS JOIN LATERAL (VALUES (1, known.value -> 'after'), (2, known.value -> 'before')) AS ep(side, v)
+  WHERE known.value ->> 'field' = ${field} AND jsonb_typeof(ep.v) = 'string'
+  ORDER BY known.origin, known.seq DESC, ep.side LIMIT 1)`;
+const lastRecordedProject = sql`(SELECT ${projectRef(sql`(hp.v #>> '{}')`)} FROM audit_events hs
+  CROSS JOIN LATERAL jsonb_array_elements(hs.changes) AS hsc(value)
+  CROSS JOIN LATERAL (VALUES (1, hsc.value -> 'after'), (2, hsc.value -> 'before')) AS hp(side, v)
+  WHERE hs.tenant_id = s.tenant_id AND hs.entity_type = s.entity_type AND hs.entity_id = s.entity_id
+    AND hsc.value ->> 'field' = 'projectId' AND jsonb_typeof(hp.v) = 'string'
+  ORDER BY hs.seq DESC, hp.side LIMIT 1)`;
 const sideText = sql`(side.v #>> '{}')`;
 const everySide = (readable: SQL) => sql`NOT EXISTS (
   SELECT 1 FROM (VALUES (ch.value -> 'before'), (ch.value -> 'after')) AS side(v) WHERE jsonb_typeof(side.v) <> 'null' AND NOT coalesce(${readable}, false)
@@ -67,7 +82,7 @@ export const createAgentFeedRepository = (db: Db): AgentFeedRepository => ({
         ORDER BY ${newestFirst(sql`l.last_activity_at`, sql`l.id`)} LIMIT ${batch}
       )
       SELECT ${microseconds(sql`l.last_activity_at`)} AS at, l.id,
-        ${workLogVisible({ tenantId: sql`l.tenant_id`, id: sql`l.id`, projectId: sql`l.project_id` }, access)} AS visible,
+        ${workLogVisible({ tenantId: sql`l.tenant_id`, id: sql`l.id`, projectId: sql`l.project_id`, sensitiveTainted: sql`l.sensitive_tainted` }, access)} AS visible,
         l.agent_kind AS "agentKind", l.state, l.host, l.project_id AS "projectId", l.title, l.summary,
         l.native_session_id AS "nativeSessionId", l.native_thread_id AS "nativeThreadId", l.t3_environment_id AS "t3EnvironmentId",
         l.t3_thread_id AS "t3ThreadId", l.thread_url AS "threadUrl", l.cwd, l.repo_root AS "repoRoot", m.environment_id AS "mappedEnvironmentId",
@@ -96,17 +111,25 @@ export const createAgentFeedRepository = (db: Db): AgentFeedRepository => ({
     const notListed = flag(access.projectIds === null);
     const withUnrouted = flag(access.withUnrouted);
     const readable = sql`(SELECT r.id FROM readable_projects r)`;
+    const projectHistoryReadable = (entityId: SQL) => sql`NOT EXISTS (
+      SELECT 1 FROM audit_events h CROSS JOIN LATERAL jsonb_array_elements(h.changes) AS hc(value)
+        CROSS JOIN LATERAL (VALUES ('before', hc.value -> 'before'), ('after', hc.value -> 'after')) AS moved(side, v)
+      WHERE h.tenant_id = x.tenant_id AND h.entity_id = ${entityId} AND hc.value ->> 'field' = 'projectId'
+        AND NOT (h.action LIKE '%.create' AND moved.side = 'before' AND jsonb_typeof(moved.v) = 'null')
+        AND NOT coalesce(CASE WHEN jsonb_typeof(moved.v) = 'null' THEN ${withUnrouted}
+          ELSE ${movedProject} IN ${readable} END, false)
+    )`;
     const relationEnds = sql`(
-      SELECT ${publicUuid(sql`(ep.v #>> '{}')`, 'tsk')} AS task_id FROM jsonb_array_elements(x.changes) AS rc(value)
+      SELECT ${endpointTask} AS task_id FROM jsonb_array_elements(x.changes) AS rc(value)
         CROSS JOIN LATERAL (VALUES (rc.value -> 'before'), (rc.value -> 'after')) AS ep(v)
         WHERE rc.value ->> 'field' IN ('fromTaskId', 'toTaskId') AND jsonb_typeof(ep.v) <> 'null'
       UNION ALL
-      SELECT ends.task_id FROM task_relations tr CROSS JOIN LATERAL (VALUES (tr.from_task_id), (tr.to_task_id)) AS ends(task_id)
-        WHERE tr.tenant_id = x.tenant_id AND tr.id = ${relationEntity}
+      SELECT ends.task_id FROM (VALUES (x.from_task_id), (x.to_task_id)) AS ends(task_id)
     )`;
-    const relationReadable = sql`(EXISTS (SELECT 1 FROM ${relationEnds} known) AND NOT EXISTS (
+    const relationReadable = sql`(x.from_task_id IS NOT NULL AND x.to_task_id IS NOT NULL AND NOT EXISTS (
       SELECT 1 FROM ${relationEnds} edge WHERE NOT EXISTS (
         SELECT 1 FROM tasks rt WHERE rt.tenant_id = x.tenant_id AND rt.deleted_at IS NULL AND rt.id = edge.task_id AND rt.project_id IN ${readable}
+          AND ${projectHistoryReadable(taskAuditEntityId(sql`rt.id`))}
       )
     ))`;
     const unrouted = filter.unrouted === undefined ? sql`true`
@@ -127,8 +150,15 @@ export const createAgentFeedRepository = (db: Db): AgentFeedRepository => ({
           AND ${below(sql`e.at`, sql`e.id`, after)}
         ORDER BY ${newestFirst(sql`e.at`, sql`e.id`)} LIMIT ${batch}
       ), attributed AS (
-        SELECT s.*, target.found IS NOT NULL AS found, target.project_id, target.history_entity_id, coalesce(target.log_visible, true) AS log_visible
+        SELECT s.*, rel.from_task_id, rel.to_task_id,
+          target.found IS NOT NULL AS found, target.project_id, target.history_entity_id, coalesce(target.log_visible, true) AS log_visible
         FROM candidates s LEFT JOIN LATERAL (
+          SELECT coalesce((SELECT tr.from_task_id FROM task_relations tr WHERE tr.tenant_id = s.tenant_id AND tr.id = ${relationEntity}),
+              ${recordedEndpoint('fromTaskId')}) AS from_task_id,
+            coalesce((SELECT tr.to_task_id FROM task_relations tr WHERE tr.tenant_id = s.tenant_id AND tr.id = ${relationEntity}),
+              ${recordedEndpoint('toTaskId')}) AS to_task_id
+          WHERE s.entity_type = 'task_relation'
+        ) rel ON true LEFT JOIN LATERAL (
           SELECT true AS found, tk.project_id, s.entity_id AS history_entity_id, NULL::boolean AS log_visible FROM tasks tk
             WHERE tk.deleted_at IS NULL AND s.entity_type = 'task' AND tk.tenant_id = s.tenant_id AND tk.id = ${taskEntity}
           UNION ALL
@@ -137,7 +167,7 @@ export const createAgentFeedRepository = (db: Db): AgentFeedRepository => ({
             WHERE c.deleted_at IS NULL AND s.entity_type = 'comment' AND c.tenant_id = s.tenant_id AND c.id = ${commentEntity}
           UNION ALL
           SELECT true, wl.project_id, s.entity_id,
-            ${workLogVisible({ tenantId: sql`wl.tenant_id`, id: sql`wl.id`, projectId: sql`wl.project_id` }, access)} FROM work_logs wl
+            ${workLogVisible({ tenantId: sql`wl.tenant_id`, id: sql`wl.id`, projectId: sql`wl.project_id`, sensitiveTainted: sql`wl.sensitive_tainted` }, access)} FROM work_logs wl
             WHERE s.entity_type = 'work_log' AND wl.tenant_id = s.tenant_id AND wl.id = ${workLogEntity}
           UNION ALL
           SELECT true, pr.id, NULL, NULL FROM projects pr
@@ -146,22 +176,19 @@ export const createAgentFeedRepository = (db: Db): AgentFeedRepository => ({
           SELECT true, catalog.project_id, NULL, NULL FROM (SELECT coalesce(CASE s.entity_type
               WHEN 'status' THEN (SELECT st.project_id FROM statuses st WHERE st.tenant_id = s.tenant_id AND st.id = ${statusEntity})
               WHEN 'section' THEN (SELECT sc.project_id FROM sections sc WHERE sc.tenant_id = s.tenant_id AND sc.id = ${sectionEntity}) END,
-            ${recordedProject}) AS project_id) catalog
+            ${recordedProject}, ${lastRecordedProject}) AS project_id) catalog
             WHERE s.entity_type IN ('status', 'section') AND catalog.project_id IS NOT NULL
+          UNION ALL
+          SELECT true, ft.project_id, NULL, NULL FROM tasks ft
+            JOIN tasks tt ON tt.tenant_id = ft.tenant_id AND tt.id = rel.to_task_id AND tt.deleted_at IS NULL AND tt.project_id = ft.project_id
+            WHERE s.entity_type = 'task_relation' AND ft.tenant_id = s.tenant_id AND ft.id = rel.from_task_id AND ft.deleted_at IS NULL
           LIMIT 1
         ) target ON true
       ), judged AS (
         SELECT x.*, (NOT ${restricted} OR (x.found AND x.log_visible
           AND CASE WHEN x.project_id IS NULL THEN x.entity_type = 'work_log' AND ${withUnrouted}
             ELSE x.project_id IN ${readable} END
-          AND NOT EXISTS (
-            SELECT 1 FROM audit_events h CROSS JOIN LATERAL jsonb_array_elements(h.changes) AS ch(value)
-              CROSS JOIN LATERAL (VALUES ('before', ch.value -> 'before'), ('after', ch.value -> 'after')) AS moved(side, v)
-            WHERE h.tenant_id = x.tenant_id AND h.entity_id = x.history_entity_id AND ch.value ->> 'field' = 'projectId'
-              AND NOT (h.action LIKE '%.create' AND moved.side = 'before' AND jsonb_typeof(moved.v) = 'null')
-              AND NOT coalesce(CASE WHEN jsonb_typeof(moved.v) = 'null' THEN ${withUnrouted}
-                ELSE ${movedProject} IN ${readable} END, false)
-          ))) AS attributed
+          AND ${projectHistoryReadable(sql`x.history_entity_id`)})) AS attributed
         FROM attributed x
       )
       SELECT ${microseconds(sql`x.at`)} AS at, x.id, coalesce(CASE x.entity_type
@@ -189,12 +216,13 @@ export const createAgentFeedRepository = (db: Db): AgentFeedRepository => ({
               SELECT 1 FROM (VALUES (ch.value -> 'before'), (ch.value -> 'after')) AS link(v)
               WHERE jsonb_typeof(link.v) <> 'null' AND NOT EXISTS (
                 SELECT 1 FROM tasks lt WHERE lt.tenant_id = x.tenant_id AND lt.deleted_at IS NULL
-                  AND lt.id = ${linkedTask} AND lt.project_id IN ${readable}
+                  AND lt.id = ${linkedTask} AND lt.project_id IN ${readable} AND ${projectHistoryReadable(taskAuditEntityId(sql`lt.id`))}
               )
             )
             WHEN x.entity_type = 'work_log' AND ch.value ->> 'field' = 'parentWorkLogId' THEN NOT ${restricted} OR ${everySide(sql`EXISTS (
               SELECT 1 FROM work_logs pl WHERE pl.tenant_id = x.tenant_id AND pl.id = ${publicUuid(sideText, 'wl')}
-                AND ${workLogVisible({ tenantId: sql`pl.tenant_id`, id: sql`pl.id`, projectId: sql`pl.project_id` }, access)}
+                AND ${workLogVisible({ tenantId: sql`pl.tenant_id`, id: sql`pl.id`, projectId: sql`pl.project_id`, sensitiveTainted: sql`pl.sensitive_tainted` }, access)}
+                AND ${projectHistoryReadable(sideText)}
             )`)}
             WHEN x.entity_type = 'project' AND ch.value ->> 'field' = 'parentId' THEN NOT ${restricted} OR ${everySide(sql`${projectRef(sideText)} IN ${readable}`)}
             ELSE true END

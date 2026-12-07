@@ -11,7 +11,7 @@ const instant = z.iso.datetime({ offset: true });
 export const agentFeedKindSchema = z.enum(['worklog', 'audit']);
 export type AgentFeedKind = z.output<typeof agentFeedKindSchema>;
 export interface AgentFeedCursor { at: string; kind: AgentFeedKind; id: string }
-const agentFeedCursorSchema = z.tuple([z.iso.datetime({ precision: 6 }), agentFeedKindSchema, z.uuid()]);
+const agentFeedCursorSchema = z.tuple([z.iso.datetime({ precision: 6 }).refine((at) => !at.startsWith('0000-')), agentFeedKindSchema, z.uuid()]);
 export const encodeAgentFeedCursor = ({ at, kind, id }: AgentFeedCursor): string => encodeJsonCursor([at, kind, id]);
 export const decodeAgentFeedCursor = (cursor: string): AgentFeedCursor | null => {
   const tuple = agentFeedCursorSchema.safeParse(decodeJsonCursor(cursor));

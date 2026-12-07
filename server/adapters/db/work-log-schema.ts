@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, check, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { tenants } from './app-schema.js';
 import { tasks } from './task-schema.js';
 import { projects } from './workspace-schema.js';
@@ -21,7 +21,7 @@ export const workLogs = pgTable('work_logs', {
   title: text('title'), summary: text('summary'), artifacts: jsonb('artifacts').$type<{ kind: string; value: string }[]>().notNull().default([]),
   evidenceLevel: text('evidence_level', { enum: ['client-reported', 'connector-observed'] }).notNull().default('client-reported'),
   endedAt: timestamp('ended_at', { withTimezone: true }), localSequence: bigint('local_sequence', { mode: 'number' }).notNull().default(0),
-  version: integer('version').notNull().default(1),
+  version: integer('version').notNull().default(1), sensitiveTainted: boolean('sensitive_tainted').notNull().default(false),
 }, (t) => [
   unique('work_logs_tenant_id_id_key').on(t.tenantId, t.id),
   foreignKey({ name: 'work_logs_project_fk', columns: [t.tenantId, t.projectId], foreignColumns: [projects.tenantId, projects.id] }).onDelete('cascade'),

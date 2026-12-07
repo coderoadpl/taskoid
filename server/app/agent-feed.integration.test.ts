@@ -7,7 +7,7 @@ import { API_PATHS, API_ROUTES, envelopeSchema, taskCreateOutputSchema } from '@
 import { encodePublicId, type PublicIdPrefix } from '@taskoid/domain';
 import * as schema from '#adapters/db/schema.js';
 import {
-  actors, auditCounters, auditEvents, comments, projects, sections, statuses, tasks, tenantAdmins, tenants, workLogs, workLogTasks,
+  actors, auditCounters, auditEvents, comments, projects, sections, statuses, taskRelations, tasks, tenantAdmins, tenants, workLogs, workLogTasks,
 } from '#adapters/db/schema.js';
 import { buildApp } from './app.js';
 import { createDeps } from './composition.js';
@@ -99,7 +99,7 @@ beforeAll(async () => {
   ]);
   await db.insert(actors).values([
     { id: ownerActor, tenantId, kind: 'human', displayName: owner.name, userId: owner.userId },
-    ...readerSchema.options.map((userId, n): typeof actors.$inferInsert => ({ id: uuid(10 + n), tenantId, kind: 'human', displayName: userId, userId })),
+    ...[...readerSchema.options, writer].map((userId, n): typeof actors.$inferInsert => ({ id: uuid(10 + n), tenantId, kind: 'human', displayName: userId, userId })),
     { id: codexActor, tenantId, kind: 'agent', displayName: 'Codex', agentKind: 'codex', hostLabel: 'mac' },
     { id: claudeActor, tenantId, kind: 'agent', displayName: 'Claude', agentKind: 'claude-code', hostLabel: 'linux' },
   ]);
@@ -171,7 +171,91 @@ beforeAll(async () => {
     apiEvents[name] = pid('aud', row.id);
   }
   await pool.query('UPDATE work_logs SET last_activity_at = $1 WHERE id = $2', [at(10), log(0)]);
+  await seedHistory();
 }, 30_000);
+
+const history = 'agent-feed-history';
+const hp = (n: number) => uuid(2100 + n);
+const hs = (n: number) => uuid(2200 + n);
+const ht = (n: number) => uuid(2300 + n);
+const hl = (n: number) => uuid(2400 + n);
+const he = (n: number) => pid('aud', uuid(2500 + n));
+const hr = (n: number) => uuid(2900 + n);
+const historyOwner = uuid(2002);
+const historyCodex = uuid(2003);
+const historySection = uuid(2709);
+const historyTask = (n: number, p: number, extra: Partial<typeof tasks.$inferInsert> = {}): typeof tasks.$inferInsert => ({
+  id: ht(n), tenantId: history, workspaceId: uuid(2001), projectId: hp(p), statusId: hs(p), statusCategory: 'started', ref: `H-${n + 1}`,
+  title: `History ${n}`, rank: `a${n + 1}`, createdAt, updatedAt: createdAt, createdBy: owner.userId, createdByActorId: historyOwner,
+  updatedByActorId: historyOwner, ...extra,
+});
+const historyLog = (n: number, p: number, minute: number): typeof workLogs.$inferInsert => ({
+  id: hl(n), tenantId: history, projectId: hp(p), agentKind: 'codex', state: 'active', startedAt: createdAt, lastActivityAt: at(minute),
+  host: 'mac', nativeSessionId: `history-${n}`,
+});
+const taint = async (n: number) => z.object({ rows: z.array(z.object({ sensitive_tainted: z.boolean() })) })
+  .parse(await pool.query('SELECT sensitive_tainted FROM work_logs WHERE id = $1', [hl(n)])).rows[0]?.sensitive_tainted;
+const htsk = (n: number) => pid('tsk', ht(n));
+const hwl = (n: number) => pid('wl', hl(n));
+const hprj = (n: number) => pid('prj', hp(n));
+const historyRelation = (from: number, to: number) => [
+  { field: 'fromTaskId', before: null, after: htsk(from) }, { field: 'toTaskId', before: null, after: htsk(to) },
+];
+const hiddenProjectParent = { field: 'parentId', before: hprj(1), after: hprj(2) };
+const hiddenLogParent = { field: 'parentWorkLogId', before: hwl(3), after: hwl(1) };
+const movedLogParent = { field: 'parentWorkLogId', before: null, after: hwl(2) };
+const movedTaskLink = { field: 'tasks', before: null, after: { taskId: htsk(2), relation: 'primary' } };
+
+const seedHistory = async () => {
+  await db.insert(tenants).values({ id: history, slug: history, publicId: uuid(2001), name: 'Agent feed history', createdAt: createdAt.toISOString() });
+  await db.insert(tenantAdmins).values([
+    { id: 'grant-history-owner', role: 'owner', userId: owner.userId, tenantId: history },
+    { id: 'grant-history-redacted', role: 'admin', userId: 'redacted-feed-reader', tenantId: history },
+  ]);
+  await db.insert(actors).values([
+    { id: historyOwner, tenantId: history, kind: 'human', displayName: owner.name, userId: owner.userId },
+    { id: uuid(2004), tenantId: history, kind: 'human', displayName: 'redacted-feed-reader', userId: 'redacted-feed-reader' },
+    { id: historyCodex, tenantId: history, kind: 'agent', displayName: 'Codex', agentKind: 'codex', hostLabel: 'mac' },
+  ]);
+  await db.insert(projects).values([
+    { id: hp(0), tenantId: history, key: 'HA', name: 'Normal', createdAt, updatedAt: createdAt },
+    { id: hp(1), tenantId: history, key: 'HB', name: 'Sensitive', createdAt, updatedAt: createdAt, sensitivity: 'sensitive' },
+    { id: hp(2), tenantId: history, key: 'HC', name: 'Other normal', createdAt, updatedAt: createdAt },
+    { id: hp(3), tenantId: history, key: 'HD', name: 'Turns sensitive', createdAt, updatedAt: createdAt },
+  ]);
+  await db.insert(statuses).values([0, 1, 2, 3].map((n): typeof statuses.$inferInsert => ({ id: hs(n), tenantId: history, projectId: hp(n), name: 'Doing', rank: 'a1', category: 'started' })));
+  await db.insert(tasks).values([historyTask(0, 0), historyTask(1, 0), historyTask(2, 0), historyTask(3, 1), historyTask(4, 2)]);
+  await db.insert(workLogs).values([historyLog(0, 0, 20), historyLog(1, 0, 21), historyLog(2, 0, 22), historyLog(3, 1, 23), historyLog(4, 0, 24)]);
+  await db.insert(workLogTasks).values({ tenantId: history, workLogId: hl(0), taskId: ht(3) });
+  await db.insert(taskRelations).values({
+    id: hr(0), tenantId: history, workspaceId: uuid(2001), kind: 'blocks', fromTaskId: ht(0), toTaskId: ht(1), createdByActorId: historyCodex, createdAt,
+  });
+  const audit = (n: number, minute: number, actorId: string, entityType: string, entityId: string, action: string,
+    changes: typeof auditEvents.$inferInsert.changes = []): typeof auditEvents.$inferInsert => ({
+    id: uuid(2500 + n), tenantId: history, seq: BigInt(n), at: at(minute), actorUserId: owner.userId, actorId, source: 'hook',
+    requestId: `history-${n}`, entityType, entityId, action, changes,
+  });
+  await db.insert(auditEvents).values([
+    audit(1, 1, historyOwner, 'task', htsk(2), 'task.update', [{ field: 'projectId', before: hprj(1), after: hprj(0) }]),
+    audit(2, 1, historyOwner, 'work_log', hwl(2), 'work_log.update', [{ field: 'projectId', before: hprj(1), after: hprj(0) }]),
+    audit(3, 2, historyCodex, 'task_relation', pid('rel', hr(0)), 'task_relation.create'),
+    audit(4, 3, historyCodex, 'task_relation', pid('rel', hr(1)), 'task_relation.create', historyRelation(0, 4)),
+    audit(5, 4, historyCodex, 'task_relation', pid('rel', hr(2)), 'task_relation.create', historyRelation(0, 2)),
+    audit(6, 5, historyCodex, 'task_relation', pid('rel', hr(3)), 'task_relation.delete', [{ field: 'toTaskId', before: htsk(1), after: null }]),
+    audit(7, 6, historyCodex, 'task_relation', pid('rel', hr(4)), 'task_relation.create', historyRelation(0, 1)),
+    audit(8, 7, historyCodex, 'task_relation', pid('rel', hr(4)), 'task_relation.delete'),
+    audit(9, 8, historyCodex, 'project', hprj(0), 'project.update', [hiddenProjectParent]),
+    audit(10, 9, historyCodex, 'work_log', hwl(4), 'work_log.update', [hiddenLogParent]),
+    audit(11, 10, historyCodex, 'work_log', hwl(4), 'work_log.update', [movedLogParent]),
+    audit(12, 11, historyCodex, 'work_log', hwl(4), 'work_log.link_task', [movedTaskLink]),
+    audit(13, 12, historyCodex, 'work_log', hwl(0), 'work_log.update', [{ field: 'title', before: 'Old', after: 'New' }]),
+    audit(14, 13, historyCodex, 'status', pid('sts', hs(9)), 'status.update', [{ field: 'name', before: 'Old', after: 'New' }]),
+    audit(15, 14, historyCodex, 'status', pid('sts', hs(9)), 'status.delete', [{ field: 'projectId', before: hprj(0), after: null }]),
+    audit(16, 15, historyCodex, 'section', pid('sec', historySection), 'section.update', [{ field: 'name', before: 'Old', after: 'New' }]),
+    audit(17, 16, historyCodex, 'section', pid('sec', historySection), 'section.delete', [{ field: 'projectId', before: hprj(0), after: null }]),
+  ]);
+  await pool.query('DELETE FROM tasks WHERE id = $1', [ht(3)]);
+};
 
 afterAll(async () => {
   await pool.end();
@@ -185,8 +269,8 @@ const write = async (path: string, method: string, body: unknown): Promise<unkno
   expect(response.status, JSON.stringify(raw)).toBe(200);
   return raw;
 };
-const feed = async (authorization: string, query = '') => {
-  const response = await app.request(`${endpoint.path}${query}`, { headers: { ...headers, authorization } });
+const feed = async (authorization: string, query = '', tenant = tenantId) => {
+  const response = await app.request(`${endpoint.path}${query}`, { headers: { ...headers, 'x-tenant': tenant, authorization } });
   expect(response.status).toBe(200);
   return envelope.parse(await response.json()).data;
 };
@@ -237,7 +321,7 @@ it('applies the kind, agent, host, action, project and unrouted filters', async 
   expect(ids(await feed('fixture', '?host=linux'))).toEqual([aud(7), aud(3), wl(2)]);
   expect(ids(await feed('fixture', '?action=task.update'))).toEqual([apiEvents.edit, aud(4), aud(3), aud(1)]);
   expect(ids(await feed('fixture', `?projectId=${pid('prj', project(0))}`))).toEqual([
-    apiEvents.link, apiEvents.note, apiEvents.edit, apiEvents.create, wl(4), aud(6), aud(5), aud(4), aud(1), aud(11), aud(12), aud(13), wl(0), wl(5),
+    apiEvents.link, apiEvents.note, apiEvents.edit, apiEvents.create, wl(4), aud(6), aud(5), aud(4), aud(1), aud(11), aud(9), aud(12), aud(13), wl(0), wl(5),
   ]);
   expect(ids(await feed('fixture', '?unrouted=true'))).toEqual([aud(7), wl(2)]);
 });
@@ -251,7 +335,7 @@ it('pages through the merged feed with the cursor without gaps or repeats, acros
 it('scopes a listed token to its projects, with tasks created there, without unrouted logs or events whose history left them', async () => {
   const page = await feed('listed-feed-reader');
   expect(ids(page)).toEqual([
-    apiEvents.link, apiEvents.note, apiEvents.edit, apiEvents.create, aud(6), aud(5), aud(1), aud(11), aud(9), aud(12), aud(13), wl(0),
+    apiEvents.link, apiEvents.note, apiEvents.edit, apiEvents.create, aud(6), aud(5), aud(1), aud(11), aud(12), aud(13), wl(0),
   ]);
   expect(page.items.find(({ id }) => id === apiEvents.link)).toMatchObject({ changes: [] });
   expect(changesOf(page, aud(11))).toEqual([nameChange]);
@@ -261,7 +345,7 @@ it('scopes a listed token to its projects, with tasks created there, without unr
 it('hides unrouted and sensitive work logs and events tied to sensitive projects without sensitive:read', async () => {
   const page = await feed('redacted-feed-reader');
   expect(ids(page)).toEqual([
-    apiEvents.link, apiEvents.note, apiEvents.edit, apiEvents.create, aud(6), aud(5), aud(1), aud(14), aud(11), aud(10), aud(9), aud(12), aud(13), wl(0),
+    apiEvents.link, apiEvents.note, apiEvents.edit, apiEvents.create, aud(6), aud(5), aud(1), aud(14), aud(11), aud(10), aud(12), aud(13), wl(0),
   ]);
   expect(page.items.find(({ id }) => id === wl(0))).toMatchObject({ summary: 'Summary 0' });
   expect(page.items.find(({ id }) => id === apiEvents.link)).toMatchObject({ changes: [linkChange] });
@@ -281,4 +365,52 @@ it('requires identity, a work log or audit scope and the same workspace', async 
   expect((await app.request(endpoint.path, { headers })).status).toBe(401);
   expect((await app.request(endpoint.path, { headers: { ...headers, authorization: 'narrow-feed-reader' } })).status).toBe(403);
   expect((await app.request(endpoint.path, { headers: { ...headers, authorization: 'fixture', 'x-tenant': outside } })).status).toBe(404);
+});
+
+it('resolves relation endpoints from the live row, the event and the earlier create, and attributes same-project relations', async () => {
+  const page = await feed('fixture', '', history);
+  expect(ids(page)).toEqual([
+    hwl(4), hwl(3), hwl(2), hwl(1), hwl(0), he(17), he(16), he(15), he(14), he(13), he(12), he(11), he(10), he(9), he(8), he(7), he(6), he(5), he(4), he(3),
+  ]);
+  for (const [event, projectId] of [[3, hprj(0)], [8, hprj(0)], [5, hprj(0)], [4, null], [6, null], [14, hprj(0)], [16, hprj(0)]] as const) {
+    expect(page.items.find(({ id }) => id === he(event))).toMatchObject({ projectId });
+  }
+  const routed = [hwl(4), hwl(3), hwl(2), hwl(1), hwl(0), he(17), he(16), he(15), he(14), he(13), he(12), he(11), he(10), he(9), he(8), he(7), he(5), he(3)];
+  expect(ids(await feed('fixture', '?unrouted=false', history))).toEqual(routed);
+  expect(ids(await feed('fixture', `?projectId=${hprj(0)}`, history))).toEqual(routed.filter((id) => id !== hwl(3)));
+  expect(changesOf(page, he(9))).toEqual([hiddenProjectParent]);
+  expect(changesOf(page, he(10))).toEqual([hiddenLogParent]);
+  expect(changesOf(page, he(11))).toEqual([movedLogParent]);
+  expect(changesOf(page, he(12))).toEqual([movedTaskLink]);
+});
+
+it('keeps relations, parents and linked tasks hidden when one side is unknown, sensitive or moved out of a sensitive project', async () => {
+  const page = await feed('redacted-feed-reader', '', history);
+  expect(ids(page)).toEqual([hwl(4), hwl(2), hwl(1), he(17), he(16), he(15), he(14), he(12), he(11), he(10), he(9), he(8), he(7), he(4), he(3)]);
+  for (const event of [9, 10, 11, 12]) expect(changesOf(page, he(event))).toEqual([]);
+  expect(ids(await feed('redacted-feed-reader', `?projectId=${hprj(0)}`, history))).toEqual([
+    hwl(4), hwl(2), hwl(1), he(17), he(16), he(15), he(14), he(12), he(11), he(10), he(9), he(8), he(7), he(3),
+  ]);
+});
+
+it('keeps a WorkLog redacted after the sensitive task it was linked to is purged', async () => {
+  expect(z.object({ rows: z.array(z.unknown()) }).parse(await pool.query('SELECT 1 FROM worklog_tasks WHERE work_log_id = $1', [hl(0)])).rows).toEqual([]);
+  expect(await taint(0)).toBe(true);
+  const page = await feed('redacted-feed-reader', '?kind=worklog', history);
+  expect(ids(page)).not.toContain(hwl(0));
+  expect(ids(await feed('fixture', '?kind=worklog', history))).toContain(hwl(0));
+});
+
+it('latches the sensitive taint on links, moves and sensitivity changes and never clears it', async () => {
+  await db.insert(tasks).values([historyTask(5, 0), historyTask(6, 1)]);
+  await db.insert(workLogs).values([historyLog(5, 3, 0), historyLog(6, 0, 0), historyLog(7, 0, 0), historyLog(8, 1, 0)]);
+  await db.insert(workLogTasks).values({ tenantId: history, workLogId: hl(6), taskId: ht(5) });
+  expect([await taint(5), await taint(6), await taint(7), await taint(8)]).toEqual([false, false, false, true]);
+  await pool.query("UPDATE projects SET sensitivity = 'sensitive' WHERE id = $1", [hp(3)]);
+  await pool.query('UPDATE tasks SET project_id = $1, status_id = $2 WHERE id = $3', [hp(1), hs(1), ht(5)]);
+  await db.insert(workLogTasks).values({ tenantId: history, workLogId: hl(7), taskId: ht(6) });
+  expect([await taint(5), await taint(6), await taint(7)]).toEqual([true, true, true]);
+  await pool.query("UPDATE projects SET sensitivity = 'normal' WHERE id = $1", [hp(3)]);
+  await pool.query('UPDATE work_logs SET sensitive_tainted = false, project_id = $1 WHERE id = $2', [hp(0), hl(5)]);
+  expect(await taint(5)).toBe(true);
 });
