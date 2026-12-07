@@ -50,6 +50,7 @@ const RESOURCE_SCOPES: Partial<Record<Capability, string>> = {
   'comment:read': 'comments:read', 'comment:create': 'comments:create',
   'comment:update': 'comments:update', 'comment:delete': 'comments:delete',
   'change:read': 'changes:read',
+  'worklog:read': 'worklogs:read', 'worklog:write': 'worklogs:write',
 };
 const mayWithToken = (ctx: Ctx, capability: Capability) => {
   const scope = RESOURCE_SCOPES[capability];
