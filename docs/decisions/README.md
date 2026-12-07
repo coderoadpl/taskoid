@@ -31,3 +31,4 @@ this index.
 | D17 | [0017 esbuild CLI bundle and single-file Node SEA binary](0017-cli-bundle-and-single-file-binary.md) | CLI from source through `tsx`; smoke runs the CLI from source | M1 (US-021) |
 | D18 | [0018 Epics: one flat, cross-project task grouping](0018-epics.md) | hard delete default (epics join the D5 soft-delete list) | M2 (US-092) |
 | D19 | [0019 Private Tailscale listener for one workspace](0019-tailscale-single-owner.md) | session-based identity and host-based tenant resolution | M2.5 (US-029) |
+| D20 | [0020 Native clients: `apple/` and `raycast/`](0020-native-clients.md) | TypeScript-only layout under the JS gates; `check` composition | M4 (M4-01 Apple, M4-11 Raycast) |
