@@ -12,17 +12,24 @@ export interface StdioLimits {
   maxConcurrency?: number;
   requestTimeoutMs?: number;
   maxQueued?: number;
+  maxOutboundBytes?: number;
 }
 
-const DEFAULT_LIMITS = { maxLineLength: 1_048_576, maxConcurrency: 16, requestTimeoutMs: 120_000, maxQueued: 64 } as const;
+const DEFAULT_LIMITS = { maxLineLength: 1_048_576, maxConcurrency: 16, requestTimeoutMs: 120_000, maxQueued: 64, maxOutboundBytes: 4_194_304 } as const;
 
 const cancelledParamsSchema = z.object({ requestId: z.union([z.string(), z.int()]), reason: z.string().optional() });
 
-type AbortReason = 'cancelled' | 'timeout';
+type AbortReason = 'cancelled' | 'timeout' | 'closed';
 
 interface Queued {
   message: unknown;
   id: JsonRpcId | undefined;
+}
+
+interface Outbound {
+  line: string;
+  bytes: number;
+  settle: () => void;
 }
 
 const parseLine = (line: string): { ok: true; message: unknown } | { ok: false } => {
@@ -55,20 +62,64 @@ const joined = (pieces: readonly Uint8Array[], size: number): Uint8Array => {
 };
 
 export const runStdio = async (server: McpServer, transport: StdioTransport, limits: StdioLimits = {}): Promise<void> => {
-  const { maxLineLength, maxConcurrency, requestTimeoutMs, maxQueued } = { ...DEFAULT_LIMITS, ...limits };
+  const { maxLineLength, maxConcurrency, requestTimeoutMs, maxQueued, maxOutboundBytes } = { ...DEFAULT_LIMITS, ...limits };
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const pending = new Set<Promise<void>>();
   const inflight = new Map<JsonRpcId, AbortController>();
   const queue: Queued[] = [];
+  const outbound: Outbound[] = [];
   let active = 0;
-  let writing: Promise<void> = Promise.resolve();
+  let outboundBytes = 0;
+  let draining = false;
+  let drainPromise: Promise<void> = Promise.resolve();
+  let activeSendSettle: (() => void) | undefined;
+  let closed = false;
+  let signalClosed = (): void => undefined;
+  const closedSignal = new Promise<'closed'>((resolve) => {
+    signalClosed = () => resolve('closed');
+  });
+
+  const closeTransport = () => {
+    if (closed) return;
+    closed = true;
+    for (const entry of outbound.splice(0)) {
+      outboundBytes -= entry.bytes;
+      entry.settle();
+    }
+    activeSendSettle?.();
+    queue.splice(0);
+    for (const controller of inflight.values()) controller.abort('closed' satisfies AbortReason);
+    signalClosed();
+  };
+
+  const drain = async () => {
+    draining = true;
+    while (!closed) {
+      const next = outbound.shift();
+      if (next === undefined) break;
+      activeSendSettle = next.settle;
+      await Promise.resolve().then(() => transport.write(next.line)).catch(() => undefined);
+      activeSendSettle = undefined;
+      outboundBytes -= next.bytes;
+      next.settle();
+    }
+    draining = false;
+  };
 
   const send = (message: JsonRpcOutbound | null): Promise<void> => {
-    if (message === null) return writing;
+    if (message === null || closed) return Promise.resolve();
     const line = `${JSON.stringify(message)}\n`;
-    writing = writing.then(() => transport.write(line)).catch(() => undefined);
-    return writing;
+    const bytes = encoder.encode(line).length;
+    if (outboundBytes + bytes > maxOutboundBytes) {
+      closeTransport();
+      return Promise.resolve();
+    }
+    return new Promise<void>((settle) => {
+      outbound.push({ line, bytes, settle: () => settle() });
+      outboundBytes += bytes;
+      if (!draining) drainPromise = drain();
+    });
   };
 
   const run = async (message: unknown) => {
@@ -94,8 +145,8 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
     } catch {
       await send(rpcError(id, JSON_RPC_ERRORS.internalError, 'Internal error'));
     } finally {
-      await handling.catch(() => null);
       clearTimeout(timer);
+      await handling.catch(() => null);
       if (inflight.get(id) === controller) inflight.delete(id);
     }
   };
@@ -179,6 +230,7 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
     let bytes = bytesOf(chunk);
     let newline = bytes.indexOf(0x0a);
     while (newline !== -1) {
+      if (closed) return;
       const head = bytes.subarray(0, newline);
       if (discarding) discarding = false;
       else if (size + head.length > maxLineLength) oversized();
@@ -188,7 +240,7 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
       bytes = bytes.subarray(newline + 1);
       newline = bytes.indexOf(0x0a);
     }
-    if (discarding || bytes.length === 0) return;
+    if (closed || discarding || bytes.length === 0) return;
     pieces.push(bytes.slice());
     size += bytes.length;
     if (size > maxLineLength) {
@@ -198,9 +250,20 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
       size = 0;
     }
   };
-  for await (const chunk of transport.input) consume(chunk);
-  if (carried !== '') consume(new Uint8Array(0));
-  if (!discarding) handleLine(decoder.decode(joined(pieces, size)));
+  const iterator = transport.input[Symbol.asyncIterator]();
+  while (!closed) {
+    const next = await Promise.race([iterator.next(), closedSignal]);
+    if (next === 'closed' || next.done === true) break;
+    consume(next.value);
+  }
+  if (closed) {
+    void iterator.return?.().catch(() => undefined);
+  } else {
+    if (carried !== '') consume(new Uint8Array(0));
+    if (!closed && !discarding) handleLine(decoder.decode(joined(pieces, size)));
+  }
+  while (!closed && (pending.size > 0 || draining || outbound.length > 0)) {
+    await Promise.race([Promise.all([...pending, drainPromise]), closedSignal]);
+  }
   while (pending.size > 0) await Promise.all(pending);
-  await writing;
 };

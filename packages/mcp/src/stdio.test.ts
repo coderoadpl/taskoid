@@ -272,6 +272,82 @@ describe('stdio transport', () => {
     ]);
   });
 
+  it('shuts down once replies stuck behind a stalled stdout would exceed the outbound byte bound', async () => {
+    const gated = gatedServer();
+    const out: string[] = [];
+    const maxOutboundBytes = 1024;
+    const replyBytes = (message: unknown) => new TextEncoder().encode(`${JSON.stringify(message)}\n`).length;
+    const floodReplies = (id: number) => [
+      { jsonrpc: '2.0', id, error: { code: -32603, message: 'Server is busy: too many queued requests', data: { maxQueued: 1 } } },
+      { jsonrpc: '2.0', id: id + 1, error: { code: -32600, message: 'Invalid JSON-RPC message' } },
+      { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } },
+      { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Message exceeds the 64-byte limit' } },
+    ].reduce((total, reply) => total + replyBytes(reply), 0);
+    let pulled = 0;
+    async function* flood() {
+      yield lines(ping(1), ping(2)).join('');
+      for (let id = 100; id < 2100; id += 2) {
+        pulled += 1;
+        yield [...lines(ping(id), { jsonrpc: '2.0', id: id + 1, method: 42 }), '{not json}\n', `${'x'.repeat(80)}\n`].join('');
+      }
+    }
+    const outcome = await Promise.race([
+      runStdio(gated.server, {
+        input: flood(),
+        write: (line) => {
+          out.push(line);
+          return new Promise<void>(() => undefined);
+        },
+      }, { maxConcurrency: 1, maxQueued: 1, maxLineLength: 64, maxOutboundBytes }).then(() => 'finished'),
+      new Promise((resolve) => setTimeout(() => resolve('hung'), 1000)),
+    ]);
+    gated.release();
+    const accepted = Array.from({ length: pulled - 1 }, (_, index) => floodReplies(100 + index * 2)).reduce((total, bytes) => total + bytes, 0);
+    expect(outcome).toBe('finished');
+    expect(gated.signals.get(1)?.aborted).toBe(true);
+    expect(gated.signals.get(1)?.reason).toBe('closed');
+    expect(gated.signals.has(2)).toBe(false);
+    expect(accepted).toBeLessThanOrEqual(maxOutboundBytes);
+    expect(accepted + floodReplies(100 + (pulled - 1) * 2)).toBeGreaterThan(maxOutboundBytes);
+    expect(out).toHaveLength(1);
+    expect(out.join('')).not.toContain('timed out');
+  });
+
+  it('shuts down on an outbound overflow from a handler while stdin waits for the next chunk', async () => {
+    const out: string[] = [];
+    let signal: AbortSignal | undefined;
+    const noisy: McpServer = {
+      handle: async (message, options) => {
+        const id = z.object({ id: z.number() }).parse(message).id;
+        signal = options?.signal;
+        const aborted = new Promise<void>((resolve) => options?.signal?.addEventListener('abort', () => resolve(), { once: true }));
+        await tick();
+        const note = { jsonrpc: '2.0' as const, method: 'notifications/message', params: { data: 'x'.repeat(200) } };
+        void options?.notify?.(note);
+        void options?.notify?.(note);
+        await aborted;
+        return { jsonrpc: '2.0', id, result: {} };
+      },
+    };
+    async function* parked() {
+      yield lines(ping(1)).join('');
+      await new Promise<void>(() => undefined);
+    }
+    const outcome = await Promise.race([
+      runStdio(noisy, {
+        input: parked(),
+        write: (line) => {
+          out.push(line);
+          return new Promise<void>(() => undefined);
+        },
+      }, { maxOutboundBytes: 300 }).then(() => 'finished'),
+      new Promise((resolve) => setTimeout(() => resolve('hung'), 1000)),
+    ]);
+    expect(outcome).toBe('finished');
+    expect(signal?.reason).toBe('closed');
+    expect(out).toHaveLength(1);
+  });
+
   it('answers malformed and invalid lines even while the queue is full', async () => {
     const sink = collector();
     const gated = gatedServer();
