@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -22,6 +22,7 @@ interface Step {
   env?: Record<string, string>;
   stdin?: string;
   before?: (vars: Map<string, string>, db: pg.Client) => Promise<void>;
+  after?: (parsed: unknown, db: pg.Client) => Promise<void>;
 }
 
 const OWNER = ['--email', 'demo@taskoid.test', '--password', 'demo-taskoid-1234'];
@@ -318,8 +319,13 @@ const SCENARIO: Step[] = [
   { name: 'migrate-todoist-json', home: 'anon', argv: ['--json', '--workspace', 'acme', '--origin', 'https://taskoid.example', 'migrate', 'todoist-json', '{{local}}/todoist'] },
   { name: 'migrate-todoist-json--write', home: 'anon', argv: ['--json', '--workspace', 'acme', 'migrate', 'todoist-json', '{{local}}/todoist', '--project-map', '{{local}}/todoist-map.json', '--write'] },
   {
-    name: 'hook', home: 'anon', argv: ['--json', 'hook', 'claude-code', 'SessionStart', '--outbox-dir', '{{local}}/outbox', '--budget-ms', '1000'],
-    stdin: '{"session_id":"golden-hook","source":"startup","cwd":"{{local}}/mapped-wt/src"}',
+    name: 'hook', home: 'owner', argv: ['--json', 'hook', 'claude-code', 'SessionStart', '--outbox-dir', '{{local}}/outbox', '--budget-ms', '1000'],
+    stdin: '{"session_id":"golden-hook","source":"startup","cwd":"{{local}}/shared/notes"}',
+    after: async (parsed, db) => {
+      expect(parsed).toMatchObject({ ok: true, data: { flushed: 1, pending: 0 } });
+      const { rows } = await db.query<{ count: number }>("SELECT count(*)::int AS count FROM work_logs WHERE native_session_id = 'golden-hook'");
+      expect(rows[0]?.count).toBe(1);
+    },
   },
 ];
 
@@ -400,6 +406,7 @@ describe('CLI golden corpus (NFR-17)', () => {
           throw new Error(`${step.name}: stdout is not one JSON document (exit ${String(result.code)})\nstdout: ${result.stdout}\nstderr: ${result.stderr}`);
         }
         for (const [name, path] of Object.entries(step.capture ?? {})) vars.set(name, pick(parsed, path));
+        await step.after?.(parsed, client);
         const actual: GoldenRecord = { argv: step.argv, exitCode: result.code, stdout: normalize(parsed) };
         if (updating) {
           writeGolden(step.name, actual);
@@ -431,5 +438,8 @@ describe('CLI golden corpus (NFR-17)', () => {
       JSON.stringify({ session_id: 'golden-stop', cwd: home }),
     );
     expect(result).toEqual({ code: 0, stdout: '', stderr: '' });
+    const entries = readdirSync(join(home, 'outbox', 'entries'));
+    expect(entries).toHaveLength(1);
+    expect(readFileSync(join(home, 'outbox', 'entries', entries[0] ?? ''), 'utf8')).toContain('"golden-stop"');
   });
 });

@@ -63,6 +63,7 @@ import {
 import { hostHeaders } from './host-label.js';
 import { HOOK_DEFAULT_BUDGET_MS, readProcessStdin, runHook } from './hook.js';
 import { defaultOutboxDir } from './hook-outbox.js';
+import { HOOK_DEADLINE_ENV, HOOK_INNER_ENV, superviseHook } from './hook-supervisor.js';
 import { describeOpen, localTrustedRoots, realDirectory, runOpen, type OpenExecutor } from './open-action.js';
 import { emit, type OutputMode } from './output.js';
 import { isDirectory, resolveRepoConfig, TASKOID_JSON, type RepoResolution } from './repo-config.js';
@@ -1903,6 +1904,9 @@ migrate.command('todoist-json [paths...]')
 
 const HOOK_EXIT_GRACE_MS = 100;
 const HOOK_HARD_LIMIT_MS = 1400;
+const hookDeadlineSchema = z.coerce.number().int().positive();
+let hookSupervisorEnabled = false;
+export const enableHookSupervisor = (): void => { hookSupervisorEnabled = true; };
 const hookOptionsSchema = z.object({ outboxDir: z.string().min(1).optional(), budgetMs: z.coerce.number().int().min(0).max(HOOK_DEFAULT_BUDGET_MS).optional() });
 const hookGlobalsSchema = z.object({
   json: z.boolean().catch(false), workspace: z.string().optional().catch(undefined), tenant: z.string().optional().catch(undefined),
@@ -1918,8 +1922,20 @@ program.command('hook <harness> <event>')
     const json = globals.success && globals.data.json;
     const input = hookOptionsSchema.safeParse(options);
     const requestedBudgetMs = input.success ? input.data.budgetMs ?? HOOK_DEFAULT_BUDGET_MS : HOOK_DEFAULT_BUDGET_MS;
-    const budgetMs = Math.max(0, Math.min(requestedBudgetMs, HOOK_HARD_LIMIT_MS - HOOK_EXIT_GRACE_MS - performance.now()));
-    setTimeout(() => process.exit(0), budgetMs + HOOK_EXIT_GRACE_MS).unref();
+    const inner = process.env[HOOK_INNER_ENV] === '1';
+    if (hookSupervisorEnabled && !inner) {
+      const hardBudgetMs = Math.max(0, Math.min(requestedBudgetMs, HOOK_HARD_LIMIT_MS - Math.ceil(performance.now())));
+      superviseHook({
+        hardBudgetMs, deadlineEpoch: Date.now() + hardBudgetMs,
+        fallbackOutput: json ? `${JSON.stringify({ ok: true, data: { harness, event, action: 'failed', error: 'Timeout' } }, null, 2)}\n` : '',
+      });
+      return;
+    }
+    const deadlineEpoch = inner ? hookDeadlineSchema.safeParse(process.env[HOOK_DEADLINE_ENV]) : null;
+    const budgetMs = deadlineEpoch?.success === true
+      ? Math.max(0, Math.min(requestedBudgetMs, deadlineEpoch.data - Date.now() - HOOK_EXIT_GRACE_MS))
+      : Math.max(0, Math.min(requestedBudgetMs, HOOK_HARD_LIMIT_MS - HOOK_EXIT_GRACE_MS - performance.now()));
+    setTimeout(() => process.exit(0), budgetMs + HOOK_EXIT_GRACE_MS / 2).unref();
     const outboxDir = input.success && input.data.outboxDir !== undefined ? resolvePath(input.data.outboxDir) : defaultOutboxDir(process.env, homedir());
     try {
       const result = await runHook({

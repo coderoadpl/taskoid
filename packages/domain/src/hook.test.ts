@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   checkedHookRoute, emptyHookSessionState, extractTaskRefs, formatHookContext, HOOK_CONTEXT_MAX_LINES, HOOK_EVENTS, HOOK_HARNESSES, hookDedupeKey,
-  hookLogKey, hookOutput, hookPayloadDigest, isNonBlockingHookOutput, isTaskoidTool, normalizeHook, parseHookEvent, parseHookHarness, planHook,
-  rememberSentKey, renderHookContext, STOP_DEBOUNCE_MS, stopDue, taskRefsChanged,
+  hookLogKey, hookOutboxEntrySchema, hookOutput, hookPayloadDigest, isNonBlockingHookOutput, isTaskoidTool, normalizeHook, parseHookEvent, parseHookHarness, planHook,
+  isWellFormedText, rememberSentKey, renderHookContext, STOP_DEBOUNCE_MS, stopDue, taskRefsChanged,
   type HookEvent, type HookHarness, type HookPayload, type HookPlanInput, type HookRoute, type HookSession, type HookSessionState,
 } from './hook.js';
 import { encodePublicId } from './public-id.js';
@@ -221,6 +221,16 @@ describe('planHook', () => {
     expect(lines).toEqual([
       'Taskoid WorkLog: wl_1.', 'Shared repository: no project picked. Route candidates:', `- ${PROJECT} Book`, `Route with: taskoid worklog route wl_1 <prj_id>`,
     ]);
+  });
+
+  it('rejects a queued entry whose identifiers carry a lone surrogate', () => {
+    const planned = plan({ session: session('codex', 'SessionStart', { session_id: 's', thread_id: 'th-1' }) });
+    expect(hookOutboxEntrySchema.safeParse(planned.entry).success).toBe(true);
+    for (const field of ['nativeSessionId', 'threadId', 'agentId', 'origin', 'workspace'] as const) {
+      expect(hookOutboxEntrySchema.safeParse({ ...planned.entry, [field]: 'a\uD800' }).success, field).toBe(false);
+    }
+    expect(isWellFormedText('\uD83D\uDE00')).toBe(true);
+    expect(isWellFormedText('\uDC00x')).toBe(false);
   });
 
   it('records an unrouted WorkLog with its repository path', () => {

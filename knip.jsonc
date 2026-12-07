@@ -26,7 +26,9 @@
         // dr:drill client provisioning shell out to; not package dependencies.
         "gpg",
         "sha256sum",
-        "dpkg-deb"
+        "dpkg-deb",
+        "mkfifo",
+        "ps"
       ]
     },
     "packages/*": {

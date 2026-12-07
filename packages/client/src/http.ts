@@ -117,7 +117,7 @@ const withAttribution = (headers: Record<string, string>, attribution?: z.output
 };
 
 const STATUS_ERROR_CODES: ReadonlyMap<number, ErrorCode> = new Map<number, ErrorCode>([
-  [400, 'validation'], [401, 'unauthorized'], [402, 'quota_exceeded'], [403, 'forbidden'], [404, 'not_found'], [409, 'conflict'],
+  [400, 'validation'], [401, 'unauthorized'], [402, 'quota_exceeded'], [403, 'forbidden'], [404, 'not_found'], [408, 'unavailable'], [409, 'conflict'],
   [410, 'cursor_expired'], [412, 'precondition_failed'], [413, 'payload_too_large'], [422, 'validation'], [429, 'rate_limited'], [500, 'internal'],
 ]);
 const statusErrorCode = (status: number): ErrorCode => STATUS_ERROR_CODES.get(status) ?? (status >= 500 ? 'unavailable' : 'validation');

@@ -1,7 +1,7 @@
 import { createApiClient, type ApiClient } from '@taskoid/client';
 import { TENANT_HEADER, workLogEventInputSchema, workLogUpsertInputSchema, type WorkLogWire } from '@taskoid/contract';
 import {
-  canonicalSlugSchema, hookLogKey, hookOutput, hookPayloadDigest, hookPayloadSchema, normalizeHook, parseHookEvent, parseHookHarness, planHook,
+  canonicalSlugSchema, hookLogKey, isWellFormedText, hookOutput, hookPayloadDigest, hookPayloadSchema, normalizeHook, parseHookEvent, parseHookHarness, planHook,
   rememberSentKey, renderHookContext, withHookLogState, type AppError, type ErrorCode, type HookOutboxEntry, type HookOutput, type HookRoute,
 } from '@taskoid/domain';
 import type { Readable } from 'node:stream';
@@ -125,16 +125,17 @@ interface FlushContext {
 const scopeOf = (entry: HookOutboxEntry): HookStateScope =>
   ({ origin: entry.origin, workspace: entry.workspace, harness: entry.harness, nativeSessionId: entry.nativeSessionId });
 const workLogIdentity = (entry: HookOutboxEntry): string =>
-  [entry.origin, entry.workspace ?? '', entry.harness, entry.nativeSessionId, entry.threadId ?? '', entry.agentId ?? ''].map(encodeURIComponent).join('|');
+  JSON.stringify([entry.origin, entry.workspace ?? '', entry.harness, entry.nativeSessionId, entry.threadId ?? '', entry.agentId ?? '']);
 
 const classify = (error: AppError, context: FlushContext): SendOutcome => {
   if (DEFER_ERRORS.has(error.code)) return { kind: 'defer' };
   const status = statusOf(error) ?? 0;
-  if (!RETRY_ERRORS.has(error.code) && status < 500 && status !== 429) return { kind: 'dropped' };
+  if (!RETRY_ERRORS.has(error.code) && status < 500 && status !== 429 && status !== 408) return { kind: 'dropped' };
   return context.monotonic() >= context.deadline ? { kind: 'halt' } : { kind: 'backoff' };
 };
 
-const sendEntry = async ({ entry, id }: QueuedEntry, context: FlushContext, signal: AbortSignal): Promise<SendOutcome> => {
+const sendQueued = async ({ entry, id }: QueuedEntry, context: FlushContext, signal: AbortSignal): Promise<SendOutcome> => {
+  if (!isWellFormedText(entry.nativeSessionId)) return { kind: 'dropped' };
   const api = context.clientFor(entry);
   const upsert = workLogUpsertInputSchema.safeParse(entry.upsert);
   if (!upsert.success) return { kind: 'dropped' };
@@ -164,6 +165,15 @@ const sendEntry = async ({ entry, id }: QueuedEntry, context: FlushContext, sign
     if (!recorded.ok) return classify(recorded.error, context);
   }
   return { kind: 'sent', workLogId: workLog.id, parentWorkLogId };
+};
+
+const sendEntry = async (queued: QueuedEntry, context: FlushContext, signal: AbortSignal): Promise<SendOutcome> => {
+  try {
+    return await sendQueued(queued, context, signal);
+  } catch (error) {
+    if (error instanceof URIError) return { kind: 'dropped' };
+    throw error;
+  }
 };
 
 const recordSent = async (queued: QueuedEntry, sent: { workLogId: string; parentWorkLogId: string | null }, context: FlushContext): Promise<void> => {

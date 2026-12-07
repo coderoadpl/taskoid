@@ -218,12 +218,36 @@ describe('runHook offline', () => {
     expect(openHookOutbox(harness.outboxDir).readDestination(hookDestination(ORIGIN, 'acme'))).toEqual({ failures: 0 });
   });
 
+  it('keeps an entry queued and backs off on a plain HTTP 408', async () => {
+    const harness = setup();
+    const first = await hook(harness, 'codex', 'Interrupt', { session_id: 'rt-1' }, () => Promise.resolve(new Response('timeout', { status: 408 })));
+    expect(first).toMatchObject({ queued: true, flushed: 0, dropped: 0, pending: 1 });
+    expect(entryTexts(harness)).toHaveLength(1);
+    expect(openHookOutbox(harness.outboxDir).readDestination(hookDestination(ORIGIN, 'acme'))).toEqual({ failures: 1, retryAt: harness.clock.now + 2_000 });
+  });
+
+  it('drops a queued entry with a lone surrogate and still flushes the next one for the same destination', async () => {
+    const harness = setup();
+    await hook(harness, 'codex', 'Interrupt', { session_id: 'ls-1' }, downFetch);
+    const entries = join(harness.outboxDir, 'entries');
+    const [healthy = ''] = readdirSync(entries);
+    const template = z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(join(entries, healthy), 'utf8')));
+    writeFileSync(join(entries, 'corrupt.json'), JSON.stringify({ ...template, key: 'corrupt', sequence: 1, nativeSessionId: '\uD800' }));
+    expect(readdirSync(entries)).toHaveLength(2);
+    const server = fakeServer();
+    harness.clock.now += 3_000;
+    const result = await hook(harness, 'codex', 'Interrupt', { session_id: 'ls-2' }, server.fetchImpl);
+    expect(result).toMatchObject({ flushed: 2, pending: 0 });
+    expect(readdirSync(entries)).toEqual([]);
+    expect(server.requests.some((request) => request.path.includes('%ED') || request.path.includes('%EF%BF%BD'))).toBe(false);
+  });
+
   it('flushes one WorkLog in order without waiting for another that is busy', async () => {
     const harness = setup();
     await hook(harness, 'claude-code', 'PostToolUse', { session_id: 'fa-1', tool_name: 'mcp__taskoid__task_get', tool_use_id: 'tu-1' }, downFetch);
     await hook(harness, 'claude-code', 'PostToolUse', { session_id: 'fa-1', tool_name: 'mcp__taskoid__task_get', tool_use_id: 'tu-2' }, downFetch);
     harness.clock.now += 3_000;
-    const release = openHookOutbox(harness.outboxDir).tryLock(`flush|${[ORIGIN, 'acme', 'claude-code', 'fa-1', '', ''].map(encodeURIComponent).join('|')}`);
+    const release = openHookOutbox(harness.outboxDir).tryLock(`flush|${JSON.stringify([ORIGIN, 'acme', 'claude-code', 'fa-1', '', ''])}`);
     expect(release).not.toBeNull();
     const server = fakeServer();
     const other = await hook(harness, 'claude-code', 'Interrupt', { session_id: 'fa-2' }, server.fetchImpl);

@@ -3,11 +3,12 @@ import { CommanderError } from 'commander';
 import { err, internal, validation } from '@taskoid/domain';
 
 import { emit } from './output.js';
-import { CliBail, program } from './program.js';
+import { CliBail, enableHookSupervisor, program } from './program.js';
 
 const wantsJson = process.argv.includes('--json');
 
 // No top-level await: the single-file binary is a CommonJS bundle (Node SEA).
+enableHookSupervisor();
 export const done = program.parseAsync(process.argv).catch((error: unknown) => {
   if (error instanceof CliBail) return;
   if (error instanceof CommanderError) {

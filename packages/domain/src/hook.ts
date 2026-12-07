@@ -23,6 +23,8 @@ export const parseHookHarness = (value: string): HookHarness | null => HOOK_HARN
 export const parseHookEvent = (value: string): HookEvent | null => HOOK_EVENTS.find((event) => eventKey(event) === eventKey(value)) ?? null;
 
 export const hookPayloadSchema = z.record(z.string(), z.unknown());
+export const isWellFormedText = (value: string): boolean => !/\p{Cs}/u.test(value);
+const wellFormedTextSchema = z.string().refine(isWellFormedText, { message: 'must be well-formed UTF-16' });
 export type HookPayload = z.infer<typeof hookPayloadSchema>;
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -303,13 +305,13 @@ export const hookOutboxEntrySchema = z.object({
   key: z.string().min(1).max(4096),
   sequence: z.number().int().positive(),
   createdAt: z.iso.datetime({ offset: true }),
-  origin: z.string().min(1),
-  workspace: z.string().nullable(),
+  origin: wellFormedTextSchema.min(1),
+  workspace: wellFormedTextSchema.nullable(),
   harness: z.enum(HOOK_HARNESSES),
   event: z.enum(HOOK_EVENTS),
-  nativeSessionId: z.string().min(1),
-  threadId: z.string().nullable(),
-  agentId: z.string().nullable(),
+  nativeSessionId: wellFormedTextSchema.min(1),
+  threadId: wellFormedTextSchema.nullable(),
+  agentId: wellFormedTextSchema.nullable(),
   upsert: z.record(z.string(), z.unknown()),
   parent: z.record(z.string(), z.unknown()).nullable(),
   workLogEvent: outboxEventSchema.nullable(),

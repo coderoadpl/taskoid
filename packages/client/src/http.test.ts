@@ -272,7 +272,7 @@ describe('createApiClient', () => {
 
   it.each([
     [502, 'unavailable'], [503, 'unavailable'], [500, 'internal'], [401, 'unauthorized'], [403, 'forbidden'], [404, 'not_found'],
-    [409, 'conflict'], [429, 'rate_limited'], [400, 'validation'], [418, 'validation'],
+    [408, 'unavailable'], [409, 'conflict'], [429, 'rate_limited'], [400, 'validation'], [418, 'validation'],
   ] as const)('keeps HTTP %i on a non-JSON error body as %s', async (status, code) => {
     const fetchImpl: typeof fetch = async () =>
       new Response('<html>oops</html>', { status, headers: { 'content-type': 'text/html' } });
