@@ -470,6 +470,48 @@ describe('planHook', () => {
       expect(plan({ session: end, state: started.state, nowMs: NOW + 1 }).aliases).toEqual([legacyKey('SessionEnd', 'digest@1')]);
       expect(plan({ session: session('claude-code', 'SessionStart', { session_id: 's' }) }).state.logs[hookLogKey(null, null)]).toMatchObject({ closed: false });
     });
+
+    it('keeps a session resumed before the upgrade open once 64 tool receipts evicted its end and resume keys', () => {
+      const calls = Array.from({ length: 64 }, (_, index) => `call-${String(index)}`);
+      const upgradedKeys = calls.map((sourceId) => hookDedupeKey({
+        destination: 'https://taskoid.example|acme', installationId: INSTALLATION, harness: 'claude-code', nativeSessionId: 's', threadId: null, agentId: null,
+        event: 'PostToolUse', sourceKind: 'tool', sourceId, epoch: 1,
+      }));
+      for (const sentKeys of [calls.map((call) => legacyKey('PostToolUse', `${call}@1`)), upgradedKeys]) {
+        const state = migrated(sentKeys);
+        const replay = plan({ session: session('claude-code', 'PostToolUse', { session_id: 's', tool_name: 'mcp__taskoid__task_get', tool_use_id: 'call-63' }), state });
+        expect(replay.entry).toBeNull();
+        expect(replay.state).toBe(state);
+        const stopped = plan({ session: session('claude-code', 'Stop', { session_id: 's' }), state });
+        expect(stopped.state.logs[hookLogKey(null, null)]).toEqual({ epoch: 1, closed: false, lastStopAt: NOW });
+        const ended = plan({ session: end, state });
+        expect(ended.entry?.workLogEvent?.sourceEventId).toBe('hook:session.ended:e1:digest:digest');
+        expect(ended.state.logs[hookLogKey(null, null)]).toEqual({ epoch: 1, closed: true });
+      }
+    });
+
+    it('leaves the pre-upgrade state of a Codex foreign thread untouched on a duplicate or rejected event', () => {
+      const codexLegacy = (event: HookEvent, sourceId: string) =>
+        ['https://taskoid.example|acme', INSTALLATION, 'codex', 's', 'th-2', '', event, sourceId].map(encodeURIComponent).join('|');
+      const keys = [codexLegacy('SessionStart', 'digest'), codexLegacy('SessionEnd', 'digest')];
+      const codexState = (sentKeys: readonly string[]): HookSessionState =>
+        ({ ...emptyHookSessionState(), sentKeys: [...sentKeys], logs: { [hookLogKey('th-2', null)]: { epoch: 1 } } });
+      const codexEnd = session('codex', 'SessionEnd', { session_id: 's', thread_id: 'th-2', reason: 'exit' });
+      const codexStartup = session('codex', 'SessionStart', { session_id: 's', thread_id: 'th-2', source: 'startup' });
+      for (const input of [{ state: codexState(keys) }, { state: codexState([]), pendingKeys: () => keys }]) {
+        for (const replayed of [codexEnd, codexStartup]) {
+          const replay = plan({ session: replayed, ...input });
+          expect(replay.entry).toBeNull();
+          expect(replay.state).toBe(input.state);
+          expect(replay.state.threadId).toBeNull();
+          expect(replay.state.logs[hookLogKey('th-2', null)]).toEqual({ epoch: 1 });
+        }
+      }
+      const seen: HookSessionState = { ...emptyHookSessionState(), logs: { [hookLogKey('th-2', null)]: { epoch: 0, seenRunIds: ['r1'] } } };
+      const rerun = plan({ session: session('codex', 'SessionStart', { session_id: 's', thread_id: 'th-2', source: 'resume', run_id: 'r1' }), state: seen });
+      expect(rerun.entry).toBeNull();
+      expect(rerun.state).toBe(seen);
+    });
   });
 
   it('dedupes a replayed SessionStart after it was sent', () => {

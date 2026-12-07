@@ -618,6 +618,37 @@ describe('runHook across the dedupe key upgrade', () => {
     expect(new Set(eventsNamed(server, 'session.ended').map((request) => request.body['sourceEventId'])).size).toBe(2);
   });
 
+  it('never rewrites the pre-upgrade state of a Codex thread for an end replayed while its pre-upgrade one is still queued', async () => {
+    const harness = setup();
+    const end = { session_id: 's', thread_id: 'th-2', reason: 'exit' };
+    expect(await hook(harness, 'codex', 'SessionEnd', end, downFetch)).toMatchObject({ queued: true, pending: 1 });
+    const outbox = openHookOutbox(harness.outboxDir);
+    const legacy = legacyHookDedupeKey({
+      destination: hookDestination(ORIGIN, 'acme'), installationId: outbox.installationId, harness: 'codex', nativeSessionId: 's',
+      threadId: 'th-2', agentId: null, event: 'SessionEnd', sourceId: digestOf(harness, end), epoch: 0,
+    });
+    const [name = ''] = readdirSync(entriesOf(harness));
+    const queued = z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(join(entriesOf(harness), name), 'utf8')));
+    rmSync(join(entriesOf(harness), name));
+    writeFileSync(join(entriesOf(harness), `${hookDigest(legacy)}.json`), JSON.stringify({ ...queued, key: legacy }), { mode: 0o600 });
+    const preUpgrade = { ...emptyHookSessionState(), logs: { [hookLogKey('th-2', null)]: { epoch: 1 } } };
+    outbox.writeState(scope('s', 'acme', 'codex'), preUpgrade);
+    expect(await hook(harness, 'codex', 'SessionEnd', end, downFetch)).toMatchObject({ queued: false, pending: 1 });
+    expect(openHookOutbox(harness.outboxDir).readState(scope('s', 'acme', 'codex'))).toEqual(preUpgrade);
+  });
+
+  it('dedupes a tool receipt and keeps the epoch open for a resumed session whose end and resume keys 64 receipts evicted', async () => {
+    const harness = setup();
+    const calls = Array.from({ length: 64 }, (_, index) => `call-${String(index)}`);
+    preUpgradeState(harness, 'ev-1', calls.map((call) => legacyKeyOf(harness, 'ev-1', 'PostToolUse', call, 1)));
+    const server = fakeServer();
+    const replay = { session_id: 'ev-1', tool_name: 'mcp__taskoid__task_get', tool_use_id: 'call-63' };
+    expect(await hook(harness, 'claude-code', 'PostToolUse', replay, server.fetchImpl)).toMatchObject({ queued: false, pending: 0 });
+    expect(server.requests).toEqual([]);
+    expect(await hook(harness, 'claude-code', 'Stop', { session_id: 'ev-1' }, server.fetchImpl)).toMatchObject({ queued: true, pending: 0 });
+    expect(openHookOutbox(harness.outboxDir).readState(scope('ev-1')).logs[hookLogKey(null, null)]).toMatchObject({ epoch: 1, closed: false });
+  });
+
   it('replaces a corrupt pre-upgrade entry at the alias path instead of dropping the event', async () => {
     const harness = setup();
     const payload = { session_id: 'cr-1', tool_name: 'mcp__taskoid__task_get', tool_use_id: '漢'.repeat(500) };

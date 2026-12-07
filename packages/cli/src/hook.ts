@@ -399,14 +399,15 @@ export const runHook = async (request: HookRequest, deps: HookDeps): Promise<Hoo
   const outbox = openHookOutbox(request.outboxDir);
   const scope: HookStateScope = { origin: target.origin, workspace: target.workspace, harness, nativeSessionId: session.value.nativeSessionId };
   const planned = await outbox.withStateLock(scope, Math.min(deadline, monotonic() + HOOK_STATE_LOCK_MS), monotonic, () => {
+    const state = outbox.readState(scope);
     const plan = planHook({
-      session: session.value, route, state: outbox.readState(scope), nowMs: deps.now(), host, installationId: outbox.installationId,
+      session: session.value, route, state, nowMs: deps.now(), host, installationId: outbox.installationId,
       origin: target.origin, workspace: target.workspace, payloadDigest: hookPayloadDigest(payload),
       pendingKeys: () => outbox.list().filter(({ entry }) => entry.origin === target.origin && entry.workspace === target.workspace
         && entry.harness === harness && entry.nativeSessionId === session.value.nativeSessionId).map(({ entry }) => entry.key),
     });
     const enqueued = plan.entry === null ? null : outbox.enqueue(plan.entry, plan.aliases);
-    if (enqueued !== 'full' && enqueued !== 'duplicate') outbox.writeState(scope, plan.state);
+    if (enqueued !== 'full' && enqueued !== 'duplicate' && plan.state !== state) outbox.writeState(scope, plan.state);
     return { plan, enqueued };
   }, request.signal);
   if (planned === null) return result('skipped', 'busy');
