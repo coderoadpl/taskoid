@@ -143,7 +143,7 @@ describe('Todoist API v1 transport', () => {
     expect(await commented(true)).toEqual(['own', 'sub-task', 'team-task']);
   });
 
-  it('adds completed tasks once, marks them checked and detaches them from vanished projects, sections and parents', async () => {
+  it('adds completed tasks once, marks them checked, detaches them from vanished projects and sections, and keeps their parent for the planner', async () => {
     const windows: (string | null)[][] = [];
     const warnings: string[] = [];
     const snapshot = await read(async (input) => {
@@ -172,7 +172,7 @@ describe('Todoist API v1 transport', () => {
     expect(snapshot.tasks.map(({ id, checked, section_id, parent_id }) => ({ id, checked, section_id, parent_id }))).toEqual([
       { id: 'active', checked: undefined, section_id: undefined, parent_id: undefined },
       { id: 'done', checked: true, section_id: 's', parent_id: 'active' },
-      { id: 'orphan-parent', checked: true, section_id: null, parent_id: null },
+      { id: 'orphan-parent', checked: true, section_id: null, parent_id: 'purged' },
     ]);
     expect(warnings).toEqual([expect.stringContaining('Completed task lost')]);
     expect(snapshot.filters).toEqual([{ id: 'f', name: 'Work', query: 'today & #Work' }]);

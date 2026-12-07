@@ -486,6 +486,9 @@ export const linkWorkLogTask = async (ctx: Ctx, id: string, taskRef: string, bod
   });
 };
 
+const blockedReceipt = (error: AppError) => error.code === 'idempotency_key_reused'
+  || (error.code === 'conflict' && z.object({ reason: z.literal('idempotency_receipt_retained') }).safeParse(error.details).success);
+
 const staleEvent = (log: WorkLog, localSequence: number | undefined) =>
   (localSequence !== undefined && localSequence < log.localSequence) || (localSequence === undefined && log.localSequence > 0);
 
@@ -504,12 +507,17 @@ export const addWorkLogEvent = async (ctx: Ctx, id: string, body: unknown, deps:
     const loaded = await loadWritable(ctx, deps, tenantId, key.value);
     if (!loaded.ok) return loaded;
     const replay = await replayed(ctx, deps, tenantId, request);
-    if (!replay.ok) return replay;
-    if (replay.value) return ok(replay.value);
+    if (!replay.ok && !blockedReceipt(replay.error)) return replay;
+    if (replay.ok && replay.value) return ok(replay.value);
     const { log, sensitive } = loaded.value;
     const now = deps.clock.nowIso();
     const present = viewer(ctx, sensitive, Date.parse(now), await hostEnvironments(deps, tenantId));
     const redact = redactsFor(ctx, sensitive);
+    if (!replay.ok) {
+      const recorded = await deps.workLogs.findEvent(tenantId, log.id, sourceEventId);
+      if (!recorded) return replay;
+      return ok({ response: serialize({ workLog: present(log), event: presentEvent(recorded, redact), duplicate: true }), replayed: true });
+    }
     const match = checkIfMatch(log, request, present);
     if (!match.ok) return match;
     const guard = projectWrite(log.projectId, sensitive, undefined);

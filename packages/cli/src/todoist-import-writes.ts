@@ -16,6 +16,7 @@ type Resolve = (key: string) => string;
 type ForKey = (key: string) => ApiClient;
 type Operation<T extends TodoistImportOperation['type']> = Extract<TodoistImportOperation, { type: T }>;
 
+const importAgentId = (projectKey: string) => `todoist-import:${projectKey}`;
 const importIdempotencyKey = (key: string) => idempotencyKeySchema.safeParse(key).success ? key : `todoist:v1:sha256:${importDigest(key)}`;
 
 const writeId = (result: Result<object, AppError>, key?: 'comment' | 'workLog' | 'task'): Applied => {
@@ -176,7 +177,7 @@ const prepare = (operation: TodoistImportOperation, resolve: Resolve): Write[] =
     case 'workLogs': {
       const { agentKind, nativeSessionId, t3ThreadId, resume, host, startedAt, lastActivityAt, endedAt, state, summary } = operation;
       const input = workLogUpsertInputSchema.parse({
-        agentId: `todoist-import:${operation.projectKey}`, projectId: resolve(operation.projectKey), t3ThreadId, resume, host, startedAt, lastActivityAt, endedAt, state,
+        agentId: importAgentId(operation.projectKey), projectId: resolve(operation.projectKey), t3ThreadId, resume, host, startedAt, lastActivityAt, endedAt, state,
         summary: workLogSummary(summary),
       });
       return [async (api) => writeId(await api.upsertWorkLog(agentKind, nativeSessionId, input), 'workLog')];
@@ -271,7 +272,7 @@ export interface TodoistLiveState {
   sections: Map<string, Promise<Result<{ id: string; name: string }[], AppError>>>;
   comments: Map<string, Promise<Result<{ id: string; body: string }[], AppError>>>;
   tasks: Map<string, Promise<Result<{ id: string; externalRefs: { source: string; id: string }[] }[], AppError>>>;
-  workLogs: Map<string, Promise<Result<{ id: string; nativeSessionId: string }[], AppError>>>;
+  workLogs: Map<string, Promise<Result<{ id: string; nativeSessionId: string; nativeThreadId: string | null; installationId: string | null; agentId: string | null }[], AppError>>>;
   events: Map<string, Promise<Result<{ sourceEventId: string }[], AppError>>>;
 }
 export const emptyTodoistLiveState = (): TodoistLiveState => ({ sections: new Map(), comments: new Map(), tasks: new Map(), workLogs: new Map(), events: new Map() });
@@ -332,7 +333,8 @@ export const reconcileTodoistOperation = async (
       const { agentKind, nativeSessionId } = operation;
       const logs = await cached(live.workLogs, agentKind, () => collectPages((cursor) => api.listWorkLogs({ agentKind, cursor })).then(items));
       if (!logs.ok) return logs;
-      const match = logs.value.find((log) => log.nativeSessionId === nativeSessionId);
+      const agentId = importAgentId(operation.projectKey);
+      const match = logs.value.find((log) => (log.nativeThreadId ?? log.nativeSessionId) === nativeSessionId && log.installationId === null && log.agentId === agentId);
       if (match) found.set(0, match.id);
       return ok(found);
     }

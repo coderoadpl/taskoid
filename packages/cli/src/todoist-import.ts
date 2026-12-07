@@ -81,7 +81,9 @@ const importPlan = (source: Source, data: TodoistReceiptData, options: ImportOpt
     const digests = fieldDigests(operation);
     const stored = data.fields[operation.key];
     if (digests === null || stored === undefined) return [];
-    const fields = changedFields(digests, stored);
+    const previous = data.updates[operation.key];
+    const unconfirmed = previous?.pending === true ? previous.fields ?? Object.keys(digests) : [];
+    const fields = [...new Set([...changedFields(digests, stored), ...unconfirmed.filter((field) => field in digests)])].sort();
     return fields.length === 0 ? [] : [{ operation, fields, digests }];
   });
   const warnings = [...new Set([...source.warnings, ...plan.warnings])];
@@ -176,6 +178,38 @@ const reconcileEpics = async (proposals: readonly Proposal[], resolve: (key: str
   return ok(matched);
 };
 
+const CATALOG = new Set<TodoistImportOperation['type']>(['projects', 'statuses', 'sections', 'labels']);
+const completes = ({ operation, fields }: PlannedUpdate) => operation.type === 'tasks' && operation.workflow === 'done' && fields.includes('statusId');
+
+const taskDepth = (operations: readonly TodoistImportOperation[]) => {
+  const parents = new Map<string, string>();
+  for (const operation of operations) if (operation.type === 'tasks' && operation.parentKey !== null) parents.set(operation.key, operation.parentKey);
+  return (key: string) => {
+    const ancestors = new Set<string>();
+    for (let parent = parents.get(key); parent !== undefined && !ancestors.has(parent); parent = parents.get(parent)) ancestors.add(parent);
+    return ancestors.size;
+  };
+};
+const byDepth = <T extends { operation: TodoistImportOperation }>(items: readonly T[], depth: (key: string) => number) =>
+  [...items].sort((a, b) => depth(a.operation.key) - depth(b.operation.key));
+
+const createdEpicIds = z.array(z.string());
+const recoverBatchAudit = async (
+  proposals: readonly Proposal[], matched: ReadonlyMap<string, string>, pending: readonly string[], api: ApiClient,
+): Promise<Result<{ key: string; auditId: string }, AppError>> => {
+  const events = await collectPages((cursor) => api.listAudit({ cursor }));
+  if (!events.ok) return events;
+  for (const event of [...events.value.items].reverse()) {
+    if (event.entityType !== 'epic_batch' || event.action !== 'epic_batch.create') continue;
+    const created = createdEpicIds.safeParse(event.changes.find((change) => change.field === 'epicIds')?.after);
+    if (!created.success) continue;
+    const keys = proposals.filter((proposal) => created.data.includes(matched.get(proposal.idempotencyKey) ?? '')).map((proposal) => proposal.idempotencyKey);
+    const key = `${EPIC_BATCH_PREFIX}${importDigest(JSON.stringify(keys))}`;
+    if (keys.length === created.data.length && pending.includes(key)) return ok({ key, auditId: event.entityId });
+  }
+  return err(appError('conflict', 'The epics of an interrupted batch exist in Taskoid but its batch is missing from the audit log; the batch stays pending'));
+};
+
 const execute = async (plan: ImportPlan, deps: ImportDeps): Promise<Result<Report, AppError>> => {
   if (plan.blockingIssues.length > 0) return err(validation('Todoist import has unresolved validation issues; nothing was written', plan.blockingIssues));
   const data = deps.receipts.read();
@@ -213,7 +247,7 @@ const execute = async (plan: ImportPlan, deps: ImportDeps): Promise<Result<Repor
     if (digests) data.fields[key] = digests;
     deps.receipts.save(data);
   };
-  for (const operation of plan.operations) {
+  const create = async (operation: TodoistImportOperation): Promise<Result<true, AppError>> => {
     const existing = await reconcileTodoistOperation(operation, resolve, reads, live, claimed, data.pending[operation.key] !== undefined);
     if (!existing.ok) return withKey(operation.key, existing.error);
     data.pending[operation.key] = now().toISOString();
@@ -223,20 +257,56 @@ const execute = async (plan: ImportPlan, deps: ImportDeps): Promise<Result<Repor
     track(data, operation);
     record(operation.key, result.value, fieldDigests(operation));
     if (existing.value.size > 0) recovered.push(operation.key);
-  }
-  for (const { operation, fields, digests } of plan.updates) {
-    const digest = importDigest(JSON.stringify([operation.key, digests]));
-    const previous = data.updates[operation.key];
-    const revision = previous?.pending === true && previous.digest === digest ? previous.revision : (previous?.revision ?? 0) + 1;
-    data.updates[operation.key] = { revision, digest, pending: true };
-    deps.receipts.save(data);
-    const key = `todoist:v1:update:${importDigest(JSON.stringify([operation.key, revision, digest]))}`;
-    const result = await applyTodoistUpdate(operation, fields, key, resolve, deps.apiFor);
-    if (!result.ok) return withKey(operation.key, result.error);
+    return ok(true);
+  };
+  const updateKeys = new Map<string, string>();
+  const update = async ({ operation, fields, digests }: PlannedUpdate, part: readonly string[], suffix = ''): Promise<Result<true, AppError>> => {
+    let key = updateKeys.get(operation.key);
+    if (key === undefined) {
+      const digest = importDigest(JSON.stringify([operation.key, digests]));
+      const previous = data.updates[operation.key];
+      const revision = previous?.pending === true && previous.digest === digest ? previous.revision : (previous?.revision ?? 0) + 1;
+      data.updates[operation.key] = { revision, digest, pending: true, fields };
+      deps.receipts.save(data);
+      key = `todoist:v1:update:${importDigest(JSON.stringify([operation.key, revision, digest]))}`;
+      updateKeys.set(operation.key, key);
+    }
+    if (part.length === 0) return ok(true);
+    const result = await applyTodoistUpdate(operation, part, `${key}${suffix}`, resolve, deps.apiFor);
+    return result.ok ? ok(true) : withKey(operation.key, result.error);
+  };
+  const confirm = ({ operation, digests }: PlannedUpdate) => {
+    const entry = data.updates[operation.key];
+    if (entry === undefined) return;
     data.fields[operation.key] = digests;
-    data.updates[operation.key] = { revision, digest, pending: false };
+    data.updates[operation.key] = { revision: entry.revision, digest: entry.digest, pending: false };
     track(data, operation);
     deps.receipts.save(data);
+  };
+  const leading = async (planned: PlannedUpdate) => {
+    const sent = await update(planned, completes(planned) ? planned.fields.filter((field) => field !== 'statusId') : planned.fields);
+    if (sent.ok && !completes(planned)) confirm(planned);
+    return sent;
+  };
+  const depth = taskDepth([...plan.operations, ...plan.existing]);
+  const awaitsCreate = ({ operation }: PlannedUpdate) => operation.type === 'tasks' && operation.parentKey !== null && data.markers[operation.parentKey] === undefined;
+  const steps = [
+    ...plan.operations.filter((operation) => CATALOG.has(operation.type)).map((operation) => () => create(operation)),
+    ...byDepth(plan.updates.filter((planned) => !awaitsCreate(planned)), depth).map((planned) => () => leading(planned)),
+    ...byDepth([
+      ...plan.operations.flatMap((operation) => operation.type === 'tasks' ? [{ operation, run: () => create(operation) }] : []),
+      ...plan.updates.filter(awaitsCreate).map((planned) => ({ operation: planned.operation, run: () => leading(planned) })),
+    ], depth).map(({ run }) => run),
+    ...plan.operations.filter((operation) => operation.type !== 'tasks' && !CATALOG.has(operation.type)).map((operation) => () => create(operation)),
+    ...byDepth(plan.updates.filter(completes), (key) => -depth(key)).map((planned) => async () => {
+      const sent = await update(planned, ['statusId'], ':complete');
+      if (sent.ok) confirm(planned);
+      return sent;
+    }),
+  ];
+  for (const step of steps) {
+    const done = await step();
+    if (!done.ok) return done;
   }
   const batchKey = `${EPIC_BATCH_PREFIX}${importDigest(JSON.stringify(plan.epicProposals.map((proposal) => proposal.idempotencyKey)))}`;
   const commitBatch = async (key: string, proposals: readonly Proposal[]): Promise<Result<string, AppError>> => {
@@ -253,8 +323,9 @@ const execute = async (plan: ImportPlan, deps: ImportDeps): Promise<Result<Repor
     record(key, receipt.revertAuditId);
     return ok(receipt.revertAuditId);
   };
+  const pendingBatches = () => Object.keys(data.pending).filter((key) => key.startsWith(EPIC_BATCH_PREFIX));
   const clearBatches = () => {
-    const stale = Object.keys(data.pending).filter((key) => key.startsWith(EPIC_BATCH_PREFIX));
+    const stale = pendingBatches();
     if (stale.length === 0) return;
     data.pending = Object.fromEntries(Object.entries(data.pending).filter(([key]) => !stale.includes(key)));
     deps.receipts.save(data);
@@ -270,9 +341,16 @@ const execute = async (plan: ImportPlan, deps: ImportDeps): Promise<Result<Repor
   }
   const matched = await reconcileEpics(plan.epicProposals, resolve, reads);
   if (!matched.ok) return matched;
-  for (const [key, id] of matched.value) { record(key, id); recovered.push(key); }
   const remaining = plan.epicProposals.filter((proposal) => !matched.value.has(proposal.idempotencyKey));
-  if (remaining.length === 0) { clearBatches(); return ok(report(plan, false, { recovered })); }
+  const pending = pendingBatches();
+  const batchAudit = remaining.length === 0 && pending.length > 0 ? await recoverBatchAudit(plan.epicProposals, matched.value, pending, reads) : ok(null);
+  if (!batchAudit.ok) return batchAudit;
+  for (const [key, id] of matched.value) { record(key, id); recovered.push(key); }
+  if (batchAudit.value !== null) record(batchAudit.value.key, batchAudit.value.auditId);
+  if (remaining.length === 0) {
+    clearBatches();
+    return ok(report(plan, false, { recovered, ...(batchAudit.value === null ? {} : { revertAuditId: batchAudit.value.auditId }) }));
+  }
   const idempotencyKey = `${EPIC_BATCH_PREFIX}${importDigest(JSON.stringify(remaining.map((proposal) => proposal.idempotencyKey)))}`;
   data.pending[idempotencyKey] = now().toISOString();
   deps.receipts.save(data);

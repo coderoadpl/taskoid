@@ -160,13 +160,24 @@ const planLabels = (snapshot: TodoistSnapshot, warn: (message: string) => void) 
   return labels;
 };
 
+const isCompletedTask = (task: SourceTask) => Boolean(task.checked || task.is_completed || task.completed_at);
+
 const planTasks = (
-  snapshot: TodoistSnapshot, tasks: readonly SourceTask[], sessions: ReadonlySet<string>, labels: ReadonlyMap<string, LabelOperation>,
-  sections: ReturnType<typeof classifyTodoistSections>, statuses: Map<string, StatusOperation>, warn: (message: string) => void, block: (message: string) => void,
+  snapshot: TodoistSnapshot, sourceTasks: readonly SourceTask[], sessions: ReadonlySet<string>, labels: ReadonlyMap<string, LabelOperation>,
+  sections: ReturnType<typeof classifyTodoistSections>, statuses: Map<string, StatusOperation>, markers: ReadonlySet<string>,
+  warn: (message: string) => void, block: (message: string) => void,
 ): TaskOperation[] => {
   const taskProjects = new Map(snapshot.tasks.map((task) => [task.id, task.project_id]));
   const projectIds = new Set(snapshot.projects.map((project) => project.id));
   const bySection = new Map(sections.map((section) => [section.source.id, section]));
+  const ledgerParents = new Map<string, string>();
+  const tasks = sourceTasks.map((task) => {
+    if (task.parent_id == null || taskProjects.has(task.parent_id) || !isCompletedTask(task)) return task;
+    const parentKey = todoistSourceKey('task', task.parent_id);
+    if (markers.has(parentKey)) ledgerParents.set(task.id, parentKey);
+    else warn(`Completed task ${task.id} has a parent outside the imported window that was never imported; importing it as a root task`);
+    return { ...task, parent_id: null };
+  });
   return parentsFirst(tasks, (task) => task.child_order ?? task.order, 4, block).map((source) => {
     if (!projectIds.has(source.project_id)) block(`Task ${source.id} refers to missing project ${source.project_id}`);
     const section = source.section_id == null ? undefined : bySection.get(source.section_id);
@@ -176,7 +187,7 @@ const planTasks = (
       block(`Task ${source.id} refers to a missing parent or a parent in another project`);
     if (sessions.has(source.parent_id ?? '')) block(`Task ${source.id} is a child of a session log, which is not imported as a task`);
     const fromSection = section?.kind === 'status' ? section.workflow : null;
-    const workflow = source.checked || source.is_completed || source.completed_at ? 'done' : fromSection;
+    const workflow = isCompletedTask(source) ? 'done' : fromSection;
     const projectKey = todoistSourceKey('project', source.project_id);
     const mappedStatusKey = workflow === null ? null : statusKey(source.project_id, workflow);
     if (mappedStatusKey !== null && workflow !== null && !statuses.has(mappedStatusKey)) {
@@ -184,7 +195,7 @@ const planTasks = (
     }
     return {
       type: 'tasks', key: todoistSourceKey('task', source.id), source, projectKey, workflow,
-      parentKey: source.parent_id == null ? null : todoistSourceKey('task', source.parent_id),
+      parentKey: ledgerParents.get(source.id) ?? (source.parent_id == null ? null : todoistSourceKey('task', source.parent_id)),
       statusKey: mappedStatusKey, sectionKey: section?.kind === 'section' ? section.key : null,
       blocked: fromSection === 'blocked', priority: mapPriority(source.priority, warn, source.id), due: dueDate(source, warn),
       deadline: source.deadline ? { kind: 'date', date: source.deadline.date } : null,
@@ -254,7 +265,7 @@ export const todoistSharedProjects = (projects: TodoistSnapshot['projects']): Se
 };
 
 const removedKinds = /^todoist:v1:(project|section|task|label|comment):/u;
-const deletedInSource = (snapshot: TodoistSnapshot, existing: ImportState, completedSince: string | undefined): string[] => {
+const deletedInSource = (snapshot: TodoistSnapshot, existing: ImportState, completedSince: string | undefined, skippedTasks: ReadonlySet<string>): string[] => {
   const since = completedSince === undefined ? Number.NEGATIVE_INFINITY : Date.parse(`${completedSince}T00:00:00.000Z`);
   const outsideWindow = (taskKey: string | undefined) => {
     const at = taskKey === undefined ? undefined : existing.completedAt?.get(taskKey);
@@ -266,7 +277,7 @@ const deletedInSource = (snapshot: TodoistSnapshot, existing: ImportState, compl
     ...snapshot.comments.map((row) => todoistSourceKey('comment', row.id)),
   ]);
   return [...existing.markers ?? []].filter((key) => removedKinds.test(key) && !present.has(key)
-    && !outsideWindow(key) && !outsideWindow(existing.commentTasks?.get(key))).sort();
+    && !outsideWindow(key) && !outsideWindow(existing.commentTasks?.get(key)) && !skippedTasks.has(existing.commentTasks?.get(key) ?? '')).sort();
 };
 
 export interface TodoistImportPlan {
@@ -313,7 +324,7 @@ export const planTodoistImport = (input: TodoistSnapshot, existing: ImportState 
   const sessionIds = new Set(sessions.map((task) => task.id));
   for (const task of sessions) if (!projectIds.has(task.project_id)) block(`Session log ${task.id} refers to a missing project`);
   const labels = planLabels(snapshot, warn);
-  const tasks = planTasks(snapshot, snapshot.tasks.filter((task) => !sessionIds.has(task.id)), sessionIds, labels, sections, statuses, warn, block);
+  const tasks = planTasks(snapshot, snapshot.tasks.filter((task) => !sessionIds.has(task.id)), sessionIds, labels, sections, statuses, existing.markers ?? new Set(), warn, block);
   const taskIds = new Set(snapshot.tasks.map((task) => task.id));
   const historyByTask = new Map<string, SourceComment[]>();
   const comments: CommentOperation[] = [];
@@ -335,7 +346,7 @@ export const planTodoistImport = (input: TodoistSnapshot, existing: ImportState 
     .filter((proposal) => !existing.markers?.has(proposal.idempotencyKey)) : [];
   const translatedFilters = input.filters.filter((filter) => filter.is_deleted !== true)
     .map((filter) => ({ id: filter.id, name: filter.name, query: filter.query, ...translateTodoistFilter(filter.query) }));
-  return { operations, existing: existingOperations, deletedInSource: deletedInSource(input, existing, options.completedSince),
+  return { operations, existing: existingOperations, deletedInSource: deletedInSource(input, existing, options.completedSince, new Set([...excludedTasks].map((taskId) => todoistSourceKey('task', taskId)))),
     skippedSharedProjects: input.projects.filter((project) => excluded.has(project.id)).map(({ id, name }) => ({ id, name })), translatedFilters,
     counts: { ...countOperations(operations), warnings: warnings.size, skippedExisting: countOperations(existingOperations) },
     warnings: [...warnings], blockingIssues: [...issues], epicProposals };

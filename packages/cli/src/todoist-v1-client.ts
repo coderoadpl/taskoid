@@ -63,11 +63,9 @@ const withCompleted = (snapshot: Pick<TodoistSnapshot, 'projects' | 'sections'>,
     warn(`Completed task ${task.id} belongs to a project that no longer exists in Todoist; skipping it`);
     return false;
   });
-  const ids = new Set([...active, ...kept].map(({ id }) => id));
   return [...active, ...kept.map((task) => ({
     ...task, checked: true,
     section_id: task.section_id != null && sections.has(task.section_id) ? task.section_id : null,
-    parent_id: task.parent_id != null && ids.has(task.parent_id) ? task.parent_id : null,
   }))];
 };
 

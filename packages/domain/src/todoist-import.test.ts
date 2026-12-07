@@ -158,6 +158,29 @@ describe('Todoist import planning', () => {
     expect(planTodoistImport(snapshot(), { markers, completedAt, commentTasks }, all).deletedInSource).toEqual([...markers].sort());
   });
 
+  it('keeps comments of skipped shared projects, which are never fetched, out of the deleted-in-source report', () => {
+    const state = snapshot();
+    const unfetched = { ...state, comments: state.comments.filter((comment) => comment.task_id !== 'root') };
+    const markers = new Set(['todoist:v1:task:root', 'todoist:v1:comment:discussion', 'todoist:v1:comment:gone']);
+    const commentTasks = new Map([['todoist:v1:comment:discussion', 'todoist:v1:task:root'], ['todoist:v1:comment:gone', 'todoist:v1:task:c-one']]);
+    expect(planTodoistImport(unfetched, { markers, commentTasks }).deletedInSource).toEqual(['todoist:v1:comment:gone']);
+    expect(planTodoistImport(unfetched, { markers, commentTasks }, all).deletedInSource).toEqual(['todoist:v1:comment:discussion', 'todoist:v1:comment:gone']);
+  });
+
+  it('keeps the imported parent of a completed subtask whose completed parent falls outside a narrowed window', () => {
+    const state = snapshot();
+    state.tasks.push({ id: 'h-sub', project_id: 'home', parent_id: 'h-old', content: 'Old step', description: '', priority: 1, labels: [], checked: true, completed_at: '2026-10-01T10:00:00Z' });
+    const known = planTodoistImport(state, { markers: new Set(['todoist:v1:task:h-old']) }, all);
+    expect(known.blockingIssues).toEqual([]);
+    expect(known.operations.find(({ key }) => key === 'todoist:v1:task:h-sub')).toMatchObject({ parentKey: 'todoist:v1:task:h-old' });
+    const unknown = planTodoistImport(state, {}, all);
+    expect(unknown.blockingIssues).toEqual([]);
+    expect(unknown.operations.find(({ key }) => key === 'todoist:v1:task:h-sub')).toMatchObject({ parentKey: null });
+    expect(unknown.warnings).toEqual(expect.arrayContaining([expect.stringContaining('Completed task h-sub has a parent outside the imported window')]));
+    state.tasks.push({ id: 'h-open', project_id: 'home', parent_id: 'h-old', content: 'Open step', description: '', priority: 1, labels: [] });
+    expect(planTodoistImport(state, { markers: new Set(['todoist:v1:task:h-old']) }, all).blockingIssues).toEqual(expect.arrayContaining([expect.stringContaining('h-open')]));
+  });
+
   it('translates saved filters into TQL panels and skips deleted filters', () => {
     const state = todoistSnapshotSchema.parse({ ...fixture, filters: [
       { id: 'f1', name: 'Focus', query: 'today & p1, overdue' }, { id: 'f2', name: 'Old', query: 'p2', is_deleted: true },

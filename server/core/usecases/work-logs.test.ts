@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appError, encodePublicId, err, ok, WORK_LOG_LIVE_STATES, type Identity, type T3HostMapping, type WorkLog, type WorkLogEvent, type WorkLogTaskLink } from '@taskoid/domain';
+import { appError, encodePublicId, err, ok, WORK_LOG_LIVE_STATES, type AppError, type Identity, type T3HostMapping, type WorkLog, type WorkLogEvent, type WorkLogTaskLink } from '@taskoid/domain';
 import type { Ctx } from '../context.js';
 import { serializeTestWrite, writeRequest } from '../testing/write.js';
 import type { WorkLogRepository, WorkLogWrite } from '../work-log-port.js';
@@ -36,6 +36,7 @@ const fixture = () => {
   const tombstones = new Map<string, T3HostMapping>();
   const mappingWrites: PlannedWrite<T3HostMapping>[] = [];
   const receipts = new Map<string, string>();
+  const blockedReceipts = new Map<string, AppError>();
   let counter = 0;
   let catalogVersionReads = 0;
   let clock = '2026-12-07T10:00:00.000Z';
@@ -72,6 +73,8 @@ const fixture = () => {
     eventData: async (_tenant, id) => events.filter((event) => event.workLogId === id).map((event) => event.data),
     catalogVersion: async () => { catalogVersionReads += 1; return 0; },
     replay: async (_tenant, request) => {
+      const blocked = request.idempotencyKey ? blockedReceipts.get(request.idempotencyKey) : undefined;
+      if (blocked) return err(blocked);
       const body = request.idempotencyKey ? receipts.get(request.idempotencyKey) : undefined;
       return ok(body === undefined ? null : { response: { status: 200, headers: {}, body }, replayed: true });
     },
@@ -124,7 +127,7 @@ const fixture = () => {
     ids: { nextId: () => `019b0000-0000-7000-8000-${String(++counter).padStart(12, '0')}` },
     clock: { nowIso: () => clock, now: () => new Date(clock) },
   };
-  return { deps, logs, events, links, writes, mappings, tombstones, mappingWrites, guards, sensitiveProjects, receipts, catalogReads: () => catalogVersionReads, tick: (at: string) => { clock = at; } };
+  return { deps, logs, events, links, writes, mappings, tombstones, mappingWrites, guards, sensitiveProjects, receipts, blockedReceipts, catalogReads: () => catalogVersionReads, tick: (at: string) => { clock = at; } };
 };
 
 const upsert = (f: ReturnType<typeof fixture>, body: object, ctx = owner, request: WriteRequest = writeRequest) =>
@@ -198,6 +201,28 @@ describe('work log updates', () => {
     expect(f.events).toHaveLength(1);
     expect(f.logs[0]).toMatchObject({ summary: 'Done', lastActivityAt: '2026-12-07T10:30:00.000Z', version: 2 });
     expect(f.writes.at(-1)?.audit[0]?.changes).toContainEqual({ field: 'event', before: null, after: { sourceEventId: 'e-1', eventName: 'turn.end' } });
+  });
+
+  it('answers a recorded event as a duplicate even when its receipt was reused or expired, and keeps the receipt error otherwise', async () => {
+    const f = fixture();
+    await upsert(f, { host: 'mbp' });
+    const id = wire(f.logs[0]?.id);
+    const event = { sourceEventId: 'e-1', eventName: 'turn.end', occurredAt: '2026-12-07T10:30:00Z' };
+    const expired = { ...writeRequest, idempotencyKey: 'event-expired' };
+    const reused = { ...writeRequest, idempotencyKey: 'event-reused' };
+    f.blockedReceipts.set('event-expired', appError('conflict', 'retained', { reason: 'idempotency_receipt_retained' }));
+    f.blockedReceipts.set('event-reused', appError('idempotency_key_reused', 'reused'));
+    expect(await addWorkLogEvent(owner, id, event, f.deps, expired, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'conflict', details: { reason: 'idempotency_receipt_retained' } } });
+    expect(await addWorkLogEvent(owner, id, event, f.deps, reused, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'idempotency_key_reused' } });
+    expect(await addWorkLogEvent(owner, id, event, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    for (const request of [expired, reused]) {
+      const result = await addWorkLogEvent(owner, id, event, f.deps, request, serializeTestWrite);
+      expect(result).toMatchObject({ ok: true, value: { replayed: true } });
+      expect(result.ok && 'response' in result.value && JSON.parse(result.value.response.body)).toMatchObject({ data: { duplicate: true, event: { sourceEventId: 'e-1' } } });
+    }
+    expect(f.events).toHaveLength(1);
+    f.blockedReceipts.set('event-other', appError('idempotency_in_progress', 'busy'));
+    expect(await addWorkLogEvent(owner, id, { ...event, sourceEventId: 'e-1' }, f.deps, { ...writeRequest, idempotencyKey: 'event-other' }, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'idempotency_in_progress' } });
   });
 
   it('links readable tasks idempotently and hides unreadable ones', async () => {
