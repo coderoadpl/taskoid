@@ -2,7 +2,7 @@ import { problemSchema, toProblem, type Problem } from '@taskoid/contract';
 import type { AppError } from '@taskoid/domain';
 
 export const SCHEMA_VERSION = '1';
-export const MAX_STRUCTURED_CHARS = 18_000;
+export const MAX_RESULT_CHARS = 28_000;
 
 const UNTRUSTED_KEYS: Record<string, string> = {
   title: 'untrustedTitle',
@@ -30,14 +30,14 @@ export const markUntrusted = (value: unknown): unknown => {
   return marked;
 };
 
-const size = (value: unknown) => JSON.stringify(value).length;
+export const serializedSize = (value: unknown) => JSON.stringify(value).length;
 
 interface ArraySlot { array: unknown[]; length: number }
 interface StringSlot { holder: Record<string, unknown> | unknown[]; key: string | number; length: number }
 
 const collect = (value: unknown, arrays: ArraySlot[], strings: StringSlot[]) => {
   if (Array.isArray(value)) {
-    if (value.length > 0) arrays.push({ array: value, length: size(value) });
+    if (value.length > 0) arrays.push({ array: value, length: serializedSize(value) });
     value.forEach((item, index) => {
       if (typeof item === 'string') strings.push({ holder: value, key: index, length: item.length });
       else collect(item, arrays, strings);
@@ -62,14 +62,16 @@ const halve = (slot: StringSlot) => {
   else slot.holder[String(slot.key)] = shorter;
 };
 
-export const truncateToBudget = (data: unknown, budget: number): { data: unknown; truncated: boolean } => {
-  if (size(data) <= budget) return { data, truncated: false };
+export const truncateToBudget = (
+  data: unknown, fits: (candidate: unknown) => boolean, options: { keepArrays?: boolean } = {},
+): { data: unknown; truncated: boolean } => {
+  if (fits(data)) return { data, truncated: false };
   const copy: unknown = JSON.parse(JSON.stringify(data));
-  while (size(copy) > budget) {
+  while (!fits(copy)) {
     const arrays: ArraySlot[] = [];
     const strings: StringSlot[] = [];
     collect(copy, arrays, strings);
-    const array = largest(arrays);
+    const array = options.keepArrays === true ? undefined : largest(arrays);
     if (array !== undefined) {
       array.array.pop();
       continue;
@@ -94,13 +96,52 @@ export interface CallToolResult {
   isError?: true;
 }
 
-const textCopy = (structured: Record<string, unknown>) => [{ type: 'text' as const, text: JSON.stringify(structured) }];
+export interface PagedData {
+  items: readonly unknown[];
+  build: (items: unknown[], dropped: boolean) => Record<string, unknown>;
+  resumeAfter: (index: number) => string | null;
+}
 
-export const successResult = (data: unknown, requestId: string, nextCursor: string | null = null): CallToolResult => {
-  const shaped = truncateToBudget(markUntrusted(data), MAX_STRUCTURED_CHARS);
-  const meta: ResultMeta = { requestId, schemaVersion: SCHEMA_VERSION, nextCursor, truncated: shaped.truncated };
-  const structuredContent = { ok: true, data: shaped.data, meta };
-  return { content: textCopy(structuredContent), structuredContent };
+const toolResult = (structuredContent: Record<string, unknown>, isError: boolean): CallToolResult => ({
+  content: [{ type: 'text', text: JSON.stringify(structuredContent) }],
+  structuredContent,
+  ...(isError ? { isError: true as const } : {}),
+});
+
+const withinBudget = (result: CallToolResult) => serializedSize(result) <= MAX_RESULT_CHARS;
+
+const successOf = (data: unknown, meta: ResultMeta) => toolResult({ ok: true, data, meta }, false);
+
+const pagedResult = (paged: PagedData, requestId: string, nextCursor: string | null): CallToolResult => {
+  const items = [...paged.items];
+  const render = (count: number) => {
+    const dropped = count < items.length;
+    const meta: ResultMeta = {
+      requestId, schemaVersion: SCHEMA_VERSION, nextCursor: dropped ? paged.resumeAfter(count - 1) : nextCursor, truncated: dropped,
+    };
+    return successOf(markUntrusted(paged.build(items.slice(0, count), dropped)), meta);
+  };
+  const full = render(items.length);
+  if (withinBudget(full) || items.length === 0) return full;
+  let low = 1;
+  let high = items.length - 1;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (withinBudget(render(middle))) low = middle;
+    else high = middle - 1;
+  }
+  const kept = render(low);
+  if (withinBudget(kept)) return kept;
+  const meta: ResultMeta = { requestId, schemaVersion: SCHEMA_VERSION, nextCursor: paged.resumeAfter(0), truncated: true };
+  const shrunk = truncateToBudget(markUntrusted(paged.build(items.slice(0, 1), true)), (candidate) => withinBudget(successOf(candidate, meta)), { keepArrays: true });
+  return successOf(shrunk.data, meta);
+};
+
+export const successResult = (data: unknown, requestId: string, nextCursor: string | null = null, paged?: PagedData): CallToolResult => {
+  if (paged !== undefined) return pagedResult(paged, requestId, nextCursor);
+  const meta = (truncated: boolean): ResultMeta => ({ requestId, schemaVersion: SCHEMA_VERSION, nextCursor, truncated });
+  const shaped = truncateToBudget(markUntrusted(data), (candidate) => withinBudget(successOf(candidate, meta(true))));
+  return successOf(shaped.data, meta(shaped.truncated));
 };
 
 export const problemOf = (error: AppError, instance: string, requestId: string): Problem => {
@@ -110,8 +151,8 @@ export const problemOf = (error: AppError, instance: string, requestId: string):
 
 export const errorResult = (error: AppError, instance: string, requestId: string): CallToolResult => {
   const problem = problemOf(error, instance, requestId);
-  const shaped = truncateToBudget(problem, MAX_STRUCTURED_CHARS);
-  const meta: ResultMeta = { requestId, schemaVersion: SCHEMA_VERSION, nextCursor: null, truncated: shaped.truncated };
-  const structuredContent = { ok: false, error: shaped.data, meta };
-  return { content: textCopy(structuredContent), structuredContent, isError: true };
+  const meta = (truncated: boolean): ResultMeta => ({ requestId, schemaVersion: SCHEMA_VERSION, nextCursor: null, truncated });
+  const failureOf = (candidate: unknown, truncated: boolean) => toolResult({ ok: false, error: candidate, meta: meta(truncated) }, true);
+  const shaped = truncateToBudget(problem, (candidate) => withinBudget(failureOf(candidate, true)));
+  return failureOf(shaped.data, shaped.truncated);
 };

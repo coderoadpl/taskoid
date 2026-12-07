@@ -2,9 +2,10 @@ import { toProblem } from '@taskoid/contract';
 import { unavailable } from '@taskoid/domain';
 
 const GATEWAY_FAILURES = new Set([502, 503, 504]);
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 
-const unavailableResponse = (url: string, reason: string) => {
-  const problem = toProblem(unavailable(`Taskoid API is unreachable (${reason}); retry later`), {
+const unavailableResponse = (url: string) => {
+  const problem = toProblem(unavailable('Taskoid API is unreachable; retry later'), {
     instance: new URL(url).pathname,
     requestId: `mcp-local-${Date.now().toString(36)}`,
   });
@@ -19,11 +20,15 @@ const requestUrl = (input: Parameters<typeof fetch>[0]) =>
 export const resilientFetch = (fetchImpl: typeof fetch = fetch): typeof fetch => async (input, init) => {
   const url = requestUrl(input);
   let response: Response;
+  let body: string;
   try {
     response = await fetchImpl(input, init);
-  } catch (cause) {
-    return unavailableResponse(url, cause instanceof Error && cause.cause instanceof Error ? cause.cause.message : String(cause));
+    body = await response.text();
+  } catch {
+    return unavailableResponse(url);
   }
-  if (GATEWAY_FAILURES.has(response.status) && !isJson(response)) return unavailableResponse(url, `HTTP ${response.status}`);
-  return response;
+  if (GATEWAY_FAILURES.has(response.status) && !isJson(response)) return unavailableResponse(url);
+  return new Response(NULL_BODY_STATUSES.has(response.status) ? null : body, {
+    status: response.status, statusText: response.statusText, headers: response.headers,
+  });
 };

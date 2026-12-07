@@ -30,6 +30,8 @@ const rpc = (body: unknown, headers: Record<string, string> = {}): RequestInit =
   body: JSON.stringify(body),
 });
 
+const modernMeta = { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } };
+const modern = { 'MCP-Protocol-Version': '2026-07-28' };
 const toolsCall = { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'find_tasks', arguments: {} } };
 const rpcErrorSchema = z.object({ jsonrpc: z.literal('2.0'), id: z.union([z.string(), z.number(), z.null()]), error: z.object({ code: z.number(), message: z.string() }) });
 
@@ -38,10 +40,10 @@ describe('POST /mcp', () => {
     const app = buildApp(signedIn());
     const method = await app.request(MCP_PATH, rpc(toolsCall, { 'Mcp-Method': 'tools/list' }));
     expect(method.status).toBe(400);
-    expect(rpcErrorSchema.parse(await method.json())).toMatchObject({ id: 7, error: { code: -32600, message: expect.stringContaining('Mcp-Method') } });
+    expect(rpcErrorSchema.parse(await method.json())).toMatchObject({ id: 7, error: { code: -32020, message: expect.stringContaining('Mcp-Method') } });
     const name = await app.request(MCP_PATH, rpc(toolsCall, { 'Mcp-Method': 'tools/call', 'Mcp-Name': 'get_task' }));
     expect(name.status).toBe(400);
-    expect(rpcErrorSchema.parse(await name.json()).error.message).toContain('Mcp-Name');
+    expect(rpcErrorSchema.parse(await name.json()).error).toMatchObject({ code: -32020, message: expect.stringContaining('Mcp-Name') });
     const matching = await app.request(MCP_PATH, rpc(toolsCall, { 'Mcp-Method': 'tools/call', 'Mcp-Name': 'find_tasks' }));
     expect(matching.status).toBe(200);
   });
@@ -63,15 +65,76 @@ describe('POST /mcp', () => {
     expect(await response.json()).toMatchObject({ ok: false, code: 'auth_required' });
   });
 
-  it('rejects an unsupported MCP-Protocol-Version and malformed JSON with 400', async () => {
+  it('rejects an unsupported protocol version with -32022 and malformed JSON with -32700', async () => {
     const app = buildApp(signedIn());
     const version = await app.request(MCP_PATH, rpc(toolsCall, { 'MCP-Protocol-Version': '2024-11-05' }));
     expect(version.status).toBe(400);
-    expect(rpcErrorSchema.parse(await version.json()).error.code).toBe(-32600);
+    expect(await version.json()).toMatchObject({ id: 7, error: { code: -32022, data: { supported: ['2026-07-28', '2025-11-25'], requested: '2024-11-05' } } });
+    const meta = await app.request(MCP_PATH, rpc({ jsonrpc: '2.0', id: 8, method: 'ping', params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2030-01-01' } } }));
+    expect(await meta.json()).toMatchObject({ id: 8, error: { code: -32022, data: { requested: '2030-01-01' } } });
     const parse = await app.request(MCP_PATH, { ...rpc(null), body: '{nope' });
     expect(parse.status).toBe(400);
     expect(rpcErrorSchema.parse(await parse.json()).error.code).toBe(-32700);
     expect((await app.request(MCP_PATH, rpc(toolsCall, { 'MCP-Protocol-Version': '2025-11-25' }))).status).toBe(200);
+  });
+
+  it('validates the 2026-07-28 headers against the body before authentication', async () => {
+    const seen: Headers[] = [];
+    const app = buildApp(signedIn(seen));
+    const call = { ...toolsCall, params: { ...toolsCall.params, ...modernMeta } };
+    const rejected: [unknown, Record<string, string>, string][] = [
+      [call, modern, 'Mcp-Method is required'],
+      [call, { ...modern, 'Mcp-Method': 'tools/call' }, 'Mcp-Name is required'],
+      [toolsCall, { ...modern, 'Mcp-Method': 'tools/call', 'Mcp-Name': 'find_tasks' }, '_meta'],
+      [call, { 'Mcp-Method': 'tools/call', 'Mcp-Name': 'find_tasks' }, 'MCP-Protocol-Version'],
+      [call, { 'MCP-Protocol-Version': '2025-11-25', 'Mcp-Method': 'tools/call', 'Mcp-Name': 'find_tasks' }, 'does not match'],
+      [call, { ...modern, 'Mcp-Method': 'tools/call', 'Mcp-Name': '=?base64?Z2V0X3Rhc2tz?=' }, 'Mcp-Name'],
+      [call, { ...modern, 'Mcp-Method': 'tools/call', 'Mcp-Name': '=?base64?not base64?=' }, 'Mcp-Name'],
+    ];
+    for (const [body, headers, message] of rejected) {
+      const response = await app.request(MCP_PATH, rpc(body, { ...headers, authorization: 'Bearer wrong' }));
+      expect(response.status).toBe(400);
+      expect(rpcErrorSchema.parse(await response.json()).error).toMatchObject({ code: -32020, message: expect.stringContaining(message) });
+    }
+    expect(seen).toHaveLength(0);
+    const encoded = await app.request(MCP_PATH, rpc(call, { ...modern, 'Mcp-Method': 'tools/call', 'Mcp-Name': '=?base64?ZmluZF90YXNrcw==?=' }));
+    expect(encoded.status).toBe(200);
+    expect(await encoded.json()).toMatchObject({ id: 7, result: { resultType: 'complete', structuredContent: { ok: true } } });
+    const read = { jsonrpc: '2.0', id: 9, method: 'resources/read', params: { ...modernMeta, uri: 'taskoid://task/missing' } };
+    const uriName = await app.request(MCP_PATH, rpc(read, { ...modern, 'Mcp-Method': 'resources/read', 'Mcp-Name': 'taskoid://task/missing' }));
+    expect(await uriName.json()).toMatchObject({ id: 9, error: { code: -32002 } });
+  });
+
+  it('answers an unknown method with 404 before authentication and a malformed message with 400', async () => {
+    const seen: Headers[] = [];
+    const app = buildApp(signedIn(seen));
+    const unknown = await app.request(MCP_PATH, rpc({ jsonrpc: '2.0', id: 3, method: 'sampling/createMessage' }, { authorization: 'Bearer wrong' }));
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toMatchObject({ id: 3, error: { code: -32601 } });
+    const malformed = await app.request(MCP_PATH, rpc({ jsonrpc: '2.0', id: { bad: true }, method: 'ping' }));
+    expect(malformed.status).toBe(400);
+    expect(await malformed.json()).toMatchObject({ id: null, error: { code: -32600 } });
+    const both = await app.request(MCP_PATH, rpc({ jsonrpc: '2.0', id: 4, result: {}, error: { code: 1, message: 'x' } }));
+    expect(both.status).toBe(400);
+    expect(seen).toHaveLength(0);
+  });
+
+  it('serves server/discover without initialize', async () => {
+    const response = await buildApp(signedIn()).request(MCP_PATH, rpc({ jsonrpc: '2.0', id: 1, method: 'server/discover', params: modernMeta }, { ...modern, 'Mcp-Method': 'server/discover' }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ id: 1, result: { resultType: 'complete', supportedVersions: ['2026-07-28', '2025-11-25'], _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'taskoid' } } } });
+  });
+
+  it('streams subscriptions/listen as an acknowledgement followed by the completed result', async () => {
+    const listen = { jsonrpc: '2.0', id: 'l', method: 'subscriptions/listen', params: { ...modernMeta, notifications: {} } };
+    const response = await buildApp(signedIn()).request(MCP_PATH, rpc(listen, { ...modern, 'Mcp-Method': 'subscriptions/listen' }));
+    expect(response.headers.get('content-type')).toBe('text/event-stream');
+    const frames = (await response.text()).split('\n\n').filter((frame) => frame.startsWith('event: message'));
+    const messages: unknown[] = frames.map((frame) => JSON.parse(frame.slice('event: message\ndata: '.length)));
+    expect(messages).toMatchObject([
+      { method: 'notifications/subscriptions/acknowledged', params: { _meta: { 'io.modelcontextprotocol/subscriptionId': 'l' } } },
+      { id: 'l', result: { resultType: 'complete' } },
+    ]);
   });
 
   it('runs tools in process with the caller credentials and returns a JSON reply', async () => {
@@ -100,6 +163,7 @@ describe('POST /mcp', () => {
     const notification = await app.request(MCP_PATH, rpc({ jsonrpc: '2.0', method: 'notifications/initialized' }));
     expect(notification.status).toBe(202);
     expect(await notification.text()).toBe('');
+    expect((await app.request(MCP_PATH, rpc({ jsonrpc: '2.0', id: 'c1', result: {} }))).status).toBe(202);
     for (const method of ['GET', 'DELETE']) {
       const response = await app.request(MCP_PATH, { method });
       expect(response.status).toBe(405);

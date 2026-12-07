@@ -1,26 +1,135 @@
 import { describe, expect, it } from 'vitest';
 
-import { findRepoConfig, type ReadTextFile } from './repo-config.js';
+import { findRepoConfig, type EntryKind, type RepoFs } from './repo-config.js';
 
-const files = (entries: Record<string, string>): ReadTextFile => async (path) => entries[path] ?? null;
+interface Tree {
+  files?: Record<string, string>;
+  directories?: string[];
+  links?: Record<string, string>;
+  other?: string[];
+}
+
+const parentsOf = (path: string) => {
+  const parts = path.split('/').filter((part) => part !== '');
+  return parts.map((_, depth) => `/${parts.slice(0, depth + 1).join('/')}`);
+};
+
+const fakeFs = (tree: Tree): RepoFs & { reads: string[] } => {
+  const files = tree.files ?? {};
+  const links = tree.links ?? {};
+  const directories = new Set([
+    '/', ...(tree.directories ?? []).flatMap(parentsOf),
+    ...[...Object.keys(files), ...Object.keys(links), ...(tree.other ?? [])].flatMap((path) => parentsOf(path).slice(0, -1)),
+  ]);
+  const reads: string[] = [];
+  const kindOf = (path: string): EntryKind | null => {
+    if (links[path] !== undefined || (tree.other ?? []).includes(path)) return 'other';
+    if (files[path] !== undefined) return 'file';
+    return directories.has(path) ? 'directory' : null;
+  };
+  return {
+    reads,
+    realpath: async (path) => {
+      const normalized = `/${path.split('/').reduce<string[]>((parts, part) => {
+        if (part === '..') return parts.slice(0, -1);
+        return part === '' || part === '.' ? parts : [...parts, part];
+      }, []).join('/')}`;
+      const resolved = links[normalized] ?? normalized;
+      return kindOf(resolved) === null ? null : resolved;
+    },
+    lstat: async (path) => kindOf(path),
+    readText: async (path) => {
+      reads.push(path);
+      const text = files[path];
+      if (text === undefined) throw new Error(`ENOENT ${path}`);
+      return text;
+    },
+  };
+};
 
 const project = { version: 1, workspaceId: 'wsp_01hw938nkre008000000000001', mode: 'project', projectId: 'prj_01hw938nkre008000000000002' };
+const declined = { version: 1, declined: true, askedAt: '2026-12-01' };
+const config = (value: unknown) => JSON.stringify(value);
+const validationError = { ok: false, error: { code: 'validation' } };
 
 describe('findRepoConfig', () => {
-  it('walks up from cwd to the nearest .taskoid.json', async () => {
-    const result = await findRepoConfig('/home/me/repo/packages/app', files({ '/home/me/repo/.taskoid.json': JSON.stringify(project) }));
-    expect(result).toEqual({ ok: true, value: { path: '/home/me/repo/.taskoid.json', config: project } });
+  it('reads the config at the git top level from a nested directory', async () => {
+    const fs = fakeFs({ directories: ['/home/me/repo/.git', '/home/me/repo/packages/app'], files: { '/home/me/repo/.taskoid.json': config(project) } });
+    expect(await findRepoConfig('/home/me/repo/packages/app', fs)).toEqual({ ok: true, value: { path: '/home/me/repo/.taskoid.json', config: project } });
   });
 
-  it('returns null when no ancestor has one, including the filesystem root', async () => {
-    expect(await findRepoConfig('/a/b', files({}))).toEqual({ ok: true, value: null });
-    expect(await findRepoConfig('/a', files({ '/.taskoid.json': JSON.stringify({ version: 1, declined: true, askedAt: '2026-12-01' }) })))
+  it('never climbs past an unmapped repository', async () => {
+    const fs = fakeFs({ directories: ['/home/me/repo/.git'], files: { '/home/me/.taskoid.json': config(project) } });
+    expect(await findRepoConfig('/home/me/repo', fs)).toEqual({ ok: true, value: null });
+    expect(fs.reads).toEqual([]);
+  });
+
+  it('walks every ancestor when cwd is outside a repository', async () => {
+    expect(await findRepoConfig('/a/b', fakeFs({ directories: ['/a/b'] }))).toEqual({ ok: true, value: null });
+    expect(await findRepoConfig('/a', fakeFs({ directories: ['/a'], files: { '/.taskoid.json': config(declined) } })))
       .toMatchObject({ ok: true, value: { path: '/.taskoid.json', config: { declined: true } } });
   });
 
-  it('rejects malformed JSON and files that do not match the schema', async () => {
-    expect(await findRepoConfig('/r', files({ '/r/.taskoid.json': '{' }))).toMatchObject({ ok: false, error: { code: 'validation' } });
-    expect(await findRepoConfig('/r', files({ '/r/.taskoid.json': JSON.stringify({ ...project, projectId: 'INB' }) })))
-      .toMatchObject({ ok: false, error: { code: 'validation' } });
+  it('prefers the main checkout of a linked worktree over the worktree itself', async () => {
+    const fs = fakeFs({
+      directories: ['/repo/.git/worktrees/wt'],
+      files: {
+        '/wt/.git': 'gitdir: /repo/.git/worktrees/wt\n', '/repo/.git/worktrees/wt/commondir': '../..\n',
+        '/repo/.taskoid.json': config(project), '/wt/.taskoid.json': config(declined),
+      },
+    });
+    expect(await findRepoConfig('/wt', fs)).toMatchObject({ ok: true, value: { path: '/repo/.taskoid.json' } });
+  });
+
+  it('falls back to the worktree config when the main checkout has none', async () => {
+    const fs = fakeFs({
+      directories: ['/repo/.git/worktrees/wt'],
+      files: { '/wt/.git': 'gitdir: /repo/.git/worktrees/wt', '/repo/.git/worktrees/wt/commondir': '../..', '/wt/.taskoid.json': config(declined) },
+    });
+    expect(await findRepoConfig('/wt', fs)).toMatchObject({ ok: true, value: { path: '/wt/.taskoid.json' } });
+  });
+
+  it('treats a .git file without commondir (a submodule) as its own top level', async () => {
+    const fs = fakeFs({ directories: ['/repo/.git/modules/sub'], files: { '/repo/sub/.git': 'gitdir: ../.git/modules/sub', '/repo/.taskoid.json': config(project) } });
+    expect(await findRepoConfig('/repo/sub', fs)).toEqual({ ok: true, value: null });
+  });
+
+  it('fails closed on a corrupt .git or a worktree with a separate git dir', async () => {
+    expect(await findRepoConfig('/wt', fakeFs({ files: { '/wt/.git': 'nonsense' } }))).toMatchObject(validationError);
+    expect(await findRepoConfig('/wt', fakeFs({ files: { '/wt/.git': 'gitdir: /missing' } }))).toMatchObject(validationError);
+    expect(await findRepoConfig('/wt', fakeFs({ directories: ['/wt'], other: ['/wt/.git'] }))).toMatchObject(validationError);
+    const separate = fakeFs({
+      directories: ['/store/repo.git/worktrees/wt'],
+      files: { '/wt/.git': 'gitdir: /store/repo.git/worktrees/wt', '/store/repo.git/worktrees/wt/commondir': '../..', '/store/.taskoid.json': config(project) },
+    });
+    expect(await findRepoConfig('/wt', separate)).toMatchObject(validationError);
+    expect(separate.reads).not.toContain('/store/.taskoid.json');
+  });
+
+  it('resolves cwd through symlinks and rejects a symlinked or non-regular config', async () => {
+    const linkedCwd = fakeFs({ directories: ['/real/repo/.git'], links: { '/link': '/real/repo' }, files: { '/real/repo/.taskoid.json': config(project) } });
+    expect(await findRepoConfig('/link', linkedCwd)).toMatchObject({ ok: true, value: { path: '/real/repo/.taskoid.json' } });
+    const linkedConfig = fakeFs({ directories: ['/r/.git'], links: { '/r/.taskoid.json': '/etc/passwd' }, files: { '/etc/passwd': config(project) } });
+    expect(await findRepoConfig('/r', linkedConfig)).toMatchObject(validationError);
+    expect(await findRepoConfig('/r', fakeFs({ directories: ['/r/.git', '/r/.taskoid.json'] }))).toMatchObject(validationError);
+    expect(await findRepoConfig('/missing', fakeFs({}))).toMatchObject(validationError);
+  });
+
+  it('never falls back past an invalid primary config', async () => {
+    const fs = fakeFs({
+      directories: ['/repo/.git/worktrees/wt'],
+      files: {
+        '/wt/.git': 'gitdir: /repo/.git/worktrees/wt', '/repo/.git/worktrees/wt/commondir': '../..',
+        '/repo/.taskoid.json': '{', '/wt/.taskoid.json': config(project),
+      },
+    });
+    expect(await findRepoConfig('/wt', fs)).toMatchObject(validationError);
+  });
+
+  it('rejects malformed JSON, schema mismatches and oversized files', async () => {
+    const at = (text: string) => findRepoConfig('/r', fakeFs({ directories: ['/r/.git'], files: { '/r/.taskoid.json': text } }));
+    expect(await at('{')).toMatchObject(validationError);
+    expect(await at(config({ ...project, projectId: 'INB' }))).toMatchObject(validationError);
+    expect(await at(' '.repeat(70_000))).toMatchObject(validationError);
   });
 });

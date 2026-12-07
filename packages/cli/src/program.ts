@@ -6,8 +6,9 @@ import { portfolioQuerySchema, type Overview, type Portfolio } from '@taskoid/co
 import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInputSchema, projectUpdateInputSchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema } from '@taskoid/contract';
 import { workspaceUpdateSchema } from '@taskoid/domain';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { lstat, readFile, realpath } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { Command, Option } from 'commander';
 import { z } from 'zod';
@@ -59,7 +60,7 @@ import {
 import { hostHeaders } from './host-label.js';
 import { emit, type OutputMode } from './output.js';
 import { CLI_VERSION } from './version.js';
-import { createMcpApi, createMcpServer, findRepoConfig, resilientFetch, runStdio, type McpApi } from '@taskoid/mcp';
+import { createMcpApi, createMcpServer, findRepoConfig, resilientFetch, runStdio, type McpApi, type RepoFs } from '@taskoid/mcp';
 
 export const program = new Command('taskoid')
   .description('Reference client for the taskoid API — the agent feedback loop')
@@ -1720,19 +1721,34 @@ worklog.command('route <id> <project>').description('Route a WorkLog to a projec
     emit(await ctx.api.routeWorkLog(id, project.value ?? null, workLogCall(ctx, condition)), ctx.output, workLogWritten('routed'));
   });
 
-const readRepoFile = async (path: string): Promise<string | null> => {
+const isMissing = (error: unknown) => error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR');
+
+const unlessMissing = async <T>(read: () => Promise<T>): Promise<T | null> => {
   try {
-    return await readFile(path, 'utf8');
+    return await read();
   } catch (error) {
-    if (error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return null;
+    if (isMissing(error)) return null;
     throw error;
   }
+};
+
+const repoFs: RepoFs = {
+  realpath: (path) => unlessMissing(() => realpath(path)),
+  lstat: (path) => unlessMissing(async () => {
+    const stats = await lstat(path);
+    return stats.isFile() ? 'file' : stats.isDirectory() ? 'directory' : 'other';
+  }),
+  readText: (path) => readFile(path, 'utf8'),
+};
+
+const writeStdout = async (line: string) => {
+  if (!process.stdout.write(line)) await once(process.stdout, 'drain');
 };
 
 const mcpConnection = (globals: GlobalOptions, env: NodeJS.ProcessEnv): Result<McpApi, AppError> => {
   let config: CliConfig;
   try {
-    config = loadConfig();
+    config = loadConfig({ persistMigration: false });
   } catch (error) {
     return err(validation(error instanceof Error ? error.message : String(error)));
   }
@@ -1760,11 +1776,11 @@ program.command('mcp').description('Serve the Taskoid MCP tools over stdio (newl
   const env = process.env;
   const server = createMcpServer({
     connect: async () => globals.success ? mcpConnection(globals.data, env) : err(validation('Invalid CLI arguments', z.treeifyError(globals.error))),
-    resolveRepoConfig: (cwd) => findRepoConfig(cwd ?? process.cwd(), readRepoFile),
+    resolveRepoConfig: (cwd) => findRepoConfig(cwd ?? process.cwd(), repoFs),
     workLogId: () => env['TASKOID_WORKLOG_ID'],
     serverInfo: { name: 'taskoid', version: CLI_VERSION },
   });
-  await runStdio(server, { input: process.stdin, write: (line) => { process.stdout.write(line); } });
+  await runStdio(server, { input: process.stdin, write: writeStdout });
 });
 
 const leafPaths = (command: Command): string[] =>

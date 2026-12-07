@@ -6,11 +6,13 @@ import { z } from 'zod';
 
 export const GOLDENS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'packages/cli/goldens');
 
-export const goldenRecordSchema = z.object({
-  argv: z.array(z.string()).min(1),
-  exitCode: z.number().int().min(0),
-  stdout: z.unknown(),
-}).strict();
+const argvSchema = z.array(z.string()).min(1);
+const exitCodeSchema = z.number().int().min(0);
+
+export const goldenRecordSchema = z.union([
+  z.object({ argv: argvSchema, exitCode: exitCodeSchema, stdout: z.unknown() }).strict(),
+  z.object({ transport: z.literal('stdio'), argv: argvSchema, stdin: z.array(z.unknown()).min(1), exitCode: exitCodeSchema, stdout: z.array(z.unknown()) }).strict(),
+]);
 
 export type GoldenRecord = z.output<typeof goldenRecordSchema>;
 

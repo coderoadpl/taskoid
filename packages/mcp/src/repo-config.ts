@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { err, ok, validation, type AppError, type Result } from '@taskoid/domain';
 
 export const REPO_CONFIG_FILE = '.taskoid.json';
+const MAX_CONFIG_LENGTH = 65_536;
 
 const workspaceRef = z.string().regex(/^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/);
 const projectRef = z.string().regex(/^prj_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/);
@@ -26,13 +27,67 @@ export interface RepoConfigMatch {
 }
 
 export type RepoConfigResolver = (cwd: string | undefined) => Promise<Result<RepoConfigMatch | null, AppError>>;
-export type ReadTextFile = (path: string) => Promise<string | null>;
+
+export type EntryKind = 'file' | 'directory' | 'other';
+
+export interface RepoFs {
+  realpath: (path: string) => Promise<string | null>;
+  lstat: (path: string) => Promise<EntryKind | null>;
+  readText: (path: string) => Promise<string>;
+}
+
+interface GitCheckout {
+  top: string;
+  main: string;
+}
+
+type Lookup<T> = Promise<Result<T, AppError>>;
+
+const join = (directory: string, name: string) => (directory === '/' ? `/${name}` : `${directory}/${name}`);
+const dirname = (path: string) => {
+  const index = path.lastIndexOf('/');
+  return index <= 0 ? '/' : path.slice(0, index);
+};
+const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+const resolveFrom = (base: string, path: string) => (path.startsWith('/') ? path : join(base, path));
 
 const ancestors = (cwd: string): string[] => {
   const parts = cwd.split('/').filter((part) => part !== '');
   const directories: string[] = [];
   for (let depth = parts.length; depth >= 0; depth -= 1) directories.push(`/${parts.slice(0, depth).join('/')}`);
   return directories;
+};
+
+const corrupt = (directory: string, reason: string) => err(validation(`${join(directory, '.git')} is not a usable git checkout: ${reason}`));
+
+const mainCheckoutOf = async (top: string, fs: RepoFs): Lookup<string> => {
+  const gitFile = /^gitdir: (.+)$/m.exec(await fs.readText(join(top, '.git')));
+  const target = gitFile?.[1]?.trim();
+  if (target === undefined || target === '') return corrupt(top, 'missing gitdir');
+  const gitDir = await fs.realpath(resolveFrom(top, target));
+  if (gitDir === null) return corrupt(top, 'gitdir does not exist');
+  const commonDirKind = await fs.lstat(join(gitDir, 'commondir'));
+  if (commonDirKind === null) return ok(top);
+  if (commonDirKind !== 'file') return corrupt(top, 'commondir is not a regular file');
+  const commonDir = await fs.realpath(resolveFrom(gitDir, (await fs.readText(join(gitDir, 'commondir'))).trim()));
+  if (commonDir === null) return corrupt(top, 'commondir does not exist');
+  const main = dirname(commonDir);
+  if (basename(commonDir) !== '.git' || await fs.lstat(commonDir) !== 'directory') {
+    return corrupt(top, 'the main checkout of this worktree cannot be located (separate git dir or bare repository)');
+  }
+  return ok(main);
+};
+
+const gitCheckoutOf = async (cwd: string, fs: RepoFs): Lookup<GitCheckout | null> => {
+  for (const directory of ancestors(cwd)) {
+    const kind = await fs.lstat(join(directory, '.git'));
+    if (kind === null) continue;
+    if (kind === 'directory') return ok({ top: directory, main: directory });
+    if (kind !== 'file') return corrupt(directory, 'not a file or directory');
+    const main = await mainCheckoutOf(directory, fs);
+    return main.ok ? ok({ top: directory, main: main.value }) : main;
+  }
+  return ok(null);
 };
 
 const parseJson = (text: string): Result<unknown, AppError> => {
@@ -43,16 +98,33 @@ const parseJson = (text: string): Result<unknown, AppError> => {
   }
 };
 
-export const findRepoConfig = async (cwd: string, read: ReadTextFile): Promise<Result<RepoConfigMatch | null, AppError>> => {
-  for (const directory of ancestors(cwd)) {
-    const path = directory === '/' ? `/${REPO_CONFIG_FILE}` : `${directory}/${REPO_CONFIG_FILE}`;
-    const text = await read(path);
-    if (text === null) continue;
-    const json = parseJson(text);
-    if (!json.ok) return json;
-    const config = repoConfigSchema.safeParse(json.value);
-    if (!config.success) return err(validation(`${path} does not match the ${REPO_CONFIG_FILE} schema`, z.treeifyError(config.error)));
-    return ok({ path, config: config.data });
+const readConfig = async (path: string, fs: RepoFs): Lookup<RepoConfigMatch | null> => {
+  const kind = await fs.lstat(path);
+  if (kind === null) return ok(null);
+  if (kind !== 'file') return err(validation(`${path} is not a regular file`));
+  const text = await fs.readText(path);
+  if (text.length > MAX_CONFIG_LENGTH) return err(validation(`${path} exceeds ${MAX_CONFIG_LENGTH} characters`));
+  const json = parseJson(text);
+  if (!json.ok) return json;
+  const config = repoConfigSchema.safeParse(json.value);
+  if (!config.success) return err(validation(`${path} does not match the ${REPO_CONFIG_FILE} schema`, z.treeifyError(config.error)));
+  return ok({ path, config: config.data });
+};
+
+const firstConfig = async (directories: readonly string[], fs: RepoFs): Lookup<RepoConfigMatch | null> => {
+  for (const directory of directories) {
+    const found = await readConfig(join(directory, REPO_CONFIG_FILE), fs);
+    if (!found.ok || found.value !== null) return found;
   }
   return ok(null);
+};
+
+export const findRepoConfig = async (cwd: string, fs: RepoFs): Lookup<RepoConfigMatch | null> => {
+  const canonical = await fs.realpath(cwd);
+  if (canonical === null) return err(validation(`${cwd} does not exist`));
+  const checkout = await gitCheckoutOf(canonical, fs);
+  if (!checkout.ok) return checkout;
+  if (checkout.value === null) return firstConfig(ancestors(canonical), fs);
+  const { main, top } = checkout.value;
+  return firstConfig(main === top ? [main] : [main, top], fs);
 };
