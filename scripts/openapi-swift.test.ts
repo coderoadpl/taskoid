@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { serializeOpenApiDocument } from '@taskoid/contract';
 
 import pkg from '../package.json' with { type: 'json' };
-import { type Json, type JsonObject, serializeSwiftDocument, SWIFT_OPERATION_IDS, toSwiftDocument } from './openapi-swift.js';
+import { type Json, type JsonObject, OPEN_ENUMS, serializeSwiftDocument, SWIFT_OPERATION_IDS, toSwiftDocument } from './openapi-swift.js';
 
 const ref = (name: string): JsonObject => ({ $ref: `#/components/schemas/${name}` });
 
@@ -49,6 +49,36 @@ const requestSchema = (document: JsonObject): Json | undefined =>
   at(document, 'paths', '/things', 'post', 'requestBody', 'content', 'application/json', 'schema');
 
 const componentSchemas = (document: JsonObject): Json | undefined => at(document, 'components', 'schemas');
+
+const parseDocument = (json: string): JsonObject => z.record(z.string(), z.json()).parse(JSON.parse(json));
+const realDocument = () => parseDocument(serializeOpenApiDocument(pkg.version));
+
+const objectNodes = (value: Json | undefined, document?: JsonObject, seen = new Set<JsonObject>()): JsonObject[] => {
+  if (Array.isArray(value)) return value.flatMap((child) => objectNodes(child, document, seen));
+  if (value === undefined || value === null || typeof value !== 'object' || seen.has(value)) return [];
+  seen.add(value);
+  const ref = value['$ref'];
+  const name = typeof ref === 'string' ? ref.match(/^#\/components\/schemas\/([^/]+)$/)?.[1] : undefined;
+  return [
+    value,
+    ...Object.values(value).flatMap((child) => objectNodes(child, document, seen)),
+    ...(name === undefined ? [] : objectNodes(at(document, 'components', 'schemas', name), document, seen)),
+  ];
+};
+
+const responseNodes = (document: JsonObject): JsonObject[] => {
+  const roots = keysAt(document, 'paths').flatMap((path) => keysAt(document, 'paths', path).flatMap((method) => {
+    const id = at(document, 'paths', path, method, 'operationId');
+    const responses = at(document, 'paths', path, method, 'responses');
+    return typeof id === 'string' && SWIFT_OPERATION_IDS.includes(id) && responses !== undefined ? [responses] : [];
+  }));
+  return objectNodes(roots, document);
+};
+
+const enumValues = (node: JsonObject): string[] => {
+  const values = node['enum'];
+  return Array.isArray(values) ? values.filter((value) => typeof value === 'string') : [];
+};
 
 describe('toSwiftDocument', () => {
   it('keeps only allow-listed operations and prunes unreachable schemas', () => {
@@ -177,7 +207,7 @@ describe('toSwiftDocument', () => {
   it('rewrites anyOf-null into a nullable type or an optional composite', () => {
     const result = transform(
       documentWith({
-        request: {
+        response: {
           type: 'object',
           properties: {
             note: { anyOf: [{ type: 'string', maxLength: 5 }, { type: 'null' }], description: 'kept' },
@@ -189,7 +219,7 @@ describe('toSwiftDocument', () => {
         },
       }),
     );
-    expect(requestSchema(result)).toEqual({
+    expect(responseSchema(result)).toEqual({
       type: 'object',
       properties: {
         note: { description: 'kept', type: ['string', 'null'], maxLength: 5 },
@@ -199,6 +229,72 @@ describe('toSwiftDocument', () => {
       },
       required: ['note', 'plain'],
     });
+  });
+
+  it('preserves explicit null and required keys in listed requests', () => {
+    const result = transform(documentWith({
+      request: ref('workLogRouteRequest'),
+      schemas: {
+        workLogRouteRequest: {
+          type: 'object',
+          properties: { projectId: { anyOf: [{ type: 'string' }, { type: 'null' }], description: 'Route or unroute' } },
+          required: ['projectId'],
+        },
+      },
+    }));
+    expect(componentSchemas(result)).toEqual({
+      workLogRouteRequest: { type: 'object', properties: { projectId: { description: 'Route or unroute' } }, required: ['projectId'] },
+    });
+    const document = toSwiftDocument(realDocument());
+    expect(at(document, 'components', 'schemas', 'workLogRouteRequest', 'properties', 'projectId')).toEqual({});
+    expect(at(document, 'components', 'schemas', 'tasksCreateRequest', 'properties', 'epicId')).toEqual({});
+    expect(at(document, 'components', 'schemas', 'tasksCreateRequest', 'properties', 'parentId', 'type')).toEqual(['string', 'null']);
+    expect(at(document, 'components', 'schemas', 'tasksCreateRequest', 'required')).toEqual(['title']);
+  });
+
+  it.each<JsonObject>([
+    { anyOf: [{ type: 'string' }, { type: 'null' }] },
+    { type: ['string', 'null'] },
+    { type: 'string', nullable: true },
+    { const: null },
+    { enum: ['fixed', null] },
+  ])('rejects an unlisted nullable request property: %j', (property) => {
+    expect(() => transform(documentWith({ request: { type: 'object', properties: { 'a/b~c': property } } }))).toThrow(
+      'toSwiftDocument: unlisted nullable request schema at /paths/~1things/post/requestBody/content/application~1json/schema/properties/a~1b~0c',
+    );
+  });
+
+  it('rejects unsupported null schemas that remain nested in responses', () => {
+    expect(() => transform(documentWith({
+      response: ref('Out'),
+      schemas: { Out: { properties: { values: { type: 'array', items: { anyOf: [{ type: 'string' }, { type: 'null' }] } } } } },
+    }))).toThrow('toSwiftDocument: unsupported null schema at /components/schemas/Out/properties/values/items/anyOf/1');
+  });
+
+  it('leaves no response enum containing the value set of a widened enum', () => {
+    const document = realDocument();
+    const widenedEnumValues = responseNodes(document).flatMap((node) => {
+      const properties = node['properties'];
+      return OPEN_ENUMS.flatMap(({ property, siblingProperty }) => {
+        if (siblingProperty !== undefined && at(properties, siblingProperty) === undefined) return [];
+        return objectNodes(at(properties, property)).map(enumValues).filter((values) => values.length > 0);
+      });
+    });
+    expect(widenedEnumValues.length).toBeGreaterThan(0);
+    const remaining = responseNodes(toSwiftDocument(document)).map(enumValues).filter((values) => values.length > 0);
+    expect(remaining.filter((values) => widenedEnumValues.some((widened) => widened.every((value) => values.includes(value))))).toEqual([]);
+  });
+
+  it('widens Problem.code and keeps quick-add code enums closed', () => {
+    const document = realDocument();
+    const swift = toSwiftDocument(document);
+    expect(at(swift, 'components', 'schemas', 'Problem', 'properties', 'code')).toEqual({ type: 'string' });
+    const quickAddCodes = (input: JsonObject): string[][] => objectNodes(at(input, 'components', 'schemas', 'tasksQuickResponse'))
+      .flatMap((node) => objectNodes(at(node, 'properties', 'code')).map(enumValues));
+    const canonicalCodes = quickAddCodes(document);
+    expect(canonicalCodes).not.toHaveLength(0);
+    expect(canonicalCodes.every((values) => values.length > 0)).toBe(true);
+    expect(quickAddCodes(swift)).toEqual(canonicalCodes);
   });
 
   it('inlines JSON-value $defs as an unconstrained schema and rejects any other $defs', () => {
@@ -228,7 +324,7 @@ describe('toSwiftDocument', () => {
     const first = serializeSwiftDocument(generated);
     expect(serializeSwiftDocument(generated)).toBe(first);
     expect(first.endsWith('}\n')).toBe(true);
-    const document = z.record(z.string(), z.json()).parse(JSON.parse(first));
+    const document = parseDocument(first);
     const operationIds = keysAt(document, 'paths').flatMap((path) =>
       keysAt(document, 'paths', path).flatMap((method) => {
         const id = at(document, 'paths', path, method, 'operationId');

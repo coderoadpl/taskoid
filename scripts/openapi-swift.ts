@@ -38,6 +38,9 @@ export const OPEN_ENUMS: readonly OpenEnum[] = [
   { property: 'state', siblingProperty: 'agentKind' },
   { property: 'agentKind' },
   { property: 'category' },
+  { property: 'statusCategory' },
+  { property: 'displayState' },
+  { property: 'code', siblingProperty: 'retryable' },
   { property: 'entityType' },
   { property: 'startSource' },
   { property: 'endSource' },
@@ -77,53 +80,58 @@ const objectAt = (value: Json | undefined): JsonObject => (isObject(value) ? val
 const mapValues = (object: JsonObject, map: (value: Json, key: string) => Json): JsonObject =>
   Object.fromEntries(Object.entries(object).map(([key, value]) => [key, map(value, key)]));
 
-type SchemaVisitor = (schema: JsonObject) => JsonObject;
+const pointerAt = (parent: string, ...segments: readonly (string | number)[]): string =>
+  `${parent}/${segments.map((segment) => String(segment).replaceAll('~', '~0').replaceAll('/', '~1')).join('/')}`;
 
-const mapSchema = (schema: Json, visit: SchemaVisitor): Json => {
+type SchemaVisitor = (schema: JsonObject, pointer: string) => JsonObject;
+
+const mapSchema = (schema: Json, visit: SchemaVisitor, pointer: string): Json => {
   if (!isObject(schema)) return schema;
   const mapped = mapValues(schema, (value, key) => {
-    if (SCHEMA_MAP_KEYWORDS.includes(key) && isObject(value)) return mapValues(value, (child) => mapSchema(child, visit));
-    if (SCHEMA_LIST_KEYWORDS.includes(key) && Array.isArray(value)) return value.map((child) => mapSchema(child, visit));
-    if (SCHEMA_KEYWORDS.includes(key)) return mapSchema(value, visit);
+    if (SCHEMA_MAP_KEYWORDS.includes(key) && isObject(value)) {
+      return mapValues(value, (child, name) => mapSchema(child, visit, pointerAt(pointer, key, name)));
+    }
+    if (SCHEMA_LIST_KEYWORDS.includes(key) && Array.isArray(value)) {
+      return value.map((child, index) => mapSchema(child, visit, pointerAt(pointer, key, index)));
+    }
+    if (SCHEMA_KEYWORDS.includes(key)) return mapSchema(value, visit, pointerAt(pointer, key));
     return value;
   });
-  return visit(mapped);
+  return visit(mapped, pointer);
 };
 
 const composeVisitors =
   (...visitors: readonly SchemaVisitor[]): SchemaVisitor =>
-  (schema) =>
-    visitors.reduce((current, visit) => visit(current), schema);
+  (schema, pointer) =>
+    visitors.reduce((current, visit) => visit(current, pointer), schema);
 
-const mapContentSchemas = (content: Json | undefined, visit: SchemaVisitor): Json | undefined =>
-  isObject(content)
-    ? mapValues(content, (media) => (isObject(media) ? mapValues(media, (v, k) => (k === 'schema' ? mapSchema(v, visit) : v)) : media))
-    : content;
+const mapSchemaField = (holder: Json, visit: SchemaVisitor, pointer: string): Json =>
+  isObject(holder) ? mapValues(holder, (v, k) => (k === 'schema' ? mapSchema(v, visit, pointerAt(pointer, k)) : v)) : holder;
+
+const mapContentSchemas = (content: Json | undefined, visit: SchemaVisitor, pointer: string): Json | undefined =>
+  isObject(content) ? mapValues(content, (media, type) => mapSchemaField(media, visit, pointerAt(pointer, type))) : content;
 
 interface OperationVisitors {
   readonly request: SchemaVisitor;
   readonly response: SchemaVisitor;
 }
 
-const mapOperation = (operation: JsonObject, visitors: OperationVisitors): JsonObject =>
+const mapOperation = (operation: JsonObject, visitors: OperationVisitors, pointer: string): JsonObject =>
   mapValues(operation, (value, key) => {
     if (key === 'parameters' && Array.isArray(value)) {
-      return value.map((parameter) =>
-        isObject(parameter) ? mapValues(parameter, (v, k) => (k === 'schema' ? mapSchema(v, visitors.request) : v)) : parameter,
-      );
+      return value.map((parameter, index) => mapSchemaField(parameter, visitors.request, pointerAt(pointer, key, index)));
     }
     if (key === 'requestBody' && isObject(value)) {
-      return mapValues(value, (v, k) => (k === 'content' ? (mapContentSchemas(v, visitors.request) ?? v) : v));
+      return mapValues(value, (v, k) => (k === 'content' ? (mapContentSchemas(v, visitors.request, pointerAt(pointer, key, k)) ?? v) : v));
     }
     if (key === 'responses' && isObject(value)) {
-      return mapValues(value, (response) =>
+      return mapValues(value, (response, status) =>
         isObject(response)
           ? mapValues(response, (v, k) => {
-              if (k === 'content') return mapContentSchemas(v, visitors.response) ?? v;
+              const responsePointer = pointerAt(pointer, key, status, k);
+              if (k === 'content') return mapContentSchemas(v, visitors.response, responsePointer) ?? v;
               if (k === 'headers' && isObject(v)) {
-                return mapValues(v, (header) =>
-                  isObject(header) ? mapValues(header, (hv, hk) => (hk === 'schema' ? mapSchema(hv, visitors.response) : hv)) : header,
-                );
+                return mapValues(v, (header, name) => mapSchemaField(header, visitors.response, pointerAt(responsePointer, name)));
               }
               return v;
             })
@@ -322,7 +330,41 @@ const inlineJsonValueDefinitions = (schemas: JsonObject): JsonObject => {
   return mapValues(schemas, replace);
 };
 
-const requestVisitor = composeVisitors(dropSchemaDialect, dropDatePattern, rewriteNullableAnyOf);
+const taskNullDefaultFields = [
+  'parentId', 'sectionId', 'due', 'deadline', 'start', 'durationMinutes', 'estimate', 'blockedReason', 'assigneeActorId',
+];
+
+const componentPropertyPointers = (name: string, fields: readonly string[]): string[] =>
+  fields.map((field) => pointerAt('/components/schemas', name, 'properties', field));
+
+const EXPLICIT_NULL_REQUESTS: ReadonlySet<string> = new Set([
+  ...componentPropertyPointers('taskUpdateRequest', [...taskNullDefaultFields, 'epicId']),
+  ...componentPropertyPointers('tasksCreateRequest', ['epicId']),
+  ...componentPropertyPointers('workLogRouteRequest', ['projectId']),
+]);
+
+const NULL_EQUALS_OMISSION_REQUESTS: ReadonlySet<string> = new Set(componentPropertyPointers('tasksCreateRequest', taskNullDefaultFields));
+
+const rewriteRequestNull: SchemaVisitor = (schema, pointer) => {
+  const branch = nullableBranch(schema);
+  if (branch !== undefined && EXPLICIT_NULL_REQUESTS.has(pointer)) {
+    const description = schema['description'] ?? branch['description'];
+    return typeof description === 'string' ? { description } : {};
+  }
+  if (branch !== undefined && NULL_EQUALS_OMISSION_REQUESTS.has(pointer)) {
+    const merged = { ...withoutKey(schema, 'anyOf'), ...branch };
+    return withNullType(merged) ?? merged;
+  }
+  const type = schema['type'];
+  const values = schema['enum'];
+  if (branch !== undefined || (Array.isArray(type) && type.includes('null')) || schema['nullable'] === true
+    || schema['const'] === null || (Array.isArray(values) && values.includes(null))) {
+    throw new Error(`toSwiftDocument: unlisted nullable request schema at ${pointer}`);
+  }
+  return schema;
+};
+
+const requestVisitor = composeVisitors(dropSchemaDialect, dropDatePattern, rewriteRequestNull);
 const responseVisitor = composeVisitors(
   dropSchemaDialect,
   dropClosedAdditionalProperties,
@@ -336,6 +378,15 @@ const responseRoots = (paths: JsonObject): Json[] => operationsOf(paths).map(({ 
 const requestRoots = (paths: JsonObject): Json[] =>
   operationsOf(paths).flatMap(({ operation }) => [operation['parameters'] ?? null, operation['requestBody'] ?? null]);
 
+const assertNoUnsupportedNullSchema = (node: Json, pointer: string): void => {
+  if (Array.isArray(node)) {
+    node.forEach((child, index) => assertNoUnsupportedNullSchema(child, pointerAt(pointer, index)));
+  } else if (isObject(node)) {
+    if (node['type'] === 'null') throw new Error(`toSwiftDocument: unsupported null schema at ${pointer}`);
+    for (const [key, child] of Object.entries(node)) assertNoUnsupportedNullSchema(child, pointerAt(pointer, key));
+  }
+};
+
 export const toSwiftDocument = (input: JsonObject, operationIds: readonly string[] = SWIFT_OPERATION_IDS): JsonObject => {
   const document = keepAllowedOperations(input, operationIds);
   const paths = objectAt(document['paths']);
@@ -348,16 +399,17 @@ export const toSwiftDocument = (input: JsonObject, operationIds: readonly string
     throw new Error(`toSwiftDocument: schema(s) used by both a request and a response: ${shared.join(', ')}`);
   }
   const visitors: OperationVisitors = { request: requestVisitor, response: responseVisitor };
-  return {
-    ...document,
-    paths: mapValues(paths, (item) =>
-      isObject(item) ? mapValues(item, (operation, method) => (HTTP_METHODS.has(method) && isObject(operation) ? mapOperation(operation, visitors) : operation)) : item,
-    ),
-    components: {
-      ...components,
-      schemas: mapValues(schemas, (schema, name) => mapSchema(schema, responseSchemas.has(name) ? responseVisitor : requestVisitor)),
-    },
-  };
+  const mappedPaths = mapValues(paths, (item, path) =>
+    isObject(item) ? mapValues(item, (operation, method) => (
+      HTTP_METHODS.has(method) && isObject(operation) ? mapOperation(operation, visitors, pointerAt('/paths', path, method)) : operation
+    )) : item,
+  );
+  const mappedSchemas = mapValues(schemas, (schema, name) =>
+    mapSchema(schema, responseSchemas.has(name) ? responseVisitor : requestVisitor, pointerAt('/components/schemas', name)),
+  );
+  assertNoUnsupportedNullSchema(mappedPaths, '/paths');
+  assertNoUnsupportedNullSchema(mappedSchemas, '/components/schemas');
+  return { ...document, paths: mappedPaths, components: { ...components, schemas: mappedSchemas } };
 };
 
 const documentSchema = z.record(z.string(), z.json());

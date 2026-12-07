@@ -3093,6 +3093,15 @@
               "type": "string",
               "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
             }
+          },
+          {
+            "name": "epicId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^epc_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+            }
           }
         ],
         "responses": {
@@ -3278,28 +3287,7 @@
             "const": false
           },
           "code": {
-            "type": "string",
-            "enum": [
-              "validation",
-              "unauthorized",
-              "auth_required",
-              "forbidden",
-              "insufficient_scope",
-              "proposal_required",
-              "not_found",
-              "workspace_not_found",
-              "conflict",
-              "idempotency_in_progress",
-              "precondition_failed",
-              "cursor_expired",
-              "payload_too_large",
-              "idempotency_key_reused",
-              "sensitive_content_rejected",
-              "quota_exceeded",
-              "rate_limited",
-              "unavailable",
-              "internal"
-            ]
+            "type": "string"
           },
           "requestId": {
             "type": "string",
@@ -3358,16 +3346,7 @@
                           "type": "string"
                         },
                         "displayState": {
-                          "type": "string",
-                          "enum": [
-                            "active",
-                            "idle",
-                            "waiting",
-                            "interrupted",
-                            "failed",
-                            "ended",
-                            "stalled"
-                          ]
+                          "type": "string"
                         },
                         "host": {
                           "type": "string"
@@ -4976,16 +4955,7 @@
                       "type": "string"
                     },
                     "displayState": {
-                      "type": "string",
-                      "enum": [
-                        "active",
-                        "idle",
-                        "waiting",
-                        "interrupted",
-                        "failed",
-                        "ended",
-                        "stalled"
-                      ]
+                      "type": "string"
                     },
                     "host": {
                       "type": "string"
@@ -6780,14 +6750,7 @@
                           "pattern": "^[A-Z]{2,6}-[1-9][0-9]*$"
                         },
                         "statusCategory": {
-                          "type": "string",
-                          "enum": [
-                            "backlog",
-                            "unstarted",
-                            "started",
-                            "completed",
-                            "cancelled"
-                          ]
+                          "type": "string"
                         },
                         "rank": {
                           "type": "string",
@@ -7606,14 +7569,7 @@
                         "pattern": "^[A-Z]{2,6}-[1-9][0-9]*$"
                       },
                       "statusCategory": {
-                        "type": "string",
-                        "enum": [
-                          "backlog",
-                          "unstarted",
-                          "started",
-                          "completed",
-                          "cancelled"
-                        ]
+                        "type": "string"
                       },
                       "rank": {
                         "type": "string",
@@ -8013,14 +7969,7 @@
                             "pattern": "^[A-Z]{2,6}-[1-9][0-9]*$"
                           },
                           "statusCategory": {
-                            "type": "string",
-                            "enum": [
-                              "backlog",
-                              "unstarted",
-                              "started",
-                              "completed",
-                              "cancelled"
-                            ]
+                            "type": "string"
                           },
                           "rank": {
                             "type": "string",
@@ -8241,14 +8190,7 @@
                           "type": "string"
                         },
                         "statusCategory": {
-                          "type": "string",
-                          "enum": [
-                            "backlog",
-                            "unstarted",
-                            "started",
-                            "completed",
-                            "cancelled"
-                          ]
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -8599,14 +8541,7 @@
                     "pattern": "^[A-Z]{2,6}-[1-9][0-9]*$"
                   },
                   "statusCategory": {
-                    "type": "string",
-                    "enum": [
-                      "backlog",
-                      "unstarted",
-                      "started",
-                      "completed",
-                      "cancelled"
-                    ]
+                    "type": "string"
                   },
                   "rank": {
                     "type": "string",
@@ -8991,14 +8926,7 @@
                         "pattern": "^[A-Z]{2,6}-[1-9][0-9]*$"
                       },
                       "statusCategory": {
-                        "type": "string",
-                        "enum": [
-                          "backlog",
-                          "unstarted",
-                          "started",
-                          "completed",
-                          "cancelled"
-                        ]
+                        "type": "string"
                       },
                       "rank": {
                         "type": "string",
@@ -9398,14 +9326,7 @@
                             "pattern": "^[A-Z]{2,6}-[1-9][0-9]*$"
                           },
                           "statusCategory": {
-                            "type": "string",
-                            "enum": [
-                              "backlog",
-                              "unstarted",
-                              "started",
-                              "completed",
-                              "cancelled"
-                            ]
+                            "type": "string"
                           },
                           "rank": {
                             "type": "string",
@@ -9863,14 +9784,7 @@
                       "pattern": "^[A-Z]{2,6}-[1-9][0-9]*$"
                     },
                     "statusCategory": {
-                      "type": "string",
-                      "enum": [
-                        "backlog",
-                        "unstarted",
-                        "started",
-                        "completed",
-                        "cancelled"
-                      ]
+                      "type": "string"
                     },
                     "rank": {
                       "type": "string",
@@ -10259,14 +10173,7 @@
                         "pattern": "^[A-Z]{2,6}-[1-9][0-9]*$"
                       },
                       "statusCategory": {
-                        "type": "string",
-                        "enum": [
-                          "backlog",
-                          "unstarted",
-                          "started",
-                          "completed",
-                          "cancelled"
-                        ]
+                        "type": "string"
                       },
                       "rank": {
                         "type": "string",
@@ -10628,14 +10535,7 @@
                             "pattern": "^[A-Z]{2,6}-[1-9][0-9]*$"
                           },
                           "statusCategory": {
-                            "type": "string",
-                            "enum": [
-                              "backlog",
-                              "unstarted",
-                              "started",
-                              "completed",
-                              "cancelled"
-                            ]
+                            "type": "string"
                           },
                           "rank": {
                             "type": "string",
@@ -10778,13 +10678,7 @@
             ],
             "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
           },
-          "epicId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "pattern": "^epc_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
-          },
+          "epicId": {},
           "projectId": {
             "type": "string",
             "pattern": "^prj_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
@@ -12545,14 +12439,7 @@
                         "pattern": "^[A-Z]{2,6}-[1-9][0-9]*$"
                       },
                       "statusCategory": {
-                        "type": "string",
-                        "enum": [
-                          "backlog",
-                          "unstarted",
-                          "started",
-                          "completed",
-                          "cancelled"
-                        ]
+                        "type": "string"
                       },
                       "rank": {
                         "type": "string",
@@ -14120,14 +14007,7 @@
                             "pattern": "^[A-Z]{2,6}-[1-9][0-9]*$"
                           },
                           "statusCategory": {
-                            "type": "string",
-                            "enum": [
-                              "backlog",
-                              "unstarted",
-                              "started",
-                              "completed",
-                              "cancelled"
-                            ]
+                            "type": "string"
                           },
                           "rank": {
                             "type": "string",
@@ -15803,14 +15683,7 @@
                         "pattern": "^[A-Z]{2,6}-[1-9][0-9]*$"
                       },
                       "statusCategory": {
-                        "type": "string",
-                        "enum": [
-                          "backlog",
-                          "unstarted",
-                          "started",
-                          "completed",
-                          "cancelled"
-                        ]
+                        "type": "string"
                       },
                       "rank": {
                         "type": "string",
@@ -16210,14 +16083,7 @@
                             "pattern": "^[A-Z]{2,6}-[1-9][0-9]*$"
                           },
                           "statusCategory": {
-                            "type": "string",
-                            "enum": [
-                              "backlog",
-                              "unstarted",
-                              "started",
-                              "completed",
-                              "cancelled"
-                            ]
+                            "type": "string"
                           },
                           "rank": {
                             "type": "string",
@@ -16384,20 +16250,8 @@
           "description": {
             "type": "string"
           },
-          "parentId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
-          },
-          "epicId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "pattern": "^epc_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
-          },
+          "parentId": {},
+          "epicId": {},
           "projectId": {
             "type": "string",
             "pattern": "^prj_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
@@ -16406,13 +16260,7 @@
             "type": "string",
             "pattern": "^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
           },
-          "sectionId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "pattern": "^sec_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
-          },
+          "sectionId": {},
           "priority": {
             "type": "integer",
             "minimum": 1,
@@ -16452,177 +16300,16 @@
               }
             ]
           },
-          "due": {
-            "oneOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "const": "date"
-                  },
-                  "date": {
-                    "type": "string",
-                    "format": "date"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "date"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "const": "instant"
-                  },
-                  "at": {
-                    "type": "string",
-                    "format": "date-time"
-                  },
-                  "tz": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 100
-                  }
-                },
-                "required": [
-                  "kind",
-                  "at",
-                  "tz"
-                ],
-                "additionalProperties": false
-              }
-            ]
-          },
-          "deadline": {
-            "oneOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "const": "date"
-                  },
-                  "date": {
-                    "type": "string",
-                    "format": "date"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "date"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "const": "instant"
-                  },
-                  "at": {
-                    "type": "string",
-                    "format": "date-time"
-                  },
-                  "tz": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 100
-                  }
-                },
-                "required": [
-                  "kind",
-                  "at",
-                  "tz"
-                ],
-                "additionalProperties": false
-              }
-            ]
-          },
-          "start": {
-            "oneOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "const": "date"
-                  },
-                  "date": {
-                    "type": "string",
-                    "format": "date"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "date"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "const": "instant"
-                  },
-                  "at": {
-                    "type": "string",
-                    "format": "date-time"
-                  },
-                  "tz": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 100
-                  }
-                },
-                "required": [
-                  "kind",
-                  "at",
-                  "tz"
-                ],
-                "additionalProperties": false
-              }
-            ]
-          },
-          "durationMinutes": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "minimum": 1,
-            "maximum": 100000
-          },
-          "estimate": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "minimum": 0,
-            "maximum": 1000000
-          },
+          "due": {},
+          "deadline": {},
+          "start": {},
+          "durationMinutes": {},
+          "estimate": {},
           "blocked": {
             "type": "boolean"
           },
-          "blockedReason": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "maxLength": 280
-          },
-          "assigneeActorId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "pattern": "^act_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
-          },
+          "blockedReason": {},
+          "assigneeActorId": {},
           "externalRefs": {
             "maxItems": 100,
             "type": "array",
@@ -18003,13 +17690,7 @@
       "workLogRouteRequest": {
         "type": "object",
         "properties": {
-          "projectId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "pattern": "^prj_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
-          }
+          "projectId": {}
         },
         "required": [
           "projectId"

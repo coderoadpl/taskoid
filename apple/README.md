@@ -47,18 +47,35 @@ which applies these rules in order:
 3. Drop `additionalProperties: false` from response schemas, so a new server
    field does not break an older app. Request schemas stay closed.
 4. Drop `pattern` from `date` and `date-time` strings.
-5. Widen the open enums in `OPEN_ENUMS` to plain strings in responses, and add
-   a fallback branch to the tagged unions in `OPEN_UNIONS`. A new server value
-   then decodes instead of failing.
-6. Rewrite `anyOf: [X, {type: null}]`, which the generator skips. A plain `X`
-   becomes `type: [t, "null"]`; a composite `X` replaces the `anyOf` and leaves
-   `required`. Either way the Swift property is optional.
+5. Widen `state` (alongside `agentKind`), `agentKind`, `category`,
+   `statusCategory`, `displayState`, `entityType`, `startSource`, `endSource`,
+   and `Problem.code` to plain strings in responses. Quick-add blocker and
+   warning codes stay closed. Add a fallback branch to the `open` tagged
+   unions so new server values decode.
+6. In responses, rewrite `anyOf: [X, {type: null}]`, which the generator skips.
+   A plain `X` becomes `type: [t, "null"]`; a composite `X` replaces the `anyOf`
+   and its property is dropped from `required`.
+   In requests, preserve explicit null with free-form schemas for:
+   - `taskUpdateRequest`: `parentId`, `epicId`, `sectionId`, `due`, `deadline`,
+     `start`, `durationMinutes`, `estimate`, `blockedReason`, `assigneeActorId`.
+   - `tasksCreateRequest`: `epicId`. With a parent, only omission lets the
+     server inherit the parent's epic; an explicit value, including null,
+     is rejected.
+   - `workLogRouteRequest`: `projectId`, which stays required.
+
+   The other nine nullable fields in `tasksCreateRequest` default to null,
+   so their Swift types stay unchanged and omission is sufficient. Unlisted
+   nullable request schemas fail the transform with their JSON pointer.
 7. Inline the recursive JSON-value `$defs` as `{}`, which the generator maps
    to `OpenAPIValueContainer`.
+8. Reject any remaining `type: "null"` node in paths or component schemas,
+   reporting its JSON pointer.
 
 The generated Swift is not committed; it lives under `TaskoidKit/.build`.
-Optional properties are omitted when encoded, so a request cannot send an
-explicit `null` through the generated types.
+For a free-form request property, Swift `nil` omits an optional key, while a
+present `OpenAPIValueContainer` holding `nil` encodes JSON `null`. Use
+`.some(nil)` to clear an optional field such as `due`, and `projectId: nil`
+for the required container when unrouting a work log.
 
 The generator is pinned to 1.12.2. From 1.13.0 it emits `package import`
 lines and silences their unused-import warning only on Swift 6.4 or newer, so
