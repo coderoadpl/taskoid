@@ -138,6 +138,8 @@ export type TodoistImportOperation = ProjectOperation | StatusOperation | Sectio
 interface ImportState {
   markers?: ReadonlySet<string>;
   existingEpics?: readonly ExistingTodoistEpic[];
+  completedAt?: ReadonlyMap<string, string>;
+  commentTasks?: ReadonlyMap<string, string>;
 }
 
 const planLabels = (snapshot: TodoistSnapshot, warn: (message: string) => void) => {
@@ -236,9 +238,9 @@ const countOperations = (operations: readonly TodoistImportOperation[]) => {
 
 export interface TodoistTranslatedFilter { id: string; name: string; query: string; panels: TodoistFilterPanel[]; warnings: string[] }
 export interface TodoistSkippedProject { id: string; name: string }
-export interface TodoistImportOptions { proposeEpics?: boolean; includeShared?: boolean }
+export interface TodoistImportOptions { proposeEpics?: boolean; includeShared?: boolean; completedSince?: string }
 
-const sharedProjects = (projects: TodoistSnapshot['projects']): Set<string> => {
+export const todoistSharedProjects = (projects: TodoistSnapshot['projects']): Set<string> => {
   const byId = new Map(projects.map((project) => [project.id, project]));
   const shared = new Set<string>();
   for (const project of projects) {
@@ -252,13 +254,19 @@ const sharedProjects = (projects: TodoistSnapshot['projects']): Set<string> => {
 };
 
 const removedKinds = /^todoist:v1:(project|section|task|label|comment):/u;
-const deletedInSource = (snapshot: TodoistSnapshot, markers: ReadonlySet<string> | undefined): string[] => {
+const deletedInSource = (snapshot: TodoistSnapshot, existing: ImportState, completedSince: string | undefined): string[] => {
+  const since = completedSince === undefined ? Number.NEGATIVE_INFINITY : Date.parse(`${completedSince}T00:00:00.000Z`);
+  const outsideWindow = (taskKey: string | undefined) => {
+    const at = taskKey === undefined ? undefined : existing.completedAt?.get(taskKey);
+    return at !== undefined && Date.parse(at) < since;
+  };
   const present = new Set([
     ...snapshot.projects.map((row) => todoistSourceKey('project', row.id)), ...snapshot.sections.map((row) => todoistSourceKey('section', row.id)),
     ...snapshot.tasks.map((row) => todoistSourceKey('task', row.id)), ...snapshot.labels.map((row) => todoistSourceKey('label', row.id)),
     ...snapshot.comments.map((row) => todoistSourceKey('comment', row.id)),
   ]);
-  return [...markers ?? []].filter((key) => removedKinds.test(key) && !present.has(key)).sort();
+  return [...existing.markers ?? []].filter((key) => removedKinds.test(key) && !present.has(key)
+    && !outsideWindow(key) && !outsideWindow(existing.commentTasks?.get(key))).sort();
 };
 
 export interface TodoistImportPlan {
@@ -278,7 +286,7 @@ export const planTodoistImport = (input: TodoistSnapshot, existing: ImportState 
   const issues = new Set<string>();
   const warn = (message: string) => { warnings.add(message); };
   const block = (message: string) => { issues.add(message); };
-  const excluded = options.includeShared ? new Set<string>() : sharedProjects(input.projects);
+  const excluded = options.includeShared ? new Set<string>() : todoistSharedProjects(input.projects);
   const excludedTasks = new Set(input.tasks.filter((task) => excluded.has(task.project_id)).map((task) => task.id));
   const snapshot: TodoistSnapshot = {
     ...input, projects: input.projects.filter((project) => !excluded.has(project.id)),
@@ -327,7 +335,7 @@ export const planTodoistImport = (input: TodoistSnapshot, existing: ImportState 
     .filter((proposal) => !existing.markers?.has(proposal.idempotencyKey)) : [];
   const translatedFilters = input.filters.filter((filter) => filter.is_deleted !== true)
     .map((filter) => ({ id: filter.id, name: filter.name, query: filter.query, ...translateTodoistFilter(filter.query) }));
-  return { operations, existing: existingOperations, deletedInSource: deletedInSource(input, existing.markers),
+  return { operations, existing: existingOperations, deletedInSource: deletedInSource(input, existing, options.completedSince),
     skippedSharedProjects: input.projects.filter((project) => excluded.has(project.id)).map(({ id, name }) => ({ id, name })), translatedFilters,
     counts: { ...countOperations(operations), warnings: warnings.size, skippedExisting: countOperations(existingOperations) },
     warnings: [...warnings], blockingIssues: [...issues], epicProposals };

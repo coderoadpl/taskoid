@@ -24,12 +24,13 @@ const translateAtom = (text: string): Node | null => {
   if (known !== undefined) return atom(known);
   const priority = /^p([1-4])$/u.exec(lower);
   if (priority) return atom(`priority = p${priority[1] ?? ''}`);
-  if (text.startsWith('##') && text.length > 2) return atom(`project = projectTree(${quote(text.slice(2).trim())})`);
+  if (text.startsWith('##') && text.length > 2) return atom(`project IN (projectTree(${quote(text.slice(2).trim())}))`);
   if (text.startsWith('#') && text.length > 1) return atom(`project = ${quote(text.slice(1).trim())}`);
   if ((text.startsWith('%') || text.startsWith('@')) && text.length > 1) return atom(`label = ${quote(text.slice(1).trim())}`);
   if (text.startsWith('/') && text.length > 1) return atom(`section = ${quote(text.slice(1).trim())}`);
   const search = /^search:\s*(.+)$/iu.exec(text);
-  if (search?.[1]) return atom(`title ~ ${quote(search[1].trim())}`);
+  const words = search?.[1]?.trim().split(/\s+/u) ?? [];
+  if (words.length > 0) return atom(words.map((word) => `title ~ ${quote(word)}`).join(' AND '), words.length > 1);
   return null;
 };
 

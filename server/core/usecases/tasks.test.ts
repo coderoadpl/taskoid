@@ -173,6 +173,20 @@ it.each(['\u0000', '\ud800'])('rejects invalid URL Unicode before any port for b
   }
 });
 
+it('returns the imported task when an expired receipt would mask its external ref', async () => {
+  const error = appError('conflict', 'Expired', { reason: 'idempotency_receipt_retained' });
+  const f = taskCatalogFixture();
+  const input = { title: 'External', externalRefs: [{ source: 'todoist', id: '42' }] };
+  await create(f, input);
+  vi.spyOn(f.deps.catalog, 'replay').mockResolvedValueOnce(err(error));
+  const result = await addTask(f.ctx, input, f.deps, { ...writeRequest, idempotencyKey: 'stale' }, serializeTestWrite);
+  expect(result).toMatchObject({ ok: true, value: { replayed: false } });
+  expect(f.writes).toHaveLength(1);
+  vi.spyOn(f.deps.catalog, 'replay').mockResolvedValueOnce(err(error));
+  expect(await addTask(f.ctx, { title: 'New', externalRefs: [{ source: 'todoist', id: '43' }] }, f.deps, writeRequest, serializeTestWrite))
+    .toEqual({ ok: false, error });
+});
+
 it('stores only a receipt for an existing external ref and preserves serializer ownership', async () => {
   const f = taskCatalogFixture();
   const input = { title: 'External', externalRefs: [{ source: 'test', id: 'one' }] };

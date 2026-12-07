@@ -331,7 +331,7 @@ vi.mock('@taskoid/auth-client', () => ({
 vi.mock('./todoist-import-receipts.js', async (importOriginal) => ({
   ...await importOriginal<typeof TodoistReceiptsModule>(),
   fileTodoistImportReceipts: () => h.importReceipts ?? ({
-    read: () => ({ workspaceId: null, markers: {}, pending: {}, fields: {} }),
+    read: () => ({ workspaceId: null, markers: {}, pending: {}, fields: {}, updates: {}, completed: {}, commentTasks: {} }),
     save: () => { throw new Error('Unexpected import receipt write'); },
     exclusive: () => { throw new Error('Unexpected import commit'); },
   }),
@@ -2338,8 +2338,8 @@ describe('taskoid import todoist', () => {
   it('commits --propose-epics as one batch under a deterministic key, stores its revert audit ID and skips it on retry', async () => {
     const plan = planTodoistImport(todoistSnapshotSchema.parse(JSON.parse(readFileSync(fixture, 'utf8'))), {}, { proposeEpics: true, includeShared: true });
     let n = 0;
-    const publicId = (prefix: 'prj' | 'tsk' | 'epc' | 'aud' | 'wsp') => String(encodePublicId(prefix, `018f1234-5678-7000-8000-${String(++n).padStart(12, '0')}`));
-    const imported = Object.fromEntries(plan.operations.map(({ key, type }) => [key, publicId(type === 'projects' ? 'prj' : 'tsk')]));
+    const publicId = (prefix: 'prj' | 'tsk' | 'wl' | 'epc' | 'aud' | 'wsp') => String(encodePublicId(prefix, `018f1234-5678-7000-8000-${String(++n).padStart(12, '0')}`));
+    const imported = Object.fromEntries(plan.operations.map(({ key, type }) => [key, publicId(type === 'projects' ? 'prj' : type === 'workLogs' ? 'wl' : 'tsk')]));
     const revertAuditId = publicId('aud');
     h.api.workspace.mockResolvedValue(ok({ id: publicId('wsp'), name: 'Test', locale: 'en', timezone: 'UTC', weekStart: 1, slug: 'test', createdAt: '2026-12-07T00:00:00.000Z' }));
     h.api.listEpics.mockResolvedValue(ok({ items: [], nextCursor: null }));
@@ -2350,7 +2350,7 @@ describe('taskoid import todoist', () => {
     const batchKeys: string[] = [];
     for (const attempt of [1, 2]) {
       let markers: Record<string, string> = { ...imported };
-      h.importReceipts = { read: () => ({ workspaceId: null, markers: { ...markers }, pending: {}, fields: {} }), save: (data) => { markers = { ...data.markers }; }, exclusive: (work) => work() };
+      h.importReceipts = { read: () => ({ workspaceId: null, markers: { ...markers }, pending: {}, fields: {}, updates: {}, completed: {}, commentTasks: {} }), save: (data) => { markers = { ...data.markers }; }, exclusive: (work) => work() };
       h.clientOptions = [];
       logSpy.mockClear();
       await run('import', 'todoist', '--commit', '--fixture', fixture, '--propose-epics', '--include-shared', '--json');

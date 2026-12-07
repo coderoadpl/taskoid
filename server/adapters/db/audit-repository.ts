@@ -19,6 +19,8 @@ const publicUuid = (text: SQL, prefix: string) => {
 };
 const commentEntityUuid = publicUuid(sql`${auditEvents.entityId}`, 'cmt');
 const workLogEntityUuid = publicUuid(sql`${auditEvents.entityId}`, 'wl');
+const taskEntityUuid = publicUuid(sql`${auditEvents.entityId}`, 'tsk');
+const IMPORTED_COMMENT_ACTION = 'task.imported_audit';
 
 const historyAllowed = (tenantId: string, access: WorkLogAuditAccess) => {
   const listed = access.projectIds === null ? sql`true`
@@ -47,9 +49,14 @@ const historyAllowed = (tenantId: string, access: WorkLogAuditAccess) => {
 };
 
 export const createAuditRepository = (db: Db): AuditRepository => ({
-  list: async (tenantId, after, limit, projectIds, workLogAccess) => {
+  list: async (tenantId, after, limit, projectIds, workLogAccess, includeSensitive) => {
     const nonComment = ne(auditEvents.entityType, 'comment');
-    const commentVisible = projectIds?.length === 0 ? nonComment : or(nonComment, exists(db.select({ id: comments.id }).from(comments)
+    const importedCommentVisible = and(eq(auditEvents.action, IMPORTED_COMMENT_ACTION), exists(db.select({ id: tasks.id }).from(tasks)
+      .innerJoin(projects, and(eq(projects.tenantId, tasks.tenantId), eq(projects.id, tasks.projectId)))
+      .where(and(eq(tasks.tenantId, tenantId), eq(tasks.id, taskEntityUuid), isNull(tasks.deletedAt),
+        projectIds === undefined ? undefined : inArray(tasks.projectId, projectIds),
+        includeSensitive ? undefined : eq(projects.sensitivity, 'normal')))));
+    const commentVisible = projectIds?.length === 0 ? nonComment : or(nonComment, importedCommentVisible, exists(db.select({ id: comments.id }).from(comments)
       .innerJoin(tasks, and(eq(tasks.tenantId, comments.tenantId), eq(tasks.id, comments.taskId)))
       .where(and(eq(comments.tenantId, tenantId), eq(comments.id, commentEntityUuid), isNull(tasks.deletedAt),
         projectIds === undefined ? undefined : inArray(tasks.projectId, projectIds)))));

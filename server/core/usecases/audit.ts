@@ -15,5 +15,5 @@ export const listAudit = async (
   const scope = authorizeTenant(ctx, 'audit:read');
   if (!scope.ok) return scope;
   if (ctx.identity.scopes?.includes('audit:read') === false) return err(forbidden('The token cannot read audit events'));
-  return ok(await deps.audit.list(scope.value, after, limit, commentReadProjectIds(ctx), workLogAccess(ctx)));
+  return ok(await deps.audit.list(scope.value, after, limit, commentReadProjectIds(ctx), workLogAccess(ctx), ctx.identity.scopes?.includes('sensitive:read') !== false));
 };

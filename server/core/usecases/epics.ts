@@ -8,7 +8,7 @@ import {
   epicUpdateInputSchema, PAGE_LIMIT_DEFAULT, taskListItem, type EpicBatchResult, type EpicWriteResult,
 } from '@taskoid/contract';
 import { z } from 'zod';
-import { authorize, authorizeTenant, mayOnProject } from '../authorize.js';
+import { authorize, authorizeTenant, mayOnProject, mayOnUnresolvedProject } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import type { EpicRepository } from '../ports.js';
 import { catalogRank, isCatalogRetry, planCatalog, planCatalogBatch, taskCascadeSchema, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
@@ -292,7 +292,10 @@ const readsSensitive = (ctx: Ctx) => ctx.identity.scopes?.includes('sensitive:re
 const workLogAccess = (ctx: Ctx, snapshot: CatalogSnapshot, workLogId: string) => {
   const log = snapshot.workLogs.find((candidate) => candidate.id === workLogId);
   if (!log) return err(appError('not_found', 'Work log not found'));
-  if (log.projectId === null) return ok(log);
+  if (log.projectId === null) {
+    if (!mayOnUnresolvedProject(ctx, 'worklog:read')) return err(appError('not_found', 'Work log not found'));
+    return mayOnUnresolvedProject(ctx, 'worklog:write') ? ok(log) : err(forbidden('Cannot link an unrouted work log'));
+  }
   const project = snapshot.projects.find((p) => p.id === log.projectId);
   if (!mayOnProject(ctx, 'worklog:read', log.projectId) || (project?.sensitivity === 'sensitive' && !readsSensitive(ctx))) return err(appError('not_found', 'Work log not found'));
   return mayOnProject(ctx, 'worklog:write', log.projectId) ? ok(log) : err(forbidden('Cannot link a work log in this project'));

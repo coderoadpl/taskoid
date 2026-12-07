@@ -94,6 +94,8 @@ export const planTask = (ctx: Ctx, input: unknown, snapshot: CatalogSnapshot, re
   if (!tree.ok) return tree;
   return ok(planCatalog(scope.value, [{ kind: 'task', value, ...(quickAdd ? { quickAdd } : {}) }], [], 'create', { ids: { nextId: () => reads.auditId } }));
 };
+const expiredReceipt = (error: AppError) => error.code === 'conflict'
+  && typeof error.details === 'object' && error.details !== null && 'reason' in error.details && error.details.reason === 'idempotency_receipt_retained';
 export const addTask = async (ctx: Ctx, input: unknown, deps: TaskDeps, request: WriteRequest,
   serialize: (data: { task: ReturnType<typeof taskToWire> }) => StoredResponse, quickAdd?: QuickAddMetadata) => {
   const scope = authorizeTenant(ctx, 'task:write');
@@ -111,9 +113,12 @@ export const addTask = async (ctx: Ctx, input: unknown, deps: TaskDeps, request:
       externalRefs: parsed.data.externalRefs,
     } });
     const replay = await deps.catalog.replay(scope.value, request);
-    if (!replay.ok) return replay;
-    if (replay.value) return ok(replay.value);
     const match = matchExternalRefs(snapshot, parsed.data.externalRefs);
+    if (!replay.ok) {
+      if (!expiredReceipt(replay.error) || !match.ok || match.value === null) return replay;
+      return ok({ response: serialize({ task: taskToWire(match.value) }), replayed: false });
+    }
+    if (replay.value) return ok(replay.value);
     if (!match.ok) return match;
     const existing = match.value;
     if (existing) {

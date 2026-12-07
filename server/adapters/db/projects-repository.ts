@@ -152,7 +152,7 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
         FROM work_logs w WHERE w.tenant_id = ${tenantId} AND w.id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(selection.workLogs ?? [])}::jsonb))), '[]'::jsonb) AS "workLogs",
       COALESCE((SELECT jsonb_agg(c->>'after') FROM audit_events a CROSS JOIN LATERAL jsonb_array_elements(a.changes) c
         WHERE a.tenant_id = ${tenantId} AND a.entity_id = ${selection.importedAudit?.taskId ?? ''} AND ${selection.importedAudit ? sql`true` : sql`false`}
-          AND a.entity_type = 'task' AND a.action = 'task.imported_audit' AND c->>'field' = 'sourceId'), '[]'::jsonb) AS "importedAuditSourceIds",
+          AND a.entity_type = 'comment' AND a.action = 'task.imported_audit' AND c->>'field' = 'sourceId'), '[]'::jsonb) AS "importedAuditSourceIds",
       COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'disabledAt', disabled_at)) FROM actors WHERE tenant_id = ${tenantId} AND ${selection.taskWrite || bulk || epic ? sql`true` : create?.assigneeActorId ? sql`id = ${create.assigneeActorId}::uuid` : sql`false`}), '[]'::jsonb) AS actors,
       COALESCE((SELECT jsonb_object_agg(id::text, next_ref_number) FROM projects WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${projectFilter}), '{}'::jsonb) AS "refNumbers",
       COALESCE(${bulkTasks ?? epicTasks ?? batchTasks ?? sql`(SELECT jsonb_agg(${taskRecord}) FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${write ? sql`(id=${decodePublicId('tsk', write.idOrRef)}::uuid OR ref=${write.idOrRef.toUpperCase()})` : create ? taskFilter : sql`false`})`}, '[]'::jsonb) AS tasks,

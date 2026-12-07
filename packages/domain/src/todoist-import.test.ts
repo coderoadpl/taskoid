@@ -149,6 +149,15 @@ describe('Todoist import planning', () => {
     expect(plan.operations.some(({ key }) => markers.has(key))).toBe(false);
   });
 
+  it('keeps tasks completed before a narrowed --completed-since window, and their comments, out of the deleted-in-source report', () => {
+    const markers = new Set(['todoist:v1:task:old-done', 'todoist:v1:comment:old-note', 'todoist:v1:task:recent-done', 'todoist:v1:task:gone', 'todoist:v1:comment:gone']);
+    const completedAt = new Map([['todoist:v1:task:old-done', '2026-01-10T08:00:00Z'], ['todoist:v1:task:recent-done', '2026-06-02T08:00:00Z']]);
+    const commentTasks = new Map([['todoist:v1:comment:old-note', 'todoist:v1:task:old-done'], ['todoist:v1:comment:gone', 'todoist:v1:task:gone']]);
+    const narrowed = planTodoistImport(snapshot(), { markers, completedAt, commentTasks }, { ...all, completedSince: '2026-06-01' });
+    expect(narrowed.deletedInSource).toEqual(['todoist:v1:comment:gone', 'todoist:v1:task:gone', 'todoist:v1:task:recent-done']);
+    expect(planTodoistImport(snapshot(), { markers, completedAt, commentTasks }, all).deletedInSource).toEqual([...markers].sort());
+  });
+
   it('translates saved filters into TQL panels and skips deleted filters', () => {
     const state = todoistSnapshotSchema.parse({ ...fixture, filters: [
       { id: 'f1', name: 'Focus', query: 'today & p1, overdue' }, { id: 'f2', name: 'Old', query: 'p2', is_deleted: true },

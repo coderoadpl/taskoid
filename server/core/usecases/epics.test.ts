@@ -246,7 +246,7 @@ describe('epic batches', () => {
     const beta = f.project('BETA');
     const anchor = await f.task({ projectId: alpha.id });
     const other = await f.task({ projectId: alpha.id });
-    const log = (projectId: string, links: { taskId: string; relation: 'primary' | 'supporting' | 'review' }[] = []) => {
+    const log = (projectId: string | null, links: { taskId: string; relation: 'primary' | 'supporting' | 'review' }[] = []) => {
       const id = f.deps.ids.nextId();
       f.state.workLogs.push({ id, projectId, links });
       return { uuid: id, id: f.publicId('wl', id) };
@@ -255,12 +255,14 @@ describe('epic batches', () => {
     const edited = log(alpha.uuid);
     const existing = log(alpha.uuid, [{ taskId: anchor.uuid, relation: 'review' }]);
     const hidden = log(beta.uuid);
-    const links = (workLogLinks: { workLogId: string; taskId: string }[], ctx: Ctx = f.ctx) =>
+    const unrouted = log(null);
+    const links =(workLogLinks: { workLogId: string; taskId: string }[], ctx: Ctx = f.ctx) =>
       commitEpicBatch(ctx, { proposals: [{ key: 'x', name: 'X', rootTaskIds: [anchor.id] }], workLogLinks }, f.deps, writeRequest, serializeTestWrite);
     expect(await links([{ workLogId: session.id, taskId: other.id }])).toMatchObject({ ok: false, error: { code: 'validation' } });
     expect(await links([{ workLogId: session.id, taskId: anchor.id }], f.as({ scopes: ['epics:write', 'projects:read', 'tasks:read', 'tasks:update'] }))).toMatchObject({ ok: false, error: { code: 'forbidden' } });
     const listed = f.as({ projectAccess: { mode: 'listed', projectIds: [alpha.uuid] } });
     expect(await links([{ workLogId: hidden.id, taskId: anchor.id }], listed)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(await links([{ workLogId: unrouted.id, taskId: anchor.id }], listed)).toMatchObject({ ok: false, error: { code: 'not_found' } });
     expect(await links([{ workLogId: f.publicId('wl', f.deps.ids.nextId()), taskId: anchor.id }])).toMatchObject({ ok: false, error: { code: 'not_found' } });
     expect(f.state.epics).toHaveLength(0);
     const created = await links([session, edited, existing].map((l) => ({ workLogId: l.id, taskId: anchor.id })));

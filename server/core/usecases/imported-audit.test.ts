@@ -28,8 +28,8 @@ describe('recordImportedAudit', () => {
     const write = f.writes.at(-1);
     expect(write?.rows).toEqual([]);
     expect(write?.audit).toEqual([
-      expect.objectContaining({ entityType: 'task', entityId: f.taskId, action: 'task.imported_audit', at: '2025-03-01T08:00:00.000Z', source: 'import',
-        changes: [{ field: 'sourceId', before: null, after: 'c1' }, { field: 'text', before: null, after: '🤖 Agent note' }, { field: 'metadata', before: null, after: { todoistCommentId: 'c1' } }] }),
+      expect.objectContaining({ entityType: 'comment', entityId: f.taskId, action: 'task.imported_audit', at: '2025-03-01T08:00:00.000Z', source: 'import',
+        changes: [{ field: 'taskId', before: null, after: f.taskId }, { field: 'sourceId', before: null, after: 'c1' }, { field: 'text', before: null, after: '🤖 Agent note' }, { field: 'metadata', before: null, after: { todoistCommentId: 'c1' } }] }),
       expect.objectContaining({ changes: expect.arrayContaining([{ field: 'sourceId', before: null, after: 'c2' }]) }),
     ]);
     const auditIds = write?.audit.map((entry) => encodePublicId('aud', entry.id));
@@ -39,7 +39,7 @@ describe('recordImportedAudit', () => {
     expect(replay).toMatchObject({ ok: true, value: { replayed: true } });
     const again = await recordImportedAudit(f.ctx, f.task.ref, { events: [event('c2'), event('c3')] }, f.deps, keyed('k2'), serializeTestWrite);
     expect(again.ok).toBe(true);
-    expect(f.writes.at(-1)?.audit.map((entry) => entry.changes[0]?.after)).toEqual(['c3']);
+    expect(f.writes.at(-1)?.audit.map((entry) => entry.changes[1]?.after)).toEqual(['c3']);
     expect(JSON.parse(f.writes.at(-1)?.response.body ?? '{}').data).toMatchObject({ skipped: ['c2'] });
     const writesBefore = f.writes.length;
     const noop = await recordImportedAudit(f.ctx, f.taskId, { events: [event('c3')] }, f.deps, keyed('k3'), serializeTestWrite);

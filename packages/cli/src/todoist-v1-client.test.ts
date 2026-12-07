@@ -116,6 +116,33 @@ describe('Todoist API v1 transport', () => {
     expect(completedWindows('2026-12-01', today)).toEqual([]);
   });
 
+  it('clamps a window that starts on a long month end to the last day of the target month', () => {
+    expect(completedWindows('2026-01-31', Date.parse('2026-08-01T00:00:00Z'))).toEqual([
+      { since: '2026-01-31T00:00:00.000Z', until: '2026-04-30T00:00:00.000Z' },
+      { since: '2026-04-30T00:00:00.000Z', until: '2026-07-30T00:00:00.000Z' },
+      { since: '2026-07-30T00:00:00.000Z', until: '2026-08-01T00:00:00.000Z' },
+    ]);
+    expect(completedWindows('2025-11-30', Date.parse('2026-03-01T00:00:00Z'))[0]).toEqual({ since: '2025-11-30T00:00:00.000Z', until: '2026-02-28T00:00:00.000Z' });
+  });
+
+  it('fetches comments only for tasks outside shared projects unless shared projects are included', async () => {
+    const commented = async (includeShared: boolean) => {
+      const asked: (string | null)[] = [];
+      await fetchTodoistSnapshot({ token: 'fixture-token', concurrency: 2, now: () => today, completedSince: '2026-06-01', includeShared, fetchImpl: async (input) => {
+        const url = new URL(String(input));
+        switch (url.pathname) {
+          case '/api/v1/projects': return page([{ id: 'p', name: 'Own' }, { id: 'team', name: 'Team', is_shared: true }, { id: 'sub', name: 'Sub', parent_id: 'team' }]);
+          case '/api/v1/tasks': return page([task('own'), { ...task('team-task'), project_id: 'team' }, { ...task('sub-task'), project_id: 'sub' }]);
+          case '/api/v1/comments': asked.push(url.searchParams.get('task_id')); return page([]);
+          default: return page([]);
+        }
+      } });
+      return asked.sort();
+    };
+    expect(await commented(false)).toEqual(['own']);
+    expect(await commented(true)).toEqual(['own', 'sub-task', 'team-task']);
+  });
+
   it('adds completed tasks once, marks them checked and detaches them from vanished projects, sections and parents', async () => {
     const windows: (string | null)[][] = [];
     const warnings: string[] = [];

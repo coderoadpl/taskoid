@@ -1,5 +1,5 @@
 import {
-  todoistCommentSchema, todoistFilterSchema, todoistLabelSchema, todoistProjectSchema, todoistSectionSchema, todoistSnapshotSchema, todoistTaskSchema,
+  todoistSharedProjects, todoistCommentSchema, todoistFilterSchema, todoistLabelSchema, todoistProjectSchema, todoistSectionSchema, todoistSnapshotSchema, todoistTaskSchema,
   type TodoistSnapshot,
 } from '@taskoid/domain';
 import { z } from 'zod';
@@ -31,6 +31,7 @@ interface ReadOptions {
   wait?: (ms: number) => Promise<void>;
   now?: () => number;
   completedSince?: string;
+  includeShared?: boolean;
   onWarning?: (message: string) => void;
 }
 
@@ -40,7 +41,9 @@ const COMPLETED_WINDOW_MONTHS = 3;
 export const completedWindows = (since: string, now: number): { since: string; until: string }[] => {
   const windows: { since: string; until: string }[] = [];
   for (let start = new Date(`${since}T00:00:00.000Z`); start.getTime() < now;) {
-    const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + COMPLETED_WINDOW_MONTHS, start.getUTCDate()));
+    const lastDay = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + COMPLETED_WINDOW_MONTHS + 1, 0)).getUTCDate();
+    const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + COMPLETED_WINDOW_MONTHS, Math.min(start.getUTCDate(), lastDay),
+      start.getUTCHours(), start.getUTCMinutes(), start.getUTCSeconds(), start.getUTCMilliseconds()));
     const until = new Date(Math.min(end.getTime(), now));
     windows.push({ since: start.toISOString(), until: until.toISOString() });
     start = until;
@@ -141,13 +144,15 @@ export const fetchTodoistSnapshot = async (options: ReadOptions): Promise<Todois
   }
   const tasks = withCompleted({ projects, sections }, active, completed, warn);
   const filters = await readFilters();
+  const shared = options.includeShared ? new Set<string>() : todoistSharedProjects(projects);
+  const commented = tasks.filter((task) => !shared.has(task.project_id));
   const commentsByTask: TodoistSnapshot['comments'][] = [];
   let next = 0;
   let failure: { error: unknown } | undefined;
-  await Promise.all(Array.from({ length: Math.min(concurrency, tasks.length) }, async () => {
+  await Promise.all(Array.from({ length: Math.min(concurrency, commented.length) }, async () => {
     while (!failure) {
       const index = next++;
-      const task = tasks[index];
+      const task = commented[index];
       if (!task) return;
       try {
         const comments = await list('comments', todoistCommentSchema, { task_id: task.id });

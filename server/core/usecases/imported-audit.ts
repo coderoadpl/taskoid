@@ -44,8 +44,8 @@ export const recordImportedAudit = async (ctx: Ctx, idOrRef: string, input: unkn
     const known = new Set(snapshot.importedAuditSourceIds);
     const fresh = parsed.data.events.filter((event) => !known.has(event.sourceId));
     const audit = fresh.map((event) => ({
-      id: deps.ids.nextId(), entityType: 'task', entityId: taskId, action: IMPORTED_AUDIT_ACTION, at: new Date(event.at).toISOString(), source: 'import' as const,
-      changes: [{ field: 'sourceId', before: null, after: event.sourceId }, { field: 'text', before: null, after: event.text }, { field: 'metadata', before: null, after: event.metadata }],
+      id: deps.ids.nextId(), entityType: 'comment', entityId: taskId, action: IMPORTED_AUDIT_ACTION, at: new Date(event.at).toISOString(), source: 'import' as const,
+      changes: [{ field: 'taskId', before: null, after: taskId }, { field: 'sourceId', before: null, after: event.sourceId }, { field: 'text', before: null, after: event.text }, { field: 'metadata', before: null, after: event.metadata }],
     }));
     const data = importedAuditResultSchema.parse({
       taskId, skipped: parsed.data.events.filter((event) => known.has(event.sourceId)).map((event) => event.sourceId),

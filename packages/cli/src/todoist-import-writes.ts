@@ -67,7 +67,8 @@ const taskFields = (operation: Operation<'tasks'>, resolve: Resolve) => {
   const sourceTiming = source.due?.is_recurring || (dueText !== undefined && dueText.length > 10 && due?.kind !== 'instant') || (source.due != null && due === null);
   return {
     title: source.content, description: sourceTiming ? bodyWithMetadata(source.description, { due: source.due }) : source.description,
-    sectionId: nullableId(resolve, operation.sectionKey), ...(operation.statusKey === null ? {} : { statusId: resolve(operation.statusKey) }),
+    projectId: resolve(operation.projectKey), parentId: nullableId(resolve, operation.parentKey),
+    sectionId: nullableId(resolve, operation.sectionKey), statusId: nullableId(resolve, operation.statusKey),
     priority: taskoidPriority[operation.priority], blocked: operation.blocked,
     labelIds: [...new Set(operation.labelKeys.map(resolve))], due, deadline: operation.deadline,
   };
@@ -164,9 +165,10 @@ const prepare = (operation: TodoistImportOperation, resolve: Resolve): Write[] =
       }];
     }
     case 'tasks': {
+      const { statusId, ...fields } = taskFields(operation, resolve);
       const input = taskCreateInputSchema.parse({
-        ...taskFields(operation, resolve), ...completedAt(operation), projectId: resolve(operation.projectKey),
-        parentId: nullableId(resolve, operation.parentKey), allowTerminal: operation.workflow === 'done', externalRefs: [{ source: 'todoist', id: operation.source.id }],
+        ...fields, ...(statusId === null ? {} : { statusId }), ...completedAt(operation),
+        allowTerminal: operation.workflow === 'done', externalRefs: [{ source: 'todoist', id: operation.source.id }],
       });
       return [async (api) => writeId(await api.createTask(input), 'task')];
     }
@@ -199,7 +201,7 @@ export const fieldDigests = (operation: TodoistImportOperation): Record<string, 
 };
 
 export const changedFields = (current: Readonly<Record<string, string>>, stored: Readonly<Record<string, string>>) =>
-  Object.keys(current).filter((field) => current[field] !== stored[field]).sort();
+  Object.keys(current).filter((field) => field in stored && current[field] !== stored[field]).sort();
 
 const pick = (values: Record<string, unknown>, fields: readonly string[]) => Object.fromEntries(fields.flatMap((field) => field in values ? [[field, values[field]]] : []));
 
@@ -211,17 +213,30 @@ const prepareUpdate = (operation: TodoistImportOperation, fields: readonly strin
     case 'projects': { const input = projectUpdateInputSchema.parse(changes); return (api, id) => api.projectUpdate(id, input); }
     case 'sections': { const input = sectionUpdateInputSchema.parse(changes); return (api, id) => api.sectionUpdate(id, input); }
     case 'labels': { const input = labelUpdateSchema.parse(changes); return (api, id) => api.updateLabel(id, input); }
-    case 'tasks': { const input = taskUpdateInputSchema.parse(changes); return (api, id) => api.updateTask(id, input); }
+    case 'tasks': {
+      const { statusId, ...rest } = changes;
+      if (statusId !== null) { const input = taskUpdateInputSchema.parse(changes); return (api, id) => api.updateTask(id, input); }
+      if (Object.keys(rest).length > 0) taskUpdateInputSchema.parse(rest);
+      const projectId = resolve(operation.projectKey);
+      return async (api, id) => {
+        const statuses = await collectPages((cursor) => api.statuses({ projectId, cursor }));
+        if (!statuses.ok) return statuses;
+        const open = statuses.value.items.filter((status) => status.archivedAt === null && status.category !== 'completed' && status.category !== 'cancelled');
+        const target = open.find((status) => status.isDefault) ?? open[0];
+        if (target === undefined) return err(appError('conflict', 'The project has no open status to reopen the task into'));
+        return api.updateTask(id, taskUpdateInputSchema.parse({ ...rest, statusId: target.id }));
+      };
+    }
     case 'statuses': case 'comments': case 'workLogs': case 'workLogEvents': return null;
   }
 };
 
 export const applyTodoistUpdate = async (
-  operation: TodoistImportOperation, fields: readonly string[], digest: string, resolve: Resolve, apiFor: ForKey,
+  operation: TodoistImportOperation, fields: readonly string[], idempotencyKey: string, resolve: Resolve, apiFor: ForKey,
 ): Promise<Result<true, AppError>> => {
   const send = prepareUpdate(operation, fields, resolve);
   if (send === null) return ok(true);
-  const result = await send(apiFor(importIdempotencyKey(`todoist:v1:update:${digest}`)), resolve(operation.key));
+  const result = await send(apiFor(importIdempotencyKey(idempotencyKey)), resolve(operation.key));
   if (!result.ok) return result;
   return z.object({ dryRun: z.literal(true) }).safeParse(result.value).success ? err(internal('Taskoid returned a preview for an import update')) : ok(true);
 };
@@ -255,8 +270,11 @@ export interface TodoistLiveState {
   projects?: Promise<Result<{ id: string; key: string }[], AppError>>;
   sections: Map<string, Promise<Result<{ id: string; name: string }[], AppError>>>;
   comments: Map<string, Promise<Result<{ id: string; body: string }[], AppError>>>;
+  tasks: Map<string, Promise<Result<{ id: string; externalRefs: { source: string; id: string }[] }[], AppError>>>;
+  workLogs: Map<string, Promise<Result<{ id: string; nativeSessionId: string }[], AppError>>>;
+  events: Map<string, Promise<Result<{ sourceEventId: string }[], AppError>>>;
 }
-export const emptyTodoistLiveState = (): TodoistLiveState => ({ sections: new Map(), comments: new Map() });
+export const emptyTodoistLiveState = (): TodoistLiveState => ({ sections: new Map(), comments: new Map(), tasks: new Map(), workLogs: new Map(), events: new Map() });
 
 const cached = <T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>) => {
   const hit = cache.get(key);
@@ -269,7 +287,7 @@ const cached = <T>(cache: Map<string, Promise<T>>, key: string, load: () => Prom
 const items = <T>(result: Result<{ items: T[] }, AppError>): Result<T[], AppError> => result.ok ? ok(result.value.items) : result;
 
 export const reconcileTodoistOperation = async (
-  operation: TodoistImportOperation, resolve: Resolve, api: ApiClient, live: TodoistLiveState, claimed: ReadonlySet<string>,
+  operation: TodoistImportOperation, resolve: Resolve, api: ApiClient, live: TodoistLiveState, claimed: ReadonlySet<string>, pending: boolean,
 ): Promise<Result<Map<number, string>, AppError>> => {
   const found = new Map<number, string>();
   switch (operation.type) {
@@ -300,7 +318,40 @@ export const reconcileTodoistOperation = async (
       }
       return ok(found);
     }
-    case 'statuses': case 'labels': case 'tasks': case 'workLogs': case 'workLogEvents': return ok(found);
+    case 'tasks': {
+      if (!pending) return ok(found);
+      const projectId = resolve(operation.projectKey);
+      const tasks = await cached(live.tasks, projectId, () => collectPages((cursor) => api.listTasks({ projectId, cursor })).then(items));
+      if (!tasks.ok) return tasks;
+      const match = tasks.value.find((task) => !claimed.has(task.id) && task.externalRefs.some((ref) => ref.source === 'todoist' && ref.id === operation.source.id));
+      if (match) found.set(0, match.id);
+      return ok(found);
+    }
+    case 'workLogs': {
+      if (!pending) return ok(found);
+      const { agentKind, nativeSessionId } = operation;
+      const logs = await cached(live.workLogs, agentKind, () => collectPages((cursor) => api.listWorkLogs({ agentKind, cursor })).then(items));
+      if (!logs.ok) return logs;
+      const match = logs.value.find((log) => log.nativeSessionId === nativeSessionId);
+      if (match) found.set(0, match.id);
+      return ok(found);
+    }
+    case 'workLogEvents': {
+      if (!pending) return ok(found);
+      const logId = resolve(operation.logKey);
+      const events = await cached(live.events, logId, async () => {
+        const log = await api.getWorkLog(logId);
+        return log.ok ? ok(log.value.events) : log;
+      });
+      if (!events.ok) return events;
+      const prefix = `${operation.entry.sourceKey}:part:`;
+      for (const event of events.value) {
+        const part = event.sourceEventId.startsWith(prefix) ? Number(event.sourceEventId.slice(prefix.length)) : Number.NaN;
+        if (Number.isInteger(part) && part > 0) found.set(part - 1, logId);
+      }
+      return ok(found);
+    }
+    case 'statuses': case 'labels': return ok(found);
   }
 };
 
