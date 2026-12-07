@@ -165,6 +165,15 @@ describe('apple-license-check', () => {
     expect(problems.join('\n')).toMatch(/not a tagged version/);
   });
 
+  it('accepts any of several exact locations and nothing else', () => {
+    const policy = { yams: { location: ['https://github.com/jpsim/Yams.git', 'https://github.com/jpsim/Yams'], license: 'MIT' } };
+    expect(pinProblems('apple/Kit', [yamsPin({ location: 'https://github.com/jpsim/Yams' })], policy)).toEqual([]);
+    expect(pinProblems('apple/Kit', [yamsPin()], policy)).toEqual([]);
+    expect(pinProblems('apple/Kit', [yamsPin({ location: 'https://github.com/jpsim/yams' })], policy)).toEqual([
+      'apple/Kit: yams resolves from https://github.com/jpsim/yams, but its licence entry is for https://github.com/jpsim/Yams.git or https://github.com/jpsim/Yams.',
+    ]);
+  });
+
   it('rejects a licence outside the allow-list', () => {
     const gpl = { yams: { location: 'https://github.com/jpsim/Yams.git', license: 'GPL-3.0-only' } };
     expect(pinProblems('apple/Tools', [yamsPin()], gpl)).toEqual([
