@@ -13,8 +13,8 @@
       "database": "up",
       "migrations": {
         "state": "current",
-        "applied": 31,
-        "expected": 31
+        "applied": 32,
+        "expected": 32
       }
     }
   }

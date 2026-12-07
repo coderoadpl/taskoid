@@ -3,6 +3,8 @@ import {
   appError, encodePublicId, err, t3HostMappingSchema, WORK_LOG_LIVE_STATES, workLogEventSchema, workLogSchema, workLogTaskLinkSchema, type T3HostMapping, type WorkLog, type WorkLogDisplayState,
 } from '@taskoid/domain';
 import type { StoredT3HostMapping, StoredWorkLog, T3HostMappingWrite, WorkLogRepository, WorkLogWrite } from '#core/index.js';
+import { z } from 'zod';
+import { workLogTainted } from './work-log-visibility.js';
 import { applyWrite } from './write-pipeline.js';
 import { findWriteReceipt } from './write-receipt.js';
 import type { Db } from './client.js';
@@ -31,10 +33,15 @@ const iso = (value: Date | null) => value?.toISOString() ?? null;
 const readLog = (row: typeof workLogs.$inferSelect): WorkLog => workLogSchema.parse({
   ...row, startedAt: row.startedAt.toISOString(), lastActivityAt: row.lastActivityAt.toISOString(), endedAt: iso(row.endedAt),
 });
-const withProject = { row: workLogs, sensitivity: projects.sensitivity };
+const withProject = {
+  row: workLogs, sensitivity: projects.sensitivity,
+  tainted: workLogTainted({ tenantId: sql`${workLogs.tenantId}`, id: sql`${workLogs.id}`, sensitiveTainted: sql`${workLogs.sensitiveTainted}` }),
+};
 const projectJoin = and(eq(projects.tenantId, workLogs.tenantId), eq(projects.id, workLogs.projectId));
-const readStored = ({ row, sensitivity }: { row: typeof workLogs.$inferSelect; sensitivity: string | null }): StoredWorkLog =>
-  ({ log: readLog(row), sensitive: sensitivity === 'sensitive' });
+const readStored = ({ row, sensitivity, tainted }: { row: typeof workLogs.$inferSelect; sensitivity: string | null; tainted: unknown }): StoredWorkLog => {
+  const sensitive = sensitivity === 'sensitive';
+  return { log: readLog(row), sensitive, readSensitive: sensitive || z.boolean().parse(tainted) };
+};
 const isLive = (state: WorkLogDisplayState) => WORK_LOG_LIVE_STATES.some((live) => live === state);
 const stateFilter = (state: WorkLogDisplayState | undefined, stalledBefore: Date) => {
   if (state === undefined) return undefined;
@@ -49,21 +56,26 @@ const projectSensitivityIs = (tenantId: string, guard: NonNullable<WorkLogWrite[
 const catalogLock = (tenantId: string, write: WorkLogWrite): SQL[] => (write.parent
   ? [sql`EXISTS (SELECT 1 FROM tenants WHERE id = ${tenantId} AND catalog_version = ${write.parent.catalogVersion} FOR UPDATE)`] : []);
 
-const versionIs = (tenantId: string, id: string, expectedVersion: number | null) => (expectedVersion === null
+const readSensitiveIs = (expectedReadSensitive: boolean | undefined) => (expectedReadSensitive === false
+  ? sql`AND NOT ${workLogTainted({ tenantId: sql`l.tenant_id`, id: sql`l.id`, sensitiveTainted: sql`l.sensitive_tainted` })}` : sql``);
+
+const versionIs = (tenantId: string, id: string, write: WorkLogWrite) => (write.expectedVersion === null
   ? sql`NOT EXISTS (SELECT 1 FROM work_logs WHERE tenant_id = ${tenantId} AND id = ${id}::uuid)`
-  : sql`EXISTS (SELECT 1 FROM work_logs WHERE tenant_id = ${tenantId} AND id = ${id}::uuid AND version = ${expectedVersion} FOR UPDATE)`);
+  : sql`EXISTS (SELECT 1 FROM work_logs l WHERE l.tenant_id = ${tenantId} AND l.id = ${id}::uuid AND l.version = ${write.expectedVersion}
+    ${readSensitiveIs(write.expectedReadSensitive)} FOR UPDATE)`);
 
 const guards = (tenantId: string, write: WorkLogWrite): SQL[] => [
   ...(write.projectGuard ? [projectSensitivityIs(tenantId, write.projectGuard, true)] : []),
   ...(write.routeTo ? [projectSensitivityIs(tenantId, write.routeTo, false)] : []),
-  ...(write.link ? [sql`EXISTS (SELECT 1 FROM tasks WHERE tenant_id = ${tenantId} AND id = ${write.link.taskId}::uuid
-    AND project_id = ${write.link.expectedProjectId}::uuid AND deleted_at IS NULL FOR SHARE)`] : []),
+  ...(write.link ? [sql`EXISTS (SELECT 1 FROM tasks t JOIN projects p ON p.tenant_id = t.tenant_id AND p.id = t.project_id
+    WHERE t.tenant_id = ${tenantId} AND t.id = ${write.link.taskId}::uuid AND t.project_id = ${write.link.expectedProjectId}::uuid
+    AND t.deleted_at IS NULL AND p.sensitivity = ${write.link.expectedSensitivity} FOR SHARE)`] : []),
   ...(write.parent ? [sql`EXISTS (SELECT 1 FROM work_logs WHERE tenant_id = ${tenantId} AND id = ${write.parent.id}::uuid
     AND project_id IS NOT DISTINCT FROM ${write.parent.expectedProjectId}::uuid FOR SHARE)`] : []),
 ];
 
 const writeCondition = (tenantId: string, id: string, write: WorkLogWrite) =>
-  sql.join([...catalogLock(tenantId, write), versionIs(tenantId, id, write.expectedVersion), ...guards(tenantId, write)], sql` AND `);
+  sql.join([...catalogLock(tenantId, write), versionIs(tenantId, id, write), ...guards(tenantId, write)], sql` AND `);
 
 const readEvent = (row: typeof workLogEvents.$inferSelect) => workLogEventSchema.parse({
   ...row, occurredAt: row.occurredAt.toISOString(), receivedAt: row.receivedAt.toISOString(),

@@ -43,7 +43,21 @@ const fixture = () => {
   const taskProjects = new Map([[TASK, PROJECT], [HIDDEN_TASK, HIDDEN]]);
   const sensitiveProjects = new Set<string>();
   const guards: WorkLogWrite[] = [];
-  const stored = (log: WorkLog) => ({ log, sensitive: log.projectId !== null && sensitiveProjects.has(log.projectId) });
+  const taintedLogs = new Set<string>();
+  const races: (() => void)[] = [];
+  const taskSensitive = (taskId: string) => sensitiveProjects.has(taskProjects.get(taskId) ?? '');
+  const stored = (log: WorkLog) => {
+    const sensitive = log.projectId !== null && sensitiveProjects.has(log.projectId);
+    const linkedSensitive = links.some((link) => link.workLogId === log.id && taskSensitive(link.taskId));
+    return { log, sensitive, readSensitive: sensitive || taintedLogs.has(log.id) || linkedSensitive };
+  };
+  const staleGuard = (id: string, write: WorkLogWrite) => {
+    races.shift()?.();
+    const current = logs.find((log) => log.id === id);
+    if (write.expectedReadSensitive === false && current && stored(current).readSensitive) return true;
+    return write.link !== undefined && (taskSensitive(write.link.taskId) ? 'sensitive' : 'normal') !== write.link.expectedSensitivity;
+  };
+  const raced = () => err(appError('conflict', 'stale', { reason: 'workspace_changed' }));
   const live = (log: WorkLog) => WORK_LOG_LIVE_STATES.some((state) => state === log.state);
   const stateMatches = (log: WorkLog, state: string | undefined, stalledBefore: string) => {
     if (state === undefined) return true;
@@ -81,7 +95,7 @@ const fixture = () => {
       const row = plan.rows[0];
       if (!row) return err(appError('conflict', 'empty'));
       const index = logs.findIndex((log) => log.id === row.id);
-      if ((index === -1 ? null : logs[index]?.version) !== write.expectedVersion) return err(appError('conflict', 'stale', { reason: 'workspace_changed' }));
+      if ((index === -1 ? null : logs[index]?.version) !== write.expectedVersion || staleGuard(row.id, write)) return raced();
       if (index === -1) logs.push(row); else logs[index] = row;
       if (write.event) events.push(write.event);
       if (write.link) {
@@ -94,7 +108,12 @@ const fixture = () => {
       remember(plan.request, plan.response.body);
       return ok({ response: plan.response, replayed: false });
     },
-    recordReceipt: async (_tenant, _log, write, request, response) => { guards.push(write); remember(request, response.body); return ok({ response, replayed: false }); },
+    recordReceipt: async (_tenant, log, write, request, response) => {
+      if (staleGuard(log.id, write)) return raced();
+      guards.push(write);
+      remember(request, response.body);
+      return ok({ response, replayed: false });
+    },
     t3HostMappings: async () => [...mappings.values()].sort((a, b) => a.host.localeCompare(b.host)),
     findT3HostMapping: async (_tenant, host) => {
       const active = mappings.get(host);
@@ -126,7 +145,7 @@ const fixture = () => {
     ids: { nextId: () => `019b0000-0000-7000-8000-${String(++counter).padStart(12, '0')}` },
     clock: { nowIso: () => clock, now: () => new Date(clock) },
   };
-  return { deps, logs, events, links, writes, mappings, tombstones, mappingWrites, guards, sensitiveProjects, receipts, catalogReads: () => catalogVersionReads, tick: (at: string) => { clock = at; } };
+  return { deps, logs, events, links, writes, mappings, tombstones, mappingWrites, guards, sensitiveProjects, taintedLogs, receipts, races, catalogReads: () => catalogVersionReads, tick: (at: string) => { clock = at; } };
 };
 
 const upsert = (f: ReturnType<typeof fixture>, body: object, ctx = owner, request: WriteRequest = writeRequest) =>
@@ -508,6 +527,128 @@ describe('work log sensitive projects', () => {
       .toMatchObject({ ok: false, error: { details: { current: { summary: '[sensitive]', artifacts: [] } } } });
     const full = withScopes(human, ['worklogs:read', 'sensitive:read']);
     expect(await getWorkLog(full, id, f.deps)).toMatchObject({ ok: true, value: { summary: 'Private notes', artifacts, events: [{ data: { text: 'secret' } }] } });
+  });
+
+  it('redacts a tainted normal-project log on reads and write responses while guarding writes on the normal project', async () => {
+    const f = fixture();
+    await upsert(f, { host: 'mbp', projectId: prj(PROJECT), title: 'Plan', summary: 'Private notes', artifacts }, reader);
+    const logId = f.logs[0]?.id ?? '';
+    f.taintedLogs.add(logId);
+    const id = wire(logId);
+    const hidden = { summary: '[sensitive]', artifacts: [] };
+    expect(await listWorkLogs(reader, {}, f.deps)).toMatchObject({ ok: true, value: { items: [hidden] } });
+    const event = await addWorkLogEvent(reader, id, { sourceEventId: 'e-1', eventName: 'note', data: { text: 'secret' } }, f.deps, writeRequest, serializeTestWrite);
+    expect(bodyOf(event)).toMatchObject({ data: { workLog: hidden, event: { data: {} } } });
+    expect(f.guards.at(-1)).toMatchObject({ projectGuard: { projectId: PROJECT, expectedSensitivity: 'normal' } });
+    expect(await getWorkLog(reader, id, f.deps)).toMatchObject({ ok: true, value: { ...hidden, events: [] } });
+    expect(bodyOf(await upsert(f, { host: 'mbp', title: 'Plan 2' }, reader))).toMatchObject({ data: { workLog: { title: 'Plan 2', ...hidden } } });
+    expect(f.guards.at(-1)).toMatchObject({ projectGuard: { projectId: PROJECT, expectedSensitivity: 'normal' } });
+    for (const outcome of [
+      await updateWorkLog(reader, id, { title: 'Plan 3' }, f.deps, writeRequest, serializeTestWrite),
+      await routeWorkLog(reader, id, { projectId: prj(PROJECT) }, f.deps, writeRequest, serializeTestWrite),
+      await linkWorkLogThread(reader, id, { url: 'https://app.t3.codes/threads/env-1/thread-1' }, f.deps, writeRequest, serializeTestWrite),
+    ]) expect(bodyOf(outcome)).toMatchObject({ data: { workLog: hidden } });
+    const full = withScopes(human, ['worklogs:read', 'sensitive:read']);
+    expect(await getWorkLog(full, id, f.deps)).toMatchObject({ ok: true, value: { summary: 'Private notes', artifacts, events: [{ data: { text: 'secret' } }] } });
+    expect(await listWorkLogs(full, {}, f.deps)).toMatchObject({ ok: true, value: { items: [{ summary: 'Private notes', artifacts }] } });
+  });
+
+  it('redacts the link response when the linked task sits in a sensitive project', async () => {
+    const f = fixture();
+    f.sensitiveProjects.add(HIDDEN);
+    await upsert(f, { host: 'mbp', projectId: prj(PROJECT), summary: 'Private notes', artifacts }, reader);
+    const linked = await linkWorkLogTask(withScopes(human, ['worklogs:write', 'tasks:read']), wire(f.logs[0]?.id), encodePublicId('tsk', HIDDEN_TASK) ?? '', {}, f.deps, writeRequest, serializeTestWrite);
+    expect(bodyOf(linked)).toMatchObject({ data: { workLog: { summary: '[sensitive]', artifacts: [] } } });
+    expect(f.guards.at(-1)).toMatchObject({ projectGuard: { projectId: PROJECT, expectedSensitivity: 'normal' } });
+  });
+
+  describe('when sensitivity flips between the read and the write', () => {
+    const hidden = { summary: '[sensitive]', artifacts: [] };
+    const receipt = (f: ReturnType<typeof fixture>, key: string) => JSON.parse(f.receipts.get(key) ?? '{}');
+    const keyed = (key: string) => ({ ...writeRequest, idempotencyKey: key });
+
+    it('retries a task link whose project turns sensitive and stores a redacted receipt', async () => {
+      const f = fixture();
+      await upsert(f, { host: 'mbp', summary: 'Private notes', artifacts }, reader);
+      f.races.push(() => f.sensitiveProjects.add(PROJECT));
+      const linked = await linkWorkLogTask(reader, wire(f.logs[0]?.id), encodePublicId('tsk', TASK) ?? '', {}, f.deps, keyed('link-race'), serializeTestWrite);
+      expect(bodyOf(linked)).toMatchObject({ data: { workLog: hidden } });
+      expect(receipt(f, 'link-race')).toMatchObject({ data: { workLog: hidden } });
+      expect(f.guards.at(-1)).toMatchObject({ link: { taskId: TASK, expectedProjectId: PROJECT, expectedSensitivity: 'sensitive' } });
+      expect(f.guards.at(-1)?.expectedReadSensitive).toBeUndefined();
+    });
+
+    it('retries an event whose linked task project turns sensitive and redacts the event', async () => {
+      const f = fixture();
+      await upsert(f, { host: 'mbp', summary: 'Private notes', artifacts }, reader);
+      const id = wire(f.logs[0]?.id);
+      await linkWorkLogTask(reader, id, encodePublicId('tsk', TASK) ?? '', {}, f.deps, writeRequest, serializeTestWrite);
+      expect(f.guards.at(-1)).toMatchObject({ expectedReadSensitive: false, link: { expectedSensitivity: 'normal' } });
+      f.races.push(() => f.sensitiveProjects.add(PROJECT));
+      const event = await addWorkLogEvent(reader, id, { sourceEventId: 'e-1', eventName: 'note', data: { text: 'secret' } }, f.deps, keyed('event-race'), serializeTestWrite);
+      expect(bodyOf(event)).toMatchObject({ data: { workLog: hidden, event: { data: {} } } });
+      expect(receipt(f, 'event-race')).toMatchObject({ data: { workLog: hidden, event: { data: {} } } });
+      expect(f.events).toHaveLength(1);
+    });
+
+    it('retries an update and a receipt-only no-op on a log tainted mid-write', async () => {
+      const f = fixture();
+      await upsert(f, { host: 'mbp', projectId: prj(PROJECT), title: 'Plan', summary: 'Private notes', artifacts }, reader);
+      const logId = f.logs[0]?.id ?? '';
+      f.races.push(() => f.taintedLogs.add(logId));
+      const updated = await updateWorkLog(reader, wire(logId), { title: 'Plan 2' }, f.deps, keyed('update-race'), serializeTestWrite);
+      expect(bodyOf(updated)).toMatchObject({ data: { workLog: { title: 'Plan 2', ...hidden } } });
+      expect(receipt(f, 'update-race')).toMatchObject({ data: { workLog: hidden } });
+      expect(f.guards.at(-1)?.expectedReadSensitive).toBeUndefined();
+      f.taintedLogs.delete(logId);
+      f.races.push(() => f.taintedLogs.add(logId));
+      const unchanged = await updateWorkLog(reader, wire(logId), { title: 'Plan 2' }, f.deps, keyed('noop-race'), serializeTestWrite);
+      expect(bodyOf(unchanged)).toMatchObject({ data: { workLog: hidden } });
+      expect(receipt(f, 'noop-race')).toMatchObject({ data: { workLog: hidden } });
+      expect(f.writes).toHaveLength(2);
+    });
+
+    it('guards every unredacted write on an existing log with expectedReadSensitive false', async () => {
+      const f = fixture();
+      await upsert(f, { host: 'mbp' }, reader);
+      expect(f.guards.at(-1)?.expectedReadSensitive).toBeUndefined();
+      const id = wire(f.logs[0]?.id);
+      for (const operation of [
+        () => upsert(f, { host: 'mbp', title: 'Again' }, reader),
+        () => updateWorkLog(reader, id, { title: 'x' }, f.deps, writeRequest, serializeTestWrite),
+        () => addWorkLogEvent(reader, id, { sourceEventId: 'e-1', eventName: 'note' }, f.deps, writeRequest, serializeTestWrite),
+        () => routeWorkLog(reader, id, { projectId: prj(PROJECT) }, f.deps, writeRequest, serializeTestWrite),
+        () => linkWorkLogThread(reader, id, { url: 'https://app.t3.codes/threads/env-1/thread-1' }, f.deps, writeRequest, serializeTestWrite),
+      ]) {
+        const guardsBefore = f.guards.length;
+        expect(await operation()).toMatchObject({ ok: true });
+        expect(f.guards).toHaveLength(guardsBefore + 1);
+        expect(f.guards.at(-1)?.expectedReadSensitive).toBe(false);
+      }
+    });
+
+    it('redacts a dry-run duplicate event fetched after the log turned sensitive unless the caller has sensitive:read', async () => {
+      const f = fixture();
+      await upsert(f, { host: 'mbp', projectId: prj(PROJECT), summary: 'Notes' }, reader);
+      const logId = f.logs[0]?.id ?? '';
+      const id = wire(logId);
+      const body = { sourceEventId: 'e-1', eventName: 'note', data: { text: 'secret' } };
+      await addWorkLogEvent(reader, id, body, f.deps, writeRequest, serializeTestWrite);
+      const workLogs: WorkLogRepository = {
+        ...f.deps.workLogs,
+        findEvent: async (tenant, workLogId, source) => { f.taintedLogs.add(logId); return f.deps.workLogs.findEvent(tenant, workLogId, source); },
+      };
+      const racing = { ...f.deps, workLogs };
+      const previewData = async (ctx: Ctx) => {
+        f.taintedLogs.delete(logId);
+        const preview = await addWorkLogEvent(ctx, id, body, racing, { ...writeRequest, dryRun: true }, serializeTestWrite);
+        expect(preview).toMatchObject({ ok: true, value: { dryRun: true, result: { duplicate: true } } });
+        return preview.ok && 'dryRun' in preview.value ? preview.value.result.event.data : null;
+      };
+      expect(await previewData(reader)).toEqual({});
+      expect(await previewData(withScopes(human, ['worklogs:read', 'worklogs:write', 'sensitive:read']))).toEqual({ text: 'secret' });
+      expect(f.events).toHaveLength(1);
+    });
   });
 
   it('redacts a replayed response when the caller cannot read sensitive content', async () => {

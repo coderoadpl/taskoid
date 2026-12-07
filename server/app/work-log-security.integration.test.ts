@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
@@ -11,9 +11,10 @@ import { listAudit } from '#core/usecases/audit.js';
 import { listChanges } from '#core/usecases/changes.js';
 import { listT3HostMappings, putT3HostMapping } from '#core/usecases/t3-host-mappings.js';
 import { linkWorkLogThread, routeWorkLog, updateWorkLog, upsertWorkLog } from '#core/usecases/work-logs.js';
+import type { WorkLogWrite } from '#core/work-log-port.js';
 import type { WriteRequest } from '#core/write.js';
 import * as schema from '#adapters/db/schema.js';
-import { actors, projects, tenantAdmins, tenants, workLogs } from '#adapters/db/schema.js';
+import { actors, idempotencyRecords, projects, statuses, tasks, tenantAdmins, tenants, workLogs, workLogTasks } from '#adapters/db/schema.js';
 import { createDeps } from './composition.js';
 import { parseEnv } from './env.js';
 
@@ -132,14 +133,14 @@ describe('work log history across moves', () => {
     expect(await replay(owner)).toMatchObject({ ok: true, value: { replayed: true } });
 
     expect(await auditFor(owner, id)).toEqual(['work_log.create', 'work_log.route', 'work_log.update']);
-    expect(await auditFor(listedA, id)).toEqual(['work_log.update']);
-    expect(await auditFor(unlistedNormal, id)).toEqual(['work_log.update']);
+    expect(await auditFor(listedA, id)).toEqual([]);
+    expect(await auditFor(unlistedNormal, id)).toEqual([]);
 
     await route(id, projectB);
     await route(id, null);
     expect(await auditFor(listedA, id)).toEqual([]);
     expect(await auditFor(token([projectA, projectB], true), id)).toEqual([]);
-    expect(await auditFor(unlistedNormal, id)).toEqual(['work_log.update', 'work_log.route', 'work_log.route']);
+    expect(await auditFor(unlistedNormal, id)).toEqual([]);
     expect(await auditFor(token(null, true), id)).toEqual(['work_log.create', 'work_log.route', 'work_log.update', 'work_log.route', 'work_log.route']);
   });
 
@@ -171,7 +172,7 @@ describe('work log history across moves', () => {
     await route(id, projectA);
     expect(await updateWorkLog(owner, wl(id), { title: 'Safe in alpha' }, deps, request(), serializeTestWrite)).toMatchObject({ ok: true });
     await db.delete(projects).where(and(eq(projects.tenantId, tenantId), eq(projects.id, purgedSensitive)));
-    expect(await auditFor(unlistedNormal, id)).toEqual(['work_log.update']);
+    expect(await auditFor(unlistedNormal, id)).toEqual([]);
     expect(await auditFor(token(null, true), id)).toEqual(['work_log.create', 'work_log.route', 'work_log.update']);
   });
 
@@ -196,6 +197,68 @@ describe('work log history across moves', () => {
     const page = await listChanges(listedA, '0', 1000, deps);
     if (!page.ok) throw new Error(page.error.message);
     expect(page.value.items.filter((item) => item.entityId === wl(id)).map((item) => item.action)).toEqual(['work_log.update']);
+  });
+});
+
+describe('work log repository sensitivity guards', () => {
+  const secretStatus = uuid(300);
+  const secretTask = uuid(301);
+  const versionOf = async (id: string) => {
+    const [row] = await db.select({ version: workLogs.version }).from(workLogs).where(eq(workLogs.id, id));
+    if (row === undefined) throw new Error(`missing work log ${id}`);
+    return row.version;
+  };
+  const receipt = async (id: string, write: Omit<WorkLogWrite, 'expectedVersion'>, req = request()) => {
+    const version = await versionOf(id);
+    return deps.workLogs.recordReceipt(tenantId, { id, version }, { ...write, expectedVersion: version }, req, { status: 200, headers: {}, body: '{}' });
+  };
+  const receiptRows = (key: string) => db.select({ state: idempotencyRecords.state, resultingIds: idempotencyRecords.resultingIds })
+    .from(idempotencyRecords).where(and(eq(idempotencyRecords.tenantId, tenantId), eq(idempotencyRecords.key, key)));
+  const stale = { ok: false, error: { code: 'conflict', details: { reason: 'workspace_changed' } } };
+
+  beforeAll(async () => {
+    await db.insert(statuses).values({ id: secretStatus, tenantId, projectId: sensitiveProject, name: 'Doing', rank: 'a1', category: 'started' });
+    await db.insert(tasks).values({
+      id: secretTask, tenantId, workspaceId: uuid(10), projectId: sensitiveProject, statusId: secretStatus, statusCategory: 'started', ref: 'SS-1',
+      title: 'Secret task', rank: 'a00001x', createdAt, updatedAt: createdAt, createdBy: 'security-owner', createdByActorId: actorId, updatedByActorId: actorId,
+    });
+  });
+
+  it('rejects a stale unredacted expectation on a log that turned read-sensitive', async () => {
+    const clean = await created('s-guard-clean', { projectId: prj(projectA) });
+    expect(await receipt(clean, { expectedReadSensitive: false })).toMatchObject({ ok: true });
+
+    const latched = await created('s-guard-latched', { projectId: prj(sensitiveProject) });
+    await route(latched, projectA);
+    expect(await receipt(latched, { expectedReadSensitive: false })).toMatchObject(stale);
+    expect(await receipt(latched, {})).toMatchObject({ ok: true });
+
+    const linked = await created('s-guard-linked', { projectId: prj(projectA) });
+    await db.insert(workLogTasks).values({ tenantId, workLogId: linked, taskId: secretTask, relation: 'primary' });
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL session_replication_role = 'replica'`);
+      await tx.update(workLogs).set({ sensitiveTainted: false }).where(eq(workLogs.id, linked));
+    });
+    const [latch] = await db.select({ tainted: workLogs.sensitiveTainted }).from(workLogs).where(eq(workLogs.id, linked));
+    expect(latch?.tainted).toBe(false);
+    expect(await receipt(linked, { expectedReadSensitive: false })).toMatchObject(stale);
+  });
+
+  it('stores no idempotency record for a stale sensitivity expectation and keeps the one an allowed receipt writes', async () => {
+    const latched = await created('s-guard-keyed', { projectId: prj(sensitiveProject) });
+    await route(latched, projectA);
+    const keyed = request('security-receipt-1');
+    expect(await receipt(latched, { expectedReadSensitive: false }, keyed)).toMatchObject(stale);
+    expect(await receiptRows('security-receipt-1')).toEqual([]);
+    expect(await receipt(latched, {}, keyed)).toMatchObject({ ok: true, value: { replayed: false } });
+    expect(await receiptRows('security-receipt-1')).toEqual([{ state: 'completed', resultingIds: [wl(latched)] }]);
+  });
+
+  it('rejects a task link whose project sensitivity no longer matches the expectation', async () => {
+    const id = await created('s-guard-link', { projectId: prj(projectA) });
+    const link = { taskId: secretTask, relation: 'primary' as const, expectedProjectId: sensitiveProject };
+    expect(await receipt(id, { link: { ...link, expectedSensitivity: 'normal' } })).toMatchObject(stale);
+    expect(await receipt(id, { link: { ...link, expectedSensitivity: 'sensitive' } })).toMatchObject({ ok: true });
   });
 });
 

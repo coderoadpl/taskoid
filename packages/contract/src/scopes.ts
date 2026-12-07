@@ -13,3 +13,7 @@ export const WORKLOG_SCOPE_BY_ROUTE = {
 export const T3_SCOPE_BY_ROUTE = {
   t3HostMappings: 'worklogs:read', t3HostMappingPut: 'worklogs:write', t3HostMappingDelete: 'worklogs:write',
 } as const;
+
+export const AGENT_FEED_SCOPE_BY_ROUTE = {
+  agentFeed: { required: 'projects:read', anyOf: ['worklogs:read', 'audit:read'] },
+} as const;

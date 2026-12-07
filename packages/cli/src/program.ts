@@ -2,7 +2,7 @@ import { taskCliUpdate } from './task-input.js';
 import { editCommentSchema, newCommentSchema, newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
 import { tasksFilterSchema, trashQuerySchema, taskBulkEnvelopeSchema, epicCreateInputSchema, epicUpdateInputSchema, epicListQuerySchema, epicCloseInputSchema, quickAddInputSchema, type EpicWire, type QuickAddPreview } from '@taskoid/contract';
 import { t3HostMappingPutInputSchema, workLogEventInputSchema, workLogLinkTaskInputSchema, workLogLinkThreadInputSchema, workLogsQuerySchema, workLogUpdateInputSchema, workLogUpsertInputSchema, type WorkLogWire } from '@taskoid/contract';
-import { portfolioQuerySchema, type Overview, type Portfolio } from '@taskoid/contract';
+import { agentFeedQuerySchema, portfolioQuerySchema, type AgentFeedItem, type Overview, type Portfolio } from '@taskoid/contract';
 import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInputSchema, projectUpdateInputSchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema } from '@taskoid/contract';
 import { captureAntigravitySession, captureT3Thread, parseT3ThreadUrl, workspaceUpdateSchema } from '@taskoid/domain';
 import { execFile, spawn } from 'node:child_process';
@@ -181,6 +181,15 @@ const winningSetting = (candidates: readonly (readonly [string, string | undefin
   for (const [name, value, source] of candidates) if (value !== undefined) return { name, value, source };
   return undefined;
 };
+interface LocationFlags { origin?: string | undefined; apiUrl?: string | undefined; workspace?: string | undefined; tenant?: string | undefined }
+const originSettingOf = (flags: LocationFlags, env: NodeJS.ProcessEnv) => winningSetting([
+  ['--origin', flags.origin, 'flag'], ['--api-url', flags.apiUrl, 'flag'],
+  ['TASKOID_ORIGIN', env['TASKOID_ORIGIN'], 'env'], ['TASKOID_API_URL', env['TASKOID_API_URL'], 'env'],
+]);
+const workspaceSettingOf = (flags: LocationFlags, env: NodeJS.ProcessEnv) => winningSetting([
+  ['--workspace', flags.workspace, 'flag'], ['--tenant', flags.tenant, 'flag'],
+  ['TASKOID_WORKSPACE', env['TASKOID_WORKSPACE'], 'env'], ['TASKOID_TENANT', env['TASKOID_TENANT'], 'env'],
+]);
 
 // The HTTP client appends `/api/...` to the base URL, so a trailing slash would become `//api/...`.
 const originSettingSchema = z.url().transform((url) => url.replace(/\/+$/, ''));
@@ -227,14 +236,8 @@ const tailscaleWriteAttribution = (globals: GlobalOptions, env: NodeJS.ProcessEn
 };
 
 const resolveSettings = (config: CliConfig, globals: GlobalOptions, env: NodeJS.ProcessEnv, cwd: string) => {
-  const originSetting = winningSetting([
-    ['--origin', globals.origin, 'flag'], ['--api-url', globals.apiUrl, 'flag'],
-    ['TASKOID_ORIGIN', env['TASKOID_ORIGIN'], 'env'], ['TASKOID_API_URL', env['TASKOID_API_URL'], 'env'],
-  ]);
-  const workspaceSetting = winningSetting([
-    ['--workspace', globals.workspace, 'flag'], ['--tenant', globals.tenant, 'flag'],
-    ['TASKOID_WORKSPACE', env['TASKOID_WORKSPACE'], 'env'], ['TASKOID_TENANT', env['TASKOID_TENANT'], 'env'],
-  ]);
+  const originSetting = originSettingOf(globals, env);
+  const workspaceSetting = workspaceSettingOf(globals, env);
   const originResult = parseSetting(originSettingSchema, originSetting);
   const workspaceResult = parseSetting(canonicalSlugSchema, workspaceSetting);
   if (!originResult.ok || !workspaceResult.ok) return err(settingsError([originResult, workspaceResult]));
@@ -645,8 +648,13 @@ const pageLines = <T>(data: { items: T[]; nextCursor: string | null }, empty: st
   ...(data.nextCursor === null ? [] : [`more: ${more} --cursor ${data.nextCursor}`]),
 ].join('\n');
 
+const shellWord = (value: string): string => /^[A-Za-z0-9_@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
 const moreCommand = (base: string, flags: Record<string, string | number | boolean | undefined>): string =>
-  [base, ...Object.entries(flags).flatMap(([flag, value]) => value === undefined || value === false ? [] : value === true ? [flag] : [flag, String(value)])].join(' ');
+  [base, ...Object.entries(flags).flatMap(([flag, value]) => value === undefined || value === false ? [] : value === true ? [flag] : [flag, shellWord(String(value))])].join(' ');
+const invocationFlags = (): Record<string, string | undefined> => {
+  const flags = program.opts<LocationFlags>();
+  return { '--origin': originSettingOf(flags, process.env)?.value, '--workspace': workspaceSettingOf(flags, process.env)?.value };
+};
 
 const auditListArgsSchema = auditQuerySchema.extend({ all: z.boolean() });
 
@@ -1557,6 +1565,8 @@ const overviewLines = (data: Overview): string => [
   ...data.blocked.map((t) => `blocked\t${t.ref}\t${t.title}`),
   ...data.needsDecision.map((t) => `decide\t${t.ref}\t${t.title}\t${t.reasons.join(',')}`),
   ...data.activeWorkLogs.map((log) => `active\t${log.id}\t${log.agentKind}\t${log.host}`),
+  ...data.unroutedWorkLogs.map((log) => `unrouted\t${log.id}\t${log.agentKind}\t${log.host}\t${log.repoRoot ?? log.cwd ?? '-'}`),
+  ...(data.unroutedWorkLogs.length === 0 ? [] : ['route: taskoid worklog route <id> <KEY|prj_>']),
 ].join('\n');
 
 program.command('overview').description('Projects, epic progress, blocked work and active agent sessions at a glance')
@@ -1599,6 +1609,34 @@ program.command('portfolio').description(`Projects with their epics on a time ax
       from: raw.from ?? localDay(-PORTFOLIO_DAYS_BACK), to: raw.to ?? localDay(PORTFOLIO_DAYS_AHEAD), ...(raw.includeClosed ? { includeClosed: 'true' } : {}),
     }, ctx.output);
     if (query) emit(await ctx.api.portfolio(query), ctx.output, portfolioLines);
+  });
+
+const agentFeedLine = (item: AgentFeedItem): string => item.kind === 'worklog'
+  ? `${item.occurredAt}\tworklog\t${item.id}\t[${item.displayState}]\t${item.agentKind}\t${item.host}\t${item.title ?? '-'}\t${item.projectId ?? 'unrouted'}`
+  : `${item.occurredAt}\t${item.action}\t${item.entityId}\t${item.agentKind}\t${item.host ?? '-'}\t${item.projectId ?? '-'}`;
+
+program.command('agent-feed').description('Agent work sessions and agent audit events, newest first, one page at a time')
+  .option('--agent-kind <kind>').option('--host <label>').option('--project <KEY|prj_>').option('--action <action>')
+  .option('--kind <worklog|audit>').option('--unrouted', 'only items without a project').option('--routed', 'only items with a project')
+  .option('--cursor <cursor>').option('--limit <n>')
+  .action(async (options: unknown) => {
+    const ctx = cliCtx();
+    const { project: projectFlag, unrouted, routed, ...rest } = optionsRecord(options);
+    if (unrouted === true && routed === true) {
+      emit(err(validation('Invalid CLI arguments', { formErrors: ['--routed and --unrouted cannot be combined'], fieldErrors: {} })), ctx.output, () => '');
+      return;
+    }
+    const project = await resolveProject(ctx.api, z.string().optional().parse(projectFlag), true);
+    if (!project.ok) { emit(project, ctx.output, () => ''); return; }
+    const query = parseArgs(agentFeedQuerySchema, {
+      ...rest, ...(project.value ? { projectId: project.value } : {}),
+      ...(unrouted === true ? { unrouted: 'true' } : routed === true ? { unrouted: 'false' } : {}),
+    }, ctx.output);
+    if (!query) return;
+    emit(await ctx.api.agentFeed(query), ctx.output, (data) => pageLines(data, 'no agent activity', agentFeedLine, moreCommand(`${moreCommand('taskoid', invocationFlags())} agent-feed`, {
+      '--agent-kind': query.agentKind, '--host': query.host, '--project': query.projectId, '--action': query.action,
+      '--kind': query.kind, '--unrouted': query.unrouted === 'true', '--routed': query.unrouted === 'false', '--limit': query.limit,
+    })));
   });
 
 const worklog = program.command('worklog').description('Agent work sessions (WorkLogs) and their links to tasks');

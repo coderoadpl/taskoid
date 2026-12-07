@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { deriveWorkLogOpen, epicSchema, projectSchema, statusCategorySchema } from '@taskoid/domain';
 import type { PortfolioRepository } from '#core/portfolio-port.js';
 import type { Db } from './client.js';
+import { workLogTainted } from './work-log-visibility.js';
 
 const date = z.iso.date();
 const instant = z.iso.datetime({ offset: true });
@@ -32,6 +33,7 @@ const rowsSchema = z.object({ rows: z.array(rowSchema) });
 export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
   read: async (tenantId, query, options) => {
     const projectScope = options.projectIds === null ? sql`true` : sql`id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(options.projectIds)}::jsonb))`;
+    const untainted = sql`(${options.includeSensitive} OR NOT ${workLogTainted({ tenantId: sql`l.tenant_id`, id: sql`l.id`, sensitiveTainted: sql`l.sensitive_tainted` })})`;
     const result = await db.execute(sql`
       WITH workspace AS (
         SELECT timezone, (${options.at}::timestamptz AT TIME ZONE timezone)::date AS today FROM tenants WHERE id = ${tenantId}
@@ -73,6 +75,7 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
         FROM visible_log_links a JOIN work_logs l ON l.id = a.work_log_id CROSS JOIN workspace w
         WHERE l.tenant_id = ${tenantId}
           AND ((${options.projectIds === null} AND l.project_id IS NULL) OR l.project_id IN (SELECT id FROM log_projects))
+          AND ${untainted}
         GROUP BY a.project_id, a.epic_id, w.timezone
       ), window_dates AS (
         SELECT timezone, ${query.from}::date AS first_day, ${query.to}::date + 1 AS after_last_day,
@@ -124,6 +127,7 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
           AND l.started_at < ((${query.to}::date + 2)::timestamp AT TIME ZONE 'UTC')
           AND l.last_activity_at >= ((${query.from}::date - 1)::timestamp AT TIME ZONE 'UTC')
           AND ((${options.projectIds === null} AND l.project_id IS NULL) OR l.project_id IN (SELECT id FROM log_projects))
+          AND ${untainted}
           AND EXISTS (SELECT 1 FROM window_ranges r WHERE l.started_at < r.ends_at AND l.last_activity_at >= r.starts_at)
       ), tick_rows AS (
         SELECT a.project_id AS "projectId", a.epic_id AS "epicId", l.*
