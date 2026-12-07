@@ -1,8 +1,7 @@
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { epicSchema, projectSchema, statusCategorySchema } from '@taskoid/domain';
 import type { PortfolioRepository } from '#core/portfolio-port.js';
-import type { Db } from './client.js';
 import { windowRanges } from './portfolio-window.js';
 
 const date = z.iso.date();
@@ -30,18 +29,21 @@ const rowsSchema = z.object({ rows: z.array(rowSchema) });
 const timezoneRowsSchema = z.object({ rows: z.array(z.object({ timezone: z.string() })) });
 
 const WORKSPACE_GONE = 'Resolved workspace disappeared before portfolio read';
+type QueryExecutor = { execute: (query: SQL) => Promise<unknown> };
 
-const tenantTimezone = async (db: Db, tenantId: string) => {
+const tenantTimezone = async (db: QueryExecutor, tenantId: string) => {
   const row = timezoneRowsSchema.parse(await db.execute(sql`SELECT timezone FROM tenants WHERE id = ${tenantId}`)).rows[0];
   if (row === undefined) throw new Error(WORKSPACE_GONE);
   return row.timezone;
 };
 
-export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
+export const createPortfolioRepository = (db: QueryExecutor): PortfolioRepository => ({
   read: async (tenantId, query, options) => {
     const projectScope = options.projectIds === null ? sql`true` : sql`id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(options.projectIds)}::jsonb))`;
-    const ranges = options.withTicks ? windowRanges(query.from, query.to, await tenantTimezone(db, tenantId)) : [];
-    const result = await db.execute(sql`
+    let tz = options.withTicks ? await tenantTimezone(db, tenantId) : null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const ranges = tz === null ? [] : windowRanges(query.from, query.to, tz);
+      const result = await db.execute(sql`
       WITH workspace AS (
         SELECT timezone, (${options.at}::timestamptz AT TIME ZONE timezone)::date AS today FROM tenants WHERE id = ${tenantId}
       ), readable_projects AS (
@@ -71,7 +73,7 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
           (e.created_at AT TIME ZONE w.timezone)::date AS "createdAt", e.updated_at AS "updatedAt", (e.started_at AT TIME ZONE w.timezone)::date AS "startedAt",
           (e.completed_at AT TIME ZONE w.timezone)::date AS "completedAt", (e.cancelled_at AT TIME ZONE w.timezone)::date AS "cancelledAt"
         FROM epics e CROSS JOIN workspace w WHERE ${options.withEpics} AND e.tenant_id = ${tenantId} AND e.deleted_at IS NULL
-          AND (${options.projectIds === null && options.includeSensitive} OR EXISTS (SELECT 1 FROM readable_tasks t WHERE t.epic_id = e.id))
+          AND (${options.projectIds === null} OR EXISTS (SELECT 1 FROM readable_tasks t WHERE t.epic_id = e.id))
       ), visible_log_links AS (
         SELECT DISTINCT t.project_id, t.epic_id, lt.work_log_id
         FROM worklog_tasks lt JOIN readable_tasks t ON t.id = lt.task_id JOIN log_projects p ON p.id = t.project_id
@@ -116,8 +118,11 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
         COALESCE((SELECT json_agg(a) FROM log_activity a), '[]'::json) AS activity,
         COALESCE((SELECT json_agg(t ORDER BY t.at, t.id) FROM tick_rows t), '[]'::json) AS ticks
       FROM workspace`);
-    const row = rowsSchema.parse(result).rows[0];
-    if (row === undefined) throw new Error(WORKSPACE_GONE);
-    return row;
+      const row = rowsSchema.parse(result).rows[0];
+      if (row === undefined) throw new Error(WORKSPACE_GONE);
+      if (tz === null || row.timezone === tz) return row;
+      tz = row.timezone;
+    }
+    throw new Error('Workspace timezone changed repeatedly during portfolio read');
   },
 });

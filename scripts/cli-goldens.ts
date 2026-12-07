@@ -21,6 +21,7 @@ const AUTH_ID = /^[A-Za-z0-9]{32}$/;
 const PERSONAL_WORKSPACE_AUTH_ID = /\bpersonal-([A-Za-z0-9]{32})\b/g;
 const TIMESTAMP = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g;
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 const MASKED_KEYS: Record<string, string> = {
   token: '<token>',
@@ -28,7 +29,6 @@ const MASKED_KEYS: Record<string, string> = {
   requestId: '<request-id>',
   nextCursor: '<cursor>',
   contentVersion: '<content-version>',
-  today: '<today>',
 };
 
 // The normalization contract lives in docs/development.md (CLI goldens). A
@@ -59,6 +59,7 @@ export const createGoldenNormalizer = (origin: string): ((value: unknown) => unk
     if (key !== undefined && typeof value === 'string') {
       if (Object.hasOwn(MASKED_KEYS, key)) return MASKED_KEYS[key];
       if (key === 'version' && SEMVER.test(value)) return '<version>';
+      if (key === 'today' && ISO_DATE.test(value)) return '<today>';
     }
     if (typeof value === 'string') return normalizeString(value);
     if (Array.isArray(value)) return value.map((item) => normalize(item));

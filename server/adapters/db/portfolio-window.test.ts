@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createPortfolioRepository } from './portfolio-repository.js';
 import { windowRanges, type WindowRange } from './portfolio-window.js';
 
 const HOUR_MS = 3_600_000;
@@ -86,5 +87,43 @@ describe('windowRanges', () => {
     expect(Math.min(...samples)).toBeLessThan(50);
     expect(span('2026-01-01', '2036-01-08', 'Europe/Warsaw')).toEqual([['2025-12-31T23:00:00.000Z', '2036-01-08T23:00:00.000Z']]);
     expect(hours('2026-01-01', '2036-01-08', 'Europe/Warsaw')).toBe(3660 * 24);
+  });
+});
+
+describe('createPortfolioRepository timezone guard', () => {
+  const query = { from: '2026-12-01', to: '2026-12-07' };
+  const options = {
+    projectIds: null, at: '2026-12-07T10:00:00Z', withTicks: true, includeSensitive: true, withTasks: true, withEpics: true,
+  };
+  const emptyRow = (timezone: string) => ({
+    timezone, today: '2026-12-07', projects: [], epics: [], tasks: [], activity: [], ticks: [],
+  });
+
+  it('retries once when the tenant timezone changes between the window preflight and the read', async () => {
+    const responses = [
+      { rows: [{ timezone: 'UTC' }] },
+      { rows: [emptyRow('America/New_York')] },
+      { rows: [emptyRow('America/New_York')] },
+    ];
+    let calls = 0;
+    const repo = createPortfolioRepository({
+      execute: async () => responses[calls++] ?? { rows: [] },
+    });
+    const result = await repo.read('t-1', query, options);
+    expect(result.timezone).toBe('America/New_York');
+    expect(calls).toBe(3);
+  });
+
+  it('fails closed when the workspace timezone changes on every retry attempt', async () => {
+    const zones = ['UTC', 'Europe/Warsaw', 'America/New_York', 'Asia/Tokyo'];
+    let calls = 0;
+    const repo = createPortfolioRepository({
+      execute: async () => {
+        const timezone = zones[calls++] ?? 'UTC';
+        return { rows: [calls === 1 ? { timezone } : emptyRow(timezone)] };
+      },
+    });
+    await expect(repo.read('t-1', query, options)).rejects.toThrow('Workspace timezone changed repeatedly during portfolio read');
+    expect(calls).toBe(4);
   });
 });
