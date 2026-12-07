@@ -21,18 +21,23 @@ const SKIPPED_DIRECTORIES = new Set(['node_modules', '.git', 'dist', 'build', 'c
 const hasCode = (error: unknown, code: string): boolean =>
   error instanceof Error && 'code' in error && error.code === code;
 
+const isPresent = (path: string): boolean => {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (error) {
+    return !hasCode(error, 'ENOENT');
+  }
+};
+
 const todoistJsonIn = (directory: string): string | null => {
   const path = join(directory, '.claude', 'todoist.json');
-  try {
-    return lstatSync(path).isDirectory() ? null : path;
-  } catch (error) {
-    return hasCode(error, 'ENOENT') ? null : path;
-  }
+  return isPresent(path) ? path : null;
 };
 
 export const discoverTodoistJson = (start: string, maxDepth = TODOIST_JSON_MAX_DEPTH): string[] => {
   const root = realpathSync(start);
-  if (statSync(root).isFile()) return [root];
+  if (!statSync(root).isDirectory()) return [root];
   const found: string[] = [];
   const visit = (directory: string, depth: number): void => {
     const own = todoistJsonIn(directory);
@@ -87,7 +92,15 @@ const isConfirmedGitRoot = (directory: string): string | null => {
     const commonDir = realpathSync(commonDirLine);
     const gitDir = realpathSync(gitDirLine);
     if (insideLine.trim() === 'true') {
-      lstatSync(join(directory, '.git'));
+      const top = spawnSync('git', ['rev-parse', '--path-format=absolute', '--show-toplevel'], {
+        cwd: directory,
+        encoding: 'utf8',
+        env: gitEnv(),
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: 2_000,
+      });
+      const [topLevelLine = ''] = top.stdout.split('\n');
+      if (top.status !== 0 || topLevelLine === '' || realpathSync(topLevelLine) !== directory) return null;
     } else if (gitDir !== directory) {
       return null;
     }
@@ -101,8 +114,10 @@ const canonicalLocalRepo = (candidate: string): string | null => {
   for (const probe of candidate.endsWith('.git') ? [candidate] : [candidate, `${candidate}.git`]) {
     try {
       const canonical = realpathSync(probe);
-      if (!statSync(canonical).isDirectory()) continue;
-      const confirmed = isConfirmedGitRoot(canonical);
+      const stats = statSync(canonical);
+      const target = stats.isDirectory() ? canonical : (stats.isFile() && basename(canonical) === '.git' ? dirname(canonical) : null);
+      if (target === null) continue;
+      const confirmed = isConfirmedGitRoot(target);
       if (confirmed !== null) return confirmed;
     } catch {
       continue;
@@ -140,7 +155,7 @@ export const repositoryKey = (url: string, baseDir?: string): string | null => {
 };
 
 const originUrl = (directory: string): string | null => {
-  const result = spawnSync('git', ['config', '--get', 'remote.origin.url'], {
+  const result = spawnSync('git', ['config', '--local', '--get', 'remote.origin.url'], {
     cwd: directory,
     encoding: 'utf8',
     env: gitEnv(),
@@ -166,6 +181,12 @@ const candidateFor = (source: string): TodoistJsonCandidate => {
   const remoteRepoKey = remote === null ? null : repositoryKey(remote, targetDirectory);
   let document: unknown;
   try {
+    if (!statSync(source).isFile()) {
+      return {
+        source, target, primary, repoKey: remoteRepoKey,
+        error: unreadable('.claude/todoist.json is not a regular file', 'Expected a regular file'),
+      };
+    }
     document = JSON.parse(readFileSync(source, 'utf8'));
   } catch (error) {
     return {
@@ -176,15 +197,6 @@ const candidateFor = (source: string): TodoistJsonCandidate => {
   const legacy = legacyRepositoryUrl(document);
   const repoKey = remoteRepoKey ?? (legacy === null ? null : repositoryKey(legacy));
   return { source, target, primary, repoKey, document };
-};
-
-const isPresent = (path: string): boolean => {
-  try {
-    lstatSync(path);
-    return true;
-  } catch (error) {
-    return !hasCode(error, 'ENOENT');
-  }
 };
 
 const mainCheckoutSources = (candidates: readonly TodoistJsonCandidate[]): string[] => candidates.flatMap((candidate) => {

@@ -68,10 +68,18 @@ describe('repositoryKey', () => {
     expect(repositoryKey(normal)).toBe(`local:${normal}`);
 
     mkdirSync(join(normal, 'subdir'));
+    mkdirSync(join(normal, 'corrupt-nested', '.git'), { recursive: true });
     mkdirSync(join(root, 'plain-dir'));
     expect(repositoryKey(join(normal, 'subdir'))).toBeNull();
+    expect(repositoryKey(join(normal, 'corrupt-nested'))).toBeNull();
     expect(repositoryKey(join(root, 'plain-dir'))).toBeNull();
     expect(repositoryKey(`file://${join(root, 'plain-dir')}`)).toBeNull();
+
+    const normalWorktree = join(root, 'normal-wt');
+    git(normal, 'worktree', 'add', '-q', normalWorktree);
+    expect(repositoryKey(normalWorktree)).toBe(`local:${normal}`);
+    expect(repositoryKey(join(normalWorktree, '.git'))).toBe(`local:${normal}`);
+    expect(repositoryKey(`file://${join(normalWorktree, '.git')}`)).toBe(`local:${normal}`);
   });
 });
 
@@ -344,19 +352,64 @@ describe('migrateTodoistJson', () => {
     expect(existsSync(join(root, 'one', '.taskoid.json'))).toBe(false);
   });
 
-  it('ignores inherited GIT_DIR when reading remote.origin.url during migration', () => {
+  it('ignores a nested corrupt .git directory as origin and falls back to legacy repositoryUrl', () => {
+    const outer = join(root, 'outer');
+    initRepo(outer, 'https://github.com/org/outer.git');
+    mkdirSync(join(outer, 'corrupt-nested', '.git'), { recursive: true });
+    initRepo(join(root, 'one'), join(outer, 'corrupt-nested'));
+    initRepo(join(root, 'two'), 'https://github.com/org/app.git');
+    todoist(join(root, 'one'), { projectId: 'a', repositoryUrl: 'https://github.com/org/app.git' });
+    todoist(join(root, 'two'), { projectId: 'b' });
+    const report = migrateTodoistJson([join(root, 'one'), join(root, 'two')], { ...options, projectMap, write: true });
+    expect(report.items.map((item) => [item.status, item.write])).toEqual([['conflict', 'skipped'], ['conflict', 'skipped']]);
+    expect(existsSync(join(root, 'one', '.taskoid.json'))).toBe(false);
+  });
+
+  it('treats a directory or named pipe at .claude/todoist.json as invalid without reading', () => {
+    const bare = join(root, 'special-files.git');
+    git(root, 'init', '--bare', '-q', bare);
+    initRepo(join(root, 'one'), bare);
+    initRepo(join(root, 'two'), bare);
+    todoist(join(root, 'one'), { projectId: 'a' });
+    mkdirSync(join(root, 'two', '.claude', 'todoist.json'), { recursive: true });
+    const dirReport = migrateTodoistJson([join(root, 'one'), join(root, 'two')], { ...options, projectMap, write: true });
+    expect(dirReport.items.map((item) => [item.status, item.write])).toEqual([['conflict', 'skipped'], ['invalid', 'skipped']]);
+    expect(dirReport.items[1]).toMatchObject({ error: { message: '.claude/todoist.json is not a regular file' } });
+    expect(existsSync(join(root, 'one', '.taskoid.json'))).toBe(false);
+
+    const fifoRepo = join(root, 'fifo-repo');
+    mkdirSync(join(fifoRepo, '.claude'), { recursive: true });
+    execFileSync('mkfifo', [join(fifoRepo, '.claude', 'todoist.json')]);
+    const fifoReport = migrateTodoistJson([fifoRepo], { ...options, write: false });
+    expect(fifoReport.items.map((item) => [item.status, item.write])).toEqual([['invalid', 'skipped']]);
+    expect(fifoReport.items[0]).toMatchObject({ error: { message: '.claude/todoist.json is not a regular file' } });
+  });
+
+  it('ignores inherited GIT_DIR and GIT_CONFIG overrides when reading remote.origin.url', () => {
     initRepo(join(root, 'repo-a'), 'git@github.com:org/a.git');
-    initRepo(join(root, 'repo-b'), 'git@github.com:org/b.git');
+    initRepo(join(root, 'repo-b'));
     todoist(join(root, 'repo-a'), { projectId: 'a' });
     todoist(join(root, 'repo-b'), '{ broken');
-    const previous = process.env.GIT_DIR;
+    const saved = {
+      GIT_DIR: process.env.GIT_DIR,
+      GIT_CONFIG_PARAMETERS: process.env.GIT_CONFIG_PARAMETERS,
+      GIT_CONFIG_COUNT: process.env.GIT_CONFIG_COUNT,
+      GIT_CONFIG_KEY_0: process.env.GIT_CONFIG_KEY_0,
+      GIT_CONFIG_VALUE_0: process.env.GIT_CONFIG_VALUE_0,
+    };
     process.env.GIT_DIR = join(root, 'repo-a', '.git');
+    process.env.GIT_CONFIG_PARAMETERS = "'remote.origin.url=https://github.com/org/a.git'";
+    process.env.GIT_CONFIG_COUNT = '1';
+    process.env.GIT_CONFIG_KEY_0 = 'remote.origin.url';
+    process.env.GIT_CONFIG_VALUE_0 = 'https://github.com/org/a.git';
     let report: ReturnType<typeof migrateTodoistJson>;
     try {
       report = migrateTodoistJson([join(root, 'repo-a'), join(root, 'repo-b')], { ...options, projectMap, write: true });
     } finally {
-      if (previous === undefined) delete process.env.GIT_DIR;
-      else process.env.GIT_DIR = previous;
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) Reflect.deleteProperty(process.env, key);
+        else process.env[key] = value;
+      }
     }
     expect(report.items.map((item) => [item.status, item.write])).toEqual([['convert', 'written'], ['invalid', 'skipped']]);
     expect(existsSync(join(root, 'repo-a', '.taskoid.json'))).toBe(true);

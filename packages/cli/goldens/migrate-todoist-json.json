@@ -48,9 +48,35 @@
         },
         {
           "status": "duplicate",
+          "scope": "target",
           "source": "<work-dir>/local/todoist/app-wt/.claude/todoist.json",
           "target": "<work-dir>/local/todoist/app/.taskoid.json",
           "duplicateOf": "<work-dir>/local/todoist/app/.claude/todoist.json",
+          "taskoidJson": {
+            "version": 1,
+            "origin": "https://taskoid.example",
+            "workspaceId": "acme",
+            "mode": "project",
+            "projectId": "2203306141",
+            "displayName": "App"
+          },
+          "warnings": [
+            {
+              "code": "fields-dropped",
+              "path": "$",
+              "message": "Not carried into .taskoid.json: sessionLogTaskId"
+            },
+            {
+              "code": "sensitive-dropped",
+              "path": "$.sensitive",
+              "message": "Sensitivity (false) is a project property on the server; set it on the Taskoid project, not in .taskoid.json"
+            },
+            {
+              "code": "project-id-kept",
+              "path": "$.projectId",
+              "message": "No project map given; the Todoist project id 2203306141 was kept as is"
+            }
+          ],
           "write": "skipped"
         },
         {

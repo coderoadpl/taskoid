@@ -6,6 +6,8 @@
     "migrate",
     "todoist-json",
     "{{local}}/todoist",
+    "--project-map",
+    "{{local}}/todoist-map.json",
     "--write"
   ],
   "exitCode": 0,
@@ -22,7 +24,7 @@
             "version": 1,
             "workspaceId": "acme",
             "mode": "project",
-            "projectId": "2203306141",
+            "projectId": "<prj#10>",
             "displayName": "App"
           },
           "warnings": [
@@ -35,20 +37,35 @@
               "code": "sensitive-dropped",
               "path": "$.sensitive",
               "message": "Sensitivity (false) is a project property on the server; set it on the Taskoid project, not in .taskoid.json"
-            },
-            {
-              "code": "project-id-kept",
-              "path": "$.projectId",
-              "message": "No project map given; the Todoist project id 2203306141 was kept as is"
             }
           ],
           "write": "written"
         },
         {
           "status": "duplicate",
+          "scope": "target",
           "source": "<work-dir>/local/todoist/app-wt/.claude/todoist.json",
           "target": "<work-dir>/local/todoist/app/.taskoid.json",
           "duplicateOf": "<work-dir>/local/todoist/app/.claude/todoist.json",
+          "taskoidJson": {
+            "version": 1,
+            "workspaceId": "acme",
+            "mode": "project",
+            "projectId": "<prj#10>",
+            "displayName": "App"
+          },
+          "warnings": [
+            {
+              "code": "fields-dropped",
+              "path": "$",
+              "message": "Not carried into .taskoid.json: sessionLogTaskId"
+            },
+            {
+              "code": "sensitive-dropped",
+              "path": "$.sensitive",
+              "message": "Sensitivity (false) is a project property on the server; set it on the Taskoid project, not in .taskoid.json"
+            }
+          ],
           "write": "skipped"
         },
         {
@@ -73,17 +90,17 @@
             "mode": "shared",
             "routes": [
               {
-                "projectId": "2203306142",
+                "projectId": "<prj#11>",
                 "label": "Repositories",
                 "description": "misc"
               },
               {
-                "projectId": "2203306143",
+                "projectId": "<prj#12>",
                 "label": "Book",
                 "description": "chapters; edits"
               },
               {
-                "projectId": "2203306144",
+                "projectId": "<prj#13>",
                 "label": "Ads",
                 "description": "campaigns"
               }
@@ -94,21 +111,6 @@
               "code": "sensitive-dropped",
               "path": "$.alternatives[0].sensitive",
               "message": "Sensitivity (true) is a project property on the server; set it on the Taskoid project, not in .taskoid.json"
-            },
-            {
-              "code": "project-id-kept",
-              "path": "$.projectId",
-              "message": "No project map given; the Todoist project id 2203306142 was kept as is"
-            },
-            {
-              "code": "project-id-kept",
-              "path": "$.alternatives[0].projectId",
-              "message": "No project map given; the Todoist project id 2203306143 was kept as is"
-            },
-            {
-              "code": "project-id-kept",
-              "path": "$.alternatives[1].projectId",
-              "message": "No project map given; the Todoist project id 2203306144 was kept as is"
             }
           ],
           "write": "written"
