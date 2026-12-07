@@ -570,6 +570,39 @@ describe('buildApp routes', () => {
     expect(preflight.headers.get('access-control-allow-methods')).toBe('GET');
   });
 
+  it('publishes the same OpenAPI object at the root /openapi.json without auth', async () => {
+    const deps = baseDeps();
+    deps.authPort.getAuthenticatedUser = async () => { throw new Error('Public route must not resolve identity'); };
+    const app = buildApp(deps);
+    const response = await app.request('/openapi.json', { headers: { origin: 'https://example.org' } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toMatch(/^application\/json/);
+    expect(response.headers.get('cache-control')).toBe(publicCacheControl('discovery'));
+    expect(response.headers.get('access-control-allow-origin')).toBe('*');
+    expect(await response.json()).toEqual(await (await app.request(API_PATHS.openapi)).json());
+    const preflight = await app.request('/openapi.json', { method: 'OPTIONS', headers: { origin: 'https://example.org', 'access-control-request-method': 'GET' } });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get('access-control-allow-methods')).toBe('GET');
+  });
+
+  it('serves /llms.txt as markdown that links the docs, both OpenAPI paths, MCP and the agent CLI commands', async () => {
+    const deps = baseDeps();
+    deps.authPort.getAuthenticatedUser = async () => { throw new Error('Public route must not resolve identity'); };
+    const response = await buildApp(deps).request('/llms.txt', { headers: { origin: 'https://example.org' } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+    expect(response.headers.get('cache-control')).toBe(publicCacheControl('discovery'));
+    expect(response.headers.get('access-control-allow-origin')).toBe('*');
+    const body = await response.text();
+    expect(body.startsWith('# Taskoid\n\n> ')).toBe(true);
+    for (const expected of [
+      'docs/PRD.md', 'docs/development.md', 'docs/decisions/README.md', 'docs/skills/taskoid-sync/SKILL.md',
+      '(/openapi.json)', `(${API_PATHS.openapi})`, '`/mcp`', '`taskoid mcp`',
+      '`taskoid schema <command>`', '`taskoid status`', '`taskoid doctor [--server]`',
+    ]) expect(body).toContain(expected);
+    expect(body.match(/^## .+$/gmu)).toEqual(['## Docs', '## API', '## MCP', '## CLI']);
+  });
+
   it.each(['POST', 'PUT', 'PATCH', 'DELETE'])('keeps unsupported OpenAPI %s requests CORS-closed', async (method) => {
     const response = await buildApp(baseDeps()).request(API_PATHS.openapi, {
       method, headers: { origin: 'https://example.org' },

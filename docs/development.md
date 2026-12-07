@@ -158,7 +158,7 @@ alias):
 | Group | Commands |
 |---|---|
 | projects | `project list\|get\|create\|update\|archive\|unarchive\|delete\|restore` (aliases `show`, `add`) |
-| statuses | `status-set list\|get\|create\|update\|delete --project <KEY\|prj_>` (group alias `status`; `show`, `add`; `--project-id` still accepted) |
+| statuses | `status-set list\|get\|create\|update\|delete --project <KEY\|prj_>` (aliases `show`, `add`; `--project-id` still accepted) |
 | sections | `section list\|get\|create\|update\|archive\|delete --project <KEY\|prj_>` (aliases `show`, `add`) |
 
 | tasks | `task list\|get\|add\|update\|move\|complete\|reopen\|cancel\|delete\|restore\|bulk` (alias `show`; `task add --quick "<text>"`) |
@@ -166,6 +166,7 @@ alias):
 | labels | `label list\|create\|update\|delete\|restore`, plus `label rename <id> <name>` (alias `add`) |
 | audit, trash | `audit list\|revert <aud_…>`, `trash list` |
 | identity | `me`, `whoami`, `workspace show\|update`, `version`, `health` |
+| diagnostics | `status`, `doctor [--server]`, `schema <command>\|--list` (`GET /llms.txt` points agents at them; session workflow: [taskoid-sync skill](skills/taskoid-sync/SKILL.md)) |
 | auth, origins | `register`, `login`, `login-link`, `logout`, `account change-password\|request-password-reset`, `origin list\|use` |
 | foundation | `tenant list\|create\|switch`, `todo list\|add`, `card list\|add\|move`, `member …`, `staff …`, `domain …`, `public profile` |
 
@@ -255,7 +256,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links),
   vitest with coverage (`node`/`web`/`config`), and then the compiler/gate probes (`pnpm run test:probes`)
-  in a separate single-fork run without coverage across **<!--count:test-files-->252<!--/count--> test files**; coverage thresholds are
+  in a separate single-fork run without coverage across **<!--count:test-files-->254<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
