@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, linkSync, lstatSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, parse, resolve } from 'node:path';
@@ -52,16 +52,61 @@ const nearestGitEntry = (directory: string): string | null => {
 
 type GitRun = { ok: true; stdout: string } | { ok: false; message: string; notARepository: boolean };
 
+const gitOutcome = (args: readonly string[], status: number | null, signal: string | null, stdout: string, stderrText: string): GitRun => {
+  const stderr = stderrText.trim();
+  if (status !== 0) {
+    const message = stderr === '' ? `git ${args[0] ?? ''} exited with ${String(status ?? signal)}` : stderr;
+    return { ok: false, message, notARepository: /not a git repository/i.test(stderr) };
+  }
+  return { ok: true, stdout };
+};
+
 const runGit = (cwd: string, args: readonly string[], timeout: number): GitRun => {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8', env: gitEnv(), stdio: ['ignore', 'pipe', 'pipe'], timeout });
   if (result.error !== undefined) return { ok: false, message: `git ${args[0] ?? ''} failed: ${result.error.message}`, notARepository: false };
-  const stderr = result.stderr.trim();
-  if (result.status !== 0) {
-    const message = stderr === '' ? `git ${args[0] ?? ''} exited with ${String(result.status ?? result.signal)}` : stderr;
-    return { ok: false, message, notARepository: /not a git repository/i.test(stderr) };
-  }
-  return { ok: true, stdout: result.stdout };
+  return gitOutcome(args, result.status, result.signal, result.stdout, result.stderr);
 };
+
+const killGroup = (pid: number | undefined): void => {
+  if (pid === undefined) return;
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {}
+  }
+};
+
+const runGitAsync = (cwd: string, args: readonly string[], timeout: number): Promise<GitRun> => new Promise((resolve) => {
+  if (timeout <= 0) {
+    resolve({ ok: false, message: `git ${args[0] ?? ''} had no time left`, notARepository: false });
+    return;
+  }
+  const child = spawn('git', args, { cwd, env: gitEnv(), stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  const stdout: Buffer[] = [];
+  const stderr: Buffer[] = [];
+  let settled = false;
+  const settle = (run: GitRun) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    resolve(run);
+  };
+  const timer = setTimeout(() => {
+    killGroup(child.pid);
+    child.stdout.destroy();
+    child.stderr.destroy();
+    child.unref();
+    settle({ ok: false, message: `git ${args[0] ?? ''} timed out after ${String(timeout)} ms`, notARepository: false });
+  }, timeout);
+  child.stdout.on('data', (chunk: Buffer) => { stdout.push(chunk); });
+  child.stderr.on('data', (chunk: Buffer) => { stderr.push(chunk); });
+  child.once('error', (error) => { settle({ ok: false, message: `git ${args[0] ?? ''} failed: ${error.message}`, notARepository: false }); });
+  child.once('close', (status, signal) => {
+    settle(gitOutcome(args, status, signal, Buffer.concat(stdout).toString('utf8'), Buffer.concat(stderr).toString('utf8')));
+  });
+});
 
 const gitError = (directory: string, gitPath: string | null, message: string): GitDiscovery => {
   const path = gitPath ?? join(directory, '.git');
@@ -79,8 +124,10 @@ const gitdirOf = (worktree: string): string | null => {
   }
 };
 
-const listedMainWorktree = (topLevel: string, commonDir: string, timeout: number): string | null => {
-  const listed = runGit(topLevel, ['worktree', 'list', '--porcelain'], timeout);
+const REV_PARSE = ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', '--git-dir'];
+const WORKTREE_LIST = ['worktree', 'list', '--porcelain'];
+
+const mainWorktreeIn = (listed: GitRun, commonDir: string): string | null => {
   if (!listed.ok) return null;
   const [firstLine, ...rest] = listed.stdout.split('\n\n')[0]?.split('\n') ?? [];
   if (firstLine?.startsWith('worktree ') !== true || rest.includes('bare')) return null;
@@ -88,27 +135,43 @@ const listedMainWorktree = (topLevel: string, commonDir: string, timeout: number
   return gitdirOf(path) === commonDir ? path : null;
 };
 
-export const discoverGit = (directory: string, timeout = GIT_TIMEOUT_MS): GitDiscovery => {
-  const gitEntry = nearestGitEntry(directory);
-  const located = runGit(directory, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', '--git-dir'], timeout);
+type Located = { kind: 'done'; discovery: GitDiscovery } | { kind: 'linked'; topLevel: string; commonDir: string; gitEntry: string | null };
+
+const locate = (directory: string, gitEntry: string | null, located: GitRun): Located => {
+  const done = (discovery: GitDiscovery): Located => ({ kind: 'done', discovery });
   if (!located.ok) {
-    return gitEntry === null && located.notARepository ? { kind: 'not-git' } : gitError(directory, gitEntry, located.message);
+    return done(gitEntry === null && located.notARepository ? { kind: 'not-git' } : gitError(directory, gitEntry, located.message));
   }
   const [topLevelLine = '', commonDirLine = '', gitDirLine = ''] = located.stdout.split('\n');
   if (topLevelLine === '' || commonDirLine === '' || gitDirLine === '') {
-    return gitError(directory, gitEntry, 'git rev-parse returned no repository root');
+    return done(gitError(directory, gitEntry, 'git rev-parse returned no repository root'));
   }
   const topLevel = realpathOrSelf(topLevelLine);
   if (gitEntry !== null && realpathOrSelf(dirname(gitEntry)) !== topLevel) {
-    return gitError(directory, gitEntry, `git ignored ${gitEntry} and resolved ${topLevel} instead; ${gitEntry} is not a usable repository`);
+    return done(gitError(directory, gitEntry, `git ignored ${gitEntry} and resolved ${topLevel} instead; ${gitEntry} is not a usable repository`));
   }
   const commonDir = realpathOrSelf(commonDirLine);
-  if (realpathOrSelf(gitDirLine) === commonDir) return { kind: 'repo', topLevel, mainRoot: topLevel, linkedWorktree: false };
-  const mainRoot = listedMainWorktree(topLevel, commonDir, timeout);
+  if (realpathOrSelf(gitDirLine) === commonDir) return done({ kind: 'repo', topLevel, mainRoot: topLevel, linkedWorktree: false });
+  return { kind: 'linked', topLevel, commonDir, gitEntry };
+};
+
+const linkedDiscovery = (directory: string, linked: Extract<Located, { kind: 'linked' }>, listed: GitRun): GitDiscovery => {
+  const mainRoot = mainWorktreeIn(listed, linked.commonDir);
   if (mainRoot === null) {
-    return gitError(directory, gitEntry, `the main checkout of linked worktree ${topLevel} cannot be located from its git directory ${commonDir}`);
+    return gitError(directory, linked.gitEntry, `the main checkout of linked worktree ${linked.topLevel} cannot be located from its git directory ${linked.commonDir}`);
   }
-  return { kind: 'repo', topLevel, mainRoot, linkedWorktree: mainRoot !== topLevel };
+  return { kind: 'repo', topLevel: linked.topLevel, mainRoot, linkedWorktree: mainRoot !== linked.topLevel };
+};
+
+export const discoverGit = (directory: string, timeout = GIT_TIMEOUT_MS): GitDiscovery => {
+  const located = locate(directory, nearestGitEntry(directory), runGit(directory, REV_PARSE, timeout));
+  return located.kind === 'done' ? located.discovery : linkedDiscovery(directory, located, runGit(located.topLevel, WORKTREE_LIST, timeout));
+};
+
+const discoverGitBefore = async (directory: string, deadline: number, now: () => number): Promise<GitDiscovery> => {
+  const located = locate(directory, nearestGitEntry(directory), await runGitAsync(directory, REV_PARSE, deadline - now()));
+  if (located.kind === 'done') return located.discovery;
+  return linkedDiscovery(directory, located, await runGitAsync(located.topLevel, WORKTREE_LIST, deadline - now()));
 };
 
 interface ResolutionBase {
@@ -191,9 +254,7 @@ const nearestAncestorConfig = (directory: string): string | null => {
   }
 };
 
-export const resolveRepoConfig = (directory: string, gitTimeoutMs = GIT_TIMEOUT_MS): RepoResolution => {
-  const cwd = realpathSync(directory);
-  const git = discoverGit(cwd, gitTimeoutMs);
+const fromDiscovery = (cwd: string, git: GitDiscovery): RepoResolution => {
   if (git.kind === 'git-error') {
     return { cwd, repoRoot: null, mainRepoRoot: null, linkedWorktree: false, status: 'invalid', reason: 'git', configPath: git.gitPath, issues: [git.message] };
   }
@@ -203,8 +264,18 @@ export const resolveRepoConfig = (directory: string, gitTimeoutMs = GIT_TIMEOUT_
     return configPath === null ? { ...base, status: 'unmapped', configPath } : fromConfig(base, configPath);
   }
   const base = { cwd, repoRoot: git.topLevel, mainRepoRoot: git.mainRoot, linkedWorktree: git.linkedWorktree };
-  const configPath = [join(git.mainRoot, TASKOID_JSON), join(git.topLevel, TASKOID_JSON)].find(isPresent);
-  return configPath === undefined ? { ...base, status: 'unmapped', configPath: null } : fromConfig(base, configPath);
+  const configPath = join(git.mainRoot, TASKOID_JSON);
+  return isPresent(configPath) ? fromConfig(base, configPath) : { ...base, status: 'unmapped', configPath: null };
+};
+
+export const resolveRepoConfig = (directory: string, gitTimeoutMs = GIT_TIMEOUT_MS): RepoResolution => {
+  const cwd = realpathSync(directory);
+  return fromDiscovery(cwd, discoverGit(cwd, gitTimeoutMs));
+};
+
+export const resolveRepoConfigBefore = async (directory: string, deadline: number, now: () => number): Promise<RepoResolution> => {
+  const cwd = realpathSync(directory);
+  return fromDiscovery(cwd, await discoverGitBefore(cwd, deadline, now));
 };
 
 export const taskoidJsonText = (config: TaskoidJson): string => `${JSON.stringify(config, null, 2)}\n`;

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,7 +10,7 @@ import { encodePublicId } from '@taskoid/domain';
 import { buildCliBundle } from '../../scripts/cli-binary.js';
 import { createGoldenNormalizer, listGoldens, readGolden, removeGolden, writeGolden, type GoldenRecord } from '../../scripts/cli-goldens.js';
 import { startSeededServer, type SeededServer } from '../../scripts/seeded-stack.js';
-import { run } from '../../scripts/smoke-cli.js';
+import { run, type Run } from '../../scripts/smoke-cli.js';
 
 type Home = 'owner' | 'member' | 'anon';
 
@@ -20,6 +20,7 @@ interface Step {
   argv: string[];
   capture?: Record<string, string>;
   env?: Record<string, string>;
+  stdin?: string;
   before?: (vars: Map<string, string>, db: pg.Client) => Promise<void>;
 }
 
@@ -316,8 +317,28 @@ const SCENARIO: Step[] = [
   { name: 'repo-resolve--invalid', home: 'anon', argv: ['--json', 'repo', 'resolve', '--cwd', '{{local}}/invalid'] },
   { name: 'migrate-todoist-json', home: 'anon', argv: ['--json', '--workspace', 'acme', '--origin', 'https://taskoid.example', 'migrate', 'todoist-json', '{{local}}/todoist'] },
   { name: 'migrate-todoist-json--write', home: 'anon', argv: ['--json', '--workspace', 'acme', 'migrate', 'todoist-json', '{{local}}/todoist', '--project-map', '{{local}}/todoist-map.json', '--write'] },
-  { name: 'hook', home: 'anon', argv: ['--json', 'hook', 'claude-code', 'SessionStart', '--outbox-dir', '{{local}}/outbox', '--budget-ms', '200'] },
+  {
+    name: 'hook', home: 'anon', argv: ['--json', 'hook', 'claude-code', 'SessionStart', '--outbox-dir', '{{local}}/outbox', '--budget-ms', '1000'],
+    stdin: '{"session_id":"golden-hook","source":"startup","cwd":"{{local}}/mapped-wt/src"}',
+  },
 ];
+
+const cliEnv = (home: string): NodeJS.ProcessEnv => ({
+  HOME: home, TASKOID_ORIGIN: server.baseUrl, TASKOID_WORKSPACE: 'acme',
+  TASKOID_API_URL: undefined, TASKOID_TENANT: undefined, TASKOID_ACTOR: undefined, TASKOID_SESSION: undefined,
+  T3CODE_THREAD_ID: undefined, T3CODE_ENVIRONMENT_ID: undefined, ANTIGRAVITY_CONVERSATION_ID: undefined,
+});
+
+const runStdin = (args: string[], env: NodeJS.ProcessEnv, cwd: string, input: string): Promise<Run> => new Promise((resolve, reject) => {
+  const child = spawn(process.execPath, args, { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
+  child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
+  child.on('error', reject);
+  child.on('close', (code) => { resolve({ code: code ?? -1, stdout, stderr }); });
+  child.stdin.end(input);
+});
 
 const updating = process.env['TASKOID_CLI_GOLDENS'] === 'update';
 
@@ -368,11 +389,10 @@ describe('CLI golden corpus (NFR-17)', () => {
         await step.before?.(vars, client);
         const argv = step.argv.map((arg) => fill(arg, vars));
         const home = homes[step.home] ?? workDir;
-        const result = await run(process.execPath, [bundle, ...argv], {
-          HOME: home, TASKOID_ORIGIN: server.baseUrl, TASKOID_WORKSPACE: 'acme',
-          TASKOID_API_URL: undefined, TASKOID_TENANT: undefined, TASKOID_ACTOR: undefined, TASKOID_SESSION: undefined,
-          T3CODE_THREAD_ID: undefined, T3CODE_ENVIRONMENT_ID: undefined, ANTIGRAVITY_CONVERSATION_ID: undefined, ...step.env,
-        }, home);
+        const env = { ...cliEnv(home), ...step.env };
+        const result = step.stdin === undefined
+          ? await run(process.execPath, [bundle, ...argv], env, home)
+          : await runStdin([bundle, ...argv], env, home, fill(step.stdin, vars));
         let parsed: unknown;
         try {
           parsed = JSON.parse(result.stdout);
@@ -402,4 +422,14 @@ describe('CLI golden corpus (NFR-17)', () => {
     const exitCodes = new Set(listGoldens().map((name) => readGolden(name)?.exitCode));
     for (const code of [0, 2, 3, 4, 5, 6]) expect(exitCodes, `exit code ${String(code)}`).toContain(code);
   }, 300_000);
+
+  it('a Stop hook stays silent and exits 0', async () => {
+    const home = join(workDir, 'stop-hook');
+    mkdirSync(home, { recursive: true });
+    const result = await runStdin(
+      [bundle, 'hook', 'claude-code', 'Stop', '--outbox-dir', join(home, 'outbox'), '--budget-ms', '1000'], cliEnv(home), home,
+      JSON.stringify({ session_id: 'golden-stop', cwd: home }),
+    );
+    expect(result).toEqual({ code: 0, stdout: '', stderr: '' });
+  });
 });

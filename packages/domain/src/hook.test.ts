@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  emptyHookSessionState, extractTaskRefs, formatHookContext, HOOK_CONTEXT_MAX_LINES, HOOK_EVENTS, HOOK_HARNESSES, hookDedupeKey, hookOutput,
-  hookPayloadDigest, isNonBlockingHookOutput, isTaskoidTool, normalizeHook, parseHookEvent, parseHookHarness, planHook, redactHookText,
+  checkedHookRoute, emptyHookSessionState, extractTaskRefs, formatHookContext, HOOK_CONTEXT_MAX_LINES, HOOK_EVENTS, HOOK_HARNESSES, hookDedupeKey,
+  hookLogKey, hookOutput, hookPayloadDigest, isNonBlockingHookOutput, isTaskoidTool, normalizeHook, parseHookEvent, parseHookHarness, planHook,
   rememberSentKey, renderHookContext, STOP_DEBOUNCE_MS, stopDue, taskRefsChanged,
   type HookEvent, type HookHarness, type HookPayload, type HookPlanInput, type HookRoute, type HookSession, type HookSessionState,
 } from './hook.js';
@@ -10,6 +10,7 @@ import { encodePublicId } from './public-id.js';
 
 const NOW = Date.parse('2026-12-07T10:00:00.000Z');
 const PROJECT = encodePublicId('prj', '0193a5c2-7b1e-7000-8000-000000000001') ?? '';
+const INSTALLATION = encodePublicId('ins', '0193a5c2-7b1e-7000-8000-0000000000aa') ?? '';
 const unrouted: HookRoute = { kind: 'unrouted', reason: 'unmapped', repoRoot: '/repo', worktreePath: null };
 
 const session = (harness: HookHarness, event: HookEvent, payload: HookPayload, env: Record<string, string> = {}): HookSession => {
@@ -19,7 +20,7 @@ const session = (harness: HookHarness, event: HookEvent, payload: HookPayload, e
 };
 
 const plan = (overrides: Partial<HookPlanInput> & { session: HookSession }) => planHook({
-  route: unrouted, state: emptyHookSessionState(), nowMs: NOW, host: 'mbp', installation: 'mbp',
+  route: unrouted, state: emptyHookSessionState(), nowMs: NOW, host: 'mbp', installationId: INSTALLATION,
   origin: 'https://taskoid.example', workspace: 'acme', payloadDigest: 'digest', ...overrides,
 });
 
@@ -77,12 +78,37 @@ describe('normalizeHook', () => {
   it('keeps the prompt only for UserPromptSubmit and the failure only for failing events', () => {
     expect(session('claude-code', 'UserPromptSubmit', { session_id: 's', prompt: 'Fix WEB-1' }).prompt).toBe('Fix WEB-1');
     expect(session('claude-code', 'Stop', { session_id: 's', prompt: 'Fix WEB-1' }).prompt).toBeUndefined();
-    expect(session('claude-code', 'StopFailure', { session_id: 's', error: { message: 'rate limited' } }).failure).toBe('rate limited');
+    expect(session('claude-code', 'StopFailure', { session_id: 's', error: { message: 'rate limited' } }).failure).toEqual({ category: 'unknown' });
+  });
+
+  it('reduces a failure to an allow-listed category, code and status', () => {
+    expect(session('claude-code', 'StopFailure', { session_id: 's', error: { type: 'rate_limit_error', message: 'slow down sk-live_123' }, status: 429 }).failure)
+      .toEqual({ category: 'rate_limit', code: 'rate_limit_error', status: 429 });
+    expect(session('claude-code', 'StopFailure', { session_id: 's', error_type: 'overloaded_error' }).failure).toEqual({ category: 'overloaded', code: 'overloaded_error' });
+    expect(session('claude-code', 'StopFailure', { session_id: 's', error: { status: 401 } }).failure).toEqual({ category: 'authentication', status: 401 });
+    expect(session('claude-code', 'StopFailure', { session_id: 's', code: 'ECONNRESET' }).failure).toEqual({ category: 'network', code: 'ECONNRESET' });
+    expect(session('claude-code', 'StopFailure', { session_id: 's', code: 'my token is hunter2', status: 9999 }).failure).toEqual({ category: 'unknown' });
+    expect(session('claude-code', 'PostToolUseFailure', { session_id: 's', error: 'permission denied for /home/ann' }).failure).toEqual({ category: 'tool_error' });
+  });
+
+  it('allow-lists the SessionStart source and the SessionEnd reason', () => {
+    expect(session('claude-code', 'SessionStart', { session_id: 's', source: 'resume' }).source).toBe('resume');
+    expect(session('claude-code', 'SessionStart', { session_id: 's', source: 'secret-source' }).source).toBeUndefined();
+    expect(session('claude-code', 'SessionEnd', { session_id: 's', reason: 'logout' }).reason).toBe('logout');
+    expect(session('claude-code', 'SessionEnd', { session_id: 's', reason: 'user typed ann@example.com' }).reason).toBe('other');
   });
 
   it('marks a model request as failed only when it failed', () => {
     expect(session('codex', 'PostModelRequest', { session_id: 's', status: 500 }).modelFailed).toBe(true);
+    expect(session('codex', 'PostModelRequest', { session_id: 's', status: 'failed' }).modelFailed).toBe(true);
+    expect(session('codex', 'PostModelRequest', { session_id: 's', status: 'Error' }).modelFailed).toBe(true);
+    expect(session('codex', 'PostModelRequest', { session_id: 's', status: 'completed' }).modelFailed).toBe(false);
     expect(session('codex', 'PostModelRequest', { session_id: 's', status: 200 }).modelFailed).toBe(false);
+  });
+
+  it('defaults the Codex root session to its own session id', () => {
+    expect(session('codex', 'Stop', { session_id: 'cx-1', thread_id: 'th-1' }).rootSessionId).toBe('cx-1');
+    expect(session('claude-code', 'Stop', { session_id: 'cc-1' }).rootSessionId).toBeUndefined();
   });
 });
 
@@ -101,7 +127,7 @@ describe('task references', () => {
 });
 
 describe('stop debounce', () => {
-  it('lets one Stop through per minute', () => {
+  it('lets one Stop through per sliding minute', () => {
     expect(stopDue(undefined, NOW)).toBe(true);
     expect(stopDue(NOW, NOW + STOP_DEBOUNCE_MS - 1)).toBe(false);
     expect(stopDue(NOW, NOW + STOP_DEBOUNCE_MS)).toBe(true);
@@ -138,20 +164,6 @@ describe('hook output', () => {
   });
 });
 
-describe('redactHookText', () => {
-  it('removes secrets, emails and URL credentials', () => {
-    const redacted = redactHookText(
-      'Bearer abc.def token=s3cr3t sk-live_1234567890abcdef mail ann@example.com https://user:pw@host/x ' + 'Z'.repeat(50),
-    );
-    expect(redacted).not.toMatch(/abc\.def|s3cr3t|1234567890abcdef|ann@example\.com|user:pw|Z{50}/u);
-    expect(redacted).toContain('[email]');
-  });
-
-  it('cuts long text', () => {
-    expect(redactHookText('word '.repeat(400)).length).toBeLessThanOrEqual(500);
-  });
-});
-
 describe('isTaskoidTool', () => {
   it('accepts Taskoid MCP tools only', () => {
     expect(isTaskoidTool('mcp__taskoid__task_get')).toBe(true);
@@ -168,9 +180,14 @@ describe('dedupe', () => {
     expect(hookPayloadDigest({ a: 1 })).not.toBe(hookPayloadDigest({ a: 2 }));
   });
 
-  it('keys on installation, session, agent, event and source', () => {
-    const key = hookDedupeKey({ installation: 'mbp', nativeSessionId: 's|1', agentId: null, event: 'Stop', sourceId: 'x' });
-    expect(key).toBe('mbp|s%7C1||Stop|x');
+  it('keys on destination, installation, harness, session, thread, agent, event and source', () => {
+    const parts = {
+      destination: 'https://a.example|acme', installationId: 'ins_1', harness: 'codex', nativeSessionId: 's|1', threadId: 'th', agentId: null,
+      event: 'Stop', sourceId: 'x',
+    } as const;
+    expect(hookDedupeKey(parts)).toBe('https%3A%2F%2Fa.example%7Cacme|ins_1|codex|s%7C1|th||Stop|x');
+    expect(hookDedupeKey({ ...parts, destination: 'https://a.example|other' })).not.toBe(hookDedupeKey(parts));
+    expect(hookDedupeKey({ ...parts, threadId: 'th-2' })).not.toBe(hookDedupeKey(parts));
   });
 
   it('keeps the latest 64 sent keys', () => {
@@ -228,12 +245,12 @@ describe('planHook', () => {
     expect(lines).toEqual(['Taskoid task reference(s) in this prompt: WEB-1.', 'Link them to this session with: taskoid worklog link-task wl_1 <ref>']);
   });
 
-  it('sends receipts for Taskoid tools only, with a redacted failure', () => {
+  it('sends receipts for Taskoid tools only, with a category-only failure', () => {
     expect(plan({ session: session('claude-code', 'PostToolUse', { session_id: 's', tool_name: 'Bash' }) }).entry).toBeNull();
     const receipt = plan({ session: session('claude-code', 'PostToolUse', { session_id: 's', tool_name: 'mcp__taskoid__task_get', tool_use_id: 'tu-1' }) });
     expect(receipt.entry?.workLogEvent).toMatchObject({ eventName: 'tool.receipt', sourceEventId: 'hook:tool.receipt:tu-1' });
     const failed = plan({ session: session('claude-code', 'PostToolUseFailure', { session_id: 's', tool_name: 'mcp__taskoid__task_get', error: 'token=abc123 denied' }) });
-    expect(failed.entry?.workLogEvent?.data).toEqual({ tool: 'mcp__taskoid__task_get', error: 'token=[redacted] denied' });
+    expect(failed.entry?.workLogEvent?.data).toEqual({ tool: 'mcp__taskoid__task_get', error: { category: 'tool_error' } });
   });
 
   it('upserts a child WorkLog for a subagent, linked to its parent', () => {
@@ -246,7 +263,7 @@ describe('planHook', () => {
     expect(stopped.entry?.workLogEvent?.eventName).toBe('subagent.stopped');
   });
 
-  it('debounces Stop, honors stop_hook_active and dedupes a replay', () => {
+  it('debounces Stop on a sliding minute and honors stop_hook_active', () => {
     const stop = session('claude-code', 'Stop', { session_id: 's' });
     const first = plan({ session: stop });
     expect(first.entry).toMatchObject({ workLogEvent: null, upsert: { lastActivityAt: '2026-12-07T10:00:00.000Z' } });
@@ -254,9 +271,24 @@ describe('planHook', () => {
     expect(plan({ session: stop, state: first.state, nowMs: NOW + 1_000 }).entry).toBeNull();
     expect(plan({ session: stop, state: first.state, nowMs: NOW + STOP_DEBOUNCE_MS }).entry).not.toBeNull();
     expect(plan({ session: session('claude-code', 'Stop', { session_id: 's', stop_hook_active: true }) }).entry).toBeNull();
-    const key = first.entry?.key ?? '';
-    const replay = plan({ session: stop, state: rememberSentKey({ ...first.state, lastStopAt: undefined }, key) });
-    expect(replay.entry).toBeNull();
+  });
+
+  it('keeps a Stop debounced across a calendar minute boundary', () => {
+    const stop = session('claude-code', 'Stop', { session_id: 's' });
+    const lateInMinute = Date.parse('2026-12-07T10:00:59.900Z');
+    const first = plan({ session: stop, nowMs: lateInMinute });
+    expect(first.entry).not.toBeNull();
+    const nextMinute = plan({ session: stop, state: first.state, nowMs: lateInMinute + 200 });
+    expect(nextMinute.entry).toBeNull();
+    const later = plan({ session: stop, state: nextMinute.state, nowMs: lateInMinute + STOP_DEBOUNCE_MS });
+    expect(later.entry).not.toBeNull();
+    expect(later.entry?.key).not.toBe(first.entry?.key);
+  });
+
+  it('debounces Stop per agent, so a subagent never swallows the main Stop', () => {
+    const child = plan({ session: session('claude-code', 'Stop', { session_id: 's', agent_id: 'agent-7' }) });
+    expect(child.entry?.agentId).toBe('agent-7');
+    expect(plan({ session: session('claude-code', 'Stop', { session_id: 's' }), state: child.state, nowMs: NOW + 1 }).entry).not.toBeNull();
   });
 
   it('dedupes a replayed SessionStart after it was sent', () => {
@@ -269,8 +301,10 @@ describe('planHook', () => {
 
   it('marks failures and interruptions', () => {
     expect(plan({ session: session('claude-code', 'StopFailure', { session_id: 's', error: 'Bearer abc.def' }) }).entry)
-      .toMatchObject({ upsert: { state: 'failed' }, workLogEvent: { eventName: 'stop.failed', data: { error: '[redacted]' } } });
+      .toMatchObject({ upsert: { state: 'failed' }, workLogEvent: { eventName: 'stop.failed', data: { error: { category: 'unknown' } } } });
     expect(plan({ session: session('codex', 'PostModelRequest', { session_id: 's', success: false }) }).entry?.upsert).toMatchObject({ state: 'failed' });
+    expect(plan({ session: session('codex', 'PostModelRequest', { session_id: 's', status: 'failed', model: 'gpt-6.2-sol' }) }).entry)
+      .toMatchObject({ upsert: { state: 'failed' }, workLogEvent: { eventName: 'model.failed', data: { model: 'gpt-6.2-sol', error: { category: 'unknown' } } } });
     expect(plan({ session: session('codex', 'PostModelRequest', { session_id: 's', success: true }) }).entry).toBeNull();
     expect(plan({ session: session('codex', 'Interrupt', { session_id: 's', turn_id: 't-1' }) }).entry)
       .toMatchObject({ upsert: { state: 'interrupted' }, workLogEvent: { eventName: 'session.interrupted', sourceEventId: 'hook:session.interrupted:t-1' } });
@@ -281,9 +315,71 @@ describe('planHook', () => {
       .toMatchObject({ upsert: { state: 'ended', endedAt: '2026-12-07T10:00:00.000Z' }, workLogEvent: { data: { reason: 'logout' } } });
   });
 
-  it('keeps the first Codex thread id and a rising local sequence', () => {
+  it('keeps a rising local sequence even when the clock steps back', () => {
     const first = plan({ session: session('codex', 'SessionStart', { session_id: 's', thread_id: 'th-1' }) });
-    const second = plan({ session: session('codex', 'Interrupt', { session_id: 's', thread_id: 'th-2' }), state: first.state, nowMs: NOW - 10 });
+    const second = plan({ session: session('codex', 'Interrupt', { session_id: 's', thread_id: 'th-1' }), state: first.state, nowMs: NOW - 10 });
     expect(second.entry?.upsert).toMatchObject({ nativeThreadId: 'th-1', localSequence: NOW + 1 });
+  });
+
+  it('gives a Codex fork its own WorkLog identity with the root session', () => {
+    const first = plan({ session: session('codex', 'SessionStart', { session_id: 's', thread_id: 'th-1' }) });
+    const fork = plan({ session: session('codex', 'SessionStart', { session_id: 's', thread_id: 'th-2', root_session_id: 'root-0' }), state: first.state, nowMs: NOW + 1 });
+    expect(fork.entry).toMatchObject({ threadId: 'th-2', upsert: { nativeThreadId: 'th-2', rootSessionId: 'root-0', installationId: INSTALLATION } });
+    expect(fork.entry?.key).not.toBe(first.entry?.key);
+    const later = plan({ session: session('codex', 'Interrupt', { session_id: 's' }), state: fork.state, nowMs: NOW + 2 });
+    expect(later.entry?.threadId).toBe('th-2');
+    expect(Object.keys(fork.state.logs).sort()).toEqual([hookLogKey('th-1', null), hookLogKey('th-2', null)]);
+  });
+
+  it('keeps the agent id on every event of a subagent', () => {
+    for (const event of ['SessionStart', 'PostToolUse', 'Stop', 'StopFailure', 'Interrupt', 'SessionEnd'] as const) {
+      const planned = plan({ session: session('claude-code', event, { session_id: 's', agent_id: 'agent-7', tool_name: 'mcp__taskoid__task_get' }) });
+      expect(planned.entry).toMatchObject({ agentId: 'agent-7', upsert: { agentId: 'agent-7' } });
+    }
+  });
+
+  it('reopens an ended WorkLog when the session resumes', () => {
+    const start = session('claude-code', 'SessionStart', { session_id: 's', source: 'startup' });
+    const first = plan({ session: start });
+    const ended = plan({ session: session('claude-code', 'SessionEnd', { session_id: 's', reason: 'exit' }), state: first.state, nowMs: NOW + 1 });
+    expect(ended.state.logs[hookLogKey(null, null)]?.epoch).toBe(1);
+    const resumed = plan({ session: session('claude-code', 'SessionStart', { session_id: 's', source: 'resume' }), state: ended.state, nowMs: NOW + 2 });
+    expect(resumed.entry?.upsert).toMatchObject({ state: 'active', endedAt: null });
+    expect(resumed.entry?.upsert).not.toHaveProperty('startedAt');
+    expect(resumed.entry?.workLogEvent?.sourceEventId).toBe('hook:session.started:digest@1');
+    const replayedStart = plan({ session: start, state: ended.state, nowMs: NOW + 3 });
+    expect(replayedStart.entry?.key).not.toBe(first.entry?.key);
+  });
+
+  it('refuses a non-canonical project id and routes the session as invalid', () => {
+    const bad: HookRoute = { kind: 'project', projectId: 'prj_not-a-real-id', displayName: null, repoRoot: '/repo', worktreePath: null };
+    expect(checkedHookRoute(bad)).toEqual({ kind: 'unrouted', reason: 'invalid', repoRoot: '/repo', worktreePath: null });
+    const upper: HookRoute = { kind: 'project', projectId: PROJECT.toUpperCase().replace('PRJ_', 'prj_'), displayName: null, repoRoot: '/repo', worktreePath: null };
+    expect(checkedHookRoute(upper).kind).toBe('unrouted');
+    const shared: HookRoute = { kind: 'shared', candidates: [{ projectId: PROJECT, label: 'A' }, { projectId: 'prj_x', label: 'B' }], repoRoot: '/repo', worktreePath: null };
+    const planned = plan({ session: session('claude-code', 'SessionStart', { session_id: 's' }), route: shared });
+    expect(planned.entry?.upsert).not.toHaveProperty('projectId');
+    expect(planned.context).toEqual({ kind: 'session-start', route: { kind: 'unrouted', reason: 'invalid', repoRoot: '/repo', worktreePath: null } });
+  });
+
+  it('keeps the shared candidates and the Route with line inside twelve lines', () => {
+    const candidates = Array.from({ length: 20 }, (_, index) => ({
+      projectId: encodePublicId('prj', `0193a5c2-7b1e-7000-8000-${String(index).padStart(12, '0')}`) ?? '', label: `Project ${String(index)}`,
+    }));
+    const route: HookRoute = { kind: 'shared', candidates, repoRoot: '/repo', worktreePath: null };
+    const planned = plan({ session: session('claude-code', 'SessionStart', { session_id: 's' }), route });
+    for (const pending of [0, 3]) {
+      const lines = planned.context === null ? [] : renderHookContext(planned.context, { workLogId: 'wl_1', pending });
+      expect(lines.length).toBeLessThanOrEqual(HOOK_CONTEXT_MAX_LINES);
+      expect(lines.some((line) => line.startsWith('Route with: taskoid worklog route wl_1'))).toBe(true);
+      expect(lines.some((line) => /^… \d+ more candidate\(s\) in \.taskoid\.json$/u.test(line))).toBe(true);
+    }
+  });
+
+  it('explains a retargeted session and a git failure in the context', () => {
+    const retargeted = renderHookContext({ kind: 'session-start', route: { kind: 'unrouted', reason: 'retargeted', repoRoot: '/repo', worktreePath: null } }, { workLogId: null, pending: 0 });
+    expect(retargeted).toEqual(['Taskoid WorkLog: pending.', 'Unrouted: the origin or workspace override differs from .taskoid.json for /repo.']);
+    const git = renderHookContext({ kind: 'session-start', route: { kind: 'unrouted', reason: 'git', repoRoot: '/repo', worktreePath: null } }, { workLogId: null, pending: 0 });
+    expect(git).toEqual(['Taskoid: nothing recorded, git could not resolve the repository for /repo.']);
   });
 });

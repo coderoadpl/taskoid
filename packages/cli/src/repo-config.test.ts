@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { discoverGit, resolveRepoConfig, writeTaskoidJsonAtomically } from './repo-config.js';
+import { discoverGit, resolveRepoConfig, resolveRepoConfigBefore, writeTaskoidJsonAtomically } from './repo-config.js';
 
 const git = (cwd: string, ...args: string[]): void => {
   execFileSync('git', ['-c', 'user.name=taskoid', '-c', 'user.email=taskoid@example.test', '-c', 'init.defaultBranch=main', ...args], {
@@ -136,9 +136,31 @@ describe('resolveRepoConfig', () => {
     });
   });
 
-  it('falls back to the worktree file when the main checkout has none', () => {
-    expect(resolveRepoConfig(join(root, 'wt-only-wt'))).toMatchObject({ status: 'project', configPath: join(root, 'wt-only-wt', '.taskoid.json') });
+  it('ignores a linked worktree file when the main checkout has none', () => {
+    expect(resolveRepoConfig(join(root, 'wt-only-wt'))).toMatchObject({ status: 'unmapped', configPath: null, linkedWorktree: true });
     expect(resolveRepoConfig(join(root, 'wt-only'))).toMatchObject({ status: 'unmapped', configPath: null });
+  });
+
+  it('resolves the same way through the deadline-bound git runner', async () => {
+    await expect(resolveRepoConfigBefore(join(root, 'mapped-wt'), Date.now() + 2_000, Date.now)).resolves.toEqual(resolveRepoConfig(join(root, 'mapped-wt')));
+    await expect(resolveRepoConfigBefore(join(root, 'wt-only-wt'), Date.now() + 2_000, Date.now)).resolves.toMatchObject({ status: 'unmapped' });
+  });
+
+  it('kills a hung git at the deadline and reports a git failure', async () => {
+    const bin = join(root, 'hung-git-bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'git'), '#!/bin/sh\nsleep 5\n', { mode: 0o755 });
+    const path = process.env['PATH'];
+    process.env['PATH'] = `${bin}:${path ?? ''}`;
+    try {
+      const started = Date.now();
+      const resolution = await resolveRepoConfigBefore(join(root, 'mapped'), Date.now() + 150, Date.now);
+      expect(Date.now() - started).toBeLessThan(1_000);
+      expect(resolution).toMatchObject({ status: 'invalid', reason: 'git', issues: [expect.stringContaining('timed out')] });
+      await expect(resolveRepoConfigBefore(join(root, 'mapped'), Date.now() - 1, Date.now)).resolves.toMatchObject({ status: 'invalid', reason: 'git' });
+    } finally {
+      process.env['PATH'] = path;
+    }
   });
 
   it('reports a declined repository', () => {

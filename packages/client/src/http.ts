@@ -70,6 +70,7 @@ import {
   ok,
   type WorkspaceUpdate,
   type AppError,
+  type ErrorCode,
   type BoardId,
   type CardMove,
   type NewCard,
@@ -115,6 +116,12 @@ const withAttribution = (headers: Record<string, string>, attribution?: z.output
   return result;
 };
 
+const STATUS_ERROR_CODES: ReadonlyMap<number, ErrorCode> = new Map<number, ErrorCode>([
+  [400, 'validation'], [401, 'unauthorized'], [402, 'quota_exceeded'], [403, 'forbidden'], [404, 'not_found'], [409, 'conflict'],
+  [410, 'cursor_expired'], [412, 'precondition_failed'], [413, 'payload_too_large'], [422, 'validation'], [429, 'rate_limited'], [500, 'internal'],
+]);
+const statusErrorCode = (status: number): ErrorCode => STATUS_ERROR_CODES.get(status) ?? (status >= 500 ? 'unavailable' : 'validation');
+
 const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
   options: ApiClientOptions,
   method: M,
@@ -129,6 +136,9 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
     message: error.message,
   });
   const localError = (message: string) => localProblem(internal(message));
+  const httpError = (status: number, message: string): ClientError =>
+    ({ ...localProblem({ code: statusErrorCode(status), message }), status });
+  const failure = (answered: Response, message: string) => (answered.ok ? localError(message) : httpError(answered.status, message));
   const attribution = method === 'GET' || options.writeAttribution === undefined
     ? undefined : tailscaleWriteAttributionSchema.safeParse(options.writeAttribution);
   if (attribution && !attribution.success) {
@@ -159,29 +169,29 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
   try {
     payload = await response.json();
   } catch {
-    return err(localError(`Non-JSON response from ${path} (HTTP ${response.status})`));
+    return err(failure(response, `Non-JSON response from ${path} (HTTP ${String(response.status)})`));
   }
 
   if (response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'application/problem+json') {
     const problem = problemSchema.safeParse(payload);
     if (!problem.success || response.ok || problem.data.status !== response.status) {
-      return err(localError(`Invalid problem response from ${path}`));
+      return err(failure(response, `Invalid problem response from ${path}`));
     }
     return err({ ...problem.data, message: problem.data.detail });
   }
 
   if (responseShape === 'raw') {
     const data = outputSchema.safeParse(payload);
-    if (!response.ok || !data.success) return err(localError(`Response data from ${path} does not match the contract`));
+    if (!response.ok || !data.success) return err(failure(response, `Response data from ${path} does not match the contract`));
     return ok(data.data);
   }
 
   const envelope = looseEnvelopeSchema.safeParse(payload);
   if (!envelope.success) {
-    return err(localError(`Response from ${path} does not match the contract envelope`));
+    return err(failure(response, `Response from ${path} does not match the contract envelope`));
   }
   if (!response.ok || !envelope.data.ok) {
-    return err(localError(`Response from ${path} is not application/problem+json`));
+    return err(failure(response, `Response from ${path} is not application/problem+json`));
   }
 
   const data = outputSchema.safeParse(envelope.data.data);

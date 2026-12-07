@@ -1,21 +1,26 @@
 import { createApiClient, type ApiClient } from '@taskoid/client';
 import { TENANT_HEADER, workLogEventInputSchema, workLogUpsertInputSchema, type WorkLogWire } from '@taskoid/contract';
 import {
-  canonicalSlugSchema, hookOutput, hookPayloadDigest, hookPayloadSchema, normalizeHook, parseHookEvent, parseHookHarness, planHook,
-  rememberSentKey, renderHookContext, type AppError, type ErrorCode, type HookOutput, type HookRoute,
+  canonicalSlugSchema, hookLogKey, hookOutput, hookPayloadDigest, hookPayloadSchema, normalizeHook, parseHookEvent, parseHookHarness, planHook,
+  rememberSentKey, renderHookContext, withHookLogState, type AppError, type ErrorCode, type HookOutboxEntry, type HookOutput, type HookRoute,
 } from '@taskoid/domain';
 import type { Readable } from 'node:stream';
 
 import { z } from 'zod';
 
-import { apiOrigin, DEFAULT_DEV_API_URL, resolveCliConfig, type CliConfig } from './config.js';
+import { apiOrigin, type CliConfig, type CliProfile } from './config.js';
 import { hostHeaders } from './host-label.js';
-import { openHookOutbox, type HookOutbox, type QueuedEntry } from './hook-outbox.js';
-import { isDirectory, resolveRepoConfig, type RepoResolution } from './repo-config.js';
+import { hookDestination, hookDigest, openHookOutbox, type HookOutbox, type HookStateScope, type QueuedEntry } from './hook-outbox.js';
+import { isDirectory, resolveRepoConfigBefore, type RepoResolution } from './repo-config.js';
 
 export const HOOK_DEFAULT_BUDGET_MS = 1200;
-const HOOK_GIT_TIMEOUT_MS = 500;
 const HOOK_STDIN_TIMEOUT_MS = 400;
+const HOOK_GIT_TIMEOUT_MS = 500;
+const HOOK_STATE_LOCK_MS = 250;
+const HOOK_REQUEST_TIMEOUT_MS = 800;
+const HOOK_RECORD_GRACE_MS = 50;
+const BACKOFF_BASE_MS = 2000;
+const BACKOFF_MAX_MS = 300_000;
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -24,6 +29,7 @@ export interface HookDeps {
   cwd: string;
   hostname: string;
   now: () => number;
+  monotonic?: () => number;
   loadConfig: () => CliConfig;
   readStdin: (timeoutMs: number) => Promise<string>;
   fetchImpl?: typeof fetch;
@@ -38,8 +44,11 @@ export interface HookRequest {
   workspace?: string | undefined;
 }
 
+type HookSkipReason = 'git' | 'origin' | 'workspace' | 'busy' | 'outbox-full';
+
 export interface HookRunResult {
-  action: 'ignored' | 'declined' | 'recorded';
+  action: 'ignored' | 'declined' | 'skipped' | 'recorded';
+  reason: HookSkipReason | null;
   queued: boolean;
   flushed: number;
   dropped: number;
@@ -47,23 +56,19 @@ export interface HookRunResult {
   output: HookOutput | null;
 }
 
-const PERMANENT_ERRORS: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
-  'validation', 'not_found', 'workspace_not_found', 'conflict', 'precondition_failed', 'payload_too_large',
-  'idempotency_key_reused', 'sensitive_content_rejected', 'proposal_required',
-]);
-const isPermanent = (error: AppError): boolean => PERMANENT_ERRORS.has(error.code);
-
-const emptyConfig = (): CliConfig => ({ version: 2, currentOrigin: DEFAULT_DEV_API_URL, profiles: {} });
-const originSchema = z.url().transform((url) => apiOrigin(url));
-const parsedOrigin = (value: string | null | undefined): string | undefined => {
-  if (value === null || value === undefined || value.trim() === '') return undefined;
-  const parsed = originSchema.safeParse(value.trim());
-  return parsed.success ? parsed.data : undefined;
+const DEFER_ERRORS: ReadonlySet<ErrorCode> = new Set<ErrorCode>(['unauthorized', 'auth_required']);
+const RETRY_ERRORS: ReadonlySet<ErrorCode> = new Set<ErrorCode>(['rate_limited', 'unavailable', 'internal', 'quota_exceeded', 'idempotency_in_progress']);
+const statusOf = (error: AppError): number | undefined => {
+  const parsed = z.object({ status: z.number().int() }).safeParse(error);
+  return parsed.success ? parsed.data.status : undefined;
 };
-const parsedWorkspace = (value: string | null | undefined): string | undefined => {
-  if (value === null || value === undefined) return undefined;
-  const parsed = canonicalSlugSchema.safeParse(value.trim());
-  return parsed.success ? parsed.data : undefined;
+
+const originSchema = z.url().transform((url) => apiOrigin(url));
+const firstGiven = (...values: (string | null | undefined)[]): string | undefined =>
+  values.find((value): value is string => value !== undefined && value !== null && value.trim() !== '')?.trim();
+const parsedOrigin = (value: string): string | null => {
+  const parsed = originSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
 };
 
 const ATTRIBUTION_HOST = /[^A-Za-z0-9._-]/gu;
@@ -73,13 +78,15 @@ const attributionText = (value: string, invalid: RegExp): string => {
   return cleaned === '' ? 'unknown' : cleaned;
 };
 
-const resolveRoute = (directory: string, gitTimeoutMs: number): { route: HookRoute; resolution: RepoResolution | null } => {
+const unrouted = (reason: 'unmapped' | 'git', repoRoot: string | null): HookRoute => ({ kind: 'unrouted', reason, repoRoot, worktreePath: null });
+
+const resolveRoute = async (directory: string, deadline: number, monotonic: () => number): Promise<{ route: HookRoute; resolution: RepoResolution | null }> => {
   let resolution: RepoResolution;
   try {
-    if (!isDirectory(directory)) return { route: { kind: 'unrouted', reason: 'unmapped', repoRoot: null, worktreePath: null }, resolution: null };
-    resolution = resolveRepoConfig(directory, gitTimeoutMs);
+    if (!isDirectory(directory)) return { route: unrouted('unmapped', null), resolution: null };
+    resolution = await resolveRepoConfigBefore(directory, deadline, monotonic);
   } catch {
-    return { route: { kind: 'unrouted', reason: 'unmapped', repoRoot: null, worktreePath: null }, resolution: null };
+    return { route: unrouted('git', directory), resolution: null };
   }
   const repoRoot = resolution.mainRepoRoot ?? resolution.repoRoot;
   const worktreePath = resolution.linkedWorktree ? resolution.repoRoot : null;
@@ -104,75 +111,141 @@ const parsePayload = (text: string): Record<string, unknown> => {
 const writtenWorkLog = (value: { workLog: WorkLogWire } | { dryRun: true; result: { workLog: WorkLogWire } }): WorkLogWire =>
   'workLog' in value ? value.workLog : value.result.workLog;
 
-type SendOutcome = 'sent' | 'dropped' | 'retry';
+type SendOutcome = { kind: 'sent'; workLogId: string; parentWorkLogId: string | null } | { kind: 'dropped' | 'defer' | 'backoff' | 'halt' };
 
 interface FlushContext {
   outbox: HookOutbox;
-  clientFor: (entry: QueuedEntry) => ApiClient;
+  clientFor: (entry: HookOutboxEntry) => ApiClient;
+  fingerprintFor: (origin: string) => string;
   deadline: number;
+  monotonic: () => number;
   now: () => number;
 }
 
-const sendEntry = async (queued: QueuedEntry, context: FlushContext, signal: AbortSignal): Promise<SendOutcome> => {
-  const { entry, id } = queued;
-  const api = context.clientFor(queued);
+const scopeOf = (entry: HookOutboxEntry): HookStateScope =>
+  ({ origin: entry.origin, workspace: entry.workspace, harness: entry.harness, nativeSessionId: entry.nativeSessionId });
+const workLogIdentity = (entry: HookOutboxEntry): string =>
+  [entry.origin, entry.workspace ?? '', entry.harness, entry.nativeSessionId, entry.threadId ?? '', entry.agentId ?? ''].map(encodeURIComponent).join('|');
+
+const classify = (error: AppError, context: FlushContext): SendOutcome => {
+  if (DEFER_ERRORS.has(error.code)) return { kind: 'defer' };
+  const status = statusOf(error) ?? 0;
+  if (!RETRY_ERRORS.has(error.code) && status < 500 && status !== 429) return { kind: 'dropped' };
+  return context.monotonic() >= context.deadline ? { kind: 'halt' } : { kind: 'backoff' };
+};
+
+const sendEntry = async ({ entry, id }: QueuedEntry, context: FlushContext, signal: AbortSignal): Promise<SendOutcome> => {
+  const api = context.clientFor(entry);
   const upsert = workLogUpsertInputSchema.safeParse(entry.upsert);
-  if (!upsert.success) return 'dropped';
-  const state = context.outbox.readState(entry.harness, entry.nativeSessionId);
-  let parentWorkLogId = entry.agentId === null ? undefined : state.workLogId;
-  if (entry.agentId !== null && parentWorkLogId === undefined && entry.parent !== null) {
+  if (!upsert.success) return { kind: 'dropped' };
+  const state = context.outbox.readState(scopeOf(entry));
+  let parentWorkLogId = entry.agentId === null ? null : state.logs[hookLogKey(entry.threadId, null)]?.workLogId ?? null;
+  if (entry.agentId !== null && parentWorkLogId === null && entry.parent !== null) {
     const parentInput = workLogUpsertInputSchema.safeParse(entry.parent);
     if (parentInput.success) {
       const parent = await api.upsertWorkLog(entry.harness, entry.nativeSessionId, parentInput.data, { idempotencyKey: `${id}:parent`, signal });
-      if (parent.ok) {
-        parentWorkLogId = writtenWorkLog(parent.value).id;
-        context.outbox.writeState(entry.harness, entry.nativeSessionId, { ...context.outbox.readState(entry.harness, entry.nativeSessionId), workLogId: parentWorkLogId });
-      } else if (!isPermanent(parent.error)) {
-        return 'retry';
+      if (parent.ok) parentWorkLogId = writtenWorkLog(parent.value).id;
+      else {
+        const outcome = classify(parent.error, context);
+        if (outcome.kind !== 'dropped') return outcome;
       }
     }
   }
-  const input = parentWorkLogId === undefined || entry.agentId === null ? upsert.data : { ...upsert.data, parentWorkLogId };
+  const input = parentWorkLogId === null ? upsert.data : { ...upsert.data, parentWorkLogId };
   const saved = await api.upsertWorkLog(entry.harness, entry.nativeSessionId, input, {
-    idempotencyKey: `${id}:upsert${input === upsert.data ? '' : ':child'}`, signal,
+    idempotencyKey: `${id}:upsert${parentWorkLogId === null ? '' : ':child'}`, signal,
   });
-  if (!saved.ok) return isPermanent(saved.error) ? 'dropped' : 'retry';
+  if (!saved.ok) return classify(saved.error, context);
   const workLog = writtenWorkLog(saved.value);
-  if (entry.agentId === null) {
-    context.outbox.writeState(entry.harness, entry.nativeSessionId, { ...context.outbox.readState(entry.harness, entry.nativeSessionId), workLogId: workLog.id });
-  }
   if (entry.workLogEvent !== null) {
     const event = workLogEventInputSchema.safeParse({ ...entry.workLogEvent, localSequence: entry.sequence });
-    if (!event.success) return 'dropped';
+    if (!event.success) return { kind: 'dropped' };
     const recorded = await api.addWorkLogEvent(workLog.id, event.data, { idempotencyKey: `${id}:event`, signal });
-    if (!recorded.ok) return isPermanent(recorded.error) ? 'dropped' : 'retry';
+    if (!recorded.ok) return classify(recorded.error, context);
   }
-  return 'sent';
+  return { kind: 'sent', workLogId: workLog.id, parentWorkLogId };
 };
 
-const flushHookOutbox = async (context: FlushContext): Promise<{ flushed: number; dropped: number }> => {
-  let flushed = 0;
-  let dropped = 0;
-  for (const queued of context.outbox.list()) {
-    const remaining = context.deadline - context.now();
-    if (remaining <= 0) break;
-    let outcome: SendOutcome;
-    try {
-      outcome = await sendEntry(queued, context, AbortSignal.timeout(remaining));
-    } catch {
-      outcome = 'retry';
-    }
-    if (outcome === 'retry') break;
-    context.outbox.remove(queued.id);
-    if (outcome === 'dropped') {
-      dropped += 1;
-      continue;
-    }
-    flushed += 1;
-    const { harness, nativeSessionId, key } = queued.entry;
-    context.outbox.writeState(harness, nativeSessionId, rememberSentKey(context.outbox.readState(harness, nativeSessionId), key));
+const recordSent = async (queued: QueuedEntry, sent: { workLogId: string; parentWorkLogId: string | null }, context: FlushContext): Promise<void> => {
+  const { entry } = queued;
+  const scope = scopeOf(entry);
+  await context.outbox.withStateLock(scope, Math.max(context.deadline, context.monotonic() + HOOK_RECORD_GRACE_MS), context.monotonic, () => {
+    let state = withHookLogState(context.outbox.readState(scope), hookLogKey(entry.threadId, entry.agentId), { workLogId: sent.workLogId });
+    if (sent.parentWorkLogId !== null) state = withHookLogState(state, hookLogKey(entry.threadId, null), { workLogId: sent.parentWorkLogId });
+    context.outbox.writeState(scope, rememberSentKey(state, entry.key));
+  });
+};
+
+const groupBy = <T>(items: readonly T[], keyOf: (item: T) => string): Map<string, T[]> => {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    groups.set(key, [...(groups.get(key) ?? []), item]);
   }
-  return { flushed, dropped };
+  return groups;
+};
+
+interface FlushCount { flushed: number; dropped: number }
+
+const flushDestination = async (destination: string, items: readonly QueuedEntry[], context: FlushContext): Promise<FlushCount> => {
+  const count: FlushCount = { flushed: 0, dropped: 0 };
+  const origin = items[0]?.entry.origin;
+  if (origin === undefined) return count;
+  const record = context.outbox.readDestination(destination);
+  const fingerprint = context.fingerprintFor(origin);
+  if (record.authFingerprint === fingerprint) return count;
+  if (record.retryAt !== undefined && record.retryAt > context.now()) return count;
+  let healthy = record.authFingerprint === undefined && record.retryAt === undefined && record.failures === 0;
+  for (const group of groupBy(items, ({ entry }) => workLogIdentity(entry)).values()) {
+    const first = group[0];
+    if (first === undefined) continue;
+    const release = context.outbox.tryLock(`flush|${workLogIdentity(first.entry)}`);
+    if (release === null) continue;
+    try {
+      for (const queued of group) {
+        const remaining = context.deadline - context.monotonic();
+        if (remaining <= 0) return count;
+        let outcome: SendOutcome;
+        try {
+          outcome = await sendEntry(queued, context, AbortSignal.timeout(Math.max(1, Math.floor(Math.min(remaining, HOOK_REQUEST_TIMEOUT_MS)))));
+        } catch {
+          outcome = { kind: 'halt' };
+        }
+        switch (outcome.kind) {
+          case 'sent':
+            await recordSent(queued, outcome, context);
+            context.outbox.remove(queued.id);
+            count.flushed += 1;
+            if (!healthy) context.outbox.writeDestination(destination, { failures: 0 });
+            healthy = true;
+            break;
+          case 'dropped':
+            context.outbox.remove(queued.id);
+            count.dropped += 1;
+            break;
+          case 'defer':
+            context.outbox.writeDestination(destination, { authFingerprint: fingerprint, failures: 0 });
+            return count;
+          case 'backoff': {
+            const failures = record.failures + 1;
+            context.outbox.writeDestination(destination, { failures, retryAt: context.now() + Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** Math.min(failures - 1, 16)) });
+            return count;
+          }
+          case 'halt':
+            return count;
+        }
+      }
+    } finally {
+      release();
+    }
+  }
+  return count;
+};
+
+const flushHookOutbox = async (context: FlushContext): Promise<FlushCount> => {
+  const byDestination = groupBy(context.outbox.list(), ({ entry }) => hookDestination(entry.origin, entry.workspace));
+  const counts = await Promise.all([...byDestination].map(([destination, items]) => flushDestination(destination, items, context)));
+  return counts.reduce((total, next) => ({ flushed: total.flushed + next.flushed, dropped: total.dropped + next.dropped }), { flushed: 0, dropped: 0 });
 };
 
 const STDIN_MAX_BYTES = 1024 * 1024;
@@ -208,55 +281,76 @@ export const readProcessStdin = (timeoutMs: number, stdin: Readable & { isTTY?: 
   });
 };
 
-const ignored = (): HookRunResult => ({ action: 'ignored', queued: false, flushed: 0, dropped: 0, pending: 0, output: null });
+const result = (action: HookRunResult['action'], reason: HookSkipReason | null = null, output: HookOutput | null = null): HookRunResult =>
+  ({ action, reason, queued: false, flushed: 0, dropped: 0, pending: 0, output });
+
+interface HookTarget { origin: string; workspace: string | null; profile: CliProfile }
+const resolveTarget = (request: HookRequest, env: Env, config: CliConfig, repo: { origin: string | null; workspaceId: string } | null):
+  HookTarget | 'origin' | 'workspace' => {
+  const originText = firstGiven(request.origin, env['TASKOID_ORIGIN'], env['TASKOID_API_URL'], repo?.origin, config.currentOrigin);
+  const origin = originText === undefined ? null : parsedOrigin(originText);
+  if (origin === null) return 'origin';
+  const profile = config.profiles[origin] ?? { token: null, tenant: null };
+  const workspaceText = firstGiven(request.workspace, env['TASKOID_WORKSPACE'], env['TASKOID_TENANT'], repo?.workspaceId, profile.tenant);
+  if (workspaceText === undefined) return { origin, workspace: null, profile };
+  const workspace = canonicalSlugSchema.safeParse(workspaceText);
+  return workspace.success ? { origin, workspace: workspace.data, profile } : 'workspace';
+};
 
 export const runHook = async (request: HookRequest, deps: HookDeps): Promise<HookRunResult> => {
-  const start = deps.now();
-  const deadline = start + request.budgetMs;
+  const monotonic = deps.monotonic ?? (() => performance.now());
+  const deadline = monotonic() + request.budgetMs;
   const harness = parseHookHarness(request.harness);
   const event = parseHookEvent(request.event);
-  if (harness === null || event === null) return ignored();
-  const stdinBudget = Math.max(0, Math.min(HOOK_STDIN_TIMEOUT_MS, Math.floor(request.budgetMs / 3)));
-  const payload = parsePayload(await deps.readStdin(stdinBudget));
+  if (harness === null || event === null) return result('ignored');
+  const payload = parsePayload(await deps.readStdin(Math.max(0, Math.min(HOOK_STDIN_TIMEOUT_MS, Math.floor(request.budgetMs / 3)))));
   const session = normalizeHook(harness, event, payload, deps.env);
-  if (!session.ok) return ignored();
-  const { route, resolution } = resolveRoute(
-    session.value.cwd ?? session.value.repoRoot ?? deps.cwd,
-    Math.max(50, Math.min(HOOK_GIT_TIMEOUT_MS, Math.floor((deadline - deps.now()) / 2))),
+  if (!session.ok) return result('ignored');
+  const { route: located, resolution } = await resolveRoute(
+    session.value.cwd ?? session.value.repoRoot ?? deps.cwd, Math.min(deadline, monotonic() + HOOK_GIT_TIMEOUT_MS), monotonic,
   );
-  if (route.kind === 'declined') return { ...ignored(), action: 'declined' };
+  if (located.kind === 'declined') return result('declined');
+  if (located.kind === 'unrouted' && located.reason === 'git') {
+    const lines = event === 'SessionStart' ? renderHookContext({ kind: 'session-start', route: located }, { workLogId: null, pending: 0 }) : [];
+    return result('skipped', 'git', hookOutput(event, lines));
+  }
   let config: CliConfig;
   try {
     config = deps.loadConfig();
   } catch {
-    config = emptyConfig();
+    return result('skipped', 'origin');
   }
-  const repoTarget = resolution !== null && (resolution.status === 'project' || resolution.status === 'shared') ? resolution : null;
-  const requestedOrigin = parsedOrigin(request.origin) ?? parsedOrigin(repoTarget?.origin)
-    ?? parsedOrigin(deps.env['TASKOID_ORIGIN']) ?? parsedOrigin(deps.env['TASKOID_API_URL']);
-  const resolved = resolveCliConfig({ config, cwd: deps.cwd, env: {}, ...(requestedOrigin === undefined ? {} : { apiUrl: requestedOrigin }) });
-  const workspace = parsedWorkspace(request.workspace) ?? parsedWorkspace(repoTarget?.workspaceId)
-    ?? parsedWorkspace(deps.env['TASKOID_WORKSPACE']) ?? parsedWorkspace(deps.env['TASKOID_TENANT']) ?? parsedWorkspace(resolved.profile.tenant);
+  const repo = resolution !== null && (resolution.status === 'project' || resolution.status === 'shared') ? resolution : null;
+  const target = resolveTarget(request, deps.env, config, repo);
+  if (typeof target === 'string') return result('skipped', target);
+  const repoOrigin = repo === null ? null : parsedOrigin(firstGiven(repo.origin, config.currentOrigin) ?? '');
+  const route: HookRoute = repo !== null && (repoOrigin !== target.origin || repo.workspaceId !== target.workspace)
+    ? { kind: 'unrouted', reason: 'retargeted', repoRoot: located.repoRoot, worktreePath: located.worktreePath }
+    : located;
   const host = hostHeaders(deps.hostname)['Taskoid-Host'] ?? 'unknown';
   const outbox = openHookOutbox(request.outboxDir);
-  const state = outbox.readState(harness, session.value.nativeSessionId);
-  const plan = planHook({
-    session: session.value, route, state, nowMs: deps.now(), host, installation: host,
-    origin: resolved.origin, workspace: workspace ?? null, payloadDigest: hookPayloadDigest(payload),
+  const scope: HookStateScope = { origin: target.origin, workspace: target.workspace, harness, nativeSessionId: session.value.nativeSessionId };
+  const planned = await outbox.withStateLock(scope, Math.min(deadline, monotonic() + HOOK_STATE_LOCK_MS), monotonic, () => {
+    const plan = planHook({
+      session: session.value, route, state: outbox.readState(scope), nowMs: deps.now(), host, installationId: outbox.installationId,
+      origin: target.origin, workspace: target.workspace, payloadDigest: hookPayloadDigest(payload),
+    });
+    const enqueued = plan.entry === null ? null : outbox.enqueue(plan.entry);
+    if (enqueued !== 'full') outbox.writeState(scope, plan.state);
+    return { plan, enqueued };
   });
-  const queued = plan.entry === null ? false : outbox.enqueue(plan.entry) === 'queued';
-  outbox.writeState(harness, session.value.nativeSessionId, plan.state);
+  if (planned === null) return result('skipped', 'busy');
+  const { plan, enqueued } = planned.value;
   const clients = new Map<string, ApiClient>();
-  const clientFor = ({ entry }: QueuedEntry): ApiClient => {
-    const cacheKey = `${entry.origin ?? ''}|${entry.workspace ?? ''}|${entry.harness}|${entry.nativeSessionId}`;
+  const clientFor = (entry: HookOutboxEntry): ApiClient => {
+    const cacheKey = `${hookDestination(entry.origin, entry.workspace)}|${entry.harness}|${entry.nativeSessionId}`;
     const known = clients.get(cacheKey);
     if (known !== undefined) return known;
-    const origin = entry.origin ?? resolved.origin;
-    const profile = config.profiles[origin] ?? { token: null, tenant: null };
+    const profile = config.profiles[entry.origin] ?? { token: null, tenant: null };
     const native = profile.authMode === 'tailscale-single-owner';
     const tenant = entry.workspace ?? profile.tenant;
     const api = createApiClient({
-      baseUrl: origin,
+      baseUrl: entry.origin,
       ...(deps.fetchImpl === undefined ? {} : { fetchImpl: deps.fetchImpl }),
       ...(native ? { writeAttribution: {
         actor: entry.harness, host: attributionText(host, ATTRIBUTION_HOST), session: attributionText(entry.nativeSessionId, ATTRIBUTION_SESSION),
@@ -270,9 +364,17 @@ export const runHook = async (request: HookRequest, deps: HookDeps): Promise<Hoo
     clients.set(cacheKey, api);
     return api;
   };
-  const { flushed, dropped } = await flushHookOutbox({ outbox, clientFor, deadline, now: deps.now });
-  const pending = outbox.list().length;
-  const after = outbox.readState(harness, session.value.nativeSessionId);
-  const lines = plan.context === null ? [] : renderHookContext(plan.context, { workLogId: after.workLogId ?? null, pending });
-  return { action: 'recorded', queued, flushed, dropped, pending, output: hookOutput(event, lines) };
+  const fingerprintFor = (origin: string): string => {
+    const profile = config.profiles[origin];
+    return hookDigest([origin, profile?.authMode ?? '', profile?.token ?? ''].join('|'));
+  };
+  const { flushed, dropped } = await flushHookOutbox({ outbox, clientFor, fingerprintFor, deadline, monotonic, now: deps.now });
+  const destination = hookDestination(target.origin, target.workspace);
+  const pending = outbox.list().filter(({ entry }) => hookDestination(entry.origin, entry.workspace) === destination).length;
+  const workLogId = outbox.readState(scope).logs[hookLogKey(plan.state.threadId, session.value.agentId ?? null)]?.workLogId ?? null;
+  const lines = plan.context === null ? [] : renderHookContext(plan.context, { workLogId, pending });
+  return {
+    action: enqueued === 'full' ? 'skipped' : 'recorded', reason: enqueued === 'full' ? 'outbox-full' : null,
+    queued: enqueued === 'queued', flushed, dropped, pending, output: hookOutput(event, lines),
+  };
 };

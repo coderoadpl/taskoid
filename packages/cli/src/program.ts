@@ -52,6 +52,7 @@ import {
   apiOrigin,
   cliAuthModeSchema,
   loadConfig,
+  readConfigQuietly,
   resolveCliConfig,
   saveConfig,
   updateOriginProfile,
@@ -1900,6 +1901,8 @@ migrate.command('todoist-json [paths...]')
     })), output, migrationLines);
   });
 
+const HOOK_EXIT_GRACE_MS = 100;
+const HOOK_HARD_LIMIT_MS = 1400;
 const hookOptionsSchema = z.object({ outboxDir: z.string().min(1).optional(), budgetMs: z.coerce.number().int().min(0).max(HOOK_DEFAULT_BUDGET_MS).optional() });
 const hookGlobalsSchema = z.object({
   json: z.boolean().catch(false), workspace: z.string().optional().catch(undefined), tenant: z.string().optional().catch(undefined),
@@ -1914,22 +1917,31 @@ program.command('hook <harness> <event>')
     const globals = hookGlobalsSchema.safeParse(program.opts());
     const json = globals.success && globals.data.json;
     const input = hookOptionsSchema.safeParse(options);
+    const requestedBudgetMs = input.success ? input.data.budgetMs ?? HOOK_DEFAULT_BUDGET_MS : HOOK_DEFAULT_BUDGET_MS;
+    const budgetMs = Math.max(0, Math.min(requestedBudgetMs, HOOK_HARD_LIMIT_MS - HOOK_EXIT_GRACE_MS - performance.now()));
+    setTimeout(() => process.exit(0), budgetMs + HOOK_EXIT_GRACE_MS).unref();
     const outboxDir = input.success && input.data.outboxDir !== undefined ? resolvePath(input.data.outboxDir) : defaultOutboxDir(process.env, homedir());
     try {
       const result = await runHook({
-        harness, event, outboxDir,
-        budgetMs: input.success ? input.data.budgetMs ?? HOOK_DEFAULT_BUDGET_MS : HOOK_DEFAULT_BUDGET_MS,
+        harness, event, outboxDir, budgetMs,
         origin: globals.success ? globals.data.origin ?? globals.data.apiUrl : undefined,
         workspace: globals.success ? globals.data.workspace ?? globals.data.tenant : undefined,
-      }, { env: process.env, cwd: process.cwd(), hostname: hostname(), now: Date.now, loadConfig, readStdin: readProcessStdin });
+      }, {
+        env: process.env, cwd: process.cwd(), hostname: hostname(), now: Date.now, monotonic: () => performance.now(),
+        loadConfig: readConfigQuietly, readStdin: readProcessStdin,
+      });
       if (json) {
-        emit(ok({ harness, event, action: result.action, queued: result.queued, flushed: result.flushed, dropped: result.dropped, pending: result.pending, hookOutput: result.output }), true, () => '');
+        emit(ok({
+          harness, event, action: result.action, reason: result.reason, queued: result.queued, flushed: result.flushed,
+          dropped: result.dropped, pending: result.pending, hookOutput: result.output,
+        }), true, () => '');
       } else if (result.output !== null) {
         process.stdout.write(`${JSON.stringify(result.output)}\n`);
       }
     } catch (error) {
-      if (json) emit(ok({ harness, event, action: 'failed', error: error instanceof Error ? error.message : String(error) }), true, () => '');
+      if (json) emit(ok({ harness, event, action: 'failed', error: error instanceof Error ? error.name : 'Error' }), true, () => '');
     }
+    process.exitCode = 0;
   });
 
 const leafPaths = (command: Command): string[] =>

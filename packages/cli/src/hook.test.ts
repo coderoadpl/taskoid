@@ -1,23 +1,23 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
 import { toProblem, workLogEventToWire, workLogToWire } from '@taskoid/contract';
-import { encodePublicId, type WorkLog } from '@taskoid/domain';
+import { decodePublicId, emptyHookSessionState, encodePublicId, type WorkLog } from '@taskoid/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import type { CliConfig } from './config.js';
 import { runHook, readProcessStdin, type HookDeps } from './hook.js';
-import { defaultOutboxDir, openHookOutbox } from './hook-outbox.js';
+import { defaultOutboxDir, hookDestination, hookDigest, openHookOutbox, type HookStateScope } from './hook-outbox.js';
 
 const ORIGIN = 'http://taskoid.test';
 const PROJECT = encodePublicId('prj', '0193a5c2-7b1e-7000-8000-000000000001') ?? '';
 
-interface Recorded { method: string; path: string; headers: Record<string, string>; body: Record<string, unknown> }
+interface Recorded { method: string; origin: string; path: string; headers: Record<string, string>; body: Record<string, unknown> }
 
 const bodySchema = z.record(z.string(), z.unknown());
 
@@ -41,13 +41,13 @@ const fakeServer = () => {
     const headers = Object.fromEntries(new Headers(init?.headers).entries());
     const text = typeof init?.body === 'string' ? init.body : '{}';
     const body = bodySchema.parse(JSON.parse(text));
-    requests.push({ method: init?.method ?? 'GET', path: url.pathname, headers, body });
+    requests.push({ method: init?.method ?? 'GET', origin: url.origin, path: url.pathname, headers, body });
     const upsert = /^\/api\/v1\/worklogs\/by-session\/([^/]+)\/([^/]+)$/u.exec(url.pathname);
     if (upsert !== null) {
       const agentKind = z.enum(['claude-code', 'codex', 'antigravity']).parse(upsert[1]);
       const nativeSessionId = decodeURIComponent(upsert[2] ?? '');
       const agentId = typeof body['agentId'] === 'string' ? body['agentId'] : null;
-      const key = `${agentKind}|${nativeSessionId}|${agentId ?? ''}`;
+      const key = `${headers['x-tenant'] ?? ''}|${agentKind}|${nativeSessionId}|${agentId ?? ''}`;
       const id = logs.get(key) ?? randomUUID();
       logs.set(key, id);
       const parent = typeof body['parentWorkLogId'] === 'string' ? body['parentWorkLogId'] : null;
@@ -78,6 +78,10 @@ const hangingFetch: typeof fetch = (_input, init) => new Promise((_resolve, reje
 });
 
 const config: CliConfig = { version: 2, currentOrigin: ORIGIN, profiles: { [ORIGIN]: { token: 'tok', tenant: 'acme' } } };
+const problem = (code: 'unauthorized' | 'forbidden' | 'not_found' | 'rate_limited' | 'conflict', status?: number) => {
+  const body = toProblem({ code, message: 'no' }, { instance: '/x', requestId: 'r' });
+  return json(status ?? body.status, body, 'application/problem+json');
+};
 
 let root: string;
 
@@ -111,22 +115,31 @@ interface Harness { outboxDir: string; cwd: string; clock: { now: number } }
 
 const setup = (cwd?: string): Harness => ({ outboxDir: join(fresh('outbox'), 'outbox'), cwd: cwd ?? fresh('plain'), clock: { now: Date.parse('2026-12-07T10:00:00.000Z') } });
 
-const deps = (harness: Harness, payload: Record<string, unknown>, fetchImpl: typeof fetch, realClock = false): HookDeps => ({
-  env: {}, cwd: harness.cwd, hostname: 'test-host',
-  now: realClock ? Date.now : () => harness.clock.now,
-  loadConfig: () => config,
+interface Extra { env?: Record<string, string>; config?: CliConfig; origin?: string; workspace?: string }
+
+const deps = (harness: Harness, payload: Record<string, unknown>, fetchImpl: typeof fetch, extra: Extra = {}): HookDeps => ({
+  env: extra.env ?? {}, cwd: harness.cwd, hostname: 'test-host',
+  now: () => harness.clock.now,
+  loadConfig: () => extra.config ?? config,
   readStdin: () => Promise.resolve(JSON.stringify(payload)),
   fetchImpl,
 });
 
-const hook = (harness: Harness, name: string, event: string, payload: Record<string, unknown>, fetchImpl: typeof fetch, realClock = false) =>
-  runHook({ harness: name, event, outboxDir: harness.outboxDir, budgetMs: 1200 }, deps(harness, { cwd: harness.cwd, ...payload }, fetchImpl, realClock));
+const hook = (harness: Harness, name: string, event: string, payload: Record<string, unknown>, fetchImpl: typeof fetch, extra: Extra = {}) =>
+  runHook(
+    { harness: name, event, outboxDir: harness.outboxDir, budgetMs: 1200, origin: extra.origin, workspace: extra.workspace },
+    deps(harness, { cwd: harness.cwd, ...payload }, fetchImpl, extra),
+  );
+
+const entryTexts = (harness: Harness): string[] =>
+  readdirSync(join(harness.outboxDir, 'entries')).map((name) => readFileSync(join(harness.outboxDir, 'entries', name), 'utf8'));
+const scope = (nativeSessionId: string, workspace: string | null = 'acme', harness = 'claude-code'): HookStateScope => ({ origin: ORIGIN, workspace, harness, nativeSessionId });
 
 describe('runHook offline', () => {
   it('exits within the budget when the server hangs, keeps the entry private, and the next hook flushes it', async () => {
     const harness = setup();
     const started = Date.now();
-    const offline = await hook(harness, 'claude-code', 'SessionStart', { session_id: 'off-1', source: 'startup' }, hangingFetch, true);
+    const offline = await hook(harness, 'claude-code', 'SessionStart', { session_id: 'off-1', source: 'startup' }, hangingFetch);
     expect(Date.now() - started).toBeLessThan(1500);
     expect(offline).toMatchObject({ action: 'recorded', queued: true, flushed: 0, pending: 1 });
     expect(offline.output?.hookSpecificOutput.additionalContext).toContain('Taskoid unreachable: 1 update(s) queued offline');
@@ -141,23 +154,119 @@ describe('runHook offline', () => {
     expect(down).toMatchObject({ queued: true, flushed: 0, pending: 2 });
 
     const server = fakeServer();
-    harness.clock.now += 1_000;
+    harness.clock.now += 3_000;
     const online = await hook(harness, 'claude-code', 'SessionStart', { session_id: 'off-1', source: 'resume' }, server.fetchImpl);
     expect(online).toMatchObject({ flushed: 3, dropped: 0, pending: 0 });
     expect(online.output?.hookSpecificOutput.additionalContext).toMatch(/^Taskoid WorkLog: wl_/u);
     expect(server.requests.filter((request) => request.path.endsWith('/events')).map((request) => request.body['eventName']))
       .toEqual(['session.started', 'tool.receipt', 'session.started']);
     const upserts = server.requests.filter((request) => request.method === 'PUT');
-    expect(upserts[0]?.body).toMatchObject({ host: 'test-host', startedAt: expect.any(String) });
+    expect(upserts[0]?.body).toMatchObject({ host: 'test-host', startedAt: expect.any(String), installationId: openHookOutbox(harness.outboxDir).installationId });
     expect(upserts[0]?.headers).toMatchObject({ authorization: 'Bearer tok', 'taskoid-source': 'hook', 'x-tenant': 'acme' });
     expect(readdirSync(entries)).toEqual([]);
   });
 
   it('drops an entry the server rejects for good', async () => {
     const harness = setup();
-    const conflict: typeof fetch = () => Promise.resolve(json(409, toProblem({ code: 'conflict', message: 'stale' }, { instance: '/x', requestId: 'r' }), 'application/problem+json'));
-    const result = await hook(harness, 'codex', 'Interrupt', { session_id: 'cx-1' }, conflict);
-    expect(result).toMatchObject({ queued: true, flushed: 0, dropped: 1, pending: 0 });
+    for (const code of ['conflict', 'forbidden', 'not_found'] as const) {
+      const result = await hook(harness, 'codex', 'Interrupt', { session_id: `cx-${code}` }, () => Promise.resolve(problem(code)));
+      expect(result).toMatchObject({ queued: true, flushed: 0, dropped: 1, pending: 0 });
+    }
+  });
+
+  it('sends within a short budget measured by a fractional clock', async () => {
+    const harness = setup();
+    const server = fakeServer();
+    const result = await runHook(
+      { harness: 'codex', event: 'Interrupt', outboxDir: harness.outboxDir, budgetMs: 500.5 },
+      { ...deps(harness, { cwd: harness.cwd, session_id: 'fr-1' }, server.fetchImpl), monotonic: () => performance.now() + 0.25 },
+    );
+    expect(result).toMatchObject({ flushed: 1, pending: 0 });
+  });
+
+  it('defers a destination on 401 until the credential changes', async () => {
+    const harness = setup();
+    const first = await hook(harness, 'codex', 'Interrupt', { session_id: 'au-1' }, () => Promise.resolve(problem('unauthorized')));
+    expect(first).toMatchObject({ queued: true, flushed: 0, dropped: 0, pending: 1 });
+    const server = fakeServer();
+    harness.clock.now += 600_000;
+    const same = await hook(harness, 'codex', 'Interrupt', { session_id: 'au-2' }, server.fetchImpl);
+    expect(same).toMatchObject({ queued: true, flushed: 0, pending: 2 });
+    expect(server.requests).toHaveLength(0);
+    const rotated: CliConfig = { ...config, profiles: { [ORIGIN]: { token: 'tok-2', tenant: 'acme' } } };
+    const after = await hook(harness, 'codex', 'Interrupt', { session_id: 'au-3' }, server.fetchImpl, { config: rotated });
+    expect(after).toMatchObject({ flushed: 3, pending: 0 });
+    expect(server.requests.every((request) => request.headers['authorization'] === 'Bearer tok-2')).toBe(true);
+  });
+
+  it.each([
+    ['a non-JSON 502', () => new Response('<html>bad gateway</html>', { status: 502, headers: { 'content-type': 'text/html' } })],
+    ['a 429 problem', () => problem('rate_limited')],
+    ['a plain-text 503', () => new Response('maintenance', { status: 503 })],
+  ])('backs the destination off after %s and retries it later', async (_label, answer) => {
+    const harness = setup();
+    const failing: typeof fetch = () => Promise.resolve(answer());
+    const first = await hook(harness, 'codex', 'Interrupt', { session_id: 'bo-1' }, failing);
+    expect(first).toMatchObject({ queued: true, flushed: 0, dropped: 0, pending: 1 });
+    expect(openHookOutbox(harness.outboxDir).readDestination(hookDestination(ORIGIN, 'acme'))).toEqual({ failures: 1, retryAt: harness.clock.now + 2_000 });
+    const server = fakeServer();
+    harness.clock.now += 1_000;
+    expect(await hook(harness, 'codex', 'Interrupt', { session_id: 'bo-2' }, server.fetchImpl)).toMatchObject({ flushed: 0, pending: 2 });
+    expect(server.requests).toHaveLength(0);
+    harness.clock.now += 1_500;
+    expect(await hook(harness, 'codex', 'Interrupt', { session_id: 'bo-3' }, server.fetchImpl)).toMatchObject({ flushed: 3, pending: 0 });
+    expect(openHookOutbox(harness.outboxDir).readDestination(hookDestination(ORIGIN, 'acme'))).toEqual({ failures: 0 });
+  });
+
+  it('flushes one WorkLog in order without waiting for another that is busy', async () => {
+    const harness = setup();
+    await hook(harness, 'claude-code', 'PostToolUse', { session_id: 'fa-1', tool_name: 'mcp__taskoid__task_get', tool_use_id: 'tu-1' }, downFetch);
+    await hook(harness, 'claude-code', 'PostToolUse', { session_id: 'fa-1', tool_name: 'mcp__taskoid__task_get', tool_use_id: 'tu-2' }, downFetch);
+    harness.clock.now += 3_000;
+    const release = openHookOutbox(harness.outboxDir).tryLock(`flush|${[ORIGIN, 'acme', 'claude-code', 'fa-1', '', ''].map(encodeURIComponent).join('|')}`);
+    expect(release).not.toBeNull();
+    const server = fakeServer();
+    const other = await hook(harness, 'claude-code', 'Interrupt', { session_id: 'fa-2' }, server.fetchImpl);
+    expect(other).toMatchObject({ flushed: 1, pending: 2 });
+    expect(server.requests.every((request) => request.path.includes('fa-2') || !request.path.includes('fa-1'))).toBe(true);
+    release?.();
+    const owner = await hook(harness, 'claude-code', 'PostToolUse', { session_id: 'fa-1', tool_name: 'mcp__taskoid__task_get', tool_use_id: 'tu-3' }, server.fetchImpl);
+    expect(owner).toMatchObject({ flushed: 3, pending: 0 });
+    const events = server.requests.filter((request) => request.path.endsWith('/events')).map((request) => String(request.body['sourceEventId']));
+    expect(events[0]).toMatch(/^hook:session\.interrupted:/u);
+    expect(events.slice(1)).toEqual(['hook:tool.receipt:tu-1', 'hook:tool.receipt:tu-2', 'hook:tool.receipt:tu-3']);
+  });
+
+  it('refuses a new entry at the cap unless it can evict an auth-deferred one', async () => {
+    const harness = setup();
+    await hook(harness, 'codex', 'Interrupt', { session_id: 'cap-0' }, downFetch);
+    const outbox = openHookOutbox(harness.outboxDir);
+    const [seed] = outbox.list();
+    expect(seed).toBeDefined();
+    if (seed === undefined) return;
+    for (let index = 1; index < 1000; index += 1) {
+      writeFileSync(join(harness.outboxDir, 'entries', `${String(index)}.json`), JSON.stringify({ ...seed.entry, key: `${seed.entry.key}#${String(index)}`, sequence: seed.entry.sequence + index }));
+    }
+    expect(outbox.enqueue({ ...seed.entry, key: 'fresh' })).toBe('full');
+    const full = await hook(harness, 'codex', 'Interrupt', { session_id: 'cap-1' }, downFetch);
+    expect(full).toMatchObject({ action: 'skipped', reason: 'outbox-full', queued: false });
+    expect(outbox.readState(scope('cap-1', 'acme', 'codex'))).toEqual(emptyHookSessionState());
+    outbox.writeDestination(hookDestination(ORIGIN, 'acme'), { authFingerprint: 'old-credential', failures: 0 });
+    expect(outbox.enqueue({ ...seed.entry, key: 'fresh' })).toBe('queued');
+    expect(readdirSync(join(harness.outboxDir, 'entries'))).toHaveLength(1000);
+    expect(outbox.list().some(({ entry }) => entry.key === 'fresh')).toBe(true);
+  });
+
+  it('never queues a prompt, an error message or a secret', async () => {
+    const harness = setup();
+    await hook(harness, 'claude-code', 'UserPromptSubmit', { session_id: 'sec-1', prompt: 'use sk-live-SECRET1 for WEB-1' }, downFetch);
+    await hook(harness, 'claude-code', 'StopFailure', { session_id: 'sec-1', error: { type: 'rate_limit_error', message: 'key sk-live-SECRET2 rejected' }, status: 429 }, downFetch);
+    await hook(harness, 'claude-code', 'PostToolUseFailure', { session_id: 'sec-1', tool_name: 'mcp__taskoid__task_get', tool_use_id: 'tu-s', error: 'password=SECRET3 for ann@example.com' }, downFetch);
+    await hook(harness, 'codex', 'PostModelRequest', { session_id: 'sec-2', status: 'failed', error: 'Bearer SECRET4' }, downFetch);
+    const texts = entryTexts(harness);
+    expect(texts).toHaveLength(3);
+    for (const text of texts) expect(text).not.toMatch(/SECRET|ann@example\.com|WEB-1/u);
+    expect(texts.join('\n')).toContain('"category":"rate_limit"');
   });
 });
 
@@ -179,6 +288,7 @@ describe('runHook events', () => {
     await hook(offline, 'codex', 'Interrupt', { session_id: 'rp-1', turn_id: 't-1' }, downFetch);
     const replay = await hook(offline, 'codex', 'Interrupt', { session_id: 'rp-1', turn_id: 't-1' }, downFetch);
     expect(replay).toMatchObject({ queued: false, pending: 1 });
+    offline.clock.now += 3_000;
     const sent = fakeServer();
     await hook(offline, 'codex', 'SessionStart', { session_id: 'rp-1' }, sent.fetchImpl);
     const afterSend = await hook(offline, 'codex', 'Interrupt', { session_id: 'rp-1', turn_id: 't-1' }, sent.fetchImpl);
@@ -211,7 +321,7 @@ describe('runHook events', () => {
     const [parent, child] = server.requests.filter((request) => request.method === 'PUT');
     expect(parent?.body).not.toHaveProperty('agentId');
     expect(child?.body).toMatchObject({ agentId: 'agent-7', agentType: 'Explore', state: 'active' });
-    expect(child?.body['parentWorkLogId']).toBe(encodePublicId('wl', server.logs.get('claude-code|sa-1|') ?? ''));
+    expect(child?.body['parentWorkLogId']).toBe(encodePublicId('wl', server.logs.get('acme|claude-code|sa-1|') ?? ''));
     await hook(harness, 'claude-code', 'SubagentStop', { session_id: 'sa-1', agent_id: 'agent-7' }, server.fetchImpl);
     const stop = server.requests.filter((request) => request.method === 'PUT').at(-1);
     expect(stop?.body).toMatchObject({ agentId: 'agent-7', state: 'ended', parentWorkLogId: child?.body['parentWorkLogId'] });
@@ -237,6 +347,115 @@ describe('runHook events', () => {
     expect((await hook(harness, 'cursor', 'Stop', { session_id: 's' }, server.fetchImpl)).action).toBe('ignored');
     expect((await hook(harness, 'codex', 'PreToolUse', { session_id: 's' }, server.fetchImpl)).action).toBe('ignored');
     expect((await hook(harness, 'codex', 'Stop', {}, server.fetchImpl)).action).toBe('ignored');
+    expect(server.requests).toHaveLength(0);
+  });
+});
+
+describe('runHook state and keying', () => {
+  it('skips the hook when another process holds the session state too long', async () => {
+    const harness = setup();
+    const outbox = openHookOutbox(harness.outboxDir);
+    const sessionFile = `${hookDigest([ORIGIN, 'acme', outbox.installationId, 'claude-code', 'bz-1'].join('|'))}.json`;
+    const release = outbox.tryLock(`state|${sessionFile}`);
+    const started = performance.now();
+    const busy = await hook(harness, 'claude-code', 'Interrupt', { session_id: 'bz-1' }, downFetch);
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(busy).toMatchObject({ action: 'skipped', reason: 'busy', queued: false });
+    expect(outbox.list()).toEqual([]);
+    release?.();
+    expect(await hook(harness, 'claude-code', 'Interrupt', { session_id: 'bz-1' }, downFetch)).toMatchObject({ action: 'recorded', queued: true });
+  });
+
+  it('gives concurrent hooks of one session distinct rising sequences', async () => {
+    const harness = setup();
+    const runs = await Promise.all(Array.from({ length: 6 }, (_, index) =>
+      hook(harness, 'claude-code', 'PostToolUse', { session_id: 'cc-1', tool_name: 'mcp__taskoid__task_get', tool_use_id: `tu-${String(index)}` }, downFetch)));
+    expect(runs.every((run) => run.queued)).toBe(true);
+    const outbox = openHookOutbox(harness.outboxDir);
+    const sequences = outbox.list().map(({ entry }) => entry.sequence);
+    expect(new Set(sequences).size).toBe(6);
+    expect(outbox.readState(scope('cc-1')).lastSequence).toBe(Math.max(...sequences));
+  });
+
+  it('keeps the same session id apart in two workspaces', async () => {
+    const harness = setup();
+    const server = fakeServer();
+    const acme = await hook(harness, 'claude-code', 'SessionStart', { session_id: 'ws-1' }, server.fetchImpl);
+    const beta = await hook(harness, 'claude-code', 'SessionStart', { session_id: 'ws-1' }, server.fetchImpl, { env: { TASKOID_WORKSPACE: 'beta' } });
+    expect(acme).toMatchObject({ queued: true, flushed: 1 });
+    expect(beta).toMatchObject({ queued: true, flushed: 1 });
+    const upserts = server.requests.filter((request) => request.method === 'PUT');
+    expect(upserts.map((request) => request.headers['x-tenant'])).toEqual(['acme', 'beta']);
+    const acmeId = /wl_\S+/u.exec(acme.output?.hookSpecificOutput.additionalContext ?? '')?.[0];
+    const betaId = /wl_\S+/u.exec(beta.output?.hookSpecificOutput.additionalContext ?? '')?.[0];
+    expect(acmeId).toBeDefined();
+    expect(betaId).toBeDefined();
+    expect(betaId).not.toBe(acmeId);
+    const outbox = openHookOutbox(harness.outboxDir);
+    expect(outbox.readState(scope('ws-1', 'beta')).logs).not.toEqual(outbox.readState(scope('ws-1', 'acme')).logs);
+  });
+
+  it('sends nothing when git cannot read the repository', async () => {
+    const cwd = fresh('broken-git');
+    writeFileSync(join(cwd, '.git'), 'gitdir: /nonexistent/taskoid-hook-test\n');
+    const harness = setup(cwd);
+    const server = fakeServer();
+    const start = await hook(harness, 'claude-code', 'SessionStart', { session_id: 'g-1' }, server.fetchImpl);
+    expect(start).toMatchObject({ action: 'skipped', reason: 'git', queued: false });
+    expect(start.output?.hookSpecificOutput.additionalContext).toBe(`Taskoid: nothing recorded, git could not resolve the repository for ${cwd}.`);
+    const stop = await hook(harness, 'claude-code', 'Stop', { session_id: 'g-1' }, server.fetchImpl);
+    expect(stop).toMatchObject({ action: 'skipped', reason: 'git', output: null });
+    expect(server.requests).toHaveLength(0);
+    expect(() => readdirSync(harness.outboxDir)).toThrow();
+  });
+});
+
+describe('runHook target precedence', () => {
+  const projectRepo = () => initRepo(fresh('precedence'), { version: 1, workspaceId: 'acme', mode: 'project', projectId: PROJECT });
+
+  it('routes to the repository project when nothing overrides it', async () => {
+    const harness = setup(projectRepo());
+    const server = fakeServer();
+    await hook(harness, 'claude-code', 'SessionStart', { session_id: 'pr-0' }, server.fetchImpl, { env: { TASKOID_ORIGIN: ORIGIN } });
+    expect(server.requests[0]).toMatchObject({ origin: ORIGIN, headers: { 'x-tenant': 'acme' }, body: { projectId: PROJECT } });
+  });
+
+  it('lets the flag beat the environment and leaves an overridden route unrouted', async () => {
+    const harness = setup(projectRepo());
+    const server = fakeServer();
+    const result = await hook(harness, 'claude-code', 'SessionStart', { session_id: 'pr-1' }, server.fetchImpl, {
+      origin: 'http://flag.test', env: { TASKOID_ORIGIN: 'http://env.test', TASKOID_API_URL: 'http://api.test' },
+    });
+    expect(server.requests[0]?.origin).toBe('http://flag.test');
+    expect(server.requests[0]?.body).not.toHaveProperty('projectId');
+    expect(result.output?.hookSpecificOutput.additionalContext).toContain('Unrouted: the origin or workspace override differs from .taskoid.json');
+  });
+
+  it('lets the environment beat .taskoid.json and the profile', async () => {
+    const harness = setup(projectRepo());
+    const server = fakeServer();
+    await hook(harness, 'claude-code', 'SessionStart', { session_id: 'pr-2' }, server.fetchImpl, { env: { TASKOID_API_URL: 'http://api.test', TASKOID_TENANT: 'beta' } });
+    expect(server.requests[0]).toMatchObject({ origin: 'http://api.test', headers: { 'x-tenant': 'beta' } });
+    expect(server.requests[0]?.body).not.toHaveProperty('projectId');
+    const workspaceOnly = setup(projectRepo());
+    await hook(workspaceOnly, 'claude-code', 'SessionStart', { session_id: 'pr-3' }, server.fetchImpl, { workspace: 'gamma', env: { TASKOID_WORKSPACE: 'beta' } });
+    expect(server.requests.at(-1)).toMatchObject({ origin: ORIGIN, headers: { 'x-tenant': 'gamma', authorization: 'Bearer tok' } });
+    expect(server.requests.at(-1)?.body).not.toHaveProperty('projectId');
+  });
+
+  it('lets .taskoid.json beat the stored profile', async () => {
+    const harness = setup(initRepo(fresh('repo-origin'), { version: 1, origin: 'http://repo.test', workspaceId: 'delta', mode: 'project', projectId: PROJECT }));
+    const server = fakeServer();
+    await hook(harness, 'claude-code', 'SessionStart', { session_id: 'pr-4' }, server.fetchImpl);
+    expect(server.requests[0]).toMatchObject({ origin: 'http://repo.test', headers: { 'x-tenant': 'delta' }, body: { projectId: PROJECT } });
+  });
+
+  it('skips the hook when the winning origin or workspace is invalid', async () => {
+    const harness = setup();
+    const server = fakeServer();
+    expect(await hook(harness, 'claude-code', 'Stop', { session_id: 'pr-5' }, server.fetchImpl, { origin: 'not a url' })).toMatchObject({ action: 'skipped', reason: 'origin' });
+    expect(await hook(harness, 'claude-code', 'Stop', { session_id: 'pr-5' }, server.fetchImpl, { env: { TASKOID_WORKSPACE: 'Bad Slug!' } }))
+      .toMatchObject({ action: 'skipped', reason: 'workspace' });
     expect(server.requests).toHaveLength(0);
   });
 });
@@ -300,19 +519,50 @@ describe('outbox', () => {
     expect(defaultOutboxDir({}, '/home/u')).toBe('/home/u/.local/state/taskoid/outbox');
   });
 
-  it('discards an unreadable entry and survives a corrupt session state', () => {
+  it('discards a malformed entry and survives a corrupt session state', () => {
     const outboxDir = join(fresh('corrupt'), 'outbox');
     const outbox = openHookOutbox(outboxDir);
     writeFileSync(join(outboxDir, 'entries', 'broken.json'), '{');
-    writeFileSync(join(outboxDir, 'sessions', 'x.json'), '{');
     expect(outbox.list()).toEqual([]);
     expect(readdirSync(join(outboxDir, 'entries'))).toEqual([]);
-    expect(outbox.readState('codex', 'x').sentKeys).toEqual([]);
-    outbox.writeState('codex', 'x', { version: 1, lastSequence: 5, taskRefs: [], sentKeys: ['k'] });
-    expect(outbox.readState('codex', 'x')).toMatchObject({ lastSequence: 5, sentKeys: ['k'] });
-    const [stateFile = ''] = readdirSync(join(outboxDir, 'sessions')).filter((name) => name !== 'x.json');
+    const codex = scope('x', null, 'codex');
+    outbox.writeState(codex, { ...emptyHookSessionState(), lastSequence: 5, sentKeys: ['k'] });
+    expect(outbox.readState(codex)).toMatchObject({ lastSequence: 5, sentKeys: ['k'] });
+    const [stateFile = ''] = readdirSync(join(outboxDir, 'sessions'));
     expect(statSync(join(outboxDir, 'sessions', stateFile)).mode & 0o777).toBe(0o600);
     expect(JSON.parse(readFileSync(join(outboxDir, 'sessions', stateFile), 'utf8'))).toMatchObject({ lastSequence: 5 });
+    writeFileSync(join(outboxDir, 'sessions', stateFile), '{');
+    expect(outbox.readState(codex)).toEqual(emptyHookSessionState());
+    expect(outbox.readState(scope('x', 'acme', 'codex'))).toEqual(emptyHookSessionState());
+  });
+
+  it('keeps an entry it cannot read right now', async () => {
+    const harness = setup();
+    await hook(harness, 'codex', 'Interrupt', { session_id: 'tr-1' }, downFetch);
+    const outbox = openHookOutbox(harness.outboxDir);
+    const [name = ''] = readdirSync(join(harness.outboxDir, 'entries'));
+    const path = join(harness.outboxDir, 'entries', name);
+    chmodSync(path, 0o000);
+    try {
+      expect(outbox.list()).toEqual([]);
+      expect(readdirSync(join(harness.outboxDir, 'entries'))).toEqual([name]);
+    } finally {
+      chmodSync(path, 0o600);
+    }
+    expect(outbox.list()).toHaveLength(1);
+  });
+
+  it('keeps one stable installation id and replaces a corrupt one once', () => {
+    const outboxDir = join(fresh('installation'), 'outbox');
+    const first = openHookOutbox(outboxDir).installationId;
+    expect(decodePublicId('ins', first)).not.toBeNull();
+    expect(openHookOutbox(outboxDir).installationId).toBe(first);
+    expect(statSync(join(outboxDir, 'installation.json')).mode & 0o777).toBe(0o600);
+    writeFileSync(join(outboxDir, 'installation.json'), '{');
+    const replaced = openHookOutbox(outboxDir).installationId;
+    expect(replaced).not.toBe(first);
+    expect(decodePublicId('ins', replaced)).not.toBeNull();
+    expect(openHookOutbox(outboxDir).installationId).toBe(replaced);
   });
 });
 

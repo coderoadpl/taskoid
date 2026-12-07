@@ -1,13 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync, closeSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeSync,
+} from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import {
-  emptyHookSessionState, hookOutboxEntrySchema, hookSessionStateSchema,
-  type HookHarness, type HookOutboxEntry, type HookSessionState,
+  emptyHookSessionState, encodePublicId, decodePublicId, hookOutboxEntrySchema, hookSessionStateSchema,
+  type HookOutboxEntry, type HookSessionState,
 } from '@taskoid/domain';
+import { z } from 'zod';
 
 const HOOK_OUTBOX_MAX_ENTRIES = 1000;
+const LOCK_STALE_MS = 2000;
+const LOCK_RETRY_MS = 10;
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -20,15 +26,30 @@ export const defaultOutboxDir = (env: Env, home: string): string => {
 
 export interface QueuedEntry { id: string; entry: HookOutboxEntry }
 
+export interface HookStateScope { origin: string; workspace: string | null; harness: string; nativeSessionId: string }
+
+const destinationRecordSchema = z.object({
+  authFingerprint: z.string().optional(),
+  retryAt: z.number().int().optional(),
+  failures: z.number().int().nonnegative(),
+});
+type DestinationRecord = z.infer<typeof destinationRecordSchema>;
+
 export interface HookOutbox {
-  enqueue: (entry: HookOutboxEntry) => 'queued' | 'duplicate';
+  installationId: string;
+  enqueue: (entry: HookOutboxEntry) => 'queued' | 'duplicate' | 'full';
   list: () => QueuedEntry[];
   remove: (id: string) => void;
-  readState: (harness: HookHarness, nativeSessionId: string) => HookSessionState;
-  writeState: (harness: HookHarness, nativeSessionId: string, state: HookSessionState) => void;
+  readState: (scope: HookStateScope) => HookSessionState;
+  writeState: (scope: HookStateScope, state: HookSessionState) => void;
+  withStateLock: <T>(scope: HookStateScope, deadline: number, now: () => number, update: () => T) => Promise<{ value: T } | null>;
+  tryLock: (name: string) => (() => void) | null;
+  readDestination: (destination: string) => DestinationRecord;
+  writeDestination: (destination: string, record: DestinationRecord) => void;
 }
 
-const digest = (text: string): string => createHash('sha256').update(text).digest('hex');
+export const hookDigest = (text: string): string => createHash('sha256').update(text).digest('hex');
+export const hookDestination = (origin: string, workspace: string | null): string => `${origin}|${workspace ?? ''}`;
 
 const privateDir = (path: string): void => {
   mkdirSync(path, { recursive: true, mode: 0o700 });
@@ -37,23 +58,46 @@ const privateDir = (path: string): void => {
 
 const hasCode = (error: unknown, code: string): boolean => error instanceof Error && 'code' in error && error.code === code;
 
-const readJson = (path: string): unknown => {
+type ReadOutcome = { kind: 'value'; value: unknown } | { kind: 'malformed' } | { kind: 'unreadable' };
+const readJson = (path: string): ReadOutcome => {
+  let text: string;
   try {
-    return JSON.parse(readFileSync(path, 'utf8'));
+    text = readFileSync(path, 'utf8');
   } catch {
-    return undefined;
+    return { kind: 'unreadable' };
+  }
+  try {
+    return { kind: 'value', value: JSON.parse(text) };
+  } catch {
+    return { kind: 'malformed' };
+  }
+};
+
+const syncDirectoryWhereSupported = (directory: string): void => {
+  let descriptor: number | undefined;
+  try {
+    descriptor = openSync(directory, 'r');
+    fsyncSync(descriptor);
+  } catch {
+    return;
+  } finally {
+    if (descriptor !== undefined) closeSync(descriptor);
   }
 };
 
 const writePrivate = (directory: string, name: string, value: unknown, replace: boolean): boolean => {
   const temp = join(directory, `.${name}.${String(process.pid)}.${randomUUID()}.tmp`);
   try {
-    writeFileSync(temp, `${JSON.stringify(value)}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-    if (replace) {
-      renameSync(temp, join(directory, name));
-      return true;
+    const descriptor = openSync(temp, 'wx', 0o600);
+    try {
+      writeSync(descriptor, `${JSON.stringify(value)}\n`);
+      fsyncSync(descriptor);
+    } finally {
+      closeSync(descriptor);
     }
-    linkSync(temp, join(directory, name));
+    if (replace) renameSync(temp, join(directory, name));
+    else linkSync(temp, join(directory, name));
+    syncDirectoryWhereSupported(directory);
     return true;
   } catch (error) {
     if (hasCode(error, 'EEXIST')) return false;
@@ -63,40 +107,124 @@ const writePrivate = (directory: string, name: string, value: unknown, replace: 
   }
 };
 
+const installationSchema = z.object({ installationId: z.string() });
+const readInstallationId = (root: string): string => {
+  const path = join(root, 'installation.json');
+  const known = (): string | 'unreadable' | 'invalid' => {
+    const read = readJson(path);
+    if (read.kind !== 'value') return read.kind === 'unreadable' ? 'unreadable' : 'invalid';
+    const parsed = installationSchema.safeParse(read.value);
+    return parsed.success && decodePublicId('ins', parsed.data.installationId) !== null ? parsed.data.installationId : 'invalid';
+  };
+  const existing = known();
+  if (existing !== 'unreadable' && existing !== 'invalid') return existing;
+  const fresh = encodePublicId('ins', randomUUID());
+  if (fresh === null) throw new Error('could not encode an installation id');
+  if (writePrivate(root, 'installation.json', { installationId: fresh }, existing === 'invalid') && existing === 'unreadable') return fresh;
+  const settled = known();
+  return settled === 'unreadable' || settled === 'invalid' ? fresh : settled;
+};
+
 export const openHookOutbox = (root: string): HookOutbox => {
   const entries = join(root, 'entries');
   const sessions = join(root, 'sessions');
-  privateDir(root);
-  privateDir(entries);
-  privateDir(sessions);
-  const sessionFile = (harness: HookHarness, nativeSessionId: string) => `${digest(`${harness}|${nativeSessionId}`)}.json`;
+  const locks = join(root, 'locks');
+  const destinations = join(root, 'destinations');
+  for (const directory of [root, entries, sessions, locks, destinations]) privateDir(directory);
+  const installationId = readInstallationId(root);
+  const sessionFile = (scope: HookStateScope) =>
+    `${hookDigest([scope.origin, scope.workspace ?? '', installationId, scope.harness, scope.nativeSessionId].join('|'))}.json`;
+  const destinationFile = (destination: string) => `${hookDigest(destination)}.json`;
+
+  const tryLock = (name: string): (() => void) | null => {
+    const path = join(locks, `${hookDigest(name)}.lock`);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        closeSync(openSync(path, 'wx', 0o600));
+        return () => { rmSync(path, { force: true }); };
+      } catch (error) {
+        if (!hasCode(error, 'EEXIST')) throw error;
+        try {
+          if (Date.now() - statSync(path).mtimeMs < LOCK_STALE_MS) return null;
+          rmSync(path, { force: true });
+        } catch (stat) {
+          if (!hasCode(stat, 'ENOENT')) throw stat;
+        }
+      }
+    }
+    return null;
+  };
+
   const list = (): QueuedEntry[] => readdirSync(entries)
     .filter((name) => name.endsWith('.json') && !name.startsWith('.'))
     .flatMap((name) => {
-      const parsed = hookOutboxEntrySchema.safeParse(readJson(join(entries, name)));
-      if (parsed.success) return [{ id: name.slice(0, -'.json'.length), entry: parsed.data }];
+      const read = readJson(join(entries, name));
+      if (read.kind === 'unreadable') return [];
+      const parsed = read.kind === 'value' ? hookOutboxEntrySchema.safeParse(read.value) : null;
+      if (parsed?.success === true) return [{ id: name.slice(0, -'.json'.length), entry: parsed.data }];
       rmSync(join(entries, name), { force: true });
       return [];
     })
     .sort((left, right) => left.entry.sequence - right.entry.sequence || left.id.localeCompare(right.id));
   const remove = (id: string) => { rmSync(join(entries, `${id}.json`), { force: true }); };
+  const readDestination = (destination: string): DestinationRecord => {
+    const read = readJson(join(destinations, destinationFile(destination)));
+    const parsed = read.kind === 'value' ? destinationRecordSchema.safeParse(read.value) : null;
+    return parsed?.success === true ? parsed.data : { failures: 0 };
+  };
+  const makeRoom = (): boolean => {
+    if (readdirSync(entries).filter((name) => name.endsWith('.json') && !name.startsWith('.')).length < HOOK_OUTBOX_MAX_ENTRIES) return true;
+    const queued = list();
+    if (queued.length < HOOK_OUTBOX_MAX_ENTRIES) return true;
+    const blocked = new Map<string, boolean>();
+    const parked = queued.filter(({ entry }) => {
+      const destination = hookDestination(entry.origin, entry.workspace);
+      const known = blocked.get(destination) ?? readDestination(destination).authFingerprint !== undefined;
+      blocked.set(destination, known);
+      return known;
+    });
+    const excess = queued.length - HOOK_OUTBOX_MAX_ENTRIES + 1;
+    if (parked.length < excess) return false;
+    for (const stale of parked.slice(0, excess)) remove(stale.id);
+    return true;
+  };
+
   return {
+    installationId,
     enqueue: (entry) => {
-      const written = writePrivate(entries, `${digest(entry.key)}.json`, entry, false);
-      if (written) {
-        const queued = list();
-        for (const stale of queued.slice(0, Math.max(0, queued.length - HOOK_OUTBOX_MAX_ENTRIES))) remove(stale.id);
-      }
-      return written ? 'queued' : 'duplicate';
+      if (!makeRoom()) return 'full';
+      return writePrivate(entries, `${hookDigest(entry.key)}.json`, entry, false) ? 'queued' : 'duplicate';
     },
     list,
     remove,
-    readState: (harness, nativeSessionId) => {
-      const parsed = hookSessionStateSchema.safeParse(readJson(join(sessions, sessionFile(harness, nativeSessionId))));
-      return parsed.success ? parsed.data : emptyHookSessionState();
+    readState: (scope) => {
+      const read = readJson(join(sessions, sessionFile(scope)));
+      const parsed = read.kind === 'value' ? hookSessionStateSchema.safeParse(read.value) : null;
+      return parsed?.success === true ? parsed.data : emptyHookSessionState();
     },
-    writeState: (harness, nativeSessionId, state) => {
-      writePrivate(sessions, sessionFile(harness, nativeSessionId), state, true);
+    writeState: (scope, state) => {
+      writePrivate(sessions, sessionFile(scope), state, true);
+    },
+    withStateLock: async (scope, deadline, now, update) => {
+      const name = `state|${sessionFile(scope)}`;
+      for (;;) {
+        const release = tryLock(name);
+        if (release !== null) {
+          try {
+            return { value: update() };
+          } finally {
+            release();
+          }
+        }
+        const left = deadline - now();
+        if (left <= 0) return null;
+        await sleep(Math.min(LOCK_RETRY_MS, left));
+      }
+    },
+    tryLock,
+    readDestination,
+    writeDestination: (destination, record) => {
+      writePrivate(destinations, destinationFile(destination), record, true);
     },
   };
 };
