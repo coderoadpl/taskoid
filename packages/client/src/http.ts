@@ -71,8 +71,8 @@ import {
   ok,
   type WorkspaceUpdate,
   type AppError,
-  type BoardId,
   type ErrorCode,
+  type BoardId,
   type CardMove,
   type NewCard,
   type NewTodo,
@@ -117,7 +117,11 @@ const withAttribution = (headers: Record<string, string>, attribution?: z.output
   return result;
 };
 
-const NON_JSON_STATUS_CODES: Partial<Record<number, ErrorCode>> = { 401: 'unauthorized', 403: 'forbidden' };
+const STATUS_ERROR_CODES: ReadonlyMap<number, ErrorCode> = new Map<number, ErrorCode>([
+  [400, 'validation'], [401, 'unauthorized'], [402, 'quota_exceeded'], [403, 'forbidden'], [404, 'not_found'], [408, 'unavailable'], [409, 'conflict'],
+  [410, 'cursor_expired'], [412, 'precondition_failed'], [413, 'payload_too_large'], [422, 'validation'], [429, 'rate_limited'], [500, 'internal'],
+]);
+const statusErrorCode = (status: number): ErrorCode => STATUS_ERROR_CODES.get(status) ?? (status >= 500 ? 'unavailable' : 'validation');
 
 const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
   options: ApiClientOptions,
@@ -133,6 +137,14 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
     message: error.message,
   });
   const localError = (message: string) => localProblem(internal(message));
+  const httpError = (status: number, message: string): ClientError => ({
+    ...localProblem(appError(statusErrorCode(status), message, { httpStatus: status })),
+    status,
+  });
+  const failure = (answered: Response, message: string): ClientError =>
+    (answered.ok
+      ? localProblem(appError('internal', message, { httpStatus: answered.status }))
+      : httpError(answered.status, message));
   const attribution = method === 'GET' || options.writeAttribution === undefined
     ? undefined : tailscaleWriteAttributionSchema.safeParse(options.writeAttribution);
   if (attribution && !attribution.success) {
@@ -159,9 +171,6 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
     return err(localProblem(appError('internal', `Network error calling ${path}: ${String(cause)}`, { transport: 'network' })));
   }
 
-  const httpProblem = (message: string) =>
-    localProblem(appError(NON_JSON_STATUS_CODES[response.status] ?? 'internal', message, { httpStatus: response.status }));
-
   let rawText: string;
   try {
     rawText = await response.text();
@@ -173,20 +182,20 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
   try {
     payload = JSON.parse(rawText);
   } catch {
-    return err(httpProblem(`Non-JSON response from ${path} (HTTP ${String(response.status)})`));
+    return err(failure(response, `Non-JSON response from ${path} (HTTP ${String(response.status)})`));
   }
 
   if (response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'application/problem+json') {
     const problem = problemSchema.safeParse(payload);
     if (response.ok) return err(localError(`Invalid problem response from ${path}`));
     if (!problem.success || problem.data.status !== response.status) {
-      return err(httpProblem(`Invalid problem response from ${path} (HTTP ${String(response.status)})`));
+      return err(httpError(response.status, `Invalid problem response from ${path} (HTTP ${String(response.status)})`));
     }
     return err({ ...problem.data, message: problem.data.detail });
   }
 
   if (!response.ok) {
-    return err(httpProblem(`Response from ${path} is not application/problem+json (HTTP ${String(response.status)})`));
+    return err(httpError(response.status, `Response from ${path} is not application/problem+json (HTTP ${String(response.status)})`));
   }
 
   if (responseShape === 'raw') {

@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +12,7 @@ import { encodePublicId } from '@taskoid/domain';
 import { buildCliBundle } from '../../scripts/cli-binary.js';
 import { createGoldenNormalizer, listGoldens, readGolden, removeGolden, writeGolden, type GoldenRecord } from '../../scripts/cli-goldens.js';
 import { startSeededServer, type SeededServer } from '../../scripts/seeded-stack.js';
-import { run } from '../../scripts/smoke-cli.js';
+import { run, type Run } from '../../scripts/smoke-cli.js';
 
 type Home = 'owner' | 'member' | 'anon';
 
@@ -20,10 +20,11 @@ interface Step {
   name: string;
   home: Home;
   argv: string[];
-  stdin?: unknown[];
+  stdin?: string | unknown[];
   capture?: Record<string, string>;
   env?: Record<string, string>;
   before?: (vars: Map<string, string>, db: pg.Client) => Promise<void>;
+  after?: (parsed: unknown, db: pg.Client) => Promise<void>;
 }
 
 const OWNER = ['--email', 'demo@taskoid.test', '--password', 'demo-taskoid-1234'];
@@ -346,25 +347,39 @@ const SCENARIO: Step[] = [
     { jsonrpc: '2.0', id: 3, method: 'tools/list' },
     { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'find_tasks', arguments: { projectId: '{{web}}', limit: 2 } } },
   ] },
+  {
+    name: 'hook', home: 'owner', argv: ['--json', 'hook', 'claude-code', 'SessionStart', '--outbox-dir', '{{local}}/outbox', '--budget-ms', '1000'],
+    stdin: '{"session_id":"golden-hook","source":"startup","cwd":"{{local}}/shared/notes"}',
+    after: async (parsed, db) => {
+      expect(parsed).toMatchObject({ ok: true, data: { flushed: 1, pending: 0 } });
+      const { rows } = await db.query<{ count: number }>("SELECT count(*)::int AS count FROM work_logs WHERE native_session_id = 'golden-hook'");
+      expect(rows[0]?.count).toBe(1);
+    },
+  },
 ];
+
+const cliEnv = (home: string): NodeJS.ProcessEnv => ({
+  HOME: home, TASKOID_ORIGIN: server.baseUrl, TASKOID_WORKSPACE: 'acme',
+  TASKOID_API_URL: undefined, TASKOID_TENANT: undefined, TASKOID_ACTOR: undefined, TASKOID_SESSION: undefined,
+  T3CODE_THREAD_ID: undefined, T3CODE_ENVIRONMENT_ID: undefined, ANTIGRAVITY_CONVERSATION_ID: undefined,
+});
 
 const rpcIdSchema = z.object({ id: z.union([z.string(), z.number()]) });
 
-const runStdin = (args: string[], env: NodeJS.ProcessEnv, cwd: string, lines: string[]): Promise<{ code: number; stdout: string; stderr: string }> =>
-  new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, args, { cwd, env: { ...process.env, ...env } });
-    let stdout = '';
-    let stderr = '';
-    const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
-    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
-    child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
-    child.on('error', reject);
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      resolve({ code: code ?? 1, stdout, stderr });
-    });
-    child.stdin.end(lines.join(''));
+const runStdin = (args: string[], env: NodeJS.ProcessEnv, cwd: string, input: string): Promise<Run> => new Promise((resolve, reject) => {
+  const child = spawn(process.execPath, args, { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+  let stdout = '';
+  let stderr = '';
+  const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
+  child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
+  child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
+  child.on('error', reject);
+  child.on('close', (code) => {
+    clearTimeout(timer);
+    resolve({ code: code ?? 1, stdout, stderr });
   });
+  child.stdin.end(input);
+});
 
 const byRequestOrder = (stdin: unknown[], replies: unknown[]): unknown[] => {
   const order = stdin.flatMap((message) => rpcIdSchema.safeParse(message).data?.id ?? []);
@@ -420,15 +435,11 @@ describe('CLI golden corpus (NFR-17)', () => {
         await step.before?.(vars, client);
         const argv = step.argv.map((arg) => fill(arg, vars));
         const home = homes[step.home] ?? workDir;
-        const env = {
-          HOME: home, TASKOID_ORIGIN: server.baseUrl, TASKOID_WORKSPACE: 'acme',
-          TASKOID_API_URL: undefined, TASKOID_TENANT: undefined, TASKOID_ACTOR: undefined, TASKOID_SESSION: undefined,
-          T3CODE_THREAD_ID: undefined, T3CODE_ENVIRONMENT_ID: undefined, ANTIGRAVITY_CONVERSATION_ID: undefined, ...step.env,
-        };
-        if (step.stdin !== undefined) {
+        const env = { ...cliEnv(home), ...step.env };
+        if (Array.isArray(step.stdin)) {
           const stdin = step.stdin;
           const lines = stdin.map((message) => `${fill(JSON.stringify(message), vars)}\n`);
-          const result = await runStdin([bundle, ...argv], env, home, lines);
+          const result = await runStdin([bundle, ...argv], env, home, lines.join(''));
           let replies: unknown[];
           try {
             replies = result.stdout.split('\n').filter((line) => line !== '').map((line): unknown => JSON.parse(line));
@@ -444,7 +455,9 @@ describe('CLI golden corpus (NFR-17)', () => {
           }
           continue;
         }
-        const result = await run(process.execPath, [bundle, ...argv], env, home);
+        const result = typeof step.stdin === 'string'
+          ? await runStdin([bundle, ...argv], env, home, fill(step.stdin, vars))
+          : await run(process.execPath, [bundle, ...argv], env, home);
         let parsed: unknown;
         try {
           parsed = JSON.parse(result.stdout);
@@ -452,6 +465,7 @@ describe('CLI golden corpus (NFR-17)', () => {
           throw new Error(`${step.name}: stdout is not one JSON document (exit ${String(result.code)})\nstdout: ${result.stdout}\nstderr: ${result.stderr}`);
         }
         for (const [name, path] of Object.entries(step.capture ?? {})) vars.set(name, pick(parsed, path));
+        await step.after?.(parsed, client);
         const actual: GoldenRecord = { argv: step.argv, exitCode: result.code, stdout: normalize(parsed) };
         if (updating) {
           writeGolden(step.name, actual);
@@ -474,4 +488,17 @@ describe('CLI golden corpus (NFR-17)', () => {
     const exitCodes = new Set(listGoldens().map((name) => readGolden(name)?.exitCode));
     for (const code of [0, 2, 3, 4, 5, 6]) expect(exitCodes, `exit code ${String(code)}`).toContain(code);
   }, 300_000);
+
+  it('a Stop hook stays silent and exits 0', async () => {
+    const home = join(workDir, 'stop-hook');
+    mkdirSync(home, { recursive: true });
+    const result = await runStdin(
+      [bundle, 'hook', 'claude-code', 'Stop', '--outbox-dir', join(home, 'outbox'), '--budget-ms', '1000'], cliEnv(home), home,
+      JSON.stringify({ session_id: 'golden-stop', cwd: home }),
+    );
+    expect(result).toEqual({ code: 0, stdout: '', stderr: '' });
+    const entries = readdirSync(join(home, 'outbox', 'entries'));
+    expect(entries).toHaveLength(1);
+    expect(readFileSync(join(home, 'outbox', 'entries', entries[0] ?? ''), 'utf8')).toContain('"golden-stop"');
+  });
 });

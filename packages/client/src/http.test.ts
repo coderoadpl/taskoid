@@ -124,7 +124,7 @@ describe('createApiClient', () => {
     vi.stubGlobal('crypto', { randomUUID: undefined });
     const fetchImpl: typeof fetch = async () => {
       if (failure === 'network') throw new TypeError('connection refused');
-      if (failure === 'non-json') return new Response('upstream unavailable', { status: 502 });
+      if (failure === 'non-json') return new Response('upstream unavailable', { status: 200 });
       return jsonResponse({ unexpected: true });
     };
     const result = await createApiClient({ baseUrl: '', fetchImpl }).health();
@@ -135,6 +135,7 @@ describe('createApiClient', () => {
         requestId: expect.stringMatching(/^local-[a-z0-9]+-[a-z0-9]+$/),
       });
       expect(result.error.message).toBe(result.error.detail);
+      if (failure === 'non-json') expect(result.error.details).toEqual({ httpStatus: 200 });
     }
   });
 
@@ -270,17 +271,17 @@ describe('createApiClient', () => {
     });
   });
 
-  it('maps a non-JSON response body to an internal error carrying the status', async () => {
+  it.each([
+    [502, 'unavailable'], [503, 'unavailable'], [500, 'internal'], [401, 'unauthorized'], [403, 'forbidden'], [404, 'not_found'],
+    [408, 'unavailable'], [409, 'conflict'], [429, 'rate_limited'], [400, 'validation'], [418, 'validation'],
+  ] as const)('keeps HTTP %i on a non-JSON error body as %s', async (status, code) => {
     const fetchImpl: typeof fetch = async () =>
-      new Response('<html>oops</html>', {
-        status: 502,
-        headers: { 'content-type': 'text/html' },
-      });
+      new Response('<html>oops</html>', { status, headers: { 'content-type': 'text/html' } });
     const client = createApiClient({ baseUrl: '', fetchImpl });
 
     await expect(client.me()).resolves.toMatchObject({
       ok: false,
-      error: { code: 'internal', message: expect.stringContaining('502'), details: { httpStatus: 502 } },
+      error: { code, status, message: expect.stringContaining(String(status)), details: { httpStatus: status } },
     });
   });
 
@@ -294,7 +295,7 @@ describe('createApiClient', () => {
     });
   });
 
-  it.each([[401, 'unauthorized'], [403, 'forbidden'], [502, 'internal'], [503, 'internal']] as const)(
+  it.each([[401, 'unauthorized'], [403, 'forbidden'], [502, 'unavailable'], [503, 'unavailable']] as const)(
     'keeps a plain-JSON HTTP %i from a proxy as %s with its status',
     async (status, code) => {
       const fetchImpl: typeof fetch = async () => jsonResponse({ message: 'denied by proxy' }, status);
@@ -302,9 +303,9 @@ describe('createApiClient', () => {
 
       await expect(client.currentMe()).resolves.toMatchObject({
         ok: false,
-        error: { code, details: { httpStatus: status }, message: expect.stringContaining(`HTTP ${String(status)}`) },
+        error: { code, status, details: { httpStatus: status }, message: expect.stringContaining(`HTTP ${String(status)}`) },
       });
-      await expect(client.openapi()).resolves.toMatchObject({ ok: false, error: { code, details: { httpStatus: status } } });
+      await expect(client.openapi()).resolves.toMatchObject({ ok: false, error: { code, status, details: { httpStatus: status } } });
     },
   );
 
@@ -312,7 +313,7 @@ describe('createApiClient', () => {
     const fetchImpl: typeof fetch = async () => jsonResponse({ error: 'bad gateway' }, 502, 'application/problem+json');
     const client = createApiClient({ baseUrl: '', fetchImpl });
 
-    await expect(client.currentMe()).resolves.toMatchObject({ ok: false, error: { code: 'internal', details: { httpStatus: 502 } } });
+    await expect(client.currentMe()).resolves.toMatchObject({ ok: false, error: { code: 'unavailable', status: 502, details: { httpStatus: 502 } } });
   });
 
   it('maps a body stream that breaks mid-read to a network failure', async () => {
@@ -329,6 +330,12 @@ describe('createApiClient', () => {
       ok: false,
       error: { code: 'internal', message: expect.stringContaining('socket hang up'), details: { transport: 'network' } },
     });
+  });
+
+  it('keeps the HTTP status when an error response carries a non-problem JSON body', async () => {
+    const client = createApiClient({ baseUrl: '', fetchImpl: async () => jsonResponse({ error: 'nope' }, 429) });
+
+    await expect(client.me()).resolves.toMatchObject({ ok: false, error: { code: 'rate_limited', status: 429 } });
   });
 
   it('sends a JSON body with content-type on write routes and parses the result', async () => {
@@ -500,7 +507,10 @@ describe('typed problem transport', () => {
     { payload: { ok: true, data: {} }, status: 400, type: 'application/json' },
   ])('rejects a malformed or mislabeled problem %#', async ({ payload, status, type }) => {
     const client = createApiClient({ baseUrl: '', fetchImpl: async () => jsonResponse(payload, status, type) });
-    expect(await client.me()).toMatchObject({ ok: false, error: { code: 'internal', requestId: expect.any(String) } });
+    expect(await client.me()).toMatchObject({
+      ok: false,
+      error: { code: status === 400 ? 'validation' : 'internal', status: status === 200 ? 500 : status, requestId: expect.any(String) },
+    });
   });
 });
 
