@@ -247,9 +247,21 @@ describe('toSwiftDocument', () => {
     });
     const document = toSwiftDocument(realDocument());
     expect(at(document, 'components', 'schemas', 'workLogRouteRequest', 'properties', 'projectId')).toEqual({});
-    expect(at(document, 'components', 'schemas', 'tasksCreateRequest', 'properties', 'epicId')).toEqual({});
+    expect(at(document, 'components', 'schemas', 'tasksCreateRequest', 'properties', 'epicId', 'type')).toEqual(['string', 'null']);
     expect(at(document, 'components', 'schemas', 'tasksCreateRequest', 'properties', 'parentId', 'type')).toEqual(['string', 'null']);
     expect(at(document, 'components', 'schemas', 'tasksCreateRequest', 'required')).toEqual(['title']);
+  });
+
+  it('collapses a defaulted create field only while it still defaults to null', () => {
+    const create = (sectionId: JsonObject): JsonObject => transform(documentWith({
+      request: ref('tasksCreateRequest'),
+      schemas: { tasksCreateRequest: { type: 'object', properties: { sectionId } } },
+    }));
+    expect(at(create({ anyOf: [{ type: 'string' }, { type: 'null' }], default: null }), 'components', 'schemas', 'tasksCreateRequest', 'properties', 'sectionId'))
+      .toEqual({ type: ['string', 'null'], default: null });
+    expect(() => create({ anyOf: [{ type: 'string' }, { type: 'null' }] })).toThrow(
+      'toSwiftDocument: request schema at /components/schemas/tasksCreateRequest/properties/sectionId no longer defaults to null',
+    );
   });
 
   it.each<JsonObject>([

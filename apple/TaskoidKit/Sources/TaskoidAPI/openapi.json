@@ -10678,7 +10678,13 @@
             ],
             "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
           },
-          "epicId": {},
+          "epicId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^epc_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+          },
           "projectId": {
             "type": "string",
             "pattern": "^prj_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"

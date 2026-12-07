@@ -58,14 +58,14 @@ which applies these rules in order:
    In requests, preserve explicit null with free-form schemas for:
    - `taskUpdateRequest`: `parentId`, `epicId`, `sectionId`, `due`, `deadline`,
      `start`, `durationMinutes`, `estimate`, `blockedReason`, `assigneeActorId`.
-   - `tasksCreateRequest`: `epicId`. With a parent, only omission lets the
-     server inherit the parent's epic; an explicit value, including null,
-     is rejected.
    - `workLogRouteRequest`: `projectId`, which stays required.
 
-   The other nine nullable fields in `tasksCreateRequest` default to null,
-   so their Swift types stay unchanged and omission is sufficient. Unlisted
-   nullable request schemas fail the transform with their JSON pointer.
+   The other nullable fields in `tasksCreateRequest` keep their Swift types,
+   so `nil` omits the key. Nine of them default to null, and the transform
+   fails if one loses that default. `epicId` has no default, but an explicit
+   null never helps: without a parent it equals omission, and with a parent
+   only omission inherits the parent's epic. Unlisted nullable request
+   schemas fail the transform with their JSON pointer.
 7. Inline the recursive JSON-value `$defs` as `{}`, which the generator maps
    to `OpenAPIValueContainer`.
 8. Reject any remaining `type: "null"` node in paths or component schemas,

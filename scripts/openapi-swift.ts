@@ -339,11 +339,17 @@ const componentPropertyPointers = (name: string, fields: readonly string[]): str
 
 const EXPLICIT_NULL_REQUESTS: ReadonlySet<string> = new Set([
   ...componentPropertyPointers('taskUpdateRequest', [...taskNullDefaultFields, 'epicId']),
-  ...componentPropertyPointers('tasksCreateRequest', ['epicId']),
   ...componentPropertyPointers('workLogRouteRequest', ['projectId']),
 ]);
 
-const NULL_EQUALS_OMISSION_REQUESTS: ReadonlySet<string> = new Set(componentPropertyPointers('tasksCreateRequest', taskNullDefaultFields));
+const NULL_DEFAULT_REQUESTS: ReadonlySet<string> = new Set(componentPropertyPointers('tasksCreateRequest', taskNullDefaultFields));
+
+const NULL_AS_OMISSION_REQUESTS: ReadonlySet<string> = new Set(componentPropertyPointers('tasksCreateRequest', ['epicId']));
+
+const collapseNullable = (schema: JsonObject, branch: JsonObject): JsonObject => {
+  const merged = { ...withoutKey(schema, 'anyOf'), ...branch };
+  return withNullType(merged) ?? merged;
+};
 
 const rewriteRequestNull: SchemaVisitor = (schema, pointer) => {
   const branch = nullableBranch(schema);
@@ -351,10 +357,11 @@ const rewriteRequestNull: SchemaVisitor = (schema, pointer) => {
     const description = schema['description'] ?? branch['description'];
     return typeof description === 'string' ? { description } : {};
   }
-  if (branch !== undefined && NULL_EQUALS_OMISSION_REQUESTS.has(pointer)) {
-    const merged = { ...withoutKey(schema, 'anyOf'), ...branch };
-    return withNullType(merged) ?? merged;
+  if (branch !== undefined && NULL_DEFAULT_REQUESTS.has(pointer)) {
+    if (schema['default'] !== null) throw new Error(`toSwiftDocument: request schema at ${pointer} no longer defaults to null`);
+    return collapseNullable(schema, branch);
   }
+  if (branch !== undefined && NULL_AS_OMISSION_REQUESTS.has(pointer)) return collapseNullable(schema, branch);
   const type = schema['type'];
   const values = schema['enum'];
   if (branch !== undefined || (Array.isArray(type) && type.includes('null')) || schema['nullable'] === true
