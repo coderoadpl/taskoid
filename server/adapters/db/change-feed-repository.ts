@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { decodePublicId, encodePublicId, type PublicIdPrefix } from '@taskoid/domain';
 import type { ChangeFeed, ChangeRecord } from '#core/index.js';
 import type { Db } from './client.js';
-import { actors, auditCounters, auditEvents, comments, sections, statuses, taskRelations, tasks } from './schema.js';
+import { actors, auditCounters, auditEvents, comments, sections, statuses, taskRelations, tasks, workLogs } from './schema.js';
 
 const auditChangesSchema = z.array(z.object({ field: z.string(), before: z.unknown(), after: z.unknown() }));
 const seqSchema = z.string().regex(/^\d+$/);
@@ -77,6 +77,9 @@ export const createChangeFeed = (db: Db): ChangeFeed => {
       .where(and(eq(statuses.tenantId, tenantId), inArray(statuses.id, ids))), 'projectId');
     const sectionProjects = await byId(ofType('section', 'sec'), (ids) => db.select({ id: sections.id, projectId: sections.projectId }).from(sections)
       .where(and(eq(sections.tenantId, tenantId), inArray(sections.id, ids))), 'projectId');
+    const workLogProjects = await byId(ofType('work_log', 'wl'), async (ids) => (await db.select({ id: workLogs.id, projectId: workLogs.projectId }).from(workLogs)
+      .where(and(eq(workLogs.tenantId, tenantId), inArray(workLogs.id, ids), isNotNull(workLogs.projectId))))
+      .flatMap(({ id, projectId }) => projectId === null ? [] : [{ id, projectId }]), 'projectId');
 
     const tasksOf = (row: FeedRow): string[] => {
       if (row.entityType === 'task') return decoded('tsk', row.entityId);
@@ -120,6 +123,10 @@ export const createChangeFeed = (db: Db): ChangeFeed => {
       if (row.entityType === 'task') return { ...NONE, projectIds: history.length > 0 ? history : taskIds.flatMap((id) => projectAt(id, row.seq) ?? []) };
       if (row.entityType === 'status' || row.entityType === 'section') {
         const current = (row.entityType === 'status' ? statusProjects : sectionProjects).get(decoded(row.entityType === 'status' ? 'sts' : 'sec', row.entityId)[0] ?? '');
+        return { ...NONE, projectIds: history.length > 0 || current === undefined ? history : [current] };
+      }
+      if (row.entityType === 'work_log') {
+        const current = workLogProjects.get(decoded('wl', row.entityId)[0] ?? '');
         return { ...NONE, projectIds: history.length > 0 || current === undefined ? history : [current] };
       }
       if (row.entityType !== 'comment' && row.entityType !== 'task_relation') return NONE;

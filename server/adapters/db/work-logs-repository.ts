@@ -1,0 +1,142 @@
+import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { appError, encodePublicId, err, workLogEventSchema, workLogSchema, workLogTaskLinkSchema, type WorkLog } from '@taskoid/domain';
+import type { WorkLogRepository } from '#core/index.js';
+import { applyWrite } from './write-pipeline.js';
+import { findWriteReceipt } from './write-receipt.js';
+import type { Db } from './client.js';
+import { projects, tasks, workLogEvents, workLogs, workLogTasks } from './schema.js';
+
+const COLUMNS = [
+  ['id', 'id', 'uuid'], ['project_id', 'projectId', 'uuid'], ['actor_id', 'actorId', 'uuid'], ['token_id', 'tokenId', 'text'],
+  ['installation_id', 'installationId', 'uuid'], ['agent_kind', 'agentKind', 'text'], ['provider', 'provider', 'text'],
+  ['native_session_id', 'nativeSessionId', 'text'], ['native_thread_id', 'nativeThreadId', 'text'], ['root_session_id', 'rootSessionId', 'text'],
+  ['forked_from_thread_id', 'forkedFromThreadId', 'text'], ['agent_id', 'agentId', 'text'], ['agent_type', 'agentType', 'text'],
+  ['parent_work_log_id', 'parentWorkLogId', 'uuid'], ['t3_environment_id', 't3EnvironmentId', 'text'], ['t3_thread_id', 't3ThreadId', 'text'],
+  ['thread_url', 'threadUrl', 'text'], ['host', 'host', 'text'], ['cwd', 'cwd', 'text'], ['repo_root', 'repoRoot', 'text'],
+  ['repository_url', 'repositoryUrl', 'text'], ['git_branch', 'gitBranch', 'text'], ['commit_sha', 'commitSha', 'text'],
+  ['worktree_path', 'worktreePath', 'text'], ['resume', 'resume', 'jsonb'], ['model_requested', 'modelRequested', 'text'],
+  ['model_served', 'modelServed', 'text'], ['title', 'title', 'text'], ['summary', 'summary', 'text'], ['artifacts', 'artifacts', 'jsonb'],
+  ['state', 'state', 'text'], ['evidence_level', 'evidenceLevel', 'text'], ['started_at', 'startedAt', 'timestamptz'],
+  ['last_activity_at', 'lastActivityAt', 'timestamptz'], ['ended_at', 'endedAt', 'timestamptz'], ['local_sequence', 'localSequence', 'bigint'],
+  ['version', 'version', 'integer'],
+] as const;
+const columnList = sql.raw(COLUMNS.map(([column]) => column).join(', '));
+const recordList = sql.raw(COLUMNS.map(([, field]) => `r."${field}"`).join(', '));
+const recordShape = sql.raw(COLUMNS.map(([, field, type]) => `"${field}" ${type}`).join(', '));
+const updates = sql.raw(COLUMNS.filter(([column]) => column !== 'id').map(([column]) => `${column} = EXCLUDED.${column}`).join(', '));
+
+const iso = (value: Date | null) => value?.toISOString() ?? null;
+const readLog = (row: typeof workLogs.$inferSelect): WorkLog => workLogSchema.parse({
+  ...row, startedAt: row.startedAt.toISOString(), lastActivityAt: row.lastActivityAt.toISOString(), endedAt: iso(row.endedAt),
+});
+const readEvent = (row: typeof workLogEvents.$inferSelect) => workLogEventSchema.parse({
+  ...row, occurredAt: row.occurredAt.toISOString(), receivedAt: row.receivedAt.toISOString(),
+});
+
+const isConstraint = (error: unknown, constraints: string[]): boolean => {
+  if (typeof error !== 'object' || error === null) return false;
+  if ('code' in error && error.code === '23505' && 'constraint' in error && typeof error.constraint === 'string' && constraints.includes(error.constraint)) return true;
+  return 'cause' in error && isConstraint(error.cause, constraints);
+};
+
+export const createWorkLogRepository = (db: Db): WorkLogRepository => ({
+  list: async (tenantId, page, visibleProjectIds) => {
+    const { after, limit } = page;
+    const rows = await db.select().from(workLogs).where(and(
+      eq(workLogs.tenantId, tenantId),
+      visibleProjectIds === null ? undefined : or(isNull(workLogs.projectId), inArray(workLogs.projectId, [...visibleProjectIds])),
+      page.projectId === undefined ? undefined : eq(workLogs.projectId, page.projectId),
+      page.state === undefined ? undefined : eq(workLogs.state, page.state),
+      page.agentKind === undefined ? undefined : eq(workLogs.agentKind, page.agentKind),
+      page.unrouted === undefined ? undefined : page.unrouted ? isNull(workLogs.projectId) : isNotNull(workLogs.projectId),
+      page.taskId === undefined ? undefined : exists(db.select({ id: workLogTasks.taskId }).from(workLogTasks).where(and(
+        eq(workLogTasks.tenantId, tenantId), eq(workLogTasks.workLogId, workLogs.id), eq(workLogTasks.taskId, page.taskId)))),
+      after === null ? undefined : sql`(date_trunc('milliseconds', ${workLogs.startedAt}), ${workLogs.id}) > (${after.createdAt}::timestamptz, ${after.id}::uuid)`,
+    )).orderBy(sql`date_trunc('milliseconds', ${workLogs.startedAt})`, asc(workLogs.id)).limit(limit + 1);
+    const items = rows.slice(0, limit).map(readLog);
+    const last = items.at(-1);
+    return { items, next: rows.length > limit && last ? { createdAt: last.startedAt, id: last.id } : null };
+  },
+  find: async (tenantId, id) => {
+    const rows = await db.select().from(workLogs).where(and(eq(workLogs.tenantId, tenantId), eq(workLogs.id, id))).limit(1);
+    return rows[0] ? readLog(rows[0]) : null;
+  },
+  findBySession: async (tenantId, key) => {
+    const rows = await db.select().from(workLogs).where(and(
+      eq(workLogs.tenantId, tenantId), eq(workLogs.agentKind, key.agentKind),
+      sql`coalesce(${workLogs.installationId}::text, '') = ${key.installationId ?? ''}`,
+      sql`coalesce(${workLogs.nativeThreadId}, ${workLogs.nativeSessionId}) = ${key.nativeThreadId ?? key.nativeSessionId}`,
+      sql`coalesce(${workLogs.agentId}, '') = ${key.agentId ?? ''}`,
+    )).limit(1);
+    return rows[0] ? readLog(rows[0]) : null;
+  },
+  tasks: async (tenantId, workLogId) => {
+    const rows = await db.select({ taskId: workLogTasks.taskId, relation: workLogTasks.relation, projectId: tasks.projectId }).from(workLogTasks)
+      .innerJoin(tasks, and(eq(tasks.tenantId, workLogTasks.tenantId), eq(tasks.id, workLogTasks.taskId), isNull(tasks.deletedAt)))
+      .where(and(eq(workLogTasks.tenantId, tenantId), eq(workLogTasks.workLogId, workLogId))).orderBy(asc(workLogTasks.taskId));
+    return rows.map((row) => ({ ...workLogTaskLinkSchema.parse(row), projectId: row.projectId }));
+  },
+  events: async (tenantId, workLogId, limit) => {
+    const rows = await db.select().from(workLogEvents).where(and(eq(workLogEvents.tenantId, tenantId), eq(workLogEvents.workLogId, workLogId)))
+      .orderBy(desc(workLogEvents.occurredAt), desc(workLogEvents.id)).limit(limit);
+    return rows.reverse().map(readEvent);
+  },
+  findEvent: async (tenantId, workLogId, sourceEventId) => {
+    const rows = await db.select().from(workLogEvents).where(and(
+      eq(workLogEvents.tenantId, tenantId), eq(workLogEvents.workLogId, workLogId), eq(workLogEvents.sourceEventId, sourceEventId))).limit(1);
+    return rows[0] ? readEvent(rows[0]) : null;
+  },
+  liveProject: async (tenantId, projectId) => {
+    const rows = await db.select({ id: projects.id }).from(projects)
+      .where(and(eq(projects.tenantId, tenantId), eq(projects.id, projectId), isNull(projects.deletedAt))).limit(1);
+    return rows.length > 0;
+  },
+  liveTask: async (tenantId, taskId) => {
+    const rows = await db.select({ projectId: tasks.projectId }).from(tasks)
+      .where(and(eq(tasks.tenantId, tenantId), eq(tasks.id, taskId), isNull(tasks.deletedAt))).limit(1);
+    return rows[0] ?? null;
+  },
+  replay: (tenantId, request) => findWriteReceipt(db, tenantId, request),
+  write: async (plan, write) => {
+    const log = plan.rows[0];
+    if (!log) throw new Error('A work log write needs exactly one row');
+    const { tenantId } = plan;
+    const version = write.expectedVersion === null
+      ? sql`NOT EXISTS (SELECT 1 FROM work_logs WHERE tenant_id = ${tenantId} AND id = ${log.id}::uuid)`
+      : sql`EXISTS (SELECT 1 FROM work_logs WHERE tenant_id = ${tenantId} AND id = ${log.id}::uuid AND version = ${write.expectedVersion} FOR UPDATE)`;
+    const route = write.routeTo ? sql` AND EXISTS (SELECT 1 FROM projects WHERE tenant_id = ${tenantId} AND id = ${write.routeTo}::uuid AND deleted_at IS NULL FOR SHARE)` : sql``;
+    const link = write.link ? sql` AND EXISTS (SELECT 1 FROM tasks WHERE tenant_id = ${tenantId} AND id = ${write.link.taskId}::uuid AND deleted_at IS NULL FOR SHARE)` : sql``;
+    const related = sql`
+      written_event AS (
+        INSERT INTO work_log_events (id, tenant_id, work_log_id, event_name, source_event_id, occurred_at, received_at, data)
+        SELECT r.id, ${tenantId}, r."workLogId", r."eventName", r."sourceEventId", r."occurredAt", r."receivedAt", r.data
+        FROM jsonb_to_recordset(${JSON.stringify(write.event ? [write.event] : [])}::jsonb)
+        AS r(id uuid, "workLogId" uuid, "eventName" text, "sourceEventId" text, "occurredAt" timestamptz, "receivedAt" timestamptz, data jsonb), eligible
+        RETURNING id
+      ),
+      written_link AS (
+        INSERT INTO worklog_tasks (tenant_id, work_log_id, task_id, relation)
+        SELECT ${tenantId}, ${log.id}::uuid, r."taskId", r.relation
+        FROM jsonb_to_recordset(${JSON.stringify(write.link ? [write.link] : [])}::jsonb) AS r("taskId" uuid, relation text), eligible
+        ON CONFLICT (work_log_id, task_id) DO UPDATE SET relation = EXCLUDED.relation WHERE worklog_tasks.tenant_id = EXCLUDED.tenant_id
+        RETURNING task_id
+      ),`;
+    try {
+      return await applyWrite(db, plan, sql`
+        INSERT INTO work_logs (tenant_id, ${columnList})
+        SELECT ${tenantId}, ${recordList} FROM jsonb_to_recordset(${JSON.stringify(plan.rows)}::jsonb) AS r(${recordShape}), eligible
+        ON CONFLICT (id) DO UPDATE SET ${updates} WHERE work_logs.tenant_id = EXCLUDED.tenant_id
+        RETURNING id
+      `, related, sql`${version}${route}${link}`);
+    } catch (error) {
+      if (isConstraint(error, ['work_logs_session_identity_uidx', 'work_log_events_source_key', 'work_logs_pkey'])) {
+        return err(appError('conflict', 'Work log changed during the write', { reason: 'workspace_changed' }));
+      }
+      throw error;
+    }
+  },
+  recordReceipt: (tenantId, log, request, response) => applyWrite(db,
+    { tenantId, result: null, rows: [], audit: [], request, response }, sql`SELECT null::uuid AS id WHERE false`, sql``,
+    sql`EXISTS (SELECT 1 FROM work_logs WHERE tenant_id = ${tenantId} AND id = ${log.id}::uuid AND version = ${log.version} FOR UPDATE)`,
+    [encodePublicId('wl', log.id) ?? log.id]),
+});
