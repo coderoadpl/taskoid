@@ -15,6 +15,7 @@ export interface ChangeSet<T> {
   result: T;
   rows: T[];
   audit: AuditEntry[];
+  primaryAudit?: AuditEntry;
   jobs?: JobRequest[];
   warnings?: string[];
   concealed?: readonly string[];
@@ -51,6 +52,9 @@ export interface DryRun<T> {
   changes: (FieldChange & { entity: string; id: string })[];
   warnings: string[];
 }
+export const auditEntries = (plan: Pick<ChangeSet<unknown>, 'audit' | 'primaryAudit'>) =>
+  plan.primaryAudit === undefined ? plan.audit : [...plan.audit, plan.primaryAudit];
+
 export const executePlan = async <T, O>(
   plan: ChangeSet<T>,
   request: WriteRequest,
@@ -61,7 +65,7 @@ export const executePlan = async <T, O>(
   const result = output(plan.result);
   if (request.dryRun) return ok({
     dryRun: true, result,
-    changes: plan.audit.filter((event) => !plan.concealed?.includes(event.entityId))
+    changes: auditEntries(plan).filter((event) => !plan.concealed?.includes(event.entityId))
       .flatMap((event) => event.changes.map((change) => ({ entity: event.entityType, id: event.entityId, ...change }))),
     warnings: plan.warnings ?? [],
   });

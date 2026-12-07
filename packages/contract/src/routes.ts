@@ -16,7 +16,7 @@ import { taskWireSchema, taskListItemSchema, taskCreateInputSchema, taskUpdateIn
 import { labelWireSchema, labelWriteOutputSchema } from './label.js';
 import { commentsPageSchema, commentWriteOutputSchema } from './comment.js';
 import { trashPageSchema, trashQuerySchema } from './trash.js';
-import { epicCloseInputSchema, epicCreateInputSchema, epicListQuerySchema, epicsListOutputSchema, epicUpdateInputSchema, epicWireSchema, epicWriteOutputSchema } from './epic.js';
+import { epicBatchInputSchema, epicBatchOutputSchema, epicCloseInputSchema, epicCreateInputSchema, epicListQuerySchema, epicsListOutputSchema, epicUpdateInputSchema, epicWireSchema, epicWriteOutputSchema } from './epic.js';
 import { taskBulkInputSchema, taskBulkWriteOutputSchema } from './bulk.js';
 import { quickAddInputSchema, quickAddOutputSchema } from './quick-add.js';
 import { taskRelationCreateInputSchema, taskRelationsOutputSchema, taskRelationWriteOutputSchema } from './task-relation.js';
@@ -352,6 +352,7 @@ export const API_ITEM_INTENTS = Object.freeze([
 
 export const API_COLLECTION_INTENTS = {
   tasks: ['bulk', 'quick'],
+  epics: ['batch'],
   attachments: ['uploads'],
   events: ['tickets'],
   tokens: ['self-issue'],
@@ -434,6 +435,7 @@ export const API_ROUTES = {
   labelDelete: { method: 'DELETE', path: '/api/v1/labels/:id', contract: { output: labelWriteOutputSchema, input: emptyProjectInputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   epics: { method: 'GET', path: '/api/v1/epics', contract: { output: epicsListOutputSchema, query: epicListQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'] } },
   epicGet: { method: 'GET', path: '/api/v1/epics/:id', contract: { output: epicWireSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'] } },
+  epicBatch: { method: 'POST', path: '/api/v1/epics/batch', contract: { input: epicBatchInputSchema, output: epicBatchOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   epicCreate: { method: 'POST', path: '/api/v1/epics', contract: { input: epicCreateInputSchema, output: epicWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   epicUpdate: { method: 'PATCH', path: '/api/v1/epics/:id', contract: { input: epicUpdateInputSchema, output: epicWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   epicDelete: { method: 'DELETE', path: '/api/v1/epics/:id', contract: { input: emptyProjectInputSchema, output: epicWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
@@ -585,6 +587,7 @@ export const API_PATHS = {
   epics: API_ROUTES.epics.path,
   epicGet: API_ROUTES.epicGet.path,
   epicCreate: API_ROUTES.epicCreate.path,
+  epicBatch: API_ROUTES.epicBatch.path,
   epicUpdate: API_ROUTES.epicUpdate.path,
   epicDelete: API_ROUTES.epicDelete.path,
   epicStart: API_ROUTES.epicStart.path,

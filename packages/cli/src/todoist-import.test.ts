@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApiClient } from '@taskoid/client';
 import { API_PATHS, taskToWire, toProblem, workLogWireSchema } from '@taskoid/contract';
-import { appError, encodePublicId, newCommentSchema, ok, type WorkLogAgentKind } from '@taskoid/domain';
+import { appError, encodePublicId, newCommentSchema, type WorkLogAgentKind } from '@taskoid/domain';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -38,8 +38,13 @@ const workLog = (values: Record<string, unknown>, workLogId: string, agentKind: 
     artifacts: [], state: 'ended', startedAt: at, lastActivityAt: at, endedAt: at, localSequence: 0, version: 1, evidenceLevel: 'client-reported', ...values,
   });
 
-const mockTaskoid = (failOnce?: string, destinationWorkspace = workspaceId) => {
+const unavailableProblem = () => Response.json(toProblem(appError('unavailable', 'Injected failure'), { requestId: 'fixture', instance: '/mock' }), {
+  status: 503, headers: { 'content-type': 'application/problem+json' },
+});
+
+const mockTaskoid = (failOnce?: string, destinationWorkspace = workspaceId, loseBatchResponse = false) => {
   const writes: { key: string; path: string; body: Record<string, unknown> }[] = [];
+  const batches = new Map<string, { body: Record<string, unknown>; receipt: unknown }>();
   const storedLogs = new Map<string, ReturnType<typeof workLog>>();
   let counter = 20;
   const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
@@ -61,9 +66,23 @@ const mockTaskoid = (failOnce?: string, destinationWorkspace = workspaceId) => {
     const body = record.parse(JSON.parse(String(init?.body)));
     if (failOnce === key) {
       failOnce = undefined;
-      return Response.json(toProblem(appError('unavailable', 'Injected failure'), { requestId: 'fixture', instance: '/mock' }), {
-        status: 503, headers: { 'content-type': 'application/problem+json' },
-      });
+      return unavailableProblem();
+    }
+    if (path === API_PATHS.epicBatch) {
+      const stored = batches.get(key);
+      if (stored !== undefined) {
+        expect(body).toEqual(stored.body);
+        return envelope(stored.receipt);
+      }
+      const proposals = z.array(record).parse(body['proposals']);
+      const receipt = { epics: [], epicIds: Object.fromEntries(proposals.map((proposal, i) => [z.string().parse(proposal['key']), id('epc', 300 + i)])), revertAuditId: id('aud', 400) };
+      batches.set(key, { body, receipt });
+      writes.push({ key, path, body });
+      if (loseBatchResponse) {
+        loseBatchResponse = false;
+        return unavailableProblem();
+      }
+      return envelope(receipt);
     }
     expect(writes.some((call) => call.key === key)).toBe(false);
     writes.push({ key, path, body });
@@ -99,7 +118,7 @@ describe('Todoist import executor', () => {
     const fetchImpl = unexpectedFetch();
     for (const flags of [{}, { commit: true, dryRun: true }]) {
       const result = await runTodoistImport(options({ ...flags, proposeEpics: true }), { apiFor: mock.apiFor, receipts: memoryReceipts(), fetchImpl });
-      expect(result).toMatchObject({ ok: true, value: { dryRun: true, blockingIssues: [], counts: { projects: 7, tasks: 12, workLogs: 6 }, epicCommitSupported: false } });
+      expect(result).toMatchObject({ ok: true, value: { dryRun: true, blockingIssues: [], counts: { projects: 7, tasks: 12, workLogs: 6 } } });
       if (result.ok) expect(result.value.epicProposals).toHaveLength(3);
     }
     expect(mock.apiFor).not.toHaveBeenCalled();
@@ -159,38 +178,74 @@ describe('Todoist import executor', () => {
     expect(mock.writes.map(({ key }) => key)).toEqual(expect.arrayContaining(['todoist:v1:task:child-b', 'todoist:v1:task:grandchild']));
   });
 
-  it('passes all proposals and resolved links to one atomic writer and persists a single revert receipt', async () => {
+  it('commits all proposals as one atomic batch with a deterministic key and persists its single revert audit ID', async () => {
     const receipts = memoryReceipts();
     const mock = mockTaskoid();
-    type Batch = Parameters<NonNullable<Parameters<typeof runTodoistImport>[1]['commitEpicBatch']>>[0];
+    const deps = { apiFor: mock.apiFor, fetchImpl: unexpectedFetch(), receipts };
     const revertAuditId = id('aud', 400);
-    const commitEpicBatch = vi.fn(async (batch: Batch) => ok({
-      epicIds: Object.fromEntries(batch.proposals.map(({ key }, i) => [key, id('epc', 300 + i)])), revertAuditId,
-    }));
-    const deps = { apiFor: mock.apiFor, fetchImpl: unexpectedFetch(), receipts, commitEpicBatch };
     const committed = await runTodoistImport(options({ commit: true, proposeEpics: true }), deps);
-    expect(committed).toMatchObject({ ok: true, value: { revertAuditId } });
-    expect(commitEpicBatch).toHaveBeenCalledTimes(1);
-    const { markers } = receipts.read();
-    const batch = commitEpicBatch.mock.calls[0]?.[0];
+    expect(committed).toMatchObject({ ok: true, value: { dryRun: false, revertAuditId } });
+    const batches = mock.writes.filter(({ path }) => path === API_PATHS.epicBatch);
+    expect(batches).toHaveLength(1);
+    expect(mock.writes.at(-1)?.path).toBe(API_PATHS.epicBatch);
+    const [batch] = batches;
     if (!batch) throw new Error('Missing epic batch');
-    expect(markers[batch.idempotencyKey]).toBe(revertAuditId);
-    expect(batch).toMatchObject({
-      idempotencyKey: expect.stringMatching(/^todoist:v1:epic-batch:[a-f0-9]{64}$/u),
-      proposals: expect.arrayContaining([expect.objectContaining({ name: 'Make release tests repeatable',
-        rootTaskIds: [markers['todoist:v1:task:root']],
-        taskIds: [markers['todoist:v1:task:root'], markers['todoist:v1:task:child-a'], markers['todoist:v1:task:child-b'], markers['todoist:v1:task:grandchild']],
-        workLogIds: expect.arrayContaining([markers['todoist:v1:worklog:together:claude-code:session-101']]),
-      })]),
-    });
+    const { markers } = receipts.read();
+    expect(batch.key).toMatch(/^todoist:v1:epic-batch:[a-f0-9]{64}$/u);
+    expect(markers[batch.key]).toBe(revertAuditId);
+    const proposals = z.array(record).parse(batch.body['proposals']);
+    expect(proposals).toHaveLength(3);
+    expect(proposals).toEqual(expect.arrayContaining([expect.objectContaining({
+      name: 'Make release tests repeatable', projectId: expect.stringMatching(/^prj_/u), rootTaskIds: [markers['todoist:v1:task:root']],
+    })]));
+    for (const proposal of proposals) expect(markers[z.string().parse(proposal['key'])]).toMatch(/^epc_/u);
+    const before = mock.fetchImpl.mock.calls.length;
     await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), deps)).resolves.toMatchObject({ ok: true, value: { epicProposals: [], counts: { tasks: 0 } } });
-    expect(commitEpicBatch).toHaveBeenCalledTimes(1);
+    expect(mock.fetchImpl).toHaveBeenCalledTimes(before);
   });
 
-  it('rejects a proposed batch on the current API before any Taskoid call', async () => {
+  it('derives the same batch key on every run, so a retry after a lost response replays instead of duplicating epics', async () => {
+    const keys = [];
+    for (const lose of [false, true]) {
+      const receipts = memoryReceipts();
+      const mock = mockTaskoid(undefined, workspaceId, lose);
+      const deps = { apiFor: mock.apiFor, fetchImpl: unexpectedFetch(), receipts };
+      const first = await runTodoistImport(options({ commit: true, proposeEpics: true }), deps);
+      if (lose) {
+        expect(first).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+        expect(Object.keys(receipts.read().markers).some((key) => key.startsWith('todoist:v1:epic-batch:'))).toBe(false);
+        expect(receipts.read().markers['todoist:v1:task:root']).toBeDefined();
+        await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), deps)).resolves.toMatchObject({ ok: true, value: { revertAuditId: id('aud', 400), counts: { tasks: 0 } } });
+      } else expect(first).toMatchObject({ ok: true });
+      const batchCalls = mock.fetchImpl.mock.calls.filter(([input]) => new URL(String(input)).pathname === API_PATHS.epicBatch);
+      expect(batchCalls).toHaveLength(lose ? 2 : 1);
+      expect(mock.writes.filter(({ path }) => path === API_PATHS.epicBatch)).toHaveLength(1);
+      keys.push(mock.writes.find(({ path }) => path === API_PATHS.epicBatch)?.key);
+    }
+    expect(keys[0]).toBeDefined();
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it('records nothing for the batch when the server refuses it, and a retry sends the same key and body', async () => {
+    const receipts = memoryReceipts();
+    const probe = mockTaskoid();
+    await runTodoistImport(options({ commit: true, proposeEpics: true }), { apiFor: probe.apiFor, fetchImpl: unexpectedFetch(), receipts: memoryReceipts() });
+    const key = probe.writes.find(({ path }) => path === API_PATHS.epicBatch)?.key;
+    if (key === undefined) throw new Error('Missing epic batch key');
+    const mock = mockTaskoid(key);
+    const deps = { apiFor: mock.apiFor, fetchImpl: unexpectedFetch(), receipts };
+    await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), deps)).resolves.toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    expect(receipts.read().markers[key]).toBeUndefined();
+    expect(mock.writes.some(({ path }) => path === API_PATHS.epicBatch)).toBe(false);
+    await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), deps)).resolves.toMatchObject({ ok: true, value: { revertAuditId: id('aud', 400) } });
+    expect(mock.writes.filter(({ path }) => path === API_PATHS.epicBatch).map((write) => write.key)).toEqual([key]);
+  });
+
+  it('previews proposed epics under --dry-run without any Taskoid call', async () => {
     const mock = mockTaskoid();
-    const result = await runTodoistImport(options({ proposeEpics: true, commit: true }), { apiFor: mock.apiFor, fetchImpl: unexpectedFetch(), receipts: memoryReceipts() });
-    expect(result).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('atomic and revertible') } });
+    const result = await runTodoistImport(options({ proposeEpics: true, commit: true, dryRun: true }), { apiFor: mock.apiFor, fetchImpl: unexpectedFetch(), receipts: memoryReceipts() });
+    expect(result).toMatchObject({ ok: true, value: { dryRun: true, epicProposals: expect.arrayContaining([expect.objectContaining({ name: 'Make release tests repeatable' })]) } });
+    expect(result.ok && 'revertAuditId' in result.value).toBe(false);
     expect(mock.apiFor).not.toHaveBeenCalled();
   });
 

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import type { ApiClient } from '@taskoid/client';
-import { auditEventIdSchema, epicIdSchema } from '@taskoid/contract';
+import { epicBatchInputSchema } from '@taskoid/contract';
 import {
   appError, err, internal, ok, planTodoistImport, todoistSnapshotSchema, unavailable, validation,
   type AppError, type Result, type TodoistImportPlan,
@@ -21,27 +21,16 @@ export const todoistImportOptionsSchema = z.object({
 });
 type ImportOptions = z.output<typeof todoistImportOptionsSchema> & { dryRun: boolean };
 
-type BatchReceipt = z.output<typeof batchReceiptSchema>;
-const batchReceiptSchema = z.strictObject({ epicIds: z.record(z.string(), epicIdSchema), revertAuditId: auditEventIdSchema });
-interface EpicBatch {
-  idempotencyKey: string;
-  proposals: {
-    key: string; projectId: string; name: string; startOn: string | null; targetOn: string | null;
-    rootTaskIds: string[]; taskIds: string[]; workLogIds: string[];
-  }[];
-}
-
 interface ImportDeps {
   apiFor: (key: string) => ApiClient;
   fetchImpl: typeof fetch;
   receipts: TodoistImportReceipts;
   readText?: (path: string) => Promise<string>;
-  commitEpicBatch?: (batch: EpicBatch) => Promise<Result<BatchReceipt, AppError>>;
 }
 
-const report = (plan: TodoistImportPlan, dryRun: boolean, epicCommitSupported: boolean, revertAuditId?: string) => ({
+const report = (plan: TodoistImportPlan, dryRun: boolean, revertAuditId?: string) => ({
   dryRun, counts: plan.counts, warnings: plan.warnings, blockingIssues: plan.blockingIssues, epicProposals: plan.epicProposals,
-  epicCommitSupported, ...(revertAuditId === undefined ? {} : { revertAuditId }),
+  ...(revertAuditId === undefined ? {} : { revertAuditId }),
 });
 
 type Report = ReturnType<typeof report>;
@@ -83,11 +72,8 @@ const receiptId = (markers: Readonly<Record<string, string>>, key: string): stri
 
 const execute = async (plan: TodoistImportPlan, deps: ImportDeps): Promise<Result<Report, AppError>> => {
   if (plan.blockingIssues.length > 0) return err(validation('Todoist import has unresolved validation issues; nothing was written', plan.blockingIssues));
-  if (plan.epicProposals.length > 0 && !deps.commitEpicBatch) {
-    return err(unavailable('Taskoid has no atomic and revertible epic import API. Preview with --dry-run or commit without --propose-epics. Nothing was written.'));
-  }
   const data = deps.receipts.read();
-  if (plan.operations.length === 0 && plan.epicProposals.length === 0) return ok(report(plan, false, deps.commitEpicBatch !== undefined));
+  if (plan.operations.length === 0 && plan.epicProposals.length === 0) return ok(report(plan, false));
   const workspace = await deps.apiFor('todoist:v1:workspace').workspace();
   if (!workspace.ok) return workspace;
   if (data.workspaceId !== null && data.workspaceId !== workspace.value.id) {
@@ -101,18 +87,16 @@ const execute = async (plan: TodoistImportPlan, deps: ImportDeps): Promise<Resul
     data.markers[operation.key] = result.value;
     deps.receipts.save(data);
   }
-  if (plan.epicProposals.length === 0 || !deps.commitEpicBatch) return ok(report(plan, false, deps.commitEpicBatch !== undefined));
+  if (plan.epicProposals.length === 0) return ok(report(plan, false));
   const idempotencyKey = `todoist:v1:epic-batch:${importDigest(JSON.stringify(plan.epicProposals.map((proposal) => proposal.idempotencyKey)))}`;
-  const batch = await deps.commitEpicBatch({
-    idempotencyKey,
-    proposals: plan.epicProposals.map((proposal) => ({
-      key: proposal.idempotencyKey, projectId: resolve(proposal.projectKey), name: proposal.name,
-      startOn: proposal.startOn, targetOn: proposal.targetOn, rootTaskIds: proposal.rootTaskKeys.map(resolve),
-      taskIds: proposal.taskKeys.map(resolve), workLogIds: proposal.workLogKeys.map(resolve),
-    })),
-  });
+  const input = epicBatchInputSchema.parse({ proposals: plan.epicProposals.map((proposal) => ({
+    key: proposal.idempotencyKey, projectId: resolve(proposal.projectKey), name: proposal.name,
+    startOn: proposal.startOn, targetOn: proposal.targetOn, rootTaskIds: proposal.rootTaskKeys.map(resolve),
+  })) });
+  const batch = await deps.apiFor(idempotencyKey).commitEpicBatch(input);
   if (!batch.ok) return batch;
-  const receipt = batchReceiptSchema.parse(batch.value);
+  if ('dryRun' in batch.value) return err(internal('Atomic epic import returned a preview instead of a receipt'));
+  const receipt = batch.value;
   const epicIds = plan.epicProposals.map(({ idempotencyKey }) => [idempotencyKey, receipt.epicIds[idempotencyKey]] as const);
   for (const [key, id] of epicIds) {
     if (id === undefined) return err(internal('Atomic epic import returned an incomplete receipt'));
@@ -120,7 +104,7 @@ const execute = async (plan: TodoistImportPlan, deps: ImportDeps): Promise<Resul
   }
   data.markers[idempotencyKey] = receipt.revertAuditId;
   deps.receipts.save(data);
-  return ok(report(plan, false, true, receipt.revertAuditId));
+  return ok(report(plan, false, receipt.revertAuditId));
 };
 
 export const runTodoistImport = async (options: ImportOptions, deps: ImportDeps): Promise<Result<Report, AppError>> => {
@@ -128,7 +112,7 @@ export const runTodoistImport = async (options: ImportOptions, deps: ImportDeps)
   if (!source.ok) return source;
   const plan = () => importPlan(source.value, deps.receipts.read().markers, options.proposeEpics);
   try {
-    if (options.dryRun || !options.commit) return ok(report(plan(), true, deps.commitEpicBatch !== undefined));
+    if (options.dryRun || !options.commit) return ok(report(plan(), true));
     return await deps.receipts.exclusive(() => execute(plan(), deps));
   } catch (error) {
     if (error instanceof z.ZodError) return err(internal('Invalid Taskoid import receipt or write data; successful operations remain recorded'));
@@ -143,6 +127,5 @@ export const renderTodoistImport = (value: Report): string => [
   ...value.warnings.map((warning) => `Warning: ${warning}`),
   ...value.blockingIssues.map((issue) => `Cannot commit: ${issue}`),
   ...value.epicProposals.map((proposal) => `Epic: ${proposal.name} [${proposal.startOn ?? '?'} – ${proposal.targetOn ?? '?'}]\n  Tasks: ${proposal.taskKeys.join(', ')}\n  Work logs: ${proposal.workLogKeys.join(', ') || 'none'}`),
-  ...(value.epicProposals.length > 0 && !value.epicCommitSupported ? ['Epic proposals are preview-only until an atomic and revertible Taskoid write is available.'] : []),
   ...(value.revertAuditId === undefined ? [] : [`Epic batch revert audit ID: ${value.revertAuditId}`]),
 ].join('\n');

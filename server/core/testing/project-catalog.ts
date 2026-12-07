@@ -82,7 +82,7 @@ export const catalogFixture = () => {
         return rank ? [[p.id, rank]] : [];
       }));
       state.reservedTaskKeys = [...new Set(state.tasks.filter((t) => t.deletedAt === null).map((t) => t.ref.split('-')[0] ?? ''))];
-      seq += BigInt(plan.audit.length);
+      seq += BigInt(plan.audit.length + Number(plan.primaryAudit !== undefined));
       state.revision++;
       writes.push(plan);
       return ok({ response: plan.response, replayed: false });

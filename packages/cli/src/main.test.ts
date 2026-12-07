@@ -1,5 +1,5 @@
 import { taskCreateInputSchema } from '@taskoid/contract';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +18,8 @@ import {
 
 import type * as ClientModule from '@taskoid/client';
 import type { ApiClientOptions } from '@taskoid/client';
-import { appError, err, ok, type AppError, type Result } from '@taskoid/domain';
+import { appError, encodePublicId, err, ok, planTodoistImport, todoistSnapshotSchema, type AppError, type Result } from '@taskoid/domain';
+import { z } from 'zod';
 
 import pkg from '../package.json' with { type: 'json' };
 
@@ -82,6 +83,7 @@ interface FakeApi {
   portfolio: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   getEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   createEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  commitEpicBatch: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   updateEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   deleteEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   startEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
@@ -161,6 +163,8 @@ interface Hoisted {
   repoDetected: boolean;
   saved: CliConfig[];
   apiOptions: ApiClientOptions | null;
+  clientOptions: ApiClientOptions[];
+  importReceipts: ReturnType<typeof TodoistReceiptsModule.fileTodoistImportReceipts> | null;
   authBaseUrl: string | null;
   onToken: ((token: string) => void) | null;
   api: FakeApi;
@@ -180,12 +184,14 @@ const h = vi.hoisted(
     repoDetected: false,
     saved: [],
     apiOptions: null,
+    clientOptions: [],
+    importReceipts: null,
     authBaseUrl: null,
     onToken: null,
     api: {
       listWorkLogs: vi.fn(), getWorkLog: vi.fn(), upsertWorkLog: vi.fn(), updateWorkLog: vi.fn(), linkWorkLogTask: vi.fn(), addWorkLogEvent: vi.fn(), routeWorkLog: vi.fn(),
       overview: vi.fn(), portfolio: vi.fn(),
-      listEpics: vi.fn(), getEpic: vi.fn(), createEpic: vi.fn(), updateEpic: vi.fn(), deleteEpic: vi.fn(),
+      listEpics: vi.fn(), getEpic: vi.fn(), createEpic: vi.fn(), commitEpicBatch: vi.fn(), updateEpic: vi.fn(), deleteEpic: vi.fn(),
       startEpic: vi.fn(), completeEpic: vi.fn(), cancelEpic: vi.fn(), reopenEpic: vi.fn(), restoreEpic: vi.fn(),
       updateTask: vi.fn(),
       completeTask: vi.fn(),
@@ -304,6 +310,7 @@ vi.mock('@taskoid/client', async (importOriginal) => ({
   // second, header-less client for the public surface.
   createApiClient: (options: ApiClientOptions): FakeApi => {
     h.apiOptions ??= options;
+    h.clientOptions.push(options);
     return h.api;
   },
 }));
@@ -323,7 +330,7 @@ vi.mock('@taskoid/auth-client', () => ({
 
 vi.mock('./todoist-import-receipts.js', async (importOriginal) => ({
   ...await importOriginal<typeof TodoistReceiptsModule>(),
-  fileTodoistImportReceipts: () => ({
+  fileTodoistImportReceipts: () => h.importReceipts ?? ({
     read: () => ({ workspaceId: null, markers: {} }),
     save: () => { throw new Error('Unexpected import receipt write'); },
     exclusive: () => { throw new Error('Unexpected import commit'); },
@@ -371,11 +378,13 @@ beforeEach(() => {
   delete process.env['TASKOID_TENANT'];
   h.saved = [];
   h.apiOptions = null;
+  h.clientOptions = [];
+  h.importReceipts = null;
   h.authBaseUrl = null;
   h.onToken = null;
 
   for (const fn of [
-    h.api.currentMe, h.api.workspace, h.api.updateWorkspace,
+    h.api.currentMe, h.api.workspace, h.api.updateWorkspace, h.api.commitEpicBatch,
     h.api.overview, h.api.portfolio,
     h.api.health,
     h.api.me,
@@ -2317,8 +2326,45 @@ describe('taskoid import todoist', () => {
   it.each([true, false])('makes global --dry-run win over --commit (global first: %s)', async (globalFirst) => {
     const args = ['import', 'todoist', '--commit', '--fixture', fixture, '--propose-epics', '--json'];
     await run(...(globalFirst ? ['--dry-run', ...args] : [...args, '--dry-run']));
-    expect(soleJson()).toMatchObject({ ok: true, data: { dryRun: true, epicCommitSupported: false, epicProposals: expect.arrayContaining([expect.objectContaining({ name: 'Make release tests repeatable' })]) } });
+    expect(soleJson()).toMatchObject({ ok: true, data: { dryRun: true, epicProposals: expect.arrayContaining([expect.objectContaining({ name: 'Make release tests repeatable' })]) } });
     expect(h.api.workspace).not.toHaveBeenCalled();
+    expect(h.api.projectCreate).not.toHaveBeenCalled();
+    expect(h.api.commitEpicBatch).not.toHaveBeenCalled();
+  });
+
+  it('commits --propose-epics as one batch under a deterministic key, stores its revert audit ID and skips it on retry', async () => {
+    const plan = planTodoistImport(todoistSnapshotSchema.parse(JSON.parse(readFileSync(fixture, 'utf8'))), {}, true);
+    let n = 0;
+    const publicId = (prefix: 'prj' | 'tsk' | 'epc' | 'aud' | 'wsp') => String(encodePublicId(prefix, `018f1234-5678-7000-8000-${String(++n).padStart(12, '0')}`));
+    const imported = Object.fromEntries(plan.operations.map(({ key, type }) => [key, publicId(type === 'projects' ? 'prj' : 'tsk')]));
+    const revertAuditId = publicId('aud');
+    h.api.workspace.mockResolvedValue(ok({ id: publicId('wsp'), name: 'Test', locale: 'en', timezone: 'UTC', weekStart: 1, slug: 'test', createdAt: '2026-12-07T00:00:00.000Z' }));
+    h.api.commitEpicBatch.mockImplementation(async (input: unknown) => {
+      const proposals = z.object({ proposals: z.array(z.object({ key: z.string() })) }).parse(input).proposals;
+      return ok({ epics: [], epicIds: Object.fromEntries(proposals.map(({ key }, i) => [key, String(encodePublicId('epc', `018f1234-5678-7000-8000-${String(900 + i).padStart(12, '0')}`))])), revertAuditId });
+    });
+    const batchKeys: string[] = [];
+    for (const attempt of [1, 2]) {
+      let markers: Record<string, string> = { ...imported };
+      h.importReceipts = { read: () => ({ workspaceId: null, markers: { ...markers } }), save: (data) => { markers = { ...data.markers }; }, exclusive: (work) => work() };
+      h.clientOptions = [];
+      logSpy.mockClear();
+      await run('import', 'todoist', '--commit', '--fixture', fixture, '--propose-epics', '--json');
+      expect(soleJson()).toMatchObject({ ok: true, data: { dryRun: false, revertAuditId } });
+      expect(h.api.commitEpicBatch).toHaveBeenCalledTimes(attempt);
+      const key = h.clientOptions.map((options) => options.headers?.()['Idempotency-Key'] ?? '').find((value) => value.startsWith('todoist:v1:epic-batch:'));
+      if (key === undefined) throw new Error('Missing epic batch key');
+      batchKeys.push(key);
+      expect(markers[key]).toBe(revertAuditId);
+      expect(h.api.commitEpicBatch.mock.calls.at(-1)?.[0]).toMatchObject({ proposals: expect.arrayContaining([expect.objectContaining({
+        name: 'Make release tests repeatable', rootTaskIds: [imported['todoist:v1:task:root']],
+      })]) });
+      logSpy.mockClear();
+      await run('import', 'todoist', '--commit', '--fixture', fixture, '--propose-epics', '--json');
+      expect(soleJson()).toMatchObject({ ok: true, data: { epicProposals: [] } });
+      expect(h.api.commitEpicBatch).toHaveBeenCalledTimes(attempt);
+    }
+    expect(batchKeys[1]).toBe(batchKeys[0]);
     expect(h.api.projectCreate).not.toHaveBeenCalled();
   });
 

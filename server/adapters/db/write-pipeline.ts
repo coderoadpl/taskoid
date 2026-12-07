@@ -1,7 +1,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { appError, err, ok, type AppError, type Result } from '@taskoid/domain';
-import type { AppliedWrite, PlannedWrite } from '#core/index.js';
+import { auditEntries, type AppliedWrite, type PlannedWrite } from '#core/index.js';
 import { enqueueJobsSql } from '#adapters/jobs/outbox.js';
 import type { Db } from './client.js';
 
@@ -14,7 +14,8 @@ const outcomeSchema = z.object({ rows: z.array(z.object({
 export const applyWrite = async <T>(
   db: Db, plan: PlannedWrite<T>, domainWrite: SQL, relatedWrites: SQL = sql``, condition: SQL = sql`true`, receiptIds?: string[],
 ): Promise<Result<AppliedWrite, AppError>> => {
-  if (receiptIds ? plan.rows.length !== 0 || plan.audit.length !== 0 : plan.rows.length === 0 || plan.rows.length !== plan.audit.length) throw new Error('Every planned row requires an audit entry');
+  const audit = auditEntries(plan);
+  if (receiptIds ? plan.rows.length !== 0 || audit.length !== 0 : plan.rows.length === 0 || plan.rows.length !== plan.audit.length) throw new Error('Every planned row requires an audit entry');
   const { request, response, tenantId } = plan;
   const key = request.idempotencyKey;
   const scope = JSON.stringify([tenantId, request.principal, key]);
@@ -37,7 +38,7 @@ export const applyWrite = async <T>(
       SELECT 1 WHERE (SELECT satisfied FROM precondition) AND (${key}::text IS NULL OR EXISTS (SELECT 1 FROM claimed))
     ), counter AS (
       INSERT INTO audit_counters (id, tenant_id, seq)
-      SELECT gen_random_uuid(), ${tenantId}, ${plan.audit.length}::bigint FROM eligible WHERE ${plan.audit.length} > 0
+      SELECT gen_random_uuid(), ${tenantId}, ${audit.length}::bigint FROM eligible WHERE ${audit.length} > 0
       ON CONFLICT (tenant_id) DO UPDATE SET seq = audit_counters.seq + EXCLUDED.seq RETURNING seq
     ), ${relatedWrites} ${enqueueJobsSql(plan.jobs ?? [], sql`EXISTS (SELECT 1 FROM eligible)`)} written AS (
       ${domainWrite}
@@ -47,10 +48,10 @@ export const applyWrite = async <T>(
     ), audited AS (
       INSERT INTO audit_events
         (id, tenant_id, seq, at, actor_user_id, actor_id, session_id, host, source, request_id, idempotency_key, entity_type, entity_id, action, changes, reverted_event_id, cause_event_id)
-      SELECT (e.value->>'id')::uuid, ${tenantId}, counter.seq - ${plan.audit.length} + e.ordinality,
+      SELECT (e.value->>'id')::uuid, ${tenantId}, counter.seq - ${audit.length} + e.ordinality,
         now(), ${request.actorUserId}, ${request.actorId ?? null}::uuid, ${request.sessionId}, ${request.host}, ${request.source},
         ${request.requestId}, ${key}, e.value->>'entityType', e.value->>'entityId', e.value->>'action', e.value->'changes', (e.value->>'revertedEventId')::uuid, (e.value->>'causeEventId')::uuid
-      FROM counter, jsonb_array_elements(${JSON.stringify(plan.audit)}::jsonb) WITH ORDINALITY e
+      FROM counter, jsonb_array_elements(${JSON.stringify(audit)}::jsonb) WITH ORDINALITY e
       RETURNING id
     )
     SELECT CASE

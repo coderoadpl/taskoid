@@ -4,7 +4,7 @@ import { type z } from 'zod';
 import {
   API_ROUTES,
   type CommentCreateInput, type CommentEditInput,
-  type EpicCloseInput, type EpicCreateInput, type EpicListQuery, type EpicUpdateInput,
+  type EpicBatchInput, type EpicCloseInput, type EpicCreateInput, type EpicListQuery, type EpicUpdateInput,
   type TasksFilter, type TrashQuery, type TaskBulkRequest, type QuickAddInput, type TaskCreateInput, type TaskUpdateInput, type TaskIntentInput, labelWriteOutputSchema, labelWireSchema, labelsListOutputSchema,
   currentMeSchema, workspaceWireSchema, workspaceWriteOutputSchema,
   auditPageSchema,
@@ -294,6 +294,7 @@ export const createApiClient = (options: ApiClientOptions) => ({
   listEpics: (query: EpicListQuery = {}, signal?: AbortSignal) => request(options, API_ROUTES.epics.method, API_ROUTES.epics.path + catalogQueryString(query), API_ROUTES.epics.contract.output, undefined, signal),
   getEpic: (id: string, signal?: AbortSignal) => request(options, API_ROUTES.epicGet.method, API_ROUTES.epicGet.path.replace(':id', encodeURIComponent(id)), API_ROUTES.epicGet.contract.output, undefined, signal),
   createEpic: (input: EpicCreateInput, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.epicCreate.method, API_ROUTES.epicCreate.path + (dryRun ? '?dryRun=true' : ''), API_ROUTES.epicCreate.contract.output, input, signal),
+  commitEpicBatch: (input: EpicBatchInput, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.epicBatch.method, API_ROUTES.epicBatch.path + (dryRun ? '?dryRun=true' : ''), API_ROUTES.epicBatch.contract.output, input, signal),
   updateEpic: (id: string, input: EpicUpdateInput, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request(withIfMatch(options, ifMatch), API_ROUTES.epicUpdate.method, versionedPath(API_ROUTES.epicUpdate.path, id, dryRun), API_ROUTES.epicUpdate.contract.output, input, signal),
   deleteEpic: (id: string, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request(withIfMatch(options, ifMatch), API_ROUTES.epicDelete.method, versionedPath(API_ROUTES.epicDelete.path, id, dryRun), API_ROUTES.epicDelete.contract.output, {}, signal),
   startEpic: (id: string, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request(withIfMatch(options, ifMatch), API_ROUTES.epicStart.method, versionedPath(API_ROUTES.epicStart.path, id, dryRun), API_ROUTES.epicStart.contract.output, {}, signal),

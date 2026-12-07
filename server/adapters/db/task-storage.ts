@@ -16,7 +16,7 @@ const ordered = (plan: PlannedWrite<CatalogRow>, kind: 'task' | 'task-cascade') 
   ? [{ ...row.value, ord: index + 1, created: plan.audit[index]?.action.endsWith('.create') ?? false, link: row.kind === 'task' ? row.epicLink ?? null : null }] : []));
 const quickAdds = (plan: PlannedWrite<CatalogRow>) => JSON.stringify(plan.rows.flatMap((row) => row.kind === 'task' && row.quickAdd
   ? [{ ...row.quickAdd, taskId: row.value.id, createdAt: row.value.createdAt }] : []));
-export const auditSeq = (plan: PlannedWrite<CatalogRow>, ord: SQL) => sql`((SELECT seq FROM counter) - ${plan.audit.length}::bigint + ${ord})`;
+export const auditSeq = (plan: PlannedWrite<CatalogRow>, ord: SQL) => sql`((SELECT seq FROM counter) - ${plan.audit.length + Number(plan.primaryAudit !== undefined)}::bigint + ${ord})`;
 export const taskWrites = (plan: PlannedWrite<CatalogRow>) => sql`
  updated_task AS (
  UPDATE tasks t SET project_id=r."projectId", rank=r.rank, status_id=r."statusId", status_category=r."statusCategory", section_id=r."sectionId", ref=r.ref, label_ids=r."labelIds",

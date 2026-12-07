@@ -1,9 +1,9 @@
 import type { Hono } from 'hono';
 import { API_PATHS } from '@taskoid/contract';
 import { err, ok, validation, type Identity } from '@taskoid/domain';
-import { getEpic, listEpics, writeEpic, type EpicCommand } from '#core/index.js';
+import { commitEpicBatch, getEpic, listEpics, writeEpic, type EpicCommand } from '#core/index.js';
 import type { AppDeps } from './composition.js';
-import { parseWriteRequest } from './write-request.js';
+import { parseWriteRequest, readJsonBody } from './write-request.js';
 import { requestContext, respond, respondVersioned, storedResponse } from './respond.js';
 
 type EpicApp = Hono<{ Variables: { identity: Identity; sessionId: string | null } }>;
@@ -17,6 +17,18 @@ export const registerEpicRoutes = (app: EpicApp, deps: AppDeps) => {
   const ctxOf = (identity: Identity) => ({ identity, tenantCreationMode: deps.tenantCreationMode });
   app.get(API_PATHS.epics, async (c) => respond(c.req, await listEpics(ctxOf(c.get('identity')), c.req.query(), deps)));
   app.get(API_PATHS.epicGet, async (c) => respondVersioned(c.req, await getEpic(ctxOf(c.get('identity')), c.req.param('id'), deps)));
+  app.post(API_PATHS.epicBatch, async (c) => {
+    const body = await readJsonBody(c.req);
+    if (!body.ok) return respond(c.req, body);
+    const identity = c.get('identity');
+    const request = parseWriteRequest(c.req.raw, body.value, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+    if (!request.ok) return respond(c.req, request);
+    const result = await commitEpicBatch(ctxOf(identity), body.value, deps, request.value, (data) => storedResponse(c.req, ok(data)));
+    if (!result.ok) return respond(c.req, result);
+    if ('dryRun' in result.value) return respond(c.req, ok(result.value));
+    const { response, replayed } = result.value;
+    return new Response(response.body, { status: response.status, headers: { ...response.headers, ...(replayed ? { 'Idempotent-Replayed': 'true' } : {}) } });
+  });
   for (const [method, path, command] of WRITES) {
     app.on(method, path, async (c) => {
       const text = await c.req.text();

@@ -3,25 +3,25 @@ import {
   validateProjectTree, validateStatusSet, validation, validationDetails,
   type AppError, type AuditEvent, type FieldChange, type PublicIdPrefix, type Result, type Task,
 } from '@taskoid/domain';
-import { auditRevertOutputSchema, emptyProjectInputSchema, REVERTIBLE_ENTITY_TYPES, taskListItem, taskRelationToWire, type AuditRevertOutput } from '@taskoid/contract';
+import { auditEventIdSchema, auditRevertOutputSchema, emptyProjectInputSchema, epicIdSchema, REVERTIBLE_ENTITY_TYPES, taskListItem, taskRelationToWire, type AuditRevertOutput } from '@taskoid/contract';
 import { z } from 'zod';
 import { authorizeTenant, isHumanWorkspaceOwner, mayOnProject } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import type { JobRequest } from '../jobs.js';
 import type { AuditRepository } from '../ports.js';
-import { catalogWire, isCatalogRetry, planCatalog, taskCascadeSchema, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
+import { catalogWire, isCatalogRetry, planCatalog, planCatalogBatch, taskCascadeSchema, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
 import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
 import { planTaskDelete, planTaskRestore } from './task-trash.js';
 import { advanceSnapshot } from './task-bulk.js';
 import { chooseStatus, inheritEpic, liveActor } from './task-update.js';
 import { rootOf, taskDescendants, validateTaskTree } from './task-tree.js';
-import { concealedTasks, detachGroupOf, epicSelection, planEpicRevert, type EpicPlan } from './epics.js';
+import { concealedTasks, detachGroupOf, epicBatchRequest, epicSelection, planEpicBatchRevert, planEpicRevert, type EpicPlan } from './epics.js';
 import { planTaskRelationRevert, taskRelationRevertSelection } from './task-relations.js';
 import { authorizeCommentRevert, planCommentRevert } from './comments.js';
 import { projectProposalError } from './projects.js';
 
 const REVERT_WINDOW_DAYS = 7;
-type RevertKind = (typeof REVERTIBLE_ENTITY_TYPES)[number];
+type RevertKind = Exclude<(typeof REVERTIBLE_ENTITY_TYPES)[number], 'epic_batch'>;
 const KIND_PREFIX: Record<RevertKind, PublicIdPrefix> = { task: 'tsk', project: 'prj', label: 'lbl', status: 'sts', section: 'sec', epic: 'epc', task_relation: 'rel', comment: 'cmt' };
 const FIELD_PREFIX: Record<string, PublicIdPrefix> = {
   projectId: 'prj', statusId: 'sts', sectionId: 'sec', workspaceId: 'wsp', assigneeActorId: 'act', createdByActorId: 'act', updatedByActorId: 'act',
@@ -283,6 +283,38 @@ export const isAuditAuthorOrHumanOwner = (
   sessionId: WriteRequest['sessionId'],
 ): boolean => eventActorId === actor.id || (sessionId !== null && isHumanWorkspaceOwner(actor, staffRole));
 
+const revertEpicBatch = async (ctx: Ctx, event: AuditEvent, eventId: string, deps: CatalogDeps, request: WriteRequest,
+  serialize: (data: AuditRevertOutput) => StoredResponse) => {
+  const scope = authorizeTenant(ctx, 'epic:write');
+  if (!scope.ok) return scope;
+  if (ctx.identity.scopes?.includes('epics:write') === false) return err(appError('forbidden', 'Reverting an epic batch requires epics:write'));
+  if (event.action !== 'epic_batch.create') return unsupported('An epic batch revert event cannot itself be reverted');
+  if (request.ifMatch !== undefined) return err(validation('If-Match is not supported on an epic batch'));
+  const ids = z.array(epicIdSchema).min(1).max(100).safeParse(event.changes.find((change) => change.field === 'epicIds')?.after);
+  if (!ids.success || event.entityId !== eventId) return unsupported('The audit event does not describe an epic batch');
+  const epicIds = ids.data.flatMap((id) => decodePublicId('epc', id) ?? []);
+  if (new Set(epicIds).size !== ids.data.length) return unsupported('The audit event does not describe an epic batch');
+  const writeRequest = epicBatchRequest(ctx, request);
+  for (let attempt = 0; attempt < 32; attempt++) {
+    const snapshot = await deps.catalog.snapshot(scope.value, { epicBatch: { epicIds } });
+    const replay = await deps.catalog.replay(scope.value, writeRequest);
+    if (!replay.ok) return replay;
+    if (replay.value) return ok(replay.value);
+    const at = deps.clock.nowIso();
+    if (Date.parse(event.at) < Date.parse(at) - REVERT_WINDOW_DAYS * 86_400_000) return stale('The event is older than seven days');
+    const reverted = planEpicBatchRevert(ctx, event, epicIds, snapshot, { at, nextId: () => deps.ids.nextId() });
+    if (!reverted.ok) return reverted;
+    const { rows, before, changed } = reverted.value;
+    const plan = planCatalogBatch(scope.value, rows, before, { id: deps.ids.nextId(), entityType: 'epic_batch', entityId: event.entityId,
+      action: 'epic_batch.revert', revertedEventId: event.id, changes: [{ field: 'epicIds', before: ids.data, after: null }] }, deps);
+    const data: AuditRevertOutput = { revertedEventId: auditEventIdSchema.parse(eventId), entityType: 'epic_batch', entity: { id: eventId, epicIds: ids.data },
+      tasks: changed.filter((task) => mayOnProject(ctx, 'task:read', task.projectId)).map(taskListItem) };
+    const result = await executePlan({ ...plan, concealed: concealedTasks(ctx, changed) }, writeRequest, () => data, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
+    if (!isCatalogRetry(result)) return result;
+  }
+  return err(appError('conflict', 'Workspace is changing; retry the request'));
+};
+
 export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, deps: CatalogDeps & { audit: AuditRepository }, request: WriteRequest,
   serialize: (data: AuditRevertOutput) => StoredResponse) => {
   const scope = authorizeTenant(ctx, 'audit:revert');
@@ -298,9 +330,10 @@ export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, dep
   if (!isAuditAuthorOrHumanOwner(actor.value, ctx.identity.staffRole, event.actorId, request.sessionId)) return err(appError('forbidden', 'Only the actor of this event or a human workspace owner with an active session may revert it'));
   const kind = z.enum(REVERTIBLE_ENTITY_TYPES).safeParse(event.entityType);
   if (!kind.success) return err(validation('Events of this entity type cannot be reverted'));
+  if (event.causeEventId) return unsupported('This change belongs to another write; revert the event that owns it', encodePublicId('aud', event.causeEventId));
+  if (kind.data === 'epic_batch') return revertEpicBatch(ctx, event, eventId, deps, request, serialize);
   const entityId = decodePublicId(KIND_PREFIX[kind.data], event.entityId);
   if (!entityId) return err(validation('The audit event names no revertible entity'));
-  if (event.causeEventId) return unsupported('This change belongs to another write; revert the event that owns it', encodePublicId('aud', event.causeEventId));
   const moved = kind.data === 'task' && event.changes.some((change) => change.field === 'projectId');
   for (let attempt = 0; attempt < 32; attempt++) {
     const snapshot = await deps.catalog.snapshot(scope.value, selectionFor(kind.data, entityId, event));

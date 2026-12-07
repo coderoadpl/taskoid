@@ -46,6 +46,7 @@ export const isHumanWorkspaceOwner = (
 ): boolean => actor.kind === 'human' && staffRole === 'owner';
 
 const RESOURCE_SCOPES: Partial<Record<Capability, string>> = {
+  'epic:create': 'epics:write',
   'task:read': 'tasks:read', 'task:update': 'tasks:update',
   'comment:read': 'comments:read', 'comment:create': 'comments:create',
   'comment:update': 'comments:update', 'comment:delete': 'comments:delete',

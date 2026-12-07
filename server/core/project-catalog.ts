@@ -73,6 +73,7 @@ interface CatalogSelection {
   trashedLabelId?: string;
   epicStates?: boolean;
   epicWrite?: { idOrRef: string | null; tasks: boolean; groups: string[]; deletionGroup: boolean };
+  epicBatch?: { rootIds: string[] } | { epicIds: string[] };
 }
 export interface ProjectCatalog {
   findLabel(tenantId: string, id: string): Promise<Label | null>;
@@ -141,6 +142,11 @@ export const planCatalog = (tenantId: string, rows: CatalogRow[], before: Catalo
     };
   }) };
 };
+export const planCatalogBatch = (tenantId: string, rows: CatalogRow[], before: CatalogRow[], primaryAudit: NonNullable<ChangeSet<CatalogRow>['primaryAudit']>, deps: Pick<CatalogDeps, 'ids'>): ChangeSet<CatalogRow> => {
+  const plan = planCatalog(tenantId, rows, before, 'update', deps);
+  return { ...plan, primaryAudit, audit: plan.audit.map((event) => ({ ...event, causeEventId: primaryAudit.id })) };
+};
+
 export const checkCatalogCondition = (row: VersionedCatalogRow, request: WriteRequest): Result<true, AppError> => {
   if (request.ifMatch === undefined) return ok(true);
   if (!ifMatchSchema.safeParse(request.ifMatch).success) return err(appError('validation', 'Invalid If-Match validator'));

@@ -38,7 +38,7 @@ const clientMethods = {
   taskRelations: 'listTaskRelations', taskRelationCreate: 'addTaskRelation', taskRelationDelete: 'deleteTaskRelation',
   taskUpdate: 'updateTask', taskComplete: 'completeTask', taskCancel: 'cancelTask', taskReopen: 'reopenTask',
   tasks: 'listTasks',
-  epics: 'listEpics', epicGet: 'getEpic', epicCreate: 'createEpic', epicUpdate: 'updateEpic', epicDelete: 'deleteEpic',
+  epics: 'listEpics', epicGet: 'getEpic', epicCreate: 'createEpic', epicBatch: 'commitEpicBatch', epicUpdate: 'updateEpic', epicDelete: 'deleteEpic',
   epicStart: 'startEpic', epicComplete: 'completeEpic', epicCancel: 'cancelEpic', epicReopen: 'reopenEpic', epicRestore: 'restoreEpic',
   workLogs: 'listWorkLogs', workLogGet: 'getWorkLog', workLogUpsert: 'upsertWorkLog', workLogUpdate: 'updateWorkLog',
   workLogLinkTask: 'linkWorkLogTask', workLogEvent: 'addWorkLogEvent', workLogRoute: 'routeWorkLog',
