@@ -80,8 +80,8 @@ const killGroup = (pid: number | undefined): void => {
   }
 };
 
-const runGitAsync = (cwd: string, args: readonly string[], timeout: number): Promise<GitRun> => new Promise((resolve) => {
-  if (timeout <= 0) {
+const runGitAsync = (cwd: string, args: readonly string[], timeout: number, signal?: AbortSignal): Promise<GitRun> => new Promise((resolve) => {
+  if (timeout <= 0 || signal?.aborted === true) {
     resolve({ ok: false, message: `git ${args[0] ?? ''} had no time left`, notARepository: false });
     return;
   }
@@ -93,15 +93,19 @@ const runGitAsync = (cwd: string, args: readonly string[], timeout: number): Pro
     if (settled) return;
     settled = true;
     clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
     resolve(run);
   };
-  const timer = setTimeout(() => {
+  const stop = (message: string) => {
     killGroup(child.pid);
     child.stdout.destroy();
     child.stderr.destroy();
     child.unref();
-    settle({ ok: false, message: `git ${args[0] ?? ''} timed out after ${String(timeout)} ms`, notARepository: false });
-  }, timeout);
+    settle({ ok: false, message, notARepository: false });
+  };
+  const abort = () => { stop(`git ${args[0] ?? ''} was cancelled`); };
+  const timer = setTimeout(() => { stop(`git ${args[0] ?? ''} timed out after ${String(timeout)} ms`); }, timeout);
+  signal?.addEventListener('abort', abort, { once: true });
   child.stdout.on('data', (chunk: Buffer) => { stdout.push(chunk); });
   child.stderr.on('data', (chunk: Buffer) => { stderr.push(chunk); });
   child.once('error', (error) => { settle({ ok: false, message: `git ${args[0] ?? ''} failed: ${error.message}`, notARepository: false }); });
@@ -170,10 +174,10 @@ export const discoverGit = (directory: string, timeout = GIT_TIMEOUT_MS): GitDis
   return located.kind === 'done' ? located.discovery : linkedDiscovery(directory, located, runGit(located.topLevel, WORKTREE_LIST, timeout));
 };
 
-const discoverGitBefore = async (directory: string, deadline: number, now: () => number): Promise<GitDiscovery> => {
-  const located = locate(directory, nearestGitEntry(directory), await runGitAsync(directory, REV_PARSE, deadline - now()));
+const discoverGitBefore = async (directory: string, deadline: number, now: () => number, signal?: AbortSignal): Promise<GitDiscovery> => {
+  const located = locate(directory, nearestGitEntry(directory), await runGitAsync(directory, REV_PARSE, deadline - now(), signal));
   if (located.kind === 'done') return located.discovery;
-  return linkedDiscovery(directory, located, await runGitAsync(located.topLevel, WORKTREE_LIST, deadline - now()));
+  return linkedDiscovery(directory, located, await runGitAsync(located.topLevel, WORKTREE_LIST, deadline - now(), signal));
 };
 
 interface ResolutionBase {
@@ -275,9 +279,9 @@ export const resolveRepoConfig = (directory: string, gitTimeoutMs = GIT_TIMEOUT_
   return fromDiscovery(cwd, discoverGit(cwd, gitTimeoutMs));
 };
 
-export const resolveRepoConfigBefore = async (directory: string, deadline: number, now: () => number): Promise<RepoResolution> => {
+export const resolveRepoConfigBefore = async (directory: string, deadline: number, now: () => number, signal?: AbortSignal): Promise<RepoResolution> => {
   const cwd = realpathSync(directory);
-  return fromDiscovery(cwd, await discoverGitBefore(cwd, deadline, now));
+  return fromDiscovery(cwd, await discoverGitBefore(cwd, deadline, now, signal));
 };
 
 export const taskoidJsonText = (config: TaskoidJson): string => `${JSON.stringify(config, null, 2)}\n`;

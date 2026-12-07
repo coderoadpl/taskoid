@@ -25,7 +25,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "mcp__.*taskoid.*",
+        "matcher": "^mcp__(?:plugin_taskoid_)?taskoid__",
         "hooks": [
           {
             "type": "command",
@@ -37,7 +37,7 @@
     ],
     "PostToolUseFailure": [
       {
-        "matcher": "mcp__.*taskoid.*",
+        "matcher": "^mcp__(?:plugin_taskoid_)?taskoid__",
         "hooks": [
           {
             "type": "command",

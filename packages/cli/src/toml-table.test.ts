@@ -75,6 +75,71 @@ describe('upsertTomlTable', () => {
     expect(upsert('[mcp_servers.taskoid]\ncommand = "a"\ncommand = "b"\n')).toEqual({ ok: false, error: 'config.toml sets command twice in [mcp_servers.taskoid]' });
   });
 
+  it('finds the table under a Unicode-escaped key and edits it in place', () => {
+    for (const quoted of ['"\\u0074askoid"', '"\\U00000074askoid"']) {
+      const text = `# keep\n[mcp_servers.${quoted}] # ours\ncommand = "old" # keep too\n`;
+      expect(value(text)).toBe(`# keep\n[mcp_servers.${quoted}] # ours\ncommand = "taskoid" # keep too\nargs = ["mcp"]\n`);
+    }
+    expect(upsert('[mcp_servers.taskoid]\n[mcp_servers."\\u0074askoid"]\n')).toEqual({ ok: false, error: 'config.toml declares [mcp_servers.taskoid] more than once' });
+  });
+
+  it('decodes every basic escape and keeps multi-line strings with line-ending backslashes', () => {
+    const text = [
+      's = "\\b\\t\\n\\f\\r\\"\\\\ \\u00e9 \\U0001F600"',
+      'tab = "a\tb"',
+      'm = """',
+      'one \\',
+      '   two \\  ',
+      '  three \\u0041"" """',
+      "lit = '''",
+      "raw \\ ''",
+      "'''",
+      '',
+    ].join('\n');
+    expect(value(text).startsWith(text)).toBe(true);
+  });
+
+  it('fails closed on invalid escapes, surrogates and control characters', () => {
+    const invalid = [
+      's = "\\x41"\n', 's = "\\e"\n', 's = "\\u00"\n', 's = "\\U0000004"\n', 's = "\\uZZZZ"\n', 's = "\\uD800"\n', 's = "\\U0000DFFF"\n',
+      's = "\\U00110000"\n', 's = "a\\', 's = "a\u0001b"\n', "s = 'a\u007fb'\n", 's = """a\u0000"""\n', "s = '''a\u0002'''\n",
+      's = """a\\ b"""\n', 's = """a\\q"""\n', 's = """a\rb"""\n', 's = "\\uDFFF"\n', '["\\uD83D"]\n',
+    ];
+    for (const text of invalid) {
+      const result = upsert(text);
+      expect(result.ok, JSON.stringify(text)).toBe(false);
+      if (!result.ok) expect(result.error).toMatch(/^config\.toml is not valid TOML \(line \d+:/u);
+    }
+  });
+
+  it('fails closed on duplicate keys, tables and redefinitions anywhere in the file', () => {
+    const invalid = [
+      'a = 1\na = 2\n',
+      'a = 1\n"\\u0061" = 2\n',
+      '[other]\nx = 1\n[other]\ny = 2\n',
+      '[other]\nx = 1\n["\\u006fther"]\n',
+      'a = { b = 1, b = 2 }\n',
+      'a = { b = 1 }\na.c = 2\n',
+      'a = { b = 1 }\n[a.c]\n',
+      'a = 1\n[a]\n',
+      'a = [{ x = 1, x = 2 }]\n',
+      '[fruit]\napple.color = "red"\n[fruit.apple]\n',
+      '[x.y]\n[x]\ny.z = 1\n',
+      '[[list]]\n[list]\n',
+      'list = []\n[[list]]\n',
+    ];
+    for (const text of invalid) {
+      const result = upsert(text);
+      expect(result.ok, JSON.stringify(text)).toBe(false);
+      if (!result.ok) expect(result.error).toMatch(/^config\.toml is not valid TOML \(line \d+: /u);
+    }
+  });
+
+  it('accepts what the semantic rules allow', () => {
+    const text = '[fruit]\napple.color = "red"\n[fruit.apple.texture]\nsmooth = true\n[x.y.z]\n[x]\n[[list]]\na = 1\n[[list]]\na = 1\n[list.sub]\nb = 2\n';
+    expect(value(text).startsWith(text)).toBe(true);
+  });
+
   it('leaves subtables of the table alone', () => {
     const text = '[mcp_servers.taskoid]\ncommand = "taskoid"\nargs = ["mcp"]\n\n[mcp_servers.taskoid.env]\nTASKOID_WORKSPACE = "acme"\n';
     expect(value(text)).toBe(text);

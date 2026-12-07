@@ -51,8 +51,19 @@ describe('the Claude Code plugin', () => {
       for (const group of groups) expect(group.hooks[0]?.command, event).toBe(`taskoid hook claude-code ${event}`);
     }
     expect(hooks.hooks.SessionEnd?.[0]?.hooks[0]?.timeout).toBe(1.5);
-    expect(hooks.hooks.PostToolUse?.[0]?.matcher).toBe('mcp__.*taskoid.*');
-    expect(hooks.hooks.PostToolUseFailure?.[0]?.matcher).toBe('mcp__.*taskoid.*');
+  });
+
+  it('matches only the tools of the taskoid MCP server, bundled or user-configured', () => {
+    for (const event of ['PostToolUse', 'PostToolUseFailure'] as const) {
+      const matcher = hooks.hooks[event]?.[0]?.matcher;
+      expect(matcher, event).toBe('^mcp__(?:plugin_taskoid_)?taskoid__');
+      const pattern = new RegExp(matcher ?? '$^', 'u');
+      for (const tool of ['mcp__taskoid__task_get', 'mcp__plugin_taskoid_taskoid__worklog_update']) expect(pattern.test(tool), tool).toBe(true);
+      for (const tool of [
+        'mcp__my_taskoid_clone__task_get', 'mcp__taskoidx__task_get', 'mcp__plugin_other_taskoid__task_get', 'mcp__plugin_taskoid_cloud__task_get',
+        'mcp__github__search_taskoid', 'Bash', 'x_mcp__taskoid__task_get',
+      ]) expect(pattern.test(tool), tool).toBe(false);
+    }
   });
 
   it('ships the same skill as the Codex setup', () => {

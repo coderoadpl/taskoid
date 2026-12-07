@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -200,6 +200,132 @@ describe('initCodex', () => {
     const report = run(linkedRoot);
     expect(report.codexHome).toBe(realHome);
     expect(readdirSync(realHome).sort()).toEqual(['config.toml', 'hooks.json']);
+  });
+
+  it('moves its handler out of a matcher group even when the handler is already current', () => {
+    const target = dirs();
+    mkdirSync(target.codexHome);
+    const current = { type: 'command', command: ourCommand('Stop'), timeout: 5 };
+    writeFileSync(join(target.codexHome, 'hooks.json'), JSON.stringify({
+      hooks: {
+        Stop: [{ matcher: 'Bash', hooks: [current] }],
+        SessionEnd: [{ matcher: '*', hooks: [{ type: 'command', command: 'cleanup' }, { type: 'command', command: ourCommand('SessionEnd'), timeout: 2 }] }],
+      },
+    }));
+    expect(actions(run(target))['hooks.json']).toBe('update');
+    const hooks = hooksSchema.parse(JSON.parse(read(join(target.codexHome, 'hooks.json'))));
+    expect(hooks.hooks['Stop']).toEqual([{ hooks: [current] }]);
+    expect(hooks.hooks['SessionEnd']).toEqual([
+      { matcher: '*', hooks: [{ type: 'command', command: 'cleanup' }] },
+      { hooks: [{ type: 'command', command: ourCommand('SessionEnd'), timeout: 2 }] },
+    ]);
+    expect(actions(run(target))['hooks.json']).toBe('unchanged');
+  });
+
+  it('updates the file an AGENTS.md symlink points to inside the project and keeps the link', () => {
+    const target = dirs();
+    mkdirSync(join(target.projectDir, 'docs'), { recursive: true });
+    writeFileSync(join(target.projectDir, 'CLAUDE.md'), '# Rules\n');
+    symlinkSync('CLAUDE.md', join(target.projectDir, 'AGENTS.md'));
+    expect(actions(run(target))['AGENTS.md']).toBe('update');
+    expect(lstatSync(join(target.projectDir, 'AGENTS.md')).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(join(target.projectDir, 'AGENTS.md'))).toBe('CLAUDE.md');
+    expect(read(join(target.projectDir, 'CLAUDE.md'))).toMatch(/^# Rules\n\n<!-- taskoid:start -->\n/u);
+    expect(readdirSync(target.projectDir).filter((name) => name.includes('.taskoid-'))).toEqual([]);
+    expect(actions(run(target))['AGENTS.md']).toBe('unchanged');
+
+    const nested = dirs();
+    mkdirSync(join(nested.projectDir, 'docs'), { recursive: true });
+    writeFileSync(join(nested.projectDir, 'docs', 'agents.md'), '# Nested\n');
+    symlinkSync(join('docs', 'agents.md'), join(nested.projectDir, 'AGENTS.md'));
+    expect(actions(run(nested))['AGENTS.md']).toBe('update');
+    expect(read(join(nested.projectDir, 'docs', 'agents.md'))).toMatch(/^# Nested\n\n<!-- taskoid:start -->/u);
+
+    const viaLink = dirs();
+    mkdirSync(join(viaLink.projectDir, 'real'), { recursive: true });
+    writeFileSync(join(viaLink.projectDir, 'real', 'rules.md'), '# Real\n');
+    symlinkSync('real', join(viaLink.projectDir, 'via'));
+    symlinkSync(join('via', 'rules.md'), join(viaLink.projectDir, 'AGENTS.md'));
+    expect(actions(run(viaLink))['AGENTS.md']).toBe('update');
+    expect(read(join(viaLink.projectDir, 'real', 'rules.md'))).toMatch(/^# Real\n\n<!-- taskoid:start -->/u);
+  });
+
+  it('refuses an AGENTS.md symlink that leaves the project or does not reach a regular file, writing nothing', () => {
+    const outsideName = `outside-${String(counter)}.md`;
+    const outsideFile = join(root, outsideName);
+    writeFileSync(outsideFile, '# Outside\n');
+    const cases: [string, (projectDir: string) => void, RegExp][] = [
+      ['outside', (projectDir) => symlinkSync(join('..', '..', outsideName), join(projectDir, 'AGENTS.md')), /links outside/u],
+      ['dangling', (projectDir) => symlinkSync('missing.md', join(projectDir, 'AGENTS.md')), /does not resolve/u],
+      ['directory', (projectDir) => {
+        mkdirSync(join(projectDir, 'dir'));
+        symlinkSync('dir', join(projectDir, 'AGENTS.md'));
+      }, /does not link to a regular file/u],
+      ['outside through a linked directory', (projectDir) => {
+        symlinkSync(join('..', '..'), join(projectDir, 'up'));
+        symlinkSync(join('up', outsideName), join(projectDir, 'AGENTS.md'));
+      }, /links outside/u],
+      ['self', (projectDir) => symlinkSync('.', join(projectDir, 'AGENTS.md')), /links outside|does not link/u],
+    ];
+    for (const [name, arrange, expected] of cases) {
+      const target = dirs();
+      mkdirSync(target.projectDir);
+      arrange(target.projectDir);
+      const result = initCodex({ ...target, dryRun: false });
+      expect(result.ok, name).toBe(false);
+      if (!result.ok) {
+        expect(result.error.message, name).toMatch(expected);
+        expect(result.error.message.endsWith('; nothing was written'), name).toBe(true);
+      }
+      expect(readdirSync(join(target.projectDir, '..')).sort(), name).toEqual(['project']);
+    }
+    expect(read(outsideFile)).toBe('# Outside\n');
+  });
+
+  it('stages every file first and rolls back committed files when a later rename fails', () => {
+    const target = dirs();
+    mkdirSync(target.codexHome);
+    mkdirSync(target.projectDir);
+    writeFileSync(join(target.codexHome, 'hooks.json'), '{"description": "mine"}\n', { mode: 0o640 });
+    writeFileSync(join(target.projectDir, 'AGENTS.md'), '# Rules\n');
+    const before = { ...snapshot(target.codexHome), ...snapshot(target.projectDir) };
+    let renames = 0;
+    const result = initCodex({ ...target, dryRun: false }, {
+      rename: (from, to) => {
+        renames += 1;
+        if (renames === 3) throw new Error('disk full');
+        renameSync(from, to);
+      },
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.message).toMatch(/AGENTS\.md: disk full; every earlier write was rolled back$/u);
+      expect(result.error.details).toMatchObject({
+        applied: [join(target.codexHome, 'hooks.json'), join(target.codexHome, 'config.toml')],
+        rolledBack: [join(target.codexHome, 'config.toml'), join(target.codexHome, 'hooks.json')],
+        failed: join(target.projectDir, 'AGENTS.md'),
+      });
+    }
+    expect({ ...snapshot(target.codexHome), ...snapshot(target.projectDir) }).toEqual(before);
+    expect(statSync(join(target.codexHome, 'hooks.json')).mode & 0o777).toBe(0o640);
+    expect(readdirSync(target.projectDir)).toEqual(['AGENTS.md']);
+  });
+
+  it('removes every staged file and created directory and writes nothing when staging fails', () => {
+    const target = dirs();
+    mkdirSync(target.projectDir, { mode: 0o500 });
+    try {
+      const result = initCodex({ ...target, dryRun: false });
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.message).toMatch(/AGENTS\.md: .*; nothing was written$/u);
+        expect(result.error.details).toMatchObject({ applied: [], rolledBack: [], failed: join(target.projectDir, 'AGENTS.md') });
+      }
+      expect(readdirSync(join(target.projectDir, '..'))).toEqual(['project']);
+      expect(readdirSync(target.projectDir)).toEqual([]);
+    } finally {
+      chmodSync(target.projectDir, 0o700);
+    }
   });
 
   it('refuses a root that is a file', () => {

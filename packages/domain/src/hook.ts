@@ -4,7 +4,7 @@ import { validation, type AppError } from './errors.js';
 import { decodePublicId, encodePublicId } from './public-id.js';
 import { captureAntigravitySession, captureT3Thread } from './session-capture.js';
 import { workLogIdentityTextSchema, workLogTextSchema, type WorkLogState } from './work-log.js';
-import { resumeArgv, safeResumeSessionIdSchema } from './work-log-open.js';
+import { safeResumeSessionIdSchema } from './work-log-open.js';
 
 export const HOOK_HARNESSES = ['claude-code', 'codex', 'antigravity'] as const;
 export type HookHarness = (typeof HOOK_HARNESSES)[number];
@@ -68,7 +68,7 @@ const FAILURE_CODES: ReadonlyMap<string, HookFailureCategory> = new Map<string, 
   ['connection_error', 'network'], ['api_error', 'server_error'], ['server_error', 'server_error'], ['internal_server_error', 'server_error'],
   ['aborted', 'cancelled'], ['cancelled', 'cancelled'], ['canceled', 'cancelled'], ['interrupted', 'cancelled'],
 ]);
-const SESSION_SOURCES: ReadonlySet<string> = new Set(['startup', 'resume', 'clear', 'compact']);
+const SESSION_SOURCES: ReadonlySet<string> = new Set(['startup', 'resume', 'clear', 'compact', 'fork']);
 const END_REASONS: ReadonlySet<string> = new Set(['clear', 'logout', 'prompt_input_exit', 'resume', 'exit', 'bypass_permissions_disabled', 'other']);
 const FAILED_STATUSES: ReadonlySet<string> = new Set(['failed', 'failure', 'error', 'errored']);
 
@@ -149,8 +149,8 @@ const allowed = (allowList: ReadonlySet<string>, value: string | undefined, othe
   value === undefined ? undefined : allowList.has(value) ? value : otherwise;
 
 export const normalizeHook = (harness: HookHarness, event: HookEvent, payload: HookPayload, env: Env): Result<HookSession, AppError> => {
-  const thread = captureT3Thread(env);
-  const t3 = thread.ok && thread.value !== null ? thread.value : {};
+  const t3Thread = captureT3Thread(env);
+  const t3 = t3Thread.ok && t3Thread.value !== null ? t3Thread.value : {};
   let nativeSessionId: string | undefined;
   let cwd = pick(payload, pathText, 'cwd');
   let repoRoot: string | undefined;
@@ -160,20 +160,26 @@ export const normalizeHook = (harness: HookHarness, event: HookEvent, payload: H
     nativeSessionId = captured.value.nativeSessionId;
     cwd = captured.value.cwd ?? cwd;
     repoRoot = captured.value.repoRoot;
-  } else {
-    nativeSessionId = pick(payload, identityText, 'session_id', 'sessionId');
+  }
+  const codex = harness === 'codex';
+  const nestedThread = codex ? hookPayloadSchema.safeParse(payload['thread']) : null;
+  const thread = nestedThread?.success === true ? nestedThread.data : {};
+  if (harness !== 'antigravity') {
+    nativeSessionId = pick(payload, identityText, 'session_id', 'sessionId') ?? (codex ? pick(thread, identityText, 'sessionId', 'session_id', 'id') : undefined);
   }
   if (nativeSessionId === undefined) return err(validation(`The ${harness} hook payload has no session id`));
   const stopHookActive = payload['stop_hook_active'] === true || payload['stopHookActive'] === true;
   const modelFailed = event === 'PostModelRequest' && modelRequestFailed(payload);
   const failing = event === 'PostToolUseFailure' || event === 'StopFailure' || modelFailed;
-  const codex = harness === 'codex';
   return ok({
     harness, event, nativeSessionId, stopHookActive, modelFailed,
-    nativeThreadId: codex ? pick(payload, identityText, 'thread_id', 'threadId') : undefined,
+    nativeThreadId: codex ? pick(payload, identityText, 'thread_id', 'threadId') ?? pick(thread, identityText, 'id') : undefined,
     rootSessionId: pick(payload, identityText, 'root_session_id', 'rootSessionId')
-      ?? (codex ? pick(payload, identityText, 'parent_session_id', 'parentSessionId') ?? nativeSessionId : undefined),
-    forkedFromThreadId: codex ? pick(payload, identityText, 'forked_from_thread_id', 'forkedFromThreadId', 'parent_thread_id', 'parentThreadId') : undefined,
+      ?? (codex ? pick(payload, identityText, 'parent_session_id', 'parentSessionId') ?? pick(thread, identityText, 'sessionId', 'session_id') : undefined),
+    forkedFromThreadId: codex
+      ? pick(payload, identityText, 'forked_from_id', 'forkedFromId', 'forked_from_thread_id', 'forkedFromThreadId', 'parent_thread_id', 'parentThreadId')
+        ?? pick(thread, identityText, 'forkedFromId', 'forked_from_id')
+      : undefined,
     agentId: pick(payload, identityText, 'agent_id', 'agentId'),
     agentType: pick(payload, identityText, 'agent_type', 'agentType'),
     cwd, repoRoot: repoRoot ?? pick(payload, pathText, 'workspaceRoot', 'workspace_root'),
@@ -222,7 +228,7 @@ export const hookOutput = (event: HookEvent, lines: readonly string[]): HookOutp
 };
 
 export const isTaskoidTool = (toolName: string | undefined): boolean =>
-  toolName !== undefined && /^mcp__(?:[a-z0-9_-]*?_)?taskoid(?:__|_[a-z0-9-]*__)/iu.test(toolName);
+  toolName !== undefined && /^mcp__(?:plugin_taskoid_)?taskoid__[a-z0-9_-]+$/iu.test(toolName);
 
 const stableJson = (value: unknown): string => {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
@@ -280,7 +286,10 @@ export const checkedHookRoute = (route: HookRoute): HookRoute => {
 };
 
 const LOGS_KEPT = 256;
-const hookLogStateSchema = z.object({ workLogId: z.string().optional(), lastStopAt: z.number().int().optional(), epoch: z.number().int().nonnegative() });
+const hookLogStateSchema = z.object({
+  workLogId: z.string().optional(), lastStopAt: z.number().int().optional(), epoch: z.number().int().nonnegative(), closed: z.boolean().optional(),
+  outcome: z.enum(['failed', 'interrupted']).optional(), rootSessionId: z.string().optional(), forkedFromThreadId: z.string().optional(),
+});
 export type HookLogState = z.infer<typeof hookLogStateSchema>;
 export const hookSessionStateSchema = z.object({
   version: z.literal(2),
@@ -294,9 +303,11 @@ export type HookSessionState = z.infer<typeof hookSessionStateSchema>;
 export const emptyHookSessionState = (): HookSessionState => ({ version: 2, threadId: null, lastSequence: 0, taskRefs: [], sentKeys: [], logs: {} });
 export const hookLogKey = (threadId: string | null, agentId: string | null): string => [threadId ?? '', agentId ?? ''].map(encodeURIComponent).join('|');
 export const hookLogState = (state: HookSessionState, logKey: string): HookLogState => state.logs[logKey] ?? { epoch: 0 };
-export const withHookLogState = (state: HookSessionState, logKey: string, patch: Partial<HookLogState>): HookSessionState => {
+type HookLogPatch = { [K in keyof HookLogState]?: HookLogState[K] | undefined };
+export const withHookLogState = (state: HookSessionState, logKey: string, patch: HookLogPatch): HookSessionState => {
   const others = Object.entries(state.logs).filter(([key]) => key !== logKey).slice(-(LOGS_KEPT - 1));
-  return { ...state, logs: Object.fromEntries([...others, [logKey, { ...hookLogState(state, logKey), ...patch }]]) };
+  const log = hookLogStateSchema.parse(defined({ ...hookLogState(state, logKey), ...patch }));
+  return { ...state, logs: Object.fromEntries([...others, [logKey, log]]) };
 };
 export const rememberSentKey = (state: HookSessionState, key: string): HookSessionState =>
   ({ ...state, sentKeys: [...state.sentKeys.filter((known) => known !== key), key].slice(-SENT_KEYS_KEPT) });
@@ -374,6 +385,8 @@ const eventSpec = (session: HookSession, digest: string): EventSpec | null | 'ac
   }
 };
 
+const clearsOutcome = (spec: EventSpec): boolean => spec.reopened === true || spec.eventName === 'tool.receipt';
+
 const routeFields = (route: HookRoute): Record<string, unknown> => {
   if (route.kind === 'declined') return {};
   return defined({ repoRoot: route.repoRoot ?? undefined, worktreePath: route.worktreePath ?? undefined, projectId: route.kind === 'project' ? route.projectId : undefined });
@@ -383,14 +396,27 @@ const resumeFor = (session: HookSession, threadId: string | null): { executable:
   if (session.harness === 'antigravity') return undefined;
   const id = session.harness === 'codex' ? threadId ?? session.nativeSessionId : session.nativeSessionId;
   if (!safeResumeSessionIdSchema.safeParse(id).success) return undefined;
-  const [executable = session.harness, ...args] = resumeArgv(session.harness, id);
-  return { executable, args };
+  return session.harness === 'codex' ? { executable: 'codex', args: ['exec', 'resume', id] } : { executable: 'claude', args: ['--resume', id] };
 };
 
-const sessionFields = (input: HookPlanInput, threadId: string | null, nowIso: string): Record<string, unknown> => ({
+interface Lineage { rootSessionId?: string | undefined; forkedFromThreadId?: string | undefined }
+
+const lineageOf = (session: HookSession, state: HookSessionState, threadId: string | null): Lineage => {
+  const known = hookLogState(state, hookLogKey(threadId, null));
+  const forkedFromThreadId = session.forkedFromThreadId ?? known.forkedFromThreadId;
+  const codex = session.harness === 'codex';
+  const foreignThread = codex && threadId !== null && threadId !== session.nativeSessionId;
+  const rootSessionId = session.rootSessionId ?? known.rootSessionId
+    ?? (forkedFromThreadId === undefined ? undefined : state.logs[hookLogKey(forkedFromThreadId, null)]?.rootSessionId)
+    ?? (foreignThread ? session.nativeSessionId : forkedFromThreadId)
+    ?? (codex && session.event === 'SessionStart' && session.source !== 'fork' ? session.nativeSessionId : undefined);
+  return { rootSessionId, forkedFromThreadId };
+};
+
+const sessionFields = (input: HookPlanInput, threadId: string | null, lineage: Lineage, nowIso: string): Record<string, unknown> => ({
   host: input.host, installationId: input.installationId, lastActivityAt: nowIso,
   ...defined({
-    nativeThreadId: threadId ?? undefined, rootSessionId: input.session.rootSessionId, forkedFromThreadId: input.session.forkedFromThreadId,
+    nativeThreadId: threadId ?? undefined, rootSessionId: lineage.rootSessionId, forkedFromThreadId: lineage.forkedFromThreadId,
     resume: resumeFor(input.session, threadId), provider: input.session.harness,
     cwd: input.session.cwd, repoRoot: input.session.repoRoot, modelRequested: input.session.model,
     t3ThreadId: input.session.t3ThreadId, t3EnvironmentId: input.session.t3EnvironmentId,
@@ -403,7 +429,17 @@ export const planHook = (input: HookPlanInput): HookPlan => {
   const route = checkedHookRoute(input.route);
   if (route.kind === 'declined') return { entry: null, context: null, state: input.state };
   const threadId = session.nativeThreadId ?? input.state.threadId;
-  let state: HookSessionState = { ...input.state, threadId };
+  const foreignThread = session.nativeThreadId !== undefined && session.nativeThreadId !== session.nativeSessionId;
+  const forked = session.source === 'fork' || session.forkedFromThreadId !== undefined;
+  const keepThread = (foreignThread || forked) && input.state.threadId !== null;
+  let state: HookSessionState = { ...input.state, threadId: keepThread ? input.state.threadId : threadId };
+  const lineage = lineageOf(session, state, threadId);
+  const threadLogKey = hookLogKey(threadId, null);
+  const threadLog = hookLogState(state, threadLogKey);
+  if ((lineage.rootSessionId !== undefined && threadLog.rootSessionId !== lineage.rootSessionId)
+    || (lineage.forkedFromThreadId !== undefined && threadLog.forkedFromThreadId !== lineage.forkedFromThreadId)) {
+    state = withHookLogState(state, threadLogKey, lineage);
+  }
   if (session.event === 'UserPromptSubmit') {
     const refs = extractTaskRefs(session.prompt ?? '');
     if (!taskRefsChanged(state.taskRefs, refs)) return { entry: null, context: null, state };
@@ -415,23 +451,31 @@ export const planHook = (input: HookPlanInput): HookPlan => {
   const agentId = session.agentId ?? null;
   const logKey = hookLogKey(threadId, agentId);
   const log = hookLogState(state, logKey);
-  if (spec === 'activity' && !stopDue(log.lastStopAt, nowMs)) return { entry: null, context, state };
+  const recovering = spec === 'activity' && log.outcome !== undefined;
+  if (spec === 'activity' && !recovering && !stopDue(log.lastStopAt, nowMs)) return { entry: null, context, state };
+  const reopening = spec !== 'activity' && spec.reopened === true && log.closed === true;
+  const epoch = reopening ? log.epoch + 1 : log.epoch;
   const sequence = Math.max(nowMs, state.lastSequence + 1);
-  const sourceId = spec === 'activity' ? `stop@${String(sequence)}` : log.epoch === 0 ? spec.sourceId : `${spec.sourceId}@${String(log.epoch)}`;
+  const sourceId = spec === 'activity' ? `stop@${String(sequence)}` : epoch === 0 ? spec.sourceId : `${spec.sourceId}@${String(epoch)}`;
   const key = hookDedupeKey({
     destination: `${input.origin}|${input.workspace ?? ''}`, installationId: input.installationId, harness: session.harness,
     nativeSessionId: session.nativeSessionId, threadId, agentId, event: session.event, sourceId,
   });
   if (state.sentKeys.includes(key)) return { entry: null, context, state };
   state = withHookLogState({ ...state, lastSequence: sequence }, logKey, spec === 'activity'
-    ? { lastStopAt: nowMs }
-    : spec.ended === true ? { epoch: log.epoch + 1 } : {});
+    ? { lastStopAt: nowMs, outcome: undefined }
+    : {
+      epoch,
+      ...(spec.ended === true ? { closed: true } : reopening ? { closed: false } : {}),
+      ...(spec.state === 'failed' || spec.state === 'interrupted' ? { outcome: spec.state } : clearsOutcome(spec) ? { outcome: undefined } : {}),
+    });
   const nowIso = new Date(nowMs).toISOString();
-  const base = sessionFields({ ...input, route }, threadId, nowIso);
-  const upsert = spec === 'activity' ? { ...base, localSequence: sequence } : {
+  const base = sessionFields({ ...input, route }, threadId, lineage, nowIso);
+  const workState = spec === 'activity' ? undefined : spec.ended === true ? log.outcome ?? spec.state : spec.state;
+  const upsert = spec === 'activity' ? { ...base, localSequence: sequence, ...(recovering ? { state: 'active' } : {}) } : {
     ...base, localSequence: sequence,
     ...(session.event === 'SessionStart' && (session.source === undefined || session.source === 'startup') ? { startedAt: nowIso } : {}),
-    ...(spec.state === undefined ? {} : { state: spec.state }),
+    ...(workState === undefined ? {} : { state: workState }),
     ...(spec.ended === true ? { endedAt: nowIso } : spec.reopened === true ? { endedAt: null } : {}),
   };
   const workLogEvent = spec === 'activity' ? null : {

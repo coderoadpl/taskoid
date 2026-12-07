@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { serve, type ServerType } from '@hono/node-server';
+import { encodePublicId } from '@taskoid/domain';
 import { and, eq, inArray } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
@@ -76,6 +77,16 @@ const hook = async (outboxDir: string, harness: 'claude-code' | 'codex', event: 
 
 const logsFor = (agentKind: 'claude-code' | 'codex', sessions: readonly string[]) =>
   db.select().from(workLogs).where(and(eq(workLogs.tenantId, tenantId), eq(workLogs.agentKind, agentKind), inArray(workLogs.nativeSessionId, [...sessions])));
+
+const logsByThread = async (threads: readonly string[]) => Object.fromEntries((await db.select().from(workLogs)
+  .where(and(eq(workLogs.tenantId, tenantId), eq(workLogs.agentKind, 'codex'), inArray(workLogs.nativeThreadId, [...threads])))).map((log) => [log.nativeThreadId, log]));
+
+const openArgv = async (workLogId: string): Promise<unknown> => {
+  const response = await fetch(`${origin}/api/v1/worklogs/${encodePublicId('wl', workLogId) ?? workLogId}`, { headers: { authorization: `Bearer ${token}`, 'x-tenant': tenantId } });
+  expect(response.status).toBe(200);
+  const body: unknown = await response.json();
+  return typeof body === 'object' && body !== null && 'data' in body && typeof body.data === 'object' && body.data !== null && 'open' in body.data ? body.data.open : body;
+};
 
 const eventCount = async (workLogIds: readonly string[]) =>
   (await db.select({ id: workLogEvents.id }).from(workLogEvents).where(inArray(workLogEvents.workLogId, [...workLogIds]))).length;
@@ -169,7 +180,7 @@ describe('Codex hooks against a live server', () => {
     await hook(outboxDir, 'codex', 'PostModelRequest', { session_id: 'cx-fail', thread_id: 'cx-fail', model: 'gpt-test', success: false, error: { type: 'rate_limit', status: 429 } });
     const logs = await logsFor('codex', ['cx-int', 'cx-fail']);
     expect(Object.fromEntries(logs.map((log) => [log.nativeSessionId, log.state]))).toEqual({ 'cx-int': 'interrupted', 'cx-fail': 'failed' });
-    expect(logs.find((log) => log.nativeSessionId === 'cx-int')?.resume).toEqual({ executable: 'codex', args: ['resume', 'cx-int'] });
+    expect(logs.find((log) => log.nativeSessionId === 'cx-int')?.resume).toEqual({ executable: 'codex', args: ['exec', 'resume', 'cx-int'] });
   }, 60_000);
 
   it('keeps a fork as its own WorkLog sharing the root session and upserts later events of a thread', async () => {
@@ -183,11 +194,60 @@ describe('Codex hooks against a live server', () => {
     const logs = await logsFor('codex', ['th-root', 'th-fork']);
     expect(logs).toHaveLength(2);
     const byThread = Object.fromEntries(logs.map((log) => [log.nativeThreadId, log]));
-    expect(byThread['th-root']).toMatchObject({ rootSessionId: 'th-root', forkedFromThreadId: null, resume: { executable: 'codex', args: ['resume', 'th-root'] } });
+    expect(byThread['th-root']).toMatchObject({ rootSessionId: 'th-root', forkedFromThreadId: null, resume: { executable: 'codex', args: ['exec', 'resume', 'th-root'] } });
     expect(byThread['th-fork']).toMatchObject({
-      id: forkLog?.id, rootSessionId: 'th-root', forkedFromThreadId: 'th-root', resume: { executable: 'codex', args: ['resume', 'th-fork'] },
+      id: forkLog?.id, rootSessionId: 'th-root', forkedFromThreadId: 'th-root', resume: { executable: 'codex', args: ['exec', 'resume', 'th-fork'] },
     });
     expect(byThread['th-fork']?.version).toBeGreaterThan(forkLog?.version ?? Number.POSITIVE_INFINITY);
+  }, 60_000);
+
+  it('records a fork inside the root session as its own WorkLog without moving the root thread', async () => {
+    const outboxDir = newOutbox();
+    await hook(outboxDir, 'codex', 'SessionStart', { session_id: 'sh-root', thread_id: 'sh-root', source: 'startup' });
+    await hook(outboxDir, 'codex', 'SessionStart', { session_id: 'sh-root', thread_id: 'sh-fork', source: 'fork', forked_from_id: 'sh-root' });
+    await hook(outboxDir, 'codex', 'Stop', { session_id: 'sh-root', thread_id: 'sh-fork' });
+    await hook(outboxDir, 'codex', 'Stop', { session_id: 'sh-root', thread_id: 'sh-root' });
+    await hook(outboxDir, 'codex', 'Stop', { session_id: 'sh-root' });
+    const byThread = await logsByThread(['sh-root', 'sh-fork']);
+    expect(Object.keys(byThread).sort()).toEqual(['sh-fork', 'sh-root']);
+    expect(await logsFor('codex', ['sh-root'])).toHaveLength(2);
+    expect(byThread['sh-root']).toMatchObject({ rootSessionId: 'sh-root', forkedFromThreadId: null, resume: { executable: 'codex', args: ['exec', 'resume', 'sh-root'] } });
+    expect(byThread['sh-fork']).toMatchObject({
+      nativeSessionId: 'sh-root', rootSessionId: 'sh-root', forkedFromThreadId: 'sh-root', resume: { executable: 'codex', args: ['exec', 'resume', 'sh-fork'] },
+    });
+    expect(await openArgv(byThread['sh-fork']?.id ?? '')).toMatchObject({ kind: 'terminal', argv: ['codex', 'resume', 'sh-fork'] });
+  }, 60_000);
+
+  it('keeps the lineage of a fork in its own session, even from a bare event with a fresh outbox', async () => {
+    const outboxDir = newOutbox();
+    await hook(outboxDir, 'codex', 'SessionStart', { session_id: 'ds-root', thread_id: 'ds-root', source: 'startup' });
+    const fork = { session_id: 'ds-fork', thread_id: 'ds-fork' };
+    await hook(outboxDir, 'codex', 'SessionStart', { ...fork, source: 'fork', forked_from_id: 'ds-root' });
+    await hook(outboxDir, 'codex', 'Stop', fork);
+    await hook(newOutbox(), 'codex', 'Stop', fork);
+    const byThread = await logsByThread(['ds-root', 'ds-fork']);
+    expect(byThread['ds-fork']).toMatchObject({
+      nativeSessionId: 'ds-fork', rootSessionId: 'ds-root', forkedFromThreadId: 'ds-root', resume: { executable: 'codex', args: ['exec', 'resume', 'ds-fork'] },
+    });
+    expect(byThread['ds-root']).toMatchObject({ rootSessionId: 'ds-root', forkedFromThreadId: null });
+    expect(await openArgv(byThread['ds-fork']?.id ?? '')).toMatchObject({ kind: 'terminal', argv: ['codex', 'resume', 'ds-fork'] });
+  }, 60_000);
+
+  it('adds no event for a replayed end and records a resumed session again', async () => {
+    const outboxDir = newOutbox();
+    const session = { session_id: 'rp-1', thread_id: 'rp-1' };
+    await hook(outboxDir, 'codex', 'SessionStart', { ...session, source: 'startup' });
+    await hook(outboxDir, 'codex', 'SessionEnd', { ...session, reason: 'exit' });
+    const ids = async () => (await logsFor('codex', ['rp-1'])).map((log) => log.id);
+    const ended = await eventCount(await ids());
+    await hook(outboxDir, 'codex', 'SessionEnd', { ...session, reason: 'exit' });
+    await hook(outboxDir, 'codex', 'Stop', session);
+    expect(await eventCount(await ids())).toBe(ended);
+    await hook(outboxDir, 'codex', 'SessionStart', { ...session, source: 'resume' });
+    await hook(outboxDir, 'codex', 'SessionEnd', { ...session, reason: 'exit' });
+    expect(await eventCount(await ids())).toBe(ended + 2);
+    const [log] = await logsFor('codex', ['rp-1']);
+    expect(log?.state).toBe('ended');
   }, 60_000);
 });
 
@@ -199,7 +259,7 @@ describe('taskoid wrap against a live server', () => {
     expect(ran.stdout.split('\n')[0]).toBe(JSON.stringify({ type: 'thread.started', thread_id: thread }));
     const logs = await logsFor('codex', [thread]);
     expect(logs).toHaveLength(1);
-    expect(logs[0]).toMatchObject({ nativeThreadId: thread, state: 'ended', host, cwd: repo, resume: { executable: 'codex', args: ['resume', thread] } });
+    expect(logs[0]).toMatchObject({ nativeThreadId: thread, state: 'ended', host, cwd: repo, resume: { executable: 'codex', args: ['exec', 'resume', thread] } });
     expect(logs[0]?.endedAt).not.toBeNull();
   }, 60_000);
 });

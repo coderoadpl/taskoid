@@ -106,9 +106,22 @@ describe('normalizeHook', () => {
     expect(session('codex', 'PostModelRequest', { session_id: 's', status: 200 }).modelFailed).toBe(false);
   });
 
-  it('defaults the Codex root session to its own session id', () => {
-    expect(session('codex', 'Stop', { session_id: 'cx-1', thread_id: 'th-1' }).rootSessionId).toBe('cx-1');
+  it('leaves the root session to the plan when the payload names none', () => {
+    expect(session('codex', 'Stop', { session_id: 'cx-1', thread_id: 'th-1' }).rootSessionId).toBeUndefined();
     expect(session('claude-code', 'Stop', { session_id: 'cc-1' }).rootSessionId).toBeUndefined();
+  });
+
+  it('reads the Codex fork lineage from top-level and nested thread fields', () => {
+    expect(session('codex', 'SessionStart', { session_id: 'th-root', thread_id: 'th-fork', source: 'fork', forked_from_id: 'th-root' }))
+      .toMatchObject({ source: 'fork', nativeThreadId: 'th-fork', forkedFromThreadId: 'th-root', rootSessionId: undefined });
+    expect(session('codex', 'SessionStart', { sessionId: 'cx-1', forkedFromId: 'th-0', rootSessionId: 'cx-0' }))
+      .toMatchObject({ nativeSessionId: 'cx-1', forkedFromThreadId: 'th-0', rootSessionId: 'cx-0' });
+    expect(session('codex', 'SessionStart', { thread: { id: 'th-2', sessionId: 'cx-root', forkedFromId: 'th-1' } }))
+      .toMatchObject({ nativeSessionId: 'cx-root', nativeThreadId: 'th-2', rootSessionId: 'cx-root', forkedFromThreadId: 'th-1' });
+    expect(session('codex', 'SessionStart', { thread: { id: 'th-3', session_id: 'cx-root', forked_from_id: 'th-2' } }))
+      .toMatchObject({ nativeSessionId: 'cx-root', nativeThreadId: 'th-3', forkedFromThreadId: 'th-2' });
+    expect(session('codex', 'Stop', { thread: { id: 'th-4' } })).toMatchObject({ nativeSessionId: 'th-4', nativeThreadId: 'th-4' });
+    expect(normalizeHook('claude-code', 'Stop', { thread: { id: 'th-4' } }, {}).ok).toBe(false);
   });
 
   it('takes the Codex fork parent from the parent session and thread, for Codex only', () => {
@@ -176,8 +189,14 @@ describe('hook output', () => {
 describe('isTaskoidTool', () => {
   it('accepts Taskoid MCP tools only', () => {
     expect(isTaskoidTool('mcp__taskoid__task_get')).toBe(true);
-    expect(isTaskoidTool('mcp__plugin_taskoid_cloud__worklog_upsert')).toBe(true);
+    expect(isTaskoidTool('mcp__plugin_taskoid_taskoid__worklog_upsert')).toBe(true);
+    expect(isTaskoidTool('MCP__TASKOID__TASK_GET')).toBe(true);
     expect(isTaskoidTool('mcp__github__create_issue')).toBe(false);
+    expect(isTaskoidTool('mcp__other__taskoid_sync')).toBe(false);
+    expect(isTaskoidTool('mcp__not_taskoid__task_get')).toBe(false);
+    expect(isTaskoidTool('mcp__taskoid_clone__task_get')).toBe(false);
+    expect(isTaskoidTool('mcp__plugin_taskoid_cloud__worklog_upsert')).toBe(false);
+    expect(isTaskoidTool('mcp__taskoid__')).toBe(false);
     expect(isTaskoidTool('Bash')).toBe(false);
     expect(isTaskoidTool(undefined)).toBe(false);
   });
@@ -345,18 +364,44 @@ describe('planHook', () => {
     const fork = plan({ session: session('codex', 'SessionStart', { session_id: 's', thread_id: 'th-2', root_session_id: 'root-0' }), state: first.state, nowMs: NOW + 1 });
     expect(fork.entry).toMatchObject({ threadId: 'th-2', upsert: { nativeThreadId: 'th-2', rootSessionId: 'root-0', installationId: INSTALLATION } });
     expect(fork.entry?.key).not.toBe(first.entry?.key);
+    expect(fork.state.threadId).toBe('th-1');
     const later = plan({ session: session('codex', 'Interrupt', { session_id: 's' }), state: fork.state, nowMs: NOW + 2 });
-    expect(later.entry?.threadId).toBe('th-2');
+    expect(later.entry?.threadId).toBe('th-1');
     expect(Object.keys(fork.state.logs).sort()).toEqual([hookLogKey('th-1', null), hookLogKey('th-2', null)]);
+  });
+
+  it('keeps the root of a fork sharing its session and of a fork with its own session', () => {
+    const root = plan({ session: session('codex', 'SessionStart', { session_id: 'th-root', thread_id: 'th-root', source: 'startup' }) });
+    expect(root.entry?.upsert).toMatchObject({ rootSessionId: 'th-root' });
+    expect(root.entry?.upsert).not.toHaveProperty('forkedFromThreadId');
+    const fork = plan({
+      session: session('codex', 'SessionStart', { session_id: 'th-root', thread_id: 'th-fork', source: 'fork', forked_from_id: 'th-root' }), state: root.state, nowMs: NOW + 1,
+    });
+    expect(fork.entry?.upsert).toMatchObject({ nativeThreadId: 'th-fork', rootSessionId: 'th-root', forkedFromThreadId: 'th-root', resume: { executable: 'codex', args: ['exec', 'resume', 'th-fork'] } });
+    expect(fork.state.threadId).toBe('th-root');
+    const forkStop = plan({ session: session('codex', 'Stop', { session_id: 'th-root', thread_id: 'th-fork' }), state: fork.state, nowMs: NOW + 2 });
+    expect(forkStop.entry?.upsert).toMatchObject({ nativeThreadId: 'th-fork', rootSessionId: 'th-root', forkedFromThreadId: 'th-root' });
+    const rootStop = plan({ session: session('codex', 'Stop', { session_id: 'th-root', thread_id: 'th-root' }), state: forkStop.state, nowMs: NOW + 3 });
+    expect(rootStop.entry?.upsert).toMatchObject({ nativeThreadId: 'th-root', rootSessionId: 'th-root' });
+    expect(rootStop.entry?.upsert).not.toHaveProperty('forkedFromThreadId');
+    expect(rootStop.state.threadId).toBe('th-root');
+
+    const own = plan({ session: session('codex', 'SessionStart', { session_id: 'th-fork-2', thread_id: 'th-fork-2', source: 'fork', forked_from_id: 'th-root' }), state: rootStop.state });
+    expect(own.entry?.upsert).toMatchObject({ nativeThreadId: 'th-fork-2', rootSessionId: 'th-root', forkedFromThreadId: 'th-root' });
+    const ownStop = plan({ session: session('codex', 'Stop', { session_id: 'th-fork-2', thread_id: 'th-fork-2' }), state: own.state, nowMs: NOW + 1 });
+    expect(ownStop.entry?.upsert).toMatchObject({ rootSessionId: 'th-root', forkedFromThreadId: 'th-root' });
+    const fresh = plan({ session: session('codex', 'Stop', { session_id: 'th-fork-2', thread_id: 'th-fork-2' }) });
+    expect(fresh.entry?.upsert).not.toHaveProperty('rootSessionId');
+    expect(fresh.entry?.upsert).not.toHaveProperty('forkedFromThreadId');
   });
 
   it('sends the resume argv of the harness, resuming a Codex fork by its own thread', () => {
     expect(plan({ session: session('claude-code', 'SessionStart', { session_id: 'cc-1' }) }).entry?.upsert)
       .toMatchObject({ resume: { executable: 'claude', args: ['--resume', 'cc-1'] } });
     const fork = plan({ session: session('codex', 'SessionStart', { session_id: 'cx-1', thread_id: 'th-2', forked_from_thread_id: 'th-1' }) });
-    expect(fork.entry?.upsert).toMatchObject({ resume: { executable: 'codex', args: ['resume', 'th-2'] }, forkedFromThreadId: 'th-1', rootSessionId: 'cx-1' });
+    expect(fork.entry?.upsert).toMatchObject({ resume: { executable: 'codex', args: ['exec', 'resume', 'th-2'] }, forkedFromThreadId: 'th-1', rootSessionId: 'cx-1' });
     expect(plan({ session: session('codex', 'Stop', { session_id: 'cx-1' }) }).entry?.upsert)
-      .toMatchObject({ resume: { executable: 'codex', args: ['resume', 'cx-1'] } });
+      .toMatchObject({ resume: { executable: 'codex', args: ['exec', 'resume', 'cx-1'] } });
     expect(plan({ session: session('claude-code', 'SessionStart', { session_id: '-rf' }) }).entry?.upsert).not.toHaveProperty('resume');
     expect(plan({ session: session('antigravity', 'SessionStart', { conversationId: 'ag-1' }) }).entry?.upsert).not.toHaveProperty('resume');
   });
@@ -372,13 +417,61 @@ describe('planHook', () => {
     const start = session('claude-code', 'SessionStart', { session_id: 's', source: 'startup' });
     const first = plan({ session: start });
     const ended = plan({ session: session('claude-code', 'SessionEnd', { session_id: 's', reason: 'exit' }), state: first.state, nowMs: NOW + 1 });
-    expect(ended.state.logs[hookLogKey(null, null)]?.epoch).toBe(1);
+    expect(ended.state.logs[hookLogKey(null, null)]).toMatchObject({ epoch: 0, closed: true });
     const resumed = plan({ session: session('claude-code', 'SessionStart', { session_id: 's', source: 'resume' }), state: ended.state, nowMs: NOW + 2 });
     expect(resumed.entry?.upsert).toMatchObject({ state: 'active', endedAt: null });
     expect(resumed.entry?.upsert).not.toHaveProperty('startedAt');
     expect(resumed.entry?.workLogEvent?.sourceEventId).toBe('hook:session.started:digest@1');
     const replayedStart = plan({ session: start, state: ended.state, nowMs: NOW + 3 });
     expect(replayedStart.entry?.key).not.toBe(first.entry?.key);
+    expect(resumed.state.logs[hookLogKey(null, null)]).toMatchObject({ epoch: 1, closed: false });
+    const endedAgain = plan({ session: session('claude-code', 'SessionEnd', { session_id: 's', reason: 'exit' }), state: resumed.state, nowMs: NOW + 4 });
+    expect(endedAgain.entry?.workLogEvent?.sourceEventId).toBe('hook:session.ended:digest@1');
+    expect(endedAgain.entry?.key).not.toBe(ended.entry?.key);
+  });
+
+  it('gives a replayed SessionEnd, SubagentStart and SubagentStop the same key', () => {
+    const start = plan({ session: session('claude-code', 'SessionStart', { session_id: 's', source: 'startup' }) });
+    const end = session('claude-code', 'SessionEnd', { session_id: 's', reason: 'exit' });
+    const ended = plan({ session: end, state: start.state, nowMs: NOW + 1 });
+    const replayed = plan({ session: end, state: ended.state, nowMs: NOW + 2 });
+    expect(replayed.entry?.key).toBe(ended.entry?.key);
+    expect(replayed.entry?.workLogEvent?.sourceEventId).toBe(ended.entry?.workLogEvent?.sourceEventId);
+    expect(plan({ session: end, state: rememberSentKey(ended.state, ended.entry?.key ?? ''), nowMs: NOW + 3 }).entry).toBeNull();
+
+    const subStart = session('claude-code', 'SubagentStart', { session_id: 's', agent_id: 'agent-7' });
+    const subStop = session('claude-code', 'SubagentStop', { session_id: 's', agent_id: 'agent-7' });
+    const started = plan({ session: subStart });
+    const stopped = plan({ session: subStop, state: started.state, nowMs: NOW + 1 });
+    const startAgain = plan({ session: subStart, state: stopped.state, nowMs: NOW + 2 });
+    const stopAgain = plan({ session: subStop, state: startAgain.state, nowMs: NOW + 3 });
+    expect(startAgain.entry?.key).toBe(started.entry?.key);
+    expect(stopAgain.entry?.key).toBe(stopped.entry?.key);
+    expect(stopAgain.entry?.workLogEvent?.sourceEventId).toBe('hook:subagent.stopped:agent-7');
+  });
+
+  it('keeps a failure or an interruption as the final state and recovers on the next successful Stop', () => {
+    const start = plan({ session: session('codex', 'SessionStart', { session_id: 's', thread_id: 's' }) });
+    const firstStop = plan({ session: session('codex', 'Stop', { session_id: 's', thread_id: 's' }), state: start.state, nowMs: NOW + 1 });
+    const failed = plan({ session: session('codex', 'StopFailure', { session_id: 's', thread_id: 's' }), state: firstStop.state, nowMs: NOW + 2 });
+    expect(failed.state.logs[hookLogKey('s', null)]?.outcome).toBe('failed');
+    const end = plan({ session: session('codex', 'SessionEnd', { session_id: 's', thread_id: 's' }), state: failed.state, nowMs: NOW + 3 });
+    expect(end.entry?.upsert).toMatchObject({ state: 'failed', endedAt: new Date(NOW + 3).toISOString() });
+
+    const recovered = plan({ session: session('codex', 'Stop', { session_id: 's', thread_id: 's' }), state: failed.state, nowMs: NOW + 4 });
+    expect(recovered.entry?.upsert).toMatchObject({ state: 'active' });
+    expect(recovered.state.logs[hookLogKey('s', null)]?.outcome).toBeUndefined();
+    const cleanEnd = plan({ session: session('codex', 'SessionEnd', { session_id: 's', thread_id: 's' }), state: recovered.state, nowMs: NOW + 5 });
+    expect(cleanEnd.entry?.upsert).toMatchObject({ state: 'ended' });
+
+    const interrupted = plan({ session: session('codex', 'Interrupt', { session_id: 's', thread_id: 's' }), state: start.state, nowMs: NOW + 2 });
+    const interruptedEnd = plan({ session: session('codex', 'SessionEnd', { session_id: 's', thread_id: 's' }), state: interrupted.state, nowMs: NOW + 3 });
+    expect(interruptedEnd.entry?.upsert).toMatchObject({ state: 'interrupted', endedAt: new Date(NOW + 3).toISOString() });
+    const receipt = plan({ session: session('codex', 'PostToolUse', { session_id: 's', thread_id: 's', tool_name: 'mcp__taskoid__task_get' }), state: interrupted.state, nowMs: NOW + 4 });
+    expect(receipt.state.logs[hookLogKey('s', null)]?.outcome).toBeUndefined();
+    const restarted = plan({ session: session('codex', 'SessionStart', { session_id: 's', thread_id: 's', source: 'resume' }), state: interruptedEnd.state, nowMs: NOW + 5 });
+    expect(restarted.state.logs[hookLogKey('s', null)]).toMatchObject({ epoch: 1, closed: false });
+    expect(restarted.state.logs[hookLogKey('s', null)]?.outcome).toBeUndefined();
   });
 
   it('refuses a non-canonical project id and routes the session as invalid', () => {

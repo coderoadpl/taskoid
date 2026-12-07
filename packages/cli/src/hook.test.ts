@@ -320,6 +320,33 @@ describe('runHook events', () => {
     expect(sent.requests.filter((request) => request.body['state'] === 'interrupted')).toHaveLength(1);
   });
 
+  it('dedupes a replayed end offline and after a flush and records a resumed lifecycle again', async () => {
+    const harness = setup();
+    const end = { session_id: 'se-1', reason: 'exit' };
+    const subagentStop = { session_id: 'se-1', agent_id: 'agent-1', agent_type: 'Explore' };
+    await hook(harness, 'claude-code', 'SessionStart', { session_id: 'se-1', source: 'startup' }, downFetch);
+    await hook(harness, 'claude-code', 'SubagentStart', { session_id: 'se-1', agent_id: 'agent-1', agent_type: 'Explore' }, downFetch);
+    await hook(harness, 'claude-code', 'SubagentStop', subagentStop, downFetch);
+    await hook(harness, 'claude-code', 'SessionEnd', end, downFetch);
+    expect(await hook(harness, 'claude-code', 'SessionEnd', end, downFetch)).toMatchObject({ queued: false, pending: 4 });
+    expect(await hook(harness, 'claude-code', 'SubagentStop', subagentStop, downFetch)).toMatchObject({ queued: false, pending: 4 });
+
+    harness.clock.now += 3_000;
+    const server = fakeServer();
+    await hook(harness, 'claude-code', 'PostToolUse', { session_id: 'se-1', tool_name: 'mcp__taskoid__task_get', tool_use_id: 'tu-9' }, server.fetchImpl);
+    expect(await hook(harness, 'claude-code', 'SessionEnd', end, server.fetchImpl)).toMatchObject({ queued: false, flushed: 0, pending: 0 });
+    expect(await hook(harness, 'claude-code', 'SubagentStop', subagentStop, server.fetchImpl)).toMatchObject({ queued: false, flushed: 0 });
+    const eventNames = () => server.requests.filter((request) => request.path.endsWith('/events')).map((request) => request.body['eventName']);
+    expect(eventNames().filter((name) => name === 'session.ended')).toHaveLength(1);
+    expect(eventNames().filter((name) => name === 'subagent.stopped')).toHaveLength(1);
+
+    await hook(harness, 'claude-code', 'SessionStart', { session_id: 'se-1', source: 'resume' }, server.fetchImpl);
+    expect(await hook(harness, 'claude-code', 'SessionEnd', end, server.fetchImpl)).toMatchObject({ queued: true, flushed: 1 });
+    const ended = server.requests.filter((request) => request.body['eventName'] === 'session.ended').map((request) => request.body['sourceEventId']);
+    expect(ended).toHaveLength(2);
+    expect(new Set(ended).size).toBe(2);
+  });
+
   it('never sends the prompt and prints context only when the task reference changes', async () => {
     const harness = setup();
     const server = fakeServer();

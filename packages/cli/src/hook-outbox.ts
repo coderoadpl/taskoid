@@ -42,7 +42,7 @@ export interface HookOutbox {
   remove: (id: string) => void;
   readState: (scope: HookStateScope) => HookSessionState;
   writeState: (scope: HookStateScope, state: HookSessionState) => void;
-  withStateLock: <T>(scope: HookStateScope, deadline: number, now: () => number, update: () => T) => Promise<{ value: T } | null>;
+  withStateLock: <T>(scope: HookStateScope, deadline: number, now: () => number, update: () => T, signal?: AbortSignal) => Promise<{ value: T } | null>;
   tryLock: (name: string) => (() => void) | null;
   readDestination: (destination: string) => DestinationRecord;
   writeDestination: (destination: string, record: DestinationRecord) => void;
@@ -205,9 +205,10 @@ export const openHookOutbox = (root: string): HookOutbox => {
     writeState: (scope, state) => {
       writePrivate(sessions, sessionFile(scope), state, true);
     },
-    withStateLock: async (scope, deadline, now, update) => {
+    withStateLock: async (scope, deadline, now, update, signal) => {
       const name = `state|${sessionFile(scope)}`;
       for (;;) {
+        if (signal?.aborted === true) return null;
         const release = tryLock(name);
         if (release !== null) {
           try {
@@ -218,7 +219,11 @@ export const openHookOutbox = (root: string): HookOutbox => {
         }
         const left = deadline - now();
         if (left <= 0) return null;
-        await sleep(Math.min(LOCK_RETRY_MS, left));
+        try {
+          await sleep(Math.min(LOCK_RETRY_MS, left), undefined, signal === undefined ? undefined : { signal });
+        } catch {
+          return null;
+        }
       }
     },
     tryLock,
