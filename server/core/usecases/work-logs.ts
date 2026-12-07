@@ -486,8 +486,8 @@ export const linkWorkLogTask = async (ctx: Ctx, id: string, taskRef: string, bod
   });
 };
 
-const blockedReceipt = (error: AppError) => error.code === 'idempotency_key_reused'
-  || (error.code === 'conflict' && z.object({ reason: z.literal('idempotency_receipt_retained') }).safeParse(error.details).success);
+const expiredReceipt = (error: AppError) =>
+  error.code === 'conflict' && z.object({ reason: z.literal('idempotency_receipt_retained') }).safeParse(error.details).success;
 
 const staleEvent = (log: WorkLog, localSequence: number | undefined) =>
   (localSequence !== undefined && localSequence < log.localSequence) || (localSequence === undefined && log.localSequence > 0);
@@ -507,7 +507,7 @@ export const addWorkLogEvent = async (ctx: Ctx, id: string, body: unknown, deps:
     const loaded = await loadWritable(ctx, deps, tenantId, key.value);
     if (!loaded.ok) return loaded;
     const replay = await replayed(ctx, deps, tenantId, request);
-    if (!replay.ok && !blockedReceipt(replay.error)) return replay;
+    if (!replay.ok && !expiredReceipt(replay.error)) return replay;
     if (replay.ok && replay.value) return ok(replay.value);
     const { log, sensitive } = loaded.value;
     const now = deps.clock.nowIso();

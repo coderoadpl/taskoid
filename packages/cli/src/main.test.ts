@@ -337,7 +337,7 @@ vi.mock('@taskoid/auth-client', () => ({
 vi.mock('./todoist-import-receipts.js', async (importOriginal) => ({
   ...await importOriginal<typeof TodoistReceiptsModule>(),
   fileTodoistImportReceipts: () => h.importReceipts ?? ({
-    read: () => ({ workspaceId: null, markers: {}, pending: {}, fields: {}, updates: {}, completed: {}, commentTasks: {} }),
+    read: () => ({ workspaceId: null, markers: {}, pending: {}, pendingBatches: {}, fields: {}, updates: {}, completed: {}, commentTasks: {} }),
     save: () => { throw new Error('Unexpected import receipt write'); },
     exclusive: () => { throw new Error('Unexpected import commit'); },
   }),
@@ -2706,7 +2706,7 @@ describe('taskoid import todoist', () => {
     const batchKeys: string[] = [];
     for (const attempt of [1, 2]) {
       let markers: Record<string, string> = { ...imported };
-      h.importReceipts = { read: () => ({ workspaceId: null, markers: { ...markers }, pending: {}, fields: {}, updates: {}, completed: {}, commentTasks: {} }), save: (data) => { markers = { ...data.markers }; }, exclusive: (work) => work() };
+      h.importReceipts = { read: () => ({ workspaceId: null, markers: { ...markers }, pending: {}, pendingBatches: {}, fields: {}, updates: {}, completed: {}, commentTasks: {} }), save: (data) => { markers = { ...data.markers }; }, exclusive: (work) => work() };
       h.clientOptions = [];
       logSpy.mockClear();
       await run('import', 'todoist', '--commit', '--fixture', fixture, '--propose-epics', '--include-shared', '--json');

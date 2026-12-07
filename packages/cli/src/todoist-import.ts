@@ -82,7 +82,7 @@ const importPlan = (source: Source, data: TodoistReceiptData, options: ImportOpt
     const stored = data.fields[operation.key];
     if (digests === null || stored === undefined) return [];
     const previous = data.updates[operation.key];
-    const unconfirmed = previous?.pending === true ? previous.fields ?? Object.keys(digests) : [];
+    const unconfirmed = previous?.pending === true ? previous.fields ?? [] : [];
     const fields = [...new Set([...changedFields(digests, stored), ...unconfirmed.filter((field) => field in digests)])].sort();
     return fields.length === 0 ? [] : [{ operation, fields, digests }];
   });
@@ -194,25 +194,42 @@ const byDepth = <T extends { operation: TodoistImportOperation }>(items: readonl
   [...items].sort((a, b) => depth(a.operation.key) - depth(b.operation.key));
 
 const createdEpicIds = z.array(z.string());
-const recoverBatchAudit = async (
-  proposals: readonly Proposal[], matched: ReadonlyMap<string, string>, pending: readonly string[], api: ApiClient,
-): Promise<Result<{ key: string; auditId: string }, AppError>> => {
+const recoverBatchAudits = async (
+  pending: readonly string[], members: Readonly<Record<string, readonly string[]>>, epicOf: (key: string) => string | undefined, api: ApiClient,
+): Promise<Result<Map<string, string>, AppError>> => {
+  const settled = new Map<string, string>();
   const events = await collectPages((cursor) => api.listAudit({ cursor }));
   if (!events.ok) return events;
-  for (const event of [...events.value.items].reverse()) {
-    if (event.entityType !== 'epic_batch' || event.action !== 'epic_batch.create') continue;
+  for (const event of events.value.items) {
+    const key = event.idempotencyKey;
+    if (event.entityType !== 'epic_batch' || event.action !== 'epic_batch.create' || key === null || !pending.includes(key) || settled.has(key)) continue;
     const created = createdEpicIds.safeParse(event.changes.find((change) => change.field === 'epicIds')?.after);
     if (!created.success) continue;
-    const keys = proposals.filter((proposal) => created.data.includes(matched.get(proposal.idempotencyKey) ?? '')).map((proposal) => proposal.idempotencyKey);
-    const key = `${EPIC_BATCH_PREFIX}${importDigest(JSON.stringify(keys))}`;
-    if (keys.length === created.data.length && pending.includes(key)) return ok({ key, auditId: event.entityId });
+    const batch = members[key];
+    const known = (batch ?? []).flatMap((proposal) => epicOf(proposal) ?? []);
+    if (batch !== undefined && (batch.length !== created.data.length || !known.every((epicId) => created.data.includes(epicId)))) continue;
+    settled.set(key, event.entityId);
   }
-  return err(appError('conflict', 'The epics of an interrupted batch exist in Taskoid but its batch is missing from the audit log; the batch stays pending'));
+  return ok(settled);
 };
 
-const execute = async (plan: ImportPlan, deps: ImportDeps): Promise<Result<Report, AppError>> => {
+const updateDigest = (key: string, digests: Readonly<Record<string, string>>) => importDigest(JSON.stringify([key, digests]));
+const sameFields = (a: readonly string[], b: readonly string[]) => [...a].sort().join('\n') === [...b].sort().join('\n');
+const retainedReceipt = (error: AppError) => error.code === 'conflict' && z.object({ reason: z.literal('idempotency_receipt_retained') }).safeParse(error.details).success;
+const without = <T>(values: Readonly<Record<string, T>>, key: string) => Object.fromEntries(Object.entries(values).filter(([entry]) => entry !== key));
+const batchKeyOf = (proposals: readonly Proposal[]) => `${EPIC_BATCH_PREFIX}${importDigest(JSON.stringify(proposals.map((proposal) => proposal.idempotencyKey)))}`;
+
+const execute = async (plan: ImportPlan, deps: ImportDeps, proposeEpics: boolean): Promise<Result<Report, AppError>> => {
   if (plan.blockingIssues.length > 0) return err(validation('Todoist import has unresolved validation issues; nothing was written', plan.blockingIssues));
   const data = deps.receipts.read();
+  const legacy = plan.existing.find((operation) => {
+    const digests = fieldDigests(operation);
+    const previous = data.updates[operation.key];
+    return digests !== null && previous?.pending === true && previous.fields === undefined && previous.digest !== updateDigest(operation.key, digests);
+  });
+  if (legacy !== undefined) {
+    return err(appError('conflict', `${legacy.key}: an unconfirmed update without a recorded field list changed in Todoist; check the item in Taskoid and remove its pending update from the import receipts before retrying`));
+  }
   const now = deps.now ?? (() => new Date());
   let baselined = false;
   for (const operation of plan.existing) {
@@ -224,7 +241,8 @@ const execute = async (plan: ImportPlan, deps: ImportDeps): Promise<Result<Repor
     }
     baselined = track(data, operation) || baselined;
   }
-  const pendingBatch = Object.keys(data.pending).some((key) => key.startsWith(EPIC_BATCH_PREFIX));
+  const pendingBatches = () => Object.keys(data.pending).filter((key) => key.startsWith(EPIC_BATCH_PREFIX));
+  const pendingBatch = proposeEpics && pendingBatches().length > 0;
   if (plan.operations.length === 0 && plan.epicProposals.length === 0 && plan.updates.length === 0 && !pendingBatch) {
     if (baselined) deps.receipts.save(data);
     return ok(report(plan, false));
@@ -243,7 +261,8 @@ const execute = async (plan: ImportPlan, deps: ImportDeps): Promise<Result<Repor
   const record = (key: string, id: string, digests?: Record<string, string> | null) => {
     data.markers[key] = id;
     claimed.add(id);
-    data.pending = Object.fromEntries(Object.entries(data.pending).filter(([pendingKey]) => pendingKey !== key));
+    data.pending = without(data.pending, key);
+    data.pendingBatches = without(data.pendingBatches, key);
     if (digests) data.fields[key] = digests;
     deps.receipts.save(data);
   };
@@ -263,9 +282,10 @@ const execute = async (plan: ImportPlan, deps: ImportDeps): Promise<Result<Repor
   const update = async ({ operation, fields, digests }: PlannedUpdate, part: readonly string[], suffix = ''): Promise<Result<true, AppError>> => {
     let key = updateKeys.get(operation.key);
     if (key === undefined) {
-      const digest = importDigest(JSON.stringify([operation.key, digests]));
+      const digest = updateDigest(operation.key, digests);
       const previous = data.updates[operation.key];
-      const revision = previous?.pending === true && previous.digest === digest ? previous.revision : (previous?.revision ?? 0) + 1;
+      const revision = previous?.pending === true && previous.digest === digest && (previous.fields === undefined || sameFields(previous.fields, fields))
+        ? previous.revision : (previous?.revision ?? 0) + 1;
       data.updates[operation.key] = { revision, digest, pending: true, fields };
       deps.receipts.save(data);
       key = `todoist:v1:update:${importDigest(JSON.stringify([operation.key, revision, digest]))}`;
@@ -273,7 +293,7 @@ const execute = async (plan: ImportPlan, deps: ImportDeps): Promise<Result<Repor
     }
     if (part.length === 0) return ok(true);
     const result = await applyTodoistUpdate(operation, part, `${key}${suffix}`, resolve, deps.apiFor);
-    return result.ok ? ok(true) : withKey(operation.key, result.error);
+    return result.ok || retainedReceipt(result.error) ? ok(true) : withKey(operation.key, result.error);
   };
   const confirm = ({ operation, digests }: PlannedUpdate) => {
     const entry = data.updates[operation.key];
@@ -283,9 +303,19 @@ const execute = async (plan: ImportPlan, deps: ImportDeps): Promise<Result<Repor
     track(data, operation);
     deps.receipts.save(data);
   };
+  const advance = ({ operation, digests }: PlannedUpdate, part: readonly string[]) => {
+    const entry = data.updates[operation.key];
+    if (entry === undefined) return;
+    data.fields[operation.key] = { ...data.fields[operation.key], ...Object.fromEntries(part.flatMap((field) => digests[field] === undefined ? [] : [[field, digests[field]]])) };
+    data.updates[operation.key] = { revision: entry.revision, digest: entry.digest, pending: true, fields: ['statusId'] };
+    deps.receipts.save(data);
+  };
   const leading = async (planned: PlannedUpdate) => {
-    const sent = await update(planned, completes(planned) ? planned.fields.filter((field) => field !== 'statusId') : planned.fields);
-    if (sent.ok && !completes(planned)) confirm(planned);
+    const part = completes(planned) ? planned.fields.filter((field) => field !== 'statusId') : planned.fields;
+    const sent = await update(planned, part);
+    if (!sent.ok) return sent;
+    if (!completes(planned)) confirm(planned);
+    else if (part.length > 0) advance(planned, part);
     return sent;
   };
   const depth = taskDepth([...plan.operations, ...plan.existing]);
@@ -308,7 +338,6 @@ const execute = async (plan: ImportPlan, deps: ImportDeps): Promise<Result<Repor
     const done = await step();
     if (!done.ok) return done;
   }
-  const batchKey = `${EPIC_BATCH_PREFIX}${importDigest(JSON.stringify(plan.epicProposals.map((proposal) => proposal.idempotencyKey)))}`;
   const commitBatch = async (key: string, proposals: readonly Proposal[]): Promise<Result<string, AppError>> => {
     const input = epicBatchInputSchema.parse(epicBatch(proposals, resolve));
     const batch = await deps.apiFor(key).commitEpicBatch(input);
@@ -323,18 +352,11 @@ const execute = async (plan: ImportPlan, deps: ImportDeps): Promise<Result<Repor
     record(key, receipt.revertAuditId);
     return ok(receipt.revertAuditId);
   };
-  const pendingBatches = () => Object.keys(data.pending).filter((key) => key.startsWith(EPIC_BATCH_PREFIX));
-  const clearBatches = () => {
-    const stale = pendingBatches();
-    if (stale.length === 0) return;
-    data.pending = Object.fromEntries(Object.entries(data.pending).filter(([key]) => !stale.includes(key)));
-    deps.receipts.save(data);
-  };
-  if (plan.epicProposals.length === 0) { clearBatches(); return ok(report(plan, false, { recovered })); }
-  if (data.pending[batchKey] !== undefined) {
+  if (!proposeEpics) return ok(report(plan, false, { recovered }));
+  const batchKey = batchKeyOf(plan.epicProposals);
+  if (plan.epicProposals.length > 0 && data.pending[batchKey] !== undefined) {
     const replayed = await commitBatch(batchKey, plan.epicProposals);
     if (replayed.ok) {
-      clearBatches();
       return ok(report(plan, false, { recovered: [...recovered, ...plan.epicProposals.map((proposal) => proposal.idempotencyKey)], revertAuditId: replayed.value }));
     }
     if (replayed.error.code !== 'conflict' && replayed.error.code !== 'idempotency_key_reused') return replayed;
@@ -343,20 +365,37 @@ const execute = async (plan: ImportPlan, deps: ImportDeps): Promise<Result<Repor
   if (!matched.ok) return matched;
   const remaining = plan.epicProposals.filter((proposal) => !matched.value.has(proposal.idempotencyKey));
   const pending = pendingBatches();
-  const batchAudit = remaining.length === 0 && pending.length > 0 ? await recoverBatchAudit(plan.epicProposals, matched.value, pending, reads) : ok(null);
-  if (!batchAudit.ok) return batchAudit;
-  for (const [key, id] of matched.value) { record(key, id); recovered.push(key); }
-  if (batchAudit.value !== null) record(batchAudit.value.key, batchAudit.value.auditId);
-  if (remaining.length === 0) {
-    clearBatches();
-    return ok(report(plan, false, { recovered, ...(batchAudit.value === null ? {} : { revertAuditId: batchAudit.value.auditId }) }));
+  const epicOf = (key: string) => matched.value.get(key) ?? data.markers[key];
+  const audits = pending.length === 0 ? ok(new Map<string, string>()) : await recoverBatchAudits(pending, data.pendingBatches, epicOf, reads);
+  if (!audits.ok) return audits;
+  const unsettled = pending.filter((key) => !audits.value.has(key));
+  const blocked = unsettled.find((key) => {
+    const members = data.pendingBatches[key];
+    return members === undefined ? matched.value.size > 0 || remaining.length === 0 : members.some((member) => matched.value.has(member));
+  });
+  if (blocked !== undefined) {
+    return err(appError('conflict', `${blocked}: the epics of an interrupted batch may exist in Taskoid but the batch is missing from the audit log; the batch stays pending`));
   }
-  const idempotencyKey = `${EPIC_BATCH_PREFIX}${importDigest(JSON.stringify(remaining.map((proposal) => proposal.idempotencyKey)))}`;
+  const open = new Set(remaining.map((proposal) => proposal.idempotencyKey));
+  const superseded = unsettled.filter((key) => (data.pendingBatches[key] ?? []).length > 0 && (data.pendingBatches[key] ?? []).every((member) => open.has(member)));
+  for (const [key, id] of matched.value) { record(key, id); recovered.push(key); }
+  for (const [key, auditId] of audits.value) record(key, auditId);
+  const recoveredAudit = audits.value.get(batchKey) ?? [...audits.value.values()][0];
+  if (remaining.length === 0) return ok(report(plan, false, { recovered, ...(recoveredAudit === undefined ? {} : { revertAuditId: recoveredAudit }) }));
+  const idempotencyKey = batchKeyOf(remaining);
   data.pending[idempotencyKey] = now().toISOString();
+  data.pendingBatches[idempotencyKey] = remaining.map((proposal) => proposal.idempotencyKey);
   deps.receipts.save(data);
   const committed = await commitBatch(idempotencyKey, remaining);
   if (!committed.ok) return committed;
-  clearBatches();
+  const cleared = superseded.filter((key) => key !== idempotencyKey);
+  if (cleared.length > 0) {
+    for (const key of cleared) {
+      data.pending = without(data.pending, key);
+      data.pendingBatches = without(data.pendingBatches, key);
+    }
+    deps.receipts.save(data);
+  }
   return ok(report(plan, false, { recovered, revertAuditId: committed.value }));
 };
 
@@ -366,7 +405,7 @@ export const runTodoistImport = async (options: ImportOptions, deps: ImportDeps)
   try {
     const plan = () => importPlan(source.value, deps.receipts.read(), options);
     if (options.dryRun || !options.commit) return ok(report(plan(), true));
-    return await deps.receipts.exclusive(() => execute(plan(), deps));
+    return await deps.receipts.exclusive(() => execute(plan(), deps, options.proposeEpics));
   } catch (error) {
     if (error instanceof UnsafeFileError) return err(validation(`Refusing an unsafe local import file: ${error.message}`));
     if (error instanceof z.ZodError) return err(internal('Invalid Taskoid import receipt or write data; successful operations remain recorded'));
