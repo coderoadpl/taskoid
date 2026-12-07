@@ -1,10 +1,7 @@
-import type { AuditSource, FieldChange, PageKey, PageRequest, WorkLogAgentKind, WorkLogOpen, WorkLogState } from '@taskoid/domain';
+import type { AuditSource, FieldChange, WorkLogAgentKind, WorkLogOpen, WorkLogState } from '@taskoid/domain';
+import type { WorkLogVisibility } from './work-log-visibility.js';
 
-interface AgentFeedAccess {
-  projectIds: readonly string[] | null;
-  includeSensitive: boolean;
-  workLogItems: boolean;
-  auditItems: boolean;
+interface AgentFeedAccess extends WorkLogVisibility {
   withWorkLogs: boolean;
   withTasks: boolean;
   withComments: boolean;
@@ -21,14 +18,13 @@ export interface AgentFeedFilter {
 export interface AgentFeedWorkLogRecord {
   kind: 'worklog';
   id: string;
-  occurredAt: string;
+  at: string;
   agentKind: WorkLogAgentKind;
   state: WorkLogState;
   host: string;
   projectId: string | null;
   title: string | null;
   summary: string | null;
-  sensitive: boolean;
   taskIds: string[];
   open: WorkLogOpen;
 }
@@ -36,8 +32,8 @@ export interface AgentFeedWorkLogRecord {
 export interface AgentFeedAuditRecord {
   kind: 'audit';
   id: string;
+  at: string;
   seq: string;
-  occurredAt: string;
   action: string;
   entityType: string;
   entityId: string;
@@ -49,7 +45,21 @@ export interface AgentFeedAuditRecord {
   changes: FieldChange[];
 }
 
+export interface AgentFeedBound {
+  at: string;
+  id: string;
+  inclusive: boolean;
+}
+
+export interface AgentFeedScan<T> {
+  items: T[];
+  last: { at: string; id: string } | null;
+}
+
+type Scan<T> = (tenantId: string, access: AgentFeedAccess, filter: AgentFeedFilter, after: AgentFeedBound | null, batch: number)
+  => Promise<AgentFeedScan<T>>;
+
 export interface AgentFeedRepository {
-  read: (tenantId: string, access: AgentFeedAccess, filter: AgentFeedFilter, page: PageRequest)
-    => Promise<{ items: (AgentFeedWorkLogRecord | AgentFeedAuditRecord)[]; next: PageKey | null }>;
+  scanWorkLogs: Scan<AgentFeedWorkLogRecord>;
+  scanAudit: Scan<AgentFeedAuditRecord>;
 }

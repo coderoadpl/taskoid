@@ -615,8 +615,9 @@ const pageLines = <T>(data: { items: T[]; nextCursor: string | null }, empty: st
   ...(data.nextCursor === null ? [] : [`more: ${more} --cursor ${data.nextCursor}`]),
 ].join('\n');
 
+const shellWord = (value: string): string => /^[A-Za-z0-9_@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
 const moreCommand = (base: string, flags: Record<string, string | number | boolean | undefined>): string =>
-  [base, ...Object.entries(flags).flatMap(([flag, value]) => value === undefined || value === false ? [] : value === true ? [flag] : [flag, String(value)])].join(' ');
+  [base, ...Object.entries(flags).flatMap(([flag, value]) => value === undefined || value === false ? [] : value === true ? [flag] : [flag, shellWord(String(value))])].join(' ');
 
 const auditListArgsSchema = auditQuerySchema.extend({ all: z.boolean() });
 
@@ -1567,20 +1568,21 @@ const agentFeedLine = (item: AgentFeedItem): string => item.kind === 'worklog'
 
 program.command('agent-feed').description('Agent work sessions and agent audit events, newest first, one page at a time')
   .option('--agent-kind <kind>').option('--host <label>').option('--project <KEY|prj_>').option('--action <action>')
-  .option('--kind <worklog|audit>').option('--unrouted', 'only items without a project')
+  .option('--kind <worklog|audit>').option('--unrouted', 'only items without a project').option('--routed', 'only items with a project')
   .option('--cursor <cursor>').option('--limit <n>')
   .action(async (options: unknown) => {
     const ctx = cliCtx();
-    const { project: projectFlag, unrouted, ...rest } = optionsRecord(options);
+    const { project: projectFlag, unrouted, routed, ...rest } = optionsRecord(options);
     const project = await resolveProject(ctx.api, z.string().optional().parse(projectFlag), true);
     if (!project.ok) { emit(project, ctx.output, () => ''); return; }
     const query = parseArgs(agentFeedQuerySchema, {
-      ...rest, ...(project.value ? { projectId: project.value } : {}), ...(unrouted === true ? { unrouted: 'true' } : {}),
+      ...rest, ...(project.value ? { projectId: project.value } : {}),
+      ...(unrouted === true ? { unrouted: 'true' } : routed === true ? { unrouted: 'false' } : {}),
     }, ctx.output);
     if (!query) return;
     emit(await ctx.api.agentFeed(query), ctx.output, (data) => pageLines(data, 'no agent activity', agentFeedLine, moreCommand('taskoid agent-feed', {
       '--agent-kind': query.agentKind, '--host': query.host, '--project': z.string().optional().parse(projectFlag), '--action': query.action,
-      '--kind': query.kind, '--unrouted': unrouted === true, '--limit': query.limit,
+      '--kind': query.kind, '--unrouted': query.unrouted === 'true', '--routed': query.unrouted === 'false', '--limit': query.limit,
     })));
   });
 

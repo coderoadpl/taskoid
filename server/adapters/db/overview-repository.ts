@@ -6,6 +6,7 @@ import {
 import type { OverviewRepository } from '#core/overview-port.js';
 import type { Db } from './client.js';
 import { yearZeroAsBc } from './task-storage.js';
+import { workLogVisible } from './work-log-visibility.js';
 
 const count = z.number().int().nonnegative();
 const instant = z.iso.datetime({ offset: true });
@@ -82,7 +83,7 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
         GROUP BY t.project_id
       ), scoped_logs AS NOT MATERIALIZED (
         SELECT l.* FROM work_logs l WHERE ${access.withWorkLogs} AND l.tenant_id = ${tenantId}
-          AND ((${access.projectIds === null} AND l.project_id IS NULL) OR l.project_id IN (SELECT p.id FROM visible_projects p))
+          AND ${workLogVisible({ tenantId: sql`l.tenant_id`, id: sql`l.id`, projectId: sql`l.project_id` }, access)}
       ), log_activity AS (
         SELECT project_id, max(activity) AS activity FROM (
           SELECT l.project_id, max(l.last_activity_at) AS activity FROM scoped_logs l
@@ -160,14 +161,14 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
           WHERE lt.tenant_id = l.tenant_id AND lt.work_log_id = l.id
         ) links
         WHERE l.state = 'active'
-          AND (l.project_id IS NOT NULL OR links.visible > 0 OR (${access.projectIds === null && access.includeSensitive} AND links.total = 0))
+          AND (l.project_id IS NOT NULL OR links.visible > 0 OR (${access.withUnrouted} AND links.total = 0))
       ), unrouted_output AS (
         SELECT l.id, l.agent_kind AS "agentKind", l.state, l.host, l.title, l.repository_url AS "repositoryUrl",
           l.last_activity_at AS "lastActivityAt", l.native_session_id AS "nativeSessionId", l.native_thread_id AS "nativeThreadId",
           l.t3_environment_id AS "t3EnvironmentId", l.t3_thread_id AS "t3ThreadId", l.thread_url AS "threadUrl", l.cwd, l.repo_root AS "repoRoot",
           m.environment_id AS "mappedEnvironmentId"
         FROM scoped_logs l LEFT JOIN t3_host_mappings m ON m.tenant_id = l.tenant_id AND m.host = l.host AND m.deleted_at IS NULL
-        WHERE ${access.projectIds === null} AND l.project_id IS NULL AND NOT EXISTS (
+        WHERE ${access.withUnrouted} AND l.project_id IS NULL AND NOT EXISTS (
           SELECT 1 FROM worklog_tasks lt JOIN tasks t ON t.id = lt.task_id AND t.tenant_id = lt.tenant_id AND t.deleted_at IS NULL
           WHERE lt.tenant_id = l.tenant_id AND lt.work_log_id = l.id AND t.project_id NOT IN (SELECT p.id FROM visible_projects p)
         )

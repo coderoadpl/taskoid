@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { auditSourceSchema, fieldChangeSchema, workLogAgentKindSchema, workLogDisplayStateSchema, workLogOpenSchema, workLogStateSchema } from '@taskoid/domain';
 import { actorIdSchema } from './epic-id.js';
-import { pageQueryInputSchema, pageSchema } from './pagination.js';
+import { decodeJsonCursor, encodeJsonCursor, pageQueryInputSchema, pageSchema } from './pagination.js';
 import { projectIdSchema } from './project.js';
 import { taskIdSchema } from './task.js';
 import { workLogIdSchema } from './work-log.js';
@@ -9,6 +9,14 @@ import { workLogIdSchema } from './work-log.js';
 const instant = z.iso.datetime({ offset: true });
 
 export const agentFeedKindSchema = z.enum(['worklog', 'audit']);
+export type AgentFeedKind = z.output<typeof agentFeedKindSchema>;
+export interface AgentFeedCursor { at: string; kind: AgentFeedKind; id: string }
+const agentFeedCursorSchema = z.tuple([z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/), agentFeedKindSchema, z.uuid()]);
+export const encodeAgentFeedCursor = ({ at, kind, id }: AgentFeedCursor): string => encodeJsonCursor([at, kind, id]);
+export const decodeAgentFeedCursor = (cursor: string): AgentFeedCursor | null => {
+  const tuple = agentFeedCursorSchema.safeParse(decodeJsonCursor(cursor));
+  return tuple.success && !Number.isNaN(Date.parse(tuple.data[0])) ? { at: tuple.data[0], kind: tuple.data[1], id: tuple.data[2] } : null;
+};
 export const agentFeedQuerySchema = pageQueryInputSchema.extend({
   agentKind: workLogAgentKindSchema.optional(), host: z.string().min(1).max(255).optional(), projectId: projectIdSchema.optional(),
   action: z.string().min(1).max(100).optional(), kind: agentFeedKindSchema.optional(), unrouted: z.enum(['true', 'false']).optional(),

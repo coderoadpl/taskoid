@@ -1,9 +1,8 @@
 import type { Overview } from '@taskoid/contract';
 import type { EpicProgressBucket } from '@taskoid/domain';
+import type { WorkLogVisibility } from './work-log-visibility.js';
 
-interface OverviewAccess {
-  projectIds: readonly string[] | null;
-  includeSensitive: boolean;
+interface OverviewAccess extends WorkLogVisibility {
   withTasks: boolean;
   withComments: boolean;
   withEpics: boolean;

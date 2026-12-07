@@ -1,6 +1,7 @@
 import { encodePublicId } from '@taskoid/domain';
 import { describe, expect, it } from 'vitest';
-import { agentFeedItemSchema, agentFeedPageSchema, agentFeedQuerySchema } from './agent-feed.js';
+import { agentFeedItemSchema, agentFeedPageSchema, agentFeedQuerySchema, decodeAgentFeedCursor, encodeAgentFeedCursor } from './agent-feed.js';
+import { encodeCursor } from './pagination.js';
 import { OVERVIEW_UNROUTED_LIMIT, overviewSchema } from './overview.js';
 import { API_ROUTES } from './routes.js';
 import { AGENT_FEED_SCOPE_BY_ROUTE } from './scopes.js';
@@ -44,6 +45,15 @@ describe('agent feed contract', () => {
     expect(agentFeedItemSchema.safeParse({ ...auditItem, kind: 'worklog' }).success).toBe(false);
     expect(agentFeedItemSchema.safeParse({ ...auditItem, actorId: id('prj', 5) }).success).toBe(false);
     expect(agentFeedItemSchema.safeParse({ ...workLogItem, id: id('aud', 1) }).success).toBe(false);
+  });
+
+  it('round-trips the feed cursor at microsecond precision and rejects other shapes', () => {
+    const cursor = { at: '2026-12-07T10:00:00.123456Z', kind: 'worklog', id: uuid(7) } as const;
+    expect(decodeAgentFeedCursor(encodeAgentFeedCursor(cursor))).toEqual(cursor);
+    expect(decodeAgentFeedCursor(encodeAgentFeedCursor({ ...cursor, at: '2026-12-07T10:00:00.123Z' }))).toBeNull();
+    expect(decodeAgentFeedCursor(encodeAgentFeedCursor({ ...cursor, at: '2026-13-45T10:00:00.123456Z' }))).toBeNull();
+    expect(decodeAgentFeedCursor(encodeCursor({ createdAt: at, id: uuid(7) }))).toBeNull();
+    expect(decodeAgentFeedCursor('%%%')).toBeNull();
   });
 
   it('caps the overview unrouted list', () => {

@@ -1810,6 +1810,19 @@ describe('agent-feed command', () => {
     expect(soleJson()).toMatchObject({ ok: true, data: { nextCursor: 'next' } });
   });
 
+  it('asks for routed items with --routed and shell-quotes filter values in the next page command', async () => {
+    h.api.agentFeed.mockResolvedValue(ok({ items: [auditItem], nextCursor: 'next' }));
+    await run('agent-feed', '--routed', '--host', "Al's mac", '--action', 'task.update');
+    expect(h.api.agentFeed).toHaveBeenLastCalledWith({ host: "Al's mac", action: 'task.update', unrouted: 'false' });
+    expect(logSpy).toHaveBeenLastCalledWith([
+      `2026-12-07T10:00:00.000Z\ttask.update\t${auditItem.entityId}\tclaude-code\t-\t${projectId}`,
+      `more: taskoid agent-feed --host 'Al'\\''s mac' --action task.update --routed --cursor next`,
+    ].join('\n'));
+    await run('agent-feed', '--host', 'my mac');
+    expect(h.api.agentFeed).toHaveBeenLastCalledWith({ host: 'my mac' });
+    expect(logSpy).toHaveBeenLastCalledWith(expect.stringContaining("more: taskoid agent-feed --host 'my mac' --cursor next"));
+  });
+
   it('rejects invalid filters and unknown project keys before calling the API', async () => {
     await run('--json', 'agent-feed', '--kind', 'comment');
     expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });

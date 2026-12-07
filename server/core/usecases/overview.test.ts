@@ -28,8 +28,15 @@ it('passes only the permitted scope and project IDs to the read', async () => {
   const result = await readOverview({ tenantCreationMode: 'closed', identity: { ...identity, projectAccess: { mode: 'listed', projectIds }, scopes: ['projects:read', 'tasks:read', 'worklogs:read'] } }, deps);
   expect(result.ok).toBe(true);
   expect(deps.overview.read).toHaveBeenCalledWith('workspace', {
-    projectIds, includeSensitive: false, withTasks: true, withComments: false, withEpics: false, withWorkLogs: true, unroutedLimit: 50,
+    projectIds, includeSensitive: false, withUnrouted: false, withTasks: true, withComments: false, withEpics: false, withWorkLogs: true, unroutedLimit: 50,
   });
+});
+
+it('lets only a full-workspace token with sensitive:read see unrouted WorkLogs', async () => {
+  const deps = fixture();
+  await readOverview({ tenantCreationMode: 'closed', identity: { ...identity, scopes: ['projects:read', 'worklogs:read'] } }, deps);
+  await readOverview({ tenantCreationMode: 'closed', identity: { ...identity, scopes: ['projects:read', 'worklogs:read', 'sensitive:read'] } }, deps);
+  expect(deps.overview.read.mock.calls.map(([, access]) => [access.includeSensitive, access.withUnrouted])).toEqual([[false, false], [true, true]]);
 });
 
 it('calculates epic progress without counting subtasks or cancelled roots', async () => {
