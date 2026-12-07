@@ -419,4 +419,35 @@ describe('planTodoistJsonMigration', () => {
       'project-id-kept', 'sensitive-dropped', 'fields-dropped',
     ]);
   });
+
+  it('tracks unresolved losing entries at a winning target when they carry a distinct repoKey', () => {
+    const targetWinnerZ: TodoistJsonCandidate = {
+      source: '/t/.claude/todoist.json', target: '/t/.taskoid.json', primary: true, repoKey: 'z', document: { projectId: 'a' },
+    };
+    const loserDifferentKey: TodoistJsonCandidate = {
+      source: '/t-wt-y/.claude/todoist.json', target: '/t/.taskoid.json', primary: false, repoKey: 'y', document: { projectId: 'b' },
+    };
+    const loserSameKey: TodoistJsonCandidate = {
+      source: '/t-wt-z/.claude/todoist.json', target: '/t/.taskoid.json', primary: false, repoKey: 'z', document: { projectId: 'b' },
+    };
+    const cloneAX: TodoistJsonCandidate = {
+      source: '/a/.claude/todoist.json', target: '/a/.taskoid.json', primary: true, repoKey: 'x', document: { projectId: 'a' },
+    };
+    const cloneAY: TodoistJsonCandidate = {
+      source: '/a-wt/.claude/todoist.json', target: '/a/.taskoid.json', primary: false, repoKey: 'y', document: { projectId: 'a' },
+    };
+    const cloneBX = clone('/b/.claude/todoist.json', '/b/.taskoid.json', 'x', { projectId: 'a' });
+
+    const plan = planTodoistJsonMigration([targetWinnerZ, loserDifferentKey, loserSameKey, cloneAX, cloneAY, cloneBX], options);
+    expect(plan.map((item) => [item.source, item.status, 'scope' in item ? item.scope : null])).toEqual([
+      ['/t/.claude/todoist.json', 'convert', null],
+      ['/t-wt-y/.claude/todoist.json', 'conflict', 'target'],
+      ['/t-wt-z/.claude/todoist.json', 'conflict', 'target'],
+      ['/a/.claude/todoist.json', 'conflict', 'repository'],
+      ['/a-wt/.claude/todoist.json', 'duplicate', 'target'],
+      ['/b/.claude/todoist.json', 'conflict', 'repository'],
+    ]);
+    expect(plan[3]).toMatchObject({ conflictsWith: ['/b/.claude/todoist.json', '/t-wt-y/.claude/todoist.json'] });
+    expect(plan[5]).toMatchObject({ conflictsWith: ['/a/.claude/todoist.json', '/t-wt-y/.claude/todoist.json'] });
+  });
 });

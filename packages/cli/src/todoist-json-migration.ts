@@ -58,23 +58,32 @@ const isWalkableDirectory = (path: string): boolean => {
   }
 };
 
-export const discoverTodoistJson = (start: string, maxDepth = TODOIST_JSON_MAX_DEPTH): string[] => {
-  if (!isWalkableDirectory(start)) return [canonicalEntryPath(start)];
+const discoverEntries = (start: string, maxDepth = TODOIST_JSON_MAX_DEPTH): { sources: string[]; unreadable: TodoistJsonCandidate[] } => {
+  if (!isWalkableDirectory(start)) return { sources: [canonicalEntryPath(start)], unreadable: [] };
   let root: string;
   try {
     root = realpathSync(start);
   } catch {
-    return [canonicalEntryPath(start)];
+    return { sources: [canonicalEntryPath(start)], unreadable: [] };
   }
-  const found: string[] = [];
+  const sources: string[] = [];
+  const unreadableDirs: TodoistJsonCandidate[] = [];
   const visit = (directory: string, depth: number): void => {
     const own = todoistJsonIn(directory);
-    if (own !== null) found.push(own);
+    if (own !== null) sources.push(own);
     if (depth >= maxDepth) return;
     let entries;
     try {
       entries = readdirSync(directory, { withFileTypes: true });
-    } catch {
+    } catch (error) {
+      if (depth === 0 && (own === null || isRegularFile(own))) {
+        unreadableDirs.push({
+          source: directory,
+          target: own === null ? join(directory, TASKOID_JSON) : directory,
+          primary: true,
+          error: unreadable('Directory is not readable', error instanceof Error ? error.message : String(error)),
+        });
+      }
       return;
     }
     for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
@@ -83,8 +92,11 @@ export const discoverTodoistJson = (start: string, maxDepth = TODOIST_JSON_MAX_D
     }
   };
   visit(root, 0);
-  return found;
+  return { sources, unreadable: unreadableDirs };
 };
+
+export const discoverTodoistJson = (start: string, maxDepth = TODOIST_JSON_MAX_DEPTH): string[] =>
+  discoverEntries(start, maxDepth).sources;
 
 const legacyRepositoryUrl = (document: unknown): string | null => {
   if (typeof document !== 'object' || document === null || !('repositoryUrl' in document)) return null;
@@ -164,14 +176,14 @@ const localRepositoryKey = (raw: string, baseDir?: string): string | null => {
 };
 
 const SCP_RESERVED_HOSTS = new Set(['http', 'https', 'ssh', 'git', 'ftp', 'file', 'javascript', 'data']);
-const SCP_ABSOLUTE_PATH = /^(?:[a-z0-9._-]+(?::[^@\s/]*)?@)?([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?):(\/+[^\s/][^\s]*)$/iu;
+const SCP_FALLBACK = /^([a-z0-9._-]+(?::[^@\s/]*)?@)?([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?):(\/*[^\s/][^\s]*)$/iu;
 
-const stripAbsoluteScp = (value: string): string | null => {
+const stripScpFallback = (value: string): string | null => {
   if (value.includes('://') || value.includes('\\')) return null;
-  const match = SCP_ABSOLUTE_PATH.exec(value);
+  const match = SCP_FALLBACK.exec(value);
   if (match === null) return null;
-  const [, host = '', path = ''] = match;
-  if (SCP_RESERVED_HOSTS.has(host.toLowerCase()) || /^\/+[^/]*@/u.test(path)) return null;
+  const [, userinfo, host = '', path = ''] = match;
+  if ((userinfo === undefined && SCP_RESERVED_HOSTS.has(host.toLowerCase())) || /^\/*[^/]*@/u.test(path)) return null;
   return `${host}:${path}`;
 };
 
@@ -184,7 +196,7 @@ export const repositoryKey = (url: string, baseDir?: string): string | null => {
   try {
     stripped = stripUrlUserinfo(trimmed);
   } catch {
-    stripped = stripAbsoluteScp(trimmed);
+    stripped = stripScpFallback(trimmed);
   }
   if (stripped === null) return null;
   const parsed = stripped.includes('://') && URL.canParse(stripped) ? new URL(stripped) : null;
@@ -321,10 +333,14 @@ export const migrateTodoistJson = (
   paths: readonly string[],
   options: TodoistJsonConversionOptions & { write: boolean },
 ): MigrationReport => {
-  const discovered = [...new Set(paths.flatMap((path) => discoverTodoistJson(path)))].map(candidateFor);
-  const known = new Set(discovered.map((candidate) => candidate.source));
+  const discoveredEntries = paths.map((path) => discoverEntries(path));
+  const discovered = [...new Set(discoveredEntries.flatMap((entry) => entry.sources))].map(candidateFor);
+  const unreadableCandidates = [...new Map(
+    discoveredEntries.flatMap((entry) => entry.unreadable).map((candidate) => [candidate.source, candidate]),
+  ).values()];
+  const known = new Set([...discovered, ...unreadableCandidates].map((candidate) => candidate.source));
   const mainCheckouts = [...new Set(mainCheckoutSources(discovered))].filter((source) => !known.has(source)).map(candidateFor);
-  const candidates = [...mainCheckouts, ...discovered];
+  const candidates = [...mainCheckouts, ...discovered, ...unreadableCandidates];
   const items = planTodoistJsonMigration(candidates, options).map((item): MigrationItem => {
     if (!writesTarget(item)) return { ...item, write: 'skipped' };
     const outcome = targetState(item.target, item.taskoidJson, options.write);

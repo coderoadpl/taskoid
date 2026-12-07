@@ -69,6 +69,11 @@ describe('repositoryKey', () => {
     expect(repositoryKey('http:/user:pass@host/o/r')).toBeNull();
     expect(repositoryKey('git@host:/')).toBeNull();
     expect(repositoryKey('host:/user:pass@other/repo.git')).toBeNull();
+    expect(repositoryKey('git@git:/srv/git/app.git')).toBe('git/srv/git/app');
+    expect(repositoryKey('git@git:/srv/git/app.git')).toBe(repositoryKey('ssh://git@git/srv/git/app.git'));
+    expect(repositoryKey('git@git:org/repo.git')).toBe('git/org/repo');
+    expect(repositoryKey('git@git:org/repo.git')).toBe(repositoryKey('ssh://git@git/org/repo.git'));
+    expect(repositoryKey('git:/srv/git/app.git')).toBeNull();
 
     const bare = join(root, 'bare.git');
     git(root, 'init', '--bare', '-q', bare);
@@ -524,5 +529,38 @@ describe('migrateTodoistJson', () => {
     expect(report.items[0]).toMatchObject({ scope: 'repository', conflictsWith: [join(root, 'ssh-url', '.claude', 'todoist.json')] });
     expect(existsSync(join(root, 'scp-abs', '.taskoid.json'))).toBe(false);
     expect(existsSync(join(root, 'ssh-url', '.taskoid.json'))).toBe(false);
+  });
+
+  it('reports an unreadable explicit directory as invalid without skipping remaining paths', () => {
+    const blockedDir = join(root, 'execute-only-dir');
+    mkdirSync(blockedDir);
+    const valid = join(root, 'valid-after-eacces');
+    todoist(valid, { projectId: 'a' });
+    chmodSync(blockedDir, 0o111);
+    let report: ReturnType<typeof migrateTodoistJson>;
+    try {
+      report = migrateTodoistJson([blockedDir, valid], { ...options, projectMap, write: true });
+    } finally {
+      chmodSync(blockedDir, 0o755);
+    }
+    expect(report.counts).toMatchObject({ convert: 1, invalid: 1, written: 1 });
+    expect(report.items).toEqual([
+      expect.objectContaining({ status: 'convert', write: 'written', target: join(valid, '.taskoid.json') }),
+      expect.objectContaining({ status: 'invalid', write: 'skipped', source: blockedDir, error: expect.objectContaining({ message: 'Directory is not readable' }) }),
+    ]);
+    expect(existsSync(join(valid, '.taskoid.json'))).toBe(true);
+  });
+
+  it('groups scp-style remotes on host git with ssh://git@git and blocks conflicting writes', () => {
+    initRepo(join(root, 'git-scp'), 'git@git:/srv/git/app.git');
+    initRepo(join(root, 'git-ssh'), 'ssh://git@git/srv/git/app.git');
+    todoist(join(root, 'git-scp'), { projectId: 'a' });
+    todoist(join(root, 'git-ssh'), { projectId: 'b' });
+
+    const report = migrateTodoistJson([join(root, 'git-scp'), join(root, 'git-ssh')], { ...options, projectMap, write: true });
+    expect(report.items.map((item) => [item.status, item.write])).toEqual([['conflict', 'skipped'], ['conflict', 'skipped']]);
+    expect(report.items[0]).toMatchObject({ scope: 'repository', conflictsWith: [join(root, 'git-ssh', '.claude', 'todoist.json')] });
+    expect(existsSync(join(root, 'git-scp', '.taskoid.json'))).toBe(false);
+    expect(existsSync(join(root, 'git-ssh', '.taskoid.json'))).toBe(false);
   });
 });

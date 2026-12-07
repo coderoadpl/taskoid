@@ -1,6 +1,6 @@
 import { taskCreateInputSchema } from '@taskoid/contract';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { toProblem } from '@taskoid/contract';
@@ -2538,6 +2538,27 @@ describe('repo resolve and migrate todoist-json commands', () => {
         items: [
           { status: 'invalid', write: 'skipped', source: enotdirChild },
           { status: 'convert', target: join(valid, '.taskoid.json') },
+        ],
+      },
+    });
+
+    const unreadableDir = join(dir, 'execute-only-dir');
+    mkdirSync(unreadableDir);
+    chmodSync(unreadableDir, 0o111);
+    try {
+      logSpy.mockClear();
+      await run('migrate', 'todoist-json', unreadableDir, valid, '--workspace', 'acme', '--json');
+    } finally {
+      chmodSync(unreadableDir, 0o755);
+    }
+    expect(process.exitCode).toBe(0);
+    expect(soleJson()).toMatchObject({
+      ok: true,
+      data: {
+        counts: { convert: 1, invalid: 1 },
+        items: [
+          { status: 'convert', target: join(valid, '.taskoid.json') },
+          { status: 'invalid', write: 'skipped', source: unreadableDir, error: { message: 'Directory is not readable' } },
         ],
       },
     });
