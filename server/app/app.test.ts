@@ -323,15 +323,24 @@ describe('buildApp routes', () => {
   addFormats(openApiValidator);
   openApiValidator.addKeyword('components');
   openApiValidator.addSchema({ $id: openApiSchemaId, components: openApiDocument.components });
+  const rewriteValue = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(rewriteValue);
+    if (typeof value !== 'object' || value === null) return value;
+    return rewriteSchema(Object.fromEntries(Object.entries(value)));
+  };
+  const rewriteSchema = (schema: Record<string, unknown>): Record<string, unknown> =>
+    Object.fromEntries(
+      Object.entries(schema).map(([k, v]) => [
+        k,
+        k === '$ref' && typeof v === 'string' && v.startsWith('#/components/') ? `${openApiSchemaId}${v}` : rewriteValue(v),
+      ]),
+    );
   const compiledSchemas = new Map<string, ValidateFunction>();
   const compileSchema = (schema: Record<string, unknown>): ValidateFunction => {
     const key = JSON.stringify(schema);
     const cached = compiledSchemas.get(key);
     if (cached) return cached;
-    const ref = schema['$ref'];
-    const validate = openApiValidator.compile(typeof ref === 'string' && ref.startsWith('#/components/')
-      ? { ...schema, $ref: `${openApiSchemaId}${ref}` }
-      : schema);
+    const validate = openApiValidator.compile(rewriteSchema(schema));
     compiledSchemas.set(key, validate);
     return validate;
   };

@@ -89,7 +89,8 @@ export default defineConfig({
         'scripts/license-check.ts',
       ],
       // Ratchet floor, not aspiration: each threshold is the measured coverage
-      // of the default (database-free) `vitest run --coverage`, rounded DOWN to
+      // of `pnpm run test:coverage` (`node`/`web`/`config`, database-free;
+      // `probes` runs separately via `pnpm run test:probes`), rounded DOWN to
       // the whole percent. A regression below the floor fails `pnpm run check`;
       // raise the floor whenever coverage climbs. Integration-only files
       // (repositories.ts, cards-repository.ts, migrate.ts, …) read 0% here
