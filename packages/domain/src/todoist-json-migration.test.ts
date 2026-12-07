@@ -267,8 +267,8 @@ describe('planTodoistJsonMigration', () => {
 
   it('lets a declined main checkout win over a worktree project mapping', () => {
     const plan = planTodoistJsonMigration([
-      candidate('/wt/.claude/todoist.json', '/repo/.taskoid.json', false, { projectId: 'a' }),
-      candidate('/repo/.claude/todoist.json', '/repo/.taskoid.json', true, { declined: true, askedAt: '2026-11-07' }),
+      { source: '/wt/.claude/todoist.json', target: '/repo/.taskoid.json', primary: false, repoKey: 'github.com/x/y', document: { projectId: 'a' } },
+      { source: '/repo/.claude/todoist.json', target: '/repo/.taskoid.json', primary: true, repoKey: 'github.com/x/y', document: { declined: true, askedAt: '2026-11-07' } },
     ], options);
     expect(plan.map((item) => item.status)).toEqual(['conflict', 'convert']);
     expect(plan[1]).toMatchObject({ taskoidJson: { declined: true } });

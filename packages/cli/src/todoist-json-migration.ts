@@ -13,17 +13,20 @@ import {
   type TodoistJsonPlanItem,
 } from '@taskoid/domain';
 
-import { discoverGit, TASKOID_JSON, taskoidJsonText, writeTaskoidJsonAtomically } from './repo-config.js';
+import { discoverGit, gitEnv, TASKOID_JSON, taskoidJsonText, writeTaskoidJsonAtomically } from './repo-config.js';
 
 const TODOIST_JSON_MAX_DEPTH = 4;
 const SKIPPED_DIRECTORIES = new Set(['node_modules', '.git', 'dist', 'build', 'coverage', '.next', '.turbo', '.cache']);
 
+const hasCode = (error: unknown, code: string): boolean =>
+  error instanceof Error && 'code' in error && error.code === code;
+
 const todoistJsonIn = (directory: string): string | null => {
   const path = join(directory, '.claude', 'todoist.json');
   try {
-    return statSync(path).isFile() ? path : null;
-  } catch {
-    return null;
+    return lstatSync(path).isDirectory() ? null : path;
+  } catch (error) {
+    return hasCode(error, 'ENOENT') ? null : path;
   }
 };
 
@@ -69,11 +72,38 @@ const localPathFromUrl = (value: string): string | null => {
   return null;
 };
 
+const isConfirmedGitRoot = (directory: string): string | null => {
+  const result = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir', '--git-dir', '--is-inside-work-tree'], {
+    cwd: directory,
+    encoding: 'utf8',
+    env: gitEnv(),
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: 2_000,
+  });
+  if (result.status !== 0) return null;
+  const [commonDirLine = '', gitDirLine = '', insideLine = ''] = result.stdout.split('\n');
+  if (commonDirLine === '' || gitDirLine === '' || insideLine === '') return null;
+  try {
+    const commonDir = realpathSync(commonDirLine);
+    const gitDir = realpathSync(gitDirLine);
+    if (insideLine.trim() === 'true') {
+      lstatSync(join(directory, '.git'));
+    } else if (gitDir !== directory) {
+      return null;
+    }
+    return basename(commonDir) === '.git' ? dirname(commonDir) : commonDir;
+  } catch {
+    return null;
+  }
+};
+
 const canonicalLocalRepo = (candidate: string): string | null => {
   for (const probe of candidate.endsWith('.git') ? [candidate] : [candidate, `${candidate}.git`]) {
     try {
       const canonical = realpathSync(probe);
-      return basename(canonical) === '.git' ? dirname(canonical) : canonical;
+      if (!statSync(canonical).isDirectory()) continue;
+      const confirmed = isConfirmedGitRoot(canonical);
+      if (confirmed !== null) return confirmed;
     } catch {
       continue;
     }
@@ -110,7 +140,13 @@ export const repositoryKey = (url: string, baseDir?: string): string | null => {
 };
 
 const originUrl = (directory: string): string | null => {
-  const result = spawnSync('git', ['config', '--get', 'remote.origin.url'], { cwd: directory, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2_000 });
+  const result = spawnSync('git', ['config', '--get', 'remote.origin.url'], {
+    cwd: directory,
+    encoding: 'utf8',
+    env: gitEnv(),
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: 2_000,
+  });
   const url = result.status === 0 ? result.stdout.trim() : '';
   return url === '' ? null : url;
 };
@@ -126,8 +162,8 @@ const candidateFor = (source: string): TodoistJsonCandidate => {
   const targetDirectory = git.kind === 'repo' ? git.mainRoot : owner;
   const target = join(targetDirectory, TASKOID_JSON);
   const primary = owner === targetDirectory;
-  const remote = git.kind === 'repo' ? originUrl(owner) : null;
-  const remoteRepoKey = remote === null ? null : repositoryKey(remote, owner);
+  const remote = git.kind === 'repo' ? originUrl(git.topLevel) : null;
+  const remoteRepoKey = remote === null ? null : repositoryKey(remote, targetDirectory);
   let document: unknown;
   try {
     document = JSON.parse(readFileSync(source, 'utf8'));
@@ -166,9 +202,6 @@ export interface MigrationReport {
   items: MigrationItem[];
   counts: Record<TodoistJsonPlanItem['status'] | 'written' | 'unchanged' | 'targetExists', number>;
 }
-
-const hasCode = (error: unknown, code: string): boolean =>
-  error instanceof Error && 'code' in error && error.code === code;
 
 const existingTarget = (path: string, expected: string): 'absent' | 'same' | 'other' => {
   let isRegularFile: boolean;

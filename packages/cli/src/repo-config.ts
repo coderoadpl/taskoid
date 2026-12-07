@@ -17,7 +17,7 @@ export type GitDiscovery =
   | { kind: 'not-git' }
   | { kind: 'git-error'; rootHint: string; gitPath: string; message: string };
 
-const gitEnv = (): NodeJS.ProcessEnv =>
+export const gitEnv = (): NodeJS.ProcessEnv =>
   Object.fromEntries(Object.entries(process.env).filter(([key]) => !GIT_ENV_OVERRIDES.includes(key)));
 
 const realpathOrSelf = (path: string): string => {

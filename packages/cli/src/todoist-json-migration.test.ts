@@ -66,6 +66,12 @@ describe('repositoryKey', () => {
     initRepo(normal);
     expect(repositoryKey(`file://${join(normal, '.git')}`)).toBe(`local:${normal}`);
     expect(repositoryKey(normal)).toBe(`local:${normal}`);
+
+    mkdirSync(join(normal, 'subdir'));
+    mkdirSync(join(root, 'plain-dir'));
+    expect(repositoryKey(join(normal, 'subdir'))).toBeNull();
+    expect(repositoryKey(join(root, 'plain-dir'))).toBeNull();
+    expect(repositoryKey(`file://${join(root, 'plain-dir')}`)).toBeNull();
   });
 });
 
@@ -167,9 +173,9 @@ describe('migrateTodoistJson', () => {
     expect(existsSync(join(root, 'missing.json'))).toBe(false);
   });
 
-  it('lets the main checkout decline even when only a worktree path is given', () => {
+  it('lets the main checkout decline even when the repository has an origin and only a worktree path is given', () => {
     const repo = join(root, 'repo');
-    initRepo(repo);
+    initRepo(repo, 'git@github.com:org/app.git');
     todoist(repo, { declined: true, askedAt: '2026-11-07' });
     git(repo, 'worktree', 'add', '-q', join(root, 'repo-wt'));
     todoist(join(root, 'repo-wt'), { projectId: 'a' });
@@ -291,6 +297,69 @@ describe('migrateTodoistJson', () => {
     const report = migrateTodoistJson([join(root, 'one'), join(root, 'two')], { ...options, projectMap, write: true });
     expect(report.items.map((item) => [item.status, item.write])).toEqual([['convert', 'written'], ['duplicate', 'written']]);
     expect(readFileSync(join(root, 'two', '.taskoid.json'), 'utf8')).toBe(readFileSync(join(root, 'one', '.taskoid.json'), 'utf8'));
+  });
+
+  it('does not shadow legacy repositoryUrl with a non-git origin directory', () => {
+    const plain = join(root, 'not-a-git-repo');
+    mkdirSync(plain);
+    initRepo(join(root, 'one'), plain);
+    initRepo(join(root, 'two'), 'https://github.com/org/app.git');
+    todoist(join(root, 'one'), { projectId: 'a', repositoryUrl: 'https://github.com/org/app.git' });
+    todoist(join(root, 'two'), { projectId: 'b' });
+    const report = migrateTodoistJson([join(root, 'one'), join(root, 'two')], { ...options, projectMap, write: true });
+    expect(report.items.map((item) => [item.status, item.write])).toEqual([['conflict', 'skipped'], ['conflict', 'skipped']]);
+    expect(existsSync(join(root, 'one', '.taskoid.json'))).toBe(false);
+    expect(existsSync(join(root, 'two', '.taskoid.json'))).toBe(false);
+  });
+
+  it('resolves a relative origin against the checkout root for nested mappings', () => {
+    const bare = join(root, 'upstream.git');
+    git(root, 'init', '--bare', '-q', bare);
+    initRepo(join(root, 'one'), '../upstream.git');
+    initRepo(join(root, 'two'), bare);
+    todoist(join(root, 'one', 'tools'), { projectId: 'a' });
+    todoist(join(root, 'two'), { projectId: 'b' });
+    const report = migrateTodoistJson([join(root, 'one'), join(root, 'two')], { ...options, projectMap, write: true });
+    expect(report.items.map((item) => [item.status, item.write])).toEqual([['conflict', 'skipped'], ['conflict', 'skipped']]);
+    expect(existsSync(join(root, 'one', '.taskoid.json'))).toBe(false);
+    expect(existsSync(join(root, 'two', '.taskoid.json'))).toBe(false);
+  });
+
+  it('blocks a scanned clone when a sibling clone has an unreadable .claude directory', () => {
+    const bare = join(root, 'shared-scan.git');
+    git(root, 'init', '--bare', '-q', bare);
+    initRepo(join(root, 'one'), bare);
+    initRepo(join(root, 'two'), bare);
+    todoist(join(root, 'one'), { projectId: 'a' });
+    const hidden = todoist(join(root, 'two'), { projectId: 'b' });
+    chmodSync(dirname(hidden), 0o000);
+    let report: ReturnType<typeof migrateTodoistJson>;
+    try {
+      report = migrateTodoistJson([join(root, 'one'), join(root, 'two')], { ...options, projectMap, write: true });
+    } finally {
+      chmodSync(dirname(hidden), 0o755);
+    }
+    expect(report.items.map((item) => [item.status, item.write])).toEqual([['conflict', 'skipped'], ['invalid', 'skipped']]);
+    expect(report.items[0]).toMatchObject({ scope: 'repository', conflictsWith: [hidden] });
+    expect(existsSync(join(root, 'one', '.taskoid.json'))).toBe(false);
+  });
+
+  it('ignores inherited GIT_DIR when reading remote.origin.url during migration', () => {
+    initRepo(join(root, 'repo-a'), 'git@github.com:org/a.git');
+    initRepo(join(root, 'repo-b'), 'git@github.com:org/b.git');
+    todoist(join(root, 'repo-a'), { projectId: 'a' });
+    todoist(join(root, 'repo-b'), '{ broken');
+    const previous = process.env.GIT_DIR;
+    process.env.GIT_DIR = join(root, 'repo-a', '.git');
+    let report: ReturnType<typeof migrateTodoistJson>;
+    try {
+      report = migrateTodoistJson([join(root, 'repo-a'), join(root, 'repo-b')], { ...options, projectMap, write: true });
+    } finally {
+      if (previous === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = previous;
+    }
+    expect(report.items.map((item) => [item.status, item.write])).toEqual([['convert', 'written'], ['invalid', 'skipped']]);
+    expect(existsSync(join(root, 'repo-a', '.taskoid.json'))).toBe(true);
   });
 
   it('deduplicates a path given twice', () => {
