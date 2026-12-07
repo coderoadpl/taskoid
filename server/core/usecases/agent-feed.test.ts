@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { encodePublicId, type Identity } from '@taskoid/domain';
-import { decodeAgentFeedCursor, encodeCursor, type AgentFeedPage } from '@taskoid/contract';
+import { decodeAgentFeedCursor, encodeAgentFeedCursor, encodeCursor, type AgentFeedPage } from '@taskoid/contract';
 import type { AgentFeedAuditRecord, AgentFeedBound, AgentFeedRepository, AgentFeedWorkLogRecord } from '../agent-feed-port.js';
 import type { Ctx } from '../context.js';
 import { readAgentFeed } from './agent-feed.js';
@@ -72,7 +72,8 @@ describe('readAgentFeed', () => {
   it('rejects invalid queries and cursors as validation errors', async () => {
     const deps = fixture();
     const pageCursor = encodeCursor({ createdAt: '2026-12-07T11:00:00.000Z', id: EVENT });
-    for (const query of [{ limit: '0' }, { limit: '201' }, { kind: 'comment' }, { cursor: 'not-a-cursor' }, { cursor: pageCursor }, { projectId: 'prj_bad' }, { extra: '1' }]) {
+    const rolledCursor = encodeAgentFeedCursor({ at: '2026-02-31T00:00:00.000000Z', kind: 'audit', id: EVENT });
+    for (const query of [{ limit: '0' }, { limit: '201' }, { kind: 'comment' }, { cursor: 'not-a-cursor' }, { cursor: pageCursor }, { cursor: rolledCursor }, { projectId: 'prj_bad' }, { extra: '1' }]) {
       expect(await readAgentFeed(ctx(), query, deps)).toMatchObject({ ok: false, error: { code: 'validation' } });
     }
     expect(deps.agentFeed.scanWorkLogs).not.toHaveBeenCalled();

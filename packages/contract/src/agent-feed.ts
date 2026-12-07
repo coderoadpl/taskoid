@@ -11,11 +11,11 @@ const instant = z.iso.datetime({ offset: true });
 export const agentFeedKindSchema = z.enum(['worklog', 'audit']);
 export type AgentFeedKind = z.output<typeof agentFeedKindSchema>;
 export interface AgentFeedCursor { at: string; kind: AgentFeedKind; id: string }
-const agentFeedCursorSchema = z.tuple([z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/), agentFeedKindSchema, z.uuid()]);
+const agentFeedCursorSchema = z.tuple([z.iso.datetime({ precision: 6 }), agentFeedKindSchema, z.uuid()]);
 export const encodeAgentFeedCursor = ({ at, kind, id }: AgentFeedCursor): string => encodeJsonCursor([at, kind, id]);
 export const decodeAgentFeedCursor = (cursor: string): AgentFeedCursor | null => {
   const tuple = agentFeedCursorSchema.safeParse(decodeJsonCursor(cursor));
-  return tuple.success && !Number.isNaN(Date.parse(tuple.data[0])) ? { at: tuple.data[0], kind: tuple.data[1], id: tuple.data[2] } : null;
+  return tuple.success ? { at: tuple.data[0], kind: tuple.data[1], id: tuple.data[2] } : null;
 };
 export const agentFeedQuerySchema = pageQueryInputSchema.extend({
   agentKind: workLogAgentKindSchema.optional(), host: z.string().min(1).max(255).optional(), projectId: projectIdSchema.optional(),

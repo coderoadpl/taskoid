@@ -1823,6 +1823,22 @@ describe('agent-feed command', () => {
     expect(logSpy).toHaveBeenLastCalledWith(expect.stringContaining("more: taskoid agent-feed --host 'my mac' --cursor next"));
   });
 
+  it('keeps the invocation origin and workspace in the next page command', async () => {
+    h.api.agentFeed.mockResolvedValue(ok({ items: [auditItem], nextCursor: 'next' }));
+    await run('--origin', 'https://taskoid.test', '--workspace', 'acme', 'agent-feed', '--kind', 'audit');
+    expect(logSpy).toHaveBeenLastCalledWith(expect.stringContaining('more: taskoid --origin https://taskoid.test --workspace acme agent-feed --kind audit --cursor next'));
+    await run('--api-url', 'https://alias.test', '--tenant', 'globex', 'agent-feed');
+    expect(logSpy).toHaveBeenLastCalledWith(expect.stringContaining('more: taskoid --origin https://alias.test --workspace globex agent-feed --cursor next'));
+  });
+
+  it('rejects --routed together with --unrouted as a validation error', async () => {
+    await run('--json', 'agent-feed', '--routed', '--unrouted');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', details: { formErrors: ['--routed and --unrouted cannot be combined'] } });
+    expect(process.exitCode).toBe(2);
+    expect(h.api.agentFeed).not.toHaveBeenCalled();
+    expect(h.api.projects).not.toHaveBeenCalled();
+  });
+
   it('rejects invalid filters and unknown project keys before calling the API', async () => {
     await run('--json', 'agent-feed', '--kind', 'comment');
     expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });

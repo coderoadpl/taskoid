@@ -618,6 +618,10 @@ const pageLines = <T>(data: { items: T[]; nextCursor: string | null }, empty: st
 const shellWord = (value: string): string => /^[A-Za-z0-9_@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
 const moreCommand = (base: string, flags: Record<string, string | number | boolean | undefined>): string =>
   [base, ...Object.entries(flags).flatMap(([flag, value]) => value === undefined || value === false ? [] : value === true ? [flag] : [flag, shellWord(String(value))])].join(' ');
+const invocationFlags = (): Record<string, string | undefined> => {
+  const { origin, apiUrl, workspace, tenant } = program.opts<{ origin?: string; apiUrl?: string; workspace?: string; tenant?: string }>();
+  return { '--origin': origin ?? apiUrl, '--workspace': workspace ?? tenant };
+};
 
 const auditListArgsSchema = auditQuerySchema.extend({ all: z.boolean() });
 
@@ -1573,6 +1577,10 @@ program.command('agent-feed').description('Agent work sessions and agent audit e
   .action(async (options: unknown) => {
     const ctx = cliCtx();
     const { project: projectFlag, unrouted, routed, ...rest } = optionsRecord(options);
+    if (unrouted === true && routed === true) {
+      emit(err(validation('Invalid CLI arguments', { formErrors: ['--routed and --unrouted cannot be combined'], fieldErrors: {} })), ctx.output, () => '');
+      return;
+    }
     const project = await resolveProject(ctx.api, z.string().optional().parse(projectFlag), true);
     if (!project.ok) { emit(project, ctx.output, () => ''); return; }
     const query = parseArgs(agentFeedQuerySchema, {
@@ -1580,7 +1588,7 @@ program.command('agent-feed').description('Agent work sessions and agent audit e
       ...(unrouted === true ? { unrouted: 'true' } : routed === true ? { unrouted: 'false' } : {}),
     }, ctx.output);
     if (!query) return;
-    emit(await ctx.api.agentFeed(query), ctx.output, (data) => pageLines(data, 'no agent activity', agentFeedLine, moreCommand('taskoid agent-feed', {
+    emit(await ctx.api.agentFeed(query), ctx.output, (data) => pageLines(data, 'no agent activity', agentFeedLine, moreCommand(`${moreCommand('taskoid', invocationFlags())} agent-feed`, {
       '--agent-kind': query.agentKind, '--host': query.host, '--project': z.string().optional().parse(projectFlag), '--action': query.action,
       '--kind': query.kind, '--unrouted': query.unrouted === 'true', '--routed': query.unrouted === 'false', '--limit': query.limit,
     })));

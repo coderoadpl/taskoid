@@ -13,7 +13,7 @@ export const workLogVisible = (log: { tenantId: SQL; id: SQL; projectId: SQL }, 
     ) END
   AND (${access.includeSensitive}::boolean OR NOT EXISTS (
     SELECT 1 FROM worklog_tasks vl
-      JOIN tasks vt ON vt.id = vl.task_id AND vt.tenant_id = vl.tenant_id AND vt.deleted_at IS NULL
+      JOIN tasks vt ON vt.id = vl.task_id AND vt.tenant_id = vl.tenant_id
       JOIN projects vtp ON vtp.id = vt.project_id AND vtp.tenant_id = vt.tenant_id
     WHERE vl.tenant_id = ${log.tenantId} AND vl.work_log_id = ${log.id} AND vtp.sensitivity = 'sensitive'
   ))
