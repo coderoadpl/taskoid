@@ -18,7 +18,7 @@
               "start": 16,
               "text": "tomorrow at 10",
               "value": {
-                "at": "2026-12-01T10:00:00.000Z",
+                "at": "2026-12-02T10:00:00.000Z",
                 "kind": "instant",
                 "tz": "UTC"
               }
@@ -37,7 +37,7 @@
           "assigneeActorId": null,
           "deadline": null,
           "due": {
-            "at": "2026-12-01T10:00:00.000Z",
+            "at": "2026-12-02T10:00:00.000Z",
             "kind": "instant",
             "tz": "UTC"
           },
@@ -57,7 +57,7 @@
             "start": 16,
             "text": "tomorrow at 10",
             "value": {
-              "at": "2026-12-01T10:00:00.000Z",
+              "at": "2026-12-02T10:00:00.000Z",
               "kind": "instant",
               "tz": "UTC"
             }

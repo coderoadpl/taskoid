@@ -144,7 +144,7 @@ it('starts Unplanned on the local day of an earlier unplanned WorkLog, not an ep
   const data = await get(`${route.path}?from=${firstOn}&to=${firstOn}`);
   expect(data.projects.find((p) => p.key === 'CC')?.unplanned).toMatchObject({
     span: { start: firstOn, end: '2026-12-03', startSource: 'firstActivity' },
-    progress: { total: 1 }, blocked: false, ticks: [{ workLogId: encodePublicId('wl', uuid(21)), at }],
+    progress: { total: 1 }, blocked: false, ticks: [{ workLogId: encodePublicId('wl', uuid(21)), at: '2026-12-01T23:15:00.000Z' }],
   });
 });
 
@@ -170,7 +170,7 @@ it('draws a late-starting epic on its real start day and keeps its original targ
 it('keeps an overdue bar when a linked WorkLog overlaps the requested window', async () => {
   const { get } = fixture({}, { ...snapshot, epics: [epic(11, { startOn: '2026-11-01', targetOn: '2026-11-10' })] });
   const data = await get(`${route.path}?from=2026-12-03&to=2026-12-03`);
-  expect(data.projects.flatMap((p) => p.epics)).toMatchObject([{ ref: 'E-11', span: { end: '2026-11-10' }, ticks: [{ at: instant }] }]);
+  expect(data.projects.flatMap((p) => p.epics)).toMatchObject([{ ref: 'E-11', span: { end: '2026-11-10' }, ticks: [{ at: '2026-12-03T11:00:00.000Z' }] }]);
 });
 
 it('starts an epic at its first linked task if there is no earlier WorkLog', async () => {
@@ -182,7 +182,7 @@ it('orders the home project by the epic update even when the epic is outside the
   const changedAt = '2026-12-04T11:00:00Z';
   const { get } = fixture({}, { ...snapshot, ticks: [], epics: [epic(11, { startOn: '2026-11-01', targetOn: '2026-11-05', updatedAt: changedAt })] });
   const data = await get(`${route.path}?from=2026-12-03&to=2026-12-03`);
-  expect(data.projects[0]).toMatchObject({ key: 'BB', lastActivityAt: changedAt, epics: [] });
+  expect(data.projects[0]).toMatchObject({ key: 'BB', lastActivityAt: '2026-12-04T11:00:00.000Z', epics: [] });
 });
 
 it('rejects year zero in either date before calling the repository', async () => {

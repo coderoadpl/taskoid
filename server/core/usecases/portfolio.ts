@@ -90,7 +90,7 @@ const indexTicks = (rows: PortfolioSnapshot['ticks']) => {
     index.set(key, unique);
   };
   for (const { id, epicId, projectId, ...row } of rows) {
-    const tick = { ...row, workLogId: encodePublicId('wl', id) ?? '' };
+    const tick = { ...row, at: new Date(row.at).toISOString(), workLogId: encodePublicId('wl', id) ?? '' };
     if (epicId === null) add(byProject, projectId, id, tick);
     else add(byEpic, epicId, id, tick);
   }
@@ -156,7 +156,7 @@ const projectTimeline = (data: PortfolioSnapshot, query: PortfolioQuery): Portfo
     } : null;
     return {
       id: encodePublicId('prj', project.id) ?? '', key: project.key, name: project.name, color: project.color,
-      lastActivityAt: index.projectActivity.get(project.id) ?? project.updatedAt, epics, unplanned,
+      lastActivityAt: new Date(index.projectActivity.get(project.id) ?? project.updatedAt).toISOString(), epics, unplanned,
     };
   });
   projects.sort((a, b) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt) || a.key.localeCompare(b.key));

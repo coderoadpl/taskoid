@@ -1,11 +1,11 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { serve, type ServerType } from '@hono/node-server';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { z } from 'zod';
-import { API_ROUTES, TENANT_HEADER, currentMeSchema, envelopeSchema, looseEnvelopeSchema } from '@taskoid/contract';
+import { API_ROUTES, TENANT_HEADER, currentMeSchema, envelopeSchema, looseEnvelopeSchema, quickAddPreviewSchema } from '@taskoid/contract';
 import * as schema from '#adapters/db/schema.js';
 import { emailAuthRequest } from '#adapters/auth/testing.js';
 import { createGoldenNormalizer } from '../../scripts/cli-goldens.js';
@@ -17,6 +17,9 @@ import { nativePublicFetch } from './native-ingress.js';
 
 const fixtures = new URL('../../apple/TaskoidKit/Tests/TaskoidAPITests/Fixtures/', import.meta.url);
 const updating = process.env['TASKOID_APPLE_FIXTURES'] === 'update';
+const recorded = new Set<string>();
+let recordedNativeSurface = false;
+let recordedTailnetSurface = false;
 const email = 'demo@taskoid.test';
 const workspaceSlug = 'acme';
 const tailnetOrigin = 'https://service.example-tailnet.ts.net';
@@ -35,7 +38,26 @@ const target = (operation: Operation, options: Call) => {
   return { method, path: pathname + (options.query === undefined ? '' : `?${new URLSearchParams(options.query)}`) };
 };
 
-const normalizeFixture = (origin: string, value: unknown): unknown => {
+const wireTimestamp = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})/gi;
+const canonicalTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+const assertCanonicalTimestamps = (value: unknown, path = '$'): void => {
+  if (typeof value === 'string') {
+    for (const [timestamp] of value.matchAll(wireTimestamp)) {
+      if (!canonicalTimestamp.test(timestamp)) throw new Error(`Non-canonical fixture timestamp: ${timestamp} at ${path}`);
+    }
+  } else if (Array.isArray(value)) {
+    value.forEach((entry, index) => assertCanonicalTimestamps(entry, `${path}[${String(index)}]`));
+  } else if (value !== null && typeof value === 'object') {
+    for (const [key, entry] of Object.entries(value)) {
+      assertCanonicalTimestamps(key, `${path} key`);
+      assertCanonicalTimestamps(entry, `${path}.${key}`);
+    }
+  }
+};
+
+const normalizeFixture = (origin: string, value: unknown, preserveTimestamps = false): unknown => {
+  assertCanonicalTimestamps(value);
   const aliases = new Map<string, string>([['0', '0']]);
   const normalize = (entry: unknown, key?: string): unknown => {
     if (typeof entry === 'string') {
@@ -52,7 +74,7 @@ const normalizeFixture = (origin: string, value: unknown): unknown => {
     }
     return entry;
   };
-  return normalize(createGoldenNormalizer(origin)(value));
+  return normalize(createGoldenNormalizer(origin, [], { preserveTimestamps })(value));
 };
 
 const snapshotForFixture = z.looseObject({ body: z.looseObject({ data: z.looseObject({
@@ -75,7 +97,9 @@ const record = (origin: string) => async (send: Send, operation: Operation, opti
   if (!envelope.ok) expect(envelope.status).toBe(status);
   const path = new URL(name, fixtures);
   const fixture = operation === 'syncSnapshot' && envelope.ok ? stabilizeSnapshot(response) : response;
-  const json = `${JSON.stringify(normalizeFixture(origin, fixture), null, 2)}\n`;
+  const preserveTimestamps = name === 'tasksQuick.json';
+  const json = `${JSON.stringify(normalizeFixture(origin, fixture, preserveTimestamps), null, 2)}\n`;
+  recorded.add(name);
   if (updating) {
     mkdirSync(fixtures, { recursive: true });
     writeFileSync(path, json);
@@ -152,6 +176,13 @@ const setup = async (send: Send, operation: Operation, options: Call) => {
   return envelope.data;
 };
 
+it.each(['2026-12-01T10:00Z', '2026-12-01T10:00:00Z', '2026-12-01T10:00:00.123456Z', '2026-12-01T11:00:00.000+01:00'])(
+  'rejects a non-canonical timestamp before normalizing: %s', (at) => {
+    expect(() => normalizeFixture(tailnetOrigin, { events: [{ detail: `Started at ${at}.` }] }))
+      .toThrow(`Non-canonical fixture timestamp: ${at}`);
+  },
+);
+
 it('records the native API surface from a bounded seeded workspace', async () => {
   const send = devSender(seeded.baseUrl, authorization);
   const capture = record(seeded.baseUrl);
@@ -171,7 +202,9 @@ it('records the native API surface from a bounded seeded workspace', async () =>
   await capture(send, 'taskGet', task);
   await capture(send, 'taskGet', { params: { id: 'INB-999' } }, 'not-found', 404);
   await capture(send, 'tasks', { query: { limit: '5' } });
-  await capture(send, 'tasksQuick', { body: { text: 'Write changelog tomorrow at 10 p2', mode: 'preview', referenceInstant: instant, timezone: 'UTC', locale: 'en' } });
+  const quick = await capture(send, 'tasksQuick', { body: { text: 'Write changelog tomorrow at 10 p2', mode: 'preview', referenceInstant: instant, timezone: 'UTC', locale: 'en' } });
+  const { preview } = z.object({ mode: z.literal('preview'), preview: quickAddPreviewSchema }).parse(quick);
+  expect(preview.task.due).toEqual({ kind: 'instant', at: '2026-12-02T10:00:00.000Z', tz: 'UTC' });
   await capture(send, 'tasksQuick', { body: { text: '' } }, 'validation', 400);
   await capture(devSender(seeded.baseUrl), 'currentMe', undefined, 'unauthorized', 401);
   await capture(send, 'epics', { query: { limit: '5' } });
@@ -192,6 +225,7 @@ it('records the native API surface from a bounded seeded workspace', async () =>
   await capture(send, 'overview');
   await capture(send, 'syncSnapshot');
   await capture(send, 'changes', { query: { since: '0', limit: '5' } });
+  recordedNativeSurface = true;
 }, 30_000);
 
 it('records native ingress owner attribution and the unavailable identity problem', async () => {
@@ -222,4 +256,12 @@ it('records native ingress owner attribution and the unavailable identity proble
   await capture(owner, 'tasksCreate', { body, headers: { 'Taskoid-Actor': 'human', 'Taskoid-Session': 'fixture-session', 'Taskoid-Host': 'taskoid-mac-fixture' } }, 'tailnet');
   const unavailable = await capture(tailnetSender(port, false), 'currentMe', undefined, 'tailnet-unavailable', 503);
   expect(unavailable).toMatchObject({ code: 'unavailable', details: { reason: 'tailnet_identity_unavailable' } });
+  recordedTailnetSurface = true;
+});
+
+it('has no fixture files without a recorded request', (context) => {
+  if (!recordedNativeSurface || !recordedTailnetSurface) context.skip();
+  const stale = readdirSync(fixtures).filter((name) => name.endsWith('.json') && name !== 'error-codes.json' && !recorded.has(name)).sort();
+  if (updating) stale.forEach((name) => rmSync(new URL(name, fixtures)));
+  else expect(stale, 'Stale fixtures; run pnpm run apple:fixtures:update').toEqual([]);
 });

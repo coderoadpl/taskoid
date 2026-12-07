@@ -48,7 +48,11 @@ const parseJsonDocument = (text: string): { value: unknown } | null => {
 // Better Auth id is 32 alphanumerics with no guaranteed digit or letter case,
 // so a character-class test cannot tell it from a word; it is matched by
 // position only (a whole string value, or after `personal-`).
-export const createGoldenNormalizer = (origin: string, workDirs: readonly string[] = []): ((value: unknown) => unknown) => {
+export const createGoldenNormalizer = (
+  origin: string,
+  workDirs: readonly string[] = [],
+  { preserveTimestamps = false }: { preserveTimestamps?: boolean } = {},
+): ((value: unknown) => unknown) => {
   const workDirsLongestFirst = [...new Set(workDirs)].filter((dir) => dir !== '').sort((left, right) => right.length - left.length);
   const aliases = new Map<string, string>();
   const counters = new Map<string, number>();
@@ -61,15 +65,17 @@ export const createGoldenNormalizer = (origin: string, workDirs: readonly string
     aliases.set(raw, label);
     return label;
   };
-  const normalizeString = (text: string): string => workDirsLongestFirst
-    .reduce((masked, dir) => masked.split(dir).join('<work-dir>'), text)
-    .split(origin).join('<origin>')
-    .replace(PUBLIC_ID, (match, prefix: string) => alias(prefix, match))
-    .replace(UUID, (match) => alias('uuid', match.toLowerCase()))
-    .replace(BARE_UUID, (match) => alias('uuid', `${match.slice(0, 8)}-${match.slice(8, 12)}-${match.slice(12, 16)}-${match.slice(16, 20)}-${match.slice(20)}`))
-    .replace(PERSONAL_WORKSPACE_AUTH_ID, (_match, id: string) => `personal-${alias('auth-id', id)}`)
-    .replace(AUTH_ID, (match) => alias('auth-id', match))
-    .replace(TIMESTAMP, '<timestamp>');
+  const normalizeString = (text: string): string => {
+    const masked = workDirsLongestFirst
+      .reduce((masked, dir) => masked.split(dir).join('<work-dir>'), text)
+      .split(origin).join('<origin>')
+      .replace(PUBLIC_ID, (match, prefix: string) => alias(prefix, match))
+      .replace(UUID, (match) => alias('uuid', match.toLowerCase()))
+      .replace(BARE_UUID, (match) => alias('uuid', `${match.slice(0, 8)}-${match.slice(8, 12)}-${match.slice(12, 16)}-${match.slice(16, 20)}-${match.slice(20)}`))
+      .replace(PERSONAL_WORKSPACE_AUTH_ID, (_match, id: string) => `personal-${alias('auth-id', id)}`)
+      .replace(AUTH_ID, (match) => alias('auth-id', match));
+    return preserveTimestamps ? masked : masked.replace(TIMESTAMP, '<timestamp>');
+  };
   const normalize = (value: unknown, key?: string): unknown => {
     if (key !== undefined && typeof value === 'string') {
       if (Object.hasOwn(MASKED_KEYS, key)) return MASKED_KEYS[key];
