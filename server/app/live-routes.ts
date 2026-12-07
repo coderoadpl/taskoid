@@ -9,6 +9,7 @@ import { appError, encodePublicId, err, ok, unavailable, validation, type Identi
 import { authorize, listChanges, readSyncSnapshot, resolveIdentity, type ChangeView, type Ctx } from '#core/index.js';
 import type { AppDeps } from './composition.js';
 import { respond } from './respond.js';
+import { safeException } from './exception-reporting.js';
 import { recordException } from './telemetry.js';
 
 type Vars = { Variables: { identity: Identity; sessionId: string | null } };
@@ -148,7 +149,7 @@ export const registerLiveRoutes = (app: Hono<Vars>, deps: AppDeps) => {
           }
         };
         void run().catch((error: unknown) => {
-          if (!stop.signal.aborted) recordException(error);
+          if (!stop.signal.aborted) recordException(safeException(error));
         }).finally(() => {
           stop.abort();
           c.req.raw.signal.removeEventListener('abort', abort);

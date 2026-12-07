@@ -485,8 +485,61 @@ describe('keyboard layer in the app', () => {
       expect(calls.filter((call) => call.method === 'PATCH')).toEqual([
         { method: 'PATCH', path: `/api/v1/tasks/${selected.id}`, body, ifMatch: '"2"' },
       ]);
+      release();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(queryClient.getQueryData(queryKey)).toEqual(details);
+      expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(true);
     } finally {
       release();
+    }
+  });
+
+  it('orders multi-target labels by selection order instead of query resolution order and names a failed labels fetch', async () => {
+    const first = task(2);
+    const second = { ...task(3), labelIds: [pickedLabel.id] };
+    const tasks = [first, second];
+    const calls = serve(undefined, tasks);
+    let releaseFirst: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    let refuseLabels = false;
+    server.use(
+      http.get('*/api/v1/tasks/:id', async ({ params }) => {
+        if (params['id'] === first.ref || params['id'] === first.id) await gate;
+        const found = tasks.find((candidate) => candidate.ref === params['id'] || candidate.id === params['id']);
+        return HttpResponse.json({ ok: true, data: { task: found, labels: [], relations: [] } });
+      }),
+      http.get('*/api/v1/labels', () => (refuseLabels
+        ? problem('not_found', 404)
+        : HttpResponse.json({ ok: true, data: { items: [pickedLabel], nextCursor: null } }))),
+    );
+    try {
+      await renderLayer('en', tasks);
+      await userEvent.keyboard('jxjx');
+      await userEvent.keyboard('l');
+      const picker = await screen.findByRole('dialog', { name: 'Edit labels' });
+      expect(await within(picker).findByRole('status')).toHaveTextContent('Loading labels…');
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 25)));
+      expect(within(picker).queryAllByRole('option')).toHaveLength(0);
+      releaseFirst();
+      const option = await within(picker).findByRole('option', { name: /^Picked label/u });
+      await userEvent.click(option);
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Updated INB-2'));
+      expect(calls.filter((call) => call.method === 'PATCH')).toEqual([
+        { method: 'PATCH', path: `/api/v1/tasks/${first.id}`, body: { labelIds: { add: [pickedLabel.id] } }, ifMatch: '"1"' },
+      ]);
+
+      refuseLabels = true;
+      expect(row('INB-3', tasks)).toHaveAttribute('data-marked');
+      await userEvent.keyboard('l');
+      const again = await screen.findByRole('dialog', { name: 'Edit labels' });
+      expect(await within(again).findByRole('status')).toHaveTextContent('Could not load the labels');
+      expect(within(again).queryAllByRole('option')).toHaveLength(0);
+      expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(1);
+    } finally {
+      releaseFirst();
     }
   });
 

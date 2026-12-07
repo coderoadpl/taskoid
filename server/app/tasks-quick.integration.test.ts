@@ -174,4 +174,19 @@ describe('US-025 quick add over POST /api/v1/tasks/quick', () => {
     expect(await listed('dueFrom=0001-01-01&dueTo=9999-12-31')).toHaveLength(1);
   });
 
+  it('matches extreme +14 and -11 IANA offsets on the expected local day in PostgreSQL', async () => {
+    const eastDue = { kind: 'instant', at: '2027-03-31T10:00:00Z', tz: 'Pacific/Kiritimati' };
+    const westDue = { kind: 'instant', at: '2027-04-01T10:30:00Z', tz: 'Pacific/Pago_Pago' };
+    expect((await send('/api/v1/tasks', 'POST', { title: 'Kiritimati', due: eastDue })).status).toBe(200);
+    expect((await send('/api/v1/tasks', 'POST', { title: 'Pago Pago', due: westDue })).status).toBe(200);
+    const titles = async (query: string) => {
+      const parsed = envelopeSchema(tasksListOutputSchema).parse(await (await send('/api/v1/tasks?' + query)).json());
+      return parsed.ok ? parsed.data.items.map((task) => task.title) : [];
+    };
+    expect(await titles('dueFrom=2027-04-01&dueTo=2027-04-01')).toEqual(['Kiritimati']);
+    expect(await titles('dueTo=2027-03-31')).toEqual(['Pago Pago']);
+    expect(await titles('dueFrom=2027-03-31&dueTo=2027-03-31')).toEqual(['Pago Pago']);
+    expect(await titles('dueFrom=2027-04-01')).toEqual(['Kiritimati']);
+  });
+
 });

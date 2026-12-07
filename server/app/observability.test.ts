@@ -20,7 +20,7 @@ const h = vi.hoisted(() => ({
 vi.mock('@sentry/node', () => h.sentry);
 
 import { buildApp } from './app.js';
-import { reportUnhandledException } from './exception-reporting.js';
+import { reportUnhandledException, safeException } from './exception-reporting.js';
 import { captureServerException, startServerObservability } from './observability.js';
 import { requestContext, requestIdMiddleware, respond } from './respond.js';
 import { telemetryMiddleware } from './telemetry.js';
@@ -120,9 +120,7 @@ describe('captureServerException at the app.onError seam', () => {
     const span = exporter.getFinishedSpans().find((item) => item.name === `GET ${API_PATHS.health}`);
     const event = span?.events.find((item) => item.name === 'exception');
     const safeMessage = 'Database operation failed (SQLSTATE 23505, table tasks, constraint tasks_live_ref_uidx)';
-    const frames = failure.stack?.slice(`${failure.toString()}\n`.length);
-    expect(frames).toMatch(/ {4}at /u);
-    const stack = `${name}: ${safeMessage}\n${frames}`;
+    const stack = `${name}: ${safeMessage}`;
     expect(event?.attributes).toEqual({ 'exception.type': '23505', 'exception.message': safeMessage, 'exception.stacktrace': stack });
     expect(span?.attributes['app.request.id']).toBe(requestId);
     expect(span?.spanContext().traceId).toBe(TRACE_ID);
@@ -133,6 +131,84 @@ describe('captureServerException at the app.onError seam', () => {
     for (const token of ['fixture-private-value', 'fakeFrame', 'fixture-private-sql', 'fixture-private-detail']) {
       expect(observed).not.toContain(token);
     }
+  });
+
+  it('strips below-header stack lines, preserves correlation when error getters throw, and keeps errno/column diagnostics', async () => {
+    h.sentry.getClient.mockReturnValue({ name: 'client' });
+    const app = buildProbeApp();
+    const deps = baseDeps();
+
+    const belowHeaderError = Object.assign(new Error('Failed query: insert into tasks; params: private-header'), {
+      name: 'DrizzleQueryError',
+      query: 'SELECT * FROM tasks WHERE secret = $1',
+      params: ['private-param'],
+      stack: "DrizzleQueryError: Failed query: insert into tasks; params: private-header\n    at realFrame (file.ts:1:1)\nCaused by: fixture-below-header-secret\nparams: ['leak-below-header']",
+      cause: { code: '23502', schema: 'public', table: 'tasks', column: 'title', detail: 'fixture-private-detail' },
+    });
+    deps.health = { pingDatabase: async () => { throw belowHeaderError; } };
+    const resBelow = await buildApp(deps).request(API_PATHS.health, {
+      headers: { traceparent: `00-${TRACE_ID}-b7ad6b7169203331-01` },
+    });
+    expect(resBelow.status).toBe(500);
+    const observedBelow = inspect([exporter.getFinishedSpans(), h.sentry.captureException.mock.calls], { showHidden: true, depth: null });
+    expect(observedBelow).toContain('SQLSTATE 23502, schema public, table tasks, column title');
+    for (const leak of ['private-header', 'private-param', 'fixture-below-header-secret', 'leak-below-header', 'fixture-private-detail', 'realFrame']) {
+      expect(observedBelow).not.toContain(leak);
+    }
+
+    vi.clearAllMocks();
+    exporter.reset();
+
+    const throwingCauseError = Object.assign(new Error('Failed query'), {
+      name: 'DrizzleQueryError',
+      query: 'SELECT 1',
+    });
+    Object.defineProperty(throwingCauseError, 'cause', {
+      get() {
+        throw new Error('secret-inside-getter');
+      },
+    });
+    deps.health = { pingDatabase: async () => { throw throwingCauseError; } };
+    const resThrowing = await buildApp(deps).request(API_PATHS.health, {
+      headers: { traceparent: `00-${TRACE_ID}-b7ad6b7169203331-01` },
+    });
+    expect(resThrowing.status).toBe(500);
+    const reqId = resThrowing.headers.get('x-request-id');
+    expect(reqId).toBeTruthy();
+    expect(h.sentry.captureException).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: 'Database operation failed' }),
+      expect.objectContaining({ tags: expect.objectContaining({ 'trace.id': TRACE_ID, 'request.id': reqId }) }),
+    );
+    expect(inspect(h.sentry.captureException.mock.calls, { depth: null })).not.toContain('secret-inside-getter');
+
+    const pipeError = Object.assign(new Error('Failed query: SELECT private-pipe'), {
+      name: 'DrizzleQueryError',
+      query: 'SELECT 1',
+      cause: Object.assign(new Error('write EPIPE private-socket'), { code: 'EPIPE' }),
+    });
+    const safePipe = safeException(pipeError);
+    expect(safePipe).toBeInstanceOf(Error);
+    if (safePipe instanceof Error) {
+      expect(safePipe.message).toBe('Database operation failed (errno EPIPE)');
+      expect(safePipe.message).not.toContain('SQLSTATE');
+      expect(inspect(safePipe, { depth: null })).not.toContain('private-pipe');
+      expect(inspect(safePipe, { depth: null })).not.toContain('private-socket');
+    }
+
+    const wrappedOuter = new Error('outer failure', {
+      cause: Object.assign(new Error('Failed query: SELECT private-wrap'), {
+        name: 'DrizzleQueryError',
+        query: 'SELECT 1',
+        cause: { code: '23505', table: 'tasks', constraint: 'tasks_pkey', detail: 'private-detail' },
+      }),
+    });
+    Object.assign(wrappedOuter, { code: '99999' });
+    const safeWrapped = safeException(wrappedOuter);
+    if (safeWrapped instanceof Error) {
+      expect(safeWrapped.message).toBe('Database operation failed (SQLSTATE 23505, table tasks, constraint tasks_pkey)');
+      expect(safeWrapped.message).not.toContain('99999');
+    }
+    expect(app).toBeDefined();
   });
 
   it('does not duplicate a recorded OTel exception on stderr when no Sentry client is configured', async () => {

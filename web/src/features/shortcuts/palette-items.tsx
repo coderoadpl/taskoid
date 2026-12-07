@@ -78,13 +78,16 @@ export const usePaletteItems = ({ layer, active, canSeeMembers, commands, naviga
   const me = useQuery({ ...actions.currentMe, enabled: open && field === 'assignee' });
   const targetQueries = useQueries(actions.tasksByRef(open && (field === 'status' || field === 'labels') ? targets : []));
   const targetTasks = targetQueries.flatMap((query) => (query.data === undefined ? [] : [query.data.task]));
-  const firstTask = targetTasks[0];
+  const firstTask = targetQueries[0]?.data?.task;
   const projectIds = [...new Set(targetTasks.map((task) => task.projectId))];
   const statusQueries = useQueries(actions.statusesOfProjects(open && field === 'status' ? projectIds : []));
   const statusesOf = new Map(projectIds.map((projectId, index) => [projectId, (statusQueries[index]?.data?.items ?? []).filter((status) => status.archivedAt === null)]));
   const statusCatalog = targetQueries.some((query) => query.isError) || statusQueries.some((query) => query.isError)
     ? 'failed'
     : targetTasks.length === targets.length && statusQueries.length === projectIds.length && statusQueries.every((query) => query.isSuccess) ? 'ready' : 'loading';
+  const labelsCatalog = (targetQueries[0]?.isError ?? false) || labels.isError
+    ? 'failed'
+    : firstTask !== undefined && labels.isSuccess ? 'ready' : 'loading';
 
   const projectItems = projects.data?.items ?? [];
   const projectName = new Map(projectItems.map((project) => [project.id, project.name]));
@@ -183,7 +186,7 @@ export const usePaletteItems = ({ layer, active, canSeeMembers, commands, naviga
         return days.map((day) => item(day.key, day.label, (task) => ({ due: day.date === null ? null : withDate(task.due, day.date) }), { ...(day.date === null ? {} : { secondary: formatDayInput(day.date, locale) }), ...(day.search === undefined ? {} : { search: day.search }) }));
       }
       case 'labels': {
-        if (firstTask === undefined) return [];
+        if (firstTask === undefined || labelsCatalog !== 'ready') return [];
         const chosen = new Set(firstTask.labelIds);
         return (labels.data?.items ?? []).map((label) => item(`label:${label.id}`, label.name, (task) => {
           const has = task.labelIds.includes(label.id);
@@ -222,8 +225,13 @@ export const usePaletteItems = ({ layer, active, canSeeMembers, commands, naviga
 
   const status = (): string | null => {
     if (field === null) return mode !== null && mode !== 'commands' && tasks.isPending ? t('paletteLoading') : null;
-    if (field !== 'status' || statusCatalog === 'ready') return null;
-    return t(statusCatalog === 'failed' ? 'paletteStatusesFailed' : 'paletteStatusesLoading');
+    if (field === 'status' && statusCatalog !== 'ready') {
+      return t(statusCatalog === 'failed' ? 'paletteStatusesFailed' : 'paletteStatusesLoading');
+    }
+    if (field === 'labels' && labelsCatalog !== 'ready') {
+      return t(labelsCatalog === 'failed' ? 'paletteLabelsFailed' : 'paletteLabelsLoading');
+    }
+    return null;
   };
   const label = field === null ? t('commandPalette') : t(PICKER_LABEL[field]);
   const placeholder = field === null ? t(mode === 'tasks' ? 'paletteTaskInput' : 'paletteInput') : t(PICKER_LABEL[field]);

@@ -97,6 +97,7 @@ export const useTaskCommands = () => {
     if (message !== '') show(message, undo);
   };
   const loadAll = async (refs: readonly string[]) => {
+    await Promise.all(refs.map((ref) => queryClient.cancelQueries(actions.task(ref))));
     const loaded = await settle(refs, load);
     return { tasks: loaded.done.map(({ value }) => value), failed: loaded.failed };
   };
