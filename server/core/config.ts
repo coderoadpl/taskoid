@@ -37,12 +37,10 @@ export const parseDevPort = (value: string | undefined, fallback: number, name: 
 type MailpitEnv = Readonly<Record<string, string | undefined>>;
 
 export const resolveMailpitSmtpPort = (env: MailpitEnv): number =>
-  env['SMTP_PORT'] === undefined
-    ? parseDevPort(env['MAILPIT_SMTP_PORT'], DEFAULT_MAILPIT_SMTP_PORT, 'MAILPIT_SMTP_PORT')
-    : parseDevPort(env['SMTP_PORT'], DEFAULT_MAILPIT_SMTP_PORT, 'SMTP_PORT');
+  parseDevPort(env['MAILPIT_SMTP_PORT'], DEFAULT_MAILPIT_SMTP_PORT, 'MAILPIT_SMTP_PORT');
 
 export const resolveMailpitApiUrl = (env: MailpitEnv): string =>
-  env['MAILPIT_API_URL'] === undefined
+  env['MAILPIT_API_URL'] === undefined || env['MAILPIT_API_URL'] === ''
     ? localMailpitApiUrl(parseDevPort(env['MAILPIT_API_PORT'], DEFAULT_MAILPIT_API_PORT, 'MAILPIT_API_PORT'))
     : httpUrl.parse(env['MAILPIT_API_URL']);
 

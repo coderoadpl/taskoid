@@ -122,8 +122,9 @@ otherwise; `TASKOID_DEV_STACK=docker|native` forces one. The native stack:
   the configured Mailpit binary; any other pid file is removed as stale.
 
 `DB_PORT`, `MAILPIT_SMTP_PORT` and `MAILPIT_API_PORT` move the ports in both
-modes. When changing them, point the app at the matching `DATABASE_URL` and
-`SMTP_PORT`; the test harness reads `MAILPIT_API_URL` or builds it from
+modes. When changing them, point the dev server at the matching `DATABASE_URL`
+and `SMTP_PORT`. The test harnesses ignore `SMTP_PORT`: they send to
+`MAILPIT_SMTP_PORT` and read `MAILPIT_API_URL` or build it from
 `MAILPIT_API_PORT`. The instance is created once, without root, from the
 `@embedded-postgres/linux-x64@16.15.0-beta.19` npm package:
 

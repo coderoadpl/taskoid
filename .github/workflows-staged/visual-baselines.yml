@@ -63,7 +63,7 @@ jobs:
         run: |
           printf '%s\n' \
             "DATABASE_URL=postgresql://taskoid:taskoid@localhost:${POSTGRES_PORT:?}/taskoid" \
-            "SMTP_PORT=${MAILPIT_SMTP_PORT:?}" \
+            "MAILPIT_SMTP_PORT=${MAILPIT_SMTP_PORT:?}" \
             "MAILPIT_API_URL=http://localhost:${MAILPIT_API_PORT:?}" >> "$GITHUB_ENV"
       # ADR-0013: `commit` only means anything on an authoring run of a branch.
       # Any other combination is a mis-dispatch, and a mis-dispatch that quietly

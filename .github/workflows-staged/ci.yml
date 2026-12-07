@@ -65,7 +65,7 @@ jobs:
         run: |
           printf '%s\n' \
             "DATABASE_URL=postgresql://taskoid:taskoid@localhost:${POSTGRES_PORT:?}/taskoid" \
-            "SMTP_PORT=${MAILPIT_SMTP_PORT:?}" \
+            "MAILPIT_SMTP_PORT=${MAILPIT_SMTP_PORT:?}" \
             "MAILPIT_API_URL=http://localhost:${MAILPIT_API_PORT:?}" >> "$GITHUB_ENV"
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -120,7 +120,7 @@ jobs:
         run: |
           printf '%s\n' \
             "DATABASE_URL=postgresql://taskoid:taskoid@localhost:${POSTGRES_PORT:?}/taskoid" \
-            "SMTP_PORT=${MAILPIT_SMTP_PORT:?}" \
+            "MAILPIT_SMTP_PORT=${MAILPIT_SMTP_PORT:?}" \
             "MAILPIT_API_URL=http://localhost:${MAILPIT_API_PORT:?}" >> "$GITHUB_ENV"
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
