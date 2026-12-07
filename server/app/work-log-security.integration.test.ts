@@ -9,7 +9,8 @@ import type { Ctx } from '#core/context.js';
 import { serializeTestWrite, writeRequest } from '#core/testing/write.js';
 import { listAudit } from '#core/usecases/audit.js';
 import { listChanges } from '#core/usecases/changes.js';
-import { routeWorkLog, updateWorkLog, upsertWorkLog } from '#core/usecases/work-logs.js';
+import { listT3HostMappings, putT3HostMapping } from '#core/usecases/t3-host-mappings.js';
+import { linkWorkLogThread, routeWorkLog, updateWorkLog, upsertWorkLog } from '#core/usecases/work-logs.js';
 import type { WriteRequest } from '#core/write.js';
 import * as schema from '#adapters/db/schema.js';
 import { actors, projects, tenantAdmins, tenants, workLogs } from '#adapters/db/schema.js';
@@ -195,6 +196,20 @@ describe('work log history across moves', () => {
     const page = await listChanges(listedA, '0', 1000, deps);
     if (!page.ok) throw new Error(page.error.message);
     expect(page.value.items.filter((item) => item.entityId === wl(id)).map((item) => item.action)).toEqual(['work_log.update']);
+  });
+});
+
+describe('T3 links behind project-scoped tokens', () => {
+  it('hides logs outside the token from link-thread and keeps host mappings tenant-wide', async () => {
+    const id = await created('s-thread-hidden', { projectId: prj(projectB) });
+    const url = 'https://app.t3.codes/threads/env-h/thread-h';
+    expect(await linkWorkLogThread(listedA, wl(id), { url }, deps, request(), serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    const sensitive = await created('s-thread-sensitive', { projectId: prj(sensitiveProject) });
+    expect(await linkWorkLogThread(listedA, wl(sensitive), { url }, deps, request(), serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(await linkWorkLogThread(owner, wl(id), { url }, deps, request(), serializeTestWrite)).toMatchObject({ ok: true });
+    expect(await putT3HostMapping(listedA, 'mbp', { environmentId: 'env-h' }, deps, request(), serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(await putT3HostMapping(owner, 'mbp', { environmentId: 'env-h' }, deps, request(), serializeTestWrite)).toMatchObject({ ok: true });
+    expect(await listT3HostMappings(listedA, deps)).toMatchObject({ ok: true, value: { items: [{ host: 'mbp', environmentId: 'env-h' }] } });
   });
 });
 

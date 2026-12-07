@@ -73,7 +73,58 @@
       ],
       "blocked": [],
       "needsDecision": [],
-      "activeWorkLogs": []
+      "activeWorkLogs": [
+        {
+          "id": "<wl#6>",
+          "agentKind": "antigravity",
+          "projectId": null,
+          "taskIds": [],
+          "host": "<host>",
+          "lastActivityAt": "<timestamp>",
+          "open": {
+            "kind": "copy",
+            "text": "golden-conversation",
+            "label": "Antigravity conversation id (workspace /work/golden)"
+          }
+        },
+        {
+          "id": "<wl#5>",
+          "agentKind": "claude-code",
+          "projectId": null,
+          "taskIds": [],
+          "host": "<host>",
+          "lastActivityAt": "<timestamp>",
+          "open": {
+            "kind": "url",
+            "url": "https://app.t3.codes/threads/golden-env/golden-thread"
+          }
+        },
+        {
+          "id": "<wl#4>",
+          "agentKind": "t3-code",
+          "projectId": null,
+          "taskIds": [],
+          "host": "<host>",
+          "lastActivityAt": "<timestamp>",
+          "open": {
+            "kind": "copy",
+            "text": "legacy-thread",
+            "label": "T3 Code thread id (map host golden-studio to a T3 environment to open it)"
+          }
+        },
+        {
+          "id": "<wl#3>",
+          "agentKind": "t3-code",
+          "projectId": null,
+          "taskIds": [],
+          "host": "<host>",
+          "lastActivityAt": "<timestamp>",
+          "open": {
+            "kind": "url",
+            "url": "https://app.t3.codes/threads/golden-env/golden-thread"
+          }
+        }
+      ]
     }
   }
 }

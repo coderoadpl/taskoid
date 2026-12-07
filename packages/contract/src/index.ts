@@ -28,3 +28,4 @@ export * from './bulk.js';
 export * from './revert.js';
 export * from './task-relation.js';
 export * from './quick-add.js';
+export * from './t3.js';

@@ -75,6 +75,10 @@ interface FakeApi {
   linkWorkLogTask: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   addWorkLogEvent: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   routeWorkLog: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  linkWorkLogThread: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  listT3HostMappings: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  mapT3Host: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  unmapT3Host: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   listEpics: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   overview: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   portfolio: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
@@ -182,6 +186,7 @@ const h = vi.hoisted(
     onToken: null,
     api: {
       listWorkLogs: vi.fn(), getWorkLog: vi.fn(), upsertWorkLog: vi.fn(), updateWorkLog: vi.fn(), linkWorkLogTask: vi.fn(), addWorkLogEvent: vi.fn(), routeWorkLog: vi.fn(),
+      linkWorkLogThread: vi.fn(), listT3HostMappings: vi.fn(), mapT3Host: vi.fn(), unmapT3Host: vi.fn(),
       overview: vi.fn(), portfolio: vi.fn(),
       listEpics: vi.fn(), getEpic: vi.fn(), createEpic: vi.fn(), updateEpic: vi.fn(), deleteEpic: vi.fn(),
       startEpic: vi.fn(), completeEpic: vi.fn(), cancelEpic: vi.fn(), reopenEpic: vi.fn(), restoreEpic: vi.fn(),
@@ -2206,6 +2211,10 @@ describe('worklog commands', () => {
   const projectId = 'prj_01hw938nkre008000000000012';
   beforeEach(() => {
     h.api.projects.mockResolvedValue(ok({ items: [{ ...catalogItem, id: projectId }], nextCursor: null }));
+    for (const name of ['T3CODE_THREAD_ID', 'T3CODE_ENVIRONMENT_ID', 'ANTIGRAVITY_CONVERSATION_ID']) vi.stubEnv(name, undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
   it('lists and shows work logs with human lines and resolved filters', async () => {
     h.api.listWorkLogs.mockReset().mockResolvedValueOnce(ok({ items: [log], nextCursor: 'next' }));
@@ -2289,5 +2298,79 @@ describe('worklog commands', () => {
     await run('worklog', 'route', id, 'none', '--if-match', 'W/"6"', '--json');
     expect(process.exitCode).toBe(2);
     expect(h.api.routeWorkLog).not.toHaveBeenCalled();
+  });
+  it('captures the T3 thread and the Antigravity conversation unless told not to', async () => {
+    h.api.upsertWorkLog.mockReset().mockResolvedValue(written);
+    vi.stubEnv('T3CODE_THREAD_ID', 'thread-7');
+    vi.stubEnv('T3CODE_ENVIRONMENT_ID', 'env-7');
+    await run('worklog', 'upsert', 'claude-code', 's-1', '--host', 'mac', '--json');
+    expect(h.api.upsertWorkLog).toHaveBeenLastCalledWith('claude-code', 's-1', { host: 'mac', t3ThreadId: 'thread-7', t3EnvironmentId: 'env-7' }, { dryRun: false });
+    await run('worklog', 'upsert', 'claude-code', 's-1', '--host', 'mac', '--fields', '{"t3ThreadId":"thread-own"}', '--json');
+    expect(h.api.upsertWorkLog).toHaveBeenLastCalledWith('claude-code', 's-1', { host: 'mac', t3ThreadId: 'thread-own', t3EnvironmentId: 'env-7' }, { dryRun: false });
+    await run('worklog', 'upsert', 'claude-code', 's-1', '--host', 'mac', '--no-capture', '--json');
+    expect(h.api.upsertWorkLog).toHaveBeenLastCalledWith('claude-code', 's-1', { host: 'mac' }, { dryRun: false });
+    vi.stubEnv('T3CODE_THREAD_ID', 't3-thread://env-7/thread-7');
+    h.api.upsertWorkLog.mockClear();
+    await run('worklog', 'upsert', 'claude-code', 's-1', '--host', 'mac', '--json');
+    expect(process.exitCode).toBe(2);
+    expect(h.api.upsertWorkLog).not.toHaveBeenCalled();
+    vi.stubEnv('T3CODE_THREAD_ID', undefined);
+    await run('worklog', 'upsert', 'antigravity', '-', '--host', 'mac', '--hook-payload', '{"conversationId":"conv-1","workspaceRoot":"/work/repo"}', '--cwd', '/work/repo/web', '--json');
+    expect(h.api.upsertWorkLog).toHaveBeenLastCalledWith('antigravity', 'conv-1', { host: 'mac', repoRoot: '/work/repo', cwd: '/work/repo/web' }, { dryRun: false });
+    vi.stubEnv('ANTIGRAVITY_CONVERSATION_ID', 'conv-env');
+    await run('worklog', 'upsert', 'antigravity', '-', '--host', 'mac', '--json');
+    expect(h.api.upsertWorkLog).toHaveBeenLastCalledWith('antigravity', 'conv-env', { host: 'mac' }, { dryRun: false });
+    h.api.upsertWorkLog.mockClear();
+    for (const argv of [['antigravity', '-', '--no-capture'], ['codex', '-'], ['antigravity', 's-1', '--hook-payload', '[1]']]) {
+      await run('worklog', 'upsert', ...argv, '--host', 'mac', '--json');
+      expect(process.exitCode).toBe(2);
+    }
+    expect(h.api.upsertWorkLog).not.toHaveBeenCalled();
+  });
+  it('links a T3 thread, prints the open action and manages host mappings', async () => {
+    h.api.linkWorkLogThread.mockReset().mockResolvedValue(written);
+    const url = 'https://app.t3.codes/threads/env-1/thread-1';
+    await run('worklog', 'link-thread', id, url, '--if-match', '"2"');
+    expect(h.api.linkWorkLogThread).toHaveBeenLastCalledWith(id, url, { ifMatch: '"2"', dryRun: false });
+    expect(logSpy).toHaveBeenLastCalledWith(`linked: ${id}\t[active]\tcodex\tPricing\tunrouted`);
+    h.api.linkWorkLogThread.mockClear();
+    await run('worklog', 'link-thread', id, 't3-thread://env-1/thread-1', '--json');
+    expect(process.exitCode).toBe(2);
+    expect(h.api.linkWorkLogThread).not.toHaveBeenCalled();
+    const terminal = { kind: 'terminal', agentKind: 'codex', sessionId: 's-1', host: 'mbp', cwd: '/work', argv: ['codex', 'resume', 's-1'] };
+    h.api.getWorkLog.mockReset().mockResolvedValue(ok({ ...log, open: terminal }));
+    await run('worklog', 'open', id, '--print', '--local-host', 'studio');
+    expect(logSpy).toHaveBeenLastCalledWith('Resume on mbp in /work: codex resume s-1');
+    await run('worklog', 'open', id, '--local-host', 'mbp');
+    expect(logSpy).toHaveBeenLastCalledWith('Resume in /work (not a directory under a trusted root, not run): codex resume s-1');
+    h.api.getWorkLog.mockResolvedValue(ok({ ...log, open: { kind: 'url', url } }));
+    logSpy.mockClear();
+    await run('worklog', 'open', id, '--print', '--platform', 'linux', '--json');
+    expect(soleJson()).toEqual({ ok: true, data: { open: { kind: 'url', url }, step: { kind: 'run', argv: ['xdg-open', url], cwd: null }, ran: false } });
+    await run('worklog', 'open', id, '--print', '--platform', 'beos', '--json');
+    expect(process.exitCode).toBe(2);
+    h.api.getWorkLog.mockResolvedValue(err(appError('not_found', 'Work log not found')));
+    await run('worklog', 'open', id, '--json');
+    expect(process.exitCode).toBe(5);
+    const mapping = { host: 'mbp', environmentId: 'env-1', version: 1, updatedAt: '2026-12-07T10:00:00.000Z' };
+    h.api.mapT3Host.mockReset().mockResolvedValue(ok({ mapping }));
+    await run('t3', 'map-host', 'mbp', url);
+    expect(h.api.mapT3Host).toHaveBeenLastCalledWith('mbp', 'env-1', { dryRun: false });
+    expect(logSpy).toHaveBeenLastCalledWith('mapped: mbp -> env-1');
+    await run('t3', 'map-host', 'mbp', 'env-2', '--dry-run', '--json');
+    expect(h.api.mapT3Host).toHaveBeenLastCalledWith('mbp', 'env-2', { dryRun: true });
+    h.api.mapT3Host.mockClear();
+    await run('t3', 'map-host', 'mbp', 'env 2', '--json');
+    expect(process.exitCode).toBe(2);
+    expect(h.api.mapT3Host).not.toHaveBeenCalled();
+    h.api.listT3HostMappings.mockReset().mockResolvedValueOnce(ok({ items: [mapping] })).mockResolvedValueOnce(ok({ items: [] }));
+    await run('t3', 'host-mappings');
+    expect(logSpy).toHaveBeenLastCalledWith('mbp\tenv-1');
+    await run('t3', 'host-mappings');
+    expect(logSpy).toHaveBeenLastCalledWith('no host mappings');
+    h.api.unmapT3Host.mockReset().mockResolvedValue(ok({ mapping }));
+    await run('t3', 'unmap-host', 'mbp');
+    expect(h.api.unmapT3Host).toHaveBeenLastCalledWith('mbp', { dryRun: false });
+    expect(logSpy).toHaveBeenLastCalledWith('unmapped: mbp');
   });
 });

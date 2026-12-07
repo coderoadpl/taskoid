@@ -149,7 +149,14 @@ describe('v1 shared write pipeline with real Postgres', () => {
           workLogId = z.object({ data: z.object({ workLog: z.object({ id: z.string() }) }) }).parse(await created.json()).data.workLog.id;
         }
       }
+      const mappingHost = name.startsWith('t3HostMapping') ? 'test-host' : '';
+      if (name === 't3HostMappingDelete') {
+        expect((await app.request(API_ROUTES.t3HostMappingPut.path.replace(':id', mappingHost), { method: 'PUT', headers, body: JSON.stringify({ environmentId: 'env-0' }) })).status).toBe(200);
+      }
       const fixtures: Record<string, { input: unknown; action: string; table: string; added: number; events?: number }> = {
+        workLogLinkThread: { input: { url: 'https://app.t3.codes/threads/env-1/thread-1' }, action: 'work_log.link_thread', table: 'work_logs', added: 0 },
+        t3HostMappingPut: { input: { environmentId: 'env-1' }, action: 't3_host_mapping.upsert', table: 't3_host_mappings', added: 1 },
+        t3HostMappingDelete: { input: {}, action: 't3_host_mapping.delete', table: 't3_host_mappings', added: 0 },
         workLogUpsert: { input: { host: 'test-host', title: 'Replayed' }, action: 'work_log.create', table: 'work_logs', added: 1 },
         workLogUpdate: { input: { title: 'Updated' }, action: 'work_log.update', table: 'work_logs', added: 0 },
         workLogLinkTask: { input: { relation: 'primary' }, action: 'work_log.link_task', table: 'worklog_tasks', added: 1 },
@@ -201,7 +208,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
       const fixture = fixtures[name];
       if (!fixture) throw new Error('Add a registry write fixture for ' + name);
       const key = randomUUID();
-      const send = (suffix = '') => app.request(route.path.replace(':agentKind', 'codex').replace(':taskId', workLogTaskId).replace(':id', (name === 'workLogUpsert' ? 'replay-session' : workLogId) || eventId || commentId || taskId || epicId || (name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId)).replace(':relationId', relationId) + suffix, { method: route.method, headers: { ...headers, ...(taskId && name !== 'commentCreate' && !name.startsWith('taskRelation') ? { 'If-Match': `"${taskVersion}"` } : {}), 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(fixture.input) });
+      const send = (suffix = '') => app.request(route.path.replace(':agentKind', 'codex').replace(':taskId', workLogTaskId).replace(':id', (name === 'workLogUpsert' ? 'replay-session' : workLogId) || mappingHost || eventId || commentId || taskId || epicId || (name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId)).replace(':relationId', relationId) + suffix, { method: route.method, headers: { ...headers, ...(taskId && name !== 'commentCreate' && !name.startsWith('taskRelation') ? { 'If-Match': `"${taskVersion}"` } : {}), 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(fixture.input) });
       const before = await counts(fixture.table);
       const preview = await send('?dryRun=true');
       expect(preview.status).toBe(200);
@@ -209,7 +216,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
       expect(await counts(fixture.table)).toEqual(before);
       const first = await send();
       expect(first.status).toBe(200);
-      if (['workspaceUpdate', 'tasksBulk', 'tasksQuick', 'auditRevert', 'taskRelationCreate', 'taskRelationDelete'].includes(name)) expect(first.headers.get('etag')).toBeNull();
+      if (['workspaceUpdate', 'tasksBulk', 'tasksQuick', 'auditRevert', 'taskRelationCreate', 'taskRelationDelete', 't3HostMappingDelete'].includes(name)) expect(first.headers.get('etag')).toBeNull();
       else expect(first.headers.get('etag')).toMatch(/^"[1-9][0-9]*"$/);
       const body = await first.text();
       const firstCount = await counts(fixture.table);

@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
@@ -247,6 +248,24 @@ it('aggregates only readable projects and omits decision questions without comme
   expect(data.blocked.map(({ ref }) => ref)).toEqual(['PA-2']);
   expect(data.needsDecision).toMatchObject([{ ref: 'PA-4', reasons: ['agentReview'] }, { ref: 'PA-7', reasons: ['agentReview'] }]);
   expect(data.activeWorkLogs.map(({ id }) => id)).toEqual([encodePublicId('wl', workLogId(0))]);
+});
+
+it('never shows a listed token an unrouted WorkLog, even one linked to a task it can read', async () => {
+  const unrouted = workLogId(9000);
+  const at = new Date('2026-12-02T00:00:00Z');
+  await db.insert(workLogs).values({
+    id: unrouted, tenantId, projectId: null, agentKind: 'codex', state: 'active', startedAt: createdAt, lastActivityAt: at, host: 'local', nativeSessionId: 'session-unrouted',
+  });
+  await db.insert(workLogTasks).values({ tenantId, workLogId: unrouted, taskId: taskId(0) });
+  try {
+    const listed = await overviewFor('listed');
+    expect(listed.activeWorkLogs.map(({ id }) => id)).toEqual([encodePublicId('wl', workLogId(0))]);
+    expect(listed.projects.find((project) => project.key === 'PA')?.lastActivityAt).toBe(recent.toISOString());
+    expect((await overviewFor('fixture')).activeWorkLogs.map(({ id }) => id)).toContain(encodePublicId('wl', unrouted));
+  } finally {
+    await db.delete(workLogTasks).where(eq(workLogTasks.workLogId, unrouted));
+    await db.delete(workLogs).where(eq(workLogs.id, unrouted));
+  }
 });
 
 it('requires identity and rejects a different workspace', async () => {
