@@ -50,11 +50,22 @@ describe('repositoryKey', () => {
       'ssh://git@github.com/org/repo',
       'git@github.com:org/repo.git',
       'https://github.com/org/repo/',
-    ].map(repositoryKey);
+    ].map((url) => repositoryKey(url));
     expect(new Set(keys)).toEqual(new Set(['github.com/org/repo']));
-    expect(repositoryKey('file:///srv/git/repo.git')).toBeNull();
-    expect(repositoryKey('/srv/git/repo.git')).toBeNull();
+    expect(repositoryKey('file:///srv/git/missing-repo.git')).toBeNull();
+    expect(repositoryKey('/srv/git/missing-repo.git')).toBeNull();
     expect(repositoryKey('not a url')).toBeNull();
+
+    const bare = join(root, 'bare.git');
+    git(root, 'init', '--bare', '-q', bare);
+    expect(repositoryKey(`file://${bare}`)).toBe(`local:${bare}`);
+    expect(repositoryKey(bare)).toBe(`local:${bare}`);
+    expect(repositoryKey(bare.replace(/\.git$/u, ''))).toBe(`local:${bare}`);
+
+    const normal = join(root, 'normal');
+    initRepo(normal);
+    expect(repositoryKey(`file://${join(normal, '.git')}`)).toBe(`local:${normal}`);
+    expect(repositoryKey(normal)).toBe(`local:${normal}`);
   });
 });
 
@@ -231,6 +242,55 @@ describe('migrateTodoistJson', () => {
       error: expect.objectContaining({ message: 'Git repository is unreadable; no .taskoid.json target is safe' }),
     })]);
     expect(existsSync(join(repo, '.taskoid.json'))).toBe(false);
+  });
+
+  it('blocks a worktree when the main checkout .claude directory is unreadable', () => {
+    const repo = join(root, 'repo');
+    initRepo(repo);
+    git(repo, 'worktree', 'add', '-q', join(root, 'repo-wt'));
+    todoist(join(root, 'repo-wt'), { projectId: 'a' });
+    todoist(repo, { declined: true, askedAt: '2026-11-07' });
+    const claudeDir = join(repo, '.claude');
+    chmodSync(claudeDir, 0o000);
+    let report: ReturnType<typeof migrateTodoistJson>;
+    try {
+      report = migrateTodoistJson([join(root, 'repo-wt')], { ...options, projectMap, write: true });
+    } finally {
+      chmodSync(claudeDir, 0o755);
+    }
+    expect(report.items.map((item) => [item.status, item.write])).toEqual([['invalid', 'skipped'], ['conflict', 'skipped']]);
+    expect(report.items[1]).toMatchObject({ scope: 'target', conflictsWith: [join(claudeDir, 'todoist.json')] });
+    expect(existsSync(join(repo, '.taskoid.json'))).toBe(false);
+  });
+
+  it('groups local clones by file:// and path remotes, blocking conflicts and invalid siblings', () => {
+    const bare = join(root, 'upstream.git');
+    git(root, 'init', '--bare', '-q', bare);
+    initRepo(join(root, 'one'), `file://${bare}`);
+    initRepo(join(root, 'two'), bare);
+    todoist(join(root, 'one'), { projectId: 'a' });
+    todoist(join(root, 'two'), { projectId: 'b' });
+    const disagree = migrateTodoistJson([join(root, 'one'), join(root, 'two')], { ...options, projectMap, write: true });
+    expect(disagree.items.map((item) => [item.status, item.write])).toEqual([['conflict', 'skipped'], ['conflict', 'skipped']]);
+    expect(existsSync(join(root, 'one', '.taskoid.json'))).toBe(false);
+    expect(existsSync(join(root, 'two', '.taskoid.json'))).toBe(false);
+
+    const partial = migrateTodoistJson([join(root, 'one'), join(root, 'two')], { ...options, projectMap: { a: PRJ_A }, write: true });
+    expect(partial.items.map((item) => [item.status, item.write])).toEqual([['conflict', 'skipped'], ['invalid', 'skipped']]);
+    expect(existsSync(join(root, 'one', '.taskoid.json'))).toBe(false);
+    expect(existsSync(join(root, 'two', '.taskoid.json'))).toBe(false);
+  });
+
+  it('writes agreeing local clones sharing file:// and path origins', () => {
+    const bare = join(root, 'agree.git');
+    git(root, 'init', '--bare', '-q', bare);
+    initRepo(join(root, 'one'), `file://${bare}`);
+    initRepo(join(root, 'two'), bare);
+    todoist(join(root, 'one'), { projectId: 'a' });
+    todoist(join(root, 'two'), { projectId: 'a' });
+    const report = migrateTodoistJson([join(root, 'one'), join(root, 'two')], { ...options, projectMap, write: true });
+    expect(report.items.map((item) => [item.status, item.write])).toEqual([['convert', 'written'], ['duplicate', 'written']]);
+    expect(readFileSync(join(root, 'two', '.taskoid.json'), 'utf8')).toBe(readFileSync(join(root, 'one', '.taskoid.json'), 'utf8'));
   });
 
   it('deduplicates a path given twice', () => {

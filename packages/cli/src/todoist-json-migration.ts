@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve as resolvePath } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   planTodoistJsonMigration,
@@ -54,10 +55,49 @@ const legacyRepositoryUrl = (document: unknown): string | null => {
   return typeof document.repositoryUrl === 'string' ? document.repositoryUrl : null;
 };
 
-export const repositoryKey = (url: string): string | null => {
+const localPathFromUrl = (value: string): string | null => {
+  if (/^file:/iu.test(value)) {
+    try {
+      const url = new URL(value);
+      if (url.protocol !== 'file:' || (url.hostname !== '' && url.hostname.toLowerCase() !== 'localhost')) return null;
+      return fileURLToPath(url);
+    } catch {
+      return null;
+    }
+  }
+  if (!value.includes('://') && !/^(?:[^@/]+@)?[^:/]+:.+$/u.test(value)) return value;
+  return null;
+};
+
+const canonicalLocalRepo = (candidate: string): string | null => {
+  for (const probe of candidate.endsWith('.git') ? [candidate] : [candidate, `${candidate}.git`]) {
+    try {
+      const canonical = realpathSync(probe);
+      return basename(canonical) === '.git' ? dirname(canonical) : canonical;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+};
+
+const localRepositoryKey = (raw: string, baseDir?: string): string | null => {
+  const path = localPathFromUrl(raw);
+  if (path === null) return null;
+  const resolved = isAbsolute(path) ? path : (typeof baseDir === 'string' && baseDir !== '' ? resolvePath(baseDir, path) : null);
+  if (resolved === null) return null;
+  const canonical = canonicalLocalRepo(resolved);
+  return canonical === null ? null : `local:${canonical}`;
+};
+
+export const repositoryKey = (url: string, baseDir?: string): string | null => {
+  const trimmed = url.trim();
+  if (trimmed === '') return null;
+  const localKey = localRepositoryKey(trimmed, baseDir);
+  if (localKey !== null) return localKey;
   let stripped: string;
   try {
-    stripped = stripUrlUserinfo(url.trim());
+    stripped = stripUrlUserinfo(trimmed);
   } catch {
     return null;
   }
@@ -86,15 +126,19 @@ const candidateFor = (source: string): TodoistJsonCandidate => {
   const targetDirectory = git.kind === 'repo' ? git.mainRoot : owner;
   const target = join(targetDirectory, TASKOID_JSON);
   const primary = owner === targetDirectory;
+  const remote = git.kind === 'repo' ? originUrl(owner) : null;
+  const remoteRepoKey = remote === null ? null : repositoryKey(remote, owner);
   let document: unknown;
   try {
     document = JSON.parse(readFileSync(source, 'utf8'));
   } catch (error) {
-    return { source, target, primary, error: unreadable('.claude/todoist.json is not readable JSON', error instanceof Error ? error.message : String(error)) };
+    return {
+      source, target, primary, repoKey: remoteRepoKey,
+      error: unreadable('.claude/todoist.json is not readable JSON', error instanceof Error ? error.message : String(error)),
+    };
   }
-  const remote = git.kind === 'repo' ? originUrl(owner) : null;
   const legacy = legacyRepositoryUrl(document);
-  const repoKey = (remote === null ? null : repositoryKey(remote)) ?? (legacy === null ? null : repositoryKey(legacy));
+  const repoKey = remoteRepoKey ?? (legacy === null ? null : repositoryKey(legacy));
   return { source, target, primary, repoKey, document };
 };
 
@@ -102,8 +146,8 @@ const isPresent = (path: string): boolean => {
   try {
     lstatSync(path);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    return !hasCode(error, 'ENOENT');
   }
 };
 

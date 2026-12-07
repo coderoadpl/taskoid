@@ -204,6 +204,14 @@ describe('resolveRepoConfig — broken git', () => {
       configPath: join(root, 'separate', '.taskoid.json'),
     });
     expect(resolveRepoConfig(join(root, 'separate-wt'))).toMatchObject({ status: 'invalid', reason: 'git', configPath: join(root, 'separate-wt', '.git') });
+
+    mkdirSync(join(root, 'metadata'));
+    writeJson(join(root, 'metadata', '.taskoid.json'), projectConfig);
+    git(root, 'clone', '--bare', '-q', join(root, 'mapped'), join(root, 'metadata', '.git'));
+    execFileSync('git', ['--git-dir', join(root, 'metadata', '.git'), 'worktree', 'add', '-q', join(root, 'bare-wt')], { cwd: root, stdio: 'ignore' });
+    expect(resolveRepoConfig(join(root, 'bare-wt'))).toMatchObject({
+      status: 'invalid', reason: 'git', configPath: join(root, 'bare-wt', '.git'),
+    });
   });
 });
 

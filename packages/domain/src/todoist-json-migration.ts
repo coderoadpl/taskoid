@@ -295,14 +295,32 @@ export const planTodoistJsonMigration = (
   }
 
   const byRepository = new Map<string, { candidate: TodoistJsonCandidate; item: ConvertItem }[]>();
+  const unresolvedByRepository = new Map<string, string[]>();
   for (const winner of winners.values()) {
     const key = winner.candidate.repoKey;
     if (key === undefined || key === null) continue;
     byRepository.set(key, [...byRepository.get(key) ?? [], winner]);
   }
-  for (const clones of byRepository.values()) {
+  for (const candidate of ordered) {
+    const key = candidate.repoKey;
+    const item = items.get(candidate);
+    if (key === undefined || key === null || item === undefined) continue;
+    if (item.status === 'invalid' || item.status === 'conflict') {
+      unresolvedByRepository.set(key, [...unresolvedByRepository.get(key) ?? [], item.source]);
+    }
+  }
+  for (const [key, clones] of byRepository.entries()) {
     const [first, ...others] = clones;
-    if (first === undefined || others.length === 0) continue;
+    if (first === undefined) continue;
+    const unresolved = unresolvedByRepository.get(key) ?? [];
+    if (unresolved.length > 0) {
+      const allSources = [...new Set([...clones.map((clone) => clone.item.source), ...unresolved])];
+      for (const { candidate, item } of clones) {
+        items.set(candidate, { ...item, status: 'conflict', scope: 'repository', conflictsWith: allSources.filter((other) => other !== item.source) });
+      }
+      continue;
+    }
+    if (others.length === 0) continue;
     if (others.every(({ item }) => sameJson(first.item.taskoidJson, item.taskoidJson))) {
       for (const { candidate, item } of others) {
         items.set(candidate, { ...item, status: 'duplicate', scope: 'repository', duplicateOf: first.item.source });

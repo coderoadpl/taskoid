@@ -5,6 +5,8 @@ import { validation } from './errors.js';
 import { convertTodoistJson, planTodoistJsonMigration, todoistProjectMapSchema, type TodoistJsonCandidate } from './todoist-json-migration.js';
 
 const options = { workspaceId: 'acme', origin: 'https://taskoid.example' };
+const PRJ_A = 'prj_01j2g00000e008000000000001';
+const PRJ_B = 'prj_01j2g00000e008000000000002';
 
 const converted = (source: unknown, conversionOptions: Parameters<typeof convertTodoistJson>[1] = options) => {
   const result = convertTodoistJson(source, conversionOptions);
@@ -180,8 +182,6 @@ describe('convertTodoistJson — shared', () => {
 });
 
 describe('convertTodoistJson — write', () => {
-  const PRJ_A = 'prj_01j2g00000e008000000000001';
-  const PRJ_B = 'prj_01j2g00000e008000000000002';
   const write = { ...options, write: true };
 
   it('refuses raw Todoist ids without a project map and names the flag', () => {
@@ -297,6 +297,22 @@ describe('planTodoistJsonMigration', () => {
     ], options);
     expect(plan.map((item) => item.status)).toEqual(['conflict', 'conflict', 'conflict']);
     expect(plan[1]).toMatchObject({ scope: 'repository', conflictsWith: ['/a/.claude/todoist.json', '/c/.claude/todoist.json'], taskoidJson: { projectId: 'q' } });
+  });
+
+  it('blocks a clone when a sibling clone of the same repository has an incomplete project map or unreadable JSON', () => {
+    const incomplete = planTodoistJsonMigration([
+      clone('/a/.claude/todoist.json', '/a/.taskoid.json', 'github.com/x/y', { projectId: 'a' }),
+      clone('/b/.claude/todoist.json', '/b/.taskoid.json', 'github.com/x/y', { projectId: 'b' }),
+    ], { ...options, projectMap: { a: PRJ_A }, write: true });
+    expect(incomplete.map((item) => item.status)).toEqual(['conflict', 'invalid']);
+    expect(incomplete[0]).toMatchObject({ scope: 'repository', conflictsWith: ['/b/.claude/todoist.json'] });
+
+    const brokenSibling = planTodoistJsonMigration([
+      clone('/a/.claude/todoist.json', '/a/.taskoid.json', 'github.com/x/y', { projectId: 'a' }),
+      { source: '/b/.claude/todoist.json', target: '/b/.taskoid.json', primary: true, repoKey: 'github.com/x/y', error: validation('unreadable') },
+    ], { ...options, projectMap: { a: PRJ_A }, write: true });
+    expect(brokenSibling.map((item) => item.status)).toEqual(['conflict', 'invalid']);
+    expect(brokenSibling[0]).toMatchObject({ scope: 'repository', conflictsWith: ['/b/.claude/todoist.json'] });
   });
 
   it('keeps warnings on duplicates and conflicts and carries duplicate warnings onto the winner', () => {

@@ -102,7 +102,7 @@ export const discoverGit = (directory: string): GitDiscovery => {
   }
   const commonDir = realpathOrSelf(commonDirLine);
   if (realpathOrSelf(gitDirLine) === commonDir) return { kind: 'repo', topLevel, mainRoot: topLevel, linkedWorktree: false };
-  const mainRoot = listedMainWorktree(topLevel, commonDir) ?? (parse(commonDir).base === '.git' ? dirname(commonDir) : null);
+  const mainRoot = listedMainWorktree(topLevel, commonDir);
   if (mainRoot === null) {
     return gitError(directory, gitEntry, `the main checkout of linked worktree ${topLevel} cannot be located from its git directory ${commonDir}`);
   }
