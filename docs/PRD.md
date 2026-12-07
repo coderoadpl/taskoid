@@ -1691,7 +1691,7 @@ Delivery split: US-093 exposes `openBlockerCount` in the task read model. US-029
 - [ ] Secondary screens: Sidebar, Overview panels (in the inspector), Project List & Kanban Board, Inbox, Task Detail + WorkLog timeline, keyboard shortcuts.
 
 **US-067 macOS menu bar quick add & Raycast extension.** FR-82 ([R10 §4](research/10-todoist-usage-and-replacement-audit.md)).
-- [ ] Global hotkey (`⌃⌥Space`) opens native quick add backed by Taskoid's Polish natural-language parser (`/api/v1/quick-add/preview` — VoiceInk spoken-Polish friendly, offline raw capture queued in GRDB outbox).
+- [ ] Global hotkey (`⌃⌥Space`) opens native quick add backed by Taskoid's Polish natural-language parser (`POST /api/v1/tasks/quick` with `mode: preview|create`; errata 2026-12-07, M4 plan D-21: the earlier path `/api/v1/quick-add/preview` does not exist — VoiceInk spoken-Polish friendly, offline raw capture queued in GRDB outbox).
 - [ ] Companion TypeScript **Raycast extension** (`Quick Add`, `Overview / Epics`, `Open in Taskoid`) talks to Taskoid API/CLI and opens tasks in the native Mac app via `taskoid://`.
 
 **US-068 macOS widgets and deep links.** FR-84, FR-86.
@@ -1796,7 +1796,7 @@ Delivery split: US-093 exposes `openBlockerCount` in the task read model. US-029
 
 ### 20.1 Prerequisites
 
-- Tools: Node 24, pnpm 10 (Corepack), Docker CLI via Colima (the owner never uses Docker Desktop), Xcode 27.2 (requires macOS Tahoe 26.6+ on the M1; 16 GB RAM recommended, one simulator at a time on 8 GB) with iOS simulators [R08 §1, §19], Playwright browsers, `gh` as `chomamateusz-agent` over HTTPS [R09 "Versions"].
+- Tools: Node 24, pnpm 10 (Corepack), Docker CLI via Colima (the owner never uses Docker Desktop), Xcode 26.6 with the iOS 26 and macOS 26 SDKs, deployment targets 26.0 (errata 2026-12-07, M4 plan D-24: replaces "Xcode 27.2"; 16 GB RAM recommended, one simulator at a time on 8 GB) with iOS simulators [R08 §1, §19], Playwright browsers, `gh` as `chomamateusz-agent` over HTTPS [R09 "Versions"].
 - Owner provides: GitHub repo `taskoid` (public) and a separate commercial org/team for hosting (SIL-3); Apple Developer Program membership ($99/year [R08 §12]) with App IDs, App Group, APNs key, Developer ID certificate and a `notarytool` keychain profile, plus a Sparkle EdDSA key outside the repo — all keys stay with the owner; domains (product domain, `app.`, `push.`, demo); a self-host target (EliteDesk/ThinkCentre with Docker) for SIL-2; an S3-compatible bucket for offsite backups; GPG key for backup encryption; Paddle account (after KYC of the sp. z o.o. [R06b §4]); Fly.io, Neon and Cloudflare accounts in a separate commercial organization (§13.6); a Todoist personal token entered interactively during the import story. Agents never hold production or Apple signing secrets.
 - Reading list for M0 (code to study, not copy, because of AGPL): Vikunja token permissions and filter limits, Kan `packages/mcp`, Plane `cycle.py`, Super Productivity op-log [R02 "Codebases"; https://github.com/go-vikunja/vikunja/tree/main/pkg/models ; https://github.com/kanbn/kan/tree/main/packages].
 
