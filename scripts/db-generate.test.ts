@@ -21,6 +21,7 @@ it('generates the workspace schema through the pinned migration tool and TypeScr
     if (!migration) throw new Error('Migration was not generated');
     const sql = readFileSync(join(output, migration), 'utf8');
     expect(sql).toContain('CREATE TABLE "tasks"');
+    expect(sql).toContain('CONSTRAINT "tasks_estimate_check" CHECK ("tasks"."estimate" IS NULL OR ("tasks"."estimate" >= 0 AND "tasks"."estimate" <= 1000000))');
     expect(sql).toContain('"tasks_tenant_id_tenants_id_fk"');
     expect(sql).toContain('"id" uuid PRIMARY KEY NOT NULL');
     expect(sql).toContain('"created_at" timestamp with time zone NOT NULL');

@@ -4,7 +4,7 @@ import { Hono } from 'hono';
 import pg from 'pg';
 import { z } from 'zod';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { decodePublicId, encodePublicId, type Identity } from '@taskoid/domain';
+import { decodePublicId, encodePublicId, TASK_ESTIMATE_MAX, type Identity } from '@taskoid/domain';
 import {
   API_ROUTES, auditPageSchema, auditRevertOutputSchema, epicsListOutputSchema, epicWireSchema, epicWriteResultSchema, projectWireSchema,
   taskBulkOutputSchema, taskCreateOutputSchema, tasksListOutputSchema, trashPageSchema,
@@ -14,6 +14,7 @@ import { createProjectCatalog } from '#adapters/db/projects-repository.js';
 import { createWorkspaceRepository } from '#adapters/db/workspace-repository.js';
 import { createTaskRepository } from '#adapters/db/tasks-repository.js';
 import { createEpicRepository } from '#adapters/db/epics-repository.js';
+import { createSyncSnapshotReader } from '#adapters/db/sync-snapshot-repository.js';
 import { createAuditRepository } from '#adapters/db/audit-repository.js';
 import { createMaintenanceRepository, createTrashRepository } from '#adapters/db/trash-repository.js';
 import { createTenantRepository, createTenantAccessReader, createTenantDomainRepository } from '#adapters/db/repositories.js';
@@ -92,7 +93,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await pool.query('DELETE FROM tenants WHERE id = ANY($1)', [[tenantId, otherTenant]]);
   for (const [id, actor] of [[tenantId, actorId], [otherTenant, '019b0000-0000-7000-8000-0000000e0002']] as const) {
-    await pool.query("INSERT INTO tenants(id,slug,name,created_at) VALUES($1,$1,'Epic tests',now())", [id]);
+    await pool.query("INSERT INTO tenants(id,slug,name,created_at) VALUES($1,$1,'Epic tests',$2)", [id, '2026-07-01T00:00:00.000Z']);
     await pool.query("INSERT INTO actors(id,tenant_id,kind,display_name,user_id) VALUES($2,$1,'human','Writer','writer')", [id, actor]);
     await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES($1 || '-grant',$1,'writer','owner')", [id]);
   }
@@ -100,6 +101,30 @@ beforeEach(async () => {
 afterAll(async () => { await pool.end(); await admin.query('DROP DATABASE IF EXISTS taskoid_epics_itest'); await admin.end(); });
 
 describe('US-092 epics API', () => {
+  it('sums maximum root task estimates in epic progress and the sync snapshot', async () => {
+    const points = await data(await request(API_ROUTES.projectCreate.path, 'POST', {
+      key: 'PTS', name: 'Points', estimateScheme: 'points',
+    }), projectWireSchema);
+    const epic = await createEpic();
+    const rootInput = { projectId: points.id, epicId: epic.id, estimate: TASK_ESTIMATE_MAX };
+    const root = await task({ title: 'First root', ...rootInput });
+    await task({ title: 'Second root', ...rootInput });
+    await task({ title: 'Child', projectId: points.id, parentId: root.id, estimate: TASK_ESTIMATE_MAX });
+    const bucket = {
+      epicId: z.uuid().parse(decodePublicId('epc', epic.id)), root: true, pointsScheme: true, statusCategory: root.statusCategory,
+      count: 2, estimate: 2 * TASK_ESTIMATE_MAX, unestimated: 0,
+    };
+
+    expect(await deps.epics.progress(tenantId, [bucket.epicId], null)).toEqual([bucket]);
+    const snapshot = await createSyncSnapshotReader(db).read(tenantId, {
+      projectIds: null, workspace: true, projects: true, statuses: true, sections: true, labels: true,
+      tasks: true, epics: true, comments: true, sensitive: true,
+    });
+    expect(snapshot.epicBuckets).toEqual([bucket]);
+    const list = await data(await request(API_ROUTES.epics.path), epicsListOutputSchema);
+    expect(list.items).toMatchObject([{ id: epic.id, progress: { points: { total: bucket.estimate, completed: 0, unestimated: 0 } } }]);
+  });
+
   it('creates E-1 with an ETag, replays an idempotent create once, refuses a stale If-Match and previews without writing', async () => {
     const created = await request(API_ROUTES.epicCreate.path, 'POST', { name: 'Launch hosted beta', targetOn: '2026-12-12' }, { 'Idempotency-Key': 'epic-create-1' });
     expect(created.status).toBe(200);
