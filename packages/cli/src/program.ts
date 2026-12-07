@@ -2,7 +2,7 @@ import { taskCliUpdate } from './task-input.js';
 import { editCommentSchema, newCommentSchema, newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
 import { tasksFilterSchema, trashQuerySchema, taskBulkEnvelopeSchema, epicCreateInputSchema, epicUpdateInputSchema, epicListQuerySchema, epicCloseInputSchema, quickAddInputSchema, type EpicWire, type QuickAddPreview } from '@taskoid/contract';
 import { t3HostMappingPutInputSchema, workLogEventInputSchema, workLogLinkTaskInputSchema, workLogLinkThreadInputSchema, workLogsQuerySchema, workLogUpdateInputSchema, workLogUpsertInputSchema, type WorkLogWire } from '@taskoid/contract';
-import { portfolioQuerySchema, type Overview, type Portfolio } from '@taskoid/contract';
+import { agentFeedQuerySchema, portfolioQuerySchema, type AgentFeedItem, type Overview, type Portfolio } from '@taskoid/contract';
 import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInputSchema, projectUpdateInputSchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema } from '@taskoid/contract';
 import { captureAntigravitySession, captureT3Thread, parseT3ThreadUrl, workspaceUpdateSchema } from '@taskoid/domain';
 import { spawn } from 'node:child_process';
@@ -1515,6 +1515,8 @@ const overviewLines = (data: Overview): string => [
   ...data.blocked.map((t) => `blocked\t${t.ref}\t${t.title}`),
   ...data.needsDecision.map((t) => `decide\t${t.ref}\t${t.title}\t${t.reasons.join(',')}`),
   ...data.activeWorkLogs.map((log) => `active\t${log.id}\t${log.agentKind}\t${log.host}`),
+  ...data.unroutedWorkLogs.map((log) => `unrouted\t${log.id}\t${log.agentKind}\t${log.host}\t${log.repoRoot ?? log.cwd ?? '-'}`),
+  ...(data.unroutedWorkLogs.length === 0 ? [] : ['route: taskoid worklog route <id> <KEY|prj_>']),
 ].join('\n');
 
 program.command('overview').description('Projects, epic progress, blocked work and active agent sessions at a glance')
@@ -1557,6 +1559,29 @@ program.command('portfolio').description(`Projects with their epics on a time ax
       from: raw.from ?? localDay(-PORTFOLIO_DAYS_BACK), to: raw.to ?? localDay(PORTFOLIO_DAYS_AHEAD), ...(raw.includeClosed ? { includeClosed: 'true' } : {}),
     }, ctx.output);
     if (query) emit(await ctx.api.portfolio(query), ctx.output, portfolioLines);
+  });
+
+const agentFeedLine = (item: AgentFeedItem): string => item.kind === 'worklog'
+  ? `${item.occurredAt}\tworklog\t${item.id}\t[${item.displayState}]\t${item.agentKind}\t${item.host}\t${item.title ?? '-'}\t${item.projectId ?? 'unrouted'}`
+  : `${item.occurredAt}\t${item.action}\t${item.entityId}\t${item.agentKind}\t${item.host ?? '-'}\t${item.projectId ?? '-'}`;
+
+program.command('agent-feed').description('Agent work sessions and agent audit events, newest first, one page at a time')
+  .option('--agent-kind <kind>').option('--host <label>').option('--project <KEY|prj_>').option('--action <action>')
+  .option('--kind <worklog|audit>').option('--unrouted', 'only items without a project')
+  .option('--cursor <cursor>').option('--limit <n>')
+  .action(async (options: unknown) => {
+    const ctx = cliCtx();
+    const { project: projectFlag, unrouted, ...rest } = optionsRecord(options);
+    const project = await resolveProject(ctx.api, z.string().optional().parse(projectFlag), true);
+    if (!project.ok) { emit(project, ctx.output, () => ''); return; }
+    const query = parseArgs(agentFeedQuerySchema, {
+      ...rest, ...(project.value ? { projectId: project.value } : {}), ...(unrouted === true ? { unrouted: 'true' } : {}),
+    }, ctx.output);
+    if (!query) return;
+    emit(await ctx.api.agentFeed(query), ctx.output, (data) => pageLines(data, 'no agent activity', agentFeedLine, moreCommand('taskoid agent-feed', {
+      '--agent-kind': query.agentKind, '--host': query.host, '--project': z.string().optional().parse(projectFlag), '--action': query.action,
+      '--kind': query.kind, '--unrouted': unrouted === true, '--limit': query.limit,
+    })));
   });
 
 const worklog = program.command('worklog').description('Agent work sessions (WorkLogs) and their links to tasks');

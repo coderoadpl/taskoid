@@ -38,8 +38,9 @@ export const baseDeps = (): AppDeps => ({
   comments: { listByTask: async () => ({ items: [], next: null }) },
   tasks: { relations: async () => [], find: async () => null, listPageByTenant: async () => ({ items: [], next: null }), quickAddDirectory: async () => ({ projects: [], sections: [], labels: [], actors: [] }) },
   epics: { list: async () => [], find: async () => null, progress: async () => [] },
-  overview: { read: async () => ({ projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [] }) },
+  overview: { read: async () => ({ projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [] }) },
   workLogs: { list: async () => ({ items: [], next: null }), find: async () => null, findBySession: async () => null, tasks: async () => [], events: async () => [], findEvent: async () => null, liveProject: async () => null, liveTask: async () => null, projectSensitivity: async () => null, eventData: async () => [], catalogVersion: async () => 0, replay: async () => ok(null), t3HostMappings: async () => [], findT3HostMapping: async () => null, writeT3HostMapping: async () => { throw new Error('Not used'); }, write: async () => { throw new Error('Not used'); }, recordReceipt: async () => { throw new Error('Not used'); } },
+  agentFeed: { read: async () => ({ items: [], next: null }) },
   portfolio: { read: async () => ({ timezone: 'UTC', today: '2026-01-01', projects: [], epics: [], tasks: [], activity: [], ticks: [] }) },
   todos: {
     listByTenant: async () => [],

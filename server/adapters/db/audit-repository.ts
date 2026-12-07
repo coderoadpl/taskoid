@@ -12,7 +12,7 @@ const publicIdHexHalf = (text: SQL, start: number, length: number, firstBit: num
     (strpos(${publicIdAlphabet}, substr(${text}, ${start + offset}, 1)) - 1)::bit(5)`);
   return sql`lpad(to_hex(substring(${sql.join(digits, sql` || `)} from ${firstBit} for 64)::bit(64)::bigint), 16, '0')`;
 };
-const publicUuid = (text: SQL, prefix: string) => {
+export const publicUuid = (text: SQL, prefix: string) => {
   const start = prefix.length + 2;
   return sql`CASE WHEN ${text} ~ ${`^${prefix}_[0-7][${publicIdAlphabet}]{25}$`}
   THEN (${publicIdHexHalf(text, start, 14, 3)} || ${publicIdHexHalf(text, start + 13, 13, 2)})::uuid END`;

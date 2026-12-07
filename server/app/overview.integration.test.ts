@@ -268,6 +268,15 @@ it('never shows a listed token an unrouted WorkLog, even one linked to a task it
   }
 });
 
+it('lists at most 50 unrouted WorkLogs newest first for workspace readers only', async () => {
+  const { unroutedWorkLogs } = await overviewFor('fixture');
+  expect(unroutedWorkLogs).toHaveLength(50);
+  expect(unroutedWorkLogs[0]).toMatchObject({ id: encodePublicId('wl', workLogId(7)), state: 'ended', displayState: 'ended' });
+  const times = unroutedWorkLogs.map(({ lastActivityAt }) => Date.parse(lastActivityAt));
+  expect(times).toEqual([...times].sort((a, b) => b - a));
+  expect((await overviewFor('listed')).unroutedWorkLogs).toEqual([]);
+});
+
 it('requires identity and rejects a different workspace', async () => {
   expect((await app.request(endpoint.path, { headers })).status).toBe(401);
   expect((await app.request(endpoint.path, { headers: { ...headers, authorization: 'fixture', 'x-tenant': outside } })).status).toBe(404);

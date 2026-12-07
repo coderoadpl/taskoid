@@ -8,6 +8,7 @@ interface OverviewAccess {
   withComments: boolean;
   withEpics: boolean;
   withWorkLogs: boolean;
+  unroutedLimit: number;
 }
 
 interface OverviewSnapshot {
@@ -16,6 +17,7 @@ interface OverviewSnapshot {
   blocked: Overview['blocked'];
   needsDecision: Overview['needsDecision'];
   activeWorkLogs: Overview['activeWorkLogs'];
+  unroutedWorkLogs: Omit<Overview['unroutedWorkLogs'][number], 'displayState'>[];
 }
 
 export interface OverviewRepository {

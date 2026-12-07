@@ -197,6 +197,7 @@ const SCENARIO: Step[] = [
   { name: 'worklog-link-thread--internal-uri', home: 'owner', argv: ['--json', 'worklog', 'link-thread', '{{claudeLog}}', 't3-thread://golden-env/golden-thread'] },
   { name: 'worklog-link-thread', home: 'owner', argv: ['--json', 'worklog', 'link-thread', '{{claudeLog}}', T3_THREAD] },
   { name: 'overview', home: 'owner', argv: ['--json', 'overview'] },
+  { name: 'agent-feed', home: 'owner', argv: ['--json', 'agent-feed', '--kind', 'worklog', '--unrouted'] },
   { name: 'portfolio', home: 'owner', argv: ['--json', 'portfolio', '--from', '2020-01-01', '--to', '2020-01-31', '--include-closed'] },
   { name: 'portfolio--validation', home: 'owner', argv: ['--json', 'portfolio', '--from', '2026-12-05', '--to', '2026-12-01'] },
   { name: 'project-delete', home: 'owner', argv: ['--json', 'project', 'delete', '{{ops}}'] },
