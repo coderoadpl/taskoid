@@ -25,8 +25,6 @@ interface Settled<T, R> {
   readonly failed: readonly { readonly item: T; readonly error: unknown }[];
 }
 
-const fresh = <T>(descriptor: T) => ({ ...descriptor, staleTime: 0 });
-
 const settle = async <T, R>(items: readonly T[], work: (item: T) => Promise<R>): Promise<Settled<T, R>> => {
   const results = await Promise.allSettled(items.map(work));
   const done: { item: T; value: R }[] = [];
@@ -71,7 +69,7 @@ export const useTaskCommands = () => {
   const restore = useMutation(actions.restoreTask);
   const revert = useMutation(actions.revertAudit);
 
-  const load = async (idOrRef: string) => (await queryClient.fetchQuery(fresh(actions.task(idOrRef)))).task;
+  const load = actions.readTaskForCommand;
   type Task = Awaited<ReturnType<typeof load>>;
 
   const refresh = () => {
@@ -99,6 +97,7 @@ export const useTaskCommands = () => {
     if (message !== '') show(message, undo);
   };
   const loadAll = async (refs: readonly string[]) => {
+    await Promise.all(refs.map((ref) => queryClient.cancelQueries(actions.task(ref))));
     const loaded = await settle(refs, load);
     return { tasks: loaded.done.map(({ value }) => value), failed: loaded.failed };
   };

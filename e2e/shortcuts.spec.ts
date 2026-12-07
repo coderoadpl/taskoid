@@ -269,7 +269,10 @@ test('s/p/d/l/a/m open their pickers on the cursor task and change it with undo;
     await press(page, shortcut);
     const picker = page.getByRole('dialog', { name: title });
     await expect(picker.getByRole('combobox', { name: title })).toBeFocused();
-    await choose(picker);
+    const write = page.waitForResponse((response) => response.request().method() === 'PATCH'
+      && new URL(response.url()).pathname === API_ROUTES.taskUpdate.path.replace(':id', one.id));
+    const [response] = await Promise.all([write, choose(picker)]);
+    expect(response.status(), await response.text()).toBe(200);
     await expect(picker).toBeHidden();
   };
   const current = async () => {

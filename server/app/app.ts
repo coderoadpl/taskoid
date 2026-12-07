@@ -80,10 +80,10 @@ import { BETTER_AUTH_API_PATH_PATTERN } from '#adapters/auth/create-auth.js';
 
 import type { AppDeps } from './composition.js';
 import { parseLimit } from './internal-app.js';
-import { captureServerException } from './observability.js';
+import { reportUnhandledException } from './exception-reporting.js';
 import { registerPublicRoutes } from './public-app.js';
 import { requestContext, requestIdMiddleware, respond, storedResponse } from './respond.js';
-import { recordException, telemetryMiddleware } from './telemetry.js';
+import { telemetryMiddleware } from './telemetry.js';
 import { getWorkspace, getCurrentMe, updateWorkspace } from '#core/index.js';
 import { workspaceUpdateSchema } from '@taskoid/domain';
 import { parseWriteRequest, readJsonBody } from './write-request.js';
@@ -145,8 +145,7 @@ export const buildApp = (deps: AppDeps) => {
   // so there is one capture path, never scattered `captureException` calls.
   app.onError((error, c) => {
     const appError = internal();
-    recordException(error);
-    captureServerException(error, { appError, identity: c.get('identity'), requestId: requestContext(c.req).requestId });
+    reportUnhandledException(error, { appError, identity: c.get('identity'), requestId: requestContext(c.req).requestId });
     return respond(c.req, err(appError));
   });
 

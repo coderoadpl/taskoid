@@ -2,9 +2,9 @@ import { Hono } from 'hono';
 
 import { err, internal, notFound, validation } from '@taskoid/domain';
 
-import { captureServerException } from './observability.js';
+import { reportUnhandledException } from './exception-reporting.js';
 import { requestContext, requestIdMiddleware, respond } from './respond.js';
-import { recordException, telemetryMiddleware } from './telemetry.js';
+import { telemetryMiddleware } from './telemetry.js';
 
 import { runBackfillBatch, type BackfillPort, type TenantDomainRepository } from '#core/index.js';
 
@@ -50,8 +50,7 @@ export const buildInternalApp = (deps: {
 
   app.onError((error, c) => {
     const appError = internal();
-    recordException(error);
-    captureServerException(error, { appError, identity: undefined, requestId: requestContext(c.req).requestId });
+    reportUnhandledException(error, { appError, identity: undefined, requestId: requestContext(c.req).requestId });
     return respond(c.req, err(appError));
   });
   app.notFound((c) => respond(c.req, err(notFound())));
