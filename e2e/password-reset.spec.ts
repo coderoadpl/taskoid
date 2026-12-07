@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 
 import { fetchPasswordResetLink } from '../scripts/mailpit.js';
+import { resolveMailpitApiUrl } from '../server/core/config.js';
 
 // The forgot-password round trip over the real stack: a fresh account asks for a
 // reset from the login page, the real smtp transport delivers to the dev/CI
@@ -10,7 +11,7 @@ import { fetchPasswordResetLink } from '../scripts/mailpit.js';
 // inbox, and the new password is what signs the account back in. The account is
 // registered in this run so no shared credential (the seeded demo login) is ever
 // mutated by the gate.
-const MAILPIT_API_URL = 'http://localhost:46380';
+const mailpitApiUrl = resolveMailpitApiUrl(process.env);
 const OLD_PASSWORD = 'old-password-1';
 const NEW_PASSWORD = 'new-password-1';
 
@@ -42,7 +43,7 @@ test('a reset link sets a new password and the old one stops working', async ({ 
 
   // Recover the captured link from Mailpit; following it lands on the app's own
   // reset form with the token on the query string.
-  const link = await fetchPasswordResetLink(MAILPIT_API_URL, email);
+  const link = await fetchPasswordResetLink(mailpitApiUrl, email);
   await page.goto(link);
   await expect(page).toHaveURL(/\/reset-password\?token=/);
 
