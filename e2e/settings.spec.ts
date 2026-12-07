@@ -1,10 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { fetchEmailVerificationLink } from '../scripts/mailpit.js';
+import { resolveMailpitApiUrl } from '../server/core/config.js';
 
 const DEMO_EMAIL = 'demo@taskoid.test';
 const DEMO_PASSWORD = 'demo-taskoid-1234';
-const MAILPIT_API_URL = 'http://localhost:46380';
+const mailpitApiUrl = resolveMailpitApiUrl(process.env);
 
 const signInDemo = async (page: Page): Promise<void> => {
   await page.goto('/login');
@@ -49,7 +50,7 @@ test('a new account works unverified, and confirming the address unlocks the fir
   await expect(page.getByLabel('New tenant name')).toBeHidden();
 
   // Follow the sign-up confirmation link out of the Mailpit inbox, as a human would.
-  await page.goto(await fetchEmailVerificationLink(MAILPIT_API_URL, email));
+  await page.goto(await fetchEmailVerificationLink(mailpitApiUrl, email));
 
   await page.goto('/app');
   await expect(page.getByLabel('New tenant name')).toBeVisible();

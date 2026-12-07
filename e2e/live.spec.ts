@@ -9,10 +9,12 @@ import pg from 'pg';
 
 import { API_PATHS, API_ROUTES, envelopeSchema, projectWireSchema, taskCreateOutputSchema } from '@taskoid/contract';
 
+import { resolveDatabaseUrl } from '../server/core/config.js';
+
 test.use({ viewport: { width: 1680, height: 900 } });
 
 const e2eDatabaseUrl = () => {
-  const url = new URL(process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid');
+  const url = new URL(resolveDatabaseUrl(process.env));
   url.pathname = '/taskoid_e2e';
   return url.toString();
 };

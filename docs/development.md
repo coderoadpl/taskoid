@@ -122,7 +122,10 @@ otherwise; `TASKOID_DEV_STACK=docker|native` forces one. The native stack:
   the configured Mailpit binary; any other pid file is removed as stale.
 
 `DB_PORT`, `MAILPIT_SMTP_PORT` and `MAILPIT_API_PORT` move the ports in both
-modes. The instance is created once, without root, from the
+modes. When changing them, point the dev server at the matching `DATABASE_URL`
+and `SMTP_PORT`. The test harnesses ignore `SMTP_PORT`: they send to
+`MAILPIT_SMTP_PORT` and read `MAILPIT_API_URL` or build it from
+`MAILPIT_API_PORT`. The instance is created once, without root, from the
 `@embedded-postgres/linux-x64@16.15.0-beta.19` npm package:
 
 ```bash
@@ -261,7 +264,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   [ADR-0020](decisions/0020-native-clients.md)), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links),
   vitest with coverage (`node`/`web`/`config`), and then the compiler/gate probes (`pnpm run test:probes`)
-  in a separate single-fork run without coverage across **<!--count:test-files-->287<!--/count--> test files**; coverage thresholds are
+  in a separate single-fork run without coverage across **<!--count:test-files-->289<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
@@ -272,6 +275,10 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   single-file binary and checks `--version`, `health --json` and an
   authenticated `task list --json` within the NFR-6 budget times 3. **Done =
   `check` green AND `smoke` green.**
+
+CI asks Docker to choose free host ports for Postgres and Mailpit, avoiding
+collisions with Linux's ephemeral ports ([#75](https://github.com/coderoadpl/taskoid/issues/75)).
+The test harnesses receive those endpoints through the environment; local defaults are unchanged.
 
 Two more levels run outside `check` (browser + Postgres) —
 <!--count:integration-tests-->344<!--/count--> integration tests against a real
@@ -306,7 +313,7 @@ pnpm run test:integration   # repositories, against a real Postgres
 pnpm run e2e                # real Chromium over the real stack
 ```
 
-<!--count:config-regression-->110<!--/count--> config-regression probes guard the
+<!--count:config-regression-->111<!--/count--> config-regression probes guard the
 boundary (the license boundary between `packages/` and `server/` included), license allow-list, island-core and migration rules — most feed a violating fixture and
 assert the gate still goes red
 ([ADR-0004](foundation/decisions/0004-no-exceptions-enforcement.md)).

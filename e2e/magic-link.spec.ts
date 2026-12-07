@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 import { fetchMagicLink } from '../scripts/mailpit.js';
+import { resolveMailpitApiUrl } from '../server/core/config.js';
 
 // US-026 end to end over the real stack: a provisioned member (seeded
 // `mag@example.com`, null userId in the acme tenant) requests a passwordless
@@ -8,7 +9,7 @@ import { fetchMagicLink } from '../scripts/mailpit.js';
 // Mailpit (no dev route); the test reads the captured message back over Mailpit's
 // HTTP API, follows the link, and lands authenticated with the member bound.
 const PROVISIONED_MEMBER = 'mag@example.com';
-const MAILPIT_API_URL = 'http://localhost:46380';
+const mailpitApiUrl = resolveMailpitApiUrl(process.env);
 
 test('magic link signs in a provisioned member and binds them to the tenant', async ({ page }) => {
   await page.goto('/login');
@@ -19,7 +20,7 @@ test('magic link signs in a provisioned member and binds them to the tenant', as
   await expect(page.getByText(/captured by mailpit/i)).toBeVisible();
 
   // Recover the captured link from Mailpit (as a human would from the inbox).
-  const link = await fetchMagicLink(MAILPIT_API_URL, PROVISIONED_MEMBER);
+  const link = await fetchMagicLink(mailpitApiUrl, PROVISIONED_MEMBER);
   expect(link).toContain('magic-link/verify');
 
   await page.goto(link);

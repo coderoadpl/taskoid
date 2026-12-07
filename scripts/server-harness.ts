@@ -1,12 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
 
-import { delay, fail, rootDir, SmokeFailure, tsxBin } from './smoke-cli.js';
+import { resolveMailpitSmtpPort } from '../server/core/config.js';
 
-// The dev/CI Mailpit (docker-compose.dev.yml): the real smtp adapter delivers
-// here and the magic-link phase reads the message back over its HTTP API.
-export const MAILPIT_SMTP_PORT = Number(process.env['MAILPIT_SMTP_PORT'] ?? '46325');
-export const MAILPIT_API_URL = process.env['MAILPIT_API_URL'] ?? 'http://localhost:46380';
+import { delay, fail, rootDir, SmokeFailure, tsxBin } from './smoke-cli.js';
 
 export const ephemeralPort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -66,7 +63,7 @@ export const bootServer = async ({
       // pinned here so a stray EMAIL_TRANSPORT in the ambient shell can't divert it.
       EMAIL_TRANSPORT: 'smtp',
       SMTP_HOST: 'localhost',
-      SMTP_PORT: String(MAILPIT_SMTP_PORT),
+      SMTP_PORT: String(resolveMailpitSmtpPort(process.env)),
       SMTP_SECURE: 'false',
       ...env,
     },
