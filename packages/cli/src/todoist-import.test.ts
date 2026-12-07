@@ -49,7 +49,8 @@ const emptyProgress = { total: 0, notStarted: 0, started: 0, completed: 0, cance
 
 interface MockSetup {
   failOnce?: string; failMatching?: RegExp; loseResponse?: string; workspace?: string; loseBatchResponse?: boolean; expireBatchReplay?: boolean; loseUpdate?: boolean;
-  loseMatching?: RegExp; failAudit?: boolean; batchAudit?: 'drop' | 'foreign' | 'impostor' | 'incomplete';
+  loseMatching?: RegExp; failAudit?: boolean; batchAudit?: 'drop' | 'foreign' | 'impostor' | 'incomplete' | 'legacy'; refuseBatches?: number;
+  meUser?: string; meActor?: string | null; auditUser?: string; auditActor?: string | null;
 }
 
 const problem = (code: Parameters<typeof appError>[0], message: string, details?: unknown) => {
@@ -60,6 +61,8 @@ const problem = (code: Parameters<typeof appError>[0], message: string, details?
 const mockTaskoid = (setup: MockSetup = {}) => {
   let { failOnce, failMatching, loseResponse, loseBatchResponse, loseUpdate, loseMatching, failAudit } = setup;
   let expiredUpdates = false;
+  let refuseBatches = setup.refuseBatches ?? 0;
+  const actorId = id('act', 2);
   let defaultStatus = 'In progress';
   const updates = new Map<string, { body: Record<string, unknown>; response: unknown }>();
   const destinationWorkspace = setup.workspace ?? workspaceId;
@@ -75,10 +78,14 @@ const mockTaskoid = (setup: MockSetup = {}) => {
   const epics: unknown[] = [];
   let counter = 20;
   const doneStatuses = () => new Set([...statusIds].flatMap(([statusKey, statusId]) => statusKey.endsWith(':Done') ? [statusId] : []));
-  const auditEvent = (n: number, entityId: string, epicByProposal: Record<string, string>, idempotencyKey: string | null = null, actorUserId = 'user') => ({
-    id: id('aud', n), tenantId: 'tenant', seq: String(n), at, actorUserId, actorId: id('act', 2), tokenId: null, sessionId: null, host: null, source: 'import',
+  const auditEvent = (n: number, entityId: string, epicByProposal: Record<string, string>, idempotencyKey: string | null = null, actorUserId = setup.auditUser ?? 'user') => ({
+    id: id('aud', n), tenantId: 'tenant', seq: String(n), at, actorUserId, actorId: setup.auditActor === undefined ? actorId : setup.auditActor,
+    tokenId: null, sessionId: null, host: null, source: 'import',
     requestId: 'request', idempotencyKey, planId: null, entityType: 'epic_batch', entityId, action: 'epic_batch.create',
-    changes: [{ field: 'epicIds', before: null, after: Object.values(epicByProposal) }, { field: 'epicByProposal', before: null, after: epicByProposal }],
+    changes: [
+      { field: 'epicIds', before: null, after: Object.values(epicByProposal) },
+      ...(setup.batchAudit === 'legacy' ? [] : [{ field: 'epicByProposal', before: null, after: epicByProposal }]),
+    ],
     revertedEventId: null, causeEventId: null,
   });
   const respond = (key: string, response: Response) => {
@@ -101,7 +108,8 @@ const mockTaskoid = (setup: MockSetup = {}) => {
     if (init?.method === 'GET') {
       if (path === API_PATHS.currentMe) {
         return envelope({
-          user: { id: 'user' }, email: 'demo@taskoid.test', name: 'Demo', emailVerified: true, actor: { id: id('act', 2), kind: 'human', displayName: 'Demo' },
+          user: { id: setup.meUser ?? 'user' }, email: 'demo@taskoid.test', name: 'Demo', emailVerified: true,
+          actor: setup.meActor === null ? null : { id: setup.meActor ?? actorId, kind: 'human', displayName: 'Demo' },
           workspace: { id: destinationWorkspace, name: 'Test', locale: 'en', timezone: 'UTC', weekStart: 1, slug: 'test' }, inboxProjectId: id('prj', 1), scopes: [],
         });
       }
@@ -117,7 +125,7 @@ const mockTaskoid = (setup: MockSetup = {}) => {
         }
         const recorded = setup.batchAudit === 'drop' ? [] : [...batches].map(([key, { receipt }], i) => auditEvent(
           600 + i, receipt.revertAuditId, setup.batchAudit === 'incomplete' ? Object.fromEntries(Object.entries(receipt.epicIds).slice(1)) : receipt.epicIds,
-          setup.batchAudit === 'foreign' ? 'todoist:v1:epic-batch:foreign' : key, setup.batchAudit === 'impostor' ? 'someone-else' : 'user',
+          setup.batchAudit === 'foreign' ? 'todoist:v1:epic-batch:foreign' : key, setup.batchAudit === 'impostor' ? 'someone-else' : setup.auditUser ?? 'user',
         ));
         return page([...recorded, auditEvent(699, id('aud', 499), { 'todoist:v1:epic:decoy': id('epc', 999) })]);
       }
@@ -155,6 +163,10 @@ const mockTaskoid = (setup: MockSetup = {}) => {
     if (failOnce === key || failMatching?.test(key) === true) {
       failOnce = undefined;
       failMatching = undefined;
+      return unavailableProblem();
+    }
+    if (path === API_PATHS.epicBatch && refuseBatches > 0) {
+      refuseBatches -= 1;
       return unavailableProblem();
     }
     if (path === API_PATHS.epicBatch) {
@@ -1006,26 +1018,123 @@ describe('Todoist import executor', () => {
     expect(mock.epics).toHaveLength(3);
   });
 
-  it('settles a legacy pending batch without a member record only when the plan still proposes exactly its members', async () => {
-    for (const grown of [false, true]) {
+  it('settles a pending batch from a legacy audit event that records only epic IDs when every member matches exactly one created epic', async () => {
+    for (const variant of ['exact', 'recorded', 'grown', 'renamed'] as const) {
       const receipts = memoryReceipts();
-      const mock = mockTaskoid({ loseBatchResponse: true, expireBatchReplay: true });
+      const mock = mockTaskoid({ loseBatchResponse: true, expireBatchReplay: true, batchAudit: 'legacy' });
       const deps = { apiFor: mock.apiFor, fetchImpl: unexpectedFetch(), receipts };
       await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), deps)).resolves.toMatchObject({ ok: false, error: { code: 'unavailable' } });
       const data = receipts.read();
       const [batch] = Object.keys(data.pendingBatches);
-      receipts.save({ ...data, pendingBatches: {} });
-      if (grown) {
-        await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), { ...deps, readText: await withNewEpic() })).resolves.toMatchObject({
-          ok: false, error: { code: 'conflict', message: expect.stringContaining(String(batch)) },
-        });
-        expect(Object.keys(receipts.read().pending)).toEqual([batch]);
-        expect(Object.values(receipts.read().markers).some((marker) => marker.startsWith('epc_'))).toBe(false);
-      } else {
-        await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), deps)).resolves.toMatchObject({ ok: true, value: { revertAuditId: id('aud', 400) } });
+      if (variant !== 'recorded') receipts.save({ ...data, pendingBatches: {} });
+      if (variant === 'renamed') mock.epics[0] = { ...record.parse(mock.epics[0]), name: 'Renamed in Taskoid' };
+      const readText = variant === 'grown' ? await withNewEpic() : undefined;
+      const result = await runTodoistImport(options({ commit: true, proposeEpics: true }), { ...deps, ...(readText === undefined ? {} : { readText }) });
+      if (variant === 'exact' || variant === 'recorded') {
+        expect(result).toMatchObject({ ok: true, value: { revertAuditId: id('aud', 400) } });
         expect(receipts.read()).toEqual(expect.objectContaining({ pending: {}, pendingBatches: {} }));
+        expect(receipts.read().markers[String(batch)]).toBe(id('aud', 400));
+        expect(Object.values(receipts.read().markers).filter((marker) => marker.startsWith('epc_')).sort()).toEqual([300, 301, 302].map((n) => id('epc', n)).sort());
+      } else {
+        expect(result).toMatchObject({ ok: false, error: { code: 'conflict', message: expect.stringContaining(String(batch)) } });
+        expect(Object.keys(receipts.read().pending)).toEqual([batch]);
+        expect(Object.values(receipts.read().markers).some((marker) => marker.startsWith('epc_') || marker.startsWith('aud_4'))).toBe(false);
       }
       expect(batchWrites(mock)).toHaveLength(1);
+      expect(mock.epics).toHaveLength(3);
+    }
+  });
+
+  it('never replays a pending batch while a batch that superseded it is unsettled, after the plan shrank back to the replayed batch', async () => {
+    const first = await fullBatchKey();
+    const receipts = memoryReceipts();
+    const mock = mockTaskoid({ refuseBatches: 2 });
+    const deps = { apiFor: mock.apiFor, fetchImpl: unexpectedFetch(), receipts };
+    const batchCalls = () => mock.fetchImpl.mock.calls.filter(([input]) => new URL(String(input)).pathname === API_PATHS.epicBatch).length;
+    await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), deps)).resolves.toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), { ...deps, readText: await withNewEpic() })).resolves.toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    const before = receipts.read();
+    const [grown] = Object.keys(before.pendingBatches).filter((key) => key !== first);
+    expect(before.pendingBatches[String(grown)]).toEqual({ proposals: expect.any(Array), supersedes: [first] });
+    expect(Object.keys(before.pending).sort()).toEqual([first, String(grown)].sort());
+    const calls = batchCalls();
+    await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), deps)).resolves.toMatchObject({
+      ok: false, error: { code: 'conflict', message: expect.stringContaining(String(grown)) },
+    });
+    expect(batchCalls()).toBe(calls);
+    expect(batchWrites(mock)).toHaveLength(0);
+    expect(mock.epics).toHaveLength(0);
+    expect(receipts.read()).toMatchObject({ pending: before.pending, pendingBatches: before.pendingBatches });
+    expect(Object.values(receipts.read().markers).some((marker) => marker.startsWith('epc_'))).toBe(false);
+  });
+
+  it('matches the batch audit principal by canonical UUID when /me returns public IDs and the audit log stores the raw user UUID', async () => {
+    const cases: { setup: MockSetup; settles: boolean }[] = [
+      { setup: { meUser: id('usr', 7), auditUser: uuid(7) }, settles: true },
+      { setup: { meUser: id('usr', 7), auditUser: uuid(7).toUpperCase() }, settles: true },
+      { setup: { meUser: uuid(7), auditUser: uuid(7) }, settles: true },
+      { setup: { meUser: id('usr', 7), auditUser: uuid(7), meActor: null, auditActor: null }, settles: true },
+      { setup: { meUser: id('usr', 7), auditUser: uuid(8) }, settles: false },
+      { setup: { meUser: id('act', 7), auditUser: uuid(7) }, settles: false },
+      { setup: { meUser: id('usr', 7), auditUser: uuid(7), meActor: id('act', 3) }, settles: false },
+      { setup: { meUser: id('usr', 7), auditUser: uuid(7), meActor: null }, settles: false },
+      { setup: { meUser: id('usr', 7), auditUser: uuid(7), auditActor: null }, settles: false },
+    ];
+    for (const { setup, settles } of cases) {
+      const receipts = memoryReceipts();
+      const mock = mockTaskoid({ loseBatchResponse: true, expireBatchReplay: true, ...setup });
+      const deps = { apiFor: mock.apiFor, fetchImpl: unexpectedFetch(), receipts };
+      await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), deps)).resolves.toMatchObject({ ok: false, error: { code: 'unavailable' } });
+      const [batch] = Object.keys(receipts.read().pendingBatches);
+      const result = await runTodoistImport(options({ commit: true, proposeEpics: true }), deps);
+      if (settles) {
+        expect(result).toMatchObject({ ok: true, value: { revertAuditId: id('aud', 400) } });
+        expect(receipts.read()).toEqual(expect.objectContaining({ pending: {}, pendingBatches: {} }));
+      } else {
+        expect(result).toMatchObject({ ok: false, error: { code: 'conflict', message: expect.stringContaining(String(batch)) } });
+        expect(Object.values(receipts.read().markers).some((marker) => marker.startsWith('epc_'))).toBe(false);
+      }
+      expect(batchWrites(mock)).toHaveLength(1);
+    }
+  });
+
+  it('settles or continues a lost multi-part work log note only when the parts already stored belong to the planned version', async () => {
+    const key = 'todoist:v1:worklog-event:todoist:comment:condensed';
+    const data = record.parse(JSON.parse(await readFile(fixture, 'utf8')));
+    const noted = (content: string) => {
+      const text = JSON.stringify({ ...data, comments: z.array(record).parse(data['comments']).map((comment) => comment['id'] === 'condensed' ? { ...comment, content } : comment) });
+      return async () => text;
+    };
+    const long = 'a'.repeat(2500);
+    const cases = [
+      { name: 'a', before: 'Short note.', after: 'Short note, edited.', settles: true, parts: 1 },
+      { name: 'b', before: 'Short note.', after: long, settles: false, parts: 1 },
+      { name: 'c', before: long, after: 'Short note.', settles: false, parts: 1 },
+      { name: 'd', before: long, after: long, settles: true, parts: 2 },
+      { name: 'e', before: long, after: `b${long.slice(1)}`, settles: false, parts: 1 },
+    ];
+    for (const { name, before, after, settles, parts } of cases) {
+      const receipts = memoryReceipts();
+      const mock = mockTaskoid({ loseResponse: key });
+      const deps = { apiFor: mock.apiFor, receipts, fetchImpl: unexpectedFetch() };
+      const posts = (idempotencyKey: string) => mock.fetchImpl.mock.calls.filter(([, init]) => init?.method === 'POST' && new Headers(init.headers).get('idempotency-key') === idempotencyKey);
+      await expect(runTodoistImport(options({ commit: true }), { ...deps, readText: noted(before) }), name).resolves.toMatchObject({ ok: false, error: { code: 'unavailable' } });
+      expect(posts(key), name).toHaveLength(1);
+      const result = await runTodoistImport(options({ commit: true }), { ...deps, readText: noted(after) });
+      const logged = [...mock.storedEvents.values()].flat().filter((event) => String(event['sourceEventId']).startsWith('todoist:comment:condensed:part:'));
+      expect(posts(key), name).toHaveLength(1);
+      expect(logged.map((event) => event['sourceEventId']), name).toEqual(Array.from({ length: parts }, (_, i) => `todoist:comment:condensed:part:${i + 1}`));
+      if (settles) {
+        expect(result, name).toMatchObject({ ok: true });
+        expect(receipts.read().pending[key], name).toBeUndefined();
+        expect(receipts.read().markers[key], name).toMatch(/^wl_/u);
+        expect(posts(`${key}:part:2`), name).toHaveLength(parts - 1);
+      } else {
+        expect(result, name).toMatchObject({ ok: false, error: { code: 'conflict', message: expect.stringContaining(key) } });
+        expect(receipts.read().pending[key], name).toBeDefined();
+        expect(receipts.read().markers[key], name).toBeUndefined();
+        expect(posts(`${key}:part:2`), name).toHaveLength(0);
+      }
     }
   });
 });

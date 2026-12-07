@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { collectPages, type ApiClient } from '@taskoid/client';
 import {
   idempotencyKeySchema, importedAuditInputSchema, projectCreateInputSchema, projectUpdateInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema,
@@ -289,6 +290,13 @@ const cached = <T>(cache: Map<string, Promise<T>>, key: string, load: () => Prom
   return loaded;
 };
 
+const storedPartSchema = z.object({ sourceKey: z.string(), part: z.number().int().positive().optional(), parts: z.number().int().positive().optional() });
+const storedPartCount = (data: Record<string, unknown>) => {
+  const parsed = storedPartSchema.safeParse(data);
+  if (!parsed.success) return undefined;
+  return parsed.data.parts ?? (parsed.data.part === undefined ? 1 : undefined);
+};
+
 const items = <T>(result: Result<{ items: T[] }, AppError>): Result<T[], AppError> => result.ok ? ok(result.value.items) : result;
 
 export const reconcileTodoistOperation = async (
@@ -345,10 +353,21 @@ export const reconcileTodoistOperation = async (
     case 'workLogEvents': {
       if (!pending) return ok(found);
       const logId = resolve(operation.logKey);
-      for (const [index, { sourceEventId }] of eventInputs(operation).entries()) {
+      const planned = eventInputs(operation);
+      const stored = new Map<number, Record<string, unknown>>();
+      for (const [index, { sourceEventId }] of planned.entries()) {
         const log = await api.getWorkLog(logId, undefined, { sourceEventId });
         if (!log.ok) return log;
-        if (log.value.events.some((event) => event.sourceEventId === sourceEventId)) found.set(index, logId);
+        const event = log.value.events.find((candidate) => candidate.sourceEventId === sourceEventId);
+        if (event === undefined) continue;
+        found.set(index, logId);
+        stored.set(index, event.data);
+      }
+      const partsMatch = [...stored.values()].every((data) => storedPartCount(data) === planned.length);
+      const complete = found.size === planned.length;
+      const sameVersion = [...stored].every(([index, data]) => isDeepStrictEqual(pick(data, Object.keys(planned[index]?.data ?? {})), planned[index]?.data));
+      if (!partsMatch || (!complete && !sameVersion)) {
+        return err(appError('conflict', 'A note split into parts changed in Todoist after only some of its parts were written to the work log; nothing more was written'));
       }
       return ok(found);
     }
