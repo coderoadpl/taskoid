@@ -1975,11 +1975,24 @@ const releaseStdio = () => {
 };
 
 const writeStderr = (text: string, timeoutMs: number) => new Promise<void>((resolve) => {
-  const timer = setTimeout(resolve, timeoutMs);
-  process.stderr.write(text, () => {
+  const { stderr } = process;
+  let settled = false;
+  const done = () => {
+    if (settled) return;
+    settled = true;
     clearTimeout(timer);
+    stderr.off('error', done);
     resolve();
-  });
+  };
+  const timer = setTimeout(done, timeoutMs);
+  stderr.once('error', done);
+  try {
+    stderr.write(text, (error) => {
+      if (!error) done();
+    });
+  } catch {
+    done();
+  }
 });
 
 const exitAfterOverflow = async (): Promise<never> => {

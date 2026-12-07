@@ -43,9 +43,12 @@ const parseLine = (line: string): { ok: true; message: unknown } | { ok: false }
   }
 };
 
-const abortedBy = (signal: AbortSignal) => new Promise<'aborted'>((resolve) => {
-  signal.addEventListener('abort', () => resolve('aborted'), { once: true });
-});
+const abortedBy = (signal: AbortSignal): Promise<'aborted'> => {
+  if (signal.aborted) return Promise.resolve('aborted');
+  return new Promise<'aborted'>((resolve) => {
+    signal.addEventListener('abort', () => resolve('aborted'), { once: true });
+  });
+};
 
 const quietly = (action: () => unknown) => {
   try {
@@ -156,8 +159,9 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
     controllers.add(controller);
     inflight.set(id, controllers);
     const timer = setTimeout(() => controller.abort('timeout' satisfies AbortReason), requestTimeoutMs);
-    const handling = server.handle(message, { signal: controller.signal, notify: send });
+    let handling: ReturnType<McpServer['handle']> = Promise.resolve(null);
     try {
+      handling = server.handle(message, { signal: controller.signal, notify: send });
       const outcome = await Promise.race([handling, abortedBy(controller.signal)]);
       if (outcome === 'aborted' || controller.signal.aborted) {
         if (controller.signal.reason === 'timeout') {
@@ -170,9 +174,9 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
       await send(rpcError(id, JSON_RPC_ERRORS.internalError, 'Internal error'));
     } finally {
       clearTimeout(timer);
-      await handling.catch(() => null);
       controllers.delete(controller);
       if (controllers.size === 0) inflight.delete(id);
+      await handling.catch(() => null);
     }
   };
 

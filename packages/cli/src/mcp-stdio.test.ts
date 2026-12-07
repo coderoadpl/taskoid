@@ -74,18 +74,25 @@ const startMcp = (cwd: string, home: string, port: number) => {
 
 const OVERFLOW_NOTICE = 'taskoid mcp: replies backed up behind a stdout nobody reads; shutting down';
 
-const floodUntilExit = async (child: ReturnType<typeof spawnMcp>) => {
-  const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+const floodUntilExit = async (child: ReturnType<typeof spawnMcp>, { closeStderr = false } = {}) => {
+  const exited = new Promise<{ code: number | null }>((resolve) => child.on('exit', (code) => resolve({ code })));
   let stderr = '';
-  child.stderr.setEncoding('utf8');
-  child.stderr.on('data', (chunk: string) => { stderr += chunk; });
-  const stderrEnded = new Promise<void>((resolve) => child.stderr.on('end', () => resolve()));
+  const stderrClosed = new Promise<void>((resolve) => child.stderr.on('close', () => resolve()));
+  if (closeStderr) child.stderr.destroy();
+  else {
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => { stderr += chunk; });
+  }
   child.stdin.on('error', () => undefined);
   child.stdin.write('{\n'.repeat(65_000));
   expect(child.stdout.readableFlowing).toBeNull();
-  const outcome = await Promise.race([exited.then((code) => ({ code })), new Promise((resolve) => setTimeout(() => resolve('hung'), 10_000))]);
-  await stderrEnded;
-  return { outcome, stderr };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const hung = new Promise<'hung'>((resolve) => { timer = setTimeout(() => resolve('hung'), 10_000); });
+  const outcome = await Promise.race([exited, hung]);
+  clearTimeout(timer);
+  if (outcome === 'hung') child.kill('SIGKILL');
+  await stderrClosed;
+  return { outcome, stderr, signal: child.signalCode };
 };
 
 const uuidFor = (n: number) => `018f1234-5678-7000-8000-${String(n).padStart(12, '0')}`;
@@ -133,7 +140,7 @@ describe('taskoid mcp over stdio', () => {
     expect(child.stdin.writableEnded).toBe(false);
   }, 30_000);
 
-  it('exits 8 promptly on an overflow while a get_context call waits on an API that never answers', async () => {
+  it('exits 8 with the overflow notice on stderr while a get_context call is in flight and stdout is blocked', async () => {
     let reached: () => void = () => undefined;
     const requested = new Promise<void>((resolve) => { reached = resolve; });
     const api = createServer(() => reached());
@@ -143,11 +150,17 @@ describe('taskoid mcp over stdio', () => {
     const getContext = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_context', arguments: { include: [] } } };
     child.stdin.write(`${JSON.stringify(getContext)}\n`);
     await requested;
-    const started = Date.now();
-    const { outcome, stderr } = await floodUntilExit(child);
+    const { outcome, stderr, signal } = await floodUntilExit(child);
     expect(outcome).toEqual({ code: 8 });
+    expect(signal).toBeNull();
     expect(stderr).toContain(OVERFLOW_NOTICE);
-    expect(Date.now() - started).toBeLessThan(10_000);
+  }, 30_000);
+
+  it('still exits 8 on an overflow when the client has closed its end of stderr', async () => {
+    const child = spawnMcp(rootDir, tempHome(), 1);
+    const { outcome, signal } = await floodUntilExit(child, { closeStderr: true });
+    expect(outcome).toEqual({ code: 8 });
+    expect(signal).toBeNull();
   }, 30_000);
 
   it('releases a real stream parked on the next chunk when the outbound bound overflows', async () => {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { ok } from '@taskoid/domain';
 
@@ -373,6 +373,55 @@ describe('stdio transport', () => {
     expect(outcome).toBe('finished');
     expect(signal?.reason).toBe('closed');
     expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it('leaves no request timer behind after a synchronous overflow from a handler that never settles', async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      const stuck: McpServer = {
+        handle: (_message, options) => {
+          signal = options?.signal;
+          const note = { jsonrpc: '2.0' as const, method: 'notifications/message', params: { data: 'x'.repeat(200) } };
+          void options?.notify?.(note);
+          void options?.notify?.(note);
+          return new Promise(() => undefined);
+        },
+      };
+      async function* parked() {
+        yield lines(ping(1)).join('');
+        await new Promise<void>(() => undefined);
+      }
+      let finished = false;
+      const running = runStdio(stuck, { input: parked(), write: () => new Promise<void>(() => undefined) }, { maxOutboundBytes: 300, closeTimeoutMs: 50 })
+        .then(() => { finished = true; });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(finished).toBe(true);
+      expect(signal?.reason).toBe('closed');
+      expect(vi.getTimerCount()).toBe(0);
+      await running;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('answers a handler that throws synchronously with an internal error and clears its request timer', async () => {
+    vi.useFakeTimers();
+    try {
+      const sink = collector();
+      const throwing: McpServer = {
+        handle: () => {
+          throw new Error('boom');
+        },
+      };
+      const running = runStdio(throwing, { input: paced(lines(ping(1)), async () => undefined), write: sink.write });
+      await vi.advanceTimersByTimeAsync(0);
+      await running;
+      expect(sink.replies()).toMatchObject([{ id: 1, error: { message: 'Internal error' } }]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('still closes the transport when the input iterator throws on return, and swallows a rejected close', async () => {
