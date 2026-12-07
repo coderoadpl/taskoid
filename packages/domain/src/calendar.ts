@@ -33,14 +33,15 @@ const formatters = new Map<string, Intl.DateTimeFormat>();
 const formatterFor = (timezone: string) => {
   const cached = formatters.get(timezone);
   if (cached) return cached;
-  const created = new Intl.DateTimeFormat('en-US', { timeZone: timezone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' });
+  const created = new Intl.DateTimeFormat('en-US', { timeZone: timezone, hourCycle: 'h23', era: 'short', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' });
   formatters.set(timezone, created);
   return created;
 };
 
 export const zonedMoment = (epochMs: number, timezone: string): LocalMoment & { second: number } => {
-  const parts = Object.fromEntries(formatterFor(timezone).formatToParts(new Date(epochMs)).map((part) => [part.type, Number(part.value)]));
-  return { date: { year: parts['year'] ?? 1970, month: parts['month'] ?? 1, day: parts['day'] ?? 1 }, hour: (parts['hour'] ?? 0) % 24, minute: parts['minute'] ?? 0, second: parts['second'] ?? 0 };
+  const parts = Object.fromEntries(formatterFor(timezone).formatToParts(new Date(epochMs)).map((part) => [part.type, part.value]));
+  const year = Number(parts['year'] ?? 1970);
+  return { date: { year: parts['era'] === 'BC' ? 1 - year : year, month: Number(parts['month'] ?? 1), day: Number(parts['day'] ?? 1) }, hour: Number(parts['hour'] ?? 0) % 24, minute: Number(parts['minute'] ?? 0), second: Number(parts['second'] ?? 0) };
 };
 
 const offsetAt = (epochMs: number, timezone: string) => {

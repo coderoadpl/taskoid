@@ -183,7 +183,8 @@ export const usePaletteItems = ({ layer, active, canSeeMembers, commands, naviga
         return days.map((day) => item(day.key, day.label, (task) => ({ due: day.date === null ? null : withDate(task.due, day.date) }), { ...(day.date === null ? {} : { secondary: formatDayInput(day.date, locale) }), ...(day.search === undefined ? {} : { search: day.search }) }));
       }
       case 'labels': {
-        const chosen = new Set(firstTask?.labelIds ?? []);
+        if (firstTask === undefined) return [];
+        const chosen = new Set(firstTask.labelIds);
         return (labels.data?.items ?? []).map((label) => item(`label:${label.id}`, label.name, (task) => {
           const has = task.labelIds.includes(label.id);
           if (has === !chosen.has(label.id)) return null;

@@ -1,6 +1,9 @@
 import { InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
 import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
+import { API_PATHS } from '@taskoid/contract';
 import { Hono } from 'hono';
+import { databaseExceptionFixtures } from '#adapters/db/testing.js';
+import { inspect } from 'node:util';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { err, internal, type Identity } from '@taskoid/domain';
@@ -16,9 +19,12 @@ const h = vi.hoisted(() => ({
 
 vi.mock('@sentry/node', () => h.sentry);
 
+import { buildApp } from './app.js';
+import { reportUnhandledException } from './exception-reporting.js';
 import { captureServerException, startServerObservability } from './observability.js';
 import { requestContext, requestIdMiddleware, respond } from './respond.js';
-import { recordException, telemetryMiddleware } from './telemetry.js';
+import { telemetryMiddleware } from './telemetry.js';
+import { baseDeps } from './testing.js';
 
 const TRACE_ID = '0af7651916cd43dd8448eb211c80319c';
 
@@ -36,16 +42,13 @@ const identity: Identity = {
 
 type Vars = { Variables: { identity?: Identity } };
 
-// Mirror the real app.onError seam (apps/server/src/app.ts): one normalization
-// point where both the OTel span and the Sentry sink attach to the same error.
 const buildProbeApp = () => {
   const app = new Hono<Vars>();
   app.use('*', telemetryMiddleware);
   app.use('*', requestIdMiddleware);
   app.onError((error, c) => {
     const appError = internal();
-    recordException(error);
-    captureServerException(error, { appError, identity: c.get('identity'), requestId: requestContext(c.req).requestId });
+    reportUnhandledException(error, { appError, identity: c.get('identity'), requestId: requestContext(c.req).requestId });
     return respond(c.req, err(appError));
   });
   app.get('/api/boom', (c) => {
@@ -55,9 +58,8 @@ const buildProbeApp = () => {
   return app;
 };
 
-const provider = new NodeTracerProvider({
-  spanProcessors: [new SimpleSpanProcessor(new InMemorySpanExporter())],
-});
+const exporter = new InMemorySpanExporter();
+const provider = new NodeTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
 
 beforeAll(() => {
   provider.register();
@@ -65,6 +67,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  exporter.reset();
   h.sentry.flush.mockResolvedValue(true);
 });
 
@@ -101,6 +104,35 @@ describe('captureServerException at the app.onError seam', () => {
     expect(context.tags['app.tenant.id']).toBe('tenant-1');
     expect(context.tags['app.tenant.slug']).toBe('acme');
     expect(context.user).toEqual({ id: 'user-1', email: 'demo@taskoid.test' });
+  });
+
+  it.each(databaseExceptionFixtures())('passes only safe %s diagnostics to both observers from the real app', async (name, failure) => {
+    h.sentry.getClient.mockReturnValue({ name: 'client' });
+    const deps = baseDeps();
+    deps.health = { pingDatabase: async () => { throw failure; } };
+    const response = await buildApp(deps).request(API_PATHS.health, {
+      headers: { traceparent: `00-${TRACE_ID}-b7ad6b7169203331-01` },
+    });
+    const requestId = response.headers.get('x-request-id');
+    expect(response.status).toBe(500);
+    expect(requestId).toBeTruthy();
+
+    const span = exporter.getFinishedSpans().find((item) => item.name === `GET ${API_PATHS.health}`);
+    const event = span?.events.find((item) => item.name === 'exception');
+    const safeMessage = 'Database operation failed (SQLSTATE 23505, table tasks, constraint tasks_live_ref_uidx)';
+    const frames = failure.stack?.slice(`${failure.toString()}\n`.length);
+    expect(frames).toMatch(/ {4}at /u);
+    const stack = `${name}: ${safeMessage}\n${frames}`;
+    expect(event?.attributes).toEqual({ 'exception.type': '23505', 'exception.message': safeMessage, 'exception.stacktrace': stack });
+    expect(span?.attributes['app.request.id']).toBe(requestId);
+    expect(span?.spanContext().traceId).toBe(TRACE_ID);
+    expect(h.sentry.captureException).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      name, code: '23505', table: 'tasks', constraint: 'tasks_live_ref_uidx', message: safeMessage, stack,
+    }), expect.objectContaining({ tags: expect.objectContaining({ 'trace.id': TRACE_ID, 'request.id': requestId }) }));
+    const observed = inspect([event, h.sentry.captureException.mock.calls], { showHidden: true, depth: null });
+    for (const token of ['fixture-private-value', 'fakeFrame', 'fixture-private-sql', 'fixture-private-detail']) {
+      expect(observed).not.toContain(token);
+    }
   });
 
   it('does not duplicate a recorded OTel exception on stderr when no Sentry client is configured', async () => {
