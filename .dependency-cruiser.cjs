@@ -18,25 +18,25 @@ module.exports = {
       name: 'core-domain-depends-on-nothing',
       severity: 'error',
       from: { path: '^packages/domain/' },
-      to: { path: '^(packages/(contract|client|auth-client|cli)|server|web|api)/' },
+      to: { path: '^(packages/(contract|client|auth-client|cli|mcp)|server|web|api)/' },
     },
     {
       name: 'core-server-pure',
       severity: 'error',
       from: { path: '^server/core/' },
-      to: { path: '^(packages/(client|auth-client|cli)|server/(adapters|app)|web|api)/' },
+      to: { path: '^(packages/(client|auth-client|cli|mcp)|server/(adapters|app)|web|api)/' },
     },
     {
       name: 'core-contract-only-domain',
       severity: 'error',
       from: { path: '^packages/contract/' },
-      to: { path: '^(packages/(client|auth-client|cli)|server|web|api)/' },
+      to: { path: '^(packages/(client|auth-client|cli|mcp)|server|web|api)/' },
     },
     {
       name: 'core-client-never-server-side',
       severity: 'error',
       from: { path: '^packages/client/' },
-      to: { path: '^(packages/(auth-client|cli)|server|web|api)/' },
+      to: { path: '^(packages/(auth-client|cli|mcp)|server|web|api)/' },
     },
     {
       name: 'adapters-never-import-apps',
@@ -48,7 +48,7 @@ module.exports = {
       name: 'auth-client-never-imports-apps',
       severity: 'error',
       from: { path: '^packages/auth-client/' },
-      to: { path: '^(packages/cli|server|web|api)/' },
+      to: { path: '^(packages/(cli|mcp)|server|web|api)/' },
     },
     {
       name: 'apache-packages-never-import-agpl',
@@ -86,6 +86,12 @@ module.exports = {
       to: { path: '^(server|web|api)/' },
     },
     {
+      name: 'mcp-is-a-pure-api-client',
+      severity: 'error',
+      from: { path: '^packages/mcp/' },
+      to: { path: '^(packages/(auth-client|cli)|server|web|api)/' },
+    },
+    {
       name: 'vercel-and-neon-only-in-adapters',
       severity: 'error',
       comment:
@@ -96,7 +102,7 @@ module.exports = {
     {
       name: 'no-frameworks-in-core',
       severity: 'error',
-      from: { path: '^(packages/(domain|contract|client)|server/core)/' },
+      from: { path: '^(packages/(domain|contract|client|mcp)|server/core)/' },
       to: { path: external('hono|react|react-dom|drizzle-orm|better-auth|pg|commander') },
     },
     {

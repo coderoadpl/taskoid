@@ -14,8 +14,8 @@ adds a real resource end-to-end in 30 minutes.
 
 The repository is a pnpm workspace whose package boundary is the license
 boundary (PRD §11.1): the Apache-2.0 packages `packages/domain`,
-`packages/contract`, `packages/client`, `packages/auth-client` and
-`packages/cli` (the `taskoid` binary), and the AGPL-3.0-only `server/` (use-cases,
+`packages/contract`, `packages/client`, `packages/auth-client`,
+`packages/cli` (the `taskoid` binary) and `packages/mcp` (the MCP server), and the AGPL-3.0-only `server/` (use-cases,
 ports, adapters, the Hono app and `server/drizzle` migrations) and `web/` (the
 SPA). Every script runs from the repository root. The foundation docs still
 say `core/domain`, `apps/web` and so on;
@@ -220,7 +220,10 @@ compared exactly:
   `requestId`, `nextCursor` (when not null), `contentVersion` and `today` (the
   portfolio's server-side date) are masked,
   and a semver `version` becomes `<version>` so a release bump does not
-  rewrite the corpus (integer entity versions stay).
+  rewrite the corpus (integer entity versions stay);
+- a string value that is itself a JSON object or array (the `text` of an MCP
+  tool result) is parsed, normalized by these same rules and re-serialized, so
+  its ids, `nextCursor` and other volatile values are masked as well.
 
 The published package runs a bundle, not the sources
 ([ADR-0017](decisions/0017-cli-bundle-and-single-file-binary.md)):
@@ -256,7 +259,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links),
   vitest with coverage (`node`/`web`/`config`), and then the compiler/gate probes (`pnpm run test:probes`)
-  in a separate single-fork run without coverage across **<!--count:test-files-->258<!--/count--> test files**; coverage thresholds are
+  in a separate single-fork run without coverage across **<!--count:test-files-->267<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
@@ -269,7 +272,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   `check` green AND `smoke` green.**
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->330<!--/count--> integration tests against a real
+<!--count:integration-tests-->333<!--/count--> integration tests against a real
 Postgres and <!--count:e2e-tests-->47<!--/count--> Playwright tests across
 <!--count:e2e-specs-->17<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and

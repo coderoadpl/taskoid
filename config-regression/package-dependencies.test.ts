@@ -11,7 +11,7 @@ import { runProbe } from './probe-process.js';
 const demoRoot = join(import.meta.dirname, '..');
 const require = createRequire(import.meta.url);
 
-const APACHE_PACKAGES = ['domain', 'contract', 'client', 'auth-client', 'cli'];
+const APACHE_PACKAGES = ['domain', 'contract', 'client', 'auth-client', 'cli', 'mcp'];
 const RULE = 'apache-packages-declare-their-dependencies';
 const ROOT_ONLY_MODULE = 'pngjs';
 const PROBE_PREFIX = '__aparch_pkgdeps_probe_';

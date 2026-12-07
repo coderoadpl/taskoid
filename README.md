@@ -12,6 +12,6 @@ Taskoid is split by package (PRD §11.1, §13.1); each directory below carries i
 
 | Path | License |
 |---|---|
-| `packages/` (`domain`, `contract`, `client`, `auth-client`, `cli`) | Apache-2.0 |
+| `packages/` (`domain`, `contract`, `client`, `auth-client`, `cli`, `mcp`) | Apache-2.0 |
 | `server/`, `web/`, `ops/` and every other path without its own `LICENSE` | AGPL-3.0-only ([LICENSE](LICENSE)) |
 | `docs/` | CC-BY-4.0 ([docs/LICENSE](docs/LICENSE)); the upstream copies in `docs/foundation/` keep the foundation's MIT license ([docs/foundation/LICENSE](docs/foundation/LICENSE)) |
