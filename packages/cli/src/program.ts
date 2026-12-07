@@ -1938,6 +1938,12 @@ const listWorktrees = (directory: string) => new Promise<string | null>((resolve
   });
 });
 
+const gitTopLevel = (directory: string) => new Promise<string | null>((resolve) => {
+  execFile('git', ['rev-parse', '--path-format=absolute', '--show-toplevel'], { cwd: directory, env: gitEnv(), encoding: 'utf8', timeout: 2_000 }, (error, stdout) => {
+    resolve(error === null && stdout.trim() !== '' ? stdout.trim() : null);
+  });
+});
+
 const repoFs: RepoFs = {
   realpath: (path) => unlessMissing(() => realpath(path)),
   lstat: (path) => unlessMissing(async () => {
@@ -1946,6 +1952,7 @@ const repoFs: RepoFs = {
   }),
   readText: (path) => readFile(path, 'utf8'),
   listWorktrees,
+  gitTopLevel,
 };
 
 const writeStdout = async (line: string) => {

@@ -8,6 +8,7 @@ interface Tree {
   links?: Record<string, string>;
   other?: string[];
   worktrees?: Record<string, string>;
+  gitTops?: Record<string, string | null>;
 }
 
 const parentsOf = (path: string) => {
@@ -46,6 +47,11 @@ const fakeFs = (tree: Tree): RepoFs & { reads: string[] } => {
       return text;
     },
     listWorktrees: async (directory) => tree.worktrees?.[directory] ?? null,
+    gitTopLevel: async (directory) => {
+      const listed = tree.gitTops?.[directory];
+      if (listed !== undefined) return listed;
+      return kindOf(`${directory}/.git`) === 'directory' ? directory : null;
+    },
   };
 };
 
@@ -160,10 +166,28 @@ describe('findRepoConfig', () => {
     expect(await findRepoConfig('/wt', fs)).toMatchObject(validationError);
   });
 
+  it('accepts the .taskoid.json that migrate todoist-json writes, with a workspace slug', async () => {
+    const migrated = { version: 1, workspaceId: 'acme', mode: 'project', projectId: 'prj_01hw938nkre008000000000002', displayName: 'App' };
+    const shared = { version: 1, workspaceId: 'acme', mode: 'shared', routes: [{ projectId: 'prj_01hw938nkre008000000000002', label: 'Notes' }] };
+    for (const value of [migrated, shared]) {
+      const fs = fakeFs({ directories: ['/r/.git'], files: { '/r/.taskoid.json': config(value) } });
+      expect(await findRepoConfig('/r', fs)).toEqual({ ok: true, value: { path: '/r/.taskoid.json', config: value } });
+    }
+  });
+
+  it('fails closed on a .git directory that git does not recognise as this repository', async () => {
+    for (const gitTops of [{ '/r': null }, { '/r': '/' }]) {
+      const fs = fakeFs({ directories: ['/r/.git'], files: { '/r/.taskoid.json': config(project), '/.taskoid.json': config(declined) }, gitTops });
+      expect(await findRepoConfig('/r', fs)).toMatchObject(validationError);
+      expect(fs.reads).toEqual([]);
+    }
+  });
+
   it('rejects malformed JSON, schema mismatches and oversized files', async () => {
     const at = (text: string) => findRepoConfig('/r', fakeFs({ directories: ['/r/.git'], files: { '/r/.taskoid.json': text } }));
     expect(await at('{')).toMatchObject(validationError);
-    expect(await at(config({ ...project, projectId: 'INB' }))).toMatchObject(validationError);
+    expect(await at(config({ ...project, mode: 'team' }))).toMatchObject(validationError);
+    expect(await at(config({ ...project, sessionLogTaskId: '123' }))).toMatchObject(validationError);
     expect(await at(' '.repeat(70_000))).toMatchObject(validationError);
   });
 });

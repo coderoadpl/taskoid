@@ -92,6 +92,7 @@ export const registerMcpRoute = (app: Hono<Vars>, deps: AppDeps) => {
   const inProcessFetch = (outer: Request): typeof fetch => async (input, init) => {
     const request = new Request(input, init);
     inheritNativeIngress(outer, request);
+    request.signal.throwIfAborted();
     return app.fetch(request);
   };
 

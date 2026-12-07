@@ -60,6 +60,31 @@ const stalledServer = (onSignal: (signal: AbortSignal | undefined) => void = () 
   return state;
 };
 
+const gatedServer = () => {
+  const signals = new Map<unknown, AbortSignal | undefined>();
+  const waiting: (() => void)[] = [];
+  let open = false;
+  const server: McpServer = {
+    handle: async (message, options) => {
+      const id = z.object({ id: z.union([z.string(), z.number()]) }).parse(message).id;
+      signals.set(id, options?.signal);
+      await new Promise<void>((resolve) => {
+        if (open) resolve();
+        waiting.push(resolve);
+        options?.signal?.addEventListener('abort', () => resolve(), { once: true });
+      });
+      return { jsonrpc: '2.0', id, result: {} };
+    },
+  };
+  const release = () => {
+    open = true;
+    for (const resolve of waiting.splice(0)) resolve();
+  };
+  return { server, signals, release };
+};
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+
 describe('stdio transport', () => {
   it('survives ECONNREFUSED as an unavailable result and recovers once the API is up', async () => {
     const api = flakyApi();
@@ -140,6 +165,93 @@ describe('stdio transport', () => {
     await runStdio(server, { input: paced(lines(ping(1), withoutVersion, withId, badParams), async () => undefined), write: sink.write });
     expect(signals[0]?.aborted).toBe(false);
     expect(sink.replies().map((reply) => reply.id)).toContain(1);
+  });
+
+  it('ignores a cancellation whose reason is not a string', async () => {
+    const sink = collector();
+    const signals: (AbortSignal | undefined)[] = [];
+    const server = stalledServer((signal) => signals.push(signal));
+    const numericReason = { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1, reason: 42 } };
+    await runStdio(server, { input: paced(lines(ping(1), numericReason), async () => undefined), write: sink.write });
+    expect(signals[0]?.aborted).toBe(false);
+    expect(sink.replies().map((reply) => reply.id)).toEqual([1]);
+  });
+
+  it('keeps a surrogate pair intact when a string chunk ends on its high half', async () => {
+    const sink = collector();
+    const text = `${JSON.stringify({ ...ping('turtle'), params: { note: 'a🐢b' } })}\n`;
+    const split = text.indexOf('🐢') + 1;
+    const replies: string[] = [];
+    const echo: McpServer = { handle: async (message) => { replies.push(JSON.stringify(message)); return null; } };
+    await runStdio(echo, { input: paced([text.slice(0, split), text.slice(split)], async () => undefined), write: sink.write });
+    expect(replies).toEqual([JSON.stringify({ ...ping('turtle'), params: { note: 'a🐢b' } })]);
+  });
+
+  it('keeps reading while every slot is busy, so a cancellation reaches an in-flight request at once', async () => {
+    const sink = collector();
+    const gated = gatedServer();
+    const fallback = setTimeout(gated.release, 500);
+    const busy = Array.from({ length: 16 }, (_, index) => ping(index + 1));
+    const cancel = { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 3, reason: 'user' } };
+    const input = lines(...busy, ping(17), cancel);
+    let observed: boolean | undefined;
+    let pulled = 0;
+    await runStdio(gated.server, {
+      input: paced(input, async () => {
+        pulled += 1;
+        if (pulled !== input.length) return;
+        await tick();
+        observed = gated.signals.get(3)?.aborted;
+        gated.release();
+      }),
+      write: sink.write,
+    });
+    clearTimeout(fallback);
+    expect(observed).toBe(true);
+    expect(sink.replies().map((reply) => reply.id).sort((a, b) => Number(a) - Number(b))).toEqual([1, 2, ...busy.slice(3).map((message) => message.id), 17]);
+  });
+
+  it('rejects a request beyond the queue bound with a busy error instead of blocking', async () => {
+    const sink = collector();
+    const gated = gatedServer();
+    const fallback = setTimeout(gated.release, 500);
+    const input = lines(ping(1), ping(2), ping(3));
+    let busyBeforeRelease: unknown[] = [];
+    let pulled = 0;
+    await runStdio(gated.server, {
+      input: paced(input, async () => {
+        pulled += 1;
+        if (pulled !== input.length) return;
+        await tick();
+        busyBeforeRelease = sink.replies();
+        gated.release();
+      }),
+      write: sink.write,
+    }, { maxConcurrency: 1, maxQueued: 1 });
+    clearTimeout(fallback);
+    expect(busyBeforeRelease).toEqual([{ id: 3, error: { code: -32603, message: 'Server is busy: too many queued requests', data: { maxQueued: 1 } } }]);
+    expect(sink.replies().map((reply) => reply.id)).toEqual([3, 1, 2]);
+  });
+
+  it('drops a queued request that is cancelled before it starts', async () => {
+    const sink = collector();
+    const gated = gatedServer();
+    const fallback = setTimeout(gated.release, 500);
+    const cancel = { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 2 } };
+    const input = lines(ping(1), ping(2), cancel);
+    let pulled = 0;
+    await runStdio(gated.server, {
+      input: paced(input, async () => {
+        pulled += 1;
+        if (pulled !== input.length) return;
+        await tick();
+        gated.release();
+      }),
+      write: sink.write,
+    }, { maxConcurrency: 1 });
+    clearTimeout(fallback);
+    expect(gated.signals.has(2)).toBe(false);
+    expect(sink.replies().map((reply) => reply.id)).toEqual([1]);
   });
 
   it('holds the concurrency slot until a timed-out handler settles', async () => {

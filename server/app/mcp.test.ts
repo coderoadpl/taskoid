@@ -36,6 +36,18 @@ const toolsCall = { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name:
 const rpcErrorSchema = z.object({ jsonrpc: z.literal('2.0'), id: z.union([z.string(), z.number(), z.null()]), error: z.object({ code: z.number(), message: z.string() }) });
 
 describe('POST /mcp', () => {
+  it('never dispatches a REST write for a mutation whose HTTP request was aborted', async () => {
+    const createCall = { jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'create_tasks', arguments: { commandId: 'abort-1', items: [{ clientItemId: 'a', title: 'T' }] } } };
+    const aborted: Headers[] = [];
+    const controller = new AbortController();
+    controller.abort();
+    await buildApp(signedIn(aborted)).request(MCP_PATH, { ...rpc(createCall), signal: controller.signal });
+    expect(aborted).toHaveLength(1);
+    const live: Headers[] = [];
+    await buildApp(signedIn(live)).request(MCP_PATH, rpc(createCall));
+    expect(live.length).toBeGreaterThan(1);
+  });
+
   it('rejects Mcp-Method and Mcp-Name headers that disagree with the body', async () => {
     const app = buildApp(signedIn());
     const method = await app.request(MCP_PATH, rpc(toolsCall, { 'Mcp-Method': 'tools/list' }));

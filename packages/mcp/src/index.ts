@@ -4,7 +4,7 @@ export {
   classifyMessage, decodeHeaderValue, expectedMcpName, isSupportedProtocolVersion, requestedProtocolVersion, rpcError,
   type JsonRpcId, type JsonRpcOutbound, type JsonRpcResponse, type ProtocolVersion,
 } from './protocol.js';
-export { REPO_CONFIG_FILE, findRepoConfig, repoConfigSchema, type EntryKind, type RepoConfig, type RepoConfigResolver, type RepoFs } from './repo-config.js';
+export { REPO_CONFIG_FILE, findRepoConfig, type EntryKind, type RepoConfigResolver, type RepoFs } from './repo-config.js';
 export { MCP_METHODS, createMcpServer, type HandleOptions, type McpServer, type McpServerOptions } from './server.js';
 export { runStdio, type StdioLimits, type StdioTransport } from './stdio.js';
 export { TOOLS, type McpApi } from './tools.js';

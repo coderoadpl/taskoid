@@ -81,6 +81,9 @@ export const createMcpServer = (options: McpServerOptions): McpServer => {
     } catch {
       result = errorResult(internal(`Tool ${tool.name} failed`), instance, requestId);
     }
+    if (!tool.output.safeParse(result.structuredContent).success) {
+      result = errorResult(internal(`Tool ${tool.name} returned a result that does not match its outputSchema`), instance, requestId);
+    }
     return rpcResult(request.id, result);
   };
 

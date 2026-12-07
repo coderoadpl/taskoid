@@ -1,16 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
   currentMeSchema, decodeCursor, encodeRankCursor, epicToWire, taskListItem, taskToWire, toProblem, workLogDetailSchema,
 } from '@taskoid/contract';
-import { appError, encodePublicId, notFound, ok, unauthorized } from '@taskoid/domain';
+import { appError, encodePublicId, notFound, ok, taskoidJsonSchema, unauthorized } from '@taskoid/domain';
 import { epicFixture } from '@taskoid/domain/epic-fixture.js';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 
 import { createMcpApi } from './api.js';
 import { resilientFetch } from './fetch.js';
 import { META_PROTOCOL_VERSION, META_SUBSCRIPTION_ID } from './protocol.js';
-import { repoConfigSchema, type RepoConfigResolver } from './repo-config.js';
+import { findRepoConfig, type RepoConfigResolver, type RepoFs } from './repo-config.js';
 import { MAX_RESULT_CHARS, markUntrusted } from './shape.js';
 import { createMcpServer, type McpServerOptions } from './server.js';
 import { TOOLS, toolByName, type ToolContext } from './tools.js';
@@ -168,7 +168,7 @@ const toolContext = (api: ReturnType<typeof fakeApi>, signal?: AbortSignal): Too
 const metaOk = { requestId: 'r', schemaVersion: '1', nextCursor: null, truncated: false };
 const epicId = (n: number) => publicId('epc', epicFixture(n).id);
 const projectConfig = (config: Record<string, unknown>): RepoConfigResolver => async () => ok({
-  path: '/repo/.taskoid.json', config: repoConfigSchema.parse({ version: 1, workspaceId: me.workspace.id, ...config }),
+  path: '/repo/.taskoid.json', config: taskoidJsonSchema.parse({ version: 1, workspaceId: me.workspace.id, ...config }),
 });
 
 describe('protocol', () => {
@@ -319,7 +319,46 @@ describe('tools/call', () => {
       const result = await callTool(server, name, { ...args, mode: 'propose' });
       expect(result.structuredContent).toMatchObject({ ok: true, data: { proposed: true, plan: { tool: name, arguments: args } } });
       expect(result.structuredContent.data).not.toHaveProperty('plan.arguments.mode');
+      expect(result.structuredContent.data).toHaveProperty('plan.untrustedArguments', true);
     }
+    expect(api.writes()).toEqual([]);
+  });
+
+  it('declares plan arguments untrusted in every write tool outputSchema', () => {
+    for (const tool of TOOLS.filter((candidate) => !candidate.annotations.readOnlyHint)) {
+      expect(JSON.stringify(tool.outputSchema), tool.name).toContain('"untrustedArguments"');
+    }
+  });
+
+  it('dispatches no write when the request is cancelled while its idempotency key is derived', async () => {
+    const api = fakeApi();
+    api.epics.push(epicFixture(1));
+    const calls: Record<string, Record<string, unknown>> = {
+      update_epic: { commandId: 'k1', id: epicId(1), action: 'start' },
+      add_comments: { commandId: 'k2', items: [{ taskId: taskId(1), clientCommentId: 'c', body: 'B' }] },
+      link_session: { commandId: 'k3', taskIds: [taskId(1)] },
+    };
+    for (const [name, args] of Object.entries(calls)) {
+      const controller = new AbortController();
+      const pending = toolByName(name)?.call(args, toolContext(api, controller.signal));
+      controller.abort();
+      expect(await pending, name).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    }
+    expect(api.writes()).toEqual([]);
+  });
+
+  it('rejects a malformed TASKOID_WORKLOG_ID before planning or writing', async () => {
+    const api = fakeApi();
+    const server = serverWith(api, { workLogId: () => 'not-a-worklog' });
+    for (const mode of ['propose', 'apply'] as const) {
+      const link = await callTool(server, 'link_session', { commandId: `w-${mode}`, taskIds: [taskId(1)], mode });
+      const event = await callTool(server, 'append_session_event', { sourceEventId: `w-${mode}`, event: 'tool.call', mode });
+      for (const result of [link, event]) {
+        expect(result).toMatchObject({ isError: true, structuredContent: { error: { code: 'validation', detail: expect.stringContaining('TASKOID_WORKLOG_ID') } } });
+      }
+    }
+    const explicit = await callTool(server, 'link_session', { commandId: 'w-explicit', workLogId: WORK_LOG, taskIds: [taskId(1)], mode: 'propose' });
+    expect(explicit.structuredContent).toMatchObject({ ok: true, data: { plan: { arguments: { workLogId: WORK_LOG } } } });
     expect(api.writes()).toEqual([]);
   });
 
@@ -466,6 +505,23 @@ describe('get_context', () => {
     });
   });
 
+  it('routes by the .taskoid.json that migrate todoist-json writes, whose workspaceId is a slug', async () => {
+    const migrated = { version: 1, workspaceId: 'acme', mode: 'project', projectId: OTHER_PROJECT, displayName: 'App' };
+    const entries: Record<string, 'file' | 'directory'> = { '/repo': 'directory', '/repo/.git': 'directory', '/repo/.taskoid.json': 'file' };
+    const fs: RepoFs = {
+      realpath: async (path) => (entries[path] === undefined ? null : path),
+      lstat: async (path) => entries[path] ?? null,
+      readText: async () => JSON.stringify(migrated),
+      listWorktrees: async () => null,
+      gitTopLevel: async (directory) => (directory === '/repo' ? '/repo' : null),
+    };
+    const server = serverWith(fakeApi(), { resolveRepoConfig: (cwd) => findRepoConfig(cwd ?? '/repo', fs) });
+    const result = await callTool(server, 'get_context', { cwd: '/repo' });
+    expect(result.structuredContent).toMatchObject({
+      ok: true, data: { routing: 'project', targetProjectId: OTHER_PROJECT, repository: { path: '/repo/.taskoid.json', config: markUntrusted(migrated) } },
+    });
+  });
+
   it('targets the bound project in project mode', async () => {
     const result = await callTool(serverWith(fakeApi(), { resolveRepoConfig: projectConfig({ mode: 'project', projectId: OTHER_PROJECT }) }), 'get_context', {});
     expect(result.structuredContent.data).toMatchObject({ routing: 'project', targetProjectId: OTHER_PROJECT, repository: { path: '/repo/.taskoid.json' } });
@@ -584,6 +640,20 @@ describe('output schemas', () => {
     expect(output('create_tasks')?.safeParse(success({ mode: 'atomic' })).success).toBe(false);
     expect(output('append_session_event')?.safeParse(success({ workLog: { id: WORK_LOG, version: 1 }, duplicate: false })).success).toBe(false);
     expect(output('create_epic')?.safeParse(success({ proposed: true, plan: { tool: 'create_epic' }, hint: 'h' })).success).toBe(false);
+    expect(output('create_epic')?.safeParse(success({ proposed: true, plan: { tool: 'create_epic', arguments: {} }, hint: 'h' })).success).toBe(false);
+  });
+
+  it('answers a tool result that breaks its outputSchema with a clean internal error', async () => {
+    const tool = toolByName('find_tasks');
+    if (tool === undefined) throw new Error('find_tasks is missing');
+    const spy = vi.spyOn(tool, 'call').mockResolvedValue(ok({ data: { unexpected: true } }));
+    try {
+      const result = await callTool(serverWith(fakeApi()), 'find_tasks', {});
+      expect(result).toMatchObject({ isError: true, structuredContent: { ok: false, error: { code: 'internal', detail: expect.stringContaining('outputSchema') } } });
+      expect(tool.output.safeParse(result.structuredContent).success).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 
