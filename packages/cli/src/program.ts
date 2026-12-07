@@ -1737,7 +1737,8 @@ repo.command('resolve').description('Resolve the .taskoid.json mapping for a dir
     }
     const resolution = resolveRepoConfig(directory);
     if (resolution.status === 'invalid') {
-      emit(err(validation(`Invalid ${TASKOID_JSON}: ${resolution.configPath}`, { issues: resolution.issues })), output, () => '');
+      const subject = resolution.reason === 'git' ? 'Unreadable git repository' : `Invalid ${TASKOID_JSON}`;
+      emit(err(validation(`${subject}: ${resolution.configPath}`, { issues: resolution.issues })), output, () => '');
       return;
     }
     emit(ok(resolution), output, resolutionLine);
@@ -1746,9 +1747,11 @@ repo.command('resolve').description('Resolve the .taskoid.json mapping for a dir
 const migrationLines = (report: MigrationReport): string => [
   ...report.items.flatMap((item) => [
     `${item.status}\t${item.write}\t${item.source} -> ${item.target}`,
-    ...(item.status === 'convert' ? item.warnings.map((warning) => `  warning(${warning.code}) ${warning.path}: ${warning.message}`) : []),
-    ...(item.status === 'duplicate' ? [`  same mapping as ${item.duplicateOf}`] : []),
-    ...(item.status === 'conflict' ? [`  differs from ${item.keptFrom}, which wins`] : []),
+    ...(item.status === 'invalid' ? [] : item.warnings.map((warning) => `  warning(${warning.code}) ${warning.path}: ${warning.message}`)),
+    ...(item.status === 'duplicate' ? [`  same mapping as ${item.duplicateOf}${item.scope === 'repository' ? ' (another clone of the same repository)' : ''}`] : []),
+    ...(item.status === 'conflict' ? [item.scope === 'target'
+      ? `  differs from ${item.conflictsWith.join(', ')}, which wins`
+      : `  disagrees with ${item.conflictsWith.join(', ')} for the same repository; nothing written`] : []),
     ...(item.status === 'invalid' ? [`  ${item.error.message}`] : []),
   ]),
   `${report.write ? 'written' : 'dry run'}: ${Object.entries(report.counts).map(([key, value]) => `${key} ${String(value)}`).join(', ')}`,

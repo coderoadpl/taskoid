@@ -1,7 +1,7 @@
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, parse } from 'node:path';
+import { existsSync, linkSync, lstatSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, parse, resolve } from 'node:path';
 
 import { z } from 'zod';
 
@@ -12,11 +12,10 @@ export const TASKOID_JSON = '.taskoid.json';
 const GIT_TIMEOUT_MS = 2_000;
 const GIT_ENV_OVERRIDES = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_CEILING_DIRECTORIES'];
 
-export interface GitLocation {
-  topLevel: string;
-  mainRoot: string;
-  linkedWorktree: boolean;
-}
+export type GitDiscovery =
+  | { kind: 'repo'; topLevel: string; mainRoot: string; linkedWorktree: boolean }
+  | { kind: 'not-git' }
+  | { kind: 'git-error'; rootHint: string; gitPath: string; message: string };
 
 const gitEnv = (): NodeJS.ProcessEnv =>
   Object.fromEntries(Object.entries(process.env).filter(([key]) => !GIT_ENV_OVERRIDES.includes(key)));
@@ -29,25 +28,85 @@ const realpathOrSelf = (path: string): string => {
   }
 };
 
-export const gitLocation = (directory: string): GitLocation | null => {
-  let output: string;
+const exists = (path: string): boolean => {
   try {
-    output = execFileSync('git', ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir'], {
-      cwd: directory,
-      encoding: 'utf8',
-      env: gitEnv(),
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: GIT_TIMEOUT_MS,
-    });
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const nearestGitEntry = (directory: string): string | null => {
+  let current = directory;
+  const root = parse(current).root;
+  while (true) {
+    const candidate = join(current, '.git');
+    if (exists(candidate)) return candidate;
+    if (current === root) return null;
+    current = dirname(current);
+  }
+};
+
+type GitRun = { ok: true; stdout: string } | { ok: false; message: string; notARepository: boolean };
+
+const runGit = (cwd: string, args: readonly string[]): GitRun => {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', env: gitEnv(), stdio: ['ignore', 'pipe', 'pipe'], timeout: GIT_TIMEOUT_MS });
+  if (result.error !== undefined) return { ok: false, message: `git ${args[0] ?? ''} failed: ${result.error.message}`, notARepository: false };
+  const stderr = result.stderr.trim();
+  if (result.status !== 0) {
+    const message = stderr === '' ? `git ${args[0] ?? ''} exited with ${String(result.status ?? result.signal)}` : stderr;
+    return { ok: false, message, notARepository: /not a git repository/i.test(stderr) };
+  }
+  return { ok: true, stdout: result.stdout };
+};
+
+const gitError = (directory: string, gitPath: string | null, message: string): GitDiscovery => {
+  const path = gitPath ?? join(directory, '.git');
+  return { kind: 'git-error', rootHint: dirname(path), gitPath: path, message };
+};
+
+const gitdirOf = (worktree: string): string | null => {
+  const entry = join(worktree, '.git');
+  try {
+    if (lstatSync(entry).isDirectory()) return realpathOrSelf(entry);
+    const match = /^gitdir: (.+)$/mu.exec(readFileSync(entry, 'utf8'));
+    return match?.[1] === undefined ? null : realpathOrSelf(resolve(worktree, match[1].trim()));
   } catch {
     return null;
   }
-  const [topLevelLine, commonDirLine] = output.split('\n');
-  if (topLevelLine === undefined || topLevelLine === '' || commonDirLine === undefined || commonDirLine === '') return null;
+};
+
+const listedMainWorktree = (topLevel: string, commonDir: string): string | null => {
+  const listed = runGit(topLevel, ['worktree', 'list', '--porcelain']);
+  if (!listed.ok) return null;
+  const [firstLine, ...rest] = listed.stdout.split('\n\n')[0]?.split('\n') ?? [];
+  if (firstLine?.startsWith('worktree ') !== true || rest.includes('bare')) return null;
+  const path = realpathOrSelf(firstLine.slice('worktree '.length));
+  return gitdirOf(path) === commonDir ? path : null;
+};
+
+export const discoverGit = (directory: string): GitDiscovery => {
+  const gitEntry = nearestGitEntry(directory);
+  const located = runGit(directory, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', '--git-dir']);
+  if (!located.ok) {
+    return gitEntry === null && located.notARepository ? { kind: 'not-git' } : gitError(directory, gitEntry, located.message);
+  }
+  const [topLevelLine = '', commonDirLine = '', gitDirLine = ''] = located.stdout.split('\n');
+  if (topLevelLine === '' || commonDirLine === '' || gitDirLine === '') {
+    return gitError(directory, gitEntry, 'git rev-parse returned no repository root');
+  }
   const topLevel = realpathOrSelf(topLevelLine);
+  if (gitEntry !== null && realpathOrSelf(dirname(gitEntry)) !== topLevel) {
+    return gitError(directory, gitEntry, `git ignored ${gitEntry} and resolved ${topLevel} instead; ${gitEntry} is not a usable repository`);
+  }
   const commonDir = realpathOrSelf(commonDirLine);
-  const mainRoot = basename(commonDir) === '.git' ? dirname(commonDir) : topLevel;
-  return { topLevel, mainRoot, linkedWorktree: mainRoot !== topLevel };
+  if (realpathOrSelf(gitDirLine) === commonDir) return { kind: 'repo', topLevel, mainRoot: topLevel, linkedWorktree: false };
+  const mainRoot = listedMainWorktree(topLevel, commonDir) ?? (parse(commonDir).base === '.git' ? dirname(commonDir) : null);
+  if (mainRoot === null) {
+    return gitError(directory, gitEntry, `the main checkout of linked worktree ${topLevel} cannot be located from its git directory ${commonDir}`);
+  }
+  return { kind: 'repo', topLevel, mainRoot, linkedWorktree: mainRoot !== topLevel };
 };
 
 interface ResolutionBase {
@@ -59,7 +118,7 @@ interface ResolutionBase {
 
 export type RepoResolution =
   | ResolutionBase & { status: 'unmapped'; configPath: null }
-  | ResolutionBase & { status: 'invalid'; configPath: string; issues: string[] }
+  | ResolutionBase & { status: 'invalid'; reason: 'config' | 'git'; configPath: string; issues: string[] }
   | ResolutionBase & { status: 'declined'; configPath: string; askedAt: string }
   | ResolutionBase & {
     status: 'project';
@@ -94,7 +153,7 @@ const parseTaskoidJson = (path: string): { ok: true; value: TaskoidJson } | { ok
 
 const fromConfig = (base: ResolutionBase, configPath: string): RepoResolution => {
   const parsed = parseTaskoidJson(configPath);
-  if (!parsed.ok) return { ...base, status: 'invalid', configPath, issues: parsed.issues };
+  if (!parsed.ok) return { ...base, status: 'invalid', reason: 'config', configPath, issues: parsed.issues };
   const config = parsed.value;
   if ('declined' in config) return { ...base, status: 'declined', configPath, askedAt: config.askedAt };
   const target = { configPath, origin: config.origin ?? null, workspaceId: config.workspaceId };
@@ -119,8 +178,11 @@ const nearestAncestorConfig = (directory: string): string | null => {
 
 export const resolveRepoConfig = (directory: string): RepoResolution => {
   const cwd = realpathSync(directory);
-  const git = gitLocation(cwd);
-  if (git === null) {
+  const git = discoverGit(cwd);
+  if (git.kind === 'git-error') {
+    return { cwd, repoRoot: null, mainRepoRoot: null, linkedWorktree: false, status: 'invalid', reason: 'git', configPath: git.gitPath, issues: [git.message] };
+  }
+  if (git.kind === 'not-git') {
     const base = { cwd, repoRoot: null, mainRepoRoot: null, linkedWorktree: false };
     const configPath = nearestAncestorConfig(cwd);
     return configPath === null ? { ...base, status: 'unmapped', configPath } : fromConfig(base, configPath);
@@ -136,10 +198,9 @@ export const writeTaskoidJsonAtomically = (path: string, config: TaskoidJson): v
   const tempFile = join(dirname(path), `.taskoid.json.${String(process.pid)}.${randomUUID()}.tmp`);
   try {
     writeFileSync(tempFile, taskoidJsonText(config), { encoding: 'utf8', flag: 'wx' });
-    renameSync(tempFile, path);
-  } catch (error) {
+    linkSync(tempFile, path);
+  } finally {
     rmSync(tempFile, { force: true });
-    throw error;
   }
 };
 

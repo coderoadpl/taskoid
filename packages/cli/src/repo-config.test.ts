@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { gitLocation, resolveRepoConfig, writeTaskoidJsonAtomically } from './repo-config.js';
+import { discoverGit, resolveRepoConfig, writeTaskoidJsonAtomically } from './repo-config.js';
 
 const git = (cwd: string, ...args: string[]): void => {
   execFileSync('git', ['-c', 'user.name=taskoid', '-c', 'user.email=taskoid@example.test', '-c', 'init.defaultBranch=main', ...args], {
@@ -57,21 +57,54 @@ beforeAll(() => {
   writeJson(join(root, 'invalid', '.taskoid.json'), { ...projectConfig, sensitivity: 'private' });
   initRepo(join(root, 'broken'));
   writeFileSync(join(root, 'broken', '.taskoid.json'), '{ not json');
+
+  for (const [ancestor, config] of [['project-ancestor', projectConfig], ['shared-ancestor', sharedConfig]] as const) {
+    mkdirSync(join(root, ancestor, 'empty-git', '.git'), { recursive: true });
+    mkdirSync(join(root, ancestor, 'bad-gitfile'), { recursive: true });
+    writeFileSync(join(root, ancestor, 'bad-gitfile', '.git'), 'not a gitfile\n');
+    writeJson(join(root, ancestor, '.taskoid.json'), config);
+  }
+  mkdirSync(join(root, 'mapped', 'vendored', '.git'), { recursive: true });
+  mkdirSync(join(root, 'mapped', 'linked-junk'), { recursive: true });
+  writeFileSync(join(root, 'mapped', 'linked-junk', '.git'), 'gitdir: /nowhere/at/all\n');
+
+  mkdirSync(join(root, 'separate'));
+  git(root, 'init', '-q', '--separate-git-dir', join(root, 'separate-git'), join(root, 'separate'));
+  git(join(root, 'separate'), 'commit', '-q', '--allow-empty', '-m', 'init');
+  git(join(root, 'separate'), 'worktree', 'add', '-q', join(root, 'separate-wt'));
+  writeJson(join(root, 'separate', '.taskoid.json'), projectConfig);
 });
 
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-describe('gitLocation', () => {
+describe('discoverGit', () => {
   it('finds the main root of a linked worktree', () => {
-    expect(gitLocation(join(root, 'mapped-wt'))).toEqual({ topLevel: join(root, 'mapped-wt'), mainRoot: join(root, 'mapped'), linkedWorktree: true });
-    expect(gitLocation(join(root, 'mapped', 'src'))).toEqual({ topLevel: join(root, 'mapped'), mainRoot: join(root, 'mapped'), linkedWorktree: false });
+    expect(discoverGit(join(root, 'mapped-wt'))).toEqual({ kind: 'repo', topLevel: join(root, 'mapped-wt'), mainRoot: join(root, 'mapped'), linkedWorktree: true });
+    expect(discoverGit(join(root, 'mapped', 'src'))).toEqual({ kind: 'repo', topLevel: join(root, 'mapped'), mainRoot: join(root, 'mapped'), linkedWorktree: false });
   });
 
-  it('returns null outside a repository', () => {
-    expect(gitLocation(join(root, 'shared'))).toBeNull();
-    expect(gitLocation(join(root, 'missing'))).toBeNull();
+  it('keeps a separate-git-dir checkout as its own root and fails closed for its linked worktree', () => {
+    expect(discoverGit(join(root, 'separate'))).toEqual({ kind: 'repo', topLevel: join(root, 'separate'), mainRoot: join(root, 'separate'), linkedWorktree: false });
+    expect(discoverGit(join(root, 'separate-wt'))).toMatchObject({ kind: 'git-error', rootHint: join(root, 'separate-wt') });
+  });
+
+  it('reports a directory outside any repository as not-git', () => {
+    expect(discoverGit(join(root, 'shared'))).toEqual({ kind: 'not-git' });
+  });
+
+  it('reports a broken .git entry as a git error instead of not-git', () => {
+    expect(discoverGit(join(root, 'project-ancestor', 'empty-git'))).toMatchObject({
+      kind: 'git-error', rootHint: join(root, 'project-ancestor', 'empty-git'), gitPath: join(root, 'project-ancestor', 'empty-git', '.git'),
+    });
+    expect(discoverGit(join(root, 'shared-ancestor', 'bad-gitfile'))).toMatchObject({ kind: 'git-error', rootHint: join(root, 'shared-ancestor', 'bad-gitfile') });
+    expect(discoverGit(join(root, 'missing'))).toMatchObject({ kind: 'git-error' });
+  });
+
+  it('refuses a broken .git nested in a healthy repository instead of climbing to it', () => {
+    expect(discoverGit(join(root, 'mapped', 'vendored'))).toMatchObject({ kind: 'git-error', rootHint: join(root, 'mapped', 'vendored') });
+    expect(discoverGit(join(root, 'mapped', 'linked-junk'))).toMatchObject({ kind: 'git-error', rootHint: join(root, 'mapped', 'linked-junk') });
   });
 });
 
@@ -149,6 +182,31 @@ describe('resolveRepoConfig', () => {
   });
 });
 
+describe('resolveRepoConfig — broken git', () => {
+  it.each([
+    ['project-ancestor', 'empty-git'],
+    ['project-ancestor', 'bad-gitfile'],
+    ['shared-ancestor', 'empty-git'],
+    ['shared-ancestor', 'bad-gitfile'],
+    ['mapped', 'vendored'],
+    ['mapped', 'linked-junk'],
+  ])('never climbs from %s/%s to an ancestor .taskoid.json', (ancestor, child) => {
+    const resolution = resolveRepoConfig(join(root, ancestor, child));
+    expect(resolution).toMatchObject({
+      status: 'invalid', reason: 'git', configPath: join(root, ancestor, child, '.git'), repoRoot: null, mainRepoRoot: null,
+    });
+    expect(resolution.status === 'invalid' ? resolution.issues.length : 0).toBeGreaterThan(0);
+  });
+
+  it('resolves a separate-git-dir checkout and never guesses the main checkout of its linked worktree', () => {
+    expect(resolveRepoConfig(join(root, 'separate'))).toMatchObject({
+      status: 'project', repoRoot: join(root, 'separate'), mainRepoRoot: join(root, 'separate'), linkedWorktree: false,
+      configPath: join(root, 'separate', '.taskoid.json'),
+    });
+    expect(resolveRepoConfig(join(root, 'separate-wt'))).toMatchObject({ status: 'invalid', reason: 'git', configPath: join(root, 'separate-wt', '.git') });
+  });
+});
+
 describe('writeTaskoidJsonAtomically', () => {
   it('writes the file with a trailing newline and leaves no temp file', () => {
     const directory = join(root, 'write');
@@ -158,13 +216,36 @@ describe('writeTaskoidJsonAtomically', () => {
     expect(readdirSync(directory)).toEqual(['.taskoid.json']);
   });
 
-  it('removes the temp file when the rename fails', () => {
+  it('removes the temp file when the target is in the way', () => {
     const directory = join(root, 'write-fail');
     mkdirSync(join(directory, '.taskoid.json'), { recursive: true });
     writeFileSync(join(directory, '.taskoid.json', 'keep'), '');
     expect(() => {
       writeTaskoidJsonAtomically(join(directory, '.taskoid.json'), { version: 1, declined: true, askedAt: '2026-11-07' });
     }).toThrow();
+    expect(readdirSync(directory)).toEqual(['.taskoid.json']);
+  });
+
+  it('refuses a file that appeared since the check, keeping its contents', () => {
+    const directory = join(root, 'write-race');
+    mkdirSync(directory);
+    writeFileSync(join(directory, '.taskoid.json'), '{"keep":true}\n');
+    expect(() => {
+      writeTaskoidJsonAtomically(join(directory, '.taskoid.json'), { version: 1, declined: true, askedAt: '2026-11-07' });
+    }).toThrow(expect.objectContaining({ code: 'EEXIST' }));
+    expect(readFileSync(join(directory, '.taskoid.json'), 'utf8')).toBe('{"keep":true}\n');
+    expect(readdirSync(directory)).toEqual(['.taskoid.json']);
+  });
+
+  it('refuses a dangling symlink and leaves it in place', () => {
+    const directory = join(root, 'write-symlink');
+    mkdirSync(directory);
+    symlinkSync(join(directory, 'elsewhere.json'), join(directory, '.taskoid.json'));
+    expect(() => {
+      writeTaskoidJsonAtomically(join(directory, '.taskoid.json'), { version: 1, declined: true, askedAt: '2026-11-07' });
+    }).toThrow(expect.objectContaining({ code: 'EEXIST' }));
+    expect(lstatSync(join(directory, '.taskoid.json')).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(join(directory, '.taskoid.json'))).toBe(join(directory, 'elsewhere.json'));
     expect(readdirSync(directory)).toEqual(['.taskoid.json']);
   });
 });

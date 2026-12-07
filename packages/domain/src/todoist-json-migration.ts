@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { validation, type AppError } from './errors.js';
+import { decodePublicId } from './public-id.js';
 import { safeParseTaskoidJson, type TaskoidJson, type TaskoidJsonRoute } from './repo-config.js';
 import { err, ok, type Result } from './result.js';
 
@@ -52,6 +53,7 @@ export interface TodoistJsonConversionOptions {
   workspaceId?: string | undefined;
   origin?: string | undefined;
   projectMap?: TodoistProjectMap | undefined;
+  write?: boolean | undefined;
 }
 
 export interface TodoistJsonConversion {
@@ -101,8 +103,15 @@ interface ProjectIdMapping {
   missing: string | null;
 }
 
-const mapProjectId = (sourceId: string, path: string, projectMap: TodoistProjectMap | undefined): ProjectIdMapping => {
+const uuidSchema = z.uuid();
+const isTaskoidProjectId = (id: string): boolean => uuidSchema.safeParse(decodePublicId('prj', id)).success;
+
+const mapProjectId = (sourceId: string, path: string, options: TodoistJsonConversionOptions): ProjectIdMapping => {
+  const { projectMap, write = false } = options;
   if (projectMap === undefined) {
+    if (write && !isTaskoidProjectId(sourceId)) {
+      return { projectId: sourceId, missing: `${path}.projectId: Todoist project ${sourceId} is not a Taskoid project id; pass --project-map`, warnings: [] };
+    }
     return {
       projectId: sourceId,
       missing: null,
@@ -110,10 +119,15 @@ const mapProjectId = (sourceId: string, path: string, projectMap: TodoistProject
     };
   }
   const mapped = projectMap[sourceId];
-  return mapped === undefined
-    ? { projectId: sourceId, missing: `${path}.projectId: Todoist project ${sourceId} has no entry in the project map`, warnings: [] }
-    : { projectId: mapped, missing: null, warnings: [] };
+  if (mapped === undefined) return { projectId: sourceId, missing: `${path}.projectId: Todoist project ${sourceId} has no entry in the project map`, warnings: [] };
+  if (write && !isTaskoidProjectId(mapped)) {
+    return { projectId: mapped, missing: `${path}.projectId: the project map sends ${sourceId} to ${mapped}, which is not a Taskoid project id`, warnings: [] };
+  }
+  return { projectId: mapped, missing: null, warnings: [] };
 };
+
+const incompleteMap = (options: TodoistJsonConversionOptions, missing: string[]): Result<never, AppError> =>
+  invalid(options.projectMap === undefined ? 'Writing needs Taskoid project ids; pass --project-map' : 'Project map is incomplete', missing);
 
 const mergeRoutes = (routes: readonly { route: TaskoidJsonRoute; path: string }[]): { routes: TaskoidJsonRoute[]; warnings: TodoistJsonWarning[] } => {
   const merged = new Map<string, TaskoidJsonRoute>();
@@ -159,10 +173,10 @@ export const convertTodoistJson = (source: unknown, options: TodoistJsonConversi
   const header = { version: 1, ...(options.origin === undefined ? {} : { origin: options.origin }), workspaceId };
   const alternatives = config.alternatives ?? [];
   const warnings: TodoistJsonWarning[] = [...droppedFields(config, CARRIED_KEYS, '$'), ...sensitiveWarning(config, '$')];
-  const main = mapProjectId(config.projectId, '$', options.projectMap);
+  const main = mapProjectId(config.projectId, '$', options);
 
   if (config.sharedCwd !== true && alternatives.length === 0) {
-    if (main.missing !== null) return invalid('Project map is incomplete', [main.missing]);
+    if (main.missing !== null) return incompleteMap(options, [main.missing]);
     const displayName = nonEmpty(config.displayName) ?? nonEmpty(config.projectName);
     const labelWarnings: TodoistJsonWarning[] = config.defaultLabels === undefined ? [] : [{
       code: 'default-labels-dropped',
@@ -182,11 +196,11 @@ export const convertTodoistJson = (source: unknown, options: TodoistJsonConversi
     { source: config, path: '$', mapping: main },
     ...alternatives.map((alternative, index) => {
       const path = `$.alternatives[${String(index)}]`;
-      return { source: alternative, path, mapping: mapProjectId(alternative.projectId, path, options.projectMap) };
+      return { source: alternative, path, mapping: mapProjectId(alternative.projectId, path, options) };
     }),
   ];
   const missing = sources.flatMap(({ mapping }) => mapping.missing === null ? [] : [mapping.missing]);
-  if (missing.length > 0) return invalid('Project map is incomplete', missing);
+  if (missing.length > 0) return incompleteMap(options, missing);
   for (const [index, alternative] of alternatives.entries()) {
     const path = `$.alternatives[${String(index)}]`;
     warnings.push(...droppedFields(alternative, CARRIED_KEYS, path), ...sensitiveWarning(alternative, path));
@@ -211,45 +225,97 @@ export const convertTodoistJson = (source: unknown, options: TodoistJsonConversi
   );
 };
 
-export interface TodoistJsonCandidate {
+export type TodoistJsonCandidate = {
   source: string;
   target: string;
   primary: boolean;
-  document: unknown;
-}
+  repoKey?: string | null | undefined;
+} & ({ document: unknown } | { error: AppError });
+
+export type TodoistJsonPlanScope = 'target' | 'repository';
 
 export type TodoistJsonPlanItem =
   | { status: 'convert'; source: string; target: string; taskoidJson: TaskoidJson; warnings: TodoistJsonWarning[] }
-  | { status: 'duplicate'; source: string; target: string; duplicateOf: string }
-  | { status: 'conflict'; source: string; target: string; keptFrom: string; taskoidJson: TaskoidJson }
+  | {
+    status: 'duplicate'; scope: TodoistJsonPlanScope; source: string; target: string; duplicateOf: string;
+    taskoidJson: TaskoidJson; warnings: TodoistJsonWarning[];
+  }
+  | {
+    status: 'conflict'; scope: TodoistJsonPlanScope; source: string; target: string; conflictsWith: string[];
+    taskoidJson: TaskoidJson; warnings: TodoistJsonWarning[];
+  }
   | { status: 'invalid'; source: string; target: string; error: AppError };
 
+type ConvertItem = Extract<TodoistJsonPlanItem, { status: 'convert' }>;
+
 const sameJson = (left: TaskoidJson, right: TaskoidJson): boolean => JSON.stringify(left) === JSON.stringify(right);
+
+const warningKey = (warning: TodoistJsonWarning): string => JSON.stringify([warning.code, warning.path, warning.message]);
+
+const mergeWarnings = (into: ConvertItem, from: readonly TodoistJsonWarning[]): void => {
+  const seen = new Set(into.warnings.map(warningKey));
+  for (const warning of from) {
+    if (seen.has(warningKey(warning))) continue;
+    seen.add(warningKey(warning));
+    into.warnings.push(warning);
+  }
+};
 
 export const planTodoistJsonMigration = (
   candidates: readonly TodoistJsonCandidate[],
   options: TodoistJsonConversionOptions = {},
 ): TodoistJsonPlanItem[] => {
   const ordered = [...candidates.filter((candidate) => candidate.primary), ...candidates.filter((candidate) => !candidate.primary)];
-  const kept = new Map<string, { source: string; taskoidJson: TaskoidJson }>();
+  const winners = new Map<string, { candidate: TodoistJsonCandidate; item: ConvertItem }>();
+  const blocked = new Map<string, string>();
   const items = new Map<TodoistJsonCandidate, TodoistJsonPlanItem>();
   for (const candidate of ordered) {
     const { source, target } = candidate;
-    const converted = convertTodoistJson(candidate.document, options);
+    const converted = 'error' in candidate ? err(candidate.error) : convertTodoistJson(candidate.document, options);
     if (!converted.ok) {
       items.set(candidate, { status: 'invalid', source, target, error: converted.error });
+      if (candidate.primary && !blocked.has(target)) blocked.set(target, source);
       continue;
     }
-    const winner = kept.get(target);
-    if (winner === undefined) {
-      kept.set(target, { source, taskoidJson: converted.value.taskoidJson });
-      items.set(candidate, { status: 'convert', source, target, ...converted.value });
-    } else if (sameJson(winner.taskoidJson, converted.value.taskoidJson)) {
-      items.set(candidate, { status: 'duplicate', source, target, duplicateOf: winner.source });
+    const { taskoidJson, warnings } = converted.value;
+    const blocker = blocked.get(target);
+    const winner = winners.get(target);
+    if (blocker !== undefined && winner === undefined) {
+      items.set(candidate, { status: 'conflict', scope: 'target', source, target, conflictsWith: [blocker], taskoidJson, warnings });
+    } else if (winner === undefined) {
+      const item: ConvertItem = { status: 'convert', source, target, taskoidJson, warnings: [...warnings] };
+      winners.set(target, { candidate, item });
+      items.set(candidate, item);
+    } else if (sameJson(winner.item.taskoidJson, taskoidJson)) {
+      items.set(candidate, { status: 'duplicate', scope: 'target', source, target, duplicateOf: winner.item.source, taskoidJson, warnings });
+      mergeWarnings(winner.item, warnings);
     } else {
-      items.set(candidate, { status: 'conflict', source, target, keptFrom: winner.source, taskoidJson: converted.value.taskoidJson });
+      items.set(candidate, { status: 'conflict', scope: 'target', source, target, conflictsWith: [winner.item.source], taskoidJson, warnings });
     }
   }
+
+  const byRepository = new Map<string, { candidate: TodoistJsonCandidate; item: ConvertItem }[]>();
+  for (const winner of winners.values()) {
+    const key = winner.candidate.repoKey;
+    if (key === undefined || key === null) continue;
+    byRepository.set(key, [...byRepository.get(key) ?? [], winner]);
+  }
+  for (const clones of byRepository.values()) {
+    const [first, ...others] = clones;
+    if (first === undefined || others.length === 0) continue;
+    if (others.every(({ item }) => sameJson(first.item.taskoidJson, item.taskoidJson))) {
+      for (const { candidate, item } of others) {
+        items.set(candidate, { ...item, status: 'duplicate', scope: 'repository', duplicateOf: first.item.source });
+        mergeWarnings(first.item, item.warnings);
+      }
+      continue;
+    }
+    for (const { candidate, item } of clones) {
+      const conflictsWith = clones.map((clone) => clone.item.source).filter((other) => other !== item.source);
+      items.set(candidate, { ...item, status: 'conflict', scope: 'repository', conflictsWith });
+    }
+  }
+
   return candidates.flatMap((candidate) => {
     const item = items.get(candidate);
     return item === undefined ? [] : [item];

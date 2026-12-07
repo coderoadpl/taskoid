@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { validation } from './errors.js';
+
 import { convertTodoistJson, planTodoistJsonMigration, todoistProjectMapSchema, type TodoistJsonCandidate } from './todoist-json-migration.js';
 
 const options = { workspaceId: 'acme', origin: 'https://taskoid.example' };
@@ -177,6 +179,40 @@ describe('convertTodoistJson — shared', () => {
   });
 });
 
+describe('convertTodoistJson — write', () => {
+  const PRJ_A = 'prj_01j2g00000e008000000000001';
+  const PRJ_B = 'prj_01j2g00000e008000000000002';
+  const write = { ...options, write: true };
+
+  it('refuses raw Todoist ids without a project map and names the flag', () => {
+    const single = failure({ projectId: '2203306141' }, write);
+    expect(single.message).toBe('Writing needs Taskoid project ids; pass --project-map');
+    expect(single.details).toEqual({ issues: ['$.projectId: Todoist project 2203306141 is not a Taskoid project id; pass --project-map'] });
+    const shared = failure({ projectId: '1', sharedCwd: true, alternatives: [{ projectId: PRJ_B }, { projectId: '3' }] }, write);
+    expect(shared.details).toEqual({ issues: [
+      '$.projectId: Todoist project 1 is not a Taskoid project id; pass --project-map',
+      '$.alternatives[1].projectId: Todoist project 3 is not a Taskoid project id; pass --project-map',
+    ] });
+  });
+
+  it('still converts a declined marker and an id that already is a Taskoid project id', () => {
+    expect(converted({ declined: true, askedAt: '2026-11-07' }, { write: true }).taskoidJson).toEqual({ version: 1, declined: true, askedAt: '2026-11-07' });
+    expect(converted({ projectId: PRJ_A }, write).taskoidJson).toMatchObject({ mode: 'project', projectId: PRJ_A });
+  });
+
+  it('writes mapped ids and rejects a map entry that is not a Taskoid project id', () => {
+    expect(converted({ projectId: '1', sharedCwd: true, alternatives: [{ projectId: '2' }] }, { ...write, projectMap: { 1: PRJ_A, 2: PRJ_B } }).taskoidJson)
+      .toMatchObject({ mode: 'shared', routes: [{ projectId: PRJ_A }, { projectId: PRJ_B }] });
+    const error = failure({ projectId: '1' }, { ...write, projectMap: { 1: 'prj_a' } });
+    expect(error.message).toBe('Project map is incomplete');
+    expect(error.details).toEqual({ issues: ['$.projectId: the project map sends 1 to prj_a, which is not a Taskoid project id'] });
+  });
+
+  it('keeps raw ids in a dry run', () => {
+    expect(converted({ projectId: '2203306141' }, { ...options, write: false }).taskoidJson).toMatchObject({ projectId: '2203306141' });
+  });
+});
+
 describe('todoistProjectMapSchema', () => {
   it('maps non-empty ids only', () => {
     expect(todoistProjectMapSchema.safeParse({ a: 'prj_a' }).success).toBe(true);
@@ -207,14 +243,75 @@ describe('planTodoistJsonMigration', () => {
       candidate('/repo/.claude/todoist.json', '/repo/.taskoid.json', true, { projectId: 'a' }),
       candidate('/repo/tools/.claude/todoist.json', '/repo/.taskoid.json', false, { projectId: 'b' }),
     ], options);
-    expect(plan[1]).toMatchObject({ status: 'conflict', keptFrom: '/repo/.claude/todoist.json', taskoidJson: { projectId: 'b' } });
+    expect(plan[1]).toMatchObject({ status: 'conflict', scope: 'target', conflictsWith: ['/repo/.claude/todoist.json'], taskoidJson: { projectId: 'b' } });
   });
 
   it('reports invalid documents without blocking the others', () => {
     const plan = planTodoistJsonMigration([
       candidate('/bad/.claude/todoist.json', '/bad/.taskoid.json', true, { nope: true }),
       candidate('/ok/.claude/todoist.json', '/ok/.taskoid.json', true, { declined: true, askedAt: '2026-11-07' }),
+      { source: '/unread/.claude/todoist.json', target: '/unread/.taskoid.json', primary: true, error: validation('unreadable') },
     ]);
-    expect(plan.map((item) => item.status)).toEqual(['invalid', 'convert']);
+    expect(plan.map((item) => item.status)).toEqual(['invalid', 'convert', 'invalid']);
+    expect(plan[2]).toMatchObject({ error: { message: 'unreadable' } });
+  });
+
+  it('blocks a worktree mapping when the main checkout mapping is invalid', () => {
+    const plan = planTodoistJsonMigration([
+      candidate('/wt/.claude/todoist.json', '/repo/.taskoid.json', false, { projectId: 'a' }),
+      { source: '/repo/.claude/todoist.json', target: '/repo/.taskoid.json', primary: true, error: validation('unreadable') },
+    ], options);
+    expect(plan.map((item) => item.status)).toEqual(['conflict', 'invalid']);
+    expect(plan[0]).toMatchObject({ scope: 'target', conflictsWith: ['/repo/.claude/todoist.json'] });
+  });
+
+  it('lets a declined main checkout win over a worktree project mapping', () => {
+    const plan = planTodoistJsonMigration([
+      candidate('/wt/.claude/todoist.json', '/repo/.taskoid.json', false, { projectId: 'a' }),
+      candidate('/repo/.claude/todoist.json', '/repo/.taskoid.json', true, { declined: true, askedAt: '2026-11-07' }),
+    ], options);
+    expect(plan.map((item) => item.status)).toEqual(['conflict', 'convert']);
+    expect(plan[1]).toMatchObject({ taskoidJson: { declined: true } });
+  });
+
+  const clone = (source: string, target: string, repoKey: string | null, document: unknown): TodoistJsonCandidate =>
+    ({ source, target, primary: true, repoKey, document });
+
+  it('marks an agreeing clone of the same repository as a duplicate that keeps its own target', () => {
+    const plan = planTodoistJsonMigration([
+      clone('/a/.claude/todoist.json', '/a/.taskoid.json', 'github.com/x/y', { projectId: 'p' }),
+      clone('/b/.claude/todoist.json', '/b/.taskoid.json', 'github.com/x/y', { projectId: 'p' }),
+      clone('/c/.claude/todoist.json', '/c/.taskoid.json', null, { projectId: 'p' }),
+    ], options);
+    expect(plan.map((item) => [item.status, item.target])).toEqual([
+      ['convert', '/a/.taskoid.json'], ['duplicate', '/b/.taskoid.json'], ['convert', '/c/.taskoid.json'],
+    ]);
+    expect(plan[1]).toMatchObject({ scope: 'repository', duplicateOf: '/a/.claude/todoist.json', taskoidJson: { projectId: 'p' } });
+  });
+
+  it('flags every disagreeing clone of the same repository as a conflict', () => {
+    const plan = planTodoistJsonMigration([
+      clone('/a/.claude/todoist.json', '/a/.taskoid.json', 'github.com/x/y', { projectId: 'p' }),
+      clone('/b/.claude/todoist.json', '/b/.taskoid.json', 'github.com/x/y', { projectId: 'q' }),
+      clone('/c/.claude/todoist.json', '/c/.taskoid.json', 'github.com/x/y', { projectId: 'p' }),
+    ], options);
+    expect(plan.map((item) => item.status)).toEqual(['conflict', 'conflict', 'conflict']);
+    expect(plan[1]).toMatchObject({ scope: 'repository', conflictsWith: ['/a/.claude/todoist.json', '/c/.claude/todoist.json'], taskoidJson: { projectId: 'q' } });
+  });
+
+  it('keeps warnings on duplicates and conflicts and carries duplicate warnings onto the winner', () => {
+    const plan = planTodoistJsonMigration([
+      candidate('/repo/.claude/todoist.json', '/repo/.taskoid.json', true, { projectId: 'a' }),
+      candidate('/wt/.claude/todoist.json', '/repo/.taskoid.json', false, { projectId: 'a', sensitive: true }),
+      candidate('/wt2/.claude/todoist.json', '/repo/.taskoid.json', false, { projectId: 'b', sensitive: false }),
+    ], options);
+    const codes = (index: number) => {
+      const item = plan[index];
+      return item === undefined || item.status === 'invalid' ? [] : item.warnings.map((warning) => warning.code);
+    };
+    expect(plan.map((item) => item.status)).toEqual(['convert', 'duplicate', 'conflict']);
+    expect(codes(0)).toEqual(['project-id-kept', 'sensitive-dropped']);
+    expect(codes(1)).toEqual(['sensitive-dropped', 'project-id-kept']);
+    expect(codes(2)).toEqual(['sensitive-dropped', 'project-id-kept']);
   });
 });

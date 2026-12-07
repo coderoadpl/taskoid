@@ -2369,12 +2369,21 @@ describe('repo resolve and migrate todoist-json commands', () => {
     logSpy.mockClear();
     await run('migrate', 'todoist-json', dir, '--workspace', 'acme', '--write');
     expect(logSpy).toHaveBeenCalledWith([
+      `invalid\tskipped\t${join(dir, '.claude', 'todoist.json')} -> ${join(dir, '.taskoid.json')}`,
+      '  Writing needs Taskoid project ids; pass --project-map',
+      'written: convert 0, duplicate 0, conflict 0, invalid 1, written 0, unchanged 0, targetExists 0',
+    ].join('\n'));
+    expect(() => readFileSync(join(dir, '.taskoid.json'))).toThrow();
+    const map = join(dir, 'map.json');
+    writeFileSync(map, JSON.stringify({ a: 'prj_01j2g00000e008000000000001' }));
+    logSpy.mockClear();
+    await run('migrate', 'todoist-json', dir, '--workspace', 'acme', '--project-map', map, '--write');
+    expect(logSpy).toHaveBeenCalledWith([
       `convert\twritten\t${join(dir, '.claude', 'todoist.json')} -> ${join(dir, '.taskoid.json')}`,
       '  warning(sensitive-dropped) $.sensitive: Sensitivity (true) is a project property on the server; set it on the Taskoid project, not in .taskoid.json',
-      '  warning(project-id-kept) $.projectId: No project map given; the Todoist project id a was kept as is',
       'written: convert 1, duplicate 0, conflict 0, invalid 0, written 1, unchanged 0, targetExists 0',
     ].join('\n'));
-    expect(JSON.parse(readFileSync(join(dir, '.taskoid.json'), 'utf8'))).toEqual({ version: 1, workspaceId: 'acme', mode: 'project', projectId: 'a', displayName: 'A' });
+    expect(JSON.parse(readFileSync(join(dir, '.taskoid.json'), 'utf8'))).toEqual({ version: 1, workspaceId: 'acme', mode: 'project', projectId: 'prj_01j2g00000e008000000000001', displayName: 'A' });
   });
 
   it('remaps project ids and reports an invalid file without failing the run', async () => {
@@ -2404,8 +2413,10 @@ describe('repo resolve and migrate todoist-json commands', () => {
       `convert\tdry-run\t${join(repo, '.claude', 'todoist.json')} -> ${join(repo, '.taskoid.json')}`,
       '  warning(project-id-kept) $.projectId: No project map given; the Todoist project id a was kept as is',
       `conflict\tskipped\t${join(repo, 'other', '.claude', 'todoist.json')} -> ${join(repo, '.taskoid.json')}`,
+      '  warning(project-id-kept) $.projectId: No project map given; the Todoist project id b was kept as is',
       `  differs from ${join(repo, '.claude', 'todoist.json')}, which wins`,
       `duplicate\tskipped\t${join(repo, 'same', '.claude', 'todoist.json')} -> ${join(repo, '.taskoid.json')}`,
+      '  warning(project-id-kept) $.projectId: No project map given; the Todoist project id a was kept as is',
       `  same mapping as ${join(repo, '.claude', 'todoist.json')}`,
       'dry run: convert 1, duplicate 1, conflict 1, invalid 0, written 0, unchanged 0, targetExists 0',
     ].join('\n'));

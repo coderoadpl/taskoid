@@ -92,6 +92,12 @@ const writeLocalFixtures = async (vars: Map<string, string>): Promise<void> => {
       { projectId: '2203306144', projectName: 'Ads', themes: 'campaigns' },
     ],
   });
+  writeJson(join(root, 'todoist-map.json'), {
+    2203306141: 'prj_01j2g00000e008000000000001',
+    2203306142: 'prj_01j2g00000e008000000000002',
+    2203306143: 'prj_01j2g00000e008000000000003',
+    2203306144: 'prj_01j2g00000e008000000000004',
+  });
   vars.set('local', root);
 };
 
@@ -286,7 +292,7 @@ const SCENARIO: Step[] = [
   { name: 'repo-resolve--shared', home: 'anon', argv: ['--json', 'repo', 'resolve', '--cwd', '{{local}}/shared/notes'] },
   { name: 'repo-resolve--invalid', home: 'anon', argv: ['--json', 'repo', 'resolve', '--cwd', '{{local}}/invalid'] },
   { name: 'migrate-todoist-json', home: 'anon', argv: ['--json', '--workspace', 'acme', '--origin', 'https://taskoid.example', 'migrate', 'todoist-json', '{{local}}/todoist'] },
-  { name: 'migrate-todoist-json--write', home: 'anon', argv: ['--json', '--workspace', 'acme', 'migrate', 'todoist-json', '{{local}}/todoist', '--write'] },
+  { name: 'migrate-todoist-json--write', home: 'anon', argv: ['--json', '--workspace', 'acme', 'migrate', 'todoist-json', '{{local}}/todoist', '--project-map', '{{local}}/todoist-map.json', '--write'] },
 ];
 
 const updating = process.env['TASKOID_CLI_GOLDENS'] === 'update';
