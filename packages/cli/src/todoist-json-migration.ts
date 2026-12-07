@@ -35,9 +35,28 @@ const todoistJsonIn = (directory: string): string | null => {
   return isPresent(path) ? path : null;
 };
 
+const canonicalEntryPath = (path: string): string => {
+  const absolute = resolvePath(path);
+  if (basename(dirname(absolute)) === '.claude') {
+    return join(realpathSync(dirname(dirname(absolute))), '.claude', basename(absolute));
+  }
+  return join(realpathSync(dirname(absolute)), basename(absolute));
+};
+
+const isWalkableDirectory = (path: string): boolean => {
+  const absolute = resolvePath(path);
+  if (basename(absolute) === 'todoist.json' && basename(dirname(absolute)) === '.claude') return false;
+  lstatSync(absolute);
+  try {
+    return statSync(absolute).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
 export const discoverTodoistJson = (start: string, maxDepth = TODOIST_JSON_MAX_DEPTH): string[] => {
+  if (!isWalkableDirectory(start)) return [canonicalEntryPath(start)];
   const root = realpathSync(start);
-  if (!statSync(root).isDirectory()) return [root];
   const found: string[] = [];
   const visit = (directory: string, depth: number): void => {
     const own = todoistJsonIn(directory);
@@ -148,10 +167,14 @@ export const repositoryKey = (url: string, baseDir?: string): string | null => {
   }
   const parsed = stripped.includes('://') && URL.canParse(stripped) ? new URL(stripped) : null;
   const scp = parsed === null ? /^(?:[^@/]+@)?([^:/]+):(.+)$/u.exec(stripped) : null;
-  const hostAndPath = parsed === null ? scp && `${scp[1] ?? ''}/${scp[2] ?? ''}` : `${parsed.hostname}${parsed.pathname}`;
-  if (hostAndPath === null) return null;
-  const key = hostAndPath.toLowerCase().replace(/\/+$/u, '').replace(/\.git$/u, '').replace(/\/{2,}/gu, '/');
-  return key === '' ? null : key;
+  const parsedPort = parsed === null || (parsed.protocol === 'ssh:' && parsed.port === '22') ? '' : parsed.port;
+  const host = parsed !== null
+    ? `${parsed.hostname.toLowerCase()}${parsedPort === '' ? '' : `:${parsedPort}`}`
+    : (scp?.[1] ?? '').toLowerCase();
+  const rawPath = parsed !== null ? parsed.pathname : (scp === null ? null : `/${scp[2] ?? ''}`);
+  if (host === '' || rawPath === null) return null;
+  const path = rawPath.replace(/\/+$/u, '').replace(/\.git$/u, '').replace(/\/{2,}/gu, '/').replace(/^\/+/u, '');
+  return path === '' ? null : `${host}/${path}`;
 };
 
 const originUrl = (directory: string): string | null => {

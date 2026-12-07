@@ -133,7 +133,19 @@ export type RepoResolution =
   }
   | ResolutionBase & { status: 'shared'; configPath: string; origin: string | null; workspaceId: string; candidates: TaskoidJsonRoute[] };
 
-const isFile = (path: string): boolean => {
+const hasCode = (error: unknown, code: string): boolean =>
+  error instanceof Error && 'code' in error && error.code === code;
+
+const isPresent = (path: string): boolean => {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (error) {
+    return !hasCode(error, 'ENOENT');
+  }
+};
+
+const isRegularFile = (path: string): boolean => {
   try {
     return statSync(path).isFile();
   } catch {
@@ -142,6 +154,7 @@ const isFile = (path: string): boolean => {
 };
 
 const parseTaskoidJson = (path: string): { ok: true; value: TaskoidJson } | { ok: false; issues: string[] } => {
+  if (!isRegularFile(path)) return { ok: false, issues: [`${TASKOID_JSON} is not a regular file`] };
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(path, 'utf8'));
@@ -172,7 +185,7 @@ const nearestAncestorConfig = (directory: string): string | null => {
   const root = parse(current).root;
   while (true) {
     const candidate = join(current, TASKOID_JSON);
-    if (isFile(candidate)) return candidate;
+    if (isPresent(candidate)) return candidate;
     if (current === root) return null;
     current = dirname(current);
   }
@@ -190,7 +203,7 @@ export const resolveRepoConfig = (directory: string): RepoResolution => {
     return configPath === null ? { ...base, status: 'unmapped', configPath } : fromConfig(base, configPath);
   }
   const base = { cwd, repoRoot: git.topLevel, mainRepoRoot: git.mainRoot, linkedWorktree: git.linkedWorktree };
-  const configPath = [join(git.mainRoot, TASKOID_JSON), join(git.topLevel, TASKOID_JSON)].find(isFile);
+  const configPath = [join(git.mainRoot, TASKOID_JSON), join(git.topLevel, TASKOID_JSON)].find(isPresent);
   return configPath === undefined ? { ...base, status: 'unmapped', configPath: null } : fromConfig(base, configPath);
 };
 

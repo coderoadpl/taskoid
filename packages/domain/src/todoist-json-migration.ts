@@ -261,36 +261,96 @@ const mergeWarnings = (into: ConvertItem, from: readonly TodoistJsonWarning[]): 
   }
 };
 
+type ValidConversion = { ok: true; candidate: TodoistJsonCandidate; taskoidJson: TaskoidJson; warnings: TodoistJsonWarning[] };
+type CandidateConversion = ValidConversion | { ok: false; candidate: TodoistJsonCandidate; error: AppError };
+
+const convertCandidate = (candidate: TodoistJsonCandidate, options: TodoistJsonConversionOptions): CandidateConversion => {
+  const converted = 'error' in candidate ? err(candidate.error) : convertTodoistJson(candidate.document, options);
+  return converted.ok
+    ? { ok: true, candidate, taskoidJson: converted.value.taskoidJson, warnings: converted.value.warnings }
+    : { ok: false, candidate, error: converted.error };
+};
+
+const targetWinner = (winnerEntry: ValidConversion, target: string): { candidate: TodoistJsonCandidate; item: ConvertItem } => ({
+  candidate: winnerEntry.candidate,
+  item: {
+    status: 'convert',
+    source: winnerEntry.candidate.source,
+    target,
+    taskoidJson: winnerEntry.taskoidJson,
+    warnings: [...winnerEntry.warnings],
+  },
+});
+
 export const planTodoistJsonMigration = (
   candidates: readonly TodoistJsonCandidate[],
   options: TodoistJsonConversionOptions = {},
 ): TodoistJsonPlanItem[] => {
   const ordered = [...candidates.filter((candidate) => candidate.primary), ...candidates.filter((candidate) => !candidate.primary)];
-  const winners = new Map<string, { candidate: TodoistJsonCandidate; item: ConvertItem }>();
-  const blocked = new Map<string, string>();
+  const byTarget = new Map<string, CandidateConversion[]>();
   const items = new Map<TodoistJsonCandidate, TodoistJsonPlanItem>();
   for (const candidate of ordered) {
-    const { source, target } = candidate;
-    const converted = 'error' in candidate ? err(candidate.error) : convertTodoistJson(candidate.document, options);
-    if (!converted.ok) {
-      items.set(candidate, { status: 'invalid', source, target, error: converted.error });
-      if (candidate.primary && !blocked.has(target)) blocked.set(target, source);
+    const entry = convertCandidate(candidate, options);
+    if (!entry.ok) {
+      items.set(candidate, { status: 'invalid', source: candidate.source, target: candidate.target, error: entry.error });
+    }
+    byTarget.set(candidate.target, [...byTarget.get(candidate.target) ?? [], entry]);
+  }
+
+  const winners = new Map<string, { candidate: TodoistJsonCandidate; item: ConvertItem }>();
+  for (const [target, group] of byTarget.entries()) {
+    const valid = group.filter((entry): entry is ValidConversion => entry.ok);
+    const invalid = group.filter((entry): entry is Extract<CandidateConversion, { ok: false }> => !entry.ok);
+    const primaries = group.filter((entry) => entry.candidate.primary);
+    const invalidPrimaries = primaries.filter((entry): entry is Extract<CandidateConversion, { ok: false }> => !entry.ok);
+    const validPrimaries = primaries.filter((entry): entry is ValidConversion => entry.ok);
+
+    if (primaries.length > 0 && invalidPrimaries.length > 0) {
+      const blockerSources = invalidPrimaries.map((entry) => entry.candidate.source);
+      for (const entry of valid) {
+        items.set(entry.candidate, {
+          status: 'conflict', scope: 'target', source: entry.candidate.source, target,
+          conflictsWith: blockerSources.filter((source) => source !== entry.candidate.source),
+          taskoidJson: entry.taskoidJson, warnings: entry.warnings,
+        });
+      }
       continue;
     }
-    const { taskoidJson, warnings } = converted.value;
-    const blocker = blocked.get(target);
-    const winner = winners.get(target);
-    if (blocker !== undefined && winner === undefined) {
-      items.set(candidate, { status: 'conflict', scope: 'target', source, target, conflictsWith: [blocker], taskoidJson, warnings });
-    } else if (winner === undefined) {
-      const item: ConvertItem = { status: 'convert', source, target, taskoidJson, warnings: [...warnings] };
-      winners.set(target, { candidate, item });
-      items.set(candidate, item);
-    } else if (sameJson(winner.item.taskoidJson, taskoidJson)) {
-      items.set(candidate, { status: 'duplicate', scope: 'target', source, target, duplicateOf: winner.item.source, taskoidJson, warnings });
-      mergeWarnings(winner.item, warnings);
-    } else {
-      items.set(candidate, { status: 'conflict', scope: 'target', source, target, conflictsWith: [winner.item.source], taskoidJson, warnings });
+
+    const firstValid = primaries.length > 0 ? validPrimaries[0] : (invalid.length === 0 ? valid[0] : undefined);
+    const unanimous = primaries.length > 0
+      ? firstValid !== undefined && validPrimaries.every((entry) => sameJson(firstValid.taskoidJson, entry.taskoidJson))
+      : firstValid !== undefined && valid.every((entry) => sameJson(firstValid.taskoidJson, entry.taskoidJson));
+
+    if (firstValid !== undefined && unanimous) {
+      const winner = targetWinner(firstValid, target);
+      winners.set(target, winner);
+      items.set(firstValid.candidate, winner.item);
+      for (const entry of valid) {
+        if (entry === firstValid) continue;
+        if (sameJson(winner.item.taskoidJson, entry.taskoidJson)) {
+          items.set(entry.candidate, {
+            status: 'duplicate', scope: 'target', source: entry.candidate.source, target,
+            duplicateOf: winner.item.source, taskoidJson: entry.taskoidJson, warnings: entry.warnings,
+          });
+          mergeWarnings(winner.item, entry.warnings);
+        } else {
+          items.set(entry.candidate, {
+            status: 'conflict', scope: 'target', source: entry.candidate.source, target,
+            conflictsWith: [winner.item.source], taskoidJson: entry.taskoidJson, warnings: entry.warnings,
+          });
+        }
+      }
+      continue;
+    }
+
+    const allSources = group.map((entry) => entry.candidate.source);
+    for (const entry of valid) {
+      items.set(entry.candidate, {
+        status: 'conflict', scope: 'target', source: entry.candidate.source, target,
+        conflictsWith: allSources.filter((source) => source !== entry.candidate.source),
+        taskoidJson: entry.taskoidJson, warnings: entry.warnings,
+      });
     }
   }
 

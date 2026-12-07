@@ -46,12 +46,17 @@ const initRepo = (path: string, remote?: string): void => {
 describe('repositoryKey', () => {
   it('normalizes https, ssh and scp addresses of one repository to one key', () => {
     const keys = [
-      'https://user:secret@GitHub.com/Org/Repo.git',
-      'ssh://git@github.com/org/repo',
+      'https://user:secret@GitHub.com/org/repo.git',
+      'https://github.com:443/org/repo',
+      'ssh://git@github.com:22/org/repo',
       'git@github.com:org/repo.git',
       'https://github.com/org/repo/',
     ].map((url) => repositoryKey(url));
     expect(new Set(keys)).toEqual(new Set(['github.com/org/repo']));
+    expect(repositoryKey('https://GitHub.com/Org/Repo.git')).toBe('github.com/Org/Repo');
+    expect(repositoryKey('https://github.com:8443/org/repo.git')).toBe('github.com:8443/org/repo');
+    expect(repositoryKey('https://github.com:9443/org/repo.git')).toBe('github.com:9443/org/repo');
+    expect(repositoryKey('ssh://git@github.com:2222/org/repo.git')).toBe('github.com:2222/org/repo');
     expect(repositoryKey('file:///srv/git/missing-repo.git')).toBeNull();
     expect(repositoryKey('/srv/git/missing-repo.git')).toBeNull();
     expect(repositoryKey('not a url')).toBeNull();
@@ -418,5 +423,42 @@ describe('migrateTodoistJson', () => {
   it('deduplicates a path given twice', () => {
     todoist(root, { projectId: 'a' });
     expect(migrateTodoistJson([root, join(root, '.claude', 'todoist.json')], { ...options, write: false }).items).toHaveLength(1);
+  });
+
+  it('keeps symlinked direct source files anchored to the passed checkout', () => {
+    const repoA = join(root, 'sym-a');
+    const repoB = join(root, 'sym-b');
+    initRepo(repoA);
+    initRepo(repoB);
+    todoist(repoB, { projectId: 'b' });
+    mkdirSync(join(repoA, '.claude'), { recursive: true });
+    const linked = join(repoA, '.claude', 'todoist.json');
+    symlinkSync(join(repoB, '.claude', 'todoist.json'), linked);
+
+    const direct = migrateTodoistJson([linked], { ...options, projectMap: { ...projectMap, b: 'prj_01j2g00000e008000000000002' }, write: true });
+    expect(direct.items).toHaveLength(1);
+    expect(direct.items[0]).toMatchObject({ status: 'convert', write: 'written', source: linked, target: join(repoA, '.taskoid.json') });
+    expect(existsSync(join(repoA, '.taskoid.json'))).toBe(true);
+    expect(existsSync(join(repoB, '.taskoid.json'))).toBe(false);
+
+    const paired = migrateTodoistJson([repoA, linked], { ...options, write: false });
+    expect(paired.items).toHaveLength(1);
+  });
+
+  it('writes nothing when two worktrees disagree and the main checkout has no mapping', () => {
+    const mainRepo = join(root, 'conflict-wt-main');
+    const wtOne = join(root, 'conflict-wt-one');
+    const wtTwo = join(root, 'conflict-wt-two');
+    initRepo(mainRepo);
+    git(mainRepo, 'worktree', 'add', '-q', wtOne);
+    git(mainRepo, 'worktree', 'add', '-q', wtTwo);
+    todoist(wtOne, { projectId: 'a' });
+    todoist(wtTwo, { projectId: 'b' });
+
+    const forward = migrateTodoistJson([wtOne, wtTwo], { ...options, projectMap, write: true });
+    const reversed = migrateTodoistJson([wtTwo, wtOne], { ...options, projectMap, write: true });
+    expect(forward.items.map((item) => [item.status, item.write])).toEqual([['conflict', 'skipped'], ['conflict', 'skipped']]);
+    expect(reversed.items.map((item) => [item.status, item.write])).toEqual([['conflict', 'skipped'], ['conflict', 'skipped']]);
+    expect(existsSync(join(mainRepo, '.taskoid.json'))).toBe(false);
   });
 });

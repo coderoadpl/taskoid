@@ -2438,5 +2438,42 @@ describe('repo resolve and migrate todoist-json commands', () => {
     await run('migrate', 'todoist-json', dir, '--origin', 'not a url', '--json');
     expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: '--origin must be a valid URL' });
     expect(process.exitCode).toBe(2);
+
+    const pipe = join(dir, 'map.pipe');
+    execFileSync('mkfifo', [pipe]);
+    logSpy.mockClear();
+    await run('migrate', 'todoist-json', dir, '--project-map', pipe, '--json');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: '--project-map must be a regular file' });
+    expect(process.exitCode).toBe(2);
+
+    const mapDir = join(dir, 'map-dir');
+    mkdirSync(mapDir);
+    logSpy.mockClear();
+    await run('migrate', 'todoist-json', dir, '--project-map', mapDir, '--json');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: '--project-map must be a regular file' });
+    expect(process.exitCode).toBe(2);
+  });
+
+  it('prints conflict without a winner when disagreeing worktrees have no main mapping', async () => {
+    const repo = join(dir, 'wt-conflict-cli');
+    const wtOne = join(dir, 'wt-conflict-1');
+    const wtTwo = join(dir, 'wt-conflict-2');
+    mkdirSync(repo);
+    execFileSync('git', ['init', '-q'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['-c', 'user.name=taskoid', '-c', 'user.email=taskoid@example.test', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['worktree', 'add', '-q', wtOne], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['worktree', 'add', '-q', wtTwo], { cwd: repo, stdio: 'ignore' });
+    todoistFile(wtOne, { projectId: 'a' });
+    todoistFile(wtTwo, { projectId: 'b' });
+    await run('migrate', 'todoist-json', wtOne, wtTwo, '--workspace', 'acme');
+    expect(logSpy).toHaveBeenLastCalledWith([
+      `conflict\tskipped\t${join(wtOne, '.claude', 'todoist.json')} -> ${join(repo, '.taskoid.json')}`,
+      '  warning(project-id-kept) $.projectId: No project map given; the Todoist project id a was kept as is',
+      `  disagrees with ${join(wtTwo, '.claude', 'todoist.json')}; nothing written`,
+      `conflict\tskipped\t${join(wtTwo, '.claude', 'todoist.json')} -> ${join(repo, '.taskoid.json')}`,
+      '  warning(project-id-kept) $.projectId: No project map given; the Todoist project id b was kept as is',
+      `  disagrees with ${join(wtOne, '.claude', 'todoist.json')}; nothing written`,
+      'dry run: convert 0, duplicate 0, conflict 2, invalid 0, written 0, unchanged 0, targetExists 0',
+    ].join('\n'));
   });
 });

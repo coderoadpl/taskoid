@@ -6,7 +6,7 @@ import { portfolioQuerySchema, type Overview, type Portfolio } from '@taskoid/co
 import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInputSchema, projectUpdateInputSchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema } from '@taskoid/contract';
 import { workspaceUpdateSchema } from '@taskoid/domain';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
 import { hostname } from 'node:os';
 import { Command, Option } from 'commander';
@@ -1750,7 +1750,9 @@ const migrationLines = (report: MigrationReport): string => [
     ...(item.status === 'invalid' ? [] : item.warnings.map((warning) => `  warning(${warning.code}) ${warning.path}: ${warning.message}`)),
     ...(item.status === 'duplicate' ? [`  same mapping as ${item.duplicateOf}${item.scope === 'repository' ? ' (another clone of the same repository)' : ''}`] : []),
     ...(item.status === 'conflict' ? [item.scope === 'target'
-      ? `  differs from ${item.conflictsWith.join(', ')}, which wins`
+      ? (report.items.some((other) => other.target === item.target && other.status === 'convert')
+        ? `  differs from ${item.conflictsWith.join(', ')}, which wins`
+        : `  disagrees with ${item.conflictsWith.join(', ')}; nothing written`)
       : `  disagrees with ${item.conflictsWith.join(', ')} for the same repository; nothing written`] : []),
     ...(item.status === 'invalid' ? [`  ${item.error.message}`] : []),
   ]),
@@ -1765,6 +1767,7 @@ const migrateGlobalsSchema = z.object({
 const readProjectMap = (file: string): Result<TodoistProjectMap, AppError> => {
   let raw: unknown;
   try {
+    if (!statSync(file).isFile()) return err(validation('--project-map must be a regular file'));
     raw = JSON.parse(readFileSync(file, 'utf8'));
   } catch (error) {
     return err(validation(`--project-map is not readable JSON: ${error instanceof Error ? error.message : String(error)}`));

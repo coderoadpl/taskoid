@@ -330,4 +330,28 @@ describe('planTodoistJsonMigration', () => {
     expect(codes(1)).toEqual(['sensitive-dropped', 'project-id-kept']);
     expect(codes(2)).toEqual(['sensitive-dropped', 'project-id-kept']);
   });
+
+  it('blocks conflicting non-primary worktrees without a main checkout regardless of order', () => {
+    const wt1: TodoistJsonCandidate = {
+      source: '/wt1/.claude/todoist.json', target: '/repo/.taskoid.json', primary: false, repoKey: 'github.com/x/y', document: { projectId: 'a' },
+    };
+    const wt2: TodoistJsonCandidate = {
+      source: '/wt2/.claude/todoist.json', target: '/repo/.taskoid.json', primary: false, repoKey: 'github.com/x/y', document: { projectId: 'b' },
+    };
+    const cloneOther = clone('/clone/.claude/todoist.json', '/clone/.taskoid.json', 'github.com/x/y', { projectId: 'a' });
+
+    const forward = planTodoistJsonMigration([wt1, wt2, cloneOther], options);
+    const reversed = planTodoistJsonMigration([wt2, wt1, cloneOther], options);
+    expect(forward.map((item) => [item.status, 'scope' in item ? item.scope : null])).toEqual([['conflict', 'target'], ['conflict', 'target'], ['conflict', 'repository']]);
+    expect(reversed.map((item) => [item.status, 'scope' in item ? item.scope : null])).toEqual([['conflict', 'target'], ['conflict', 'target'], ['conflict', 'repository']]);
+    expect(forward[0]).toMatchObject({ conflictsWith: ['/wt2/.claude/todoist.json'] });
+    expect(forward[1]).toMatchObject({ conflictsWith: ['/wt1/.claude/todoist.json'] });
+
+    const withInvalid = planTodoistJsonMigration([
+      wt1,
+      { source: '/wt2/.claude/todoist.json', target: '/repo/.taskoid.json', primary: false, repoKey: 'github.com/x/y', error: validation('unreadable') },
+    ], options);
+    expect(withInvalid.map((item) => item.status)).toEqual(['conflict', 'invalid']);
+    expect(withInvalid[0]).toMatchObject({ scope: 'target', conflictsWith: ['/wt2/.claude/todoist.json'] });
+  });
 });

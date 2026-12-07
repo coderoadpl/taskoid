@@ -180,6 +180,43 @@ describe('resolveRepoConfig', () => {
     expect(broken).toMatchObject({ status: 'invalid' });
     expect(broken.status === 'invalid' ? broken.issues[0] : '').toMatch(/^\.taskoid\.json is not readable JSON: /);
   });
+
+  it('reports non-regular main or ancestor .taskoid.json entries as invalid instead of falling back', () => {
+    const dirMain = join(root, 'bad-main-dir');
+    const dirWt = join(root, 'bad-main-dir-wt');
+    initRepo(dirMain);
+    git(dirMain, 'worktree', 'add', '-q', dirWt);
+    mkdirSync(join(dirMain, '.taskoid.json'));
+    writeJson(join(dirWt, '.taskoid.json'), projectConfig);
+    const dirRes = resolveRepoConfig(dirWt);
+    expect(dirRes).toMatchObject({ status: 'invalid', reason: 'config', configPath: join(dirMain, '.taskoid.json'), issues: ['.taskoid.json is not a regular file'] });
+
+    const brokenLinkMain = join(root, 'bad-main-link');
+    const brokenLinkWt = join(root, 'bad-main-link-wt');
+    initRepo(brokenLinkMain);
+    git(brokenLinkMain, 'worktree', 'add', '-q', brokenLinkWt);
+    symlinkSync(join(root, 'does-not-exist'), join(brokenLinkMain, '.taskoid.json'));
+    writeJson(join(brokenLinkWt, '.taskoid.json'), projectConfig);
+    const linkRes = resolveRepoConfig(brokenLinkWt);
+    expect(linkRes).toMatchObject({ status: 'invalid', reason: 'config', configPath: join(brokenLinkMain, '.taskoid.json'), issues: ['.taskoid.json is not a regular file'] });
+
+    const fifoMain = join(root, 'bad-main-fifo');
+    const fifoWt = join(root, 'bad-main-fifo-wt');
+    initRepo(fifoMain);
+    git(fifoMain, 'worktree', 'add', '-q', fifoWt);
+    execFileSync('mkfifo', [join(fifoMain, '.taskoid.json')]);
+    writeJson(join(fifoWt, '.taskoid.json'), projectConfig);
+    const fifoRes = resolveRepoConfig(fifoWt);
+    expect(fifoRes).toMatchObject({ status: 'invalid', reason: 'config', configPath: join(fifoMain, '.taskoid.json'), issues: ['.taskoid.json is not a regular file'] });
+
+    const outer = join(root, 'bad-nested-parent');
+    const inner = join(outer, 'nested');
+    mkdirSync(inner, { recursive: true });
+    writeJson(join(outer, '.taskoid.json'), sharedConfig);
+    mkdirSync(join(inner, '.taskoid.json'));
+    const nestedRes = resolveRepoConfig(inner);
+    expect(nestedRes).toMatchObject({ status: 'invalid', reason: 'config', configPath: join(inner, '.taskoid.json'), issues: ['.taskoid.json is not a regular file'] });
+  });
 });
 
 describe('resolveRepoConfig — broken git', () => {
