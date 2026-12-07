@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,7 +29,16 @@ interface HookSpawn {
   stdinBytes?: number;
   budgetMs?: number;
   home?: string;
+  workerPrelude?: string;
 }
+
+const STOP_WORKER_ON_GIT_SPAWN = `
+require('node:diagnostics_channel').subscribe('child_process', ({ process: child }) => {
+  child.once('spawn', () => {
+    if (child.spawnfile === 'git') process.kill(process.pid, 'SIGSTOP');
+  });
+});
+`;
 
 let work: string;
 let bundle: string;
@@ -73,11 +82,19 @@ const directory = (name: string): string => {
   return path;
 };
 
+const workerPreludeArgs = (prelude: string | undefined): string[] => {
+  if (prelude === undefined) return [];
+  const file = join(directory('preload'), 'worker.cjs');
+  writeFileSync(file, `if (process.env.TASKOID_HOOK_INNER === '1') {\n${prelude}\n}\n`);
+  return ['--require', file];
+};
+
 const spawnHook = (spec: HookSpawn): Promise<HookRun> => new Promise((resolve) => {
   const home = spec.home ?? directory('home');
   const cwd = spec.cwd ?? directory('cwd');
+  const prelude = workerPreludeArgs(spec.workerPrelude);
   const started = performance.now();
-  const child = spawn(process.execPath, [bundle, ...(spec.args ?? []), 'hook', spec.harness, spec.event, '--outbox-dir', spec.outboxDir,
+  const child = spawn(process.execPath, [...prelude, bundle, ...(spec.args ?? []), 'hook', spec.harness, spec.event, '--outbox-dir', spec.outboxDir,
     ...(spec.budgetMs === undefined ? [] : ['--budget-ms', String(spec.budgetMs)]), ...(spec.trailing ?? [])], {
     cwd,
     env: { PATH: spec.path ?? process.env['PATH'], HOME: home, TASKOID_ORIGIN: spec.origin, TASKOID_WORKSPACE: 'acme', TMPDIR: tmpdir() },
@@ -145,12 +162,30 @@ const hookProcessesAfterReaping = async (outboxDir: string): Promise<string[]> =
   return left;
 };
 
-const fakeGit = (script: string): { path: string; pidFile: string } => {
-  const bin = directory('bin');
-  const pidFile = join(bin, 'pids');
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\n${script.replaceAll('PID_FILE', `'${pidFile}'`)}`);
-  chmodSync(join(bin, 'git'), 0o755);
+const fakeHungGit = (outboxDir: string, mode: 'hang' | 'slow-start' = 'hang') => {
+  const bin = `${outboxDir}-git`;
+  mkdirSync(bin);
+  const git = join(bin, 'git');
+  const pidFile = `${git}-pids`;
+  writeFileSync(pidFile, '');
+  mkdirSync(`${git}-hang`);
+  symlinkSync('/bin/sleep', `${git}-hang/sleep`);
+  writeFileSync(git, [
+    '#!/bin/sh',
+    ...(mode === 'slow-start' ? ['"$0-hang/sleep" 30'] : []),
+    '"$0-hang/sleep" 30 &',
+    'printf \'%s\\n\' "$$" "$!" > "$0-pids"',
+    'wait\n',
+  ].join('\n'));
+  chmodSync(git, 0o755);
   return { path: `${bin}:${process.env['PATH'] ?? ''}`, pidFile };
+};
+
+const expectHungGitToBeReaped = async (outboxDir: string, pidFile: string, timeoutMs: number): Promise<number[]> => {
+  const pids = readFileSync(pidFile, 'utf8').trim().split('\n').filter(Boolean).map(Number);
+  for (const pid of pids) expect(await diesWithin(pid, timeoutMs), String(pid)).toBe(true);
+  expect(await hookProcessesAfterReaping(outboxDir)).toEqual([]);
+  return pids;
 };
 
 const timeoutEnvelope = (harness: string, event: string) => ({ ok: true, data: { harness, event, action: 'failed', error: 'Timeout' } });
@@ -182,66 +217,56 @@ describe('taskoid hook as a spawned process', () => {
     expect(run.elapsedMs).toBeLessThan(WALL_LIMIT_MS);
   });
 
-  it('exits 0, records nothing and leaves no git process behind when git hangs', async () => {
+  it.each([
+    { scenario: 'git hangs', mode: 'hang' },
+    { scenario: 'git hangs before recording PIDs', mode: 'slow-start' },
+  ] as const)('exits 0, records nothing and leaves no git process behind when $scenario', async ({ mode }) => {
     const repo = directory('repo');
     await tool('git', ['init', '-q'], repo);
-    const bin = directory('bin');
-    const pidFile = join(bin, 'pids');
-    writeFileSync(join(bin, 'git'), `#!/bin/sh\nsleep 30 &\necho $! > '${pidFile}'\necho $$ >> '${pidFile}'\nwait\n`);
-    chmodSync(join(bin, 'git'), 0o755);
     const outboxDir = join(directory('git'), 'outbox');
+    const git = fakeHungGit(outboxDir, mode);
     const run = await spawnHook({
-      harness: 'claude-code', event: 'SessionStart', origin: downOrigin, outboxDir, cwd: repo, path: `${bin}:${process.env['PATH'] ?? ''}`,
+      harness: 'claude-code', event: 'SessionStart', origin: downOrigin, outboxDir, cwd: repo, path: git.path,
     });
     expect(run.code).toBe(0);
     expect(run.elapsedMs).toBeLessThan(WALL_LIMIT_MS);
     expect(run.stdout).toContain('git could not resolve the repository');
     expect(() => readdirSync(join(outboxDir, 'entries'))).toThrow();
-    const pids = readFileSync(pidFile, 'utf8').trim().split('\n').map(Number);
-    expect(pids).toHaveLength(2);
-    for (const pid of pids) expect(await diesWithin(pid, 1000), String(pid)).toBe(true);
-    expect(await hookProcessesAfterReaping(outboxDir)).toEqual([]);
+    const pids = await expectHungGitToBeReaped(outboxDir, git.pidFile, 1000);
+    if (mode === 'slow-start') expect(pids).toEqual([]);
   });
 
   it('kills a hung git and its grandchild on the supervisor deadline while the worker cannot run its own git timeout', async () => {
     const repo = directory('repo');
     await tool('git', ['init', '-q'], repo);
-    const git = fakeGit('sleep 30 &\necho $! > PID_FILE\necho $$ >> PID_FILE\nkill -STOP $PPID\nwait\n');
     const outboxDir = join(directory('git-stopped'), 'outbox');
+    const git = fakeHungGit(outboxDir);
     const run = await spawnHook({
       harness: 'claude-code', event: 'SessionStart', origin: downOrigin, outboxDir, cwd: repo, path: git.path, args: ['--json'],
+      workerPrelude: STOP_WORKER_ON_GIT_SPAWN,
     });
     expect(run).toMatchObject({ code: 0, stderr: '' });
     expect(run.elapsedMs).toBeLessThan(WALL_LIMIT_MS);
     expect(JSON.parse(run.stdout)).toEqual(timeoutEnvelope('claude-code', 'SessionStart'));
-    const pids = readFileSync(git.pidFile, 'utf8').trim().split('\n').map(Number);
-    expect(pids).toHaveLength(2);
-    for (const pid of pids) expect(await diesWithin(pid, 500), String(pid)).toBe(true);
-    expect(await hookProcessesAfterReaping(outboxDir)).toEqual([]);
+    expect(await expectHungGitToBeReaped(outboxDir, git.pidFile, 500)).toHaveLength(2);
   });
 
   it('prints the fallback JSON envelope when the worker dies early without output', async () => {
-    const repo = directory('repo');
-    await tool('git', ['init', '-q'], repo);
-    const git = fakeGit('kill -9 $PPID\n');
     const outboxDir = join(directory('worker-killed'), 'outbox');
-    const run = await spawnHook({
-      harness: 'codex', event: 'Stop', origin: downOrigin, outboxDir, cwd: repo, path: git.path, args: ['--json'],
-    });
+    const spec = { harness: 'codex', event: 'Stop', origin: downOrigin, outboxDir, workerPrelude: 'process.kill(process.pid, "SIGKILL");' };
+    const run = await spawnHook({ ...spec, args: ['--json'] });
     expect(run).toMatchObject({ code: 0, stderr: '' });
     expect(run.elapsedMs).toBeLessThan(WALL_LIMIT_MS);
     expect(JSON.parse(run.stdout)).toEqual(timeoutEnvelope('codex', 'Stop'));
-    const plain = await spawnHook({ harness: 'codex', event: 'Stop', origin: downOrigin, outboxDir, cwd: repo, path: git.path });
+    const plain = await spawnHook(spec);
     expect(plain).toMatchObject({ code: 0, stdout: '', stderr: '' });
   });
 
   it('supervises a hook that the fast parser leaves to Commander', async () => {
-    const repo = directory('repo');
-    await tool('git', ['init', '-q'], repo);
-    const git = fakeGit('kill -STOP $PPID\n');
     const outboxDir = join(directory('commander-fallback'), 'outbox');
     const run = await spawnHook({
-      harness: 'codex', event: 'Stop', origin: downOrigin, outboxDir, cwd: repo, path: git.path, args: ['--json'], trailing: ['--budget-ms', '-h'],
+      harness: 'codex', event: 'Stop', origin: downOrigin, outboxDir, args: ['--json'], trailing: ['--budget-ms', '-h'],
+      workerPrelude: 'process.kill(process.pid, "SIGSTOP");',
     });
     expect(run).toMatchObject({ code: 0, stderr: '' });
     expect(run.elapsedMs).toBeLessThan(WALL_LIMIT_MS);
