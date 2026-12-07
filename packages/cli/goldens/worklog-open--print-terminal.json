@@ -16,30 +16,20 @@
     "data": {
       "open": {
         "kind": "terminal",
+        "agentKind": "claude-code",
+        "sessionId": "golden-claude",
         "host": "<host>",
         "cwd": "/work/golden",
         "argv": [
           "claude",
           "--resume",
           "golden-claude"
-        ],
-        "remoteArgv": [
-          "ssh",
-          "-t",
-          "golden-host",
-          "claude",
-          "--resume",
-          "golden-claude"
         ]
       },
       "step": {
-        "kind": "run",
-        "argv": [
-          "claude",
-          "--resume",
-          "golden-claude"
-        ],
-        "cwd": "/work/golden"
+        "kind": "copy",
+        "text": "claude --resume golden-claude",
+        "label": "Resume in /work/golden (not a directory under a trusted root, not run)"
       },
       "ran": false
     }

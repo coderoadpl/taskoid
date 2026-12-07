@@ -9355,6 +9355,16 @@
               "type": "string",
               "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "pattern": "^\"[1-9][0-9]*\"$"
+            }
           }
         ],
         "responses": {
@@ -9575,6 +9585,16 @@
               "type": "string",
               "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,254}$"
             }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "pattern": "^\"[1-9][0-9]*\"$"
+            }
           }
         ],
         "responses": {
@@ -9587,6 +9607,19 @@
                   "enum": [
                     "true"
                   ]
+                }
+              },
+              "ETag": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "string",
+                  "pattern": "^\"[1-9][0-9]*\"$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
                 }
               }
             },

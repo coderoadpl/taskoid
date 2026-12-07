@@ -15,6 +15,7 @@
         "mapping": {
           "host": "<host>",
           "environmentId": "studio-env",
+          "version": 1,
           "updatedAt": "<timestamp>"
         }
       },

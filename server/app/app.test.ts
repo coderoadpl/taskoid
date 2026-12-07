@@ -441,8 +441,9 @@ describe('buildApp routes', () => {
     expect(operation?.operationId).toBe(name);
     const singleResource = ['taskGet', 'tasksCreate', 'taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore'].includes(name)
       || /^(label|project|status|section|epic|comment)(Get|Create|Update|Delete|Archive|Unarchive|Restore|Start|Complete|Cancel|Reopen)$/.test(name)
-      || /^workLog(Get|Upsert|Update|LinkTask|LinkThread|Event|Route)$/.test(name);
-    const check = async (response: Response, status: number, preview = false) => {
+      || /^workLog(Get|Upsert|Update|LinkTask|LinkThread|Event|Route)$/.test(name)
+      || name === 't3HostMappingPut';
+    const check =async (response: Response, status: number, preview = false) => {
       expect(response.status).toBe(status);
       const mediaType = response.headers.get('content-type')?.split(';')[0] ?? '';
       const schema = operation?.responses[String(status)]?.content[mediaType]?.schema;
@@ -468,8 +469,8 @@ describe('buildApp routes', () => {
       expect(validate({ unexpected: true })).toBe(false);
       if (name !== 'openapi' || status >= 400) expect(response.headers.get('cache-control')).toBe('no-store');
       if (status === 200 && singleResource && !preview) {
-        const version = z.union([z.object({ version: z.number() }), z.object({ task: z.object({ version: z.number() }) }), z.object({ epic: z.object({ version: z.number() }) }), z.object({ comment: z.object({ version: z.number() }) }), z.object({ workLog: z.object({ version: z.number() }) })]).parse(object['data']);
-        expect(response.headers.get('etag')).toBe('"' + ('version' in version ? version.version : 'task' in version ? version.task.version : 'comment' in version ? version.comment.version : 'workLog' in version ? version.workLog.version : version.epic.version) + '"');
+        const version = z.union([z.object({ version: z.number() }), z.object({ task: z.object({ version: z.number() }) }), z.object({ epic: z.object({ version: z.number() }) }), z.object({ comment: z.object({ version: z.number() }) }), z.object({ workLog: z.object({ version: z.number() }) }), z.object({ mapping: z.object({ version: z.number() }) })]).parse(object['data']);
+        expect(response.headers.get('etag')).toBe('"' + ('version' in version ? version.version : 'task' in version ? version.task.version : 'comment' in version ? version.comment.version : 'workLog' in version ? version.workLog.version : 'mapping' in version ? version.mapping.version : version.epic.version) + '"');
         expect(operation?.responses['200']?.headers).toHaveProperty('ETag');
         expect(operation?.responses['200']?.headers).toHaveProperty('Cache-Control');
       }

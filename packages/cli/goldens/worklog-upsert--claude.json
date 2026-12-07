@@ -53,17 +53,11 @@
         "version": 1,
         "open": {
           "kind": "terminal",
+          "agentKind": "claude-code",
+          "sessionId": "golden-claude",
           "host": "<host>",
           "cwd": "/work/golden",
           "argv": [
-            "claude",
-            "--resume",
-            "golden-claude"
-          ],
-          "remoteArgv": [
-            "ssh",
-            "-t",
-            "golden-host",
             "claude",
             "--resume",
             "golden-claude"
