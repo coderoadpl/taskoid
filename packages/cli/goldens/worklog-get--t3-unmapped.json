@@ -51,7 +51,8 @@
         "label": "T3 Code thread id (map host golden-studio to a T3 environment to open it)"
       },
       "tasks": [],
-      "events": []
+      "events": [],
+      "latestEventReceivedAt": null
     }
   }
 }

@@ -50,7 +50,8 @@
         "url": "https://app.t3.codes/threads/studio-env/legacy-thread"
       },
       "tasks": [],
-      "events": []
+      "events": [],
+      "latestEventReceivedAt": null
     }
   }
 }

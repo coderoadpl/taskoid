@@ -73,7 +73,8 @@
             "turns": 1
           }
         }
-      ]
+      ],
+      "latestEventReceivedAt": "<timestamp>"
     }
   }
 }
