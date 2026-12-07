@@ -168,11 +168,12 @@ const fakeHungGit = (outboxDir: string, mode: 'hang' | 'slow-start' = 'hang') =>
   const git = join(bin, 'git');
   const pidFile = `${git}-pids`;
   writeFileSync(pidFile, '');
-  symlinkSync('/bin/sleep', `${git}-sleep`);
+  mkdirSync(`${git}-hang`);
+  symlinkSync('/bin/sleep', `${git}-hang/sleep`);
   writeFileSync(git, [
     '#!/bin/sh',
-    ...(mode === 'slow-start' ? ['"$0-sleep" 30'] : []),
-    '"$0-sleep" 30 &',
+    ...(mode === 'slow-start' ? ['"$0-hang/sleep" 30'] : []),
+    '"$0-hang/sleep" 30 &',
     'printf \'%s\\n\' "$$" "$!" > "$0-pids"',
     'wait\n',
   ].join('\n'));
