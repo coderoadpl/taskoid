@@ -354,4 +354,23 @@ describe('planTodoistJsonMigration', () => {
     expect(withInvalid.map((item) => item.status)).toEqual(['conflict', 'invalid']);
     expect(withInvalid[0]).toMatchObject({ scope: 'target', conflictsWith: ['/wt2/.claude/todoist.json'] });
   });
+
+  it('collects repository keys from agreeing duplicates so clone conflict checks do not depend on input order', () => {
+    const wtNoKey: TodoistJsonCandidate = {
+      source: '/wt-a/.claude/todoist.json', target: '/repo/.taskoid.json', primary: false, repoKey: null, document: { projectId: 'a' },
+    };
+    const wtWithKey: TodoistJsonCandidate = {
+      source: '/wt-b/.claude/todoist.json', target: '/repo/.taskoid.json', primary: false, repoKey: 'github.com/x/y', document: { projectId: 'a' },
+    };
+    const disagreeClone = clone('/other/.claude/todoist.json', '/other/.taskoid.json', 'github.com/x/y', { projectId: 'b' });
+
+    const firstNoKey = planTodoistJsonMigration([wtNoKey, wtWithKey, disagreeClone], options);
+    const firstWithKey = planTodoistJsonMigration([wtWithKey, wtNoKey, disagreeClone], options);
+    expect(firstNoKey.map((item) => [item.status, 'scope' in item ? item.scope : null])).toEqual([
+      ['conflict', 'repository'], ['duplicate', 'target'], ['conflict', 'repository'],
+    ]);
+    expect(firstWithKey.map((item) => [item.status, 'scope' in item ? item.scope : null])).toEqual([
+      ['conflict', 'repository'], ['duplicate', 'target'], ['conflict', 'repository'],
+    ]);
+  });
 });

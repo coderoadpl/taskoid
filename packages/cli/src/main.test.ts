@@ -1,6 +1,6 @@
 import { taskCreateInputSchema } from '@taskoid/contract';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { toProblem } from '@taskoid/contract';
@@ -2474,6 +2474,55 @@ describe('repo resolve and migrate todoist-json commands', () => {
       '  warning(project-id-kept) $.projectId: No project map given; the Todoist project id b was kept as is',
       `  disagrees with ${join(wtOne, '.claude', 'todoist.json')}; nothing written`,
       'dry run: convert 0, duplicate 0, conflict 2, invalid 0, written 0, unchanged 0, targetExists 0',
+    ].join('\n'));
+  });
+
+  it('keeps explicit broken symlinks as per-item invalid and preserves winner notices for repository duplicates', async () => {
+    const valid = join(dir, 'sym-batch-valid');
+    todoistFile(valid, { projectId: 'a' });
+    const holder = join(dir, 'sym-batch-broken');
+    mkdirSync(join(holder, '.claude'), { recursive: true });
+    const brokenLink = join(holder, '.claude', 'todoist.json');
+    symlinkSync(join(dir, 'does-not-exist.json'), brokenLink);
+
+    logSpy.mockClear();
+    await run('migrate', 'todoist-json', brokenLink, valid, '--workspace', 'acme', '--json');
+    expect(process.exitCode).toBe(0);
+    expect(soleJson()).toMatchObject({
+      ok: true,
+      data: {
+        counts: { convert: 1, invalid: 1 },
+        items: [
+          { status: 'invalid', source: brokenLink },
+          { status: 'convert', target: join(valid, '.taskoid.json') },
+        ],
+      },
+    });
+
+    const cloneA = join(dir, 'dup-win-a');
+    const cloneB = join(dir, 'dup-win-b');
+    mkdirSync(cloneA);
+    mkdirSync(cloneB);
+    execFileSync('git', ['init', '-q'], { cwd: cloneA, stdio: 'ignore' });
+    execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/org/dup-win.git'], { cwd: cloneA, stdio: 'ignore' });
+    execFileSync('git', ['init', '-q'], { cwd: cloneB, stdio: 'ignore' });
+    execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/org/dup-win.git'], { cwd: cloneB, stdio: 'ignore' });
+    todoistFile(cloneA, { projectId: 'a' });
+    todoistFile(cloneB, { projectId: 'a' });
+    todoistFile(join(cloneB, 'sub'), { projectId: 'b' });
+
+    logSpy.mockClear();
+    await run('migrate', 'todoist-json', cloneA, cloneB, '--workspace', 'acme');
+    expect(logSpy).toHaveBeenLastCalledWith([
+      `convert\tdry-run\t${join(cloneA, '.claude', 'todoist.json')} -> ${join(cloneA, '.taskoid.json')}`,
+      '  warning(project-id-kept) $.projectId: No project map given; the Todoist project id a was kept as is',
+      `duplicate\tdry-run\t${join(cloneB, '.claude', 'todoist.json')} -> ${join(cloneB, '.taskoid.json')}`,
+      '  warning(project-id-kept) $.projectId: No project map given; the Todoist project id a was kept as is',
+      `  same mapping as ${join(cloneA, '.claude', 'todoist.json')} (another clone of the same repository)`,
+      `conflict\tskipped\t${join(cloneB, 'sub', '.claude', 'todoist.json')} -> ${join(cloneB, '.taskoid.json')}`,
+      '  warning(project-id-kept) $.projectId: No project map given; the Todoist project id b was kept as is',
+      `  differs from ${join(cloneB, '.claude', 'todoist.json')}, which wins`,
+      'dry run: convert 1, duplicate 1, conflict 1, invalid 0, written 0, unchanged 0, targetExists 0',
     ].join('\n'));
   });
 });

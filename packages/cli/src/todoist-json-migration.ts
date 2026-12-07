@@ -167,7 +167,7 @@ export const repositoryKey = (url: string, baseDir?: string): string | null => {
   }
   const parsed = stripped.includes('://') && URL.canParse(stripped) ? new URL(stripped) : null;
   const scp = parsed === null ? /^(?:[^@/]+@)?([^:/]+):(.+)$/u.exec(stripped) : null;
-  const parsedPort = parsed === null || (parsed.protocol === 'ssh:' && parsed.port === '22') ? '' : parsed.port;
+  const parsedPort = parsed === null || ((parsed.protocol === 'ssh:' || parsed.protocol === 'git+ssh:') && parsed.port === '22') ? '' : parsed.port;
   const host = parsed !== null
     ? `${parsed.hostname.toLowerCase()}${parsedPort === '' ? '' : `:${parsedPort}`}`
     : (scp?.[1] ?? '').toLowerCase();
@@ -191,6 +191,14 @@ const originUrl = (directory: string): string | null => {
 
 const unreadable = (message: string, issue: string) => validation(message, { issues: [issue] });
 
+const isRegularFile = (path: string): boolean => {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+};
+
 const candidateFor = (source: string): TodoistJsonCandidate => {
   const owner = basename(dirname(source)) === '.claude' ? dirname(dirname(source)) : dirname(source);
   const git = discoverGit(owner);
@@ -202,14 +210,14 @@ const candidateFor = (source: string): TodoistJsonCandidate => {
   const primary = owner === targetDirectory;
   const remote = git.kind === 'repo' ? originUrl(git.topLevel) : null;
   const remoteRepoKey = remote === null ? null : repositoryKey(remote, targetDirectory);
+  if (!isRegularFile(source)) {
+    return {
+      source, target, primary, repoKey: remoteRepoKey,
+      error: unreadable('.claude/todoist.json is not a regular file', 'Expected a regular file'),
+    };
+  }
   let document: unknown;
   try {
-    if (!statSync(source).isFile()) {
-      return {
-        source, target, primary, repoKey: remoteRepoKey,
-        error: unreadable('.claude/todoist.json is not a regular file', 'Expected a regular file'),
-      };
-    }
     document = JSON.parse(readFileSync(source, 'utf8'));
   } catch (error) {
     return {
@@ -253,17 +261,19 @@ const existingTarget = (path: string, expected: string): 'absent' | 'same' | 'ot
   }
 };
 
-const targetState = (target: string, config: TaskoidJson, write: boolean): TargetState => {
+type WriteAttempt = { ok: true; write: TargetState } | { ok: false; error: ReturnType<typeof validation> };
+
+const targetState = (target: string, config: TaskoidJson, write: boolean): WriteAttempt => {
   const existing = existingTarget(target, taskoidJsonText(config));
-  if (existing !== 'absent') return existing === 'same' ? 'unchanged' : 'target-exists';
-  if (!write) return 'dry-run';
+  if (existing !== 'absent') return { ok: true, write: existing === 'same' ? 'unchanged' : 'target-exists' };
+  if (!write) return { ok: true, write: 'dry-run' };
   try {
     writeTaskoidJsonAtomically(target, config);
   } catch (error) {
-    if (hasCode(error, 'EEXIST')) return 'target-exists';
-    throw error;
+    if (hasCode(error, 'EEXIST')) return { ok: true, write: 'target-exists' };
+    return { ok: false, error: unreadable('Could not write .taskoid.json', error instanceof Error ? error.message : String(error)) };
   }
-  return 'written';
+  return { ok: true, write: 'written' };
 };
 
 const writesTarget = (item: TodoistJsonPlanItem): item is Extract<TodoistJsonPlanItem, { status: 'convert' | 'duplicate' }> =>
@@ -277,10 +287,13 @@ export const migrateTodoistJson = (
   const known = new Set(discovered.map((candidate) => candidate.source));
   const mainCheckouts = [...new Set(mainCheckoutSources(discovered))].filter((source) => !known.has(source)).map(candidateFor);
   const candidates = [...mainCheckouts, ...discovered];
-  const items = planTodoistJsonMigration(candidates, options).map((item): MigrationItem => ({
-    ...item,
-    write: writesTarget(item) ? targetState(item.target, item.taskoidJson, options.write) : 'skipped',
-  }));
+  const items = planTodoistJsonMigration(candidates, options).map((item): MigrationItem => {
+    if (!writesTarget(item)) return { ...item, write: 'skipped' };
+    const outcome = targetState(item.target, item.taskoidJson, options.write);
+    return outcome.ok
+      ? { ...item, write: outcome.write }
+      : { status: 'invalid', source: item.source, target: item.target, error: outcome.error, write: 'skipped' };
+  });
   const count = (predicate: (item: MigrationItem) => boolean): number => items.filter(predicate).length;
   return {
     write: options.write,

@@ -49,6 +49,7 @@ describe('repositoryKey', () => {
       'https://user:secret@GitHub.com/org/repo.git',
       'https://github.com:443/org/repo',
       'ssh://git@github.com:22/org/repo',
+      'git+ssh://git@github.com:22/org/repo.git',
       'git@github.com:org/repo.git',
       'https://github.com/org/repo/',
     ].map((url) => repositoryKey(url));
@@ -460,5 +461,32 @@ describe('migrateTodoistJson', () => {
     expect(forward.items.map((item) => [item.status, item.write])).toEqual([['conflict', 'skipped'], ['conflict', 'skipped']]);
     expect(reversed.items.map((item) => [item.status, item.write])).toEqual([['conflict', 'skipped'], ['conflict', 'skipped']]);
     expect(existsSync(join(mainRepo, '.taskoid.json'))).toBe(false);
+  });
+
+  it('reports individual write errors as invalid instead of aborting the remaining migrations', () => {
+    const first = join(root, 'write-first');
+    const blocked = join(root, 'write-blocked');
+    const third = join(root, 'write-third');
+    todoist(first, { projectId: 'a' });
+    todoist(blocked, { projectId: 'b' });
+    todoist(third, { projectId: 'a' });
+    chmodSync(blocked, 0o555);
+    let report: ReturnType<typeof migrateTodoistJson>;
+    try {
+      report = migrateTodoistJson([first, blocked, third], {
+        ...options,
+        projectMap: { ...projectMap, b: 'prj_01j2g00000e008000000000002' },
+        write: true,
+      });
+    } finally {
+      chmodSync(blocked, 0o755);
+    }
+    expect(report.items.map((item) => [item.status, item.write])).toEqual([
+      ['convert', 'written'], ['invalid', 'skipped'], ['convert', 'written'],
+    ]);
+    expect(report.items[1]).toMatchObject({ error: { message: 'Could not write .taskoid.json' } });
+    expect(report.counts).toMatchObject({ convert: 2, invalid: 1, written: 2 });
+    expect(existsSync(join(first, '.taskoid.json'))).toBe(true);
+    expect(existsSync(join(third, '.taskoid.json'))).toBe(true);
   });
 });

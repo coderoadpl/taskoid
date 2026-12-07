@@ -6,7 +6,7 @@ import { portfolioQuerySchema, type Overview, type Portfolio } from '@taskoid/co
 import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInputSchema, projectUpdateInputSchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema } from '@taskoid/contract';
 import { workspaceUpdateSchema } from '@taskoid/domain';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
 import { hostname } from 'node:os';
 import { Command, Option } from 'commander';
@@ -1750,7 +1750,8 @@ const migrationLines = (report: MigrationReport): string => [
     ...(item.status === 'invalid' ? [] : item.warnings.map((warning) => `  warning(${warning.code}) ${warning.path}: ${warning.message}`)),
     ...(item.status === 'duplicate' ? [`  same mapping as ${item.duplicateOf}${item.scope === 'repository' ? ' (another clone of the same repository)' : ''}`] : []),
     ...(item.status === 'conflict' ? [item.scope === 'target'
-      ? (report.items.some((other) => other.target === item.target && other.status === 'convert')
+      ? (report.items.some((other) => other.target === item.target
+        && (other.status === 'convert' || (other.status === 'duplicate' && other.scope === 'repository')))
         ? `  differs from ${item.conflictsWith.join(', ')}, which wins`
         : `  disagrees with ${item.conflictsWith.join(', ')}; nothing written`)
       : `  disagrees with ${item.conflictsWith.join(', ')} for the same repository; nothing written`] : []),
@@ -1798,7 +1799,14 @@ migrate.command('todoist-json [paths...]')
       return;
     }
     const roots = (paths.length === 0 ? [process.cwd()] : paths).map((path) => resolvePath(path));
-    const missing = roots.filter((path) => !existsSync(path));
+    const missing = roots.filter((path) => {
+      try {
+        lstatSync(path);
+        return false;
+      } catch (error) {
+        return error instanceof Error && 'code' in error && error.code === 'ENOENT';
+      }
+    });
     if (missing.length > 0) {
       emit(err(validation(`Path not found: ${missing.join(', ')}`)), output, () => '');
       return;

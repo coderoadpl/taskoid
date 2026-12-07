@@ -297,7 +297,7 @@ export const planTodoistJsonMigration = (
     byTarget.set(candidate.target, [...byTarget.get(candidate.target) ?? [], entry]);
   }
 
-  const winners = new Map<string, { candidate: TodoistJsonCandidate; item: ConvertItem }>();
+  const winners = new Map<string, { candidate: TodoistJsonCandidate; item: ConvertItem; repoKeys: Set<string> }>();
   for (const [target, group] of byTarget.entries()) {
     const valid = group.filter((entry): entry is ValidConversion => entry.ok);
     const invalid = group.filter((entry): entry is Extract<CandidateConversion, { ok: false }> => !entry.ok);
@@ -323,21 +323,24 @@ export const planTodoistJsonMigration = (
       : firstValid !== undefined && valid.every((entry) => sameJson(firstValid.taskoidJson, entry.taskoidJson));
 
     if (firstValid !== undefined && unanimous) {
-      const winner = targetWinner(firstValid, target);
-      winners.set(target, winner);
-      items.set(firstValid.candidate, winner.item);
+      const { candidate, item } = targetWinner(firstValid, target);
+      const repoKeys = new Set<string>();
+      if (firstValid.candidate.repoKey !== undefined && firstValid.candidate.repoKey !== null) repoKeys.add(firstValid.candidate.repoKey);
+      winners.set(target, { candidate, item, repoKeys });
+      items.set(firstValid.candidate, item);
       for (const entry of valid) {
         if (entry === firstValid) continue;
-        if (sameJson(winner.item.taskoidJson, entry.taskoidJson)) {
+        if (sameJson(item.taskoidJson, entry.taskoidJson)) {
           items.set(entry.candidate, {
             status: 'duplicate', scope: 'target', source: entry.candidate.source, target,
-            duplicateOf: winner.item.source, taskoidJson: entry.taskoidJson, warnings: entry.warnings,
+            duplicateOf: item.source, taskoidJson: entry.taskoidJson, warnings: entry.warnings,
           });
-          mergeWarnings(winner.item, entry.warnings);
+          mergeWarnings(item, entry.warnings);
+          if (entry.candidate.repoKey !== undefined && entry.candidate.repoKey !== null) repoKeys.add(entry.candidate.repoKey);
         } else {
           items.set(entry.candidate, {
             status: 'conflict', scope: 'target', source: entry.candidate.source, target,
-            conflictsWith: [winner.item.source], taskoidJson: entry.taskoidJson, warnings: entry.warnings,
+            conflictsWith: [item.source], taskoidJson: entry.taskoidJson, warnings: entry.warnings,
           });
         }
       }
@@ -357,9 +360,9 @@ export const planTodoistJsonMigration = (
   const byRepository = new Map<string, { candidate: TodoistJsonCandidate; item: ConvertItem }[]>();
   const unresolvedByRepository = new Map<string, string[]>();
   for (const winner of winners.values()) {
-    const key = winner.candidate.repoKey;
-    if (key === undefined || key === null) continue;
-    byRepository.set(key, [...byRepository.get(key) ?? [], winner]);
+    for (const key of winner.repoKeys) {
+      byRepository.set(key, [...byRepository.get(key) ?? [], winner]);
+    }
   }
   for (const candidate of ordered) {
     const key = candidate.repoKey;
@@ -369,29 +372,40 @@ export const planTodoistJsonMigration = (
       unresolvedByRepository.set(key, [...unresolvedByRepository.get(key) ?? [], item.source]);
     }
   }
+  const setRepositoryConflict = (candidate: TodoistJsonCandidate, fallback: ConvertItem, conflicts: readonly string[]): void => {
+    const existing = items.get(candidate);
+    const prev = existing?.status === 'conflict' && existing.scope === 'repository' ? existing.conflictsWith : [];
+    const base = existing?.status === 'conflict' || existing?.status === 'convert' || existing?.status === 'duplicate' ? existing : fallback;
+    items.set(candidate, {
+      status: 'conflict',
+      scope: 'repository',
+      source: base.source,
+      target: base.target,
+      conflictsWith: [...new Set([...prev, ...conflicts.filter((other) => other !== base.source)])],
+      taskoidJson: base.taskoidJson,
+      warnings: base.warnings,
+    });
+  };
   for (const [key, clones] of byRepository.entries()) {
     const [first, ...others] = clones;
     if (first === undefined) continue;
     const unresolved = unresolvedByRepository.get(key) ?? [];
     if (unresolved.length > 0) {
       const allSources = [...new Set([...clones.map((clone) => clone.item.source), ...unresolved])];
-      for (const { candidate, item } of clones) {
-        items.set(candidate, { ...item, status: 'conflict', scope: 'repository', conflictsWith: allSources.filter((other) => other !== item.source) });
-      }
+      for (const { candidate, item } of clones) setRepositoryConflict(candidate, item, allSources);
       continue;
     }
     if (others.length === 0) continue;
     if (others.every(({ item }) => sameJson(first.item.taskoidJson, item.taskoidJson))) {
       for (const { candidate, item } of others) {
+        if (items.get(candidate)?.status === 'conflict') continue;
         items.set(candidate, { ...item, status: 'duplicate', scope: 'repository', duplicateOf: first.item.source });
         mergeWarnings(first.item, item.warnings);
       }
       continue;
     }
-    for (const { candidate, item } of clones) {
-      const conflictsWith = clones.map((clone) => clone.item.source).filter((other) => other !== item.source);
-      items.set(candidate, { ...item, status: 'conflict', scope: 'repository', conflictsWith });
-    }
+    const allSources = clones.map((clone) => clone.item.source);
+    for (const { candidate, item } of clones) setRepositoryConflict(candidate, item, allSources);
   }
 
   return candidates.flatMap((candidate) => {
