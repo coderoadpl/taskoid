@@ -1,0 +1,69 @@
+{
+  "argv": [
+    "--json",
+    "worklog",
+    "link-task",
+    "{{worklogB}}",
+    "{{worklogTaskB}}"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "workLog": {
+        "id": "<wl#9>",
+        "projectId": null,
+        "actorId": "<act#1>",
+        "installationId": null,
+        "agentKind": "codex",
+        "provider": null,
+        "nativeSessionId": "epic-b",
+        "nativeThreadId": null,
+        "rootSessionId": null,
+        "forkedFromThreadId": null,
+        "agentId": null,
+        "agentType": null,
+        "parentWorkLogId": null,
+        "t3EnvironmentId": null,
+        "t3ThreadId": null,
+        "threadUrl": null,
+        "host": "<host>",
+        "cwd": null,
+        "repoRoot": null,
+        "repositoryUrl": null,
+        "gitBranch": null,
+        "commitSha": null,
+        "worktreePath": null,
+        "resume": null,
+        "modelRequested": null,
+        "modelServed": null,
+        "title": null,
+        "summary": null,
+        "artifacts": [],
+        "state": "active",
+        "evidenceLevel": "client-reported",
+        "startedAt": "<timestamp>",
+        "lastActivityAt": "<timestamp>",
+        "endedAt": null,
+        "localSequence": 0,
+        "version": 2,
+        "open": {
+          "kind": "terminal",
+          "agentKind": "codex",
+          "sessionId": "epic-b",
+          "host": "<host>",
+          "cwd": null,
+          "argv": [
+            "codex",
+            "resume",
+            "epic-b"
+          ]
+        }
+      },
+      "link": {
+        "taskId": "<tsk#13>",
+        "relation": "primary"
+      }
+    }
+  }
+}

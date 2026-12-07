@@ -9,7 +9,7 @@ import {
   type workLogEventResultSchema, type workLogLinkResultSchema, type workLogWriteResultSchema,
 } from '@taskoid/contract';
 import { z } from 'zod';
-import { authorizeTenant, mayOnProject, mayOnUnresolvedProject } from '../authorize.js';
+import { authorizeTenant, mayOnProject, mayOnUnresolvedProject, mayWithToken } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import type { Clock, IdGenerator } from '../ports.js';
 import { isCatalogRetry } from '../project-catalog.js';
@@ -95,7 +95,7 @@ const logId = (id: string) => {
   const decoded = decodePublicId('wl', id);
   return decoded === null ? err(validation('Invalid work log id')) : ok(decoded);
 };
-const optionalId = (prefix: 'prj' | 'ins' | 'wl' | 'tsk', value: string | null | undefined): Result<string | null | undefined, AppError> => {
+const optionalId = (prefix: 'prj' | 'ins' | 'wl' | 'tsk' | 'epc', value: string | null | undefined): Result<string | null | undefined, AppError> => {
   if (value === undefined || value === null) return ok(value);
   const decoded = decodePublicId(prefix, value);
   return decoded === null ? err(validation(`Invalid ${prefix} id`)) : ok(decoded);
@@ -280,17 +280,21 @@ export const listWorkLogs = async (ctx: Ctx, query: unknown, deps: Pick<WorkLogD
   if (!projectId.ok) return projectId;
   const taskId = optionalId('tsk', parsed.data.taskId);
   if (!taskId.ok) return taskId;
+  const epicId = optionalId('epc', parsed.data.epicId);
+  if (!epicId.ok) return epicId;
   const { state, agentKind, unrouted } = parsed.data;
   const empty = ok({ items: [], nextCursor: null });
   if (projectId.value && !mayOnProject(ctx, 'worklog:read', projectId.value)) return empty;
   if (unrouted === 'true' && listedAccess(ctx)) return empty;
   if (taskId.value && !(await taskReadable(ctx, deps, scope.value, taskId.value)).ok) return empty;
+  if (epicId.value && !mayWithToken(ctx, 'task:read')) return empty;
   const nowMs = Date.parse(deps.clock.nowIso());
   const filter: PageRequest & WorkLogListFilter = {
     ...page.data,
     stalledBefore: new Date(nowMs - WORK_LOG_STALLED_AFTER_MS).toISOString(),
     ...(projectId.value ? { projectId: projectId.value } : {}),
     ...(taskId.value ? { taskId: taskId.value } : {}),
+    ...(epicId.value ? { epicId: epicId.value } : {}),
     ...(state ? { state } : {}),
     ...(agentKind ? { agentKind } : {}),
     ...(unrouted ? { unrouted: unrouted === 'true' } : {}),

@@ -53,7 +53,7 @@ const RESOURCE_SCOPES: Partial<Record<Capability, string>> = {
   'change:read': 'changes:read',
   'worklog:read': 'worklogs:read', 'worklog:write': 'worklogs:write',
 };
-const mayWithToken = (ctx: Ctx, capability: Capability) => {
+export const mayWithToken = (ctx: Ctx, capability: Capability): boolean => {
   const scope = RESOURCE_SCOPES[capability];
   const scoped = ctx.identity.scopes === undefined || scope === undefined || ctx.identity.scopes.includes(scope);
   return scoped && authorize(ctx, capability) === null;

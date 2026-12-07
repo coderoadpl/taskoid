@@ -1738,24 +1738,27 @@ const spawnExecutor = (json: boolean): OpenExecutor => (argv, cwd) => new Promis
 });
 
 worklog.command('list').description('List WorkLogs by start time, one page at a time')
-  .option('--project <KEY|prj_>').option('--state <state>').option('--agent-kind <kind>').option('--task <ref|tsk_>')
+  .option('--project <KEY|prj_>').option('--state <state>').option('--agent-kind <kind>').option('--task <ref|tsk_>').option('--epic <ref|epc_>')
   .option('--unrouted', 'only WorkLogs without a project').option('--routed', 'only WorkLogs with a project')
   .option('--cursor <cursor>').option('--limit <n>').option('--all', 'follow every page', false)
   .action(async (options: unknown) => {
     const ctx = cliCtx();
-    const { all, project: projectFlag, task: taskFlag, unrouted, routed, ...rest } = optionsRecord(options);
+    const { all, project: projectFlag, task: taskFlag, epic: epicFlag, unrouted, routed, ...rest } = optionsRecord(options);
     const project = await resolveProject(ctx.api, z.string().optional().parse(projectFlag), true);
     if (!project.ok) { emit(project, ctx.output, () => ''); return; }
     const task = typeof taskFlag === 'string' ? await workLogTask(ctx.api, taskFlag) : ok(undefined);
     if (!task.ok) { emit(task, ctx.output, () => ''); return; }
+    if (epicFlag === 'null') { emit(err(validation('worklog list --epic takes an epic id or ref; null is not a filter')), ctx.output, () => ''); return; }
+    const epic = await resolveEpic(ctx.api, z.string().optional().parse(epicFlag));
+    if (!epic.ok) { emit(epic, ctx.output, () => ''); return; }
     const query = parseArgs(workLogsQuerySchema, {
-      ...rest, ...(project.value ? { projectId: project.value } : {}), ...(task.value ? { taskId: task.value } : {}),
+      ...rest, ...(project.value ? { projectId: project.value } : {}), ...(task.value ? { taskId: task.value } : {}), ...(epic.value ? { epicId: epic.value } : {}),
       ...(unrouted === true ? { unrouted: 'true' } : routed === true ? { unrouted: 'false' } : {}),
     }, ctx.output);
     if (!query) return;
     const result = all === true ? await collectPages((cursor) => ctx.api.listWorkLogs({ ...query, ...(cursor === undefined ? {} : { cursor }) })) : await ctx.api.listWorkLogs(query);
     emit(result, ctx.output, (data) => pageLines(data, 'no work logs', workLogLine, moreCommand('taskoid worklog list', {
-      '--project': z.string().optional().parse(projectFlag), '--task': z.string().optional().parse(taskFlag), '--state': query.state, '--agent-kind': query.agentKind, '--unrouted': unrouted === true, '--routed': routed === true, '--limit': query.limit,
+      '--project': z.string().optional().parse(projectFlag), '--task': z.string().optional().parse(taskFlag), '--epic': z.string().optional().parse(epicFlag), '--state': query.state, '--agent-kind': query.agentKind, '--unrouted': unrouted === true, '--routed': routed === true, '--limit': query.limit,
     })));
   });
 worklog.command('get <id>').alias('show').description('Show one WorkLog with its linked tasks and recent events').action(async (id: string) => {

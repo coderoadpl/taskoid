@@ -1,0 +1,52 @@
+{
+  "argv": [
+    "--json",
+    "task",
+    "add",
+    "Epic A task",
+    "--project",
+    "WEB",
+    "--epic",
+    "{{worklogEpicA}}"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "task": {
+        "title": "Epic A task",
+        "description": "",
+        "parentId": null,
+        "epicId": "<epc#4>",
+        "projectId": "<prj#2>",
+        "statusId": "<sts#8>",
+        "sectionId": null,
+        "priority": 4,
+        "labelIds": [],
+        "due": null,
+        "deadline": null,
+        "start": null,
+        "durationMinutes": null,
+        "estimate": null,
+        "blocked": false,
+        "blockedReason": null,
+        "assigneeActorId": null,
+        "externalRefs": [],
+        "completedAt": null,
+        "id": "<tsk#12>",
+        "tenantId": "tenant-acme",
+        "workspaceId": "<wsp#1>",
+        "ref": "WEB-7",
+        "statusCategory": "unstarted",
+        "rank": "V6V",
+        "createdBy": "<auth-id#1>",
+        "createdByActorId": "<act#1>",
+        "updatedByActorId": "<act#1>",
+        "createdAt": "<timestamp>",
+        "updatedAt": "<timestamp>",
+        "cancelledAt": null,
+        "version": 1
+      }
+    }
+  }
+}
