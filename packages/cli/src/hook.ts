@@ -16,7 +16,7 @@ import { isDirectory, resolveRepoConfigBefore, type RepoResolution } from './rep
 export const HOOK_DEFAULT_BUDGET_MS = 1000;
 const HOOK_STDIN_TIMEOUT_MS = 400;
 const HOOK_GIT_TIMEOUT_MS = 500;
-const HOOK_STATE_LOCK_MS = 250;
+const HOOK_STATE_LOCK_MS = 500;
 const HOOK_REQUEST_TIMEOUT_MS = 800;
 const HOOK_RECORD_GRACE_MS = 50;
 const BACKOFF_BASE_MS = 2000;

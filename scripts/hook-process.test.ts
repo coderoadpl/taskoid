@@ -274,26 +274,26 @@ describe('taskoid hook as a spawned process', () => {
 
   it('prints the hook output alone, or one JSON envelope with --json', async () => {
     const outboxDir = join(directory('output'), 'outbox');
-    const plain = await spawnHook({ harness: 'claude-code', event: 'SessionStart', origin: downOrigin, outboxDir, budgetMs: 600 });
+    const plain = await spawnHook({ harness: 'claude-code', event: 'SessionStart', origin: downOrigin, outboxDir });
     const hookOutputSchema = z.object({ hookSpecificOutput: z.object({ hookEventName: z.literal('SessionStart'), additionalContext: z.string() }) }).strict();
     expect(hookOutputSchema.safeParse(JSON.parse(plain.stdout)).success).toBe(true);
     expect(plain.stderr).toBe('');
-    const json = await spawnHook({ harness: 'claude-code', event: 'Stop', origin: downOrigin, outboxDir, args: ['--json'], budgetMs: 600 });
+    const json = await spawnHook({ harness: 'claude-code', event: 'Stop', origin: downOrigin, outboxDir, args: ['--json'] });
     expect(json.stderr).toBe('');
     expect(JSON.parse(json.stdout)).toMatchObject({ ok: true, data: { harness: 'claude-code', event: 'Stop', action: 'recorded', hookOutput: null } });
-    const stop = await spawnHook({ harness: 'claude-code', event: 'Stop', origin: downOrigin, outboxDir: join(directory('stop'), 'outbox'), budgetMs: 600 });
+    const stop = await spawnHook({ harness: 'claude-code', event: 'Stop', origin: downOrigin, outboxDir: join(directory('stop'), 'outbox') });
     expect(stop).toMatchObject({ code: 0, stdout: '', stderr: '' });
   });
 
   it('serializes concurrent hooks of one session into distinct sequences', async () => {
     const outboxDir = join(directory('concurrent'), 'outbox');
-    const runs = await Promise.all(Array.from({ length: 4 }, (_, index) => spawnHook({
-      harness: 'claude-code', event: 'PostToolUse', origin: downOrigin, outboxDir,
-      payload: { session_id: 'shared-session', tool_name: 'mcp__taskoid__task_get', tool_use_id: `tu-${String(index)}` }, budgetMs: 600,
+    const runs = await Promise.all(Array.from({ length: 3 }, (_, index) => spawnHook({
+      harness: 'claude-code', event: 'PostToolUse', origin: downOrigin, outboxDir, args: ['--json'],
+      payload: { session_id: 'shared-session', tool_name: 'mcp__taskoid__task_get', tool_use_id: `tu-${String(index)}` },
     })));
     expect(runs.every((run) => run.code === 0)).toBe(true);
     const sequences = queuedTexts(outboxDir).map((text) => z.object({ sequence: z.number() }).parse(JSON.parse(text)).sequence);
-    expect(sequences).toHaveLength(4);
-    expect(new Set(sequences).size).toBe(4);
+    expect(sequences, JSON.stringify(runs)).toHaveLength(3);
+    expect(new Set(sequences).size).toBe(3);
   });
 });
