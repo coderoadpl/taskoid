@@ -2,6 +2,7 @@ import { taskCliUpdate } from './task-input.js';
 import { editCommentSchema, newCommentSchema, newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
 import { tasksFilterSchema, trashQuerySchema, taskBulkEnvelopeSchema, epicCreateInputSchema, epicUpdateInputSchema, epicListQuerySchema, epicCloseInputSchema, quickAddInputSchema, type EpicWire, type QuickAddPreview } from '@taskoid/contract';
 import { t3HostMappingPutInputSchema, workLogEventInputSchema, workLogLinkTaskInputSchema, workLogLinkThreadInputSchema, workLogsQuerySchema, workLogUpdateInputSchema, workLogUpsertInputSchema, type WorkLogWire } from '@taskoid/contract';
+import { portfolioQuerySchema, type Overview, type Portfolio } from '@taskoid/contract';
 import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInputSchema, projectUpdateInputSchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema } from '@taskoid/contract';
 import { captureAntigravitySession, captureT3Thread, parseT3ThreadUrl, workspaceUpdateSchema } from '@taskoid/domain';
 import { spawn } from 'node:child_process';
@@ -1504,6 +1505,59 @@ for (const [verb, method] of [['delete', 'deleteComment'], ['restore', 'restoreC
       emit(await ctx.api[method](id, condition.data, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `${verb}d comment: ${data.comment.id}`);
     });
 }
+
+const percentText = (percent: number | null): string => percent === null ? '-' : `${percent}%`;
+
+const overviewLines = (data: Overview): string => [
+  ...(data.projects.length === 0 ? ['no projects'] : data.projects.map((p) =>
+    `${p.key}\t${p.name}\topen ${p.openCount}\tstarted ${p.startedCount}${p.nextDueOn === null ? '' : `\tdue ${p.nextDueOn}`}`)),
+  ...data.epics.map((e) => `${e.ref}\t${e.name}\t[${e.state}]\t${percentText(e.progress.percent)}`),
+  ...data.blocked.map((t) => `blocked\t${t.ref}\t${t.title}`),
+  ...data.needsDecision.map((t) => `decide\t${t.ref}\t${t.title}\t${t.reasons.join(',')}`),
+  ...data.activeWorkLogs.map((log) => `active\t${log.id}\t${log.agentKind}\t${log.host}`),
+].join('\n');
+
+program.command('overview').description('Projects, epic progress, blocked work and active agent sessions at a glance')
+  .action(async () => {
+    const ctx = cliCtx();
+    emit(await ctx.api.overview(), ctx.output, overviewLines);
+  });
+
+type PortfolioBar = Portfolio['unassignedEpics'][number];
+const portfolioBar = (label: string, bar: Pick<PortfolioBar, 'span' | 'percent' | 'blocked' | 'ticks'>): string => [
+  label, `${bar.span.start}..${bar.span.end}`, percentText(bar.percent),
+  ...(bar.blocked ? ['blocked'] : []), ...(bar.ticks.length === 0 ? [] : [`${bar.ticks.length} tick(s)`]),
+].join('\t');
+const epicBar = (e: PortfolioBar): string => `  ${portfolioBar(`${e.ref}\t${e.name}`, e)}`;
+const portfolioLines = (data: Portfolio): string => [
+  `today ${data.today} (${data.timezone})`,
+  ...data.projects.flatMap((p) => [
+    `${p.key}\t${p.name}`, ...p.epics.map(epicBar), ...(p.unplanned === null ? [] : [`  ${portfolioBar('unplanned', p.unplanned)}`]),
+  ]),
+  ...(data.unassignedEpics.length === 0 ? [] : ['no home project', ...data.unassignedEpics.map(epicBar)]),
+].join('\n');
+
+const PORTFOLIO_DAYS_BACK = 30;
+const PORTFOLIO_DAYS_AHEAD = 90;
+const localDay = (shiftDays: number): string => {
+  const now = new Date();
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + shiftDays);
+  return [day.getFullYear(), day.getMonth() + 1, day.getDate()].map((part, i) => String(part).padStart(i === 0 ? 4 : 2, '0')).join('-');
+};
+const portfolioArgsSchema = z.object({ from: z.string().optional(), to: z.string().optional(), includeClosed: z.boolean() }).strict();
+
+program.command('portfolio').description(`Projects with their epics on a time axis (default: ${PORTFOLIO_DAYS_BACK} days back to ${PORTFOLIO_DAYS_AHEAD} days ahead)`)
+  .option('--from <date>', 'first date, inclusive (YYYY-MM-DD)').option('--to <date>', 'last date, inclusive (YYYY-MM-DD)')
+  .option('--include-closed', 'include epics closed in the last 90 days', false)
+  .action(async (options: unknown) => {
+    const ctx = cliCtx();
+    const raw = parseArgs(portfolioArgsSchema, optionsRecord(options), ctx.output);
+    if (!raw) return;
+    const query = parseArgs(portfolioQuerySchema, {
+      from: raw.from ?? localDay(-PORTFOLIO_DAYS_BACK), to: raw.to ?? localDay(PORTFOLIO_DAYS_AHEAD), ...(raw.includeClosed ? { includeClosed: 'true' } : {}),
+    }, ctx.output);
+    if (query) emit(await ctx.api.portfolio(query), ctx.output, portfolioLines);
+  });
 
 const worklog = program.command('worklog').description('Agent work sessions (WorkLogs) and their links to tasks');
 const workLogLine = (log: WorkLogWire): string =>

@@ -35,7 +35,7 @@ const workLogTickSchema = z.object({
 const barSchema = z.object({
   span: z.object({
     start: z.iso.date(), end: z.iso.date(),
-    startSource: z.enum(['startOn', 'startedAt', 'firstActivity', 'createdAt']),
+    startSource: z.enum(['startOn', 'startedAt', 'firstActivity', 'createdAt', 'today']),
     endSource: z.enum(['targetOn', 'completedAt', 'cancelledAt', 'projected', 'clampedToStart']),
   }).refine(({ start, end }) => end >= start, { path: ['end'], message: 'end must be on or after start' }),
   blocked: z.boolean(),

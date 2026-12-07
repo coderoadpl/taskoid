@@ -34527,7 +34527,8 @@
                                   "startOn",
                                   "startedAt",
                                   "firstActivity",
-                                  "createdAt"
+                                  "createdAt",
+                                  "today"
                                 ]
                               },
                               "endSource": {
@@ -34912,7 +34913,8 @@
                                     "startOn",
                                     "startedAt",
                                     "firstActivity",
-                                    "createdAt"
+                                    "createdAt",
+                                    "today"
                                   ]
                                 },
                                 "endSource": {
@@ -35262,7 +35264,8 @@
                             "startOn",
                             "startedAt",
                             "firstActivity",
-                            "createdAt"
+                            "createdAt",
+                            "today"
                           ]
                         },
                         "endSource": {

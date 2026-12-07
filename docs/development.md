@@ -213,7 +213,8 @@ compared exactly:
   never inside prose;
 - ISO-8601 instants become `<timestamp>` (calendar dates stay);
 - the values of the own keys `token`, `host` (the CLI machine's hostname),
-  `requestId`, `nextCursor` (when not null) and `contentVersion` are masked,
+  `requestId`, `nextCursor` (when not null), `contentVersion` and `today` (the
+  portfolio's server-side date) are masked,
   and a semver `version` becomes `<version>` so a release bump does not
   rewrite the corpus (integer entity versions stay).
 
