@@ -166,17 +166,22 @@ const nameKey = (name: string) => name.normalize('NFKC').trim().toLowerCase().re
 
 interface ReconciledEpics { matched: Map<string, string>; linked: Set<string> }
 
-const reconcileEpics = async (proposals: readonly Proposal[], resolve: (key: string) => string, api: ApiClient): Promise<Result<ReconciledEpics, AppError>> => {
+const reconcileEpics = async (proposals: readonly Proposal[], resolve: (key: string) => string | undefined, api: ApiClient): Promise<Result<ReconciledEpics, AppError>> => {
   const matched = new Map<string, string>();
   const linked = new Set<string>();
-  if (proposals.length === 0) return ok({ matched, linked });
+  if (!proposals.some((proposal) => proposal.rootTaskKeys.some((key) => resolve(key) !== undefined))) return ok({ matched, linked });
   const epics = await collectPages((cursor) => api.listEpics({ cursor }));
   if (!epics.ok) return epics;
   const epicOf = new Map<string, string | null>();
   for (const proposal of proposals) {
     const roots: (string | null)[] = [];
+    let missing = false;
     for (const key of proposal.rootTaskKeys) {
       const taskId = resolve(key);
+      if (taskId === undefined) {
+        missing = true;
+        continue;
+      }
       let epicId = epicOf.get(taskId);
       if (epicId === undefined) {
         const task = await api.getTask(taskId);
@@ -187,6 +192,7 @@ const reconcileEpics = async (proposals: readonly Proposal[], resolve: (key: str
       roots.push(epicId);
     }
     if (roots.some((epicId) => epicId !== null)) linked.add(proposal.idempotencyKey);
+    if (missing) continue;
     const [first] = roots;
     if (first === undefined || first === null || roots.some((epicId) => epicId !== first) || [...matched.values()].includes(first)) continue;
     if (epics.value.items.some((epic) => epic.id === first && nameKey(epic.name) === nameKey(proposal.name))) matched.set(proposal.idempotencyKey, first);
@@ -450,7 +456,7 @@ const execute = async (plan: ImportPlan, deps: ImportDeps, proposeEpics: boolean
   };
   const membersOf = (key: string) => data.pendingBatches[key]?.proposals ?? (key === batchKey && proposalKeys.length > 0 ? proposalKeys : undefined);
   const settlePending = async (proposals: readonly Proposal[]): Promise<Result<ReconciledEpics, AppError>> => {
-    const reconciled = await reconcileEpics(proposals.filter((proposal) => data.markers[proposal.idempotencyKey] === undefined), resolve, reads);
+    const reconciled = await reconcileEpics(proposals.filter((proposal) => data.markers[proposal.idempotencyKey] === undefined), (key) => data.markers[key], reads);
     if (!reconciled.ok) return reconciled;
     const { linked } = reconciled.value;
     const unclaimed = new Map([...reconciled.value.matched].filter(([, epicId]) => !claimed.has(epicId)));
@@ -498,7 +504,7 @@ const execute = async (plan: ImportPlan, deps: ImportDeps, proposeEpics: boolean
   };
   if (proposeEpics) {
     if (pendingBatches().length > 0 && steps.length > 0) {
-      const settled = await settlePending(plan.epicProposals.filter((proposal) => proposal.rootTaskKeys.every((key) => data.markers[key] !== undefined)));
+      const settled = await settlePending(plan.epicProposals);
       if (!settled.ok) return settled;
       const checked = guard(settled.value.matched, settled.value.linked);
       if (!checked.ok) return checked;
