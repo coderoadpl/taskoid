@@ -870,10 +870,10 @@ Every WorkLog read carries a derived `open` object, computed server-side from st
 | `agentKind` / provider | `open.kind` | Target |
 |---|---|---|
 | T3 Code (any engine) with `t3EnvironmentId` + `t3ThreadId` | `url` | `https://app.t3.codes/threads/<environmentId>/<threadId>`; T3's "Copy thread" link, which opens the thread in the installed T3 Code app (verified in the T3 Code docs, `docs/user/prompt-links.md`, 2026-12-03) |
-| T3 Code with `t3ThreadId` only (legacy session-log imports) | `url` after resolution | The importer resolves `host → environmentId` through a one-time mapping table (`taskoid t3 map-host <host> <environmentId>`); until mapped, `open.kind = copy` with the thread id |
-| Claude Code outside T3 | `terminal` | `resume` argv (`claude --resume <id>`) run in a new Terminal window on the WorkLog's `host` when it is the local machine, else copied with an `ssh <host>` prefix |
+| T3 Code with `t3ThreadId` only (legacy session-log imports) | `url` after resolution | The importer resolves `host → environmentId` through a one-time per-workspace mapping table (`taskoid t3 map-host <host> <environmentId \| thread URL>`, `t3 host-mappings`, `t3 unmap-host`); until mapped, `open.kind = copy` with the thread id |
+| Claude Code outside T3 | `terminal` | Fixed `resume` argv built by Taskoid (`claude --resume <id>`, an argv array, never a shell string) for a resume-safe session id; the CLI runs it only when `host` is the local machine and the recorded `cwd`, if any, resolves under a locally trusted root (the current directory or its git checkout); a remote host or an untrusted `cwd` gets the same command as a display-only `copy`, never wrapped in `ssh` |
 | Codex outside T3 | `terminal` | `codex resume <id>` (same rules) |
-| Antigravity | `copy` | Conversation id plus workspace path (no public deep link known; UNVERIFIED, revisit in US-095) |
+| Antigravity | `copy` | Conversation id plus workspace path. Checked 2026-12-07 (US-095): Antigravity registers no URL scheme, `agy` has no `--resume <id>` (only the interactive `/resume <id>` and `agy --continue` for the latest conversation), and Remote Control links need a tunnel instance id the hooks never see; so `copy` stays until one of these changes |
 
 The native app shows **Open thread** as the primary action wherever a WorkLog appears (portfolio inspector, task detail, agent feed, widgets, Raycast). Taskoid never stores provider credentials and the link grants no access by itself.
 
@@ -1652,6 +1652,7 @@ Delivery split: US-093 exposes `openBlockerCount` in the task read model. US-029
 
 **US-038 T3 Code & Antigravity capture.** FR-65 ([R10 §3](research/10-todoist-usage-and-replacement-audit.md)).
 - [ ] Hooks read `process.env.T3CODE_THREAD_ID` directly into `WorkLog.t3ThreadId` and capture Antigravity `conversationId` + workspace mapping; `taskoid worklog link-thread https://app.t3.codes/threads/<env>/<thread>` stores both ids and never a `t3-thread://` URI.
+- Shipped in M3-03: `taskoid worklog upsert` reads `T3CODE_THREAD_ID` (an id or a full thread URL) and `T3CODE_ENVIRONMENT_ID` unless `--no-capture` is given; for `antigravity`, `--hook-payload <json|->` supplies `conversationId` and `workspaceRoot`, and the session id `-` takes the captured conversation id (fallback `ANTIGRAVITY_CONVERSATION_ID`). Explicit flags and `--fields` win over captured values; a `t3-thread://` value fails with exit 2.
 
 **US-039 Full Todoist importer (P0 replacement gate).** FR-110, FR-111, FR-112, FR-114 ([R10 §1–§2](research/10-todoist-usage-and-replacement-audit.md)).
 - [ ] Uses Todoist unified API v1 only, **never gates comment fetches on `note_count`** (which returns `0` in v1), and verifies priority mapping (`4→p1 .. 1→p4`).
@@ -1662,6 +1663,7 @@ Delivery split: US-093 exposes `openBlockerCount` in the task read model. US-029
 **US-095 Open thread links.** FR-132 (§8.9.1).
 - [ ] Every WorkLog read carries `open`; golden cases: T3 thread with environment id → `https://app.t3.codes/threads/<env>/<thread>`, legacy T3 id without environment → `copy` until `taskoid t3 map-host` maps the host, then `url`; Claude Code and Codex → `terminal` argv (never a shell string), with an `ssh <host>` prefix for a remote host; Antigravity → `copy`.
 - [ ] `taskoid worklog open <id>` runs the same action from the CLI; the Antigravity deep-link question is answered in the PR (link found and used, or `copy` kept with the source checked).
+- Shipped in M3-03: `taskoid worklog open <id> [--print]` opens a `url` with the platform opener; for `terminal` it runs only the fixed CLI-built `claude --resume <id>` / `codex resume <id>` argv, and only for a local host, a resume-safe session id and a `cwd` under a locally trusted root; a remote host or an untrusted `cwd` becomes a display-only `copy`, and `copy` actions and `--print` print the safe command or action without running anything; Antigravity keeps `copy` (§8.9.1 records the 2026-12-07 check).
 
 **US-096 Epic proposals from the Todoist import.** FR-133 ([R10](research/10-todoist-usage-and-replacement-audit.md)).
 - [ ] After US-039, `taskoid import todoist --propose-epics --dry-run` lists candidate epics per project: every root task with at least two subtasks, plus one epic per AI project for the open work in its `In progress`/`Blocked` sections when no root task qualifies; each candidate shows its tasks, derived span and the WorkLogs that would attach.

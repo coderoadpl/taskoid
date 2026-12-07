@@ -1,0 +1,56 @@
+{
+  "argv": [
+    "--json",
+    "worklog",
+    "get",
+    "{{legacyLog}}"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "id": "<wl#4>",
+      "projectId": null,
+      "actorId": "<act#1>",
+      "installationId": null,
+      "agentKind": "t3-code",
+      "provider": null,
+      "nativeSessionId": "golden-t3-legacy",
+      "nativeThreadId": null,
+      "rootSessionId": null,
+      "forkedFromThreadId": null,
+      "agentId": null,
+      "agentType": null,
+      "parentWorkLogId": null,
+      "t3EnvironmentId": null,
+      "t3ThreadId": "legacy-thread",
+      "threadUrl": null,
+      "host": "<host>",
+      "cwd": null,
+      "repoRoot": null,
+      "repositoryUrl": null,
+      "gitBranch": null,
+      "commitSha": null,
+      "worktreePath": null,
+      "resume": null,
+      "modelRequested": null,
+      "modelServed": null,
+      "title": null,
+      "summary": null,
+      "artifacts": [],
+      "state": "active",
+      "evidenceLevel": "client-reported",
+      "startedAt": "<timestamp>",
+      "lastActivityAt": "<timestamp>",
+      "endedAt": null,
+      "localSequence": 0,
+      "version": 1,
+      "open": {
+        "kind": "url",
+        "url": "https://app.t3.codes/threads/studio-env/legacy-thread"
+      },
+      "tasks": [],
+      "events": []
+    }
+  }
+}

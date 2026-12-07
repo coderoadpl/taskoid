@@ -1,12 +1,12 @@
 import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, lte, sql, type SQL } from 'drizzle-orm';
 import {
-  appError, encodePublicId, err, WORK_LOG_LIVE_STATES, workLogEventSchema, workLogSchema, workLogTaskLinkSchema, type WorkLog, type WorkLogDisplayState,
+  appError, encodePublicId, err, t3HostMappingSchema, WORK_LOG_LIVE_STATES, workLogEventSchema, workLogSchema, workLogTaskLinkSchema, type T3HostMapping, type WorkLog, type WorkLogDisplayState,
 } from '@taskoid/domain';
-import type { StoredWorkLog, WorkLogRepository, WorkLogWrite } from '#core/index.js';
+import type { StoredT3HostMapping, StoredWorkLog, T3HostMappingWrite, WorkLogRepository, WorkLogWrite } from '#core/index.js';
 import { applyWrite } from './write-pipeline.js';
 import { findWriteReceipt } from './write-receipt.js';
 import type { Db } from './client.js';
-import { projects, tasks, tenants, workLogEvents, workLogs, workLogTasks } from './schema.js';
+import { projects, t3HostMappings, tasks, tenants, workLogEvents, workLogs, workLogTasks } from './schema.js';
 
 const COLUMNS = [
   ['id', 'id', 'uuid'], ['project_id', 'projectId', 'uuid'], ['actor_id', 'actorId', 'uuid'], ['token_id', 'tokenId', 'text'],
@@ -83,6 +83,36 @@ const settled = async <T>(write: () => Promise<T>, constraints: readonly string[
     if (isRace(error, constraints)) return err(appError('conflict', 'Work log changed during the write', { reason: 'workspace_changed' }));
     throw error;
   }
+};
+
+const storedMapping = (row: typeof t3HostMappings.$inferSelect): T3HostMapping =>
+  t3HostMappingSchema.parse({ host: row.host, environmentId: row.environmentId, version: row.version, updatedAt: row.updatedAt.toISOString() });
+
+const mappingIs = (tenantId: string, write: T3HostMappingWrite) => {
+  if (write.op === 'insert') return sql`NOT EXISTS (SELECT 1 FROM t3_host_mappings WHERE tenant_id = ${tenantId} AND host = ${write.host})`;
+  const deleted = write.op === 'revive' ? sql`deleted_at IS NOT NULL` : sql`deleted_at IS NULL`;
+  return sql`EXISTS (SELECT 1 FROM t3_host_mappings WHERE tenant_id = ${tenantId} AND host = ${write.host} AND ${deleted} AND version = ${write.expectedVersion} FOR UPDATE)`;
+};
+
+const mappingWrite = (tenantId: string, write: T3HostMappingWrite, rows: readonly T3HostMapping[]) => {
+  const row = rows[0];
+  if (write.op === 'unchanged' || row === undefined) return sql`SELECT null::text AS host WHERE false`;
+  if (write.op === 'delete') return sql`
+    UPDATE t3_host_mappings SET deleted_at = ${write.deletedAt}::timestamptz, version = version + 1, updated_at = ${write.deletedAt}::timestamptz
+    WHERE tenant_id = ${tenantId} AND host = ${write.host} AND deleted_at IS NULL AND version = ${write.expectedVersion} AND EXISTS (SELECT 1 FROM eligible)
+    RETURNING host`;
+  if (write.op === 'revive') return sql`
+    UPDATE t3_host_mappings SET environment_id = ${row.environmentId}, deleted_at = NULL, version = ${row.version}, updated_at = ${row.updatedAt}::timestamptz
+    WHERE tenant_id = ${tenantId} AND host = ${write.host} AND deleted_at IS NOT NULL AND version = ${write.expectedVersion} AND EXISTS (SELECT 1 FROM eligible)
+    RETURNING host`;
+  if (write.op === 'update') return sql`
+    UPDATE t3_host_mappings SET environment_id = ${row.environmentId}, version = ${row.version}, updated_at = ${row.updatedAt}::timestamptz
+    WHERE tenant_id = ${tenantId} AND host = ${write.host} AND deleted_at IS NULL AND version = ${write.expectedVersion} AND EXISTS (SELECT 1 FROM eligible)
+    RETURNING host`;
+  return sql`
+    INSERT INTO t3_host_mappings (tenant_id, host, environment_id, version, updated_at)
+    SELECT ${tenantId}, ${row.host}, ${row.environmentId}, ${row.version}, ${row.updatedAt}::timestamptz FROM eligible
+    RETURNING host`;
 };
 
 export const createWorkLogRepository = (db: Db): WorkLogRepository => ({
@@ -193,4 +223,14 @@ export const createWorkLogRepository = (db: Db): WorkLogRepository => ({
   recordReceipt: (tenantId, log, write, request, response) => settled(() => applyWrite(db,
     { tenantId, result: null, rows: [], audit: [], request, response }, sql`SELECT null::uuid AS id WHERE false`, sql``,
     writeCondition(tenantId, log.id, { ...write, expectedVersion: log.version }), [encodePublicId('wl', log.id) ?? log.id])),
+  t3HostMappings: async (tenantId) => {
+    const rows = await db.select().from(t3HostMappings).where(and(eq(t3HostMappings.tenantId, tenantId), isNull(t3HostMappings.deletedAt))).orderBy(asc(t3HostMappings.host));
+    return rows.map(storedMapping);
+  },
+  findT3HostMapping: async (tenantId, host): Promise<StoredT3HostMapping | null> => {
+    const [row] = await db.select().from(t3HostMappings).where(and(eq(t3HostMappings.tenantId, tenantId), eq(t3HostMappings.host, host))).limit(1);
+    return row ? { mapping: storedMapping(row), deleted: row.deletedAt !== null } : null;
+  },
+  writeT3HostMapping: (plan, write) => settled(() => applyWrite(db, plan, mappingWrite(plan.tenantId, write, plan.rows), sql``,
+    mappingIs(plan.tenantId, write), write.op === 'unchanged' ? [write.host] : undefined), ['t3_host_mappings_pkey']),
 });

@@ -1,6 +1,8 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
-import { colorTokenSchema, encodePublicId, epicStateSchema, PUBLIC_ID_ALPHABET, statusCategorySchema, type PublicIdPrefix } from '@taskoid/domain';
+import {
+  colorTokenSchema, deriveWorkLogOpen, encodePublicId, epicStateSchema, PUBLIC_ID_ALPHABET, statusCategorySchema, type PublicIdPrefix,
+} from '@taskoid/domain';
 import type { OverviewRepository } from '#core/overview-port.js';
 import type { Db } from './client.js';
 import { yearZeroAsBc } from './task-storage.js';
@@ -27,6 +29,9 @@ const snapshotSchema = z.object({ rows: z.array(z.object({
   activeWorkLogs: z.array(z.object({
     id: z.uuid(), agentKind: z.enum(['claude-code', 'codex', 't3-code', 'antigravity', 'other']),
     projectId: z.uuid().nullable(), taskIds: z.array(z.uuid()), host: z.string(), lastActivityAt: instant,
+    nativeSessionId: z.string(), nativeThreadId: z.string().nullable(), t3EnvironmentId: z.string().nullable(), t3ThreadId: z.string().nullable(),
+    threadUrl: z.string().nullable(), cwd: z.string().nullable(), repoRoot: z.string().nullable(),
+    mappedEnvironmentId: z.string().nullable(),
   })),
 })).length(1) });
 
@@ -71,7 +76,7 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
         GROUP BY t.project_id
       ), scoped_logs AS NOT MATERIALIZED (
         SELECT l.* FROM work_logs l WHERE ${access.withWorkLogs} AND l.tenant_id = ${tenantId}
-          AND (l.project_id IS NULL OR l.project_id IN (SELECT p.id FROM visible_projects p))
+          AND ((${access.projectIds === null} AND l.project_id IS NULL) OR l.project_id IN (SELECT p.id FROM visible_projects p))
       ), log_activity AS (
         SELECT project_id, max(activity) AS activity FROM (
           SELECT l.project_id, max(l.last_activity_at) AS activity FROM scoped_logs l
@@ -138,8 +143,10 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
         FROM question_candidates q FULL JOIN review_candidates r ON r.id = q.id
       ), logs_output AS (
         SELECT l.id, l.agent_kind AS "agentKind", l.project_id AS "projectId", links.tasks AS "taskIds", l.host,
-          l.last_activity_at AS "lastActivityAt"
-        FROM scoped_logs l CROSS JOIN LATERAL (
+          l.last_activity_at AS "lastActivityAt", l.native_session_id AS "nativeSessionId", l.native_thread_id AS "nativeThreadId",
+          l.t3_environment_id AS "t3EnvironmentId", l.t3_thread_id AS "t3ThreadId", l.thread_url AS "threadUrl", l.cwd, l.repo_root AS "repoRoot",
+          m.environment_id AS "mappedEnvironmentId"
+        FROM scoped_logs l LEFT JOIN t3_host_mappings m ON m.tenant_id = l.tenant_id AND m.host = l.host AND m.deleted_at IS NULL CROSS JOIN LATERAL (
           SELECT coalesce(jsonb_agg(t.id ORDER BY t.id) FILTER (WHERE ${access.withTasks} AND p.id IS NOT NULL AND t.deleted_at IS NULL), '[]'::jsonb) AS tasks,
             count(*) FILTER (WHERE p.id IS NOT NULL AND t.deleted_at IS NULL) AS visible, count(*) AS total
           FROM worklog_tasks lt JOIN tasks t ON t.id = lt.task_id AND t.tenant_id = lt.tenant_id
@@ -167,10 +174,11 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
         if (reviewStatusId !== null && agentStatusAfter === publicId('sts', reviewStatusId)) reasons.push('agentReview');
         return reasons.length === 0 ? [] : [wireTask({ id, ref, title, projectId, reasons })];
       }),
-      activeWorkLogs: snapshot.activeWorkLogs.map((l) => ({
-        ...l, id: publicId('wl', l.id), projectId: l.projectId === null ? null : publicId('prj', l.projectId),
-        lastActivityAt: new Date(l.lastActivityAt).toISOString(),
-        taskIds: l.taskIds.map((id) => publicId('tsk', id)),
+      activeWorkLogs: snapshot.activeWorkLogs.map(({ id, agentKind, projectId, taskIds, host, lastActivityAt, mappedEnvironmentId, ...source }) => ({
+        id: publicId('wl', id), agentKind, projectId: projectId === null ? null : publicId('prj', projectId), host,
+        lastActivityAt: new Date(lastActivityAt).toISOString(),
+        taskIds: taskIds.map((task) => publicId('tsk', task)),
+        open: deriveWorkLogOpen({ ...source, agentKind, host }, new Map(mappedEnvironmentId === null ? [] : [[host, mappedEnvironmentId]])),
       })),
     };
   },

@@ -48,6 +48,7 @@ const workLogRecord = {
   t3EnvironmentId: null, t3ThreadId: null, threadUrl: null, host: 'mac', cwd: null, repoRoot: null, repositoryUrl: null, gitBranch: null,
   commitSha: null, worktreePath: null, resume: null, modelRequested: null, modelServed: null, title: null, summary: null, artifacts: [],
   state: 'active', evidenceLevel: 'client-reported', startedAt: NOW, lastActivityAt: NOW, endedAt: null, localSequence: 0, version: 1,
+  open: { kind: 'terminal', agentKind: 'claude-code', sessionId: 'session-1', host: 'mac', cwd: null, argv: ['claude', '--resume', 'session-1'] },
 };
 const workLogDetail = workLogDetailSchema.parse({ ...workLogRecord, tasks: [], events: [] });
 

@@ -1,0 +1,157 @@
+{
+  "argv": [
+    "--json",
+    "--workspace",
+    "acme",
+    "--origin",
+    "https://taskoid.example",
+    "migrate",
+    "todoist-json",
+    "{{local}}/todoist"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "write": false,
+      "items": [
+        {
+          "status": "convert",
+          "source": "<work-dir>/local/todoist/app/.claude/todoist.json",
+          "target": "<work-dir>/local/todoist/app/.taskoid.json",
+          "taskoidJson": {
+            "version": 1,
+            "origin": "https://taskoid.example",
+            "workspaceId": "acme",
+            "mode": "project",
+            "projectId": "2203306141",
+            "displayName": "App"
+          },
+          "warnings": [
+            {
+              "code": "fields-dropped",
+              "path": "$",
+              "message": "Not carried into .taskoid.json: sessionLogTaskId"
+            },
+            {
+              "code": "sensitive-dropped",
+              "path": "$.sensitive",
+              "message": "Sensitivity (false) is a project property on the server; set it on the Taskoid project, not in .taskoid.json"
+            },
+            {
+              "code": "project-id-kept",
+              "path": "$.projectId",
+              "message": "No project map given; the Todoist project id 2203306141 was kept as is"
+            }
+          ],
+          "write": "dry-run"
+        },
+        {
+          "status": "duplicate",
+          "scope": "target",
+          "source": "<work-dir>/local/todoist/app-wt/.claude/todoist.json",
+          "target": "<work-dir>/local/todoist/app/.taskoid.json",
+          "duplicateOf": "<work-dir>/local/todoist/app/.claude/todoist.json",
+          "taskoidJson": {
+            "version": 1,
+            "origin": "https://taskoid.example",
+            "workspaceId": "acme",
+            "mode": "project",
+            "projectId": "2203306141",
+            "displayName": "App"
+          },
+          "warnings": [
+            {
+              "code": "fields-dropped",
+              "path": "$",
+              "message": "Not carried into .taskoid.json: sessionLogTaskId"
+            },
+            {
+              "code": "sensitive-dropped",
+              "path": "$.sensitive",
+              "message": "Sensitivity (false) is a project property on the server; set it on the Taskoid project, not in .taskoid.json"
+            },
+            {
+              "code": "project-id-kept",
+              "path": "$.projectId",
+              "message": "No project map given; the Todoist project id 2203306141 was kept as is"
+            }
+          ],
+          "write": "skipped"
+        },
+        {
+          "status": "convert",
+          "source": "<work-dir>/local/todoist/print3d/.claude/todoist.json",
+          "target": "<work-dir>/local/todoist/print3d/.taskoid.json",
+          "taskoidJson": {
+            "version": 1,
+            "declined": true,
+            "askedAt": "2026-11-07"
+          },
+          "warnings": [],
+          "write": "dry-run"
+        },
+        {
+          "status": "convert",
+          "source": "<work-dir>/local/todoist/repositories/.claude/todoist.json",
+          "target": "<work-dir>/local/todoist/repositories/.taskoid.json",
+          "taskoidJson": {
+            "version": 1,
+            "origin": "https://taskoid.example",
+            "workspaceId": "acme",
+            "mode": "shared",
+            "routes": [
+              {
+                "projectId": "2203306142",
+                "label": "Repositories",
+                "description": "misc"
+              },
+              {
+                "projectId": "2203306143",
+                "label": "Book",
+                "description": "chapters; edits"
+              },
+              {
+                "projectId": "2203306144",
+                "label": "Ads",
+                "description": "campaigns"
+              }
+            ]
+          },
+          "warnings": [
+            {
+              "code": "sensitive-dropped",
+              "path": "$.alternatives[0].sensitive",
+              "message": "Sensitivity (true) is a project property on the server; set it on the Taskoid project, not in .taskoid.json"
+            },
+            {
+              "code": "project-id-kept",
+              "path": "$.projectId",
+              "message": "No project map given; the Todoist project id 2203306142 was kept as is"
+            },
+            {
+              "code": "project-id-kept",
+              "path": "$.alternatives[0].projectId",
+              "message": "No project map given; the Todoist project id 2203306143 was kept as is"
+            },
+            {
+              "code": "project-id-kept",
+              "path": "$.alternatives[1].projectId",
+              "message": "No project map given; the Todoist project id 2203306144 was kept as is"
+            }
+          ],
+          "write": "dry-run"
+        }
+      ],
+      "counts": {
+        "convert": 3,
+        "duplicate": 1,
+        "conflict": 0,
+        "invalid": 0,
+        "written": 0,
+        "unchanged": 0,
+        "targetExists": 0
+      }
+    }
+  }
+}

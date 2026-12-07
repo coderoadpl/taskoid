@@ -1,15 +1,16 @@
 import { taskCliUpdate } from './task-input.js';
 import { editCommentSchema, newCommentSchema, newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
 import { tasksFilterSchema, trashQuerySchema, taskBulkEnvelopeSchema, epicCreateInputSchema, epicUpdateInputSchema, epicListQuerySchema, epicCloseInputSchema, quickAddInputSchema, type EpicWire, type QuickAddPreview } from '@taskoid/contract';
-import { workLogEventInputSchema, workLogLinkTaskInputSchema, workLogsQuerySchema, workLogUpdateInputSchema, workLogUpsertInputSchema, type WorkLogWire } from '@taskoid/contract';
+import { t3HostMappingPutInputSchema, workLogEventInputSchema, workLogLinkTaskInputSchema, workLogLinkThreadInputSchema, workLogsQuerySchema, workLogUpdateInputSchema, workLogUpsertInputSchema, type WorkLogWire } from '@taskoid/contract';
 import { portfolioQuerySchema, type Overview, type Portfolio } from '@taskoid/contract';
 import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInputSchema, projectUpdateInputSchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema } from '@taskoid/contract';
-import { workspaceUpdateSchema } from '@taskoid/domain';
-import { execFile } from 'node:child_process';
+import { captureAntigravitySession, captureT3Thread, parseT3ThreadUrl, workspaceUpdateSchema } from '@taskoid/domain';
+import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { lstat, readFile, realpath } from 'node:fs/promises';
+import { resolve as resolvePath } from 'node:path';
 import { hostname } from 'node:os';
 import { Command, Option } from 'commander';
 import { z } from 'zod';
@@ -41,10 +42,12 @@ import {
   normalizeSlug,
   notFound,
   ok,
+  todoistProjectMapSchema,
   validation,
   type AppError,
   type BoardId,
   type Result,
+  type TodoistProjectMap,
 } from '@taskoid/domain';
 
 import {
@@ -59,7 +62,10 @@ import {
   type CliProfile,
 } from './config.js';
 import { hostHeaders } from './host-label.js';
+import { describeOpen, localTrustedRoots, realDirectory, runOpen, type OpenExecutor } from './open-action.js';
 import { emit, type OutputMode } from './output.js';
+import { isDirectory, resolveRepoConfig, TASKOID_JSON, type RepoResolution } from './repo-config.js';
+import { migrateTodoistJson, type MigrationReport } from './todoist-json-migration.js';
 import { CLI_VERSION } from './version.js';
 import { createMcpApi, createMcpServer, findRepoConfig, resilientFetch, runStdio, type McpApi, type RepoFs } from '@taskoid/mcp';
 
@@ -298,7 +304,9 @@ const PREVIEWABLE_COMMANDS = new Set([
   'task comment add', 'comment edit', 'comment delete', 'comment restore',
   'label create', 'label update', 'label rename', 'label delete', 'label restore',
   'epic create', 'epic update', 'epic start', 'epic complete', 'epic cancel', 'epic reopen', 'epic delete', 'epic restore',
-  'worklog upsert', 'worklog update', 'worklog link-task', 'worklog event', 'worklog route',
+  'worklog upsert', 'worklog update', 'worklog link-task', 'worklog event', 'worklog route', 'worklog link-thread',
+  't3 map-host', 't3 unmap-host',
+  'migrate todoist-json',
 ]);
 
 const commandPath = (command: Command): string =>
@@ -1617,6 +1625,35 @@ const workLogCondition = (ctx: CliCtx, raw: Record<string, unknown>): { ok: true
 };
 const workLogCall = (ctx: CliCtx, condition: { value: string | undefined }) =>
   ({ ...(condition.value === undefined ? {} : { ifMatch: condition.value }), dryRun: ctx.dryRun });
+const hookPayload = (value: unknown): Result<Record<string, unknown>, AppError> => {
+  if (value !== '-') return jsonObject(value, '--hook-payload');
+  try { return jsonObject(readFileSync(0, 'utf8'), '--hook-payload'); } catch { return err(validation('--hook-payload - could not read stdin')); }
+};
+const sessionCapture = (agentKind: string, sessionId: string, raw: Record<string, unknown>):
+  Result<{ sessionId: string; fields: Record<string, string> }, AppError> => {
+  const capture = raw['capture'] !== false;
+  if (sessionId === '-' && !(capture && agentKind === 'antigravity')) return err(validation('Session id - is captured only for antigravity with capture on'));
+  if (!capture) return ok({ sessionId, fields: {} });
+  const thread = captureT3Thread(process.env);
+  if (!thread.ok) return thread;
+  const fields: Record<string, string> = { ...thread.value };
+  if (agentKind !== 'antigravity') return ok({ sessionId, fields });
+  const payload = hookPayload(raw['hookPayload']);
+  if (!payload.ok) return payload;
+  const antigravity = captureAntigravitySession(payload.value, process.env);
+  if (!antigravity.ok) return sessionId === '-' ? antigravity : ok({ sessionId, fields });
+  const { nativeSessionId, ...paths } = antigravity.value;
+  return ok({ sessionId: sessionId === '-' ? nativeSessionId : sessionId, fields: { ...fields, ...paths } });
+};
+const OPEN_PLATFORMS = ['darwin', 'linux', 'win32'] as const;
+const openPlatformSchema = z.enum(OPEN_PLATFORMS);
+const spawnExecutor = (json: boolean): OpenExecutor => (argv, cwd) => new Promise((resolve) => {
+  const [command, ...args] = argv;
+  if (command === undefined) { resolve(127); return; }
+  const child = spawn(command, args, { ...(cwd === null ? {} : { cwd }), stdio: ['inherit', json ? process.stderr : 'inherit', 'inherit'] });
+  child.on('error', () => resolve(127));
+  child.on('exit', (code) => resolve(code ?? 1));
+});
 
 worklog.command('list').description('List WorkLogs by start time, one page at a time')
   .option('--project <KEY|prj_>').option('--state <state>').option('--agent-kind <kind>').option('--task <ref|tsk_>')
@@ -1651,12 +1688,16 @@ workLogFields(worklog.command('upsert <agentKind> <sessionId>').description('Cre
   .option('--host <label>', 'host label (default: this machine)').option('--thread <id>', 'native thread id; groups sessions of one thread')
   .option('--agent-id <id>').option('--installation <ins_>').option('--started-at <iso>').option('--local-sequence <n>', 'monotonic client sequence; older writes are refused')
   .option('--project <KEY|prj_|none>').option('--if-match <etag>')
+  .option('--no-capture', 'do not read T3CODE_* and Antigravity session details from the environment')
+  .option('--hook-payload <json|->', 'Antigravity hook payload (JSON object, - reads stdin); session id - takes its conversation id')
   .action(async (agentKind: string, sessionId: string, options: unknown) => {
     const ctx = cliCtx(); const raw = optionsRecord(options);
     const condition = workLogCondition(ctx, raw);
     if (!condition) return;
     const fields = workLogInput(ctx, raw);
     if (!fields) return;
+    const captured = sessionCapture(agentKind, sessionId, raw);
+    if (!captured.ok) { emit(captured, ctx.output, () => ''); return; }
     const project = await workLogProject(ctx, raw['project']);
     if (!project.ok) { emit(project, ctx.output, () => ''); return; }
     const host = raw['host'] ?? hostHeaders(hostname())['Taskoid-Host'] ?? 'unknown';
@@ -1664,9 +1705,9 @@ workLogFields(worklog.command('upsert <agentKind> <sessionId>').description('Cre
     const identity = Object.fromEntries(([['nativeThreadId', 'thread'], ['agentId', 'agentId'], ['installationId', 'installation'], ['startedAt', 'startedAt']] as const)
       .flatMap(([key, flag]) => raw[flag] === undefined ? [] : [[key, raw[flag]]]));
     const input = parseArgs(workLogUpsertInputSchema, {
-      ...fields, ...identity, ...sequence, host, ...(project.value === undefined ? {} : { projectId: project.value }),
+      ...captured.value.fields, ...fields, ...identity, ...sequence, host, ...(project.value === undefined ? {} : { projectId: project.value }),
     }, ctx.output);
-    if (input) emit(await ctx.api.upsertWorkLog(agentKind, sessionId, input, workLogCall(ctx, condition)), ctx.output, workLogWritten('saved'));
+    if (input) emit(await ctx.api.upsertWorkLog(agentKind, captured.value.sessionId, input, workLogCall(ctx, condition)), ctx.output, workLogWritten('saved'));
   });
 workLogFields(worklog.command('update <id>').alias('edit').description('Change WorkLog fields (not its project; use worklog route)'))
   .option('--if-match <etag>')
@@ -1720,6 +1761,159 @@ worklog.command('route <id> <project>').description('Route a WorkLog to a projec
     const project = await workLogProject(ctx, projectValue);
     if (!project.ok) { emit(project, ctx.output, () => ''); return; }
     emit(await ctx.api.routeWorkLog(id, project.value ?? null, workLogCall(ctx, condition)), ctx.output, workLogWritten('routed'));
+  });
+worklog.command('link-thread <id> <url>').description('Link a WorkLog to its T3 Code thread (https://app.t3.codes/threads/<environment>/<thread>)')
+  .option('--if-match <etag>')
+  .action(async (id: string, url: string, options: unknown) => {
+    const ctx = cliCtx();
+    const condition = workLogCondition(ctx, optionsRecord(options));
+    if (!condition) return;
+    const input = parseArgs(workLogLinkThreadInputSchema, { url }, ctx.output);
+    if (input) emit(await ctx.api.linkWorkLogThread(id, input.url, workLogCall(ctx, condition)), ctx.output, workLogWritten('linked'));
+  });
+worklog.command('open <id>').description('Open a WorkLog: its T3 thread in the browser, a local resume in a trusted directory, otherwise the command to copy')
+  .option('--print', 'print the action instead of running it', false)
+  .option('--platform <darwin|linux|win32>', 'platform whose URL opener to use (default: this one)')
+  .option('--local-host <label>', 'host label of this machine (default: its hostname)')
+  .action(async (id: string, options: unknown) => {
+    const ctx = cliCtx(); const raw = optionsRecord(options);
+    const platform = parseArgs(openPlatformSchema, raw['platform'] ?? process.platform, ctx.output);
+    if (!platform) return;
+    const log = await ctx.api.getWorkLog(id);
+    if (!log.ok) { emit(log, ctx.output, () => ''); return; }
+    const localHost = z.string().optional().parse(raw['localHost']) ?? hostHeaders(hostname())['Taskoid-Host'] ?? 'localhost';
+    emit(await runOpen(log.value.open, {
+      localHost, platform, trustedRoots: localTrustedRoots(process.cwd()), realDirectory, print: raw['print'] === true, execute: spawnExecutor(ctx.output.json),
+    }), ctx.output, describeOpen);
+  });
+
+const t3 = program.command('t3').description('T3 Code links: which T3 environment serves each host');
+t3.command('map-host <host> <environment>').description('Map a host to its T3 environment (an id or any thread URL of that environment)')
+  .action(async (host: string, environment: string) => {
+    const ctx = cliCtx();
+    const input = parseArgs(t3HostMappingPutInputSchema, { environmentId: parseT3ThreadUrl(environment)?.environmentId ?? environment }, ctx.output);
+    if (input) emit(await ctx.api.mapT3Host(host, input.environmentId, { dryRun: ctx.dryRun }), ctx.output,
+      (data) => 'dryRun' in data ? preview(data) : `mapped: ${data.mapping.host} -> ${data.mapping.environmentId}`);
+  });
+t3.command('host-mappings').description('List host to T3 environment mappings').action(async () => {
+  const ctx = cliCtx();
+  emit(await ctx.api.listT3HostMappings(), ctx.output, (data) =>
+    data.items.length === 0 ? 'no host mappings' : data.items.map((mapping) => `${mapping.host}\t${mapping.environmentId}`).join('\n'));
+});
+t3.command('unmap-host <host>').description('Remove the T3 environment mapping of a host').action(async (host: string) => {
+  const ctx = cliCtx();
+  emit(await ctx.api.unmapT3Host(host, { dryRun: ctx.dryRun }), ctx.output,
+    (data) => 'dryRun' in data ? preview(data) : `unmapped: ${data.mapping.host}`);
+});
+
+const localOutputSchema = z.object({ json: z.boolean(), quiet: z.boolean() });
+const localOutput = (): OutputMode => localOutputSchema.parse(program.opts());
+
+const resolutionLine = (resolution: RepoResolution): string => {
+  switch (resolution.status) {
+    case 'project': return `project ${resolution.projectId} in workspace ${resolution.workspaceId} (${resolution.configPath})`;
+    case 'shared': return [`shared: ${String(resolution.candidates.length)} candidate(s), none picked (${resolution.configPath})`,
+      ...resolution.candidates.map((route) => `  ${route.projectId}\t${route.label}`)].join('\n');
+    case 'declined': return `declined on ${resolution.askedAt} (${resolution.configPath})`;
+    case 'unmapped': return `unmapped: no ${TASKOID_JSON} for ${resolution.mainRepoRoot ?? resolution.cwd}`;
+    case 'invalid': return `invalid ${resolution.configPath}`;
+  }
+};
+
+const repo = program.command('repo').description('Repository mapping to Taskoid projects (.taskoid.json)');
+repo.command('resolve').description('Resolve the .taskoid.json mapping for a directory; shared mode lists candidates and never picks one')
+  .option('--cwd <dir>', 'directory to resolve from (default: the current directory)')
+  .action((options: unknown) => {
+    const output = localOutput();
+    const input = parseArgs(z.object({ cwd: z.string().min(1).optional() }), optionsRecord(options), output);
+    if (input === undefined) return;
+    const directory = resolvePath(input.cwd ?? process.cwd());
+    if (!isDirectory(directory)) {
+      emit(err(validation(`--cwd is not a directory: ${directory}`)), output, () => '');
+      return;
+    }
+    const resolution = resolveRepoConfig(directory);
+    if (resolution.status === 'invalid') {
+      const subject = resolution.reason === 'git' ? 'Unreadable git repository' : `Invalid ${TASKOID_JSON}`;
+      emit(err(validation(`${subject}: ${resolution.configPath}`, { issues: resolution.issues })), output, () => '');
+      return;
+    }
+    emit(ok(resolution), output, resolutionLine);
+  });
+
+const migrationLines = (report: MigrationReport): string => [
+  ...report.items.flatMap((item) => [
+    `${item.status}\t${item.write}\t${item.source} -> ${item.target}`,
+    ...(item.status === 'invalid' ? [] : item.warnings.map((warning) => `  warning(${warning.code}) ${warning.path}: ${warning.message}`)),
+    ...(item.status === 'duplicate' ? [`  same mapping as ${item.duplicateOf}${item.scope === 'repository' ? ' (another clone of the same repository)' : ''}`] : []),
+    ...(item.status === 'conflict' ? [item.scope === 'target'
+      ? (report.items.some((other) => other.target === item.target
+        && (other.status === 'convert' || (other.status === 'duplicate' && other.scope === 'repository')))
+        ? `  differs from ${item.conflictsWith.join(', ')}, which wins`
+        : `  disagrees with ${item.conflictsWith.join(', ')}; nothing written`)
+      : `  disagrees with ${item.conflictsWith.join(', ')} for the same repository; nothing written`] : []),
+    ...(item.status === 'invalid' ? [`  ${item.error.message}`] : []),
+  ]),
+  `${report.write ? 'written' : 'dry run'}: ${Object.entries(report.counts).map(([key, value]) => `${key} ${String(value)}`).join(', ')}`,
+].join('\n');
+
+const migrateOptionsSchema = z.object({ projectMap: z.string().min(1).optional(), write: z.boolean() });
+const migrateGlobalsSchema = z.object({
+  workspace: z.string().optional(), tenant: z.string().optional(), origin: z.string().optional(), apiUrl: z.string().optional(), dryRun: z.boolean(),
+});
+
+const readProjectMap = (file: string): Result<TodoistProjectMap, AppError> => {
+  let raw: unknown;
+  try {
+    if (!statSync(file).isFile()) return err(validation('--project-map must be a regular file'));
+    raw = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (error) {
+    return err(validation(`--project-map is not readable JSON: ${error instanceof Error ? error.message : String(error)}`));
+  }
+  const parsed = todoistProjectMapSchema.safeParse(raw);
+  return parsed.success ? ok(parsed.data) : err(validation('--project-map must map Todoist project ids to Taskoid project ids', parsed.error.flatten()));
+};
+
+const migrate = program.command('migrate').description('One-off migrations into Taskoid');
+migrate.command('todoist-json [paths...]')
+  .description('Convert .claude/todoist.json files under the given paths (default: the current directory) into .taskoid.json; a dry run unless --write. Uses --workspace and --origin for the new files')
+  .option('--project-map <file>', 'JSON object mapping Todoist project ids to Taskoid project ids')
+  .option('--write', 'write each .taskoid.json (an existing one is never overwritten)', false)
+  .action((paths: string[], options: unknown) => {
+    const output = localOutput();
+    const input = parseArgs(migrateOptionsSchema, optionsRecord(options), output);
+    const globals = parseArgs(migrateGlobalsSchema, program.opts(), output);
+    if (input === undefined || globals === undefined) return;
+    const originValue = globals.origin ?? globals.apiUrl;
+    const origin = originValue === undefined ? undefined : originSettingSchema.safeParse(originValue);
+    if (origin !== undefined && !origin.success) {
+      emit(err(validation('--origin must be a valid URL')), output, () => '');
+      return;
+    }
+    const projectMap = input.projectMap === undefined ? undefined : readProjectMap(resolvePath(input.projectMap));
+    if (projectMap !== undefined && !projectMap.ok) {
+      emit(projectMap, output, () => '');
+      return;
+    }
+    const roots = (paths.length === 0 ? [process.cwd()] : paths).map((path) => resolvePath(path));
+    const missing = roots.filter((path) => {
+      try {
+        lstatSync(path);
+        return false;
+      } catch (error) {
+        return error instanceof Error && 'code' in error && error.code === 'ENOENT';
+      }
+    });
+    if (missing.length > 0) {
+      emit(err(validation(`Path not found: ${missing.join(', ')}`)), output, () => '');
+      return;
+    }
+    emit(ok(migrateTodoistJson(roots, {
+      workspaceId: globals.workspace ?? globals.tenant,
+      origin: origin?.data === undefined ? undefined : apiOrigin(origin.data),
+      projectMap: projectMap?.value,
+      write: input.write && !globals.dryRun,
+    })), output, migrationLines);
   });
 
 const isMissing = (error: unknown) => error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR');

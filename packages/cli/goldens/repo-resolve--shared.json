@@ -1,0 +1,34 @@
+{
+  "argv": [
+    "--json",
+    "repo",
+    "resolve",
+    "--cwd",
+    "{{local}}/shared/notes"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "cwd": "<work-dir>/local/shared/notes",
+      "repoRoot": null,
+      "mainRepoRoot": null,
+      "linkedWorktree": false,
+      "configPath": "<work-dir>/local/shared/.taskoid.json",
+      "origin": null,
+      "workspaceId": "acme",
+      "status": "shared",
+      "candidates": [
+        {
+          "projectId": "<prj#8>",
+          "label": "Book",
+          "description": "chapters"
+        },
+        {
+          "projectId": "<prj#9>",
+          "label": "Blog"
+        }
+      ]
+    }
+  }
+}

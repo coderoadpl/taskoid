@@ -1,0 +1,85 @@
+{
+  "argv": [
+    "--json",
+    "--dry-run",
+    "worklog",
+    "link-thread",
+    "{{claudeLog}}",
+    "https://app.t3.codes/threads/golden-env/golden-thread"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "dryRun": true,
+      "result": {
+        "workLog": {
+          "id": "<wl#5>",
+          "projectId": null,
+          "actorId": "<act#1>",
+          "installationId": null,
+          "agentKind": "claude-code",
+          "provider": null,
+          "nativeSessionId": "golden-claude",
+          "nativeThreadId": null,
+          "rootSessionId": null,
+          "forkedFromThreadId": null,
+          "agentId": null,
+          "agentType": null,
+          "parentWorkLogId": null,
+          "t3EnvironmentId": "golden-env",
+          "t3ThreadId": "golden-thread",
+          "threadUrl": "https://app.t3.codes/threads/golden-env/golden-thread",
+          "host": "<host>",
+          "cwd": "/work/golden",
+          "repoRoot": null,
+          "repositoryUrl": null,
+          "gitBranch": null,
+          "commitSha": null,
+          "worktreePath": null,
+          "resume": null,
+          "modelRequested": null,
+          "modelServed": null,
+          "title": null,
+          "summary": null,
+          "artifacts": [],
+          "state": "active",
+          "evidenceLevel": "client-reported",
+          "startedAt": "<timestamp>",
+          "lastActivityAt": "<timestamp>",
+          "endedAt": null,
+          "localSequence": 0,
+          "version": 2,
+          "open": {
+            "kind": "url",
+            "url": "https://app.t3.codes/threads/golden-env/golden-thread"
+          }
+        }
+      },
+      "changes": [
+        {
+          "field": "t3EnvironmentId",
+          "before": null,
+          "after": "golden-env",
+          "entity": "work_log",
+          "id": "<wl#5>"
+        },
+        {
+          "field": "t3ThreadId",
+          "before": null,
+          "after": "golden-thread",
+          "entity": "work_log",
+          "id": "<wl#5>"
+        },
+        {
+          "field": "threadUrl",
+          "before": null,
+          "after": "https://app.t3.codes/threads/golden-env/golden-thread",
+          "entity": "work_log",
+          "id": "<wl#5>"
+        }
+      ],
+      "warnings": []
+    }
+  }
+}
