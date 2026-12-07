@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { resolve as resolvePath } from 'node:path';
-import { homedir, hostname } from 'node:os';
+import { hostname } from 'node:os';
 import { Command, Option } from 'commander';
 import { z } from 'zod';
 
@@ -54,7 +54,6 @@ import {
   apiOrigin,
   cliAuthModeSchema,
   loadConfig,
-  readConfigQuietly,
   resolveCliConfig,
   saveConfig,
   updateOriginProfile,
@@ -64,9 +63,8 @@ import {
 } from './config.js';
 import { hostHeaders } from './host-label.js';
 import { collectStatus, doctorLines, doctorResult, runDoctor, statusLines, type AuthMode, type TokenExpiry } from './diagnostics.js';
-import { HOOK_DEFAULT_BUDGET_MS, readProcessStdin, runHook } from './hook.js';
-import { defaultOutboxDir } from './hook-outbox.js';
-import { HOOK_DEADLINE_ENV, HOOK_INNER_ENV, superviseHook } from './hook-supervisor.js';
+import { runHookInvocation } from './hook-entry.js';
+import { HOOK_DEFAULT_BUDGET_MS } from './hook-supervisor.js';
 import { describeOpen, localTrustedRoots, realDirectory, runOpen, type OpenExecutor } from './open-action.js';
 import { emit, type OutputMode } from './output.js';
 import { isDirectory, resolveRepoConfig, TASKOID_JSON, type RepoResolution } from './repo-config.js';
@@ -2010,62 +2008,25 @@ migrate.command('todoist-json [paths...]')
     })), output, migrationLines);
   });
 
-const HOOK_EXIT_GRACE_MS = 100;
-const HOOK_HARD_LIMIT_MS = 1250;
-const hookDeadlineSchema = z.coerce.number().int().positive();
-let hookSupervisorEnabled = false;
-export const enableHookSupervisor = (): void => { hookSupervisorEnabled = true; };
 const hookOptionsSchema = z.object({ outboxDir: z.string().min(1).optional(), budgetMs: z.coerce.number().int().min(0).max(HOOK_DEFAULT_BUDGET_MS).optional() });
 const hookGlobalsSchema = z.object({
   json: z.boolean().catch(false), workspace: z.string().optional().catch(undefined), tenant: z.string().optional().catch(undefined),
   origin: z.string().optional().catch(undefined), apiUrl: z.string().optional().catch(undefined),
-});
+}).catch({ json: false });
 
 program.command('hook <harness> <event>')
   .description('Record an agent harness hook (claude-code, codex, antigravity) from its stdin payload; never blocks, queues offline and always exits 0')
   .option('--outbox-dir <path>', 'offline outbox directory (default: $TASKOID_OUTBOX_DIR, then $XDG_STATE_HOME/taskoid/outbox)')
   .option('--budget-ms <ms>', `time budget for the whole hook (default: ${String(HOOK_DEFAULT_BUDGET_MS)})`)
   .action(async (harness: string, event: string, options: unknown) => {
-    const globals = hookGlobalsSchema.safeParse(program.opts());
-    const json = globals.success && globals.data.json;
+    const globals = hookGlobalsSchema.parse(program.opts());
     const input = hookOptionsSchema.safeParse(options);
-    const requestedBudgetMs = input.success ? input.data.budgetMs ?? HOOK_DEFAULT_BUDGET_MS : HOOK_DEFAULT_BUDGET_MS;
-    const inner = process.env[HOOK_INNER_ENV] === '1';
-    if (hookSupervisorEnabled && !inner) {
-      const hardBudgetMs = Math.max(0, Math.min(requestedBudgetMs, HOOK_HARD_LIMIT_MS - Math.ceil(performance.now())));
-      superviseHook({
-        hardBudgetMs, deadlineEpoch: Date.now() + hardBudgetMs,
-        fallbackOutput: json ? `${JSON.stringify({ ok: true, data: { harness, event, action: 'failed', error: 'Timeout' } }, null, 2)}\n` : '',
-      });
-      return;
-    }
-    const deadlineEpoch = inner ? hookDeadlineSchema.safeParse(process.env[HOOK_DEADLINE_ENV]) : null;
-    const budgetMs = deadlineEpoch?.success === true
-      ? Math.max(0, Math.min(requestedBudgetMs, deadlineEpoch.data - Date.now() - HOOK_EXIT_GRACE_MS))
-      : Math.max(0, Math.min(requestedBudgetMs, HOOK_HARD_LIMIT_MS - HOOK_EXIT_GRACE_MS - performance.now()));
-    if (!inner) setTimeout(() => process.exit(0), budgetMs + HOOK_EXIT_GRACE_MS / 2).unref();
-    const outboxDir = input.success && input.data.outboxDir !== undefined ? resolvePath(input.data.outboxDir) : defaultOutboxDir(process.env, homedir());
-    try {
-      const result = await runHook({
-        harness, event, outboxDir, budgetMs,
-        origin: globals.success ? globals.data.origin ?? globals.data.apiUrl : undefined,
-        workspace: globals.success ? globals.data.workspace ?? globals.data.tenant : undefined,
-      }, {
-        env: process.env, cwd: process.cwd(), hostname: hostname(), now: Date.now, monotonic: () => performance.now(),
-        loadConfig: readConfigQuietly, readStdin: readProcessStdin,
-      });
-      if (json) {
-        emit(ok({
-          harness, event, action: result.action, reason: result.reason, queued: result.queued, flushed: result.flushed,
-          dropped: result.dropped, pending: result.pending, hookOutput: result.output,
-        }), true, () => '');
-      } else if (result.output !== null) {
-        process.stdout.write(`${JSON.stringify(result.output)}\n`);
-      }
-    } catch (error) {
-      if (json) emit(ok({ harness, event, action: 'failed', error: error instanceof Error ? error.name : 'Error' }), true, () => '');
-    }
-    process.exitCode = 0;
+    await runHookInvocation({
+      harness, event, json: globals.json,
+      outboxDir: input.success ? input.data.outboxDir : undefined,
+      budgetMs: input.success ? input.data.budgetMs ?? HOOK_DEFAULT_BUDGET_MS : HOOK_DEFAULT_BUDGET_MS,
+      origin: globals.origin, apiUrl: globals.apiUrl, workspace: globals.workspace, tenant: globals.tenant,
+    });
   });
 
 const isMissing = (error: unknown) => error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR');
