@@ -352,7 +352,7 @@ export const upsertWorkLog = async (ctx: Ctx, agentKind: string, nativeSessionId
     if (!route.ok) return route;
     const currentSensitive = stored?.sensitive ?? false;
     if (declassifies(ctx, currentSensitive, route.value)) return declassified();
-    const parent = await validateParent(ctx, deps, tenantId, existing?.id ?? null, parentRef.value);
+    const parent = existing && parentRef.value === existing.parentWorkLogId ? ok(null) : await validateParent(ctx, deps, tenantId, existing?.id ?? null, parentRef.value);
     if (!parent.ok) return parent;
     const base = existing ?? workLogSchema.parse({
       id: deps.ids.nextId(), tenantId, projectId: null, actorId: scope.value.actorId, tokenId: null, installationId: key.installationId,
@@ -409,7 +409,7 @@ export const updateWorkLog = async (ctx: Ctx, id: string, body: unknown, deps: W
     const present = viewer(ctx, sensitive, Date.parse(now));
     const match = checkIfMatch(log, request, present);
     if (!match.ok) return match;
-    const parent = await validateParent(ctx, deps, tenantId, log.id, parentRef.value);
+    const parent = parentRef.value === log.parentWorkLogId ? ok(null) : await validateParent(ctx, deps, tenantId, log.id, parentRef.value);
     if (!parent.ok) return parent;
     const next = touched(log, described(log, description, parentRef.value), now, description.lastActivityAt);
     const content = await contentAllowed(ctx, sensitive, requestContent(description));

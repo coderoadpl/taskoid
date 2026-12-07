@@ -33,6 +33,7 @@ const fixture = () => {
   const writes: PlannedWrite<WorkLog>[] = [];
   const receipts = new Map<string, string>();
   let counter = 0;
+  let catalogVersionReads = 0;
   let clock = '2026-12-07T10:00:00.000Z';
   const remember = (request: WriteRequest, body: string) => { if (request.idempotencyKey) receipts.set(request.idempotencyKey, body); };
   const taskProjects = new Map([[TASK, PROJECT], [HIDDEN_TASK, HIDDEN]]);
@@ -65,7 +66,7 @@ const fixture = () => {
     liveTask: async (_tenant, id) => { const projectId = taskProjects.get(id); return projectId ? { projectId, sensitive: sensitiveProjects.has(projectId) } : null; },
     projectSensitivity: async (_tenant, id) => (id === PROJECT || id === HIDDEN ? (sensitiveProjects.has(id) ? 'sensitive' : 'normal') : null),
     eventData: async (_tenant, id) => events.filter((event) => event.workLogId === id).map((event) => event.data),
-    catalogVersion: async () => 0,
+    catalogVersion: async () => { catalogVersionReads += 1; return 0; },
     replay: async (_tenant, request) => {
       const body = request.idempotencyKey ? receipts.get(request.idempotencyKey) : undefined;
       return ok(body === undefined ? null : { response: { status: 200, headers: {}, body }, replayed: true });
@@ -94,7 +95,7 @@ const fixture = () => {
     ids: { nextId: () => `019b0000-0000-7000-8000-${String(++counter).padStart(12, '0')}` },
     clock: { nowIso: () => clock, now: () => new Date(clock) },
   };
-  return { deps, logs, events, links, writes, guards, sensitiveProjects, receipts, tick: (at: string) => { clock = at; } };
+  return { deps, logs, events, links, writes, guards, sensitiveProjects, receipts, catalogReads: () => catalogVersionReads, tick: (at: string) => { clock = at; } };
 };
 
 const upsert = (f: ReturnType<typeof fixture>, body: object, ctx = owner, request: WriteRequest = writeRequest) =>
@@ -415,6 +416,31 @@ describe('work log parents and sequences', () => {
     await routeWorkLog(owner, first, { projectId: prj(HIDDEN) }, f.deps, writeRequest, serializeTestWrite);
     expect(await upsertWorkLog(listed, 'codex', 'session-3', { host: 'mbp', projectId: prj(PROJECT), parentWorkLogId: first }, f.deps, writeRequest, serializeTestWrite))
       .toMatchObject({ ok: false, error: { code: 'validation', message: 'Unknown parent work log' } });
+  });
+
+  it('skips parent validation and tenant catalog lock when repeating an unchanged parent', async () => {
+    const f = fixture();
+    await upsert(f, { host: 'mbp' });
+    const first = wire(f.logs[0]?.id);
+    expect(await upsertWorkLog(owner, 'codex', 'session-2', { host: 'mbp', parentWorkLogId: first }, f.deps, writeRequest, serializeTestWrite))
+      .toMatchObject({ ok: true });
+    const second = wire(f.logs[1]?.id);
+    expect(f.catalogReads()).toBe(1);
+    expect(f.guards.at(-1)?.parent).toMatchObject({ id: f.logs[0]?.id, expectedProjectId: null, catalogVersion: 0 });
+    expect(await upsertWorkLog(owner, 'codex', 'session-2', { host: 'mbp', title: 'Heartbeat', parentWorkLogId: first }, f.deps, writeRequest, serializeTestWrite))
+      .toMatchObject({ ok: true });
+    expect(f.catalogReads()).toBe(1);
+    expect(f.guards.at(-1)?.parent).toBeUndefined();
+    expect(await updateWorkLog(owner, second, { title: 'Updated', parentWorkLogId: first }, f.deps, writeRequest, serializeTestWrite))
+      .toMatchObject({ ok: true });
+    expect(f.catalogReads()).toBe(1);
+    expect(f.guards.at(-1)?.parent).toBeUndefined();
+    await upsertWorkLog(owner, 'codex', 'session-3', { host: 'mbp' }, f.deps, writeRequest, serializeTestWrite);
+    const third = wire(f.logs[2]?.id);
+    expect(await updateWorkLog(owner, second, { parentWorkLogId: third }, f.deps, writeRequest, serializeTestWrite))
+      .toMatchObject({ ok: true });
+    expect(f.catalogReads()).toBe(2);
+    expect(f.guards.at(-1)?.parent).toMatchObject({ id: f.logs[2]?.id, expectedProjectId: null, catalogVersion: 0 });
   });
 
   it('rejects an upsert without a sequence once a sequence is stored', async () => {

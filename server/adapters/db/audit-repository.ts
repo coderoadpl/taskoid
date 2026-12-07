@@ -24,15 +24,16 @@ const historyAllowed = (tenantId: string, access: WorkLogAuditAccess) => {
   const listed = access.projectIds === null ? sql`true`
     : sql`c.project::text IN (${sql.join(access.projectIds.map((id) => sql`${id}`), sql`, `)})`;
   const normal = access.includeSensitive ? sql`true`
-    : sql`NOT EXISTS (SELECT 1 FROM projects p WHERE p.tenant_id = ${tenantId} AND p.id = c.project AND p.sensitivity = 'sensitive')`;
+    : sql`EXISTS (SELECT 1 FROM projects p WHERE p.tenant_id = ${tenantId} AND p.id = c.project AND p.sensitivity = 'normal')`;
   const unrouted = access.projectIds === null ? sql`true` : sql`false`;
   return sql`NOT EXISTS (
     SELECT 1 FROM (
       SELECT raw.v, ${publicUuid(sql`raw.s`, 'prj')} AS project
       FROM (SELECT cand.v, cand.v #>> '{}' AS s FROM (
         SELECT moved.v FROM jsonb_array_elements(${auditEvents.changes}) AS ch(value)
-          CROSS JOIN LATERAL (VALUES (ch.value -> 'before'), (ch.value -> 'after')) AS moved(v)
-          WHERE ch.value ->> 'field' = 'projectId' AND jsonb_typeof(moved.v) <> 'null'
+          CROSS JOIN LATERAL (VALUES ('before', ch.value -> 'before'), ('after', ch.value -> 'after')) AS moved(side, v)
+          WHERE ch.value ->> 'field' = 'projectId'
+            AND NOT (${auditEvents.action} = 'work_log.create' AND moved.side = 'before' AND jsonb_typeof(moved.v) = 'null')
         UNION ALL
         SELECT COALESCE((SELECT hc.value -> 'after' FROM audit_events h
           CROSS JOIN LATERAL jsonb_array_elements(h.changes) AS hc(value)
@@ -58,7 +59,7 @@ export const createAuditRepository = (db: Db): AuditRepository => ({
         .leftJoin(projects, and(eq(projects.tenantId, workLogs.tenantId), eq(projects.id, workLogs.projectId)))
         .where(and(eq(workLogs.tenantId, tenantId), eq(workLogs.id, workLogEntityUuid),
           workLogAccess.projectIds === null ? undefined : and(isNotNull(workLogs.projectId), inArray(workLogs.projectId, [...workLogAccess.projectIds])),
-          workLogAccess.includeSensitive ? undefined : sql`${projects.sensitivity} IS DISTINCT FROM 'sensitive'`)))));
+          workLogAccess.includeSensitive ? undefined : or(isNull(workLogs.projectId), eq(projects.sensitivity, 'normal')))))));
     const rows = await db.select().from(auditEvents)
       .where(and(eq(auditEvents.tenantId, tenantId), gt(auditEvents.seq, BigInt(after)), commentVisible, workLogVisible))
       .orderBy(asc(auditEvents.seq)).limit(limit);

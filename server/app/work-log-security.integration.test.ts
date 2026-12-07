@@ -162,6 +162,40 @@ describe('work log history across moves', () => {
     await route(id, null);
     expect((await visible()).filter((action) => action !== 'work_log.route')).toEqual([]);
   });
+
+  it('keeps pre-move sensitive audit events hidden after the source sensitive project is purged', async () => {
+    const purgedSensitive = uuid(103);
+    await db.insert(projects).values({ id: purgedSensitive, tenantId, key: 'SP', name: 'Purged', sensitivity: 'sensitive', createdAt, updatedAt: createdAt });
+    const id = await created('s-purged-sensitive', { title: 'Confidential start', summary: 'Secret draft', projectId: prj(purgedSensitive) });
+    await route(id, projectA);
+    expect(await updateWorkLog(owner, wl(id), { title: 'Safe in alpha' }, deps, request(), serializeTestWrite)).toMatchObject({ ok: true });
+    await db.delete(projects).where(and(eq(projects.tenantId, tenantId), eq(projects.id, purgedSensitive)));
+    expect(await auditFor(unlistedNormal, id)).toEqual(['work_log.update']);
+    expect(await auditFor(token(null, true), id)).toEqual(['work_log.create', 'work_log.route', 'work_log.update']);
+  });
+
+  it('hides an unrouted-to-project upsert event from listed tokens', async () => {
+    const id = await created('s-unrouted-assign', { title: 'Draft', summary: 'Unrouted draft' });
+    expect(await upsertWorkLog(owner, 'codex', 's-unrouted-assign', { host: 'mbp', projectId: prj(projectA), summary: 'Assigned summary' }, deps, request(), serializeTestWrite))
+      .toMatchObject({ ok: true });
+    expect(await updateWorkLog(owner, wl(id), { title: 'Alpha follow-up' }, deps, request(), serializeTestWrite)).toMatchObject({ ok: true });
+    const listedEvents = await listAudit(listedA, '0', 1000, deps);
+    if (!listedEvents.ok) throw new Error(listedEvents.error.message);
+    const alphaEvents = listedEvents.value.filter((event) => event.entityId === wl(id));
+    expect(alphaEvents.map((event) => event.action)).toEqual(['work_log.update']);
+    expect(JSON.stringify(alphaEvents)).not.toContain('Unrouted draft');
+    expect(await auditFor(owner, id)).toEqual(['work_log.create', 'work_log.update', 'work_log.update']);
+  });
+
+  it('notifies the source project change feed when an upsert moves a work log away', async () => {
+    const id = await created('s-upsert-move', { title: 'Alpha start', projectId: prj(projectA) });
+    expect(await upsertWorkLog(owner, 'codex', 's-upsert-move', { host: 'mbp', projectId: prj(projectB) }, deps, request(), serializeTestWrite))
+      .toMatchObject({ ok: true });
+    expect(await updateWorkLog(owner, wl(id), { title: 'Beta follow-up' }, deps, request(), serializeTestWrite)).toMatchObject({ ok: true });
+    const page = await listChanges(listedA, '0', 1000, deps);
+    if (!page.ok) throw new Error(page.error.message);
+    expect(page.value.items.filter((item) => item.entityId === wl(id)).map((item) => item.action)).toEqual(['work_log.update']);
+  });
 });
 
 describe('work log parent graph under concurrency', () => {
