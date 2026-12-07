@@ -164,28 +164,34 @@ const track = (data: TodoistReceiptData, operation: TodoistImportOperation): boo
 const withKey = (key: string, error: AppError) => err({ ...error, message: `${key}: ${error.message}` });
 const nameKey = (name: string) => name.normalize('NFKC').trim().toLowerCase().replace(/\s+/gu, ' ');
 
-const reconcileEpics = async (proposals: readonly Proposal[], resolve: (key: string) => string, api: ApiClient): Promise<Result<Map<string, string>, AppError>> => {
+interface ReconciledEpics { matched: Map<string, string>; linked: Set<string> }
+
+const reconcileEpics = async (proposals: readonly Proposal[], resolve: (key: string) => string, api: ApiClient): Promise<Result<ReconciledEpics, AppError>> => {
   const matched = new Map<string, string>();
-  if (proposals.length === 0) return ok(matched);
+  const linked = new Set<string>();
+  if (proposals.length === 0) return ok({ matched, linked });
   const epics = await collectPages((cursor) => api.listEpics({ cursor }));
   if (!epics.ok) return epics;
   const epicOf = new Map<string, string | null>();
   for (const proposal of proposals) {
-    for (const epic of epics.value.items.filter((candidate) => nameKey(candidate.name) === nameKey(proposal.name) && ![...matched.values()].includes(candidate.id))) {
-      let all = proposal.rootTaskKeys.length > 0;
-      for (const key of proposal.rootTaskKeys) {
-        const taskId = resolve(key);
-        if (!epicOf.has(taskId)) {
-          const task = await api.getTask(taskId);
-          if (!task.ok) return task;
-          epicOf.set(taskId, task.value.task.epicId ?? null);
-        }
-        if (epicOf.get(taskId) !== epic.id) { all = false; break; }
+    const roots: (string | null)[] = [];
+    for (const key of proposal.rootTaskKeys) {
+      const taskId = resolve(key);
+      let epicId = epicOf.get(taskId);
+      if (epicId === undefined) {
+        const task = await api.getTask(taskId);
+        if (!task.ok) return task;
+        epicId = task.value.task.epicId ?? null;
+        epicOf.set(taskId, epicId);
       }
-      if (all) { matched.set(proposal.idempotencyKey, epic.id); break; }
+      roots.push(epicId);
     }
+    if (roots.some((epicId) => epicId !== null)) linked.add(proposal.idempotencyKey);
+    const [first] = roots;
+    if (first === undefined || first === null || roots.some((epicId) => epicId !== first) || [...matched.values()].includes(first)) continue;
+    if (epics.value.items.some((epic) => epic.id === first && nameKey(epic.name) === nameKey(proposal.name))) matched.set(proposal.idempotencyKey, first);
   }
-  return ok(matched);
+  return ok({ matched, linked });
 };
 
 const CATALOG = new Set<TodoistImportOperation['type']>(['projects', 'statuses', 'sections', 'labels']);
@@ -443,11 +449,12 @@ const execute = async (plan: ImportPlan, deps: ImportDeps, proposeEpics: boolean
     return ok(receipt.revertAuditId);
   };
   const membersOf = (key: string) => data.pendingBatches[key]?.proposals ?? (key === batchKey && proposalKeys.length > 0 ? proposalKeys : undefined);
-  const settlePending = async (proposals: readonly Proposal[]): Promise<Result<Map<string, string>, AppError>> => {
+  const settlePending = async (proposals: readonly Proposal[]): Promise<Result<ReconciledEpics, AppError>> => {
     const reconciled = await reconcileEpics(proposals.filter((proposal) => data.markers[proposal.idempotencyKey] === undefined), resolve, reads);
     if (!reconciled.ok) return reconciled;
-    const unclaimed = new Map([...reconciled.value].filter(([, epicId]) => !claimed.has(epicId)));
-    if (pendingBatches().length === 0) return ok(unclaimed);
+    const { linked } = reconciled.value;
+    const unclaimed = new Map([...reconciled.value.matched].filter(([, epicId]) => !claimed.has(epicId)));
+    if (pendingBatches().length === 0) return ok({ matched: unclaimed, linked });
     const me = await reads.currentMe();
     if (!me.ok) return me;
     const audits = await recoverBatchAudits(pendingBatches(), membersOf, unclaimed, claimed, me.value, reads);
@@ -457,14 +464,14 @@ const execute = async (plan: ImportPlan, deps: ImportDeps, proposeEpics: boolean
       settleBatch(key, batch.auditId, batch.epicByProposal);
       recovered.push(...Object.keys(batch.epicByProposal));
     }
-    return ok(new Map([...unclaimed].filter(([key, epicId]) => data.markers[key] === undefined && !claimed.has(epicId))));
+    return ok({ matched: new Map([...unclaimed].filter(([key, epicId]) => data.markers[key] === undefined && !claimed.has(epicId))), linked });
   };
-  const guard = (reconciled: ReadonlyMap<string, string>): Result<Set<string>, AppError> => {
+  const guard = (reconciled: ReadonlyMap<string, string>, linked: ReadonlySet<string>): Result<Set<string>, AppError> => {
     const open = new Set(plan.epicProposals.flatMap(({ idempotencyKey }) => data.markers[idempotencyKey] === undefined && !reconciled.has(idempotencyKey) ? [idempotencyKey] : []));
     const unsettled = pendingBatches();
     const blocked = unsettled.find((key) => {
       const members = membersOf(key);
-      return members === undefined || members.length === 0 || members.some((member) => !open.has(member));
+      return members === undefined || members.length === 0 || members.some((member) => !open.has(member) || linked.has(member));
     });
     if (blocked !== undefined) {
       return err(appError('conflict', `${blocked}: the epics of an interrupted batch may exist in Taskoid but the batch is missing from the audit log; the batch stays pending`));
@@ -475,31 +482,48 @@ const execute = async (plan: ImportPlan, deps: ImportDeps, proposeEpics: boolean
     }
     return ok(open);
   };
+  let replayTried = false;
+  const replay = async (): Promise<Result<string | undefined, AppError>> => {
+    const replaced = supersededBy(batchKey);
+    const replayable = pendingBatches().every((other) => other === batchKey || replaced.has(other));
+    if (replayTried || proposalKeys.length === 0 || data.pending[batchKey] === undefined || !replayable) return ok(undefined);
+    replayTried = true;
+    const replayed = await commitBatch(batchKey, plan.epicProposals);
+    if (replayed.ok) {
+      recovered.push(...proposalKeys);
+      return replayed;
+    }
+    return replayed.error.code === 'conflict' || replayed.error.code === 'idempotency_key_reused' ? ok(undefined) : replayed;
+  };
+  const resolvable = ({ projectKey, rootTaskKeys, workLogKeys }: Proposal) => [projectKey, ...rootTaskKeys, ...workLogKeys].every((key) => data.markers[key] !== undefined);
   if (proposeEpics && pendingBatches().length > 0) {
-    const settled = await settlePending(plan.epicProposals.filter((proposal) => proposal.rootTaskKeys.every((key) => data.markers[key] !== undefined)));
-    if (!settled.ok) return settled;
-    const checked = guard(settled.value);
-    if (!checked.ok) return checked;
+    if (plan.epicProposals.every(resolvable)) {
+      const replayed = await replay();
+      if (!replayed.ok) return replayed;
+    }
+    if (pendingBatches().length > 0) {
+      const settled = await settlePending(plan.epicProposals.filter((proposal) => proposal.rootTaskKeys.every((key) => data.markers[key] !== undefined)));
+      if (!settled.ok) return settled;
+      const checked = guard(settled.value.matched, settled.value.linked);
+      if (!checked.ok) return checked;
+    }
+  } else if (proposeEpics && plan.epicProposals.length > 0) {
+    const readable = await reads.listAudit({ limit: 1 });
+    if (!readable.ok) return readable;
   }
   for (const step of steps) {
     const done = await step();
     if (!done.ok) return done;
   }
   if (!proposeEpics) return ok(report(plan, false, { recovered }));
-  const replaced = supersededBy(batchKey);
-  const replayable = pendingBatches().every((other) => other === batchKey || replaced.has(other));
-  if (proposalKeys.length > 0 && data.pending[batchKey] !== undefined && replayable) {
-    const replayed = await commitBatch(batchKey, plan.epicProposals);
-    if (replayed.ok) {
-      recovered.push(...proposalKeys);
-      if (pendingBatches().length === 0) return ok(report(plan, false, { recovered, revertAuditId: replayed.value }));
-    } else if (replayed.error.code !== 'conflict' && replayed.error.code !== 'idempotency_key_reused') return replayed;
-  }
+  const replayed = await replay();
+  if (!replayed.ok) return replayed;
+  if (replayed.value !== undefined && pendingBatches().length === 0) return ok(report(plan, false, { recovered, revertAuditId: replayed.value }));
   const matched = await settlePending(plan.epicProposals);
   if (!matched.ok) return matched;
-  const open = guard(matched.value);
+  const open = guard(matched.value.matched, matched.value.linked);
   if (!open.ok) return open;
-  for (const [key, id] of matched.value) { record(key, id); recovered.push(key); }
+  for (const [key, id] of matched.value.matched) { record(key, id); recovered.push(key); }
   const remaining = plan.epicProposals.filter((proposal) => open.value.has(proposal.idempotencyKey));
   const revertAuditId = audited.get(batchKey) ?? [...audited.values()][0];
   if (remaining.length === 0) return ok(report(plan, false, { recovered, ...(revertAuditId === undefined ? {} : { revertAuditId }) }));

@@ -2699,6 +2699,7 @@ describe('taskoid import todoist', () => {
     const revertAuditId = publicId('aud');
     h.api.workspace.mockResolvedValue(ok({ id: publicId('wsp'), name: 'Test', locale: 'en', timezone: 'UTC', weekStart: 1, slug: 'test', createdAt: '2026-12-07T00:00:00.000Z' }));
     h.api.listEpics.mockResolvedValue(ok({ items: [], nextCursor: null }));
+    h.api.getTask.mockResolvedValue(ok({ task: { epicId: null } }));
     h.api.commitEpicBatch.mockImplementation(async (input: unknown) => {
       const proposals = z.object({ proposals: z.array(z.object({ key: z.string() })) }).parse(input).proposals;
       return ok({ epics: [], epicIds: Object.fromEntries(proposals.map(({ key }, i) => [key, String(encodePublicId('epc', `018f1234-5678-7000-8000-${String(900 + i).padStart(12, '0')}`))])), revertAuditId });

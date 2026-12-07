@@ -49,7 +49,7 @@ const emptyProgress = { total: 0, notStarted: 0, started: 0, completed: 0, cance
 
 interface MockSetup {
   failOnce?: string; failMatching?: RegExp; loseResponse?: string; workspace?: string; loseBatchResponse?: boolean; expireBatchReplay?: boolean; loseUpdate?: boolean;
-  loseMatching?: RegExp; failAudit?: boolean; batchAudit?: 'drop' | 'foreign' | 'impostor' | 'incomplete' | 'legacy'; refuseBatches?: number;
+  loseMatching?: RegExp; batchAudit?: 'drop' | 'foreign' | 'impostor' | 'incomplete' | 'legacy'; refuseBatches?: number;
   meUser?: string; meActor?: string | null; auditUser?: string; auditActor?: string | null; duplicateAudit?: string; redactEvents?: 'forbidden' | 'legacy';
 }
 
@@ -59,7 +59,8 @@ const problem = (code: Parameters<typeof appError>[0], message: string, details?
 };
 
 const mockTaskoid = (setup: MockSetup = {}) => {
-  let { failOnce, failMatching, loseResponse, loseBatchResponse, loseUpdate, loseMatching, failAudit } = setup;
+  let { failOnce, failMatching, loseResponse, loseBatchResponse, loseUpdate, loseMatching } = setup;
+  let audit: 'ok' | 'fail-once' | 'forbidden' = 'ok';
   let expiredUpdates = false;
   let refuseBatches = setup.refuseBatches ?? 0;
   const actorId = id('act', 2);
@@ -119,8 +120,9 @@ const mockTaskoid = (setup: MockSetup = {}) => {
       if (path === API_PATHS.sections) return page(sections.filter((section) => section['projectId'] === url.searchParams.get('projectId')));
       if (path === API_PATHS.epics) return page(epics);
       if (path === API_PATHS.audit) {
-        if (failAudit === true) {
-          failAudit = false;
+        if (audit === 'forbidden') return problem('forbidden', 'Missing audit:read');
+        if (audit === 'fail-once') {
+          audit = 'ok';
           return unavailableProblem();
         }
         const recorded = setup.batchAudit === 'drop' ? [] : [...batches].map(([key, { receipt }], i) => auditEvent(
@@ -287,7 +289,7 @@ const mockTaskoid = (setup: MockSetup = {}) => {
   const apiFor = vi.fn((key: string) => createApiClient({ baseUrl: 'https://mock.taskoid.test', fetchImpl, headers: () => ({ 'Idempotency-Key': key }) }));
   return {
     writes, apiFor, fetchImpl, projects, sections, comments, tasks, epics, statusIds, storedLogs, storedEvents,
-    expireUpdates: () => { expiredUpdates = true; }, setDefaultStatus: (name: string) => { defaultStatus = name; }, loseNext: (pattern: RegExp) => { loseMatching = pattern; },
+    expireUpdates: () => { expiredUpdates = true; }, failNextAudit: () => { audit = 'fail-once'; }, forbidAudit: () => { audit = 'forbidden'; }, setDefaultStatus: (name: string) => { defaultStatus = name; }, loseNext: (pattern: RegExp) => { loseMatching = pattern; },
   };
 };
 
@@ -433,7 +435,8 @@ describe('Todoist import executor', () => {
         expect(receipts.read().pending).toEqual({});
       } else expect(first).toMatchObject({ ok: true });
       const batchCalls = mock.fetchImpl.mock.calls.filter(([input]) => new URL(String(input)).pathname === API_PATHS.epicBatch);
-      expect(batchCalls).toHaveLength(1);
+      expect(batchCalls).toHaveLength(lose ? 2 : 1);
+      expect(new Set(batchCalls.map(([, init]) => new Headers(init?.headers).get('idempotency-key'))).size).toBe(1);
       expect(mock.epics).toHaveLength(3);
       expect(mock.writes.filter(({ path }) => path === API_PATHS.epicBatch)).toHaveLength(1);
       keys.push(mock.writes.find(({ path }) => path === API_PATHS.epicBatch)?.key);
@@ -497,10 +500,11 @@ describe('Todoist import executor', () => {
 
   it('falls back to reconciling the created epics when the pending batch receipt has expired', async () => {
     const receipts = memoryReceipts();
-    const mock = mockTaskoid({ loseBatchResponse: true, expireBatchReplay: true, failAudit: true });
+    const mock = mockTaskoid({ loseBatchResponse: true, expireBatchReplay: true });
     const deps = { apiFor: mock.apiFor, fetchImpl: unexpectedFetch(), receipts };
     await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), deps)).resolves.toMatchObject({ ok: false, error: { code: 'unavailable' } });
     expect(Object.keys(receipts.read().pending).some((key) => key.startsWith('todoist:v1:epic-batch:'))).toBe(true);
+    mock.failNextAudit();
     await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), deps)).resolves.toMatchObject({ ok: false, error: { code: 'unavailable' } });
     expect(Object.keys(receipts.read().pending).some((key) => key.startsWith('todoist:v1:epic-batch:'))).toBe(true);
     expect(Object.values(receipts.read().markers).some((marker) => marker.startsWith('epc_'))).toBe(false);
@@ -948,6 +952,56 @@ describe('Todoist import executor', () => {
     expect(markers['todoist:v1:task:e-new']).toBeUndefined();
     expect(mock.writes).toHaveLength(writes);
     expect(Object.values(markers).some((marker) => marker.startsWith('epc_'))).toBe(false);
+    expect(batchWrites(mock)).toHaveLength(1);
+    expect(mock.epics).toHaveLength(3);
+  });
+
+  it('blocks a grown plan before any write when every epic of an interrupted batch missing from the audit log was renamed in Taskoid', async () => {
+    const receipts = memoryReceipts();
+    const mock = mockTaskoid({ loseBatchResponse: true, batchAudit: 'drop' });
+    const deps = { apiFor: mock.apiFor, fetchImpl: unexpectedFetch(), receipts };
+    await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), deps)).resolves.toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    const [first] = Object.keys(receipts.read().pendingBatches);
+    for (const [i, epic] of mock.epics.entries()) mock.epics[i] = { ...record.parse(epic), name: `Renamed in Taskoid ${String(i)}` };
+    const writes = mock.writes.length;
+    await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), { ...deps, readText: await withNewEpic() })).resolves.toMatchObject({
+      ok: false, error: { code: 'conflict', message: expect.stringContaining(String(first)) },
+    });
+    const { markers, pending } = receipts.read();
+    expect(markers['todoist:v1:task:e-new']).toBeUndefined();
+    expect(mock.writes).toHaveLength(writes);
+    expect(Object.keys(pending)).toEqual([first]);
+    expect(Object.values(markers).some((marker) => marker.startsWith('epc_'))).toBe(false);
+    expect(mock.epics).toHaveLength(3);
+  });
+
+  it('stops a fresh --propose-epics import before any write when the token cannot read the audit log', async () => {
+    const receipts = memoryReceipts();
+    const mock = mockTaskoid();
+    mock.forbidAudit();
+    await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), { apiFor: mock.apiFor, fetchImpl: unexpectedFetch(), receipts })).resolves.toMatchObject({
+      ok: false, error: { code: 'forbidden' },
+    });
+    expect(mock.writes).toEqual([]);
+    expect(receipts.read().markers).toEqual({});
+    expect(receipts.read().pending).toEqual({});
+  });
+
+  it('resumes an interrupted batch by its retained receipt under the same key without reading the audit log', async () => {
+    const receipts = memoryReceipts();
+    const mock = mockTaskoid({ loseBatchResponse: true });
+    const deps = { apiFor: mock.apiFor, fetchImpl: unexpectedFetch(), receipts };
+    await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), deps)).resolves.toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    const [batch] = Object.keys(receipts.read().pendingBatches);
+    mock.forbidAudit();
+    const calls = mock.fetchImpl.mock.calls.length;
+    const result = await runTodoistImport(options({ commit: true, proposeEpics: true }), deps);
+    expect(result).toMatchObject({ ok: true, value: { revertAuditId: id('aud', 400) } });
+    if (result.ok) expect(result.value.recovered).toHaveLength(3);
+    expect(receipts.read()).toEqual(expect.objectContaining({ pending: {}, pendingBatches: {} }));
+    expect(receipts.read().markers[String(batch)]).toBe(id('aud', 400));
+    expect(Object.values(receipts.read().markers).filter((marker) => marker.startsWith('epc_'))).toHaveLength(3);
+    expect(mock.fetchImpl.mock.calls.slice(calls).some(([input]) => new URL(String(input)).pathname === API_PATHS.audit)).toBe(false);
     expect(batchWrites(mock)).toHaveLength(1);
     expect(mock.epics).toHaveLength(3);
   });
