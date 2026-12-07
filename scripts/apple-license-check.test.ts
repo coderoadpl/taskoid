@@ -5,13 +5,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   checkAppleLicenses,
-  declaredIdentities,
+  declarationProblems,
+  declaredPackages,
   declaresDependencies,
   parsePackageResolved,
   pinProblems,
   type SwiftPin,
   type SwiftPinPolicy,
-  unpinnedDeclarations,
 } from './apple-license-check.js';
 
 const repoRoot = join(import.meta.dirname, '..');
@@ -73,8 +73,39 @@ describe('apple-license-check', () => {
       '.package(name: "GRDB", url: "https://github.com/groue/GRDB.swift", from: "7.0.0"),',
       '.package(\n  url: "https://example.com/Org/Thing/",\n  branch: "main"),',
     ].join('\n');
-    expect(declaredIdentities(manifest)).toEqual(['yams', 'grdb.swift', 'thing']);
-    expect(declaredIdentities('targets: []')).toEqual([]);
+    expect(declaredPackages(manifest).map((declared) => declared.identity)).toEqual(['yams', 'grdb.swift', 'thing']);
+    expect(declaredPackages('targets: []')).toEqual([]);
+  });
+
+  const yamsManifest = '.package(url: "https://github.com/jpsim/Yams.git", exact: "5.4.0")';
+
+  it('accepts a declared URL that matches its pin with or without .git and a trailing slash', () => {
+    expect(declarationProblems('apple/Tools', yamsManifest, [yamsPin()])).toEqual([]);
+    expect(
+      declarationProblems('apple/Tools', '.package(url: "https://github.com/JPSim/Yams/", exact: "5.4.0")', [yamsPin()]),
+    ).toEqual([]);
+  });
+
+  it('rejects a declared URL from another origin than the pin of the same identity', () => {
+    expect(
+      declarationProblems('apple/Tools', '.package(url: "https://example.org/other/Yams.git", exact: "5.4.0")', [
+        yamsPin(),
+      ]),
+    ).toEqual([
+      'apple/Tools: declares yams from https://example.org/other/Yams.git, but Package.resolved pins it from https://github.com/jpsim/Yams.git.',
+    ]);
+  });
+
+  it('rejects declarations the check cannot verify', () => {
+    const unverifiable =
+      'apple/Tools: 1 dependency declaration(s) not in the literal .package(url: "…") form; the licence check cannot verify them.';
+    for (const declaration of [
+      '.package(id: "jpsim.yams", exact: "5.4.0")',
+      '.package(url: yamsURL, exact: "5.4.0")',
+      '.package(/* local */ path: "../Local")',
+    ]) {
+      expect(declarationProblems('apple/Tools', `${yamsManifest},\n${declaration}`, [yamsPin()])).toEqual([unverifiable]);
+    }
   });
 
   it('rejects a declared dependency that Package.resolved does not pin', () => {
@@ -93,10 +124,10 @@ describe('apple-license-check', () => {
   });
 
   it('rejects a path dependency in the manifest', () => {
-    expect(unpinnedDeclarations('apple/Tools', '.package(path: "../Local")', [])).toEqual([
+    expect(declarationProblems('apple/Tools', '.package(path: "../Local")', [])).toEqual([
       'apple/Tools: declares a path dependency; only remote source-control dependencies are allowed.',
     ]);
-    expect(unpinnedDeclarations('apple/Tools', '.package(name: "Local", path: "../Local")', [])).toHaveLength(1);
+    expect(declarationProblems('apple/Tools', '.package(name: "Local", path: "../Local")', [])).toHaveLength(1);
   });
 
   it('accepts a tagged pin from the allow-listed location', () => {
@@ -154,7 +185,7 @@ describe('apple-license-check', () => {
 
   it('counts pins across packages and passes a clean scratch tree', () => {
     const root = scratchRepo({
-      'apple/Tools': { manifest: '.package(', resolved: resolvedFile([yamsPin()]) },
+      'apple/Tools': { manifest: yamsManifest, resolved: resolvedFile([yamsPin()]) },
     });
     expect(checkAppleLicenses(root, ['apple/Tools'], yamsPolicy)).toEqual({ problems: [], packages: 1, pins: 1 });
   });

@@ -48,25 +48,49 @@ export const parsePackageResolved = (text: string): readonly SwiftPin[] =>
 
 export const declaresDependencies = (packageSwift: string): boolean => /\.package\s*\(/.test(packageSwift);
 
+const PACKAGE_DECLARATION = /\.package\s*\(/g;
 const PACKAGE_URL = /\.package\s*\(\s*(?:name\s*:\s*"[^"]*"\s*,\s*)?url\s*:\s*"([^"]+)"/g;
+const PACKAGE_PATH = /\.package\s*\(\s*(?:name\s*:\s*"[^"]*"\s*,\s*)?path\s*:/g;
 
-const identityOf = (url: string): string =>
-  (url.replace(/\/+$/, '').split('/').at(-1) ?? url).replace(/\.git$/, '').toLowerCase();
+const normalizedUrl = (url: string): string => url.replace(/\/+$/, '').replace(/\.git$/, '').toLowerCase();
 
-export const declaredIdentities = (packageSwift: string): readonly string[] =>
-  [...packageSwift.matchAll(PACKAGE_URL)].map((match) => identityOf(match[1] ?? ''));
+interface DeclaredPackage {
+  readonly identity: string;
+  readonly url: string;
+}
 
-export const unpinnedDeclarations = (
+export const declaredPackages = (packageSwift: string): readonly DeclaredPackage[] =>
+  [...packageSwift.matchAll(PACKAGE_URL)].map((match) => {
+    const url = match[1] ?? '';
+    return { identity: normalizedUrl(url).split('/').at(-1) ?? url, url };
+  });
+
+const countOf = (pattern: RegExp, text: string): number => [...text.matchAll(pattern)].length;
+
+export const declarationProblems = (
   packageDir: string,
   packageSwift: string,
   pins: readonly SwiftPin[],
 ): string[] => {
-  const pinned = new Set(pins.map((pin) => pin.identity));
-  const problems = declaredIdentities(packageSwift)
-    .filter((identity) => !pinned.has(identity))
-    .map((identity) => `${packageDir}: declares ${identity}, which Package.resolved does not pin.`);
-  if (/\.package\s*\(\s*(?:name\s*:\s*"[^"]*"\s*,\s*)?path\s*:/.test(packageSwift)) {
+  const pinsByIdentity = new Map(pins.map((pin) => [pin.identity, pin]));
+  const declared = declaredPackages(packageSwift);
+  const problems = declared.flatMap(({ identity, url }) => {
+    const pin = pinsByIdentity.get(identity);
+    if (pin === undefined) return [`${packageDir}: declares ${identity}, which Package.resolved does not pin.`];
+    if (normalizedUrl(pin.location) !== normalizedUrl(url)) {
+      return [`${packageDir}: declares ${identity} from ${url}, but Package.resolved pins it from ${pin.location}.`];
+    }
+    return [];
+  });
+  const paths = countOf(PACKAGE_PATH, packageSwift);
+  if (paths > 0) {
     problems.push(`${packageDir}: declares a path dependency; only remote source-control dependencies are allowed.`);
+  }
+  const unverifiable = countOf(PACKAGE_DECLARATION, packageSwift) - declared.length - paths;
+  if (unverifiable > 0) {
+    problems.push(
+      `${packageDir}: ${String(unverifiable)} dependency declaration(s) not in the literal .package(url: "…") form; the licence check cannot verify them.`,
+    );
   }
   return problems;
 };
@@ -133,7 +157,7 @@ export const checkAppleLicenses = (
     }
     for (const pin of parsed.data.pins) seen.add(pin.identity);
     pinCount += parsed.data.pins.length;
-    problems.push(...unpinnedDeclarations(packageDir, packageSwift, parsed.data.pins));
+    problems.push(...declarationProblems(packageDir, packageSwift, parsed.data.pins));
     problems.push(...pinProblems(packageDir, parsed.data.pins, policies));
   }
 
@@ -159,6 +183,10 @@ const runCli = (): void => {
 };
 
 const entryPath = process.argv[1];
-if (entryPath !== undefined && realpathSync(entryPath) === realpathSync(fileURLToPath(import.meta.url))) {
+if (
+  entryPath !== undefined &&
+  existsSync(entryPath) &&
+  realpathSync(entryPath) === realpathSync(fileURLToPath(import.meta.url))
+) {
   runCli();
 }

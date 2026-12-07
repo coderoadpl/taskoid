@@ -11,7 +11,7 @@ gates.
 
 | Path | What it is |
 |---|---|
-| `TaskoidKit/` | One local SwiftPM package. It holds all the logic as five library targets: `TaskoidAPI`, `TaskoidStore`, `TaskoidSync`, `TaskoidFeatures`, `TaskoidSystem`. Target dependencies are the layer rules, so an illegal import fails to compile. |
+| `TaskoidKit/` | One local SwiftPM package. It holds all the logic as five library targets: `TaskoidAPI`, `TaskoidStore`, `TaskoidSync`, `TaskoidFeatures`, `TaskoidSystem`. Target dependencies declare the layer rules; `gate.sh spm` enforces them with a layer-import lint and an explicit target-dependency import check in `swift build`. |
 | `Apps/TaskoidMac`, `Apps/TaskoidIOS` | Thin app entry points. Both products are named `Taskoid` and share the bundle ID `pl.coderoad.taskoid`. |
 | `AppTests/` | Hosted unit tests for each app. The `TaskoidMac` and `TaskoidIOS` schemes also run every `TaskoidKit` test target. |
 | `project.yml` | The XcodeGen spec. `Taskoid.xcodeproj` is generated from it and gitignored. |
@@ -58,10 +58,13 @@ How the gates run:
 
 The Swift grep lint fails on:
 
-- `@unchecked Sendable`, `nonisolated(unsafe)`, `try!`, `as!` and `fatalError(`
-  in the module and app sources;
+- `@unchecked Sendable`, `nonisolated(unsafe)`, `try!`, `as!`, `fatalError(`
+  and `@_exported import` in the module and app sources;
 - `import JavaScriptCore` anywhere in `apple/`;
-- `print(` in `TaskoidKit/Sources`.
+- `print(` in `TaskoidKit/Sources`;
+- a `TaskoidKit` target importing a `Taskoid*` module outside its layer
+  (`TaskoidSync`: API, Store; `TaskoidFeatures`: Sync, Store; `TaskoidSystem`:
+  Store, Sync; the rest: none), reported with file and line.
 
 The JS gate `pnpm run check` runs `pnpm run apple:license-check`
 ([scripts/apple-license-check.ts](../scripts/apple-license-check.ts)). It maps
@@ -70,7 +73,11 @@ every pin in both `Package.resolved` files to a licence and fails on:
 - an unknown identity;
 - a moved location;
 - a branch pin;
-- a licence outside the allow-list.
+- a licence outside the allow-list;
+- a `Package.swift` dependency that `Package.resolved` does not pin, or pins
+  from another URL;
+- a path dependency, or a declaration not in the literal
+  `.package(url: "…")` form, which the check cannot verify.
 
 It needs no Xcode, so it also runs on Linux CI.
 

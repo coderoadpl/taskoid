@@ -22,17 +22,19 @@ allowed_kit_imports() {
 }
 
 kit_import_lint() {
-  local failed=0 target_dir target module allowed
+  local failed=0 target_dir target module allowed hit
   for target_dir in "$kit_dir"/Sources/*/; do
     target="$(basename "$target_dir")"
     allowed=" $(allowed_kit_imports "$target") "
-    for module in $(grep -rhoE --include='*.swift' "${import_prefix}Taskoid[[:alnum:]_]*" "$target_dir" \
-      | grep -oE 'Taskoid[[:alnum:]_]*$' | sort -u); do
-      if [[ "$allowed" != *" $module "* ]]; then
-        echo "swift-lint: $target may not import $module (allowed:${allowed% })." >&2
-        failed=1
-      fi
-    done
+    while IFS= read -r hit; do
+      for module in $(printf '%s\n' "${hit#*:*:}" | grep -oE "${import_prefix}Taskoid[[:alnum:]_]*" \
+        | grep -oE 'Taskoid[[:alnum:]_]*$'); do
+        if [[ "$allowed" != *" $module "* ]]; then
+          echo "swift-lint: $target may not import $module (allowed:${allowed% }): $hit" >&2
+          failed=1
+        fi
+      done
+    done < <(grep -rnE --include='*.swift' "${import_prefix}Taskoid[[:alnum:]_]*" "$target_dir" || true)
   done
   return "$failed"
 }
@@ -40,7 +42,7 @@ kit_import_lint() {
 swift_lint() {
   local failed=0
   local -a production=("$kit_dir/Sources" "$apple_dir/Apps")
-  local -a banned=('@unchecked[[:space:]]+Sendable' 'nonisolated\(unsafe\)' 'try!' 'as!' 'fatalError\(')
+  local -a banned=('@unchecked[[:space:]]+Sendable' 'nonisolated\(unsafe\)' 'try!' 'as!' 'fatalError\(' '@_exported[[:space:]]+import')
   local pattern
   for pattern in "${banned[@]}"; do
     if grep -rnE --include='*.swift' "$pattern" "${production[@]}"; then
@@ -48,8 +50,8 @@ swift_lint() {
       failed=1
     fi
   done
-  if grep -rnE --include='*.swift' --exclude-dir=.build --exclude-dir=build --exclude-dir=.swiftpm \
-    "${import_prefix}JavaScriptCore([^[:alnum:]_]|\$)" "$apple_dir"; then
+  if grep -rnE --include='*.swift' --exclude-dir=.build --exclude-dir=.swiftpm \
+    "${import_prefix}JavaScriptCore([^[:alnum:]_]|\$)" "$apple_dir" | grep -v "^$apple_dir/build/"; then
     echo "swift-lint: JavaScriptCore is banned (PRD §11.4)." >&2
     failed=1
   fi
@@ -67,7 +69,8 @@ swift_lint() {
 gate_spm() {
   (cd "$repo_root" && pnpm --silent run apple:license-check)
   swift_lint
-  swift build --package-path "$kit_dir" --force-resolved-versions -Xswiftc -warnings-as-errors
+  swift build --package-path "$kit_dir" --force-resolved-versions --explicit-target-dependency-import-check error \
+    -Xswiftc -warnings-as-errors
   swift test --package-path "$kit_dir" --force-resolved-versions --parallel
 }
 
