@@ -59,6 +59,7 @@
       "project": ["**/*.{ts,tsx}"]
     }
   },
+  "ignore": ["apple/**"], // Swift tree (ADR-0020): no JS/TS sources, and its SwiftPM .build checkouts are not ours
   "tags": ["-@public"], // `@public` marks a deliberately shipped surface; everything else must be reachable
   "rules": {
     "files": "error",

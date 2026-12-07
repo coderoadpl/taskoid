@@ -1,0 +1,98 @@
+name: Taskoid
+options:
+  createIntermediateGroups: true
+  groupSortPosition: top
+  transitivelyLinkDependencies: false
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
+packages:
+  TaskoidKit:
+    path: TaskoidKit
+targets:
+  TaskoidMac:
+    type: application
+    platform: macOS
+    sources:
+      - Apps/TaskoidMac
+    dependencies:
+      - package: TaskoidKit
+        product: TaskoidFeatures
+    settings:
+      base:
+        PRODUCT_NAME: Taskoid
+        PRODUCT_MODULE_NAME: Taskoid
+        PRODUCT_BUNDLE_IDENTIFIER: $(TASKOID_BUNDLE_ID)
+        CODE_SIGN_ENTITLEMENTS: Config/Entitlements/TaskoidMac.entitlements
+        INFOPLIST_KEY_CFBundleDisplayName: Taskoid
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+      configs:
+        Release:
+          ENABLE_HARDENED_RUNTIME: YES
+  TaskoidMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - AppTests/TaskoidMacTests
+    dependencies:
+      - target: TaskoidMac
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(TASKOID_BUNDLE_ID).mac-tests
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Taskoid.app/Contents/MacOS/Taskoid
+        BUNDLE_LOADER: $(TEST_HOST)
+  TaskoidIOS:
+    type: application
+    platform: iOS
+    sources:
+      - Apps/TaskoidIOS
+    dependencies:
+      - package: TaskoidKit
+        product: TaskoidFeatures
+    settings:
+      base:
+        PRODUCT_NAME: Taskoid
+        PRODUCT_MODULE_NAME: Taskoid
+        PRODUCT_BUNDLE_IDENTIFIER: $(TASKOID_BUNDLE_ID)
+        INFOPLIST_KEY_CFBundleDisplayName: Taskoid
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+  TaskoidIOSTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - AppTests/TaskoidIOSTests
+    dependencies:
+      - target: TaskoidIOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(TASKOID_BUNDLE_ID).ios-tests
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Taskoid.app/Taskoid
+        BUNDLE_LOADER: $(TEST_HOST)
+schemes:
+  TaskoidMac:
+    build:
+      targets:
+        TaskoidMac: all
+    test:
+      targets:
+        - TaskoidMacTests
+        - package: TaskoidKit/TaskoidAPITests
+        - package: TaskoidKit/TaskoidStoreTests
+        - package: TaskoidKit/TaskoidSyncTests
+        - package: TaskoidKit/TaskoidFeaturesTests
+        - package: TaskoidKit/TaskoidSystemTests
+  TaskoidIOS:
+    build:
+      targets:
+        TaskoidIOS: all
+    test:
+      targets:
+        - TaskoidIOSTests
+        - package: TaskoidKit/TaskoidAPITests
+        - package: TaskoidKit/TaskoidStoreTests
+        - package: TaskoidKit/TaskoidSyncTests
+        - package: TaskoidKit/TaskoidFeaturesTests
+        - package: TaskoidKit/TaskoidSystemTests

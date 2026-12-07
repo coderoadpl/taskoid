@@ -249,17 +249,19 @@ manifests disagree.
 ## The two gates
 
 ```bash
-pnpm run check   # static gate: typecheck + lint + lock-lint + depcruise + license-check + knip + doc-lint + coverage + probes
+pnpm run check   # static gate: typecheck + lint + lock-lint + depcruise + license-check + apple:license-check + knip + doc-lint + coverage + probes
 pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
 ```
 
 - **`check`** runs typecheck, ESLint (layer boundaries), `lock-lint`,
   dependency-cruiser, `license-check` (every Apache package under `packages/`
   declares Apache-2.0, carries its text, and pulls in only allow-listed licenses
-  across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
+  across its whole production dependency closure), `apple:license-check` (every
+  pin in the `apple/` `Package.resolved` files maps to an allow-listed licence,
+  [ADR-0020](decisions/0020-native-clients.md)), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links),
   vitest with coverage (`node`/`web`/`config`), and then the compiler/gate probes (`pnpm run test:probes`)
-  in a separate single-fork run without coverage across **<!--count:test-files-->284<!--/count--> test files**; coverage thresholds are
+  in a separate single-fork run without coverage across **<!--count:test-files-->285<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against

@@ -266,6 +266,13 @@ a divergence but a fork of the architecture; it needs an owner decision.
   [D5](docs/decisions/0005-soft-delete-and-audit-log.md) and
   [D6](docs/decisions/0006-idempotency-keys.md). Gate thresholds are unchanged.
 
+- **Native clients (D20, M4-01).** [ADR-0020](docs/decisions/0020-native-clients.md)
+  adds the Apache-2.0 Swift tree `apple/` at the root, outside the pnpm
+  workspace. `eslint.config.js` and `knip.jsonc` ignore `apple/**`; the
+  foundation-owned `check` script in `package.json` runs the new
+  `apple:license-check` (`scripts/apple-license-check.ts`) after
+  `license-check`. No lint rule, coverage floor or probe is relaxed.
+
 ## Pulling upstream fixes
 
 1. Fetch upstream and pick the target commit `<upstream>`.
