@@ -206,10 +206,17 @@ const routeFor = (match: RepoConfigMatch | null, route: string | undefined, inbo
 const settle = async <T>(enabled: boolean, load: () => Promise<Result<T, AppError>>): Promise<Result<T | null, AppError>> =>
   enabled ? load() : ok(null);
 
+const configuredWorkLogId = (context: ToolContext): Result<string | undefined, AppError> => {
+  const fromEnv = context.workLogId();
+  if (fromEnv === undefined) return ok(undefined);
+  const parsed = workLogIdSchema.safeParse(fromEnv);
+  return parsed.success ? ok(parsed.data) : err(validation('TASKOID_WORKLOG_ID is not a WorkLog id (wl_…)', z.treeifyError(parsed.error)));
+};
+
 const activeWorkLog = async (context: ToolContext): Promise<Result<unknown, AppError>> => {
-  const id = context.workLogId();
-  if (id === undefined) return ok(null);
-  const workLog = await context.api().getWorkLog(id, context.signal);
+  const id = configuredWorkLogId(context);
+  if (!id.ok || id.value === undefined) return ok(null);
+  const workLog = await context.api().getWorkLog(id.value, context.signal);
   if (workLog.ok) return workLog;
   return workLog.error.code === 'not_found' ? ok(null) : workLog;
 };
@@ -422,10 +429,11 @@ const addComments = defineTool({
 
 const workLogFor = (explicit: string | undefined, context: ToolContext): Result<string, AppError> => {
   if (explicit !== undefined) return ok(explicit);
-  const fromEnv = context.workLogId();
-  if (fromEnv === undefined) return err(validation('workLogId is required: pass it or start the MCP server with TASKOID_WORKLOG_ID'));
-  const parsed = workLogIdSchema.safeParse(fromEnv);
-  return parsed.success ? ok(parsed.data) : err(validation('TASKOID_WORKLOG_ID is not a WorkLog id (wl_…)', z.treeifyError(parsed.error)));
+  const configured = configuredWorkLogId(context);
+  if (!configured.ok) return configured;
+  return configured.value === undefined
+    ? err(validation('workLogId is required: pass it or start the MCP server with TASKOID_WORKLOG_ID'))
+    : ok(configured.value);
 };
 
 const linkSession = defineTool({

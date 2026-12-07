@@ -489,6 +489,16 @@ describe('get_context', () => {
     expect(result.structuredContent).toMatchObject({ ok: true, data: { workLog: null } });
   });
 
+  it('ignores a malformed TASKOID_WORKLOG_ID instead of fetching or echoing it', async () => {
+    for (const raw of ['not-a-worklog', '../tasks/INB-1', `${WORK_LOG}/tasks`]) {
+      const api = fakeApi();
+      const result = await callTool(serverWith(api, { workLogId: () => raw }), 'get_context', {});
+      expect(result.structuredContent, raw).toMatchObject({ ok: true, data: { workLog: null } });
+      expect(JSON.stringify(result.structuredContent), raw).not.toContain(raw);
+      expect(api.requests.filter((call) => call.path.includes('/worklogs')), raw).toEqual([]);
+    }
+  });
+
   it('never picks a project in shared mode without a route and rejects an unknown route', async () => {
     const api = fakeApi();
     const routes = [{ projectId: INBOX, label: 'web' }, { projectId: OTHER_PROJECT, label: 'ios', description: 'The iOS app' }];
