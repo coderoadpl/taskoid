@@ -11,7 +11,7 @@ import { runProbe } from './probe-process.js';
 const demoRoot = join(import.meta.dirname, '..');
 const require = createRequire(import.meta.url);
 
-const APACHE_PACKAGES = ['domain', 'contract', 'client', 'auth-client', 'cli'];
+const APACHE_PACKAGES = ['domain', 'contract', 'client', 'auth-client', 'cli', 'mcp'];
 const PROBE_PREFIX = '__aparch_license_probe_';
 const token = `${PROBE_PREFIX}${process.pid}_${Date.now()}__`;
 const probeDir = (pkg: string) => join('packages', pkg, 'src', token);
