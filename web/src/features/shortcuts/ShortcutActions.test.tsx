@@ -1,4 +1,4 @@
-import { projectListItemToWire, statusToWire, taskToWire, toProblem } from '@taskoid/contract';
+import { labelToWire, projectListItemToWire, statusToWire, taskToWire, toProblem } from '@taskoid/contract';
 import { availableShortcuts, defaultStatuses, encodePublicId, projectSchema, SHORTCUTS } from '@taskoid/domain';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { useMemo, useState, type ReactNode } from 'react';
 
+import { actions } from '../../api.js';
 import { useShortcutRow, useTaskListRows } from '../../components/ui/shortcut-context.js';
 import { TaskInspectorContext } from '../../components/ui/task-inspector-context.js';
 import { LocaleProvider } from '../../i18n/locale.js';
@@ -152,9 +153,9 @@ const renderLayer = async (locale: Locale = 'en', items: readonly Wire[] = TASKS
   const pages = ['tasks', 'inbox', 'today', 'upcoming', 'epics', 'members', 'settings'].map((path) => createRoute({ getParentRoute: () => appRoute, path, component: () => null }));
   const router = createRouter({ routeTree: rootRoute.addChildren([appRoute.addChildren(pages)]), history: createMemoryHistory({ initialEntries: ['/app/tasks'] }) });
   await router.load();
-  renderWithProviders(<RouterProvider router={router} />);
+  const { queryClient } = renderWithProviders(<RouterProvider router={router} />);
   await screen.findByRole('textbox', { name: 'Notes' });
-  return { router, onSignOut };
+  return { router, onSignOut, queryClient };
 };
 
 const reverts = (calls: readonly Call[]) => calls.filter((call) => call.path.endsWith('/revert')).map((call) => call.path.split('/').at(-2));
@@ -445,6 +446,107 @@ describe('keyboard layer in the app', () => {
     await pick('In progress');
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Updated INB-2 · No status with that name in the project of INB-3'));
     expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(3);
+  });
+
+  const pickedLabel = labelToWire({
+    id: '018f1234-5678-7000-8000-000000008100', tenantId: 't1', workspaceId: taskFixture().workspaceId,
+    name: 'Picked label', color: 'violet', rank: 'V0V', version: 1, deletedAt: null,
+    createdAt: '2026-11-24T00:00:00.000Z', updatedAt: '2026-11-24T00:00:00.000Z',
+  });
+
+  it.each([
+    { key: 's', title: 'Change status', option: /^In progress/u, body: { statusId: encodePublicId('sts', STARTED.id) } },
+    { key: 'l', title: 'Edit labels', option: /^Picked label/u, body: { labelIds: { add: [pickedLabel.id] } } },
+  ])('writes from $title without waiting for the picker’s task refresh', async ({ key, title, option, body }) => {
+    const selected = task(2);
+    const calls = serve(undefined, [selected]);
+    let release = () => {};
+    let markServed = () => {};
+    const paused = new Promise<void>((resolve) => { release = resolve; });
+    const served = new Promise<void>((resolve) => { markServed = resolve; });
+    let readCount = 0;
+    const details = { task: selected, labels: [], relations: [] };
+    server.use(
+      http.get('*/api/v1/tasks/:id', async () => {
+        if (++readCount === 1) {
+          await paused;
+          queueMicrotask(markServed);
+        }
+        return HttpResponse.json({ ok: true, data: { ...details, task: { ...selected, version: 2 } } });
+      }),
+      http.get('*/api/v1/labels', () => HttpResponse.json({ ok: true, data: { items: [pickedLabel], nextCursor: null } })),
+    );
+    const { queryClient } = await renderLayer('en', [selected]);
+    const queryKey = actions.task(selected.ref).queryKey;
+    queryClient.setQueryDefaults(queryKey, { gcTime: 60_000 });
+    queryClient.setQueryData(queryKey, details);
+    try {
+      await userEvent.keyboard(`j${key}`);
+      const picker = await screen.findByRole('dialog', { name: title });
+      await waitFor(() => expect(readCount).toBe(1));
+      await userEvent.click(await within(picker).findByRole('option', { name: option }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Updated INB-2'));
+      expect(calls.filter((call) => call.method === 'PATCH')).toEqual([
+        { method: 'PATCH', path: `/api/v1/tasks/${selected.id}`, body, ifMatch: '"2"' },
+      ]);
+      release();
+      await served;
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      });
+      expect(queryClient.getQueryData(queryKey)).toEqual(details);
+      expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(true);
+    } finally {
+      release();
+    }
+  });
+
+  it('orders multi-target labels by selection order instead of query resolution order and names a failed labels fetch', async () => {
+    const first = task(2);
+    const second = { ...task(3), labelIds: [pickedLabel.id] };
+    const tasks = [first, second];
+    const calls = serve(undefined, tasks);
+    let releaseFirst: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    let refuseLabels = false;
+    server.use(
+      http.get('*/api/v1/tasks/:id', async ({ params }) => {
+        if (params['id'] === first.ref || params['id'] === first.id) await gate;
+        const found = tasks.find((candidate) => candidate.ref === params['id'] || candidate.id === params['id']);
+        return HttpResponse.json({ ok: true, data: { task: found, labels: [], relations: [] } });
+      }),
+      http.get('*/api/v1/labels', () => (refuseLabels
+        ? problem('not_found', 404)
+        : HttpResponse.json({ ok: true, data: { items: [pickedLabel], nextCursor: null } }))),
+    );
+    try {
+      await renderLayer('en', tasks);
+      await userEvent.keyboard('jxjx');
+      await userEvent.keyboard('l');
+      const picker = await screen.findByRole('dialog', { name: 'Edit labels' });
+      expect(await within(picker).findByRole('status')).toHaveTextContent('Loading labels…');
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 25)));
+      expect(within(picker).queryAllByRole('option')).toHaveLength(0);
+      releaseFirst();
+      const option = await within(picker).findByRole('option', { name: /^Picked label/u });
+      await userEvent.click(option);
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Updated INB-2'));
+      expect(calls.filter((call) => call.method === 'PATCH')).toEqual([
+        { method: 'PATCH', path: `/api/v1/tasks/${first.id}`, body: { labelIds: { add: [pickedLabel.id] } }, ifMatch: '"1"' },
+      ]);
+
+      refuseLabels = true;
+      expect(row('INB-3', tasks)).toHaveAttribute('data-marked');
+      await userEvent.keyboard('l');
+      const again = await screen.findByRole('dialog', { name: 'Edit labels' });
+      expect(await within(again).findByRole('status')).toHaveTextContent('Could not load the labels');
+      expect(within(again).queryAllByRole('option')).toHaveLength(0);
+      expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(1);
+    } finally {
+      releaseFirst();
+    }
   });
 
   it('offers no status until every target project has its statuses, and names a failed catalog instead of an empty one', async () => {
