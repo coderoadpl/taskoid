@@ -1,3 +1,5 @@
+import { availableParallelism } from 'node:os';
+
 import { configDefaults, defineConfig } from 'vitest/config';
 
 import { compilerProbes } from './config-regression/compiler-probes.js';
@@ -16,6 +18,7 @@ export default defineConfig({
     __APP_COMMIT_SHA__: JSON.stringify('unknown'),
   },
   test: {
+    maxWorkers: Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2))),
     coverage: {
       provider: 'v8',
       reporter: ['text', 'text-summary', 'json-summary'],
