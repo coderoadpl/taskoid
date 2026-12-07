@@ -357,6 +357,13 @@ it('includes a WorkLog spanning Casey’s rollback even when both endpoints are 
   });
 });
 
+it('uses PostgreSQL zone rules consistently across dates and ticks under SystemV/AST4ADT', async () => {
+  await withBoundaryLogs(['2027-04-01T03:30:00Z'], 'SystemV/AST4ADT', async ([entry]) => {
+    expect(await tickIdsInWindow('2027-03-31')).toEqual([]);
+    expect(await tickIdsInWindow('2027-04-01')).toEqual([entry]);
+  });
+});
+
 it('shows chips only for returned projects and preserves archived and sensitive epic-detail progress', async () => {
   const linkedProjectId = encodePublicId('prj', projectId(2));
   const scope = eq(projects.id, projectId(2));
