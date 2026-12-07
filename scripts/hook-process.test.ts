@@ -24,6 +24,7 @@ interface HookSpawn {
   args?: string[];
   path?: string;
   holdStdin?: boolean;
+  stdinBytes?: number;
   budgetMs?: number;
   home?: string;
 }
@@ -90,6 +91,7 @@ const spawnHook = (spec: HookSpawn): Promise<HookRun> => new Promise((resolve) =
     resolve({ code, stdout, stderr, elapsedMs: performance.now() - started });
   });
   if (spec.holdStdin === true) child.stdin.write('{"session_id":');
+  else if (spec.stdinBytes !== undefined) child.stdin.end(Buffer.alloc(spec.stdinBytes, 0x20));
   else child.stdin.end(JSON.stringify({ session_id: `${spec.harness}-${spec.event}`, cwd, ...spec.payload }));
 });
 
@@ -124,6 +126,26 @@ const diesWithin = async (pid: number, timeoutMs: number): Promise<boolean> => {
 
 const hookProcesses = (outboxDir: string): string[] =>
   execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8' }).split('\n').filter((line) => line.includes(outboxDir));
+
+const hookProcessesAfterReaping = async (outboxDir: string): Promise<string[]> => {
+  const until = performance.now() + 500;
+  let left = hookProcesses(outboxDir);
+  while (left.length > 0 && performance.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    left = hookProcesses(outboxDir);
+  }
+  return left;
+};
+
+const fakeGit = (script: string): { path: string; pidFile: string } => {
+  const bin = directory('bin');
+  const pidFile = join(bin, 'pids');
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\n${script.replaceAll('PID_FILE', `'${pidFile}'`)}`);
+  chmodSync(join(bin, 'git'), 0o755);
+  return { path: `${bin}:${process.env['PATH'] ?? ''}`, pidFile };
+};
+
+const timeoutEnvelope = (harness: string, event: string) => ({ ok: true, data: { harness, event, action: 'failed', error: 'Timeout' } });
 
 const queuedTexts = (outboxDir: string): string[] => {
   const entries = join(outboxDir, 'entries');
@@ -161,7 +183,7 @@ describe('taskoid hook as a spawned process', () => {
     chmodSync(join(bin, 'git'), 0o755);
     const outboxDir = join(directory('git'), 'outbox');
     const run = await spawnHook({
-      harness: 'claude-code', event: 'SessionStart', origin: downOrigin, outboxDir, cwd: repo, path: `${bin}:${process.env['PATH'] ?? ''}`, budgetMs: 600,
+      harness: 'claude-code', event: 'SessionStart', origin: downOrigin, outboxDir, cwd: repo, path: `${bin}:${process.env['PATH'] ?? ''}`,
     });
     expect(run.code).toBe(0);
     expect(run.elapsedMs).toBeLessThan(WALL_LIMIT_MS);
@@ -170,7 +192,48 @@ describe('taskoid hook as a spawned process', () => {
     const pids = readFileSync(pidFile, 'utf8').trim().split('\n').map(Number);
     expect(pids).toHaveLength(2);
     for (const pid of pids) expect(await diesWithin(pid, 1000), String(pid)).toBe(true);
-    expect(hookProcesses(outboxDir)).toEqual([]);
+    expect(await hookProcessesAfterReaping(outboxDir)).toEqual([]);
+  });
+
+  it('kills a hung git and its grandchild on the supervisor deadline while the worker cannot run its own git timeout', async () => {
+    const repo = directory('repo');
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    const git = fakeGit('sleep 30 &\necho $! > PID_FILE\necho $$ >> PID_FILE\nkill -STOP $PPID\nwait\n');
+    const outboxDir = join(directory('git-stopped'), 'outbox');
+    const run = await spawnHook({
+      harness: 'claude-code', event: 'SessionStart', origin: downOrigin, outboxDir, cwd: repo, path: git.path, args: ['--json'],
+    });
+    expect(run).toMatchObject({ code: 0, stderr: '' });
+    expect(run.elapsedMs).toBeLessThan(WALL_LIMIT_MS);
+    expect(JSON.parse(run.stdout)).toEqual(timeoutEnvelope('claude-code', 'SessionStart'));
+    const pids = readFileSync(git.pidFile, 'utf8').trim().split('\n').map(Number);
+    expect(pids).toHaveLength(2);
+    for (const pid of pids) expect(await diesWithin(pid, 500), String(pid)).toBe(true);
+    expect(await hookProcessesAfterReaping(outboxDir)).toEqual([]);
+  });
+
+  it('prints the fallback JSON envelope when the worker dies early without output', async () => {
+    const repo = directory('repo');
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    const git = fakeGit('kill -9 $PPID\n');
+    const outboxDir = join(directory('worker-killed'), 'outbox');
+    const run = await spawnHook({
+      harness: 'codex', event: 'Stop', origin: downOrigin, outboxDir, cwd: repo, path: git.path, args: ['--json'],
+    });
+    expect(run).toMatchObject({ code: 0, stderr: '' });
+    expect(run.elapsedMs).toBeLessThan(WALL_LIMIT_MS);
+    expect(JSON.parse(run.stdout)).toEqual(timeoutEnvelope('codex', 'Stop'));
+    const plain = await spawnHook({ harness: 'codex', event: 'Stop', origin: downOrigin, outboxDir, cwd: repo, path: git.path });
+    expect(plain).toMatchObject({ code: 0, stdout: '', stderr: '' });
+  });
+
+  it('caps a huge stdin and still answers with one JSON envelope inside the wall limit', async () => {
+    const outboxDir = join(directory('huge-stdin'), 'outbox');
+    const run = await spawnHook({ harness: 'claude-code', event: 'Stop', origin: downOrigin, outboxDir, args: ['--json'], stdinBytes: 16 * 1024 * 1024, budgetMs: 600 });
+    expect(run).toMatchObject({ code: 0, stderr: '' });
+    expect(run.elapsedMs).toBeLessThan(WALL_LIMIT_MS);
+    expect(JSON.parse(run.stdout)).toMatchObject({ ok: true, data: { harness: 'claude-code', event: 'Stop' } });
+    expect(await hookProcessesAfterReaping(outboxDir)).toEqual([]);
   });
 
   it('exits 0 inside the wall limit on the default budget when the server never answers', async () => {
@@ -181,7 +244,7 @@ describe('taskoid hook as a spawned process', () => {
     expect(run.elapsedMs).toBeLessThan(WALL_LIMIT_MS);
     expect(queuedTexts(outboxDir)).toHaveLength(1);
     expect(silentRequests).toBe(requestsBefore + 1);
-    expect(hookProcesses(outboxDir)).toEqual([]);
+    expect(await hookProcessesAfterReaping(outboxDir)).toEqual([]);
   });
 
   it('exits 0 inside the wall limit on the default budget when reading the config blocks in the kernel', async () => {
@@ -196,7 +259,7 @@ describe('taskoid hook as a spawned process', () => {
     expect(json).toMatchObject({ code: 0, stderr: '' });
     expect(json.elapsedMs).toBeLessThan(WALL_LIMIT_MS);
     expect(JSON.parse(json.stdout)).toEqual({ ok: true, data: { harness: 'claude-code', event: 'Stop', action: 'failed', error: 'Timeout' } });
-    expect(hookProcesses(outboxDir)).toEqual([]);
+    expect(await hookProcessesAfterReaping(outboxDir)).toEqual([]);
   });
 
   it('exits 0 inside the wall limit when the server accepts but never answers', async () => {

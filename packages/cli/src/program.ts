@@ -1903,7 +1903,7 @@ migrate.command('todoist-json [paths...]')
   });
 
 const HOOK_EXIT_GRACE_MS = 100;
-const HOOK_HARD_LIMIT_MS = 1400;
+const HOOK_HARD_LIMIT_MS = 1250;
 const hookDeadlineSchema = z.coerce.number().int().positive();
 let hookSupervisorEnabled = false;
 export const enableHookSupervisor = (): void => { hookSupervisorEnabled = true; };
@@ -1935,7 +1935,7 @@ program.command('hook <harness> <event>')
     const budgetMs = deadlineEpoch?.success === true
       ? Math.max(0, Math.min(requestedBudgetMs, deadlineEpoch.data - Date.now() - HOOK_EXIT_GRACE_MS))
       : Math.max(0, Math.min(requestedBudgetMs, HOOK_HARD_LIMIT_MS - HOOK_EXIT_GRACE_MS - performance.now()));
-    setTimeout(() => process.exit(0), budgetMs + HOOK_EXIT_GRACE_MS / 2).unref();
+    if (!inner) setTimeout(() => process.exit(0), budgetMs + HOOK_EXIT_GRACE_MS / 2).unref();
     const outboxDir = input.success && input.data.outboxDir !== undefined ? resolvePath(input.data.outboxDir) : defaultOutboxDir(process.env, homedir());
     try {
       const result = await runHook({

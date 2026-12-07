@@ -7,6 +7,8 @@ import { z } from 'zod';
 
 import { safeParseTaskoidJson, type TaskoidJson, type TaskoidJsonRoute } from '@taskoid/domain';
 
+import { HOOK_INNER_ENV } from './hook-supervisor.js';
+
 export const TASKOID_JSON = '.taskoid.json';
 
 const GIT_TIMEOUT_MS = 2_000;
@@ -83,7 +85,7 @@ const runGitAsync = (cwd: string, args: readonly string[], timeout: number): Pro
     resolve({ ok: false, message: `git ${args[0] ?? ''} had no time left`, notARepository: false });
     return;
   }
-  const child = spawn('git', args, { cwd, env: gitEnv(), stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  const child = spawn('git', args, { cwd, env: gitEnv(), stdio: ['ignore', 'pipe', 'pipe'], detached: process.env[HOOK_INNER_ENV] !== '1' });
   const stdout: Buffer[] = [];
   const stderr: Buffer[] = [];
   let settled = false;

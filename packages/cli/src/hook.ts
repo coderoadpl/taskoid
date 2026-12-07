@@ -13,7 +13,7 @@ import { hostHeaders } from './host-label.js';
 import { hookDestination, hookDigest, openHookOutbox, type HookOutbox, type HookStateScope, type QueuedEntry } from './hook-outbox.js';
 import { isDirectory, resolveRepoConfigBefore, type RepoResolution } from './repo-config.js';
 
-export const HOOK_DEFAULT_BUDGET_MS = 1200;
+export const HOOK_DEFAULT_BUDGET_MS = 1000;
 const HOOK_STDIN_TIMEOUT_MS = 400;
 const HOOK_GIT_TIMEOUT_MS = 500;
 const HOOK_STATE_LOCK_MS = 250;

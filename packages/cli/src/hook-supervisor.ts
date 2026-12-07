@@ -1,9 +1,11 @@
 import { spawn } from 'node:child_process';
 import { isSea } from 'node:sea';
+import type { Readable, Writable } from 'node:stream';
 
 export const HOOK_INNER_ENV = 'TASKOID_HOOK_INNER';
 export const HOOK_DEADLINE_ENV = 'TASKOID_HOOK_DEADLINE_EPOCH';
 const STDOUT_MAX_BYTES = 64 * 1024;
+const STDIN_FORWARD_MAX_BYTES = 1024 * 1024 + 1;
 
 export interface HookSupervision {
   hardBudgetMs: number;
@@ -12,6 +14,34 @@ export interface HookSupervision {
 }
 
 const innerArgs = (): string[] => isSea() ? process.argv.slice(2) : [...process.execArgv, ...process.argv.slice(1)];
+
+export const forwardStdin = (source: Readable, target: Writable, maxBytes = STDIN_FORWARD_MAX_BYTES): void => {
+  let forwarded = 0;
+  let stopped = false;
+  const resume = (): void => { source.resume(); };
+  const stop = (): void => {
+    if (stopped) return;
+    stopped = true;
+    source.off('data', onData);
+    target.off('drain', resume);
+    source.pause();
+    target.end();
+  };
+  const onData = (chunk: Buffer): void => {
+    const room = maxBytes - forwarded;
+    forwarded += chunk.length;
+    if (chunk.length >= room) {
+      target.write(chunk.subarray(0, room));
+      stop();
+      return;
+    }
+    if (!target.write(chunk)) source.pause();
+  };
+  source.on('data', onData);
+  target.on('drain', resume);
+  source.once('end', stop);
+  source.once('error', stop);
+};
 
 export const superviseHook = ({ hardBudgetMs, deadlineEpoch, fallbackOutput }: HookSupervision): void => {
   const child = spawn(process.execPath, innerArgs(), {
@@ -49,7 +79,10 @@ export const superviseHook = ({ hardBudgetMs, deadlineEpoch, fallbackOutput }: H
   process.stdout.on('error', () => process.exit(0));
   child.on('error', () => { finish(fallbackOutput); });
   child.on('exit', killGroup);
-  child.on('close', () => { finish(size > STDOUT_MAX_BYTES ? fallbackOutput : Buffer.concat(chunks).toString('utf8')); });
+  child.on('close', () => {
+    const collected = Buffer.concat(chunks).toString('utf8');
+    finish(size > STDOUT_MAX_BYTES || collected.trim() === '' ? fallbackOutput : collected);
+  });
   child.stdout.on('data', (chunk: Buffer) => {
     size += chunk.length;
     if (size <= STDOUT_MAX_BYTES) chunks.push(chunk);
@@ -60,7 +93,5 @@ export const superviseHook = ({ hardBudgetMs, deadlineEpoch, fallbackOutput }: H
     child.stdin.end();
     return;
   }
-  process.stdin.on('data', (chunk: Buffer) => { child.stdin.write(chunk); });
-  process.stdin.once('end', () => { child.stdin.end(); });
-  process.stdin.once('error', () => { child.stdin.end(); });
+  forwardStdin(process.stdin, child.stdin);
 };
