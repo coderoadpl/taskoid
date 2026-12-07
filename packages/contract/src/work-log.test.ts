@@ -21,6 +21,8 @@ describe('work log contract', () => {
     expect(workLogUpsertInputSchema.safeParse({ state: 'active' }).success).toBe(false);
     expect(workLogUpsertInputSchema.safeParse({ host: 'mbp', tenantId: 'x' }).success).toBe(false);
     expect(workLogUpsertInputSchema.safeParse({ host: 'mbp', localSequence: -1 }).success).toBe(false);
+    expect(workLogUpsertInputSchema.safeParse({ host: 'mbp', localSequence: 0 }).success).toBe(false);
+    expect(workLogUpsertInputSchema.safeParse({ host: 'mbp', localSequence: 1 }).success).toBe(true);
     expect(workLogUpdateInputSchema.safeParse({ projectId: encodePublicId('prj', uuid) }).success).toBe(false);
     expect(workLogUpdateInputSchema.safeParse({ title: 'Ship it', state: 'ended', endedAt: '2026-12-07T10:00:00+01:00' }).success).toBe(true);
   });
@@ -44,6 +46,8 @@ describe('work log contract', () => {
     expect(workLogEventInputSchema.safeParse({ sourceEventId: 'e-1', eventName: 'Turn End' }).success).toBe(false);
     expect(workLogEventInputSchema.safeParse({ sourceEventId: 'e-1', eventName: 'turn.end', localSequence: 4 }).success).toBe(true);
     expect(workLogEventInputSchema.safeParse({ sourceEventId: 'e-1', eventName: 'turn.end', localSequence: -1 }).success).toBe(false);
+    expect(workLogEventInputSchema.safeParse({ sourceEventId: 'e-1', eventName: 'turn.end', localSequence: 0 }).success).toBe(false);
+    expect(workLogEventInputSchema.safeParse({ sourceEventId: 'e-1', eventName: 'turn.end', localSequence: 1 }).success).toBe(true);
   });
 
   it('accepts only public ids and string booleans in the list query', () => {

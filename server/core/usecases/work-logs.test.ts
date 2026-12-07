@@ -63,6 +63,9 @@ const fixture = () => {
     findEvent: async (_tenant, id, source) => events.find((event) => event.workLogId === id && event.sourceEventId === source) ?? null,
     liveProject: async (_tenant, id) => (id === PROJECT || id === HIDDEN ? { sensitive: sensitiveProjects.has(id) } : null),
     liveTask: async (_tenant, id) => { const projectId = taskProjects.get(id); return projectId ? { projectId, sensitive: sensitiveProjects.has(projectId) } : null; },
+    projectSensitivity: async (_tenant, id) => (id === PROJECT || id === HIDDEN ? (sensitiveProjects.has(id) ? 'sensitive' : 'normal') : null),
+    eventData: async (_tenant, id) => events.filter((event) => event.workLogId === id).map((event) => event.data),
+    catalogVersion: async () => 0,
     replay: async (_tenant, request) => {
       const body = request.idempotencyKey ? receipts.get(request.idempotencyKey) : undefined;
       return ok(body === undefined ? null : { response: { status: 200, headers: {}, body }, replayed: true });
@@ -84,7 +87,7 @@ const fixture = () => {
       remember(plan.request, plan.response.body);
       return ok({ response: plan.response, replayed: false });
     },
-    recordReceipt: async (_tenant, _log, request, response) => { remember(request, response.body); return ok({ response, replayed: false }); },
+    recordReceipt: async (_tenant, _log, write, request, response) => { guards.push(write); remember(request, response.body); return ok({ response, replayed: false }); },
   };
   const deps = {
     workLogs,
@@ -322,6 +325,77 @@ describe('work log sensitive projects', () => {
     expect(await routeWorkLog(owner, wire(f.logs[1]?.id), { projectId: prj(PROJECT) }, f.deps, writeRequest, serializeTestWrite))
       .toMatchObject({ ok: false, error: { code: 'sensitive_content_rejected', details: { matched: ['phone'] } } });
   });
+
+  it('checks only what an agent sends, including event data keys, and every stored event when it routes', async () => {
+    const f = fixture();
+    f.sensitiveProjects.add(PROJECT);
+    await upsert(f, { host: 'mbp', projectId: prj(PROJECT), summary: 'Call +48 600 700 800' }, human);
+    const id = wire(f.logs[0]?.id);
+    expect(await addWorkLogEvent(owner, id, { sourceEventId: 'end', eventName: 'ended', state: 'ended' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    expect(await upsert(f, { host: 'mbp', title: 'Wrapped up' })).toMatchObject({ ok: true });
+    expect(await addWorkLogEvent(owner, id, { sourceEventId: 'key', eventName: 'note', data: { 'jan@firma.pl': true } }, f.deps, writeRequest, serializeTestWrite))
+      .toMatchObject({ ok: false, error: { code: 'sensitive_content_rejected', details: { matched: ['email'] } } });
+    await upsertWorkLog(owner, 'codex', 'session-2', { host: 'mbp', title: 'Unrouted' }, f.deps, writeRequest, serializeTestWrite);
+    const unrouted = wire(f.logs[1]?.id);
+    expect(await addWorkLogEvent(owner, unrouted, { sourceEventId: 'pii', eventName: 'note', data: { phone: '600-700-800' } }, f.deps, writeRequest, serializeTestWrite))
+      .toMatchObject({ ok: true });
+    expect(await routeWorkLog(owner, unrouted, { projectId: prj(PROJECT) }, f.deps, writeRequest, serializeTestWrite))
+      .toMatchObject({ ok: false, error: { code: 'sensitive_content_rejected', details: { matched: ['phone'] } } });
+    expect(await upsertWorkLog(owner, 'codex', 'session-2', { host: 'mbp', projectId: prj(PROJECT) }, f.deps, writeRequest, serializeTestWrite))
+      .toMatchObject({ ok: false, error: { code: 'sensitive_content_rejected', details: { matched: ['phone'] } } });
+  });
+
+  it('refuses to move a sensitive log out without sensitive:read and keeps both project guards', async () => {
+    const f = fixture();
+    f.sensitiveProjects.add(PROJECT);
+    await upsert(f, { host: 'mbp', projectId: prj(PROJECT), summary: 'Private notes' }, human);
+    const id = wire(f.logs[0]?.id);
+    const refused = { ok: false, error: { code: 'forbidden', message: 'Cannot move a sensitive work log out of its sensitive project' } };
+    expect(await routeWorkLog(reader, id, { projectId: prj(HIDDEN) }, f.deps, writeRequest, serializeTestWrite)).toMatchObject(refused);
+    expect(await routeWorkLog(reader, id, { projectId: null }, f.deps, writeRequest, serializeTestWrite)).toMatchObject(refused);
+    expect(await upsert(f, { host: 'mbp', projectId: prj(HIDDEN) }, reader)).toMatchObject(refused);
+    expect(await upsert(f, { host: 'mbp', projectId: null }, reader)).toMatchObject(refused);
+    expect(f.logs[0]?.projectId).toBe(PROJECT);
+    expect(await routeWorkLog(human, id, { projectId: prj(HIDDEN) }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    expect(f.guards.at(-1)).toMatchObject({
+      projectGuard: { projectId: PROJECT, expectedSensitivity: 'sensitive' }, routeTo: { projectId: HIDDEN, expectedSensitivity: 'normal' },
+    });
+  });
+
+  it('redacts dry-run changes for a caller without sensitive:read but audits the real write in full', async () => {
+    const f = fixture();
+    f.sensitiveProjects.add(PROJECT);
+    await upsert(f, { host: 'mbp', projectId: prj(PROJECT), summary: 'Private notes', artifacts }, human);
+    expect(f.writes.at(-1)?.audit[0]?.changes).toEqual(expect.arrayContaining([
+      { field: 'summary', before: null, after: 'Private notes' }, { field: 'artifacts', before: null, after: artifacts },
+    ]));
+    const id = wire(f.logs[0]?.id);
+    const preview = await updateWorkLog(reader, id, { summary: 'New secret', artifacts: [{ kind: 'url', value: 'https://example.com/a' }] }, f.deps,
+      { ...writeRequest, dryRun: true }, serializeTestWrite);
+    expect(preview).toMatchObject({ ok: true, value: { dryRun: true, result: { workLog: { summary: '[sensitive]', artifacts: [] } } } });
+    expect(preview.ok && 'dryRun' in preview.value ? preview.value.changes : null).toEqual(expect.arrayContaining([
+      expect.objectContaining({ field: 'summary', before: '[sensitive]', after: '[sensitive]' }), expect.objectContaining({ field: 'artifacts', before: [], after: [] }),
+    ]));
+    const full = await updateWorkLog(human, id, { summary: 'New secret' }, f.deps, { ...writeRequest, dryRun: true }, serializeTestWrite);
+    expect(full.ok && 'dryRun' in full.value ? full.value.changes : null).toEqual([expect.objectContaining({ field: 'summary', before: 'Private notes', after: 'New secret' })]);
+    expect(f.writes).toHaveLength(1);
+  });
+
+  it('checks a replay against the project the log was written in', async () => {
+    const f = fixture();
+    const hidden = { ...writeRequest, idempotencyKey: 'historic-hidden' };
+    await upsert(f, { host: 'mbp', projectId: prj(HIDDEN) }, owner, hidden);
+    await routeWorkLog(owner, wire(f.logs[0]?.id), { projectId: prj(PROJECT) }, f.deps, writeRequest, serializeTestWrite);
+    expect(await upsert(f, { host: 'mbp', projectId: prj(HIDDEN) }, listed, hidden)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+
+    const g = fixture();
+    g.sensitiveProjects.add(PROJECT);
+    const secret = { ...writeRequest, idempotencyKey: 'historic-sensitive' };
+    await upsert(g, { host: 'mbp', projectId: prj(PROJECT), summary: 'Private notes' }, human, secret);
+    await routeWorkLog(human, wire(g.logs[0]?.id), { projectId: prj(HIDDEN) }, g.deps, writeRequest, serializeTestWrite);
+    expect(bodyOf(await upsert(g, { host: 'mbp', projectId: prj(PROJECT), summary: 'Private notes' }, reader, secret)))
+      .toMatchObject({ data: { workLog: { summary: '[sensitive]', artifacts: [] } } });
+  });
 });
 
 describe('work log parents and sequences', () => {
@@ -331,7 +405,7 @@ describe('work log parents and sequences', () => {
     await upsertWorkLog(owner, 'codex', 'session-2', { host: 'mbp' }, f.deps, writeRequest, serializeTestWrite);
     const [first, second] = [wire(f.logs[0]?.id), wire(f.logs[1]?.id)];
     expect(await updateWorkLog(owner, second, { parentWorkLogId: first }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
-    expect(f.guards.at(-1)).toMatchObject({ parent: { id: f.logs[0]?.id, expectedProjectId: null } });
+    expect(f.guards.at(-1)).toMatchObject({ parent: { id: f.logs[0]?.id, expectedProjectId: null, catalogVersion: 0 } });
     expect(await updateWorkLog(owner, first, { parentWorkLogId: second }, f.deps, writeRequest, serializeTestWrite))
       .toMatchObject({ ok: false, error: { code: 'validation', message: 'Parent work log would create a cycle' } });
     expect(await updateWorkLog(owner, first, { parentWorkLogId: first }, f.deps, writeRequest, serializeTestWrite))
@@ -365,12 +439,12 @@ describe('work log parents and sequences', () => {
     expect(f.logs[0]).toMatchObject({ summary: 'Fresh', localSequence: 3, version: 4 });
   });
 
-  it('treats an older unsequenced event as stale on a never-sequenced log', async () => {
+  it('applies an unsequenced event on a never-sequenced log without rewinding its activity', async () => {
     const f = fixture();
     await upsert(f, { host: 'mbp', summary: 'Current' });
     const id = wire(f.logs[0]?.id);
     await addWorkLogEvent(owner, id, { sourceEventId: 'late', eventName: 'note', summary: 'Late', occurredAt: '2026-12-07T09:00:00Z' }, f.deps, writeRequest, serializeTestWrite);
-    expect(f.logs[0]).toMatchObject({ summary: 'Current', lastActivityAt: '2026-12-07T10:00:00.000Z', version: 2 });
+    expect(f.logs[0]).toMatchObject({ summary: 'Late', lastActivityAt: '2026-12-07T10:00:00.000Z', version: 2 });
   });
 });
 

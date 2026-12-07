@@ -403,7 +403,7 @@ describe('buildApp routes', () => {
       ...deps.workLogs, find: async () => { const log = workLogRows.at(-1); return log ? { log, sensitive: false } : null; },
       liveProject: async () => ({ sensitive: false }), liveTask: async () => ({ projectId: storedTask.projectId, sensitive: false }),
       write: async (plan) => { workLogRows.push(...plan.rows); return ok({ response: plan.response, replayed: false }); },
-      recordReceipt: async (_tenant, _log, _request, response) => ok({ response, replayed: false }),
+      recordReceipt: async (_tenant, _log, _write, _request, response) => ok({ response, replayed: false }),
     };
     if (name.startsWith('workLog') && name !== 'workLogUpsert') await upsertWorkLog(fixture.ctx, 'codex', 'session-1', { host: 'mac', projectId }, deps, writeRequest, serializeTestWrite);
     const catalogInputs: Record<string, unknown> = {

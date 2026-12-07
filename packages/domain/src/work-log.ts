@@ -33,10 +33,11 @@ const SCP_RESERVED_HOSTS = new Set(['http', 'https', 'ssh', 'git', 'ftp', 'file'
 const parsedUrl = (value: string, scheme: RegExp) => {
   if (value.includes('\\') || !scheme.test(value) || !URL.canParse(value)) return null;
   const url = new URL(value);
-  return URL_SCHEMES.includes(url.protocol) ? url : null;
+  return URL_SCHEMES.includes(url.protocol) && url.hostname.length > 0 ? url : null;
 };
 
 const scpAddress = (value: string) => {
+  if (value.includes('\\')) return null;
   const match = SCP_ADDRESS.exec(value);
   if (!match) return null;
   const [, , password, host = '', path = ''] = match;

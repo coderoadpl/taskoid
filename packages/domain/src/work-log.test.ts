@@ -50,7 +50,10 @@ describe('work log URL schemas', () => {
     for (const value of [
       'http:/user:pass@host/o/r', 'https:\\\\user:pass@host/o/r', 'https://user:pass@host:badport/o/r', 'ftp://host/o/r', 'file:///etc/passwd',
       'javascript:alert(1)', 'data:text/html,x', 'user:secret@example.com/repo.git', 'git@github.com:/abs', 't3-thread://env/thread',
+      'git@github.com:o\\r.git', 'github.com:o/r\\..\\x', 'ssh:///o/r', 'git:///o/r', 'git+ssh://user@/o/r',
     ]) expect(valid(workLogRepositoryUrlSchema, value), value).toBe(false);
+    expect(() => stripUrlUserinfo('user:secret@github.com:o\\r.git')).toThrow();
+    expect(() => stripUrlUserinfo('ssh:///o/r')).toThrow();
   });
 });
 

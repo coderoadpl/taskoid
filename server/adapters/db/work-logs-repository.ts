@@ -6,7 +6,7 @@ import type { StoredWorkLog, WorkLogRepository, WorkLogWrite } from '#core/index
 import { applyWrite } from './write-pipeline.js';
 import { findWriteReceipt } from './write-receipt.js';
 import type { Db } from './client.js';
-import { projects, tasks, workLogEvents, workLogs, workLogTasks } from './schema.js';
+import { projects, tasks, tenants, workLogEvents, workLogs, workLogTasks } from './schema.js';
 
 const COLUMNS = [
   ['id', 'id', 'uuid'], ['project_id', 'projectId', 'uuid'], ['actor_id', 'actorId', 'uuid'], ['token_id', 'tokenId', 'text'],
@@ -46,26 +46,43 @@ const projectSensitivityIs = (tenantId: string, guard: NonNullable<WorkLogWrite[
   sql`EXISTS (SELECT 1 FROM projects WHERE tenant_id = ${tenantId} AND id = ${guard.projectId}::uuid
     AND (deleted_at IS NULL OR ${includeTrashed}::boolean) AND sensitivity = ${guard.expectedSensitivity} FOR SHARE)`;
 
-const guards = (tenantId: string, write: WorkLogWrite): SQL[] => {
-  const project = write.routeTo ? projectSensitivityIs(tenantId, write.routeTo, false)
-    : write.projectGuard ? projectSensitivityIs(tenantId, write.projectGuard, true) : null;
-  return [
-    ...(project ? [project] : []),
-    ...(write.link ? [sql`EXISTS (SELECT 1 FROM tasks WHERE tenant_id = ${tenantId} AND id = ${write.link.taskId}::uuid
-      AND project_id = ${write.link.expectedProjectId}::uuid AND deleted_at IS NULL FOR SHARE)`] : []),
-    ...(write.parent ? [sql`EXISTS (SELECT 1 FROM work_logs WHERE tenant_id = ${tenantId} AND id = ${write.parent.id}::uuid
-      AND project_id IS NOT DISTINCT FROM ${write.parent.expectedProjectId}::uuid FOR SHARE)`] : []),
-  ];
-};
+const catalogLock = (tenantId: string, write: WorkLogWrite): SQL[] => (write.parent
+  ? [sql`EXISTS (SELECT 1 FROM tenants WHERE id = ${tenantId} AND catalog_version = ${write.parent.catalogVersion} FOR UPDATE)`] : []);
+
+const versionIs = (tenantId: string, id: string, expectedVersion: number | null) => (expectedVersion === null
+  ? sql`NOT EXISTS (SELECT 1 FROM work_logs WHERE tenant_id = ${tenantId} AND id = ${id}::uuid)`
+  : sql`EXISTS (SELECT 1 FROM work_logs WHERE tenant_id = ${tenantId} AND id = ${id}::uuid AND version = ${expectedVersion} FOR UPDATE)`);
+
+const guards = (tenantId: string, write: WorkLogWrite): SQL[] => [
+  ...(write.projectGuard ? [projectSensitivityIs(tenantId, write.projectGuard, true)] : []),
+  ...(write.routeTo ? [projectSensitivityIs(tenantId, write.routeTo, false)] : []),
+  ...(write.link ? [sql`EXISTS (SELECT 1 FROM tasks WHERE tenant_id = ${tenantId} AND id = ${write.link.taskId}::uuid
+    AND project_id = ${write.link.expectedProjectId}::uuid AND deleted_at IS NULL FOR SHARE)`] : []),
+  ...(write.parent ? [sql`EXISTS (SELECT 1 FROM work_logs WHERE tenant_id = ${tenantId} AND id = ${write.parent.id}::uuid
+    AND project_id IS NOT DISTINCT FROM ${write.parent.expectedProjectId}::uuid FOR SHARE)`] : []),
+];
+
+const writeCondition = (tenantId: string, id: string, write: WorkLogWrite) =>
+  sql.join([...catalogLock(tenantId, write), versionIs(tenantId, id, write.expectedVersion), ...guards(tenantId, write)], sql` AND `);
 
 const readEvent = (row: typeof workLogEvents.$inferSelect) => workLogEventSchema.parse({
   ...row, occurredAt: row.occurredAt.toISOString(), receivedAt: row.receivedAt.toISOString(),
 });
 
-const isConstraint = (error: unknown, constraints: string[]): boolean => {
+const RACE_CODES: readonly unknown[] = ['40P01', '40001'];
+const isRace = (error: unknown, constraints: readonly string[]): boolean => {
   if (typeof error !== 'object' || error === null) return false;
+  if ('code' in error && RACE_CODES.includes(error.code)) return true;
   if ('code' in error && error.code === '23505' && 'constraint' in error && typeof error.constraint === 'string' && constraints.includes(error.constraint)) return true;
-  return 'cause' in error && isConstraint(error.cause, constraints);
+  return 'cause' in error && isRace(error.cause, constraints);
+};
+const settled = async <T>(write: () => Promise<T>, constraints: readonly string[] = []) => {
+  try {
+    return await write();
+  } catch (error) {
+    if (isRace(error, constraints)) return err(appError('conflict', 'Work log changed during the write', { reason: 'workspace_changed' }));
+    throw error;
+  }
 };
 
 export const createWorkLogRepository = (db: Db): WorkLogRepository => ({
@@ -128,15 +145,29 @@ export const createWorkLogRepository = (db: Db): WorkLogRepository => ({
       .where(and(eq(tasks.tenantId, tenantId), eq(tasks.id, taskId), isNull(tasks.deletedAt))).limit(1);
     return rows[0] ? { projectId: rows[0].projectId, sensitive: rows[0].sensitivity === 'sensitive' } : null;
   },
+  projectSensitivity: async (tenantId, projectId) => {
+    const rows = await db.select({ sensitivity: projects.sensitivity }).from(projects)
+      .where(and(eq(projects.tenantId, tenantId), eq(projects.id, projectId))).limit(1);
+    if (!rows[0]) return null;
+    return rows[0].sensitivity === 'sensitive' ? 'sensitive' : 'normal';
+  },
+  eventData: async (tenantId, workLogId) => {
+    const rows = await db.select().from(workLogEvents).where(and(eq(workLogEvents.tenantId, tenantId), eq(workLogEvents.workLogId, workLogId)));
+    return rows.map((row) => readEvent(row).data);
+  },
+  catalogVersion: async (tenantId) => {
+    const rows = await db.select({ version: tenants.catalogVersion }).from(tenants).where(eq(tenants.id, tenantId)).limit(1);
+    return rows[0]?.version ?? 0;
+  },
   replay: (tenantId, request) => findWriteReceipt(db, tenantId, request),
   write: async (plan, write) => {
     const log = plan.rows[0];
     if (!log) throw new Error('A work log write needs exactly one row');
     const { tenantId } = plan;
-    const version = write.expectedVersion === null
-      ? sql`NOT EXISTS (SELECT 1 FROM work_logs WHERE tenant_id = ${tenantId} AND id = ${log.id}::uuid)`
-      : sql`EXISTS (SELECT 1 FROM work_logs WHERE tenant_id = ${tenantId} AND id = ${log.id}::uuid AND version = ${write.expectedVersion} FOR UPDATE)`;
-    const related = sql`
+    const related = sql`${write.parent ? sql`
+      bumped_catalog AS (
+        UPDATE tenants SET catalog_version = catalog_version + 1 WHERE id = ${tenantId} AND EXISTS (SELECT 1 FROM eligible) RETURNING id
+      ),` : sql``}
       written_event AS (
         INSERT INTO work_log_events (id, tenant_id, work_log_id, event_name, source_event_id, occurred_at, received_at, data)
         SELECT r.id, ${tenantId}, r."workLogId", r."eventName", r."sourceEventId", r."occurredAt", r."receivedAt", r.data
@@ -152,22 +183,14 @@ export const createWorkLogRepository = (db: Db): WorkLogRepository => ({
         ON CONFLICT (work_log_id, task_id) DO UPDATE SET relation = EXCLUDED.relation WHERE worklog_tasks.tenant_id = EXCLUDED.tenant_id
         RETURNING task_id
       ),`;
-    try {
-      return await applyWrite(db, plan, sql`
-        INSERT INTO work_logs (tenant_id, ${columnList})
-        SELECT ${tenantId}, ${recordList} FROM jsonb_to_recordset(${JSON.stringify(plan.rows)}::jsonb) AS r(${recordShape}), eligible
-        ON CONFLICT (id) DO UPDATE SET ${updates} WHERE work_logs.tenant_id = EXCLUDED.tenant_id
-        RETURNING id
-      `, related, sql.join([version, ...guards(tenantId, write)], sql` AND `));
-    } catch (error) {
-      if (isConstraint(error, ['work_logs_session_identity_uidx', 'work_log_events_source_key', 'work_logs_pkey'])) {
-        return err(appError('conflict', 'Work log changed during the write', { reason: 'workspace_changed' }));
-      }
-      throw error;
-    }
+    return settled(() => applyWrite(db, plan, sql`
+      INSERT INTO work_logs (tenant_id, ${columnList})
+      SELECT ${tenantId}, ${recordList} FROM jsonb_to_recordset(${JSON.stringify(plan.rows)}::jsonb) AS r(${recordShape}), eligible
+      ON CONFLICT (id) DO UPDATE SET ${updates} WHERE work_logs.tenant_id = EXCLUDED.tenant_id
+      RETURNING id
+    `, related, writeCondition(tenantId, log.id, write)), ['work_logs_session_identity_uidx', 'work_log_events_source_key', 'work_logs_pkey']);
   },
-  recordReceipt: (tenantId, log, request, response) => applyWrite(db,
+  recordReceipt: (tenantId, log, write, request, response) => settled(() => applyWrite(db,
     { tenantId, result: null, rows: [], audit: [], request, response }, sql`SELECT null::uuid AS id WHERE false`, sql``,
-    sql`EXISTS (SELECT 1 FROM work_logs WHERE tenant_id = ${tenantId} AND id = ${log.id}::uuid AND version = ${log.version} FOR UPDATE)`,
-    [encodePublicId('wl', log.id) ?? log.id]),
+    writeCondition(tenantId, log.id, { ...write, expectedVersion: log.version }), [encodePublicId('wl', log.id) ?? log.id])),
 });

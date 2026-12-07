@@ -12,12 +12,18 @@ describe('detectSensitiveContent', () => {
     ['PESEL 44051401359.', 'pesel'],
     ['NIP: PL 1234563218', 'nip'],
     ['NIP 123-456-32-18', 'nip'],
+    ['123-456-32-18', 'nip'],
+    ['NIP firmy: 1234563218', 'nip'],
     ['REGON 123456785', 'regon'],
     ['REGON 12345678512347', 'regon'],
     ['Write to jan.kowalski@example.com', 'email'],
     ['mailto:jan@firma.pl', 'email'],
     ['Call +48 600 700 800', 'phone'],
     ['Call 600-700-800', 'phone'],
+    ['tel. 600 700 800', 'phone'],
+    ['600 700 800 (komórka)', 'phone'],
+    ['Paid $10 upfront', 'amount'],
+    ['Paid $5.50 upfront', 'amount'],
   ] as const)('flags %j as %s', (text, detector) => {
     expect(detectSensitiveContent([text])).toContain(detector);
   });
@@ -39,6 +45,12 @@ describe('detectSensitiveContent', () => {
     '1234563219',
     '123456786',
     'v1.2.3 and node 24.11.1',
+    'echo $1, $2 and $0',
+    "awk '{print $1}' && echo ${HOME} $\"x\" $'y' $`z`",
+    'Build 600 700 800 finished',
+    'Order 1234563218 shipped',
+    'Batch 123456785 queued',
+    'Batch 12345678512347 queued',
   ])('never flags %j', (text) => {
     expect(detectSensitiveContent([text])).toEqual([]);
   });

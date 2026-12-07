@@ -45,7 +45,7 @@ export const workLogUpdateInputSchema = z.strictObject(workLogDescriptionFields)
 export const workLogUpsertInputSchema = z.strictObject({
   ...workLogDescriptionFields,
   installationId: installationIdSchema.optional(), nativeThreadId: workLogIdentityTextSchema.optional(), agentId: workLogIdentityTextSchema.optional(),
-  host: workLogIdentityTextSchema, startedAt: instant.optional(), localSequence: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+  host: workLogIdentityTextSchema, startedAt: instant.optional(), localSequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   projectId: projectIdSchema.nullable().optional(),
 });
 export const workLogLinkTaskInputSchema = z.strictObject({ relation: workLogRelationSchema.default('primary') });
@@ -53,7 +53,7 @@ export const workLogEventInputSchema = z.strictObject({
   sourceEventId: sourceEventIdSchema, eventName: workLogEventNameSchema, occurredAt: instant.optional(), data: workLogEventDataSchema.optional(),
   title: workLogDescriptionFields.title, summary: workLogDescriptionFields.summary, artifacts: workLogDescriptionFields.artifacts,
   state: workLogDescriptionFields.state, endedAt: workLogDescriptionFields.endedAt, lastActivityAt: workLogDescriptionFields.lastActivityAt,
-  localSequence: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+  localSequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
 });
 export const workLogRouteInputSchema = z.strictObject({ projectId: projectIdSchema.nullable() });
 export const workLogsQuerySchema = pageQueryInputSchema.extend({

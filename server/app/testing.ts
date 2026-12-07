@@ -39,7 +39,7 @@ export const baseDeps = (): AppDeps => ({
   tasks: { relations: async () => [], find: async () => null, listPageByTenant: async () => ({ items: [], next: null }), quickAddDirectory: async () => ({ projects: [], sections: [], labels: [], actors: [] }) },
   epics: { list: async () => [], find: async () => null, progress: async () => [] },
   overview: { read: async () => ({ projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [] }) },
-  workLogs: { list: async () => ({ items: [], next: null }), find: async () => null, findBySession: async () => null, tasks: async () => [], events: async () => [], findEvent: async () => null, liveProject: async () => null, liveTask: async () => null, replay: async () => ok(null), write: async () => { throw new Error('Not used'); }, recordReceipt: async () => { throw new Error('Not used'); } },
+  workLogs: { list: async () => ({ items: [], next: null }), find: async () => null, findBySession: async () => null, tasks: async () => [], events: async () => [], findEvent: async () => null, liveProject: async () => null, liveTask: async () => null, projectSensitivity: async () => null, eventData: async () => [], catalogVersion: async () => 0, replay: async () => ok(null), write: async () => { throw new Error('Not used'); }, recordReceipt: async () => { throw new Error('Not used'); } },
   portfolio: { read: async () => ({ timezone: 'UTC', today: '2026-01-01', projects: [], epics: [], tasks: [], activity: [], ticks: [] }) },
   todos: {
     listByTenant: async () => [],

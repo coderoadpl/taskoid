@@ -35,6 +35,7 @@ interface FeedRow {
   seq: bigint;
   entityType: string;
   entityId: string;
+  action: string;
   changes: unknown;
 }
 
@@ -127,7 +128,8 @@ export const createChangeFeed = (db: Db): ChangeFeed => {
       }
       if (row.entityType === 'work_log') {
         const current = workLogProjects.get(decoded('wl', row.entityId)[0] ?? '');
-        return { ...NONE, projectIds: history.length > 0 || current === undefined ? history : [current] };
+        if (row.action === 'work_log.route') return { ...NONE, projectIds: history.length > 0 || current === undefined ? history : [current] };
+        return { ...NONE, projectIds: current === undefined ? [] : [current] };
       }
       if (row.entityType !== 'comment' && row.entityType !== 'task_relation') return NONE;
       const projects = taskIds.map((id) => projectAt(id, row.seq));

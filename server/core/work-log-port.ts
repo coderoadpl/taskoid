@@ -35,7 +35,7 @@ export interface WorkLogWrite {
   projectGuard?: ProjectGuard;
   event?: WorkLogEvent;
   link?: WorkLogTaskLink & { expectedProjectId: string };
-  parent?: { id: string; expectedProjectId: string | null };
+  parent?: { id: string; expectedProjectId: string | null; catalogVersion: number };
 }
 
 export interface WorkLogRepository {
@@ -47,7 +47,11 @@ export interface WorkLogRepository {
   findEvent(tenantId: string, workLogId: string, sourceEventId: string): Promise<WorkLogEvent | null>;
   liveProject(tenantId: string, projectId: string): Promise<{ sensitive: boolean } | null>;
   liveTask(tenantId: string, taskId: string): Promise<{ projectId: string; sensitive: boolean } | null>;
+  projectSensitivity(tenantId: string, projectId: string): Promise<ProjectSensitivity | null>;
+  eventData(tenantId: string, workLogId: string): Promise<Record<string, unknown>[]>;
+  catalogVersion(tenantId: string): Promise<number>;
   replay(tenantId: string, request: WriteRequest): Promise<Result<AppliedWrite | null, AppError>>;
   write(plan: PlannedWrite<WorkLog>, write: WorkLogWrite): Promise<Result<AppliedWrite, AppError>>;
-  recordReceipt(tenantId: string, log: Pick<WorkLog, 'id' | 'version'>, request: WriteRequest, response: StoredResponse): Promise<Result<AppliedWrite, AppError>>;
+  recordReceipt(tenantId: string, log: Pick<WorkLog, 'id' | 'version'>, write: WorkLogWrite, request: WriteRequest,
+    response: StoredResponse): Promise<Result<AppliedWrite, AppError>>;
 }
