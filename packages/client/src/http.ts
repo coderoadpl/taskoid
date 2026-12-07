@@ -4,7 +4,7 @@ import { type z } from 'zod';
 import {
   API_ROUTES,
   type CommentCreateInput, type CommentEditInput,
-  type EpicBatchInput, type EpicCloseInput, type EpicCreateInput, type EpicListQuery, type EpicUpdateInput,
+  type EpicBatchInput, type ImportedAuditInput, type EpicCloseInput, type EpicCreateInput, type EpicListQuery, type EpicUpdateInput,
   type TasksFilter, type TrashQuery, type TaskBulkRequest, type QuickAddInput, type TaskCreateInput, type TaskUpdateInput, type TaskIntentInput, labelWriteOutputSchema, labelWireSchema, labelsListOutputSchema,
   currentMeSchema, workspaceWireSchema, workspaceWriteOutputSchema,
   auditPageSchema,
@@ -276,6 +276,7 @@ export const createApiClient = (options: ApiClientOptions) => ({
   getTask: (id: string, signal?: AbortSignal) => request(options, API_ROUTES.taskGet.method, API_ROUTES.taskGet.path.replace(':id', encodeURIComponent(id)), taskGetOutputSchema, undefined, signal),
   listComments: (taskId: string, query: PageQuery = {}, signal?: AbortSignal) => request(options, API_ROUTES.taskComments.method, versionedPath(API_ROUTES.taskComments.path, taskId, false) + pageQueryString(query), API_ROUTES.taskComments.contract.output, undefined, signal),
   addComment: (taskId: string, input: CommentCreateInput, dryRun = false, signal?: AbortSignal, idempotencyKey?: string) => request(withIdempotencyKey(options, idempotencyKey), API_ROUTES.commentCreate.method, versionedPath(API_ROUTES.commentCreate.path, taskId, dryRun), API_ROUTES.commentCreate.contract.output, input, signal),
+  importAuditEvents: (taskId: string, input: ImportedAuditInput, call: WriteCall = {}) => request(writeOptions(options, call), API_ROUTES.taskImportedAuditEvents.method, versionedPath(API_ROUTES.taskImportedAuditEvents.path, taskId, call.dryRun ?? false), API_ROUTES.taskImportedAuditEvents.contract.output, input, call.signal),
   editComment: (id: string, input: CommentEditInput, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request(withIfMatch(options, ifMatch), API_ROUTES.commentUpdate.method, versionedPath(API_ROUTES.commentUpdate.path, id, dryRun), API_ROUTES.commentUpdate.contract.output, input, signal),
   deleteComment: (id: string, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request(withIfMatch(options, ifMatch), API_ROUTES.commentDelete.method, versionedPath(API_ROUTES.commentDelete.path, id, dryRun), API_ROUTES.commentDelete.contract.output, {}, signal),
   restoreComment: (id: string, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request(withIfMatch(options, ifMatch), API_ROUTES.commentRestore.method, versionedPath(API_ROUTES.commentRestore.path, id, dryRun), API_ROUTES.commentRestore.contract.output, {}, signal),

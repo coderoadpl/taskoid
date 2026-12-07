@@ -341,6 +341,7 @@ export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, dep
   const kind = z.enum(REVERTIBLE_ENTITY_TYPES).safeParse(event.entityType);
   if (!kind.success) return err(validation('Events of this entity type cannot be reverted'));
   if (event.causeEventId) return unsupported('This change belongs to another write; revert the event that owns it', encodePublicId('aud', event.causeEventId));
+  if (event.action === 'task.imported_audit') return unsupported('Imported history is an append-only record and cannot be reverted');
   if (kind.data === 'epic_batch') return revertEpicBatch(ctx, event, eventId, deps, request, serialize);
   const entityId = decodePublicId(KIND_PREFIX[kind.data], event.entityId);
   if (!entityId) return err(validation('The audit event names no revertible entity'));

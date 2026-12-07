@@ -109,4 +109,25 @@ describe('epic batch HTTP', () => {
     expect(f.writes).toHaveLength(writes);
     expect(f.state.epics).toEqual([]);
   });
+
+  it('records imported history on a task once, and refuses to revert it', async () => {
+    const f = setup();
+    const target = await f.task();
+    const path = API_PATHS.taskImportedAuditEvents.replace(':id', target.id);
+    const input = { events: [{ sourceId: 'todoist:comment:1', at: '2025-02-01T09:30:00Z', text: '🤖 Plan ready', metadata: { postedUid: '42' } }] };
+    const key = { 'Idempotency-Key': 'todoist:v1:audit:1' };
+    const recorded = await f.post(path, input, key);
+    const text = await recorded.clone().text();
+    expect(recorded.status, text).toBe(200);
+    const { data } = await recorded.json();
+    expect(data).toEqual({ taskId: target.id, recorded: [{ sourceId: 'todoist:comment:1', auditId: expect.stringMatching(/^aud_/) }], skipped: [] });
+    const replay = await f.post(path, input, key);
+    expect(replay.headers.get('Idempotent-Replayed')).toBe('true');
+    expect(await replay.text()).toBe(text);
+    expect(await (await f.post(path, input, { 'Idempotency-Key': 'todoist:v1:audit:2' })).json()).toMatchObject({ data: { recorded: [], skipped: ['todoist:comment:1'] } });
+    const revert = await f.post(f.revertPath(data.recorded[0].auditId), {}, { 'Idempotency-Key': 'revert-imported' });
+    expect(revert.status).toBe(409);
+    expect(await revert.json()).toMatchObject({ code: 'conflict', details: { reason: 'revert_unsupported' } });
+    expect((await f.post(path, { events: [] })).status).toBe(400);
+  });
 });

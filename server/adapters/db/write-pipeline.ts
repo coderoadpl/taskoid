@@ -15,7 +15,7 @@ export const applyWrite = async <T>(
   db: Db, plan: PlannedWrite<T>, domainWrite: SQL, relatedWrites: SQL = sql``, condition: SQL = sql`true`, receiptIds?: string[],
 ): Promise<Result<AppliedWrite, AppError>> => {
   const audit = auditEntries(plan);
-  if (receiptIds ? plan.rows.length !== 0 || audit.length !== 0 : plan.rows.length === 0 || plan.rows.length !== plan.audit.length) throw new Error('Every planned row requires an audit entry');
+  if (receiptIds ? plan.rows.length !== 0 || audit.length !== 0 : plan.auditOnly ? plan.rows.length !== 0 || audit.length === 0 : plan.rows.length === 0 || plan.rows.length !== plan.audit.length) throw new Error('Every planned row requires an audit entry');
   const { request, response, tenantId } = plan;
   const key = request.idempotencyKey;
   const scope = JSON.stringify([tenantId, request.principal, key]);
@@ -49,7 +49,7 @@ export const applyWrite = async <T>(
       INSERT INTO audit_events
         (id, tenant_id, seq, at, actor_user_id, actor_id, session_id, host, source, request_id, idempotency_key, entity_type, entity_id, action, changes, reverted_event_id, cause_event_id)
       SELECT (e.value->>'id')::uuid, ${tenantId}, counter.seq - ${audit.length} + e.ordinality,
-        now(), ${request.actorUserId}, ${request.actorId ?? null}::uuid, ${request.sessionId}, ${request.host}, ${request.source},
+        COALESCE((e.value->>'at')::timestamptz, now()), ${request.actorUserId}, ${request.actorId ?? null}::uuid, ${request.sessionId}, ${request.host}, COALESCE(e.value->>'source', ${request.source}),
         ${request.requestId}, ${key}, e.value->>'entityType', e.value->>'entityId', e.value->>'action', e.value->'changes', (e.value->>'revertedEventId')::uuid, (e.value->>'causeEventId')::uuid
       FROM counter, jsonb_array_elements(${JSON.stringify(audit)}::jsonb) WITH ORDINALITY e
       RETURNING id

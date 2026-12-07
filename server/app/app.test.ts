@@ -383,7 +383,7 @@ describe('buildApp routes', () => {
     deps.epics = { list: async () => fixture.state.epics.filter((e) => e.deletedAt === null), find: async () => fixture.state.epics[0] ?? null, progress: async () => [] };
     deps.catalog = fixture.deps.catalog;
     deps.ids = fixture.deps.ids;
-    if (['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore', 'tasksBulk', 'auditRevert', 'taskRelationCreate', 'taskRelationDelete'].includes(name)) {
+    if (['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore', 'tasksBulk', 'auditRevert', 'taskRelationCreate', 'taskRelationDelete', 'taskImportedAuditEvents'].includes(name)) {
       const project = fixture.state.projects[0];
       const status = fixture.state.statuses.find((s) => s.category === (name === 'taskReopen' ? 'completed' : 'unstarted'));
       if (!project || !status) throw new Error('Missing task catalog');
@@ -426,6 +426,7 @@ describe('buildApp routes', () => {
       taskUpdate: { title: 'Updated' }, taskComplete: {}, taskCancel: {}, taskReopen: {},
       commentCreate: { body: 'Markdown' }, commentUpdate: { body: 'Edited' }, commentDelete: {}, commentRestore: {},
       taskRelationCreate: { kind: 'blocks', taskId: fixture.publicId('tsk', otherTaskId) }, taskRelationDelete: {},
+      taskImportedAuditEvents: { events: [{ sourceId: 'source-1', at: '2025-01-01T00:00:00Z', text: '🤖 note' }] },
       labelCreate: { name: 'New' }, labelUpdate: { name: 'Updated' }, labelDelete: {},
       projectCreate: { key: 'NEW', name: 'New' }, projectUpdate: { name: 'Updated' }, projectDelete: {}, projectArchive: {}, projectUnarchive: {}, projectRestore: {}, labelRestore: {},
       taskDelete: {}, taskRestore: {}, auditRevert: {}, tasksQuick: { text: 'Kupić uszczelkę jutro o 10 p2' }, tasksBulk: { ops: [{ clientItemId: 'first', op: 'update', id: 'INB-1', input: { title: 'Bulk' } }] },

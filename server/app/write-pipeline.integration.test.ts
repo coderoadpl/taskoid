@@ -73,7 +73,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
     'registry write %s replays three times byte-for-byte without repeating its resource delta or audit', async (name, route) => {
       let projectId = '', statusId = '', sectionId = '', labelId = '', taskId = '', eventId = '', epicId = '', relatedTaskId = '', relationId = '', commentId = '';
       let taskVersion = 1;
-      if (name.startsWith('comment') || ['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore', 'auditRevert', 'taskRelationCreate', 'taskRelationDelete'].includes(name)) {
+      if (name.startsWith('comment') || ['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore', 'auditRevert', 'taskRelationCreate', 'taskRelationDelete', 'taskImportedAuditEvents'].includes(name)) {
         const created = await app.request(API_ROUTES.tasksCreate.path, { method: 'POST', headers, body: JSON.stringify({ title: 'Base task' }) });
         const result = envelopeSchema(taskCreateOutputSchema).parse(await created.json());
         if (!result.ok) throw new Error('Task fixture failed');
@@ -197,11 +197,13 @@ describe('v1 shared write pipeline with real Postgres', () => {
         epicCancel: { input: {}, action: 'epic.cancelled', table: 'epics', added: 0 },
         epicReopen: { input: {}, action: 'epic.reopened', table: 'epics', added: 0 },
         epicRestore: { input: {}, action: 'epic.restore', table: 'epics', added: 0 },
+        epicBatch: { input: { proposals: [{ key: 'todoist:v1:epic:replay', name: 'Replay' }] }, action: 'epic_batch.create', table: 'epics', added: 1 },
+        taskImportedAuditEvents: { input: { events: [{ sourceId: 'replay-1', at: '2025-01-01T00:00:00Z', text: 'Imported note' }] }, action: 'task.imported_audit', table: 'tasks', added: 0 },
       };
       const fixture = fixtures[name];
       if (!fixture) throw new Error('Add a registry write fixture for ' + name);
       const key = randomUUID();
-      const send = (suffix = '') => app.request(route.path.replace(':agentKind', 'codex').replace(':taskId', workLogTaskId).replace(':id', (name === 'workLogUpsert' ? 'replay-session' : workLogId) || eventId || commentId || taskId || epicId || (name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId)).replace(':relationId', relationId) + suffix, { method: route.method, headers: { ...headers, ...(taskId && name !== 'commentCreate' && !name.startsWith('taskRelation') ? { 'If-Match': `"${taskVersion}"` } : {}), 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(fixture.input) });
+      const send = (suffix = '') => app.request(route.path.replace(':agentKind', 'codex').replace(':taskId', workLogTaskId).replace(':id', (name === 'workLogUpsert' ? 'replay-session' : workLogId) || eventId || commentId || taskId || epicId || (name.startsWith('label') ? labelId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId)).replace(':relationId', relationId) + suffix, { method: route.method, headers: { ...headers, ...(taskId && name !== 'commentCreate' && name !== 'taskImportedAuditEvents' && !name.startsWith('taskRelation') ? { 'If-Match': `"${taskVersion}"` } : {}), 'Idempotency-Key': key, 'Taskoid-Source': 'cli', 'Taskoid-Host': 'test-host' }, body: JSON.stringify(fixture.input) });
       const before = await counts(fixture.table);
       const preview = await send('?dryRun=true');
       expect(preview.status).toBe(200);
@@ -209,7 +211,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
       expect(await counts(fixture.table)).toEqual(before);
       const first = await send();
       expect(first.status).toBe(200);
-      if (['workspaceUpdate', 'tasksBulk', 'tasksQuick', 'auditRevert', 'taskRelationCreate', 'taskRelationDelete'].includes(name)) expect(first.headers.get('etag')).toBeNull();
+      if (['workspaceUpdate', 'tasksBulk', 'tasksQuick', 'auditRevert', 'taskRelationCreate', 'taskRelationDelete', 'taskImportedAuditEvents', 'epicBatch'].includes(name)) expect(first.headers.get('etag')).toBeNull();
       else expect(first.headers.get('etag')).toMatch(/^"[1-9][0-9]*"$/);
       const body = await first.text();
       const firstCount = await counts(fixture.table);
@@ -226,7 +228,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
       const events = await pool.query('SELECT * FROM audit_events WHERE idempotency_key=$1', [key]);
       expect(events.rows).toHaveLength(fixture.events ?? 1);
       expect(new Set(events.rows.map((event) => event.entity_id)).size).toBe(fixture.events ?? 1);
-      expect(events.rows.find((event) => event.action === fixture.action)).toMatchObject({ action: fixture.action, actor_user_id: 'writer', actor_id: '019b0000-0000-7000-8000-000000000001', token_id: null, session_id: 'test-session', host: 'test-host', source: 'cli', request_id: first.headers.get('x-request-id'), plan_id: null });
+      expect(events.rows.find((event) => event.action === fixture.action)).toMatchObject({ action: fixture.action, actor_user_id: 'writer', actor_id: '019b0000-0000-7000-8000-000000000001', token_id: null, session_id: 'test-session', host: 'test-host', source: name === 'taskImportedAuditEvents' ? 'import' : 'cli', request_id: first.headers.get('x-request-id'), plan_id: null });
     },
   );
   it.each(['?dryrun=true', '?dryRun=true&dryRun=false', '?dryRun=true&dryRun=true'])('rejects ambiguous preview query %s without writes', async (suffix) => {

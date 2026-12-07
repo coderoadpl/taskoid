@@ -21,6 +21,7 @@ import { taskBulkInputSchema, taskBulkWriteOutputSchema } from './bulk.js';
 import { quickAddInputSchema, quickAddOutputSchema } from './quick-add.js';
 import { taskRelationCreateInputSchema, taskRelationsOutputSchema, taskRelationWriteOutputSchema } from './task-relation.js';
 import { auditEventIdSchema, auditRevertWriteOutputSchema } from './revert.js';
+import { importedAuditInputSchema, importedAuditOutputSchema } from './imported-audit.js';
 import { newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
 
 import {
@@ -346,7 +347,7 @@ export const API_ITEM_INTENTS = Object.freeze([
   'complete', 'reopen', 'cancel', 'restore', 'archive', 'unarchive',
   'decide', 'apply', 'revert', 'test', 'rotate', 'revoke', 'route', 'events',
   'start', 'close',
-  'comments', 'attachments', 'statuses', 'sections', 'reminders', 'relations',
+  'comments', 'attachments', 'statuses', 'sections', 'reminders', 'relations', 'imported-audit-events',
   'skip', 'pause', 'resume', 'stop',
 ] as const);
 
@@ -424,6 +425,7 @@ export const API_ROUTES = {
   commentDelete: { method: 'DELETE', path: '/api/v1/comments/:id', contract: { input: emptyProjectInputSchema, output: commentWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   commentRestore: { method: 'POST', path: '/api/v1/comments/:id/restore', contract: { input: emptyProjectInputSchema, output: commentWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   taskRelations: { method: 'GET', path: '/api/v1/tasks/:id/relations', contract: { output: taskRelationsOutputSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'payload_too_large', 'internal'] } },
+  taskImportedAuditEvents: { method: 'POST', path: '/api/v1/tasks/:id/imported-audit-events', contract: { input: importedAuditInputSchema, output: importedAuditOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   taskRelationCreate: { method: 'POST', path: '/api/v1/tasks/:id/relations', contract: { input: taskRelationCreateInputSchema, output: taskRelationWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   taskRelationDelete: { method: 'DELETE', path: '/api/v1/tasks/:id/relations/:relationId', contract: { output: taskRelationWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   taskGet: { method: 'GET', path: '/api/v1/tasks/:id', contract: { output: taskGetOutputSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
@@ -576,6 +578,7 @@ export const API_PATHS = {
   commentDelete: API_ROUTES.commentDelete.path,
   commentRestore: API_ROUTES.commentRestore.path,
   taskRelations: API_ROUTES.taskRelations.path,
+  taskImportedAuditEvents: API_ROUTES.taskImportedAuditEvents.path,
   taskRelationCreate: API_ROUTES.taskRelationCreate.path,
   taskRelationDelete: API_ROUTES.taskRelationDelete.path,
   labels: API_ROUTES.labels.path,

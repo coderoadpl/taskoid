@@ -9,6 +9,8 @@ interface AuditEntry {
   changes: FieldChange[];
   revertedEventId?: string;
   causeEventId?: string;
+  at?: string;
+  source?: AuditSource;
 }
 export interface ChangeSet<T> {
   tenantId: string;
@@ -19,6 +21,7 @@ export interface ChangeSet<T> {
   jobs?: JobRequest[];
   warnings?: string[];
   concealed?: readonly string[];
+  auditOnly?: true;
 }
 export interface WriteRequest {
   ifMatch?: string | undefined;
