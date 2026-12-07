@@ -124,6 +124,98 @@
             "url": "https://app.t3.codes/threads/golden-env/golden-thread"
           }
         }
+      ],
+      "unroutedWorkLogs": [
+        {
+          "id": "<wl#6>",
+          "agentKind": "antigravity",
+          "state": "active",
+          "displayState": "active",
+          "host": "<host>",
+          "title": null,
+          "repoRoot": "/work/golden",
+          "cwd": null,
+          "repositoryUrl": null,
+          "lastActivityAt": "<timestamp>",
+          "open": {
+            "kind": "copy",
+            "text": "golden-conversation",
+            "label": "Antigravity conversation id (workspace /work/golden)"
+          }
+        },
+        {
+          "id": "<wl#5>",
+          "agentKind": "claude-code",
+          "state": "active",
+          "displayState": "active",
+          "host": "<host>",
+          "title": null,
+          "repoRoot": null,
+          "cwd": "/work/golden",
+          "repositoryUrl": null,
+          "lastActivityAt": "<timestamp>",
+          "open": {
+            "kind": "url",
+            "url": "https://app.t3.codes/threads/golden-env/golden-thread"
+          }
+        },
+        {
+          "id": "<wl#4>",
+          "agentKind": "t3-code",
+          "state": "active",
+          "displayState": "active",
+          "host": "<host>",
+          "title": null,
+          "repoRoot": null,
+          "cwd": null,
+          "repositoryUrl": null,
+          "lastActivityAt": "<timestamp>",
+          "open": {
+            "kind": "copy",
+            "text": "legacy-thread",
+            "label": "T3 Code thread id (map host golden-studio to a T3 environment to open it)"
+          }
+        },
+        {
+          "id": "<wl#3>",
+          "agentKind": "t3-code",
+          "state": "active",
+          "displayState": "active",
+          "host": "<host>",
+          "title": null,
+          "repoRoot": null,
+          "cwd": null,
+          "repositoryUrl": null,
+          "lastActivityAt": "<timestamp>",
+          "open": {
+            "kind": "url",
+            "url": "https://app.t3.codes/threads/golden-env/golden-thread"
+          }
+        },
+        {
+          "id": "<wl#1>",
+          "agentKind": "codex",
+          "state": "ended",
+          "displayState": "ended",
+          "host": "<host>",
+          "title": "Pricing page",
+          "repoRoot": null,
+          "cwd": null,
+          "repositoryUrl": null,
+          "lastActivityAt": "<timestamp>",
+          "open": {
+            "kind": "terminal",
+            "agentKind": "codex",
+            "sessionId": "golden-session",
+            "host": "<host>",
+            "cwd": null,
+            "argv": [
+              "codex",
+              "resume",
+              "golden-session"
+            ]
+          }
+        }
       ]
     }
   }

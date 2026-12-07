@@ -13,16 +13,20 @@ const fromBase64Url = (token: string): string =>
 
 const cursorPayloadSchema = z.tuple([z.string(), z.string()]);
 
-export const encodeCursor = (key: PageKey): string => toBase64Url(JSON.stringify([key.createdAt, key.id]));
+export const encodeJsonCursor = (payload: unknown): string => toBase64Url(JSON.stringify(payload));
+
+export const decodeJsonCursor = (cursor: string): unknown => {
+  try {
+    return JSON.parse(fromBase64Url(cursor));
+  } catch {
+    return undefined;
+  }
+};
+
+export const encodeCursor = (key: PageKey): string => encodeJsonCursor([key.createdAt, key.id]);
 
 export const decodeCursor = (cursor: string): PageKey | null => {
-  let payload: unknown;
-  try {
-    payload = JSON.parse(fromBase64Url(cursor));
-  } catch {
-    return null;
-  }
-  const tuple = cursorPayloadSchema.safeParse(payload);
+  const tuple = cursorPayloadSchema.safeParse(decodeJsonCursor(cursor));
   if (!tuple.success) return null;
   const key = pageKeySchema.safeParse({ createdAt: tuple.data[0], id: tuple.data[1] });
   return key.success ? key.data : null;

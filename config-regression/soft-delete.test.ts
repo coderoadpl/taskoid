@@ -97,6 +97,7 @@ describe('ADR-0005 soft-delete probe', () => {
       'audit-repository.ts projects: FROM projects p WHERE p.tenant_id = ${tenantId} AND p.id = c.project AND p.sensitivity = \'normal\')',
       'comment-storage.ts comments: FROM comments WHERE tenant_id = ${tenantId} AND id = ${id ?? null}::uuid)',
       'comment-storage.ts comments: FROM comments WHERE tenant_id = ${tenantId} AND id = ${id ?? null}::uuid) AS comment',
+      'work-logs-repository.ts tasks: FROM tasks t JOIN projects p ON p.tenant_id = t.tenant_id AND p.id = t.project_id WHERE t.tenant_id = ${tenantId} AN',
       'work-logs-repository.ts projects: .from(projects) .where(and(eq(projects.tenantId, tenantId), eq(projects.id, projectId))).limit(1)',
     ]);
   });

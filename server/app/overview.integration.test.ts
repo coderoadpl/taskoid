@@ -234,12 +234,12 @@ it('keeps active logs from archived projects and derives permitted activity from
   expect(data.projects.find((project) => project.key === 'PC')?.lastActivityAt).toBe(linkedActivity.toISOString());
 });
 
-it('keeps sensitive WorkLogs out of visible task links and project activity', async () => {
+it('hides unrouted WorkLogs and WorkLogs touching a sensitive project from a token without sensitive:read', async () => {
   const data = await overviewFor('redacted');
-  expect(data.activeWorkLogs.map(({ id }) => id)).toEqual([0, 3, 4].map((n) => encodePublicId('wl', workLogId(n))));
-  expect(data.activeWorkLogs[0]?.taskIds).toEqual([encodePublicId('tsk', taskId(0))]);
+  expect(data.activeWorkLogs.map(({ id }) => id)).toEqual([encodePublicId('wl', workLogId(3))]);
+  expect(data.unroutedWorkLogs).toEqual([]);
   expect(data.projects.find((project) => project.key === 'PB')?.lastActivityAt).toBe(recent.toISOString());
-  expect(data.projects.find((project) => project.key === 'PC')?.lastActivityAt).toBe(linkedActivity.toISOString());
+  expect(data.projects.find((project) => project.key === 'PC')?.lastActivityAt).toBe(new Date(createdAt.valueOf() + 598 * 120_000 + 1_800_000).toISOString());
 });
 
 it('aggregates only readable projects and omits decision questions without comment scope', async () => {
@@ -247,7 +247,7 @@ it('aggregates only readable projects and omits decision questions without comme
   expect(data.projects.map(({ key: projectKey }) => projectKey)).toEqual(['PA']);
   expect(data.blocked.map(({ ref }) => ref)).toEqual(['PA-2']);
   expect(data.needsDecision).toMatchObject([{ ref: 'PA-4', reasons: ['agentReview'] }, { ref: 'PA-7', reasons: ['agentReview'] }]);
-  expect(data.activeWorkLogs.map(({ id }) => id)).toEqual([encodePublicId('wl', workLogId(0))]);
+  expect(data.activeWorkLogs).toEqual([]);
 });
 
 it('never shows a listed token an unrouted WorkLog, even one linked to a task it can read', async () => {
@@ -259,13 +259,22 @@ it('never shows a listed token an unrouted WorkLog, even one linked to a task it
   await db.insert(workLogTasks).values({ tenantId, workLogId: unrouted, taskId: taskId(0) });
   try {
     const listed = await overviewFor('listed');
-    expect(listed.activeWorkLogs.map(({ id }) => id)).toEqual([encodePublicId('wl', workLogId(0))]);
+    expect(listed.activeWorkLogs).toEqual([]);
     expect(listed.projects.find((project) => project.key === 'PA')?.lastActivityAt).toBe(recent.toISOString());
     expect((await overviewFor('fixture')).activeWorkLogs.map(({ id }) => id)).toContain(encodePublicId('wl', unrouted));
   } finally {
     await db.delete(workLogTasks).where(eq(workLogTasks.workLogId, unrouted));
     await db.delete(workLogs).where(eq(workLogs.id, unrouted));
   }
+});
+
+it('lists at most 50 unrouted WorkLogs newest first for workspace readers only', async () => {
+  const { unroutedWorkLogs } = await overviewFor('fixture');
+  expect(unroutedWorkLogs).toHaveLength(50);
+  expect(unroutedWorkLogs[0]).toMatchObject({ id: encodePublicId('wl', workLogId(7)), state: 'ended', displayState: 'ended' });
+  const times = unroutedWorkLogs.map(({ lastActivityAt }) => Date.parse(lastActivityAt));
+  expect(times).toEqual([...times].sort((a, b) => b - a));
+  expect((await overviewFor('listed')).unroutedWorkLogs).toEqual([]);
 });
 
 it('requires identity and rejects a different workspace', async () => {

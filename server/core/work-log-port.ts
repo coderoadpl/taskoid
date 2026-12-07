@@ -21,6 +21,7 @@ export interface WorkLogSessionKey {
 export interface StoredWorkLog {
   log: WorkLog;
   sensitive: boolean;
+  readSensitive: boolean;
 }
 
 export type ProjectSensitivity = 'normal' | 'sensitive';
@@ -31,10 +32,11 @@ interface ProjectGuard {
 
 export interface WorkLogWrite {
   expectedVersion: number | null;
+  expectedReadSensitive?: boolean;
   routeTo?: ProjectGuard | null;
   projectGuard?: ProjectGuard;
   event?: WorkLogEvent;
-  link?: WorkLogTaskLink & { expectedProjectId: string };
+  link?: WorkLogTaskLink & { expectedProjectId: string; expectedSensitivity: ProjectSensitivity };
   parent?: { id: string; expectedProjectId: string | null; catalogVersion: number };
 }
 

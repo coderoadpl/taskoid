@@ -84,6 +84,7 @@ interface FakeApi {
   unmapT3Host: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   listEpics: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   overview: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  agentFeed: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   portfolio: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   getEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   createEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
@@ -192,7 +193,7 @@ const h = vi.hoisted(
     api: {
       listWorkLogs: vi.fn(), getWorkLog: vi.fn(), upsertWorkLog: vi.fn(), updateWorkLog: vi.fn(), linkWorkLogTask: vi.fn(), addWorkLogEvent: vi.fn(), routeWorkLog: vi.fn(),
       linkWorkLogThread: vi.fn(), listT3HostMappings: vi.fn(), mapT3Host: vi.fn(), unmapT3Host: vi.fn(),
-      overview: vi.fn(), portfolio: vi.fn(),
+      overview: vi.fn(), agentFeed: vi.fn(), portfolio: vi.fn(),
       listEpics: vi.fn(), getEpic: vi.fn(), createEpic: vi.fn(), updateEpic: vi.fn(), deleteEpic: vi.fn(),
       startEpic: vi.fn(), completeEpic: vi.fn(), cancelEpic: vi.fn(), reopenEpic: vi.fn(), restoreEpic: vi.fn(),
       updateTask: vi.fn(),
@@ -377,7 +378,7 @@ beforeEach(() => {
 
   for (const fn of [
     h.api.currentMe, h.api.workspace, h.api.updateWorkspace,
-    h.api.overview, h.api.portfolio,
+    h.api.overview, h.api.agentFeed, h.api.portfolio,
     h.api.health,
     h.api.healthLive,
     h.api.healthReady,
@@ -1735,6 +1736,11 @@ describe('overview and portfolio commands', () => {
       blocked: [{ id: 'tsk_1', ref: 'INB-2', title: 'Wait', projectId, blocked: true, openBlockerCount: 1 }],
       needsDecision: [{ id: 'tsk_2', ref: 'INB-3', title: 'Pick', projectId, reasons: ['agentQuestion'] }],
       activeWorkLogs: [{ id: 'wl_1', agentKind: 'codex', projectId, taskIds: [], host: 'dev-host', lastActivityAt: '2026-12-07T10:00:00Z' }],
+      unroutedWorkLogs: [
+        { id: 'wl_2', agentKind: 'claude-code', host: 'mac', repoRoot: '/repo', cwd: '/repo/sub' },
+        { id: 'wl_3', agentKind: 'codex', host: 'mac', repoRoot: null, cwd: '/tmp/work' },
+        { id: 'wl_4', agentKind: 'codex', host: 'mac', repoRoot: null, cwd: null },
+      ],
     }));
     await run('--json', 'overview');
     expect(soleJson()).toMatchObject({ ok: true, data: { projects: [{ key: 'INB' }] } });
@@ -1743,8 +1749,10 @@ describe('overview and portfolio commands', () => {
     await run('overview');
     expect(logSpy).toHaveBeenLastCalledWith([
       'INB\tInbox\topen 3\tstarted 1\tdue 2026-12-09', 'E-1\tLaunch\t[active]\t50%', 'blocked\tINB-2\tWait', 'decide\tINB-3\tPick\tagentQuestion', 'active\twl_1\tcodex\tdev-host',
+      'unrouted\twl_2\tclaude-code\tmac\t/repo', 'unrouted\twl_3\tcodex\tmac\t/tmp/work', 'unrouted\twl_4\tcodex\tmac\t-',
+      'route: taskoid worklog route <id> <KEY|prj_>',
     ].join('\n'));
-    h.api.overview.mockResolvedValue(ok({ projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [] }));
+    h.api.overview.mockResolvedValue(ok({ projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [] }));
     await run('overview');
     expect(logSpy).toHaveBeenLastCalledWith('no projects');
   });
@@ -1778,6 +1786,90 @@ describe('overview and portfolio commands', () => {
     await run('--json', 'portfolio', '--from', 'yesterday');
     expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
     expect(h.api.portfolio).not.toHaveBeenCalled();
+  });
+});
+
+describe('agent-feed command', () => {
+  const projectId = 'prj_01hw938nkre008000000000012';
+  const workLogItem = {
+    kind: 'worklog', id: 'wl_01hw938nkre008000000000010', occurredAt: '2026-12-07T11:00:00.000Z', agentKind: 'codex', state: 'active',
+    displayState: 'stalled', host: 'mac', projectId: null, title: null, summary: null, taskIds: [], open: { kind: 'copy', text: 's-1', label: 'Session' },
+  };
+  const auditItem = {
+    kind: 'audit', id: 'aud_01hw938nkre008000000000011', seq: '4', occurredAt: '2026-12-07T10:00:00.000Z', action: 'task.update', entityType: 'task',
+    entityId: 'tsk_01hw938nkre008000000000013', projectId, actorId: 'act_01hw938nkre008000000000014', agentKind: 'claude-code', host: null,
+    source: 'hook', changes: [],
+  };
+  beforeEach(() => {
+    h.api.projects.mockResolvedValue(ok({ items: [{ ...catalogItem, id: projectId }], nextCursor: null }));
+  });
+
+  it('passes resolved filters and prints work log and audit lines with the next page command', async () => {
+    h.api.agentFeed.mockResolvedValue(ok({ items: [workLogItem, auditItem], nextCursor: 'next' }));
+    await run('agent-feed', '--agent-kind', 'codex', '--host', 'mac', '--project', 'one', '--kind', 'worklog', '--unrouted', '--limit', '2');
+    expect(h.api.agentFeed).toHaveBeenLastCalledWith({ agentKind: 'codex', host: 'mac', projectId, kind: 'worklog', unrouted: 'true', limit: 2 });
+    expect(logSpy).toHaveBeenLastCalledWith([
+      `2026-12-07T11:00:00.000Z\tworklog\t${workLogItem.id}\t[stalled]\tcodex\tmac\t-\tunrouted`,
+      `2026-12-07T10:00:00.000Z\ttask.update\t${auditItem.entityId}\tclaude-code\t-\t${projectId}`,
+      `more: taskoid agent-feed --agent-kind codex --host mac --project ${projectId} --kind worklog --unrouted --limit 2 --cursor next`,
+    ].join('\n'));
+    logSpy.mockClear();
+    await run('--json', 'agent-feed', '--action', 'task.update', '--cursor', 'next');
+    expect(h.api.agentFeed).toHaveBeenLastCalledWith({ action: 'task.update', cursor: 'next' });
+    expect(soleJson()).toMatchObject({ ok: true, data: { nextCursor: 'next' } });
+  });
+
+  it('asks for routed items with --routed and shell-quotes filter values in the next page command', async () => {
+    h.api.agentFeed.mockResolvedValue(ok({ items: [auditItem], nextCursor: 'next' }));
+    await run('agent-feed', '--routed', '--host', "Al's mac", '--action', 'task.update');
+    expect(h.api.agentFeed).toHaveBeenLastCalledWith({ host: "Al's mac", action: 'task.update', unrouted: 'false' });
+    expect(logSpy).toHaveBeenLastCalledWith([
+      `2026-12-07T10:00:00.000Z\ttask.update\t${auditItem.entityId}\tclaude-code\t-\t${projectId}`,
+      `more: taskoid agent-feed --host 'Al'\\''s mac' --action task.update --routed --cursor next`,
+    ].join('\n'));
+    await run('agent-feed', '--host', 'my mac');
+    expect(h.api.agentFeed).toHaveBeenLastCalledWith({ host: 'my mac' });
+    expect(logSpy).toHaveBeenLastCalledWith(expect.stringContaining("more: taskoid agent-feed --host 'my mac' --cursor next"));
+  });
+
+  it('keeps the invocation origin and workspace in the next page command', async () => {
+    h.api.agentFeed.mockResolvedValue(ok({ items: [auditItem], nextCursor: 'next' }));
+    await run('--origin', 'https://taskoid.test', '--workspace', 'acme', 'agent-feed', '--kind', 'audit');
+    expect(logSpy).toHaveBeenLastCalledWith(expect.stringContaining('more: taskoid --origin https://taskoid.test --workspace acme agent-feed --kind audit --cursor next'));
+    await run('--api-url', 'https://alias.test', '--tenant', 'globex', 'agent-feed');
+    expect(logSpy).toHaveBeenLastCalledWith(expect.stringContaining('more: taskoid --origin https://alias.test --workspace globex agent-feed --cursor next'));
+  });
+
+  it('keeps an origin and workspace set through the environment in the next page command', async () => {
+    h.api.agentFeed.mockResolvedValue(ok({ items: [auditItem], nextCursor: 'next' }));
+    vi.stubEnv('TASKOID_API_URL', 'https://env.test');
+    vi.stubEnv('TASKOID_WORKSPACE', 'initech');
+    try {
+      await run('agent-feed', '--project', 'one');
+      expect(logSpy).toHaveBeenLastCalledWith(expect.stringContaining(`more: taskoid --origin https://env.test --workspace initech agent-feed --project ${projectId} --cursor next`));
+      await run('--workspace', 'acme', 'agent-feed');
+      expect(logSpy).toHaveBeenLastCalledWith(expect.stringContaining('more: taskoid --origin https://env.test --workspace acme agent-feed --cursor next'));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('rejects --routed together with --unrouted as a validation error', async () => {
+    await run('--json', 'agent-feed', '--routed', '--unrouted');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', details: { formErrors: ['--routed and --unrouted cannot be combined'] } });
+    expect(process.exitCode).toBe(2);
+    expect(h.api.agentFeed).not.toHaveBeenCalled();
+    expect(h.api.projects).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid filters and unknown project keys before calling the API', async () => {
+    await run('--json', 'agent-feed', '--kind', 'comment');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
+    expect(process.exitCode).toBe(2);
+    logSpy.mockClear();
+    await run('--json', 'agent-feed', '--project', 'nope');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
+    expect(h.api.agentFeed).not.toHaveBeenCalled();
   });
 });
 

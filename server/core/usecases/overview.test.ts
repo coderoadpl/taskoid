@@ -10,9 +10,9 @@ const identity: Identity = {
 
 const fixture = () => {
   const read = vi.fn<OverviewRepository['read']>().mockResolvedValue({
-    projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [],
+    projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [],
   });
-  return { overview: { read } };
+  return { overview: { read }, clock: { nowIso: () => '2026-12-07T12:00:00.000Z' } };
 };
 
 it('authorizes project read before requesting a workspace snapshot', async () => {
@@ -28,13 +28,20 @@ it('passes only the permitted scope and project IDs to the read', async () => {
   const result = await readOverview({ tenantCreationMode: 'closed', identity: { ...identity, projectAccess: { mode: 'listed', projectIds }, scopes: ['projects:read', 'tasks:read', 'worklogs:read'] } }, deps);
   expect(result.ok).toBe(true);
   expect(deps.overview.read).toHaveBeenCalledWith('workspace', {
-    projectIds, includeSensitive: false, withTasks: true, withComments: false, withEpics: false, withWorkLogs: true,
+    projectIds, includeSensitive: false, withUnrouted: false, withTasks: true, withComments: false, withEpics: false, withWorkLogs: true, unroutedLimit: 50,
   });
+});
+
+it('lets only a full-workspace token with sensitive:read see unrouted WorkLogs', async () => {
+  const deps = fixture();
+  await readOverview({ tenantCreationMode: 'closed', identity: { ...identity, scopes: ['projects:read', 'worklogs:read'] } }, deps);
+  await readOverview({ tenantCreationMode: 'closed', identity: { ...identity, scopes: ['projects:read', 'worklogs:read', 'sensitive:read'] } }, deps);
+  expect(deps.overview.read.mock.calls.map(([, access]) => [access.includeSensitive, access.withUnrouted])).toEqual([[false, false], [true, true]]);
 });
 
 it('calculates epic progress without counting subtasks or cancelled roots', async () => {
   const deps = fixture();
-  deps.overview.read.mockResolvedValueOnce({ projects: [], blocked: [], needsDecision: [], activeWorkLogs: [], epics: [{
+  deps.overview.read.mockResolvedValueOnce({ projects: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [], epics: [{
     id: 'epc_0199wkscz2e008000000000000', ref: 'E-1', name: 'First epic', state: 'active',
     buckets: [
       { root: true, statusCategory: 'completed', count: 1, pointsScheme: true, estimate: 5, unestimated: 0 },
@@ -46,4 +53,21 @@ it('calculates epic progress without counting subtasks or cancelled roots', asyn
   expect(await readOverview({ tenantCreationMode: 'closed', identity }, deps)).toMatchObject({ ok: true, value: { epics: [{ progress: {
     total: 3, started: 1, completed: 1, cancelled: 1, percent: 50, points: { total: 8, completed: 5 },
   } }] } });
+});
+
+it('derives the display state of unrouted work logs from the clock', async () => {
+  const deps = fixture();
+  const log = {
+    agentKind: 'claude-code' as const, host: 'mac', title: 'Shared cwd session', repoRoot: '/repo', cwd: '/repo/app', repositoryUrl: null,
+    open: { kind: 'copy' as const, text: 'claude --resume s-1', label: 'Resume' },
+  };
+  deps.overview.read.mockResolvedValueOnce({ projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [
+    { ...log, id: 'wl_0199wkscz2e008000000000001', state: 'active', lastActivityAt: '2026-12-07T11:00:00.000Z' },
+    { ...log, id: 'wl_0199wkscz2e008000000000002', state: 'active', lastActivityAt: '2026-12-05T11:00:00.000Z' },
+    { ...log, id: 'wl_0199wkscz2e008000000000003', state: 'ended', lastActivityAt: '2026-12-01T11:00:00.000Z' },
+  ] });
+  const result = await readOverview({ tenantCreationMode: 'closed', identity }, deps);
+  expect(result.ok && result.value.unroutedWorkLogs.map(({ state, displayState }) => [state, displayState])).toEqual([
+    ['active', 'active'], ['active', 'stalled'], ['ended', 'ended'],
+  ]);
 });

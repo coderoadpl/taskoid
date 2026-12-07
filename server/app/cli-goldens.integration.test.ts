@@ -264,6 +264,7 @@ const SCENARIO: Step[] = [
   { name: 'schema--unknown', home: 'anon', argv: ['--json', 'schema', 'task.fly'] },
   { name: 'schema--missing-name', home: 'anon', argv: ['--json', 'schema'] },
   { name: 'overview', home: 'owner', argv: ['--json', 'overview'] },
+  { name: 'agent-feed', home: 'owner', argv: ['--json', 'agent-feed', '--kind', 'worklog', '--unrouted'] },
   { name: 'portfolio', home: 'owner', argv: ['--json', 'portfolio', '--from', '2020-01-01', '--to', '2020-01-31', '--include-closed'] },
   { name: 'portfolio--validation', home: 'owner', argv: ['--json', 'portfolio', '--from', '2026-12-05', '--to', '2026-12-01'] },
   { name: 'project-delete', home: 'owner', argv: ['--json', 'project', 'delete', '{{ops}}'] },

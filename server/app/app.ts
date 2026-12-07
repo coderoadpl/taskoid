@@ -3,6 +3,7 @@ import { registerLabelRoutes } from './label-routes.js';
 import { registerEpicRoutes } from './epic-routes.js';
 import { registerPortfolioRoute } from './portfolio-route.js';
 import { registerOverviewRoute } from './overview-route.js';
+import { registerAgentFeedRoute } from './agent-feed-route.js';
 import { registerTaskRelationRoutes } from './task-relation-routes.js';
 import { registerProjectRoutes } from './project-routes.js';
 import { registerLiveRoutes } from './live-routes.js';
@@ -269,6 +270,7 @@ export const buildApp = (deps: AppDeps) => {
   registerEpicRoutes(app, deps);
   registerPortfolioRoute(app, deps);
   registerOverviewRoute(app, deps);
+  registerAgentFeedRoute(app, deps);
   registerTaskRelationRoutes(app, deps);
   registerCommentRoutes(app, deps);
   registerWorkLogRoutes(app, deps);
