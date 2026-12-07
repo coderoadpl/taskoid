@@ -1974,8 +1974,16 @@ const releaseStdio = () => {
   process.stdout.destroy();
 };
 
-const exitAfterOverflow = (): never => {
-  process.stderr.write('taskoid mcp: replies backed up behind a stdout nobody reads; shutting down\n');
+const writeStderr = (text: string, timeoutMs: number) => new Promise<void>((resolve) => {
+  const timer = setTimeout(resolve, timeoutMs);
+  process.stderr.write(text, () => {
+    clearTimeout(timer);
+    resolve();
+  });
+});
+
+const exitAfterOverflow = async (): Promise<never> => {
+  await writeStderr('taskoid mcp: replies backed up behind a stdout nobody reads; shutting down\n', 200);
   process.exit(EXIT_CODE_BY_ERROR_CODE.unavailable);
 };
 
@@ -2023,7 +2031,7 @@ program.command('mcp').description('Serve the Taskoid MCP tools over stdio (newl
       releaseStdio();
     },
   });
-  if (stdio.released) exitAfterOverflow();
+  if (stdio.released) await exitAfterOverflow();
 });
 
 const leafPaths = (command: Command): string[] =>

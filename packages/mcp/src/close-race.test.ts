@@ -36,4 +36,17 @@ describe('close race', () => {
     await expect(closing.race(Promise.reject(new Error('boom')))).rejects.toThrow('boom');
     expect(closing.listeners).toBe(0);
   });
+
+  const unprintable: unknown = { toString: () => { throw new Error('unprintable'); } };
+  const bare: unknown = Object.create(null);
+  it.each([
+    ['a value whose toString throws', unprintable],
+    ['a prototype-less object', bare],
+  ])('settles on a rejection with %s without stringifying it', async (_label, value) => {
+    const closing = createCloseRace();
+    const failure = await closing.race(Promise.reject(value)).then(() => null, (error: unknown) => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure instanceof Error ? failure.cause : null).toBe(value);
+    expect(closing.listeners).toBe(0);
+  });
 });

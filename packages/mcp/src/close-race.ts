@@ -23,7 +23,7 @@ export const createCloseRace = (): CloseRace => {
       closeListeners.delete(onClose);
       if (settled) return;
       settled = true;
-      reject(error instanceof Error ? error : new Error(String(error)));
+      reject(error instanceof Error ? error : new Error('Rejected with a non-Error value', { cause: error }));
     });
     if (closed) onClose();
     else closeListeners.add(onClose);

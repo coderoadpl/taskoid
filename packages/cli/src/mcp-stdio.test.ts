@@ -6,12 +6,14 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { PassThrough } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { currentMeSchema } from '@taskoid/contract';
 import { encodePublicId } from '@taskoid/domain';
+import { runStdio, type McpServer } from '@taskoid/mcp';
 
 import { migrateTodoistJson } from './todoist-json-migration.js';
 
@@ -70,6 +72,22 @@ const startMcp = (cwd: string, home: string, port: number) => {
   return { child, exited, exchange };
 };
 
+const OVERFLOW_NOTICE = 'taskoid mcp: replies backed up behind a stdout nobody reads; shutting down';
+
+const floodUntilExit = async (child: ReturnType<typeof spawnMcp>) => {
+  const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+  let stderr = '';
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', (chunk: string) => { stderr += chunk; });
+  const stderrEnded = new Promise<void>((resolve) => child.stderr.on('end', () => resolve()));
+  child.stdin.on('error', () => undefined);
+  child.stdin.write('{\n'.repeat(65_000));
+  expect(child.stdout.readableFlowing).toBeNull();
+  const outcome = await Promise.race([exited.then((code) => ({ code })), new Promise((resolve) => setTimeout(() => resolve('hung'), 10_000))]);
+  await stderrEnded;
+  return { outcome, stderr };
+};
+
 const uuidFor = (n: number) => `018f1234-5678-7000-8000-${String(n).padStart(12, '0')}`;
 const publicId = (prefix: string, n: number) => z.string().parse(encodePublicId(prefix, uuidFor(n)));
 const PROJECT = publicId('prj', 30);
@@ -109,14 +127,54 @@ describe('taskoid mcp over stdio', () => {
 
   it('exits on its own when replies back up behind a stdout the client never reads', async () => {
     const child = spawnMcp(rootDir, tempHome(), 1);
-    const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
-    child.stdin.on('error', () => undefined);
-    child.stdin.write('{\n'.repeat(65_000));
-    expect(child.stdout.readableFlowing).toBeNull();
-    const outcome = await Promise.race([exited.then((code) => ({ code })), new Promise((resolve) => setTimeout(() => resolve('hung'), 10_000))]);
+    const { outcome, stderr } = await floodUntilExit(child);
     expect(outcome).toEqual({ code: 8 });
+    expect(stderr).toContain(OVERFLOW_NOTICE);
     expect(child.stdin.writableEnded).toBe(false);
   }, 30_000);
+
+  it('exits 8 promptly on an overflow while a get_context call waits on an API that never answers', async () => {
+    let reached: () => void = () => undefined;
+    const requested = new Promise<void>((resolve) => { reached = resolve; });
+    const api = createServer(() => reached());
+    const port = await listen(api);
+    cleanups.push(() => close(api));
+    const child = spawnMcp(rootDir, tempHome(), port);
+    const getContext = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_context', arguments: { include: [] } } };
+    child.stdin.write(`${JSON.stringify(getContext)}\n`);
+    await requested;
+    const started = Date.now();
+    const { outcome, stderr } = await floodUntilExit(child);
+    expect(outcome).toEqual({ code: 8 });
+    expect(stderr).toContain(OVERFLOW_NOTICE);
+    expect(Date.now() - started).toBeLessThan(10_000);
+  }, 30_000);
+
+  it('releases a real stream parked on the next chunk when the outbound bound overflows', async () => {
+    const input = new PassThrough();
+    let signal: AbortSignal | undefined;
+    const noisy: McpServer = {
+      handle: async (message, options) => {
+        const id = z.object({ id: z.number() }).parse(message).id;
+        signal = options?.signal;
+        const aborted = new Promise<void>((resolve) => options?.signal?.addEventListener('abort', () => resolve(), { once: true }));
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        const note = { jsonrpc: '2.0' as const, method: 'notifications/message', params: { data: 'x'.repeat(200) } };
+        void options?.notify?.(note);
+        void options?.notify?.(note);
+        await aborted;
+        return { jsonrpc: '2.0', id, result: {} };
+      },
+    };
+    input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' })}\n`);
+    const outcome = await Promise.race([
+      runStdio(noisy, { input, write: () => new Promise<void>(() => undefined), close: () => { input.destroy(); } }, { maxOutboundBytes: 300 }).then(() => 'finished'),
+      new Promise((resolve) => setTimeout(() => resolve('hung'), 1000)),
+    ]);
+    expect(outcome).toBe('finished');
+    expect(input.destroyed).toBe(true);
+    expect(signal?.reason).toBe('closed');
+  });
 
   it.each(['app', 'app '])('routes get_context by the .taskoid.json that migrate todoist-json wrote into %j', async (name) => {
     const api = createServer((request, response) => {

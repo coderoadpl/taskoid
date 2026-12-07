@@ -6,7 +6,7 @@ import type { McpServer } from './server.js';
 export interface StdioTransport {
   input: AsyncIterable<string | Uint8Array>;
   write: (line: string) => void | Promise<void>;
-  close?: () => void;
+  close?: () => void | Promise<void>;
 }
 
 export interface StdioLimits {
@@ -15,9 +15,10 @@ export interface StdioLimits {
   requestTimeoutMs?: number;
   maxQueued?: number;
   maxOutboundBytes?: number;
+  closeTimeoutMs?: number;
 }
 
-const DEFAULT_LIMITS = { maxLineLength: 1_048_576, maxConcurrency: 16, requestTimeoutMs: 120_000, maxQueued: 64, maxOutboundBytes: 4_194_304 } as const;
+const DEFAULT_LIMITS = { maxLineLength: 1_048_576, maxConcurrency: 16, requestTimeoutMs: 120_000, maxQueued: 64, maxOutboundBytes: 4_194_304, closeTimeoutMs: 1_000 } as const;
 
 const cancelledParamsSchema = z.object({ requestId: z.union([z.string(), z.int()]), reason: z.string().optional() });
 
@@ -46,6 +47,23 @@ const abortedBy = (signal: AbortSignal) => new Promise<'aborted'>((resolve) => {
   signal.addEventListener('abort', () => resolve('aborted'), { once: true });
 });
 
+const quietly = (action: () => unknown) => {
+  try {
+    void Promise.resolve(action()).catch(() => undefined);
+  } catch {
+    return;
+  }
+};
+
+const settledWithin = async (work: Promise<unknown>, ms: number) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([work, new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
 const cancelledRequest = (message: unknown): JsonRpcId | undefined => {
   const classified = classifyMessage(message);
   if (classified.kind !== 'notification' || classified.notification.method !== 'notifications/cancelled') return undefined;
@@ -64,7 +82,7 @@ const joined = (pieces: readonly Uint8Array[], size: number): Uint8Array => {
 };
 
 export const runStdio = async (server: McpServer, transport: StdioTransport, limits: StdioLimits = {}): Promise<void> => {
-  const { maxLineLength, maxConcurrency, requestTimeoutMs, maxQueued, maxOutboundBytes } = { ...DEFAULT_LIMITS, ...limits };
+  const { maxLineLength, maxConcurrency, requestTimeoutMs, maxQueued, maxOutboundBytes, closeTimeoutMs } = { ...DEFAULT_LIMITS, ...limits };
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const pending = new Set<Promise<void>>();
@@ -93,12 +111,8 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
       for (const controller of controllers) controller.abort('closed' satisfies AbortReason);
     }
     closing.close();
-    void iterator.return?.().catch(() => undefined);
-    try {
-      transport.close?.();
-    } catch {
-      return;
-    }
+    quietly(() => iterator.return?.());
+    quietly(() => transport.close?.());
   };
 
   const drain = async () => {
@@ -107,7 +121,7 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
       const next = outbound.shift();
       if (next === undefined) break;
       activeSendSettle = next.settle;
-      await Promise.resolve().then(() => transport.write(next.line)).catch(() => undefined);
+      await Promise.resolve().then(() => (closed ? undefined : transport.write(next.line))).catch(() => undefined);
       activeSendSettle = undefined;
       outboundBytes -= next.bytes;
       next.settle();
@@ -273,5 +287,5 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
   while (!closed && (pending.size > 0 || draining || outbound.length > 0)) {
     await closing.race(Promise.all([...pending, drainPromise]));
   }
-  while (pending.size > 0) await Promise.all(pending);
+  if (pending.size > 0) await settledWithin(Promise.all(pending), closeTimeoutMs);
 };

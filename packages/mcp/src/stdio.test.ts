@@ -1,5 +1,3 @@
-import { PassThrough } from 'node:stream';
-
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { ok } from '@taskoid/domain';
@@ -349,29 +347,79 @@ describe('stdio transport', () => {
     ]);
     expect(outcome).toBe('finished');
     expect(signal?.reason).toBe('closed');
-    expect(out).toHaveLength(1);
+    expect(out).toEqual([]);
   });
 
-  it('releases a real stream parked on the next chunk when the outbound bound overflows', async () => {
-    const input = new PassThrough();
-    const out: string[] = [];
+  it('returns within closeTimeoutMs after an overflow while a handler ignores its signal and never settles', async () => {
     let signal: AbortSignal | undefined;
-    input.write(lines(ping(1)).join(''));
+    const stuck: McpServer = {
+      handle: (_message, options) => {
+        signal = options?.signal;
+        const note = { jsonrpc: '2.0' as const, method: 'notifications/message', params: { data: 'x'.repeat(200) } };
+        void options?.notify?.(note);
+        void options?.notify?.(note);
+        return new Promise(() => undefined);
+      },
+    };
+    async function* parked() {
+      yield lines(ping(1)).join('');
+      await new Promise<void>(() => undefined);
+    }
+    const started = Date.now();
     const outcome = await Promise.race([
-      runStdio(noisyServer((received) => { signal = received; }), {
+      runStdio(stuck, { input: parked(), write: () => new Promise<void>(() => undefined) }, { maxOutboundBytes: 300, closeTimeoutMs: 50 }).then(() => 'finished'),
+      new Promise((resolve) => setTimeout(() => resolve('hung'), 1000)),
+    ]);
+    expect(outcome).toBe('finished');
+    expect(signal?.reason).toBe('closed');
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it('still closes the transport when the input iterator throws on return, and swallows a rejected close', async () => {
+    let returns = 0;
+    let closes = 0;
+    const input: AsyncIterable<string> = {
+      [Symbol.asyncIterator]: () => {
+        let sent = false;
+        return {
+          next: async () => {
+            if (sent) return new Promise<IteratorResult<string>>(() => undefined);
+            sent = true;
+            return { done: false, value: lines(ping(1)).join('') };
+          },
+          return: () => {
+            returns += 1;
+            throw new Error('return failed');
+          },
+        };
+      },
+    };
+    const outcome = await Promise.race([
+      runStdio(noisyServer(), {
         input,
-        write: (line) => {
-          out.push(line);
-          return new Promise<void>(() => undefined);
+        write: () => new Promise<void>(() => undefined),
+        close: async () => {
+          closes += 1;
+          throw new Error('close failed');
         },
-        close: () => input.destroy(),
       }, { maxOutboundBytes: 300 }).then(() => 'finished'),
       new Promise((resolve) => setTimeout(() => resolve('hung'), 1000)),
     ]);
     expect(outcome).toBe('finished');
-    expect(input.destroyed).toBe(true);
-    expect(signal?.reason).toBe('closed');
-    expect(out).toHaveLength(1);
+    expect(returns).toBe(1);
+    expect(closes).toBe(1);
+  });
+
+  it('skips a write already queued when the same chunk overflows the outbound bound', async () => {
+    const sink = collector();
+    let closes = 0;
+    await runStdio(noisyServer(), {
+      input: paced(['{not json}\n{not json}\n'], async () => { await tick(); }),
+      write: sink.write,
+      close: () => { closes += 1; },
+    }, { maxOutboundBytes: 100 });
+    expect(closes).toBe(1);
+    expect(sink.out).toEqual([]);
   });
 
   it('wakes from a parked read on overflow after many chunks', async () => {
