@@ -21,6 +21,7 @@ export interface WorkLogSessionKey {
 export interface StoredWorkLog {
   log: WorkLog;
   sensitive: boolean;
+  readSensitive: boolean;
 }
 
 export type ProjectSensitivity = 'normal' | 'sensitive';

@@ -193,8 +193,9 @@ const historyLog = (n: number, p: number, minute: number): typeof workLogs.$infe
   id: hl(n), tenantId: history, projectId: hp(p), agentKind: 'codex', state: 'active', startedAt: createdAt, lastActivityAt: at(minute),
   host: 'mac', nativeSessionId: `history-${n}`,
 });
-const taint = async (n: number) => z.object({ rows: z.array(z.object({ sensitive_tainted: z.boolean() })) })
-  .parse(await pool.query('SELECT sensitive_tainted FROM work_logs WHERE id = $1', [hl(n)])).rows[0]?.sensitive_tainted;
+const taintOf = async (id: string) => z.object({ rows: z.array(z.object({ sensitive_tainted: z.boolean() })) })
+  .parse(await pool.query('SELECT sensitive_tainted FROM work_logs WHERE id = $1', [id])).rows[0]?.sensitive_tainted;
+const taint = (n: number) => taintOf(hl(n));
 const htsk = (n: number) => pid('tsk', ht(n));
 const hwl = (n: number) => pid('wl', hl(n));
 const hprj = (n: number) => pid('prj', hp(n));
@@ -413,4 +414,45 @@ it('latches the sensitive taint on links, moves and sensitivity changes and neve
   await pool.query("UPDATE projects SET sensitivity = 'normal' WHERE id = $1", [hp(3)]);
   await pool.query('UPDATE work_logs SET sensitive_tainted = false, project_id = $1 WHERE id = $2', [hp(0), hl(5)]);
   expect(await taint(5)).toBe(true);
+});
+
+const readAs = async <T>(authorization: string, path: string, schema: z.ZodType<T>, tenant = tenantId) => {
+  const response = await app.request(path, { headers: { ...headers, 'x-tenant': tenant, authorization } });
+  const raw: unknown = await response.json();
+  expect(response.status, JSON.stringify(raw)).toBe(200);
+  return z.object({ ok: z.literal(true), data: schema }).parse(raw).data;
+};
+const auditIds = async (authorization: string) =>
+  (await readAs(authorization, `${API_PATHS.audit}?limit=100`, API_ROUTES.audit.contract.output, history)).items.map(({ id }) => id);
+
+it('hides audit events of a normal-project WorkLog linked to a sensitive task, before and after the task is purged', async () => {
+  await db.insert(tasks).values(historyTask(9, 1, { rank: 'a9' }));
+  await db.insert(workLogs).values(historyLog(9, 0, 25));
+  await db.insert(workLogTasks).values({ tenantId: history, workLogId: hl(9), taskId: ht(9) });
+  await db.insert(auditEvents).values({
+    id: uuid(2540), tenantId: history, seq: 40n, at: at(25), actorUserId: owner.userId, actorId: historyCodex, source: 'hook', requestId: 'history-40',
+    entityType: 'work_log', entityId: hwl(9), action: 'work_log.update', changes: [{ field: 'title', before: 'Old', after: 'New' }],
+  });
+  expect(await auditIds('redacted-feed-reader')).not.toContain(he(40));
+  expect(await auditIds('fixture')).toContain(he(40));
+  await pool.query('DELETE FROM tasks WHERE id = $1', [ht(9)]);
+  expect(await auditIds('redacted-feed-reader')).not.toContain(he(40));
+  expect(await auditIds('fixture')).toContain(he(40));
+});
+
+it('redacts a tainted normal-project WorkLog without sensitive:read and keeps agent writes to it free of project conflicts', async () => {
+  expect(await taintOf(log(4))).toBe(true);
+  await write(API_PATHS.workLogEvent.replace(':id', wl(4)), 'POST', {
+    sourceEventId: 'tainted-1', eventName: 'activity', data: { note: 'secret' }, summary: 'Secret summary', artifacts: [{ kind: 'file', value: 'secret.ts' }],
+  });
+  await write(API_PATHS.workLogUpsert.replace(':agentKind', 'codex').replace(':id', 'session-4'), 'PUT', { host: 'mac', summary: 'Upserted secret' });
+  const detailPath = API_PATHS.workLogGet.replace(':id', wl(4));
+  const listed = async (authorization: string) =>
+    (await readAs(authorization, `${API_PATHS.workLogs}?limit=100`, API_ROUTES.workLogs.contract.output)).items.find(({ id }) => id === wl(4));
+  expect(await listed('redacted-feed-reader')).toMatchObject({ summary: '[sensitive]', artifacts: [] });
+  expect(await readAs('redacted-feed-reader', detailPath, API_ROUTES.workLogGet.contract.output)).toMatchObject({ summary: '[sensitive]', artifacts: [], events: [] });
+  expect(await listed('taskless-feed-reader')).toMatchObject({ summary: 'Upserted secret', artifacts: [{ kind: 'file', value: 'secret.ts' }] });
+  const full = await readAs('taskless-feed-reader', detailPath, API_ROUTES.workLogGet.contract.output);
+  expect(full).toMatchObject({ summary: 'Upserted secret', artifacts: [{ kind: 'file', value: 'secret.ts' }] });
+  expect(full.events).toEqual([expect.objectContaining({ data: { note: 'secret' } })]);
 });

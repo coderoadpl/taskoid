@@ -7,6 +7,7 @@ import { migrate as migrateNodePg } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { z } from 'zod';
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import { encodePublicId, type PublicIdPrefix } from '@taskoid/domain';
 
 const baseDatabaseUrl =
   process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
@@ -28,6 +29,7 @@ const databasePool = (prefix: string) => {
 };
 const migrated = databasePool('taskoid_0028');
 const populated = databasePool('taskoid_0028_data');
+const audited = databasePool('taskoid_0031_data');
 const pool = migrated.pool;
 
 const WORK_LOG_MIGRATIONS = ['0025_work_logs.sql', '0026_work_log_indexes.sql', '0027_tailscale_actor_attribution.sql', '0028_work_logs_api.sql', '0031_agent_feed_indexes.sql'];
@@ -51,7 +53,7 @@ const catalog = async () => {
 const journalSchema = z.object({ entries: z.array(z.object({ tag: z.string() })) });
 
 beforeAll(async () => {
-  for (const { name } of [migrated, populated]) {
+  for (const { name } of [migrated, populated, audited]) {
     await admin.query(`CREATE DATABASE ${name}`);
     createdDatabases.push(name);
   }
@@ -61,7 +63,7 @@ beforeAll(async () => {
 afterAll(async () => {
   try {
     closing = true;
-    await Promise.all([migrated.pool.end(), populated.pool.end()]);
+    await Promise.all([migrated.pool.end(), populated.pool.end(), audited.pool.end()]);
     for (const name of createdDatabases) await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
   } finally {
     await admin.end();
@@ -131,4 +133,50 @@ it('migrates duplicate legacy sessions without losing a row or a task link', asy
   await expect(data.query(`INSERT INTO work_logs (id, tenant_id, agent_kind, state, native_session_id, host, started_at, last_activity_at)
     VALUES ($1, 'legacy', 'codex', 'active', 'dup-session', 'host', now(), now())`, [randomUUID()]))
     .rejects.toMatchObject({ code: '23505', constraint: 'work_logs_session_identity_uidx' });
+});
+
+it('reconstructs the sensitive taint of pre-0031 work logs from the audit history of purged tasks', async () => {
+  const data = audited.pool;
+  const journal = journalSchema.parse(JSON.parse(await readFile(join(migrationsFolder, 'meta/_journal.json'), 'utf8')));
+  const tags = journal.entries.map((entry) => entry.tag);
+  const target = tags.indexOf('0031_agent_feed_indexes');
+  expect(target).toBeGreaterThan(0);
+  for (const tag of tags.slice(0, target)) {
+    for (const statement of await statementsOf(`${tag}.sql`)) await data.query(statement);
+  }
+
+  const [normalProject, sensitiveProject, sensitiveTask, normalTask, unknownTask] = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+  const [sensitiveLog, normalLog, unknownLog] = [randomUUID(), randomUUID(), randomUUID()];
+  const wire = (prefix: PublicIdPrefix, id: string) => z.string().parse(encodePublicId(prefix, id));
+  await data.query(`INSERT INTO tenants (id, slug, name, created_at) VALUES ('taint', 'taint', 'Taint', now()::text)`);
+  await data.query(`INSERT INTO projects (id, tenant_id, key, name, sensitivity) VALUES ($1, 'taint', 'NOR', 'Normal', 'normal'), ($2, 'taint', 'SEN', 'Sensitive', 'sensitive')`,
+    [normalProject, sensitiveProject]);
+  for (const [n, id] of [sensitiveLog, normalLog, unknownLog].entries()) {
+    await data.query(`INSERT INTO work_logs (id, tenant_id, project_id, agent_kind, state, native_session_id, host, started_at, last_activity_at)
+      VALUES ($1, 'taint', $2, 'codex', 'active', $3, 'host', now(), now())`, [id, normalProject, `taint-${n}`]);
+  }
+  const events: [string, string, unknown][] = [
+    ['task', wire('tsk', sensitiveTask), [{ field: 'projectId', before: null, after: wire('prj', sensitiveProject) }]],
+    ['task', wire('tsk', normalTask), [{ field: 'projectId', before: null, after: wire('prj', normalProject) }]],
+    ...[[sensitiveLog, sensitiveTask], [normalLog, normalTask], [unknownLog, unknownTask]].flatMap(([log = '', task = '']): [string, string, unknown][] => [
+      ['work_log', wire('wl', log), [{ field: 'projectId', before: null, after: wire('prj', normalProject) }]],
+      ['work_log', wire('wl', log), [{ field: 'tasks', before: null, after: { taskId: wire('tsk', task), relation: 'primary' } }]],
+    ]),
+  ];
+  for (const [n, [entityType, entityId, changes]] of events.entries()) {
+    await data.query(`INSERT INTO audit_events (id, tenant_id, seq, at, actor_user_id, source, request_id, entity_type, entity_id, action, changes)
+      VALUES ($1, 'taint', $2, now(), 'owner', 'hook', $3, $4, $5, $6, $7)`, [randomUUID(), n + 1, `taint-${n}`, entityType, entityId, `${entityType}.update`, JSON.stringify(changes)]);
+  }
+
+  const taint = async () => (await data.query<{ id: string; sensitive_tainted: boolean }>(
+    `SELECT id, sensitive_tainted FROM work_logs WHERE tenant_id = 'taint'`)).rows.map(({ id, sensitive_tainted }) => [id, sensitive_tainted]);
+  const expected = expect.arrayContaining([[sensitiveLog, true], [normalLog, false], [unknownLog, true]]);
+  for (let round = 0; round < 2; round += 1) {
+    for (const statement of await statementsOf('0031_agent_feed_indexes.sql')) await data.query(statement);
+    expect(await taint()).toEqual(expected);
+  }
+  const decoded = await data.query<{ id: string | null; canonical: string | null; foreign: string | null }>(
+    `SELECT taskoid_public_id_uuid($1, 'tsk') AS id, taskoid_public_id_uuid($2, 'tsk') AS canonical, taskoid_public_id_uuid($1, 'prj') AS foreign`,
+    [wire('tsk', normalTask), normalTask]);
+  expect(decoded.rows).toEqual([{ id: normalTask, canonical: normalTask, foreign: null }]);
 });

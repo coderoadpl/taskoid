@@ -132,14 +132,14 @@ describe('work log history across moves', () => {
     expect(await replay(owner)).toMatchObject({ ok: true, value: { replayed: true } });
 
     expect(await auditFor(owner, id)).toEqual(['work_log.create', 'work_log.route', 'work_log.update']);
-    expect(await auditFor(listedA, id)).toEqual(['work_log.update']);
-    expect(await auditFor(unlistedNormal, id)).toEqual(['work_log.update']);
+    expect(await auditFor(listedA, id)).toEqual([]);
+    expect(await auditFor(unlistedNormal, id)).toEqual([]);
 
     await route(id, projectB);
     await route(id, null);
     expect(await auditFor(listedA, id)).toEqual([]);
     expect(await auditFor(token([projectA, projectB], true), id)).toEqual([]);
-    expect(await auditFor(unlistedNormal, id)).toEqual(['work_log.update', 'work_log.route', 'work_log.route']);
+    expect(await auditFor(unlistedNormal, id)).toEqual([]);
     expect(await auditFor(token(null, true), id)).toEqual(['work_log.create', 'work_log.route', 'work_log.update', 'work_log.route', 'work_log.route']);
   });
 
@@ -171,7 +171,7 @@ describe('work log history across moves', () => {
     await route(id, projectA);
     expect(await updateWorkLog(owner, wl(id), { title: 'Safe in alpha' }, deps, request(), serializeTestWrite)).toMatchObject({ ok: true });
     await db.delete(projects).where(and(eq(projects.tenantId, tenantId), eq(projects.id, purgedSensitive)));
-    expect(await auditFor(unlistedNormal, id)).toEqual(['work_log.update']);
+    expect(await auditFor(unlistedNormal, id)).toEqual([]);
     expect(await auditFor(token(null, true), id)).toEqual(['work_log.create', 'work_log.route', 'work_log.update']);
   });
 

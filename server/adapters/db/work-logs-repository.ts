@@ -3,6 +3,8 @@ import {
   appError, encodePublicId, err, t3HostMappingSchema, WORK_LOG_LIVE_STATES, workLogEventSchema, workLogSchema, workLogTaskLinkSchema, type T3HostMapping, type WorkLog, type WorkLogDisplayState,
 } from '@taskoid/domain';
 import type { StoredT3HostMapping, StoredWorkLog, T3HostMappingWrite, WorkLogRepository, WorkLogWrite } from '#core/index.js';
+import { z } from 'zod';
+import { workLogTainted } from './work-log-visibility.js';
 import { applyWrite } from './write-pipeline.js';
 import { findWriteReceipt } from './write-receipt.js';
 import type { Db } from './client.js';
@@ -31,10 +33,15 @@ const iso = (value: Date | null) => value?.toISOString() ?? null;
 const readLog = (row: typeof workLogs.$inferSelect): WorkLog => workLogSchema.parse({
   ...row, startedAt: row.startedAt.toISOString(), lastActivityAt: row.lastActivityAt.toISOString(), endedAt: iso(row.endedAt),
 });
-const withProject = { row: workLogs, sensitivity: projects.sensitivity };
+const withProject = {
+  row: workLogs, sensitivity: projects.sensitivity,
+  tainted: workLogTainted({ tenantId: sql`${workLogs.tenantId}`, id: sql`${workLogs.id}`, sensitiveTainted: sql`${workLogs.sensitiveTainted}` }),
+};
 const projectJoin = and(eq(projects.tenantId, workLogs.tenantId), eq(projects.id, workLogs.projectId));
-const readStored = ({ row, sensitivity }: { row: typeof workLogs.$inferSelect; sensitivity: string | null }): StoredWorkLog =>
-  ({ log: readLog(row), sensitive: sensitivity === 'sensitive' });
+const readStored = ({ row, sensitivity, tainted }: { row: typeof workLogs.$inferSelect; sensitivity: string | null; tainted: unknown }): StoredWorkLog => {
+  const sensitive = sensitivity === 'sensitive';
+  return { log: readLog(row), sensitive, readSensitive: sensitive || z.boolean().parse(tainted) };
+};
 const isLive = (state: WorkLogDisplayState) => WORK_LOG_LIVE_STATES.some((live) => live === state);
 const stateFilter = (state: WorkLogDisplayState | undefined, stalledBefore: Date) => {
   if (state === undefined) return undefined;

@@ -3,6 +3,7 @@ import { auditEventSchema } from '@taskoid/domain';
 import type { AuditRepository, WorkLogAuditAccess } from '#core/index.js';
 import type { Db } from './client.js';
 import { auditEvents, comments, projects, tasks, workLogs } from './schema.js';
+import { workLogTainted } from './work-log-visibility.js';
 
 const readEvent = (row: typeof auditEvents.$inferSelect) => auditEventSchema.parse({ ...row, seq: row.seq.toString(), at: row.at.toISOString() });
 
@@ -59,7 +60,8 @@ export const createAuditRepository = (db: Db): AuditRepository => ({
         .leftJoin(projects, and(eq(projects.tenantId, workLogs.tenantId), eq(projects.id, workLogs.projectId)))
         .where(and(eq(workLogs.tenantId, tenantId), eq(workLogs.id, workLogEntityUuid),
           workLogAccess.projectIds === null ? undefined : and(isNotNull(workLogs.projectId), inArray(workLogs.projectId, [...workLogAccess.projectIds])),
-          workLogAccess.includeSensitive ? undefined : or(isNull(workLogs.projectId), eq(projects.sensitivity, 'normal')))))));
+          workLogAccess.includeSensitive ? undefined : and(or(isNull(workLogs.projectId), eq(projects.sensitivity, 'normal')),
+            sql`NOT ${workLogTainted({ tenantId: sql`${workLogs.tenantId}`, id: sql`${workLogs.id}`, sensitiveTainted: sql`${workLogs.sensitiveTainted}` })}`))))));
     const mappingVisible = workLogAccess === null ? ne(auditEvents.entityType, 't3_host_mapping') : undefined;
     const rows = await db.select().from(auditEvents)
       .where(and(eq(auditEvents.tenantId, tenantId), gt(auditEvents.seq, BigInt(after)), commentVisible, workLogVisible, mappingVisible))
