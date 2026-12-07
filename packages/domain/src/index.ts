@@ -29,3 +29,4 @@ export * from './calendar.js';
 export * from './quick-add.js';
 export * from './quick-add-resolve.js';
 export * from './shortcuts.js';
+export * from './work-log.js';
