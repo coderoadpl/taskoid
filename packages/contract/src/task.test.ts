@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { decodePublicId, type Task } from '@taskoid/domain';
 
-import { taskCreateInputSchema, taskListItem, taskListItemSchema, taskIdInputSchema, taskToWire, taskWireSchema } from './task.js';
+import { taskCreateInputSchema, taskListItem, taskListItemSchema, taskIdInputSchema, taskToWire, taskUpdateInputSchema, taskWireSchema } from './task.js';
 
 const task: Task = taskFixture({
   id: '018f1234-5678-7000-8000-000000000001', tenantId: 't1', title: 'Task',
@@ -31,6 +31,25 @@ describe('task public wire identifiers', () => {
   ])('rejects non-public task id %s at both wire boundaries', (id) => {
     expect(taskWireSchema.safeParse({ ...task, id }).success).toBe(false);
     expect(taskIdInputSchema.safeParse(id).success).toBe(false);
+  });
+});
+
+describe('task estimate bounds on the wire', () => {
+  it.each([-1, 1_000_001, NaN, Infinity, -Infinity])('rejects %s on create, update and response', (estimate) => {
+    expect(taskCreateInputSchema.safeParse({ title: 'Task', estimate }).success).toBe(false);
+    expect(taskUpdateInputSchema.safeParse({ estimate }).success).toBe(false);
+    expect(taskWireSchema.safeParse({ ...taskToWire(task), estimate }).success).toBe(false);
+  });
+
+  it.each([0, 1_000_000, null])('preserves %s on create, update and response', (estimate) => {
+    expect(taskCreateInputSchema.parse({ title: 'Task', estimate }).estimate).toBe(estimate);
+    expect(taskUpdateInputSchema.parse({ estimate }).estimate).toBe(estimate);
+    expect(taskWireSchema.parse({ ...taskToWire(task), estimate }).estimate).toBe(estimate);
+  });
+
+  it('distinguishes an omitted estimate on update from a request to clear it', () => {
+    expect(taskCreateInputSchema.parse({ title: 'Task' }).estimate).toBeNull();
+    expect(taskUpdateInputSchema.parse({ title: 'Task' })).not.toHaveProperty('estimate');
   });
 });
 
