@@ -60,7 +60,7 @@ import {
   type CliProfile,
 } from './config.js';
 import { hostHeaders } from './host-label.js';
-import { collectStatus, doctorLines, doctorResult, runDoctor, statusLines } from './diagnostics.js';
+import { collectStatus, doctorLines, doctorResult, runDoctor, statusLines, type AuthMode, type TokenExpiry } from './diagnostics.js';
 import { describeOpen, localTrustedRoots, realDirectory, runOpen, type OpenExecutor } from './open-action.js';
 import { emit, type OutputMode } from './output.js';
 import { isDirectory, resolveRepoConfig, TASKOID_JSON, type RepoResolution } from './repo-config.js';
@@ -766,7 +766,19 @@ project.command('restore <id>').description('Restore a deleted project from the 
   emit(await ctx.api.projectRestore(id, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `restored: ${projectLine(data)}`);
 });
 
-const statusSet = program.command('status-set').description("A project's workflow statuses");
+const statusSet = program.command('status-set').alias('status')
+  .description("A project's workflow statuses; bare `taskoid status` reports the current WorkLog, server reachability and last sync and never fails offline")
+  .action(async (_options: unknown, command: Command) => {
+    if (command.parent?.args[0] !== 'status') {
+      command.help({ error: true });
+      return;
+    }
+    const ctx = cliCtx();
+    emit(ok(await collectStatus({
+      api: ctx.api, origin: ctx.origin, workspace: ctx.tenant, resolution: resolveRepoConfig(process.cwd()), authMode: cliAuthMode(ctx.profile),
+      env: process.env, host: hostHeaders(hostname())['Taskoid-Host'],
+    })), ctx.output, statusLines);
+  });
 withProjectScope(withPaging(statusSet.command('list').description('List the statuses of a project')))
   .action(async (options: unknown) => {
     const ctx = cliCtx();
@@ -1825,14 +1837,13 @@ repo.command('resolve').description('Resolve the .taskoid.json mapping for a dir
     emit(ok(resolution), output, resolutionLine);
   });
 
-program.command('status').description('Current WorkLog, server reachability and last sync for this directory; never fails offline')
-  .action(async () => {
-    const ctx = cliCtx();
-    emit(ok(await collectStatus({
-      api: ctx.api, origin: ctx.origin, workspace: ctx.tenant, resolution: resolveRepoConfig(process.cwd()),
-      env: process.env, host: hostHeaders(hostname())['Taskoid-Host'],
-    })), ctx.output, statusLines);
-  });
+const cliAuthMode = (profile: CliProfile): AuthMode => profile.authMode ?? 'better-auth';
+
+const tokenExpiry = (profile: CliProfile): TokenExpiry => {
+  if (profile.authMode === 'tailscale-single-owner') return { kind: 'not_applicable', reason: 'Tailscale single-owner profiles carry no token' };
+  if (profile.token === null) return { kind: 'not_applicable', reason: 'no stored token: run `taskoid login`' };
+  return { kind: 'not_applicable', reason: 'the server exposes no expiry for this session token' };
+};
 
 program.command('doctor').description('Check the origin, workspace, server, sign-in, token expiry and .taskoid.json; every failure names its fix')
   .option('--server', 'also assert full server readiness: database and migrations', false)
@@ -1842,7 +1853,7 @@ program.command('doctor').description('Check the origin, workspace, server, sign
     if (input === undefined) return;
     const report = await runDoctor({
       api: ctx.api, origin: ctx.origin, originSource: ctx.originSource, workspace: ctx.tenant, resolution: resolveRepoConfig(process.cwd()),
-      server: input.server, tokenExpiresAt: null, now: new Date(),
+      authMode: cliAuthMode(ctx.profile), server: input.server, tokenExpiry: tokenExpiry(ctx.profile), now: new Date(),
     });
     const result = doctorResult(report);
     if (!result.ok && !ctx.output.json) console.log(doctorLines(report));
@@ -1851,16 +1862,17 @@ program.command('doctor').description('Check the origin, workspace, server, sign
 
 program.command('schema [command...]').description('JSON Schema of a command\'s request, query and response from the OpenAPI contract (task.add or "task add")')
   .option('--list', 'list every command that has a schema', false)
+  .option('--quick', 'with `task add`: the schema of `task add --quick` (task.add.quick)', false)
   .action((words: string[], options: unknown) => {
     const output = localOutput();
-    const input = parseArgs(z.object({ list: z.boolean() }), optionsRecord(options), output);
+    const input = parseArgs(z.object({ list: z.boolean(), quick: z.boolean() }), optionsRecord(options), output);
     if (input === undefined) return;
     if (input.list) {
       emit(ok({ commands: listCommandSchemas(CLI_VERSION) }), output,
         (data) => data.commands.map((entry) => `${entry.command}\t${entry.method} ${entry.path}`).join('\n'));
       return;
     }
-    emit(commandSchema(CLI_VERSION, words), output, (schema) => JSON.stringify(schema, null, 2));
+    emit(commandSchema(CLI_VERSION, input.quick ? [...words, 'quick'] : words), output, (schema) => JSON.stringify(schema, null, 2));
   });
 
 const migrationLines = (report: MigrationReport): string => [

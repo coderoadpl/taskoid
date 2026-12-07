@@ -266,7 +266,7 @@ describe('createApiClient', () => {
 
     await expect(client.health()).resolves.toMatchObject({
       ok: false,
-      error: { code: 'internal', message: expect.stringContaining('/api/health') },
+      error: { code: 'internal', message: expect.stringContaining('/api/health'), details: { transport: 'network' } },
     });
   });
 
@@ -280,7 +280,17 @@ describe('createApiClient', () => {
 
     await expect(client.me()).resolves.toMatchObject({
       ok: false,
-      error: { code: 'internal', message: expect.stringContaining('502') },
+      error: { code: 'internal', message: expect.stringContaining('502'), details: { httpStatus: 502 } },
+    });
+  });
+
+  it.each([[401, 'unauthorized'], [403, 'forbidden']] as const)('keeps a non-JSON HTTP %i from a proxy as %s', async (status, code) => {
+    const fetchImpl: typeof fetch = async () => new Response('denied by proxy', { status, headers: { 'content-type': 'text/plain' } });
+    const client = createApiClient({ baseUrl: '', fetchImpl });
+
+    await expect(client.currentMe()).resolves.toMatchObject({
+      ok: false,
+      error: { code, status, details: { httpStatus: status }, message: `Non-JSON response from /api/v1/me (HTTP ${String(status)})` },
     });
   });
 

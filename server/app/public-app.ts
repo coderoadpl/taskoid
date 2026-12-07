@@ -13,20 +13,15 @@ import { canonicalSlugSchema, err, ok, validation } from '@taskoid/domain';
 import { getPublicTenantProfile } from '#core/index.js';
 
 import type { AppDeps } from './composition.js';
-import { LLMS_TXT } from './llms-txt.js';
+import { LLMS_TXT, LLMS_TXT_PATH, ROOT_OPENAPI_PATH } from './llms-txt.js';
 import { respond } from './respond.js';
 import { APP_VERSION } from './version.js';
 
 const openApiDocument = buildOpenApiDocument(APP_VERSION);
-const ROOT_OPENAPI_PATH = '/openapi.json';
-const LLMS_TXT_PATH = '/llms.txt';
 
-// Public profiles and OpenAPI discovery must precede identity resolution so
-// anonymous consumers can discover the contract without a session.
-export const registerPublicRoutes = <E extends Env>(
-  app: Hono<E>,
-  deps: Pick<AppDeps, 'tenants'>,
-): void => {
+// Discovery and public profiles must precede identity resolution so anonymous
+// consumers can discover the contract without a session.
+export const registerDiscoveryRoutes = <E extends Env>(app: Hono<E>): void => {
   app.on(['GET', 'OPTIONS'], API_ROUTES.openapi.path, cors({ origin: '*', allowMethods: ['GET'] }));
   app.get(API_ROUTES.openapi.path, (c) => c.json(openApiDocument, 200, {
     'Cache-Control': publicCacheControl('discovery'),
@@ -40,7 +35,12 @@ export const registerPublicRoutes = <E extends Env>(
     'Content-Type': 'text/markdown; charset=utf-8',
     'Cache-Control': publicCacheControl('discovery'),
   }));
+};
 
+export const registerPublicRoutes = <E extends Env>(
+  app: Hono<E>,
+  deps: Pick<AppDeps, 'tenants'>,
+): void => {
   app.use(`${PUBLIC_API_PREFIX}/*`, cors({ origin: '*', allowMethods: ['GET'] }));
 
   app.get(PUBLIC_API_ROUTES.tenantDiscovery.path, async (c: Context) => {

@@ -13,7 +13,7 @@ const COMMAND_OPERATIONS = {
   'status-set.list': 'statuses', 'status-set.get': 'statusGet', 'status-set.create': 'statusCreate', 'status-set.update': 'statusUpdate', 'status-set.delete': 'statusDelete',
   'section.list': 'sections', 'section.get': 'sectionGet', 'section.create': 'sectionCreate', 'section.update': 'sectionUpdate',
   'section.archive': 'sectionArchive', 'section.delete': 'sectionDelete',
-  'task.list': 'tasks', 'task.get': 'taskGet', 'task.add': 'tasksCreate', 'task.update': 'taskUpdate', 'task.move': 'taskUpdate',
+  'task.list': 'tasks', 'task.get': 'taskGet', 'task.add': 'tasksCreate', 'task.add.quick': 'tasksQuick', 'task.update': 'taskUpdate', 'task.move': 'taskUpdate',
   'task.complete': 'taskComplete', 'task.cancel': 'taskCancel', 'task.reopen': 'taskReopen', 'task.delete': 'taskDelete', 'task.restore': 'taskRestore',
   'task.bulk': 'tasksBulk', 'task.link': 'taskRelationCreate', 'task.unlink': 'taskRelationDelete',
   'task.comment.add': 'commentCreate', 'task.comment.list': 'taskComments',
@@ -26,7 +26,11 @@ const COMMAND_OPERATIONS = {
   't3.map-host': 't3HostMappingPut', 't3.host-mappings': 't3HostMappings', 't3.unmap-host': 't3HostMappingDelete',
 } as const satisfies Record<string, string>;
 
-const COMMAND_ALIASES: Readonly<Record<string, string>> = { show: 'get', add: 'create', edit: 'update', close: 'complete' };
+const VERB_ALIASES: Readonly<Record<string, string>> = { show: 'get', add: 'create' };
+const COMMAND_ALIASES: Readonly<Record<string, string>> = {
+  'task.edit': 'task.update', 'epic.edit': 'epic.update', 'worklog.edit': 'worklog.update', 'epic.close': 'epic.complete',
+};
+const GROUP_ALIASES: Readonly<Record<string, string>> = { status: 'status-set' };
 
 const jsonSchema = z.record(z.string(), z.unknown());
 type JsonSchema = z.infer<typeof jsonSchema>;
@@ -80,23 +84,32 @@ const operations = (version: string) => {
   return cached;
 };
 
-const normalizeCommand = (words: readonly string[]): string => words.join('.').split(/[.\s]+/u).filter((word) => word !== '').join('.');
+const normalizeCommand = (words: readonly string[]): string =>
+  words.join('.').split(/[.\s]+/u).map((word) => word.replace(/^-+/u, '')).filter((word) => word !== '').join('.');
+
+const canonicalCommand = (command: string): string => {
+  const [group = '', ...rest] = command.split('.');
+  const grouped = [GROUP_ALIASES[group] ?? group, ...rest].join('.');
+  const aliased = COMMAND_ALIASES[grouped];
+  if (aliased !== undefined) return aliased;
+  const segments = grouped.split('.');
+  const verb = segments.length > 1 ? segments.pop() : undefined;
+  const canonicalVerb = verb === undefined ? undefined : VERB_ALIASES[verb];
+  const candidate = canonicalVerb === undefined ? undefined : [...segments, canonicalVerb].join('.');
+  return candidate !== undefined && candidate in COMMAND_OPERATIONS ? candidate : grouped;
+};
 
 const commandOperation = (command: string): string | undefined => {
   const commands: Readonly<Record<string, string>> = COMMAND_OPERATIONS;
-  const direct = commands[command];
-  if (direct !== undefined) return direct;
-  const segments = command.split('.');
-  const last = segments.pop();
-  const alias = last === undefined ? undefined : COMMAND_ALIASES[last];
-  return alias === undefined ? undefined : commands[[...segments, alias].join('.')];
+  return commands[canonicalCommand(command)];
 };
 
 export const listCommandSchemas = (version: string): CommandSchemaEntry[] => {
   const { byId } = operations(version);
-  return Object.entries(COMMAND_OPERATIONS).flatMap(([command, operationId]) => {
+  return Object.entries(COMMAND_OPERATIONS).map(([command, operationId]) => {
     const entry = byId.get(operationId);
-    return entry === undefined ? [] : [{ command, operationId, method: entry.method, path: entry.path }];
+    if (entry === undefined) throw new Error(`Command ${command} maps to ${operationId}, which the OpenAPI document does not define`);
+    return { command, operationId, method: entry.method, path: entry.path };
   }).sort((a, b) => a.command.localeCompare(b.command, 'en'));
 };
 

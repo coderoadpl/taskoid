@@ -101,7 +101,7 @@ const depsWith = (findBySlug: AppDeps['tenants']['findBySlug']): AppDeps => ({
     findStaffGrant: async () => null,
     findMember: async () => null,
   },
-  health: { pingDatabase: async () => true },
+  health: { pingDatabase: async () => true, migrationStatus: async () => ({ state: 'current', applied: 1, expected: 1 }) },
   backfills: {
     loadCheckpoint: async () => null,
     saveCheckpoint: async () => {},

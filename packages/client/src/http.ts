@@ -64,6 +64,7 @@ import {
   type WriteMethod,
 } from '@taskoid/contract';
 import {
+  appError,
   err,
   internal,
   validation,
@@ -71,6 +72,7 @@ import {
   type WorkspaceUpdate,
   type AppError,
   type BoardId,
+  type ErrorCode,
   type CardMove,
   type NewCard,
   type NewTodo,
@@ -115,6 +117,8 @@ const withAttribution = (headers: Record<string, string>, attribution?: z.output
   return result;
 };
 
+const NON_JSON_STATUS_CODES: Partial<Record<number, ErrorCode>> = { 401: 'unauthorized', 403: 'forbidden' };
+
 const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
   options: ApiClientOptions,
   method: M,
@@ -152,14 +156,15 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
       signal: signal ?? null,
     });
   } catch (cause) {
-    return err(localError(`Network error calling ${path}: ${String(cause)}`));
+    return err(localProblem(appError('internal', `Network error calling ${path}: ${String(cause)}`, { transport: 'network' })));
   }
 
   let payload: unknown;
   try {
     payload = await response.json();
   } catch {
-    return err(localError(`Non-JSON response from ${path} (HTTP ${response.status})`));
+    const message = `Non-JSON response from ${path} (HTTP ${String(response.status)})`;
+    return err(localProblem(appError(NON_JSON_STATUS_CODES[response.status] ?? 'internal', message, { httpStatus: response.status })));
   }
 
   if (response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'application/problem+json') {

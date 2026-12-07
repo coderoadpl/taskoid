@@ -127,6 +127,7 @@ const SCENARIO: Step[] = [
   { name: 'project-archive', home: 'owner', argv: ['--json', 'project', 'archive', '{{ops}}'] },
   { name: 'project-unarchive', home: 'owner', argv: ['--json', 'project', 'unarchive', '{{ops}}'] },
   { name: 'status-set-list', home: 'owner', argv: ['--json', 'status-set', 'list', '--project', 'WEB'] },
+  { name: 'status-set-list--alias-status', home: 'owner', argv: ['--json', 'status', 'list', '--project-id', '{{web}}'] },
   { name: 'status-set-list--missing-project', home: 'owner', argv: ['--json', 'status-set', 'list'] },
   { name: 'status-set-create', home: 'owner', argv: ['--json', 'status-set', 'create', '--project', 'WEB', '--name', 'QA', '--category', 'started'], capture: { qa: 'data.id' } },
   { name: 'status-set-create--alias-add', home: 'owner', argv: ['--json', 'status-set', 'add', '--project', 'web', '--name', 'Parked', '--category', 'backlog'], capture: { parked: 'data.id' } },

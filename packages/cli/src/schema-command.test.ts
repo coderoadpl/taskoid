@@ -71,8 +71,18 @@ describe('commandSchema', () => {
     expect(schemaOf('task', 'add').operationId).toBe('tasksCreate');
     expect(schemaOf('task add').command).toBe('task.add');
     expect(schemaOf('task.show').operationId).toBe('taskGet');
-    expect(schemaOf('project', 'edit').operationId).toBe('projectUpdate');
-    expect(schemaOf('task', 'close').operationId).toBe('taskComplete');
+    expect(schemaOf('task', 'edit').operationId).toBe('taskUpdate');
+    expect(schemaOf('epic', 'close').operationId).toBe('epicComplete');
+    expect(schemaOf('status', 'list')).toMatchObject({ command: 'status.list', operationId: 'statuses' });
+    expect(schemaOf('label', 'add').operationId).toBe('labelCreate');
+    expect(schemaOf('task', 'add', '--quick')).toMatchObject({ command: 'task.add.quick', operationId: 'tasksQuick', path: API_ROUTES.tasksQuick.path });
+  });
+
+  it('rejects aliases the CLI does not define', () => {
+    for (const words of [['project', 'edit'], ['task', 'close'], ['section', 'close']]) {
+      const result = commandSchema(VERSION, words);
+      expect(result.ok ? null : result.error.code, words.join(' ')).toBe('not_found');
+    }
     expect(schemaOf('taskGet')).toMatchObject({ command: 'taskGet', operationId: 'taskGet' });
   });
 
