@@ -146,7 +146,7 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
           l.last_activity_at AS "lastActivityAt", l.native_session_id AS "nativeSessionId", l.native_thread_id AS "nativeThreadId",
           l.t3_environment_id AS "t3EnvironmentId", l.t3_thread_id AS "t3ThreadId", l.thread_url AS "threadUrl", l.cwd, l.repo_root AS "repoRoot",
           m.environment_id AS "mappedEnvironmentId"
-        FROM scoped_logs l LEFT JOIN t3_host_mappings m ON m.tenant_id = l.tenant_id AND m.host = l.host CROSS JOIN LATERAL (
+        FROM scoped_logs l LEFT JOIN t3_host_mappings m ON m.tenant_id = l.tenant_id AND m.host = l.host AND m.deleted_at IS NULL CROSS JOIN LATERAL (
           SELECT coalesce(jsonb_agg(t.id ORDER BY t.id) FILTER (WHERE ${access.withTasks} AND p.id IS NOT NULL AND t.deleted_at IS NULL), '[]'::jsonb) AS tasks,
             count(*) FILTER (WHERE p.id IS NOT NULL AND t.deleted_at IS NULL) AS visible, count(*) AS total
           FROM worklog_tasks lt JOIN tasks t ON t.id = lt.task_id AND t.tenant_id = lt.tenant_id

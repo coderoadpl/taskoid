@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import { isCatalogRetry } from '../project-catalog.js';
-import type { T3HostMappingWrite } from '../work-log-port.js';
+import type { StoredT3HostMapping, T3HostMappingWrite } from '../work-log-port.js';
 import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
 import { readScope, writeScope, type WorkLogDeps } from './work-logs.js';
 
@@ -35,20 +35,21 @@ const validCondition = (request: WriteRequest): Result<true, AppError> =>
   ifMatchSchema.optional().safeParse(request.ifMatch).success ? ok(true) : err(validation('Invalid If-Match validator'));
 
 const persist = async (deps: WorkLogDeps, tenantId: string, host: string, request: WriteRequest, serialize: Serialize,
-  change: (current: T3HostMapping | null, now: string) => Result<Change, AppError>) => {
+  change: (active: T3HostMapping | null, now: string, stored: StoredT3HostMapping | null) => Result<Change, AppError>) => {
   for (let attempt = 0; attempt < RETRIES; attempt++) {
     const replay = await deps.workLogs.replay(tenantId, request);
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
-    const current = (await deps.workLogs.t3HostMappings(tenantId)).find((mapping) => mapping.host === host) ?? null;
-    const condition = mappingCondition(request, current);
+    const stored = await deps.workLogs.findT3HostMapping(tenantId, host);
+    const active = stored && !stored.deleted ? stored.mapping : null;
+    const condition = mappingCondition(request, active);
     if (!condition.ok) return condition;
-    const planned = change(current, deps.clock.nowIso());
+    const planned = change(active, deps.clock.nowIso(), stored);
     if (!planned.ok) return planned;
     const { mapping, write } = planned.value;
     const audit = write.op === 'unchanged' ? [] : [{
       id: deps.ids.nextId(), entityType: ENTITY, entityId: host, action: `${ENTITY}.${write.op === 'delete' ? 'delete' : 'upsert'}`,
-      changes: [{ field: 'environmentId', before: current?.environmentId ?? null, after: write.op === 'delete' ? null : mapping.environmentId }],
+      changes: [{ field: 'environmentId', before: active?.environmentId ?? null, after: write.op === 'delete' ? null : mapping.environmentId }],
     }];
     const result = await executePlan({ tenantId, result: mapping, rows: write.op === 'unchanged' ? [] : [mapping], audit }, request,
       (saved): WriteResult => ({ mapping: saved }), serialize, (changeSet) => deps.workLogs.writeT3HostMapping(changeSet, write));
@@ -72,11 +73,13 @@ export const putT3HostMapping = async (ctx: Ctx, hostParam: string, body: unknow
   if (!condition.ok) return condition;
   const { tenantId, host } = target.value;
   const { environmentId } = input.data;
-  return persist(deps, tenantId, host, request, serialize, (current, now) => {
-    if (current === null) return ok({ mapping: { host, environmentId, version: 1, updatedAt: now }, write: { op: 'insert', host, expectedVersion: null } });
-    return ok(current.environmentId === environmentId
-      ? { mapping: current, write: { op: 'unchanged', host, expectedVersion: current.version } }
-      : { mapping: { host, environmentId, version: current.version + 1, updatedAt: now }, write: { op: 'update', host, expectedVersion: current.version } });
+  return persist(deps, tenantId, host, request, serialize, (active, now, stored) => {
+    if (stored === null) return ok({ mapping: { host, environmentId, version: 1, updatedAt: now }, write: { op: 'insert', host, expectedVersion: null } });
+    const { version } = stored.mapping;
+    if (active === null) return ok({ mapping: { host, environmentId, version: version + 1, updatedAt: now }, write: { op: 'revive', host, expectedVersion: version } });
+    return ok(active.environmentId === environmentId
+      ? { mapping: active, write: { op: 'unchanged', host, expectedVersion: version } }
+      : { mapping: { host, environmentId, version: version + 1, updatedAt: now }, write: { op: 'update', host, expectedVersion: version } });
   });
 };
 
@@ -88,7 +91,7 @@ export const deleteT3HostMapping = async (ctx: Ctx, hostParam: string, body: unk
   const condition = validCondition(request);
   if (!condition.ok) return condition;
   const { tenantId, host } = target.value;
-  return persist(deps, tenantId, host, request, serialize, (current) => (current === null
+  return persist(deps, tenantId, host, request, serialize, (active, now) => (active === null
     ? err(appError('not_found', 'T3 host mapping not found'))
-    : ok({ mapping: current, write: { op: 'delete', host, expectedVersion: current.version } })));
+    : ok({ mapping: active, write: { op: 'delete', host, expectedVersion: active.version, deletedAt: now } })));
 };

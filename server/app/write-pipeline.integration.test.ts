@@ -156,7 +156,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
       const fixtures: Record<string, { input: unknown; action: string; table: string; added: number; events?: number }> = {
         workLogLinkThread: { input: { url: 'https://app.t3.codes/threads/env-1/thread-1' }, action: 'work_log.link_thread', table: 'work_logs', added: 0 },
         t3HostMappingPut: { input: { environmentId: 'env-1' }, action: 't3_host_mapping.upsert', table: 't3_host_mappings', added: 1 },
-        t3HostMappingDelete: { input: {}, action: 't3_host_mapping.delete', table: 't3_host_mappings', added: -1 },
+        t3HostMappingDelete: { input: {}, action: 't3_host_mapping.delete', table: 't3_host_mappings', added: 0 },
         workLogUpsert: { input: { host: 'test-host', title: 'Replayed' }, action: 'work_log.create', table: 'work_logs', added: 1 },
         workLogUpdate: { input: { title: 'Updated' }, action: 'work_log.update', table: 'work_logs', added: 0 },
         workLogLinkTask: { input: { relation: 'primary' }, action: 'work_log.link_task', table: 'worklog_tasks', added: 1 },

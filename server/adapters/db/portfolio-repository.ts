@@ -118,7 +118,7 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
         SELECT l.id, l.started_at AS at, l.agent_kind AS "agentKind", l.state, l.host,
           l.native_session_id AS "nativeSessionId", l.native_thread_id AS "nativeThreadId", l.t3_environment_id AS "t3EnvironmentId", l.t3_thread_id AS "t3ThreadId",
           l.thread_url AS "threadUrl", l.cwd, l.repo_root AS "repoRoot",
-          (SELECT m.environment_id FROM t3_host_mappings m WHERE m.tenant_id = l.tenant_id AND m.host = l.host) AS "mappedEnvironmentId"
+          (SELECT m.environment_id FROM t3_host_mappings m WHERE m.tenant_id = l.tenant_id AND m.host = l.host AND m.deleted_at IS NULL) AS "mappedEnvironmentId"
         FROM work_logs l
         WHERE l.tenant_id = ${tenantId}
           AND l.started_at < ((${query.to}::date + 2)::timestamp AT TIME ZONE 'UTC')

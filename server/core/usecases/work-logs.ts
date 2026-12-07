@@ -228,6 +228,8 @@ const replayed = async (ctx: Ctx, deps: WorkLogDeps, tenantId: string, request: 
   const authorized = await authorizeReplay(ctx, deps, tenantId, replay.value, extraTaskId);
   return authorized.ok ? ok(authorized.value) : authorized;
 };
+const earlyReplay = async (ctx: Ctx, deps: WorkLogDeps, tenantId: string, request: WriteRequest): Promise<Result<AppliedWrite | null, AppError>> =>
+  (request.idempotencyKey !== null && !request.dryRun ? replayed(ctx, deps, tenantId, request) : ok(null));
 
 const routeTarget = async (ctx: Ctx, deps: WorkLogDeps, tenantId: string, target: string | null): Promise<Result<RouteChange, AppError>> => {
   if (target === null) return listedAccess(ctx) ? err(forbidden('A project-scoped token cannot unroute a work log')) : ok(null);
@@ -333,6 +335,11 @@ export const upsertWorkLog = async (ctx: Ctx, agentKind: string, nativeSessionId
   if (!kind.success) return invalid('Invalid agent kind', kind.error);
   const session = workLogIdentityTextSchema.safeParse(nativeSessionId);
   if (!session.success) return invalid('Invalid native session id', session.error);
+  const { tenantId } = scope.value;
+  const request = scopedRequest(rawRequest);
+  const early = await earlyReplay(ctx, deps, tenantId, request);
+  if (!early.ok) return early;
+  if (early.value) return ok(early.value);
   const parsed = workLogUpsertInputSchema.safeParse(body);
   if (!parsed.success) return invalid('Invalid work log', parsed.error);
   const { installationId, nativeThreadId, agentId, host, startedAt, localSequence, projectId, parentWorkLogId, ...description } = parsed.data;
@@ -342,8 +349,6 @@ export const upsertWorkLog = async (ctx: Ctx, agentKind: string, nativeSessionId
   if (!project.ok) return project;
   const parentRef = optionalId('wl', parentWorkLogId);
   if (!parentRef.ok) return parentRef;
-  const { tenantId } = scope.value;
-  const request = scopedRequest(rawRequest);
   const key = { installationId: installation.value ?? null, agentKind: kind.data, nativeSessionId: session.data, nativeThreadId: nativeThreadId ?? null, agentId: agentId ?? null };
   return retrying(async () => {
     const replay = await replayed(ctx, deps, tenantId, request);
@@ -408,13 +413,20 @@ export const updateWorkLog = async (ctx: Ctx, id: string, body: unknown, deps: W
   if (!scope.ok) return scope;
   const key = logId(id);
   if (!key.ok) return key;
+  const { tenantId } = scope.value;
+  const request = scopedRequest(rawRequest);
+  if (request.idempotencyKey !== null && !request.dryRun) {
+    const target = await loadWritable(ctx, deps, tenantId, key.value);
+    if (!target.ok) return target;
+    const early = await replayed(ctx, deps, tenantId, request);
+    if (!early.ok) return early;
+    if (early.value) return ok(early.value);
+  }
   const parsed = workLogUpdateInputSchema.safeParse(body);
   if (!parsed.success) return invalid('Invalid work log update', parsed.error);
   const { parentWorkLogId, ...description } = parsed.data;
   const parentRef = optionalId('wl', parentWorkLogId);
   if (!parentRef.ok) return parentRef;
-  const { tenantId } = scope.value;
-  const request = scopedRequest(rawRequest);
   return retrying(async () => {
     const loaded = await loadWritable(ctx, deps, tenantId, key.value);
     if (!loaded.ok) return loaded;
