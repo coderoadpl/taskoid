@@ -55,6 +55,7 @@ export const tasks = pgTable(
     uniqueIndex('tasks_live_ref_uidx').on(table.tenantId, table.ref).where(sql`${table.deletedAt} IS NULL`),
     uniqueIndex('tasks_live_rank_uidx').on(table.projectId, table.rank).where(sql`${table.deletedAt} IS NULL`),
     check('tasks_fields_check', sql`length(${table.title}) BETWEEN 1 AND 500 AND octet_length(${table.description})<=32768 AND ${table.priority} BETWEEN 1 AND 4 AND jsonb_array_length(${table.labelIds})<=100 AND (${table.durationMinutes} IS NULL OR ${table.durationMinutes} BETWEEN 1 AND 100000) AND ${table.version}>0 AND ${table.rank} ~ '^[0-9A-Za-z]*[1-9A-Za-z]$'`),
+    check('tasks_estimate_check', sql`${table.estimate} IS NULL OR (${table.estimate} >= 0 AND ${table.estimate} <= 1000000)`),
   ],
 );
 

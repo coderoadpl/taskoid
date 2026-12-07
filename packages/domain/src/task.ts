@@ -14,6 +14,7 @@ export const dateSpecSchema = z.discriminatedUnion('kind', [
 const dateSpecOutputSchema = z.discriminatedUnion('kind', [z.object(dateFields), z.object(instantFields)]);
 const externalRefSchema = z.object({ source: catalogTextSchema.min(1).max(100), id: catalogTextSchema.min(1).max(500), url: catalogTextSchema.pipe(z.url()).optional() }).strict();
 export const TASK_TITLE_MAX = 500;
+export const TASK_ESTIMATE_MAX = 1_000_000;
 export const newTaskSchema = z.object({
   title: catalogTextSchema.trim().min(1).max(TASK_TITLE_MAX),
   description: catalogTextSchema.refine((s) => new TextEncoder().encode(s).length <= 32768, 'Description exceeds 32 KiB').default(''),
@@ -21,7 +22,7 @@ export const newTaskSchema = z.object({
   projectId: z.uuid().optional(), statusId: z.uuid().optional(), sectionId: z.uuid().nullable().default(null),
   priority: z.number().int().min(1).max(4).default(4), labelIds: z.array(z.uuid()).max(100).refine((ids) => new Set(ids).size === ids.length, 'Duplicate labels').default([]),
   due: dateSpecSchema.nullable().default(null), deadline: dateSpecSchema.nullable().default(null), start: dateSpecSchema.nullable().default(null),
-  durationMinutes: z.number().int().min(1).max(100000).nullable().default(null), estimate: z.number().nonnegative().nullable().default(null),
+  durationMinutes: z.number().int().min(1).max(100000).nullable().default(null), estimate: z.number().nonnegative().max(TASK_ESTIMATE_MAX).nullable().default(null),
   blocked: z.boolean().default(false), blockedReason: catalogLengthSchema(280).nullable().default(null), assigneeActorId: z.uuid().nullable().default(null),
   externalRefs: z.array(externalRefSchema).max(100).refine((refs) => new Set(refs.map((r) => JSON.stringify([r.source, r.id]))).size === refs.length, 'Duplicate external refs').default([]),
   allowTerminal: z.boolean().default(false),
