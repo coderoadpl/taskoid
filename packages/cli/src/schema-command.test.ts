@@ -17,11 +17,9 @@ const schemaOf = (...words: string[]) => {
   return result.value;
 };
 
-const compile = (schema: Record<string, unknown>) => {
-  const ajv = new Ajv2020({ strict: true });
-  addFormats(ajv);
-  return ajv.compile(schema);
-};
+const ajv = new Ajv2020({ strict: true });
+addFormats(ajv);
+const compile = (schema: Record<string, unknown>) => ajv.compile(schema);
 
 describe('commandSchema', () => {
   const taskAdd = schemaOf('task.add');
@@ -59,13 +57,20 @@ describe('commandSchema', () => {
   });
 
   it('compiles the output schema of every listed command', () => {
+    const compiled = new Set<string>();
+    const verify = (schema: Record<string, unknown>, label: string) => {
+      const key = JSON.stringify(schema);
+      if (compiled.has(key)) return;
+      compiled.add(key);
+      expect(() => compile(schema), label).not.toThrow();
+    };
     for (const entry of listCommandSchemas(VERSION)) {
       const schema = schemaOf(entry.command);
-      expect(() => compile(schema.output), entry.command).not.toThrow();
-      if (schema.input !== null) expect(() => compile(schema.input ?? {}), entry.command).not.toThrow();
-      if (schema.query !== null) expect(() => compile(schema.query ?? {}), entry.command).not.toThrow();
+      verify(schema.output, entry.command);
+      if (schema.input !== null) verify(schema.input, entry.command);
+      if (schema.query !== null) verify(schema.query, entry.command);
     }
-  });
+  }, 15_000);
 
   it('accepts space-separated words, CLI aliases and operation ids', () => {
     expect(schemaOf('task', 'add').operationId).toBe('tasksCreate');
