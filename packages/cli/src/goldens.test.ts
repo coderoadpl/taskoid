@@ -63,7 +63,7 @@ const isRunnable = (argv: readonly string[]): boolean => {
   return isBareStatus(resolved) || leaves(program).some((path) => path.join(' ') === resolved.path.join(' '));
 };
 
-const aliasesOf =(command: Command, prefix: string[] = []): string[] =>
+const aliasesOf = (command: Command, prefix: string[] = []): string[] =>
   command.commands.flatMap((child) => [
     ...child.aliases().map((alias) => [...prefix, `${child.name()}|${alias}`].join(' ')),
     ...aliasesOf(child, [...prefix, child.name()]),

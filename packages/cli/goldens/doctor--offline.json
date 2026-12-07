@@ -1,0 +1,68 @@
+{
+  "argv": [
+    "--json",
+    "--origin",
+    "http://127.0.0.1:9",
+    "doctor"
+  ],
+  "exitCode": 8,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#unavailable",
+    "title": "unavailable",
+    "status": 503,
+    "detail": "doctor: 1 check failed (reachability)",
+    "instance": "urn:taskoid:cli",
+    "ok": false,
+    "code": "unavailable",
+    "requestId": "<request-id>",
+    "retryable": true,
+    "details": {
+      "healthy": false,
+      "server": false,
+      "origin": "http://127.0.0.1:9",
+      "workspace": "acme",
+      "checks": [
+        {
+          "id": "config",
+          "status": "pass",
+          "message": "origin http://127.0.0.1:9 (flag), workspace acme",
+          "fix": null,
+          "code": null,
+          "httpStatus": null
+        },
+        {
+          "id": "repo",
+          "status": "skip",
+          "message": "not inside a git repository",
+          "fix": null,
+          "code": null,
+          "httpStatus": null
+        },
+        {
+          "id": "reachability",
+          "status": "fail",
+          "message": "http://127.0.0.1:9 is not reachable: Network error calling /api/health/live: TypeError: fetch failed",
+          "fix": "start the server (`pnpm run dev:server`), or pick another origin with `taskoid origin list`",
+          "code": "unavailable",
+          "httpStatus": null
+        },
+        {
+          "id": "auth",
+          "status": "skip",
+          "message": "skipped: the server is not reachable",
+          "fix": null,
+          "code": null,
+          "httpStatus": null
+        },
+        {
+          "id": "token-expiry",
+          "status": "not_applicable",
+          "message": "no stored token: run `taskoid login`",
+          "fix": null,
+          "code": null,
+          "httpStatus": null
+        }
+      ]
+    }
+  }
+}
