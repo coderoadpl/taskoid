@@ -116,22 +116,23 @@ const auditWrite = (operation: Operation<'comments'>, resolve: Resolve): Write =
   };
 };
 
-const eventWrites = (operation: Operation<'workLogEvents'>, resolve: Resolve): Write[] => {
-  const id = resolve(operation.logKey);
+const eventInputs = (operation: Operation<'workLogEvents'>) => {
   const { entry } = operation;
   const chunks = [
     ...codePointChunks(entry.summary, 1800).map((text) => ({ field: 'summary', text })),
     ...(entry.attachment == null ? [] : codePointChunks(JSON.stringify(entry.attachment), 1800).map((text) => ({ field: 'attachmentJson', text }))),
   ];
-  return (chunks.length > 0 ? chunks : [{ field: 'summary', text: '' }]).map(({ field, text }, index) => {
-    const input = workLogEventInputSchema.parse({
-      sourceEventId: `${entry.sourceKey}:part:${index + 1}`, eventName: entry.kind === 'imported_note' ? 'imported_note' : 'todoist_session_note',
-      occurredAt: entry.lastActivityAt,
-      data: { kind: entry.kind, sourceKey: entry.sourceKey, postedAt: entry.originalTimestamp, postedUid: entry.postedUid,
-        part: index + 1, parts: chunks.length || 1, field, text },
-    });
-    return async (api) => writeId(await api.addWorkLogEvent(id, input), 'workLog');
-  });
+  return (chunks.length > 0 ? chunks : [{ field: 'summary', text: '' }]).map(({ field, text }, index) => workLogEventInputSchema.parse({
+    sourceEventId: `${entry.sourceKey}:part:${index + 1}`, eventName: entry.kind === 'imported_note' ? 'imported_note' : 'todoist_session_note',
+    occurredAt: entry.lastActivityAt,
+    data: { kind: entry.kind, sourceKey: entry.sourceKey, postedAt: entry.originalTimestamp, postedUid: entry.postedUid,
+      part: index + 1, parts: chunks.length || 1, field, text },
+  }));
+};
+
+const eventWrites = (operation: Operation<'workLogEvents'>, resolve: Resolve): Write[] => {
+  const id = resolve(operation.logKey);
+  return eventInputs(operation).map((input) => async (api) => writeId(await api.addWorkLogEvent(id, input), 'workLog'));
 };
 
 const workLogSummary = (value: string) => workLogSummarySchema.safeParse(value).success ? value : `${[...value].slice(0, 1000).join('')}…`;
@@ -206,7 +207,9 @@ export const changedFields = (current: Readonly<Record<string, string>>, stored:
 
 const pick = (values: Record<string, unknown>, fields: readonly string[]) => Object.fromEntries(fields.flatMap((field) => field in values ? [[field, values[field]]] : []));
 
-const prepareUpdate = (operation: TodoistImportOperation, fields: readonly string[], resolve: Resolve): ((api: ApiClient, id: string) => Promise<Result<unknown, AppError>>) | null => {
+const prepareUpdate = (
+  operation: TodoistImportOperation, fields: readonly string[], resolve: Resolve, reopenStatusId: string | undefined,
+): ((api: ApiClient, id: string) => Promise<Result<unknown, AppError>>) | null => {
   const values = updatableFields(operation, resolve);
   if (values === null) return null;
   const changes = pick(values, fields);
@@ -215,27 +218,29 @@ const prepareUpdate = (operation: TodoistImportOperation, fields: readonly strin
     case 'sections': { const input = sectionUpdateInputSchema.parse(changes); return (api, id) => api.sectionUpdate(id, input); }
     case 'labels': { const input = labelUpdateSchema.parse(changes); return (api, id) => api.updateLabel(id, input); }
     case 'tasks': {
-      const { statusId, ...rest } = changes;
-      if (statusId !== null) { const input = taskUpdateInputSchema.parse(changes); return (api, id) => api.updateTask(id, input); }
-      if (Object.keys(rest).length > 0) taskUpdateInputSchema.parse(rest);
-      const projectId = resolve(operation.projectKey);
-      return async (api, id) => {
-        const statuses = await collectPages((cursor) => api.statuses({ projectId, cursor }));
-        if (!statuses.ok) return statuses;
-        const open = statuses.value.items.filter((status) => status.archivedAt === null && status.category !== 'completed' && status.category !== 'cancelled');
-        const target = open.find((status) => status.isDefault) ?? open[0];
-        if (target === undefined) return err(appError('conflict', 'The project has no open status to reopen the task into'));
-        return api.updateTask(id, taskUpdateInputSchema.parse({ ...rest, statusId: target.id }));
-      };
+      const input = taskUpdateInputSchema.parse(changes['statusId'] === null ? { ...changes, statusId: reopenStatusId } : changes);
+      return (api, id) => api.updateTask(id, input);
     }
     case 'statuses': case 'comments': case 'workLogs': case 'workLogEvents': return null;
   }
 };
 
+export const reopenStatusFor = async (
+  operation: TodoistImportOperation, fields: readonly string[], resolve: Resolve, api: ApiClient,
+): Promise<Result<string | undefined, AppError>> => {
+  if (operation.type !== 'tasks' || operation.statusKey !== null || !fields.includes('statusId')) return ok(undefined);
+  const projectId = resolve(operation.projectKey);
+  const statuses = await collectPages((cursor) => api.statuses({ projectId, cursor }));
+  if (!statuses.ok) return statuses;
+  const open = statuses.value.items.filter((status) => status.archivedAt === null && status.category !== 'completed' && status.category !== 'cancelled');
+  const target = open.find((status) => status.isDefault) ?? open[0];
+  return target === undefined ? err(appError('conflict', 'The project has no open status to reopen the task into')) : ok(target.id);
+};
+
 export const applyTodoistUpdate = async (
-  operation: TodoistImportOperation, fields: readonly string[], idempotencyKey: string, resolve: Resolve, apiFor: ForKey,
+  operation: TodoistImportOperation, fields: readonly string[], idempotencyKey: string, resolve: Resolve, apiFor: ForKey, reopenStatusId?: string,
 ): Promise<Result<true, AppError>> => {
-  const send = prepareUpdate(operation, fields, resolve);
+  const send = prepareUpdate(operation, fields, resolve, reopenStatusId);
   if (send === null) return ok(true);
   const result = await send(apiFor(importIdempotencyKey(idempotencyKey)), resolve(operation.key));
   if (!result.ok) return result;
@@ -263,7 +268,7 @@ export const validateTodoistWrites = (
     try { prepare(operation, dummyId); return []; } catch (error) { return zodIssues(operation.key, error); }
   }),
   ...updates.flatMap(({ operation, fields }) => {
-    try { prepareUpdate(operation, fields, dummyId); return []; } catch (error) { return zodIssues(`${operation.key} update`, error); }
+    try { prepareUpdate(operation, fields, dummyId, dummyId('todoist:v1:status:reopen')); return []; } catch (error) { return zodIssues(`${operation.key} update`, error); }
   }),
 ];
 
@@ -273,9 +278,8 @@ export interface TodoistLiveState {
   comments: Map<string, Promise<Result<{ id: string; body: string }[], AppError>>>;
   tasks: Map<string, Promise<Result<{ id: string; externalRefs: { source: string; id: string }[] }[], AppError>>>;
   workLogs: Map<string, Promise<Result<{ id: string; nativeSessionId: string; nativeThreadId: string | null; installationId: string | null; agentId: string | null }[], AppError>>>;
-  events: Map<string, Promise<Result<{ sourceEventId: string }[], AppError>>>;
 }
-export const emptyTodoistLiveState = (): TodoistLiveState => ({ sections: new Map(), comments: new Map(), tasks: new Map(), workLogs: new Map(), events: new Map() });
+export const emptyTodoistLiveState = (): TodoistLiveState => ({ sections: new Map(), comments: new Map(), tasks: new Map(), workLogs: new Map() });
 
 const cached = <T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>) => {
   const hit = cache.get(key);
@@ -341,15 +345,10 @@ export const reconcileTodoistOperation = async (
     case 'workLogEvents': {
       if (!pending) return ok(found);
       const logId = resolve(operation.logKey);
-      const events = await cached(live.events, logId, async () => {
-        const log = await api.getWorkLog(logId);
-        return log.ok ? ok(log.value.events) : log;
-      });
-      if (!events.ok) return events;
-      const prefix = `${operation.entry.sourceKey}:part:`;
-      for (const event of events.value) {
-        const part = event.sourceEventId.startsWith(prefix) ? Number(event.sourceEventId.slice(prefix.length)) : Number.NaN;
-        if (Number.isInteger(part) && part > 0) found.set(part - 1, logId);
+      for (const [index, { sourceEventId }] of eventInputs(operation).entries()) {
+        const log = await api.getWorkLog(logId, undefined, { sourceEventId });
+        if (!log.ok) return log;
+        if (log.value.events.some((event) => event.sourceEventId === sourceEventId)) found.set(index, logId);
       }
       return ok(found);
     }

@@ -60,7 +60,7 @@ import {
   type StaffRevokeInput,
   type TenantCreateInput,
   type TaskRelationCreateInput,
-  type WorkLogEventInput, type WorkLogsQuery, type WorkLogUpdateInput, type WorkLogUpsertInput,
+  type WorkLogEventInput, type WorkLogGetQuery, type WorkLogsQuery, type WorkLogUpdateInput, type WorkLogUpsertInput,
   type WriteMethod,
 } from '@taskoid/contract';
 import {
@@ -304,7 +304,7 @@ export const createApiClient = (options: ApiClientOptions) => ({
   reopenEpic: (id: string, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request(withIfMatch(options, ifMatch), API_ROUTES.epicReopen.method, versionedPath(API_ROUTES.epicReopen.path, id, dryRun), API_ROUTES.epicReopen.contract.output, {}, signal),
   restoreEpic: (id: string, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request(withIfMatch(options, ifMatch), API_ROUTES.epicRestore.method, versionedPath(API_ROUTES.epicRestore.path, id, dryRun), API_ROUTES.epicRestore.contract.output, {}, signal),
   listWorkLogs: (query: WorkLogsQuery = {}, signal?: AbortSignal) => request(options, API_ROUTES.workLogs.method, API_ROUTES.workLogs.path + catalogQueryString(query), API_ROUTES.workLogs.contract.output, undefined, signal),
-  getWorkLog: (id: string, signal?: AbortSignal) => request(options, API_ROUTES.workLogGet.method, workLogPath(API_ROUTES.workLogGet.path, { id }), API_ROUTES.workLogGet.contract.output, undefined, signal),
+  getWorkLog: (id: string, signal?: AbortSignal, query: WorkLogGetQuery = {}) => request(options, API_ROUTES.workLogGet.method, workLogPath(API_ROUTES.workLogGet.path, { id }) + catalogQueryString(query), API_ROUTES.workLogGet.contract.output, undefined, signal),
   upsertWorkLog: (agentKind: string, nativeSessionId: string, input: WorkLogUpsertInput, call: WriteCall = {}) => request(writeOptions(options, call), API_ROUTES.workLogUpsert.method, workLogPath(API_ROUTES.workLogUpsert.path, { agentKind, id: nativeSessionId }, call.dryRun), API_ROUTES.workLogUpsert.contract.output, input, call.signal),
   updateWorkLog: (id: string, input: WorkLogUpdateInput, call: WriteCall = {}) => request(writeOptions(options, call), API_ROUTES.workLogUpdate.method, workLogPath(API_ROUTES.workLogUpdate.path, { id }, call.dryRun), API_ROUTES.workLogUpdate.contract.output, input, call.signal),
   linkWorkLogTask: (id: string, taskId: string, input: { relation?: 'primary' | 'supporting' | 'review' } = {}, call: WriteCall = {}) => request(writeOptions(options, call), API_ROUTES.workLogLinkTask.method, workLogPath(API_ROUTES.workLogLinkTask.path, { id, taskId }, call.dryRun), API_ROUTES.workLogLinkTask.contract.output, input, call.signal),

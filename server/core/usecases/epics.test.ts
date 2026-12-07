@@ -136,7 +136,11 @@ describe('epic batches', () => {
     expect(preview).toMatchObject({ ok: true, value: { dryRun: true, result: { epics: [{ ref: 'E-1', progress: { total: 1 } }], revertAuditId: expect.stringMatching(/^aud_/) } } });
     const changes = preview.ok && 'dryRun' in preview.value ? preview.value.changes : [];
     expect(new Set(changes.map((c) => c.entity))).toEqual(new Set(['epic', 'task', 'epic_batch']));
-    expect(changes.filter((c) => c.entity === 'epic_batch')).toMatchObject([{ field: 'epicIds', before: null, after: [expect.stringMatching(/^epc_/)] }]);
+    const epicId = preview.ok && 'dryRun' in preview.value ? preview.value.result.epicIds['a'] : undefined;
+    expect(epicId).toMatch(/^epc_/);
+    expect(changes.filter((c) => c.entity === 'epic_batch')).toMatchObject([
+      { field: 'epicIds', before: null, after: [epicId] }, { field: 'epicByProposal', before: null, after: { a: epicId } },
+    ]);
     expect(f.writes).toHaveLength(writes);
     expect(f.state.epics).toEqual([]);
     expect(f.row(root.uuid)?.epicId).toBeNull();

@@ -5,7 +5,7 @@ import {
 } from '@taskoid/domain';
 import {
   encodeCursor, ifMatchSchema, pageQuerySchema, workLogEventInputSchema, workLogEventToWire, workLogLinkTaskInputSchema, workLogLinkThreadInputSchema, workLogRouteInputSchema,
-  workLogsQuerySchema, workLogTaskLinkToWire, workLogToWire, workLogUpdateInputSchema, workLogUpsertInputSchema,
+  workLogGetQuerySchema, workLogsQuerySchema, workLogTaskLinkToWire, workLogToWire, workLogUpdateInputSchema, workLogUpsertInputSchema,
   type workLogEventResultSchema, type workLogLinkResultSchema, type workLogWriteResultSchema,
 } from '@taskoid/contract';
 import { z } from 'zod';
@@ -303,9 +303,17 @@ export const listWorkLogs = async (ctx: Ctx, query: unknown, deps: Pick<WorkLogD
   });
 };
 
-export const getWorkLog = async (ctx: Ctx, id: string, deps: Pick<WorkLogDeps, 'workLogs' | 'clock'>) => {
+const detailEvents = async (deps: Pick<WorkLogDeps, 'workLogs'>, tenantId: string, workLogId: string, sourceEventId: string | undefined) => {
+  if (sourceEventId === undefined) return deps.workLogs.events(tenantId, workLogId, DETAIL_EVENT_LIMIT);
+  const event = await deps.workLogs.findEvent(tenantId, workLogId, sourceEventId);
+  return event === null ? [] : [event];
+};
+
+export const getWorkLog = async (ctx: Ctx, id: string, deps: Pick<WorkLogDeps, 'workLogs' | 'clock'>, query: unknown = {}) => {
   const scope = readScope(ctx, authorizeTenant(ctx, 'worklog:read'));
   if (!scope.ok) return scope;
+  const parsed = workLogGetQuerySchema.safeParse(query);
+  if (!parsed.success) return invalid('Invalid work log query', parsed.error);
   const key = logId(id);
   if (!key.ok) return key;
   const stored = await deps.workLogs.find(scope.value, key.value);
@@ -314,7 +322,7 @@ export const getWorkLog = async (ctx: Ctx, id: string, deps: Pick<WorkLogDeps, '
   const redact = redactsFor(ctx, sensitive);
   const [links, events, hosts] = await Promise.all([
     deps.workLogs.tasks(scope.value, log.id),
-    redact ? Promise.resolve([]) : deps.workLogs.events(scope.value, log.id, DETAIL_EVENT_LIMIT),
+    redact ? Promise.resolve([]) : detailEvents(deps, scope.value, log.id, parsed.data.sourceEventId),
     hostEnvironments(deps, scope.value),
   ]);
   return ok({

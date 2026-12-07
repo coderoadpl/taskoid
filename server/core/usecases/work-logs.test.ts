@@ -458,6 +458,12 @@ describe('work log reads', () => {
     await linkWorkLogTask(owner, id, encodePublicId('tsk', HIDDEN_TASK) ?? '', {}, f.deps, writeRequest, serializeTestWrite);
     await addWorkLogEvent(owner, id, { sourceEventId: 'e-1', eventName: 'turn.end' }, f.deps, writeRequest, serializeTestWrite);
     expect(await getWorkLog(listed, id, f.deps)).toMatchObject({ ok: true, value: { id, tasks: [{ taskId: encodePublicId('tsk', TASK) }], events: [{ sourceEventId: 'e-1' }] } });
+    await addWorkLogEvent(owner, id, { sourceEventId: 'e-2', eventName: 'turn.end' }, f.deps, writeRequest, serializeTestWrite);
+    expect(await getWorkLog(listed, id, f.deps, { sourceEventId: 'e-1' })).toMatchObject({ ok: true, value: { id, events: [{ sourceEventId: 'e-1' }] } });
+    expect(await getWorkLog(listed, id, f.deps, { sourceEventId: 'e-1' })).toMatchObject({ ok: true, value: { events: { length: 1 } } });
+    expect(await getWorkLog(listed, id, f.deps, { sourceEventId: 'missing' })).toMatchObject({ ok: true, value: { events: [] } });
+    expect(await getWorkLog(listed, id, f.deps, { sourceEventId: '' })).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await getWorkLog(listed, id, f.deps, { other: 'x' })).toMatchObject({ ok: false, error: { code: 'validation' } });
     await routeWorkLog(owner, id, { projectId: encodePublicId('prj', HIDDEN) }, f.deps, writeRequest, serializeTestWrite);
     expect(await getWorkLog(listed, id, f.deps)).toMatchObject({ ok: false, error: { code: 'not_found' } });
     expect(await getWorkLog(owner, 'wl_bad', f.deps)).toMatchObject({ ok: false, error: { code: 'validation' } });
@@ -526,10 +532,12 @@ describe('work log sensitive projects', () => {
     expect(bodyOf(event)).toMatchObject({ data: { event: { data: {} } } });
     expect(await listWorkLogs(reader, {}, f.deps)).toMatchObject({ ok: true, value: { items: [{ summary: '[sensitive]', artifacts: [] }] } });
     expect(await getWorkLog(reader, id, f.deps)).toMatchObject({ ok: true, value: { summary: '[sensitive]', artifacts: [], events: [] } });
+    expect(await getWorkLog(reader, id, f.deps, { sourceEventId: 'e-1' })).toMatchObject({ ok: true, value: { events: [] } });
     expect(await updateWorkLog(reader, id, { title: 'x' }, f.deps, { ...writeRequest, ifMatch: '"9"' }, serializeTestWrite))
       .toMatchObject({ ok: false, error: { details: { current: { summary: '[sensitive]', artifacts: [] } } } });
     const full = withScopes(human, ['worklogs:read', 'sensitive:read']);
     expect(await getWorkLog(full, id, f.deps)).toMatchObject({ ok: true, value: { summary: 'Private notes', artifacts, events: [{ data: { text: 'secret' } }] } });
+    expect(await getWorkLog(full, id, f.deps, { sourceEventId: 'e-1' })).toMatchObject({ ok: true, value: { events: [{ sourceEventId: 'e-1', data: { text: 'secret' } }] } });
   });
 
   it('redacts a replayed response when the caller cannot read sensitive content', async () => {

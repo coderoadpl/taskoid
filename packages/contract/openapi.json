@@ -13553,6 +13553,17 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "sourceEventId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
           }
         ],
         "responses": {

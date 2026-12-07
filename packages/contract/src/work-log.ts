@@ -66,11 +66,13 @@ export const workLogsQuerySchema = pageQueryInputSchema.extend({
   projectId: projectIdSchema.optional(), state: workLogDisplayStateSchema.optional(), unrouted: z.enum(['true', 'false']).optional(),
   agentKind: workLogAgentKindSchema.optional(), taskId: taskIdSchema.optional(),
 }).strict();
+export const workLogGetQuerySchema = z.strictObject({ sourceEventId: sourceEventIdSchema.optional() });
 export type WorkLogUpsertInput = z.input<typeof workLogUpsertInputSchema>;
 export type WorkLogUpdateInput = z.input<typeof workLogUpdateInputSchema>;
 export type WorkLogEventInput = z.input<typeof workLogEventInputSchema>;
 export type WorkLogLinkThreadInput = z.input<typeof workLogLinkThreadInputSchema>;
 export type WorkLogsQuery = z.input<typeof workLogsQuerySchema>;
+export type WorkLogGetQuery = z.input<typeof workLogGetQuerySchema>;
 
 export const workLogWriteResultSchema = z.object({ workLog: workLogWireSchema });
 export const workLogWriteOutputSchema = z.union([workLogWriteResultSchema, dryRunSchema(workLogWriteResultSchema)]);

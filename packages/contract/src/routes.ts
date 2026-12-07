@@ -12,7 +12,7 @@ import { changesPageSchema, changesQuerySchema, eventsStreamQuerySchema, liveEve
 import { portfolioQuerySchema, portfolioSchema } from './portfolio.js';
 import { overviewSchema } from './overview.js';
 import { emptyT3HostMappingInputSchema, t3HostMappingPutInputSchema, t3HostMappingsSchema, t3HostMappingWriteOutputSchema } from './t3.js';
-import { workLogDetailSchema, workLogEventInputSchema, workLogEventOutputSchema, workLogLinkOutputSchema, workLogLinkTaskInputSchema, workLogLinkThreadInputSchema, workLogRouteInputSchema, workLogsPageSchema, workLogsQuerySchema, workLogUpdateInputSchema, workLogUpsertInputSchema, workLogWriteOutputSchema } from './work-log.js';
+import { workLogDetailSchema, workLogEventInputSchema, workLogGetQuerySchema, workLogEventOutputSchema, workLogLinkOutputSchema, workLogLinkTaskInputSchema, workLogLinkThreadInputSchema, workLogRouteInputSchema, workLogsPageSchema, workLogsQuerySchema, workLogUpdateInputSchema, workLogUpsertInputSchema, workLogWriteOutputSchema } from './work-log.js';
 import { taskWireSchema, taskListItemSchema, taskCreateInputSchema, taskUpdateInputSchema, taskIntentInputSchema, tasksFilterSchema } from './task.js';
 import { labelWireSchema, labelWriteOutputSchema } from './label.js';
 import { commentsPageSchema, commentWriteOutputSchema } from './comment.js';
@@ -462,7 +462,7 @@ export const API_ROUTES = {
     },
   },
   workLogs: { method: 'GET', path: '/api/v1/worklogs', contract: { output: workLogsPageSchema, query: workLogsQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'payload_too_large', 'internal'] } },
-  workLogGet: { method: 'GET', path: '/api/v1/worklogs/:id', contract: { output: workLogDetailSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'payload_too_large', 'internal'] } },
+  workLogGet: { method: 'GET', path: '/api/v1/worklogs/:id', contract: { output: workLogDetailSchema, query: workLogGetQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'payload_too_large', 'internal'] } },
   workLogUpsert: { method: 'PUT', path: '/api/v1/worklogs/by-session/:agentKind/:id', contract: { input: workLogUpsertInputSchema, output: workLogWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   workLogUpdate: { method: 'PATCH', path: '/api/v1/worklogs/:id', contract: { input: workLogUpdateInputSchema, output: workLogWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   workLogLinkTask: { method: 'PUT', path: '/api/v1/worklogs/:id/tasks/:taskId', contract: { input: workLogLinkTaskInputSchema, output: workLogLinkOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },

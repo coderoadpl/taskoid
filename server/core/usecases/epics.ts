@@ -433,7 +433,7 @@ export const commitEpicBatch = async (ctx: Ctx, input: unknown, deps: CatalogDep
     const id = deps.ids.nextId();
     const revertAuditId = auditEventIdSchema.parse(encodePublicId('aud', id));
     const plan = planCatalogBatch(scope.value, rows, before, { id, entityType: 'epic_batch', entityId: revertAuditId, action: 'epic_batch.create',
-      changes: [{ field: 'epicIds', before: null, after: epics.map((e) => e.id) },
+      changes: [{ field: 'epicIds', before: null, after: epics.map((e) => e.id) }, { field: 'epicByProposal', before: null, after: Object.fromEntries(ids) },
         ...(createdLinks.value.length === 0 ? [] : [{ field: 'workLogLinks', before: null, after: workLogLinksWire(createdLinks.value) }])] }, deps);
     const data = epicBatchResultSchema.parse({ epics, epicIds: Object.fromEntries(ids), revertAuditId });
     const result = await executePlan({ ...plan, concealed: concealedTasks(ctx, linked) }, writeRequest, () => data, serialize, (write) => deps.catalog.apply(write, snapshot.revision));

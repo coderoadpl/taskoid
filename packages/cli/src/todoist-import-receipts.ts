@@ -10,13 +10,20 @@ import { assertRealDirectory, readRegularFile, UnsafeFileError } from './safe-fi
 export const importDigest = (value: string) => createHash('sha256').update(value).digest('hex');
 
 const importKey = z.string().startsWith('todoist:v1:');
+const pendingBatch = z.strictObject({ proposals: z.array(importKey), supersedes: z.array(importKey).optional() });
+type PendingBatch = z.output<typeof pendingBatch>;
 const receiptSchema = z.strictObject({
   workspaceId: workspaceWireSchema.shape.id.nullable(),
   markers: z.record(importKey, z.string().min(1)),
   pending: z.record(importKey, z.iso.datetime()).default({}),
-  pendingBatches: z.record(importKey, z.array(importKey)).default({}),
+  pendingBatches: z.record(importKey, z.union([
+    z.array(importKey).transform((proposals): PendingBatch => ({ proposals })),
+    pendingBatch,
+  ])).default({}),
   fields: z.record(importKey, z.record(z.string(), z.string())).default({}),
-  updates: z.record(importKey, z.strictObject({ revision: z.number().int().positive(), digest: z.string().min(1), pending: z.boolean(), fields: z.array(z.string()).optional() })).default({}),
+  updates: z.record(importKey, z.strictObject({
+    revision: z.number().int().positive(), digest: z.string().min(1), pending: z.boolean(), fields: z.array(z.string()).optional(), reopenStatusId: z.string().min(1).optional(),
+  })).default({}),
   completed: z.record(importKey, z.iso.datetime()).default({}),
   commentTasks: z.record(importKey, importKey).default({}),
 });
