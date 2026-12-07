@@ -48,6 +48,12 @@ describe('parseHookInvocation', () => {
     expect(parse('--workspace', '--json', 'hook', 'codex', 'Stop')).toEqual(invocation({ harness: 'codex', event: 'Stop', workspace: '--json' }));
   });
 
+  it.each([['-h'], ['--help'], ['-V'], ['--version']])('takes %s as the value of a global flag, not as help or version', (value) => {
+    expect(parse('--workspace', value, 'hook', 'claude-code', 'Stop')).toEqual(invocation({ event: 'Stop', workspace: value }));
+    expect(parse('hook', 'claude-code', 'Stop', '--origin', value)).toEqual(invocation({ event: 'Stop', origin: value }));
+    expect(parse(`--tenant=${value}`, 'hook', 'claude-code', 'Stop')).toEqual(invocation({ event: 'Stop', tenant: value }));
+  });
+
   it.each([
     ['0', 0], ['600', 600], ['1000', 1000], [' 600 ', 600], ['', 0],
     ['abc', HOOK_DEFAULT_BUDGET_MS], ['-1', HOOK_DEFAULT_BUDGET_MS], ['2000', HOOK_DEFAULT_BUDGET_MS], ['1.5', HOOK_DEFAULT_BUDGET_MS], ['Infinity', HOOK_DEFAULT_BUDGET_MS],

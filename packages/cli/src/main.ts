@@ -8,9 +8,10 @@ const run = async (): Promise<void> => {
     await runHookInvocation(innerHook);
     return;
   }
-  const [{ CommanderError }, { err, internal, validation }, { emit }, { CliBail, program }] = await Promise.all([
+  const [{ CommanderError }, { err, internal, validation }, { emit }, { CliBail, enableHookSupervisor, program }] = await Promise.all([
     import('commander'), import('@taskoid/domain'), import('./output.js'), import('./program.js'),
   ]);
+  enableHookSupervisor();
   const wantsJson = process.argv.includes('--json');
   try {
     await program.parseAsync(process.argv);

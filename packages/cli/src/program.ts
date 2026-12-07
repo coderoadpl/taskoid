@@ -64,7 +64,7 @@ import {
 import { hostHeaders } from './host-label.js';
 import { collectStatus, doctorLines, doctorResult, runDoctor, statusLines, type AuthMode, type TokenExpiry } from './diagnostics.js';
 import { runHookInvocation } from './hook-entry.js';
-import { HOOK_DEFAULT_BUDGET_MS } from './hook-supervisor.js';
+import { HOOK_DEFAULT_BUDGET_MS, HOOK_INNER_ENV, superviseHookInvocation, type HookInvocation } from './hook-supervisor.js';
 import { describeOpen, localTrustedRoots, realDirectory, runOpen, type OpenExecutor } from './open-action.js';
 import { emit, type OutputMode } from './output.js';
 import { isDirectory, resolveRepoConfig, TASKOID_JSON, type RepoResolution } from './repo-config.js';
@@ -2032,6 +2032,8 @@ migrate.command('todoist-json [paths...]')
     })), output, migrationLines);
   });
 
+let hookSupervisorEnabled = false;
+export const enableHookSupervisor = (): void => { hookSupervisorEnabled = true; };
 const hookOptionsSchema = z.object({ outboxDir: z.string().min(1).optional(), budgetMs: z.coerce.number().int().min(0).max(HOOK_DEFAULT_BUDGET_MS).optional() });
 const hookGlobalsSchema = z.object({
   json: z.boolean().catch(false), workspace: z.string().optional().catch(undefined), tenant: z.string().optional().catch(undefined),
@@ -2045,12 +2047,17 @@ program.command('hook <harness> <event>')
   .action(async (harness: string, event: string, options: unknown) => {
     const globals = hookGlobalsSchema.parse(program.opts());
     const input = hookOptionsSchema.safeParse(options);
-    await runHookInvocation({
+    const invocation: HookInvocation = {
       harness, event, json: globals.json,
       outboxDir: input.success ? input.data.outboxDir : undefined,
       budgetMs: input.success ? input.data.budgetMs ?? HOOK_DEFAULT_BUDGET_MS : HOOK_DEFAULT_BUDGET_MS,
       origin: globals.origin, apiUrl: globals.apiUrl, workspace: globals.workspace, tenant: globals.tenant,
-    });
+    };
+    if (hookSupervisorEnabled && process.env[HOOK_INNER_ENV] !== '1') {
+      superviseHookInvocation(invocation);
+      return;
+    }
+    await runHookInvocation(invocation);
   });
 
 const isMissing = (error: unknown) => error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR');

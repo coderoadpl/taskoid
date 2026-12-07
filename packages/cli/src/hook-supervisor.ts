@@ -179,15 +179,19 @@ const superviseHook = ({ hardBudgetMs, deadlineEpoch, fallbackOutput }: HookSupe
   forwardStdin(process.stdin, child.stdin);
 };
 
-export const trySuperviseHook = (argv: readonly string[] = process.argv): boolean => {
-  if (process.env[HOOK_INNER_ENV] === '1') return false;
-  const invocation = parseHookInvocation(argv);
-  if (invocation === null) return false;
+export const superviseHookInvocation = (invocation: HookInvocation): void => {
   const hardBudgetMs = Math.max(0, Math.min(invocation.budgetMs, HOOK_HARD_LIMIT_MS - Math.ceil(performance.now())));
   const fallback = { ok: true, data: { harness: invocation.harness, event: invocation.event, action: 'failed', error: 'Timeout' } };
   superviseHook({
     hardBudgetMs, deadlineEpoch: Date.now() + hardBudgetMs,
     fallbackOutput: invocation.json ? `${JSON.stringify(fallback, null, 2)}\n` : '',
   });
+};
+
+export const trySuperviseHook = (argv: readonly string[] = process.argv): boolean => {
+  if (process.env[HOOK_INNER_ENV] === '1') return false;
+  const invocation = parseHookInvocation(argv);
+  if (invocation === null) return false;
+  superviseHookInvocation(invocation);
   return true;
 };

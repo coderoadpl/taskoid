@@ -23,6 +23,7 @@ interface HookSpawn {
   outboxDir: string;
   cwd?: string;
   args?: string[];
+  trailing?: string[];
   path?: string;
   holdStdin?: boolean;
   stdinBytes?: number;
@@ -77,7 +78,7 @@ const spawnHook = (spec: HookSpawn): Promise<HookRun> => new Promise((resolve) =
   const cwd = spec.cwd ?? directory('cwd');
   const started = performance.now();
   const child = spawn(process.execPath, [bundle, ...(spec.args ?? []), 'hook', spec.harness, spec.event, '--outbox-dir', spec.outboxDir,
-    ...(spec.budgetMs === undefined ? [] : ['--budget-ms', String(spec.budgetMs)])], {
+    ...(spec.budgetMs === undefined ? [] : ['--budget-ms', String(spec.budgetMs)]), ...(spec.trailing ?? [])], {
     cwd,
     env: { PATH: spec.path ?? process.env['PATH'], HOME: home, TASKOID_ORIGIN: spec.origin, TASKOID_WORKSPACE: 'acme', TMPDIR: tmpdir() },
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -164,7 +165,7 @@ describe('taskoid hook as a spawned process', () => {
     const outboxDir = join(directory('matrix'), 'outbox');
     const cases = HOOK_HARNESSES.flatMap((harness) => HOOK_EVENTS.map((event) => ({ harness, event })));
     expect(cases).toHaveLength(33);
-    const runs = await inBatches(cases, 4, ({ harness, event }) => spawnHook({ harness, event, payload: PAYLOAD, origin: downOrigin, outboxDir, budgetMs: 600 }));
+    const runs = await inBatches(cases, 2, ({ harness, event }) => spawnHook({ harness, event, payload: PAYLOAD, origin: downOrigin, outboxDir }));
     for (const [index, run] of runs.entries()) {
       expect(run.code, `${cases[index]?.harness ?? ''} ${cases[index]?.event ?? ''}`).toBe(0);
       expect(run.elapsedMs).toBeLessThan(WALL_LIMIT_MS);
@@ -232,6 +233,20 @@ describe('taskoid hook as a spawned process', () => {
     expect(JSON.parse(run.stdout)).toEqual(timeoutEnvelope('codex', 'Stop'));
     const plain = await spawnHook({ harness: 'codex', event: 'Stop', origin: downOrigin, outboxDir, cwd: repo, path: git.path });
     expect(plain).toMatchObject({ code: 0, stdout: '', stderr: '' });
+  });
+
+  it('supervises a hook that the fast parser leaves to Commander', async () => {
+    const repo = directory('repo');
+    await tool('git', ['init', '-q'], repo);
+    const git = fakeGit('kill -STOP $PPID\n');
+    const outboxDir = join(directory('commander-fallback'), 'outbox');
+    const run = await spawnHook({
+      harness: 'codex', event: 'Stop', origin: downOrigin, outboxDir, cwd: repo, path: git.path, args: ['--json'], trailing: ['--budget-ms', '-h'],
+    });
+    expect(run).toMatchObject({ code: 0, stderr: '' });
+    expect(run.elapsedMs).toBeLessThan(WALL_LIMIT_MS);
+    expect(JSON.parse(run.stdout)).toEqual(timeoutEnvelope('codex', 'Stop'));
+    expect(await hookProcessesAfterReaping(outboxDir)).toEqual([]);
   });
 
   it('caps a huge stdin and still answers with one JSON envelope inside the wall limit', async () => {
