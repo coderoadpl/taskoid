@@ -216,7 +216,8 @@ compared exactly:
   never inside prose;
 - ISO-8601 instants become `<timestamp>` (calendar dates stay);
 - the values of the own keys `token`, `host` (the CLI machine's hostname),
-  `requestId`, `nextCursor` (when not null) and `contentVersion` are masked,
+  `requestId`, `nextCursor` (when not null), `contentVersion` and `today` (the
+  portfolio's server-side date) are masked,
   and a semver `version` becomes `<version>` so a release bump does not
   rewrite the corpus (integer entity versions stay).
 
@@ -254,7 +255,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links),
   vitest with coverage (`node`/`web`/`config`), and then the compiler/gate probes (`pnpm run test:probes`)
-  in a separate single-fork run without coverage across **<!--count:test-files-->248<!--/count--> test files**; coverage thresholds are
+  in a separate single-fork run without coverage across **<!--count:test-files-->249<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
@@ -267,7 +268,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   `check` green AND `smoke` green.**
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->297<!--/count--> integration tests against a real
+<!--count:integration-tests-->302<!--/count--> integration tests against a real
 Postgres and <!--count:e2e-tests-->47<!--/count--> Playwright tests across
 <!--count:e2e-specs-->17<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and

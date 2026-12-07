@@ -77,6 +77,8 @@ interface FakeApi {
   addWorkLogEvent: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   routeWorkLog: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   listEpics: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  overview: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  portfolio: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   getEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   createEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   updateEpic: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
@@ -181,6 +183,7 @@ const h = vi.hoisted(
     onToken: null,
     api: {
       listWorkLogs: vi.fn(), getWorkLog: vi.fn(), upsertWorkLog: vi.fn(), updateWorkLog: vi.fn(), linkWorkLogTask: vi.fn(), addWorkLogEvent: vi.fn(), routeWorkLog: vi.fn(),
+      overview: vi.fn(), portfolio: vi.fn(),
       listEpics: vi.fn(), getEpic: vi.fn(), createEpic: vi.fn(), updateEpic: vi.fn(), deleteEpic: vi.fn(),
       startEpic: vi.fn(), completeEpic: vi.fn(), cancelEpic: vi.fn(), reopenEpic: vi.fn(), restoreEpic: vi.fn(),
       updateTask: vi.fn(),
@@ -363,6 +366,7 @@ beforeEach(() => {
 
   for (const fn of [
     h.api.currentMe, h.api.workspace, h.api.updateWorkspace,
+    h.api.overview, h.api.portfolio,
     h.api.health,
     h.api.me,
     h.api.listTenants,
@@ -1690,6 +1694,77 @@ describe('task fields and label commands', () => {
     expect(h.api.updateLabel).toHaveBeenCalledWith(labelId, { name: 'Renamed' }, false);
     await run('label', 'delete', labelId, '--dry-run', '--json');
     expect(h.api.deleteLabel).toHaveBeenCalledWith(labelId, true);
+  });
+});
+
+describe('overview and portfolio commands', () => {
+  const projectId = 'prj_01hw938nkre008000000000010';
+  const epicId = 'epc_01hw938nkre008000000000010';
+  const progress = { total: 2, started: 0, completed: 1, cancelled: 0, percent: 50 };
+  const bar = { span: { start: '2026-11-01', end: '2026-12-05', startSource: 'startOn', endSource: 'targetOn' }, blocked: true, percent: 50, progress, ticks: [{ workLogId: 'wl_01hw938nkre008000000000010' }] };
+  const epicBar = { ...bar, id: epicId, ref: 'E-1', name: 'Launch', color: 'gray', state: 'active', targetOn: '2026-12-05', otherProjectIds: [] };
+  const portfolio = {
+    today: '2026-12-07', timezone: 'Europe/Warsaw',
+    projects: [
+      { id: projectId, key: 'INB', name: 'Inbox', color: 'gray', lastActivityAt: '2026-12-07T10:00:00Z', epics: [epicBar], unplanned: null },
+      { id: projectId, key: 'OPS', name: 'Ops', color: 'gray', lastActivityAt: '2026-12-06T10:00:00Z', epics: [],
+        unplanned: { ...bar, span: { ...bar.span, start: '2026-12-07', end: '2026-12-07', startSource: 'today', endSource: 'projected' }, blocked: false, percent: null, ticks: [] } },
+    ],
+    unassignedEpics: [{ ...epicBar, ref: 'E-2', name: 'Loose', blocked: false, ticks: [] }],
+  };
+
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('prints the overview as one JSON envelope or as human lines', async () => {
+    h.api.overview.mockResolvedValue(ok({
+      projects: [{ id: projectId, key: 'INB', name: 'Inbox', color: 'gray', openCount: 3, startedCount: 1, nextDueOn: '2026-12-09', lastActivityAt: '2026-12-07T10:00:00Z' }],
+      epics: [{ id: epicId, ref: 'E-1', name: 'Launch', state: 'active', progress }],
+      blocked: [{ id: 'tsk_1', ref: 'INB-2', title: 'Wait', projectId, blocked: true, openBlockerCount: 1 }],
+      needsDecision: [{ id: 'tsk_2', ref: 'INB-3', title: 'Pick', projectId, reasons: ['agentQuestion'] }],
+      activeWorkLogs: [{ id: 'wl_1', agentKind: 'codex', projectId, taskIds: [], host: 'dev-host', lastActivityAt: '2026-12-07T10:00:00Z' }],
+    }));
+    await run('--json', 'overview');
+    expect(soleJson()).toMatchObject({ ok: true, data: { projects: [{ key: 'INB' }] } });
+    expect(h.api.overview).toHaveBeenCalledWith();
+    logSpy.mockClear();
+    await run('overview');
+    expect(logSpy).toHaveBeenLastCalledWith([
+      'INB\tInbox\topen 3\tstarted 1\tdue 2026-12-09', 'E-1\tLaunch\t[active]\t50%', 'blocked\tINB-2\tWait', 'decide\tINB-3\tPick\tagentQuestion', 'active\twl_1\tcodex\tdev-host',
+    ].join('\n'));
+    h.api.overview.mockResolvedValue(ok({ projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [] }));
+    await run('overview');
+    expect(logSpy).toHaveBeenLastCalledWith('no projects');
+  });
+
+  it('defaults the portfolio window to 30 days back and 90 days ahead of the local date', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 7, 12));
+    h.api.portfolio.mockResolvedValue(ok(portfolio));
+    await run('--json', 'portfolio');
+    expect(h.api.portfolio).toHaveBeenCalledWith({ from: '2026-11-07', to: '2027-03-07' });
+    expect(soleJson()).toMatchObject({ ok: true, data: { today: '2026-12-07' } });
+  });
+
+  it('passes an explicit window and closed epics, and prints bars per project', async () => {
+    h.api.portfolio.mockResolvedValue(ok(portfolio));
+    await run('portfolio', '--from', '2026-11-01', '--to', '2026-12-31', '--include-closed');
+    expect(h.api.portfolio).toHaveBeenCalledWith({ from: '2026-11-01', to: '2026-12-31', includeClosed: 'true' });
+    expect(logSpy).toHaveBeenLastCalledWith([
+      'today 2026-12-07 (Europe/Warsaw)',
+      'INB\tInbox', '  E-1\tLaunch\t2026-11-01..2026-12-05\t50%\tblocked\t1 tick(s)',
+      'OPS\tOps', '  unplanned\t2026-12-07..2026-12-07\t-',
+      'no home project', '  E-2\tLoose\t2026-11-01..2026-12-05\t50%',
+    ].join('\n'));
+  });
+
+  it('rejects a reversed or malformed window before calling the API', async () => {
+    await run('--json', 'portfolio', '--from', '2026-12-05', '--to', '2026-12-01');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
+    expect(process.exitCode).toBe(2);
+    logSpy.mockClear();
+    await run('--json', 'portfolio', '--from', 'yesterday');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
+    expect(h.api.portfolio).not.toHaveBeenCalled();
   });
 });
 
