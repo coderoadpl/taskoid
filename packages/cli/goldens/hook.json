@@ -1,0 +1,32 @@
+{
+  "argv": [
+    "--json",
+    "hook",
+    "claude-code",
+    "SessionStart",
+    "--outbox-dir",
+    "{{local}}/outbox",
+    "--budget-ms",
+    "1000"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "harness": "claude-code",
+      "event": "SessionStart",
+      "action": "recorded",
+      "reason": null,
+      "queued": true,
+      "flushed": 1,
+      "dropped": 0,
+      "pending": 0,
+      "hookOutput": {
+        "hookSpecificOutput": {
+          "hookEventName": "SessionStart",
+          "additionalContext": "Taskoid WorkLog: <wl#7>.\nShared repository: no project picked. Route candidates:\n- <prj#8> Book: chapters\n- <prj#9> Blog\nRoute with: taskoid worklog route <wl#7> <prj_id>"
+        }
+      }
+    }
+  }
+}
