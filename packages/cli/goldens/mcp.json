@@ -1280,6 +1280,11 @@
                         "default": false,
                         "type": "boolean"
                       },
+                      "completedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                      },
                       "clientItemId": {
                         "type": "string",
                         "minLength": 1,
@@ -5830,7 +5835,7 @@
         "content": [
           {
             "type": "text",
-            "text": "{\"ok\":true,\"data\":{\"items\":[{\"untrustedTitle\":\"Write homepage copy\",\"parentId\":null,\"epicId\":null,\"projectId\":\"<prj#2>\",\"statusId\":\"<sts#8>\",\"sectionId\":\"<sec#1>\",\"priority\":2,\"labelIds\":[\"<lbl#1>\"],\"due\":{\"kind\":\"date\",\"date\":\"2026-12-01\"},\"deadline\":null,\"start\":null,\"durationMinutes\":null,\"estimate\":null,\"blocked\":false,\"blockedReason\":null,\"assigneeActorId\":null,\"externalRefs\":[],\"id\":\"<tsk#1>\",\"tenantId\":\"tenant-acme\",\"workspaceId\":\"<wsp#1>\",\"ref\":\"WEB-1\",\"statusCategory\":\"unstarted\",\"rank\":\"V0V\",\"createdBy\":\"<auth-id#1>\",\"createdByActorId\":\"<act#1>\",\"updatedByActorId\":\"<act#1>\",\"createdAt\":\"<timestamp>\",\"updatedAt\":\"<timestamp>\",\"completedAt\":null,\"cancelledAt\":null,\"version\":4,\"openBlockerCount\":0,\"openBlockerRef\":null},{\"untrustedTitle\":\"Draft the hero section\",\"parentId\":\"<tsk#1>\",\"epicId\":null,\"projectId\":\"<prj#2>\",\"statusId\":\"<sts#12>\",\"sectionId\":null,\"priority\":4,\"labelIds\":[],\"due\":null,\"deadline\":null,\"start\":null,\"durationMinutes\":null,\"estimate\":null,\"blocked\":false,\"blockedReason\":null,\"assigneeActorId\":null,\"externalRefs\":[],\"id\":\"<tsk#3>\",\"tenantId\":\"tenant-acme\",\"workspaceId\":\"<wsp#1>\",\"ref\":\"WEB-2\",\"statusCategory\":\"cancelled\",\"rank\":\"V1V\",\"createdBy\":\"<auth-id#1>\",\"createdByActorId\":\"<act#1>\",\"updatedByActorId\":\"<act#1>\",\"createdAt\":\"<timestamp>\",\"updatedAt\":\"<timestamp>\",\"completedAt\":null,\"cancelledAt\":\"<timestamp>\",\"version\":6,\"openBlockerCount\":0,\"openBlockerRef\":null}]},\"meta\":{\"requestId\":\"<request-id>\",\"schemaVersion\":\"1\",\"nextCursor\":\"<cursor>\",\"truncated\":false}}"
+            "text": "{\"ok\":true,\"data\":{\"items\":[{\"untrustedTitle\":\"Write homepage copy\",\"parentId\":null,\"epicId\":null,\"projectId\":\"<prj#2>\",\"statusId\":\"<sts#8>\",\"sectionId\":\"<sec#1>\",\"priority\":2,\"labelIds\":[\"<lbl#1>\"],\"due\":{\"kind\":\"date\",\"date\":\"2026-12-01\"},\"deadline\":null,\"start\":null,\"durationMinutes\":null,\"estimate\":null,\"blocked\":false,\"blockedReason\":null,\"assigneeActorId\":null,\"externalRefs\":[],\"completedAt\":null,\"id\":\"<tsk#1>\",\"tenantId\":\"tenant-acme\",\"workspaceId\":\"<wsp#1>\",\"ref\":\"WEB-1\",\"statusCategory\":\"unstarted\",\"rank\":\"V0V\",\"createdBy\":\"<auth-id#1>\",\"createdByActorId\":\"<act#1>\",\"updatedByActorId\":\"<act#1>\",\"createdAt\":\"<timestamp>\",\"updatedAt\":\"<timestamp>\",\"cancelledAt\":null,\"version\":4,\"openBlockerCount\":0,\"openBlockerRef\":null},{\"untrustedTitle\":\"Draft the hero section\",\"parentId\":\"<tsk#1>\",\"epicId\":null,\"projectId\":\"<prj#2>\",\"statusId\":\"<sts#12>\",\"sectionId\":null,\"priority\":4,\"labelIds\":[],\"due\":null,\"deadline\":null,\"start\":null,\"durationMinutes\":null,\"estimate\":null,\"blocked\":false,\"blockedReason\":null,\"assigneeActorId\":null,\"externalRefs\":[],\"completedAt\":null,\"id\":\"<tsk#3>\",\"tenantId\":\"tenant-acme\",\"workspaceId\":\"<wsp#1>\",\"ref\":\"WEB-2\",\"statusCategory\":\"cancelled\",\"rank\":\"V1V\",\"createdBy\":\"<auth-id#1>\",\"createdByActorId\":\"<act#1>\",\"updatedByActorId\":\"<act#1>\",\"createdAt\":\"<timestamp>\",\"updatedAt\":\"<timestamp>\",\"cancelledAt\":\"<timestamp>\",\"version\":6,\"openBlockerCount\":0,\"openBlockerRef\":null}]},\"meta\":{\"requestId\":\"<request-id>\",\"schemaVersion\":\"1\",\"nextCursor\":\"<cursor>\",\"truncated\":false}}"
           }
         ],
         "structuredContent": {
@@ -5860,6 +5865,7 @@
                 "blockedReason": null,
                 "assigneeActorId": null,
                 "externalRefs": [],
+                "completedAt": null,
                 "id": "<tsk#1>",
                 "tenantId": "tenant-acme",
                 "workspaceId": "<wsp#1>",
@@ -5871,7 +5877,6 @@
                 "updatedByActorId": "<act#1>",
                 "createdAt": "<timestamp>",
                 "updatedAt": "<timestamp>",
-                "completedAt": null,
                 "cancelledAt": null,
                 "version": 4,
                 "openBlockerCount": 0,
@@ -5895,6 +5900,7 @@
                 "blockedReason": null,
                 "assigneeActorId": null,
                 "externalRefs": [],
+                "completedAt": null,
                 "id": "<tsk#3>",
                 "tenantId": "tenant-acme",
                 "workspaceId": "<wsp#1>",
@@ -5906,7 +5912,6 @@
                 "updatedByActorId": "<act#1>",
                 "createdAt": "<timestamp>",
                 "updatedAt": "<timestamp>",
-                "completedAt": null,
                 "cancelledAt": "<timestamp>",
                 "version": 6,
                 "openBlockerCount": 0,

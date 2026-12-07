@@ -26,9 +26,7 @@
         // dr:drill client provisioning shell out to; not package dependencies.
         "gpg",
         "sha256sum",
-        "dpkg-deb",
-        // System binary (coreutils) the Todoist importer tests use to create a FIFO.
-        "mkfifo"
+        "dpkg-deb"
       ]
     },
     "packages/*": {
