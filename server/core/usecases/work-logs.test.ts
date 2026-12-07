@@ -532,7 +532,9 @@ describe('work log sensitive projects', () => {
     expect(bodyOf(event)).toMatchObject({ data: { event: { data: {} } } });
     expect(await listWorkLogs(reader, {}, f.deps)).toMatchObject({ ok: true, value: { items: [{ summary: '[sensitive]', artifacts: [] }] } });
     expect(await getWorkLog(reader, id, f.deps)).toMatchObject({ ok: true, value: { summary: '[sensitive]', artifacts: [], events: [] } });
-    expect(await getWorkLog(reader, id, f.deps, { sourceEventId: 'e-1' })).toMatchObject({ ok: true, value: { events: [] } });
+    expect(await getWorkLog(reader, id, f.deps, { sourceEventId: 'e-1' }))
+      .toMatchObject({ ok: false, error: { code: 'forbidden', message: 'Cannot inspect work log events without sensitive:read' } });
+    expect(await getWorkLog(reader, id, f.deps, { sourceEventId: 'missing' })).toMatchObject({ ok: false, error: { code: 'forbidden' } });
     expect(await updateWorkLog(reader, id, { title: 'x' }, f.deps, { ...writeRequest, ifMatch: '"9"' }, serializeTestWrite))
       .toMatchObject({ ok: false, error: { details: { current: { summary: '[sensitive]', artifacts: [] } } } });
     const full = withScopes(human, ['worklogs:read', 'sensitive:read']);

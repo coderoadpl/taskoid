@@ -320,6 +320,7 @@ export const getWorkLog = async (ctx: Ctx, id: string, deps: Pick<WorkLogDeps, '
   if (!stored || !readable(ctx, stored.log)) return missingLog();
   const { log, sensitive } = stored;
   const redact = redactsFor(ctx, sensitive);
+  if (parsed.data.sourceEventId !== undefined && redact) return err(forbidden('Cannot inspect work log events without sensitive:read'));
   const [links, events, hosts] = await Promise.all([
     deps.workLogs.tasks(scope.value, log.id),
     redact ? Promise.resolve([]) : detailEvents(deps, scope.value, log.id, parsed.data.sourceEventId),

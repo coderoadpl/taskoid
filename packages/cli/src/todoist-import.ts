@@ -1,7 +1,7 @@
 import { collectPages, type ApiClient } from '@taskoid/client';
 import { auditEventIdSchema, epicBatchInputSchema, epicIdSchema } from '@taskoid/contract';
 import {
-  appError, decodePublicId, err, internal, ok, planTodoistImport, todoistSnapshotSchema, unavailable, validation,
+  appError, decodePublicId, err, internal, ok, planTodoistImport, PUBLIC_ID_PREFIXES, todoistSnapshotSchema, unavailable, validation,
   type AppError, type Result, type TodoistImportOperation, type TodoistImportPlan, type TodoistSnapshot,
 } from '@taskoid/domain';
 import { z } from 'zod';
@@ -222,7 +222,7 @@ const canonicalId = (prefix: 'usr' | 'act', value: string) => {
   const decoded = decodePublicId(prefix, value);
   if (decoded !== null) return decoded;
   if (UUID.test(value)) return value.toLowerCase();
-  return value === '' || /^[a-z]{2,3}_/u.test(value) ? undefined : value;
+  return value === '' || PUBLIC_ID_PREFIXES.some((other) => other !== prefix && decodePublicId(other, value) !== null) ? undefined : value;
 };
 const samePrincipal = (prefix: 'usr' | 'act', a: string | null, b: string | null) => {
   if (a === null || b === null) return a === b;
@@ -246,9 +246,11 @@ const batchSettlement = (
 };
 
 const recoverBatchAudits = async (
-  pending: readonly string[], membersOf: (key: string) => readonly string[] | undefined, reconciled: ReadonlyMap<string, string>, me: Principal, api: ApiClient,
+  pending: readonly string[], membersOf: (key: string) => readonly string[] | undefined, reconciled: ReadonlyMap<string, string>,
+  claimed: ReadonlySet<string>, me: Principal, api: ApiClient,
 ): Promise<Result<Map<string, SettledBatch>, AppError>> => {
   const settled = new Map<string, SettledBatch>();
+  const taken = new Set(claimed);
   const events = await collectPages((cursor) => api.listAudit({ cursor }));
   if (!events.ok) return events;
   for (const event of events.value.items) {
@@ -256,7 +258,15 @@ const recoverBatchAudits = async (
     if (event.entityType !== 'epic_batch' || event.action !== 'epic_batch.create' || key === null || !pending.includes(key) || settled.has(key)) continue;
     if (!samePrincipal('usr', event.actorUserId, me.user.id) || !samePrincipal('act', event.actorId, me.actor?.id ?? null)) continue;
     const batch = batchSettlement(event, membersOf(key), reconciled);
-    if (batch !== undefined) settled.set(key, batch);
+    if (batch === undefined) {
+      return err(appError('conflict', `${key}: the audit log records this interrupted batch, but its epics cannot be matched one to one to the batch proposals; the batch stays pending`));
+    }
+    const epicIds = Object.values(batch.epicByProposal);
+    if (epicIds.some((epicId) => taken.has(epicId))) {
+      return err(appError('conflict', `${key}: an epic recorded for this interrupted batch is already claimed by another import receipt; the batch stays pending`));
+    }
+    for (const epicId of epicIds) taken.add(epicId);
+    settled.set(key, batch);
   }
   return ok(settled);
 };
@@ -391,21 +401,31 @@ const execute = async (plan: ImportPlan, deps: ImportDeps, proposeEpics: boolean
       return sent;
     }),
   ];
-  for (const step of steps) {
-    const done = await step();
-    if (!done.ok) return done;
-  }
-  if (!proposeEpics) return ok(report(plan, false, { recovered }));
+  const proposalKeys = plan.epicProposals.map((proposal) => proposal.idempotencyKey);
+  const batchKey = batchKeyOf(plan.epicProposals);
+  const audited = new Map<string, string>();
+  const supersededBy = (key: string) => {
+    const seen = new Set<string>();
+    const queue = [...(data.pendingBatches[key]?.supersedes ?? [])];
+    for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
+      if (seen.has(next)) continue;
+      seen.add(next);
+      queue.push(...(data.pendingBatches[next]?.supersedes ?? []));
+    }
+    return seen;
+  };
   const settleBatch = (key: string, auditId: string, epicByProposal: Readonly<Record<string, string>>) => {
+    const retired = supersededBy(key);
     for (const [proposalKey, epicId] of Object.entries(epicByProposal)) {
       data.markers[proposalKey] = epicId;
       claimed.add(epicId);
     }
-    for (const superseded of data.pendingBatches[key]?.supersedes ?? []) {
+    for (const superseded of retired) {
       data.pending = without(data.pending, superseded);
       data.pendingBatches = without(data.pendingBatches, superseded);
     }
     record(key, auditId);
+    audited.set(key, auditId);
   };
   const commitBatch = async (key: string, proposals: readonly Proposal[]): Promise<Result<string, AppError>> => {
     const input = epicBatchInputSchema.parse(epicBatch(proposals, resolve));
@@ -422,65 +442,77 @@ const execute = async (plan: ImportPlan, deps: ImportDeps, proposeEpics: boolean
     settleBatch(key, receipt.revertAuditId, epicByProposal);
     return ok(receipt.revertAuditId);
   };
-  const proposalKeys = plan.epicProposals.map((proposal) => proposal.idempotencyKey);
-  const batchKey = batchKeyOf(plan.epicProposals);
-  const audited = new Map<string, string>();
-  const supersededBy = (key: string) => {
-    const seen = new Set<string>();
-    const queue = [...(data.pendingBatches[key]?.supersedes ?? [])];
-    for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
-      if (seen.has(next)) continue;
-      seen.add(next);
-      queue.push(...(data.pendingBatches[next]?.supersedes ?? []));
+  const membersOf = (key: string) => data.pendingBatches[key]?.proposals ?? (key === batchKey && proposalKeys.length > 0 ? proposalKeys : undefined);
+  const settlePending = async (proposals: readonly Proposal[]): Promise<Result<Map<string, string>, AppError>> => {
+    const reconciled = await reconcileEpics(proposals.filter((proposal) => data.markers[proposal.idempotencyKey] === undefined), resolve, reads);
+    if (!reconciled.ok) return reconciled;
+    const unclaimed = new Map([...reconciled.value].filter(([, epicId]) => !claimed.has(epicId)));
+    if (pendingBatches().length === 0) return ok(unclaimed);
+    const me = await reads.currentMe();
+    if (!me.ok) return me;
+    const audits = await recoverBatchAudits(pendingBatches(), membersOf, unclaimed, claimed, me.value, reads);
+    if (!audits.ok) return audits;
+    for (const [key, batch] of audits.value) {
+      if (data.pending[key] === undefined) continue;
+      settleBatch(key, batch.auditId, batch.epicByProposal);
+      recovered.push(...Object.keys(batch.epicByProposal));
     }
-    return seen;
+    return ok(new Map([...unclaimed].filter(([key, epicId]) => data.markers[key] === undefined && !claimed.has(epicId))));
   };
+  const guard = (reconciled: ReadonlyMap<string, string>): Result<Set<string>, AppError> => {
+    const open = new Set(plan.epicProposals.flatMap(({ idempotencyKey }) => data.markers[idempotencyKey] === undefined && !reconciled.has(idempotencyKey) ? [idempotencyKey] : []));
+    const unsettled = pendingBatches();
+    const blocked = unsettled.find((key) => {
+      const members = membersOf(key);
+      return members === undefined || members.length === 0 || members.some((member) => !open.has(member));
+    });
+    if (blocked !== undefined) {
+      return err(appError('conflict', `${blocked}: the epics of an interrupted batch may exist in Taskoid but the batch is missing from the audit log; the batch stays pending`));
+    }
+    const tips = unsettled.filter((key) => unsettled.every((other) => other === key || supersededBy(key).has(other)));
+    if (unsettled.length > 1 && tips.length !== 1) {
+      return err(appError('conflict', `${unsettled.join(', ')}: no single interrupted batch supersedes all the others, so none of them can be retried safely; the batches stay pending`));
+    }
+    return ok(open);
+  };
+  if (proposeEpics && pendingBatches().length > 0) {
+    const settled = await settlePending(plan.epicProposals.filter((proposal) => proposal.rootTaskKeys.every((key) => data.markers[key] !== undefined)));
+    if (!settled.ok) return settled;
+    const checked = guard(settled.value);
+    if (!checked.ok) return checked;
+  }
+  for (const step of steps) {
+    const done = await step();
+    if (!done.ok) return done;
+  }
+  if (!proposeEpics) return ok(report(plan, false, { recovered }));
   const replaced = supersededBy(batchKey);
   const replayable = pendingBatches().every((other) => other === batchKey || replaced.has(other));
   if (proposalKeys.length > 0 && data.pending[batchKey] !== undefined && replayable) {
     const replayed = await commitBatch(batchKey, plan.epicProposals);
     if (replayed.ok) {
-      audited.set(batchKey, replayed.value);
       recovered.push(...proposalKeys);
       if (pendingBatches().length === 0) return ok(report(plan, false, { recovered, revertAuditId: replayed.value }));
     } else if (replayed.error.code !== 'conflict' && replayed.error.code !== 'idempotency_key_reused') return replayed;
   }
-  const membersOf = (key: string) => data.pendingBatches[key]?.proposals ?? (key === batchKey && proposalKeys.length > 0 ? proposalKeys : undefined);
-  const reconciled = await reconcileEpics(plan.epicProposals.filter((proposal) => data.markers[proposal.idempotencyKey] === undefined), resolve, reads);
-  if (!reconciled.ok) return reconciled;
-  if (pendingBatches().length > 0) {
-    const me = await reads.currentMe();
-    if (!me.ok) return me;
-    const audits = await recoverBatchAudits(pendingBatches(), membersOf, reconciled.value, me.value, reads);
-    if (!audits.ok) return audits;
-    for (const [key, batch] of audits.value) {
-      if (data.pending[key] === undefined) continue;
-      settleBatch(key, batch.auditId, batch.epicByProposal);
-      audited.set(key, batch.auditId);
-      recovered.push(...Object.keys(batch.epicByProposal));
-    }
-  }
-  const candidates = plan.epicProposals.filter((proposal) => data.markers[proposal.idempotencyKey] === undefined);
-  const matched = new Map([...reconciled.value].filter(([key, epicId]) => data.markers[key] === undefined && !claimed.has(epicId)));
-  const remaining = candidates.filter((proposal) => !matched.has(proposal.idempotencyKey));
-  const open = new Set(remaining.map((proposal) => proposal.idempotencyKey));
-  const unsettled = pendingBatches();
-  const blocked = unsettled.find((key) => {
-    const members = membersOf(key);
-    return members === undefined || members.length === 0 || members.some((member) => !open.has(member));
-  });
-  if (blocked !== undefined) {
-    return err(appError('conflict', `${blocked}: the epics of an interrupted batch may exist in Taskoid but the batch is missing from the audit log; the batch stays pending`));
-  }
-  for (const [key, id] of matched) { record(key, id); recovered.push(key); }
+  const matched = await settlePending(plan.epicProposals);
+  if (!matched.ok) return matched;
+  const open = guard(matched.value);
+  if (!open.ok) return open;
+  for (const [key, id] of matched.value) { record(key, id); recovered.push(key); }
+  const remaining = plan.epicProposals.filter((proposal) => open.value.has(proposal.idempotencyKey));
   const revertAuditId = audited.get(batchKey) ?? [...audited.values()][0];
   if (remaining.length === 0) return ok(report(plan, false, { recovered, ...(revertAuditId === undefined ? {} : { revertAuditId }) }));
   const idempotencyKey = batchKeyOf(remaining);
-  const supersedes = [...new Set([
-    ...unsettled, ...[...unsettled, idempotencyKey].flatMap((key) => data.pendingBatches[key]?.supersedes ?? []),
-  ])].filter((key) => key !== idempotencyKey);
+  const unsettled = pendingBatches();
+  const retry = unsettled.includes(idempotencyKey);
+  if (retry && unsettled.some((other) => other !== idempotencyKey && !supersededBy(idempotencyKey).has(other))) {
+    return err(appError('conflict', `${idempotencyKey}: this interrupted batch does not supersede every other interrupted batch, so it cannot be retried safely; the batches stay pending`));
+  }
+  const existing = data.pendingBatches[idempotencyKey];
+  const supersedes = retry ? existing?.supersedes ?? [] : [...new Set([...unsettled, ...unsettled.flatMap((key) => data.pendingBatches[key]?.supersedes ?? [])])];
   data.pending[idempotencyKey] = now().toISOString();
-  data.pendingBatches[idempotencyKey] = { proposals: [...open], ...(supersedes.length === 0 ? {} : { supersedes }) };
+  data.pendingBatches[idempotencyKey] = { proposals: existing?.proposals ?? [...open.value], ...(supersedes.length === 0 ? {} : { supersedes }) };
   deps.receipts.save(data);
   const committed = await commitBatch(idempotencyKey, remaining);
   if (!committed.ok) return committed;
