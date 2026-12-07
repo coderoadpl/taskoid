@@ -600,16 +600,41 @@ describe('work log sensitive projects', () => {
       await upsert(f, { host: 'mbp' }, reader);
       expect(f.guards.at(-1)?.expectedReadSensitive).toBeUndefined();
       const id = wire(f.logs[0]?.id);
-      for (const outcome of [
-        await upsert(f, { host: 'mbp', title: 'Again' }, reader),
-        await updateWorkLog(reader, id, { title: 'x' }, f.deps, writeRequest, serializeTestWrite),
-        await addWorkLogEvent(reader, id, { sourceEventId: 'e-1', eventName: 'note' }, f.deps, writeRequest, serializeTestWrite),
-        await routeWorkLog(reader, id, { projectId: prj(PROJECT) }, f.deps, writeRequest, serializeTestWrite),
-        await linkWorkLogThread(reader, id, { url: 'https://app.t3.codes/threads/env-1/thread-1' }, f.deps, writeRequest, serializeTestWrite),
+      for (const operation of [
+        () => upsert(f, { host: 'mbp', title: 'Again' }, reader),
+        () => updateWorkLog(reader, id, { title: 'x' }, f.deps, writeRequest, serializeTestWrite),
+        () => addWorkLogEvent(reader, id, { sourceEventId: 'e-1', eventName: 'note' }, f.deps, writeRequest, serializeTestWrite),
+        () => routeWorkLog(reader, id, { projectId: prj(PROJECT) }, f.deps, writeRequest, serializeTestWrite),
+        () => linkWorkLogThread(reader, id, { url: 'https://app.t3.codes/threads/env-1/thread-1' }, f.deps, writeRequest, serializeTestWrite),
       ]) {
-        expect(outcome).toMatchObject({ ok: true });
+        const guardsBefore = f.guards.length;
+        expect(await operation()).toMatchObject({ ok: true });
+        expect(f.guards).toHaveLength(guardsBefore + 1);
         expect(f.guards.at(-1)?.expectedReadSensitive).toBe(false);
       }
+    });
+
+    it('redacts a dry-run duplicate event fetched after the log turned sensitive unless the caller has sensitive:read', async () => {
+      const f = fixture();
+      await upsert(f, { host: 'mbp', projectId: prj(PROJECT), summary: 'Notes' }, reader);
+      const logId = f.logs[0]?.id ?? '';
+      const id = wire(logId);
+      const body = { sourceEventId: 'e-1', eventName: 'note', data: { text: 'secret' } };
+      await addWorkLogEvent(reader, id, body, f.deps, writeRequest, serializeTestWrite);
+      const workLogs: WorkLogRepository = {
+        ...f.deps.workLogs,
+        findEvent: async (tenant, workLogId, source) => { f.taintedLogs.add(logId); return f.deps.workLogs.findEvent(tenant, workLogId, source); },
+      };
+      const racing = { ...f.deps, workLogs };
+      const previewData = async (ctx: Ctx) => {
+        f.taintedLogs.delete(logId);
+        const preview = await addWorkLogEvent(ctx, id, body, racing, { ...writeRequest, dryRun: true }, serializeTestWrite);
+        expect(preview).toMatchObject({ ok: true, value: { dryRun: true, result: { duplicate: true } } });
+        return preview.ok && 'dryRun' in preview.value ? preview.value.result.event.data : null;
+      };
+      expect(await previewData(reader)).toEqual({});
+      expect(await previewData(withScopes(human, ['worklogs:read', 'worklogs:write', 'sensitive:read']))).toEqual({ text: 'secret' });
+      expect(f.events).toHaveLength(1);
     });
   });
 

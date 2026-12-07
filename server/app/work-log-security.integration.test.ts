@@ -14,7 +14,7 @@ import { linkWorkLogThread, routeWorkLog, updateWorkLog, upsertWorkLog } from '#
 import type { WorkLogWrite } from '#core/work-log-port.js';
 import type { WriteRequest } from '#core/write.js';
 import * as schema from '#adapters/db/schema.js';
-import { actors, projects, statuses, tasks, tenantAdmins, tenants, workLogs, workLogTasks } from '#adapters/db/schema.js';
+import { actors, idempotencyRecords, projects, statuses, tasks, tenantAdmins, tenants, workLogs, workLogTasks } from '#adapters/db/schema.js';
 import { createDeps } from './composition.js';
 import { parseEnv } from './env.js';
 
@@ -208,10 +208,12 @@ describe('work log repository sensitivity guards', () => {
     if (row === undefined) throw new Error(`missing work log ${id}`);
     return row.version;
   };
-  const receipt = async (id: string, write: Omit<WorkLogWrite, 'expectedVersion'>) => {
+  const receipt = async (id: string, write: Omit<WorkLogWrite, 'expectedVersion'>, req = request()) => {
     const version = await versionOf(id);
-    return deps.workLogs.recordReceipt(tenantId, { id, version }, { ...write, expectedVersion: version }, request(), { status: 200, headers: {}, body: '{}' });
+    return deps.workLogs.recordReceipt(tenantId, { id, version }, { ...write, expectedVersion: version }, req, { status: 200, headers: {}, body: '{}' });
   };
+  const receiptRows = (key: string) => db.select({ state: idempotencyRecords.state, resultingIds: idempotencyRecords.resultingIds })
+    .from(idempotencyRecords).where(and(eq(idempotencyRecords.tenantId, tenantId), eq(idempotencyRecords.key, key)));
   const stale = { ok: false, error: { code: 'conflict', details: { reason: 'workspace_changed' } } };
 
   beforeAll(async () => {
@@ -240,6 +242,16 @@ describe('work log repository sensitivity guards', () => {
     const [latch] = await db.select({ tainted: workLogs.sensitiveTainted }).from(workLogs).where(eq(workLogs.id, linked));
     expect(latch?.tainted).toBe(false);
     expect(await receipt(linked, { expectedReadSensitive: false })).toMatchObject(stale);
+  });
+
+  it('stores no idempotency record for a stale sensitivity expectation and keeps the one an allowed receipt writes', async () => {
+    const latched = await created('s-guard-keyed', { projectId: prj(sensitiveProject) });
+    await route(latched, projectA);
+    const keyed = request('security-receipt-1');
+    expect(await receipt(latched, { expectedReadSensitive: false }, keyed)).toMatchObject(stale);
+    expect(await receiptRows('security-receipt-1')).toEqual([]);
+    expect(await receipt(latched, {}, keyed)).toMatchObject({ ok: true, value: { replayed: false } });
+    expect(await receiptRows('security-receipt-1')).toEqual([{ state: 'completed', resultingIds: [wl(latched)] }]);
   });
 
   it('rejects a task link whose project sensitivity no longer matches the expectation', async () => {

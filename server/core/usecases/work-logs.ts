@@ -525,9 +525,10 @@ export const addWorkLogEvent = async (ctx: Ctx, id: string, body: unknown, deps:
     const guard = { ...readGuard(hidden), ...projectWrite(log.projectId, sensitive, undefined) };
     const duplicate = await deps.workLogs.findEvent(tenantId, log.id, sourceEventId);
     if (duplicate) {
+      const redactDuplicate = redact || (request.dryRun && !canReadSensitive(ctx));
       return commit({ ctx, deps, tenantId, request }, {
         before: log, next: log, action: 'work_log.event', write: { expectedVersion: log.version, ...guard }, sensitive: hidden,
-        output: (saved): EventResult => ({ workLog: present(saved), event: presentEvent(duplicate, redact), duplicate: true }),
+        output: (saved): EventResult => ({ workLog: present(saved), event: presentEvent(duplicate, redactDuplicate), duplicate: true }),
       }, serialize);
     }
     const event: WorkLogEvent = { id: deps.ids.nextId(), workLogId: log.id, eventName, sourceEventId, occurredAt: instant(occurredAt) ?? now, receivedAt: now, data: data ?? {} };
