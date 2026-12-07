@@ -1,0 +1,20 @@
+{
+  "name": "@taskoid/mcp",
+  "version": "0.0.0",
+  "description": "Taskoid MCP server: JSON-RPC engine, tools and the stdio transport",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.js"
+    }
+  },
+  "dependencies": {
+    "@taskoid/client": "workspace:*",
+    "@taskoid/contract": "workspace:*",
+    "@taskoid/domain": "workspace:*",
+    "zod": "^4.4.3"
+  }
+}

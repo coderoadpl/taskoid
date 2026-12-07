@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { encodePublicId } from '@taskoid/domain';
 
 import { buildCliBundle } from '../../scripts/cli-binary.js';
@@ -18,9 +19,9 @@ interface Step {
   name: string;
   home: Home;
   argv: string[];
+  stdin?: string | unknown[];
   capture?: Record<string, string>;
   env?: Record<string, string>;
-  stdin?: string;
   before?: (vars: Map<string, string>, db: pg.Client) => Promise<void>;
   after?: (parsed: unknown, db: pg.Client) => Promise<void>;
 }
@@ -332,6 +333,13 @@ const SCENARIO: Step[] = [
   { name: 'repo-resolve--invalid', home: 'anon', argv: ['--json', 'repo', 'resolve', '--cwd', '{{local}}/invalid'] },
   { name: 'migrate-todoist-json', home: 'anon', argv: ['--json', '--workspace', 'acme', '--origin', 'https://taskoid.example', 'migrate', 'todoist-json', '{{local}}/todoist'] },
   { name: 'migrate-todoist-json--write', home: 'anon', argv: ['--json', '--workspace', 'acme', 'migrate', 'todoist-json', '{{local}}/todoist', '--project-map', '{{local}}/todoist-map.json', '--write'] },
+  { name: 'mcp', home: 'owner', argv: ['mcp'], stdin: [
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'goldens', version: '1' } } },
+    { jsonrpc: '2.0', method: 'notifications/initialized' },
+    { jsonrpc: '2.0', id: 2, method: 'server/discover', params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } } },
+    { jsonrpc: '2.0', id: 3, method: 'tools/list' },
+    { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'find_tasks', arguments: { projectId: '{{web}}', limit: 2 } } },
+  ] },
   {
     name: 'hook', home: 'owner', argv: ['--json', 'hook', 'claude-code', 'SessionStart', '--outbox-dir', '{{local}}/outbox', '--budget-ms', '1000'],
     stdin: '{"session_id":"golden-hook","source":"startup","cwd":"{{local}}/shared/notes"}',
@@ -349,16 +357,27 @@ const cliEnv = (home: string): NodeJS.ProcessEnv => ({
   T3CODE_THREAD_ID: undefined, T3CODE_ENVIRONMENT_ID: undefined, ANTIGRAVITY_CONVERSATION_ID: undefined,
 });
 
+const rpcIdSchema = z.object({ id: z.union([z.string(), z.number()]) });
+
 const runStdin = (args: string[], env: NodeJS.ProcessEnv, cwd: string, input: string): Promise<Run> => new Promise((resolve, reject) => {
   const child = spawn(process.execPath, args, { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
   let stdout = '';
   let stderr = '';
+  const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
   child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
   child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
   child.on('error', reject);
-  child.on('close', (code) => { resolve({ code: code ?? -1, stdout, stderr }); });
+  child.on('close', (code) => {
+    clearTimeout(timer);
+    resolve({ code: code ?? 1, stdout, stderr });
+  });
   child.stdin.end(input);
 });
+
+const byRequestOrder = (stdin: unknown[], replies: unknown[]): unknown[] => {
+  const order = stdin.flatMap((message) => rpcIdSchema.safeParse(message).data?.id ?? []);
+  return [...replies].sort((left, right) => order.indexOf(rpcIdSchema.parse(left).id) - order.indexOf(rpcIdSchema.parse(right).id));
+};
 
 const updating = process.env['TASKOID_CLI_GOLDENS'] === 'update';
 
@@ -410,9 +429,28 @@ describe('CLI golden corpus (NFR-17)', () => {
         const argv = step.argv.map((arg) => fill(arg, vars));
         const home = homes[step.home] ?? workDir;
         const env = { ...cliEnv(home), ...step.env };
-        const result = step.stdin === undefined
-          ? await run(process.execPath, [bundle, ...argv], env, home)
-          : await runStdin([bundle, ...argv], env, home, fill(step.stdin, vars));
+        if (Array.isArray(step.stdin)) {
+          const stdin = step.stdin;
+          const lines = stdin.map((message) => `${fill(JSON.stringify(message), vars)}\n`);
+          const result = await runStdin([bundle, ...argv], env, home, lines.join(''));
+          let replies: unknown[];
+          try {
+            replies = result.stdout.split('\n').filter((line) => line !== '').map((line): unknown => JSON.parse(line));
+          } catch {
+            throw new Error(`${step.name}: stdout is not JSON lines (exit ${String(result.code)})\nstdout: ${result.stdout}\nstderr: ${result.stderr}`);
+          }
+          const actual: GoldenRecord = { transport: 'stdio', argv: step.argv, stdin, exitCode: result.code, stdout: byRequestOrder(stdin, replies).map(normalize) };
+          if (updating) writeGolden(step.name, actual);
+          else {
+            const expected = readGolden(step.name);
+            if (expected === null) mismatches.push(`${step.name}: no golden (run pnpm run cli:goldens:update)`);
+            else if (JSON.stringify(expected) !== JSON.stringify(actual)) mismatches.push(`${step.name}:\n  expected ${JSON.stringify(expected)}\n  actual   ${JSON.stringify(actual)}`);
+          }
+          continue;
+        }
+        const result = typeof step.stdin === 'string'
+          ? await runStdin([bundle, ...argv], env, home, fill(step.stdin, vars))
+          : await run(process.execPath, [bundle, ...argv], env, home);
         let parsed: unknown;
         try {
           parsed = JSON.parse(result.stdout);

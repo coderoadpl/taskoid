@@ -22,8 +22,8 @@ normative). This file is the one-screen distillation for anyone editing
   (`drizzle`, `pg`, `better-auth`, `@vercel/*`, `@neondatabase/*`, the email
   SDKs) live **only** here and in the platform entry `../api/index.ts`. Never
   `app/`.
-- `app/` → `core/`, `adapters/`, `@taskoid/contract`, `@taskoid/domain`; it is
-  the composition root.
+- `app/` → `core/`, `adapters/`, `@taskoid/contract`, `@taskoid/domain`, and
+  `@taskoid/mcp` for the `POST /mcp` route; it is the composition root.
 
 ## What may import it
 

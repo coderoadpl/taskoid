@@ -14,6 +14,11 @@ const matchesOriginForm = (target: string | undefined, url: URL) => {
 
 export const isNativeLoopbackIngress = (req: Request) => loopbackRequests.has(req);
 export const nativeServePeer = (req: Request) => servePeers.get(req);
+export const inheritNativeIngress = (from: Request, to: Request) => {
+  if (loopbackRequests.has(from)) loopbackRequests.add(to);
+  const peer = servePeers.get(from);
+  if (peer !== undefined) servePeers.set(to, peer);
+};
 
 export const nativePublicFetch = (fetch: NativeFetch, privateListener: boolean): NativeFetch => (request, bindings) => {
   const { incoming } = bindings;

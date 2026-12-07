@@ -19,7 +19,8 @@
     "@taskoid/auth-client": "workspace:*",
     "@taskoid/client": "workspace:*",
     "@taskoid/contract": "workspace:*",
-    "@taskoid/domain": "workspace:*"
+    "@taskoid/domain": "workspace:*",
+    "@taskoid/mcp": "workspace:*"
   },
   "files": [
     "bin",

@@ -90,6 +90,7 @@ import { workspaceUpdateSchema } from '@taskoid/domain';
 import { parseWriteRequest, readJsonBody } from './write-request.js';
 import { APP_VERSION } from './version.js';
 import { tailscaleAuthorization } from './tailscale-owner.js';
+import { registerMcpRoute } from './mcp.js';
 
 type Vars = { Variables: { identity: Identity; sessionId: string | null } };
 
@@ -174,6 +175,8 @@ export const buildApp = (deps: AppDeps) => {
       ...(database === 'up' ? { migrations: await deps.health.migrationStatus() } : {}),
     }));
   });
+
+  registerMcpRoute(app, deps);
 
   if (auth && !tailscaleOwner) app.on(['GET', 'POST'], BETTER_AUTH_API_PATH_PATTERN, (c) => auth.handler(c.req.raw));
 

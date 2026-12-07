@@ -122,8 +122,9 @@ const legacyProfiles = (legacy: z.output<typeof legacyConfigSchema>): CliConfig 
   });
 };
 
-const migrateLegacyConfig = (legacy: z.output<typeof legacyConfigSchema>): CliConfig => {
+const migrateLegacyConfig = (legacy: z.output<typeof legacyConfigSchema>, persist: boolean): CliConfig => {
   const migrated = legacyProfiles(legacy);
+  if (!persist) return migrated;
   atomicWriteConfig(migrated);
   console.error(
     `taskoid: migrated ~/.config/taskoid/config.json to per-origin profiles (${migrated.currentOrigin})`,
@@ -143,7 +144,7 @@ export const readConfigQuietly = (): CliConfig => {
   }
 };
 
-export const loadConfig = (): CliConfig => {
+export const loadConfig = ({ persistMigration = true }: { persistMigration?: boolean } = {}): CliConfig => {
   let text: string;
   try {
     text = readFileSync(configFile, 'utf8');
@@ -179,7 +180,7 @@ export const loadConfig = (): CliConfig => {
   if (record.success && Object.hasOwn(record.data, 'profiles')) return emptyConfig();
 
   const legacy = legacyConfigSchema.safeParse(raw);
-  if (legacy.success) return migrateLegacyConfig(legacy.data);
+  if (legacy.success) return migrateLegacyConfig(legacy.data, persistMigration);
 
   throw new Error(
     `taskoid: invalid ~/.config/taskoid/config.json: ${current.error.issues
