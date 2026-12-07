@@ -9,4 +9,5 @@ export const compilerProbes = [
   'config-regression/license-allow-list.test.ts',
   'config-regression/scaffolder-templates.test.ts',
   'scripts/db-generate.test.ts',
+  'scripts/hook-process.test.ts',
 ];

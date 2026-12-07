@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -8,6 +8,7 @@ import { HOOK_EVENTS, HOOK_HARNESSES } from '@taskoid/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { runProbe } from '../config-regression/probe-process.js';
 import { buildCliBundle } from './cli-binary.js';
 
 const WALL_LIMIT_MS = 1500;
@@ -124,15 +125,21 @@ const diesWithin = async (pid: number, timeoutMs: number): Promise<boolean> => {
   return true;
 };
 
-const hookProcesses = (outboxDir: string): string[] =>
-  execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8' }).split('\n').filter((line) => line.includes(outboxDir));
+const tool = async (command: string, args: readonly string[], cwd?: string): Promise<string> => {
+  const result = await runProbe(command, args, { encoding: 'utf8', timeout: 10_000, ...(cwd === undefined ? {} : { cwd }) });
+  expect(result.status, `${command} ${args.join(' ')}: ${result.stderr}`).toBe(0);
+  return result.stdout;
+};
+
+const hookProcesses = async (outboxDir: string): Promise<string[]> =>
+  (await tool('ps', ['-axo', 'pid=,command='])).split('\n').filter((line) => line.includes(outboxDir));
 
 const hookProcessesAfterReaping = async (outboxDir: string): Promise<string[]> => {
   const until = performance.now() + 500;
-  let left = hookProcesses(outboxDir);
+  let left = await hookProcesses(outboxDir);
   while (left.length > 0 && performance.now() < until) {
     await new Promise((resolve) => setTimeout(resolve, 20));
-    left = hookProcesses(outboxDir);
+    left = await hookProcesses(outboxDir);
   }
   return left;
 };
@@ -176,7 +183,7 @@ describe('taskoid hook as a spawned process', () => {
 
   it('exits 0, records nothing and leaves no git process behind when git hangs', async () => {
     const repo = directory('repo');
-    execFileSync('git', ['init', '-q'], { cwd: repo });
+    await tool('git', ['init', '-q'], repo);
     const bin = directory('bin');
     const pidFile = join(bin, 'pids');
     writeFileSync(join(bin, 'git'), `#!/bin/sh\nsleep 30 &\necho $! > '${pidFile}'\necho $$ >> '${pidFile}'\nwait\n`);
@@ -197,7 +204,7 @@ describe('taskoid hook as a spawned process', () => {
 
   it('kills a hung git and its grandchild on the supervisor deadline while the worker cannot run its own git timeout', async () => {
     const repo = directory('repo');
-    execFileSync('git', ['init', '-q'], { cwd: repo });
+    await tool('git', ['init', '-q'], repo);
     const git = fakeGit('sleep 30 &\necho $! > PID_FILE\necho $$ >> PID_FILE\nkill -STOP $PPID\nwait\n');
     const outboxDir = join(directory('git-stopped'), 'outbox');
     const run = await spawnHook({
@@ -214,7 +221,7 @@ describe('taskoid hook as a spawned process', () => {
 
   it('prints the fallback JSON envelope when the worker dies early without output', async () => {
     const repo = directory('repo');
-    execFileSync('git', ['init', '-q'], { cwd: repo });
+    await tool('git', ['init', '-q'], repo);
     const git = fakeGit('kill -9 $PPID\n');
     const outboxDir = join(directory('worker-killed'), 'outbox');
     const run = await spawnHook({
@@ -250,7 +257,7 @@ describe('taskoid hook as a spawned process', () => {
   it('exits 0 inside the wall limit on the default budget when reading the config blocks in the kernel', async () => {
     const home = directory('fifo-home');
     mkdirSync(join(home, '.config', 'taskoid'), { recursive: true });
-    execFileSync('mkfifo', [join(home, '.config', 'taskoid', 'config.json')]);
+    await tool('mkfifo', [join(home, '.config', 'taskoid', 'config.json')]);
     const outboxDir = join(directory('fifo'), 'outbox');
     const plain = await spawnHook({ harness: 'claude-code', event: 'Stop', origin: downOrigin, outboxDir, home });
     expect(plain).toMatchObject({ code: 0, stdout: '', stderr: '' });
