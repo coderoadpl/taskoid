@@ -35,7 +35,8 @@ const MASKED_KEYS: Record<string, string> = {
 // Better Auth id is 32 alphanumerics with no guaranteed digit or letter case,
 // so a character-class test cannot tell it from a word; it is matched by
 // position only (a whole string value, or after `personal-`).
-export const createGoldenNormalizer = (origin: string): ((value: unknown) => unknown) => {
+export const createGoldenNormalizer = (origin: string, workDirs: readonly string[] = []): ((value: unknown) => unknown) => {
+  const workDirsLongestFirst = [...new Set(workDirs)].filter((dir) => dir !== '').sort((left, right) => right.length - left.length);
   const aliases = new Map<string, string>();
   const counters = new Map<string, number>();
   const alias = (kind: string, raw: string): string => {
@@ -47,7 +48,8 @@ export const createGoldenNormalizer = (origin: string): ((value: unknown) => unk
     aliases.set(raw, label);
     return label;
   };
-  const normalizeString = (text: string): string => text
+  const normalizeString = (text: string): string => workDirsLongestFirst
+    .reduce((masked, dir) => masked.split(dir).join('<work-dir>'), text)
     .split(origin).join('<origin>')
     .replace(PUBLIC_ID, (match, prefix: string) => alias(prefix, match))
     .replace(UUID, (match) => alias('uuid', match.toLowerCase()))

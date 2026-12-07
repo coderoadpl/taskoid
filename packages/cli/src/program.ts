@@ -7,7 +7,8 @@ import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInput
 import { captureAntigravitySession, captureT3Thread, parseT3ThreadUrl, workspaceUpdateSchema } from '@taskoid/domain';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync, statSync } from 'node:fs';
+import { resolve as resolvePath } from 'node:path';
 import { hostname } from 'node:os';
 import { Command, Option } from 'commander';
 import { z } from 'zod';
@@ -39,10 +40,12 @@ import {
   normalizeSlug,
   notFound,
   ok,
+  todoistProjectMapSchema,
   validation,
   type AppError,
   type BoardId,
   type Result,
+  type TodoistProjectMap,
 } from '@taskoid/domain';
 
 import {
@@ -59,6 +62,8 @@ import {
 import { hostHeaders } from './host-label.js';
 import { describeOpen, localTrustedRoots, realDirectory, runOpen, type OpenExecutor } from './open-action.js';
 import { emit, type OutputMode } from './output.js';
+import { isDirectory, resolveRepoConfig, TASKOID_JSON, type RepoResolution } from './repo-config.js';
+import { migrateTodoistJson, type MigrationReport } from './todoist-json-migration.js';
 import { CLI_VERSION } from './version.js';
 
 export const program = new Command('taskoid')
@@ -283,6 +288,7 @@ const PREVIEWABLE_COMMANDS = new Set([
   'epic create', 'epic update', 'epic start', 'epic complete', 'epic cancel', 'epic reopen', 'epic delete', 'epic restore',
   'worklog upsert', 'worklog update', 'worklog link-task', 'worklog event', 'worklog route', 'worklog link-thread',
   't3 map-host', 't3 unmap-host',
+  'migrate todoist-json',
 ]);
 
 const commandPath = (command: Command): string =>
@@ -1816,6 +1822,116 @@ t3.command('unmap-host <host>').description('Remove the T3 environment mapping o
   emit(await ctx.api.unmapT3Host(host, { dryRun: ctx.dryRun }), ctx.output,
     (data) => 'dryRun' in data ? preview(data) : `unmapped: ${data.mapping.host}`);
 });
+
+const localOutputSchema = z.object({ json: z.boolean(), quiet: z.boolean() });
+const localOutput = (): OutputMode => localOutputSchema.parse(program.opts());
+
+const resolutionLine = (resolution: RepoResolution): string => {
+  switch (resolution.status) {
+    case 'project': return `project ${resolution.projectId} in workspace ${resolution.workspaceId} (${resolution.configPath})`;
+    case 'shared': return [`shared: ${String(resolution.candidates.length)} candidate(s), none picked (${resolution.configPath})`,
+      ...resolution.candidates.map((route) => `  ${route.projectId}\t${route.label}`)].join('\n');
+    case 'declined': return `declined on ${resolution.askedAt} (${resolution.configPath})`;
+    case 'unmapped': return `unmapped: no ${TASKOID_JSON} for ${resolution.mainRepoRoot ?? resolution.cwd}`;
+    case 'invalid': return `invalid ${resolution.configPath}`;
+  }
+};
+
+const repo = program.command('repo').description('Repository mapping to Taskoid projects (.taskoid.json)');
+repo.command('resolve').description('Resolve the .taskoid.json mapping for a directory; shared mode lists candidates and never picks one')
+  .option('--cwd <dir>', 'directory to resolve from (default: the current directory)')
+  .action((options: unknown) => {
+    const output = localOutput();
+    const input = parseArgs(z.object({ cwd: z.string().min(1).optional() }), optionsRecord(options), output);
+    if (input === undefined) return;
+    const directory = resolvePath(input.cwd ?? process.cwd());
+    if (!isDirectory(directory)) {
+      emit(err(validation(`--cwd is not a directory: ${directory}`)), output, () => '');
+      return;
+    }
+    const resolution = resolveRepoConfig(directory);
+    if (resolution.status === 'invalid') {
+      const subject = resolution.reason === 'git' ? 'Unreadable git repository' : `Invalid ${TASKOID_JSON}`;
+      emit(err(validation(`${subject}: ${resolution.configPath}`, { issues: resolution.issues })), output, () => '');
+      return;
+    }
+    emit(ok(resolution), output, resolutionLine);
+  });
+
+const migrationLines = (report: MigrationReport): string => [
+  ...report.items.flatMap((item) => [
+    `${item.status}\t${item.write}\t${item.source} -> ${item.target}`,
+    ...(item.status === 'invalid' ? [] : item.warnings.map((warning) => `  warning(${warning.code}) ${warning.path}: ${warning.message}`)),
+    ...(item.status === 'duplicate' ? [`  same mapping as ${item.duplicateOf}${item.scope === 'repository' ? ' (another clone of the same repository)' : ''}`] : []),
+    ...(item.status === 'conflict' ? [item.scope === 'target'
+      ? (report.items.some((other) => other.target === item.target
+        && (other.status === 'convert' || (other.status === 'duplicate' && other.scope === 'repository')))
+        ? `  differs from ${item.conflictsWith.join(', ')}, which wins`
+        : `  disagrees with ${item.conflictsWith.join(', ')}; nothing written`)
+      : `  disagrees with ${item.conflictsWith.join(', ')} for the same repository; nothing written`] : []),
+    ...(item.status === 'invalid' ? [`  ${item.error.message}`] : []),
+  ]),
+  `${report.write ? 'written' : 'dry run'}: ${Object.entries(report.counts).map(([key, value]) => `${key} ${String(value)}`).join(', ')}`,
+].join('\n');
+
+const migrateOptionsSchema = z.object({ projectMap: z.string().min(1).optional(), write: z.boolean() });
+const migrateGlobalsSchema = z.object({
+  workspace: z.string().optional(), tenant: z.string().optional(), origin: z.string().optional(), apiUrl: z.string().optional(), dryRun: z.boolean(),
+});
+
+const readProjectMap = (file: string): Result<TodoistProjectMap, AppError> => {
+  let raw: unknown;
+  try {
+    if (!statSync(file).isFile()) return err(validation('--project-map must be a regular file'));
+    raw = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (error) {
+    return err(validation(`--project-map is not readable JSON: ${error instanceof Error ? error.message : String(error)}`));
+  }
+  const parsed = todoistProjectMapSchema.safeParse(raw);
+  return parsed.success ? ok(parsed.data) : err(validation('--project-map must map Todoist project ids to Taskoid project ids', parsed.error.flatten()));
+};
+
+const migrate = program.command('migrate').description('One-off migrations into Taskoid');
+migrate.command('todoist-json [paths...]')
+  .description('Convert .claude/todoist.json files under the given paths (default: the current directory) into .taskoid.json; a dry run unless --write. Uses --workspace and --origin for the new files')
+  .option('--project-map <file>', 'JSON object mapping Todoist project ids to Taskoid project ids')
+  .option('--write', 'write each .taskoid.json (an existing one is never overwritten)', false)
+  .action((paths: string[], options: unknown) => {
+    const output = localOutput();
+    const input = parseArgs(migrateOptionsSchema, optionsRecord(options), output);
+    const globals = parseArgs(migrateGlobalsSchema, program.opts(), output);
+    if (input === undefined || globals === undefined) return;
+    const originValue = globals.origin ?? globals.apiUrl;
+    const origin = originValue === undefined ? undefined : originSettingSchema.safeParse(originValue);
+    if (origin !== undefined && !origin.success) {
+      emit(err(validation('--origin must be a valid URL')), output, () => '');
+      return;
+    }
+    const projectMap = input.projectMap === undefined ? undefined : readProjectMap(resolvePath(input.projectMap));
+    if (projectMap !== undefined && !projectMap.ok) {
+      emit(projectMap, output, () => '');
+      return;
+    }
+    const roots = (paths.length === 0 ? [process.cwd()] : paths).map((path) => resolvePath(path));
+    const missing = roots.filter((path) => {
+      try {
+        lstatSync(path);
+        return false;
+      } catch (error) {
+        return error instanceof Error && 'code' in error && error.code === 'ENOENT';
+      }
+    });
+    if (missing.length > 0) {
+      emit(err(validation(`Path not found: ${missing.join(', ')}`)), output, () => '');
+      return;
+    }
+    emit(ok(migrateTodoistJson(roots, {
+      workspaceId: globals.workspace ?? globals.tenant,
+      origin: origin?.data === undefined ? undefined : apiOrigin(origin.data),
+      projectMap: projectMap?.value,
+      write: input.write && !globals.dryRun,
+    })), output, migrationLines);
+  });
 
 const leafPaths = (command: Command): string[] =>
   command.commands.flatMap((child) => child.commands.length === 0 ? [commandPath(child)] : leafPaths(child));
