@@ -4,7 +4,7 @@ import { defineConfig, devices } from '@playwright/test';
 // e2e gate uses, kept in its own suite and its own config so a moved screenshot
 // can never redden the required `e2e` check. Baselines are rendered by the linux
 // CI runner only — see `ignoreSnapshots` and `snapshotPathTemplate` below.
-const PORT = 46390;
+const PORT = 29390;
 const baseURL = `http://localhost:${PORT}`;
 
 export default defineConfig({

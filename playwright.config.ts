@@ -5,7 +5,7 @@ import { defineConfig, devices } from '@playwright/test';
 // registered as a single-tenant custom domain, serving the built web bundle
 // from `entry.node.ts` — the same server production runs. Kept out of
 // `pnpm run check` (needs a browser + Postgres); runs as its own CI job.
-const PORT = 46390;
+const PORT = 29390;
 const baseURL = `http://localhost:${PORT}`;
 
 export default defineConfig({
