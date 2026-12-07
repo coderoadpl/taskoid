@@ -258,7 +258,8 @@ it('includes a WorkLog begun before the window when its last activity overlaps i
   const epic = data.projects.find((p) => p.key === key(0))?.epics.find((e) => e.ref === 'E-1');
   expect(epic?.blocked).toBe(false);
   expect(data.projects.flatMap((p) => p.epics.flatMap((e) => e.ticks))).toMatchObject([
-    { workLogId: encodePublicId('wl', workLogId(0)), state: 'active', t3ThreadId: 'thread-0', t3EnvironmentId: 'environment' },
+    { workLogId: encodePublicId('wl', workLogId(0)), state: 'active', t3ThreadId: 'thread-0', t3EnvironmentId: 'environment',
+      open: { kind: 'url', url: 'https://app.t3.codes/threads/environment/thread-0' } },
   ]);
 });
 

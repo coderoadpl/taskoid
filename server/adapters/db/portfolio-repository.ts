@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { epicSchema, projectSchema, statusCategorySchema } from '@taskoid/domain';
+import { deriveWorkLogOpen, epicSchema, projectSchema, statusCategorySchema, workLogResumeSchema } from '@taskoid/domain';
 import type { PortfolioRepository } from '#core/portfolio-port.js';
 import type { Db } from './client.js';
 
@@ -23,6 +23,8 @@ const rowSchema = z.object({
     t3EnvironmentId: z.string().nullable(), t3ThreadId: z.string().nullable(),
     agentKind: z.enum(['claude-code', 'codex', 't3-code', 'antigravity', 'other']),
     state: z.enum(['active', 'idle', 'waiting', 'interrupted', 'failed', 'ended']),
+    threadUrl: z.string().nullable(), cwd: z.string().nullable(), repoRoot: z.string().nullable(), resume: workLogResumeSchema.nullable(),
+    mappedEnvironmentId: z.string().nullable(),
   })),
 });
 const rowsSchema = z.object({ rows: z.array(rowSchema) });
@@ -102,7 +104,9 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
         ) AS clipped WHERE starts_at < ends_at
       ), window_logs AS MATERIALIZED (
         SELECT l.id, l.started_at AS at, l.agent_kind AS "agentKind", l.state, l.host,
-          l.native_session_id AS "nativeSessionId", l.native_thread_id AS "nativeThreadId", l.t3_environment_id AS "t3EnvironmentId", l.t3_thread_id AS "t3ThreadId"
+          l.native_session_id AS "nativeSessionId", l.native_thread_id AS "nativeThreadId", l.t3_environment_id AS "t3EnvironmentId", l.t3_thread_id AS "t3ThreadId",
+          l.thread_url AS "threadUrl", l.cwd, l.repo_root AS "repoRoot", l.resume,
+          (SELECT m.environment_id FROM t3_host_mappings m WHERE m.tenant_id = l.tenant_id AND m.host = l.host) AS "mappedEnvironmentId"
         FROM work_logs l
         WHERE l.tenant_id = ${tenantId}
           AND l.started_at < ((${query.to}::date + 2)::timestamp AT TIME ZONE 'UTC')
@@ -132,6 +136,12 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
       FROM workspace`);
     const row = rowsSchema.parse(result).rows[0];
     if (row === undefined) throw new Error('Resolved workspace disappeared before portfolio read');
-    return row;
+    return {
+      ...row,
+      ticks: row.ticks.map(({ threadUrl, cwd, repoRoot, resume, mappedEnvironmentId, ...tick }) => ({
+        ...tick,
+        open: deriveWorkLogOpen({ ...tick, threadUrl, cwd, repoRoot, resume }, new Map(mappedEnvironmentId === null ? [] : [[tick.host, mappedEnvironmentId]])),
+      })),
+    };
   },
 });

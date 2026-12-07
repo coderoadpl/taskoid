@@ -37,6 +37,7 @@ const snapshot: PortfolioSnapshot = {
   ticks: [2, 1].map((p) => ({
     projectId: uuid(p), epicId: uuid(11), id: uuid(21), at: instant, state: 'active', agentKind: 't3-code', host: 'dev-host',
     nativeSessionId: 'native-session', nativeThreadId: 'native-thread', t3ThreadId: 't3-thread', t3EnvironmentId: 't3-environment',
+    open: { kind: 'url', url: 'https://app.t3.codes/threads/t3-environment/t3-thread' },
   })),
 };
 
@@ -68,7 +69,8 @@ it('returns every span source, uses the oldest root link on a tie, and deduplica
   expect(data.projects[0]?.epics).toMatchObject([
     { ref: 'E-11', targetOn: '2026-12-05', span: { start: '2026-11-29', end: '2026-12-05', startSource: 'startOn', endSource: 'targetOn' },
       percent: 50, blocked: true, otherProjectIds: [encodePublicId('prj', uuid(1))],
-      ticks: [{ workLogId: encodePublicId('wl', uuid(21)), agentKind: 't3-code', host: 'dev-host', t3ThreadId: 't3-thread', t3EnvironmentId: 't3-environment', nativeSessionId: 'native-session' }] },
+      ticks: [{ workLogId: encodePublicId('wl', uuid(21)), agentKind: 't3-code', host: 'dev-host', t3ThreadId: 't3-thread', t3EnvironmentId: 't3-environment', nativeSessionId: 'native-session',
+        open: { kind: 'url', url: 'https://app.t3.codes/threads/t3-environment/t3-thread' } }] },
     { ref: 'E-12', targetOn: null, span: { start: '2026-11-20', end: '2026-11-24', startSource: 'startedAt', endSource: 'completedAt' } },
     { ref: 'E-13', span: { start: '2026-10-25', end: '2026-12-06', startSource: 'firstActivity', endSource: 'projected' } },
   ]);

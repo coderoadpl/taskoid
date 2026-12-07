@@ -1,12 +1,12 @@
 import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, lte, sql, type SQL } from 'drizzle-orm';
 import {
-  appError, encodePublicId, err, WORK_LOG_LIVE_STATES, workLogEventSchema, workLogSchema, workLogTaskLinkSchema, type WorkLog, type WorkLogDisplayState,
+  appError, encodePublicId, err, t3HostMappingSchema, WORK_LOG_LIVE_STATES, workLogEventSchema, workLogSchema, workLogTaskLinkSchema, type WorkLog, type WorkLogDisplayState,
 } from '@taskoid/domain';
-import type { StoredWorkLog, WorkLogRepository, WorkLogWrite } from '#core/index.js';
+import type { StoredWorkLog, T3HostMappingWrite, WorkLogRepository, WorkLogWrite } from '#core/index.js';
 import { applyWrite } from './write-pipeline.js';
 import { findWriteReceipt } from './write-receipt.js';
 import type { Db } from './client.js';
-import { projects, tasks, tenants, workLogEvents, workLogs, workLogTasks } from './schema.js';
+import { projects, t3HostMappings, tasks, tenants, workLogEvents, workLogs, workLogTasks } from './schema.js';
 
 const COLUMNS = [
   ['id', 'id', 'uuid'], ['project_id', 'projectId', 'uuid'], ['actor_id', 'actorId', 'uuid'], ['token_id', 'tokenId', 'text'],
@@ -83,6 +83,21 @@ const settled = async <T>(write: () => Promise<T>, constraints: readonly string[
     if (isRace(error, constraints)) return err(appError('conflict', 'Work log changed during the write', { reason: 'workspace_changed' }));
     throw error;
   }
+};
+
+const mappingIs = (tenantId: string, write: T3HostMappingWrite) => (write.expectedEnvironmentId === null
+  ? sql`NOT EXISTS (SELECT 1 FROM t3_host_mappings WHERE tenant_id = ${tenantId} AND host = ${write.host})`
+  : sql`EXISTS (SELECT 1 FROM t3_host_mappings WHERE tenant_id = ${tenantId} AND host = ${write.host} AND environment_id = ${write.expectedEnvironmentId} FOR UPDATE)`);
+
+const mappingWrite = (tenantId: string, write: T3HostMappingWrite, rows: readonly { host: string; environmentId: string; updatedAt: string }[]) => {
+  if (write.op === 'delete') return sql`DELETE FROM t3_host_mappings WHERE tenant_id = ${tenantId} AND host = ${write.host} AND EXISTS (SELECT 1 FROM eligible) RETURNING host`;
+  if (write.op === 'unchanged') return sql`SELECT null::text AS host WHERE false`;
+  return sql`
+    INSERT INTO t3_host_mappings (tenant_id, host, environment_id, updated_at)
+    SELECT ${tenantId}, r.host, r."environmentId", r."updatedAt" FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
+    AS r(host text, "environmentId" text, "updatedAt" timestamptz), eligible
+    ON CONFLICT (tenant_id, host) DO UPDATE SET environment_id = EXCLUDED.environment_id, updated_at = EXCLUDED.updated_at
+    RETURNING host`;
 };
 
 export const createWorkLogRepository = (db: Db): WorkLogRepository => ({
@@ -193,4 +208,10 @@ export const createWorkLogRepository = (db: Db): WorkLogRepository => ({
   recordReceipt: (tenantId, log, write, request, response) => settled(() => applyWrite(db,
     { tenantId, result: null, rows: [], audit: [], request, response }, sql`SELECT null::uuid AS id WHERE false`, sql``,
     writeCondition(tenantId, log.id, { ...write, expectedVersion: log.version }), [encodePublicId('wl', log.id) ?? log.id])),
+  t3HostMappings: async (tenantId) => {
+    const rows = await db.select().from(t3HostMappings).where(eq(t3HostMappings.tenantId, tenantId)).orderBy(asc(t3HostMappings.host));
+    return rows.map((row) => t3HostMappingSchema.parse({ host: row.host, environmentId: row.environmentId, updatedAt: row.updatedAt.toISOString() }));
+  },
+  writeT3HostMapping: (plan, write) => settled(() => applyWrite(db, plan, mappingWrite(plan.tenantId, write, plan.rows), sql``,
+    mappingIs(plan.tenantId, write), write.op === 'unchanged' ? [write.host] : undefined), ['t3_host_mappings_pkey']),
 });

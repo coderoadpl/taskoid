@@ -1,0 +1,50 @@
+{
+  "argv": [
+    "--json",
+    "worklog",
+    "open",
+    "{{claudeLog}}",
+    "--print",
+    "--platform",
+    "linux",
+    "--local-host",
+    "golden-other"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "open": {
+        "kind": "terminal",
+        "host": "<host>",
+        "cwd": "/work/golden",
+        "argv": [
+          "claude",
+          "--resume",
+          "golden-claude"
+        ],
+        "remoteArgv": [
+          "ssh",
+          "-t",
+          "golden-host",
+          "claude",
+          "--resume",
+          "golden-claude"
+        ]
+      },
+      "step": {
+        "kind": "run",
+        "argv": [
+          "ssh",
+          "-t",
+          "golden-host",
+          "claude",
+          "--resume",
+          "golden-claude"
+        ],
+        "cwd": null
+      },
+      "ran": false
+    }
+  }
+}

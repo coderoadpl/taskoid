@@ -1,0 +1,33 @@
+{
+  "argv": [
+    "--json",
+    "--dry-run",
+    "t3",
+    "unmap-host",
+    "golden-studio"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "dryRun": true,
+      "result": {
+        "mapping": {
+          "host": "<host>",
+          "environmentId": "studio-env",
+          "updatedAt": "<timestamp>"
+        }
+      },
+      "changes": [
+        {
+          "field": "environmentId",
+          "before": "studio-env",
+          "after": null,
+          "entity": "t3_host_mapping",
+          "id": "golden-studio"
+        }
+      ],
+      "warnings": []
+    }
+  }
+}

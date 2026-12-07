@@ -1,4 +1,4 @@
-import type { AppError, Page, PageRequest, Result, WorkLog, WorkLogAgentKind, WorkLogDisplayState, WorkLogEvent, WorkLogTaskLink } from '@taskoid/domain';
+import type { AppError, T3HostMapping, Page, PageRequest, Result, WorkLog, WorkLogAgentKind, WorkLogDisplayState, WorkLogEvent, WorkLogTaskLink } from '@taskoid/domain';
 import type { AppliedWrite, PlannedWrite, StoredResponse, WriteRequest } from './write.js';
 
 export interface WorkLogListFilter {
@@ -38,6 +38,12 @@ export interface WorkLogWrite {
   parent?: { id: string; expectedProjectId: string | null; catalogVersion: number };
 }
 
+export interface T3HostMappingWrite {
+  op: 'put' | 'delete' | 'unchanged';
+  host: string;
+  expectedEnvironmentId: string | null;
+}
+
 export interface WorkLogRepository {
   list(tenantId: string, page: PageRequest & WorkLogListFilter, visibleProjectIds: readonly string[] | null): Promise<Page<StoredWorkLog>>;
   find(tenantId: string, id: string): Promise<StoredWorkLog | null>;
@@ -54,4 +60,6 @@ export interface WorkLogRepository {
   write(plan: PlannedWrite<WorkLog>, write: WorkLogWrite): Promise<Result<AppliedWrite, AppError>>;
   recordReceipt(tenantId: string, log: Pick<WorkLog, 'id' | 'version'>, write: WorkLogWrite, request: WriteRequest,
     response: StoredResponse): Promise<Result<AppliedWrite, AppError>>;
+  t3HostMappings(tenantId: string): Promise<T3HostMapping[]>;
+  writeT3HostMapping(plan: PlannedWrite<T3HostMapping>, write: T3HostMappingWrite): Promise<Result<AppliedWrite, AppError>>;
 }

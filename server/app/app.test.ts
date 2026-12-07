@@ -418,11 +418,14 @@ describe('buildApp routes', () => {
       liveProject: async () => ({ sensitive: false }), liveTask: async () => ({ projectId: storedTask.projectId, sensitive: false }),
       write: async (plan) => { workLogRows.push(...plan.rows); return ok({ response: plan.response, replayed: false }); },
       recordReceipt: async (_tenant, _log, _write, _request, response) => ok({ response, replayed: false }),
+      t3HostMappings: async () => (name === 't3HostMappingDelete' ? [{ host: 'mac', environmentId: 'env-0', updatedAt: '2026-11-23T00:00:00.000Z' }] : []),
+      writeT3HostMapping: async (plan) => ok({ response: plan.response, replayed: false }),
     };
     if (name.startsWith('workLog') && name !== 'workLogUpsert') await upsertWorkLog(fixture.ctx, 'codex', 'session-1', { host: 'mac', projectId }, deps, writeRequest, serializeTestWrite);
     const catalogInputs: Record<string, unknown> = {
       workLogUpsert: { host: 'mac', projectId }, workLogUpdate: { title: 'Updated' }, workLogLinkTask: { relation: 'primary' },
       workLogEvent: { eventName: 'turn.completed', sourceEventId: 'event-1' }, workLogRoute: { projectId },
+      workLogLinkThread: { url: 'https://app.t3.codes/threads/env-1/thread-1' }, t3HostMappingPut: { environmentId: 'env-1' }, t3HostMappingDelete: {},
       taskUpdate: { title: 'Updated' }, taskComplete: {}, taskCancel: {}, taskReopen: {},
       commentCreate: { body: 'Markdown' }, commentUpdate: { body: 'Edited' }, commentDelete: {}, commentRestore: {},
       taskRelationCreate: { kind: 'blocks', taskId: fixture.publicId('tsk', otherTaskId) }, taskRelationDelete: {},
@@ -433,12 +436,12 @@ describe('buildApp routes', () => {
       sectionCreate: { projectId, name: 'New' }, sectionUpdate: { name: 'Updated' }, sectionDelete: {}, sectionArchive: {},
       epicCreate: { name: 'New' }, epicUpdate: { name: 'Updated' }, epicDelete: {}, epicStart: {}, epicComplete: {}, epicCancel: {}, epicReopen: {}, epicRestore: {},
     };
-    const catalogId = name === 'workLogUpsert' ? 'session-1' : name.startsWith('workLog') ? fixture.publicId('wl', workLogRows[0]?.id) : name === 'auditRevert' ? encodePublicId('aud', auditEventId) ?? '' : name === 'commentCreate' ? 'INB-1' : name.startsWith('comment') ? encodePublicId('cmt', commentId) ?? '' : name.startsWith('task') ? 'INB-1' : name.startsWith('label') ? labelId : name.startsWith('epic') ? epicId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
+    const catalogId = name === 'workLogUpsert' ? 'session-1' : name.startsWith('t3HostMapping') ? 'mac' : name.startsWith('workLog') ? fixture.publicId('wl', workLogRows[0]?.id) : name === 'auditRevert' ? encodePublicId('aud', auditEventId) ?? '' : name === 'commentCreate' ? 'INB-1' : name.startsWith('comment') ? encodePublicId('cmt', commentId) ?? '' : name.startsWith('task') ? 'INB-1' : name.startsWith('label') ? labelId : name.startsWith('epic') ? epicId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
     const operation = openApiDocument.paths[route.path.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, '{$1}')]?.[route.method.toLowerCase()];
     expect(operation?.operationId).toBe(name);
     const singleResource = ['taskGet', 'tasksCreate', 'taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore'].includes(name)
       || /^(label|project|status|section|epic|comment)(Get|Create|Update|Delete|Archive|Unarchive|Restore|Start|Complete|Cancel|Reopen)$/.test(name)
-      || /^workLog(Get|Upsert|Update|LinkTask|Event|Route)$/.test(name);
+      || /^workLog(Get|Upsert|Update|LinkTask|LinkThread|Event|Route)$/.test(name);
     const check = async (response: Response, status: number, preview = false) => {
       expect(response.status).toBe(status);
       const mediaType = response.headers.get('content-type')?.split(';')[0] ?? '';

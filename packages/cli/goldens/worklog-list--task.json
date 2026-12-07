@@ -47,7 +47,25 @@
           "lastActivityAt": "<timestamp>",
           "endedAt": "<timestamp>",
           "localSequence": 3,
-          "version": 6
+          "version": 6,
+          "open": {
+            "kind": "terminal",
+            "host": "<host>",
+            "cwd": null,
+            "argv": [
+              "codex",
+              "resume",
+              "golden-session"
+            ],
+            "remoteArgv": [
+              "ssh",
+              "-t",
+              "golden-host",
+              "codex",
+              "resume",
+              "golden-session"
+            ]
+          }
         }
       ],
       "nextCursor": null

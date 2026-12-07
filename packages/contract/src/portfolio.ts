@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { colorTokenSchema, epicDateSchema, epicStateSchema } from '@taskoid/domain';
+import { colorTokenSchema, epicDateSchema, epicStateSchema, workLogOpenSchema } from '@taskoid/domain';
 import { epicProgressSchema } from './epic.js';
 import { epicIdSchema } from './epic-id.js';
 import { projectIdSchema } from './project.js';
@@ -29,6 +29,7 @@ const workLogTickSchema = z.object({
   t3EnvironmentId: sessionKey.nullable(),
   t3ThreadId: sessionKey.nullable(),
   host: sessionKey,
+  open: workLogOpenSchema,
 });
 
 const barSchema = z.object({

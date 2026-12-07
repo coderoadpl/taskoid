@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { colorTokenSchema, epicStateSchema } from '@taskoid/domain';
+import { colorTokenSchema, epicStateSchema, workLogOpenSchema } from '@taskoid/domain';
 import { epicProgressSchema } from './epic.js';
 import { epicIdSchema } from './epic-id.js';
 import { projectIdSchema } from './project.js';
@@ -23,7 +23,7 @@ export const overviewSchema = z.object({
     id: z.string().regex(/^wl_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/),
     agentKind: z.enum(['claude-code', 'codex', 't3-code', 'antigravity', 'other']),
     projectId: projectIdSchema.nullable(), taskIds: z.array(taskIdSchema),
-    host: z.string(), lastActivityAt: instant,
+    host: z.string(), lastActivityAt: instant, open: workLogOpenSchema,
   })),
 });
 

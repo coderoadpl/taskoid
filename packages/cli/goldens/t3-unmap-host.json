@@ -1,0 +1,19 @@
+{
+  "argv": [
+    "--json",
+    "t3",
+    "unmap-host",
+    "golden-studio"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "mapping": {
+        "host": "<host>",
+        "environmentId": "studio-env",
+        "updatedAt": "<timestamp>"
+      }
+    }
+  }
+}

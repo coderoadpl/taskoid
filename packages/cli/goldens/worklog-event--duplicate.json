@@ -48,7 +48,25 @@
         "lastActivityAt": "<timestamp>",
         "endedAt": null,
         "localSequence": 3,
-        "version": 4
+        "version": 4,
+        "open": {
+          "kind": "terminal",
+          "host": "<host>",
+          "cwd": null,
+          "argv": [
+            "codex",
+            "resume",
+            "golden-session"
+          ],
+          "remoteArgv": [
+            "ssh",
+            "-t",
+            "golden-host",
+            "codex",
+            "resume",
+            "golden-session"
+          ]
+        }
       },
       "event": {
         "sourceEventId": "golden-evt-1",

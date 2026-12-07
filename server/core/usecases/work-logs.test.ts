@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { appError, encodePublicId, err, ok, WORK_LOG_LIVE_STATES, type Identity, type WorkLog, type WorkLogEvent, type WorkLogTaskLink } from '@taskoid/domain';
+import { appError, encodePublicId, err, ok, WORK_LOG_LIVE_STATES, type Identity, type T3HostMapping, type WorkLog, type WorkLogEvent, type WorkLogTaskLink } from '@taskoid/domain';
 import type { Ctx } from '../context.js';
 import { serializeTestWrite, writeRequest } from '../testing/write.js';
 import type { WorkLogRepository, WorkLogWrite } from '../work-log-port.js';
 import type { PlannedWrite, WriteRequest } from '../write.js';
-import { addWorkLogEvent, getWorkLog, linkWorkLogTask, listWorkLogs, routeWorkLog, updateWorkLog, upsertWorkLog } from './work-logs.js';
+import { deleteT3HostMapping, listT3HostMappings, putT3HostMapping } from './t3-host-mappings.js';
+import { addWorkLogEvent, getWorkLog, linkWorkLogTask, linkWorkLogThread, listWorkLogs, routeWorkLog, updateWorkLog, upsertWorkLog } from './work-logs.js';
 
 const TENANT = 'workspace';
 const PROJECT = '019b0000-0000-7000-8000-0000000000a1';
@@ -31,6 +32,8 @@ const fixture = () => {
   const events: WorkLogEvent[] = [];
   const links: (WorkLogTaskLink & { workLogId: string })[] = [];
   const writes: PlannedWrite<WorkLog>[] = [];
+  const mappings = new Map<string, T3HostMapping>();
+  const mappingWrites: PlannedWrite<T3HostMapping>[] = [];
   const receipts = new Map<string, string>();
   let counter = 0;
   let catalogVersionReads = 0;
@@ -89,13 +92,23 @@ const fixture = () => {
       return ok({ response: plan.response, replayed: false });
     },
     recordReceipt: async (_tenant, _log, write, request, response) => { guards.push(write); remember(request, response.body); return ok({ response, replayed: false }); },
+    t3HostMappings: async () => [...mappings.values()].sort((a, b) => a.host.localeCompare(b.host)),
+    writeT3HostMapping: async (plan, write) => {
+      if ((mappings.get(write.host)?.environmentId ?? null) !== write.expectedEnvironmentId) return err(appError('conflict', 'stale', { reason: 'workspace_changed' }));
+      const row = plan.rows[0];
+      if (write.op === 'delete') mappings.delete(write.host);
+      if (write.op === 'put' && row) mappings.set(write.host, row);
+      mappingWrites.push(plan);
+      remember(plan.request, plan.response.body);
+      return ok({ response: plan.response, replayed: false });
+    },
   };
   const deps = {
     workLogs,
     ids: { nextId: () => `019b0000-0000-7000-8000-${String(++counter).padStart(12, '0')}` },
     clock: { nowIso: () => clock, now: () => new Date(clock) },
   };
-  return { deps, logs, events, links, writes, guards, sensitiveProjects, receipts, catalogReads: () => catalogVersionReads, tick: (at: string) => { clock = at; } };
+  return { deps, logs, events, links, writes, mappings, mappingWrites, guards, sensitiveProjects, receipts, catalogReads: () => catalogVersionReads, tick: (at: string) => { clock = at; } };
 };
 
 const upsert = (f: ReturnType<typeof fixture>, body: object, ctx = owner, request: WriteRequest = writeRequest) =>
@@ -193,6 +206,98 @@ describe('work log updates', () => {
     expect(f.writes.at(-1)?.audit[0]).toMatchObject({ action: 'work_log.route', changes: [{ field: 'projectId', before: null, after: encodePublicId('prj', PROJECT) }] });
     expect(await routeWorkLog(owner, id, { projectId: null }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
     expect(f.logs[0]?.projectId).toBeNull();
+  });
+});
+
+describe('work log thread links', () => {
+  const link = 'https://app.t3.codes/threads/env-1/thread-1';
+
+  it('stores the canonical link and ids, audits the change and keeps last activity', async () => {
+    const f = fixture();
+    await upsert(f, { host: 'mbp' });
+    const id = wire(f.logs[0]?.id);
+    f.tick('2026-12-07T12:00:00.000Z');
+    const result = await linkWorkLogThread(owner, id, { url: link }, f.deps, { ...writeRequest, ifMatch: '"1"' }, serializeTestWrite);
+    expect(result).toMatchObject({ ok: true });
+    expect(f.logs[0]).toMatchObject({ t3EnvironmentId: 'env-1', t3ThreadId: 'thread-1', threadUrl: link, version: 2, lastActivityAt: '2026-12-07T10:00:00.000Z' });
+    expect(f.writes.at(-1)?.audit[0]).toMatchObject({ action: 'work_log.link_thread' });
+    expect(f.writes.at(-1)?.audit[0]?.changes.map((change) => change.field).sort()).toEqual(['t3EnvironmentId', 't3ThreadId', 'threadUrl']);
+    expect(JSON.parse(f.writes.at(-1)?.response.body ?? '{}')).toMatchObject({ data: { workLog: { open: { kind: 'url', url: link } } } });
+  });
+
+  it('is a receipt-only no-op when the same link is set again', async () => {
+    const f = fixture();
+    await upsert(f, { host: 'mbp' });
+    const id = wire(f.logs[0]?.id);
+    await linkWorkLogThread(owner, id, { url: link }, f.deps, writeRequest, serializeTestWrite);
+    expect(await linkWorkLogThread(owner, id, { url: link }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    expect(f.writes).toHaveLength(2);
+    expect(f.logs[0]?.version).toBe(2);
+  });
+
+  it('rejects internal T3 uris, foreign links, stale If-Match and missing scopes', async () => {
+    const f = fixture();
+    await upsert(f, { host: 'mbp' });
+    const id = wire(f.logs[0]?.id);
+    expect(await linkWorkLogThread(owner, id, { url: 't3-thread://env-1/thread-1' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await linkWorkLogThread(owner, id, { url: 'https://example.com/threads/a/b' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await linkWorkLogThread(owner, id, { url: link }, f.deps, { ...writeRequest, ifMatch: '"9"' }, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'precondition_failed' } });
+    expect(await linkWorkLogThread(withScopes(owner, ['worklogs:read']), id, { url: link }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(f.logs[0]?.version).toBe(1);
+  });
+
+  it('previews a dry run without writing', async () => {
+    const f = fixture();
+    await upsert(f, { host: 'mbp' });
+    const id = wire(f.logs[0]?.id);
+    const preview = await linkWorkLogThread(owner, id, { url: link }, f.deps, { ...writeRequest, dryRun: true }, serializeTestWrite);
+    expect(preview).toMatchObject({ ok: true, value: { dryRun: true } });
+    expect(f.logs[0]?.t3ThreadId).toBeNull();
+  });
+
+  it('hides logs of projects the token cannot see', async () => {
+    const f = fixture();
+    await upsert(f, { host: 'mbp', projectId: prj(HIDDEN) });
+    const id = wire(f.logs[0]?.id);
+    expect(await linkWorkLogThread(listed, id, { url: link }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+  });
+});
+
+describe('T3 host mappings', () => {
+  it('maps a host, flips legacy T3 logs from copy to url and unmaps it', async () => {
+    const f = fixture();
+    await upsertWorkLog(owner, 't3-code', 'session-t3', { host: 'mbp', t3ThreadId: 'thread-1' }, f.deps, writeRequest, serializeTestWrite);
+    const id = wire(f.logs[0]?.id);
+    expect(await getWorkLog(owner, id, f.deps)).toMatchObject({ ok: true, value: { open: { kind: 'copy', text: 'thread-1' } } });
+    expect(await putT3HostMapping(owner, 'mbp', { environmentId: 'env-1' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    expect(f.mappingWrites.at(-1)?.audit[0]).toMatchObject({ entityType: 't3_host_mapping', entityId: 'mbp', action: 't3_host_mapping.upsert',
+      changes: [{ field: 'environmentId', before: null, after: 'env-1' }] });
+    expect(await getWorkLog(owner, id, f.deps)).toMatchObject({ ok: true, value: { open: { kind: 'url', url: 'https://app.t3.codes/threads/env-1/thread-1' } } });
+    expect(await listT3HostMappings(owner, f.deps)).toMatchObject({ ok: true, value: { items: [{ host: 'mbp', environmentId: 'env-1' }] } });
+    expect(await putT3HostMapping(owner, 'mbp', { environmentId: 'env-1' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    expect(f.mappingWrites.at(-1)?.audit).toEqual([]);
+    expect(await deleteT3HostMapping(owner, 'mbp', undefined, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    expect(f.mappings.size).toBe(0);
+    expect(await deleteT3HostMapping(owner, 'mbp', {}, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+  });
+
+  it('rejects unsafe hosts and environment ids, project-scoped tokens and missing scopes', async () => {
+    const f = fixture();
+    expect(await putT3HostMapping(owner, '-oProxyCommand=x', { environmentId: 'env-1' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await putT3HostMapping(owner, 'mbp', { environmentId: 'env 1' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await putT3HostMapping(owner, 'mbp', { environmentId: 'env-1', extra: true }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await putT3HostMapping(listed, 'mbp', { environmentId: 'env-1' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(await putT3HostMapping(withScopes(owner, ['worklogs:read']), 'mbp', { environmentId: 'env-1' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(await listT3HostMappings(withScopes(owner, ['tasks:read']), f.deps)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(await deleteT3HostMapping(owner, 'mbp', { extra: true }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(f.mappingWrites).toHaveLength(0);
+  });
+
+  it('previews a mapping change without writing', async () => {
+    const f = fixture();
+    expect(await putT3HostMapping(owner, 'mbp', { environmentId: 'env-1' }, f.deps, { ...writeRequest, dryRun: true }, serializeTestWrite))
+      .toMatchObject({ ok: true, value: { dryRun: true } });
+    expect(f.mappings.size).toBe(0);
   });
 });
 
