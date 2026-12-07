@@ -1,0 +1,59 @@
+{
+  "body": {
+    "data": {
+      "workLog": {
+        "actorId": "<act#1>",
+        "agentId": null,
+        "agentKind": "codex",
+        "agentType": null,
+        "artifacts": [],
+        "commitSha": null,
+        "cwd": null,
+        "endedAt": "2026-12-01T10:00:00.000Z",
+        "evidenceLevel": "client-reported",
+        "forkedFromThreadId": null,
+        "gitBranch": null,
+        "host": "<host>",
+        "id": "<wl#1>",
+        "installationId": null,
+        "lastActivityAt": "2026-12-01T10:00:00.000Z",
+        "localSequence": 0,
+        "modelRequested": null,
+        "modelServed": null,
+        "nativeSessionId": "fixture-session",
+        "nativeThreadId": null,
+        "open": {
+          "agentKind": "codex",
+          "argv": [
+            "codex",
+            "resume",
+            "fixture-session"
+          ],
+          "cwd": null,
+          "host": "<host>",
+          "kind": "terminal",
+          "sessionId": "fixture-session"
+        },
+        "parentWorkLogId": null,
+        "projectId": null,
+        "provider": null,
+        "repoRoot": null,
+        "repositoryUrl": null,
+        "resume": null,
+        "rootSessionId": null,
+        "startedAt": "2026-12-01T10:00:00.000Z",
+        "state": "ended",
+        "summary": null,
+        "t3EnvironmentId": null,
+        "t3ThreadId": null,
+        "threadUrl": null,
+        "title": "Drafting release notes",
+        "version": 3,
+        "worktreePath": null
+      }
+    },
+    "ok": true
+  },
+  "etag": "\"3\"",
+  "status": 200
+}

@@ -1,0 +1,14 @@
+{
+  "body": {
+    "code": "unauthorized",
+    "detail": "Authentication required",
+    "instance": "/api/v1/me",
+    "ok": false,
+    "requestId": "<request-id>",
+    "retryable": false,
+    "status": 401,
+    "title": "unauthorized",
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#unauthorized"
+  },
+  "status": 401
+}

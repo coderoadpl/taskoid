@@ -271,7 +271,7 @@ it('includes a WorkLog begun before the window when its last activity overlaps i
   const epic = data.projects.find((p) => p.key === key(0))?.epics.find((e) => e.ref === 'E-1');
   expect(epic?.blocked).toBe(false);
   expect(data.projects.flatMap((p) => p.epics.flatMap((e) => e.ticks))).toMatchObject([
-    { workLogId: encodePublicId('wl', workLogId(0)), state: 'active', t3ThreadId: 'thread-0', t3EnvironmentId: 'environment',
+    { workLogId: encodePublicId('wl', workLogId(0)), at: createdAt.toISOString(), state: 'active', t3ThreadId: 'thread-0', t3EnvironmentId: 'environment',
       open: { kind: 'url', url: 'https://app.t3.codes/threads/environment/thread-0' } },
   ]);
 });
@@ -299,7 +299,7 @@ it('never shows a listed token an unrouted WorkLog, even one linked to a task it
 it('includes out-of-window WorkLogs in activity without returning them as ticks', async () => {
   const { data } = await read();
   expect(data.projects[0]?.key).toBe(key(2));
-  expect(new Date(data.projects[0]?.lastActivityAt ?? '').toISOString()).toBe(futureAt.toISOString());
+  expect(data.projects[0]?.lastActivityAt).toBe(futureAt.toISOString());
   expect(data.projects[0]?.epics.flatMap((e) => e.ticks).some((t) => t.workLogId === encodePublicId('wl', workLogId(8000)))).toBe(false);
 });
 

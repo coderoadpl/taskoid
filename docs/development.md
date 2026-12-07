@@ -249,6 +249,21 @@ and inserts the changelog marker without committing, tagging or pushing. The
 CLI reports its own manifest's version, and `doc-lint` fails when the two
 manifests disagree.
 
+## Swift API fixtures
+
+Run `pnpm run db:up` then `pnpm run apple:fixtures:update` after an intentional
+change to an Apple allow-listed response or to the error or sync code lists.
+The recorder boots a freshly seeded `taskoid_apple_fixtures` database and
+captures HTTP status, envelope and any ETag or replay header. It reuses the
+CLI normalizer and fails on any timestamp that is not millisecond UTC
+(`YYYY-MM-DDTHH:MM:SS.mmmZ`). Every fixture gets one placeholder instant
+except `tasksQuick.json`, which keeps the dates the server computed from the
+fixed reference clock. Normal integration runs compare these files and fail on
+a fixture that no request recorded; update mode deletes such files. `check`
+checks operation coverage and the code lists without Postgres. Commit the regenerated JSON alongside
+its source change and run `apple/scripts/gate.sh spm` to exercise the Swift
+client against it. See [the Apple README](../apple/README.md#recorded-api-fixtures).
+
 ## The two gates
 
 ```bash
@@ -264,7 +279,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   [ADR-0020](decisions/0020-native-clients.md)), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links),
   vitest with coverage (`node`/`web`/`config`), and then the compiler/gate probes (`pnpm run test:probes`)
-  in a separate single-fork run without coverage across **<!--count:test-files-->289<!--/count--> test files**; coverage thresholds are
+  in a separate single-fork run without coverage across **<!--count:test-files-->290<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
@@ -281,7 +296,7 @@ collisions with Linux's ephemeral ports ([#75](https://github.com/coderoadpl/tas
 The test harnesses receive those endpoints through the environment; local defaults are unchanged.
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->344<!--/count--> integration tests against a real
+<!--count:integration-tests-->348<!--/count--> integration tests against a real
 Postgres and <!--count:e2e-tests-->47<!--/count--> Playwright tests across
 <!--count:e2e-specs-->17<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and

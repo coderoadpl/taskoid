@@ -1,0 +1,24 @@
+{
+  "body": {
+    "code": "validation",
+    "detail": "Invalid quick add",
+    "details": {
+      "fieldErrors": {
+        "text": [
+          "Too small: expected string to have >=1 characters",
+          "Text must not be blank"
+        ]
+      },
+      "formErrors": [],
+      "unknownFields": []
+    },
+    "instance": "/api/v1/tasks/quick",
+    "ok": false,
+    "requestId": "<request-id>",
+    "retryable": false,
+    "status": 400,
+    "title": "validation",
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#validation"
+  },
+  "status": 400
+}

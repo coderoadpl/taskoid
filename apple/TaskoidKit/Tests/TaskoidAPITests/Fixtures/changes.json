@@ -1,0 +1,72 @@
+{
+  "body": {
+    "data": {
+      "hasMore": true,
+      "items": [
+        {
+          "action": "epic.create",
+          "actorId": "<act#1>",
+          "actorKind": "human",
+          "at": "2026-12-01T10:00:00.000Z",
+          "entityId": "<epc#1>",
+          "entityType": "epic",
+          "projectId": null,
+          "requestId": "<request-id>",
+          "seq": "1",
+          "taskIds": []
+        },
+        {
+          "action": "task.create",
+          "actorId": "<act#1>",
+          "actorKind": "human",
+          "at": "2026-12-01T10:00:00.000Z",
+          "entityId": "<tsk#1>",
+          "entityType": "task",
+          "projectId": "<prj#1>",
+          "requestId": "<request-id>",
+          "seq": "2",
+          "taskIds": []
+        },
+        {
+          "action": "task.update",
+          "actorId": "<act#1>",
+          "actorKind": "human",
+          "at": "2026-12-01T10:00:00.000Z",
+          "entityId": "<tsk#1>",
+          "entityType": "task",
+          "projectId": "<prj#1>",
+          "requestId": "<request-id>",
+          "seq": "3",
+          "taskIds": []
+        },
+        {
+          "action": "task.completed",
+          "actorId": "<act#1>",
+          "actorKind": "human",
+          "at": "2026-12-01T10:00:00.000Z",
+          "entityId": "<tsk#1>",
+          "entityType": "task",
+          "projectId": "<prj#1>",
+          "requestId": "<request-id>",
+          "seq": "4",
+          "taskIds": []
+        },
+        {
+          "action": "task.reopened",
+          "actorId": "<act#1>",
+          "actorKind": "human",
+          "at": "2026-12-01T10:00:00.000Z",
+          "entityId": "<tsk#1>",
+          "entityType": "task",
+          "projectId": "<prj#1>",
+          "requestId": "<request-id>",
+          "seq": "5",
+          "taskIds": []
+        }
+      ],
+      "nextSeq": "5"
+    },
+    "ok": true
+  },
+  "status": 200
+}

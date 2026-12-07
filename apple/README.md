@@ -72,10 +72,12 @@ which applies these rules in order:
    reporting its JSON pointer.
 
 The generated Swift is not committed; it lives under `TaskoidKit/.build`.
-For a free-form request property, Swift `nil` omits an optional key, while a
-present `OpenAPIValueContainer` holding `nil` encodes JSON `null`. Use
-`.some(nil)` to clear an optional field such as `due`, and `projectId: nil`
-for the required container when unrouting a work log.
+Use `TaskoidClient` rather than the generated `Client`: it returns the data
+and response metadata separately, and adds the pinned workspace and write
+headers. In `TaskoidTaskPatch`, use `.set(value)` to replace a nullable field,
+`.clear` to send JSON `null`, and `.unchanged` to omit the key. Use `.unrouted`
+to send the required `projectId: null` when unrouting a work log. The wrapper
+keeps the free-form OpenAPI containers private to request encoding.
 
 The generator is pinned to 1.12.2. From 1.13.0 it emits `package import`
 lines and silences their unused-import warning only on Swift 6.4 or newer, so
@@ -94,6 +96,25 @@ flags:
 | Clean `swift build` (dependencies included) | 67.8 s |
 | Incremental build after touching `TaskoidStore.swift` | 9.3 s |
 | Incremental build after touching `TaskoidAPI.swift` | 4.6 s |
+
+## Recorded API fixtures
+
+Run `pnpm run db:up` then `pnpm run apple:fixtures:update` from the repository
+root when changing an allow-listed response or the shared error or sync code
+lists. Review and commit the regenerated fixtures in
+`TaskoidKit/Tests/TaskoidAPITests/Fixtures` and
+`TaskoidKit/Tests/TaskoidSyncTests/Fixtures`; do not edit the fixtures by hand.
+The update run deletes every `*.json` in `TaskoidAPITests/Fixtures` that it
+did not record (except `error-codes.json`), and ordinary integration runs fail
+on such a file.
+Ordinary integration runs compare the recorded responses; `pnpm run check`
+checks the allow-list and pins both code lists. `apple/scripts/gate.sh spm`
+replays the responses through `TaskoidClient` and the generated Swift types
+with a stubbed `URLSession`, without a running server or network access.
+
+The native client distinguishes a tailnet identity outage from an ordinary
+503 by `code: "unavailable"` and `details.reason: "tailnet_identity_unavailable"`,
+not by the human-readable problem detail.
 
 ## Toolchain
 

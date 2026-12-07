@@ -1,0 +1,46 @@
+{
+  "body": {
+    "data": {
+      "task": {
+        "assigneeActorId": null,
+        "blocked": false,
+        "blockedReason": null,
+        "cancelledAt": null,
+        "completedAt": null,
+        "createdAt": "2026-12-01T10:00:00.000Z",
+        "createdBy": "<auth-id#1>",
+        "createdByActorId": "<act#1>",
+        "deadline": null,
+        "description": "",
+        "due": {
+          "date": "2026-12-12",
+          "kind": "date"
+        },
+        "durationMinutes": null,
+        "epicId": "<epc#1>",
+        "estimate": null,
+        "externalRefs": [],
+        "id": "<tsk#1>",
+        "labelIds": [],
+        "parentId": null,
+        "priority": 4,
+        "projectId": "<prj#1>",
+        "rank": "V0V",
+        "ref": "INB-1",
+        "sectionId": null,
+        "start": null,
+        "statusCategory": "unstarted",
+        "statusId": "<sts#1>",
+        "tenantId": "tenant-acme",
+        "title": "Release notes",
+        "updatedAt": "2026-12-01T10:00:00.000Z",
+        "updatedByActorId": "<act#1>",
+        "version": 1,
+        "workspaceId": "<wsp#1>"
+      }
+    },
+    "ok": true
+  },
+  "etag": "\"1\"",
+  "status": 200
+}

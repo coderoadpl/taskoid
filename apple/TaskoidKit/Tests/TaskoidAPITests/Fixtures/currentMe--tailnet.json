@@ -1,0 +1,29 @@
+{
+  "body": {
+    "data": {
+      "actor": {
+        "displayName": "Demo User",
+        "id": "<act#1>",
+        "kind": "human"
+      },
+      "email": "demo@taskoid.test",
+      "emailVerified": true,
+      "inboxProjectId": "<prj#1>",
+      "name": "Demo User",
+      "scopes": [],
+      "user": {
+        "id": "<auth-id#1>"
+      },
+      "workspace": {
+        "id": "<wsp#1>",
+        "locale": "en",
+        "name": "Acme Sp. z o.o.",
+        "slug": "acme",
+        "timezone": "UTC",
+        "weekStart": 1
+      }
+    },
+    "ok": true
+  },
+  "status": 200
+}

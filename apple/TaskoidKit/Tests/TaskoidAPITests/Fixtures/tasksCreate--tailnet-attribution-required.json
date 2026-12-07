@@ -1,0 +1,14 @@
+{
+  "body": {
+    "code": "validation",
+    "detail": "Writes require valid Taskoid-Actor, Taskoid-Host and Taskoid-Session headers",
+    "instance": "/api/v1/tasks",
+    "ok": false,
+    "requestId": "<request-id>",
+    "retryable": false,
+    "status": 400,
+    "title": "validation",
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#validation"
+  },
+  "status": 400
+}

@@ -37,6 +37,7 @@
     "build:cli-binary": "tsx scripts/build-cli.ts binary",
     "cli:bench": "tsx scripts/cli-startup-bench.ts",
     "cli:goldens:update": "TASKOID_CLI_GOLDENS=update VITEST_INTEGRATION=1 vitest run --project integration server/app/cli-goldens.integration.test.ts",
+    "apple:fixtures:update": "TASKOID_APPLE_FIXTURES=update VITEST_INTEGRATION=1 vitest run --project integration server/app/apple-fixtures.integration.test.ts && TASKOID_APPLE_FIXTURES=update vitest run --project node scripts/apple-fixtures.test.ts",
     "new:resource": "tsx scripts/new-resource.ts",
     "new:island": "tsx scripts/new-island.ts",
     "smoke": "tsx scripts/smoke.ts",

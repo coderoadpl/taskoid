@@ -1,0 +1,15 @@
+{
+  "body": {
+    "data": {
+      "createdAt": "2026-12-01T10:00:00.000Z",
+      "id": "<wsp#1>",
+      "locale": "en",
+      "name": "Acme Sp. z o.o.",
+      "slug": "acme",
+      "timezone": "UTC",
+      "weekStart": 1
+    },
+    "ok": true
+  },
+  "status": 200
+}

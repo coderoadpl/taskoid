@@ -1,0 +1,17 @@
+{
+  "body": {
+    "code": "unavailable",
+    "detail": "Tailnet identity is unavailable",
+    "details": {
+      "reason": "tailnet_identity_unavailable"
+    },
+    "instance": "/api/v1/me",
+    "ok": false,
+    "requestId": "<request-id>",
+    "retryable": true,
+    "status": 503,
+    "title": "unavailable",
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#unavailable"
+  },
+  "status": 503
+}

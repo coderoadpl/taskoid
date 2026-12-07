@@ -1,0 +1,41 @@
+{
+  "body": {
+    "data": {
+      "items": [
+        {
+          "cancelledAt": null,
+          "color": "gray",
+          "completedAt": null,
+          "createdAt": "2026-12-01T10:00:00.000Z",
+          "createdByActorId": "<act#1>",
+          "description": "",
+          "id": "<epc#1>",
+          "name": "Native release",
+          "ownerActorId": null,
+          "progress": {
+            "cancelled": 0,
+            "completed": 0,
+            "notStarted": 1,
+            "percent": 0,
+            "points": null,
+            "started": 0,
+            "total": 1
+          },
+          "rank": "V0V",
+          "ref": "E-1",
+          "startOn": "2026-12-01",
+          "startedAt": null,
+          "state": "planned",
+          "targetOn": "2026-12-31",
+          "updatedAt": "2026-12-01T10:00:00.000Z",
+          "updatedByActorId": "<act#1>",
+          "version": 1,
+          "workspaceId": "<wsp#1>"
+        }
+      ],
+      "nextCursor": null
+    },
+    "ok": true
+  },
+  "status": 200
+}
