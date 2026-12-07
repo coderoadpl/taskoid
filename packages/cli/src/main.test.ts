@@ -2,6 +2,7 @@ import { taskCreateInputSchema } from '@taskoid/contract';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { toProblem } from '@taskoid/contract';
 import {
   afterAll,
@@ -22,6 +23,7 @@ import { appError, err, ok, type AppError, type Result } from '@taskoid/domain';
 import pkg from '../package.json' with { type: 'json' };
 
 import type * as ConfigModule from './config.js';
+import type * as TodoistReceiptsModule from './todoist-import-receipts.js';
 import type {
   CliConfig,
   CliProfile,
@@ -317,6 +319,15 @@ vi.mock('@taskoid/auth-client', () => ({
     h.onToken = onToken;
     return h.auth;
   },
+}));
+
+vi.mock('./todoist-import-receipts.js', async (importOriginal) => ({
+  ...await importOriginal<typeof TodoistReceiptsModule>(),
+  fileTodoistImportReceipts: () => ({
+    read: () => ({ workspaceId: null, markers: {} }),
+    save: () => { throw new Error('Unexpected import receipt write'); },
+    exclusive: () => { throw new Error('Unexpected import commit'); },
+  }),
 }));
 
 const originalArgv = process.argv;
@@ -2289,5 +2300,32 @@ describe('worklog commands', () => {
     await run('worklog', 'route', id, 'none', '--if-match', 'W/"6"', '--json');
     expect(process.exitCode).toBe(2);
     expect(h.api.routeWorkLog).not.toHaveBeenCalled();
+  });
+});
+
+describe('taskoid import todoist', () => {
+  const fixture = fileURLToPath(new URL('../../domain/src/todoist-import-fixture.json', import.meta.url));
+
+  it('defaults to an offline preview from a fixture and emits one JSON envelope', async () => {
+    await run('import', 'todoist', '--fixture', fixture, '--json');
+    expect(soleJson()).toMatchObject({ ok: true, data: { dryRun: true, counts: { projects: 7, tasks: 12, workLogs: 6 }, blockingIssues: [] } });
+    expect(h.api.workspace).not.toHaveBeenCalled();
+    expect(h.api.projectCreate).not.toHaveBeenCalled();
+    expect(h.saved).toEqual([]);
+  });
+
+  it.each([true, false])('makes global --dry-run win over --commit (global first: %s)', async (globalFirst) => {
+    const args = ['import', 'todoist', '--commit', '--fixture', fixture, '--propose-epics', '--json'];
+    await run(...(globalFirst ? ['--dry-run', ...args] : [...args, '--dry-run']));
+    expect(soleJson()).toMatchObject({ ok: true, data: { dryRun: true, epicCommitSupported: false, epicProposals: expect.arrayContaining([expect.objectContaining({ name: 'Make release tests repeatable' })]) } });
+    expect(h.api.workspace).not.toHaveBeenCalled();
+    expect(h.api.projectCreate).not.toHaveBeenCalled();
+  });
+
+  it.each([[], ['--fixture', fixture, '--token-file', 'unused'], ['--fixture', fixture, '--limit-concurrency', '17']])('rejects invalid source or concurrency flags: %j', async (...args) => {
+    await run('import', 'todoist', ...args, '--json');
+    expect(process.exitCode).toBe(2);
+    expect(soleJson()).toMatchObject({ code: 'validation' });
+    expect(h.apiOptions).toBeNull();
   });
 });

@@ -31,3 +31,5 @@ export * from './quick-add-resolve.js';
 export * from './shortcuts.js';
 export * from './work-log.js';
 export * from './sensitive-content.js';
+export * from './todoist-import.js';
+export type { TodoistSnapshot } from './todoist-source.js';

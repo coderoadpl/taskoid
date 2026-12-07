@@ -108,7 +108,7 @@ const legacyOrigin = (apiUrl: unknown): string => {
   return parsed.success ? apiOrigin(parsed.data) : DEFAULT_DEV_API_URL;
 };
 
-const migrateLegacyConfig = (legacy: z.output<typeof legacyConfigSchema>): CliConfig => {
+const migrateLegacyConfig = (legacy: z.output<typeof legacyConfigSchema>, migrate: boolean): CliConfig => {
   const origin = legacyOrigin(legacy.apiUrl);
   const migrated = cliConfigSchema.parse({
     version: 2,
@@ -120,14 +120,16 @@ const migrateLegacyConfig = (legacy: z.output<typeof legacyConfigSchema>): CliCo
       },
     },
   });
-  atomicWriteConfig(migrated);
-  console.error(
-    `taskoid: migrated ~/.config/taskoid/config.json to per-origin profiles (${origin})`,
-  );
+  if (migrate) {
+    atomicWriteConfig(migrated);
+    console.error(
+      `taskoid: migrated ~/.config/taskoid/config.json to per-origin profiles (${origin})`,
+    );
+  }
   return migrated;
 };
 
-export const loadConfig = (): CliConfig => {
+export const loadConfig = (migrate = true): CliConfig => {
   let text: string;
   try {
     text = readFileSync(configFile, 'utf8');
@@ -163,7 +165,7 @@ export const loadConfig = (): CliConfig => {
   if (record.success && Object.hasOwn(record.data, 'profiles')) return emptyConfig();
 
   const legacy = legacyConfigSchema.safeParse(raw);
-  if (legacy.success) return migrateLegacyConfig(legacy.data);
+  if (legacy.success) return migrateLegacyConfig(legacy.data, migrate);
 
   throw new Error(
     `taskoid: invalid ~/.config/taskoid/config.json: ${current.error.issues

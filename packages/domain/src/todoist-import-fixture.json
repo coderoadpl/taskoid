@@ -1,0 +1,56 @@
+{
+  "projects": [
+    {"id":"together","name":"👬 Together","is_shared":true,"child_order":1,"is_collapsed":false},
+    {"id":"contabo","name":"🧨 Zamknięcie Contabo","child_order":2},
+    {"id":"strzelectwo","name":"🎯 Strzelectwo","child_order":3},
+    {"id":"home","name":"🏠 DOM","child_order":4},
+    {"id":"camper","name":"🚐 Kamper","is_shared":true,"child_order":5},
+    {"id":"ideas","name":"💡 Pomysły","child_order":6,"is_collapsed":true},
+    {"id":"life","name":"Życie","is_shared":true,"child_order":7}
+  ],
+  "sections": [
+    {"id":"t-backlog","project_id":"together","name":"Backlog","section_order":1},
+    {"id":"t-issues","project_id":"together","name":"Issues (tests)","section_order":2,"is_collapsed":true},
+    {"id":"t-started","project_id":"together","name":"In progress","section_order":3},
+    {"id":"t-blocked","project_id":"together","name":"Blocked","section_order":4},
+    {"id":"t-done","project_id":"together","name":"Done","section_order":5},
+    {"id":"c-todo","project_id":"contabo","name":"To do"},
+    {"id":"c-blocked","project_id":"contabo","name":"Blocked"},
+    {"id":"c-done","project_id":"contabo","name":"Done"},
+    {"id":"s-blocked","project_id":"strzelectwo","name":"⛔ Zablokowane"},
+    {"id":"s-backlog","project_id":"strzelectwo","name":"📥 Backlog"},
+    {"id":"s-library","project_id":"strzelectwo","name":"📚 Baza wiedzy"},
+    {"id":"s-started","project_id":"strzelectwo","name":"🛠 W trakcie"},
+    {"id":"s-done","project_id":"strzelectwo","name":"✅ Zrobione"},
+    {"id":"h-buy","project_id":"home","name":"Zakupy domowe"},
+    {"id":"v-life","project_id":"camper","name":"vanlife"},
+    {"id":"i-blog","project_id":"ideas","name":"Content i blog"},
+    {"id":"l-travel","project_id":"life","name":"🗺️ Podróż"},
+    {"id":"l-camper","project_id":"life","name":"Kamper"}
+  ],
+  "tasks": [
+    {"id":"grandchild","project_id":"together","section_id":"t-done","parent_id":"child-a","content":"Ship the test report","priority":1,"child_order":1},
+    {"id":"child-b","project_id":"together","section_id":"t-blocked","parent_id":"root","content":"Review the reports","priority":2,"child_order":2},
+    {"id":"child-a","project_id":"together","section_id":"t-started","parent_id":"root","content":"Add test cases","priority":3,"child_order":1},
+    {"id":"root","project_id":"together","section_id":"t-issues","content":"Make release tests repeatable","priority":4,"description":"Use the existing test cases.","labels":["testing"],"note_count":0,"added_at":"2026-11-25T10:00:00Z","due":{"date":"2026-12-05","datetime":"2026-12-05T10:00:00+01:00","timezone":"Europe/Warsaw","is_recurring":false},"deadline":{"date":"2026-12-08"}},
+    {"id":"t-log","project_id":"together","section_id":"t-backlog","content":"* 📓 Session log","priority":1,"description":"Previous work is recorded below.","note_count":0,"added_at":"2026-11-24T11:00:00Z"},
+    {"id":"c-one","project_id":"contabo","section_id":"c-todo","content":"List services","priority":1},
+    {"id":"c-two","project_id":"contabo","section_id":"c-blocked","content":"Await final invoice","priority":2,"due":{"date":"2026-12-04"}},
+    {"id":"s-one","project_id":"strzelectwo","section_id":"s-started","content":"Review source material","priority":3},
+    {"id":"s-two","project_id":"strzelectwo","section_id":"s-library","content":"File resource","priority":1},
+    {"id":"h-one","project_id":"home","section_id":"h-buy","content":"Buy a lamp","priority":1},
+    {"id":"v-one","project_id":"camper","section_id":"v-life","content":"Check the water pump","priority":2},
+    {"id":"i-one","project_id":"ideas","section_id":"i-blog","content":"Draft a new article","priority":1},
+    {"id":"l-one","project_id":"life","section_id":"l-travel","content":"Buy train tickets","priority":1}
+  ],
+  "labels": [{"id":"label-test","name":"testing","color":"blue","order":1}],
+  "comments": [
+    {"id":"current","task_id":"t-log","content":"🤖 2026-12-01 — Ran tests — with details — T3 thread: thread-101 — session: session-101 — host: dev.example — claude --resume session-101","posted_at":"2026-12-01T10:30:00+01:00"},
+    {"id":"legacy","task_id":"t-log","content":"🤖 2026-11-27 — Started test work — id: session-099 — host: dev.example — codex resume session-099","posted_at":"2026-11-27T14:00:00Z"},
+    {"id":"condensed","task_id":"t-log","content":"2026-11-29/30 · topic: moved older tests\nMore history.","posted_at":"2026-11-30T09:00:00Z"},
+    {"id":"history","task_id":"t-log","content":"🤖 PROJECT HISTORY — initial investigation","posted_at":"2026-11-26T10:00:00Z"},
+    {"id":"arc","task_id":"t-log","content":"🤖 ARC (condensed) — earlier attempt","posted_at":"2026-11-25T10:00:00Z"},
+    {"id":"audit","task_id":"root","content":"🤖 Moved to Issues (tests)","posted_at":"2026-11-29T10:00:00Z","posted_uid":"account-1"},
+    {"id":"discussion","task_id":"root","content":"Please keep the original reports.","posted_at":"2026-11-29T10:15:00Z","posted_uid":"account-2"}
+  ]
+}
