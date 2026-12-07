@@ -56,7 +56,8 @@ const healthy = {
   ready: json({ status: 'ok', database: 'up', ...attestation, migrations: migrations('current') }),
 };
 const page = (items: unknown[], nextCursor: string | null = null) => json({ items, nextCursor });
-const detail = (log: ReturnType<typeof wire>, events: unknown[] = []) => json({ ...log, tasks: [], events });
+const detail = (log: ReturnType<typeof wire>, events: unknown[] = [], latestEventReceivedAt: string | null = null) =>
+  json({ ...log, tasks: [], events, latestEventReceivedAt });
 
 const routeKey = (path: string): RouteKey => {
   if (path.startsWith('/api/health/live')) return 'live';
@@ -133,7 +134,7 @@ describe('collectStatus', () => {
     });
   });
 
-  it('matches the current T3 thread only by t3ThreadId on root WorkLogs and takes the last sync from server-received events', async () => {
+  it('matches the current T3 thread only by t3ThreadId on root WorkLogs and takes the last sync from the server-reported latest receipt', async () => {
     const own = wire(12, { agentKind: 't3-code', t3ThreadId: 'thread-a' });
     const items = [
       wire(11, { agentKind: 'claude-code', nativeThreadId: 'thread-a' }),
@@ -141,9 +142,10 @@ describe('collectStatus', () => {
       wire(13, { agentKind: 'claude-code', t3ThreadId: 'thread-a', agentId: 'sub-1', parentWorkLogId: encodePublicId('wl', uuid(12)) }),
     ];
     const events = [event(1, '2026-12-07T11:00:00.000Z'), event(2, '2026-12-07T11:30:00Z'), event(3, '2026-12-07T10:00:00.000Z')];
-    const { input, requests } = statusInput({ ...healthy, worklogs: page(items), worklog: detail(own, events) }, { env: { T3CODE_THREAD_ID: 'thread-a' } });
+    const routes = { ...healthy, worklogs: page(items), worklog: detail(own, events, '2026-12-07T11:45:00.000Z') };
+    const { input, requests } = statusInput(routes, { env: { T3CODE_THREAD_ID: 'thread-a' } });
     expect(await collectStatus(input)).toMatchObject({
-      currentWorkLogId: own.id, workLogSource: 't3', serverReachable: true, serverReady: true, database: 'up', lastSyncAt: '2026-12-07T11:30:00Z', warnings: [],
+      currentWorkLogId: own.id, workLogSource: 't3', serverReachable: true, serverReady: true, database: 'up', lastSyncAt: '2026-12-07T11:45:00.000Z', warnings: [],
     });
     expect(worklogRequests(requests)).toEqual(['/api/v1/worklogs?limit=200']);
     expect(requests).toContain(`/api/v1/worklogs/${own.id}`);
@@ -218,7 +220,7 @@ describe('collectStatus', () => {
       wire(23, { host: 'mbp', repoRoot: '/repo', state: 'ended', endedAt: '2026-12-07T11:58:00.000Z' }),
       wire(24, { host: 'mbp', repoRoot: '/repo', agentId: 'sub', parentWorkLogId: target.id }),
     ];
-    const routes = { ...healthy, worklogs: page(items), worklog: detail(target, [event(1, '2026-12-07T11:00:00.000Z')]) };
+    const routes = { ...healthy, worklogs: page(items), worklog: detail(target, [event(1, '2026-12-07T11:00:00.000Z')], '2026-12-07T11:00:00.000Z') };
     const { input, requests } = statusInput(routes, { resolution: mapped });
     expect(await collectStatus(input)).toMatchObject({ currentWorkLogId: target.id, workLogSource: 'host-repository', lastSyncAt: '2026-12-07T11:00:00.000Z' });
     expect(requests).toContain('/api/v1/worklogs?limit=200&state=active');
@@ -236,7 +238,30 @@ describe('collectStatus', () => {
   it('reports a missing last sync when the WorkLog detail cannot be read', async () => {
     const target = wire(26, { t3ThreadId: 'thread-a' });
     const { input } = statusInput({ ...healthy, worklogs: page([target]), worklog: problem('not_found', 'Gone', 404) }, { env: { T3CODE_THREAD_ID: 'thread-a' } });
-    expect(await collectStatus(input)).toMatchObject({ currentWorkLogId: target.id, lastSyncAt: null, warnings: ['The last sync time could not be read: Gone'] });
+    expect(await collectStatus(input)).toMatchObject({
+      currentWorkLogId: target.id, lastSyncAt: null,
+      warnings: ['The last sync time could not be read: the server answered with an error (HTTP 404); rerun with --json and report the problem'],
+    });
+  });
+
+  it('takes the last sync from latestEventReceivedAt even when the newest-received event is outside the returned events', async () => {
+    const target = wire(28, { t3ThreadId: 'thread-a' });
+    const olderPage = [event(1, '2026-12-07T09:00:00.000Z'), event(2, '2026-12-07T09:30:00.000Z')];
+    const { input } = statusInput({ ...healthy, worklogs: page([target]), worklog: detail(target, olderPage, '2026-12-07T11:59:00.000Z') }, { env: { T3CODE_THREAD_ID: 'thread-a' } });
+    expect(await collectStatus(input)).toMatchObject({ currentWorkLogId: target.id, lastSyncAt: '2026-12-07T11:59:00.000Z', warnings: [] });
+  });
+
+  it.each([
+    ['a dropped connection', 'refuse', 'the connection dropped'],
+    ['a non-JSON gateway answer', html(502), 'the server is unavailable (HTTP 502)'],
+    ['a plain-JSON gateway answer', new Response(JSON.stringify({ message: 'upstream down' }), { status: 503, headers: { 'content-type': 'application/json' } }), 'the server is unavailable (HTTP 503)'],
+  ] as const)('never echoes the WorkLog id or path in the last sync warning after %s', async (_label, reply, reason) => {
+    const target = wire(27, { t3ThreadId: 'thread-a' });
+    const { input } = statusInput({ ...healthy, worklogs: page([target]), worklog: reply }, { env: { T3CODE_THREAD_ID: 'thread-a' } });
+    const report = await collectStatus(input);
+    expect(report).toMatchObject({ currentWorkLogId: target.id, lastSyncAt: null });
+    expect(report.warnings).toEqual([expect.stringContaining(`The last sync time could not be read: ${reason}`)]);
+    expect(report.warnings.join(' ')).not.toMatch(/wl_|\/api\/v1\/worklogs\//u);
   });
 
   it('tailors an unauthorized WorkLog read to the auth mode, including a non-JSON 401', async () => {

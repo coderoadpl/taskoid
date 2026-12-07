@@ -159,25 +159,39 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
     return err(localProblem(appError('internal', `Network error calling ${path}: ${String(cause)}`, { transport: 'network' })));
   }
 
+  const httpProblem = (message: string) =>
+    localProblem(appError(NON_JSON_STATUS_CODES[response.status] ?? 'internal', message, { httpStatus: response.status }));
+
+  let rawText: string;
+  try {
+    rawText = await response.text();
+  } catch (cause) {
+    return err(localProblem(appError('internal', `Network error reading ${path}: ${String(cause)}`, { transport: 'network' })));
+  }
+
   let payload: unknown;
   try {
-    payload = await response.json();
+    payload = JSON.parse(rawText);
   } catch {
-    const message = `Non-JSON response from ${path} (HTTP ${String(response.status)})`;
-    return err(localProblem(appError(NON_JSON_STATUS_CODES[response.status] ?? 'internal', message, { httpStatus: response.status })));
+    return err(httpProblem(`Non-JSON response from ${path} (HTTP ${String(response.status)})`));
   }
 
   if (response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'application/problem+json') {
     const problem = problemSchema.safeParse(payload);
-    if (!problem.success || response.ok || problem.data.status !== response.status) {
-      return err(localError(`Invalid problem response from ${path}`));
+    if (response.ok) return err(localError(`Invalid problem response from ${path}`));
+    if (!problem.success || problem.data.status !== response.status) {
+      return err(httpProblem(`Invalid problem response from ${path} (HTTP ${String(response.status)})`));
     }
     return err({ ...problem.data, message: problem.data.detail });
   }
 
+  if (!response.ok) {
+    return err(httpProblem(`Response from ${path} is not application/problem+json (HTTP ${String(response.status)})`));
+  }
+
   if (responseShape === 'raw') {
     const data = outputSchema.safeParse(payload);
-    if (!response.ok || !data.success) return err(localError(`Response data from ${path} does not match the contract`));
+    if (!data.success) return err(localError(`Response data from ${path} does not match the contract`));
     return ok(data.data);
   }
 
@@ -185,7 +199,7 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
   if (!envelope.success) {
     return err(localError(`Response from ${path} does not match the contract envelope`));
   }
-  if (!response.ok || !envelope.data.ok) {
+  if (!envelope.data.ok) {
     return err(localError(`Response from ${path} is not application/problem+json`));
   }
 

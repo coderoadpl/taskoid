@@ -16,23 +16,45 @@ const compiled = { version: '7', dialect: 'postgresql', entries: journal.map((en
 
 describe('compareMigrations', () => {
   it.each([
-    ['current', { applied: 3, latest: 300 }],
-    ['pending', { applied: 2, latest: 200 }],
-    ['pending', { applied: 0, latest: null }],
-    ['ahead', { applied: 4, latest: 400 }],
-  ] as const)('reports %s for %o', (state, applied) => {
-    expect(compareMigrations(journal, applied)).toEqual({ state, applied: applied.applied, expected: 3 });
+    ['current', 'the exact journal set', [100, 200, 300]],
+    ['current', 'the exact journal set in another order', [300, 100, 200]],
+    ['pending', 'a missing latest entry', [100, 200]],
+    ['pending', 'a gap below the latest entry', [100, 300]],
+    ['pending', 'a single row carrying the latest timestamp', [300]],
+    ['pending', 'an empty migrations table', []],
+    ['pending', 'a gap hidden behind an unknown row', [100, 300, 400]],
+    ['ahead', 'an unknown newer row', [100, 200, 300, 400]],
+    ['ahead', 'a duplicate row with the same max timestamp', [100, 200, 300, 300]],
+  ] as const)('reports %s for %s', (state, _label, applied) => {
+    expect(compareMigrations(journal, applied)).toEqual({ state, applied: applied.length, expected: 3 });
   });
 
   it('treats an empty journal against an empty database as current', () => {
-    expect(compareMigrations([], { applied: 0, latest: null })).toEqual({ state: 'current', applied: 0, expected: 0 });
+    expect(compareMigrations([], [])).toEqual({ state: 'current', applied: 0, expected: 0 });
   });
 });
 
 describe('createMigrationStatusReader', () => {
-  it('compares the migrations table with the journal', async () => {
-    vi.spyOn(db, 'execute').mockResolvedValueOnce(result([{ present: true }])).mockResolvedValueOnce(result([{ applied: '2', latest: '200' }]));
-    expect(await createMigrationStatusReader(db, compiled)()).toEqual({ state: 'pending', applied: 2, expected: 3 });
+  it('compares every applied row with the journal', async () => {
+    const rows = [{ created_at: '100' }, { created_at: '200' }, { created_at: '300' }];
+    vi.spyOn(db, 'execute').mockResolvedValueOnce(result([{ present: true }])).mockResolvedValueOnce(result(rows));
+    expect(await createMigrationStatusReader(db, compiled)()).toEqual({ state: 'current', applied: 3, expected: 3 });
+  });
+
+  it('reports pending when a single applied row carries the latest timestamp', async () => {
+    vi.spyOn(db, 'execute').mockResolvedValueOnce(result([{ present: true }])).mockResolvedValueOnce(result([{ created_at: '300' }]));
+    expect(await createMigrationStatusReader(db, compiled)()).toEqual({ state: 'pending', applied: 1, expected: 3 });
+  });
+
+  it('reports ahead when a duplicate row repeats the latest timestamp', async () => {
+    const rows = [{ created_at: '100' }, { created_at: '200' }, { created_at: '300' }, { created_at: '300' }];
+    vi.spyOn(db, 'execute').mockResolvedValueOnce(result([{ present: true }])).mockResolvedValueOnce(result(rows));
+    expect(await createMigrationStatusReader(db, compiled)()).toEqual({ state: 'ahead', applied: 4, expected: 3 });
+  });
+
+  it('reports pending when the migrations table exists but is empty', async () => {
+    vi.spyOn(db, 'execute').mockResolvedValueOnce(result([{ present: true }])).mockResolvedValueOnce(result([]));
+    expect(await createMigrationStatusReader(db, compiled)()).toEqual({ state: 'pending', applied: 0, expected: 3 });
   });
 
   it('reports every migration pending when the migrations table does not exist yet', async () => {
@@ -42,7 +64,15 @@ describe('createMigrationStatusReader', () => {
   });
 
   it('reports unknown when the database read fails or the journal is unreadable', async () => {
-    vi.spyOn(db, 'execute').mockRejectedValueOnce(new Error('connection refused')).mockResolvedValueOnce(result([]));
+    vi.spyOn(db, 'execute')
+      .mockRejectedValueOnce(new Error('connection refused'))
+      .mockResolvedValueOnce(result([]))
+      .mockResolvedValueOnce(result([{ present: true }]))
+      .mockRejectedValueOnce(new Error('permission denied for schema drizzle'))
+      .mockResolvedValueOnce(result([{ present: true }]))
+      .mockResolvedValueOnce(result([{ created_at: 'not-a-number' }]));
+    expect(await createMigrationStatusReader(db, compiled)()).toEqual({ state: 'unknown', applied: 0, expected: 3 });
+    expect(await createMigrationStatusReader(db, compiled)()).toEqual({ state: 'unknown', applied: 0, expected: 3 });
     expect(await createMigrationStatusReader(db, compiled)()).toEqual({ state: 'unknown', applied: 0, expected: 3 });
     expect(await createMigrationStatusReader(db, compiled)()).toEqual({ state: 'unknown', applied: 0, expected: 3 });
     expect(await createMigrationStatusReader(db, { entries: 'broken' })()).toEqual({ state: 'unknown', applied: 0, expected: 0 });

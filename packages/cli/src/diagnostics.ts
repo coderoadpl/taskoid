@@ -105,9 +105,6 @@ const scanWorkLogs = async (scan: WorkLogScan, cursor: string | null = null, pag
   return scanWorkLogs(scan, result.value.nextCursor, page + 1, matches);
 };
 
-const latestReceivedAt = (events: readonly { receivedAt: string }[]): string | null => events.reduce<string | null>(
-  (latest, event) => (latest === null || Date.parse(event.receivedAt) > Date.parse(latest) ? event.receivedAt : latest), null);
-
 const routeMismatch = (resolution: { configPath: string; origin: string | null; workspaceId: string }, origin: string, workspace: string | null): string[] => [
   ...(resolution.origin !== null && resolution.origin !== origin ? [`${resolution.configPath} routes to ${resolution.origin}, but this CLI talks to ${origin}`] : []),
   ...(workspace !== null && resolution.workspaceId !== workspace ? [`${resolution.configPath} routes to workspace ${resolution.workspaceId}, but the CLI uses ${workspace}`] : []),
@@ -177,6 +174,20 @@ const workLogReadWarning = (failure: ProbeFailure, authMode: AuthMode): string =
   ? `Not authorized to read WorkLogs: ${authFix(failure, authMode)}`
   : `WorkLogs could not be read: ${failure.message}`;
 
+const LAST_SYNC_REASONS: Record<ProbeFailureKind, string> = {
+  timeout: 'the server did not answer in time',
+  disconnect: 'the connection dropped',
+  unauthorized: 'not authorized',
+  forbidden: 'access denied',
+  unavailable: 'the server is unavailable',
+  error: 'the server answered with an error',
+};
+
+const lastSyncWarning = (failure: ProbeFailure, authMode: AuthMode): string => {
+  const status = failure.httpStatus === null ? '' : ` (HTTP ${String(failure.httpStatus)})`;
+  return `The last sync time could not be read: ${LAST_SYNC_REASONS[failure.kind]}${status}; ${authFix(failure, authMode)}`;
+};
+
 const currentWorkLog = async (input: StatusInput, timeoutMs: number, warnings: string[]): Promise<Pick<StatusReport, 'currentWorkLogId' | 'workLogSource' | 'lastSyncAt'>> => {
   const none = { currentWorkLogId: null, workLogSource: null, lastSyncAt: null };
   const key = sessionKey(input.env);
@@ -202,8 +213,8 @@ const currentWorkLog = async (input: StatusInput, timeoutMs: number, warnings: s
     return none;
   }
   const detail = await probe((signal) => input.api.getWorkLog(log.id, signal), timeoutMs);
-  if (!detail.ok) warnings.push(`The last sync time could not be read: ${detail.error.message}`);
-  return { currentWorkLogId: log.id, workLogSource: lookup.source, lastSyncAt: detail.ok ? latestReceivedAt(detail.value.events) : null };
+  if (!detail.ok) warnings.push(lastSyncWarning(detail.error, input.authMode));
+  return { currentWorkLogId: log.id, workLogSource: lookup.source, lastSyncAt: detail.ok ? detail.value.latestEventReceivedAt : null };
 };
 
 export const collectStatus = async (input: StatusInput): Promise<StatusReport> => {

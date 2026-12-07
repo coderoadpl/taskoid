@@ -51,7 +51,15 @@ const resolve = (argv: readonly string[]): Resolved => {
 const leaves = (command: Command, prefix: string[] = []): string[][] =>
   command.commands.flatMap((child) => child.commands.length === 0 ? [[...prefix, child.name()]] : leaves(child, [...prefix, child.name()]));
 
-const aliasesOf = (command: Command, prefix: string[] = []): string[] =>
+const isBareStatus = ({ path, tokens }: Resolved): boolean =>
+  path.join(' ') === 'status-set' && tokens.length === 1 && tokens[0]?.used === 'status';
+
+const isRunnable = (argv: readonly string[]): boolean => {
+  const resolved = resolve(argv);
+  return isBareStatus(resolved) || leaves(program).some((path) => path.join(' ') === resolved.path.join(' '));
+};
+
+const aliasesOf =(command: Command, prefix: string[] = []): string[] =>
   command.commands.flatMap((child) => [
     ...child.aliases().map((alias) => [...prefix, `${child.name()}|${alias}`].join(' ')),
     ...aliasesOf(child, [...prefix, child.name()]),
@@ -88,8 +96,18 @@ describe('CLI golden corpus (NFR-17)', () => {
   it('every golden runs a real command in --json mode', () => {
     for (const golden of goldens) {
       expect(golden.argv, golden.file).toContain('--json');
-      expect(leaves(program).map((path) => path.join(' ')), golden.file).toContain(resolve(golden.argv).path.join(' '));
+      expect(isRunnable(golden.argv), golden.file).toBe(true);
     }
+  });
+
+  it.each([
+    [['--json', 'status'], true],
+    [['--json', 'status', 'list'], true],
+    [['--json', 'status-set', 'list'], true],
+    [['--json', 'status-set'], false],
+    [['--json', 'task'], false],
+  ] as const)('treats %o as runnable: %s', (argv, runnable) => {
+    expect(isRunnable(argv)).toBe(runnable);
   });
 
   it('every golden exit code is the taxonomy code of its envelope', () => {

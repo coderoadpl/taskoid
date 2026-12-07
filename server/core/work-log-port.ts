@@ -54,6 +54,7 @@ export interface WorkLogRepository {
   findBySession(tenantId: string, key: WorkLogSessionKey): Promise<StoredWorkLog | null>;
   tasks(tenantId: string, workLogId: string): Promise<(WorkLogTaskLink & { projectId: string })[]>;
   events(tenantId: string, workLogId: string, limit: number): Promise<WorkLogEvent[]>;
+  latestEventReceivedAt(tenantId: string, workLogId: string): Promise<string | null>;
   findEvent(tenantId: string, workLogId: string, sourceEventId: string): Promise<WorkLogEvent | null>;
   liveProject(tenantId: string, projectId: string): Promise<{ sensitive: boolean } | null>;
   liveTask(tenantId: string, taskId: string): Promise<{ projectId: string; sensitive: boolean } | null>;
