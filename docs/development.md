@@ -252,9 +252,12 @@ Run `pnpm run db:up` then `pnpm run apple:fixtures:update` after an intentional
 change to an Apple allow-listed response or to the error or sync code lists.
 The recorder boots a freshly seeded `taskoid_apple_fixtures` database and
 captures HTTP status, envelope and any ETag or replay header. It reuses the
-CLI normalizer and keeps placeholder dates parseable by Swift. Normal
-integration runs only compare these files; `check` checks operation coverage
-and the code lists without Postgres. Commit the regenerated JSON alongside
+CLI normalizer and fails on any timestamp that is not millisecond UTC
+(`YYYY-MM-DDTHH:MM:SS.mmmZ`). Every fixture gets one placeholder instant
+except `tasksQuick.json`, which keeps the dates the server computed from the
+fixed reference clock. Normal integration runs compare these files and fail on
+a fixture that no request recorded; update mode deletes such files. `check`
+checks operation coverage and the code lists without Postgres. Commit the regenerated JSON alongside
 its source change and run `apple/scripts/gate.sh spm` to exercise the Swift
 client against it. See [the Apple README](../apple/README.md#recorded-api-fixtures).
 

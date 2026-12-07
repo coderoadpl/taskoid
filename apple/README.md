@@ -104,6 +104,9 @@ root when changing an allow-listed response or the shared error or sync code
 lists. Review and commit the regenerated fixtures in
 `TaskoidKit/Tests/TaskoidAPITests/Fixtures` and
 `TaskoidKit/Tests/TaskoidSyncTests/Fixtures`; do not edit the fixtures by hand.
+The update run deletes every `*.json` in `TaskoidAPITests/Fixtures` that it
+did not record (except `error-codes.json`), and ordinary integration runs fail
+on such a file.
 Ordinary integration runs compare the recorded responses; `pnpm run check`
 checks the allow-list and pins both code lists. `apple/scripts/gate.sh spm`
 replays the responses through `TaskoidClient` and the generated Swift types

@@ -1,5 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { serve, type ServerType } from '@hono/node-server';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
@@ -262,6 +264,6 @@ it('records native ingress owner attribution and the unavailable identity proble
 it('has no fixture files without a recorded request', (context) => {
   if (!recordedNativeSurface || !recordedTailnetSurface) context.skip();
   const stale = readdirSync(fixtures).filter((name) => name.endsWith('.json') && name !== 'error-codes.json' && !recorded.has(name)).sort();
-  if (updating) stale.forEach((name) => rmSync(new URL(name, fixtures)));
+  if (updating) stale.forEach((name) => rmSync(join(fileURLToPath(fixtures), name)));
   else expect(stale, 'Stale fixtures; run pnpm run apple:fixtures:update').toEqual([]);
 });
