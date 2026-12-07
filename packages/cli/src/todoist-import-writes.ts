@@ -1,10 +1,10 @@
 import { collectPages, type ApiClient } from '@taskoid/client';
 import {
-  idempotencyKeySchema, projectCreateInputSchema, sectionCreateInputSchema, statusCreateInputSchema, taskCreateInputSchema,
-  workLogEventInputSchema, workLogUpsertInputSchema,
+  idempotencyKeySchema, importedAuditInputSchema, projectCreateInputSchema, projectUpdateInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema,
+  statusCreateInputSchema, taskCreateInputSchema, taskUpdateInputSchema, workLogEventInputSchema, workLogUpsertInputSchema,
 } from '@taskoid/contract';
 import {
-  appError, encodePublicId, err, internal, newCommentSchema, newLabelSchema, ok, type AppError, type Result, type TodoistImportOperation,
+  appError, encodePublicId, err, internal, labelUpdateSchema, newCommentSchema, newLabelSchema, ok, type AppError, type Result, type TodoistImportOperation,
   workLogSummarySchema,
 } from '@taskoid/domain';
 import { z } from 'zod';
@@ -14,6 +14,7 @@ type Applied = Result<string, AppError>;
 type Write = (api: ApiClient) => Promise<Applied>;
 type Resolve = (key: string) => string;
 type ForKey = (key: string) => ApiClient;
+type Operation<T extends TodoistImportOperation['type']> = Extract<TodoistImportOperation, { type: T }>;
 
 const importIdempotencyKey = (key: string) => idempotencyKeySchema.safeParse(key).success ? key : `todoist:v1:sha256:${importDigest(key)}`;
 
@@ -36,7 +37,15 @@ const projectCode = (key: string) => {
   }).join('');
 };
 const nullableId = (resolve: Resolve, key: string | null) => key === null ? null : resolve(key);
-const bodyWithMetadata = (text: string, metadata: object) => `${text}\n\n---\nTodoist import: ${JSON.stringify(metadata)}`;
+const METADATA_LINE = '\n\n---\nTodoist import: ';
+const bodyWithMetadata = (text: string, metadata: object) => `${text}${METADATA_LINE}${JSON.stringify(metadata)}`;
+const importMetadataSchema = z.object({ sourceKey: z.string(), part: z.number().int().positive().optional() });
+
+const importMetadata = (body: string) => {
+  const at = body.lastIndexOf(METADATA_LINE);
+  if (at < 0) return undefined;
+  try { return importMetadataSchema.safeParse(JSON.parse(body.slice(at + METADATA_LINE.length))).data; } catch { return undefined; }
+};
 
 const codePointChunks = (text: string, max: number) => {
   const points = [...text];
@@ -45,14 +54,38 @@ const codePointChunks = (text: string, max: number) => {
   return chunks;
 };
 
-const commentWrites = (operation: Extract<TodoistImportOperation, { type: 'comments' }>, resolve: Resolve): Write[] => {
+const projectFields = (operation: Operation<'projects'>) => {
+  const { name, description } = operation.source;
+  return { name, description, ...(operation.color === undefined ? {} : { color: operation.color }) };
+};
+const sectionFields = (operation: Operation<'sections'>) => ({ name: operation.source.name });
+const labelFields = (operation: Operation<'labels'>) => ({ name: operation.name, ...(operation.color === undefined ? {} : { color: operation.color }) });
+
+const taskFields = (operation: Operation<'tasks'>, resolve: Resolve) => {
+  const { source, due } = operation;
+  const dueText = source.due?.datetime ?? source.due?.date;
+  const sourceTiming = source.due?.is_recurring || (dueText !== undefined && dueText.length > 10 && due?.kind !== 'instant') || (source.due != null && due === null);
+  return {
+    title: source.content, description: sourceTiming ? bodyWithMetadata(source.description, { due: source.due }) : source.description,
+    sectionId: nullableId(resolve, operation.sectionKey), ...(operation.statusKey === null ? {} : { statusId: resolve(operation.statusKey) }),
+    priority: taskoidPriority[operation.priority], blocked: operation.blocked,
+    labelIds: [...new Set(operation.labelKeys.map(resolve))], due, deadline: operation.deadline,
+  };
+};
+
+const completedAt = (operation: Operation<'tasks'>) => {
+  const at = operation.workflow === 'done' && operation.source.completed_at ? Date.parse(operation.source.completed_at) : Number.NaN;
+  return Number.isFinite(at) ? { completedAt: new Date(at).toISOString() } : {};
+};
+
+const commentWrites = (operation: Operation<'comments'>, resolve: Resolve): Write[] => {
   const taskId = resolve(operation.taskKey);
-  const { source, sourceKey, audit } = operation;
+  const { source, sourceKey } = operation;
   const text = source.attachment == null ? source.content : `${source.content}\n\nTodoist attachment: ${JSON.stringify(source.attachment)}`;
   const parts = codePointChunks(text, 14_500);
   return (parts.length > 0 ? parts : ['']).map((part, index) => {
     const body = bodyWithMetadata(part, {
-      sourceKey, postedAt: source.posted_at, postedUid: source.posted_uid ?? null, kind: audit ? 'bot_audit' : 'discussion',
+      sourceKey, postedAt: source.posted_at, postedUid: source.posted_uid ?? null, kind: 'discussion',
       ...(parts.length > 1 ? { part: index + 1, parts: parts.length } : {}),
     });
     const input = newCommentSchema.parse({ kind: 'note', body });
@@ -60,7 +93,28 @@ const commentWrites = (operation: Extract<TodoistImportOperation, { type: 'comme
   });
 };
 
-const eventWrites = (operation: Extract<TodoistImportOperation, { type: 'workLogEvents' }>, resolve: Resolve): Write[] => {
+const auditWrite = (operation: Operation<'comments'>, resolve: Resolve): Write => {
+  const taskId = resolve(operation.taskKey);
+  const { source, sourceKey } = operation;
+  const attachment = source.attachment == null ? null : JSON.stringify(source.attachment);
+  const inline = attachment !== null && attachment.length > 2000;
+  const text = inline ? `${source.content}\n\nTodoist attachment: ${attachment}` : source.content;
+  const chunks = codePointChunks(text, 10_000);
+  const input = importedAuditInputSchema.parse({
+    events: (chunks.length > 0 ? chunks : ['']).map((part, index) => ({
+      sourceId: chunks.length > 1 ? `${sourceKey}:part:${index + 1}` : sourceKey, at: source.posted_at, text: part,
+      metadata: { postedUid: source.posted_uid ?? null, ...(attachment !== null && !inline ? { attachment } : {}) },
+    })),
+  });
+  return async (api) => {
+    const result = await api.importAuditEvents(taskId, input);
+    if (!result.ok) return result;
+    if ('dryRun' in result.value) return err(internal('Taskoid returned a preview for an import write'));
+    return ok(result.value.recorded[0]?.auditId ?? result.value.taskId);
+  };
+};
+
+const eventWrites = (operation: Operation<'workLogEvents'>, resolve: Resolve): Write[] => {
   const id = resolve(operation.logKey);
   const { entry } = operation;
   const chunks = [
@@ -83,8 +137,7 @@ const workLogSummary = (value: string) => workLogSummarySchema.safeParse(value).
 const prepare = (operation: TodoistImportOperation, resolve: Resolve): Write[] => {
   switch (operation.type) {
     case 'projects': {
-      const { name, description, color } = operation.source;
-      const input = projectCreateInputSchema.parse({ key: projectCode(operation.key), name, description, color, parentId: nullableId(resolve, operation.parentKey) });
+      const input = projectCreateInputSchema.parse({ key: projectCode(operation.key), ...projectFields(operation), parentId: nullableId(resolve, operation.parentKey) });
       return [async (api) => writeId(await api.projectCreate(input))];
     }
     case 'statuses': {
@@ -98,11 +151,11 @@ const prepare = (operation: TodoistImportOperation, resolve: Resolve): Write[] =
       }];
     }
     case 'sections': {
-      const input = sectionCreateInputSchema.parse({ projectId: resolve(operation.projectKey), name: operation.source.name });
+      const input = sectionCreateInputSchema.parse({ projectId: resolve(operation.projectKey), ...sectionFields(operation) });
       return [async (api) => writeId(await api.sectionCreate(input))];
     }
     case 'labels': {
-      const input = newLabelSchema.parse({ name: operation.name, color: operation.color });
+      const input = newLabelSchema.parse(labelFields(operation));
       return [async (api) => {
         const labels = await collectPages((cursor) => api.listLabels({ cursor }));
         if (!labels.ok) return labels;
@@ -111,21 +164,13 @@ const prepare = (operation: TodoistImportOperation, resolve: Resolve): Write[] =
       }];
     }
     case 'tasks': {
-      const { source, due } = operation;
-      const dueText = source.due?.datetime ?? source.due?.date;
-      const sourceTiming = source.due?.is_recurring || (dueText !== undefined && dueText.length > 10 && due?.kind !== 'instant') || (source.due != null && due === null);
-      const description = sourceTiming ? bodyWithMetadata(source.description, { due: source.due }) : source.description;
       const input = taskCreateInputSchema.parse({
-        title: source.content, description, projectId: resolve(operation.projectKey),
-        sectionId: nullableId(resolve, operation.sectionKey), parentId: nullableId(resolve, operation.parentKey),
-        statusId: operation.statusKey === null ? undefined : resolve(operation.statusKey),
-        allowTerminal: operation.workflow === 'done', priority: taskoidPriority[operation.priority], blocked: operation.blocked,
-        labelIds: [...new Set(operation.labelKeys.map(resolve))], due, deadline: operation.deadline,
-        externalRefs: [{ source: 'todoist', id: source.id }],
+        ...taskFields(operation, resolve), ...completedAt(operation), projectId: resolve(operation.projectKey),
+        parentId: nullableId(resolve, operation.parentKey), allowTerminal: operation.workflow === 'done', externalRefs: [{ source: 'todoist', id: operation.source.id }],
       });
       return [async (api) => writeId(await api.createTask(input), 'task')];
     }
-    case 'comments': return commentWrites(operation, resolve);
+    case 'comments': return operation.audit ? [auditWrite(operation, resolve)] : commentWrites(operation, resolve);
     case 'workLogs': {
       const { agentKind, nativeSessionId, t3ThreadId, resume, host, startedAt, lastActivityAt, endedAt, state, summary } = operation;
       const input = workLogUpsertInputSchema.parse({
@@ -138,28 +183,134 @@ const prepare = (operation: TodoistImportOperation, resolve: Resolve): Write[] =
   }
 };
 
+const updatableFields = (operation: TodoistImportOperation, resolve: Resolve): Record<string, unknown> | null => {
+  switch (operation.type) {
+    case 'projects': return projectFields(operation);
+    case 'sections': return sectionFields(operation);
+    case 'labels': return labelFields(operation);
+    case 'tasks': return taskFields(operation, resolve);
+    case 'statuses': case 'comments': case 'workLogs': case 'workLogEvents': return null;
+  }
+};
+
+export const fieldDigests = (operation: TodoistImportOperation): Record<string, string> | null => {
+  const fields = updatableFields(operation, (key) => key);
+  return fields === null ? null : Object.fromEntries(Object.entries(fields).map(([field, value]) => [field, importDigest(JSON.stringify(value))]));
+};
+
+export const changedFields = (current: Readonly<Record<string, string>>, stored: Readonly<Record<string, string>>) =>
+  Object.keys(current).filter((field) => current[field] !== stored[field]).sort();
+
+const pick = (values: Record<string, unknown>, fields: readonly string[]) => Object.fromEntries(fields.flatMap((field) => field in values ? [[field, values[field]]] : []));
+
+const prepareUpdate = (operation: TodoistImportOperation, fields: readonly string[], resolve: Resolve): ((api: ApiClient, id: string) => Promise<Result<unknown, AppError>>) | null => {
+  const values = updatableFields(operation, resolve);
+  if (values === null) return null;
+  const changes = pick(values, fields);
+  switch (operation.type) {
+    case 'projects': { const input = projectUpdateInputSchema.parse(changes); return (api, id) => api.projectUpdate(id, input); }
+    case 'sections': { const input = sectionUpdateInputSchema.parse(changes); return (api, id) => api.sectionUpdate(id, input); }
+    case 'labels': { const input = labelUpdateSchema.parse(changes); return (api, id) => api.updateLabel(id, input); }
+    case 'tasks': { const input = taskUpdateInputSchema.parse(changes); return (api, id) => api.updateTask(id, input); }
+    case 'statuses': case 'comments': case 'workLogs': case 'workLogEvents': return null;
+  }
+};
+
+export const applyTodoistUpdate = async (
+  operation: TodoistImportOperation, fields: readonly string[], digest: string, resolve: Resolve, apiFor: ForKey,
+): Promise<Result<true, AppError>> => {
+  const send = prepareUpdate(operation, fields, resolve);
+  if (send === null) return ok(true);
+  const result = await send(apiFor(importIdempotencyKey(`todoist:v1:update:${digest}`)), resolve(operation.key));
+  if (!result.ok) return result;
+  return z.object({ dryRun: z.literal(true) }).safeParse(result.value).success ? err(internal('Taskoid returned a preview for an import update')) : ok(true);
+};
+
 const dummyIds = { project: 'prj', task: 'tsk', label: 'lbl', 'label-name': 'lbl', status: 'sts', section: 'sec', worklog: 'wl' } as const;
 const referenceKind = z.enum(['project', 'task', 'label', 'label-name', 'status', 'section', 'worklog']);
-const dummyId = (key: string) => {
+export const dummyId = (key: string) => {
   const kind = referenceKind.parse(key.split(':')[2]);
   const id = encodePublicId(dummyIds[kind], `00000000-0000-4000-8000-${importDigest(key).slice(0, 12)}`);
   if (id === null) throw new Error('Invalid placeholder ID for Todoist preflight');
   return id;
 };
 
-export const validateTodoistWrites = (operations: readonly TodoistImportOperation[]): string[] => operations.flatMap((operation) => {
-  try {
-    prepare(operation, dummyId);
-    return [];
-  } catch (error) {
-    if (!(error instanceof z.ZodError)) throw error;
-    return error.issues.map((issue) => `${operation.key} (${issue.path.join('.') || 'input'}): ${issue.message}`);
-  }
-});
+const zodIssues = (subject: string, error: unknown): string[] => {
+  if (!(error instanceof z.ZodError)) throw error;
+  return error.issues.map((issue) => `${subject} (${issue.path.join('.') || 'input'}): ${issue.message}`);
+};
 
-export const applyTodoistOperation = async (operation: TodoistImportOperation, resolve: Resolve, apiFor: ForKey): Promise<Applied> => {
+export const validateTodoistWrites = (
+  operations: readonly TodoistImportOperation[], updates: readonly { operation: TodoistImportOperation; fields: readonly string[] }[] = [],
+): string[] => [
+  ...operations.flatMap((operation) => {
+    try { prepare(operation, dummyId); return []; } catch (error) { return zodIssues(operation.key, error); }
+  }),
+  ...updates.flatMap(({ operation, fields }) => {
+    try { prepareUpdate(operation, fields, dummyId); return []; } catch (error) { return zodIssues(`${operation.key} update`, error); }
+  }),
+];
+
+export interface TodoistLiveState {
+  projects?: Promise<Result<{ id: string; key: string }[], AppError>>;
+  sections: Map<string, Promise<Result<{ id: string; name: string }[], AppError>>>;
+  comments: Map<string, Promise<Result<{ id: string; body: string }[], AppError>>>;
+}
+export const emptyTodoistLiveState = (): TodoistLiveState => ({ sections: new Map(), comments: new Map() });
+
+const cached = <T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>) => {
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const loaded = load();
+  cache.set(key, loaded);
+  return loaded;
+};
+
+const items = <T>(result: Result<{ items: T[] }, AppError>): Result<T[], AppError> => result.ok ? ok(result.value.items) : result;
+
+export const reconcileTodoistOperation = async (
+  operation: TodoistImportOperation, resolve: Resolve, api: ApiClient, live: TodoistLiveState, claimed: ReadonlySet<string>,
+): Promise<Result<Map<number, string>, AppError>> => {
+  const found = new Map<number, string>();
+  switch (operation.type) {
+    case 'projects': {
+      live.projects ??= collectPages((cursor) => api.projects({ cursor, includeArchived: 'true' })).then(items);
+      const projects = await live.projects;
+      if (!projects.ok) return projects;
+      const match = projects.value.find((project) => project.key === projectCode(operation.key) && !claimed.has(project.id));
+      if (match) found.set(0, match.id);
+      return ok(found);
+    }
+    case 'sections': {
+      const projectId = resolve(operation.projectKey);
+      const sections = await cached(live.sections, projectId, () => collectPages((cursor) => api.sections({ projectId, cursor, includeArchived: 'true' })).then(items));
+      if (!sections.ok) return sections;
+      const match = sections.value.find((section) => nameKey(section.name) === nameKey(operation.source.name) && !claimed.has(section.id));
+      if (match) found.set(0, match.id);
+      return ok(found);
+    }
+    case 'comments': {
+      if (operation.audit) return ok(found);
+      const taskId = resolve(operation.taskKey);
+      const comments = await cached(live.comments, taskId, () => collectPages((cursor) => api.listComments(taskId, { cursor })).then(items));
+      if (!comments.ok) return comments;
+      for (const comment of comments.value) {
+        const metadata = importMetadata(comment.body);
+        if (metadata?.sourceKey === operation.sourceKey && !found.has((metadata.part ?? 1) - 1)) found.set((metadata.part ?? 1) - 1, comment.id);
+      }
+      return ok(found);
+    }
+    case 'statuses': case 'labels': case 'tasks': case 'workLogs': case 'workLogEvents': return ok(found);
+  }
+};
+
+export const applyTodoistOperation = async (
+  operation: TodoistImportOperation, resolve: Resolve, apiFor: ForKey, existing: ReadonlyMap<number, string> = new Map(),
+): Promise<Applied> => {
   let id: string | undefined;
   for (const [index, send] of prepare(operation, resolve).entries()) {
+    const recovered = existing.get(index);
+    if (recovered !== undefined) { id ??= recovered; continue; }
     const key = index === 0 ? operation.key : `${operation.key}:part:${index + 1}`;
     const result = await send(apiFor(importIdempotencyKey(key)));
     if (!result.ok) return result;

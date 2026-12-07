@@ -7,6 +7,8 @@ import {
 import type { TodoistEpicProject } from './todoist-epic-proposals.js';
 
 const snapshot = () => todoistSnapshotSchema.parse(fixture);
+const all = { includeShared: true } as const;
+const withEpics = { includeShared: true, proposeEpics: true } as const;
 
 const sessionComment = (content: string) => todoistCommentSchema.parse({
   id: 'legacy-format', task_id: 't-log', content, posted_at: '2026-12-01T10:30:00+01:00',
@@ -37,7 +39,7 @@ describe('Todoist import planning', () => {
   });
 
   it('reports exact counts and orders dependencies, preserves dates, priority direction and both comment kinds', () => {
-    const plan = planTodoistImport(snapshot());
+    const plan = planTodoistImport(snapshot(), {}, all);
     expect(plan.blockingIssues).toEqual([]);
     expect(plan.counts).toMatchObject({ projects: 7, statuses: 11, sections: 7, labels: 1, tasks: 12, subtasks: 3,
       dueDates: 2, deadlines: 1, comments: 2, workLogs: 6, workLogEvents: 6, auditComments: 1, warnings: 3 });
@@ -63,7 +65,7 @@ describe('Todoist import planning', () => {
     task.priority = 9;
     task.due = { date: '2026-12-05T10:00:00', is_recurring: true, string: 'every Monday at 10' };
     task.labels.push('from-shared-project');
-    const plan = planTodoistImport(state);
+    const plan = planTodoistImport(state, {}, all);
     expect(plan.warnings).toEqual(expect.arrayContaining([
       expect.stringContaining('unknown Todoist priority 9'), expect.stringContaining('floating due time'),
       expect.stringContaining('recurring due date'), expect.stringContaining('from-shared-project'),
@@ -79,7 +81,7 @@ describe('Todoist import planning', () => {
     const task = state.tasks.find((row) => row.id === 'root');
     if (!task) throw new Error('Missing fixture task');
     task.due = { date, timezone: 'Europe/Warsaw', is_recurring: false };
-    const plan = planTodoistImport(state);
+    const plan = planTodoistImport(state, {}, all);
     expect(plan.operations.find(({ key }) => key === 'todoist:v1:task:root')).toMatchObject({ due: expected });
     expect(plan.warnings.some((message) => message.includes('floating due time'))).toBe(warning);
   });
@@ -91,35 +93,89 @@ describe('Todoist import planning', () => {
     if (!root || !child) throw new Error('Missing fixture tasks');
     root.parent_id = 'grandchild';
     child.section_id = 'c-blocked';
-    const plan = planTodoistImport(state);
+    const plan = planTodoistImport(state, {}, all);
     expect(plan.blockingIssues).toEqual(expect.arrayContaining(['Parent cycle at root', 'Task child-b refers to a missing section or a section in another project']));
   });
 
   it('deduplicates all operations and proposals using workspace markers and recognizes epics by root link', () => {
     const state = snapshot();
-    const initial = planTodoistImport(state, {}, true);
+    const initial = planTodoistImport(state, {}, withEpics);
     const markers = new Set([...initial.operations.map(({ key }) => key), ...initial.epicProposals.map(({ idempotencyKey }) => idempotencyKey)]);
-    const rerun = planTodoistImport(state, { markers }, true);
+    const rerun = planTodoistImport(state, { markers }, withEpics);
     expect(rerun.operations).toEqual([]);
     expect(rerun.epicProposals).toEqual([]);
     expect(rerun.counts.skippedExisting).toMatchObject({ tasks: 12, projects: 7, statuses: 11, comments: 2, workLogs: 6, workLogEvents: 6, auditComments: 1 });
-    expect(planTodoistImport(state, { existingEpics: [{ rootTaskKeys: ['todoist:v1:task:root'] }] }, true).epicProposals).toHaveLength(2);
+    expect(planTodoistImport(state, { existingEpics: [{ rootTaskKeys: ['todoist:v1:task:root'] }] }, withEpics).epicProposals).toHaveLength(2);
+  });
+
+  it('skips shared projects with their whole subtree by default and reports them', () => {
+    const state = snapshot();
+    state.projects.push({ id: 'together-child', name: 'Under shared', parent_id: 'together', description: '', is_shared: false });
+    state.tasks.push({ id: 'under-shared', project_id: 'together-child', content: 'Hidden', description: '', priority: 1, labels: [] });
+    const plan = planTodoistImport(state);
+    expect(plan.skippedSharedProjects).toEqual([
+      { id: 'together', name: '👬 Together' }, { id: 'camper', name: '🚐 Kamper' }, { id: 'life', name: 'Życie' }, { id: 'together-child', name: 'Under shared' },
+    ]);
+    const keys = plan.operations.map(({ key }) => key);
+    expect(keys.filter((key) => /together|camper|life|under-shared|:root$|:audit$/u.test(key))).toEqual([]);
+    expect(plan.counts).toMatchObject({ projects: 4, workLogs: 0, comments: 0 });
+    expect(plan.blockingIssues).toEqual([]);
+    expect(planTodoistImport(state, {}, all).skippedSharedProjects).toEqual([]);
+  });
+
+  it('normalizes Todoist color names and falls back to gray with a warning', () => {
+    const state = snapshot();
+    const [first, second] = state.projects;
+    if (!first || !second) throw new Error('Missing fixture projects');
+    first.color = 'Berry_Red';
+    second.color = '#FF0000';
+    state.labels.push({ id: 'label-odd', name: 'odd', color: 'not a color' });
+    const plan = planTodoistImport(state, {}, all);
+    expect(plan.operations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'todoist:v1:project:together', color: 'berry-red' }),
+      expect.objectContaining({ key: 'todoist:v1:project:contabo', color: 'gray' }),
+      expect.objectContaining({ key: 'todoist:v1:label:label-test', color: 'blue' }),
+      expect.objectContaining({ key: 'todoist:v1:label:label-odd', color: 'gray' }),
+    ]));
+    expect(plan.warnings).toEqual(expect.arrayContaining(['Project contabo has an unsupported Todoist color "#FF0000"; using gray', 'Label label-odd has an unsupported Todoist color "not a color"; using gray']));
+  });
+
+  it('returns already imported operations for updates and reports source deletions without planning them', () => {
+    const state = snapshot();
+    const markers = new Set(['todoist:v1:task:root', 'todoist:v1:task:gone', 'todoist:v1:comment:gone', 'todoist:v1:worklog:x', 'todoist:v1:project:together']);
+    const plan = planTodoistImport(state, { markers }, all);
+    expect(plan.existing.map(({ key }) => key)).toEqual(['todoist:v1:project:together', 'todoist:v1:task:root']);
+    expect(plan.deletedInSource).toEqual(['todoist:v1:comment:gone', 'todoist:v1:task:gone']);
+    expect(plan.operations.some(({ key }) => markers.has(key))).toBe(false);
+  });
+
+  it('translates saved filters into TQL panels and skips deleted filters', () => {
+    const state = todoistSnapshotSchema.parse({ ...fixture, filters: [
+      { id: 'f1', name: 'Focus', query: 'today & p1, overdue' }, { id: 'f2', name: 'Old', query: 'p2', is_deleted: true },
+      { id: 'f3', name: 'Odd', query: 'due before: May 5' },
+    ] });
+    expect(planTodoistImport(state, {}, all).translatedFilters).toEqual([
+      { id: 'f1', name: 'Focus', query: 'today & p1, overdue', warnings: [], panels: [
+        { source: 'today & p1', tql: '(due = today OR (due IS EMPTY AND deadline = today)) AND priority = p1' }, { source: 'overdue', tql: 'due = overdue' },
+      ] },
+      { id: 'f3', name: 'Odd', query: 'due before: May 5', panels: [{ source: 'due before: May 5', tql: null }], warnings: ['Unsupported Todoist filter token "due before: May 5"'] },
+    ]);
   });
 
   it('imports a new note on a previously imported session without duplicating its WorkLog', () => {
     const state = snapshot();
-    const initial = planTodoistImport(state);
+    const initial = planTodoistImport(state, {}, all);
     const source = state.comments.find((comment) => comment.id === 'legacy');
     if (!source) throw new Error('Missing fixture comment');
     state.comments.push({ ...source, id: 'another-note', posted_at: '2026-12-01T13:00:00Z' });
-    const next = planTodoistImport(state, { markers: new Set(initial.operations.map(({ key }) => key)) });
+    const next = planTodoistImport(state, { markers: new Set(initial.operations.map(({ key }) => key)) }, all);
     expect(next.operations).toMatchObject([{ type: 'workLogEvents', logKey: 'todoist:v1:worklog:together:codex:session-099', entry: { sourceKey: 'todoist:comment:another-note' } }]);
   });
 });
 
 describe('Todoist session history', () => {
   it('extracts structured session data and preserves condensed comments and the pinned task description', () => {
-    const logs = planTodoistImport(snapshot()).operations.filter((op) => op.type === 'workLogs');
+    const logs = planTodoistImport(snapshot(), {}, all).operations.filter((op) => op.type === 'workLogs');
     expect(logs).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: 'session', agentKind: 'claude-code', nativeSessionId: 'session-101', t3ThreadId: 'thread-101', host: 'dev.example',
         resume: { executable: 'claude', args: ['--resume', 'session-101'] }, summary: 'Ran tests — with details',
@@ -145,7 +201,7 @@ describe('Todoist session history', () => {
 
 describe('Todoist epic proposals', () => {
   it('proposes root trees and AI open-work fallbacks with the full date and WorkLog span', () => {
-    const proposals = planTodoistImport(snapshot(), {}, true).epicProposals;
+    const proposals = planTodoistImport(snapshot(), {}, withEpics).epicProposals;
     expect(proposals).toHaveLength(3);
     expect(proposals).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: 'Make release tests repeatable', startOn: '2026-11-24', targetOn: '2026-12-08',

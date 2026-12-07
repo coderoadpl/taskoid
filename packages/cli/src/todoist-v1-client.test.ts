@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fetchTodoistSnapshot } from './todoist-v1-client.js';
+import { completedWindows, fetchTodoistSnapshot } from './todoist-v1-client.js';
 
 const page = (results: unknown[], next_cursor: string | null = null) => Response.json({ results, next_cursor });
 const task = (id: string, note_count?: number) => ({ id, project_id: 'p', content: `Task ${id}`, priority: 1, note_count });
 const comment = (id: string, task_id: string) => ({ id, task_id, content: 'A real comment', posted_at: '2026-12-01T10:00:00Z' });
-const read = (fetchImpl: typeof fetch, concurrency = 2) => fetchTodoistSnapshot({ token: 'fixture-token', fetchImpl, concurrency });
+const today = Date.parse('2026-12-01T00:00:00Z');
+const read = (fetchImpl: typeof fetch, concurrency = 2, onWarning?: (message: string) => void) =>
+  fetchTodoistSnapshot({ token: 'fixture-token', fetchImpl, concurrency, now: () => today, completedSince: '2026-06-01', ...(onWarning ? { onWarning } : {}) });
 
 describe('Todoist API v1 transport', () => {
   it('paginates all resources and fetches comments for tasks with both zero and missing note_count', async () => {
@@ -20,6 +22,8 @@ describe('Todoist API v1 transport', () => {
         case '/api/v1/sections': return cursor ? page([{ id: 's2', project_id: 'p2', name: 'Backlog' }]) : page([{ id: 's1', project_id: 'p', name: 'Done' }], 's+cursor');
         case '/api/v1/labels': return cursor ? page([{ id: 'l2', name: 'Next' }]) : page([{ id: 'l1', name: 'First' }], 'l cursor');
         case '/api/v1/tasks': return cursor ? page([task('missing')]) : page([task('zero', 0)], 'task cursor+');
+        case '/api/v1/tasks/completed/by_completion_date': return page([]);
+        case '/api/v1/sync': return Response.json({ filters: [] });
         case '/api/v1/comments': {
           const taskId = url.searchParams.get('task_id');
           if (taskId === 'zero') return cursor ? page([comment('c2', 'zero')]) : page([comment('c1', 'zero')], 'comments +/?');
@@ -36,7 +40,7 @@ describe('Todoist API v1 transport', () => {
     expect(snapshot.tasks.map(({ id }) => id)).toEqual(['zero', 'missing']);
     expect(snapshot.comments.map(({ id }) => id)).toEqual(['c1', 'c2', 'c3']);
     expect(fetchImpl.mock.calls.map(([url]) => new URL(String(url)).searchParams.get('cursor'))).toEqual(expect.arrayContaining(['p/cursor', 's+cursor', 'l cursor', 'task cursor+', 'comments +/?']));
-    expect(fetchImpl).toHaveBeenCalledTimes(11);
+    expect(fetchImpl).toHaveBeenCalledTimes(14);
   });
 
   it('never exceeds the comment concurrency limit and retains the task ordering', async () => {
@@ -102,5 +106,61 @@ describe('Todoist API v1 transport', () => {
       const path = new URL(String(input)).pathname;
       return path.endsWith('/tasks') ? page([task('expected', 0)]) : path.endsWith('/comments') ? page([comment('wrong', 'other')]) : page([]);
     })).rejects.toThrow('different task');
+  });
+
+  it('splits the completed-task history into three-month windows ending now', () => {
+    expect(completedWindows('2026-01-15', Date.parse('2026-07-01T00:00:00Z'))).toEqual([
+      { since: '2026-01-15T00:00:00.000Z', until: '2026-04-15T00:00:00.000Z' },
+      { since: '2026-04-15T00:00:00.000Z', until: '2026-07-01T00:00:00.000Z' },
+    ]);
+    expect(completedWindows('2026-12-01', today)).toEqual([]);
+  });
+
+  it('adds completed tasks once, marks them checked and detaches them from vanished projects, sections and parents', async () => {
+    const windows: (string | null)[][] = [];
+    const warnings: string[] = [];
+    const snapshot = await read(async (input) => {
+      const url = new URL(String(input));
+      switch (url.pathname) {
+        case '/api/v1/projects': return page([{ id: 'p', name: 'Project' }]);
+        case '/api/v1/sections': return page([{ id: 's', project_id: 'p', name: 'Done' }]);
+        case '/api/v1/tasks': return page([task('active', 0)]);
+        case '/api/v1/tasks/completed/by_completion_date': {
+          windows.push([url.searchParams.get('since'), url.searchParams.get('until')]);
+          return windows.length > 1 ? page([]) : Response.json({ items: [
+            { ...task('active'), checked: true },
+            { ...task('done'), section_id: 's', parent_id: 'active', completed_at: '2026-07-01T10:00:00Z' },
+            { ...task('orphan-parent'), section_id: 'gone', parent_id: 'purged' },
+            { ...task('lost'), project_id: 'deleted' },
+          ], next_cursor: null });
+        }
+        case '/api/v1/sync': return Response.json({ filters: [{ id: 'f', name: 'Work', query: 'today & #Work' }] });
+        default: return page([]);
+      }
+    }, 2, (message) => warnings.push(message));
+    expect(windows).toEqual([
+      ['2026-06-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z'],
+      ['2026-09-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z'],
+    ]);
+    expect(snapshot.tasks.map(({ id, checked, section_id, parent_id }) => ({ id, checked, section_id, parent_id }))).toEqual([
+      { id: 'active', checked: undefined, section_id: undefined, parent_id: undefined },
+      { id: 'done', checked: true, section_id: 's', parent_id: 'active' },
+      { id: 'orphan-parent', checked: true, section_id: null, parent_id: null },
+    ]);
+    expect(warnings).toEqual([expect.stringContaining('Completed task lost')]);
+    expect(snapshot.filters).toEqual([{ id: 'f', name: 'Work', query: 'today & #Work' }]);
+  });
+
+  it('reads saved filters through a POST to the sync endpoint and keeps going with a warning when that fails', async () => {
+    const requests: { method: string | undefined; body: string }[] = [];
+    const warnings: string[] = [];
+    const snapshot = await read(async (input, init) => {
+      if (new URL(String(input)).pathname !== '/api/v1/sync') return page([]);
+      requests.push({ method: init?.method, body: String(init?.body) });
+      return new Response(null, { status: 500 });
+    }, 2, (message) => warnings.push(message));
+    expect(requests).toEqual([{ method: 'POST', body: 'sync_token=*&resource_types=%5B%22filters%22%5D' }]);
+    expect(snapshot.filters).toEqual([]);
+    expect(warnings).toEqual(['Could not read Todoist saved filters; they are not translated']);
   });
 });

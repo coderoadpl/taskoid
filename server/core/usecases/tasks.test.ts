@@ -62,6 +62,15 @@ describe('tasks plan/apply', () => {
     expect(await create(f, { title: 'Terminal', statusId, allowTerminal: true })).toMatchObject({ ok: true });
     expect(f.state.tasks[0]).toMatchObject({ statusCategory: category, [category === 'completed' ? 'completedAt' : 'cancelledAt']: f.deps.clock.nowIso() });
   });
+  it('keeps an imported completion time only for a completed status in the past', async () => {
+    const f = taskCatalogFixture();
+    const statusId = (category: string) => f.publicId('sts', f.state.statuses.find((s) => s.category === category)?.id);
+    const completed = { title: 'Done long ago', statusId: statusId('completed'), allowTerminal: true };
+    expect(await create(f, { ...completed, completedAt: '2099-01-01T00:00:00Z' })).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await create(f, { title: 'Open', statusId: statusId('cancelled'), allowTerminal: true, completedAt: '2020-01-01T00:00:00Z' })).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await create(f, { ...completed, completedAt: '2020-01-01T01:00:00+01:00' })).toMatchObject({ ok: true });
+    expect(f.state.tasks[0]).toMatchObject({ statusCategory: 'completed', completedAt: '2020-01-01T00:00:00.000Z' });
+  });
   it.each([
     { title: '' }, { title: ' ' }, { title: 'x'.repeat(501) }, { title: 'X', description: 'ą'.repeat(16385) },
     { title: 'X', statusCategory: 'completed' }, { title: 'X', createdByActorId: 'fake' }, { title: 'X', priority: 0 }, { title: 'X', priority: 5 },

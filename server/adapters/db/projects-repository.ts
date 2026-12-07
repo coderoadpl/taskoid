@@ -126,7 +126,7 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
       : sql`(WITH RECURSIVE batch_tree AS (
         SELECT id FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND id IN ${uuidList(batch.rootIds)}
         UNION SELECT t.id FROM batch_tree b CROSS JOIN LATERAL (SELECT id, tenant_id, deleted_at FROM tasks WHERE parent_id=b.id OFFSET 0) t WHERE t.tenant_id=${tenantId} AND t.deleted_at IS NULL
-      ) SELECT jsonb_agg(${taskRecord}) FROM tasks WHERE tenant_id=${tenantId} AND id IN (SELECT id FROM batch_tree))`;
+      ) SELECT jsonb_agg(${taskRecord}) FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND id IN (SELECT id FROM batch_tree))`;
     const epicStates = Boolean(create || write || bulk || epic || selection.epicStates);
     const projectFilter = create ? create.projectId ? sql`id = ${create.projectId}::uuid` : sql`is_inbox` : sql`true`;
     const childFilter = create ? sql`project_id IN (SELECT id FROM projects WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${projectFilter})` : sql`true`;

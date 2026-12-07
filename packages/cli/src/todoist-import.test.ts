@@ -1,16 +1,18 @@
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApiClient } from '@taskoid/client';
-import { API_PATHS, taskToWire, toProblem, workLogWireSchema } from '@taskoid/contract';
+import { API_PATHS, epicToWire, taskToWire, toProblem, workLogWireSchema } from '@taskoid/contract';
 import { appError, encodePublicId, newCommentSchema, type WorkLogAgentKind } from '@taskoid/domain';
+import { epicFixture } from '@taskoid/domain/epic-fixture.js';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { runTodoistImport, todoistImportOptionsSchema } from './todoist-import.js';
-import { fileTodoistImportReceipts, todoistReceiptFile, type TodoistImportReceipts } from './todoist-import-receipts.js';
+import { emptyTodoistReceipts, fileTodoistImportReceipts, todoistReceiptFile, type TodoistImportReceipts } from './todoist-import-receipts.js';
 
 const fixture = fileURLToPath(new URL('../../domain/src/todoist-import-fixture.json', import.meta.url));
 const at = '2026-12-30T00:00:00.000Z';
@@ -20,12 +22,12 @@ const workspaceId = id('wsp', 1);
 const envelope = (data: unknown) => Response.json({ ok: true, data });
 const page = (items: unknown[]) => envelope({ items, nextCursor: null });
 const record = z.record(z.string(), z.unknown());
-const options = (overrides: { dryRun?: boolean; commit?: boolean; proposeEpics?: boolean } = {}) => ({
-  ...todoistImportOptionsSchema.parse({ fixture, ...overrides }), dryRun: overrides.dryRun ?? false,
+const options = (overrides: { dryRun?: boolean; commit?: boolean; proposeEpics?: boolean; includeShared?: boolean } = {}) => ({
+  ...todoistImportOptionsSchema.parse({ fixture, includeShared: true, ...overrides }), dryRun: overrides.dryRun ?? false,
 });
 
-const memoryReceipts = (): TodoistImportReceipts => {
-  let value: ReturnType<TodoistImportReceipts['read']> = { workspaceId: null, markers: {} };
+const memoryReceipts = (initial = emptyTodoistReceipts()): TodoistImportReceipts => {
+  let value = structuredClone(initial);
   return { read: () => structuredClone(value), save: (data) => { value = structuredClone(data); }, exclusive: (run) => run() };
 };
 
@@ -42,11 +44,27 @@ const unavailableProblem = () => Response.json(toProblem(appError('unavailable',
   status: 503, headers: { 'content-type': 'application/problem+json' },
 });
 
-const mockTaskoid = (failOnce?: string, destinationWorkspace = workspaceId, loseBatchResponse = false) => {
+const emptyProgress = { total: 0, notStarted: 0, started: 0, completed: 0, cancelled: 0, percent: null, points: null };
+
+interface MockSetup { failOnce?: string; loseResponse?: string; workspace?: string; loseBatchResponse?: boolean }
+
+const mockTaskoid = (setup: MockSetup = {}) => {
+  let { failOnce, loseResponse, loseBatchResponse } = setup;
+  const destinationWorkspace = setup.workspace ?? workspaceId;
   const writes: { key: string; path: string; body: Record<string, unknown> }[] = [];
   const batches = new Map<string, { body: Record<string, unknown>; receipt: unknown }>();
   const storedLogs = new Map<string, ReturnType<typeof workLog>>();
+  const projects: Record<string, unknown>[] = [];
+  const sections: Record<string, unknown>[] = [];
+  const comments = new Map<string, Record<string, unknown>[]>();
+  const tasks = new Map<string, Record<string, unknown>>();
+  const epics: unknown[] = [];
   let counter = 20;
+  const respond = (key: string, response: Response) => {
+    if (loseResponse !== key) return response;
+    loseResponse = undefined;
+    return unavailableProblem();
+  };
   const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
     const url = new URL(String(input));
     expect(url.origin).toBe('https://mock.taskoid.test');
@@ -54,11 +72,19 @@ const mockTaskoid = (failOnce?: string, destinationWorkspace = workspaceId, lose
     if (init?.method === 'GET') {
       if (path === API_PATHS.workspace) return envelope({ id: destinationWorkspace, name: 'Test', locale: 'en', timezone: 'UTC', weekStart: 1, slug: 'test', createdAt: at });
       if (path === API_PATHS.labels) return page([]);
+      if (path === API_PATHS.projects) return page(projects);
+      if (path === API_PATHS.sections) return page(sections.filter((section) => section['projectId'] === url.searchParams.get('projectId')));
+      if (path === API_PATHS.epics) return page(epics);
       if (path === API_PATHS.statuses) {
         return page([['Backlog', 'backlog'], ['In progress', 'started'], ['Done', 'completed']].map(([name, category]) => ({
           name, category, id: id('sts', counter++), projectId: url.searchParams.get('projectId'), rank: 'V', color: 'gray', isDefault: false, archivedAt: null,
         })));
       }
+      const [, listed] = /^\/api\/v1\/tasks\/([^/]+)\/comments$/u.exec(path) ?? [];
+      if (listed !== undefined) return page(comments.get(listed) ?? []);
+      const [, taskId] = /^\/api\/v1\/tasks\/([^/]+)$/u.exec(path) ?? [];
+      const task = taskId === undefined ? undefined : tasks.get(taskId);
+      if (task !== undefined) return envelope({ task: { ...task, openBlockerCount: 0, openBlockerRef: null }, labels: [], relations: [] });
       throw new Error(`Unexpected Taskoid read: ${path}`);
     }
     const key = new Headers(init?.headers).get('idempotency-key');
@@ -75,7 +101,15 @@ const mockTaskoid = (failOnce?: string, destinationWorkspace = workspaceId, lose
         return envelope(stored.receipt);
       }
       const proposals = z.array(record).parse(body['proposals']);
-      const receipt = { epics: [], epicIds: Object.fromEntries(proposals.map((proposal, i) => [z.string().parse(proposal['key']), id('epc', 300 + i)])), revertAuditId: id('aud', 400) };
+      const epicIds = Object.fromEntries(proposals.map((proposal, i) => [z.string().parse(proposal['key']), id('epc', 300 + i)]));
+      for (const [i, proposal] of proposals.entries()) {
+        epics.push(epicToWire(epicFixture(1, { id: uuid(300 + i), name: z.string().parse(proposal['name']) }), emptyProgress));
+        for (const root of z.array(z.string()).parse(proposal['rootTaskIds'])) {
+          const task = tasks.get(root);
+          if (task !== undefined) tasks.set(root, { ...task, epicId: id('epc', 300 + i) });
+        }
+      }
+      const receipt = { epics: [], epicIds, revertAuditId: id('aud', 400) };
       batches.set(key, { body, receipt });
       writes.push({ key, path, body });
       if (loseBatchResponse) {
@@ -87,15 +121,39 @@ const mockTaskoid = (failOnce?: string, destinationWorkspace = workspaceId, lose
     expect(writes.some((call) => call.key === key)).toBe(false);
     writes.push({ key, path, body });
     const n = counter++;
-    if (path === API_PATHS.projectCreate) return envelope({ ...body, id: id('prj', n), isInbox: false, archivedAt: null, createdAt: at, updatedAt: at, version: 1 });
+    if (path === API_PATHS.projectCreate) {
+      const project = { ...body, id: id('prj', n), isInbox: false, archivedAt: null, createdAt: at, updatedAt: at, version: 1 };
+      projects.push(project);
+      return respond(key, envelope(project));
+    }
     if (path === API_PATHS.statusCreate) return envelope({ ...body, id: id('sts', n), archivedAt: null, rank: 'V' });
-    if (path === API_PATHS.sectionCreate) return envelope({ ...body, id: id('sec', n), archivedAt: null, rank: 'V' });
+    if (path === API_PATHS.sectionCreate) {
+      const section = { ...body, id: id('sec', n), archivedAt: null, rank: 'V' };
+      sections.push(section);
+      return respond(key, envelope(section));
+    }
     if (path === API_PATHS.labelCreate) return envelope({ ...body, id: id('lbl', n), workspaceId, createdAt: at, updatedAt: at, rank: 'V', version: 1 });
-    if (path === API_PATHS.tasks) return envelope({ task: taskToWire(taskFixture({ id: uuid(n), ref: `TEST-${n}`, title: z.string().parse(body['title']) })) });
+    if (path === API_PATHS.tasks) {
+      const task = taskToWire(taskFixture({ id: uuid(n), ref: `TEST-${n}`, title: z.string().parse(body['title']) }));
+      tasks.set(task.id, task);
+      return respond(key, envelope({ task }));
+    }
+    const [, patched] = /^\/api\/v1\/tasks\/([^/]+)$/u.exec(path) ?? [];
+    const current = patched === undefined ? undefined : tasks.get(patched);
+    if (current !== undefined) return envelope({ task: { ...current, ...body } });
+    const [, auditTask] = /^\/api\/v1\/tasks\/([^/]+)\/imported-audit-events$/u.exec(path) ?? [];
+    if (auditTask !== undefined) {
+      const events = z.array(record).parse(body['events']);
+      return envelope({ taskId: auditTask, recorded: events.map((event, i) => ({ sourceId: event['sourceId'], auditId: id('aud', 500 + n + i) })), skipped: [] });
+    }
     const [, cmtTask] = /^\/api\/v1\/tasks\/([^/]+)\/comments$/u.exec(path) ?? [];
-    if (cmtTask !== undefined) return envelope({ comment: {
-      ...newCommentSchema.parse(body), id: id('cmt', n), taskId: cmtTask, authorActorId: id('act', 2), createdAt: at, version: 1, editedAt: null, deletedAt: null,
-    } });
+    if (cmtTask !== undefined) {
+      const comment = {
+        ...newCommentSchema.parse(body), id: id('cmt', n), taskId: cmtTask, authorActorId: id('act', 2), createdAt: at, version: 1, editedAt: null, deletedAt: null,
+      };
+      comments.set(cmtTask, [...(comments.get(cmtTask) ?? []), comment]);
+      return respond(key, envelope({ comment }));
+    }
     const [, kind, session] = /^\/api\/v1\/worklogs\/by-session\/(claude-code|codex|other)\/([^/]+)$/u.exec(path) ?? [];
     if (session !== undefined) {
       const log = workLog(body, id('wl', n), z.enum(['claude-code', 'codex', 'other']).parse(kind), decodeURIComponent(session));
@@ -107,7 +165,7 @@ const mockTaskoid = (failOnce?: string, destinationWorkspace = workspaceId, lose
     throw new Error(`Unexpected Taskoid write: ${path}`);
   });
   const apiFor = vi.fn((key: string) => createApiClient({ baseUrl: 'https://mock.taskoid.test', fetchImpl, headers: () => ({ 'Idempotency-Key': key }) }));
-  return { writes, apiFor, fetchImpl };
+  return { writes, apiFor, fetchImpl, projects, sections, comments, tasks, epics };
 };
 
 const unexpectedFetch = () => vi.fn<typeof fetch>(async () => { throw new Error('Unexpected Todoist request'); });
@@ -147,7 +205,9 @@ describe('Todoist import executor', () => {
       expect(taskInput('child-a')).toMatchObject({ parentId: data.markers['todoist:v1:task:root'], priority: 2 });
       expect(taskInput('child-b')).toMatchObject({ parentId: data.markers['todoist:v1:task:root'], priority: 3, blocked: true });
       expect(taskInput('grandchild')).toMatchObject({ parentId: data.markers['todoist:v1:task:child-a'], priority: 4, allowTerminal: true });
-      expect(mock.writes.find(({ key }) => key === 'todoist:v1:comment:audit')?.body['body']).toContain('"postedAt":"2026-11-29T10:00:00Z"');
+      const audit = mock.writes.find(({ key }) => key === 'todoist:v1:comment:audit');
+      expect(audit?.path).toMatch(/^\/api\/v1\/tasks\/tsk_[^/]+\/imported-audit-events$/u);
+      expect(audit?.body).toMatchObject({ events: [{ sourceId: 'todoist:comment:audit', at: '2026-11-29T10:00:00Z' }] });
       expect(mock.writes.find(({ key }) => key === 'todoist:v1:comment:discussion')?.body['body']).toContain('"kind":"discussion"');
       expect(mock.writes.find(({ key }) => key === 'todoist:v1:worklog:together:claude-code:session-101')?.body).toMatchObject({
         t3ThreadId: 'thread-101', resume: { executable: 'claude', args: ['--resume', 'session-101'] }, endedAt: '2026-12-01T09:30:00.000Z',
@@ -165,13 +225,13 @@ describe('Todoist import executor', () => {
 
   it('resumes an interrupted import with the same keys and rejects a different workspace before any pending write', async () => {
     const receipts = memoryReceipts();
-    const mock = mockTaskoid('todoist:v1:task:child-b');
+    const mock = mockTaskoid({ failOnce: 'todoist:v1:task:child-b' });
     const base = { apiFor: mock.apiFor, receipts, fetchImpl: unexpectedFetch() };
     const result = await runTodoistImport(options({ commit: true }), base);
     expect(result).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('todoist:v1:task:child-b') } });
     expect(receipts.read().markers['todoist:v1:task:child-a']).toBeDefined();
     expect(receipts.read().markers['todoist:v1:task:child-b']).toBeUndefined();
-    const different = mockTaskoid(undefined, id('wsp', 5));
+    const different = mockTaskoid({ workspace: id('wsp', 5) });
     await expect(runTodoistImport(options({ commit: true }), { ...base, apiFor: different.apiFor })).resolves.toMatchObject({ ok: false, error: { code: 'conflict' } });
     expect(different.writes).toEqual([]);
     await expect(runTodoistImport(options({ commit: true }), base)).resolves.toMatchObject({ ok: true, value: { counts: { tasks: 2, subtasks: 2 } } });
@@ -204,21 +264,25 @@ describe('Todoist import executor', () => {
     expect(mock.fetchImpl).toHaveBeenCalledTimes(before);
   });
 
-  it('derives the same batch key on every run, so a retry after a lost response replays instead of duplicating epics', async () => {
+  it('derives the same batch key on every run, and a retry after a lost response reconciles the created epics instead of duplicating them', async () => {
     const keys = [];
     for (const lose of [false, true]) {
       const receipts = memoryReceipts();
-      const mock = mockTaskoid(undefined, workspaceId, lose);
+      const mock = mockTaskoid({ loseBatchResponse: lose });
       const deps = { apiFor: mock.apiFor, fetchImpl: unexpectedFetch(), receipts };
       const first = await runTodoistImport(options({ commit: true, proposeEpics: true }), deps);
       if (lose) {
         expect(first).toMatchObject({ ok: false, error: { code: 'unavailable' } });
         expect(Object.keys(receipts.read().markers).some((key) => key.startsWith('todoist:v1:epic-batch:'))).toBe(false);
         expect(receipts.read().markers['todoist:v1:task:root']).toBeDefined();
-        await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), deps)).resolves.toMatchObject({ ok: true, value: { revertAuditId: id('aud', 400), counts: { tasks: 0 } } });
+        const retry = await runTodoistImport(options({ commit: true, proposeEpics: true }), deps);
+        expect(retry).toMatchObject({ ok: true, value: { counts: { tasks: 0 } } });
+        if (retry.ok) expect(retry.value.recovered).toHaveLength(3);
+        expect(Object.values(receipts.read().markers).filter((marker) => marker.startsWith('epc_'))).toHaveLength(3);
       } else expect(first).toMatchObject({ ok: true });
       const batchCalls = mock.fetchImpl.mock.calls.filter(([input]) => new URL(String(input)).pathname === API_PATHS.epicBatch);
-      expect(batchCalls).toHaveLength(lose ? 2 : 1);
+      expect(batchCalls).toHaveLength(1);
+      expect(mock.epics).toHaveLength(3);
       expect(mock.writes.filter(({ path }) => path === API_PATHS.epicBatch)).toHaveLength(1);
       keys.push(mock.writes.find(({ path }) => path === API_PATHS.epicBatch)?.key);
     }
@@ -232,7 +296,7 @@ describe('Todoist import executor', () => {
     await runTodoistImport(options({ commit: true, proposeEpics: true }), { apiFor: probe.apiFor, fetchImpl: unexpectedFetch(), receipts: memoryReceipts() });
     const key = probe.writes.find(({ path }) => path === API_PATHS.epicBatch)?.key;
     if (key === undefined) throw new Error('Missing epic batch key');
-    const mock = mockTaskoid(key);
+    const mock = mockTaskoid({ failOnce: key });
     const deps = { apiFor: mock.apiFor, fetchImpl: unexpectedFetch(), receipts };
     await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), deps)).resolves.toMatchObject({ ok: false, error: { code: 'unavailable' } });
     expect(receipts.read().markers[key]).toBeUndefined();
@@ -258,5 +322,96 @@ describe('Todoist import executor', () => {
       ok: false, error: { code: 'validation', details: [expect.stringContaining('todoist:v1:task:root (title)')] },
     });
     expect(mock.apiFor).not.toHaveBeenCalled();
+  });
+
+  it('recovers a write whose response was lost from the live Taskoid lists instead of writing it twice', async () => {
+    for (const lost of ['todoist:v1:project:camper', 'todoist:v1:section:t-issues', 'todoist:v1:comment:discussion']) {
+      const receipts = memoryReceipts();
+      const mock = mockTaskoid({ loseResponse: lost });
+      const deps = { apiFor: mock.apiFor, receipts, fetchImpl: unexpectedFetch() };
+      await expect(runTodoistImport(options({ commit: true }), deps)).resolves.toMatchObject({ ok: false, error: { code: 'unavailable' } });
+      expect(receipts.read().pending[lost]).toBeDefined();
+      expect(receipts.read().markers[lost]).toBeUndefined();
+      const retry = await runTodoistImport(options({ commit: true }), deps);
+      expect(retry).toMatchObject({ ok: true, value: { recovered: [lost] } });
+      expect(mock.writes.filter(({ key }) => key === lost)).toHaveLength(1);
+      expect(receipts.read().pending[lost]).toBeUndefined();
+      expect(receipts.read().markers[lost]).toMatch(/^(prj|sec|cmt)_/u);
+    }
+  });
+
+  it('patches only the fields changed in Todoist since the last import and baselines a ledger without field digests', async () => {
+    const fixtureData = record.parse(JSON.parse(await readFile(fixture, 'utf8')));
+    const tasks = z.array(record).parse(fixtureData['tasks']);
+    const renamed = async () => JSON.stringify({ ...fixtureData, tasks: tasks.map((task) => task['id'] === 'root' ? { ...task, content: 'Renamed in Todoist' } : task) });
+    const receipts = memoryReceipts();
+    const mock = mockTaskoid();
+    const deps = { apiFor: mock.apiFor, receipts, fetchImpl: unexpectedFetch() };
+    await expect(runTodoistImport(options({ commit: true }), deps)).resolves.toMatchObject({ ok: true });
+    const rootId = receipts.read().markers['todoist:v1:task:root'];
+    const preview = await runTodoistImport(options({ dryRun: true }), { ...deps, readText: renamed });
+    expect(preview).toMatchObject({ ok: true, value: { counts: { updates: 1, tasks: 0 }, updates: [{ key: 'todoist:v1:task:root', fields: ['title'] }] } });
+    const updated = await runTodoistImport(options({ commit: true }), { ...deps, readText: renamed });
+    expect(updated).toMatchObject({ ok: true, value: { counts: { updates: 1 } } });
+    const patch = mock.writes.find(({ key }) => key.startsWith('todoist:v1:update:'));
+    expect(patch).toMatchObject({ path: `/api/v1/tasks/${String(rootId)}`, body: { title: 'Renamed in Todoist' } });
+    await expect(runTodoistImport(options({ commit: true }), { ...deps, readText: renamed })).resolves.toMatchObject({ ok: true, value: { counts: { updates: 0 } } });
+
+    const legacy = memoryReceipts({ ...receipts.read(), fields: {} });
+    const writes = mock.writes.length;
+    await expect(runTodoistImport(options({ commit: true }), { ...deps, receipts: legacy, readText: async () => JSON.stringify(fixtureData) })).resolves.toMatchObject({
+      ok: true, value: { counts: { updates: 0 } },
+    });
+    expect(mock.writes).toHaveLength(writes);
+    expect(legacy.read().fields['todoist:v1:task:root']).toMatchObject({ title: expect.stringMatching(/^[a-f0-9]{64}$/u) });
+  });
+
+  it('skips shared Todoist projects unless --include-shared is given', async () => {
+    const result = await runTodoistImport(options({ dryRun: true, includeShared: false }), { apiFor: mockTaskoid().apiFor, receipts: memoryReceipts(), fetchImpl: unexpectedFetch() });
+    expect(result).toMatchObject({ ok: true, value: { counts: { projects: 4 } } });
+    if (result.ok) expect(result.value.skippedSharedProjects.map(({ id: projectId }) => projectId).sort()).toEqual(['camper', 'life', 'together']);
+  });
+
+  it('blocks a commit whose epic proposals exceed the atomic batch limit before any write', async () => {
+    const fixtureData = record.parse(JSON.parse(await readFile(fixture, 'utf8')));
+    const extra = Array.from({ length: 101 }, (_, i) => [
+      { id: `bulk-${i}`, project_id: 'home', content: `Bulk root ${i}`, priority: 1 },
+      { id: `bulk-${i}-a`, project_id: 'home', parent_id: `bulk-${i}`, content: 'A', priority: 1 },
+      { id: `bulk-${i}-b`, project_id: 'home', parent_id: `bulk-${i}`, content: 'B', priority: 1 },
+    ]).flat();
+    const readText = async () => JSON.stringify({ ...fixtureData, tasks: [...z.array(record).parse(fixtureData['tasks']), ...extra] });
+    const mock = mockTaskoid();
+    const result = await runTodoistImport(options({ commit: true, proposeEpics: true }), { apiFor: mock.apiFor, receipts: memoryReceipts(), fetchImpl: unexpectedFetch(), readText });
+    expect(result).toMatchObject({ ok: false, error: { code: 'validation', details: expect.arrayContaining([expect.stringContaining('epic batch (proposals)')]) } });
+    expect(mock.apiFor).not.toHaveBeenCalled();
+  });
+
+  it('refuses symbolic links, FIFOs and a symlinked receipts directory without reading them', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'taskoid-unsafe-'));
+    try {
+      const link = join(folder, 'fixture-link.json');
+      symlinkSync(fixture, link);
+      const fifo = join(folder, 'fixture.fifo');
+      execFileSync('mkfifo', [fifo]);
+      const deps = { apiFor: mockTaskoid().apiFor, receipts: memoryReceipts(), fetchImpl: unexpectedFetch() };
+      for (const path of [link, fifo]) {
+        await expect(runTodoistImport({ ...todoistImportOptionsSchema.parse({ fixture: path }), dryRun: true }, deps)).resolves.toMatchObject({
+          ok: false, error: { code: 'validation', message: expect.stringMatching(/symbolic link|not a regular file/u) },
+        });
+      }
+      const tokenLink = join(folder, 'token');
+      symlinkSync(fifo, tokenLink);
+      await expect(runTodoistImport({ ...todoistImportOptionsSchema.parse({ tokenFile: tokenLink }), dryRun: true }, deps)).resolves.toMatchObject({
+        ok: false, error: { code: 'validation', message: expect.stringContaining('symbolic link') },
+      });
+      const home = join(folder, 'home');
+      mkdirSync(join(home, 'real'), { recursive: true });
+      mkdirSync(join(home, '.config', 'taskoid'), { recursive: true });
+      symlinkSync(join(home, 'real'), join(home, '.config', 'taskoid', 'todoist-import'));
+      const receipts = fileTodoistImportReceipts(todoistReceiptFile('https://mock.taskoid.test', 'test', home));
+      await expect(runTodoistImport(options({ dryRun: true }), { ...deps, receipts })).resolves.toMatchObject({
+        ok: false, error: { code: 'validation', message: expect.stringContaining('Refusing an unsafe local import file') },
+      });
+    } finally { rmSync(folder, { recursive: true, force: true }); }
   });
 });

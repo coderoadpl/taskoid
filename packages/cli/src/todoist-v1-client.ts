@@ -1,5 +1,5 @@
 import {
-  todoistCommentSchema, todoistLabelSchema, todoistProjectSchema, todoistSectionSchema, todoistSnapshotSchema, todoistTaskSchema,
+  todoistCommentSchema, todoistFilterSchema, todoistLabelSchema, todoistProjectSchema, todoistSectionSchema, todoistSnapshotSchema, todoistTaskSchema,
   type TodoistSnapshot,
 } from '@taskoid/domain';
 import { z } from 'zod';
@@ -30,9 +30,43 @@ interface ReadOptions {
   concurrency: number;
   wait?: (ms: number) => Promise<void>;
   now?: () => number;
+  completedSince?: string;
+  onWarning?: (message: string) => void;
 }
 
-type Collection = 'projects' | 'sections' | 'labels' | 'tasks' | 'comments';
+type Collection = 'projects' | 'sections' | 'labels' | 'tasks' | 'completed tasks' | 'comments' | 'filters';
+const COMPLETED_WINDOW_MONTHS = 3;
+
+export const completedWindows = (since: string, now: number): { since: string; until: string }[] => {
+  const windows: { since: string; until: string }[] = [];
+  for (let start = new Date(`${since}T00:00:00.000Z`); start.getTime() < now;) {
+    const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + COMPLETED_WINDOW_MONTHS, start.getUTCDate()));
+    const until = new Date(Math.min(end.getTime(), now));
+    windows.push({ since: start.toISOString(), until: until.toISOString() });
+    start = until;
+  }
+  return windows;
+};
+
+type SourceTask = TodoistSnapshot['tasks'][number];
+const withCompleted = (snapshot: Pick<TodoistSnapshot, 'projects' | 'sections'>, active: readonly SourceTask[], completed: readonly SourceTask[], warn: (message: string) => void) => {
+  const projects = new Set(snapshot.projects.map(({ id }) => id));
+  const sections = new Set(snapshot.sections.map(({ id }) => id));
+  const seen = new Set(active.map(({ id }) => id));
+  const kept = completed.filter((task) => {
+    if (seen.has(task.id)) return false;
+    seen.add(task.id);
+    if (projects.has(task.project_id)) return true;
+    warn(`Completed task ${task.id} belongs to a project that no longer exists in Todoist; skipping it`);
+    return false;
+  });
+  const ids = new Set([...active, ...kept].map(({ id }) => id));
+  return [...active, ...kept.map((task) => ({
+    ...task, checked: true,
+    section_id: task.section_id != null && sections.has(task.section_id) ? task.section_id : null,
+    parent_id: task.parent_id != null && ids.has(task.parent_id) ? task.parent_id : null,
+  }))];
+};
 
 export const fetchTodoistSnapshot = async (options: ReadOptions): Promise<TodoistSnapshot> => {
   const concurrency = todoistConcurrencySchema.parse(options.concurrency);
@@ -40,12 +74,14 @@ export const fetchTodoistSnapshot = async (options: ReadOptions): Promise<Todois
   const now = options.now ?? Date.now;
   const wait = options.wait ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   let cooldown: Promise<void> | undefined;
-  const get = async (url: URL, collection: Collection): Promise<unknown> => {
+  const warn = options.onWarning ?? (() => undefined);
+  const get = async (url: URL, collection: Collection, form?: URLSearchParams): Promise<unknown> => {
     for (let attempt = 0; ; attempt++) {
       while (cooldown) await cooldown;
       let response: Response;
       try {
         response = await options.fetchImpl(url, {
+          method: form === undefined ? 'GET' : 'POST', body: form ?? null,
           headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
           redirect: 'error', signal: AbortSignal.timeout(30_000),
         });
@@ -62,20 +98,21 @@ export const fetchTodoistSnapshot = async (options: ReadOptions): Promise<Todois
       cooldown = pending;
     }
   };
-  const list = async <T>(collection: Collection, item: z.ZodType<T>, taskId?: string): Promise<T[]> => {
-    const schema = z.object({ results: z.array(item), next_cursor: z.string().min(1).nullable() });
+  const list = async <T>(collection: Collection, item: z.ZodType<T>, params: Record<string, string> = {}, path: string = collection): Promise<T[]> => {
+    const schema = z.object({ results: z.array(item).optional(), items: z.array(item).optional(), next_cursor: z.string().min(1).nullable() })
+      .refine((page) => page.results !== undefined || page.items !== undefined, { path: ['results'], message: 'Missing results' });
     const results: T[] = [];
     const seen = new Set<string>();
-    const url = new URL(collection, API);
+    const url = new URL(path, API);
     url.searchParams.set('limit', '200');
-    if (taskId !== undefined) url.searchParams.set('task_id', taskId);
+    for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
     for (;;) {
       const page = schema.safeParse(await get(url, collection));
       if (!page.success) {
         const issue = page.error.issues[0];
         throw new TodoistReadError(`Unexpected Todoist ${collection} response at ${issue?.path.join('.') || '(root)'}`);
       }
-      for (const result of page.data.results) results.push(result);
+      for (const result of page.data.results ?? page.data.items ?? []) results.push(result);
       const cursor = page.data.next_cursor;
       if (cursor === null) return results;
       if (seen.has(cursor)) throw new TodoistReadError(`Todoist ${collection} repeated a pagination cursor`);
@@ -83,10 +120,27 @@ export const fetchTodoistSnapshot = async (options: ReadOptions): Promise<Todois
       url.searchParams.set('cursor', cursor);
     }
   };
+  const readFilters = async () => {
+    try {
+      const sync = z.object({ filters: z.array(todoistFilterSchema) }).safeParse(
+        await get(new URL('sync', API), 'filters', new URLSearchParams({ sync_token: '*', resource_types: '["filters"]' })));
+      if (sync.success) return sync.data.filters;
+    } catch (error) {
+      if (!(error instanceof TodoistReadError)) throw error;
+    }
+    warn('Could not read Todoist saved filters; they are not translated');
+    return [];
+  };
   const projects = await list('projects', todoistProjectSchema);
   const sections = await list('sections', todoistSectionSchema);
   const labels = await list('labels', todoistLabelSchema);
-  const tasks = await list('tasks', todoistTaskSchema);
+  const active = await list('tasks', todoistTaskSchema);
+  const completed: SourceTask[] = [];
+  for (const window of completedWindows(options.completedSince ?? '2008-01-01', now())) {
+    completed.push(...await list('completed tasks', todoistTaskSchema, window, 'tasks/completed/by_completion_date'));
+  }
+  const tasks = withCompleted({ projects, sections }, active, completed, warn);
+  const filters = await readFilters();
   const commentsByTask: TodoistSnapshot['comments'][] = [];
   let next = 0;
   let failure: { error: unknown } | undefined;
@@ -96,12 +150,12 @@ export const fetchTodoistSnapshot = async (options: ReadOptions): Promise<Todois
       const task = tasks[index];
       if (!task) return;
       try {
-        const comments = await list('comments', todoistCommentSchema, task.id);
+        const comments = await list('comments', todoistCommentSchema, { task_id: task.id });
         if (comments.some((comment) => comment.task_id !== task.id)) throw new TodoistReadError('Todoist returned comments for a different task');
         commentsByTask[index] = comments;
       } catch (error) { failure ??= { error }; }
     }
   }));
   if (failure) throw failure.error;
-  return todoistSnapshotSchema.parse({ projects, sections, labels, tasks, comments: commentsByTask.flat() });
+  return todoistSnapshotSchema.parse({ projects, sections, labels, tasks, comments: commentsByTask.flat(), filters });
 };

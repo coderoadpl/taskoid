@@ -38,9 +38,11 @@ export const todoistCommentSchema = z.object({
   attachment: z.record(z.string(), z.unknown()).nullish(),
 });
 
+export const todoistFilterSchema = z.object({ id, name, query: z.string().max(4000), is_deleted: z.boolean().optional() });
+
 export const todoistSnapshotSchema = z.strictObject({
   projects: z.array(todoistProjectSchema), sections: z.array(todoistSectionSchema), tasks: z.array(todoistTaskSchema),
-  labels: z.array(todoistLabelSchema), comments: z.array(todoistCommentSchema),
+  labels: z.array(todoistLabelSchema), comments: z.array(todoistCommentSchema), filters: z.array(todoistFilterSchema).default([]),
 }).superRefine((snapshot, ctx) => {
   for (const [collection, rows] of Object.entries(snapshot)) {
     const ids = new Set<string>();

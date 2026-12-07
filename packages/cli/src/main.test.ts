@@ -331,7 +331,7 @@ vi.mock('@taskoid/auth-client', () => ({
 vi.mock('./todoist-import-receipts.js', async (importOriginal) => ({
   ...await importOriginal<typeof TodoistReceiptsModule>(),
   fileTodoistImportReceipts: () => h.importReceipts ?? ({
-    read: () => ({ workspaceId: null, markers: {} }),
+    read: () => ({ workspaceId: null, markers: {}, pending: {}, fields: {} }),
     save: () => { throw new Error('Unexpected import receipt write'); },
     exclusive: () => { throw new Error('Unexpected import commit'); },
   }),
@@ -2315,16 +2315,19 @@ describe('worklog commands', () => {
 describe('taskoid import todoist', () => {
   const fixture = fileURLToPath(new URL('../../domain/src/todoist-import-fixture.json', import.meta.url));
 
-  it('defaults to an offline preview from a fixture and emits one JSON envelope', async () => {
+  it('defaults to an offline preview from a fixture that skips shared projects and emits one JSON envelope', async () => {
     await run('import', 'todoist', '--fixture', fixture, '--json');
-    expect(soleJson()).toMatchObject({ ok: true, data: { dryRun: true, counts: { projects: 7, tasks: 12, workLogs: 6 }, blockingIssues: [] } });
+    expect(soleJson()).toMatchObject({ ok: true, data: { dryRun: true, counts: { projects: 4 }, skippedSharedProjects: expect.arrayContaining([{ id: 'together', name: '👬 Together' }]), blockingIssues: [] } });
+    logSpy.mockClear();
+    await run('import', 'todoist', '--fixture', fixture, '--include-shared', '--json');
+    expect(soleJson()).toMatchObject({ ok: true, data: { dryRun: true, counts: { projects: 7, tasks: 12, workLogs: 6 }, skippedSharedProjects: [], blockingIssues: [] } });
     expect(h.api.workspace).not.toHaveBeenCalled();
     expect(h.api.projectCreate).not.toHaveBeenCalled();
     expect(h.saved).toEqual([]);
   });
 
   it.each([true, false])('makes global --dry-run win over --commit (global first: %s)', async (globalFirst) => {
-    const args = ['import', 'todoist', '--commit', '--fixture', fixture, '--propose-epics', '--json'];
+    const args = ['import', 'todoist', '--commit', '--fixture', fixture, '--propose-epics', '--include-shared', '--json'];
     await run(...(globalFirst ? ['--dry-run', ...args] : [...args, '--dry-run']));
     expect(soleJson()).toMatchObject({ ok: true, data: { dryRun: true, epicProposals: expect.arrayContaining([expect.objectContaining({ name: 'Make release tests repeatable' })]) } });
     expect(h.api.workspace).not.toHaveBeenCalled();
@@ -2333,12 +2336,13 @@ describe('taskoid import todoist', () => {
   });
 
   it('commits --propose-epics as one batch under a deterministic key, stores its revert audit ID and skips it on retry', async () => {
-    const plan = planTodoistImport(todoistSnapshotSchema.parse(JSON.parse(readFileSync(fixture, 'utf8'))), {}, true);
+    const plan = planTodoistImport(todoistSnapshotSchema.parse(JSON.parse(readFileSync(fixture, 'utf8'))), {}, { proposeEpics: true, includeShared: true });
     let n = 0;
     const publicId = (prefix: 'prj' | 'tsk' | 'epc' | 'aud' | 'wsp') => String(encodePublicId(prefix, `018f1234-5678-7000-8000-${String(++n).padStart(12, '0')}`));
     const imported = Object.fromEntries(plan.operations.map(({ key, type }) => [key, publicId(type === 'projects' ? 'prj' : 'tsk')]));
     const revertAuditId = publicId('aud');
     h.api.workspace.mockResolvedValue(ok({ id: publicId('wsp'), name: 'Test', locale: 'en', timezone: 'UTC', weekStart: 1, slug: 'test', createdAt: '2026-12-07T00:00:00.000Z' }));
+    h.api.listEpics.mockResolvedValue(ok({ items: [], nextCursor: null }));
     h.api.commitEpicBatch.mockImplementation(async (input: unknown) => {
       const proposals = z.object({ proposals: z.array(z.object({ key: z.string() })) }).parse(input).proposals;
       return ok({ epics: [], epicIds: Object.fromEntries(proposals.map(({ key }, i) => [key, String(encodePublicId('epc', `018f1234-5678-7000-8000-${String(900 + i).padStart(12, '0')}`))])), revertAuditId });
@@ -2346,10 +2350,10 @@ describe('taskoid import todoist', () => {
     const batchKeys: string[] = [];
     for (const attempt of [1, 2]) {
       let markers: Record<string, string> = { ...imported };
-      h.importReceipts = { read: () => ({ workspaceId: null, markers: { ...markers } }), save: (data) => { markers = { ...data.markers }; }, exclusive: (work) => work() };
+      h.importReceipts = { read: () => ({ workspaceId: null, markers: { ...markers }, pending: {}, fields: {} }), save: (data) => { markers = { ...data.markers }; }, exclusive: (work) => work() };
       h.clientOptions = [];
       logSpy.mockClear();
-      await run('import', 'todoist', '--commit', '--fixture', fixture, '--propose-epics', '--json');
+      await run('import', 'todoist', '--commit', '--fixture', fixture, '--propose-epics', '--include-shared', '--json');
       expect(soleJson()).toMatchObject({ ok: true, data: { dryRun: false, revertAuditId } });
       expect(h.api.commitEpicBatch).toHaveBeenCalledTimes(attempt);
       const key = h.clientOptions.map((options) => options.headers?.()['Idempotency-Key'] ?? '').find((value) => value.startsWith('todoist:v1:epic-batch:'));
@@ -2360,7 +2364,7 @@ describe('taskoid import todoist', () => {
         name: 'Make release tests repeatable', rootTaskIds: [imported['todoist:v1:task:root']],
       })]) });
       logSpy.mockClear();
-      await run('import', 'todoist', '--commit', '--fixture', fixture, '--propose-epics', '--json');
+      await run('import', 'todoist', '--commit', '--fixture', fixture, '--propose-epics', '--include-shared', '--json');
       expect(soleJson()).toMatchObject({ ok: true, data: { epicProposals: [] } });
       expect(h.api.commitEpicBatch).toHaveBeenCalledTimes(attempt);
     }

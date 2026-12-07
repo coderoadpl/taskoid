@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { formatPlainDate, zonedEpochMs, zonedMoment } from './calendar.js';
+import { colorTokenSchema } from './project.js';
 import { dateSpecSchema } from './task.js';
+import { translateTodoistFilter, type TodoistFilterPanel } from './todoist-filter.js';
 import { timezoneSchema } from './workspace.js';
 import { planTodoistEpicProposals, type TodoistEpicProject, type ExistingTodoistEpic, type TodoistEpicProposal } from './todoist-epic-proposals.js';
 import { isTodoistSessionLog, planTodoistWorkLogs, type TodoistWorkLogOperation } from './todoist-session-log.js';
@@ -8,7 +10,8 @@ import { compareTodoistIds, todoistNameKey, todoistSourceKey, type TodoistSnapsh
 
 export { planTodoistEpicProposals } from './todoist-epic-proposals.js';
 export { parseTodoistSessionLogComment } from './todoist-session-log.js';
-export { todoistCommentSchema, todoistLabelSchema, todoistProjectSchema, todoistSectionSchema, todoistSnapshotSchema, todoistTaskSchema } from './todoist-source.js';
+export { translateTodoistFilter } from './todoist-filter.js';
+export { todoistCommentSchema, todoistFilterSchema, todoistLabelSchema, todoistProjectSchema, todoistSectionSchema, todoistSnapshotSchema, todoistTaskSchema } from './todoist-source.js';
 
 const statusNames = {
   backlog: { name: 'Backlog', category: 'backlog' },
@@ -31,6 +34,14 @@ const knownStatus = (name: string): Workflow | null => {
     case 'done': case 'zrobione': return 'done';
     default: return null;
   }
+};
+
+export const normalizeTodoistColor = (color: string | undefined, warn: (message: string) => void, subject: string): string | undefined => {
+  if (color === undefined) return undefined;
+  const token = color.trim().toLowerCase().replace(/_/gu, '-');
+  if (colorTokenSchema.safeParse(token).success) return token;
+  warn(`${subject} has an unsupported Todoist color ${JSON.stringify(color)}; using gray`);
+  return 'gray';
 };
 
 const statusKey = (projectId: string, workflow: Workflow) => todoistSourceKey('status', `${projectId}:${workflow}`);
@@ -107,7 +118,7 @@ const parentsFirst = <T extends { id: string; parent_id?: string | null | undefi
   return ordered(rows, order).map((row) => ({ row, depth: depth(row) })).sort((a, b) => a.depth - b.depth).map(({ row }) => row);
 };
 
-interface ProjectOperation { type: 'projects'; key: string; parentKey: string | null; source: TodoistSnapshot['projects'][number] }
+interface ProjectOperation { type: 'projects'; key: string; parentKey: string | null; color: string | undefined; source: TodoistSnapshot['projects'][number] }
 interface StatusOperation { type: 'statuses'; key: string; projectKey: string; name: string; category: typeof statusNames[Workflow]['category'] }
 interface SectionOperation { type: 'sections'; key: string; projectKey: string; source: SourceSection }
 interface LabelOperation { type: 'labels'; key: string; name: string; color: string | undefined }
@@ -136,7 +147,7 @@ const planLabels = (snapshot: TodoistSnapshot, warn: (message: string) => void) 
     if (labels.has(match)) return;
     labels.set(match, { type: 'labels', key, name, color });
   };
-  for (const label of ordered(snapshot.labels)) add(label.name, todoistSourceKey('label', label.id), label.color);
+  for (const label of ordered(snapshot.labels)) add(label.name, todoistSourceKey('label', label.id), normalizeTodoistColor(label.color, warn, `Label ${label.id}`));
   for (const task of ordered(snapshot.tasks, (row) => row.child_order ?? row.order)) {
     if (isTodoistSessionLog(task.content)) continue;
     for (const name of task.labels) {
@@ -223,23 +234,61 @@ const countOperations = (operations: readonly TodoistImportOperation[]) => {
   return counts;
 };
 
+export interface TodoistTranslatedFilter { id: string; name: string; query: string; panels: TodoistFilterPanel[]; warnings: string[] }
+export interface TodoistSkippedProject { id: string; name: string }
+export interface TodoistImportOptions { proposeEpics?: boolean; includeShared?: boolean }
+
+const sharedProjects = (projects: TodoistSnapshot['projects']): Set<string> => {
+  const byId = new Map(projects.map((project) => [project.id, project]));
+  const shared = new Set<string>();
+  for (const project of projects) {
+    const seen = new Set<string>();
+    for (let cursor: typeof project | undefined = project; cursor && !seen.has(cursor.id); cursor = cursor.parent_id == null ? undefined : byId.get(cursor.parent_id)) {
+      seen.add(cursor.id);
+      if (cursor.is_shared) { shared.add(project.id); break; }
+    }
+  }
+  return shared;
+};
+
+const removedKinds = /^todoist:v1:(project|section|task|label|comment):/u;
+const deletedInSource = (snapshot: TodoistSnapshot, markers: ReadonlySet<string> | undefined): string[] => {
+  const present = new Set([
+    ...snapshot.projects.map((row) => todoistSourceKey('project', row.id)), ...snapshot.sections.map((row) => todoistSourceKey('section', row.id)),
+    ...snapshot.tasks.map((row) => todoistSourceKey('task', row.id)), ...snapshot.labels.map((row) => todoistSourceKey('label', row.id)),
+    ...snapshot.comments.map((row) => todoistSourceKey('comment', row.id)),
+  ]);
+  return [...markers ?? []].filter((key) => removedKinds.test(key) && !present.has(key)).sort();
+};
+
 export interface TodoistImportPlan {
   operations: TodoistImportOperation[];
+  existing: TodoistImportOperation[];
+  deletedInSource: string[];
+  skippedSharedProjects: TodoistSkippedProject[];
+  translatedFilters: TodoistTranslatedFilter[];
   counts: ReturnType<typeof countOperations> & { warnings: number; skippedExisting: ReturnType<typeof countOperations> };
   warnings: string[];
   blockingIssues: string[];
   epicProposals: TodoistEpicProposal[];
 }
 
-export const planTodoistImport = (snapshot: TodoistSnapshot, existing: ImportState = {}, proposeEpics = false): TodoistImportPlan => {
+export const planTodoistImport = (input: TodoistSnapshot, existing: ImportState = {}, options: TodoistImportOptions = {}): TodoistImportPlan => {
   const warnings = new Set<string>();
   const issues = new Set<string>();
   const warn = (message: string) => { warnings.add(message); };
   const block = (message: string) => { issues.add(message); };
+  const excluded = options.includeShared ? new Set<string>() : sharedProjects(input.projects);
+  const excludedTasks = new Set(input.tasks.filter((task) => excluded.has(task.project_id)).map((task) => task.id));
+  const snapshot: TodoistSnapshot = {
+    ...input, projects: input.projects.filter((project) => !excluded.has(project.id)),
+    sections: input.sections.filter((section) => !excluded.has(section.project_id)), tasks: input.tasks.filter((task) => !excludedTasks.has(task.id)),
+    comments: input.comments.filter((comment) => !excludedTasks.has(comment.task_id)),
+  };
   const projects = parentsFirst(snapshot.projects, (project) => project.child_order ?? project.order, 2, block).map((source): ProjectOperation => {
     if (source.is_shared) warn(`Project ${source.id} is shared in Todoist; membership is not copied`);
     if (source.is_archived) warn(`Project ${source.id} is archived in Todoist; Taskoid imports it as active`);
-    return { type: 'projects', key: todoistSourceKey('project', source.id), source,
+    return { type: 'projects', key: todoistSourceKey('project', source.id), source, color: normalizeTodoistColor(source.color, warn, `Project ${source.id}`),
       parentKey: source.parent_id == null ? null : todoistSourceKey('project', source.parent_id) };
   });
   const projectIds = new Set(snapshot.projects.map((project) => project.id));
@@ -274,8 +323,12 @@ export const planTodoistImport = (snapshot: TodoistSnapshot, existing: ImportSta
   const operations: TodoistImportOperation[] = [];
   const existingOperations: TodoistImportOperation[] = [];
   for (const operation of all) (existing.markers?.has(operation.key) ? existingOperations : operations).push(operation);
-  const epicProposals = proposeEpics ? planTodoistEpicProposals(proposalProjects(projects, sections, sessions, tasks, workLogs), existing.existingEpics)
+  const epicProposals = options.proposeEpics ? planTodoistEpicProposals(proposalProjects(projects, sections, sessions, tasks, workLogs), existing.existingEpics)
     .filter((proposal) => !existing.markers?.has(proposal.idempotencyKey)) : [];
-  return { operations, counts: { ...countOperations(operations), warnings: warnings.size, skippedExisting: countOperations(existingOperations) },
+  const translatedFilters = input.filters.filter((filter) => filter.is_deleted !== true)
+    .map((filter) => ({ id: filter.id, name: filter.name, query: filter.query, ...translateTodoistFilter(filter.query) }));
+  return { operations, existing: existingOperations, deletedInSource: deletedInSource(input, existing.markers),
+    skippedSharedProjects: input.projects.filter((project) => excluded.has(project.id)).map(({ id, name }) => ({ id, name })), translatedFilters,
+    counts: { ...countOperations(operations), warnings: warnings.size, skippedExisting: countOperations(existingOperations) },
     warnings: [...warnings], blockingIssues: [...issues], epicProposals };
 };

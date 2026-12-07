@@ -306,6 +306,8 @@ program.command('import').description('Import data from another tool').command('
   .option('--token-file <path>', 'read an explicit Todoist token file and fetch the snapshot')
   .option('--commit', 'apply the import unless global --dry-run is set')
   .option('--propose-epics', 'include epic proposals for the imported projects')
+  .option('--include-shared', 'also import projects shared with other Todoist users')
+  .option('--completed-since <date>', 'import completed tasks finished on or after this date (YYYY-MM-DD, default 2008-01-01)')
   .option('--limit-concurrency <n>', 'concurrent Todoist comment reads (1–16, default 4)')
   .action(async (raw: unknown) => {
     const output = program.opts<OutputMode>();
