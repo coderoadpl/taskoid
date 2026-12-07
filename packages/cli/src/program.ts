@@ -69,6 +69,8 @@ import { describeOpen, localTrustedRoots, realDirectory, runOpen, type OpenExecu
 import { emit, type OutputMode } from './output.js';
 import { isDirectory, resolveRepoConfig, TASKOID_JSON, type RepoResolution } from './repo-config.js';
 import { commandSchema, listCommandSchemas } from './schema-command.js';
+import { renderTodoistImport, runTodoistImport, todoistImportOptionsSchema } from './todoist-import.js';
+import { fileTodoistImportReceipts, todoistReceiptFile } from './todoist-import-receipts.js';
 import { migrateTodoistJson, type MigrationReport } from './todoist-json-migration.js';
 import { CLI_VERSION } from './version.js';
 import { createMcpApi, createMcpServer, findRepoConfig, resilientFetch, runStdio, type McpApi, type RepoFs } from '@taskoid/mcp';
@@ -98,6 +100,7 @@ program.exitOverride().configureOutput({ writeErr: () => {} });
 interface CliCtx {
   config: CliConfig;
   api: ApiClient;
+  apiFor: (key: string) => ApiClient;
   /** A no-session client for the public surface: carries neither token nor tenant. */
   publicApi: ApiClient;
   auth: AuthClientPort;
@@ -253,8 +256,8 @@ const resolveSettings = (config: CliConfig, globals: GlobalOptions, env: NodeJS.
   }));
 };
 
-const cliCtx = (requireBetterAuth = false): CliCtx => {
-  const config = loadConfig();
+const cliCtx = (requireBetterAuth = false, migrateConfig = true): CliCtx => {
+  const config = loadConfig({ persistMigration: migrateConfig });
   const rawGlobals = program.opts<{ json: boolean }>();
   const globals = parseArgs(globalOptionsSchema, rawGlobals, rawGlobals.json);
   if (globals === undefined) throw new CliBail();
@@ -270,15 +273,17 @@ const cliCtx = (requireBetterAuth = false): CliCtx => {
   }
   const idempotencyKey = globals.idempotencyKey ?? randomUUID();
   const host = hostHeaders(hostname());
-  const api = createApiClient({
+  const attribution = native ? { writeAttribution: tailscaleWriteAttribution(globals, env, output, host['Taskoid-Host']) } : {};
+  const apiFor = (key: string) => createApiClient({
     baseUrl: resolved.apiUrl,
-    ...(native ? { writeAttribution: tailscaleWriteAttribution(globals, env, output, host['Taskoid-Host']) } : {}),
+    ...attribution,
     headers: () => ({
-      'Idempotency-Key': idempotencyKey, 'Taskoid-Source': 'cli', ...(native ? {} : host),
+      'Idempotency-Key': key, 'Taskoid-Source': 'cli', ...(native ? {} : host),
       ...(!native && profile.token ? { authorization: `Bearer ${profile.token}` } : {}),
       ...(tenant ? { [TENANT_HEADER]: tenant } : {}),
     }),
   });
+  const api = apiFor(idempotencyKey);
   const auth = createCliAuthAdapter(
     resolved.apiUrl,
     (token) => {
@@ -290,6 +295,7 @@ const cliCtx = (requireBetterAuth = false): CliCtx => {
   return {
     config,
     api,
+    apiFor,
     publicApi,
     auth,
     apiUrl: resolved.apiUrl,
@@ -303,7 +309,7 @@ const cliCtx = (requireBetterAuth = false): CliCtx => {
 };
 
 const PREVIEWABLE_COMMANDS = new Set([
-  'workspace update', 'audit revert',
+  'workspace update', 'audit revert', 'import todoist',
   'project create', 'project update', 'project archive', 'project unarchive', 'project delete', 'project restore',
   'status-set create', 'status-set update', 'status-set delete',
   'section create', 'section update', 'section archive', 'section delete',
@@ -327,6 +333,24 @@ program.hook('preAction', (_root, actionCommand) => {
   emit(err(validation(`--dry-run is not supported by "${commandPath(actionCommand)}"; nothing was sent`)), json, () => '');
   throw new CliBail();
 });
+
+program.command('import').description('Import data from another tool').command('todoist')
+  .description('Preview a Todoist API v1 import (the default) or explicitly commit it')
+  .option('--fixture <path>', 'read an offline Todoist snapshot JSON file')
+  .option('--token-file <path>', 'read an explicit Todoist token file and fetch the snapshot')
+  .option('--commit', 'apply the import unless global --dry-run is set')
+  .option('--propose-epics', 'include epic proposals for the imported projects')
+  .option('--include-shared', 'also import projects shared with other Todoist users')
+  .option('--completed-since <date>', 'import completed tasks finished on or after this date (YYYY-MM-DD, default 2008-01-01)')
+  .option('--limit-concurrency <n>', 'concurrent Todoist comment reads (1–16, default 4)')
+  .action(async (raw: unknown) => {
+    const output = program.opts<OutputMode>();
+    const options = parseArgs(todoistImportOptionsSchema, raw, output);
+    if (!options) return;
+    const ctx = cliCtx(false, false);
+    const receipts = fileTodoistImportReceipts(todoistReceiptFile(ctx.origin, ctx.tenant));
+    emit(await runTodoistImport({ ...options, dryRun: ctx.dryRun }, { apiFor: ctx.apiFor, fetchImpl: fetch, receipts }), ctx.output, renderTodoistImport);
+  });
 
 const saveActiveProfile = (ctx: CliCtx, patch: Partial<CliProfile>): void => {
   saveConfig(

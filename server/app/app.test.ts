@@ -418,7 +418,7 @@ describe('buildApp routes', () => {
     deps.epics = { list: async () => fixture.state.epics.filter((e) => e.deletedAt === null), find: async () => fixture.state.epics[0] ?? null, progress: async () => [] };
     deps.catalog = fixture.deps.catalog;
     deps.ids = fixture.deps.ids;
-    if (['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore', 'tasksBulk', 'auditRevert', 'taskRelationCreate', 'taskRelationDelete'].includes(name)) {
+    if (['taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore', 'tasksBulk', 'auditRevert', 'taskRelationCreate', 'taskRelationDelete', 'taskImportedAuditEvents'].includes(name)) {
       const project = fixture.state.projects[0];
       const status = fixture.state.statuses.find((s) => s.category === (name === 'taskReopen' ? 'completed' : 'unstarted'));
       if (!project || !status) throw new Error('Missing task catalog');
@@ -465,12 +465,13 @@ describe('buildApp routes', () => {
       taskUpdate: { title: 'Updated' }, taskComplete: {}, taskCancel: {}, taskReopen: {},
       commentCreate: { body: 'Markdown' }, commentUpdate: { body: 'Edited' }, commentDelete: {}, commentRestore: {},
       taskRelationCreate: { kind: 'blocks', taskId: fixture.publicId('tsk', otherTaskId) }, taskRelationDelete: {},
+      taskImportedAuditEvents: { events: [{ sourceId: 'source-1', at: '2025-01-01T00:00:00Z', text: '🤖 note' }] },
       labelCreate: { name: 'New' }, labelUpdate: { name: 'Updated' }, labelDelete: {},
       projectCreate: { key: 'NEW', name: 'New' }, projectUpdate: { name: 'Updated' }, projectDelete: {}, projectArchive: {}, projectUnarchive: {}, projectRestore: {}, labelRestore: {},
       taskDelete: {}, taskRestore: {}, auditRevert: {}, tasksQuick: { text: 'Kupić uszczelkę jutro o 10 p2' }, tasksBulk: { ops: [{ clientItemId: 'first', op: 'update', id: 'INB-1', input: { title: 'Bulk' } }] },
       statusCreate: { projectId, name: 'New', category: 'started' }, statusUpdate: { name: 'Updated' }, statusDelete: {},
       sectionCreate: { projectId, name: 'New' }, sectionUpdate: { name: 'Updated' }, sectionDelete: {}, sectionArchive: {},
-      epicCreate: { name: 'New' }, epicUpdate: { name: 'Updated' }, epicDelete: {}, epicStart: {}, epicComplete: {}, epicCancel: {}, epicReopen: {}, epicRestore: {},
+      epicBatch: { proposals: [{ key: 'todoist:v1:epic:one', name: 'One', projectId }] }, epicCreate: { name: 'New' }, epicUpdate: { name: 'Updated' }, epicDelete: {}, epicStart: {}, epicComplete: {}, epicCancel: {}, epicReopen: {}, epicRestore: {},
     };
     const catalogId = name === 'workLogUpsert' ? 'session-1' : name.startsWith('t3HostMapping') ? 'mac' : name.startsWith('workLog') ? fixture.publicId('wl', workLogRows[0]?.id) : name === 'auditRevert' ? encodePublicId('aud', auditEventId) ?? '' : name === 'commentCreate' ? 'INB-1' : name.startsWith('comment') ? encodePublicId('cmt', commentId) ?? '' : name.startsWith('task') ? 'INB-1' : name.startsWith('label') ? labelId : name.startsWith('epic') ? epicId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
     const operation = openApiDocument.paths[route.path.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, '{$1}')]?.[route.method.toLowerCase()];
@@ -576,7 +577,7 @@ describe('buildApp routes', () => {
       await check(await request(buildApp(baseDeps()), path, init), 401);
       await check(await request(buildApp(deps), path, { ...init, headers: { 'content-type': 'application/json' } }), 403);
       if (name === 'taskRelationDelete') await check(await request(buildApp(deps), path, { ...init, body: JSON.stringify({ extra: true }) }), 400);
-      else if (route.method !== 'GET' || ('contract' in route && 'query' in route.contract)) await check(await request(buildApp(deps), route.path + (route.method === 'GET' ? '?limit=0' : ''), {
+      else if (route.method !== 'GET' || ('contract' in route && 'query' in route.contract)) await check(await request(buildApp(deps), route.path + (route.method !== 'GET' ? '' : name === 'workLogGet' ? '?sourceEventId=' : '?limit=0'), {
         ...init, ...(route.method === 'GET' ? {} : { body: JSON.stringify({ title: '' }) }),
       }, false), 400);
       if (name === 'tasksCreate') {

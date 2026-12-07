@@ -1,0 +1,68 @@
+{
+  "argv": [
+    "--json",
+    "--dry-run",
+    "import",
+    "todoist",
+    "--fixture",
+    "{{todoistFixture}}"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "dryRun": true,
+      "counts": {
+        "projects": 4,
+        "statuses": 7,
+        "sections": 3,
+        "labels": 1,
+        "tasks": 6,
+        "subtasks": 0,
+        "dueDates": 1,
+        "deadlines": 0,
+        "comments": 0,
+        "workLogs": 0,
+        "workLogEvents": 0,
+        "auditComments": 0,
+        "warnings": 0,
+        "skippedExisting": {
+          "projects": 0,
+          "statuses": 0,
+          "sections": 0,
+          "labels": 0,
+          "tasks": 0,
+          "subtasks": 0,
+          "dueDates": 0,
+          "deadlines": 0,
+          "comments": 0,
+          "workLogs": 0,
+          "workLogEvents": 0,
+          "auditComments": 0
+        },
+        "updates": 0
+      },
+      "warnings": [],
+      "blockingIssues": [],
+      "epicProposals": [],
+      "updates": [],
+      "deletedInSource": [],
+      "skippedSharedProjects": [
+        {
+          "id": "together",
+          "name": "👬 Together"
+        },
+        {
+          "id": "camper",
+          "name": "🚐 Kamper"
+        },
+        {
+          "id": "life",
+          "name": "Życie"
+        }
+      ],
+      "translatedFilters": [],
+      "recovered": []
+    }
+  }
+}

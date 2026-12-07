@@ -147,7 +147,7 @@ export const createChangeFeed = (db: Db): ChangeFeed => {
       const since = sql`${after}::bigint`;
       const result = await db.execute(sql`WITH bounds AS (
         SELECT ${changeHead(tenantId)} AS head, EXISTS (
-          SELECT 1 FROM audit_events WHERE tenant_id = ${tenantId} AND seq > ${since} AND at < ${cutoff}::timestamptz
+          SELECT 1 FROM audit_events WHERE tenant_id = ${tenantId} AND seq > ${since} AND at < ${cutoff}::timestamptz AND source <> 'import'
         ) AS expired
       ) SELECT head, expired, COALESCE((SELECT jsonb_agg(to_jsonb(page) - 'order' ORDER BY page."order") FROM (
         SELECT e.seq AS "order", e.seq::text AS seq, e.entity_type AS "entityType", e.entity_id AS "entityId", e.action,

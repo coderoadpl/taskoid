@@ -118,6 +118,15 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
         OR id IN (SELECT task_id FROM epic_detachments WHERE tenant_id=${tenantId} AND group_id IN ${epicGroups}))
       UNION SELECT t.id FROM epic_tree s CROSS JOIN LATERAL (SELECT id, tenant_id, deleted_at FROM tasks WHERE parent_id=s.id OFFSET 0) t WHERE t.tenant_id=${tenantId} AND t.deleted_at IS NULL
     ) SELECT jsonb_agg(${taskRecord}) FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND id IN (SELECT id FROM epic_tree))` : null;
+    const batch = selection.epicBatch;
+    const uuidList = (ids: string[]) => sql`(SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))`;
+    const batchEpicFilter = batch && 'epicIds' in batch ? sql`id IN ${uuidList(batch.epicIds)}` : sql`true`;
+    const batchTasks = !batch ? null : 'epicIds' in batch
+      ? sql`(SELECT jsonb_agg(${taskRecord}) FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND epic_id IN ${uuidList(batch.epicIds)})`
+      : sql`(WITH RECURSIVE batch_tree AS (
+        SELECT id FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND id IN ${uuidList(batch.rootIds)}
+        UNION SELECT t.id FROM batch_tree b CROSS JOIN LATERAL (SELECT id, tenant_id, deleted_at FROM tasks WHERE parent_id=b.id OFFSET 0) t WHERE t.tenant_id=${tenantId} AND t.deleted_at IS NULL
+      ) SELECT jsonb_agg(${taskRecord}) FROM tasks WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND id IN (SELECT id FROM batch_tree))`;
     const epicStates = Boolean(create || write || bulk || epic || selection.epicStates);
     const projectFilter = create ? create.projectId ? sql`id = ${create.projectId}::uuid` : sql`is_inbox` : sql`true`;
     const childFilter = create ? sql`project_id IN (SELECT id FROM projects WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${projectFilter})` : sql`true`;
@@ -136,12 +145,17 @@ export const createProjectCatalog = (db: Db): ProjectCatalog => ({
         GROUP BY t.status_id) counts), '{}'::jsonb)` : sql`'{}'::jsonb`} AS "wipCounts",
       COALESCE((SELECT jsonb_agg(jsonb_build_object('taskId',e.task_id,'source',e.source,'id',e.external_id)) FROM task_external_refs e JOIN jsonb_to_recordset(${JSON.stringify(write?.externalRefs ?? bulk?.externalRefs ?? create?.externalRefs ?? [])}::jsonb) r(source text,id text) ON e.source=r.source AND e.external_id=r.id WHERE e.tenant_id=${tenantId}), '[]'::jsonb) AS "externalRefOwners",
       COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'state', state, 'deletedAt', deleted_at)) FROM epics WHERE tenant_id=${tenantId} AND deleted_at IS NULL AND ${epicStates ? sql`true` : sql`false`}), '[]'::jsonb) AS "epicStates",
-      COALESCE((SELECT jsonb_agg(${epicRecord}) FROM epics WHERE tenant_id=${tenantId} AND (deleted_at IS NULL OR id IN (SELECT id FROM (${epicTarget}) target)) AND ${epic ? sql`true` : sql`false`}), '[]'::jsonb) AS epics,
+      COALESCE((SELECT jsonb_agg(${epicRecord}) FROM epics WHERE tenant_id=${tenantId} AND (deleted_at IS NULL OR id IN (SELECT id FROM (${epicTarget}) target)) AND ${epic || batch ? batchEpicFilter : sql`false`}), '[]'::jsonb) AS epics,
       COALESCE((SELECT jsonb_agg(jsonb_build_object('groupId', group_id, 'taskId', task_id, 'linkSeq', link_seq::text)) FROM epic_detachments WHERE tenant_id=${tenantId} AND group_id IN ${epicGroups}), '[]'::jsonb) AS "epicDetachments",
       next_epic_number AS "nextEpicNumber",
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id', w.id, 'projectId', w.project_id, 'links', COALESCE((SELECT jsonb_agg(jsonb_build_object('taskId', l.task_id, 'relation', l.relation)) FROM worklog_tasks l WHERE l.tenant_id = w.tenant_id AND l.work_log_id = w.id), '[]'::jsonb)))
+        FROM work_logs w WHERE w.tenant_id = ${tenantId} AND w.id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(selection.workLogs ?? [])}::jsonb))), '[]'::jsonb) AS "workLogs",
+      COALESCE((SELECT jsonb_agg(c->>'after') FROM audit_events a CROSS JOIN LATERAL jsonb_array_elements(a.changes) c
+        WHERE a.tenant_id = ${tenantId} AND a.entity_id = ${selection.importedAudit?.taskId ?? ''} AND ${selection.importedAudit ? sql`true` : sql`false`}
+          AND a.entity_type = 'comment' AND a.action = 'task.imported_audit' AND c->>'field' = 'sourceId'), '[]'::jsonb) AS "importedAuditSourceIds",
       COALESCE((SELECT jsonb_agg(jsonb_build_object('id', id, 'disabledAt', disabled_at)) FROM actors WHERE tenant_id = ${tenantId} AND ${selection.taskWrite || bulk || epic ? sql`true` : create?.assigneeActorId ? sql`id = ${create.assigneeActorId}::uuid` : sql`false`}), '[]'::jsonb) AS actors,
       COALESCE((SELECT jsonb_object_agg(id::text, next_ref_number) FROM projects WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${projectFilter}), '{}'::jsonb) AS "refNumbers",
-      COALESCE(${bulkTasks ?? epicTasks ?? sql`(SELECT jsonb_agg(${taskRecord}) FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${write ? sql`(id=${decodePublicId('tsk', write.idOrRef)}::uuid OR ref=${write.idOrRef.toUpperCase()})` : create ? taskFilter : sql`false`})`}, '[]'::jsonb) AS tasks,
+      COALESCE(${bulkTasks ?? epicTasks ?? batchTasks ?? sql`(SELECT jsonb_agg(${taskRecord}) FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${write ? sql`(id=${decodePublicId('tsk', write.idOrRef)}::uuid OR ref=${write.idOrRef.toUpperCase()})` : create ? taskFilter : sql`false`})`}, '[]'::jsonb) AS tasks,
       COALESCE(${write ? taskWriteCascade : sql`(SELECT jsonb_agg(${taskCascadeRecord}) FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${create || bulk ? sql`false` : taskFilter})`}, '[]'::jsonb) AS "cascadeTasks",
       ${create || bulk ? sql`COALESCE((SELECT jsonb_object_agg(p.id::text, (SELECT max(rank) FROM tasks WHERE tenant_id = ${tenantId} AND project_id = p.id AND deleted_at IS NULL)) FROM projects p WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${projectFilter} AND EXISTS (SELECT 1 FROM tasks WHERE project_id = p.id AND deleted_at IS NULL)), '{}'::jsonb)` : sql`'{}'::jsonb`} AS "lastTaskRanks",
       ${selection.reservedTaskKeys ? sql`COALESCE((SELECT jsonb_agg(k) FROM (SELECT DISTINCT split_part(ref, '-', 1) AS k FROM tasks WHERE tenant_id = ${tenantId} AND deleted_at IS NULL) keys), '[]'::jsonb)` : sql`'[]'::jsonb`} AS "reservedTaskKeys",

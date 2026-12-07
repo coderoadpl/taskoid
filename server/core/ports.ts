@@ -16,7 +16,7 @@ export interface WorkLogAuditAccess {
 
 export interface AuditRepository {
   list(tenantId: string, after: string, limit: number, commentProjectIds: readonly string[] | undefined,
-    workLogAccess: WorkLogAuditAccess | null): Promise<AuditEvent[]>;
+    workLogAccess: WorkLogAuditAccess | null, includeSensitive: boolean): Promise<AuditEvent[]>;
   find(tenantId: string, id: string): Promise<AuditEvent | null>;
   latestFor(tenantId: string, entityId: string): Promise<string | null>;
   caused(tenantId: string, causeEventId: string, entityIds: readonly string[]): Promise<AuditEvent[]>;

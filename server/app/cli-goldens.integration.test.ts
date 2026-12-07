@@ -2,6 +2,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -53,6 +54,10 @@ const writeBulkFile = async (vars: Map<string, string>): Promise<void> => {
     { clientItemId: 'b', op: 'create', input: { title: 'Bulk two', projectId: vars.get('web') } },
   ] }));
   vars.set('bulkFile', file);
+};
+
+const setTodoistFixture = async (vars: Map<string, string>): Promise<void> => {
+  vars.set('todoistFixture', fileURLToPath(new URL('../../packages/domain/src/todoist-import-fixture.json', import.meta.url)));
 };
 
 const writeJson = (path: string, value: unknown): void => {
@@ -268,6 +273,7 @@ const SCENARIO: Step[] = [
   { name: 'agent-feed', home: 'owner', argv: ['--json', 'agent-feed', '--kind', 'worklog', '--unrouted'] },
   { name: 'portfolio', home: 'owner', argv: ['--json', 'portfolio', '--from', '2020-01-01', '--to', '2020-01-31', '--include-closed'] },
   { name: 'portfolio--validation', home: 'owner', argv: ['--json', 'portfolio', '--from', '2026-12-05', '--to', '2026-12-01'] },
+  { name: 'import-todoist', home: 'owner', argv: ['--json', '--dry-run', 'import', 'todoist', '--fixture', '{{todoistFixture}}'], before: setTodoistFixture },
   { name: 'project-delete', home: 'owner', argv: ['--json', 'project', 'delete', '{{ops}}'] },
   { name: 'project-restore', home: 'owner', argv: ['--json', 'project', 'restore', '{{ops}}'] },
   { name: 'register', home: 'member', argv: ['--json', 'register', '--name', 'Golden Member', '--email', MEMBER_EMAIL, '--password', 'golden-member-1234'] },

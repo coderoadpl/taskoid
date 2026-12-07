@@ -26,8 +26,9 @@ export * from './usecases/sections.js';
 export * from './usecases/project-children.js';
 
 export * from './usecases/labels.js';
-export { getEpic, listEpics, writeEpic, type EpicCommand } from './usecases/epics.js';
+export { commitEpicBatch, getEpic, listEpics, writeEpic, type EpicCommand } from './usecases/epics.js';
 export { writeTask } from './usecases/task-update.js';
+export { recordImportedAudit } from './usecases/imported-audit.js';
 export { trashTask } from './usecases/task-trash.js';
 export * from './usecases/trash.js';
 export * from './usecases/audit-revert.js';

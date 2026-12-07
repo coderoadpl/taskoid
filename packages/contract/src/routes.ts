@@ -13,16 +13,17 @@ import { portfolioQuerySchema, portfolioSchema } from './portfolio.js';
 import { overviewSchema } from './overview.js';
 import { agentFeedPageSchema, agentFeedQuerySchema } from './agent-feed.js';
 import { emptyT3HostMappingInputSchema, t3HostMappingPutInputSchema, t3HostMappingsSchema, t3HostMappingWriteOutputSchema } from './t3.js';
-import { workLogDetailSchema, workLogEventInputSchema, workLogEventOutputSchema, workLogLinkOutputSchema, workLogLinkTaskInputSchema, workLogLinkThreadInputSchema, workLogRouteInputSchema, workLogsPageSchema, workLogsQuerySchema, workLogUpdateInputSchema, workLogUpsertInputSchema, workLogWriteOutputSchema } from './work-log.js';
+import { workLogDetailSchema, workLogEventInputSchema, workLogGetQuerySchema, workLogEventOutputSchema, workLogLinkOutputSchema, workLogLinkTaskInputSchema, workLogLinkThreadInputSchema, workLogRouteInputSchema, workLogsPageSchema, workLogsQuerySchema, workLogUpdateInputSchema, workLogUpsertInputSchema, workLogWriteOutputSchema } from './work-log.js';
 import { taskWireSchema, taskListItemSchema, taskCreateInputSchema, taskUpdateInputSchema, taskIntentInputSchema, tasksFilterSchema } from './task.js';
 import { labelWireSchema, labelWriteOutputSchema } from './label.js';
 import { commentsPageSchema, commentWriteOutputSchema } from './comment.js';
 import { trashPageSchema, trashQuerySchema } from './trash.js';
-import { epicCloseInputSchema, epicCreateInputSchema, epicListQuerySchema, epicsListOutputSchema, epicUpdateInputSchema, epicWireSchema, epicWriteOutputSchema } from './epic.js';
+import { epicBatchInputSchema, epicBatchOutputSchema, epicCloseInputSchema, epicCreateInputSchema, epicListQuerySchema, epicsListOutputSchema, epicUpdateInputSchema, epicWireSchema, epicWriteOutputSchema } from './epic.js';
 import { taskBulkInputSchema, taskBulkWriteOutputSchema } from './bulk.js';
 import { quickAddInputSchema, quickAddOutputSchema } from './quick-add.js';
 import { taskRelationCreateInputSchema, taskRelationsOutputSchema, taskRelationWriteOutputSchema } from './task-relation.js';
 import { auditEventIdSchema, auditRevertWriteOutputSchema } from './revert.js';
+import { importedAuditInputSchema, importedAuditOutputSchema } from './imported-audit.js';
 import { newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
 
 import {
@@ -356,12 +357,13 @@ export const API_ITEM_INTENTS = Object.freeze([
   'complete', 'reopen', 'cancel', 'restore', 'archive', 'unarchive',
   'decide', 'apply', 'revert', 'test', 'rotate', 'revoke', 'route', 'events', 'link-thread',
   'start', 'close',
-  'comments', 'attachments', 'statuses', 'sections', 'reminders', 'relations',
+  'comments', 'attachments', 'statuses', 'sections', 'reminders', 'relations', 'imported-audit-events',
   'skip', 'pause', 'resume', 'stop',
 ] as const);
 
 export const API_COLLECTION_INTENTS = {
   tasks: ['bulk', 'quick'],
+  epics: ['batch'],
   attachments: ['uploads'],
   events: ['tickets'],
   tokens: ['self-issue'],
@@ -433,6 +435,7 @@ export const API_ROUTES = {
   commentDelete: { method: 'DELETE', path: '/api/v1/comments/:id', contract: { input: emptyProjectInputSchema, output: commentWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   commentRestore: { method: 'POST', path: '/api/v1/comments/:id/restore', contract: { input: emptyProjectInputSchema, output: commentWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   taskRelations: { method: 'GET', path: '/api/v1/tasks/:id/relations', contract: { output: taskRelationsOutputSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'payload_too_large', 'internal'] } },
+  taskImportedAuditEvents: { method: 'POST', path: '/api/v1/tasks/:id/imported-audit-events', contract: { input: importedAuditInputSchema, output: importedAuditOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   taskRelationCreate: { method: 'POST', path: '/api/v1/tasks/:id/relations', contract: { input: taskRelationCreateInputSchema, output: taskRelationWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   taskRelationDelete: { method: 'DELETE', path: '/api/v1/tasks/:id/relations/:relationId', contract: { output: taskRelationWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   taskGet: { method: 'GET', path: '/api/v1/tasks/:id', contract: { output: taskGetOutputSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
@@ -444,6 +447,7 @@ export const API_ROUTES = {
   labelDelete: { method: 'DELETE', path: '/api/v1/labels/:id', contract: { output: labelWriteOutputSchema, input: emptyProjectInputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   epics: { method: 'GET', path: '/api/v1/epics', contract: { output: epicsListOutputSchema, query: epicListQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'] } },
   epicGet: { method: 'GET', path: '/api/v1/epics/:id', contract: { output: epicWireSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'] } },
+  epicBatch: { method: 'POST', path: '/api/v1/epics/batch', contract: { input: epicBatchInputSchema, output: epicBatchOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   epicCreate: { method: 'POST', path: '/api/v1/epics', contract: { input: epicCreateInputSchema, output: epicWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   epicUpdate: { method: 'PATCH', path: '/api/v1/epics/:id', contract: { input: epicUpdateInputSchema, output: epicWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   epicDelete: { method: 'DELETE', path: '/api/v1/epics/:id', contract: { input: emptyProjectInputSchema, output: epicWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'proposal_required', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
@@ -467,7 +471,7 @@ export const API_ROUTES = {
     },
   },
   workLogs: { method: 'GET', path: '/api/v1/worklogs', contract: { output: workLogsPageSchema, query: workLogsQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'payload_too_large', 'internal'] } },
-  workLogGet: { method: 'GET', path: '/api/v1/worklogs/:id', contract: { output: workLogDetailSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'payload_too_large', 'internal'] } },
+  workLogGet: { method: 'GET', path: '/api/v1/worklogs/:id', contract: { output: workLogDetailSchema, query: workLogGetQuerySchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'payload_too_large', 'internal'] } },
   workLogUpsert: { method: 'PUT', path: '/api/v1/worklogs/by-session/:agentKind/:id', contract: { input: workLogUpsertInputSchema, output: workLogWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   workLogUpdate: { method: 'PATCH', path: '/api/v1/worklogs/:id', contract: { input: workLogUpdateInputSchema, output: workLogWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   workLogLinkTask: { method: 'PUT', path: '/api/v1/worklogs/:id/tasks/:taskId', contract: { input: workLogLinkTaskInputSchema, output: workLogLinkOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
@@ -595,6 +599,7 @@ export const API_PATHS = {
   commentDelete: API_ROUTES.commentDelete.path,
   commentRestore: API_ROUTES.commentRestore.path,
   taskRelations: API_ROUTES.taskRelations.path,
+  taskImportedAuditEvents: API_ROUTES.taskImportedAuditEvents.path,
   taskRelationCreate: API_ROUTES.taskRelationCreate.path,
   taskRelationDelete: API_ROUTES.taskRelationDelete.path,
   labels: API_ROUTES.labels.path,
@@ -606,6 +611,7 @@ export const API_PATHS = {
   epics: API_ROUTES.epics.path,
   epicGet: API_ROUTES.epicGet.path,
   epicCreate: API_ROUTES.epicCreate.path,
+  epicBatch: API_ROUTES.epicBatch.path,
   epicUpdate: API_ROUTES.epicUpdate.path,
   epicDelete: API_ROUTES.epicDelete.path,
   epicStart: API_ROUTES.epicStart.path,

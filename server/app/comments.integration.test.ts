@@ -205,10 +205,10 @@ describe('task comments with Postgres', () => {
       FROM generate_series(1, 10002) AS offset_seq`, [tenant, first, visibleComment.id, hiddenComment.id]);
     const queries: string[] = [];
     const repository = createAuditRepository(drizzle(pool, { schema, logger: { logQuery: (query) => { queries.push(query); } } }));
-    const page = await repository.list(tenant, seed.seq, 1, [visibleProjectId], null);
+    const page = await repository.list(tenant, seed.seq, 1, [visibleProjectId], null, true);
     expect(queries).toHaveLength(1);
     expect(page).toMatchObject([{ seq: String(first + 10002n), entityId: visibleComment.id }]);
-    expect(await repository.list(tenant, String(first + 10002n), 1, [visibleProjectId], null)).toEqual([]);
+    expect(await repository.list(tenant, String(first + 10002n), 1, [visibleProjectId], null, true)).toEqual([]);
   });
 
   it('serializes competing If-Match writes, replays the exact ETag and adds no duplicate audit', async () => {
