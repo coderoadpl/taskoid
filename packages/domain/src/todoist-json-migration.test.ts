@@ -1,0 +1,220 @@
+import { describe, expect, it } from 'vitest';
+
+import { convertTodoistJson, planTodoistJsonMigration, todoistProjectMapSchema, type TodoistJsonCandidate } from './todoist-json-migration.js';
+
+const options = { workspaceId: 'acme', origin: 'https://taskoid.example' };
+
+const converted = (source: unknown, conversionOptions: Parameters<typeof convertTodoistJson>[1] = options) => {
+  const result = convertTodoistJson(source, conversionOptions);
+  if (!result.ok) throw new Error(result.error.message);
+  return result.value;
+};
+
+const failure = (source: unknown, conversionOptions: Parameters<typeof convertTodoistJson>[1] = options) => {
+  const result = convertTodoistJson(source, conversionOptions);
+  if (result.ok) throw new Error('expected a failure');
+  return result.error;
+};
+
+describe('convertTodoistJson — single project', () => {
+  it('maps a project file and keeps the Todoist id with a warning when no map is given', () => {
+    const { taskoidJson, warnings } = converted({
+      projectId: '6Jf8',
+      projectName: 'Taskoid',
+      sessionLogTaskId: '9xyz',
+      sections: { todo: 's1' },
+      sensitive: true,
+    });
+    expect(taskoidJson).toEqual({
+      version: 1, origin: 'https://taskoid.example', workspaceId: 'acme', mode: 'project', projectId: '6Jf8', displayName: 'Taskoid',
+    });
+    expect(warnings.map((warning) => [warning.code, warning.path])).toEqual([
+      ['fields-dropped', '$'],
+      ['sensitive-dropped', '$.sensitive'],
+      ['project-id-kept', '$.projectId'],
+    ]);
+    expect(warnings[0]?.message).toBe('Not carried into .taskoid.json: sections, sessionLogTaskId');
+  });
+
+  it('prefers displayName and carries defaultLabelIds', () => {
+    const { taskoidJson } = converted(
+      { projectId: 'a', projectName: 'Raw', displayName: ' Shown ', defaultLabelIds: ['l1'] },
+      { workspaceId: 'acme', projectMap: { a: 'prj_a' } },
+    );
+    expect(taskoidJson).toEqual({ version: 1, workspaceId: 'acme', mode: 'project', projectId: 'prj_a', displayName: 'Shown', defaultLabelIds: ['l1'] });
+  });
+
+  it('omits the display name when neither name is set', () => {
+    expect(converted({ projectId: 'a', projectName: '  ' }, { workspaceId: 'acme' }).taskoidJson)
+      .toEqual({ version: 1, workspaceId: 'acme', mode: 'project', projectId: 'a' });
+  });
+
+  it('drops label names with a warning', () => {
+    const { taskoidJson, warnings } = converted({ projectId: 'a', defaultLabels: ['ig-archive'] });
+    expect(taskoidJson).not.toHaveProperty('defaultLabelIds');
+    expect(warnings).toContainEqual(expect.objectContaining({ code: 'default-labels-dropped', path: '$.defaultLabels' }));
+  });
+
+  it('never turns repositoryUrl or workspaceRoot into the origin', () => {
+    const { taskoidJson, warnings } = converted(
+      { projectId: 'a', repositoryUrl: 'https://github.com/x/y', workspaceRoot: '/Users/x/book' },
+      { workspaceId: 'acme' },
+    );
+    expect(taskoidJson).not.toHaveProperty('origin');
+    expect(warnings[0]?.message).toBe('Not carried into .taskoid.json: repositoryUrl, workspaceRoot');
+  });
+
+  it('requires a workspace id', () => {
+    const error = failure({ projectId: 'a' }, {});
+    expect(error.code).toBe('validation');
+    expect(error.details).toEqual({ issues: ['workspaceId: pass --workspace <id>'] });
+    expect(failure({ projectId: 'a' }, { workspaceId: '   ' }).code).toBe('validation');
+  });
+
+  it('rejects a project id missing from the given map', () => {
+    const error = failure({ projectId: 'a' }, { workspaceId: 'acme', projectMap: { b: 'prj_b' } });
+    expect(error.message).toBe('Project map is incomplete');
+    expect(error.details).toEqual({ issues: ['$.projectId: Todoist project a has no entry in the project map'] });
+  });
+
+  it('rejects an invalid origin and an unrecognized shape', () => {
+    expect(failure({ projectId: 'a' }, { workspaceId: 'acme', origin: 'https://taskoid.example/path' }).message)
+      .toBe('The converted .taskoid.json is invalid');
+    expect(failure({ name: 'no id' }).message).toBe('Unrecognized .claude/todoist.json shape');
+    expect(failure([]).message).toBe('Unrecognized .claude/todoist.json shape');
+    expect(failure({ projectId: 'a', alternatives: 'b' }).code).toBe('validation');
+  });
+});
+
+describe('convertTodoistJson — declined', () => {
+  it('converts a declined marker without a workspace', () => {
+    expect(converted({ declined: true, askedAt: '2026-11-07' }, {})).toEqual({
+      taskoidJson: { version: 1, declined: true, askedAt: '2026-11-07' },
+      warnings: [],
+    });
+  });
+
+  it('reports extra keys and rejects an unparseable date', () => {
+    expect(converted({ declined: true, askedAt: '2026-11-07T08:00:00Z', note: 'x' }, {}).warnings)
+      .toEqual([{ code: 'fields-dropped', path: '$', message: 'Not carried into .taskoid.json: note' }]);
+    expect(failure({ declined: true, askedAt: 'last week' }, {}).message).toBe('The converted .taskoid.json is invalid');
+  });
+});
+
+describe('convertTodoistJson — shared', () => {
+  it('turns sharedCwd with string and array themes into routes, main project first', () => {
+    const { taskoidJson, warnings } = converted({
+      projectId: 'main',
+      projectName: 'Repositories',
+      sharedCwd: true,
+      themes: 'misc',
+      alternatives: [
+        { projectId: 'book', displayName: 'Book', themes: ['chapters', 'edits'], description: 'the manuscript', sensitive: false },
+        { projectId: 'ads', projectName: 'Ads', themes: '  ' },
+        { projectId: 'bare' },
+      ],
+    }, { ...options, projectMap: { main: 'prj_main', book: 'prj_book', ads: 'prj_ads', bare: 'prj_bare' } });
+    expect(taskoidJson).toEqual({
+      version: 1,
+      origin: 'https://taskoid.example',
+      workspaceId: 'acme',
+      mode: 'shared',
+      routes: [
+        { projectId: 'prj_main', label: 'Repositories', description: 'misc' },
+        { projectId: 'prj_book', label: 'Book', description: 'chapters; edits; the manuscript' },
+        { projectId: 'prj_ads', label: 'Ads' },
+        { projectId: 'prj_bare', label: 'bare' },
+      ],
+    });
+    expect(warnings).toEqual([{ code: 'sensitive-dropped', path: '$.alternatives[0].sensitive', message: expect.stringContaining('false') }]);
+  });
+
+  it('treats alternatives without sharedCwd as shared and drops default labels', () => {
+    const { taskoidJson, warnings } = converted({
+      projectId: 'main', alternatives: [{ projectId: 'alt', note: 'x' }], defaultLabels: ['a'], defaultLabelIds: ['b'],
+    });
+    expect(taskoidJson).toMatchObject({ mode: 'shared', routes: [{ projectId: 'main', label: 'main' }, { projectId: 'alt', label: 'alt' }] });
+    expect(warnings.map((warning) => [warning.code, warning.path])).toEqual([
+      ['fields-dropped', '$.alternatives[0]'],
+      ['fields-dropped', '$'],
+      ['project-id-kept', '$.projectId'],
+      ['project-id-kept', '$.alternatives[0].projectId'],
+    ]);
+  });
+
+  it('merges routes that point at the same project', () => {
+    const { taskoidJson, warnings } = converted({
+      projectId: 'a', projectName: 'A', sharedCwd: true, themes: 'one',
+      alternatives: [{ projectId: 'b', projectName: 'B', themes: 'two' }, { projectId: 'c', projectName: 'C', themes: 'one' }, { projectId: 'd', projectName: 'D' }],
+    }, { workspaceId: 'acme', projectMap: { a: 'prj_x', b: 'prj_y', c: 'prj_x', d: 'prj_y' } });
+    expect(taskoidJson).toMatchObject({
+      routes: [{ projectId: 'prj_x', label: 'A', description: 'one' }, { projectId: 'prj_y', label: 'B', description: 'two' }],
+    });
+    expect(warnings.filter((warning) => warning.code === 'duplicate-route-merged').map((warning) => warning.path))
+      .toEqual(['$.alternatives[1]', '$.alternatives[2]']);
+  });
+
+  it('joins distinct descriptions of merged routes', () => {
+    const { taskoidJson } = converted({
+      projectId: 'a', projectName: 'A', sharedCwd: true, alternatives: [{ projectId: 'b', themes: 'two' }, { projectId: 'c', themes: 'three' }],
+    }, { workspaceId: 'acme', projectMap: { a: 'prj_x', b: 'prj_x', c: 'prj_x' } });
+    expect(taskoidJson).toMatchObject({ routes: [{ projectId: 'prj_x', label: 'A', description: 'two; three' }] });
+  });
+
+  it('lists every id missing from the map', () => {
+    const error = failure(
+      { projectId: 'a', sharedCwd: true, alternatives: [{ projectId: 'b' }, { projectId: 'c' }] },
+      { workspaceId: 'acme', projectMap: { b: 'prj_b' } },
+    );
+    expect(error.details).toEqual({ issues: [
+      '$.projectId: Todoist project a has no entry in the project map',
+      '$.alternatives[1].projectId: Todoist project c has no entry in the project map',
+    ] });
+  });
+
+  it('allows a sharedCwd file without alternatives', () => {
+    expect(converted({ projectId: 'a', sharedCwd: true }).taskoidJson).toMatchObject({ mode: 'shared', routes: [{ projectId: 'a', label: 'a' }] });
+  });
+});
+
+describe('todoistProjectMapSchema', () => {
+  it('maps non-empty ids only', () => {
+    expect(todoistProjectMapSchema.safeParse({ a: 'prj_a' }).success).toBe(true);
+    expect(todoistProjectMapSchema.safeParse({ a: '' }).success).toBe(false);
+    expect(todoistProjectMapSchema.safeParse(['a']).success).toBe(false);
+  });
+});
+
+describe('planTodoistJsonMigration', () => {
+  const candidate = (source: string, target: string, primary: boolean, document: unknown): TodoistJsonCandidate => ({ source, target, primary, document });
+
+  it('keeps the main checkout and marks identical worktree copies as duplicates', () => {
+    const plan = planTodoistJsonMigration([
+      candidate('/wt/.claude/todoist.json', '/repo/.taskoid.json', false, { projectId: 'a' }),
+      candidate('/repo/.claude/todoist.json', '/repo/.taskoid.json', true, { projectId: 'a' }),
+      candidate('/clone/.claude/todoist.json', '/clone/.taskoid.json', true, { projectId: 'a' }),
+    ], options);
+    expect(plan.map((item) => [item.status, item.source])).toEqual([
+      ['duplicate', '/wt/.claude/todoist.json'],
+      ['convert', '/repo/.claude/todoist.json'],
+      ['convert', '/clone/.claude/todoist.json'],
+    ]);
+    expect(plan[0]).toMatchObject({ duplicateOf: '/repo/.claude/todoist.json' });
+  });
+
+  it('flags a differing mapping for the same target as a conflict', () => {
+    const plan = planTodoistJsonMigration([
+      candidate('/repo/.claude/todoist.json', '/repo/.taskoid.json', true, { projectId: 'a' }),
+      candidate('/repo/tools/.claude/todoist.json', '/repo/.taskoid.json', false, { projectId: 'b' }),
+    ], options);
+    expect(plan[1]).toMatchObject({ status: 'conflict', keptFrom: '/repo/.claude/todoist.json', taskoidJson: { projectId: 'b' } });
+  });
+
+  it('reports invalid documents without blocking the others', () => {
+    const plan = planTodoistJsonMigration([
+      candidate('/bad/.claude/todoist.json', '/bad/.taskoid.json', true, { nope: true }),
+      candidate('/ok/.claude/todoist.json', '/ok/.taskoid.json', true, { declined: true, askedAt: '2026-11-07' }),
+    ]);
+    expect(plan.map((item) => item.status)).toEqual(['invalid', 'convert']);
+  });
+});

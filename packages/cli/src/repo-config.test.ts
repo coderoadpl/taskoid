@@ -1,0 +1,170 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { gitLocation, resolveRepoConfig, writeTaskoidJsonAtomically } from './repo-config.js';
+
+const git = (cwd: string, ...args: string[]): void => {
+  execFileSync('git', ['-c', 'user.name=taskoid', '-c', 'user.email=taskoid@example.test', '-c', 'init.defaultBranch=main', ...args], {
+    cwd,
+    stdio: 'ignore',
+  });
+};
+
+const writeJson = (path: string, value: unknown): void => {
+  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+};
+
+const initRepo = (path: string): void => {
+  mkdirSync(path, { recursive: true });
+  git(path, 'init', '-q');
+  git(path, 'commit', '-q', '--allow-empty', '-m', 'init');
+};
+
+const projectConfig = { version: 1, workspaceId: 'acme', mode: 'project', projectId: 'prj_1', displayName: 'Taskoid' };
+const sharedConfig = {
+  version: 1,
+  origin: 'https://taskoid.example',
+  workspaceId: 'acme',
+  mode: 'shared',
+  routes: [{ projectId: 'prj_book', label: 'Book' }, { projectId: 'prj_blog', label: 'Blog', description: 'posts' }],
+};
+
+let root: string;
+
+beforeAll(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'taskoid-repo-config-')));
+  initRepo(join(root, 'mapped'));
+  writeJson(join(root, 'mapped', '.taskoid.json'), projectConfig);
+  mkdirSync(join(root, 'mapped', 'src', 'deep'), { recursive: true });
+  git(join(root, 'mapped'), 'worktree', 'add', '-q', join(root, 'mapped-wt'));
+
+  initRepo(join(root, 'declined'));
+  writeJson(join(root, 'declined', '.taskoid.json'), { version: 1, declined: true, askedAt: '2026-11-07' });
+
+  initRepo(join(root, 'wt-only'));
+  git(join(root, 'wt-only'), 'worktree', 'add', '-q', join(root, 'wt-only-wt'));
+  writeJson(join(root, 'wt-only-wt', '.taskoid.json'), projectConfig);
+
+  mkdirSync(join(root, 'shared', 'notes', 'inner'), { recursive: true });
+  writeJson(join(root, 'shared', '.taskoid.json'), sharedConfig);
+  initRepo(join(root, 'shared', 'unmapped-repo'));
+
+  initRepo(join(root, 'invalid'));
+  writeJson(join(root, 'invalid', '.taskoid.json'), { ...projectConfig, sensitivity: 'private' });
+  initRepo(join(root, 'broken'));
+  writeFileSync(join(root, 'broken', '.taskoid.json'), '{ not json');
+});
+
+afterAll(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe('gitLocation', () => {
+  it('finds the main root of a linked worktree', () => {
+    expect(gitLocation(join(root, 'mapped-wt'))).toEqual({ topLevel: join(root, 'mapped-wt'), mainRoot: join(root, 'mapped'), linkedWorktree: true });
+    expect(gitLocation(join(root, 'mapped', 'src'))).toEqual({ topLevel: join(root, 'mapped'), mainRoot: join(root, 'mapped'), linkedWorktree: false });
+  });
+
+  it('returns null outside a repository', () => {
+    expect(gitLocation(join(root, 'shared'))).toBeNull();
+    expect(gitLocation(join(root, 'missing'))).toBeNull();
+  });
+});
+
+describe('resolveRepoConfig', () => {
+  it('resolves the project at the repository root and from a nested directory', () => {
+    const expected = {
+      status: 'project',
+      repoRoot: join(root, 'mapped'),
+      mainRepoRoot: join(root, 'mapped'),
+      linkedWorktree: false,
+      configPath: join(root, 'mapped', '.taskoid.json'),
+      origin: null,
+      workspaceId: 'acme',
+      projectId: 'prj_1',
+      displayName: 'Taskoid',
+      defaultLabelIds: [],
+    };
+    expect(resolveRepoConfig(join(root, 'mapped'))).toEqual({ ...expected, cwd: join(root, 'mapped') });
+    expect(resolveRepoConfig(join(root, 'mapped', 'src', 'deep'))).toEqual({ ...expected, cwd: join(root, 'mapped', 'src', 'deep') });
+  });
+
+  it('resolves a linked worktree to the main repository file', () => {
+    expect(resolveRepoConfig(join(root, 'mapped-wt'))).toMatchObject({
+      status: 'project',
+      repoRoot: join(root, 'mapped-wt'),
+      mainRepoRoot: join(root, 'mapped'),
+      linkedWorktree: true,
+      configPath: join(root, 'mapped', '.taskoid.json'),
+    });
+  });
+
+  it('falls back to the worktree file when the main checkout has none', () => {
+    expect(resolveRepoConfig(join(root, 'wt-only-wt'))).toMatchObject({ status: 'project', configPath: join(root, 'wt-only-wt', '.taskoid.json') });
+    expect(resolveRepoConfig(join(root, 'wt-only'))).toMatchObject({ status: 'unmapped', configPath: null });
+  });
+
+  it('reports a declined repository', () => {
+    expect(resolveRepoConfig(join(root, 'declined'))).toMatchObject({ status: 'declined', askedAt: '2026-11-07' });
+  });
+
+  it('lists shared candidates for a non-git directory under a shared file and never picks one', () => {
+    const resolution = resolveRepoConfig(join(root, 'shared', 'notes', 'inner'));
+    expect(resolution).toEqual({
+      status: 'shared',
+      cwd: join(root, 'shared', 'notes', 'inner'),
+      repoRoot: null,
+      mainRepoRoot: null,
+      linkedWorktree: false,
+      configPath: join(root, 'shared', '.taskoid.json'),
+      origin: 'https://taskoid.example',
+      workspaceId: 'acme',
+      candidates: sharedConfig.routes,
+    });
+    expect(resolution).not.toHaveProperty('projectId');
+  });
+
+  it('keeps a repository without its own file unmapped even under a shared ancestor', () => {
+    expect(resolveRepoConfig(join(root, 'shared', 'unmapped-repo'))).toEqual({
+      status: 'unmapped',
+      cwd: join(root, 'shared', 'unmapped-repo'),
+      repoRoot: join(root, 'shared', 'unmapped-repo'),
+      mainRepoRoot: join(root, 'shared', 'unmapped-repo'),
+      linkedWorktree: false,
+      configPath: null,
+    });
+  });
+
+  it('rejects sensitivity and unreadable JSON', () => {
+    const invalid = resolveRepoConfig(join(root, 'invalid'));
+    expect(invalid).toMatchObject({ status: 'invalid', configPath: join(root, 'invalid', '.taskoid.json') });
+    expect(invalid.status === 'invalid' ? invalid.issues.join('\n') : '').toContain('sensitivity');
+    const broken = resolveRepoConfig(join(root, 'broken'));
+    expect(broken).toMatchObject({ status: 'invalid' });
+    expect(broken.status === 'invalid' ? broken.issues[0] : '').toMatch(/^\.taskoid\.json is not readable JSON: /);
+  });
+});
+
+describe('writeTaskoidJsonAtomically', () => {
+  it('writes the file with a trailing newline and leaves no temp file', () => {
+    const directory = join(root, 'write');
+    mkdirSync(directory);
+    writeTaskoidJsonAtomically(join(directory, '.taskoid.json'), { version: 1, declined: true, askedAt: '2026-11-07' });
+    expect(readFileSync(join(directory, '.taskoid.json'), 'utf8')).toBe('{\n  "version": 1,\n  "declined": true,\n  "askedAt": "2026-11-07"\n}\n');
+    expect(readdirSync(directory)).toEqual(['.taskoid.json']);
+  });
+
+  it('removes the temp file when the rename fails', () => {
+    const directory = join(root, 'write-fail');
+    mkdirSync(join(directory, '.taskoid.json'), { recursive: true });
+    writeFileSync(join(directory, '.taskoid.json', 'keep'), '');
+    expect(() => {
+      writeTaskoidJsonAtomically(join(directory, '.taskoid.json'), { version: 1, declined: true, askedAt: '2026-11-07' });
+    }).toThrow();
+    expect(readdirSync(directory)).toEqual(['.taskoid.json']);
+  });
+});

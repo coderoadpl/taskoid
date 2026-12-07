@@ -204,6 +204,9 @@ The normalizer rewrites only values that differ between two runs of the same
 scenario against a freshly seeded server; every other byte of the envelope is
 compared exactly:
 
+- the scenario's temporary work directory, as created and as its resolved real
+  path (macOS `/var` → `/private/var`), becomes `<work-dir>`, so the local
+  `repo resolve` and `migrate todoist-json` goldens pin paths below it;
 - the server origin (an ephemeral port) becomes `<origin>`;
 - public ids (`prj_…`), UUIDs (dashed, or 32 bare hex digits as in a personal
   workspace slug) and Better Auth ids become `<prj#n>`, `<uuid#n>` and
@@ -251,7 +254,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links),
   vitest with coverage (`node`/`web`/`config`), and then the compiler/gate probes (`pnpm run test:probes`)
-  in a separate single-fork run without coverage across **<!--count:test-files-->244<!--/count--> test files**; coverage thresholds are
+  in a separate single-fork run without coverage across **<!--count:test-files-->248<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against

@@ -70,6 +70,21 @@ describe('createGoldenNormalizer', () => {
     });
   });
 
+  it('masks the scenario work directory and its real path, the longer one first', () => {
+    const normalize = createGoldenNormalizer('http://localhost:41234', ['/tmp/tsk/goldens-1', '/private/tmp/tsk/goldens-1', '']);
+    expect(normalize({
+      cwd: '/private/tmp/tsk/goldens-1/fixtures/repo',
+      configPath: '/tmp/tsk/goldens-1/fixtures/.taskoid.json',
+      line: 'convert\tdry-run\t/private/tmp/tsk/goldens-1/a -> /private/tmp/tsk/goldens-1/b',
+      other: '/var/elsewhere',
+    })).toEqual({
+      cwd: '<work-dir>/fixtures/repo',
+      configPath: '<work-dir>/fixtures/.taskoid.json',
+      line: 'convert\tdry-run\t<work-dir>/a -> <work-dir>/b',
+      other: '/var/elsewhere',
+    });
+  });
+
   it('masks only its own keys, never names inherited from Object.prototype', () => {
     const normalize = createGoldenNormalizer('http://localhost:41234');
     const details = { constructor: 'kept', toString: 'kept too', hasOwnProperty: 'and this' };

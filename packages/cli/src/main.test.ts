@@ -1,5 +1,6 @@
 import { taskCreateInputSchema } from '@taskoid/contract';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { toProblem } from '@taskoid/contract';
@@ -2214,5 +2215,142 @@ describe('worklog commands', () => {
     await run('worklog', 'route', id, 'none', '--if-match', 'W/"6"', '--json');
     expect(process.exitCode).toBe(2);
     expect(h.api.routeWorkLog).not.toHaveBeenCalled();
+  });
+});
+
+describe('repo resolve and migrate todoist-json commands', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'taskoid-local-')));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const todoistFile = (path: string, value: unknown): void => {
+    mkdirSync(join(path, '.claude'), { recursive: true });
+    writeFileSync(join(path, '.claude', 'todoist.json'), JSON.stringify(value));
+  };
+  const inDirectory = async (directory: string, ...args: string[]): Promise<void> => {
+    const cwd = process.cwd();
+    process.chdir(directory);
+    try {
+      await run(...args);
+    } finally {
+      process.chdir(cwd);
+    }
+  };
+
+  it('resolves a shared directory without picking a project and prints candidates', async () => {
+    writeFileSync(join(dir, '.taskoid.json'), JSON.stringify({ version: 1, workspaceId: 'acme', mode: 'shared', routes: [{ projectId: 'prj_1', label: 'Book' }] }));
+    await run('repo', 'resolve', '--cwd', dir, '--json');
+    expect(soleJson()).toEqual({ ok: true, data: expect.objectContaining({ status: 'shared', candidates: [{ projectId: 'prj_1', label: 'Book' }] }) });
+    expect(process.exitCode).toBe(0);
+    logSpy.mockClear();
+    await run('repo', 'resolve', '--cwd', dir);
+    expect(logSpy).toHaveBeenCalledWith(`shared: 1 candidate(s), none picked (${join(dir, '.taskoid.json')})\n  prj_1\tBook`);
+    expect(h.api.health).not.toHaveBeenCalled();
+  });
+
+  it('prints one line per resolution status', async () => {
+    await run('repo', 'resolve', '--cwd', dir);
+    expect(logSpy).toHaveBeenLastCalledWith(`unmapped: no .taskoid.json for ${dir}`);
+    writeFileSync(join(dir, '.taskoid.json'), JSON.stringify({ version: 1, declined: true, askedAt: '2026-11-07' }));
+    await run('repo', 'resolve', '--cwd', dir);
+    expect(logSpy).toHaveBeenLastCalledWith(`declined on 2026-11-07 (${join(dir, '.taskoid.json')})`);
+    writeFileSync(join(dir, '.taskoid.json'), JSON.stringify({ version: 1, workspaceId: 'acme', mode: 'project', projectId: 'prj_1' }));
+    await run('repo', 'resolve', '--cwd', dir);
+    expect(logSpy).toHaveBeenLastCalledWith(`project prj_1 in workspace acme (${join(dir, '.taskoid.json')})`);
+  });
+
+  it('defaults to the current directory', async () => {
+    await inDirectory(dir, 'repo', 'resolve', '--json');
+    expect(soleJson()).toMatchObject({ ok: true, data: { status: 'unmapped', cwd: dir } });
+  });
+
+  it('exits 2 on an invalid .taskoid.json or a missing directory', async () => {
+    writeFileSync(join(dir, '.taskoid.json'), JSON.stringify({ version: 1, workspaceId: 'acme', mode: 'project', projectId: 'p', sensitivity: 'private' }));
+    await run('repo', 'resolve', '--cwd', dir, '--json');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: `Invalid .taskoid.json: ${join(dir, '.taskoid.json')}`, details: { issues: [expect.stringContaining('sensitivity')] } });
+    expect(process.exitCode).toBe(2);
+    logSpy.mockClear();
+    await run('repo', 'resolve', '--cwd', join(dir, 'missing'), '--json');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: `--cwd is not a directory: ${join(dir, 'missing')}` });
+    expect(process.exitCode).toBe(2);
+  });
+
+  it('previews a migration with the root workspace and origin flags, then writes it', async () => {
+    todoistFile(dir, { projectId: 'a', projectName: 'A', sensitive: true });
+    await run('migrate', 'todoist-json', dir, '--workspace', 'acme', '--origin', 'https://taskoid.example/api', '--json');
+    expect(soleJson()).toMatchObject({
+      ok: true,
+      data: {
+        write: false,
+        items: [{ status: 'convert', write: 'dry-run', taskoidJson: { origin: 'https://taskoid.example', workspaceId: 'acme', projectId: 'a' } }],
+        counts: { convert: 1, written: 0 },
+      },
+    });
+    await run('migrate', 'todoist-json', dir, '--tenant', 'acme', '--write', '--dry-run');
+    expect(() => readFileSync(join(dir, '.taskoid.json'))).toThrow();
+    logSpy.mockClear();
+    await run('migrate', 'todoist-json', dir, '--workspace', 'acme', '--write');
+    expect(logSpy).toHaveBeenCalledWith([
+      `convert\twritten\t${join(dir, '.claude', 'todoist.json')} -> ${join(dir, '.taskoid.json')}`,
+      '  warning(sensitive-dropped) $.sensitive: Sensitivity (true) is a project property on the server; set it on the Taskoid project, not in .taskoid.json',
+      '  warning(project-id-kept) $.projectId: No project map given; the Todoist project id a was kept as is',
+      'written: convert 1, duplicate 0, conflict 0, invalid 0, written 1, unchanged 0, targetExists 0',
+    ].join('\n'));
+    expect(JSON.parse(readFileSync(join(dir, '.taskoid.json'), 'utf8'))).toEqual({ version: 1, workspaceId: 'acme', mode: 'project', projectId: 'a', displayName: 'A' });
+  });
+
+  it('remaps project ids and reports an invalid file without failing the run', async () => {
+    const map = join(dir, 'map.json');
+    writeFileSync(map, JSON.stringify({ a: 'prj_a' }));
+    todoistFile(join(dir, 'one'), { projectId: 'a' });
+    todoistFile(join(dir, 'two'), { projectId: 'b' });
+    await run('migrate', 'todoist-json', join(dir, 'one'), join(dir, 'two'), '--workspace', 'acme', '--project-map', map);
+    expect(logSpy).toHaveBeenLastCalledWith([
+      `convert\tdry-run\t${join(dir, 'one', '.claude', 'todoist.json')} -> ${join(dir, 'one', '.taskoid.json')}`,
+      `invalid\tskipped\t${join(dir, 'two', '.claude', 'todoist.json')} -> ${join(dir, 'two', '.taskoid.json')}`,
+      '  Project map is incomplete',
+      'dry run: convert 1, duplicate 0, conflict 0, invalid 1, written 0, unchanged 0, targetExists 0',
+    ].join('\n'));
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('describes duplicates and conflicts of one target', async () => {
+    const repo = join(dir, 'repo');
+    mkdirSync(repo);
+    execFileSync('git', ['init', '-q'], { cwd: repo, stdio: 'ignore' });
+    todoistFile(repo, { projectId: 'a' });
+    todoistFile(join(repo, 'same'), { projectId: 'a' });
+    todoistFile(join(repo, 'other'), { projectId: 'b' });
+    await inDirectory(repo, 'migrate', 'todoist-json', '--workspace', 'acme');
+    expect(logSpy).toHaveBeenLastCalledWith([
+      `convert\tdry-run\t${join(repo, '.claude', 'todoist.json')} -> ${join(repo, '.taskoid.json')}`,
+      '  warning(project-id-kept) $.projectId: No project map given; the Todoist project id a was kept as is',
+      `conflict\tskipped\t${join(repo, 'other', '.claude', 'todoist.json')} -> ${join(repo, '.taskoid.json')}`,
+      `  differs from ${join(repo, '.claude', 'todoist.json')}, which wins`,
+      `duplicate\tskipped\t${join(repo, 'same', '.claude', 'todoist.json')} -> ${join(repo, '.taskoid.json')}`,
+      `  same mapping as ${join(repo, '.claude', 'todoist.json')}`,
+      'dry run: convert 1, duplicate 1, conflict 1, invalid 0, written 0, unchanged 0, targetExists 0',
+    ].join('\n'));
+  });
+
+  it('exits 2 on a bad project map, a bad origin or a missing path', async () => {
+    const map = join(dir, 'map.json');
+    for (const [content, message] of [['{ nope', '--project-map is not readable JSON'], ['{"a":""}', '--project-map must map Todoist project ids to Taskoid project ids']] as const) {
+      writeFileSync(map, content);
+      logSpy.mockClear();
+      await run('migrate', 'todoist-json', dir, '--project-map', map, '--json');
+      expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: expect.stringContaining(message) });
+      expect(process.exitCode).toBe(2);
+    }
+    logSpy.mockClear();
+    await run('migrate', 'todoist-json', join(dir, 'missing'), '--json');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: `Path not found: ${join(dir, 'missing')}` });
+    logSpy.mockClear();
+    await run('migrate', 'todoist-json', dir, '--origin', 'not a url', '--json');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: '--origin must be a valid URL' });
+    expect(process.exitCode).toBe(2);
   });
 });

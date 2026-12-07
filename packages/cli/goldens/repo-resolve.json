@@ -1,0 +1,26 @@
+{
+  "argv": [
+    "--json",
+    "repo",
+    "resolve",
+    "--cwd",
+    "{{local}}/mapped-wt/src"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "cwd": "<work-dir>/local/mapped-wt/src",
+      "repoRoot": "<work-dir>/local/mapped-wt",
+      "mainRepoRoot": "<work-dir>/local/mapped",
+      "linkedWorktree": true,
+      "configPath": "<work-dir>/local/mapped/.taskoid.json",
+      "origin": null,
+      "workspaceId": "acme",
+      "status": "project",
+      "projectId": "<prj#7>",
+      "displayName": "Mapped",
+      "defaultLabelIds": []
+    }
+  }
+}
