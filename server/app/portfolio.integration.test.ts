@@ -1,4 +1,4 @@
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
@@ -501,12 +501,22 @@ it('keeps a WorkLog linked to a sensitive task out of activity and ticks for a c
     const epicOf = async (headers: Record<string, string>) =>
       (await read(headers)).data.projects.find((p) => p.key === key(2))?.epics.find((e) => e.ref === 'E-701');
     const tick = { workLogId: encodePublicId('wl', workLogId(8020)) };
-    const hidden = await epicOf(listedHeaders);
-    expect(hidden?.span).not.toMatchObject({ start: '2026-11-20' });
-    expect(hidden?.ticks).toEqual([]);
-    const shown = await epicOf(ownerHeaders);
-    expect(shown?.span).toMatchObject({ start: '2026-11-20', startSource: 'firstActivity' });
-    expect(shown?.ticks).toEqual([expect.objectContaining(tick)]);
+    const verify = async () => {
+      const hidden = await epicOf(listedHeaders);
+      expect(hidden?.span).not.toMatchObject({ start: '2026-11-20' });
+      expect(hidden?.ticks).toEqual([]);
+      const shown = await epicOf(ownerHeaders);
+      expect(shown?.span).toMatchObject({ start: '2026-11-20', startSource: 'firstActivity' });
+      expect(shown?.ticks).toEqual([expect.objectContaining(tick)]);
+    };
+    await verify();
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL session_replication_role = 'replica'`);
+      await tx.update(workLogs).set({ sensitiveTainted: false }).where(eq(workLogs.id, workLogId(8020)));
+    });
+    const [latch] = await db.select({ tainted: workLogs.sensitiveTainted }).from(workLogs).where(eq(workLogs.id, workLogId(8020)));
+    expect(latch?.tainted).toBe(false);
+    await verify();
   } finally {
     await db.delete(workLogs).where(eq(workLogs.id, workLogId(8020)));
     await db.delete(tasks).where(inArray(tasks.id, [taskId(6001), taskId(6002)]));

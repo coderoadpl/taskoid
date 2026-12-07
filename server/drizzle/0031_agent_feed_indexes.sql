@@ -28,11 +28,13 @@ WITH sensitive_projects AS (
     CROSS JOIN LATERAL jsonb_array_elements(CASE jsonb_typeof(a.changes) WHEN 'array' THEN a.changes ELSE '[]'::jsonb END) AS c(value)
   WHERE a.entity_type = 'project' AND c.value ->> 'field' = 'sensitivity' AND c.value ->> 'after' = 'normal'
 ), task_moves AS (
-  SELECT a.tenant_id, taskoid_public_id_uuid(a.entity_id, 'tsk') AS task_id, taskoid_public_id_uuid(side.v #>> '{}', 'prj') AS project_id
+  SELECT a.tenant_id, taskoid_public_id_uuid(a.entity_id, 'tsk') AS task_id,
+    CASE WHEN side.v IS NULL OR jsonb_typeof(side.v) <> 'string' THEN NULL ELSE taskoid_public_id_uuid(side.v #>> '{}', 'prj') END AS project_id
   FROM audit_events a
     CROSS JOIN LATERAL jsonb_array_elements(CASE jsonb_typeof(a.changes) WHEN 'array' THEN a.changes ELSE '[]'::jsonb END) AS c(value)
-    CROSS JOIN LATERAL (VALUES (c.value -> 'before'), (c.value -> 'after')) AS side(v)
-  WHERE a.entity_type = 'task' AND c.value ->> 'field' = 'projectId' AND side.v IS NOT NULL AND jsonb_typeof(side.v) <> 'null'
+    CROSS JOIN LATERAL (VALUES ('before', c.value -> 'before'), ('after', c.value -> 'after')) AS side(name, v)
+  WHERE a.entity_type = 'task' AND c.value ->> 'field' = 'projectId'
+    AND NOT (a.action = 'task.create' AND side.name = 'before' AND jsonb_typeof(side.v) = 'null')
 ), tainting_tasks AS (
   SELECT t.tenant_id, t.id FROM tasks t JOIN sensitive_projects s ON s.tenant_id = t.tenant_id AND s.id = t.project_id
   UNION

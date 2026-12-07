@@ -1,3 +1,4 @@
+import { eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
@@ -438,6 +439,23 @@ it('hides audit events of a normal-project WorkLog linked to a sensitive task, b
   await pool.query('DELETE FROM tasks WHERE id = $1', [ht(9)]);
   expect(await auditIds('redacted-feed-reader')).not.toContain(he(40));
   expect(await auditIds('fixture')).toContain(he(40));
+});
+
+it('hides audit events of a WorkLog whose live sensitive task link outlived a cleared taint latch', async () => {
+  await db.insert(tasks).values(historyTask(10, 1));
+  await db.insert(workLogs).values(historyLog(10, 0, 26));
+  await db.insert(workLogTasks).values({ tenantId: history, workLogId: hl(10), taskId: ht(10) });
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL session_replication_role = 'replica'`);
+    await tx.update(workLogs).set({ sensitiveTainted: false }).where(eq(workLogs.id, hl(10)));
+  });
+  await db.insert(auditEvents).values({
+    id: uuid(2541), tenantId: history, seq: 41n, at: at(26), actorUserId: owner.userId, actorId: historyCodex, source: 'hook', requestId: 'history-41',
+    entityType: 'work_log', entityId: hwl(10), action: 'work_log.update', changes: [{ field: 'title', before: 'Old', after: 'New' }],
+  });
+  expect(await taint(10)).toBe(false);
+  expect(await auditIds('redacted-feed-reader')).not.toContain(he(41));
+  expect(await auditIds('fixture')).toContain(he(41));
 });
 
 it('redacts a tainted normal-project WorkLog without sensitive:read and keeps agent writes to it free of project conflicts', async () => {

@@ -256,6 +256,7 @@ const validateParent = async (ctx: Ctx, deps: WorkLogDeps, tenantId: string, sel
   return ok({ id: parentId, expectedProjectId: parent.log.projectId, catalogVersion });
 };
 const parentWrite = (parent: ParentLink | null): Pick<WorkLogWrite, 'parent'> => (parent === null ? {} : { parent });
+const readGuard = (redacted: boolean): Pick<WorkLogWrite, 'expectedReadSensitive'> => (redacted ? {} : { expectedReadSensitive: false });
 
 export const readScope = (ctx: Ctx, scope: Result<string, AppError>) => {
   if (!scope.ok) return scope;
@@ -398,7 +399,7 @@ export const upsertWorkLog = async (ctx: Ctx, agentKind: string, nativeSessionId
     const present = viewer(ctx, sensitive || tainted, nowMs, hosts);
     return commit({ ctx, deps, tenantId, request }, {
       before: existing, next, action: existing ? 'work_log.update' : 'work_log.create', sensitive: currentSensitive || sensitive || tainted,
-      write: { expectedVersion: existing?.version ?? null, ...projectWrite(existing?.projectId ?? null, currentSensitive, route.value), ...parentWrite(parent.value) },
+      write: { expectedVersion: existing?.version ?? null, ...readGuard(existing === null || tainted), ...projectWrite(existing?.projectId ?? null, currentSensitive, route.value), ...parentWrite(parent.value) },
       output: (saved): WriteResult => ({ workLog: present(saved) }),
     }, serialize);
   });
@@ -449,7 +450,7 @@ export const updateWorkLog = async (ctx: Ctx, id: string, body: unknown, deps: W
     if (!content.ok) return content;
     return commit({ ctx, deps, tenantId, request }, {
       before: log, next, action: 'work_log.update', sensitive: hidden,
-      write: { expectedVersion: log.version, ...projectWrite(log.projectId, sensitive, undefined), ...parentWrite(parent.value) },
+      write: { expectedVersion: log.version, ...readGuard(hidden), ...projectWrite(log.projectId, sensitive, undefined), ...parentWrite(parent.value) },
       output: (saved): WriteResult => ({ workLog: present(saved) }),
     }, serialize);
   });
@@ -485,7 +486,10 @@ export const linkWorkLogTask = async (ctx: Ctx, id: string, taskRef: string, bod
     const extra = current?.relation === link.relation ? [] : [{ field: 'tasks', before: current ? json(workLogTaskLinkToWire(current)) : null, after: json(workLogTaskLinkToWire(link)) }];
     return commit({ ctx, deps, tenantId, request, extraTaskId: taskId }, {
       before: log, next: log, action: 'work_log.link_task', extra, sensitive: hidden,
-      write: { expectedVersion: log.version, ...projectWrite(log.projectId, sensitive, undefined), link: { ...link, expectedProjectId: task.value.projectId } },
+      write: {
+        expectedVersion: log.version, ...readGuard(hidden), ...projectWrite(log.projectId, sensitive, undefined),
+        link: { ...link, expectedProjectId: task.value.projectId, expectedSensitivity: sensitivity(task.value.sensitive) },
+      },
       output: (saved): LinkResult => ({ workLog: present(saved), link: workLogTaskLinkToWire(link) }),
     }, serialize);
   });
@@ -518,7 +522,7 @@ export const addWorkLogEvent = async (ctx: Ctx, id: string, body: unknown, deps:
     const redact = redactsFor(ctx, hidden);
     const match = checkIfMatch(log, request, present);
     if (!match.ok) return match;
-    const guard = projectWrite(log.projectId, sensitive, undefined);
+    const guard = { ...readGuard(hidden), ...projectWrite(log.projectId, sensitive, undefined) };
     const duplicate = await deps.workLogs.findEvent(tenantId, log.id, sourceEventId);
     if (duplicate) {
       return commit({ ctx, deps, tenantId, request }, {
@@ -576,7 +580,7 @@ export const routeWorkLog = async (ctx: Ctx, id: string, body: unknown, deps: Wo
     const present = viewer(ctx, sensitive || tainted, nowMs, hosts);
     return commit({ ctx, deps, tenantId, request }, {
       before: log, next, action: 'work_log.route', sensitive: currentSensitive || sensitive || tainted,
-      write: { expectedVersion: log.version, ...projectWrite(log.projectId, currentSensitive, route.value) },
+      write: { expectedVersion: log.version, ...readGuard(tainted), ...projectWrite(log.projectId, currentSensitive, route.value) },
       output: (saved): WriteResult => ({ workLog: present(saved) }),
     }, serialize);
   });
@@ -610,7 +614,7 @@ export const linkWorkLogThread = async (ctx: Ctx, id: string, body: unknown, dep
     });
     return commit({ ctx, deps, tenantId, request }, {
       before: log, next, action: 'work_log.link_thread', sensitive: hidden,
-      write: { expectedVersion: log.version, ...projectWrite(log.projectId, sensitive, undefined) },
+      write: { expectedVersion: log.version, ...readGuard(hidden), ...projectWrite(log.projectId, sensitive, undefined) },
       output: (saved): WriteResult => ({ workLog: present(saved) }),
     }, serialize);
   });
