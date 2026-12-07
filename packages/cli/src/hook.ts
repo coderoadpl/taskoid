@@ -406,7 +406,7 @@ export const runHook = async (request: HookRequest, deps: HookDeps): Promise<Hoo
         && entry.harness === harness && entry.nativeSessionId === session.value.nativeSessionId).map(({ entry }) => entry.key),
     });
     const enqueued = plan.entry === null ? null : outbox.enqueue(plan.entry, plan.aliases);
-    if (enqueued !== 'full') outbox.writeState(scope, plan.state);
+    if (enqueued !== 'full' && enqueued !== 'duplicate') outbox.writeState(scope, plan.state);
     return { plan, enqueued };
   }, request.signal);
   if (planned === null) return result('skipped', 'busy');

@@ -547,7 +547,44 @@ describe('runHook across the dedupe key upgrade', () => {
       const server = fakeServer();
       await flushUp(harness, server);
       expect(eventsNamed(server, ending.name), ending.stop).toHaveLength(1);
+      expect(await hook(harness, 'claude-code', ending.stop, ending.stopPayload, server.fetchImpl), ending.stop).toMatchObject({ queued: false, pending: 0 });
+      expect(eventsNamed(server, ending.name), ending.stop).toHaveLength(1);
+      if (ending.stop === 'SessionEnd') {
+        const resume = { session_id: 'pe-2', source: 'resume' };
+        expect(await hook(harness, 'claude-code', 'SessionStart', resume, server.fetchImpl)).toMatchObject({ queued: true, pending: 0 });
+        expect(eventsNamed(server, 'session.started').at(-1)?.body['sourceEventId']).toBe(`hook:session.started:e1:digest:${digestOf(harness, resume)}`);
+      }
     }
+  });
+
+  it('rejects a startup replayed after the upgrade of an ended session and resumes it into the next epoch', async () => {
+    const harness = setup();
+    const start = { session_id: 'pe-5', source: 'startup', model: 'claude-opus-5-5' };
+    const end = { session_id: 'pe-5', reason: 'exit' };
+    const resume = { session_id: 'pe-5', source: 'resume' };
+    preUpgradeState(harness, 'pe-5', [legacyKeyOf(harness, 'pe-5', 'SessionStart', digestOf(harness, start), 0), legacyKeyOf(harness, 'pe-5', 'SessionEnd', digestOf(harness, end), 0)]);
+    const server = fakeServer();
+    const replay = { ...start, model: 'claude-sonnet-5-5' };
+    expect(digestOf(harness, replay)).not.toBe(digestOf(harness, start));
+    expect(await hook(harness, 'claude-code', 'SessionStart', replay, server.fetchImpl)).toMatchObject({ queued: false, pending: 0 });
+    expect(eventsNamed(server, 'session.started')).toEqual([]);
+    expect(server.requests.filter((request) => request.method === 'PUT')).toEqual([]);
+    expect(await hook(harness, 'claude-code', 'SessionStart', resume, server.fetchImpl)).toMatchObject({ queued: true, pending: 0 });
+    expect(eventsNamed(server, 'session.started').map((request) => request.body['sourceEventId'])).toEqual([`hook:session.started:e1:digest:${digestOf(harness, resume)}`]);
+    expect(openHookOutbox(harness.outboxDir).readState(scope('pe-5')).logs[hookLogKey(null, null)]).toMatchObject({ epoch: 1, closed: false });
+  });
+
+  it('dedupes a SessionEnd replayed after the upgrade when an @-suffixed tool id preceded the pre-upgrade end', async () => {
+    const harness = setup();
+    const start = { session_id: 'pe-6', source: 'startup' };
+    const end = { session_id: 'pe-6', reason: 'exit' };
+    preUpgradeState(harness, 'pe-6', [
+      legacyKeyOf(harness, 'pe-6', 'SessionStart', digestOf(harness, start), 0), legacyKeyOf(harness, 'pe-6', 'PostToolUse', 'call@1', 0),
+      legacyKeyOf(harness, 'pe-6', 'SessionEnd', digestOf(harness, end), 0),
+    ]);
+    const server = fakeServer();
+    expect(await hook(harness, 'claude-code', 'SessionEnd', end, server.fetchImpl)).toMatchObject({ queued: false, pending: 0 });
+    expect(eventsNamed(server, 'session.ended')).toEqual([]);
   });
 
   it('ends a session resumed before the upgrade and reopens it for an identical resume once the resume was sent', async () => {

@@ -372,17 +372,74 @@ describe('planHook', () => {
     const subStop = session('claude-code', 'SubagentStop', { session_id: 's', agent_id: 'agent-7' });
     const startup = [legacyKey('SessionStart', 'digest'), legacyKey('SessionEnd', 'digest')];
 
-    it('dedupes a replayed SessionEnd that was sent or is still queued', () => {
-      expect(plan({ session: end, state: migrated(startup) }).entry).toBeNull();
-      const queued = plan({ session: end, state: migrated([]), pendingKeys: () => startup });
-      expect(queued.aliases).toEqual([legacyKey('SessionEnd', 'digest@1'), legacyKey('SessionEnd', 'digest')]);
+    const startups = [
+      session('claude-code', 'SessionStart', { session_id: 's', source: 'startup' }),
+      session('claude-code', 'SessionStart', { session_id: 's' }),
+    ];
+    const sentOrQueued = (keys: readonly string[], agentId: string | null = null) =>
+      [{ state: migrated(keys, agentId) }, { state: migrated([], agentId), pendingKeys: () => keys }];
+
+    it('dedupes a replayed SessionEnd that was sent or is still queued, leaving the pre-upgrade state', () => {
+      for (const input of sentOrQueued(startup)) {
+        const replay = plan({ session: end, ...input });
+        expect(replay.entry).toBeNull();
+        expect(replay.state.logs[hookLogKey(null, null)]).toEqual({ epoch: 1 });
+      }
     });
 
-    it('dedupes a replayed SubagentStop that was sent or is still queued', () => {
+    it('dedupes a replayed SubagentStop that was sent or is still queued, leaving the pre-upgrade state', () => {
       const subagent = [legacyKey('SubagentStart', 'agent-7', 'agent-7'), legacyKey('SubagentStop', 'agent-7', 'agent-7')];
-      expect(plan({ session: subStop, state: migrated(subagent, 'agent-7') }).entry).toBeNull();
-      const queued = plan({ session: subStop, state: migrated([], 'agent-7'), pendingKeys: () => subagent });
-      expect(queued.aliases).toEqual([legacyKey('SubagentStop', 'agent-7@1', 'agent-7'), legacyKey('SubagentStop', 'agent-7', 'agent-7')]);
+      for (const input of sentOrQueued(subagent, 'agent-7')) {
+        const replay = plan({ session: subStop, ...input });
+        expect(replay.entry).toBeNull();
+        expect(replay.state.logs[hookLogKey(null, 'agent-7')]).toEqual({ epoch: 1 });
+      }
+    });
+
+    it('rejects a replayed startup and resumes into the next epoch of a session that ended before the upgrade', () => {
+      for (const input of sentOrQueued(startup)) {
+        for (const start of startups) {
+          for (const payloadDigest of ['digest', 'other-digest']) {
+            const replay = plan({ session: start, payloadDigest, ...input });
+            expect(replay.entry).toBeNull();
+            expect(replay.state.logs[hookLogKey(null, null)]).toEqual({ epoch: 1 });
+          }
+        }
+        const resumed = plan({ session: resume, ...input });
+        expect(resumed.aliases).toEqual([]);
+        expect(resumed.entry?.workLogEvent?.sourceEventId).toBe('hook:session.started:e1:digest:digest');
+        expect(resumed.state.logs[hookLogKey(null, null)]).toMatchObject({ epoch: 1, closed: false });
+      }
+    });
+
+    it('never reads an @-suffixed tool or agent id of the ended epoch as proof of the next one', () => {
+      for (const input of sentOrQueued([...startup, legacyKey('PostToolUse', 'call@1')])) {
+        expect(plan({ session: end, ...input }).entry).toBeNull();
+        for (const start of startups) expect(plan({ session: start, ...input }).entry).toBeNull();
+        const resumed = plan({ session: resume, ...input });
+        expect(resumed.aliases).toEqual([]);
+        expect(resumed.entry?.workLogEvent?.sourceEventId).toBe('hook:session.started:e1:digest:digest');
+      }
+      const agentStop = session('claude-code', 'SubagentStop', { session_id: 's', agent_id: 'agent@1' });
+      for (const input of sentOrQueued([legacyKey('SubagentStart', 'agent@1', 'agent@1'), legacyKey('SubagentStop', 'agent@1', 'agent@1')], 'agent@1')) {
+        expect(plan({ session: agentStop, ...input }).entry).toBeNull();
+      }
+    });
+
+    it('resolves a pre-upgrade session that ended in a later epoch to that epoch', () => {
+      const ended = [...startup, legacyKey('SessionStart', 'digest@1'), legacyKey('SessionEnd', 'digest@1')];
+      const state: HookSessionState = { ...emptyHookSessionState(), sentKeys: ended, logs: { [hookLogKey(null, null)]: { epoch: 2 } } };
+      expect(plan({ session: end, state }).entry).toBeNull();
+      for (const start of startups) expect(plan({ session: start, state }).entry).toBeNull();
+      const resumed = plan({ session: resume, state });
+      expect(resumed.aliases).toEqual([]);
+      expect(resumed.entry?.workLogEvent?.sourceEventId).toBe('hook:session.started:e2:digest:digest');
+      expect(resumed.state.logs[hookLogKey(null, null)]).toMatchObject({ epoch: 2, closed: false });
+    });
+
+    it('normalizes a non-reopening write on a session that ended before the upgrade', () => {
+      const stopped = plan({ session: session('claude-code', 'Stop', { session_id: 's' }), state: migrated(startup) });
+      expect(stopped.state.logs[hookLogKey(null, null)]).toMatchObject({ epoch: 0, closed: true });
     });
 
     it('ends a session resumed before the upgrade, whether the resume was sent or is still queued', () => {

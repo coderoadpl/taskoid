@@ -284,20 +284,30 @@ export const legacyHookDedupeKey = (parts: HookLegacyDedupeParts): string =>
   ].map(encodeURIComponent).join('|');
 type HookLogIdentity = Pick<HookDedupeParts, 'destination' | 'installationId' | 'harness' | 'nativeSessionId' | 'threadId' | 'agentId'>;
 const keyEpochSuffix = encodeURIComponent('@');
-const keyInEpoch = (key: string, prefix: string, epoch: number): boolean => {
+const LEGACY_DIGEST_EVENTS: ReadonlySet<string> = new Set(['SessionStart', 'SessionEnd', 'StopFailure', 'PostModelRequest']);
+const legacyKeyInEpoch = (event: string, source: string, identity: HookLogIdentity, epoch: number): boolean => {
+  if (LEGACY_DIGEST_EVENTS.has(event)) {
+    const suffix = `${keyEpochSuffix}${String(epoch)}`;
+    return source.length > suffix.length && source.endsWith(suffix) && !source.slice(0, -suffix.length).includes(keyEpochSuffix);
+  }
+  if ((event === 'SubagentStart' || event === 'SubagentStop') && identity.agentId !== null) {
+    return source === encodeURIComponent(`${identity.agentId}@${String(epoch)}`);
+  }
+  return false;
+};
+const keyInEpoch = (key: string, prefix: string, identity: HookLogIdentity, epoch: number): boolean => {
   if (!key.startsWith(prefix)) return false;
   const rest = key.slice(prefix.length).split('|');
   if (rest.length === 4) return rest[3] === String(epoch);
   if (rest.length !== 2) return false;
-  const source = rest[1] ?? '';
-  const at = source.lastIndexOf(keyEpochSuffix);
-  return at >= 0 && source.slice(at + keyEpochSuffix.length) === String(epoch);
+  const [event, source] = rest;
+  return legacyKeyInEpoch(event ?? '', source ?? '', identity, epoch);
 };
 const hasEpochKey = (keys: readonly string[], identity: HookLogIdentity, epoch: number): boolean => {
   const prefix = `${[
     identity.destination, identity.installationId, identity.harness, identity.nativeSessionId, identity.threadId ?? '', identity.agentId ?? '',
   ].map(encodeURIComponent).join('|')}|`;
-  return keys.some((key) => keyInEpoch(key, prefix, epoch));
+  return keys.some((key) => keyInEpoch(key, prefix, identity, epoch));
 };
 
 type HookLocation = { repoRoot: string | null; worktreePath: string | null };
@@ -507,35 +517,39 @@ export const planHook = (input: HookPlanInput): HookPlan => {
   if (spec === 'activity' && !recovering && !stopDue(log.lastStopAt, nowMs)) return { entry: null, context, state };
   const runId = session.event === 'SessionStart' ? session.runId : undefined;
   if (runId !== undefined && log.seenRunIds?.includes(runId) === true) return { entry: null, context, state };
-  const reopening = spec !== 'activity' && spec.reopened === true && log.closed === true;
-  if (reopening) {
-    const continuation = session.source === 'resume' || session.source === 'clear' || session.source === 'compact';
-    if (!continuation) return { entry: null, context, state };
-  }
-  const epoch = reopening ? log.epoch + 1 : log.epoch;
-  const sequence = Math.max(nowMs, state.lastSequence + 1);
   const identity = {
     destination: `${input.origin}|${input.workspace ?? ''}`, installationId: input.installationId, harness: session.harness,
     nativeSessionId: session.nativeSessionId, threadId, agentId, event: session.event,
   };
+  const pending = input.pendingKeys?.() ?? [];
+  const migratedClosed = log.closed === undefined && log.epoch > 0
+    && !hasEpochKey(state.sentKeys, identity, log.epoch) && !hasEpochKey(pending, identity, log.epoch);
+  const effectiveEpoch = migratedClosed ? log.epoch - 1 : log.epoch;
+  const isClosed = log.closed === true || migratedClosed;
+  const reopening = spec !== 'activity' && spec.reopened === true && isClosed;
+  if (reopening) {
+    const continuation = session.source === 'resume' || session.source === 'clear' || session.source === 'compact';
+    if (!continuation) return { entry: null, context, state };
+  }
+  const epoch = reopening ? effectiveEpoch + 1 : effectiveEpoch;
+  const sequence = Math.max(nowMs, state.lastSequence + 1);
   const key = hookDedupeKey({
     ...identity, epoch,
     ...(spec === 'activity' ? { sourceKind: 'stop', sourceId: String(sequence) } : { sourceKind: spec.sourceKind, sourceId: spec.sourceId }),
   });
-  const endsMigratedEpoch = spec !== 'activity' && spec.ended === true && !reopening && log.epoch > 0 && log.closed === undefined
-    && !hasEpochKey(state.sentKeys, identity, log.epoch) && !hasEpochKey(input.pendingKeys?.() ?? [], identity, log.epoch);
   const aliases = spec === 'activity' || reopening
     ? []
-    : [
-      legacyHookDedupeKey({ ...identity, epoch: log.epoch, sourceId: session.event === 'SessionStart' ? input.payloadDigest : spec.sourceId }),
-      ...(endsMigratedEpoch ? [legacyHookDedupeKey({ ...identity, epoch: log.epoch - 1, sourceId: spec.sourceId })] : []),
-    ];
-  if ([key, ...aliases].some((known) => state.sentKeys.includes(known))) return { entry: null, context, state };
+    : [legacyHookDedupeKey({ ...identity, epoch, sourceId: session.event === 'SessionStart' ? input.payloadDigest : spec.sourceId })];
+  if ([key, ...aliases].some((known) => state.sentKeys.includes(known) || pending.includes(known))) return { entry: null, context, state };
+  const closedPatch: { closed?: boolean } = spec !== 'activity' && spec.ended === true ? { closed: true }
+    : spec !== 'activity' && spec.reopened === true ? { closed: false }
+      : migratedClosed ? { closed: true }
+        : log.closed === undefined && log.epoch > 0 ? { closed: false }
+          : {};
   state = withHookLogState({ ...state, lastSequence: sequence }, logKey, spec === 'activity'
-    ? { lastStopAt: nowMs, outcome: undefined }
+    ? { epoch, ...closedPatch, lastStopAt: nowMs, outcome: undefined }
     : {
-      epoch,
-      ...(spec.ended === true ? { closed: true } : spec.reopened === true ? { closed: false } : {}),
+      epoch, ...closedPatch,
       ...(spec.state === 'failed' || spec.state === 'interrupted' ? { outcome: spec.state } : clearsOutcome(spec) ? { outcome: undefined } : {}),
       ...(runId === undefined ? {} : { seenRunIds: [...(log.seenRunIds ?? []), runId].slice(-RUN_IDS_KEPT) }),
     });
