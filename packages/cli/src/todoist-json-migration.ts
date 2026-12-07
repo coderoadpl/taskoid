@@ -37,17 +37,21 @@ const todoistJsonIn = (directory: string): string | null => {
 
 const canonicalEntryPath = (path: string): string => {
   const absolute = resolvePath(path);
-  if (basename(dirname(absolute)) === '.claude') {
-    return join(realpathSync(dirname(dirname(absolute))), '.claude', basename(absolute));
+  try {
+    if (basename(dirname(absolute)) === '.claude') {
+      return join(realpathSync(dirname(dirname(absolute))), '.claude', basename(absolute));
+    }
+    return join(realpathSync(dirname(absolute)), basename(absolute));
+  } catch {
+    return absolute;
   }
-  return join(realpathSync(dirname(absolute)), basename(absolute));
 };
 
 const isWalkableDirectory = (path: string): boolean => {
   const absolute = resolvePath(path);
   if (basename(absolute) === 'todoist.json' && basename(dirname(absolute)) === '.claude') return false;
-  lstatSync(absolute);
   try {
+    lstatSync(absolute);
     return statSync(absolute).isDirectory();
   } catch {
     return false;
@@ -56,7 +60,12 @@ const isWalkableDirectory = (path: string): boolean => {
 
 export const discoverTodoistJson = (start: string, maxDepth = TODOIST_JSON_MAX_DEPTH): string[] => {
   if (!isWalkableDirectory(start)) return [canonicalEntryPath(start)];
-  const root = realpathSync(start);
+  let root: string;
+  try {
+    root = realpathSync(start);
+  } catch {
+    return [canonicalEntryPath(start)];
+  }
   const found: string[] = [];
   const visit = (directory: string, depth: number): void => {
     const own = todoistJsonIn(directory);
@@ -154,17 +163,30 @@ const localRepositoryKey = (raw: string, baseDir?: string): string | null => {
   return canonical === null ? null : `local:${canonical}`;
 };
 
+const SCP_RESERVED_HOSTS = new Set(['http', 'https', 'ssh', 'git', 'ftp', 'file', 'javascript', 'data']);
+const SCP_ABSOLUTE_PATH = /^(?:[a-z0-9._-]+(?::[^@\s/]*)?@)?([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?):(\/+[^\s/][^\s]*)$/iu;
+
+const stripAbsoluteScp = (value: string): string | null => {
+  if (value.includes('://') || value.includes('\\')) return null;
+  const match = SCP_ABSOLUTE_PATH.exec(value);
+  if (match === null) return null;
+  const [, host = '', path = ''] = match;
+  if (SCP_RESERVED_HOSTS.has(host.toLowerCase()) || /^\/+[^/]*@/u.test(path)) return null;
+  return `${host}:${path}`;
+};
+
 export const repositoryKey = (url: string, baseDir?: string): string | null => {
   const trimmed = url.trim();
   if (trimmed === '') return null;
   const localKey = localRepositoryKey(trimmed, baseDir);
   if (localKey !== null) return localKey;
-  let stripped: string;
+  let stripped: string | null = null;
   try {
     stripped = stripUrlUserinfo(trimmed);
   } catch {
-    return null;
+    stripped = stripAbsoluteScp(trimmed);
   }
+  if (stripped === null) return null;
   const parsed = stripped.includes('://') && URL.canParse(stripped) ? new URL(stripped) : null;
   const scp = parsed === null ? /^(?:[^@/]+@)?([^:/]+):(.+)$/u.exec(stripped) : null;
   const parsedPort = parsed === null || ((parsed.protocol === 'ssh:' || parsed.protocol === 'git+ssh:') && parsed.port === '22') ? '' : parsed.port;
@@ -199,8 +221,24 @@ const isRegularFile = (path: string): boolean => {
   }
 };
 
+const isDirectory = (path: string): boolean => {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
 const candidateFor = (source: string): TodoistJsonCandidate => {
   const owner = basename(dirname(source)) === '.claude' ? dirname(dirname(source)) : dirname(source);
+  if (!isDirectory(owner)) {
+    return {
+      source,
+      target: join(owner, TASKOID_JSON),
+      primary: true,
+      error: unreadable('Path is not accessible', 'Expected a regular file or directory'),
+    };
+  }
   const git = discoverGit(owner);
   if (git.kind === 'git-error') {
     return { source, target: join(git.rootHint, TASKOID_JSON), primary: true, error: unreadable('Git repository is unreadable; no .taskoid.json target is safe', git.message) };

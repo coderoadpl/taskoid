@@ -373,4 +373,50 @@ describe('planTodoistJsonMigration', () => {
       ['conflict', 'repository'], ['duplicate', 'target'], ['conflict', 'repository'],
     ]);
   });
+
+  it('propagates repository conflicts and duplicates transitively across targets sharing multiple repoKeys', () => {
+    const targetAX: TodoistJsonCandidate = {
+      source: '/a/.claude/todoist.json', target: '/a/.taskoid.json', primary: true, repoKey: 'x', document: { projectId: 'a' },
+    };
+    const targetAY: TodoistJsonCandidate = {
+      source: '/a-wt/.claude/todoist.json', target: '/a/.taskoid.json', primary: false, repoKey: 'y', document: { projectId: 'a', sensitive: true },
+    };
+    const cloneBDisagree = clone('/b/.claude/todoist.json', '/b/.taskoid.json', 'x', { projectId: 'b' });
+    const cloneCAgree = clone('/c/.claude/todoist.json', '/c/.taskoid.json', 'y', { projectId: 'a' });
+
+    for (const order of [
+      [targetAX, targetAY, cloneBDisagree, cloneCAgree],
+      [cloneCAgree, targetAY, targetAX, cloneBDisagree],
+      [cloneBDisagree, cloneCAgree, targetAX, targetAY],
+    ]) {
+      const plan = planTodoistJsonMigration(order, options);
+      expect(plan.filter((item) => item.status === 'convert')).toEqual([]);
+      expect(plan.filter((item) => item.status === 'duplicate' && item.scope === 'repository')).toEqual([]);
+      const conflicts = plan.filter((item) => item.status === 'conflict' && item.scope === 'repository');
+      expect(conflicts.map((item) => item.target).sort()).toEqual(['/a/.taskoid.json', '/b/.taskoid.json', '/c/.taskoid.json']);
+    }
+
+    const withInvalidSibling = planTodoistJsonMigration([
+      cloneCAgree,
+      targetAX,
+      targetAY,
+      { source: '/b/.claude/todoist.json', target: '/b/.taskoid.json', primary: true, repoKey: 'x', error: validation('unreadable') },
+    ], options);
+    expect(withInvalidSibling.map((item) => [item.status, 'scope' in item ? item.scope : null])).toEqual([
+      ['conflict', 'repository'], ['conflict', 'repository'], ['duplicate', 'target'], ['invalid', null],
+    ]);
+
+    const allAgree = planTodoistJsonMigration([
+      targetAX,
+      targetAY,
+      clone('/b/.claude/todoist.json', '/b/.taskoid.json', 'x', { projectId: 'a' }),
+      { ...cloneCAgree, document: { projectId: 'a', archived: true } },
+    ], options);
+    expect(allAgree.map((item) => [item.status, 'scope' in item ? item.scope : null])).toEqual([
+      ['convert', null], ['duplicate', 'target'], ['duplicate', 'repository'], ['duplicate', 'repository'],
+    ]);
+    expect(allAgree[0]?.status === 'convert' ? allAgree[0].warnings.map((w) => w.code) : []).toEqual([
+      'project-id-kept', 'sensitive-dropped', 'fields-dropped',
+    ]);
+  });
 });

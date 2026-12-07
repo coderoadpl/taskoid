@@ -62,6 +62,14 @@ describe('repositoryKey', () => {
     expect(repositoryKey('/srv/git/missing-repo.git')).toBeNull();
     expect(repositoryKey('not a url')).toBeNull();
 
+    expect(repositoryKey('git@host:/srv/git/app.git')).toBe('host/srv/git/app');
+    expect(repositoryKey('git@host:/srv/git/app.git')).toBe(repositoryKey('ssh://git@host/srv/git/app.git'));
+    expect(repositoryKey('user:secret@host:/srv/git/app.git')).toBe('host/srv/git/app');
+    expect(repositoryKey('git@host:/Org/App.git')).toBe('host/Org/App');
+    expect(repositoryKey('http:/user:pass@host/o/r')).toBeNull();
+    expect(repositoryKey('git@host:/')).toBeNull();
+    expect(repositoryKey('host:/user:pass@other/repo.git')).toBeNull();
+
     const bare = join(root, 'bare.git');
     git(root, 'init', '--bare', '-q', bare);
     expect(repositoryKey(`file://${bare}`)).toBe(`local:${bare}`);
@@ -488,5 +496,33 @@ describe('migrateTodoistJson', () => {
     expect(report.counts).toMatchObject({ convert: 2, invalid: 1, written: 2 });
     expect(existsSync(join(first, '.taskoid.json'))).toBe(true);
     expect(existsSync(join(third, '.taskoid.json'))).toBe(true);
+  });
+
+  it('keeps non-ENOENT explicit path errors like ENOTDIR as per-item invalid without skipping siblings', () => {
+    const file = join(root, 'regular-file');
+    writeFileSync(file, 'not a directory\n');
+    const valid = join(root, 'valid-after-enotdir');
+    todoist(valid, { projectId: 'a' });
+
+    const report = migrateTodoistJson([join(file, 'child'), valid], { ...options, projectMap, write: true });
+    expect(report.items.map((item) => [item.status, item.write])).toEqual([
+      ['invalid', 'skipped'],
+      ['convert', 'written'],
+    ]);
+    expect(report.counts).toMatchObject({ convert: 1, invalid: 1, written: 1 });
+    expect(existsSync(join(valid, '.taskoid.json'))).toBe(true);
+  });
+
+  it('groups scp absolute-path SSH remotes with ssh:// URLs and blocks conflicting writes', () => {
+    initRepo(join(root, 'scp-abs'), 'git@host:/srv/git/app.git');
+    initRepo(join(root, 'ssh-url'), 'ssh://git@host/srv/git/app.git');
+    todoist(join(root, 'scp-abs'), { projectId: 'a' });
+    todoist(join(root, 'ssh-url'), { projectId: 'b' });
+
+    const report = migrateTodoistJson([join(root, 'scp-abs'), join(root, 'ssh-url')], { ...options, projectMap, write: true });
+    expect(report.items.map((item) => [item.status, item.write])).toEqual([['conflict', 'skipped'], ['conflict', 'skipped']]);
+    expect(report.items[0]).toMatchObject({ scope: 'repository', conflictsWith: [join(root, 'ssh-url', '.claude', 'todoist.json')] });
+    expect(existsSync(join(root, 'scp-abs', '.taskoid.json'))).toBe(false);
+    expect(existsSync(join(root, 'ssh-url', '.taskoid.json'))).toBe(false);
   });
 });

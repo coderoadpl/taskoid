@@ -2524,5 +2524,22 @@ describe('repo resolve and migrate todoist-json commands', () => {
       `  differs from ${join(cloneB, '.claude', 'todoist.json')}, which wins`,
       'dry run: convert 1, duplicate 1, conflict 1, invalid 0, written 0, unchanged 0, targetExists 0',
     ].join('\n'));
+
+    const regularFile = join(dir, 'plain-file');
+    writeFileSync(regularFile, 'hello\n');
+    const enotdirChild = join(regularFile, 'child');
+    logSpy.mockClear();
+    await run('migrate', 'todoist-json', enotdirChild, valid, '--workspace', 'acme', '--json');
+    expect(process.exitCode).toBe(0);
+    expect(soleJson()).toMatchObject({
+      ok: true,
+      data: {
+        counts: { convert: 1, invalid: 1 },
+        items: [
+          { status: 'invalid', write: 'skipped', source: enotdirChild },
+          { status: 'convert', target: join(valid, '.taskoid.json') },
+        ],
+      },
+    });
   });
 });
