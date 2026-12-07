@@ -17,6 +17,7 @@ allowed_kit_imports() {
     TaskoidSync) echo "TaskoidAPI TaskoidStore" ;;
     TaskoidFeatures) echo "TaskoidSync TaskoidStore" ;;
     TaskoidSystem) echo "TaskoidStore TaskoidSync" ;;
+    TaskoidStoreProbe) echo "TaskoidStore" ;;
     *) echo "" ;;
   esac
 }
