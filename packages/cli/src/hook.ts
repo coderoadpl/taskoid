@@ -41,6 +41,8 @@ export interface HookRequest {
   budgetMs: number;
   origin?: string | undefined;
   workspace?: string | undefined;
+  signal?: AbortSignal | undefined;
+  flush?: boolean | undefined;
 }
 
 type HookSkipReason = 'git' | 'origin' | 'workspace' | 'busy' | 'outbox-full';
@@ -79,11 +81,12 @@ const attributionText = (value: string, invalid: RegExp): string => {
 
 const unrouted = (reason: 'unmapped' | 'git', repoRoot: string | null): HookRoute => ({ kind: 'unrouted', reason, repoRoot, worktreePath: null });
 
-const resolveRoute = async (directory: string, deadline: number, monotonic: () => number): Promise<{ route: HookRoute; resolution: RepoResolution | null }> => {
+const resolveRoute = async (directory: string, deadline: number, monotonic: () => number, signal: AbortSignal | undefined):
+  Promise<{ route: HookRoute; resolution: RepoResolution | null }> => {
   let resolution: RepoResolution;
   try {
     if (!isDirectory(directory)) return { route: unrouted('unmapped', null), resolution: null };
-    resolution = await resolveRepoConfigBefore(directory, deadline, monotonic);
+    resolution = await resolveRepoConfigBefore(directory, deadline, monotonic, signal);
   } catch {
     return { route: unrouted('git', directory), resolution: null };
   }
@@ -119,6 +122,7 @@ interface FlushContext {
   deadline: number;
   monotonic: () => number;
   now: () => number;
+  signal: AbortSignal | undefined;
 }
 
 const scopeOf = (entry: HookOutboxEntry): HookStateScope =>
@@ -127,6 +131,7 @@ const workLogIdentity = (entry: HookOutboxEntry): string =>
   JSON.stringify([entry.origin, entry.workspace ?? '', entry.harness, entry.nativeSessionId, entry.threadId ?? '', entry.agentId ?? '']);
 
 const classify = (error: AppError, context: FlushContext): SendOutcome => {
+  if (context.signal?.aborted === true) return { kind: 'halt' };
   if (DEFER_ERRORS.has(error.code)) return { kind: 'defer' };
   const status = statusOf(error) ?? 0;
   if (!RETRY_ERRORS.has(error.code) && status < 500 && status !== 429 && status !== 408) return { kind: 'dropped' };
@@ -175,14 +180,15 @@ const sendEntry = async (queued: QueuedEntry, context: FlushContext, signal: Abo
   }
 };
 
-const recordSent = async (queued: QueuedEntry, sent: { workLogId: string; parentWorkLogId: string | null }, context: FlushContext): Promise<void> => {
+const recordSent = async (queued: QueuedEntry, sent: { workLogId: string; parentWorkLogId: string | null }, context: FlushContext): Promise<boolean> => {
   const { entry } = queued;
   const scope = scopeOf(entry);
-  await context.outbox.withStateLock(scope, Math.max(context.deadline, context.monotonic() + HOOK_RECORD_GRACE_MS), context.monotonic, () => {
+  const recorded = await context.outbox.withStateLock(scope, Math.max(context.deadline, context.monotonic() + HOOK_RECORD_GRACE_MS), context.monotonic, () => {
     let state = withHookLogState(context.outbox.readState(scope), hookLogKey(entry.threadId, entry.agentId), { workLogId: sent.workLogId });
     if (sent.parentWorkLogId !== null) state = withHookLogState(state, hookLogKey(entry.threadId, null), { workLogId: sent.parentWorkLogId });
     context.outbox.writeState(scope, rememberSentKey(state, entry.key));
-  });
+  }, context.signal);
+  return recorded !== null;
 };
 
 const groupBy = <T>(items: readonly T[], keyOf: (item: T) => string): Map<string, T[]> => {
@@ -195,6 +201,8 @@ const groupBy = <T>(items: readonly T[], keyOf: (item: T) => string): Map<string
 };
 
 interface FlushCount { flushed: number; dropped: number }
+
+const isAborted = (signal: AbortSignal | undefined): boolean => signal?.aborted === true;
 
 const flushDestination = async (destination: string, items: readonly QueuedEntry[], context: FlushContext): Promise<FlushCount> => {
   const count: FlushCount = { flushed: 0, dropped: 0 };
@@ -213,16 +221,18 @@ const flushDestination = async (destination: string, items: readonly QueuedEntry
     try {
       for (const queued of group) {
         const remaining = context.deadline - context.monotonic();
-        if (remaining <= 0) return count;
+        if (remaining <= 0 || isAborted(context.signal)) return count;
+        const timeout = AbortSignal.timeout(Math.max(1, Math.floor(Math.min(remaining, HOOK_REQUEST_TIMEOUT_MS))));
         let outcome: SendOutcome;
         try {
-          outcome = await sendEntry(queued, context, AbortSignal.timeout(Math.max(1, Math.floor(Math.min(remaining, HOOK_REQUEST_TIMEOUT_MS)))));
+          outcome = await sendEntry(queued, context, context.signal === undefined ? timeout : AbortSignal.any([timeout, context.signal]));
         } catch {
           outcome = { kind: 'halt' };
         }
+        if (isAborted(context.signal) && outcome.kind !== 'sent') return count;
         switch (outcome.kind) {
           case 'sent':
-            await recordSent(queued, outcome, context);
+            if (!await recordSent(queued, outcome, context)) return count;
             context.outbox.remove(queued.id);
             count.flushed += 1;
             if (!healthy) context.outbox.writeDestination(destination, { failures: 0 });
@@ -290,66 +300,11 @@ export const readProcessStdin = (timeoutMs: number, stdin: Readable & { isTTY?: 
   });
 };
 
-const result = (action: HookRunResult['action'], reason: HookSkipReason | null = null, output: HookOutput | null = null): HookRunResult =>
-  ({ action, reason, queued: false, flushed: 0, dropped: 0, pending: 0, output });
+interface FlushTarget { outboxDir: string; deadline: number; signal?: AbortSignal | undefined }
+type FlushDeps = Pick<HookDeps, 'hostname' | 'now' | 'monotonic' | 'fetchImpl'>;
 
-interface HookTarget { origin: string; workspace: string | null; profile: CliProfile }
-const resolveTarget = (request: HookRequest, env: Env, config: CliConfig, repo: { origin: string | null; workspaceId: string } | null):
-  HookTarget | 'origin' | 'workspace' => {
-  const originText = firstGiven(request.origin, env['TASKOID_ORIGIN'], env['TASKOID_API_URL'], repo?.origin, config.currentOrigin);
-  const origin = originText === undefined ? null : parsedOrigin(originText);
-  if (origin === null) return 'origin';
-  const profile = config.profiles[origin] ?? { token: null, tenant: null };
-  const workspaceText = firstGiven(request.workspace, env['TASKOID_WORKSPACE'], env['TASKOID_TENANT'], repo?.workspaceId, profile.tenant);
-  if (workspaceText === undefined) return { origin, workspace: null, profile };
-  const workspace = canonicalSlugSchema.safeParse(workspaceText);
-  return workspace.success ? { origin, workspace: workspace.data, profile } : 'workspace';
-};
-
-export const runHook = async (request: HookRequest, deps: HookDeps): Promise<HookRunResult> => {
-  const monotonic = deps.monotonic ?? (() => performance.now());
-  const deadline = monotonic() + request.budgetMs;
-  const harness = parseHookHarness(request.harness);
-  const event = parseHookEvent(request.event);
-  if (harness === null || event === null) return result('ignored');
-  const payload = parsePayload(await deps.readStdin(Math.max(0, Math.min(HOOK_STDIN_TIMEOUT_MS, Math.floor(request.budgetMs / 3)))));
-  const session = normalizeHook(harness, event, payload, deps.env);
-  if (!session.ok) return result('ignored');
-  const { route: located, resolution } = await resolveRoute(
-    session.value.cwd ?? session.value.repoRoot ?? deps.cwd, Math.min(deadline, monotonic() + HOOK_GIT_TIMEOUT_MS), monotonic,
-  );
-  if (located.kind === 'declined') return result('declined');
-  if (located.kind === 'unrouted' && located.reason === 'git') {
-    const lines = event === 'SessionStart' ? renderHookContext({ kind: 'session-start', route: located }, { workLogId: null, pending: 0 }) : [];
-    return result('skipped', 'git', hookOutput(event, lines));
-  }
-  let config: CliConfig;
-  try {
-    config = deps.loadConfig();
-  } catch {
-    return result('skipped', 'origin');
-  }
-  const repo = resolution !== null && (resolution.status === 'project' || resolution.status === 'shared') ? resolution : null;
-  const target = resolveTarget(request, deps.env, config, repo);
-  if (typeof target === 'string') return result('skipped', target);
-  const repoOrigin = repo === null ? null : parsedOrigin(firstGiven(repo.origin, config.currentOrigin) ?? '');
-  const route: HookRoute = repo !== null && (repoOrigin !== target.origin || repo.workspaceId !== target.workspace)
-    ? { kind: 'unrouted', reason: 'retargeted', repoRoot: located.repoRoot, worktreePath: located.worktreePath }
-    : located;
+const flushWith = (outbox: HookOutbox, config: CliConfig, target: FlushTarget, deps: FlushDeps): Promise<FlushCount> => {
   const host = hostHeaders(deps.hostname)['Taskoid-Host'] ?? 'unknown';
-  const outbox = openHookOutbox(request.outboxDir);
-  const scope: HookStateScope = { origin: target.origin, workspace: target.workspace, harness, nativeSessionId: session.value.nativeSessionId };
-  const planned = await outbox.withStateLock(scope, Math.min(deadline, monotonic() + HOOK_STATE_LOCK_MS), monotonic, () => {
-    const plan = planHook({
-      session: session.value, route, state: outbox.readState(scope), nowMs: deps.now(), host, installationId: outbox.installationId,
-      origin: target.origin, workspace: target.workspace, payloadDigest: hookPayloadDigest(payload),
-    });
-    const enqueued = plan.entry === null ? null : outbox.enqueue(plan.entry);
-    if (enqueued !== 'full') outbox.writeState(scope, plan.state);
-    return { plan, enqueued };
-  });
-  if (planned === null) return result('skipped', 'busy');
-  const { plan, enqueued } = planned.value;
   const clients = new Map<string, ApiClient>();
   const clientFor = (entry: HookOutboxEntry): ApiClient => {
     const cacheKey = `${hookDestination(entry.origin, entry.workspace)}|${entry.harness}|${entry.nativeSessionId}`;
@@ -377,10 +332,92 @@ export const runHook = async (request: HookRequest, deps: HookDeps): Promise<Hoo
     const profile = config.profiles[origin];
     return hookDigest([origin, profile?.authMode ?? '', profile?.token ?? ''].join('|'));
   };
-  const { flushed, dropped } = await flushHookOutbox({ outbox, clientFor, fingerprintFor, deadline, monotonic, now: deps.now });
+  return flushHookOutbox({
+    outbox, clientFor, fingerprintFor, deadline: target.deadline, monotonic: deps.monotonic ?? (() => performance.now()), now: deps.now, signal: target.signal,
+  });
+};
+
+export const flushHookQueue = async (request: { outboxDir: string; budgetMs: number; signal?: AbortSignal | undefined }, deps: Omit<HookDeps, 'readStdin'>):
+  Promise<FlushCount> => {
+  const monotonic = deps.monotonic ?? (() => performance.now());
+  let config: CliConfig;
+  try {
+    config = deps.loadConfig();
+  } catch {
+    return { flushed: 0, dropped: 0 };
+  }
+  return flushWith(openHookOutbox(request.outboxDir), config, { outboxDir: request.outboxDir, deadline: monotonic() + request.budgetMs, signal: request.signal }, deps);
+};
+
+const result = (action: HookRunResult['action'], reason: HookSkipReason | null = null, output: HookOutput | null = null): HookRunResult =>
+  ({ action, reason, queued: false, flushed: 0, dropped: 0, pending: 0, output });
+
+interface HookTarget { origin: string; workspace: string | null; profile: CliProfile }
+const resolveTarget = (request: HookRequest, env: Env, config: CliConfig, repo: { origin: string | null; workspaceId: string } | null):
+  HookTarget | 'origin' | 'workspace' => {
+  const originText = firstGiven(request.origin, env['TASKOID_ORIGIN'], env['TASKOID_API_URL'], repo?.origin, config.currentOrigin);
+  const origin = originText === undefined ? null : parsedOrigin(originText);
+  if (origin === null) return 'origin';
+  const profile = config.profiles[origin] ?? { token: null, tenant: null };
+  const workspaceText = firstGiven(request.workspace, env['TASKOID_WORKSPACE'], env['TASKOID_TENANT'], repo?.workspaceId, profile.tenant);
+  if (workspaceText === undefined) return { origin, workspace: null, profile };
+  const workspace = canonicalSlugSchema.safeParse(workspaceText);
+  return workspace.success ? { origin, workspace: workspace.data, profile } : 'workspace';
+};
+
+export const runHook = async (request: HookRequest, deps: HookDeps): Promise<HookRunResult> => {
+  const monotonic = deps.monotonic ?? (() => performance.now());
+  const deadline = monotonic() + request.budgetMs;
+  const harness = parseHookHarness(request.harness);
+  const event = parseHookEvent(request.event);
+  if (harness === null || event === null) return result('ignored');
+  const payload = parsePayload(await deps.readStdin(Math.max(0, Math.min(HOOK_STDIN_TIMEOUT_MS, Math.floor(request.budgetMs / 3)))));
+  const session = normalizeHook(harness, event, payload, deps.env);
+  if (!session.ok) return result('ignored');
+  const { route: located, resolution } = await resolveRoute(
+    session.value.cwd ?? session.value.repoRoot ?? deps.cwd, Math.min(deadline, monotonic() + HOOK_GIT_TIMEOUT_MS), monotonic, request.signal,
+  );
+  if (located.kind === 'declined') return result('declined');
+  if (located.kind === 'unrouted' && located.reason === 'git') {
+    const lines = event === 'SessionStart' ? renderHookContext({ kind: 'session-start', route: located }, { workLogId: null, pending: 0 }) : [];
+    return result('skipped', 'git', hookOutput(event, lines));
+  }
+  let config: CliConfig;
+  try {
+    config = deps.loadConfig();
+  } catch {
+    return result('skipped', 'origin');
+  }
+  const repo = resolution !== null && (resolution.status === 'project' || resolution.status === 'shared') ? resolution : null;
+  const target = resolveTarget(request, deps.env, config, repo);
+  if (typeof target === 'string') return result('skipped', target);
+  const repoOrigin = repo === null ? null : parsedOrigin(firstGiven(repo.origin, config.currentOrigin) ?? '');
+  const route: HookRoute = repo !== null && (repoOrigin !== target.origin || repo.workspaceId !== target.workspace)
+    ? { kind: 'unrouted', reason: 'retargeted', repoRoot: located.repoRoot, worktreePath: located.worktreePath }
+    : located;
+  const host = hostHeaders(deps.hostname)['Taskoid-Host'] ?? 'unknown';
+  const outbox = openHookOutbox(request.outboxDir);
+  const scope: HookStateScope = { origin: target.origin, workspace: target.workspace, harness, nativeSessionId: session.value.nativeSessionId };
+  const planned = await outbox.withStateLock(scope, Math.min(deadline, monotonic() + HOOK_STATE_LOCK_MS), monotonic, () => {
+    const state = outbox.readState(scope);
+    const plan = planHook({
+      session: session.value, route, state, nowMs: deps.now(), host, installationId: outbox.installationId,
+      origin: target.origin, workspace: target.workspace, payloadDigest: hookPayloadDigest(payload),
+      pendingKeys: () => outbox.list().filter(({ entry }) => entry.origin === target.origin && entry.workspace === target.workspace
+        && entry.harness === harness && entry.nativeSessionId === session.value.nativeSessionId).map(({ entry }) => entry.key),
+    });
+    const enqueued = plan.entry === null ? null : outbox.enqueue(plan.entry, plan.aliases);
+    if (enqueued !== 'full' && enqueued !== 'duplicate' && plan.state !== state) outbox.writeState(scope, plan.state);
+    return { plan, enqueued };
+  }, request.signal);
+  if (planned === null) return result('skipped', 'busy');
+  const { plan, enqueued } = planned.value;
+  const { flushed, dropped } = request.flush === false
+    ? { flushed: 0, dropped: 0 }
+    : await flushWith(outbox, config, { outboxDir: request.outboxDir, deadline, signal: request.signal }, deps);
   const destination = hookDestination(target.origin, target.workspace);
   const pending = outbox.list().filter(({ entry }) => hookDestination(entry.origin, entry.workspace) === destination).length;
-  const workLogId = outbox.readState(scope).logs[hookLogKey(plan.state.threadId, session.value.agentId ?? null)]?.workLogId ?? null;
+  const workLogId = outbox.readState(scope).logs[hookLogKey(plan.entry?.threadId ?? plan.state.threadId, session.value.agentId ?? null)]?.workLogId ?? null;
   const lines = plan.context === null ? [] : renderHookContext(plan.context, { workLogId, pending });
   return {
     action: enqueued === 'full' ? 'skipped' : 'recorded', reason: enqueued === 'full' ? 'outbox-full' : null,

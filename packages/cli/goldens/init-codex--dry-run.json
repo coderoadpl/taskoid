@@ -1,0 +1,43 @@
+{
+  "argv": [
+    "--json",
+    "--dry-run",
+    "init",
+    "codex",
+    "--codex-home",
+    "{{local}}/codex-home",
+    "--project-dir",
+    "{{local}}/codex-project"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "codexHome": "<work-dir>/local/codex-home",
+      "projectDir": "<work-dir>/local/codex-project",
+      "dryRun": true,
+      "files": [
+        {
+          "file": "hooks.json",
+          "path": "<work-dir>/local/codex-home/hooks.json",
+          "action": "create"
+        },
+        {
+          "file": "config.toml",
+          "path": "<work-dir>/local/codex-home/config.toml",
+          "action": "create"
+        },
+        {
+          "file": "AGENTS.md",
+          "path": "<work-dir>/local/codex-project/AGENTS.md",
+          "action": "create"
+        },
+        {
+          "file": "SKILL.md",
+          "path": "<work-dir>/local/codex-project/.agents/skills/taskoid/SKILL.md",
+          "action": "create"
+        }
+      ]
+    }
+  }
+}

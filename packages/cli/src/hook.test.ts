@@ -6,12 +6,14 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
 import { toProblem, workLogEventToWire, workLogToWire } from '@taskoid/contract';
-import { decodePublicId, emptyHookSessionState, encodePublicId, type WorkLog } from '@taskoid/domain';
+import {
+  decodePublicId, emptyHookSessionState, encodePublicId, hookLogKey, hookPayloadDigest, legacyHookDedupeKey, type HookEvent, type WorkLog,
+} from '@taskoid/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import type { CliConfig } from './config.js';
-import { runHook, readProcessStdin, type HookDeps } from './hook.js';
+import { flushHookQueue, runHook, readProcessStdin, type HookDeps } from './hook.js';
 import { defaultOutboxDir, hookDestination, hookDigest, openHookOutbox, type HookStateScope } from './hook-outbox.js';
 
 const ORIGIN = 'http://taskoid.test';
@@ -258,7 +260,7 @@ describe('runHook offline', () => {
     expect(owner).toMatchObject({ flushed: 3, pending: 0 });
     const events = server.requests.filter((request) => request.path.endsWith('/events')).map((request) => String(request.body['sourceEventId']));
     expect(events[0]).toMatch(/^hook:session\.interrupted:/u);
-    expect(events.slice(1)).toEqual(['hook:tool.receipt:tu-1', 'hook:tool.receipt:tu-2', 'hook:tool.receipt:tu-3']);
+    expect(events.slice(1)).toEqual(['hook:tool.receipt:e0:tool:tu-1', 'hook:tool.receipt:e0:tool:tu-2', 'hook:tool.receipt:e0:tool:tu-3']);
   });
 
   it('refuses a new entry at the cap unless it can evict an auth-deferred one', async () => {
@@ -320,6 +322,75 @@ describe('runHook events', () => {
     expect(sent.requests.filter((request) => request.body['state'] === 'interrupted')).toHaveLength(1);
   });
 
+  it('dedupes a replayed end offline and after a flush and records a resumed lifecycle again', async () => {
+    const harness = setup();
+    const end = { session_id: 'se-1', reason: 'exit' };
+    const subagentStop = { session_id: 'se-1', agent_id: 'agent-1', agent_type: 'Explore' };
+    await hook(harness, 'claude-code', 'SessionStart', { session_id: 'se-1', source: 'startup' }, downFetch);
+    await hook(harness, 'claude-code', 'SubagentStart', { session_id: 'se-1', agent_id: 'agent-1', agent_type: 'Explore' }, downFetch);
+    await hook(harness, 'claude-code', 'SubagentStop', subagentStop, downFetch);
+    await hook(harness, 'claude-code', 'SessionEnd', end, downFetch);
+    expect(await hook(harness, 'claude-code', 'SessionEnd', end, downFetch)).toMatchObject({ queued: false, pending: 4 });
+    expect(await hook(harness, 'claude-code', 'SubagentStop', subagentStop, downFetch)).toMatchObject({ queued: false, pending: 4 });
+
+    harness.clock.now += 3_000;
+    const server = fakeServer();
+    await hook(harness, 'claude-code', 'PostToolUse', { session_id: 'se-1', tool_name: 'mcp__taskoid__task_get', tool_use_id: 'tu-9' }, server.fetchImpl);
+    expect(await hook(harness, 'claude-code', 'SessionEnd', end, server.fetchImpl)).toMatchObject({ queued: false, flushed: 0, pending: 0 });
+    expect(await hook(harness, 'claude-code', 'SubagentStop', subagentStop, server.fetchImpl)).toMatchObject({ queued: false, flushed: 0 });
+    const eventNames = () => server.requests.filter((request) => request.path.endsWith('/events')).map((request) => request.body['eventName']);
+    expect(eventNames().filter((name) => name === 'session.ended')).toHaveLength(1);
+    expect(eventNames().filter((name) => name === 'subagent.stopped')).toHaveLength(1);
+
+    await hook(harness, 'claude-code', 'SessionStart', { session_id: 'se-1', source: 'resume' }, server.fetchImpl);
+    expect(await hook(harness, 'claude-code', 'SessionEnd', end, server.fetchImpl)).toMatchObject({ queued: true, flushed: 1 });
+    const ended = server.requests.filter((request) => request.body['eventName'] === 'session.ended').map((request) => request.body['sourceEventId']);
+    expect(ended).toHaveLength(2);
+    expect(new Set(ended).size).toBe(2);
+  });
+
+  it('never reopens a WorkLog for a resume run id replayed while its first delivery is still queued offline', async () => {
+    const harness = setup();
+    const end = { session_id: 'rr-1', thread_id: 'rr-1', reason: 'exit' };
+    const resume = { session_id: 'rr-1', thread_id: 'rr-1', source: 'resume', run_id: 'r2' };
+    await hook(harness, 'codex', 'SessionStart', { session_id: 'rr-1', thread_id: 'rr-1', source: 'startup' }, downFetch);
+    await hook(harness, 'codex', 'SessionEnd', end, downFetch);
+    expect(await hook(harness, 'codex', 'SessionStart', resume, downFetch)).toMatchObject({ queued: true, pending: 3 });
+    await hook(harness, 'codex', 'SessionEnd', end, downFetch);
+    expect(await hook(harness, 'codex', 'SessionStart', resume, downFetch)).toMatchObject({ queued: false, pending: 4 });
+    expect(await hook(harness, 'codex', 'SessionEnd', end, downFetch)).toMatchObject({ queued: false, pending: 4 });
+
+    harness.clock.now += 3_000;
+    const server = fakeServer();
+    expect(await hook(harness, 'codex', 'SessionStart', resume, server.fetchImpl)).toMatchObject({ queued: false, flushed: 4, pending: 0 });
+    const events = server.requests.filter((request) => request.path.endsWith('/events')).map((request) => request.body['sourceEventId']);
+    expect(events).toEqual([
+      expect.stringMatching(/^hook:session\.started:e0:digest:[0-9a-f]+$/u), expect.stringMatching(/^hook:session\.ended:e0:digest:[0-9a-f]+$/u),
+      'hook:session.started:e1:run:r2', expect.stringMatching(/^hook:session\.ended:e1:digest:[0-9a-f]+$/u),
+    ]);
+    expect(openHookOutbox(harness.outboxDir).readState(scope('rr-1', 'acme', 'codex')).logs).toMatchObject({ 'rr-1|': { epoch: 1, closed: true } });
+  });
+
+  it('never reopens a WorkLog for a resume run id replayed after a later run opened the next epoch', async () => {
+    const harness = setup();
+    const server = fakeServer();
+    const end = { session_id: 'rx-1', thread_id: 'rx-1', reason: 'exit' };
+    const resume = (runId: string) => ({ session_id: 'rx-1', thread_id: 'rx-1', source: 'resume', run_id: runId });
+    await hook(harness, 'codex', 'SessionStart', { session_id: 'rx-1', thread_id: 'rx-1', source: 'startup' }, server.fetchImpl);
+    await hook(harness, 'codex', 'SessionEnd', end, server.fetchImpl);
+    await hook(harness, 'codex', 'SessionStart', resume('r2'), server.fetchImpl);
+    await hook(harness, 'codex', 'SessionEnd', end, server.fetchImpl);
+    await hook(harness, 'codex', 'SessionStart', resume('r3'), server.fetchImpl);
+    await hook(harness, 'codex', 'SessionEnd', end, server.fetchImpl);
+    const before = server.requests.length;
+    expect(await hook(harness, 'codex', 'SessionStart', resume('r2'), server.fetchImpl)).toMatchObject({ queued: false, flushed: 0, pending: 0 });
+    expect(await hook(harness, 'codex', 'SessionEnd', end, server.fetchImpl)).toMatchObject({ queued: false, flushed: 0 });
+    expect(server.requests).toHaveLength(before);
+    const started = server.requests.filter((request) => request.body['eventName'] === 'session.started').map((request) => request.body['sourceEventId']);
+    expect(started.slice(1)).toEqual(['hook:session.started:e1:run:r2', 'hook:session.started:e2:run:r3']);
+    expect(openHookOutbox(harness.outboxDir).readState(scope('rx-1', 'acme', 'codex')).logs).toMatchObject({ 'rx-1|': { epoch: 2, closed: true, seenRunIds: ['r2', 'r3'] } });
+  });
+
   it('never sends the prompt and prints context only when the task reference changes', async () => {
     const harness = setup();
     const server = fakeServer();
@@ -372,6 +443,224 @@ describe('runHook events', () => {
     expect((await hook(harness, 'codex', 'PreToolUse', { session_id: 's' }, server.fetchImpl)).action).toBe('ignored');
     expect((await hook(harness, 'codex', 'Stop', {}, server.fetchImpl)).action).toBe('ignored');
     expect(server.requests).toHaveLength(0);
+  });
+});
+
+describe('runHook across the dedupe key upgrade', () => {
+  const tool = (sessionId: string) => ({ session_id: sessionId, tool_name: 'mcp__taskoid__task_get', tool_use_id: 'tu-1' });
+  const legacyFor = (outboxDir: string, sessionId: string) => legacyHookDedupeKey({
+    destination: hookDestination(ORIGIN, 'acme'), installationId: openHookOutbox(outboxDir).installationId, harness: 'claude-code', nativeSessionId: sessionId,
+    threadId: null, agentId: null, event: 'PostToolUse', sourceId: 'tu-1', epoch: 0,
+  });
+
+  it('dedupes a replayed PostToolUse whose pre-upgrade key was already sent', async () => {
+    const harness = setup();
+    openHookOutbox(harness.outboxDir).writeState(scope('up-1'), { ...emptyHookSessionState(), sentKeys: [legacyFor(harness.outboxDir, 'up-1')] });
+    const server = fakeServer();
+    expect(await hook(harness, 'claude-code', 'PostToolUse', tool('up-1'), server.fetchImpl)).toMatchObject({ queued: false, pending: 0 });
+    expect(server.requests.filter((request) => request.path.endsWith('/events'))).toEqual([]);
+    expect(readdirSync(join(harness.outboxDir, 'entries'))).toEqual([]);
+  });
+
+  it('refuses to queue a PostToolUse offline while its pre-upgrade entry is still pending', async () => {
+    const harness = setup();
+    expect(await hook(harness, 'claude-code', 'PostToolUse', tool('up-2'), downFetch)).toMatchObject({ queued: true, pending: 1 });
+    const entries = join(harness.outboxDir, 'entries');
+    const [name = ''] = readdirSync(entries);
+    const legacy = legacyFor(harness.outboxDir, 'up-2');
+    const queued = z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(join(entries, name), 'utf8')));
+    rmSync(join(entries, name));
+    writeFileSync(join(entries, `${hookDigest(legacy)}.json`), JSON.stringify({ ...queued, key: legacy }), { mode: 0o600 });
+    openHookOutbox(harness.outboxDir).writeState(scope('up-2'), emptyHookSessionState());
+    expect(openHookOutbox(harness.outboxDir).list().map(({ entry }) => entry.key)).toEqual([legacy]);
+    expect(await hook(harness, 'claude-code', 'PostToolUse', tool('up-2'), downFetch)).toMatchObject({ queued: false, pending: 1 });
+    expect(readdirSync(entries)).toEqual([`${hookDigest(legacy)}.json`]);
+  });
+
+  it('queues, lists intact and dedupes an event whose raw key would exceed 4096 characters', async () => {
+    const origin = 'https://taskoid.example';
+    const longConfig: CliConfig = { version: 2, currentOrigin: origin, profiles: { [origin]: { token: 'tok', tenant: 'acme' } } };
+    const harness = setup();
+    const payload = { session_id: 's', tool_name: 'mcp__taskoid__task_get', tool_use_id: '漢'.repeat(444) };
+    expect(await hook(harness, 'claude-code', 'PostToolUse', payload, downFetch, { config: longConfig })).toMatchObject({ queued: true, pending: 1 });
+    const listed = openHookOutbox(harness.outboxDir).list();
+    expect(listed).toHaveLength(1);
+    expect(listed[0]?.entry).toMatchObject({ origin, workspace: 'acme', nativeSessionId: 's', event: 'PostToolUse' });
+    expect(listed[0]?.entry.key).toMatch(/^h:[0-9a-f]{64}$/u);
+    expect(readdirSync(join(harness.outboxDir, 'entries'))).toHaveLength(1);
+    expect(await hook(harness, 'claude-code', 'PostToolUse', payload, downFetch, { config: longConfig })).toMatchObject({ queued: false, pending: 1 });
+    expect(openHookOutbox(harness.outboxDir).list()).toHaveLength(1);
+  });
+
+  const DAY_MS = 86_400_000;
+  const entriesOf = (harness: Harness) => join(harness.outboxDir, 'entries');
+  const legacyKeyOf = (harness: Harness, sessionId: string, event: HookEvent, sourceId: string, epoch: number, agentId: string | null = null) => legacyHookDedupeKey({
+    destination: hookDestination(ORIGIN, 'acme'), installationId: openHookOutbox(harness.outboxDir).installationId, harness: 'claude-code', nativeSessionId: sessionId,
+    threadId: null, agentId, event, sourceId, epoch,
+  });
+  const digestOf = (harness: Harness, payload: Record<string, unknown>) => hookPayloadDigest({ cwd: harness.cwd, ...payload });
+  const preUpgradeState = (harness: Harness, sessionId: string, sentKeys: string[], agentId: string | null = null) => {
+    openHookOutbox(harness.outboxDir).writeState(scope(sessionId), { ...emptyHookSessionState(), sentKeys, logs: { [hookLogKey(null, agentId)]: { epoch: 1 } } });
+  };
+  const queueAs = async (harness: Harness, event: HookEvent, payload: Record<string, unknown>, legacy: string) => {
+    openHookOutbox(harness.outboxDir);
+    const before = new Set(readdirSync(entriesOf(harness)));
+    await hook(harness, 'claude-code', event, payload, downFetch);
+    const name = readdirSync(entriesOf(harness)).find((candidate) => !before.has(candidate)) ?? '';
+    const queued = z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(join(entriesOf(harness), name), 'utf8')));
+    rmSync(join(entriesOf(harness), name));
+    writeFileSync(join(entriesOf(harness), `${hookDigest(legacy)}.json`), JSON.stringify({ ...queued, key: legacy }), { mode: 0o600 });
+  };
+  const eventsNamed = (server: ReturnType<typeof fakeServer>, name: string) =>
+    server.requests.filter((request) => request.path.endsWith('/events') && request.body['eventName'] === name);
+  const flushUp = async (harness: Harness, server: ReturnType<typeof fakeServer>) => {
+    harness.clock.now += DAY_MS;
+    await flushHookQueue({ outboxDir: harness.outboxDir, budgetMs: 1200 }, deps(harness, {}, server.fetchImpl));
+  };
+  const endings = (sessionId: string) => [
+    { start: 'SessionStart', startPayload: { session_id: sessionId, source: 'startup' }, stop: 'SessionEnd', stopPayload: { session_id: sessionId, reason: 'exit' }, agentId: null, name: 'session.ended' },
+    { start: 'SubagentStart', startPayload: { session_id: sessionId, agent_id: 'agent-7' }, stop: 'SubagentStop', stopPayload: { session_id: sessionId, agent_id: 'agent-7' }, agentId: 'agent-7', name: 'subagent.stopped' },
+  ] as const;
+  const sourceOf = (harness: Harness, event: HookEvent, payload: Record<string, unknown>) =>
+    (event === 'SubagentStart' || event === 'SubagentStop' ? 'agent-7' : digestOf(harness, payload));
+
+  it('dedupes a SessionEnd or SubagentStop replayed after the upgrade when the pre-upgrade one was sent', async () => {
+    for (const ending of endings('pe-1')) {
+      const harness = setup();
+      preUpgradeState(harness, 'pe-1', [
+        legacyKeyOf(harness, 'pe-1', ending.start, sourceOf(harness, ending.start, ending.startPayload), 0, ending.agentId),
+        legacyKeyOf(harness, 'pe-1', ending.stop, sourceOf(harness, ending.stop, ending.stopPayload), 0, ending.agentId),
+      ], ending.agentId);
+      const server = fakeServer();
+      expect(await hook(harness, 'claude-code', ending.stop, ending.stopPayload, server.fetchImpl), ending.stop).toMatchObject({ queued: false, pending: 0 });
+      expect(eventsNamed(server, ending.name), ending.stop).toEqual([]);
+    }
+  });
+
+  it('dedupes a SessionEnd or SubagentStop replayed after the upgrade while the pre-upgrade one is still queued', async () => {
+    for (const ending of endings('pe-2')) {
+      const harness = setup();
+      await queueAs(harness, ending.start, ending.startPayload, legacyKeyOf(harness, 'pe-2', ending.start, sourceOf(harness, ending.start, ending.startPayload), 0, ending.agentId));
+      await queueAs(harness, ending.stop, ending.stopPayload, legacyKeyOf(harness, 'pe-2', ending.stop, sourceOf(harness, ending.stop, ending.stopPayload), 0, ending.agentId));
+      preUpgradeState(harness, 'pe-2', [], ending.agentId);
+      expect(await hook(harness, 'claude-code', ending.stop, ending.stopPayload, downFetch), ending.stop).toMatchObject({ queued: false, pending: 2 });
+      const server = fakeServer();
+      await flushUp(harness, server);
+      expect(eventsNamed(server, ending.name), ending.stop).toHaveLength(1);
+      expect(await hook(harness, 'claude-code', ending.stop, ending.stopPayload, server.fetchImpl), ending.stop).toMatchObject({ queued: false, pending: 0 });
+      expect(eventsNamed(server, ending.name), ending.stop).toHaveLength(1);
+      if (ending.stop === 'SessionEnd') {
+        const resume = { session_id: 'pe-2', source: 'resume' };
+        expect(await hook(harness, 'claude-code', 'SessionStart', resume, server.fetchImpl)).toMatchObject({ queued: true, pending: 0 });
+        expect(eventsNamed(server, 'session.started').at(-1)?.body['sourceEventId']).toBe(`hook:session.started:e1:digest:${digestOf(harness, resume)}`);
+      }
+    }
+  });
+
+  it('rejects a startup replayed after the upgrade of an ended session and resumes it into the next epoch', async () => {
+    const harness = setup();
+    const start = { session_id: 'pe-5', source: 'startup', model: 'claude-opus-5-5' };
+    const end = { session_id: 'pe-5', reason: 'exit' };
+    const resume = { session_id: 'pe-5', source: 'resume' };
+    preUpgradeState(harness, 'pe-5', [legacyKeyOf(harness, 'pe-5', 'SessionStart', digestOf(harness, start), 0), legacyKeyOf(harness, 'pe-5', 'SessionEnd', digestOf(harness, end), 0)]);
+    const server = fakeServer();
+    const replay = { ...start, model: 'claude-sonnet-5-5' };
+    expect(digestOf(harness, replay)).not.toBe(digestOf(harness, start));
+    expect(await hook(harness, 'claude-code', 'SessionStart', replay, server.fetchImpl)).toMatchObject({ queued: false, pending: 0 });
+    expect(eventsNamed(server, 'session.started')).toEqual([]);
+    expect(server.requests.filter((request) => request.method === 'PUT')).toEqual([]);
+    expect(await hook(harness, 'claude-code', 'SessionStart', resume, server.fetchImpl)).toMatchObject({ queued: true, pending: 0 });
+    expect(eventsNamed(server, 'session.started').map((request) => request.body['sourceEventId'])).toEqual([`hook:session.started:e1:digest:${digestOf(harness, resume)}`]);
+    expect(openHookOutbox(harness.outboxDir).readState(scope('pe-5')).logs[hookLogKey(null, null)]).toMatchObject({ epoch: 1, closed: false });
+  });
+
+  it('dedupes a SessionEnd replayed after the upgrade when an @-suffixed tool id preceded the pre-upgrade end', async () => {
+    const harness = setup();
+    const start = { session_id: 'pe-6', source: 'startup' };
+    const end = { session_id: 'pe-6', reason: 'exit' };
+    preUpgradeState(harness, 'pe-6', [
+      legacyKeyOf(harness, 'pe-6', 'SessionStart', digestOf(harness, start), 0), legacyKeyOf(harness, 'pe-6', 'PostToolUse', 'call@1', 0),
+      legacyKeyOf(harness, 'pe-6', 'SessionEnd', digestOf(harness, end), 0),
+    ]);
+    const server = fakeServer();
+    expect(await hook(harness, 'claude-code', 'SessionEnd', end, server.fetchImpl)).toMatchObject({ queued: false, pending: 0 });
+    expect(eventsNamed(server, 'session.ended')).toEqual([]);
+  });
+
+  it('ends a session resumed before the upgrade and reopens it for an identical resume once the resume was sent', async () => {
+    const harness = setup();
+    const start = { session_id: 'pe-3', source: 'startup' };
+    const end = { session_id: 'pe-3', reason: 'exit' };
+    const resume = { session_id: 'pe-3', source: 'resume' };
+    preUpgradeState(harness, 'pe-3', [
+      legacyKeyOf(harness, 'pe-3', 'SessionStart', digestOf(harness, start), 0), legacyKeyOf(harness, 'pe-3', 'SessionEnd', digestOf(harness, end), 0),
+      legacyKeyOf(harness, 'pe-3', 'SessionStart', digestOf(harness, resume), 1),
+    ]);
+    const server = fakeServer();
+    expect(await hook(harness, 'claude-code', 'SessionEnd', end, server.fetchImpl)).toMatchObject({ queued: true, pending: 0 });
+    expect(eventsNamed(server, 'session.ended').map((request) => request.body['sourceEventId'])).toEqual([`hook:session.ended:e1:digest:${digestOf(harness, end)}`]);
+    expect(await hook(harness, 'claude-code', 'SessionStart', resume, server.fetchImpl)).toMatchObject({ queued: true, pending: 0 });
+    expect(eventsNamed(server, 'session.started').map((request) => request.body['sourceEventId'])).toEqual([`hook:session.started:e2:digest:${digestOf(harness, resume)}`]);
+  });
+
+  it('ends a session resumed before the upgrade while the whole pre-upgrade script is still queued', async () => {
+    const harness = setup();
+    const start = { session_id: 'pe-4', source: 'startup' };
+    const end = { session_id: 'pe-4', reason: 'exit' };
+    const resume = { session_id: 'pe-4', source: 'resume' };
+    await queueAs(harness, 'SessionStart', start, legacyKeyOf(harness, 'pe-4', 'SessionStart', digestOf(harness, start), 0));
+    await queueAs(harness, 'SessionEnd', end, legacyKeyOf(harness, 'pe-4', 'SessionEnd', digestOf(harness, end), 0));
+    await queueAs(harness, 'SessionStart', resume, legacyKeyOf(harness, 'pe-4', 'SessionStart', digestOf(harness, resume), 1));
+    preUpgradeState(harness, 'pe-4', []);
+    expect(await hook(harness, 'claude-code', 'SessionEnd', end, downFetch)).toMatchObject({ queued: true, pending: 4 });
+    const server = fakeServer();
+    await flushUp(harness, server);
+    expect(new Set(eventsNamed(server, 'session.ended').map((request) => request.body['sourceEventId'])).size).toBe(2);
+  });
+
+  it('never rewrites the pre-upgrade state of a Codex thread for an end replayed while its pre-upgrade one is still queued', async () => {
+    const harness = setup();
+    const end = { session_id: 's', thread_id: 'th-2', reason: 'exit' };
+    expect(await hook(harness, 'codex', 'SessionEnd', end, downFetch)).toMatchObject({ queued: true, pending: 1 });
+    const outbox = openHookOutbox(harness.outboxDir);
+    const legacy = legacyHookDedupeKey({
+      destination: hookDestination(ORIGIN, 'acme'), installationId: outbox.installationId, harness: 'codex', nativeSessionId: 's',
+      threadId: 'th-2', agentId: null, event: 'SessionEnd', sourceId: digestOf(harness, end), epoch: 0,
+    });
+    const [name = ''] = readdirSync(entriesOf(harness));
+    const queued = z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(join(entriesOf(harness), name), 'utf8')));
+    rmSync(join(entriesOf(harness), name));
+    writeFileSync(join(entriesOf(harness), `${hookDigest(legacy)}.json`), JSON.stringify({ ...queued, key: legacy }), { mode: 0o600 });
+    const preUpgrade = { ...emptyHookSessionState(), logs: { [hookLogKey('th-2', null)]: { epoch: 1 } } };
+    outbox.writeState(scope('s', 'acme', 'codex'), preUpgrade);
+    expect(await hook(harness, 'codex', 'SessionEnd', end, downFetch)).toMatchObject({ queued: false, pending: 1 });
+    expect(openHookOutbox(harness.outboxDir).readState(scope('s', 'acme', 'codex'))).toEqual(preUpgrade);
+  });
+
+  it('dedupes a tool receipt and keeps the epoch open for a resumed session whose end and resume keys 64 receipts evicted', async () => {
+    const harness = setup();
+    const calls = Array.from({ length: 64 }, (_, index) => `call-${String(index)}`);
+    preUpgradeState(harness, 'ev-1', calls.map((call) => legacyKeyOf(harness, 'ev-1', 'PostToolUse', call, 1)));
+    const server = fakeServer();
+    const replay = { session_id: 'ev-1', tool_name: 'mcp__taskoid__task_get', tool_use_id: 'call-63' };
+    expect(await hook(harness, 'claude-code', 'PostToolUse', replay, server.fetchImpl)).toMatchObject({ queued: false, pending: 0 });
+    expect(server.requests).toEqual([]);
+    expect(await hook(harness, 'claude-code', 'Stop', { session_id: 'ev-1' }, server.fetchImpl)).toMatchObject({ queued: true, pending: 0 });
+    expect(openHookOutbox(harness.outboxDir).readState(scope('ev-1')).logs[hookLogKey(null, null)]).toMatchObject({ epoch: 1, closed: false });
+  });
+
+  it('replaces a corrupt pre-upgrade entry at the alias path instead of dropping the event', async () => {
+    const harness = setup();
+    const payload = { session_id: 'cr-1', tool_name: 'mcp__taskoid__task_get', tool_use_id: '漢'.repeat(500) };
+    const legacy = legacyKeyOf(harness, 'cr-1', 'PostToolUse', payload.tool_use_id, 0);
+    expect(legacy.length).toBeGreaterThan(4096);
+    await queueAs(harness, 'PostToolUse', payload, legacy);
+    openHookOutbox(harness.outboxDir).writeState(scope('cr-1'), emptyHookSessionState());
+    expect(await hook(harness, 'claude-code', 'PostToolUse', payload, downFetch)).toMatchObject({ queued: true, pending: 1 });
+    const listed = openHookOutbox(harness.outboxDir).list();
+    expect(listed).toHaveLength(1);
+    expect(listed[0]?.entry.key).toMatch(/^h:[0-9a-f]{64}$/u);
+    expect(readdirSync(entriesOf(harness))).toEqual([`${hookDigest(listed[0]?.entry.key ?? '')}.json`]);
   });
 });
 

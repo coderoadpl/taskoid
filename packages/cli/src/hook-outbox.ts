@@ -37,12 +37,12 @@ type DestinationRecord = z.infer<typeof destinationRecordSchema>;
 
 export interface HookOutbox {
   installationId: string;
-  enqueue: (entry: HookOutboxEntry) => 'queued' | 'duplicate' | 'full';
+  enqueue: (entry: HookOutboxEntry, aliases?: readonly string[]) => 'queued' | 'duplicate' | 'full';
   list: () => QueuedEntry[];
   remove: (id: string) => void;
   readState: (scope: HookStateScope) => HookSessionState;
   writeState: (scope: HookStateScope, state: HookSessionState) => void;
-  withStateLock: <T>(scope: HookStateScope, deadline: number, now: () => number, update: () => T) => Promise<{ value: T } | null>;
+  withStateLock: <T>(scope: HookStateScope, deadline: number, now: () => number, update: () => T, signal?: AbortSignal) => Promise<{ value: T } | null>;
   tryLock: (name: string) => (() => void) | null;
   readDestination: (destination: string) => DestinationRecord;
   writeDestination: (destination: string, record: DestinationRecord) => void;
@@ -155,15 +155,19 @@ export const openHookOutbox = (root: string): HookOutbox => {
     return null;
   };
 
+  const readValidEntry = (name: string): HookOutboxEntry | 'unreadable' | null => {
+    const read = readJson(join(entries, name));
+    if (read.kind === 'unreadable') return 'unreadable';
+    const parsed = read.kind === 'value' ? hookOutboxEntrySchema.safeParse(read.value) : null;
+    if (parsed?.success === true) return parsed.data;
+    rmSync(join(entries, name), { force: true });
+    return null;
+  };
   const list = (): QueuedEntry[] => readdirSync(entries)
     .filter((name) => name.endsWith('.json') && !name.startsWith('.'))
     .flatMap((name) => {
-      const read = readJson(join(entries, name));
-      if (read.kind === 'unreadable') return [];
-      const parsed = read.kind === 'value' ? hookOutboxEntrySchema.safeParse(read.value) : null;
-      if (parsed?.success === true) return [{ id: name.slice(0, -'.json'.length), entry: parsed.data }];
-      rmSync(join(entries, name), { force: true });
-      return [];
+      const entry = readValidEntry(name);
+      return entry === null || entry === 'unreadable' ? [] : [{ id: name.slice(0, -'.json'.length), entry }];
     })
     .sort((left, right) => left.entry.sequence - right.entry.sequence || left.id.localeCompare(right.id));
   const remove = (id: string) => { rmSync(join(entries, `${id}.json`), { force: true }); };
@@ -191,7 +195,11 @@ export const openHookOutbox = (root: string): HookOutbox => {
 
   return {
     installationId,
-    enqueue: (entry) => {
+    enqueue: (entry, aliases = []) => {
+      if (aliases.some((alias) => {
+        const known = readValidEntry(`${hookDigest(alias)}.json`);
+        return known !== null && known !== 'unreadable' && known.key === alias;
+      })) return 'duplicate';
       if (!makeRoom()) return 'full';
       return writePrivate(entries, `${hookDigest(entry.key)}.json`, entry, false) ? 'queued' : 'duplicate';
     },
@@ -205,9 +213,10 @@ export const openHookOutbox = (root: string): HookOutbox => {
     writeState: (scope, state) => {
       writePrivate(sessions, sessionFile(scope), state, true);
     },
-    withStateLock: async (scope, deadline, now, update) => {
+    withStateLock: async (scope, deadline, now, update, signal) => {
       const name = `state|${sessionFile(scope)}`;
       for (;;) {
+        if (signal?.aborted === true) return null;
         const release = tryLock(name);
         if (release !== null) {
           try {
@@ -218,7 +227,11 @@ export const openHookOutbox = (root: string): HookOutbox => {
         }
         const left = deadline - now();
         if (left <= 0) return null;
-        await sleep(Math.min(LOCK_RETRY_MS, left));
+        try {
+          await sleep(Math.min(LOCK_RETRY_MS, left), undefined, signal === undefined ? undefined : { signal });
+        } catch {
+          return null;
+        }
       }
     },
     tryLock,

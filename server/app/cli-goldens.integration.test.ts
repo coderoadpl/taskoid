@@ -347,6 +347,10 @@ const SCENARIO: Step[] = [
     { jsonrpc: '2.0', id: 3, method: 'tools/list' },
     { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'find_tasks', arguments: { projectId: '{{web}}', limit: 2 } } },
   ] },
+  { name: 'init-codex--dry-run', home: 'anon', argv: ['--json', '--dry-run', 'init', 'codex', '--codex-home', '{{local}}/codex-home', '--project-dir', '{{local}}/codex-project'] },
+  { name: 'init-codex', home: 'anon', argv: ['--json', 'init', 'codex', '--codex-home', '{{local}}/codex-home', '--project-dir', '{{local}}/codex-project'] },
+  { name: 'init-codex--unchanged', home: 'anon', argv: ['--json', 'init', 'codex', '--codex-home', '{{local}}/codex-home', '--project-dir', '{{local}}/codex-project'] },
+  { name: 'wrap--no-separator', home: 'anon', argv: ['--json', 'wrap', 'codex', 'exec'] },
   {
     name: 'hook', home: 'owner', argv: ['--json', 'hook', 'claude-code', 'SessionStart', '--outbox-dir', '{{local}}/outbox', '--budget-ms', '1000'],
     stdin: '{"session_id":"golden-hook","source":"startup","cwd":"{{local}}/shared/notes"}',
