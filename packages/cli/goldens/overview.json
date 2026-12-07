@@ -1,0 +1,79 @@
+{
+  "argv": [
+    "--json",
+    "overview"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "projects": [
+        {
+          "id": "<prj#2>",
+          "key": "WEB",
+          "name": "Website",
+          "color": "gray",
+          "openCount": 4,
+          "startedCount": 0,
+          "nextDueOn": "2026-12-01",
+          "lastActivityAt": "<timestamp>"
+        },
+        {
+          "id": "<prj#1>",
+          "key": "INB",
+          "name": "Inbox",
+          "color": "gray",
+          "openCount": 1,
+          "startedCount": 0,
+          "nextDueOn": null,
+          "lastActivityAt": "<timestamp>"
+        },
+        {
+          "id": "<prj#3>",
+          "key": "OPS",
+          "name": "Operations",
+          "color": "gray",
+          "openCount": 0,
+          "startedCount": 0,
+          "nextDueOn": null,
+          "lastActivityAt": "<timestamp>"
+        }
+      ],
+      "epics": [
+        {
+          "id": "<epc#1>",
+          "ref": "E-1",
+          "name": "Launch hosted beta",
+          "state": "cancelled",
+          "progress": {
+            "total": 0,
+            "notStarted": 0,
+            "started": 0,
+            "completed": 0,
+            "cancelled": 0,
+            "percent": null,
+            "points": null
+          }
+        },
+        {
+          "id": "<epc#2>",
+          "ref": "E-2",
+          "name": "Docs refresh",
+          "state": "completed",
+          "progress": {
+            "total": 0,
+            "notStarted": 0,
+            "started": 0,
+            "completed": 0,
+            "cancelled": 0,
+            "percent": null,
+            "points": null
+          }
+        }
+      ],
+      "blocked": [],
+      "needsDecision": [],
+      "activeWorkLogs": []
+    }
+  }
+}

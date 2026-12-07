@@ -56,13 +56,15 @@ describe('createGoldenNormalizer', () => {
   it('masks volatile keys, instants and the origin but keeps stable values exact', () => {
     const normalize = createGoldenNormalizer('http://localhost:41234');
     expect(normalize({
-      token: 'secret', host: 'my-laptop', requestId: 'r', nextCursor: 'abc', contentVersion: 'k3j',
+      token: 'secret', host: 'my-laptop', requestId: 'r', nextCursor: 'abc', contentVersion: 'k3j', today: '2026-12-07',
+      keptToday: { today: 'not-a-date' },
       version: '0.1.0', entity: { version: 3, nextCursor: null },
       createdAt: '2026-11-24T16:08:47.660Z', offset: 'at 2026-11-24T16:08:47+01:00', due: { date: '2026-12-01' },
       origins: ['http://localhost:41234'], priority: 2, blocked: false, note: null,
       lowercase: 'thirty-two letters abcdefghijklmnopqrstuvwxyzabcdef',
     })).toEqual({
-      token: '<token>', host: '<host>', requestId: '<request-id>', nextCursor: '<cursor>', contentVersion: '<content-version>',
+      token: '<token>', host: '<host>', requestId: '<request-id>', nextCursor: '<cursor>', contentVersion: '<content-version>', today: '<today>',
+      keptToday: { today: 'not-a-date' },
       version: '<version>', entity: { version: 3, nextCursor: null },
       createdAt: '<timestamp>', offset: 'at <timestamp>', due: { date: '2026-12-01' },
       origins: ['<origin>'], priority: 2, blocked: false, note: null,

@@ -144,9 +144,12 @@ const projectTimeline = (data: PortfolioSnapshot, query: PortfolioQuery): Portfo
   const projects: Portfolio['projects'] = data.projects.map((project) => {
     const roots = index.projectTasks.get(project.id) ?? [];
     const epics = assigned.get(project.id) ?? [];
-    const first = roots.reduce((at, row) => earlier(at, row.createdOn), index.firstUnplannedActivity.get(project.id)) ?? data.today;
+    const first = roots.reduce((at, row) => earlier(at, row.createdOn), index.firstUnplannedActivity.get(project.id));
+    const start = first ?? data.today;
     const progress = epicProgress(roots.map(groupOf));
-    const span: Span = { start: first, end: first > data.today ? first : data.today, startSource: 'firstActivity', endSource: 'projected' };
+    const span: Span = {
+      start, end: start > data.today ? start : data.today, startSource: first === undefined ? 'today' : 'firstActivity', endSource: 'projected',
+    };
     const projectTicks = [...(ticks.byProject.get(project.id)?.values() ?? [])];
     const unplanned = !hasHomeEpic.has(project.id) && (overlaps(span, query) || projectTicks.length > 0) ? {
       span, blocked: roots.some((task) => task.blocked), percent: progress.percent, progress, ticks: projectTicks,
