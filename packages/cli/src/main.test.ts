@@ -1945,6 +1945,14 @@ describe('epic commands', () => {
     expect(process.exitCode).toBe(2);
     expect(h.api.listTasks).not.toHaveBeenCalled();
   });
+  it('rejects worklog list --epic null instead of listing every work log', async () => {
+    h.api.getEpic.mockReset();
+    h.api.listWorkLogs.mockReset().mockResolvedValue(ok({ items: [], nextCursor: null }));
+    await run('worklog', 'list', '--epic', 'null', '--json');
+    expect(process.exitCode).toBe(2);
+    expect(h.api.getEpic).not.toHaveBeenCalled();
+    expect(h.api.listWorkLogs).not.toHaveBeenCalled();
+  });
   it('resolves E-n refs on task flags and clears with null', async () => {
     h.api.getEpic.mockReset().mockResolvedValue(ok(epic));
     h.api.createTask.mockResolvedValue(ok({ task: { ref: 'INB-1', title: 'T', id: 'tsk' } }));

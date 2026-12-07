@@ -1748,6 +1748,7 @@ worklog.command('list').description('List WorkLogs by start time, one page at a 
     if (!project.ok) { emit(project, ctx.output, () => ''); return; }
     const task = typeof taskFlag === 'string' ? await workLogTask(ctx.api, taskFlag) : ok(undefined);
     if (!task.ok) { emit(task, ctx.output, () => ''); return; }
+    if (epicFlag === 'null') { emit(err(validation('worklog list --epic takes an epic id or ref; null is not a filter')), ctx.output, () => ''); return; }
     const epic = await resolveEpic(ctx.api, z.string().optional().parse(epicFlag));
     if (!epic.ok) { emit(epic, ctx.output, () => ''); return; }
     const query = parseArgs(workLogsQuerySchema, {
