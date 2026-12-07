@@ -5,7 +5,7 @@ import { recordException } from './telemetry.js';
 
 const databaseNames = new Set(['DrizzleQueryError', 'DatabaseError', 'NeonDbError']);
 const identifier = z.string().regex(/^[\p{L}_][\p{L}\p{N}_$]{0,62}$/u).optional().catch(undefined);
-const sqlState = z.string().regex(/^(?!E[A-Z]{4}$)[0-9A-Z]{5}$/u).optional().catch(undefined);
+const sqlState = z.string().regex(/^(?!E)[0-9A-Z]{5}$/u).optional().catch(undefined);
 const nodeErrno = z.string().regex(/^E[A-Z0-9_]{1,31}$/u).optional().catch(undefined);
 const safeClassName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,62}$/u).optional().catch(undefined);
 const rawDiagnostics = z.object({
@@ -90,7 +90,7 @@ export const safeException = (error: unknown): unknown => {
   try {
     return error instanceof Error ? databaseFailure(error) : error;
   } catch {
-    const fallback = new Error('Database operation failed');
+    const fallback = new Error('Unhandled exception (diagnostics unavailable)');
     fallback.stack = fallback.toString();
     return fallback;
   }

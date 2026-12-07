@@ -135,7 +135,6 @@ describe('captureServerException at the app.onError seam', () => {
 
   it('strips below-header stack lines, preserves correlation when error getters throw, and keeps errno/column diagnostics', async () => {
     h.sentry.getClient.mockReturnValue({ name: 'client' });
-    const app = buildProbeApp();
     const deps = baseDeps();
 
     const belowHeaderError = Object.assign(new Error('Failed query: insert into tasks; params: private-header'), {
@@ -176,23 +175,25 @@ describe('captureServerException at the app.onError seam', () => {
     const reqId = resThrowing.headers.get('x-request-id');
     expect(reqId).toBeTruthy();
     expect(h.sentry.captureException).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ message: 'Database operation failed' }),
+      expect.objectContaining({ message: 'Unhandled exception (diagnostics unavailable)' }),
       expect.objectContaining({ tags: expect.objectContaining({ 'trace.id': TRACE_ID, 'request.id': reqId }) }),
     );
     expect(inspect(h.sentry.captureException.mock.calls, { depth: null })).not.toContain('secret-inside-getter');
 
-    const pipeError = Object.assign(new Error('Failed query: SELECT private-pipe'), {
-      name: 'DrizzleQueryError',
-      query: 'SELECT 1',
-      cause: Object.assign(new Error('write EPIPE private-socket'), { code: 'EPIPE' }),
-    });
-    const safePipe = safeException(pipeError);
-    expect(safePipe).toBeInstanceOf(Error);
-    if (safePipe instanceof Error) {
-      expect(safePipe.message).toBe('Database operation failed (errno EPIPE)');
-      expect(safePipe.message).not.toContain('SQLSTATE');
-      expect(inspect(safePipe, { depth: null })).not.toContain('private-pipe');
-      expect(inspect(safePipe, { depth: null })).not.toContain('private-socket');
+    for (const errnoCode of ['EPIPE', 'E2BIG']) {
+      const errnoError = Object.assign(new Error('Failed query: SELECT private-pipe'), {
+        name: 'DrizzleQueryError',
+        query: 'SELECT 1',
+        cause: Object.assign(new Error(`write ${errnoCode} private-socket`), { code: errnoCode }),
+      });
+      const safeErrno = safeException(errnoError);
+      expect(safeErrno).toBeInstanceOf(Error);
+      if (safeErrno instanceof Error) {
+        expect(safeErrno.message).toBe(`Database operation failed (errno ${errnoCode})`);
+        expect(safeErrno.message).not.toContain('SQLSTATE');
+        expect(inspect(safeErrno, { depth: null })).not.toContain('private-pipe');
+        expect(inspect(safeErrno, { depth: null })).not.toContain('private-socket');
+      }
     }
 
     const wrappedOuter = new Error('outer failure', {
@@ -204,11 +205,12 @@ describe('captureServerException at the app.onError seam', () => {
     });
     Object.assign(wrappedOuter, { code: '99999' });
     const safeWrapped = safeException(wrappedOuter);
+    expect(safeWrapped).toBeInstanceOf(Error);
+    expect(safeWrapped).toHaveProperty('code', '23505');
     if (safeWrapped instanceof Error) {
       expect(safeWrapped.message).toBe('Database operation failed (SQLSTATE 23505, table tasks, constraint tasks_pkey)');
       expect(safeWrapped.message).not.toContain('99999');
     }
-    expect(app).toBeDefined();
   });
 
   it('does not duplicate a recorded OTel exception on stderr when no Sentry client is configured', async () => {

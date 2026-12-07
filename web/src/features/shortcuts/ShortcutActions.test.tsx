@@ -461,12 +461,17 @@ describe('keyboard layer in the app', () => {
     const selected = task(2);
     const calls = serve(undefined, [selected]);
     let release = () => {};
+    let markServed = () => {};
     const paused = new Promise<void>((resolve) => { release = resolve; });
+    const served = new Promise<void>((resolve) => { markServed = resolve; });
     let readCount = 0;
     const details = { task: selected, labels: [], relations: [] };
     server.use(
       http.get('*/api/v1/tasks/:id', async () => {
-        if (++readCount === 1) await paused;
+        if (++readCount === 1) {
+          await paused;
+          queueMicrotask(markServed);
+        }
         return HttpResponse.json({ ok: true, data: { ...details, task: { ...selected, version: 2 } } });
       }),
       http.get('*/api/v1/labels', () => HttpResponse.json({ ok: true, data: { items: [pickedLabel], nextCursor: null } })),
@@ -486,8 +491,9 @@ describe('keyboard layer in the app', () => {
         { method: 'PATCH', path: `/api/v1/tasks/${selected.id}`, body, ifMatch: '"2"' },
       ]);
       release();
+      await served;
       await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        await new Promise((resolve) => setTimeout(resolve, 25));
       });
       expect(queryClient.getQueryData(queryKey)).toEqual(details);
       expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(true);
