@@ -140,6 +140,10 @@ export const createWorkLogRepository = (db: Db): WorkLogRepository => ({
       page.unrouted === undefined ? undefined : page.unrouted ? isNull(workLogs.projectId) : isNotNull(workLogs.projectId),
       page.taskId === undefined ? undefined : exists(db.select({ id: workLogTasks.taskId }).from(workLogTasks).where(and(
         eq(workLogTasks.tenantId, tenantId), eq(workLogTasks.workLogId, workLogs.id), eq(workLogTasks.taskId, page.taskId)))),
+      page.epicId === undefined ? undefined : exists(db.select({ id: workLogTasks.taskId }).from(workLogTasks)
+        .innerJoin(tasks, and(eq(tasks.tenantId, tenantId), eq(tasks.id, workLogTasks.taskId), isNull(tasks.deletedAt)))
+        .where(and(eq(workLogTasks.tenantId, tenantId), eq(workLogTasks.workLogId, workLogs.id), eq(tasks.epicId, page.epicId),
+          visibleProjectIds === null ? undefined : inArray(tasks.projectId, [...visibleProjectIds])))),
       after === null ? undefined : sql`(date_trunc('milliseconds', ${workLogs.startedAt}), ${workLogs.id}) > (${after.createdAt}::timestamptz, ${after.id}::uuid)`,
     )).orderBy(sql`date_trunc('milliseconds', ${workLogs.startedAt})`, asc(workLogs.id)).limit(limit + 1);
     const items = rows.slice(0, limit).map(readStored);

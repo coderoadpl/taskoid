@@ -2348,6 +2348,13 @@ describe('worklog commands', () => {
     h.api.listWorkLogs.mockResolvedValueOnce(ok({ items: [log], nextCursor: 'later' }));
     await run('worklog', 'list', '--task', 'ONE-1', '--limit', '1');
     expect(String(logSpy.mock.calls.at(-1)?.[0])).toBe(`${id}\t[active]\tcodex\tPricing\tunrouted\nmore: taskoid worklog list --task ONE-1 --limit 1 --cursor later`);
+    const epicId = 'epc_01hw938nkre008000000000013';
+    h.api.getEpic.mockResolvedValueOnce(ok({ id: epicId }));
+    h.api.listWorkLogs.mockResolvedValueOnce(ok({ items: [log], nextCursor: 'later' }));
+    await run('worklog', 'list', '--epic', 'E-1', '--limit', '1');
+    expect(h.api.getEpic).toHaveBeenLastCalledWith('E-1');
+    expect(h.api.listWorkLogs).toHaveBeenLastCalledWith({ epicId, limit: 1 });
+    expect(String(logSpy.mock.calls.at(-1)?.[0])).toContain('more: taskoid worklog list --epic E-1 --limit 1 --cursor later');
     h.api.getWorkLog.mockReset().mockResolvedValue(ok({ ...log, projectId: 'prj_x', tasks: [{ taskId, relation: 'review' }],
       events: [{ occurredAt: '2026-12-01T10:00:00.000Z', eventName: 'turn.completed', sourceEventId: 'e-1' }] }));
     await run('worklog', 'show', id);

@@ -42,6 +42,7 @@ const fixture = () => {
   let clock = '2026-12-07T10:00:00.000Z';
   const remember = (request: WriteRequest, body: string) => { if (request.idempotencyKey) receipts.set(request.idempotencyKey, body); };
   const taskProjects = new Map([[TASK, PROJECT], [HIDDEN_TASK, HIDDEN]]);
+  const taskEpics = new Map<string, string>();
   const sensitiveProjects = new Set<string>();
   const guards: WorkLogWrite[] = [];
   const taintedLogs = new Set<string>();
@@ -66,11 +67,13 @@ const fixture = () => {
     return state === 'stalled' ? stalled : log.state === state && !stalled;
   };
   const workLogs: WorkLogRepository = {
-    list: async (_tenant, page, visible) => {
-      const items = logs.filter((log) => (visible === null || (log.projectId !== null && visible.includes(log.projectId)))
+    list: async (tenantId, page, visible) => {
+      const items = logs.filter((log) => log.tenantId === tenantId && (visible === null || (log.projectId !== null && visible.includes(log.projectId)))
         && (page.projectId === undefined || log.projectId === page.projectId) && stateMatches(log, page.state, page.stalledBefore)
         && (page.unrouted === undefined || (log.projectId === null) === page.unrouted)
-        && (page.taskId === undefined || links.some((link) => link.workLogId === log.id && link.taskId === page.taskId)));
+        && (page.taskId === undefined || links.some((link) => link.workLogId === log.id && link.taskId === page.taskId))
+        && (page.epicId === undefined || links.some((link) => link.workLogId === log.id && taskEpics.get(link.taskId) === page.epicId
+          && (visible === null || visible.includes(taskProjects.get(link.taskId) ?? '')))));
       return { items: items.slice(0, page.limit).map(stored), next: items.length > page.limit ? { createdAt: items[page.limit - 1]?.startedAt ?? '', id: items[page.limit - 1]?.id ?? '' } : null };
     },
     find: async (_tenant, id) => { const log = logs.find((row) => row.id === id); return log ? stored(log) : null; },
@@ -148,7 +151,7 @@ const fixture = () => {
     ids: { nextId: () => `019b0000-0000-7000-8000-${String(++counter).padStart(12, '0')}` },
     clock: { nowIso: () => clock, now: () => new Date(clock) },
   };
-  return { deps, logs, events, links, writes, mappings, tombstones, mappingWrites, guards, sensitiveProjects, taintedLogs, receipts, blockedReceipts, races, catalogReads: () => catalogVersionReads, tick: (at: string) => { clock = at; } };
+  return { deps, logs, events, links, taskEpics, writes, mappings, tombstones, mappingWrites, guards, sensitiveProjects, taintedLogs, receipts, blockedReceipts, races, catalogReads: () => catalogVersionReads, tick: (at: string) => { clock = at; } };
 };
 
 const upsert = (f: ReturnType<typeof fixture>, body: object, ctx = owner, request: WriteRequest = writeRequest) =>
@@ -457,6 +460,32 @@ describe('T3 host mappings', () => {
 });
 
 describe('work log reads', () => {
+  it('filters linked logs by epic, state and tenant', async () => {
+    const f = fixture();
+    const epicA = '019b0000-0000-7000-8000-0000000000d1';
+    const epicB = '019b0000-0000-7000-8000-0000000000d2';
+    f.taskEpics.set(TASK, epicA);
+    f.taskEpics.set(HIDDEN_TASK, epicB);
+    for (const session of ['a-active', 'a-ended', 'b-active', 'unlinked']) {
+      await upsertWorkLog(owner, 'codex', session, { host: 'mbp', ...(session === 'a-ended' ? { state: 'ended' } : {}) }, f.deps, writeRequest, serializeTestWrite);
+    }
+    const [active, ended, other, unlinked] = f.logs;
+    if (!active || !ended || !other || !unlinked) throw new Error('Missing fixture logs');
+    f.links.push({ workLogId: active.id, taskId: TASK, relation: 'primary' }, { workLogId: ended.id, taskId: TASK, relation: 'primary' }, { workLogId: other.id, taskId: HIDDEN_TASK, relation: 'primary' });
+    const crossProject = { ...other, id: '019b0000-0000-7000-8000-000000000098', projectId: PROJECT };
+    f.logs.push(crossProject);
+    f.links.push({ workLogId: crossProject.id, taskId: HIDDEN_TASK, relation: 'primary' });
+    const foreign = { ...active, id: '019b0000-0000-7000-8000-000000000099', tenantId: 'other' };
+    f.logs.push(foreign);
+    f.links.push({ workLogId: foreign.id, taskId: TASK, relation: 'primary' });
+    const epicId = encodePublicId('epc', epicA);
+    expect(await listWorkLogs(owner, { epicId }, f.deps)).toMatchObject({ ok: true, value: { items: [{ nativeSessionId: 'a-active' }, { nativeSessionId: 'a-ended' }] } });
+    expect(await listWorkLogs(owner, { epicId, state: 'active' }, f.deps)).toMatchObject({ ok: true, value: { items: [{ nativeSessionId: 'a-active' }] } });
+    expect(await listWorkLogs(withScopes(owner, ['worklogs:read']), { epicId }, f.deps)).toMatchObject({ ok: true, value: { items: [] } });
+    expect(await listWorkLogs(listed, { epicId: encodePublicId('epc', epicB) }, f.deps)).toMatchObject({ ok: true, value: { items: [] } });
+    expect(await listWorkLogs(owner, { epicId: encodePublicId('epc', '019b0000-0000-7000-8000-0000000000d3') }, f.deps)).toMatchObject({ ok: true, value: { items: [] } });
+  });
+
   it('lists only visible logs and returns an empty page for hidden filters', async () => {
     const f = fixture();
     await upsert(f, { host: 'mbp', projectId: encodePublicId('prj', HIDDEN) });
