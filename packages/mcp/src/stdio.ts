@@ -1,10 +1,12 @@
 import { z } from 'zod';
+import { createCloseRace } from './close-race.js';
 import { JSON_RPC_ERRORS, classifyMessage, invalidMessage, rpcError, type JsonRpcId, type JsonRpcOutbound } from './protocol.js';
 import type { McpServer } from './server.js';
 
 export interface StdioTransport {
   input: AsyncIterable<string | Uint8Array>;
   write: (line: string) => void | Promise<void>;
+  close?: () => void;
 }
 
 export interface StdioLimits {
@@ -66,7 +68,7 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const pending = new Set<Promise<void>>();
-  const inflight = new Map<JsonRpcId, AbortController>();
+  const inflight = new Map<JsonRpcId, Set<AbortController>>();
   const queue: Queued[] = [];
   const outbound: Outbound[] = [];
   let active = 0;
@@ -75,10 +77,8 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
   let drainPromise: Promise<void> = Promise.resolve();
   let activeSendSettle: (() => void) | undefined;
   let closed = false;
-  let signalClosed = (): void => undefined;
-  const closedSignal = new Promise<'closed'>((resolve) => {
-    signalClosed = () => resolve('closed');
-  });
+  const closing = createCloseRace();
+  const iterator = transport.input[Symbol.asyncIterator]();
 
   const closeTransport = () => {
     if (closed) return;
@@ -89,8 +89,16 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
     }
     activeSendSettle?.();
     queue.splice(0);
-    for (const controller of inflight.values()) controller.abort('closed' satisfies AbortReason);
-    signalClosed();
+    for (const controllers of inflight.values()) {
+      for (const controller of controllers) controller.abort('closed' satisfies AbortReason);
+    }
+    closing.close();
+    void iterator.return?.().catch(() => undefined);
+    try {
+      transport.close?.();
+    } catch {
+      return;
+    }
   };
 
   const drain = async () => {
@@ -130,7 +138,9 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
     }
     const { id } = classified.request;
     const controller = new AbortController();
-    inflight.set(id, controller);
+    const controllers = inflight.get(id) ?? new Set<AbortController>();
+    controllers.add(controller);
+    inflight.set(id, controllers);
     const timer = setTimeout(() => controller.abort('timeout' satisfies AbortReason), requestTimeoutMs);
     const handling = server.handle(message, { signal: controller.signal, notify: send });
     try {
@@ -147,7 +157,8 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
     } finally {
       clearTimeout(timer);
       await handling.catch(() => null);
-      if (inflight.get(id) === controller) inflight.delete(id);
+      controllers.delete(controller);
+      if (controllers.size === 0) inflight.delete(id);
     }
   };
 
@@ -169,7 +180,7 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
   };
 
   const cancel = (id: JsonRpcId) => {
-    inflight.get(id)?.abort('cancelled' satisfies AbortReason);
+    for (const controller of inflight.get(id) ?? []) controller.abort('cancelled' satisfies AbortReason);
     for (let index = queue.length - 1; index >= 0; index -= 1) {
       if (queue[index]?.id === id) queue.splice(index, 1);
     }
@@ -250,20 +261,17 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
       size = 0;
     }
   };
-  const iterator = transport.input[Symbol.asyncIterator]();
   while (!closed) {
-    const next = await Promise.race([iterator.next(), closedSignal]);
+    const next = await closing.race(iterator.next());
     if (next === 'closed' || next.done === true) break;
     consume(next.value);
   }
-  if (closed) {
-    void iterator.return?.().catch(() => undefined);
-  } else {
+  if (!closed) {
     if (carried !== '') consume(new Uint8Array(0));
     if (!closed && !discarding) handleLine(decoder.decode(joined(pieces, size)));
   }
   while (!closed && (pending.size > 0 || draining || outbound.length > 0)) {
-    await Promise.race([Promise.all([...pending, drainPromise]), closedSignal]);
+    await closing.race(Promise.all([...pending, drainPromise]));
   }
   while (pending.size > 0) await Promise.all(pending);
 };

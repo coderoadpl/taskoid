@@ -45,7 +45,7 @@ const tempHome = () => {
   return home;
 };
 
-const startMcp = (cwd: string, home: string, port: number) => {
+const spawnMcp = (cwd: string, home: string, port: number) => {
   const child = spawn(process.execPath, ['--import', tsxLoader, join(rootDir, 'packages/cli/src/main.ts'), 'mcp'], {
     cwd,
     env: { ...process.env, HOME: home, TASKOID_API_URL: `http://127.0.0.1:${String(port)}`, TASKOID_WORKSPACE: 'acme', TASKOID_ORIGIN: undefined, TASKOID_WORKLOG_ID: undefined },
@@ -54,6 +54,11 @@ const startMcp = (cwd: string, home: string, port: number) => {
   cleanups.push(() => {
     if (child.exitCode === null) child.kill('SIGKILL');
   });
+  return child;
+};
+
+const startMcp = (cwd: string, home: string, port: number) => {
+  const child = spawnMcp(cwd, home, port);
   const exited = new Promise<number | null>((resolve) => child.on('close', (code) => resolve(code)));
   const replies = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const exchange = async (message: unknown) => {
@@ -100,6 +105,17 @@ describe('taskoid mcp over stdio', () => {
 
     child.stdin.end();
     expect(await exited).toBe(0);
+  }, 30_000);
+
+  it('exits on its own when replies back up behind a stdout the client never reads', async () => {
+    const child = spawnMcp(rootDir, tempHome(), 1);
+    const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+    child.stdin.on('error', () => undefined);
+    child.stdin.write('{\n'.repeat(65_000));
+    expect(child.stdout.readableFlowing).toBeNull();
+    const outcome = await Promise.race([exited.then((code) => ({ code })), new Promise((resolve) => setTimeout(() => resolve('hung'), 10_000))]);
+    expect(outcome).toEqual({ code: 8 });
+    expect(child.stdin.writableEnded).toBe(false);
   }, 30_000);
 
   it.each(['app', 'app '])('routes get_context by the .taskoid.json that migrate todoist-json wrote into %j', async (name) => {

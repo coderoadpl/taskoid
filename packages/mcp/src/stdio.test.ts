@@ -1,3 +1,5 @@
+import { PassThrough } from 'node:stream';
+
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { ok } from '@taskoid/domain';
@@ -84,6 +86,20 @@ const gatedServer = () => {
 };
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+const noisyServer = (onSignal: (signal: AbortSignal | undefined) => void = () => undefined): McpServer => ({
+  handle: async (message, options) => {
+    const id = z.object({ id: z.number() }).parse(message).id;
+    onSignal(options?.signal);
+    const aborted = new Promise<void>((resolve) => options?.signal?.addEventListener('abort', () => resolve(), { once: true }));
+    await tick();
+    const note = { jsonrpc: '2.0' as const, method: 'notifications/message', params: { data: 'x'.repeat(200) } };
+    void options?.notify?.(note);
+    void options?.notify?.(note);
+    await aborted;
+    return { jsonrpc: '2.0', id, result: {} };
+  },
+});
 
 describe('stdio transport', () => {
   it('survives ECONNREFUSED as an unavailable result and recovers once the API is up', async () => {
@@ -316,19 +332,7 @@ describe('stdio transport', () => {
   it('shuts down on an outbound overflow from a handler while stdin waits for the next chunk', async () => {
     const out: string[] = [];
     let signal: AbortSignal | undefined;
-    const noisy: McpServer = {
-      handle: async (message, options) => {
-        const id = z.object({ id: z.number() }).parse(message).id;
-        signal = options?.signal;
-        const aborted = new Promise<void>((resolve) => options?.signal?.addEventListener('abort', () => resolve(), { once: true }));
-        await tick();
-        const note = { jsonrpc: '2.0' as const, method: 'notifications/message', params: { data: 'x'.repeat(200) } };
-        void options?.notify?.(note);
-        void options?.notify?.(note);
-        await aborted;
-        return { jsonrpc: '2.0', id, result: {} };
-      },
-    };
+    const noisy = noisyServer((received) => { signal = received; });
     async function* parked() {
       yield lines(ping(1)).join('');
       await new Promise<void>(() => undefined);
@@ -346,6 +350,145 @@ describe('stdio transport', () => {
     expect(outcome).toBe('finished');
     expect(signal?.reason).toBe('closed');
     expect(out).toHaveLength(1);
+  });
+
+  it('releases a real stream parked on the next chunk when the outbound bound overflows', async () => {
+    const input = new PassThrough();
+    const out: string[] = [];
+    let signal: AbortSignal | undefined;
+    input.write(lines(ping(1)).join(''));
+    const outcome = await Promise.race([
+      runStdio(noisyServer((received) => { signal = received; }), {
+        input,
+        write: (line) => {
+          out.push(line);
+          return new Promise<void>(() => undefined);
+        },
+        close: () => input.destroy(),
+      }, { maxOutboundBytes: 300 }).then(() => 'finished'),
+      new Promise((resolve) => setTimeout(() => resolve('hung'), 1000)),
+    ]);
+    expect(outcome).toBe('finished');
+    expect(input.destroyed).toBe(true);
+    expect(signal?.reason).toBe('closed');
+    expect(out).toHaveLength(1);
+  });
+
+  it('wakes from a parked read on overflow after many chunks', async () => {
+    const out: string[] = [];
+    let closes = 0;
+    async function* chatty() {
+      for (let index = 0; index < 2_000; index += 1) yield '\n';
+      yield lines(ping(1)).join('');
+      await new Promise<void>(() => undefined);
+    }
+    const outcome = await Promise.race([
+      runStdio(noisyServer(), {
+        input: chatty(),
+        write: (line) => {
+          out.push(line);
+          return new Promise<void>(() => undefined);
+        },
+        close: () => { closes += 1; },
+      }, { maxOutboundBytes: 300 }).then(() => 'finished'),
+      new Promise((resolve) => setTimeout(() => resolve('hung'), 1000)),
+    ]);
+    expect(outcome).toBe('finished');
+    expect(closes).toBe(1);
+  });
+
+  it('aborts every in-flight request sharing an id when the transport closes', async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    const server: McpServer = {
+      handle: async (message, options) => {
+        const id = z.object({ id: z.number() }).parse(message).id;
+        signals.push(options?.signal);
+        const aborted = new Promise<void>((resolve) => options?.signal?.addEventListener('abort', () => resolve(), { once: true }));
+        if (signals.length === 2) {
+          const note = { jsonrpc: '2.0' as const, method: 'notifications/message', params: { data: 'x'.repeat(200) } };
+          void options?.notify?.(note);
+          void options?.notify?.(note);
+        }
+        await aborted;
+        return { jsonrpc: '2.0', id, result: {} };
+      },
+    };
+    async function* parked() {
+      yield lines(ping(1), ping(1)).join('');
+      await new Promise<void>(() => undefined);
+    }
+    const outcome = await Promise.race([
+      runStdio(server, { input: parked(), write: () => new Promise<void>(() => undefined) }, { maxOutboundBytes: 300 }).then(() => 'finished'),
+      new Promise((resolve) => setTimeout(() => resolve('hung'), 1000)),
+    ]);
+    expect(outcome).toBe('finished');
+    expect(signals.map((signal) => signal?.reason)).toEqual(['closed', 'closed']);
+  });
+
+  it('aborts every in-flight request sharing a cancelled id', async () => {
+    const sink = collector();
+    const gated = gatedServer();
+    const seen: (AbortSignal | undefined)[] = [];
+    const server: McpServer = {
+      handle: async (message, options) => {
+        seen.push(options?.signal);
+        return gated.server.handle(message, options);
+      },
+    };
+    const fallback = setTimeout(gated.release, 500);
+    const cancel = { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1 } };
+    const input = lines(ping(1), ping(1), cancel);
+    let observed: unknown[] = [];
+    let pulled = 0;
+    await runStdio(server, {
+      input: paced(input, async () => {
+        pulled += 1;
+        if (pulled !== input.length) return;
+        await tick();
+        observed = seen.map((signal) => signal?.reason);
+        gated.release();
+      }),
+      write: sink.write,
+    });
+    clearTimeout(fallback);
+    expect(observed).toEqual(['cancelled', 'cancelled']);
+    expect(sink.replies()).toEqual([]);
+  });
+
+  it('accepts a multi-byte reply whose UTF-8 size equals the outbound bound exactly', async () => {
+    const reply = { jsonrpc: '2.0' as const, id: 1, result: { note: 'Zażółć gęślą jaźń 🐢🦀' } };
+    const line = `${JSON.stringify(reply)}\n`;
+    const maxOutboundBytes = new TextEncoder().encode(line).length;
+    expect(maxOutboundBytes).toBeGreaterThan(line.length);
+    const sink = collector();
+    let closes = 0;
+    await runStdio({ handle: async () => reply }, {
+      input: paced(lines(ping(1)), async () => undefined),
+      write: sink.write,
+      close: () => { closes += 1; },
+    }, { maxOutboundBytes });
+    expect(sink.out).toEqual([line]);
+    expect(closes).toBe(0);
+  });
+
+  it('measures the outbound bound in UTF-8 bytes, not UTF-16 units', async () => {
+    const reply = { jsonrpc: '2.0' as const, id: 1, result: { note: 'Zażółć gęślą jaźń 🐢🦀' } };
+    const line = `${JSON.stringify(reply)}\n`;
+    const maxOutboundBytes = new TextEncoder().encode(line).length - 1;
+    expect(line.length).toBeLessThanOrEqual(maxOutboundBytes);
+    const sink = collector();
+    let closes = 0;
+    const outcome = await Promise.race([
+      runStdio({ handle: async () => reply }, {
+        input: paced(lines(ping(1)), async () => new Promise<void>(() => undefined)),
+        write: sink.write,
+        close: () => { closes += 1; },
+      }, { maxOutboundBytes }).then(() => 'finished'),
+      new Promise((resolve) => setTimeout(() => resolve('hung'), 1000)),
+    ]);
+    expect(outcome).toBe('finished');
+    expect(sink.out).toEqual([]);
+    expect(closes).toBe(1);
   });
 
   it('answers malformed and invalid lines even while the queue is full', async () => {

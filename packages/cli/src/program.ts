@@ -7,7 +7,6 @@ import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInput
 import { captureAntigravitySession, captureT3Thread, parseT3ThreadUrl, workspaceUpdateSchema } from '@taskoid/domain';
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { resolve as resolvePath } from 'node:path';
@@ -22,6 +21,7 @@ import {
   idempotencyKeySchema, pageQueryInputSchema, tailscaleWriteAttributionSchema,
   auditQuerySchema,
   TENANT_HEADER,
+  EXIT_CODE_BY_ERROR_CODE,
   cardCreateInputSchema,
   cardMoveInputSchema,
   memberEnsureInputSchema,
@@ -1956,8 +1956,27 @@ const repoFs: RepoFs = {
   gitTopLevel,
 };
 
-const writeStdout = async (line: string) => {
-  if (!process.stdout.write(line)) await once(process.stdout, 'drain');
+const writeStdout = (line: string) => new Promise<void>((resolve) => {
+  const { stdout } = process;
+  if (stdout.destroyed || stdout.write(line)) {
+    resolve();
+    return;
+  }
+  const settle = () => {
+    stdout.off('drain', settle).off('close', settle).off('error', settle);
+    resolve();
+  };
+  stdout.on('drain', settle).on('close', settle).on('error', settle);
+});
+
+const releaseStdio = () => {
+  process.stdin.destroy();
+  process.stdout.destroy();
+};
+
+const exitAfterOverflow = (): never => {
+  process.stderr.write('taskoid mcp: replies backed up behind a stdout nobody reads; shutting down\n');
+  process.exit(EXIT_CODE_BY_ERROR_CODE.unavailable);
 };
 
 const mcpConnection = (globals: GlobalOptions, env: NodeJS.ProcessEnv): Result<McpApi, AppError> => {
@@ -1995,7 +2014,16 @@ program.command('mcp').description('Serve the Taskoid MCP tools over stdio (newl
     workLogId: () => env['TASKOID_WORKLOG_ID'],
     serverInfo: { name: 'taskoid', version: CLI_VERSION },
   });
-  await runStdio(server, { input: process.stdin, write: writeStdout });
+  const stdio = { released: false };
+  await runStdio(server, {
+    input: process.stdin,
+    write: writeStdout,
+    close: () => {
+      stdio.released = true;
+      releaseStdio();
+    },
+  });
+  if (stdio.released) exitAfterOverflow();
 });
 
 const leafPaths = (command: Command): string[] =>
