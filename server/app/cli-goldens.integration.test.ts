@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -49,6 +50,56 @@ const writeBulkFile = async (vars: Map<string, string>): Promise<void> => {
     { clientItemId: 'b', op: 'create', input: { title: 'Bulk two', projectId: vars.get('web') } },
   ] }));
   vars.set('bulkFile', file);
+};
+
+const writeJson = (path: string, value: unknown): void => {
+  mkdirSync(join(path, '..'), { recursive: true });
+  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+};
+
+const gitRepo = (path: string): void => {
+  mkdirSync(path, { recursive: true });
+  for (const args of [['init', '-q'], ['commit', '-q', '--allow-empty', '-m', 'init']]) {
+    execFileSync('git', ['-c', 'user.name=taskoid', '-c', 'user.email=taskoid@example.test', '-c', 'init.defaultBranch=main', ...args], { cwd: path, stdio: 'ignore' });
+  }
+};
+
+const linkedWorktree = (repo: string, path: string): void => {
+  execFileSync('git', ['worktree', 'add', '-q', path], { cwd: repo, stdio: 'ignore' });
+};
+
+const writeLocalFixtures = async (vars: Map<string, string>): Promise<void> => {
+  const root = join(vars.get('workDir') ?? tmpdir(), 'local');
+  gitRepo(join(root, 'mapped'));
+  writeJson(join(root, 'mapped', '.taskoid.json'), { version: 1, workspaceId: 'acme', mode: 'project', projectId: 'prj_01j0000000e008000000000001', displayName: 'Mapped' });
+  linkedWorktree(join(root, 'mapped'), join(root, 'mapped-wt'));
+  mkdirSync(join(root, 'mapped-wt', 'src'));
+  writeJson(join(root, 'shared', '.taskoid.json'), { version: 1, workspaceId: 'acme', mode: 'shared', routes: [
+    { projectId: 'prj_01j0000000e008000000000002', label: 'Book', description: 'chapters' },
+    { projectId: 'prj_01j0000000e008000000000003', label: 'Blog' },
+  ] });
+  mkdirSync(join(root, 'shared', 'notes'));
+  writeJson(join(root, 'invalid', '.taskoid.json'), { version: 1, workspaceId: 'acme', mode: 'project', projectId: 'prj_01j0000000e008000000000001', sensitivity: 'private' });
+  const todoist = join(root, 'todoist');
+  gitRepo(join(todoist, 'app'));
+  writeJson(join(todoist, 'app', '.claude', 'todoist.json'), { projectId: '2203306141', projectName: 'App', sessionLogTaskId: '9001', sensitive: false });
+  linkedWorktree(join(todoist, 'app'), join(todoist, 'app-wt'));
+  writeJson(join(todoist, 'app-wt', '.claude', 'todoist.json'), { projectId: '2203306141', projectName: 'App', sessionLogTaskId: '9001', sensitive: false });
+  writeJson(join(todoist, 'print3d', '.claude', 'todoist.json'), { declined: true, askedAt: '2026-11-07' });
+  writeJson(join(todoist, 'repositories', '.claude', 'todoist.json'), {
+    projectId: '2203306142', projectName: 'Repositories', sharedCwd: true, themes: 'misc',
+    alternatives: [
+      { projectId: '2203306143', displayName: 'Book', themes: ['chapters', 'edits'], sensitive: true },
+      { projectId: '2203306144', projectName: 'Ads', themes: 'campaigns' },
+    ],
+  });
+  writeJson(join(root, 'todoist-map.json'), {
+    2203306141: 'prj_01j2g00000e008000000000001',
+    2203306142: 'prj_01j2g00000e008000000000002',
+    2203306143: 'prj_01j2g00000e008000000000003',
+    2203306144: 'prj_01j2g00000e008000000000004',
+  });
+  vars.set('local', root);
 };
 
 const T3_THREAD = 'https://app.t3.codes/threads/golden-env/golden-thread';
@@ -260,6 +311,11 @@ const SCENARIO: Step[] = [
   { name: 'account-request-password-reset', home: 'anon', argv: ['--json', 'account', 'request-password-reset', '--email', 'demo@taskoid.test'] },
   { name: 'account-change-password', home: 'member', argv: ['--json', 'account', 'change-password', '--current-password', 'golden-member-1234', '--new-password', 'golden-member-5678'] },
   { name: 'logout', home: 'member', argv: ['--json', 'logout'] },
+  { name: 'repo-resolve', home: 'anon', argv: ['--json', 'repo', 'resolve', '--cwd', '{{local}}/mapped-wt/src'], before: writeLocalFixtures },
+  { name: 'repo-resolve--shared', home: 'anon', argv: ['--json', 'repo', 'resolve', '--cwd', '{{local}}/shared/notes'] },
+  { name: 'repo-resolve--invalid', home: 'anon', argv: ['--json', 'repo', 'resolve', '--cwd', '{{local}}/invalid'] },
+  { name: 'migrate-todoist-json', home: 'anon', argv: ['--json', '--workspace', 'acme', '--origin', 'https://taskoid.example', 'migrate', 'todoist-json', '{{local}}/todoist'] },
+  { name: 'migrate-todoist-json--write', home: 'anon', argv: ['--json', '--workspace', 'acme', 'migrate', 'todoist-json', '{{local}}/todoist', '--project-map', '{{local}}/todoist-map.json', '--write'] },
 ];
 
 const updating = process.env['TASKOID_CLI_GOLDENS'] === 'update';
@@ -304,7 +360,7 @@ describe('CLI golden corpus (NFR-17)', () => {
       mkdirSync(dir);
       return [home, dir];
     }));
-    const normalize = createGoldenNormalizer(server.baseUrl);
+    const normalize = createGoldenNormalizer(server.baseUrl, [workDir, realpathSync(workDir)]);
     const mismatches: string[] = [];
     try {
       for (const step of SCENARIO) {

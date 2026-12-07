@@ -33,6 +33,11 @@
       "entry": ["src/**/*.test.{ts,tsx}"],
       "project": ["src/**/*.ts"]
     },
+    "packages/cli": {
+      "entry": ["src/**/*.test.{ts,tsx}"],
+      "project": ["src/**/*.ts"],
+      "ignoreBinaries": ["mkfifo"]
+    },
     "server": {
       "entry": [
         "adapters/auth/auth.generate.ts", // @better-auth/cli generate config: codegen only, never imported
