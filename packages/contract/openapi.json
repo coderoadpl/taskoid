@@ -14916,6 +14916,16 @@
               "type": "string",
               "pattern": "^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
             }
+          },
+          {
+            "name": "epicId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "string",
+              "pattern": "^epc_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+            }
           }
         ],
         "responses": {

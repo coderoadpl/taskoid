@@ -10,11 +10,11 @@ import { serializeTestWrite, writeRequest } from '#core/testing/write.js';
 import { listAudit } from '#core/usecases/audit.js';
 import { listChanges } from '#core/usecases/changes.js';
 import { listT3HostMappings, putT3HostMapping } from '#core/usecases/t3-host-mappings.js';
-import { linkWorkLogThread, routeWorkLog, updateWorkLog, upsertWorkLog } from '#core/usecases/work-logs.js';
+import { linkWorkLogThread, listWorkLogs, routeWorkLog, updateWorkLog, upsertWorkLog } from '#core/usecases/work-logs.js';
 import type { WorkLogWrite } from '#core/work-log-port.js';
 import type { WriteRequest } from '#core/write.js';
 import * as schema from '#adapters/db/schema.js';
-import { actors, idempotencyRecords, projects, statuses, tasks, tenantAdmins, tenants, workLogs, workLogTasks } from '#adapters/db/schema.js';
+import { actors, epics, idempotencyRecords, projects, statuses, tasks, tenantAdmins, tenants, workLogs, workLogTasks } from '#adapters/db/schema.js';
 import { createDeps } from './composition.js';
 import { parseEnv } from './env.js';
 
@@ -259,6 +259,60 @@ describe('work log repository sensitivity guards', () => {
     const link = { taskId: secretTask, relation: 'primary' as const, expectedProjectId: sensitiveProject };
     expect(await receipt(id, { link: { ...link, expectedSensitivity: 'normal' } })).toMatchObject(stale);
     expect(await receipt(id, { link: { ...link, expectedSensitivity: 'sensitive' } })).toMatchObject({ ok: true });
+  });
+});
+
+describe('work log epic filter behind project-scoped tokens', () => {
+  const epicId = uuid(400);
+  const epc = encodePublicId('epc', epicId) ?? epicId;
+  const statusA = uuid(401);
+  const statusB = uuid(402);
+  const visibleTask = uuid(403);
+  const hiddenTask = uuid(404);
+  const trashedTask = uuid(405);
+  const epicTask = (id: string, projectId: string, statusId: string, ref: string, deletedAt: Date | null = null) => ({
+    id, tenantId, workspaceId: uuid(10), projectId, statusId, statusCategory: 'started', ref, title: ref, rank: `a${ref.replace('-', '')}`, epicId, deletedAt,
+    createdAt, updatedAt: createdAt, createdBy: 'security-owner', createdByActorId: actorId, updatedByActorId: actorId,
+  });
+  const listed = async (ctx: Ctx, query: Record<string, unknown>) => {
+    const page = await listWorkLogs(ctx, { epicId: epc, ...query }, deps);
+    if (!page.ok) throw new Error(page.error.message);
+    return { ids: page.value.items.map((item) => item.id), nextCursor: page.value.nextCursor };
+  };
+
+  beforeAll(async () => {
+    await db.insert(epics).values({
+      id: epicId, tenantId, workspaceId: uuid(10), refNumber: 1, name: 'Epic filter', rank: 'a1', state: 'active', color: 'gray',
+      createdAt, updatedAt: createdAt, createdByActorId: actorId, updatedByActorId: actorId,
+    });
+    await db.insert(statuses).values([
+      { id: statusA, tenantId, projectId: projectA, name: 'Doing', rank: 'a1', category: 'started' },
+      { id: statusB, tenantId, projectId: projectB, name: 'Doing', rank: 'a1', category: 'started' },
+    ]);
+    await db.insert(tasks).values([
+      epicTask(visibleTask, projectA, statusA, 'SA-1'),
+      epicTask(hiddenTask, projectB, statusB, 'SB-1'),
+      epicTask(trashedTask, projectA, statusA, 'SA-2', createdAt),
+    ]);
+  });
+
+  it('matches only live epic tasks the token can see, page by page', async () => {
+    const viaVisible = await created('s-epic-visible', { projectId: prj(projectA) });
+    const viaHidden = await created('s-epic-hidden', { projectId: prj(projectA) });
+    const viaTrashed = await created('s-epic-trashed', { projectId: prj(projectA) });
+    await db.insert(workLogTasks).values([
+      { tenantId, workLogId: viaVisible, taskId: visibleTask, relation: 'primary' },
+      { tenantId, workLogId: viaHidden, taskId: hiddenTask, relation: 'primary' },
+      { tenantId, workLogId: viaTrashed, taskId: trashedTask, relation: 'primary' },
+    ]);
+
+    expect((await listed(listedA, {})).ids).toEqual([wl(viaVisible)]);
+    expect((await listed(owner, {})).ids).toEqual([wl(viaVisible), wl(viaHidden)]);
+
+    const first = await listed(owner, { limit: '1' });
+    expect(first.ids).toEqual([wl(viaVisible)]);
+    if (first.nextCursor === null) throw new Error('expected a second page');
+    expect(await listed(owner, { limit: '1', cursor: first.nextCursor })).toEqual({ ids: [wl(viaHidden)], nextCursor: null });
   });
 });
 

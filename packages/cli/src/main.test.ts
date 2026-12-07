@@ -1945,6 +1945,14 @@ describe('epic commands', () => {
     expect(process.exitCode).toBe(2);
     expect(h.api.listTasks).not.toHaveBeenCalled();
   });
+  it('rejects worklog list --epic null instead of listing every work log', async () => {
+    h.api.getEpic.mockReset();
+    h.api.listWorkLogs.mockReset().mockResolvedValue(ok({ items: [], nextCursor: null }));
+    await run('worklog', 'list', '--epic', 'null', '--json');
+    expect(process.exitCode).toBe(2);
+    expect(h.api.getEpic).not.toHaveBeenCalled();
+    expect(h.api.listWorkLogs).not.toHaveBeenCalled();
+  });
   it('resolves E-n refs on task flags and clears with null', async () => {
     h.api.getEpic.mockReset().mockResolvedValue(ok(epic));
     h.api.createTask.mockResolvedValue(ok({ task: { ref: 'INB-1', title: 'T', id: 'tsk' } }));
@@ -2348,6 +2356,13 @@ describe('worklog commands', () => {
     h.api.listWorkLogs.mockResolvedValueOnce(ok({ items: [log], nextCursor: 'later' }));
     await run('worklog', 'list', '--task', 'ONE-1', '--limit', '1');
     expect(String(logSpy.mock.calls.at(-1)?.[0])).toBe(`${id}\t[active]\tcodex\tPricing\tunrouted\nmore: taskoid worklog list --task ONE-1 --limit 1 --cursor later`);
+    const epicId = 'epc_01hw938nkre008000000000013';
+    h.api.getEpic.mockResolvedValueOnce(ok({ id: epicId }));
+    h.api.listWorkLogs.mockResolvedValueOnce(ok({ items: [log], nextCursor: 'later' }));
+    await run('worklog', 'list', '--epic', 'E-1', '--limit', '1');
+    expect(h.api.getEpic).toHaveBeenLastCalledWith('E-1');
+    expect(h.api.listWorkLogs).toHaveBeenLastCalledWith({ epicId, limit: 1 });
+    expect(String(logSpy.mock.calls.at(-1)?.[0])).toContain('more: taskoid worklog list --epic E-1 --limit 1 --cursor later');
     h.api.getWorkLog.mockReset().mockResolvedValue(ok({ ...log, projectId: 'prj_x', tasks: [{ taskId, relation: 'review' }],
       events: [{ occurredAt: '2026-12-01T10:00:00.000Z', eventName: 'turn.completed', sourceEventId: 'e-1' }] }));
     await run('worklog', 'show', id);

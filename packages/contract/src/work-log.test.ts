@@ -75,6 +75,8 @@ describe('work log contract', () => {
     expect(workLogsQuerySchema.safeParse({ state: 'stalled' }).success).toBe(true);
     expect(workLogsQuerySchema.safeParse({ state: 'zombie' }).success).toBe(false);
     expect(workLogsQuerySchema.safeParse({ projectId: uuid }).success).toBe(false);
+    expect(workLogsQuerySchema.safeParse({ epicId: encodePublicId('epc', uuid) }).success).toBe(true);
+    expect(workLogsQuerySchema.safeParse({ epicId: 'epc_bad' }).success).toBe(false);
     expect(workLogsQuerySchema.safeParse({ unrouted: true }).success).toBe(false);
     expect(workLogIdSchema.safeParse(encodePublicId('wl', uuid)).success).toBe(true);
   });

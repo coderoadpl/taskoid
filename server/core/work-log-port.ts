@@ -7,6 +7,7 @@ export interface WorkLogListFilter {
   unrouted?: boolean;
   agentKind?: WorkLogAgentKind;
   taskId?: string;
+  epicId?: string;
   stalledBefore: string;
 }
 

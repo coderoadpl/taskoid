@@ -360,6 +360,15 @@ const SCENARIO: Step[] = [
       expect(rows[0]?.count).toBe(1);
     },
   },
+  { name: 'epic-create--worklog-a', home: 'owner', argv: ['--json', 'epic', 'create', 'Worklog A'], capture: { worklogEpicA: 'data.epic.id' } },
+  { name: 'epic-create--worklog-b', home: 'owner', argv: ['--json', 'epic', 'create', 'Worklog B'], capture: { worklogEpicB: 'data.epic.id' } },
+  { name: 'task-add--worklog-a', home: 'owner', argv: ['--json', 'task', 'add', 'Epic A task', '--project', 'WEB', '--epic', '{{worklogEpicA}}'], capture: { worklogTaskA: 'data.task.id' } },
+  { name: 'task-add--worklog-b', home: 'owner', argv: ['--json', 'task', 'add', 'Epic B task', '--project', 'WEB', '--epic', '{{worklogEpicB}}'], capture: { worklogTaskB: 'data.task.id' } },
+  { name: 'worklog-upsert--epic-a', home: 'owner', argv: ['--json', 'worklog', 'upsert', 'codex', 'epic-a', '--host', 'golden-host'], capture: { worklogA: 'data.workLog.id' } },
+  { name: 'worklog-upsert--epic-b', home: 'owner', argv: ['--json', 'worklog', 'upsert', 'codex', 'epic-b', '--host', 'golden-host'], capture: { worklogB: 'data.workLog.id' } },
+  { name: 'worklog-link-task--epic-a', home: 'owner', argv: ['--json', 'worklog', 'link-task', '{{worklogA}}', '{{worklogTaskA}}'] },
+  { name: 'worklog-link-task--epic-b', home: 'owner', argv: ['--json', 'worklog', 'link-task', '{{worklogB}}', '{{worklogTaskB}}'] },
+  { name: 'worklog-list--epic', home: 'owner', argv: ['--json', 'worklog', 'list', '--epic', '{{worklogEpicA}}'] },
 ];
 
 const cliEnv = (home: string): NodeJS.ProcessEnv => ({

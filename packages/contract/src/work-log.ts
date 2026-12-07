@@ -5,7 +5,7 @@ import {
   workLogOpenSchema, workLogStateSchema, workLogSummarySchema, workLogT3IdSchema, workLogTextSchema, workLogThreadUrlSchema, workLogTitleSchema,
   type T3HostEnvironments, type WorkLog, type WorkLogEvent, type WorkLogTaskLink,
 } from '@taskoid/domain';
-import { actorIdSchema } from './epic-id.js';
+import { actorIdSchema, epicIdSchema } from './epic-id.js';
 import { pageQueryInputSchema, pageSchema } from './pagination.js';
 import { projectIdSchema } from './project.js';
 import { taskIdSchema } from './task.js';
@@ -66,7 +66,7 @@ export const workLogLinkThreadInputSchema = z.strictObject({
 });
 export const workLogsQuerySchema = pageQueryInputSchema.extend({
   projectId: projectIdSchema.optional(), state: workLogDisplayStateSchema.optional(), unrouted: z.enum(['true', 'false']).optional(),
-  agentKind: workLogAgentKindSchema.optional(), taskId: taskIdSchema.optional(),
+  agentKind: workLogAgentKindSchema.optional(), taskId: taskIdSchema.optional(), epicId: epicIdSchema.optional(),
 }).strict();
 export const workLogGetQuerySchema = z.strictObject({ sourceEventId: sourceEventIdSchema.optional() });
 export type WorkLogUpsertInput = z.input<typeof workLogUpsertInputSchema>;
