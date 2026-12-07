@@ -5,11 +5,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   checkAppleLicenses,
+  declaredIdentities,
   declaresDependencies,
   parsePackageResolved,
   pinProblems,
   type SwiftPin,
   type SwiftPinPolicy,
+  unpinnedDeclarations,
 } from './apple-license-check.js';
 
 const repoRoot = join(import.meta.dirname, '..');
@@ -63,6 +65,38 @@ describe('apple-license-check', () => {
   it('detects declared dependencies in a manifest', () => {
     expect(declaresDependencies('dependencies: [ .package(url: "x", exact: "1.0.0") ]')).toBe(true);
     expect(declaresDependencies('targets: [ .target(name: "A") ]')).toBe(false);
+  });
+
+  it('derives SwiftPM identities from every declared package URL', () => {
+    const manifest = [
+      '.package(url: "https://github.com/jpsim/Yams.git", exact: "5.4.0"),',
+      '.package(name: "GRDB", url: "https://github.com/groue/GRDB.swift", from: "7.0.0"),',
+      '.package(\n  url: "https://example.com/Org/Thing/",\n  branch: "main"),',
+    ].join('\n');
+    expect(declaredIdentities(manifest)).toEqual(['yams', 'grdb.swift', 'thing']);
+    expect(declaredIdentities('targets: []')).toEqual([]);
+  });
+
+  it('rejects a declared dependency that Package.resolved does not pin', () => {
+    const root = scratchRepo({
+      'apple/Tools': {
+        manifest: [
+          '.package(url: "https://github.com/jpsim/Yams.git", exact: "5.4.0"),',
+          '.package(url: "https://github.com/groue/GRDB.git", exact: "7.0.0"),',
+        ].join('\n'),
+        resolved: resolvedFile([yamsPin()]),
+      },
+    });
+    expect(checkAppleLicenses(root, ['apple/Tools'], yamsPolicy).problems).toEqual([
+      'apple/Tools: declares grdb, which Package.resolved does not pin.',
+    ]);
+  });
+
+  it('rejects a path dependency in the manifest', () => {
+    expect(unpinnedDeclarations('apple/Tools', '.package(path: "../Local")', [])).toEqual([
+      'apple/Tools: declares a path dependency; only remote source-control dependencies are allowed.',
+    ]);
+    expect(unpinnedDeclarations('apple/Tools', '.package(name: "Local", path: "../Local")', [])).toHaveLength(1);
   });
 
   it('accepts a tagged pin from the allow-listed location', () => {

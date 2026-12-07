@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -48,6 +48,29 @@ export const parsePackageResolved = (text: string): readonly SwiftPin[] =>
 
 export const declaresDependencies = (packageSwift: string): boolean => /\.package\s*\(/.test(packageSwift);
 
+const PACKAGE_URL = /\.package\s*\(\s*(?:name\s*:\s*"[^"]*"\s*,\s*)?url\s*:\s*"([^"]+)"/g;
+
+const identityOf = (url: string): string =>
+  (url.replace(/\/+$/, '').split('/').at(-1) ?? url).replace(/\.git$/, '').toLowerCase();
+
+export const declaredIdentities = (packageSwift: string): readonly string[] =>
+  [...packageSwift.matchAll(PACKAGE_URL)].map((match) => identityOf(match[1] ?? ''));
+
+export const unpinnedDeclarations = (
+  packageDir: string,
+  packageSwift: string,
+  pins: readonly SwiftPin[],
+): string[] => {
+  const pinned = new Set(pins.map((pin) => pin.identity));
+  const problems = declaredIdentities(packageSwift)
+    .filter((identity) => !pinned.has(identity))
+    .map((identity) => `${packageDir}: declares ${identity}, which Package.resolved does not pin.`);
+  if (/\.package\s*\(\s*(?:name\s*:\s*"[^"]*"\s*,\s*)?path\s*:/.test(packageSwift)) {
+    problems.push(`${packageDir}: declares a path dependency; only remote source-control dependencies are allowed.`);
+  }
+  return problems;
+};
+
 export const pinProblems = (
   packageDir: string,
   pins: readonly SwiftPin[],
@@ -95,9 +118,10 @@ export const checkAppleLicenses = (
       problems.push(`${packageDir}: Package.swift is missing.`);
       continue;
     }
+    const packageSwift = readFileSync(manifest, 'utf8');
     const resolvedFile = join(repoRoot, packageDir, 'Package.resolved');
     if (!existsSync(resolvedFile)) {
-      if (declaresDependencies(readFileSync(manifest, 'utf8'))) {
+      if (declaresDependencies(packageSwift)) {
         problems.push(`${packageDir}: declares dependencies but Package.resolved is not committed.`);
       }
       continue;
@@ -109,6 +133,7 @@ export const checkAppleLicenses = (
     }
     for (const pin of parsed.data.pins) seen.add(pin.identity);
     pinCount += parsed.data.pins.length;
+    problems.push(...unpinnedDeclarations(packageDir, packageSwift, parsed.data.pins));
     problems.push(...pinProblems(packageDir, parsed.data.pins, policies));
   }
 
@@ -133,6 +158,7 @@ const runCli = (): void => {
   );
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+const entryPath = process.argv[1];
+if (entryPath !== undefined && realpathSync(entryPath) === realpathSync(fileURLToPath(import.meta.url))) {
   runCli();
 }

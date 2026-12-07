@@ -10,6 +10,33 @@ usage() {
   exit 2
 }
 
+import_prefix='(^|[^[:alnum:]_])import[[:space:]]+((typealias|struct|class|enum|protocol|let|var|func)[[:space:]]+)?'
+
+allowed_kit_imports() {
+  case "$1" in
+    TaskoidSync) echo "TaskoidAPI TaskoidStore" ;;
+    TaskoidFeatures) echo "TaskoidSync TaskoidStore" ;;
+    TaskoidSystem) echo "TaskoidStore TaskoidSync" ;;
+    *) echo "" ;;
+  esac
+}
+
+kit_import_lint() {
+  local failed=0 target_dir target module allowed
+  for target_dir in "$kit_dir"/Sources/*/; do
+    target="$(basename "$target_dir")"
+    allowed=" $(allowed_kit_imports "$target") "
+    for module in $(grep -rhoE --include='*.swift' "${import_prefix}Taskoid[[:alnum:]_]*" "$target_dir" \
+      | grep -oE 'Taskoid[[:alnum:]_]*$' | sort -u); do
+      if [[ "$allowed" != *" $module "* ]]; then
+        echo "swift-lint: $target may not import $module (allowed:${allowed% })." >&2
+        failed=1
+      fi
+    done
+  done
+  return "$failed"
+}
+
 swift_lint() {
   local failed=0
   local -a production=("$kit_dir/Sources" "$apple_dir/Apps")
@@ -21,7 +48,8 @@ swift_lint() {
       failed=1
     fi
   done
-  if grep -rnE --include='*.swift' '^[[:space:]]*(@preconcurrency[[:space:]]+)?import[[:space:]]+JavaScriptCore' "$apple_dir"; then
+  if grep -rnE --include='*.swift' --exclude-dir=.build --exclude-dir=build --exclude-dir=.swiftpm \
+    "${import_prefix}JavaScriptCore([^[:alnum:]_]|\$)" "$apple_dir"; then
     echo "swift-lint: JavaScriptCore is banned (PRD §11.4)." >&2
     failed=1
   fi
@@ -29,6 +57,7 @@ swift_lint() {
     echo "swift-lint: print( is banned in TaskoidKit/Sources; use os.Logger." >&2
     failed=1
   fi
+  kit_import_lint || failed=1
   if [[ "$failed" -ne 0 ]]; then
     return 1
   fi
@@ -72,6 +101,6 @@ case "$1" in
   spm) gate_spm ;;
   mac) gate_mac ;;
   ios) gate_ios ;;
-  all) gate_spm && gate_mac && gate_ios ;;
+  all) gate_spm; gate_mac; gate_ios ;;
   *) usage ;;
 esac

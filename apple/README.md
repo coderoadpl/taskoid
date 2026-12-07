@@ -93,5 +93,5 @@ The team ID stays out of the repository.
 | Host | Xcode | Swift | SDKs | iOS simulator runtimes | Gates |
 |---|---|---|---|---|---|
 | MacBook Pro (2026-12-07) | 26.6 (17F113) | 6.3.3 | macOS 26.5, iOS 26.5, iOS Simulator 26.5 | iOS 18.3.1 (22D8075), iOS 26.5 (23F77) | spm, mac, ios |
-| mac-pro-m1 | — | — | — | — | M1 probe deferred: not run from a Workflow unit |
+| mac-pro-m1 (2026-12-07) | 27.2 (27B52) | 6.4.2 | macOS 27.2, iOS 27.2, iOS Simulator 27.2 | iOS 26.4 (23E244), iOS 27.0 (24A434), iOS 27.2 (24B8117) | probe only; gates not run there yet |
 | GitHub `macos-26` (arm64), runner image README | 26.6 (default) | as shipped with Xcode 26.6 | iOS Simulator 26.5 | as listed by the image | spm, mac; ios on `workflow_dispatch` |

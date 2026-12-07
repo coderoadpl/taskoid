@@ -10,7 +10,7 @@ fi
 
 udid="$(
   xcrun simctl list devices available --json | jq -r --arg min "$min_ios" '
-    def ver: split(".") | map(tonumber);
+    def ver: (split(".") | map(tonumber)) as $p | [$p[0] // 0, $p[1] // 0, $p[2] // 0];
     [ .devices | to_entries[]
       | select(.key | test("SimRuntime\\.iOS-"))
       | (.key | capture("iOS-(?<v>[0-9-]+)$").v | gsub("-"; ".")) as $runtime

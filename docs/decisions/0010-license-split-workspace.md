@@ -42,7 +42,8 @@ The license boundary must be mechanical, not a review habit: dependencies flow
 5. Contributions use DCO, not a CLA (Q15 ★A): hosted runs the same AGPL code, so
    relicensing rights are not needed.
 6. `packages/mcp`, `packages/fixtures`, `apple/` and `relay/` join the workspace
-   with the stories that create them, under the licenses of PRD §11.1.
+   with the stories that create them, under the licenses of PRD §11.1
+   (`apple/` stays outside the workspace; amended by ADR-0020).
 
 FOUNDATION.md ("License-split workspace") records every foundation-owned file
 this changed.
