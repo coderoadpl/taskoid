@@ -1,0 +1,49 @@
+{
+  "argv": [
+    "--json",
+    "portfolio",
+    "--from",
+    "2020-01-01",
+    "--to",
+    "2020-01-31",
+    "--include-closed"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "today": "<today>",
+      "timezone": "Europe/Warsaw",
+      "projects": [
+        {
+          "id": "<prj#2>",
+          "key": "WEB",
+          "name": "Website",
+          "color": "gray",
+          "lastActivityAt": "<timestamp>",
+          "epics": [],
+          "unplanned": null
+        },
+        {
+          "id": "<prj#1>",
+          "key": "INB",
+          "name": "Inbox",
+          "color": "gray",
+          "lastActivityAt": "<timestamp>",
+          "epics": [],
+          "unplanned": null
+        },
+        {
+          "id": "<prj#3>",
+          "key": "OPS",
+          "name": "Operations",
+          "color": "gray",
+          "lastActivityAt": "<timestamp>",
+          "epics": [],
+          "unplanned": null
+        }
+      ],
+      "unassignedEpics": []
+    }
+  }
+}
