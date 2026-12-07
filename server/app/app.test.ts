@@ -318,15 +318,29 @@ describe('buildApp routes', () => {
   };
 
   const openApiDocument = buildOpenApiDocument(APP_VERSION);
-  const openApiValidator = new Ajv2020({ strict: true });
+  const openApiSchemaId = 'urn:taskoid:test:openapi';
+  const openApiValidator = new Ajv2020({ strict: true, inlineRefs: false });
   addFormats(openApiValidator);
   openApiValidator.addKeyword('components');
+  openApiValidator.addSchema({ $id: openApiSchemaId, components: openApiDocument.components });
+  const rewriteValue = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(rewriteValue);
+    if (typeof value !== 'object' || value === null) return value;
+    return rewriteSchema(Object.fromEntries(Object.entries(value)));
+  };
+  const rewriteSchema = (schema: Record<string, unknown>): Record<string, unknown> =>
+    Object.fromEntries(
+      Object.entries(schema).map(([k, v]) => [
+        k,
+        k === '$ref' && typeof v === 'string' && v.startsWith('#/components/') ? `${openApiSchemaId}${v}` : rewriteValue(v),
+      ]),
+    );
   const compiledSchemas = new Map<string, ValidateFunction>();
-  const compileSchema = (schema: Record<string, unknown> | undefined, withComponents: boolean): ValidateFunction => {
-    const key = `${String(withComponents)}:${JSON.stringify(schema)}`;
+  const compileSchema = (schema: Record<string, unknown>): ValidateFunction => {
+    const key = JSON.stringify(schema);
     const cached = compiledSchemas.get(key);
     if (cached) return cached;
-    const validate = openApiValidator.compile(withComponents ? { ...schema, components: openApiDocument.components } : schema ?? {});
+    const validate = openApiValidator.compile(rewriteSchema(schema));
     compiledSchemas.set(key, validate);
     return validate;
   };
@@ -418,8 +432,8 @@ describe('buildApp routes', () => {
       expect(response.status).toBe(status);
       const mediaType = response.headers.get('content-type')?.split(';')[0] ?? '';
       const schema = operation?.responses[String(status)]?.content[mediaType]?.schema;
-      expect(schema).toBeDefined();
-      const validate = compileSchema(schema, true);
+      if (!schema) throw new Error(`Missing OpenAPI response schema for ${name}: ${status} ${mediaType}`);
+      const validate = compileSchema(schema);
       const body: unknown = await response.json();
       expect(validate(body), JSON.stringify(validate.errors)).toBe(true);
       const object = z.record(z.string(), z.unknown()).parse(body);
@@ -453,7 +467,7 @@ describe('buildApp routes', () => {
       const checks: boolean[] = [];
       const inputSchema = operation?.requestBody?.content['application/json'].schema;
       if (inputSchema) {
-        const validate = compileSchema(inputSchema, true);
+        const validate = compileSchema(inputSchema);
         const input: unknown = init.body === undefined ? undefined : JSON.parse(init.body);
         checks.push(validate(input));
       }
@@ -466,7 +480,7 @@ describe('buildApp routes', () => {
           continue;
         }
         const type = parameter.schema['type'];
-        checks.push(compileSchema(parameter.schema, false)(type === 'integer' || type === 'number' ? Number(value) : value));
+        checks.push(compileSchema(parameter.schema)(type === 'integer' || type === 'number' ? Number(value) : value));
       }
       expect(checks.every(Boolean), `${name} request schema validation`).toBe(valid);
       return app.request(path, init);
