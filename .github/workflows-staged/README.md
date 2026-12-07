@@ -8,6 +8,7 @@ directory.
 | Workflow | Staged by | What it does | Move command |
 |---|---|---|---|
 | `visual-baselines.yml` | M2 PR 1 (theme shell, [UI direction §10](../../docs/design/ui-direction.md#10-implementation-slicing-story-sized-prs)) | Renders the `visual/` baselines on the linux runner (ADR-0008); dispatch with `update: true` to re-render them after the taskoid theme replaced the foundation look | `git mv .github/workflows-staged/visual-baselines.yml .github/workflows/visual-baselines.yml` |
+| `apple.yml` | M4-01 ([ADR-0020](../../docs/decisions/0020-native-clients.md)) | On a `macos-26` runner: G-SPM and G-MAC (`apple/scripts/gate.sh spm`, `mac`) on pull requests touching `apple/**` or the contract document; adds G-IOS on manual dispatch. Never a required check | `git mv .github/workflows-staged/apple.yml .github/workflows/apple.yml` |
 
 The previous staged workflow, `dr-acceptance.yml`, was moved into
 `.github/workflows/` on 2026-11-28 and its first run was green.

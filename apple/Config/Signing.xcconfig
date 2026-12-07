@@ -1,0 +1,6 @@
+TASKOID_BUNDLE_ID = pl.coderoad.taskoid
+TASKOID_APP_GROUP = group.pl.coderoad.taskoid
+CODE_SIGN_STYLE = Automatic
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"

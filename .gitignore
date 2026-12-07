@@ -16,3 +16,9 @@ playwright-report/
 .docs-audit-*
 /backups/
 /secrets/
+apple/Taskoid.xcodeproj/
+apple/**/.build/
+apple/**/.swiftpm/
+apple/Config/Local.xcconfig
+apple/build/
+raycast/dist/
