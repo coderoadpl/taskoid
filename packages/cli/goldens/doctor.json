@@ -1,0 +1,58 @@
+{
+  "argv": [
+    "--json",
+    "doctor"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "healthy": true,
+      "server": false,
+      "origin": "<origin>",
+      "workspace": "acme",
+      "checks": [
+        {
+          "id": "config",
+          "status": "pass",
+          "message": "origin <origin> (env), workspace acme",
+          "fix": null,
+          "code": null,
+          "httpStatus": null
+        },
+        {
+          "id": "repo",
+          "status": "skip",
+          "message": "not inside a git repository",
+          "fix": null,
+          "code": null,
+          "httpStatus": null
+        },
+        {
+          "id": "reachability",
+          "status": "pass",
+          "message": "<origin> answers (database up)",
+          "fix": null,
+          "code": null,
+          "httpStatus": null
+        },
+        {
+          "id": "auth",
+          "status": "pass",
+          "message": "signed in as demo@taskoid.test in workspace Acme Sp. z o.o.",
+          "fix": null,
+          "code": null,
+          "httpStatus": null
+        },
+        {
+          "id": "token-expiry",
+          "status": "not_applicable",
+          "message": "the server exposes no expiry for this session token",
+          "fix": null,
+          "code": null,
+          "httpStatus": null
+        }
+      ]
+    }
+  }
+}

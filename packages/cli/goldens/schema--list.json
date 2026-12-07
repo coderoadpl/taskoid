@@ -1,0 +1,453 @@
+{
+  "argv": [
+    "--json",
+    "schema",
+    "--list"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "commands": [
+        {
+          "command": "audit.list",
+          "operationId": "audit",
+          "method": "GET",
+          "path": "/api/v1/audit"
+        },
+        {
+          "command": "audit.revert",
+          "operationId": "auditRevert",
+          "method": "POST",
+          "path": "/api/v1/audit/{id}/revert"
+        },
+        {
+          "command": "comment.delete",
+          "operationId": "commentDelete",
+          "method": "DELETE",
+          "path": "/api/v1/comments/{id}"
+        },
+        {
+          "command": "comment.edit",
+          "operationId": "commentUpdate",
+          "method": "PATCH",
+          "path": "/api/v1/comments/{id}"
+        },
+        {
+          "command": "comment.restore",
+          "operationId": "commentRestore",
+          "method": "POST",
+          "path": "/api/v1/comments/{id}/restore"
+        },
+        {
+          "command": "epic.cancel",
+          "operationId": "epicCancel",
+          "method": "POST",
+          "path": "/api/v1/epics/{id}/cancel"
+        },
+        {
+          "command": "epic.complete",
+          "operationId": "epicComplete",
+          "method": "POST",
+          "path": "/api/v1/epics/{id}/complete"
+        },
+        {
+          "command": "epic.create",
+          "operationId": "epicCreate",
+          "method": "POST",
+          "path": "/api/v1/epics"
+        },
+        {
+          "command": "epic.delete",
+          "operationId": "epicDelete",
+          "method": "DELETE",
+          "path": "/api/v1/epics/{id}"
+        },
+        {
+          "command": "epic.get",
+          "operationId": "epicGet",
+          "method": "GET",
+          "path": "/api/v1/epics/{id}"
+        },
+        {
+          "command": "epic.list",
+          "operationId": "epics",
+          "method": "GET",
+          "path": "/api/v1/epics"
+        },
+        {
+          "command": "epic.reopen",
+          "operationId": "epicReopen",
+          "method": "POST",
+          "path": "/api/v1/epics/{id}/reopen"
+        },
+        {
+          "command": "epic.restore",
+          "operationId": "epicRestore",
+          "method": "POST",
+          "path": "/api/v1/epics/{id}/restore"
+        },
+        {
+          "command": "epic.start",
+          "operationId": "epicStart",
+          "method": "POST",
+          "path": "/api/v1/epics/{id}/start"
+        },
+        {
+          "command": "epic.update",
+          "operationId": "epicUpdate",
+          "method": "PATCH",
+          "path": "/api/v1/epics/{id}"
+        },
+        {
+          "command": "label.create",
+          "operationId": "labelCreate",
+          "method": "POST",
+          "path": "/api/v1/labels"
+        },
+        {
+          "command": "label.delete",
+          "operationId": "labelDelete",
+          "method": "DELETE",
+          "path": "/api/v1/labels/{id}"
+        },
+        {
+          "command": "label.list",
+          "operationId": "labels",
+          "method": "GET",
+          "path": "/api/v1/labels"
+        },
+        {
+          "command": "label.rename",
+          "operationId": "labelUpdate",
+          "method": "PATCH",
+          "path": "/api/v1/labels/{id}"
+        },
+        {
+          "command": "label.restore",
+          "operationId": "labelRestore",
+          "method": "POST",
+          "path": "/api/v1/labels/{id}/restore"
+        },
+        {
+          "command": "label.update",
+          "operationId": "labelUpdate",
+          "method": "PATCH",
+          "path": "/api/v1/labels/{id}"
+        },
+        {
+          "command": "me",
+          "operationId": "currentMe",
+          "method": "GET",
+          "path": "/api/v1/me"
+        },
+        {
+          "command": "overview",
+          "operationId": "overview",
+          "method": "GET",
+          "path": "/api/v1/overview"
+        },
+        {
+          "command": "portfolio",
+          "operationId": "portfolio",
+          "method": "GET",
+          "path": "/api/v1/portfolio"
+        },
+        {
+          "command": "project.archive",
+          "operationId": "projectArchive",
+          "method": "POST",
+          "path": "/api/v1/projects/{id}/archive"
+        },
+        {
+          "command": "project.create",
+          "operationId": "projectCreate",
+          "method": "POST",
+          "path": "/api/v1/projects"
+        },
+        {
+          "command": "project.delete",
+          "operationId": "projectDelete",
+          "method": "DELETE",
+          "path": "/api/v1/projects/{id}"
+        },
+        {
+          "command": "project.get",
+          "operationId": "projectGet",
+          "method": "GET",
+          "path": "/api/v1/projects/{id}"
+        },
+        {
+          "command": "project.list",
+          "operationId": "projects",
+          "method": "GET",
+          "path": "/api/v1/projects"
+        },
+        {
+          "command": "project.restore",
+          "operationId": "projectRestore",
+          "method": "POST",
+          "path": "/api/v1/projects/{id}/restore"
+        },
+        {
+          "command": "project.unarchive",
+          "operationId": "projectUnarchive",
+          "method": "POST",
+          "path": "/api/v1/projects/{id}/unarchive"
+        },
+        {
+          "command": "project.update",
+          "operationId": "projectUpdate",
+          "method": "PATCH",
+          "path": "/api/v1/projects/{id}"
+        },
+        {
+          "command": "section.archive",
+          "operationId": "sectionArchive",
+          "method": "POST",
+          "path": "/api/v1/sections/{id}/archive"
+        },
+        {
+          "command": "section.create",
+          "operationId": "sectionCreate",
+          "method": "POST",
+          "path": "/api/v1/sections"
+        },
+        {
+          "command": "section.delete",
+          "operationId": "sectionDelete",
+          "method": "DELETE",
+          "path": "/api/v1/sections/{id}"
+        },
+        {
+          "command": "section.get",
+          "operationId": "sectionGet",
+          "method": "GET",
+          "path": "/api/v1/sections/{id}"
+        },
+        {
+          "command": "section.list",
+          "operationId": "sections",
+          "method": "GET",
+          "path": "/api/v1/sections"
+        },
+        {
+          "command": "section.update",
+          "operationId": "sectionUpdate",
+          "method": "PATCH",
+          "path": "/api/v1/sections/{id}"
+        },
+        {
+          "command": "status-set.create",
+          "operationId": "statusCreate",
+          "method": "POST",
+          "path": "/api/v1/statuses"
+        },
+        {
+          "command": "status-set.delete",
+          "operationId": "statusDelete",
+          "method": "DELETE",
+          "path": "/api/v1/statuses/{id}"
+        },
+        {
+          "command": "status-set.get",
+          "operationId": "statusGet",
+          "method": "GET",
+          "path": "/api/v1/statuses/{id}"
+        },
+        {
+          "command": "status-set.list",
+          "operationId": "statuses",
+          "method": "GET",
+          "path": "/api/v1/statuses"
+        },
+        {
+          "command": "status-set.update",
+          "operationId": "statusUpdate",
+          "method": "PATCH",
+          "path": "/api/v1/statuses/{id}"
+        },
+        {
+          "command": "t3.host-mappings",
+          "operationId": "t3HostMappings",
+          "method": "GET",
+          "path": "/api/v1/t3-host-mappings"
+        },
+        {
+          "command": "t3.map-host",
+          "operationId": "t3HostMappingPut",
+          "method": "PUT",
+          "path": "/api/v1/t3-host-mappings/{id}"
+        },
+        {
+          "command": "t3.unmap-host",
+          "operationId": "t3HostMappingDelete",
+          "method": "DELETE",
+          "path": "/api/v1/t3-host-mappings/{id}"
+        },
+        {
+          "command": "task.add",
+          "operationId": "tasksCreate",
+          "method": "POST",
+          "path": "/api/v1/tasks"
+        },
+        {
+          "command": "task.add.quick",
+          "operationId": "tasksQuick",
+          "method": "POST",
+          "path": "/api/v1/tasks/quick"
+        },
+        {
+          "command": "task.bulk",
+          "operationId": "tasksBulk",
+          "method": "POST",
+          "path": "/api/v1/tasks/bulk"
+        },
+        {
+          "command": "task.cancel",
+          "operationId": "taskCancel",
+          "method": "POST",
+          "path": "/api/v1/tasks/{id}/cancel"
+        },
+        {
+          "command": "task.comment.add",
+          "operationId": "commentCreate",
+          "method": "POST",
+          "path": "/api/v1/tasks/{id}/comments"
+        },
+        {
+          "command": "task.comment.list",
+          "operationId": "taskComments",
+          "method": "GET",
+          "path": "/api/v1/tasks/{id}/comments"
+        },
+        {
+          "command": "task.complete",
+          "operationId": "taskComplete",
+          "method": "POST",
+          "path": "/api/v1/tasks/{id}/complete"
+        },
+        {
+          "command": "task.delete",
+          "operationId": "taskDelete",
+          "method": "DELETE",
+          "path": "/api/v1/tasks/{id}"
+        },
+        {
+          "command": "task.get",
+          "operationId": "taskGet",
+          "method": "GET",
+          "path": "/api/v1/tasks/{id}"
+        },
+        {
+          "command": "task.link",
+          "operationId": "taskRelationCreate",
+          "method": "POST",
+          "path": "/api/v1/tasks/{id}/relations"
+        },
+        {
+          "command": "task.list",
+          "operationId": "tasks",
+          "method": "GET",
+          "path": "/api/v1/tasks"
+        },
+        {
+          "command": "task.move",
+          "operationId": "taskUpdate",
+          "method": "PATCH",
+          "path": "/api/v1/tasks/{id}"
+        },
+        {
+          "command": "task.reopen",
+          "operationId": "taskReopen",
+          "method": "POST",
+          "path": "/api/v1/tasks/{id}/reopen"
+        },
+        {
+          "command": "task.restore",
+          "operationId": "taskRestore",
+          "method": "POST",
+          "path": "/api/v1/tasks/{id}/restore"
+        },
+        {
+          "command": "task.unlink",
+          "operationId": "taskRelationDelete",
+          "method": "DELETE",
+          "path": "/api/v1/tasks/{id}/relations/{relationId}"
+        },
+        {
+          "command": "task.update",
+          "operationId": "taskUpdate",
+          "method": "PATCH",
+          "path": "/api/v1/tasks/{id}"
+        },
+        {
+          "command": "trash.list",
+          "operationId": "trash",
+          "method": "GET",
+          "path": "/api/v1/trash"
+        },
+        {
+          "command": "worklog.event",
+          "operationId": "workLogEvent",
+          "method": "POST",
+          "path": "/api/v1/worklogs/{id}/events"
+        },
+        {
+          "command": "worklog.get",
+          "operationId": "workLogGet",
+          "method": "GET",
+          "path": "/api/v1/worklogs/{id}"
+        },
+        {
+          "command": "worklog.link-task",
+          "operationId": "workLogLinkTask",
+          "method": "PUT",
+          "path": "/api/v1/worklogs/{id}/tasks/{taskId}"
+        },
+        {
+          "command": "worklog.link-thread",
+          "operationId": "workLogLinkThread",
+          "method": "POST",
+          "path": "/api/v1/worklogs/{id}/link-thread"
+        },
+        {
+          "command": "worklog.list",
+          "operationId": "workLogs",
+          "method": "GET",
+          "path": "/api/v1/worklogs"
+        },
+        {
+          "command": "worklog.route",
+          "operationId": "workLogRoute",
+          "method": "POST",
+          "path": "/api/v1/worklogs/{id}/route"
+        },
+        {
+          "command": "worklog.update",
+          "operationId": "workLogUpdate",
+          "method": "PATCH",
+          "path": "/api/v1/worklogs/{id}"
+        },
+        {
+          "command": "worklog.upsert",
+          "operationId": "workLogUpsert",
+          "method": "PUT",
+          "path": "/api/v1/worklogs/by-session/{agentKind}/{id}"
+        },
+        {
+          "command": "workspace.show",
+          "operationId": "workspace",
+          "method": "GET",
+          "path": "/api/v1/workspaces/current"
+        },
+        {
+          "command": "workspace.update",
+          "operationId": "workspaceUpdate",
+          "method": "PATCH",
+          "path": "/api/v1/workspaces/current"
+        }
+      ]
+    }
+  }
+}

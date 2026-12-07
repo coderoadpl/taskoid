@@ -1,0 +1,35 @@
+import { sql } from 'drizzle-orm';
+import { z } from 'zod';
+
+import type { MigrationStatus } from '#core/index.js';
+
+import journalJson from '../../drizzle/meta/_journal.json' with { type: 'json' };
+import type { Db } from './client.js';
+
+const journalSchema = z.object({ entries: z.array(z.object({ when: z.number().int() })) });
+const presenceSchema = z.object({ rows: z.tuple([z.object({ present: z.boolean() })]) });
+const appliedSchema = z.object({ rows: z.array(z.object({ created_at: z.string().regex(/^-?\d+$/u).transform((value) => Number(value)).pipe(z.number().int()) })) });
+
+export const compareMigrations = (journal: readonly { when: number }[], appliedTimestamps: readonly number[]): MigrationStatus => {
+  const expected = journal.length;
+  const applied = appliedTimestamps.length;
+  const appliedSet = new Set(appliedTimestamps);
+  if (journal.some((entry) => !appliedSet.has(entry.when))) return { state: 'pending', applied, expected };
+  const known = new Set(journal.map((entry) => entry.when));
+  if (applied > expected || appliedTimestamps.some((when) => !known.has(when))) return { state: 'ahead', applied, expected };
+  return { state: 'current', applied, expected };
+};
+
+export const createMigrationStatusReader = (db: Db, journal: unknown = journalJson) => async (): Promise<MigrationStatus> => {
+  const parsedJournal = journalSchema.safeParse(journal);
+  if (!parsedJournal.success) return { state: 'unknown', applied: 0, expected: 0 };
+  const { entries } = parsedJournal.data;
+  try {
+    const { rows: [table] } = presenceSchema.parse(await db.execute(sql`SELECT to_regclass('drizzle.__drizzle_migrations') IS NOT NULL AS present`));
+    if (!table.present) return compareMigrations(entries, []);
+    const { rows } = appliedSchema.parse(await db.execute(sql`SELECT created_at::text AS created_at FROM drizzle.__drizzle_migrations`));
+    return compareMigrations(entries, rows.map((row) => row.created_at));
+  } catch {
+    return { state: 'unknown', applied: 0, expected: entries.length };
+  }
+};

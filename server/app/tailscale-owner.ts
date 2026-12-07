@@ -8,6 +8,7 @@ import type { TailnetPeerLookup } from '#core/tailnet-peer-port.js';
 import type { TailscaleOwnerReader } from '#core/tailscale-owner-port.js';
 import type { TailscaleSettings } from './env.js';
 import { isNativeLoopbackIngress, nativeServePeer } from './native-ingress.js';
+import { DISCOVERY_PATHS } from './llms-txt.js';
 import { respond } from './respond.js';
 
 export interface TailscaleOwner {
@@ -26,6 +27,7 @@ for (const route of Object.values(API_ROUTES)) {
 }
 const healthPaths = new Set<string>([API_PATHS.health, API_PATHS.healthLive, API_PATHS.healthReady]);
 const readMethods = new Set(['GET', 'HEAD']);
+const discoveryMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
 const tailnetV4 = new BlockList();
 const tailnetV6 = new BlockList();
 tailnetV4.addSubnet('100.64.0.0', 10, 'ipv4');
@@ -64,6 +66,7 @@ export const tailscaleAuthorization = (deps: TailscaleOwner): MiddlewareHandler<
   const principal = await tailnetPrincipal(c.req.raw, deps);
   if (!principal.ok) return respond(c.req, principal);
   if (!pinnedHost) return respond(c.req, err(forbidden('Request authority does not match the configured origin')));
+  if (discoveryMethods.has(c.req.method) && DISCOVERY_PATHS.has(c.req.path)) return next();
   if (!c.req.path.startsWith('/api/')) return respond(c.req, err(notFound()));
 
   const write = !readMethods.has(c.req.method);
