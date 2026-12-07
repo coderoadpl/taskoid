@@ -88,26 +88,40 @@ package struct TaskoidTaskPatch: Sendable {
     }
 }
 
+package enum TaskoidSource: String, Sendable {
+    case macos, ios
+
+    package static var platformDefault: Self {
+        #if os(iOS)
+        .ios
+        #else
+        .macos
+        #endif
+    }
+}
+
 package struct TaskoidClient: Sendable {
     private let serverURL: URL
     private let workspaceSlug: String
     private let sessionID: UUID
     private let host: String
+    private let source: TaskoidSource
     private let transport: URLSessionTransport
 
-    package init(serverURL: URL, workspaceSlug: String, sessionID: UUID, host: String, session: URLSession) {
+    package init(serverURL: URL, workspaceSlug: String, sessionID: UUID, host: String, session: URLSession, source: TaskoidSource = .platformDefault) {
         self.serverURL = serverURL
         self.workspaceSlug = workspaceSlug
         self.sessionID = sessionID
         self.host = host
+        self.source = source
         self.transport = URLSessionTransport(configuration: .init(session: session, httpBodyProcessingMode: .buffered))
     }
 
     private func perform<Envelope: SuccessEnvelope>(
-        _ write: TaskoidWriteOptions? = nil, operation: (Client) async throws -> Envelope
+        _ write: TaskoidWriteOptions? = nil, ifMatch: String? = nil, operation: (Client) async throws -> Envelope
     ) async throws -> TaskoidResponse<Envelope.Payload> {
         let metadata = ResponseMetadataCapture()
-        let middleware = TaskoidMiddleware(workspaceSlug: workspaceSlug, sessionID: sessionID, host: host, write: write, metadata: metadata)
+        let middleware = TaskoidMiddleware(workspaceSlug: workspaceSlug, sessionID: sessionID, host: host, source: source, write: write, ifMatch: ifMatch, metadata: metadata)
         let client = Client(serverURL: serverURL, configuration: .init(dateTranscoder: DateTranscoding()), transport: transport, middlewares: [middleware])
         do {
             let response = try await operation(client)
@@ -182,26 +196,26 @@ package struct TaskoidClient: Sendable {
         try await perform(write) { try await $0.tasksCreate(.init(query: query, body: .json(body))).ok.body.json }
     }
 
-    package func taskUpdate(id: String, patch: TaskoidTaskPatch, write: TaskoidWriteOptions, query: Operations.TaskUpdate.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.TaskUpdateResponse.DataPayload> {
+    package func taskUpdate(id: String, patch: TaskoidTaskPatch, write: TaskoidWriteOptions, ifMatch: String? = nil, query: Operations.TaskUpdate.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.TaskUpdateResponse.DataPayload> {
         let body = try patch.encode()
-        return try await perform(write) { try await $0.taskUpdate(.init(path: .init(id: id), query: query, body: .json(body))).ok.body.json }
+        return try await perform(write, ifMatch: ifMatch) { try await $0.taskUpdate(.init(path: .init(id: id), query: query, body: .json(body))).ok.body.json }
     }
 
-    package func taskComplete(id: String, body: Components.Schemas.TaskCompleteRequest = .init(), write: TaskoidWriteOptions, query: Operations.TaskComplete.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.TaskCompleteResponse.DataPayload> {
-        try await perform(write) { try await $0.taskComplete(.init(path: .init(id: id), query: query, body: .json(body))).ok.body.json }
+    package func taskComplete(id: String, body: Components.Schemas.TaskCompleteRequest = .init(), write: TaskoidWriteOptions, ifMatch: String? = nil, query: Operations.TaskComplete.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.TaskCompleteResponse.DataPayload> {
+        try await perform(write, ifMatch: ifMatch) { try await $0.taskComplete(.init(path: .init(id: id), query: query, body: .json(body))).ok.body.json }
     }
 
-    package func taskReopen(id: String, body: Components.Schemas.TaskReopenRequest = .init(), write: TaskoidWriteOptions, query: Operations.TaskReopen.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.TaskReopenResponse.DataPayload> {
-        try await perform(write) { try await $0.taskReopen(.init(path: .init(id: id), query: query, body: .json(body))).ok.body.json }
+    package func taskReopen(id: String, body: Components.Schemas.TaskReopenRequest = .init(), write: TaskoidWriteOptions, ifMatch: String? = nil, query: Operations.TaskReopen.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.TaskReopenResponse.DataPayload> {
+        try await perform(write, ifMatch: ifMatch) { try await $0.taskReopen(.init(path: .init(id: id), query: query, body: .json(body))).ok.body.json }
     }
 
     package func commentCreate(id: String, body: Components.Schemas.CommentCreateRequest, write: TaskoidWriteOptions, query: Operations.CommentCreate.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.CommentCreateResponse.DataPayload> {
         try await perform(write) { try await $0.commentCreate(.init(path: .init(id: id), query: query, body: .json(body))).ok.body.json }
     }
 
-    package func workLogRoute(id: String, project: TaskoidWorkLogProject, write: TaskoidWriteOptions, query: Operations.WorkLogRoute.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.WorkLogRouteResponse.DataPayload> {
+    package func workLogRoute(id: String, project: TaskoidWorkLogProject, write: TaskoidWriteOptions, ifMatch: String? = nil, query: Operations.WorkLogRoute.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.WorkLogRouteResponse.DataPayload> {
         let body = try Components.Schemas.WorkLogRouteRequest(projectId: project.encode())
-        return try await perform(write) { try await $0.workLogRoute(.init(path: .init(id: id), query: query, body: .json(body))).ok.body.json }
+        return try await perform(write, ifMatch: ifMatch) { try await $0.workLogRoute(.init(path: .init(id: id), query: query, body: .json(body))).ok.body.json }
     }
 }
 

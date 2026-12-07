@@ -1,5 +1,15 @@
 import OpenAPIRuntime
 
+package struct TaskoidProblemError: Error, Equatable {
+    package let kind: TaskoidError
+    package let problem: Components.Schemas.Problem
+
+    package init(problem: Components.Schemas.Problem) {
+        self.kind = TaskoidError(problem: problem)
+        self.problem = problem
+    }
+}
+
 package enum TaskoidError: Error, Equatable {
     case validation
     case unauthorized

@@ -4,11 +4,9 @@ import OpenAPIRuntime
 
 package struct TaskoidWriteOptions: Sendable {
     package let clientMutationId: String
-    package let ifMatch: String?
 
-    package init(clientMutationId: String, ifMatch: String? = nil) {
+    package init(clientMutationId: String) {
         self.clientMutationId = clientMutationId
-        self.ifMatch = ifMatch
     }
 }
 
@@ -28,6 +26,7 @@ private enum TaskoidHeaders {
     static let actor = HTTPField.Name("Taskoid-Actor")
     static let session = HTTPField.Name("Taskoid-Session")
     static let host = HTTPField.Name("Taskoid-Host")
+    static let source = HTTPField.Name("Taskoid-Source")
     static let idempotentReplayed = HTTPField.Name("Idempotent-Replayed")
 }
 
@@ -43,7 +42,9 @@ struct TaskoidMiddleware: ClientMiddleware {
     let workspaceSlug: String
     let sessionID: UUID
     let host: String
+    let source: TaskoidSource
     let write: TaskoidWriteOptions?
+    let ifMatch: String?
     let metadata: ResponseMetadataCapture
 
     func intercept(
@@ -61,13 +62,14 @@ struct TaskoidMiddleware: ClientMiddleware {
                 throw TaskoidProtocolError.invalidRequestHeader("Idempotency-Key")
             }
             try set(key, for: TaskoidHeaders.idempotencyKey, in: &request.headerFields)
-            if let ifMatch = write.ifMatch {
+            if let ifMatch {
                 guard Self.validVersion(ifMatch) else { throw TaskoidProtocolError.invalidRequestHeader("If-Match") }
                 request.headerFields[.ifMatch] = ifMatch
             }
             try set("human", for: TaskoidHeaders.actor, in: &request.headerFields)
             try set(sessionID.uuidString.lowercased(), for: TaskoidHeaders.session, in: &request.headerFields)
             try set(Self.sanitizeHost(host), for: TaskoidHeaders.host, in: &request.headerFields)
+            try set(source.rawValue, for: TaskoidHeaders.source, in: &request.headerFields)
         }
         let (response, responseBody) = try await next(request, body, baseURL)
         await metadata.capture(response.headerFields)
@@ -80,7 +82,7 @@ struct TaskoidMiddleware: ClientMiddleware {
                 try Task.checkCancellation()
                 throw TaskoidProtocolError.invalidProblem(status: status)
             }
-            throw TaskoidError(problem: problem)
+            throw TaskoidProblemError(problem: problem)
         }
         return (response, responseBody)
     }

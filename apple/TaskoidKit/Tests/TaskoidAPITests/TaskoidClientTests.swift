@@ -55,9 +55,10 @@ private final class StubURLProtocol: URLProtocol, @unchecked Sendable {
 }
 
 private let fixtureSession = UUID(uuid: (0, 0, 0, 0, 0, 0, 64, 0, 128, 0, 0, 0, 0, 0, 0, 1))
-private let write = TaskoidWriteOptions(clientMutationId: "fixture-mutation", ifMatch: "\"1\"")
+private let write = TaskoidWriteOptions(clientMutationId: "fixture-mutation")
+private let ifMatch = "\"1\""
 
-private func withClient<T>(reply: @escaping Handler, use: (TaskoidClient) async throws -> T) async throws -> T {
+private func withClient<T>(source: TaskoidSource = .platformDefault, reply: @escaping Handler, use: (TaskoidClient) async throws -> T) async throws -> T {
     let host = "\(UUID().uuidString.lowercased()).invalid"
     let url = try #require(URL(string: "https://\(host)"))
     let config = URLSessionConfiguration.ephemeral
@@ -68,7 +69,7 @@ private func withClient<T>(reply: @escaping Handler, use: (TaskoidClient) async 
         session.invalidateAndCancel()
         StubURLProtocol.remove(host: host)
     }
-    return try await use(TaskoidClient(serverURL: url, workspaceSlug: "acme", sessionID: fixtureSession, host: "._taskoid-mac-Żółć local", session: session))
+    return try await use(TaskoidClient(serverURL: url, workspaceSlug: "acme", sessionID: fixtureSession, host: "._taskoid-mac-Żółć local", session: session, source: source))
 }
 
 private func fixtureDirectory() throws -> URL {
@@ -106,11 +107,11 @@ private func replay(_ operation: String, using client: TaskoidClient) async thro
     case Operations.TaskComments.id: try await metadata(of: client.taskComments(id: "INB-1"))
     case Operations.TasksQuick.id: try await metadata(of: client.tasksQuick(.init(text: "Write changelog"), write: write))
     case Operations.TasksCreate.id: try await metadata(of: client.tasksCreate(.init(title: "Release notes"), write: write))
-    case Operations.TaskUpdate.id: try await metadata(of: client.taskUpdate(id: "INB-1", patch: .init(), write: write))
-    case Operations.TaskComplete.id: try await metadata(of: client.taskComplete(id: "INB-1", write: write))
-    case Operations.TaskReopen.id: try await metadata(of: client.taskReopen(id: "INB-1", write: write))
+    case Operations.TaskUpdate.id: try await metadata(of: client.taskUpdate(id: "INB-1", patch: .init(), write: write, ifMatch: ifMatch))
+    case Operations.TaskComplete.id: try await metadata(of: client.taskComplete(id: "INB-1", write: write, ifMatch: ifMatch))
+    case Operations.TaskReopen.id: try await metadata(of: client.taskReopen(id: "INB-1", write: write, ifMatch: ifMatch))
     case Operations.CommentCreate.id: try await metadata(of: client.commentCreate(id: "INB-1", body: .init(body: "Ready"), write: write))
-    case Operations.WorkLogRoute.id: try await metadata(of: client.workLogRoute(id: "fixture", project: .unrouted, write: write))
+    case Operations.WorkLogRoute.id: try await metadata(of: client.workLogRoute(id: "fixture", project: .unrouted, write: write, ifMatch: ifMatch))
     default: throw FixtureError.missingOperation(operation)
     }
 }
@@ -127,14 +128,19 @@ private enum FixtureError: Error { case missingOperation(String), unreadableBody
         let operation = try #require(name.components(separatedBy: "--").first)
         let reply = try fixture(name)
         do {
-            try await withClient(reply: { _ in reply }) { client in
+            try await withClient(reply: { request in
+                if [Operations.TasksCreate.id, Operations.TasksQuick.id, Operations.CommentCreate.id].contains(operation) {
+                    #expect(request.value(forHTTPHeaderField: "If-Match") == nil)
+                }
+                return reply
+            }) { client in
                 if reply.status < 400 {
                     let metadata = try await replay(operation, using: client)
                     #expect(metadata.etag == reply.etag)
                     #expect(metadata.idempotentReplayed == (reply.replayed == "true"))
                 } else {
                     let problem = try JSONDecoder().decode(Components.Schemas.Problem.self, from: reply.body)
-                    await #expect(throws: TaskoidError(problem: problem)) { _ = try await replay(operation, using: client) }
+                    await #expect(throws: TaskoidProblemError(problem: problem)) { _ = try await replay(operation, using: client) }
                 }
             }
         } catch {
@@ -168,9 +174,9 @@ private func problemReply(_ code: String, status: Int, detail: String = "A probl
             do {
                 _ = try await client.currentMe()
                 Issue.record("Accepted error envelope for \(entry.code)")
-            } catch let error as TaskoidError {
-                #expect(error != .unknown(entry.code))
-                #expect(error.code == entry.code)
+            } catch let error as TaskoidProblemError {
+                #expect(error.kind != .unknown(entry.code))
+                #expect(error.kind.code == entry.code)
             }
         }
     }
@@ -181,9 +187,42 @@ private func problemReply(_ code: String, status: Int, detail: String = "A probl
     let recorded = try fixture("currentMe--tailnet-unavailable")
     let matchingMessage = try problemReply("unavailable", status: 503, detail: "Tailnet identity is unavailable")
     let differentMessage = try problemReply("unavailable", status: 503, detail: "Other wording", reason: "tailnet_identity_unavailable")
-    for (reply, error) in [(future, TaskoidError.unknown("future_code")), (recorded, .tailnetIdentityUnavailable), (matchingMessage, .unavailable), (differentMessage, .tailnetIdentityUnavailable)] {
-        try await withClient(reply: { _ in reply }) { client -> Void in
-            await #expect(throws: error) { _ = try await client.currentMe() }
+    for (reply, kind) in [(future, TaskoidError.unknown("future_code")), (recorded, .tailnetIdentityUnavailable), (matchingMessage, .unavailable), (differentMessage, .tailnetIdentityUnavailable)] {
+        try await withClient(reply: { _ in reply }) { client in
+            do {
+                _ = try await client.currentMe()
+                Issue.record("Accepted error envelope for \(kind)")
+            } catch let error as TaskoidProblemError {
+                #expect(error.kind == kind)
+            }
+        }
+    }
+}
+
+private struct StaleDetails: Decodable {
+    struct Current: Decodable {
+        let title: String
+        let version: Int
+    }
+
+    let current: Current
+}
+
+@Test func staleUpdatePreservesTheCurrentTaskAndProblemMetadata() async throws {
+    let reply = try fixture("taskUpdate--stale")
+    try await withClient(reply: { _ in reply }) { client in
+        do {
+            _ = try await client.taskUpdate(id: "INB-1", patch: .init(), write: write, ifMatch: ifMatch)
+            Issue.record("Accepted stale update")
+        } catch let error as TaskoidProblemError {
+            #expect(error.kind == .preconditionFailed)
+            #expect(error.problem.detail == "Task version has changed")
+            #expect(error.problem.requestId == "<request-id>")
+            #expect(!error.problem.retryable)
+            let details = try #require(error.problem.details)
+            let current = try JSONDecoder().decode(StaleDetails.self, from: JSONEncoder().encode(details)).current
+            #expect(current.title == "Prepare release notes")
+            #expect(current.version == 2)
         }
     }
 }
@@ -213,16 +252,17 @@ private func requestBody(_ request: URLRequest) throws -> Data {
         #expect(request.value(forHTTPHeaderField: "Taskoid-Actor") == "human")
         #expect(request.value(forHTTPHeaderField: "Taskoid-Session") == fixtureSession.uuidString.lowercased())
         #expect(request.value(forHTTPHeaderField: "Taskoid-Host") == "taskoid-mac------local")
+        #expect(request.value(forHTTPHeaderField: "Taskoid-Source") == "ios")
         let value = try JSONSerialization.jsonObject(with: requestBody(request))
         #expect(NSDictionary(dictionary: ["due": NSNull(), "start": ["kind": "date", "date": "2026-12-03"], "estimate": 2.5]).isEqual(value))
         return StubReply(status: fixture.status, body: fixture.body, etag: "\"2\"", replayed: "true")
     }
-    let response = try await withClient(reply: reply) { client in
+    let response = try await withClient(source: .ios, reply: reply) { client in
         var patch = TaskoidTaskPatch()
         patch.due = .clear
         patch.start = .set(.date("2026-12-03"))
         patch.estimate = .set(2.5)
-        return try await client.taskUpdate(id: "INB-1", patch: patch, write: write)
+        return try await client.taskUpdate(id: "INB-1", patch: patch, write: write, ifMatch: ifMatch)
     }
     #expect(response.metadata.etag == "\"2\"")
     #expect(response.metadata.idempotentReplayed)
@@ -244,7 +284,7 @@ private func requestBody(_ request: URLRequest) throws -> Data {
     let fixture = try fixture("currentMe")
     let response = try await withClient(reply: { request in
         #expect(request.value(forHTTPHeaderField: "x-tenant") == "acme")
-        for name in ["Idempotency-Key", "If-Match", "Taskoid-Actor", "Taskoid-Session", "Taskoid-Host"] {
+        for name in ["Idempotency-Key", "If-Match", "Taskoid-Actor", "Taskoid-Session", "Taskoid-Host", "Taskoid-Source"] {
             #expect(request.value(forHTTPHeaderField: name) == nil)
         }
         return fixture
@@ -264,5 +304,31 @@ private func requestBody(_ request: URLRequest) throws -> Data {
     #expect(try transcoder.encode(utc) == "2026-12-01T10:00:00.125Z")
     #expect(try transcoder.decode("2026-12-01T11:00:00.125+01:00") == utc)
     #expect(try transcoder.decode("2026-12-01T11:00:00+01:00") == utc.addingTimeInterval(-0.125))
-    #expect(try transcoder.decode("2026-12-01T10:00:00Z") == utc.addingTimeInterval(-0.125))
+    let whole = utc.addingTimeInterval(-0.125)
+    #expect(try transcoder.decode("2026-12-01T10:00:00Z") == whole)
+    #expect(try transcoder.decode("2026-12-01T10:00Z") == whole)
+    #expect(try transcoder.decode("2026-12-01T11:00+01:00") == whole)
+    let digits = "123456789"
+    let fractions = [0.1, 0.12, 0.123, 0.1234, 0.12345, 0.123456, 0.1234567, 0.12345678, 0.123456789]
+    for (index, fraction) in fractions.enumerated() {
+        let prefix = digits.prefix(index + 1)
+        #expect(try transcoder.decode("2026-12-01T10:00:00.\(prefix)Z") == whole.addingTimeInterval(fraction))
+        #expect(try transcoder.decode("2026-12-01T11:00:00.\(prefix)+01:00") == whole.addingTimeInterval(fraction))
+    }
+    #expect(try transcoder.decode("2026-12-01T10:00:00.125000Z") == utc)
+}
+
+@Test func decodesMinutePrecisionDueFromTaskGet() async throws {
+    let reply = try fixture("taskGet")
+    let json = String(decoding: reply.body, as: UTF8.self)
+    let body = json.replacingOccurrences(of: #""due"\s*:\s*null"#, with: #""due":{"kind":"instant","at":"2026-12-01T10:30Z","tz":"UTC"}"#, options: .regularExpression)
+    let response = try await withClient(reply: { _ in StubReply(status: reply.status, body: Data(body.utf8)) }) { client in
+        try await client.taskGet(id: "INB-1")
+    }
+    guard case .case2(let due)? = response.data.task.due else {
+        Issue.record("Expected an instant due date")
+        return
+    }
+    #expect(due.at == (try DateTranscoding().decode("2026-12-01T10:30:00Z")))
+    #expect(due.tz == "UTC")
 }
