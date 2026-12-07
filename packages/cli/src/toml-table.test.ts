@@ -154,6 +154,15 @@ describe('upsertTomlTable', () => {
       ['t = 10:00:61\n', /date or time out of range/u],
       ['d = 2026-01-01T10:00:00+24:00\n', /date or time out of range/u],
       ['d = 2026-01-01T10:00:00-01:60\n', /date or time out of range/u],
+      ['t = 23:59:60\n', /date or time out of range/u],
+      ['t = 23:59:60.5\n', /date or time out of range/u],
+      ['d = 2016-12-31T23:59:60\n', /date or time out of range/u],
+      ['d = 2016-12-31 23:59:60\n', /date or time out of range/u],
+      ['d = 2026-01-01T10:00:60Z\n', /date or time out of range/u],
+      ['d = 2026-01-01T23:59:60Z\n', /date or time out of range/u],
+      ['d = 2016-12-31T23:58:60Z\n', /date or time out of range/u],
+      ['d = 2016-12-31T23:59:60-04:00\n', /date or time out of range/u],
+      ['d = 2016-12-30T19:59:60-04:00\n', /date or time out of range/u],
       ['t = 10:00\n', /expected a value/u],
       ['d = 2026-01-01T10:00Z\n', /expected a value/u],
     ];
@@ -168,8 +177,32 @@ describe('upsertTomlTable', () => {
   });
 
   it('accepts the TOML 1.0 edges of comments, inline tables and dates', () => {
-    const text = '# tab\there\na = {}\nb = { x = 1, y = { z = 2 } }\nleap = 2024-02-29\ncentury = 2000-02-29\nsecond = 23:59:60.5\noff = 2026-12-31T23:59:59-23:59\nr = 1\r\n';
+    const text = '# tab\there\na = {}\nb = { x = 1, y = { z = 2 } }\nleap = 2024-02-29\ncentury = 2000-02-29\nsecond = 23:59:59.5\noff = 2026-12-31T23:59:59-23:59\nr = 1\r\n';
     expect(value(text).startsWith(text)).toBe(true);
+  });
+
+  it('accepts a leap second only at 23:59:60 UTC on the last day of a month', () => {
+    const text = [
+      'utc = 2016-12-31T23:59:60Z',
+      'west = 2016-12-31T19:59:60-04:00',
+      'east = 2017-01-01T00:59:60+01:00',
+      'june = 2015-06-30t23:59:60.25z',
+      'feb = 2024-02-29 23:59:60Z',
+      '',
+    ].join('\n');
+    expect(value(text).startsWith(text)).toBe(true);
+  });
+
+  it('refuses an edit whose own value carries an impossible leap second', () => {
+    for (const when of ['23:59:60', '2016-12-31T23:59:60', '2026-01-01T10:00:60Z', '2026-01-01T23:59:60Z']) {
+      const result = upsertTomlTable('', TABLE, [['when', when]]);
+      expect(result.ok, when).toBe(false);
+      if (!result.ok) expect(result.error).toMatch(/^config\.toml would not stay valid TOML after the edit \(line 2: date or time out of range/u);
+    }
+    for (const when of ['2016-12-31T23:59:60Z', '2016-12-31T19:59:60-04:00']) {
+      const result = upsertTomlTable('', TABLE, [['when', when]]);
+      expect(result.ok && result.value, when).toBe(`[mcp_servers.taskoid]\nwhen = ${when}\n`);
+    }
   });
 
   it('accepts what the semantic rules allow', () => {

@@ -5,6 +5,7 @@ import { decodePublicId, encodePublicId } from './public-id.js';
 import { captureAntigravitySession, captureT3Thread } from './session-capture.js';
 import { workLogIdentityTextSchema, workLogTextSchema, type WorkLogState } from './work-log.js';
 import { safeResumeSessionIdSchema } from './work-log-open.js';
+import { sha256Hex } from './sha256.js';
 
 export const HOOK_HARNESSES = ['claude-code', 'codex', 'antigravity'] as const;
 export type HookHarness = (typeof HOOK_HARNESSES)[number];
@@ -18,6 +19,8 @@ export const HOOK_CONTEXT_MAX_LINES = 12;
 export const STOP_DEBOUNCE_MS = 60_000;
 const CONTEXT_LINE_MAX = 240;
 const SENT_KEYS_KEPT = 64;
+const RUN_IDS_KEPT = 64;
+const SOURCE_EVENT_ID_MAX = 200;
 
 const eventKey = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/gu, '');
 export const parseHookHarness = (value: string): HookHarness | null => HOOK_HARNESSES.find((harness) => harness === value.trim().toLowerCase()) ?? null;
@@ -261,11 +264,15 @@ export interface HookDedupeParts {
   threadId: string | null;
   agentId: string | null;
   event: HookEvent;
+  sourceKind: 'run' | 'digest' | 'tool' | 'agent' | 'turn' | 'stop';
   sourceId: string;
+  epoch: number;
 }
 export const hookDedupeKey = (parts: HookDedupeParts): string =>
-  [parts.destination, parts.installationId, parts.harness, parts.nativeSessionId, parts.threadId ?? '', parts.agentId ?? '', parts.event, parts.sourceId]
-    .map(encodeURIComponent).join('|');
+  [
+    parts.destination, parts.installationId, parts.harness, parts.nativeSessionId, parts.threadId ?? '', parts.agentId ?? '', parts.event,
+    parts.sourceKind, parts.sourceId, String(parts.epoch),
+  ].map(encodeURIComponent).join('|');
 
 type HookLocation = { repoRoot: string | null; worktreePath: string | null };
 export type HookUnroutedReason = 'unmapped' | 'invalid' | 'git' | 'retargeted';
@@ -291,6 +298,7 @@ const LOGS_KEPT = 256;
 const hookLogStateSchema = z.object({
   workLogId: z.string().optional(), lastStopAt: z.number().int().optional(), epoch: z.number().int().nonnegative(), closed: z.boolean().optional(),
   outcome: z.enum(['failed', 'interrupted']).optional(), rootSessionId: z.string().optional(), forkedFromThreadId: z.string().optional(),
+  seenRunIds: z.array(z.string()).optional(),
 });
 export type HookLogState = z.infer<typeof hookLogStateSchema>;
 export const hookSessionStateSchema = z.object({
@@ -357,13 +365,22 @@ export interface HookPlan {
   state: HookSessionState;
 }
 
-interface EventSpec { eventName: string; sourceId: string; data: Record<string, unknown>; state?: WorkLogState; ended?: boolean; reopened?: boolean }
+interface EventSpec {
+  eventName: string; sourceKind: Exclude<HookDedupeParts['sourceKind'], 'stop'>; sourceId: string; data: Record<string, unknown>;
+  state?: WorkLogState; ended?: boolean; reopened?: boolean;
+}
+
+const hookSourceEventId = (spec: EventSpec, epoch: number): string => {
+  const prefix = `hook:${spec.eventName}:e${String(epoch)}:${spec.sourceKind}:`;
+  const full = `${prefix}${encodeURIComponent(spec.sourceId)}`;
+  return full.length <= SOURCE_EVENT_ID_MAX ? full : `${prefix}h:${sha256Hex(full)}`;
+};
 
 const eventSpec = (session: HookSession, digest: string): EventSpec | null | 'activity' => {
   const failure = session.failure === undefined ? {} : { error: session.failure };
   switch (session.event) {
     case 'SessionStart': return {
-      eventName: 'session.started', sourceId: session.runId ?? digest, data: defined({ source: session.source, transcriptPath: session.transcriptPath, model: session.model }),
+      eventName: 'session.started', sourceKind: session.runId === undefined ? 'digest' : 'run', sourceId: session.runId ?? digest, data: defined({ source: session.source, transcriptPath: session.transcriptPath, model: session.model }),
       state: 'active', reopened: true,
     };
     case 'UserPromptSubmit': return null;
@@ -371,19 +388,24 @@ const eventSpec = (session: HookSession, digest: string): EventSpec | null | 'ac
     case 'PostToolUseFailure': {
       if (!isTaskoidTool(session.toolName)) return null;
       const failed = session.event === 'PostToolUseFailure';
-      return { eventName: failed ? 'tool.failed' : 'tool.receipt', sourceId: session.toolUseId ?? digest, data: { tool: session.toolName, ...defined({ toolUseId: session.toolUseId }), ...(failed ? failure : {}) } };
+      return {
+        eventName: failed ? 'tool.failed' : 'tool.receipt', sourceKind: session.toolUseId === undefined ? 'digest' : 'tool', sourceId: session.toolUseId ?? digest,
+        data: { tool: session.toolName, ...defined({ toolUseId: session.toolUseId }), ...(failed ? failure : {}) },
+      };
     }
     case 'SubagentStart':
     case 'SubagentStop':
       if (session.agentId === undefined) return null;
       return session.event === 'SubagentStart'
-        ? { eventName: 'subagent.started', sourceId: session.agentId, data: defined({ agentType: session.agentType }), state: 'active' }
-        : { eventName: 'subagent.stopped', sourceId: session.agentId, data: defined({ agentType: session.agentType, transcriptPath: session.transcriptPath }), state: 'ended', ended: true };
+        ? { eventName: 'subagent.started', sourceKind: 'agent', sourceId: session.agentId, data: defined({ agentType: session.agentType }), state: 'active' }
+        : { eventName: 'subagent.stopped', sourceKind: 'agent', sourceId: session.agentId, data: defined({ agentType: session.agentType, transcriptPath: session.transcriptPath }), state: 'ended', ended: true };
     case 'Stop': return session.stopHookActive ? null : 'activity';
-    case 'StopFailure': return { eventName: 'stop.failed', sourceId: digest, data: failure, state: 'failed' };
-    case 'PostModelRequest': return session.modelFailed ? { eventName: 'model.failed', sourceId: digest, data: { ...defined({ model: session.model }), ...failure }, state: 'failed' } : null;
-    case 'Interrupt': return { eventName: 'session.interrupted', sourceId: session.turnId ?? digest, data: defined({ turnId: session.turnId }), state: 'interrupted' };
-    case 'SessionEnd': return { eventName: 'session.ended', sourceId: digest, data: defined({ reason: session.reason }), state: 'ended', ended: true };
+    case 'StopFailure': return { eventName: 'stop.failed', sourceKind: 'digest', sourceId: digest, data: failure, state: 'failed' };
+    case 'PostModelRequest': return session.modelFailed ? { eventName: 'model.failed', sourceKind: 'digest', sourceId: digest, data: { ...defined({ model: session.model }), ...failure }, state: 'failed' } : null;
+    case 'Interrupt': return {
+      eventName: 'session.interrupted', sourceKind: session.turnId === undefined ? 'digest' : 'turn', sourceId: session.turnId ?? digest, data: defined({ turnId: session.turnId }), state: 'interrupted',
+    };
+    case 'SessionEnd': return { eventName: 'session.ended', sourceKind: 'digest', sourceId: digest, data: defined({ reason: session.reason }), state: 'ended', ended: true };
   }
 };
 
@@ -455,21 +477,20 @@ export const planHook = (input: HookPlanInput): HookPlan => {
   const log = hookLogState(state, logKey);
   const recovering = spec === 'activity' && log.outcome !== undefined;
   if (spec === 'activity' && !recovering && !stopDue(log.lastStopAt, nowMs)) return { entry: null, context, state };
-  const keyOf = (sourceId: string): string => hookDedupeKey({
-    destination: `${input.origin}|${input.workspace ?? ''}`, installationId: input.installationId, harness: session.harness,
-    nativeSessionId: session.nativeSessionId, threadId, agentId, event: session.event, sourceId,
-  });
-  const atEpoch = (sourceId: string, epoch: number): string => (epoch === 0 ? sourceId : `${sourceId}@${String(epoch)}`);
+  const runId = session.event === 'SessionStart' ? session.runId : undefined;
+  if (runId !== undefined && log.seenRunIds?.includes(runId) === true) return { entry: null, context, state };
   const reopening = spec !== 'activity' && spec.reopened === true && log.closed === true;
   if (reopening) {
     const continuation = session.source === 'resume' || session.source === 'clear' || session.source === 'compact';
     if (!continuation) return { entry: null, context, state };
-    if (session.runId !== undefined && state.sentKeys.includes(keyOf(atEpoch(spec.sourceId, log.epoch)))) return { entry: null, context, state };
   }
   const epoch = reopening ? log.epoch + 1 : log.epoch;
   const sequence = Math.max(nowMs, state.lastSequence + 1);
-  const sourceId = spec === 'activity' ? `stop@${String(sequence)}` : atEpoch(spec.sourceId, epoch);
-  const key = keyOf(sourceId);
+  const key = hookDedupeKey({
+    destination: `${input.origin}|${input.workspace ?? ''}`, installationId: input.installationId, harness: session.harness,
+    nativeSessionId: session.nativeSessionId, threadId, agentId, event: session.event, epoch,
+    ...(spec === 'activity' ? { sourceKind: 'stop', sourceId: String(sequence) } : { sourceKind: spec.sourceKind, sourceId: spec.sourceId }),
+  });
   if (state.sentKeys.includes(key)) return { entry: null, context, state };
   state = withHookLogState({ ...state, lastSequence: sequence }, logKey, spec === 'activity'
     ? { lastStopAt: nowMs, outcome: undefined }
@@ -477,6 +498,7 @@ export const planHook = (input: HookPlanInput): HookPlan => {
       epoch,
       ...(spec.ended === true ? { closed: true } : reopening ? { closed: false } : {}),
       ...(spec.state === 'failed' || spec.state === 'interrupted' ? { outcome: spec.state } : clearsOutcome(spec) ? { outcome: undefined } : {}),
+      ...(runId === undefined ? {} : { seenRunIds: [...(log.seenRunIds ?? []), runId].slice(-RUN_IDS_KEPT) }),
     });
   const nowIso = new Date(nowMs).toISOString();
   const base = sessionFields({ ...input, route }, threadId, lineage, nowIso);
@@ -488,7 +510,7 @@ export const planHook = (input: HookPlanInput): HookPlan => {
     ...(spec.ended === true ? { endedAt: nowIso } : spec.reopened === true ? { endedAt: null } : {}),
   };
   const workLogEvent = spec === 'activity' ? null : {
-    sourceEventId: `hook:${spec.eventName}:${sourceId}`.slice(0, 200), eventName: spec.eventName, occurredAt: nowIso, data: spec.data,
+    sourceEventId: hookSourceEventId(spec, epoch), eventName: spec.eventName, occurredAt: nowIso, data: spec.data,
   };
   const entry: HookOutboxEntry = {
     version: 2, key, sequence, createdAt: nowIso, origin: input.origin, workspace: input.workspace,

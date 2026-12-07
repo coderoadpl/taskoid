@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { closeSync, constants, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { err, ok, validation, type AppError, type Result } from '@taskoid/domain';
 import { z } from 'zod';
@@ -33,7 +33,11 @@ type InitCodexFileName = 'hooks.json' | 'config.toml' | 'AGENTS.md' | 'SKILL.md'
 interface InitCodexFile { file: InitCodexFileName; path: string; action: InitCodexAction }
 interface InitCodexReport { codexHome: string; projectDir: string; dryRun: boolean; files: InitCodexFile[] }
 interface InitCodexOptions { codexHome: string; projectDir: string; dryRun: boolean }
-interface InitCodexIo { rename: (from: string, to: string) => void; readFile?: (path: string) => Buffer }
+interface InitCodexIo {
+  rename: (from: string, to: string) => void;
+  readFile?: (path: string) => Buffer;
+  writeFile?: (fd: number, content: string | Buffer) => void;
+}
 
 interface PlannedFile extends InitCodexFile { target: string; content: string; mode: number; directoryMode: number; directories: string[] }
 
@@ -55,16 +59,47 @@ const readExisting = (path: string): { text: string; mode: number } | null => {
   }
 };
 
-const realRoot = (path: string): string => {
-  const absolute = resolve(path);
+const isPresent = (path: string): boolean => {
   try {
-    const real = realpathSync(absolute);
-    if (!lstatSync(real).isDirectory()) throw new InitCodexError(`${absolute} is not a directory`);
-    return real;
+    lstatSync(path);
+    return true;
   } catch (error) {
-    if (osCode(error) === 'ENOENT') return absolute;
+    const code = osCode(error);
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
     throw error;
   }
+};
+
+const deepestExisting = (absolute: string): { existing: string; real: string; missing: string[] } => {
+  const missing: string[] = [];
+  let existing = absolute;
+  while (!isPresent(existing) && dirname(existing) !== existing) {
+    missing.unshift(basename(existing));
+    existing = dirname(existing);
+  }
+  try {
+    return { existing, real: realpathSync(existing), missing };
+  } catch (error) {
+    if (osCode(error) === 'ENOENT') throw new UnsafeFileError(`${existing} is a symbolic link that does not resolve`);
+    throw error;
+  }
+};
+
+const chain = (root: string, parts: readonly string[]): string[] => [root, ...parts.map((_, index) => join(root, ...parts.slice(0, index + 1)))];
+
+interface Root { path: string; ancestors: string[] }
+
+const realRoot = (path: string): Root => {
+  const { existing, real, missing } = deepestExisting(resolve(path));
+  if (!lstatSync(real).isDirectory()) throw new InitCodexError(`${existing} is not a directory`);
+  const directories = chain(real, missing);
+  for (const directory of directories) assertRealDirectory(directory);
+  return { path: join(real, ...missing), ancestors: directories.slice(0, -1) };
+};
+
+const canonical = (path: string): string => {
+  const { real, missing } = deepestExisting(path);
+  return join(real, ...missing);
 };
 
 const isOurHook = (handler: unknown): boolean => {
@@ -162,17 +197,15 @@ const linkTargetInside = (root: string, path: string): string => {
   return real;
 };
 
-const chain = (root: string, parts: readonly string[]): string[] => [root, ...parts.map((_, index) => join(root, ...parts.slice(0, index + 1)))];
-
 const planFile = (
-  file: InitCodexFileName, root: string, segments: readonly string[], defaultMode: number, merge: (text: string | null) => string | null,
+  file: InitCodexFileName, { path: root, ancestors }: Root, segments: readonly string[], defaultMode: number, merge: (text: string | null) => string | null,
   followLinkInside = false,
 ): PlannedFile => {
   for (const directory of chain(root, segments.slice(0, -1))) assertRealDirectory(directory);
   const path = join(root, ...segments);
   const target = followLinkInside ? linkTargetInside(root, path) : path;
   const inside = relative(root, dirname(target));
-  const directories = chain(root, inside === '' ? [] : inside.split(sep));
+  const directories = [...ancestors, ...chain(root, inside === '' ? [] : inside.split(sep))];
   for (const directory of directories) assertRealDirectory(directory);
   const existing = readExisting(target);
   const content = merge(existing?.text ?? null);
@@ -183,31 +216,29 @@ const planFile = (
   };
 };
 
-const assertNoCollision = (codexHome: string, projectDir: string, planned: readonly PlannedFile[]): void => {
-  if (codexHome === projectDir) throw new InitCodexError(`the Codex home and the project are the same directory (${codexHome}); their targets collide`);
+const assertNoCollision = (planned: readonly PlannedFile[]): void => {
   const seen = new Map<string, string>();
   for (const file of planned) {
-    const other = seen.get(file.target);
-    if (other !== undefined) throw new InitCodexError(`${other} and ${file.file} both resolve to ${file.target}; targets collide`);
-    seen.set(file.target, file.file);
+    const target = canonical(file.target);
+    const other = seen.get(target);
+    if (other !== undefined) throw new InitCodexError(`${other} and ${file.file} both resolve to ${target}; targets collide`);
+    seen.set(target, file.file);
   }
 };
 
 const temporaryFor = (path: string): string => `${path}.taskoid-${randomBytes(6).toString('hex')}.tmp`;
 
-const writeTemporary = (path: string, content: string | Buffer, mode: number): string => {
+interface Scratch { io: InitCodexIo; temporaries: string[]; created: string[] }
+
+const writeTemporary = (path: string, content: string | Buffer, mode: number, scratch: Scratch): string => {
   const temporary = temporaryFor(path);
+  const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode);
+  scratch.temporaries.push(temporary);
   try {
-    const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode);
-    try {
-      fchmodSync(fd, mode);
-      writeFileSync(fd, content);
-    } finally {
-      closeSync(fd);
-    }
-  } catch (error) {
-    rmSync(temporary, { force: true });
-    throw error;
+    fchmodSync(fd, mode);
+    (scratch.io.writeFile ?? writeFileSync)(fd, content);
+  } finally {
+    closeSync(fd);
   }
   return temporary;
 };
@@ -220,15 +251,6 @@ const exists = (path: string): boolean => {
     if (osCode(error) === 'ENOENT') return false;
     throw error;
   }
-};
-
-const missingAncestors = (directory: string): string[] => {
-  const missing: string[] = [];
-  for (let current = directory; !exists(current); current = dirname(current)) {
-    missing.unshift(current);
-    if (dirname(current) === current) break;
-  }
-  return missing;
 };
 
 const assertNotLink = (path: string): void => {
@@ -244,23 +266,25 @@ const verifyTarget = (planned: PlannedFile): void => {
   assertNotLink(planned.target);
 };
 
-const stage = (planned: PlannedFile, created: string[]): string => {
+const stage = (planned: PlannedFile, scratch: Scratch): string => {
   for (const directory of planned.directories) {
-    for (const missing of missingAncestors(directory)) {
-      mkdirSync(missing, { mode: planned.directoryMode });
-      created.push(missing);
+    if (!exists(directory)) {
+      mkdirSync(directory, { mode: planned.directoryMode });
+      scratch.created.push(directory);
     }
     assertRealDirectory(directory);
   }
   verifyTarget(planned);
-  return writeTemporary(planned.target, planned.content, planned.mode);
+  return writeTemporary(planned.target, planned.content, planned.mode, scratch);
 };
 
-const removeTemporary = (temporary: string, cleanupErrors: string[]): void => {
-  try {
-    rmSync(temporary, { force: true });
-  } catch (error) {
-    cleanupErrors.push(`${temporary}: ${message(error)}`);
+const removeTemporaries = (temporaries: readonly string[], cleanupErrors: string[]): void => {
+  for (const temporary of temporaries) {
+    try {
+      rmSync(temporary, { force: true });
+    } catch (error) {
+      cleanupErrors.push(`${temporary}: ${message(error)}`);
+    }
   }
 };
 
@@ -274,7 +298,8 @@ const removeCreated = (created: readonly string[], cleanupErrors: string[]): voi
   }
 };
 
-const leftovers = (cleanupErrors: readonly string[]): string => (cleanupErrors.length === 0 ? '' : `; ${String(cleanupErrors.length)} leftover path(s) could not be removed`);
+const leftovers = (cleanupErrors: readonly string[]): string =>
+  (cleanupErrors.length === 0 ? '' : `; ${String(cleanupErrors.length)} leftover path(s) could not be removed (${cleanupErrors.join('; ')})`);
 
 interface Staged { planned: PlannedFile; temporary: string; backup: { bytes: Buffer; mode: number } | null }
 
@@ -284,27 +309,27 @@ const backupOf = (planned: PlannedFile, io: InitCodexIo): Staged['backup'] => {
   return { bytes: (io.readFile ?? readFileSync)(planned.target), mode: lstatSync(planned.target).mode & 0o777 };
 };
 
-const restore = (staged: Staged): void => {
+const restore = (staged: Staged, scratch: Scratch): void => {
   if (staged.backup === null) {
     rmSync(staged.planned.target, { force: true });
     return;
   }
-  renameSync(writeTemporary(staged.planned.target, staged.backup.bytes, staged.backup.mode), staged.planned.target);
+  scratch.io.rename(writeTemporary(staged.planned.target, staged.backup.bytes, staged.backup.mode, scratch), staged.planned.target);
 };
 
 const DEFAULT_IO: InitCodexIo = { rename: renameSync };
 
 const apply = (planned: readonly PlannedFile[], files: readonly InitCodexFile[], io: InitCodexIo): Result<null, AppError> => {
   const staged: Staged[] = [];
-  const created: string[] = [];
+  const scratch: Scratch = { io, temporaries: [], created: [] };
   for (const file of planned) {
     try {
       const backup = backupOf(file, io);
-      staged.push({ planned: file, temporary: stage(file, created), backup });
+      staged.push({ planned: file, temporary: stage(file, scratch), backup });
     } catch (error) {
       const cleanupErrors: string[] = [];
-      for (const done of staged) removeTemporary(done.temporary, cleanupErrors);
-      removeCreated(created, cleanupErrors);
+      removeTemporaries(scratch.temporaries, cleanupErrors);
+      removeCreated(scratch.created, cleanupErrors);
       return err(validation(
         `Cannot write ${file.path}: ${message(error)}${cleanupErrors.length === 0 ? '; nothing was written' : leftovers(cleanupErrors)}`,
         { files, applied: [], rolledBack: [], failed: file.path, cleanupErrors },
@@ -312,7 +337,7 @@ const apply = (planned: readonly PlannedFile[], files: readonly InitCodexFile[],
     }
   }
   const committed: Staged[] = [];
-  for (const [index, item] of staged.entries()) {
+  for (const item of staged) {
     try {
       verifyTarget(item.planned);
       io.rename(item.temporary, item.planned.target);
@@ -322,14 +347,14 @@ const apply = (planned: readonly PlannedFile[], files: readonly InitCodexFile[],
       const rolledBack: string[] = [];
       for (const done of [...committed].reverse()) {
         try {
-          restore(done);
+          restore(done, scratch);
           rolledBack.push(done.planned.path);
         } catch {
           continue;
         }
       }
-      for (const pending of staged.slice(index)) removeTemporary(pending.temporary, cleanupErrors);
-      if (rolledBack.length === committed.length) removeCreated(created, cleanupErrors);
+      removeTemporaries(scratch.temporaries, cleanupErrors);
+      if (rolledBack.length === committed.length) removeCreated(scratch.created, cleanupErrors);
       const applied = committed.map((done) => done.planned.path);
       const kept = applied.length - rolledBack.length;
       return err(validation(
@@ -347,8 +372,8 @@ export const defaultCodexHome = (env: Readonly<Record<string, string | undefined
 };
 
 export const initCodex = (options: InitCodexOptions, io: InitCodexIo = DEFAULT_IO): Result<InitCodexReport, AppError> => {
-  let codexHome: string;
-  let projectDir: string;
+  let codexHome: Root;
+  let projectDir: Root;
   let planned: PlannedFile[];
   try {
     codexHome = realRoot(options.codexHome);
@@ -359,7 +384,7 @@ export const initCodex = (options: InitCodexOptions, io: InitCodexIo = DEFAULT_I
       planFile('AGENTS.md', projectDir, ['AGENTS.md'], 0o644, mergeAgents, true),
       planFile('SKILL.md', projectDir, ['.agents', 'skills', 'taskoid', 'SKILL.md'], 0o644, (text) => (text === TASKOID_SKILL ? null : TASKOID_SKILL)),
     ];
-    assertNoCollision(codexHome, projectDir, planned);
+    assertNoCollision(planned);
   } catch (error) {
     if (error instanceof InitCodexError || error instanceof UnsafeFileError) return err(validation(`${error.message}; nothing was written`));
     return err(validation(`Cannot read the Codex setup: ${message(error)}; nothing was written`));
@@ -369,7 +394,7 @@ export const initCodex = (options: InitCodexOptions, io: InitCodexIo = DEFAULT_I
     const applied = apply(planned.filter((file) => file.action !== 'unchanged'), files, io);
     if (!applied.ok) return applied;
   }
-  return ok({ codexHome, projectDir, dryRun: options.dryRun, files });
+  return ok({ codexHome: codexHome.path, projectDir: projectDir.path, dryRun: options.dryRun, files });
 };
 
 export const initCodexLines = (report: InitCodexReport): string =>

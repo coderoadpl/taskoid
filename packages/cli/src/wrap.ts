@@ -4,6 +4,7 @@ import { StringDecoder } from 'node:string_decoder';
 import type { Writable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 
+import { workLogIdentityTextSchema } from '@taskoid/domain';
 import { z } from 'zod';
 
 import { flushHookQueue, runHook, type HookDeps } from './hook.js';
@@ -52,7 +53,6 @@ const codexEventSchema = z.looseObject({ type: z.string() });
 const threadStartedSchema = z.looseObject({ thread_id: z.string().min(1) });
 const errorSchema = z.object({ error: z.unknown() });
 const lineageValueSchema = z.string().min(1);
-const sessionIdSchema = z.string().min(1);
 const nestedThreadSchema = z.record(z.string(), z.unknown());
 
 const parseLine = (line: string): z.infer<typeof codexEventSchema> | null => {
@@ -83,30 +83,30 @@ const sessionIdOf = (event: Record<string, unknown>, threadId: string): string =
   const thread = nestedThreadSchema.safeParse(event['thread']);
   const nested = thread.success ? thread.data : {};
   for (const value of [...SESSION_ID_KEYS.map((key) => event[key]), ...SESSION_ID_KEYS.map((key) => nested[key])]) {
-    const parsed = sessionIdSchema.safeParse(value);
-    if (parsed.success) return parsed.data;
+    const parsed = typeof value === 'string' ? workLogIdentityTextSchema.safeParse(value.trim()) : null;
+    if (parsed?.success === true) return parsed.data;
   }
   return threadId;
 };
 
-const codexTokens = (args: readonly string[]): string[] => {
+const codexTokens = (args: readonly string[]): { tokens: string[]; rest: string[] } => {
   const tokens: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index] ?? '';
-    if (arg === '--') break;
+    if (arg === '--') return { tokens, rest: args.slice(index + 1) };
     if (CODEX_VALUE_FLAGS.has(arg)) index += 1;
     else tokens.push(arg);
   }
-  return tokens;
+  return { tokens, rest: [] };
 };
 
 const invokesResume = (args: readonly string[]): boolean => {
-  const tokens = codexTokens(args);
+  const { tokens, rest } = codexTokens(args);
   const positions = tokens.flatMap((token, index) => (token.startsWith('-') ? [] : [index]));
   const [first, second] = positions.map((index) => tokens[index]);
   const at = first === 'resume' ? positions[0] : (first === 'exec' || first === 'e') && second === 'resume' ? positions[1] : undefined;
   if (at === undefined) return false;
-  return tokens.slice(at + 1).some((token) => token === '--last' || !token.startsWith('-'));
+  return rest.length > 0 || tokens.slice(at + 1).some((token) => token === '--last' || !token.startsWith('-'));
 };
 
 const isGroupAlive = (pid: number): boolean => {
@@ -329,6 +329,10 @@ export const runWrap = (request: WrapRequest, deps: WrapDeps): Promise<number> =
     if (finished) return;
     finished = true;
     clearTimers();
+    if (ownGroup && child.pid !== undefined && groupDeadline === null && isGroupAlive(child.pid)) {
+      signalChild('SIGTERM');
+      armGroupDeadline();
+    }
     consume(`${decoder.end()}\n`);
     const { code, signal } = exitStatus ?? fallback;
     const exitCode = code ?? (signal === null ? 1 : signalExitCode(signal));
@@ -350,10 +354,6 @@ export const runWrap = (request: WrapRequest, deps: WrapDeps): Promise<number> =
     exitStatus = { code, signal };
     if (finished) return;
     drainTimer = setTimeout(() => {
-      if (ownGroup && child.pid !== undefined && isGroupAlive(child.pid)) {
-        signalChild('SIGTERM');
-        armGroupDeadline();
-      }
       child.stdout.destroy();
       settle();
     }, deps.drainGraceMs ?? DRAIN_GRACE_MS);

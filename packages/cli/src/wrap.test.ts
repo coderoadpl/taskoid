@@ -5,10 +5,11 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { workLogEventToWire, workLogToWire } from '@taskoid/contract';
 import type { WorkLog } from '@taskoid/domain';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import type { CliConfig } from './config.js';
@@ -24,7 +25,11 @@ const hangingFetch: typeof fetch = (_input, init) => new Promise((_resolve, reje
   init?.signal?.addEventListener('abort', () => { reject(new Error('aborted')); });
 });
 
-const GRANDCHILD = "process.on('SIGINT', () => {}); process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000);";
+const GRANDCHILD = [
+  "process.on('SIGINT', () => {}); process.on('SIGTERM', () => {});",
+  "const fs = require('node:fs'); fs.writeFileSync(process.argv[1] + '.tmp', String(process.pid)); fs.renameSync(process.argv[1] + '.tmp', process.argv[1]);",
+  'setInterval(() => {}, 1000);',
+].join(' ');
 
 const MOCK_CODEX = `
 import { spawn } from 'node:child_process';
@@ -42,7 +47,7 @@ if (mode === 'plain') {
   finish(4);
 } else {
   out({ type: 'thread.started', thread_id: ${JSON.stringify(THREAD)}, ...(mode === 'fork' ? { forked_from_id: ${JSON.stringify(PARENT)} } : {}) });
-  if (mode.startsWith('grandchild')) await trappedGrandchild(mode !== 'grandchild-quiet-hang');
+  if (mode.startsWith('grandchild')) await trappedGrandchild(!mode.startsWith('grandchild-quiet'));
   out({ type: 'turn.started' });
   process.stdout.write('not json at all\\n');
   if (mode === 'huge') process.stdout.write('{"type":"turn.failed","pad":"' + 'x'.repeat(1100000) + '"}\\n');
@@ -73,7 +78,7 @@ if (mode === 'plain') {
     setTimeout(() => finish(0), 300);
   } else if (mode === 'hang' || mode === 'grandchild-hang' || mode === 'grandchild-quiet-hang') {
     setInterval(() => {}, 1000);
-  } else if (mode === 'grandchild') {
+  } else if (mode === 'grandchild' || mode === 'grandchild-quiet') {
     out({ type: 'turn.completed', usage: { input_tokens: 1 } });
     finish(0);
   } else {
@@ -210,6 +215,13 @@ const signalCode = (pid: number): string | undefined => {
   }
 };
 
+const readPid = (pidFile: string): number => {
+  const text = readFileSync(pidFile, 'utf8');
+  const pid = /^[1-9][0-9]*$/u.test(text) ? Number(text) : Number.NaN;
+  if (!Number.isSafeInteger(pid) || pid < 2) throw new Error(`${pidFile} holds no usable pid: ${JSON.stringify(text)}`);
+  return pid;
+};
+
 const alive = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
@@ -311,6 +323,10 @@ describe('runWrap', () => {
     expect(await sources(['-m', 'resume', 'exec', 'say hi'])).toBe('startup');
     expect(await sources(['--model=gpt', 'exec', '-c', 'x=1', 'resume', '--last'])).toBe('resume');
     expect(await sources(['exec', '--', 'resume', THREAD])).toBe('startup');
+    expect(await sources(['exec', 'resume', '--', 'th-1'])).toBe('resume');
+    expect(await sources(['resume', '--', 'th-1'])).toBe('resume');
+    expect(await sources(['exec', 'resume', '--'])).toBe('startup');
+    expect(await sources(['exec', '--json', '--', 'resume', 'th-1'])).toBe('startup');
     expect(await sources(['exec', 'fix the resume bug'])).toBe('startup');
     const resumed = await wrap(['exec', 'resume', THREAD], { command: codex, bare: true });
     expect(resumed.entries[0]?.upsert['startedAt']).toBeUndefined();
@@ -325,6 +341,10 @@ describe('runWrap', () => {
     expect(result.entries[0]?.upsert).toMatchObject({ nativeThreadId: THREAD, rootSessionId: PARENT, resume: { executable: 'codex', args: ['exec', 'resume', THREAD] } });
     const nested = await wrap([], { command: shim('codex-nested', { thread_id: THREAD, thread: { sessionId: PARENT } }), bare: true });
     expect(nested.entries[0]?.nativeSessionId).toBe(PARENT);
+    const blank = await wrap([], { command: shim('codex-blank-session', { type: 'thread.started', thread_id: 'th-1', session_id: '   ' }), bare: true });
+    expect(blank.entries.map((entry) => [entry.nativeSessionId, entry.threadId])).toEqual([['th-1', 'th-1'], ['th-1', 'th-1'], ['th-1', 'th-1']]);
+    const unsafe = await wrap([], { command: shim('codex-unsafe-session', { thread_id: THREAD, session_id: 'a\u0007b', thread: { sessionId: ` ${PARENT} ` } }), bare: true });
+    expect(unsafe.entries[0]?.nativeSessionId).toBe(PARENT);
   });
 
   it('forwards SIGINT, exits 128 + 2 and records the interruption after the end', async () => {
@@ -353,6 +373,44 @@ describe('runWrap', () => {
     expect(summary(result.entries).map(([event]) => event)).toEqual(['SessionStart', 'Stop', 'SessionEnd']);
   });
 
+  it('aborts the final flush at exactly 5000 ms when no bound is given', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const timeouts = new Set<AbortSignal>();
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+      const never = new AbortController().signal;
+      timeouts.add(never);
+      return never;
+    });
+    const combined = vi.spyOn(AbortSignal, 'any');
+    try {
+      let settled = false;
+      const running = wrap([], { fetchImpl: hangingFetch, stdinIsTTY: true }).finally(() => {
+        settled = true;
+      });
+      const finalSignal = async (): Promise<AbortSignal> => {
+        for (let attempt = 0; attempt < 1000; attempt += 1) {
+          const open = combined.mock.calls.flatMap(([sources]) => sources).find((signal) => !signal.aborted && !timeouts.has(signal));
+          if (open !== undefined && vi.getTimerCount() === 1) return open;
+          await sleep(5);
+        }
+        throw new Error('the final flush never started');
+      };
+      const signal = await finalSignal();
+      vi.advanceTimersByTime(4999);
+      expect(signal.aborted).toBe(false);
+      await sleep(20);
+      expect(settled).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(signal.aborted).toBe(true);
+      const result = await running;
+      expect(result.exitCode).toBe(0);
+      expect(summary(result.entries).map(([event]) => event)).toEqual(['SessionStart', 'Stop', 'SessionEnd']);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
   it('keeps every entry when an exit aborts a hanging background flush and delivers them in the final flush', async () => {
     const server = firstCallHangs();
     const result = await wrap(['linger'], { fetchImpl: server.fetchImpl, finalFlushMs: 3000 });
@@ -365,6 +423,7 @@ describe('runWrap', () => {
 
   it.each([
     ['SIGINT after the grandchild closed stdout', 'grandchild-quiet-hang', true],
+    ['a normal exit after the grandchild closed stdout', 'grandchild-quiet', false],
     ['a normal exit while the grandchild holds stdout', 'grandchild', false],
     ['SIGINT while the grandchild holds stdout', 'grandchild-hang', true],
   ])('kills a grandchild that traps SIGINT and SIGTERM on %s before returning', async (_label, mode, interrupt) => {
@@ -377,7 +436,7 @@ describe('runWrap', () => {
         signals.emit('SIGINT', 'SIGINT');
       }
     } });
-    const pid = Number(readFileSync(pidFile, 'utf8'));
+    const pid = readPid(pidFile);
     const code = signalCode(pid);
     if (code === undefined) process.kill(pid, 'SIGKILL');
     expect(code).toBe('ESRCH');
@@ -389,7 +448,7 @@ describe('runWrap', () => {
   it('returns after the drain grace when a terminal-attached command leaves a grandchild holding stdout', async () => {
     const pidFile = join(root, `grandchild-${String(counter + 1)}.pid`);
     const result = await wrap(['grandchild', pidFile], { stdinIsTTY: true });
-    const pid = Number(readFileSync(pidFile, 'utf8'));
+    const pid = readPid(pidFile);
     try {
       expect(result.exitCode).toBe(0);
       expect(result.elapsedMs).toBeLessThan(5000);

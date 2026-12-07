@@ -258,7 +258,7 @@ describe('runHook offline', () => {
     expect(owner).toMatchObject({ flushed: 3, pending: 0 });
     const events = server.requests.filter((request) => request.path.endsWith('/events')).map((request) => String(request.body['sourceEventId']));
     expect(events[0]).toMatch(/^hook:session\.interrupted:/u);
-    expect(events.slice(1)).toEqual(['hook:tool.receipt:tu-1', 'hook:tool.receipt:tu-2', 'hook:tool.receipt:tu-3']);
+    expect(events.slice(1)).toEqual(['hook:tool.receipt:e0:tool:tu-1', 'hook:tool.receipt:e0:tool:tu-2', 'hook:tool.receipt:e0:tool:tu-3']);
   });
 
   it('refuses a new entry at the cap unless it can evict an auth-deferred one', async () => {
@@ -345,6 +345,48 @@ describe('runHook events', () => {
     const ended = server.requests.filter((request) => request.body['eventName'] === 'session.ended').map((request) => request.body['sourceEventId']);
     expect(ended).toHaveLength(2);
     expect(new Set(ended).size).toBe(2);
+  });
+
+  it('never reopens a WorkLog for a resume run id replayed while its first delivery is still queued offline', async () => {
+    const harness = setup();
+    const end = { session_id: 'rr-1', thread_id: 'rr-1', reason: 'exit' };
+    const resume = { session_id: 'rr-1', thread_id: 'rr-1', source: 'resume', run_id: 'r2' };
+    await hook(harness, 'codex', 'SessionStart', { session_id: 'rr-1', thread_id: 'rr-1', source: 'startup' }, downFetch);
+    await hook(harness, 'codex', 'SessionEnd', end, downFetch);
+    expect(await hook(harness, 'codex', 'SessionStart', resume, downFetch)).toMatchObject({ queued: true, pending: 3 });
+    await hook(harness, 'codex', 'SessionEnd', end, downFetch);
+    expect(await hook(harness, 'codex', 'SessionStart', resume, downFetch)).toMatchObject({ queued: false, pending: 4 });
+    expect(await hook(harness, 'codex', 'SessionEnd', end, downFetch)).toMatchObject({ queued: false, pending: 4 });
+
+    harness.clock.now += 3_000;
+    const server = fakeServer();
+    expect(await hook(harness, 'codex', 'SessionStart', resume, server.fetchImpl)).toMatchObject({ queued: false, flushed: 4, pending: 0 });
+    const events = server.requests.filter((request) => request.path.endsWith('/events')).map((request) => request.body['sourceEventId']);
+    expect(events).toEqual([
+      expect.stringMatching(/^hook:session\.started:e0:digest:[0-9a-f]+$/u), expect.stringMatching(/^hook:session\.ended:e0:digest:[0-9a-f]+$/u),
+      'hook:session.started:e1:run:r2', expect.stringMatching(/^hook:session\.ended:e1:digest:[0-9a-f]+$/u),
+    ]);
+    expect(openHookOutbox(harness.outboxDir).readState(scope('rr-1', 'acme', 'codex')).logs).toMatchObject({ 'rr-1|': { epoch: 1, closed: true } });
+  });
+
+  it('never reopens a WorkLog for a resume run id replayed after a later run opened the next epoch', async () => {
+    const harness = setup();
+    const server = fakeServer();
+    const end = { session_id: 'rx-1', thread_id: 'rx-1', reason: 'exit' };
+    const resume = (runId: string) => ({ session_id: 'rx-1', thread_id: 'rx-1', source: 'resume', run_id: runId });
+    await hook(harness, 'codex', 'SessionStart', { session_id: 'rx-1', thread_id: 'rx-1', source: 'startup' }, server.fetchImpl);
+    await hook(harness, 'codex', 'SessionEnd', end, server.fetchImpl);
+    await hook(harness, 'codex', 'SessionStart', resume('r2'), server.fetchImpl);
+    await hook(harness, 'codex', 'SessionEnd', end, server.fetchImpl);
+    await hook(harness, 'codex', 'SessionStart', resume('r3'), server.fetchImpl);
+    await hook(harness, 'codex', 'SessionEnd', end, server.fetchImpl);
+    const before = server.requests.length;
+    expect(await hook(harness, 'codex', 'SessionStart', resume('r2'), server.fetchImpl)).toMatchObject({ queued: false, flushed: 0, pending: 0 });
+    expect(await hook(harness, 'codex', 'SessionEnd', end, server.fetchImpl)).toMatchObject({ queued: false, flushed: 0 });
+    expect(server.requests).toHaveLength(before);
+    const started = server.requests.filter((request) => request.body['eventName'] === 'session.started').map((request) => request.body['sourceEventId']);
+    expect(started.slice(1)).toEqual(['hook:session.started:e1:run:r2', 'hook:session.started:e2:run:r3']);
+    expect(openHookOutbox(harness.outboxDir).readState(scope('rx-1', 'acme', 'codex')).logs).toMatchObject({ 'rx-1|': { epoch: 2, closed: true, seenRunIds: ['r2', 'r3'] } });
   });
 
   it('never sends the prompt and prints context only when the task reference changes', async () => {

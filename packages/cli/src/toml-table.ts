@@ -27,13 +27,16 @@ const TAB = 0x09;
 const DELETE = 0x7f;
 const SPACE = 0x20;
 
-const DATE_PART = /^(\d{4})-(\d{2})-(\d{2})/u;
-const TIME_PART = /(\d{2}):(\d{2}):(\d{2})/u;
-const OFFSET_PART = /\d{2}:\d{2}(?:\.\d+)?[+-](\d{2}):(\d{2})$/u;
+const DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})(?:[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?([Zz]|[+-]\d{2}:\d{2})?)?$/u;
+const LOCAL_TIME = /^(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?$/u;
+const OFFSET = /^([+-])(\d{2}):(\d{2})$/u;
 const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
 const LAST_HOUR = 23;
 const LAST_MINUTE = 59;
 const LAST_SECOND = 60;
+const MINUTES_PER_HOUR = 60;
+const MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR;
+const LAST_MINUTE_OF_DAY = LAST_HOUR * MINUTES_PER_HOUR + LAST_MINUTE;
 
 const isLeapYear = (year: number): boolean => (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
 const daysIn = (year: number, month: number): number => (month === 2 && isLeapYear(year) ? 29 : DAYS_IN_MONTH[month - 1] ?? 0);
@@ -41,13 +44,34 @@ const within = (text: string | undefined, last: number, first = 0): boolean => {
   const value = Number(text);
   return value >= first && value <= last;
 };
+const clockInRange = (hour: string | undefined, minute: string | undefined, second: string | undefined): boolean =>
+  within(hour, LAST_HOUR) && within(minute, LAST_MINUTE) && within(second, LAST_SECOND);
+const offsetMinutes = (offset: string): number | null => {
+  if (offset === 'Z' || offset === 'z') return 0;
+  const parts = OFFSET.exec(offset);
+  if (parts === null || !within(parts[2], LAST_HOUR) || !within(parts[3], LAST_MINUTE)) return null;
+  return (parts[1] === '-' ? -1 : 1) * (Number(parts[2]) * MINUTES_PER_HOUR + Number(parts[3]));
+};
+const isLeapSecond = (date: { year: number; month: number; day: number }, minuteOfDay: number, offset: number): boolean => {
+  const utc = minuteOfDay - offset;
+  const shift = utc < 0 ? -1 : utc >= MINUTES_PER_DAY ? 1 : 0;
+  if (utc - shift * MINUTES_PER_DAY !== LAST_MINUTE_OF_DAY) return false;
+  return shift < 0 ? date.day === 1 : date.day + shift === daysIn(date.year, date.month);
+};
 const inRange = (scalar: string): boolean => {
-  const date = DATE_PART.exec(scalar);
-  if (date !== null && !(within(date[2], 12, 1) && within(date[3], daysIn(Number(date[1]), Number(date[2])), 1))) return false;
-  const time = TIME_PART.exec(scalar);
-  if (time !== null && !(within(time[1], LAST_HOUR) && within(time[2], LAST_MINUTE) && within(time[3], LAST_SECOND))) return false;
-  const offset = OFFSET_PART.exec(scalar);
-  return offset === null || (within(offset[1], LAST_HOUR) && within(offset[2], LAST_MINUTE));
+  const local = LOCAL_TIME.exec(scalar);
+  if (local !== null) return clockInRange(local[1], local[2], local[3]) && Number(local[3]) < LAST_SECOND;
+  const parts = DATE_TIME.exec(scalar);
+  if (parts === null) return true;
+  const [, yearText, monthText, dayText, hour, minute, second, offsetText] = parts;
+  const date = { year: Number(yearText), month: Number(monthText), day: Number(dayText) };
+  if (!within(monthText, 12, 1) || !within(dayText, daysIn(date.year, date.month), 1)) return false;
+  if (hour === undefined) return true;
+  if (!clockInRange(hour, minute, second)) return false;
+  const offset = offsetText === undefined ? null : offsetMinutes(offsetText);
+  if (offsetText !== undefined && offset === null) return false;
+  if (Number(second) < LAST_SECOND) return true;
+  return offset !== null && isLeapSecond(date, Number(hour) * MINUTES_PER_HOUR + Number(minute), offset);
 };
 
 const isControl = (char: string): boolean => {

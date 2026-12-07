@@ -208,14 +208,16 @@ describe('dedupe', () => {
     expect(hookPayloadDigest({ a: 1 })).not.toBe(hookPayloadDigest({ a: 2 }));
   });
 
-  it('keys on destination, installation, harness, session, thread, agent, event and source', () => {
+  it('keys on destination, installation, harness, session, thread, agent, event, source kind, source and epoch', () => {
     const parts = {
       destination: 'https://a.example|acme', installationId: 'ins_1', harness: 'codex', nativeSessionId: 's|1', threadId: 'th', agentId: null,
-      event: 'Stop', sourceId: 'x',
+      event: 'Stop', sourceKind: 'stop', sourceId: 'x@1', epoch: 0,
     } as const;
-    expect(hookDedupeKey(parts)).toBe('https%3A%2F%2Fa.example%7Cacme|ins_1|codex|s%7C1|th||Stop|x');
+    expect(hookDedupeKey(parts)).toBe('https%3A%2F%2Fa.example%7Cacme|ins_1|codex|s%7C1|th||Stop|stop|x%401|0');
     expect(hookDedupeKey({ ...parts, destination: 'https://a.example|other' })).not.toBe(hookDedupeKey(parts));
     expect(hookDedupeKey({ ...parts, threadId: 'th-2' })).not.toBe(hookDedupeKey(parts));
+    expect(hookDedupeKey({ ...parts, sourceKind: 'digest' })).not.toBe(hookDedupeKey(parts));
+    expect(hookDedupeKey({ ...parts, sourceId: 'x', epoch: 1 })).not.toBe(hookDedupeKey(parts));
   });
 
   it('keeps the latest 64 sent keys', () => {
@@ -236,7 +238,7 @@ describe('planHook', () => {
     const route: HookRoute = { kind: 'project', projectId: PROJECT, displayName: 'Taskoid', repoRoot: '/repo', worktreePath: '/wt' };
     const planned = plan({ session: session('claude-code', 'SessionStart', { session_id: 's', source: 'startup', cwd: '/wt' }), route });
     expect(planned.entry?.upsert).toMatchObject({ host: 'mbp', projectId: PROJECT, repoRoot: '/repo', worktreePath: '/wt', startedAt: '2026-12-07T10:00:00.000Z', localSequence: NOW });
-    expect(planned.entry?.workLogEvent).toMatchObject({ eventName: 'session.started', sourceEventId: 'hook:session.started:digest' });
+    expect(planned.entry?.workLogEvent).toMatchObject({ eventName: 'session.started', sourceEventId: 'hook:session.started:e0:digest:digest' });
     expect(planned.context).toEqual({ kind: 'session-start', route });
     expect(planned.state.lastSequence).toBe(NOW);
   });
@@ -286,7 +288,7 @@ describe('planHook', () => {
   it('sends receipts for Taskoid tools only, with a category-only failure', () => {
     expect(plan({ session: session('claude-code', 'PostToolUse', { session_id: 's', tool_name: 'Bash' }) }).entry).toBeNull();
     const receipt = plan({ session: session('claude-code', 'PostToolUse', { session_id: 's', tool_name: 'mcp__taskoid__task_get', tool_use_id: 'tu-1' }) });
-    expect(receipt.entry?.workLogEvent).toMatchObject({ eventName: 'tool.receipt', sourceEventId: 'hook:tool.receipt:tu-1' });
+    expect(receipt.entry?.workLogEvent).toMatchObject({ eventName: 'tool.receipt', sourceEventId: 'hook:tool.receipt:e0:tool:tu-1' });
     const failed = plan({ session: session('claude-code', 'PostToolUseFailure', { session_id: 's', tool_name: 'mcp__taskoid__task_get', error: 'token=abc123 denied' }) });
     expect(failed.entry?.workLogEvent?.data).toEqual({ tool: 'mcp__taskoid__task_get', error: { category: 'tool_error' } });
   });
@@ -345,7 +347,7 @@ describe('planHook', () => {
       .toMatchObject({ upsert: { state: 'failed' }, workLogEvent: { eventName: 'model.failed', data: { model: 'gpt-6.2-sol', error: { category: 'unknown' } } } });
     expect(plan({ session: session('codex', 'PostModelRequest', { session_id: 's', success: true }) }).entry).toBeNull();
     expect(plan({ session: session('codex', 'Interrupt', { session_id: 's', turn_id: 't-1' }) }).entry)
-      .toMatchObject({ upsert: { state: 'interrupted' }, workLogEvent: { eventName: 'session.interrupted', sourceEventId: 'hook:session.interrupted:t-1' } });
+      .toMatchObject({ upsert: { state: 'interrupted' }, workLogEvent: { eventName: 'session.interrupted', sourceEventId: 'hook:session.interrupted:e0:turn:t-1' } });
   });
 
   it('ends the WorkLog on SessionEnd', () => {
@@ -426,14 +428,14 @@ describe('planHook', () => {
     const resumed = plan({ session: session('claude-code', 'SessionStart', { session_id: 's', source: 'resume' }), state: ended.state, nowMs: NOW + 2 });
     expect(resumed.entry?.upsert).toMatchObject({ state: 'active', endedAt: null });
     expect(resumed.entry?.upsert).not.toHaveProperty('startedAt');
-    expect(resumed.entry?.workLogEvent?.sourceEventId).toBe('hook:session.started:digest@1');
+    expect(resumed.entry?.workLogEvent?.sourceEventId).toBe('hook:session.started:e1:digest:digest');
     const replayedStart = plan({ session: start, state: ended.state, nowMs: NOW + 3 });
     expect(replayedStart.entry).toBeNull();
     expect(replayedStart.context).toMatchObject({ kind: 'session-start' });
     expect(replayedStart.state.logs[hookLogKey(null, null)]).toMatchObject({ epoch: 0, closed: true });
     expect(resumed.state.logs[hookLogKey(null, null)]).toMatchObject({ epoch: 1, closed: false });
     const endedAgain = plan({ session: session('claude-code', 'SessionEnd', { session_id: 's', reason: 'exit' }), state: resumed.state, nowMs: NOW + 4 });
-    expect(endedAgain.entry?.workLogEvent?.sourceEventId).toBe('hook:session.ended:digest@1');
+    expect(endedAgain.entry?.workLogEvent?.sourceEventId).toBe('hook:session.ended:e1:digest:digest');
     expect(endedAgain.entry?.key).not.toBe(ended.entry?.key);
   });
 
@@ -470,19 +472,93 @@ describe('planHook', () => {
       return { state: current, entries };
     };
     const original = run(emptyHookSessionState(), [startup, end, resume, end], NOW);
-    expect(original.entries).toEqual(['hook:session.started:digest', 'hook:session.ended:digest', 'hook:session.started:run-2@1', 'hook:session.ended:digest@1']);
+    expect(original.entries).toEqual(['hook:session.started:e0:digest:digest', 'hook:session.ended:e0:digest:digest', 'hook:session.started:e1:run:run-2', 'hook:session.ended:e1:digest:digest']);
     expect(original.state.logs[hookLogKey('s', null)]).toMatchObject({ epoch: 1, closed: true });
     expect(run(original.state, [startup, end], NOW + 10).entries).toEqual([]);
     expect(run(original.state, [resume, end], NOW + 20).entries).toEqual([]);
     expect(run(original.state, [startup, end, resume, end], NOW + 30).entries).toEqual([]);
     const unnamed = session('codex', 'SessionStart', { session_id: 's', thread_id: 's', source: 'resume' });
-    expect(run(original.state, [unnamed], NOW + 40).entries).toEqual(['hook:session.started:digest@2']);
+    expect(run(original.state, [unnamed], NOW + 40).entries).toEqual(['hook:session.started:e2:digest:digest']);
+  });
+
+  it('never reopens an epoch for a run id it already planned, queued offline or sent in an earlier epoch', () => {
+    const startup = session('codex', 'SessionStart', { session_id: 's', thread_id: 's', source: 'startup' });
+    const end = session('codex', 'SessionEnd', { session_id: 's', thread_id: 's' });
+    const resume = (runId: string) => session('codex', 'SessionStart', { session_id: 's', thread_id: 's', source: 'resume', run_id: runId });
+    const replay = (events: readonly HookSession[], markSent: boolean) => {
+      let state = emptyHookSessionState();
+      events.forEach((event, index) => {
+        const planned = plan({ session: event, state, nowMs: NOW + index });
+        state = markSent && planned.entry !== null ? rememberSentKey(planned.state, planned.entry.key) : planned.state;
+      });
+      return state;
+    };
+    const offline = replay([startup, end, resume('r2'), end], false);
+    expect(offline.logs[hookLogKey('s', null)]).toMatchObject({ epoch: 1, closed: true, seenRunIds: ['r2'] });
+    const offlineReplay = plan({ session: resume('r2'), state: offline, nowMs: NOW + 10 });
+    expect(offlineReplay.entry).toBeNull();
+    expect(offlineReplay.context).toMatchObject({ kind: 'session-start' });
+    expect(offlineReplay.state.logs[hookLogKey('s', null)]).toMatchObject({ epoch: 1, closed: true });
+
+    for (const markSent of [true, false]) {
+      const later = replay([startup, end, resume('r2'), end, resume('r3'), end], markSent);
+      expect(later.logs[hookLogKey('s', null)], String(markSent)).toMatchObject({ epoch: 2, closed: true, seenRunIds: ['r2', 'r3'] });
+      const crossEpoch = plan({ session: resume('r2'), state: later, nowMs: NOW + 20 });
+      expect(crossEpoch.entry, String(markSent)).toBeNull();
+      expect(crossEpoch.state.logs[hookLogKey('s', null)], String(markSent)).toMatchObject({ epoch: 2, closed: true });
+    }
+
+    const open = plan({ session: resume('r9'), state: emptyHookSessionState() });
+    expect(open.entry).not.toBeNull();
+    expect(plan({ session: resume('r9'), state: open.state, nowMs: NOW + 1 }).entry).toBeNull();
+  });
+
+  it('remembers the latest 64 run ids per WorkLog', () => {
+    let state = emptyHookSessionState();
+    for (let index = 0; index < 70; index += 1) {
+      state = plan({ session: session('claude-code', 'SessionStart', { session_id: 's', run_id: `run-${String(index)}` }), state, nowMs: NOW + index }).state;
+    }
+    const seen = state.logs[hookLogKey(null, null)]?.seenRunIds ?? [];
+    expect(seen).toHaveLength(64);
+    expect(seen[0]).toBe('run-6');
+    expect(seen.at(-1)).toBe('run-69');
+    expect(plan({ session: session('claude-code', 'SessionStart', { session_id: 's', run_id: 'run-0' }), state, nowMs: NOW + 100 }).entry).not.toBeNull();
+  });
+
+  it('keeps a resumed run id apart from an earlier run id that carries an epoch-like suffix', () => {
+    const first = plan({ session: session('codex', 'SessionStart', { session_id: 's', thread_id: 's', source: 'startup', run_id: 'x@1' }) });
+    const firstState = first.entry === null ? first.state : rememberSentKey(first.state, first.entry.key);
+    const ended = plan({ session: session('codex', 'SessionEnd', { session_id: 's', thread_id: 's' }), state: firstState, nowMs: NOW + 1 });
+    const endedState = ended.entry === null ? ended.state : rememberSentKey(ended.state, ended.entry.key);
+    const resumed = plan({ session: session('codex', 'SessionStart', { session_id: 's', thread_id: 's', source: 'resume', run_id: 'x' }), state: endedState, nowMs: NOW + 2 });
+    expect(first.entry?.workLogEvent?.sourceEventId).toBe('hook:session.started:e0:run:x%401');
+    expect(resumed.entry?.workLogEvent?.sourceEventId).toBe('hook:session.started:e1:run:x');
+    expect(resumed.entry?.key).not.toBe(first.entry?.key);
+    expect(resumed.state.logs[hookLogKey('s', null)]).toMatchObject({ epoch: 1, closed: false });
+  });
+
+  it('hashes a long source id instead of truncating it, so two ids sharing a long prefix stay apart', () => {
+    const prefix = 'p'.repeat(249);
+    const receipt = (toolUseId: string) => plan({ session: session('claude-code', 'PostToolUse', { session_id: 's', tool_name: 'mcp__taskoid__task_get', tool_use_id: toolUseId }) });
+    const left = receipt(`${prefix}a`);
+    const right = receipt(`${prefix}b`);
+    expect(left.entry?.key).not.toBe(right.entry?.key);
+    const leftId = left.entry?.workLogEvent?.sourceEventId ?? '';
+    const rightId = right.entry?.workLogEvent?.sourceEventId ?? '';
+    expect(leftId).not.toBe(rightId);
+    for (const id of [leftId, rightId]) {
+      expect(id).toMatch(/^hook:tool\.receipt:e0:tool:h:[0-9a-f]{64}$/u);
+      expect(id.length).toBeLessThanOrEqual(120);
+    }
+    expect(hookOutboxEntrySchema.safeParse(left.entry).success).toBe(true);
+    const short = receipt('tu:1/2');
+    expect(short.entry?.workLogEvent?.sourceEventId).toBe('hook:tool.receipt:e0:tool:tu%3A1%2F2');
   });
 
   it('keeps an explicit SessionStart run id as its source id', () => {
     for (const field of ['event_id', 'eventId', 'run_id', 'runId', 'invocation_id', 'invocationId']) {
       const planned = plan({ session: session('claude-code', 'SessionStart', { session_id: 's', [field]: 'run-1' }) });
-      expect(planned.entry?.workLogEvent?.sourceEventId, field).toBe('hook:session.started:run-1');
+      expect(planned.entry?.workLogEvent?.sourceEventId, field).toBe('hook:session.started:e0:run:run-1');
     }
     expect(session('claude-code', 'Stop', { session_id: 's', run_id: 'run-1' }).runId).toBeUndefined();
   });
@@ -504,7 +580,7 @@ describe('planHook', () => {
     const stopAgain = plan({ session: subStop, state: startAgain.state, nowMs: NOW + 3 });
     expect(startAgain.entry?.key).toBe(started.entry?.key);
     expect(stopAgain.entry?.key).toBe(stopped.entry?.key);
-    expect(stopAgain.entry?.workLogEvent?.sourceEventId).toBe('hook:subagent.stopped:agent-7');
+    expect(stopAgain.entry?.workLogEvent?.sourceEventId).toBe('hook:subagent.stopped:e0:agent:agent-7');
   });
 
   it('keeps a failure or an interruption as the final state and recovers on the next successful Stop', () => {
