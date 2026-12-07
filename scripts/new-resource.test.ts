@@ -355,8 +355,8 @@ describe('generateResource', () => {
   it.each([
     { name: 'annotation', prefix: 'cmt', separator: [] },
     { name: 'annotation', prefix: 'cmt', separator: ['--'] },
-    { name: 'work-log', prefix: 'wl', separator: [] },
-    { name: 'work-log', prefix: 'wl', separator: ['--'] },
+    { name: 'agent-run', prefix: 'wl', separator: [] },
+    { name: 'agent-run', prefix: 'wl', separator: ['--'] },
   ])('accepts the documented CLI prefix $prefix for $name with separator $separator', async ({ name, prefix, separator }) => {
     const result = await runEntry([...separator, name, '--prefix', prefix, '--dry-run']);
     expect(result.status, result.stderr).toBe(0);

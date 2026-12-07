@@ -90,7 +90,7 @@ export const catalogFixture = () => {
   };
   const deps: CatalogDeps = { catalog, ids, clock: { nowIso: () => '2026-11-24T00:00:00.000Z' } };
   const ctx = { identity, tenantCreationMode: 'closed' as const };
-  const publicId = (kind: 'prj' | 'sts' | 'sec' | 'tsk' | 'lbl' | 'act' | 'epc' | 'aud' | 'rel', id: string | undefined) => {
+  const publicId = (kind: 'prj' | 'sts' | 'sec' | 'tsk' | 'lbl' | 'act' | 'epc' | 'aud' | 'rel' | 'wl', id: string | undefined) => {
     const value = encodePublicId(kind, id);
     if (!value) throw new Error('Missing fixture id');
     return value;

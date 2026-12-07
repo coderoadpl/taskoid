@@ -31,13 +31,11 @@ const readable = (ctx: Ctx, log: WorkLog) => log.projectId === null || mayOnProj
 const writable = (ctx: Ctx, log: WorkLog | null): Result<WorkLog | null, AppError> => log === null ? ok(null) : !readable(ctx, log) ? missingLog()
   : log.projectId === null || mayOnProject(ctx, 'worklog:write', log.projectId) ? ok(log) : err(forbidden('Cannot write work logs in this project'));
 
-const readScope = (ctx: Ctx) => {
-  const scope = authorizeTenant(ctx, 'worklog:read');
+const readScope = (ctx: Ctx, scope: Result<string, AppError>) => {
   if (!scope.ok) return scope;
   return ctx.identity.scopes?.includes('worklogs:read') === false ? err(forbidden('The token cannot read work logs')) : scope;
 };
-const writeScope = (ctx: Ctx) => {
-  const scope = authorizeTenant(ctx, 'worklog:write');
+const writeScope = (ctx: Ctx, scope: Result<string, AppError>) => {
   if (!scope.ok) return scope;
   if (ctx.identity.scopes?.includes('worklogs:write') === false) return err(forbidden('The token cannot write work logs'));
   const actor = liveActor(ctx, scope.value);
@@ -127,7 +125,7 @@ const parentExists = async (ctx: Ctx, deps: WorkLogDeps, tenantId: string, paren
 const toWrite = (log: WorkLog): WriteResult => ({ workLog: workLogToWire(log) });
 
 export const listWorkLogs = async (ctx: Ctx, query: unknown, deps: Pick<WorkLogDeps, 'workLogs'>) => {
-  const scope = readScope(ctx);
+  const scope = readScope(ctx, authorizeTenant(ctx, 'worklog:read'));
   if (!scope.ok) return scope;
   const parsed = workLogsQuerySchema.safeParse(query);
   if (!parsed.success) return invalid('Invalid work log query', parsed.error);
@@ -158,7 +156,7 @@ export const listWorkLogs = async (ctx: Ctx, query: unknown, deps: Pick<WorkLogD
 };
 
 export const getWorkLog = async (ctx: Ctx, id: string, deps: Pick<WorkLogDeps, 'workLogs'>) => {
-  const scope = readScope(ctx);
+  const scope = readScope(ctx, authorizeTenant(ctx, 'worklog:read'));
   if (!scope.ok) return scope;
   const key = logId(id);
   if (!key.ok) return key;
@@ -174,7 +172,7 @@ export const getWorkLog = async (ctx: Ctx, id: string, deps: Pick<WorkLogDeps, '
 
 export const upsertWorkLog = async (ctx: Ctx, agentKind: string, nativeSessionId: string, body: unknown, deps: WorkLogDeps,
   request: WriteRequest, serialize: (data: WriteResult) => StoredResponse) => {
-  const scope = writeScope(ctx);
+  const scope = writeScope(ctx, authorizeTenant(ctx, 'worklog:write'));
   if (!scope.ok) return scope;
   const kind = workLogAgentKindSchema.safeParse(agentKind);
   if (!kind.success) return invalid('Invalid agent kind', kind.error);
@@ -239,7 +237,7 @@ const loadWritable = async (ctx: Ctx, deps: WorkLogDeps, tenantId: string, id: s
 
 export const updateWorkLog = async (ctx: Ctx, id: string, body: unknown, deps: WorkLogDeps, request: WriteRequest,
   serialize: (data: WriteResult) => StoredResponse) => {
-  const scope = writeScope(ctx);
+  const scope = writeScope(ctx, authorizeTenant(ctx, 'worklog:write'));
   if (!scope.ok) return scope;
   const key = logId(id);
   if (!key.ok) return key;
@@ -265,7 +263,7 @@ export const updateWorkLog = async (ctx: Ctx, id: string, body: unknown, deps: W
 
 export const linkWorkLogTask = async (ctx: Ctx, id: string, taskRef: string, body: unknown, deps: WorkLogDeps, request: WriteRequest,
   serialize: (data: LinkResult) => StoredResponse) => {
-  const scope = writeScope(ctx);
+  const scope = writeScope(ctx, authorizeTenant(ctx, 'worklog:write'));
   if (!scope.ok) return scope;
   const key = logId(id);
   if (!key.ok) return key;
@@ -294,7 +292,7 @@ export const linkWorkLogTask = async (ctx: Ctx, id: string, taskRef: string, bod
 
 export const addWorkLogEvent = async (ctx: Ctx, id: string, body: unknown, deps: WorkLogDeps, request: WriteRequest,
   serialize: (data: EventResult) => StoredResponse) => {
-  const scope = writeScope(ctx);
+  const scope = writeScope(ctx, authorizeTenant(ctx, 'worklog:write'));
   if (!scope.ok) return scope;
   const key = logId(id);
   if (!key.ok) return key;
@@ -329,7 +327,7 @@ export const addWorkLogEvent = async (ctx: Ctx, id: string, body: unknown, deps:
 
 export const routeWorkLog = async (ctx: Ctx, id: string, body: unknown, deps: WorkLogDeps, request: WriteRequest,
   serialize: (data: WriteResult) => StoredResponse) => {
-  const scope = writeScope(ctx);
+  const scope = writeScope(ctx, authorizeTenant(ctx, 'worklog:write'));
   if (!scope.ok) return scope;
   const key = logId(id);
   if (!key.ok) return key;
