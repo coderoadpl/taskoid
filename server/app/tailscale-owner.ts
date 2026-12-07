@@ -2,7 +2,7 @@ import { BlockList, isIP } from 'node:net';
 import type { MiddlewareHandler } from 'hono';
 import { TrieRouter } from 'hono/router/trie-router';
 import { API_PATHS, API_ROUTES, TENANT_HEADER, tailscaleWriteAttributionSchema, writeQuerySchema } from '@taskoid/contract';
-import { err, forbidden, notFound, ok, unauthorized, unavailable, validation, type AppError, type Identity, type Result } from '@taskoid/domain';
+import { appError, err, forbidden, notFound, ok, unauthorized, validation, type AppError, type Identity, type Result } from '@taskoid/domain';
 import { decideTaggedAgent } from '#core/tagged-agent.js';
 import type { TailnetPeerLookup } from '#core/tailnet-peer-port.js';
 import type { TailscaleOwnerReader } from '#core/tailscale-owner-port.js';
@@ -48,7 +48,7 @@ const tailnetPrincipal = async (request: Request, { settings, peers }: Tailscale
   const address = nativeServePeer(request);
   if (address === undefined || !isTailnetAddress(address)) return err(unauthorized());
   const peer = await peers?.lookup(address);
-  if (peer === undefined || peer.kind === 'unavailable') return err(unavailable('Tailnet identity is unavailable'));
+  if (peer === undefined || peer.kind === 'unavailable') return err(appError('unavailable', 'Tailnet identity is unavailable', { reason: 'tailnet_identity_unavailable' }));
   if (peer.kind !== 'tagged') return err(unauthorized());
   const decision = decideTaggedAgent(settings.taggedAgents, settings.tailnetSuffix, peer);
   if ('ok' in decision) return ok({ kind: 'tagged-agent', hostLabel: decision.ok });

@@ -1,0 +1,20 @@
+{
+  "retryable": [
+    "auth_required",
+    "idempotency_in_progress",
+    "internal",
+    "rate_limited",
+    "unauthorized",
+    "unavailable"
+  ],
+  "accessLost": [
+    "auth_required",
+    "unauthorized",
+    "workspace_not_found"
+  ],
+  "ambiguousDenial": [
+    "forbidden",
+    "insufficient_scope",
+    "not_found"
+  ]
+}

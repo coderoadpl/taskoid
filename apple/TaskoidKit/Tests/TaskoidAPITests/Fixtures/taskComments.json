@@ -1,0 +1,22 @@
+{
+  "body": {
+    "data": {
+      "items": [
+        {
+          "authorActorId": "<act#1>",
+          "body": "Ready to review.",
+          "createdAt": "2026-12-01T10:00:00.000Z",
+          "deletedAt": null,
+          "editedAt": null,
+          "id": "<cmt#1>",
+          "kind": "note",
+          "taskId": "<tsk#1>",
+          "version": 1
+        }
+      ],
+      "nextCursor": null
+    },
+    "ok": true
+  },
+  "status": 200
+}

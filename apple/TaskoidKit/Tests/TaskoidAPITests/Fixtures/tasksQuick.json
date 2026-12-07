@@ -1,0 +1,79 @@
+{
+  "body": {
+    "data": {
+      "mode": "preview",
+      "preview": {
+        "blockers": [],
+        "metadata": {
+          "locale": "en",
+          "originalText": "Write changelog tomorrow at 10 p2",
+          "parserVersion": "1",
+          "referenceInstant": "2026-12-01T10:00:00.000Z",
+          "timezone": "UTC",
+          "tokens": [
+            {
+              "end": 30,
+              "field": "due",
+              "kind": "date",
+              "start": 16,
+              "text": "tomorrow at 10",
+              "value": {
+                "at": "2026-12-01T10:00:00.000Z",
+                "kind": "instant",
+                "tz": "UTC"
+              }
+            },
+            {
+              "end": 33,
+              "kind": "priority",
+              "priority": 2,
+              "start": 31,
+              "text": "p2"
+            }
+          ]
+        },
+        "resolutions": [],
+        "task": {
+          "assigneeActorId": null,
+          "deadline": null,
+          "due": {
+            "at": "2026-12-01T10:00:00.000Z",
+            "kind": "instant",
+            "tz": "UTC"
+          },
+          "durationMinutes": null,
+          "labelIds": [],
+          "priority": 2,
+          "projectId": null,
+          "sectionId": null,
+          "start": null,
+          "title": "Write changelog"
+        },
+        "tokens": [
+          {
+            "end": 30,
+            "field": "due",
+            "kind": "date",
+            "start": 16,
+            "text": "tomorrow at 10",
+            "value": {
+              "at": "2026-12-01T10:00:00.000Z",
+              "kind": "instant",
+              "tz": "UTC"
+            }
+          },
+          {
+            "end": 33,
+            "kind": "priority",
+            "priority": 2,
+            "start": 31,
+            "text": "p2"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    "ok": true
+  },
+  "status": 200
+}

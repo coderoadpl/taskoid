@@ -305,7 +305,9 @@ describe('Tailscale owner API across the native listener and Postgres', () => {
     }
     const unavailable = await send(API_PATHS.tasks, headers, { title: 'Daemon offline' }, noLogin);
     expect(unavailable.status).toBe(503);
-    expect(problemSchema.parse(unavailable.body)).toMatchObject({ code: 'unavailable', detail: 'Tailnet identity is unavailable' });
+    expect(problemSchema.parse(unavailable.body)).toMatchObject({
+      code: 'unavailable', detail: 'Tailnet identity is unavailable', details: { reason: 'tailnet_identity_unavailable' },
+    });
     expect(await readAudit(false)).toEqual(written);
   });
 

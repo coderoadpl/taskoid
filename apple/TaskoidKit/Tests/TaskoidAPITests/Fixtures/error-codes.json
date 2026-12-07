@@ -1,0 +1,78 @@
+[
+  {
+    "code": "validation",
+    "status": 400
+  },
+  {
+    "code": "unauthorized",
+    "status": 401
+  },
+  {
+    "code": "auth_required",
+    "status": 401
+  },
+  {
+    "code": "forbidden",
+    "status": 403
+  },
+  {
+    "code": "insufficient_scope",
+    "status": 403
+  },
+  {
+    "code": "proposal_required",
+    "status": 403
+  },
+  {
+    "code": "not_found",
+    "status": 404
+  },
+  {
+    "code": "workspace_not_found",
+    "status": 404
+  },
+  {
+    "code": "conflict",
+    "status": 409
+  },
+  {
+    "code": "idempotency_in_progress",
+    "status": 409
+  },
+  {
+    "code": "precondition_failed",
+    "status": 412
+  },
+  {
+    "code": "cursor_expired",
+    "status": 410
+  },
+  {
+    "code": "payload_too_large",
+    "status": 413
+  },
+  {
+    "code": "idempotency_key_reused",
+    "status": 422
+  },
+  {
+    "code": "sensitive_content_rejected",
+    "status": 422
+  },
+  {
+    "code": "quota_exceeded",
+    "status": 402
+  },
+  {
+    "code": "rate_limited",
+    "status": 429
+  },
+  {
+    "code": "unavailable",
+    "status": 503
+  },
+  {
+    "code": "internal",
+    "status": 500
+  }
+]

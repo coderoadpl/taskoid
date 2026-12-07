@@ -1,0 +1,74 @@
+{
+  "body": {
+    "data": {
+      "projects": [
+        {
+          "color": "gray",
+          "epics": [
+            {
+              "blocked": false,
+              "color": "gray",
+              "id": "<epc#1>",
+              "name": "Native release",
+              "otherProjectIds": [],
+              "percent": 0,
+              "progress": {
+                "cancelled": 0,
+                "completed": 0,
+                "notStarted": 1,
+                "percent": 0,
+                "points": null,
+                "started": 0,
+                "total": 1
+              },
+              "ref": "E-1",
+              "span": {
+                "end": "2026-12-31",
+                "endSource": "targetOn",
+                "start": "2026-12-01",
+                "startSource": "startOn"
+              },
+              "state": "planned",
+              "targetOn": "2026-12-31",
+              "ticks": [
+                {
+                  "agentKind": "codex",
+                  "at": "2026-12-01T10:00:00.000Z",
+                  "host": "<host>",
+                  "nativeSessionId": "fixture-session",
+                  "nativeThreadId": null,
+                  "open": {
+                    "agentKind": "codex",
+                    "argv": [
+                      "codex",
+                      "resume",
+                      "fixture-session"
+                    ],
+                    "cwd": null,
+                    "host": "<host>",
+                    "kind": "terminal",
+                    "sessionId": "fixture-session"
+                  },
+                  "state": "ended",
+                  "t3EnvironmentId": null,
+                  "t3ThreadId": null,
+                  "workLogId": "<wl#1>"
+                }
+              ]
+            }
+          ],
+          "id": "<prj#1>",
+          "key": "INB",
+          "lastActivityAt": "2026-12-01T10:00:00.000Z",
+          "name": "Inbox",
+          "unplanned": null
+        }
+      ],
+      "timezone": "UTC",
+      "today": "2026-12-01",
+      "unassignedEpics": []
+    },
+    "ok": true
+  },
+  "status": 200
+}

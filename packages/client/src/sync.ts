@@ -55,9 +55,9 @@ export interface SyncTransport {
 type SyncFailure = { phase: 'superseded' } | { phase: 'read'; error: AppError } | { phase: 'replay'; commandId: string; issue: ReplayIssue };
 const superseded = (): Result<never, SyncFailure> => err({ phase: 'superseded' });
 const REPLAY_WINDOW_MS = 24 * 60 * 60 * 1000;
-const retryable = new Set<ErrorCode>(['idempotency_in_progress', 'internal', 'unavailable', 'rate_limited', 'unauthorized', 'auth_required']);
-const workspaceAccessLost = new Set<ErrorCode>(['unauthorized', 'auth_required', 'workspace_not_found']);
-const ambiguousDenial = new Set<ErrorCode>(['forbidden', 'insufficient_scope', 'not_found']);
+export const syncRetryable: ReadonlySet<ErrorCode> = new Set<ErrorCode>(['idempotency_in_progress', 'internal', 'unavailable', 'rate_limited', 'unauthorized', 'auth_required']);
+export const syncWorkspaceAccessLost: ReadonlySet<ErrorCode> = new Set<ErrorCode>(['unauthorized', 'auth_required', 'workspace_not_found']);
+export const syncAmbiguousDenial: ReadonlySet<ErrorCode> = new Set<ErrorCode>(['forbidden', 'insufficient_scope', 'not_found']);
 const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
 const receiptBindingSchema = z.uuidv4().optional();
 const rejectionCode = z.object({ code: z.enum(ERROR_CODES) });
@@ -144,7 +144,7 @@ export const createSyncClient = (store: SyncStore, transport: SyncTransport, now
       ? { confirmed: null, pending: safePending(current.pending) } : current);
   };
   const readFailure = async (intent: symbol, marker: string | undefined, error: AppError): Promise<Result<never, SyncFailure>> => {
-    if (workspaceAccessLost.has(error.code) || ambiguousDenial.has(error.code)) await clearProjection(marker);
+    if (syncWorkspaceAccessLost.has(error.code) || syncAmbiguousDenial.has(error.code)) await clearProjection(marker);
     return active(intent) ? err({ phase: 'read', error }) : superseded();
   };
   const enqueue = async (input: SyncCommand) => {
@@ -219,12 +219,12 @@ export const createSyncClient = (store: SyncStore, transport: SyncTransport, now
       await replacePending({ state: 'acknowledged', command });
       return active(intent) ? ok(undefined) : superseded();
     }
-    if (workspaceAccessLost.has(result.error.code)) await clearProjection(marker);
-    if (retryable.has(result.error.code)) {
+    if (syncWorkspaceAccessLost.has(result.error.code)) await clearProjection(marker);
+    if (syncRetryable.has(result.error.code)) {
       return active(intent) ? stop({ kind: 'retry', error: result.error }) : superseded();
     }
     const blocked = await block(rejected(result.error));
-    if (active(intent) && ambiguousDenial.has(result.error.code)) await refresh(intent, marker);
+    if (active(intent) && syncAmbiguousDenial.has(result.error.code)) await refresh(intent, marker);
     return blocked;
   };
 

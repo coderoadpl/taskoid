@@ -1,0 +1,14 @@
+{
+  "body": {
+    "code": "not_found",
+    "detail": "Task not found",
+    "instance": "/api/v1/tasks/INB-999",
+    "ok": false,
+    "requestId": "<request-id>",
+    "retryable": false,
+    "status": 404,
+    "title": "not found",
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#not_found"
+  },
+  "status": 404
+}

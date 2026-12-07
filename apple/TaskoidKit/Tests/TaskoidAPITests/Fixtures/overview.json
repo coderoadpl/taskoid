@@ -1,0 +1,66 @@
+{
+  "body": {
+    "data": {
+      "activeWorkLogs": [],
+      "blocked": [],
+      "epics": [
+        {
+          "id": "<epc#1>",
+          "name": "Native release",
+          "progress": {
+            "cancelled": 0,
+            "completed": 0,
+            "notStarted": 1,
+            "percent": 0,
+            "points": null,
+            "started": 0,
+            "total": 1
+          },
+          "ref": "E-1",
+          "state": "planned"
+        }
+      ],
+      "needsDecision": [],
+      "projects": [
+        {
+          "color": "gray",
+          "id": "<prj#1>",
+          "key": "INB",
+          "lastActivityAt": "2026-12-01T10:00:00.000Z",
+          "name": "Inbox",
+          "nextDueOn": null,
+          "openCount": 1,
+          "startedCount": 0
+        }
+      ],
+      "unroutedWorkLogs": [
+        {
+          "agentKind": "codex",
+          "cwd": null,
+          "displayState": "ended",
+          "host": "<host>",
+          "id": "<wl#1>",
+          "lastActivityAt": "2026-12-01T10:00:00.000Z",
+          "open": {
+            "agentKind": "codex",
+            "argv": [
+              "codex",
+              "resume",
+              "fixture-session"
+            ],
+            "cwd": null,
+            "host": "<host>",
+            "kind": "terminal",
+            "sessionId": "fixture-session"
+          },
+          "repoRoot": null,
+          "repositoryUrl": null,
+          "state": "ended",
+          "title": "Drafting release notes"
+        }
+      ]
+    },
+    "ok": true
+  },
+  "status": 200
+}

@@ -1,0 +1,196 @@
+{
+  "body": {
+    "data": {
+      "seq": "1",
+      "snapshot": {
+        "comments": [
+          {
+            "authorActorId": "<act#1>",
+            "body": "Ready to review.",
+            "createdAt": "2026-12-01T10:00:00.000Z",
+            "deletedAt": null,
+            "editedAt": null,
+            "id": "<cmt#1>",
+            "kind": "note",
+            "taskId": "<tsk#1>",
+            "version": 1
+          }
+        ],
+        "epics": [
+          {
+            "cancelledAt": null,
+            "color": "gray",
+            "completedAt": null,
+            "createdAt": "2026-12-01T10:00:00.000Z",
+            "createdByActorId": "<act#1>",
+            "description": "",
+            "id": "<epc#1>",
+            "name": "Native release",
+            "ownerActorId": null,
+            "progress": {
+              "cancelled": 0,
+              "completed": 0,
+              "notStarted": 1,
+              "percent": 0,
+              "points": null,
+              "started": 0,
+              "total": 1
+            },
+            "rank": "V0V",
+            "ref": "E-1",
+            "startOn": "2026-12-01",
+            "startedAt": null,
+            "state": "planned",
+            "targetOn": "2026-12-31",
+            "updatedAt": "2026-12-01T10:00:00.000Z",
+            "updatedByActorId": "<act#1>",
+            "version": 1,
+            "workspaceId": "<wsp#1>"
+          }
+        ],
+        "labels": [],
+        "projects": [
+          {
+            "archivedAt": null,
+            "color": "gray",
+            "createdAt": "2026-12-01T10:00:00.000Z",
+            "description": "",
+            "estimateScheme": "count",
+            "icon": null,
+            "id": "<prj#1>",
+            "isInbox": true,
+            "key": "INB",
+            "name": "Inbox",
+            "parentId": null,
+            "sensitivity": "normal",
+            "updatedAt": "2026-12-01T10:00:00.000Z",
+            "version": 1
+          }
+        ],
+        "sections": [],
+        "statuses": [
+          {
+            "archivedAt": null,
+            "category": "backlog",
+            "color": "gray",
+            "id": "<sts#1>",
+            "isDefault": false,
+            "name": "Backlog",
+            "projectId": "<prj#1>",
+            "rank": "V",
+            "version": 1,
+            "wipLimit": null
+          },
+          {
+            "archivedAt": null,
+            "category": "unstarted",
+            "color": "gray",
+            "id": "<sts#2>",
+            "isDefault": true,
+            "name": "Todo",
+            "projectId": "<prj#1>",
+            "rank": "k",
+            "version": 1,
+            "wipLimit": null
+          },
+          {
+            "archivedAt": null,
+            "category": "started",
+            "color": "gray",
+            "id": "<sts#3>",
+            "isDefault": false,
+            "name": "In progress",
+            "projectId": "<prj#1>",
+            "rank": "s",
+            "version": 1,
+            "wipLimit": null
+          },
+          {
+            "archivedAt": null,
+            "category": "started",
+            "color": "gray",
+            "id": "<sts#4>",
+            "isDefault": false,
+            "name": "Review",
+            "projectId": "<prj#1>",
+            "rank": "w",
+            "version": 1,
+            "wipLimit": null
+          },
+          {
+            "archivedAt": null,
+            "category": "completed",
+            "color": "gray",
+            "id": "<sts#5>",
+            "isDefault": false,
+            "name": "Done",
+            "projectId": "<prj#1>",
+            "rank": "y",
+            "version": 1,
+            "wipLimit": null
+          },
+          {
+            "archivedAt": null,
+            "category": "cancelled",
+            "color": "gray",
+            "id": "<sts#6>",
+            "isDefault": false,
+            "name": "Cancelled",
+            "projectId": "<prj#1>",
+            "rank": "z",
+            "version": 1,
+            "wipLimit": null
+          }
+        ],
+        "taskRelations": [],
+        "tasks": [
+          {
+            "assigneeActorId": null,
+            "blocked": false,
+            "blockedReason": null,
+            "cancelledAt": null,
+            "completedAt": null,
+            "createdAt": "2026-12-01T10:00:00.000Z",
+            "createdBy": "<auth-id#1>",
+            "createdByActorId": "<act#1>",
+            "deadline": null,
+            "description": "",
+            "due": null,
+            "durationMinutes": null,
+            "epicId": "<epc#1>",
+            "estimate": null,
+            "externalRefs": [],
+            "id": "<tsk#1>",
+            "labelIds": [],
+            "parentId": null,
+            "priority": 4,
+            "projectId": "<prj#1>",
+            "rank": "V0V",
+            "ref": "INB-1",
+            "sectionId": null,
+            "start": null,
+            "statusCategory": "unstarted",
+            "statusId": "<sts#2>",
+            "tenantId": "tenant-acme",
+            "title": "Prepare release notes",
+            "updatedAt": "2026-12-01T10:00:00.000Z",
+            "updatedByActorId": "<act#1>",
+            "version": 4,
+            "workspaceId": "<wsp#1>"
+          }
+        ],
+        "workspace": {
+          "createdAt": "2026-12-01T10:00:00.000Z",
+          "id": "<wsp#1>",
+          "locale": "en",
+          "name": "Acme Sp. z o.o.",
+          "slug": "acme",
+          "timezone": "UTC",
+          "weekStart": 1
+        }
+      }
+    },
+    "ok": true
+  },
+  "status": 200
+}
