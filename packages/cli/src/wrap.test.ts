@@ -1,14 +1,18 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
 
+import { workLogEventToWire, workLogToWire } from '@taskoid/contract';
+import type { WorkLog } from '@taskoid/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import type { CliConfig } from './config.js';
-import { openHookOutbox } from './hook-outbox.js';
+import { hookDestination, openHookOutbox } from './hook-outbox.js';
 import { runWrap, type WrapDeps } from './wrap.js';
 
 const ORIGIN = 'http://taskoid.test';
@@ -20,23 +24,25 @@ const hangingFetch: typeof fetch = (_input, init) => new Promise((_resolve, reje
   init?.signal?.addEventListener('abort', () => { reject(new Error('aborted')); });
 });
 
+const GRANDCHILD = "process.on('SIGINT', () => {}); process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000);";
+
 const MOCK_CODEX = `
 import { spawn } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 const mode = process.argv[2] ?? 'ok';
 const out = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
 const finish = (code) => { process.exitCode = code; };
-const holdStdout = () => {
-  const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 'inherit', 'ignore'] });
-  grandchild.unref();
-  writeFileSync(process.argv[3], String(grandchild.pid));
+const trappedGrandchild = async (holdStdout) => {
+  const pidFile = process.argv[3];
+  spawn(process.execPath, ['-e', ${JSON.stringify(GRANDCHILD)}, pidFile], { stdio: ['ignore', holdStdout ? 'inherit' : 'ignore', 'ignore'] }).unref();
+  while (!existsSync(pidFile)) await new Promise((resolve) => setTimeout(resolve, 10));
 };
 if (mode === 'plain') {
   process.stdout.write('plain output\\n');
   finish(4);
 } else {
   out({ type: 'thread.started', thread_id: ${JSON.stringify(THREAD)}, ...(mode === 'fork' ? { forked_from_id: ${JSON.stringify(PARENT)} } : {}) });
-  if (mode.startsWith('grandchild')) holdStdout();
+  if (mode.startsWith('grandchild')) await trappedGrandchild(mode !== 'grandchild-quiet-hang');
   out({ type: 'turn.started' });
   process.stdout.write('not json at all\\n');
   if (mode === 'huge') process.stdout.write('{"type":"turn.failed","pad":"' + 'x'.repeat(1100000) + '"}\\n');
@@ -53,7 +59,19 @@ if (mode === 'plain') {
     out({ type: 'turn.failed', error: { message: 'boom' } });
     out({ type: 'turn.completed', usage: { input_tokens: 1 } });
     finish(0);
-  } else if (mode === 'hang' || mode === 'grandchild-hang') {
+  } else if (mode === 'failed-then-started') {
+    out({ type: 'turn.failed', error: { message: 'boom' } });
+    out({ type: 'turn.started' });
+    finish(3);
+  } else if (mode === 'failed-then-completed') {
+    out({ type: 'turn.failed', error: { message: 'boom' } });
+    out({ type: 'turn.started' });
+    out({ type: 'turn.completed', usage: { input_tokens: 1 } });
+    finish(0);
+  } else if (mode === 'linger') {
+    out({ type: 'turn.completed', usage: { input_tokens: 1 } });
+    setTimeout(() => finish(0), 300);
+  } else if (mode === 'hang' || mode === 'grandchild-hang' || mode === 'grandchild-quiet-hang') {
     setInterval(() => {}, 1000);
   } else if (mode === 'grandchild') {
     out({ type: 'turn.completed', usage: { input_tokens: 1 } });
@@ -83,6 +101,52 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+const sampleLog = (id: string, nativeSessionId: string): WorkLog => ({
+  id, tenantId: 'acme', projectId: null, actorId: null, tokenId: null, installationId: null, agentKind: 'codex', provider: null,
+  nativeSessionId, nativeThreadId: null, rootSessionId: null, forkedFromThreadId: null, agentId: null, agentType: null, parentWorkLogId: null,
+  t3EnvironmentId: null, t3ThreadId: null, threadUrl: null, host: 'test-host', cwd: null, repoRoot: null, repositoryUrl: null, gitBranch: null,
+  commitSha: null, worktreePath: null, resume: null, modelRequested: null, modelServed: null, title: null, summary: null, artifacts: [],
+  state: 'active', evidenceLevel: 'client-reported', startedAt: '2026-12-07T10:00:00.000Z', lastActivityAt: '2026-12-07T10:00:00.000Z',
+  endedAt: null, localSequence: 0, version: 1,
+});
+
+const bodySchema = z.record(z.string(), z.unknown());
+const answer = (value: unknown) => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } });
+
+const firstCallHangs = () => {
+  const events: string[] = [];
+  let calls = 0;
+  let firstAborted = false;
+  const logId = randomUUID();
+  const fetchImpl: typeof fetch = async (input, init) => {
+    calls += 1;
+    if (calls === 1) {
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          firstAborted = true;
+          reject(new Error('aborted'));
+        });
+      });
+    }
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    const body = bodySchema.parse(JSON.parse(typeof init?.body === 'string' ? init.body : '{}'));
+    if (url.pathname.endsWith('/events')) {
+      const eventName = z.string().parse(body['eventName']);
+      events.push(eventName);
+      return answer({ ok: true, data: {
+        workLog: workLogToWire(sampleLog(logId, THREAD)),
+        event: workLogEventToWire({
+          id: randomUUID(), workLogId: logId, eventName, sourceEventId: z.string().parse(body['sourceEventId']),
+          occurredAt: '2026-12-07T10:00:00.000Z', receivedAt: '2026-12-07T10:00:00.000Z', data: bodySchema.parse(body['data'] ?? {}),
+        }),
+        duplicate: false,
+      } });
+    }
+    return answer({ ok: true, data: { workLog: workLogToWire(sampleLog(logId, THREAD)) } });
+  };
+  return { fetchImpl, events, aborted: () => firstAborted };
+};
+
 const capture = (onText?: (text: string) => void) => {
   const chunks: Buffer[] = [];
   const stream = new Writable({
@@ -102,6 +166,7 @@ interface WrapOptions {
   onText?: (text: string) => void;
   stdinIsTTY?: boolean;
   finalFlushMs?: number;
+  bare?: boolean;
 }
 
 const wrap = async (args: string[], options: WrapOptions = {}) => {
@@ -116,11 +181,33 @@ const wrap = async (args: string[], options: WrapOptions = {}) => {
   };
   const started = performance.now();
   const exitCode = await runWrap({
-    command: options.command ?? process.execPath, args: [mock, ...args], outboxDir, budgetMs: 2000,
+    command: options.command ?? process.execPath, args: options.bare === true ? args : [mock, ...args], outboxDir, budgetMs: 2000,
     ...(options.finalFlushMs === undefined ? {} : { finalFlushMs: options.finalFlushMs }),
   }, deps);
   const entries = openHookOutbox(outboxDir).list().map(({ entry }) => entry).sort((left, right) => left.sequence - right.sequence);
-  return { exitCode, stdout, stderr, entries, elapsedMs: performance.now() - started };
+  return { exitCode, stdout, stderr, entries, outboxDir, elapsedMs: performance.now() - started };
+};
+
+const shim = (name: string, threadStarted: Record<string, unknown>): string => {
+  const path = join(root, name);
+  writeFileSync(path, [
+    `#!${process.execPath}`,
+    'const out = (value) => process.stdout.write(JSON.stringify(value) + "\\n");',
+    `out(${JSON.stringify({ type: 'thread.started', ...threadStarted })});`,
+    "out({ type: 'turn.started' });",
+    "out({ type: 'turn.completed' });",
+  ].join('\n'));
+  chmodSync(path, 0o755);
+  return path;
+};
+
+const signalCode = (pid: number): string | undefined => {
+  try {
+    process.kill(pid, 0);
+    return undefined;
+  } catch (error) {
+    return z.object({ code: z.string() }).safeParse(error).data?.code;
+  }
 };
 
 const alive = (pid: number): boolean => {
@@ -130,15 +217,6 @@ const alive = (pid: number): boolean => {
   } catch {
     return false;
   }
-};
-
-const eventually = async (check: () => boolean, timeoutMs = 2000): Promise<boolean> => {
-  const until = performance.now() + timeoutMs;
-  while (performance.now() < until) {
-    if (check()) return true;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  return check();
 };
 
 const summary = (entries: Awaited<ReturnType<typeof wrap>>['entries']) =>
@@ -178,11 +256,34 @@ describe('runWrap', () => {
     expect(result.exitCode).toBe(3);
     expect(summary(result.entries)).toEqual([
       ['SessionStart', 'session.started', 'active'],
-      ['Stop', null, null],
       ['StopFailure', 'stop.failed', 'failed'],
       ['SessionEnd', 'session.ended', 'failed'],
     ]);
     expect(result.entries.at(-1)?.upsert['endedAt']).toEqual(expect.any(String));
+  });
+
+  it('records a failure of the exit when a turn started after a failed turn and the agent exits non-zero', async () => {
+    const result = await wrap(['failed-then-started']);
+    expect(result.exitCode).toBe(3);
+    expect(summary(result.entries)).toEqual([
+      ['SessionStart', 'session.started', 'active'],
+      ['StopFailure', 'stop.failed', 'failed'],
+      ['StopFailure', 'stop.failed', 'failed'],
+      ['SessionEnd', 'session.ended', 'failed'],
+    ]);
+    expect(result.entries.at(-2)?.workLogEvent?.data).toMatchObject({ error: { category: 'unknown' } });
+    expect(result.entries.at(-1)?.upsert['endedAt']).toEqual(expect.any(String));
+  });
+
+  it('ends a session as ended when a failed turn is followed by a started and completed one', async () => {
+    const result = await wrap(['failed-then-completed']);
+    expect(result.exitCode).toBe(0);
+    expect(summary(result.entries)).toEqual([
+      ['SessionStart', 'session.started', 'active'],
+      ['StopFailure', 'stop.failed', 'failed'],
+      ['Stop', null, 'active'],
+      ['SessionEnd', 'session.ended', 'ended'],
+    ]);
   });
 
   it('turns a trailing error event into the failure of the exit', async () => {
@@ -194,18 +295,36 @@ describe('runWrap', () => {
   it('ends a session whose failed turn was followed by a completed one as ended', async () => {
     const result = await wrap(['recovered']);
     expect(result.exitCode).toBe(0);
-    expect(summary(result.entries).map(([event]) => event)).toEqual(['SessionStart', 'Stop', 'StopFailure', 'Stop', 'SessionEnd']);
+    expect(summary(result.entries).map(([event]) => event)).toEqual(['SessionStart', 'StopFailure', 'Stop', 'SessionEnd']);
     expect(result.entries.at(-2)?.upsert['state']).toBe('active');
     expect(result.entries.at(-1)?.upsert['state']).toBe('ended');
   });
 
   it('marks a resumed or forked thread as such', async () => {
-    const resumed = await wrap(['resume']);
-    expect(resumed.entries[0]?.workLogEvent?.data).toMatchObject({ source: 'resume' });
+    const codex = shim('codex', { thread_id: THREAD });
+    const sources = async (args: string[]) => (await wrap(args, { command: codex, bare: true })).entries[0]?.workLogEvent?.data['source'];
+    expect(await sources(['exec', '--json', 'resume'])).toBe('startup');
+    expect(await sources(['exec', 'resume', THREAD, '--json'])).toBe('resume');
+    expect(await sources(['e', 'resume', '--last'])).toBe('resume');
+    expect(await sources(['resume', THREAD])).toBe('resume');
+    expect(await sources(['resume'])).toBe('startup');
+    expect(await sources(['-m', 'resume', 'exec', 'say hi'])).toBe('startup');
+    expect(await sources(['--model=gpt', 'exec', '-c', 'x=1', 'resume', '--last'])).toBe('resume');
+    expect(await sources(['exec', '--', 'resume', THREAD])).toBe('startup');
+    expect(await sources(['exec', 'fix the resume bug'])).toBe('startup');
+    const resumed = await wrap(['exec', 'resume', THREAD], { command: codex, bare: true });
     expect(resumed.entries[0]?.upsert['startedAt']).toBeUndefined();
     const forked = await wrap(['fork']);
     expect(forked.entries[0]?.workLogEvent?.data).toMatchObject({ source: 'fork' });
     expect(forked.entries[0]?.upsert).toMatchObject({ nativeThreadId: THREAD, forkedFromThreadId: PARENT, rootSessionId: PARENT });
+  });
+
+  it('keeps a session id distinct from the thread id', async () => {
+    const result = await wrap(['exec', 'hi'], { command: shim('codex-session', { thread_id: THREAD, session_id: PARENT }), bare: true });
+    expect(result.entries.map((entry) => [entry.nativeSessionId, entry.threadId])).toEqual([[PARENT, THREAD], [PARENT, THREAD], [PARENT, THREAD]]);
+    expect(result.entries[0]?.upsert).toMatchObject({ nativeThreadId: THREAD, rootSessionId: PARENT, resume: { executable: 'codex', args: ['exec', 'resume', THREAD] } });
+    const nested = await wrap([], { command: shim('codex-nested', { thread_id: THREAD, thread: { sessionId: PARENT } }), bare: true });
+    expect(nested.entries[0]?.nativeSessionId).toBe(PARENT);
   });
 
   it('forwards SIGINT, exits 128 + 2 and records the interruption after the end', async () => {
@@ -220,7 +339,6 @@ describe('runWrap', () => {
     expect(result.exitCode).toBe(130);
     expect(summary(result.entries)).toEqual([
       ['SessionStart', 'session.started', 'active'],
-      ['Stop', null, null],
       ['Interrupt', 'session.interrupted', 'interrupted'],
       ['SessionEnd', 'session.ended', 'interrupted'],
     ]);
@@ -235,10 +353,21 @@ describe('runWrap', () => {
     expect(summary(result.entries).map(([event]) => event)).toEqual(['SessionStart', 'Stop', 'SessionEnd']);
   });
 
+  it('keeps every entry when an exit aborts a hanging background flush and delivers them in the final flush', async () => {
+    const server = firstCallHangs();
+    const result = await wrap(['linger'], { fetchImpl: server.fetchImpl, finalFlushMs: 3000 });
+    expect(result.exitCode).toBe(0);
+    expect(server.aborted()).toBe(true);
+    expect(result.entries).toEqual([]);
+    expect(server.events).toEqual(['session.started', 'session.ended']);
+    expect(openHookOutbox(result.outboxDir).readDestination(hookDestination(ORIGIN, 'acme'))).not.toHaveProperty('retryAt');
+  });
+
   it.each([
-    ['a normal exit', 'grandchild', false],
-    ['SIGINT', 'grandchild-hang', true],
-  ])('stops a grandchild that keeps stdout open after %s', async (_label, mode, interrupt) => {
+    ['SIGINT after the grandchild closed stdout', 'grandchild-quiet-hang', true],
+    ['a normal exit while the grandchild holds stdout', 'grandchild', false],
+    ['SIGINT while the grandchild holds stdout', 'grandchild-hang', true],
+  ])('kills a grandchild that traps SIGINT and SIGTERM on %s before returning', async (_label, mode, interrupt) => {
     const pidFile = join(root, `grandchild-${String(counter + 1)}.pid`);
     const signals = new EventEmitter();
     let sent = false;
@@ -248,11 +377,13 @@ describe('runWrap', () => {
         signals.emit('SIGINT', 'SIGINT');
       }
     } });
+    const pid = Number(readFileSync(pidFile, 'utf8'));
+    const code = signalCode(pid);
+    if (code === undefined) process.kill(pid, 'SIGKILL');
+    expect(code).toBe('ESRCH');
     expect(result.exitCode).toBe(interrupt ? 130 : 0);
     expect(result.elapsedMs).toBeLessThan(5000);
     expect(summary(result.entries).at(-1)?.[0]).toBe('SessionEnd');
-    const pid = Number(readFileSync(pidFile, 'utf8'));
-    expect(await eventually(() => !alive(pid))).toBe(true);
   });
 
   it('returns after the drain grace when a terminal-attached command leaves a grandchild holding stdout', async () => {

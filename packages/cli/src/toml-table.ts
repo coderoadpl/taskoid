@@ -15,8 +15,8 @@ const SCALAR = new RegExp([
   '|[+-]?(?:inf|nan)',
   '|[+-]?(?:0|[1-9](?:_?\\d)*)(?:\\.\\d(?:_?\\d)*)?(?:[eE][+-]?\\d(?:_?\\d)*)?',
   '|0x[0-9A-Fa-f](?:_?[0-9A-Fa-f])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*',
-  '|\\d{4}-\\d{2}-\\d{2}(?:[Tt ]\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:[Zz]|[+-]\\d{2}:\\d{2})?)?',
-  '|\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?)$',
+  '|\\d{4}-\\d{2}-\\d{2}(?:[Tt ]\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:[Zz]|[+-]\\d{2}:\\d{2})?)?',
+  '|\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?)$',
 ].join(''), 'u');
 const ESCAPES = new Map([['b', '\b'], ['t', '\t'], ['n', '\n'], ['f', '\f'], ['r', '\r'], ['"', '"'], ['\\', '\\']]);
 const HEX = /^[0-9A-Fa-f]+$/u;
@@ -26,6 +26,29 @@ const SURROGATE_LAST = 0xdfff;
 const TAB = 0x09;
 const DELETE = 0x7f;
 const SPACE = 0x20;
+
+const DATE_PART = /^(\d{4})-(\d{2})-(\d{2})/u;
+const TIME_PART = /(\d{2}):(\d{2}):(\d{2})/u;
+const OFFSET_PART = /\d{2}:\d{2}(?:\.\d+)?[+-](\d{2}):(\d{2})$/u;
+const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
+const LAST_HOUR = 23;
+const LAST_MINUTE = 59;
+const LAST_SECOND = 60;
+
+const isLeapYear = (year: number): boolean => (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+const daysIn = (year: number, month: number): number => (month === 2 && isLeapYear(year) ? 29 : DAYS_IN_MONTH[month - 1] ?? 0);
+const within = (text: string | undefined, last: number, first = 0): boolean => {
+  const value = Number(text);
+  return value >= first && value <= last;
+};
+const inRange = (scalar: string): boolean => {
+  const date = DATE_PART.exec(scalar);
+  if (date !== null && !(within(date[2], 12, 1) && within(date[3], daysIn(Number(date[1]), Number(date[2])), 1))) return false;
+  const time = TIME_PART.exec(scalar);
+  if (time !== null && !(within(time[1], LAST_HOUR) && within(time[2], LAST_MINUTE) && within(time[3], LAST_SECOND))) return false;
+  const offset = OFFSET_PART.exec(scalar);
+  return offset === null || (within(offset[1], LAST_HOUR) && within(offset[2], LAST_MINUTE));
+};
 
 const isControl = (char: string): boolean => {
   const code = char.codePointAt(0) ?? 0;
@@ -49,11 +72,16 @@ class Scanner {
   }
   comment(): void {
     if (this.peek() !== '#') return;
-    while (!this.atEnd() && this.peek() !== '\n' && !this.startsWith('\r\n')) this.index += 1;
+    this.index += 1;
+    while (!this.atEnd() && this.peek() !== '\n' && !this.startsWith('\r\n')) {
+      if (isControl(this.peek())) this.fail('control character in a comment');
+      this.index += 1;
+    }
   }
   newline(): boolean {
     if (this.peek() === '\n') this.index += 1;
     else if (this.startsWith('\r\n')) this.index += 2;
+    else if (this.peek() === '\r') this.fail('bare carriage return');
     else return false;
     return true;
   }
@@ -205,9 +233,14 @@ class Scanner {
       this.index += 1;
       while (SCALAR_CHAR.test(this.peek())) this.index += 1;
     }
-    if (!SCALAR.test(this.text.slice(start, this.index))) {
+    const scalar = this.text.slice(start, this.index);
+    if (!SCALAR.test(scalar)) {
       this.index = start;
       this.fail('expected a value');
+    }
+    if (!inRange(scalar)) {
+      this.index = start;
+      this.fail('date or time out of range');
     }
   }
   array(): Shape {
@@ -225,24 +258,34 @@ class Scanner {
       else if (this.peek() !== ']') this.fail('expected , or ] in an array');
     }
   }
+  inlineSpaces(): void {
+    this.spaces();
+    if (this.peek() === '\n' || this.peek() === '\r' || this.peek() === '#') this.fail('an inline table must stay on one line');
+  }
   inlineTable(): Shape {
     this.index += 1;
     const entries: { key: string[]; shape: Shape }[] = [];
+    this.inlineSpaces();
+    if (this.peek() === '}') {
+      this.index += 1;
+      return { kind: 'inline', entries };
+    }
     for (;;) {
-      this.gap();
+      this.inlineSpaces();
+      if (this.peek() === '}') this.fail('trailing comma in an inline table');
+      const key = this.key();
+      this.inlineSpaces();
+      if (this.peek() !== '=') this.fail('expected = in an inline table');
+      this.index += 1;
+      this.inlineSpaces();
+      entries.push({ key, shape: this.value() });
+      this.inlineSpaces();
       if (this.peek() === '}') {
         this.index += 1;
         return { kind: 'inline', entries };
       }
-      const key = this.key();
-      this.spaces();
-      if (this.peek() !== '=') this.fail('expected = in an inline table');
+      if (this.peek() !== ',') this.fail('expected , or } in an inline table');
       this.index += 1;
-      this.spaces();
-      entries.push({ key, shape: this.value() });
-      this.gap();
-      if (this.peek() === ',') this.index += 1;
-      else if (this.peek() !== '}') this.fail('expected , or } in an inline table');
     }
   }
 

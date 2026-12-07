@@ -2,17 +2,25 @@ import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
 import type { Writable } from 'node:stream';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { z } from 'zod';
 
 import { flushHookQueue, runHook, type HookDeps } from './hook.js';
+import { osCode } from './safe-file.js';
 
 const LINE_MAX_BYTES = 1024 * 1024;
 const FINAL_FLUSH_MS = 5000;
 const SHUTDOWN_GRACE_MS = 2000;
 const DRAIN_GRACE_MS = 200;
+const GROUP_POLL_MS = 25;
+const GROUP_REAP_MS = 1000;
 const FORWARDED_SIGNALS = ['SIGINT', 'SIGTERM'] as const;
-const RESUME_LOOKAHEAD = 3;
+const CODEX_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-c', '--config', '-m', '--model', '-p', '--profile', '-s', '--sandbox', '-a', '--ask-for-approval', '-C', '--cd', '-i', '--image',
+  '--local-provider', '--enable', '--disable', '--add-dir', '--output-schema', '-o', '--output-last-message', '--color',
+]);
+const SESSION_ID_KEYS = ['session_id', 'sessionId'] as const;
 const LINEAGE_KEYS = [
   'forked_from_id', 'forkedFromId', 'forked_from_thread_id', 'forkedFromThreadId', 'parent_thread_id', 'parentThreadId',
   'root_session_id', 'rootSessionId', 'parent_session_id', 'parentSessionId',
@@ -44,6 +52,7 @@ const codexEventSchema = z.looseObject({ type: z.string() });
 const threadStartedSchema = z.looseObject({ thread_id: z.string().min(1) });
 const errorSchema = z.object({ error: z.unknown() });
 const lineageValueSchema = z.string().min(1);
+const sessionIdSchema = z.string().min(1);
 const nestedThreadSchema = z.record(z.string(), z.unknown());
 
 const parseLine = (line: string): z.infer<typeof codexEventSchema> | null => {
@@ -70,8 +79,44 @@ const lineageOf = (event: Record<string, unknown>): Record<string, unknown> => {
   return thread.success ? { ...fields, thread: thread.data } : fields;
 };
 
-const invokesResume = (args: readonly string[]): boolean =>
-  args.filter((arg) => !arg.startsWith('-')).slice(0, RESUME_LOOKAHEAD).includes('resume');
+const sessionIdOf = (event: Record<string, unknown>, threadId: string): string => {
+  const thread = nestedThreadSchema.safeParse(event['thread']);
+  const nested = thread.success ? thread.data : {};
+  for (const value of [...SESSION_ID_KEYS.map((key) => event[key]), ...SESSION_ID_KEYS.map((key) => nested[key])]) {
+    const parsed = sessionIdSchema.safeParse(value);
+    if (parsed.success) return parsed.data;
+  }
+  return threadId;
+};
+
+const codexTokens = (args: readonly string[]): string[] => {
+  const tokens: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] ?? '';
+    if (arg === '--') break;
+    if (CODEX_VALUE_FLAGS.has(arg)) index += 1;
+    else tokens.push(arg);
+  }
+  return tokens;
+};
+
+const invokesResume = (args: readonly string[]): boolean => {
+  const tokens = codexTokens(args);
+  const positions = tokens.flatMap((token, index) => (token.startsWith('-') ? [] : [index]));
+  const [first, second] = positions.map((index) => tokens[index]);
+  const at = first === 'resume' ? positions[0] : (first === 'exec' || first === 'e') && second === 'resume' ? positions[1] : undefined;
+  if (at === undefined) return false;
+  return tokens.slice(at + 1).some((token) => token === '--last' || !token.startsWith('-'));
+};
+
+const isGroupAlive = (pid: number): boolean => {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    return osCode(error) === 'EPERM';
+  }
+};
 
 const signalExitCode = (signal: NodeJS.Signals): number => 128 + constants.signals[signal];
 
@@ -81,8 +126,9 @@ export const runWrap = (request: WrapRequest, deps: WrapDeps): Promise<number> =
   const background = new AbortController();
   const final = new AbortController();
   let threadId: string | null = null;
+  let sessionId: string | null = null;
   let sequence = 0;
-  let failed = false;
+  let turnFailed = false;
   let lastError: unknown;
   let interrupted: NodeJS.Signals | null = null;
   let closing = false;
@@ -115,7 +161,7 @@ export const runWrap = (request: WrapRequest, deps: WrapDeps): Promise<number> =
   const record = (event: WrapHookEvent, extra: Record<string, unknown> = {}): void => {
     if (threadId === null) return;
     sequence += 1;
-    const payload = { session_id: threadId, thread_id: threadId, cwd: deps.cwd, wrap_sequence: sequence, ...extra };
+    const payload = { session_id: sessionId ?? threadId, thread_id: threadId, cwd: deps.cwd, wrap_sequence: sequence, ...extra };
     chain = chain.then(async () => {
       try {
         await runHook({
@@ -135,6 +181,7 @@ export const runWrap = (request: WrapRequest, deps: WrapDeps): Promise<number> =
         const started = threadStartedSchema.safeParse(event);
         if (!started.success || threadId !== null) return;
         threadId = started.data.thread_id;
+        sessionId = sessionIdOf(started.data, threadId);
         const lineage = lineageOf(started.data);
         const forked = FORK_KEYS.some((key) => key in lineage);
         record('SessionStart', { ...lineage, source: invokesResume(request.args) ? 'resume' : forked ? 'fork' : 'startup' });
@@ -142,15 +189,15 @@ export const runWrap = (request: WrapRequest, deps: WrapDeps): Promise<number> =
       }
       case 'turn.started':
         lastError = undefined;
-        record('Stop');
+        turnFailed = false;
         return;
       case 'turn.completed':
         lastError = undefined;
-        failed = false;
+        turnFailed = false;
         record('Stop');
         return;
       case 'turn.failed':
-        failed = true;
+        turnFailed = true;
         record('StopFailure', { error: failureOf(event) });
         return;
       case 'error':
@@ -201,6 +248,11 @@ export const runWrap = (request: WrapRequest, deps: WrapDeps): Promise<number> =
   let finished = false;
   let killTimer: NodeJS.Timeout | null = null;
   let drainTimer: NodeJS.Timeout | null = null;
+  let groupDeadline: number | null = null;
+  const shutdownGraceMs = deps.shutdownGraceMs ?? SHUTDOWN_GRACE_MS;
+  const armGroupDeadline = (): void => {
+    groupDeadline ??= performance.now() + shutdownGraceMs;
+  };
   const clearTimers = (): void => {
     if (killTimer !== null) clearTimeout(killTimer);
     if (drainTimer !== null) clearTimeout(drainTimer);
@@ -212,11 +264,12 @@ export const runWrap = (request: WrapRequest, deps: WrapDeps): Promise<number> =
   const forward = (signal: NodeJS.Signals): void => {
     interrupted = signal;
     signalChild(signal);
+    armGroupDeadline();
     if (killTimer !== null || exitStatus !== null) return;
     killTimer = setTimeout(() => {
       signalChild('SIGKILL');
       child.stdout.destroy();
-    }, deps.shutdownGraceMs ?? SHUTDOWN_GRACE_MS);
+    }, shutdownGraceMs);
   };
   const handlers = FORWARDED_SIGNALS.map((signal) => [signal, () => forward(signal)] as const);
   for (const [signal, handler] of handlers) signals.on(signal, handler);
@@ -232,22 +285,42 @@ export const runWrap = (request: WrapRequest, deps: WrapDeps): Promise<number> =
     consume(decoder.write(chunk));
   });
 
+  const ensureGroupShutdown = async (): Promise<void> => {
+    const pid = child.pid;
+    if (!ownGroup || pid === undefined || groupDeadline === null) return;
+    let reapBy: number | null = null;
+    while (isGroupAlive(pid)) {
+      const now = performance.now();
+      if (reapBy === null && now >= groupDeadline) {
+        signalChild('SIGKILL');
+        reapBy = now + GROUP_REAP_MS;
+      }
+      if (reapBy !== null && now >= reapBy) return;
+      await sleep(GROUP_POLL_MS);
+    }
+  };
+
+  const finalFlush = async (): Promise<void> => {
+    const started = monotonic();
+    await chain;
+    await flushing;
+    const remaining = finalFlushMs - (monotonic() - started);
+    if (threadId !== null && remaining > 0 && !final.signal.aborted) {
+      await flushHookQueue({ outboxDir: request.outboxDir, budgetMs: remaining, signal: final.signal }, deps).catch(() => undefined);
+    }
+  };
+
   const finish = async (exitCode: number): Promise<void> => {
     closing = true;
     detach();
     clearTimers();
     background.abort();
-    const started = monotonic();
     const timer = setTimeout(() => final.abort(), finalFlushMs);
     try {
-      await chain;
-      await flushing;
-      const remaining = finalFlushMs - (monotonic() - started);
-      if (threadId !== null && remaining > 0 && !final.signal.aborted) {
-        await flushHookQueue({ outboxDir: request.outboxDir, budgetMs: remaining, signal: final.signal }, deps).catch(() => undefined);
-      }
+      await Promise.all([ensureGroupShutdown(), finalFlush()]);
     } finally {
       clearTimeout(timer);
+      clearTimers();
     }
     resolveExit(exitCode);
   };
@@ -260,7 +333,7 @@ export const runWrap = (request: WrapRequest, deps: WrapDeps): Promise<number> =
     const { code, signal } = exitStatus ?? fallback;
     const exitCode = code ?? (signal === null ? 1 : signalExitCode(signal));
     if (interrupted !== null || signal === 'SIGINT' || signal === 'SIGTERM') record('Interrupt');
-    else if (exitCode !== 0 && !failed) record('StopFailure', { error: lastError ?? { code: 'exit', status: exitCode } });
+    else if (exitCode !== 0 && !turnFailed) record('StopFailure', { error: lastError ?? { code: 'exit', status: exitCode } });
     record('SessionEnd', { reason: 'exit' });
     void finish(exitCode);
   };
@@ -277,7 +350,10 @@ export const runWrap = (request: WrapRequest, deps: WrapDeps): Promise<number> =
     exitStatus = { code, signal };
     if (finished) return;
     drainTimer = setTimeout(() => {
-      signalChild('SIGTERM');
+      if (ownGroup && child.pid !== undefined && isGroupAlive(child.pid)) {
+        signalChild('SIGTERM');
+        armGroupDeadline();
+      }
       child.stdout.destroy();
       settle();
     }, deps.drainGraceMs ?? DRAIN_GRACE_MS);

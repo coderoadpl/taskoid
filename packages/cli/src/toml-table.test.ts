@@ -135,6 +135,43 @@ describe('upsertTomlTable', () => {
     }
   });
 
+  it('fails closed on what TOML 1.0 forbids but TOML 1.1 allows', () => {
+    const invalid: [string, RegExp][] = [
+      ['a = { enabled = true, }\n', /trailing comma in an inline table/u],
+      ['a = {\n  enabled = true\n}\n', /an inline table must stay on one line/u],
+      ['a = { enabled = true # note\n}\n', /an inline table must stay on one line/u],
+      ['# bad\u0001\n', /control character in a comment/u],
+      ['# bad\u007f\n', /control character in a comment/u],
+      ['a = 1 # bad\rmore\n', /control character in a comment/u],
+      ['a = 1\rb = 2\n', /bare carriage return/u],
+      ['d = 2026-13-01\n', /date or time out of range/u],
+      ['d = 2026-02-29\n', /date or time out of range/u],
+      ['d = 2026-04-31\n', /date or time out of range/u],
+      ['d = 2026-00-10\n', /date or time out of range/u],
+      ['d = 2026-01-00\n', /date or time out of range/u],
+      ['t = 24:00:00\n', /date or time out of range/u],
+      ['t = 10:60:00\n', /date or time out of range/u],
+      ['t = 10:00:61\n', /date or time out of range/u],
+      ['d = 2026-01-01T10:00:00+24:00\n', /date or time out of range/u],
+      ['d = 2026-01-01T10:00:00-01:60\n', /date or time out of range/u],
+      ['t = 10:00\n', /expected a value/u],
+      ['d = 2026-01-01T10:00Z\n', /expected a value/u],
+    ];
+    for (const [text, message] of invalid) {
+      const result = upsert(text);
+      expect(result.ok, JSON.stringify(text)).toBe(false);
+      if (!result.ok) {
+        expect(result.error).toMatch(/^config\.toml is not valid TOML \(line \d+: /u);
+        expect(result.error, JSON.stringify(text)).toMatch(message);
+      }
+    }
+  });
+
+  it('accepts the TOML 1.0 edges of comments, inline tables and dates', () => {
+    const text = '# tab\there\na = {}\nb = { x = 1, y = { z = 2 } }\nleap = 2024-02-29\ncentury = 2000-02-29\nsecond = 23:59:60.5\noff = 2026-12-31T23:59:59-23:59\nr = 1\r\n';
+    expect(value(text).startsWith(text)).toBe(true);
+  });
+
   it('accepts what the semantic rules allow', () => {
     const text = '[fruit]\napple.color = "red"\n[fruit.apple.texture]\nsmooth = true\n[x.y.z]\n[x]\n[[list]]\na = 1\n[[list]]\na = 1\n[list.sub]\nb = 2\n';
     expect(value(text).startsWith(text)).toBe(true);

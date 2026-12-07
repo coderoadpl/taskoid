@@ -131,6 +131,7 @@ const workLogIdentity = (entry: HookOutboxEntry): string =>
   JSON.stringify([entry.origin, entry.workspace ?? '', entry.harness, entry.nativeSessionId, entry.threadId ?? '', entry.agentId ?? '']);
 
 const classify = (error: AppError, context: FlushContext): SendOutcome => {
+  if (context.signal?.aborted === true) return { kind: 'halt' };
   if (DEFER_ERRORS.has(error.code)) return { kind: 'defer' };
   const status = statusOf(error) ?? 0;
   if (!RETRY_ERRORS.has(error.code) && status < 500 && status !== 429 && status !== 408) return { kind: 'dropped' };
@@ -179,14 +180,15 @@ const sendEntry = async (queued: QueuedEntry, context: FlushContext, signal: Abo
   }
 };
 
-const recordSent = async (queued: QueuedEntry, sent: { workLogId: string; parentWorkLogId: string | null }, context: FlushContext): Promise<void> => {
+const recordSent = async (queued: QueuedEntry, sent: { workLogId: string; parentWorkLogId: string | null }, context: FlushContext): Promise<boolean> => {
   const { entry } = queued;
   const scope = scopeOf(entry);
-  await context.outbox.withStateLock(scope, Math.max(context.deadline, context.monotonic() + HOOK_RECORD_GRACE_MS), context.monotonic, () => {
+  const recorded = await context.outbox.withStateLock(scope, Math.max(context.deadline, context.monotonic() + HOOK_RECORD_GRACE_MS), context.monotonic, () => {
     let state = withHookLogState(context.outbox.readState(scope), hookLogKey(entry.threadId, entry.agentId), { workLogId: sent.workLogId });
     if (sent.parentWorkLogId !== null) state = withHookLogState(state, hookLogKey(entry.threadId, null), { workLogId: sent.parentWorkLogId });
     context.outbox.writeState(scope, rememberSentKey(state, entry.key));
-  });
+  }, context.signal);
+  return recorded !== null;
 };
 
 const groupBy = <T>(items: readonly T[], keyOf: (item: T) => string): Map<string, T[]> => {
@@ -199,6 +201,8 @@ const groupBy = <T>(items: readonly T[], keyOf: (item: T) => string): Map<string
 };
 
 interface FlushCount { flushed: number; dropped: number }
+
+const isAborted = (signal: AbortSignal | undefined): boolean => signal?.aborted === true;
 
 const flushDestination = async (destination: string, items: readonly QueuedEntry[], context: FlushContext): Promise<FlushCount> => {
   const count: FlushCount = { flushed: 0, dropped: 0 };
@@ -217,7 +221,7 @@ const flushDestination = async (destination: string, items: readonly QueuedEntry
     try {
       for (const queued of group) {
         const remaining = context.deadline - context.monotonic();
-        if (remaining <= 0 || context.signal?.aborted === true) return count;
+        if (remaining <= 0 || isAborted(context.signal)) return count;
         const timeout = AbortSignal.timeout(Math.max(1, Math.floor(Math.min(remaining, HOOK_REQUEST_TIMEOUT_MS))));
         let outcome: SendOutcome;
         try {
@@ -225,9 +229,10 @@ const flushDestination = async (destination: string, items: readonly QueuedEntry
         } catch {
           outcome = { kind: 'halt' };
         }
+        if (isAborted(context.signal) && outcome.kind !== 'sent') return count;
         switch (outcome.kind) {
           case 'sent':
-            await recordSent(queued, outcome, context);
+            if (!await recordSent(queued, outcome, context)) return count;
             context.outbox.remove(queued.id);
             count.flushed += 1;
             if (!healthy) context.outbox.writeDestination(destination, { failures: 0 });

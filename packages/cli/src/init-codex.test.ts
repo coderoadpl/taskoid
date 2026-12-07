@@ -328,6 +328,83 @@ describe('initCodex', () => {
     }
   });
 
+  it('refuses colliding targets and writes nothing', () => {
+    const linked = dirs();
+    const skill = join(linked.projectDir, '.agents', 'skills', 'taskoid', 'SKILL.md');
+    mkdirSync(join(linked.projectDir, '.agents', 'skills', 'taskoid'), { recursive: true });
+    writeFileSync(skill, '# Old skill\n');
+    symlinkSync(join('.agents', 'skills', 'taskoid', 'SKILL.md'), join(linked.projectDir, 'AGENTS.md'));
+    const linkedResult = initCodex({ ...linked, dryRun: false });
+    expect(linkedResult.ok).toBe(false);
+    if (!linkedResult.ok) expect(linkedResult.error.message).toBe(`AGENTS.md and SKILL.md both resolve to ${skill}; targets collide; nothing was written`);
+    expect(read(skill)).toBe('# Old skill\n');
+    expect(readdirSync(join(linked.projectDir, '..'))).toEqual(['project']);
+    const same = dirs();
+    const sameResult = initCodex({ codexHome: same.projectDir, projectDir: same.projectDir, dryRun: true });
+    expect(sameResult.ok).toBe(false);
+    if (!sameResult.ok) expect(sameResult.error.message).toMatch(/same directory .*targets collide; nothing was written$/u);
+    expect(readdirSync(join(same.projectDir, '..'))).toEqual([]);
+  });
+
+  it('removes every level of a nested missing Codex home when staging fails', () => {
+    const target = dirs();
+    const base = join(target.projectDir, '..');
+    const codexHome = join(base, 'deep', 'er', 'codex');
+    mkdirSync(target.projectDir, { mode: 0o500 });
+    try {
+      const result = initCodex({ codexHome, projectDir: target.projectDir, dryRun: false });
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.message).toMatch(/AGENTS\.md: .*; nothing was written$/u);
+        expect(result.error.details).toMatchObject({ cleanupErrors: [] });
+      }
+      expect(readdirSync(base)).toEqual(['project']);
+    } finally {
+      chmodSync(target.projectDir, 0o700);
+    }
+  });
+
+  it('cleans up when reading a backup fails and reports what it could not remove', () => {
+    const target = dirs();
+    mkdirSync(target.codexHome);
+    mkdirSync(target.projectDir);
+    writeFileSync(join(target.codexHome, 'hooks.json'), '{}\n');
+    writeFileSync(join(target.codexHome, 'config.toml'), '# mine\n');
+    const before = snapshot(target.codexHome);
+    const failing = initCodex({ ...target, dryRun: false }, {
+      rename: renameSync,
+      readFile: (path) => {
+        if (path.endsWith('config.toml')) throw new Error('read error');
+        return readFileSync(path);
+      },
+    });
+    expect(failing.ok).toBe(false);
+    if (!failing.ok) {
+      expect(failing.error.message).toBe(`Cannot write ${join(target.codexHome, 'config.toml')}: read error; nothing was written`);
+      expect(failing.error.details).toMatchObject({ applied: [], cleanupErrors: [] });
+    }
+    expect(snapshot(target.codexHome)).toEqual(before);
+    expect(readdirSync(target.projectDir)).toEqual([]);
+    try {
+      const stuck = initCodex({ ...target, dryRun: false }, {
+        rename: renameSync,
+        readFile: (path) => {
+          if (!path.endsWith('config.toml')) return readFileSync(path);
+          chmodSync(target.codexHome, 0o500);
+          throw new Error('read error');
+        },
+      });
+      expect(stuck.ok).toBe(false);
+      if (!stuck.ok) {
+        expect(stuck.error.message).toBe(`Cannot write ${join(target.codexHome, 'config.toml')}: read error; 1 leftover path(s) could not be removed`);
+        expect(stuck.error.details).toMatchObject({ cleanupErrors: [expect.stringMatching(/hooks\.json\.taskoid-[0-9a-f]+\.tmp: /u)] });
+      }
+    } finally {
+      chmodSync(target.codexHome, 0o700);
+    }
+    expect(readdirSync(target.codexHome).filter((name) => name.endsWith('.tmp'))).toHaveLength(1);
+  });
+
   it('refuses a root that is a file', () => {
     const target = dirs();
     writeFileSync(target.codexHome, 'not a directory');

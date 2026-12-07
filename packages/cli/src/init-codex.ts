@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { closeSync, constants, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { err, ok, validation, type AppError, type Result } from '@taskoid/domain';
 import { z } from 'zod';
 
-import { assertRealDirectory, readRegularFile, UnsafeFileError } from './safe-file.js';
+import { assertRealDirectory, osCode, readRegularFile, UnsafeFileError } from './safe-file.js';
 import { TASKOID_SKILL } from './taskoid-skill.js';
 import { upsertTomlTable } from './toml-table.js';
 
@@ -33,7 +33,7 @@ type InitCodexFileName = 'hooks.json' | 'config.toml' | 'AGENTS.md' | 'SKILL.md'
 interface InitCodexFile { file: InitCodexFileName; path: string; action: InitCodexAction }
 interface InitCodexReport { codexHome: string; projectDir: string; dryRun: boolean; files: InitCodexFile[] }
 interface InitCodexOptions { codexHome: string; projectDir: string; dryRun: boolean }
-interface InitCodexIo { rename: (from: string, to: string) => void }
+interface InitCodexIo { rename: (from: string, to: string) => void; readFile?: (path: string) => Buffer }
 
 interface PlannedFile extends InitCodexFile { target: string; content: string; mode: number; directoryMode: number; directories: string[] }
 
@@ -43,7 +43,6 @@ const hookGroupSchema = z.looseObject({ matcher: z.unknown().optional(), hooks: 
 
 class InitCodexError extends Error {}
 
-const osCode = (error: unknown) => z.object({ code: z.string() }).safeParse(error).data?.code;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const readExisting = (path: string): { text: string; mode: number } | null => {
@@ -163,21 +162,35 @@ const linkTargetInside = (root: string, path: string): string => {
   return real;
 };
 
+const chain = (root: string, parts: readonly string[]): string[] => [root, ...parts.map((_, index) => join(root, ...parts.slice(0, index + 1)))];
+
 const planFile = (
   file: InitCodexFileName, root: string, segments: readonly string[], defaultMode: number, merge: (text: string | null) => string | null,
   followLinkInside = false,
 ): PlannedFile => {
-  const directories = segments.slice(0, -1).map((_, index) => join(root, ...segments.slice(0, index + 1)));
-  for (const directory of [root, ...directories]) assertRealDirectory(directory);
+  for (const directory of chain(root, segments.slice(0, -1))) assertRealDirectory(directory);
   const path = join(root, ...segments);
   const target = followLinkInside ? linkTargetInside(root, path) : path;
+  const inside = relative(root, dirname(target));
+  const directories = chain(root, inside === '' ? [] : inside.split(sep));
+  for (const directory of directories) assertRealDirectory(directory);
   const existing = readExisting(target);
   const content = merge(existing?.text ?? null);
   const action: InitCodexAction = existing === null ? 'create' : content === null ? 'unchanged' : 'update';
   return {
     file, path, target, action, content: content ?? existing?.text ?? '', mode: existing?.mode ?? defaultMode,
-    directoryMode: defaultMode === 0o600 ? 0o700 : 0o755, directories: [root, ...directories],
+    directoryMode: defaultMode === 0o600 ? 0o700 : 0o755, directories,
   };
+};
+
+const assertNoCollision = (codexHome: string, projectDir: string, planned: readonly PlannedFile[]): void => {
+  if (codexHome === projectDir) throw new InitCodexError(`the Codex home and the project are the same directory (${codexHome}); their targets collide`);
+  const seen = new Map<string, string>();
+  for (const file of planned) {
+    const other = seen.get(file.target);
+    if (other !== undefined) throw new InitCodexError(`${other} and ${file.file} both resolve to ${file.target}; targets collide`);
+    seen.set(file.target, file.file);
+  }
 };
 
 const temporaryFor = (path: string): string => `${path}.taskoid-${randomBytes(6).toString('hex')}.tmp`;
@@ -209,32 +222,66 @@ const exists = (path: string): boolean => {
   }
 };
 
+const missingAncestors = (directory: string): string[] => {
+  const missing: string[] = [];
+  for (let current = directory; !exists(current); current = dirname(current)) {
+    missing.unshift(current);
+    if (dirname(current) === current) break;
+  }
+  return missing;
+};
+
+const assertNotLink = (path: string): void => {
+  try {
+    if (lstatSync(path).isSymbolicLink()) throw new UnsafeFileError(`${path} is a symbolic link`);
+  } catch (error) {
+    if (osCode(error) !== 'ENOENT') throw error;
+  }
+};
+
+const verifyTarget = (planned: PlannedFile): void => {
+  for (const directory of planned.directories) assertRealDirectory(directory);
+  assertNotLink(planned.target);
+};
+
 const stage = (planned: PlannedFile, created: string[]): string => {
-  for (const [index, directory] of planned.directories.entries()) {
-    if (!exists(directory)) {
-      mkdirSync(directory, { mode: planned.directoryMode, recursive: index === 0 });
-      created.push(directory);
+  for (const directory of planned.directories) {
+    for (const missing of missingAncestors(directory)) {
+      mkdirSync(missing, { mode: planned.directoryMode });
+      created.push(missing);
     }
     assertRealDirectory(directory);
   }
+  verifyTarget(planned);
   return writeTemporary(planned.target, planned.content, planned.mode);
 };
 
-const removeCreated = (created: readonly string[]): void => {
+const removeTemporary = (temporary: string, cleanupErrors: string[]): void => {
+  try {
+    rmSync(temporary, { force: true });
+  } catch (error) {
+    cleanupErrors.push(`${temporary}: ${message(error)}`);
+  }
+};
+
+const removeCreated = (created: readonly string[], cleanupErrors: string[]): void => {
   for (const directory of [...created].reverse()) {
     try {
       rmdirSync(directory);
-    } catch {
-      continue;
+    } catch (error) {
+      cleanupErrors.push(`${directory}: ${message(error)}`);
     }
   }
 };
 
+const leftovers = (cleanupErrors: readonly string[]): string => (cleanupErrors.length === 0 ? '' : `; ${String(cleanupErrors.length)} leftover path(s) could not be removed`);
+
 interface Staged { planned: PlannedFile; temporary: string; backup: { bytes: Buffer; mode: number } | null }
 
-const backupOf = (planned: PlannedFile): Staged['backup'] => {
+const backupOf = (planned: PlannedFile, io: InitCodexIo): Staged['backup'] => {
   if (planned.action === 'create') return null;
-  return { bytes: readFileSync(planned.target), mode: lstatSync(planned.target).mode & 0o777 };
+  assertNotLink(planned.target);
+  return { bytes: (io.readFile ?? readFileSync)(planned.target), mode: lstatSync(planned.target).mode & 0o777 };
 };
 
 const restore = (staged: Staged): void => {
@@ -252,19 +299,26 @@ const apply = (planned: readonly PlannedFile[], files: readonly InitCodexFile[],
   const created: string[] = [];
   for (const file of planned) {
     try {
-      staged.push({ planned: file, temporary: stage(file, created), backup: backupOf(file) });
+      const backup = backupOf(file, io);
+      staged.push({ planned: file, temporary: stage(file, created), backup });
     } catch (error) {
-      for (const done of staged) rmSync(done.temporary, { force: true });
-      removeCreated(created);
-      return err(validation(`Cannot write ${file.path}: ${message(error)}; nothing was written`, { files, applied: [], rolledBack: [], failed: file.path }));
+      const cleanupErrors: string[] = [];
+      for (const done of staged) removeTemporary(done.temporary, cleanupErrors);
+      removeCreated(created, cleanupErrors);
+      return err(validation(
+        `Cannot write ${file.path}: ${message(error)}${cleanupErrors.length === 0 ? '; nothing was written' : leftovers(cleanupErrors)}`,
+        { files, applied: [], rolledBack: [], failed: file.path, cleanupErrors },
+      ));
     }
   }
   const committed: Staged[] = [];
   for (const [index, item] of staged.entries()) {
     try {
+      verifyTarget(item.planned);
       io.rename(item.temporary, item.planned.target);
       committed.push(item);
     } catch (error) {
+      const cleanupErrors: string[] = [];
       const rolledBack: string[] = [];
       for (const done of [...committed].reverse()) {
         try {
@@ -274,13 +328,13 @@ const apply = (planned: readonly PlannedFile[], files: readonly InitCodexFile[],
           continue;
         }
       }
-      for (const pending of staged.slice(index)) rmSync(pending.temporary, { force: true });
-      if (rolledBack.length === committed.length) removeCreated(created);
+      for (const pending of staged.slice(index)) removeTemporary(pending.temporary, cleanupErrors);
+      if (rolledBack.length === committed.length) removeCreated(created, cleanupErrors);
       const applied = committed.map((done) => done.planned.path);
       const kept = applied.length - rolledBack.length;
       return err(validation(
-        `Cannot write ${item.planned.path}: ${message(error)}; ${kept === 0 ? 'every earlier write was rolled back' : `${String(kept)} earlier write(s) could not be rolled back`}`,
-        { files, applied, rolledBack, failed: item.planned.path },
+        `Cannot write ${item.planned.path}: ${message(error)}; ${kept === 0 ? 'every earlier write was rolled back' : `${String(kept)} earlier write(s) could not be rolled back`}${leftovers(cleanupErrors)}`,
+        { files, applied, rolledBack, failed: item.planned.path, cleanupErrors },
       ));
     }
   }
@@ -305,6 +359,7 @@ export const initCodex = (options: InitCodexOptions, io: InitCodexIo = DEFAULT_I
       planFile('AGENTS.md', projectDir, ['AGENTS.md'], 0o644, mergeAgents, true),
       planFile('SKILL.md', projectDir, ['.agents', 'skills', 'taskoid', 'SKILL.md'], 0o644, (text) => (text === TASKOID_SKILL ? null : TASKOID_SKILL)),
     ];
+    assertNoCollision(codexHome, projectDir, planned);
   } catch (error) {
     if (error instanceof InitCodexError || error instanceof UnsafeFileError) return err(validation(`${error.message}; nothing was written`));
     return err(validation(`Cannot read the Codex setup: ${message(error)}; nothing was written`));

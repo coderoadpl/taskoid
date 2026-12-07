@@ -393,6 +393,11 @@ describe('planHook', () => {
     const fresh = plan({ session: session('codex', 'Stop', { session_id: 'th-fork-2', thread_id: 'th-fork-2' }) });
     expect(fresh.entry?.upsert).not.toHaveProperty('rootSessionId');
     expect(fresh.entry?.upsert).not.toHaveProperty('forkedFromThreadId');
+    for (const source of ['resume', 'clear', 'compact', 'fork']) {
+      const resumed = plan({ session: session('codex', 'SessionStart', { session_id: 'th-fork-2', thread_id: 'th-fork-2', source }) });
+      expect(resumed.entry?.upsert, source).not.toHaveProperty('rootSessionId');
+    }
+    expect(plan({ session: session('codex', 'SessionStart', { session_id: 'th-new', thread_id: 'th-new' }) }).entry?.upsert).toMatchObject({ rootSessionId: 'th-new' });
   });
 
   it('sends the resume argv of the harness, resuming a Codex fork by its own thread', () => {
@@ -423,11 +428,63 @@ describe('planHook', () => {
     expect(resumed.entry?.upsert).not.toHaveProperty('startedAt');
     expect(resumed.entry?.workLogEvent?.sourceEventId).toBe('hook:session.started:digest@1');
     const replayedStart = plan({ session: start, state: ended.state, nowMs: NOW + 3 });
-    expect(replayedStart.entry?.key).not.toBe(first.entry?.key);
+    expect(replayedStart.entry).toBeNull();
+    expect(replayedStart.context).toMatchObject({ kind: 'session-start' });
+    expect(replayedStart.state.logs[hookLogKey(null, null)]).toMatchObject({ epoch: 0, closed: true });
     expect(resumed.state.logs[hookLogKey(null, null)]).toMatchObject({ epoch: 1, closed: false });
     const endedAgain = plan({ session: session('claude-code', 'SessionEnd', { session_id: 's', reason: 'exit' }), state: resumed.state, nowMs: NOW + 4 });
     expect(endedAgain.entry?.workLogEvent?.sourceEventId).toBe('hook:session.ended:digest@1');
     expect(endedAgain.entry?.key).not.toBe(ended.entry?.key);
+  });
+
+  it('reopens a closed WorkLog only for a continuation and never for a replayed or unsourced start', () => {
+    for (const source of ['startup', 'fork', undefined]) {
+      const first = plan({ session: session('codex', 'SessionStart', { session_id: 's', thread_id: 's', source: 'startup' }) });
+      const ended = plan({ session: session('codex', 'SessionEnd', { session_id: 's', thread_id: 's' }), state: first.state, nowMs: NOW + 1 });
+      const again = plan({ session: session('codex', 'SessionStart', { session_id: 's', thread_id: 's', ...(source === undefined ? {} : { source }) }), state: ended.state, nowMs: NOW + 2 });
+      expect(again.entry, String(source)).toBeNull();
+      expect(again.state.logs[hookLogKey('s', null)], String(source)).toMatchObject({ epoch: 0, closed: true });
+    }
+    for (const source of ['resume', 'clear', 'compact']) {
+      const first = plan({ session: session('codex', 'SessionStart', { session_id: 's', thread_id: 's' }) });
+      const ended = plan({ session: session('codex', 'SessionEnd', { session_id: 's', thread_id: 's' }), state: first.state, nowMs: NOW + 1 });
+      const again = plan({ session: session('codex', 'SessionStart', { session_id: 's', thread_id: 's', source }), state: ended.state, nowMs: NOW + 2 });
+      expect(again.state.logs[hookLogKey('s', null)], source).toMatchObject({ epoch: 1, closed: false });
+    }
+  });
+
+  it('adds nothing when a whole startup, end, resume and end script is replayed', () => {
+    const sent = (planned: ReturnType<typeof plan>): HookSessionState =>
+      (planned.entry === null ? planned.state : rememberSentKey(planned.state, planned.entry.key));
+    const startup = session('codex', 'SessionStart', { session_id: 's', thread_id: 's', source: 'startup' });
+    const end = session('codex', 'SessionEnd', { session_id: 's', thread_id: 's' });
+    const resume = session('codex', 'SessionStart', { session_id: 's', thread_id: 's', source: 'resume', event_id: 'run-2' });
+    const run = (state: HookSessionState, events: readonly HookSession[], at: number) => {
+      let current = state;
+      const entries: string[] = [];
+      events.forEach((event, index) => {
+        const planned = plan({ session: event, state: current, nowMs: at + index });
+        if (planned.entry !== null) entries.push(planned.entry.workLogEvent?.sourceEventId ?? planned.entry.key);
+        current = sent(planned);
+      });
+      return { state: current, entries };
+    };
+    const original = run(emptyHookSessionState(), [startup, end, resume, end], NOW);
+    expect(original.entries).toEqual(['hook:session.started:digest', 'hook:session.ended:digest', 'hook:session.started:run-2@1', 'hook:session.ended:digest@1']);
+    expect(original.state.logs[hookLogKey('s', null)]).toMatchObject({ epoch: 1, closed: true });
+    expect(run(original.state, [startup, end], NOW + 10).entries).toEqual([]);
+    expect(run(original.state, [resume, end], NOW + 20).entries).toEqual([]);
+    expect(run(original.state, [startup, end, resume, end], NOW + 30).entries).toEqual([]);
+    const unnamed = session('codex', 'SessionStart', { session_id: 's', thread_id: 's', source: 'resume' });
+    expect(run(original.state, [unnamed], NOW + 40).entries).toEqual(['hook:session.started:digest@2']);
+  });
+
+  it('keeps an explicit SessionStart run id as its source id', () => {
+    for (const field of ['event_id', 'eventId', 'run_id', 'runId', 'invocation_id', 'invocationId']) {
+      const planned = plan({ session: session('claude-code', 'SessionStart', { session_id: 's', [field]: 'run-1' }) });
+      expect(planned.entry?.workLogEvent?.sourceEventId, field).toBe('hook:session.started:run-1');
+    }
+    expect(session('claude-code', 'Stop', { session_id: 's', run_id: 'run-1' }).runId).toBeUndefined();
   });
 
   it('gives a replayed SessionEnd, SubagentStart and SubagentStop the same key', () => {

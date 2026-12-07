@@ -30,10 +30,18 @@ const token = 'agents-itest-token';
 const host = hostname().replace(/[^\x21-\x7e]/gu, '').slice(0, 255);
 const MOCK_CODEX = `
 const out = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
+const mode = process.argv[3];
 out({ type: 'thread.started', thread_id: process.argv[2] });
 out({ type: 'turn.started' });
-out({ type: 'item.completed', item: { type: 'agent_message', text: 'done' } });
-out({ type: 'turn.completed', usage: { input_tokens: 1 } });
+if (mode === 'failed-then-started' || mode === 'failed-then-completed') {
+  out({ type: 'turn.failed', error: { message: 'boom' } });
+  out({ type: 'turn.started' });
+}
+if (mode !== 'failed-then-started') {
+  out({ type: 'item.completed', item: { type: 'agent_message', text: 'done' } });
+  out({ type: 'turn.completed', usage: { input_tokens: 1 } });
+}
+process.exitCode = mode === 'failed-then-started' ? 3 : 0;
 `;
 
 let server: ServerType | undefined;
@@ -90,6 +98,10 @@ const openArgv = async (workLogId: string): Promise<unknown> => {
 
 const eventCount = async (workLogIds: readonly string[]) =>
   (await db.select({ id: workLogEvents.id }).from(workLogEvents).where(inArray(workLogEvents.workLogId, [...workLogIds]))).length;
+
+const eventNames = async (workLogId: string) =>
+  (await db.select({ eventName: workLogEvents.eventName, occurredAt: workLogEvents.occurredAt }).from(workLogEvents).where(eq(workLogEvents.workLogId, workLogId)))
+    .sort((left, right) => left.occurredAt.getTime() - right.occurredAt.getTime()).map(({ eventName }) => eventName);
 
 beforeAll(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'taskoid-agents-')));
@@ -218,19 +230,25 @@ describe('Codex hooks against a live server', () => {
     expect(await openArgv(byThread['sh-fork']?.id ?? '')).toMatchObject({ kind: 'terminal', argv: ['codex', 'resume', 'sh-fork'] });
   }, 60_000);
 
-  it('keeps the lineage of a fork in its own session, even from a bare event with a fresh outbox', async () => {
+  it('keeps the lineage of a fork in its own session, even after a bare resume with a lost session state', async () => {
     const outboxDir = newOutbox();
     await hook(outboxDir, 'codex', 'SessionStart', { session_id: 'ds-root', thread_id: 'ds-root', source: 'startup' });
     const fork = { session_id: 'ds-fork', thread_id: 'ds-fork' };
     await hook(outboxDir, 'codex', 'SessionStart', { ...fork, source: 'fork', forked_from_id: 'ds-root' });
     await hook(outboxDir, 'codex', 'Stop', fork);
-    await hook(newOutbox(), 'codex', 'Stop', fork);
-    const byThread = await logsByThread(['ds-root', 'ds-fork']);
-    expect(byThread['ds-fork']).toMatchObject({
-      nativeSessionId: 'ds-fork', rootSessionId: 'ds-root', forkedFromThreadId: 'ds-root', resume: { executable: 'codex', args: ['exec', 'resume', 'ds-fork'] },
+    const [before] = await logsFor('codex', ['ds-fork']);
+    rmSync(join(outboxDir, 'sessions'), { recursive: true, force: true });
+    await hook(outboxDir, 'codex', 'SessionStart', { ...fork, source: 'resume' });
+    await hook(outboxDir, 'codex', 'Stop', fork);
+    const forkLogs = await logsFor('codex', ['ds-fork']);
+    expect(forkLogs).toHaveLength(1);
+    expect(forkLogs[0]).toMatchObject({
+      id: before?.id, nativeSessionId: 'ds-fork', rootSessionId: 'ds-root', forkedFromThreadId: 'ds-root', resume: { executable: 'codex', args: ['exec', 'resume', 'ds-fork'] },
     });
+    expect(forkLogs[0]?.version).toBeGreaterThan(before?.version ?? Number.POSITIVE_INFINITY);
+    const byThread = await logsByThread(['ds-root', 'ds-fork']);
     expect(byThread['ds-root']).toMatchObject({ rootSessionId: 'ds-root', forkedFromThreadId: null });
-    expect(await openArgv(byThread['ds-fork']?.id ?? '')).toMatchObject({ kind: 'terminal', argv: ['codex', 'resume', 'ds-fork'] });
+    expect(await openArgv(forkLogs[0]?.id ?? '')).toMatchObject({ kind: 'terminal', argv: ['codex', 'resume', 'ds-fork'] });
   }, 60_000);
 
   it('adds no event for a replayed end and records a resumed session again', async () => {
@@ -249,6 +267,25 @@ describe('Codex hooks against a live server', () => {
     const [log] = await logsFor('codex', ['rp-1']);
     expect(log?.state).toBe('ended');
   }, 60_000);
+
+  it('adds nothing when the whole startup, end, resume and end script is replayed', async () => {
+    const outboxDir = newOutbox();
+    const session = { session_id: 'rp-2', thread_id: 'rp-2' };
+    const script: [string, Record<string, unknown>][] = [
+      ['SessionStart', { ...session, source: 'startup' }],
+      ['SessionEnd', { ...session, reason: 'exit' }],
+      ['SessionStart', { ...session, source: 'resume', run_id: 'rp-2-run-2' }],
+      ['SessionEnd', { ...session, reason: 'exit' }],
+    ];
+    for (const [event, payload] of script) await hook(outboxDir, 'codex', event, payload);
+    const [first] = await logsFor('codex', ['rp-2']);
+    expect(await eventNames(first?.id ?? '')).toEqual(['session.started', 'session.ended', 'session.started', 'session.ended']);
+    for (const [event, payload] of script) await hook(outboxDir, 'codex', event, payload);
+    const logs = await logsFor('codex', ['rp-2']);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({ id: first?.id, state: 'ended' });
+    expect(await eventCount([first?.id ?? ''])).toBe(4);
+  }, 60_000);
 });
 
 describe('taskoid wrap against a live server', () => {
@@ -261,5 +298,19 @@ describe('taskoid wrap against a live server', () => {
     expect(logs).toHaveLength(1);
     expect(logs[0]).toMatchObject({ nativeThreadId: thread, state: 'ended', host, cwd: repo, resume: { executable: 'codex', args: ['exec', 'resume', thread] } });
     expect(logs[0]?.endedAt).not.toBeNull();
+    expect(await eventNames(logs[0]?.id ?? '')).toEqual(['session.started', 'session.ended']);
+  }, 60_000);
+
+  it.each([
+    ['failed-then-started', 3, 'failed', ['session.started', 'stop.failed', 'stop.failed', 'session.ended']],
+    ['failed-then-completed', 0, 'ended', ['session.started', 'stop.failed', 'session.ended']],
+  ])('records a %s run with the state and events of its last turn', async (mode, exitCode, state, events) => {
+    const thread = mode === 'failed-then-started' ? '019a0000-0000-7000-8000-0000000000ab' : '019a0000-0000-7000-8000-0000000000ac';
+    const ran = await runCli(['wrap', '--outbox-dir', newOutbox(), '--', process.execPath, join(root, 'mock-codex.mjs'), thread, mode]);
+    expect(ran.code, ran.stderr).toBe(exitCode);
+    const logs = await logsFor('codex', [thread]);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({ nativeThreadId: thread, state });
+    expect((await eventNames(logs[0]?.id ?? '')).sort()).toEqual([...events].sort());
   }, 60_000);
 });

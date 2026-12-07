@@ -89,6 +89,7 @@ export interface HookSession {
   toolUseId?: string | undefined;
   toolName?: string | undefined;
   turnId?: string | undefined;
+  runId?: string | undefined;
   model?: string | undefined;
   stopHookActive: boolean;
   t3ThreadId?: string | undefined;
@@ -189,6 +190,7 @@ export const normalizeHook = (harness: HookHarness, event: HookEvent, payload: H
     toolUseId: pick(payload, identityText, 'tool_use_id', 'toolUseId'),
     toolName: pick(payload, identityText, 'tool_name', 'toolName'),
     turnId: pick(payload, identityText, 'turn_id', 'turnId'),
+    runId: event === 'SessionStart' ? pick(payload, identityText, 'event_id', 'eventId', 'run_id', 'runId', 'invocation_id', 'invocationId') : undefined,
     model: pick(payload, identityText, 'model'),
     prompt: event === 'UserPromptSubmit' ? rawText(payload, 'prompt', 'user_prompt', 'userPrompt') : undefined,
     failure: failing ? hookFailure(payload, event === 'PostToolUseFailure' ? 'tool_error' : 'unknown') : undefined,
@@ -361,7 +363,7 @@ const eventSpec = (session: HookSession, digest: string): EventSpec | null | 'ac
   const failure = session.failure === undefined ? {} : { error: session.failure };
   switch (session.event) {
     case 'SessionStart': return {
-      eventName: 'session.started', sourceId: digest, data: defined({ source: session.source, transcriptPath: session.transcriptPath, model: session.model }),
+      eventName: 'session.started', sourceId: session.runId ?? digest, data: defined({ source: session.source, transcriptPath: session.transcriptPath, model: session.model }),
       state: 'active', reopened: true,
     };
     case 'UserPromptSubmit': return null;
@@ -409,7 +411,7 @@ const lineageOf = (session: HookSession, state: HookSessionState, threadId: stri
   const rootSessionId = session.rootSessionId ?? known.rootSessionId
     ?? (forkedFromThreadId === undefined ? undefined : state.logs[hookLogKey(forkedFromThreadId, null)]?.rootSessionId)
     ?? (foreignThread ? session.nativeSessionId : forkedFromThreadId)
-    ?? (codex && session.event === 'SessionStart' && session.source !== 'fork' ? session.nativeSessionId : undefined);
+    ?? (codex && session.event === 'SessionStart' && (session.source === undefined || session.source === 'startup') ? session.nativeSessionId : undefined);
   return { rootSessionId, forkedFromThreadId };
 };
 
@@ -453,14 +455,21 @@ export const planHook = (input: HookPlanInput): HookPlan => {
   const log = hookLogState(state, logKey);
   const recovering = spec === 'activity' && log.outcome !== undefined;
   if (spec === 'activity' && !recovering && !stopDue(log.lastStopAt, nowMs)) return { entry: null, context, state };
-  const reopening = spec !== 'activity' && spec.reopened === true && log.closed === true;
-  const epoch = reopening ? log.epoch + 1 : log.epoch;
-  const sequence = Math.max(nowMs, state.lastSequence + 1);
-  const sourceId = spec === 'activity' ? `stop@${String(sequence)}` : epoch === 0 ? spec.sourceId : `${spec.sourceId}@${String(epoch)}`;
-  const key = hookDedupeKey({
+  const keyOf = (sourceId: string): string => hookDedupeKey({
     destination: `${input.origin}|${input.workspace ?? ''}`, installationId: input.installationId, harness: session.harness,
     nativeSessionId: session.nativeSessionId, threadId, agentId, event: session.event, sourceId,
   });
+  const atEpoch = (sourceId: string, epoch: number): string => (epoch === 0 ? sourceId : `${sourceId}@${String(epoch)}`);
+  const reopening = spec !== 'activity' && spec.reopened === true && log.closed === true;
+  if (reopening) {
+    const continuation = session.source === 'resume' || session.source === 'clear' || session.source === 'compact';
+    if (!continuation) return { entry: null, context, state };
+    if (session.runId !== undefined && state.sentKeys.includes(keyOf(atEpoch(spec.sourceId, log.epoch)))) return { entry: null, context, state };
+  }
+  const epoch = reopening ? log.epoch + 1 : log.epoch;
+  const sequence = Math.max(nowMs, state.lastSequence + 1);
+  const sourceId = spec === 'activity' ? `stop@${String(sequence)}` : atEpoch(spec.sourceId, epoch);
+  const key = keyOf(sourceId);
   if (state.sentKeys.includes(key)) return { entry: null, context, state };
   state = withHookLogState({ ...state, lastSequence: sequence }, logKey, spec === 'activity'
     ? { lastStopAt: nowMs, outcome: undefined }
