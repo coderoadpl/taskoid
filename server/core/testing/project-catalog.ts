@@ -67,6 +67,8 @@ export const catalogFixture = () => {
           state.epics = [...state.epics.filter((e) => e.id !== row.value.id), row.value];
           if (row.advanceEpicCounter) state.nextEpicNumber = Math.max(state.nextEpicNumber, Number(row.value.ref.slice(2)) + 1);
           const group = row.detachGroup;
+          for (const link of row.workLogLinks ?? []) state.workLogs = state.workLogs.map((log) => log.id === link.workLogId && !log.links.some((l) => l.taskId === link.taskId) ? { ...log, links: [...log.links, { taskId: link.taskId, relation: 'supporting' }] } : log);
+          for (const link of row.workLogUnlinks ?? []) state.workLogs = state.workLogs.map((log) => log.id === link.workLogId ? { ...log, links: log.links.filter((l) => l.taskId !== link.taskId || l.relation !== 'supporting') } : log);
           if (group) state.epicDetachments.push(...group.taskIds.map((taskId) => ({ groupId: group.groupId, taskId, linkSeq: String(seq + BigInt(plan.rows.findIndex((r) => r.kind !== 'epic' && r.value.id === taskId)) + 1n) })));
         }
         if (row.kind === 'task-cascade') state.tasks = state.tasks.map((task) => task.id === row.value.id ? { ...task, ...row.value, parentId: task.parentId, epicLinkSeq: linkSeq(task, { ...task, epicId: row.value.epicId }, at) } : task);

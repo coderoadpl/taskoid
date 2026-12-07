@@ -3,19 +3,19 @@ import {
   validateProjectTree, validateStatusSet, validation, validationDetails,
   type AppError, type AuditEvent, type FieldChange, type PublicIdPrefix, type Result, type Task,
 } from '@taskoid/domain';
-import { auditEventIdSchema, auditRevertOutputSchema, emptyProjectInputSchema, epicIdSchema, REVERTIBLE_ENTITY_TYPES, taskListItem, taskRelationToWire, type AuditRevertOutput } from '@taskoid/contract';
+import { auditEventIdSchema, auditRevertOutputSchema, emptyProjectInputSchema, epicIdSchema, REVERTIBLE_ENTITY_TYPES, taskRelationToWire, type AuditRevertOutput } from '@taskoid/contract';
 import { z } from 'zod';
-import { authorizeTenant, isHumanWorkspaceOwner, mayOnProject } from '../authorize.js';
+import { authorizeTenant, isHumanWorkspaceOwner } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import type { JobRequest } from '../jobs.js';
 import type { AuditRepository } from '../ports.js';
 import { catalogWire, isCatalogRetry, planCatalog, planCatalogBatch, taskCascadeSchema, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
-import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
+import { executePlan, type AppliedWrite, type StoredResponse, type WriteRequest } from '../write.js';
 import { planTaskDelete, planTaskRestore } from './task-trash.js';
 import { advanceSnapshot } from './task-bulk.js';
 import { chooseStatus, inheritEpic, liveActor } from './task-update.js';
 import { rootOf, taskDescendants, validateTaskTree } from './task-tree.js';
-import { concealedTasks, detachGroupOf, epicBatchRequest, epicSelection, planEpicBatchRevert, planEpicRevert, type EpicPlan } from './epics.js';
+import { batchWorkLogLinks, concealedTasks, detachGroupOf, epicBatchRequest, epicSelection, planEpicBatchRevert, planEpicRevert, replayData, visibleTaskItems, withReplayData, workLogLinksWire, type EpicPlan } from './epics.js';
 import { planTaskRelationRevert, taskRelationRevertSelection } from './task-relations.js';
 import { authorizeCommentRevert, planCommentRevert } from './comments.js';
 import { projectProposalError } from './projects.js';
@@ -283,6 +283,15 @@ export const isAuditAuthorOrHumanOwner = (
   sessionId: WriteRequest['sessionId'],
 ): boolean => eventActorId === actor.id || (sessionId !== null && isHumanWorkspaceOwner(actor, staffRole));
 
+const replayEpicBatchRevert = async (ctx: Ctx, tenantId: string, replay: AppliedWrite, deps: CatalogDeps): Promise<Result<AppliedWrite, AppError>> => {
+  const data = replayData(replay, auditRevertOutputSchema);
+  if (!data.ok || data.value === null) return data.ok ? ok(replay) : data;
+  const tasks = data.value.tasks ?? [];
+  const live = tasks.length === 0 ? null : await deps.catalog.snapshot(tenantId, { taskBulk: { live: tasks.map((task) => task.id), trashed: [], externalRefs: [] } });
+  const current = new Map((live?.tasks ?? []).filter((task) => task.deletedAt === null).map((task) => [encodePublicId('tsk', task.id), task]));
+  return ok(withReplayData(replay, { ...data.value, tasks: visibleTaskItems(ctx, live?.projects ?? [], tasks.flatMap((task) => current.get(task.id) ?? [])) }));
+};
+
 const revertEpicBatch = async (ctx: Ctx, event: AuditEvent, eventId: string, deps: CatalogDeps, request: WriteRequest,
   serialize: (data: AuditRevertOutput) => StoredResponse) => {
   const scope = authorizeTenant(ctx, 'epic:write');
@@ -296,19 +305,20 @@ const revertEpicBatch = async (ctx: Ctx, event: AuditEvent, eventId: string, dep
   if (new Set(epicIds).size !== ids.data.length) return unsupported('The audit event does not describe an epic batch');
   const writeRequest = epicBatchRequest(ctx, request);
   for (let attempt = 0; attempt < 32; attempt++) {
-    const snapshot = await deps.catalog.snapshot(scope.value, { epicBatch: { epicIds } });
+    const snapshot = await deps.catalog.snapshot(scope.value, { epicBatch: { epicIds }, workLogs: [...new Set(batchWorkLogLinks(event).map((link) => link.workLogId))] });
     const replay = await deps.catalog.replay(scope.value, writeRequest);
     if (!replay.ok) return replay;
-    if (replay.value) return ok(replay.value);
+    if (replay.value) return replayEpicBatchRevert(ctx, scope.value, replay.value, deps);
     const at = deps.clock.nowIso();
     if (Date.parse(event.at) < Date.parse(at) - REVERT_WINDOW_DAYS * 86_400_000) return stale('The event is older than seven days');
     const reverted = planEpicBatchRevert(ctx, event, epicIds, snapshot, { at, nextId: () => deps.ids.nextId() });
     if (!reverted.ok) return reverted;
-    const { rows, before, changed } = reverted.value;
+    const { rows, before, changed, unlinked } = reverted.value;
     const plan = planCatalogBatch(scope.value, rows, before, { id: deps.ids.nextId(), entityType: 'epic_batch', entityId: event.entityId,
-      action: 'epic_batch.revert', revertedEventId: event.id, changes: [{ field: 'epicIds', before: ids.data, after: null }] }, deps);
+      action: 'epic_batch.revert', revertedEventId: event.id, changes: [{ field: 'epicIds', before: ids.data, after: null },
+        ...(unlinked.length === 0 ? [] : [{ field: 'workLogLinks', before: workLogLinksWire(unlinked), after: null }])] }, deps);
     const data: AuditRevertOutput = { revertedEventId: auditEventIdSchema.parse(eventId), entityType: 'epic_batch', entity: { id: eventId, epicIds: ids.data },
-      tasks: changed.filter((task) => mayOnProject(ctx, 'task:read', task.projectId)).map(taskListItem) };
+      tasks: visibleTaskItems(ctx, snapshot.projects, changed) };
     const result = await executePlan({ ...plan, concealed: concealedTasks(ctx, changed) }, writeRequest, () => data, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
     if (!isCatalogRetry(result)) return result;
   }
@@ -364,7 +374,7 @@ export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, dep
     const changed = epicPlan?.ok ? epicPlan.value.changed : [];
     const plan = { ...planCatalog(scope.value, planned.value.rows, planned.value.before, 'revert', deps, event.id), jobs: planned.value.jobs, concealed: concealedTasks(ctx, changed) };
     const output = (row: CatalogRow): AuditRevertOutput => ({ revertedEventId: eventId, entityType: kind.data, entity: auditRevertOutputSchema.shape.entity.parse(row.kind === 'task_relation' ? taskRelationToWire(row.value) : catalogWire(row)),
-      ...(kind.data === 'epic' ? { tasks: changed.filter((task) => mayOnProject(ctx, 'task:read', task.projectId)).map(taskListItem) } : {}) });
+      ...(kind.data === 'epic' ? { tasks: visibleTaskItems(ctx, snapshot.projects, changed) } : {}) });
     const result = await executePlan(plan, request, output, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
     if (!isCatalogRetry(result)) return result;
   }

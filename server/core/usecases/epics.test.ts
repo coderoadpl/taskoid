@@ -122,7 +122,7 @@ describe('epic batches', () => {
     const project = f.project('OTHER');
     const input = { proposals: [{ key: 'one', name: 'One', projectId: project.id }] };
     const restricted = f.as({ projectAccess: { mode: 'listed', projectIds: [f.inboxId] } });
-    await expect(commitEpicBatch(restricted, input, f.deps, writeRequest, serializeTestWrite)).resolves.toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    await expect(commitEpicBatch(restricted, input, f.deps, writeRequest, serializeTestWrite)).resolves.toMatchObject({ ok: false, error: { code: 'not_found' } });
     f.state.projects = f.state.projects.map((p) => p.id === project.uuid ? { ...p, archivedAt: f.deps.clock.nowIso() } : p);
     await expect(commitEpicBatch(f.ctx, input, f.deps, writeRequest, serializeTestWrite)).resolves.toMatchObject({ ok: false, error: { code: 'conflict' } });
     expect(f.state.epics).toEqual([]);
@@ -169,8 +169,10 @@ describe('epic batches', () => {
     const missing = encodePublicId('tsk', '019b0000-0000-7000-8000-00000000dead');
     const pair = (rootTaskIds: unknown[]) => ({ proposals: [{ key: 'ok', name: 'Fine', rootTaskIds: [root.id] }, { key: 'bad', name: 'Bad', rootTaskIds }] });
     const commit = (input: unknown, ctx: Ctx = f.ctx) => commitEpicBatch(ctx, input, f.deps, writeRequest, serializeTestWrite);
-    expect(await commit(pair([missing]))).toMatchObject({ ok: false, error: { code: 'conflict' } });
-    expect(await commit(pair([hidden.id]), f.as({ projectAccess: { mode: 'listed', projectIds: [f.inboxId] } }))).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    const listed = f.as({ projectAccess: { mode: 'listed', projectIds: [f.inboxId] } });
+    expect(await commit(pair([missing]))).toMatchObject({ ok: false, error: { code: 'not_found', message: 'Task not found' } });
+    expect(await commit(pair([missing]), listed)).toMatchObject({ ok: false, error: { code: 'not_found', message: 'Task not found' } });
+    expect(await commit(pair([hidden.id]), listed)).toMatchObject({ ok: false, error: { code: 'not_found', message: 'Task not found' } });
     expect(await commit(pair([sub.id]))).toMatchObject({ ok: false, error: { code: 'conflict' } });
     expect(await commit(pair([root.id]))).toMatchObject({ ok: false, error: { code: 'validation' } });
     expect(await commit({ proposals: [{ key: 'x', name: 'X', projectId: encodePublicId('prj', '019b0000-0000-7000-8000-00000000dead') }] })).toMatchObject({ ok: false, error: { code: 'not_found' } });
@@ -208,6 +210,73 @@ describe('epic batches', () => {
     expect([f.row(a.uuid)?.epicId, f.row(aSub.uuid)?.epicId, f.row(b.uuid)?.epicId]).toEqual([null, null, manual.uuid]);
     expect(await f.revert(event)).toMatchObject({ ok: false, error: { code: 'conflict', details: { reason: 'stale_revert' } } });
     expect(await f.revert(f.eventOf(receipt.revertAuditId, 'epic_batch.revert'))).toMatchObject({ ok: false, error: { code: 'conflict', details: { reason: 'revert_unsupported' } } });
+  });
+
+  it('re-authorizes a replayed batch revert against where each task lives now and redacts sensitive fields', async () => {
+    const f = setup();
+    const alpha = f.project('ALPHA');
+    const beta = f.project('BETA');
+    const kept = await f.task({ projectId: alpha.id, blocked: true, blockedReason: 'Waiting on the vendor', externalRefs: [{ source: 'todoist', id: 'kept' }] });
+    const moved = await f.task({ projectId: alpha.id });
+    const receipt = await f.batch([{ key: 'x', name: 'X', rootTaskIds: [kept.id, moved.id] }]);
+    f.state.projects = f.state.projects.map((p) => p.id === alpha.uuid ? { ...p, sensitivity: 'sensitive' } : p);
+    const scoped = f.as({ projectAccess: { mode: 'listed', projectIds: [alpha.uuid] }, scopes: ['epics:write', 'projects:read', 'tasks:read', 'tasks:update'] });
+    const request = { ...writeRequest, idempotencyKey: 'batch-revert' };
+    const revert = async () => {
+      const result = await revertAudit(scoped, receipt.revertAuditId, {}, f.deps, request, serializeTestWrite);
+      if (!result.ok || !('response' in result.value)) throw new Error(JSON.stringify(result));
+      const output = envelopeSchema(auditRevertOutputSchema).parse(JSON.parse(result.value.response.body));
+      if (!output.ok) throw new Error(JSON.stringify(output));
+      return { replayed: result.value.replayed, tasks: output.data.tasks ?? [] };
+    };
+    const first = await revert();
+    expect(first.tasks.map((t) => t.id).sort()).toEqual([kept.id, moved.id].sort());
+    expect(first.tasks.find((t) => t.id === kept.id)).toMatchObject({ blockedReason: '[sensitive]', externalRefs: [] });
+    expect(await writeTask(f.ctx, 'update', moved.id, { projectId: beta.id }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    const replay = await revert();
+    expect(replay.replayed).toBe(true);
+    expect(replay.tasks.map((t) => t.id)).toEqual([kept.id]);
+    expect(replay.tasks[0]).toMatchObject({ blockedReason: '[sensitive]', externalRefs: [] });
+    expect(JSON.stringify(replay)).not.toContain('Waiting on the vendor');
+  });
+
+  it('links project-level work logs to a proposal root and unlinks only the untouched batch links on revert', async () => {
+    const f = setup();
+    const alpha = f.project('ALPHA');
+    const beta = f.project('BETA');
+    const anchor = await f.task({ projectId: alpha.id });
+    const other = await f.task({ projectId: alpha.id });
+    const log = (projectId: string, links: { taskId: string; relation: 'primary' | 'supporting' | 'review' }[] = []) => {
+      const id = f.deps.ids.nextId();
+      f.state.workLogs.push({ id, projectId, links });
+      return { uuid: id, id: f.publicId('wl', id) };
+    };
+    const session = log(alpha.uuid);
+    const edited = log(alpha.uuid);
+    const existing = log(alpha.uuid, [{ taskId: anchor.uuid, relation: 'review' }]);
+    const hidden = log(beta.uuid);
+    const links = (workLogLinks: { workLogId: string; taskId: string }[], ctx: Ctx = f.ctx) =>
+      commitEpicBatch(ctx, { proposals: [{ key: 'x', name: 'X', rootTaskIds: [anchor.id] }], workLogLinks }, f.deps, writeRequest, serializeTestWrite);
+    expect(await links([{ workLogId: session.id, taskId: other.id }])).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await links([{ workLogId: session.id, taskId: anchor.id }], f.as({ scopes: ['epics:write', 'projects:read', 'tasks:read', 'tasks:update'] }))).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    const listed = f.as({ projectAccess: { mode: 'listed', projectIds: [alpha.uuid] } });
+    expect(await links([{ workLogId: hidden.id, taskId: anchor.id }], listed)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(await links([{ workLogId: f.publicId('wl', f.deps.ids.nextId()), taskId: anchor.id }])).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(f.state.epics).toHaveLength(0);
+    const created = await links([session, edited, existing].map((l) => ({ workLogId: l.id, taskId: anchor.id })));
+    if (!created.ok || !('response' in created.value)) throw new Error(JSON.stringify(created));
+    const receipt = epicBatchResultSchema.parse(JSON.parse(created.value.response.body).data);
+    const linksOf = (id: string) => f.state.workLogs.find((l) => l.id === id)?.links;
+    expect(linksOf(session.uuid)).toEqual([{ taskId: anchor.uuid, relation: 'supporting' }]);
+    expect(linksOf(existing.uuid)).toEqual([{ taskId: anchor.uuid, relation: 'review' }]);
+    const event = f.eventOf(receipt.revertAuditId, 'epic_batch.create');
+    expect(event.changes.find((c) => c.field === 'workLogLinks')?.after).toEqual([session, edited].map((l) => ({ workLogId: l.id, taskId: anchor.id })));
+    f.state.workLogs = f.state.workLogs.map((l) => l.id === edited.uuid ? { ...l, links: [{ taskId: anchor.uuid, relation: 'primary' }] } : l);
+    expect(await f.revert(event)).toMatchObject({ ok: true });
+    expect(linksOf(session.uuid)).toEqual([]);
+    expect(linksOf(edited.uuid)).toEqual([{ taskId: anchor.uuid, relation: 'primary' }]);
+    expect(linksOf(existing.uuid)).toEqual([{ taskId: anchor.uuid, relation: 'review' }]);
+    expect(f.eventOf(receipt.revertAuditId, 'epic_batch.revert').changes.find((c) => c.field === 'workLogLinks')?.before).toEqual([{ workLogId: session.id, taskId: anchor.id }]);
   });
 
   it('refuses a stale batch revert after a newer link or an epic edit, and an agent revert as a proposal', async () => {

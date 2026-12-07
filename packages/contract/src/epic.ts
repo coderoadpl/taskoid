@@ -5,6 +5,7 @@ import { actorIdSchema, epicIdSchema } from './epic-id.js';
 import { pageQueryInputSchema, pageSchema } from './pagination.js';
 import { projectIdSchema } from './project.js';
 import { taskIdSchema, taskListItemSchema } from './task.js';
+import { workLogIdSchema } from './work-log.js';
 import { dryRunSchema } from './write.js';
 
 const count = z.number().int().nonnegative();
@@ -53,7 +54,10 @@ const epicProposalSchema = z.strictObject({
   startOn: epicFieldsSchema.shape.startOn.optional(), targetOn: epicFieldsSchema.shape.targetOn.optional(),
   summary: epicFieldsSchema.shape.description.optional(), rootTaskIds: z.array(taskIdSchema).max(500).default([]),
 }).superRefine(refineEpicDates);
-export const epicBatchInputSchema = z.strictObject({ proposals: z.array(epicProposalSchema).min(1).max(100) }).superRefine(({ proposals }, ctx) => {
+const epicWorkLogLinkSchema = z.strictObject({ workLogId: workLogIdSchema, taskId: taskIdSchema });
+export const epicBatchInputSchema = z.strictObject({
+  proposals: z.array(epicProposalSchema).min(1).max(100), workLogLinks: z.array(epicWorkLogLinkSchema).max(500).default([]),
+}).superRefine(({ proposals, workLogLinks }, ctx) => {
   const keys = new Set<string>();
   const roots = new Set<string>();
   for (const [i, proposal] of proposals.entries()) {
@@ -63,6 +67,12 @@ export const epicBatchInputSchema = z.strictObject({ proposals: z.array(epicProp
       if (roots.has(id)) ctx.addIssue({ code: 'custom', path: ['proposals', i, 'rootTaskIds', j], message: 'Duplicate root task' });
       roots.add(id);
     }
+  }
+  const links = new Set<string>();
+  for (const [i, link] of workLogLinks.entries()) {
+    if (!roots.has(link.taskId)) ctx.addIssue({ code: 'custom', path: ['workLogLinks', i, 'taskId'], message: 'A work log can only be linked to a proposed root task' });
+    if (links.has(link.workLogId + link.taskId)) ctx.addIssue({ code: 'custom', path: ['workLogLinks', i], message: 'Duplicate work log link' });
+    links.add(link.workLogId + link.taskId);
   }
 });
 export const epicBatchResultSchema = z.object({ epics: z.array(epicWireSchema), epicIds: z.record(z.string(), epicIdSchema), revertAuditId: auditEventIdSchema });

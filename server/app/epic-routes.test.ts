@@ -52,7 +52,11 @@ describe('epic batch HTTP', () => {
   it('previews, commits and replays a batch, then reverts it whole through the audit route', async () => {
     const f = setup();
     const root = await f.task();
-    const input = { proposals: [{ key: 'todoist:v1:epic:root', name: 'Root', rootTaskIds: [root.id] }, { key: 'todoist:v1:epic:empty', name: 'Empty' }] };
+    const logId = f.deps.ids.nextId();
+    f.state.workLogs.push({ id: logId, projectId: f.project.id, links: [] });
+    const input = { proposals: [{ key: 'todoist:v1:epic:root', name: 'Root', rootTaskIds: [root.id] }, { key: 'todoist:v1:epic:empty', name: 'Empty' }],
+      workLogLinks: [{ workLogId: f.publicId('wl', logId), taskId: root.id }] };
+    const links = () => f.state.workLogs.find((log) => log.id === logId)?.links;
     const key = { 'Idempotency-Key': 'todoist:v1:epic-batch:abc' };
     const preview = await f.post(API_PATHS.epicBatch + '?dryRun=true', input, key);
     expect(preview.status).toBe(200);
@@ -67,6 +71,7 @@ describe('epic batch HTTP', () => {
     const { data } = await applied.json();
     expect(data).toMatchObject({ epicIds: { 'todoist:v1:epic:root': expect.stringMatching(/^epc_/), 'todoist:v1:epic:empty': expect.stringMatching(/^epc_/) }, revertAuditId: expect.stringMatching(/^aud_/) });
     expect(f.row(root.uuid)?.epicId).toBe(f.state.epics[0]?.id);
+    expect(links()).toEqual([{ taskId: root.uuid, relation: 'supporting' }]);
 
     const replay = await f.post(API_PATHS.epicBatch, input, key);
     expect(replay.headers.get('Idempotent-Replayed')).toBe('true');
@@ -79,6 +84,7 @@ describe('epic batch HTTP', () => {
     expect(await reverted.json()).toMatchObject({ ok: true, data: { entityType: 'epic_batch', revertedEventId: data.revertAuditId, entity: { id: data.revertAuditId, epicIds: Object.values(data.epicIds) }, tasks: [{ id: root.id }] } });
     expect(f.state.epics.every((e) => e.deletedAt !== null)).toBe(true);
     expect(f.row(root.uuid)?.epicId).toBeNull();
+    expect(links()).toEqual([]);
     const again = await f.post(f.revertPath(data.revertAuditId), {}, { 'Idempotency-Key': 'revert-1' });
     expect(again.headers.get('Idempotent-Replayed')).toBe('true');
     expect(await again.text()).toBe(revertText);
@@ -88,13 +94,18 @@ describe('epic batch HTTP', () => {
 
   it('rejects malformed, unknown, If-Match and unavailable-target batches without writing', async () => {
     const f = setup();
-    const writes = f.writes.length;
+    let writes = f.writes.length;
     expect((await f.post(API_PATHS.epicBatch, '{')).status).toBe(400);
     expect((await f.post(API_PATHS.epicBatch, { proposals: [] })).status).toBe(400);
     expect((await f.post(API_PATHS.epicBatch, { proposals: [{ key: 'a', name: 'A', extra: true }] })).status).toBe(400);
     expect((await f.post(API_PATHS.epicBatch, { proposals: [{ key: 'a', name: 'A' }] }, { 'If-Match': '"1"' })).status).toBe(400);
+    const root = await f.task();
+    writes = f.writes.length;
+    const unknownLog = encodePublicId('wl', '019b0000-0000-7000-8000-00000000beef');
+    expect((await f.post(API_PATHS.epicBatch, { proposals: [{ key: 'a', name: 'A' }], workLogLinks: [{ workLogId: unknownLog, taskId: root.id }] })).status).toBe(400);
+    expect((await f.post(API_PATHS.epicBatch, { proposals: [{ key: 'a', name: 'A', rootTaskIds: [root.id] }], workLogLinks: [{ workLogId: unknownLog, taskId: root.id }] })).status).toBe(404);
     const missing = encodePublicId('tsk', '019b0000-0000-7000-8000-00000000dead');
-    expect((await f.post(API_PATHS.epicBatch, { proposals: [{ key: 'a', name: 'A' }, { key: 'b', name: 'B', rootTaskIds: [missing] }] })).status).toBe(409);
+    expect((await f.post(API_PATHS.epicBatch, { proposals: [{ key: 'a', name: 'A' }, { key: 'b', name: 'B', rootTaskIds: [missing] }] })).status).toBe(404);
     expect(f.writes).toHaveLength(writes);
     expect(f.state.epics).toEqual([]);
   });
