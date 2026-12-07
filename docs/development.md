@@ -216,7 +216,10 @@ compared exactly:
   `requestId`, `nextCursor` (when not null), `contentVersion` and `today` (the
   portfolio's server-side date) are masked,
   and a semver `version` becomes `<version>` so a release bump does not
-  rewrite the corpus (integer entity versions stay).
+  rewrite the corpus (integer entity versions stay);
+- a string value that is itself a JSON object or array (the `text` of an MCP
+  tool result) is parsed, normalized by these same rules and re-serialized, so
+  its ids, `nextCursor` and other volatile values are masked as well.
 
 The published package runs a bundle, not the sources
 ([ADR-0017](decisions/0017-cli-bundle-and-single-file-binary.md)):

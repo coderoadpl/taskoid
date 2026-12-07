@@ -33,6 +33,16 @@ const MASKED_KEYS: Record<string, string> = {
   contentVersion: '<content-version>',
 };
 
+const parseJsonDocument = (text: string): { value: unknown } | null => {
+  if (!text.startsWith('{') && !text.startsWith('[')) return null;
+  try {
+    const value: unknown = JSON.parse(text);
+    return { value };
+  } catch {
+    return null;
+  }
+};
+
 // The normalization contract lives in docs/development.md (CLI goldens). A
 // Better Auth id is 32 alphanumerics with no guaranteed digit or letter case,
 // so a character-class test cannot tell it from a word; it is matched by
@@ -63,7 +73,10 @@ export const createGoldenNormalizer = (origin: string): ((value: unknown) => unk
       if (key === 'version' && SEMVER.test(value)) return '<version>';
       if (key === 'today' && ISO_DATE.test(value)) return '<today>';
     }
-    if (typeof value === 'string') return normalizeString(value);
+    if (typeof value === 'string') {
+      const embedded = parseJsonDocument(value);
+      return embedded === null ? normalizeString(value) : JSON.stringify(normalize(embedded.value));
+    }
     if (Array.isArray(value)) return value.map((item) => normalize(item));
     if (value !== null && typeof value === 'object') {
       return Object.fromEntries(Object.entries(value).map(([entryKey, entry]) => [entryKey, normalize(entry, entryKey)]));

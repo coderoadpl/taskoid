@@ -77,6 +77,23 @@ describe('createGoldenNormalizer', () => {
     const details = { constructor: 'kept', toString: 'kept too', hasOwnProperty: 'and this' };
     expect(JSON.stringify(normalize({ details }))).toBe(JSON.stringify({ details }));
   });
+
+  it('normalizes a string value that is itself a JSON document, as an MCP tool result text', () => {
+    const normalize = createGoldenNormalizer('http://localhost:41234');
+    const user = 'nkXcb1bN0jKSP1IjeR1omfG4VKERFDsm';
+    const envelope = { ok: true, data: { createdBy: user, id: 'tsk_01m875289ee1n8amcqhxtyj25t' }, meta: { requestId: 'r1', nextCursor: 'WyIyMDI2Il0' } };
+    expect(normalize({
+      content: [{ type: 'text', text: JSON.stringify(envelope) }],
+      structuredContent: envelope,
+      prose: '{ not json',
+      list: '[1,2]',
+    })).toEqual({
+      content: [{ type: 'text', text: JSON.stringify({ ok: true, data: { createdBy: '<auth-id#1>', id: '<tsk#1>' }, meta: { requestId: '<request-id>', nextCursor: '<cursor>' } }) }],
+      structuredContent: { ok: true, data: { createdBy: '<auth-id#1>', id: '<tsk#1>' }, meta: { requestId: '<request-id>', nextCursor: '<cursor>' } },
+      prose: '{ not json',
+      list: '[1,2]',
+    });
+  });
 });
 
 describe('golden files', () => {
