@@ -271,6 +271,7 @@ const BOUNDARY_SETTINGS = {
     { type: 'adapter-tailscale', pattern: 'server/adapters/tailscale/**', mode: 'full' },
     { type: 'adapter-jobs', pattern: 'server/adapters/jobs/**', mode: 'full' },
     { type: 'app-server', pattern: 'server/app/**', mode: 'full' },
+    { type: 'migration-journal', pattern: 'server/drizzle/meta/_journal.json', mode: 'full' },
     { type: 'server-other', pattern: 'server/**', mode: 'full' },
     { type: 'platform-entry', pattern: 'api/**', mode: 'full' },
     { type: 'web-main', pattern: 'web/src/main.tsx', mode: 'full' },
@@ -331,6 +332,10 @@ const BOUNDARY_RULES = {
             'adapter-tailscale',
             'adapter-jobs',
           ],
+        },
+        {
+          from: ['adapter-db'],
+          allow: ['migration-journal'],
         },
         {
           from: ['app-server'],

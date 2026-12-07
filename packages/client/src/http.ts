@@ -64,6 +64,7 @@ import {
   type WriteMethod,
 } from '@taskoid/contract';
 import {
+  appError,
   err,
   internal,
   validation,
@@ -71,6 +72,7 @@ import {
   type WorkspaceUpdate,
   type AppError,
   type BoardId,
+  type ErrorCode,
   type CardMove,
   type NewCard,
   type NewTodo,
@@ -115,6 +117,8 @@ const withAttribution = (headers: Record<string, string>, attribution?: z.output
   return result;
 };
 
+const NON_JSON_STATUS_CODES: Partial<Record<number, ErrorCode>> = { 401: 'unauthorized', 403: 'forbidden' };
+
 const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
   options: ApiClientOptions,
   method: M,
@@ -152,27 +156,42 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
       signal: signal ?? null,
     });
   } catch (cause) {
-    return err(localError(`Network error calling ${path}: ${String(cause)}`));
+    return err(localProblem(appError('internal', `Network error calling ${path}: ${String(cause)}`, { transport: 'network' })));
+  }
+
+  const httpProblem = (message: string) =>
+    localProblem(appError(NON_JSON_STATUS_CODES[response.status] ?? 'internal', message, { httpStatus: response.status }));
+
+  let rawText: string;
+  try {
+    rawText = await response.text();
+  } catch (cause) {
+    return err(localProblem(appError('internal', `Network error reading ${path}: ${String(cause)}`, { transport: 'network' })));
   }
 
   let payload: unknown;
   try {
-    payload = await response.json();
+    payload = JSON.parse(rawText);
   } catch {
-    return err(localError(`Non-JSON response from ${path} (HTTP ${response.status})`));
+    return err(httpProblem(`Non-JSON response from ${path} (HTTP ${String(response.status)})`));
   }
 
   if (response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'application/problem+json') {
     const problem = problemSchema.safeParse(payload);
-    if (!problem.success || response.ok || problem.data.status !== response.status) {
-      return err(localError(`Invalid problem response from ${path}`));
+    if (response.ok) return err(localError(`Invalid problem response from ${path}`));
+    if (!problem.success || problem.data.status !== response.status) {
+      return err(httpProblem(`Invalid problem response from ${path} (HTTP ${String(response.status)})`));
     }
     return err({ ...problem.data, message: problem.data.detail });
   }
 
+  if (!response.ok) {
+    return err(httpProblem(`Response from ${path} is not application/problem+json (HTTP ${String(response.status)})`));
+  }
+
   if (responseShape === 'raw') {
     const data = outputSchema.safeParse(payload);
-    if (!response.ok || !data.success) return err(localError(`Response data from ${path} does not match the contract`));
+    if (!data.success) return err(localError(`Response data from ${path} does not match the contract`));
     return ok(data.data);
   }
 
@@ -180,7 +199,7 @@ const request = async <S extends z.ZodTypeAny, M extends HttpMethod>(
   if (!envelope.success) {
     return err(localError(`Response from ${path} does not match the contract envelope`));
   }
-  if (!response.ok || !envelope.data.ok) {
+  if (!envelope.data.ok) {
     return err(localError(`Response from ${path} is not application/problem+json`));
   }
 

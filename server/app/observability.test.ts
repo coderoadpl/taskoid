@@ -109,7 +109,7 @@ describe('captureServerException at the app.onError seam', () => {
   it.each(databaseExceptionFixtures())('passes only safe %s diagnostics to both observers from the real app', async (name, failure) => {
     h.sentry.getClient.mockReturnValue({ name: 'client' });
     const deps = baseDeps();
-    deps.health = { pingDatabase: async () => { throw failure; } };
+    deps.health = { ...deps.health, pingDatabase: async () => { throw failure; } };
     const response = await buildApp(deps).request(API_PATHS.health, {
       headers: { traceparent: `00-${TRACE_ID}-b7ad6b7169203331-01` },
     });
@@ -144,7 +144,7 @@ describe('captureServerException at the app.onError seam', () => {
       stack: "DrizzleQueryError: Failed query: insert into tasks; params: private-header\n    at realFrame (file.ts:1:1)\nCaused by: fixture-below-header-secret\nparams: ['leak-below-header']",
       cause: { code: '23502', schema: 'public', table: 'tasks', column: 'title', detail: 'fixture-private-detail' },
     });
-    deps.health = { pingDatabase: async () => { throw belowHeaderError; } };
+    deps.health = { ...deps.health, pingDatabase: async () => { throw belowHeaderError; } };
     const resBelow = await buildApp(deps).request(API_PATHS.health, {
       headers: { traceparent: `00-${TRACE_ID}-b7ad6b7169203331-01` },
     });
@@ -167,7 +167,7 @@ describe('captureServerException at the app.onError seam', () => {
         throw new Error('secret-inside-getter');
       },
     });
-    deps.health = { pingDatabase: async () => { throw throwingCauseError; } };
+    deps.health = { ...deps.health, pingDatabase: async () => { throw throwingCauseError; } };
     const resThrowing = await buildApp(deps).request(API_PATHS.health, {
       headers: { traceparent: `00-${TRACE_ID}-b7ad6b7169203331-01` },
     });

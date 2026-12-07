@@ -126,6 +126,7 @@ describe('buildApp routes', () => {
     const failure = new Error('database connection exploded');
     const deps = baseDeps();
     deps.health = {
+      ...deps.health,
       pingDatabase: async () => {
         throw failure;
       },
@@ -242,7 +243,7 @@ describe('buildApp routes', () => {
 
   it('reports the database as down when the health ping fails', async () => {
     const deps = baseDeps();
-    deps.health = { pingDatabase: async () => false };
+    deps.health = { ...deps.health, pingDatabase: async () => false };
     const res = await buildApp(deps).request(API_PATHS.health);
 
     expect(res.status).toBe(200);
@@ -258,6 +259,7 @@ describe('buildApp routes', () => {
   it('liveness is 200 with attestation and never touches the database', async () => {
     const deps = baseDeps();
     deps.health = {
+      ...deps.health,
       pingDatabase: async () => {
         throw new Error('the DB must not be pinged for liveness');
       },
@@ -289,7 +291,7 @@ describe('buildApp routes', () => {
 
   it('readiness is a 503 unavailable envelope when the database is down', async () => {
     const deps = baseDeps();
-    deps.health = { pingDatabase: async () => false };
+    deps.health = { ...deps.health, pingDatabase: async () => false };
     const res = await buildApp(deps).request(API_PATHS.healthReady);
 
     expect(res.status).toBe(503);
@@ -297,6 +299,39 @@ describe('buildApp routes', () => {
     const body = looseEnvelopeSchema.parse(await res.json());
     expect(body.ok).toBe(false);
     if (!body.ok) expect(body.code).toBe('unavailable');
+  });
+
+  it('readiness is a 503 while migrations are pending and /api/health reports them at 200', async () => {
+    const deps = baseDeps();
+    const migrations = { state: 'pending' as const, applied: 29, expected: 31 };
+    deps.health = { ...deps.health, migrationStatus: async () => migrations };
+    const ready = await buildApp(deps).request(API_PATHS.healthReady);
+    expect(ready.status).toBe(503);
+    const problem = looseEnvelopeSchema.parse(await ready.json());
+    expect(problem).toMatchObject({ ok: false, code: 'unavailable', detail: 'Database schema is behind: 29 of 31 migrations applied', details: { migrations } });
+
+    const health = await buildApp(deps).request(API_PATHS.health);
+    expect(health.status).toBe(200);
+    const body = looseEnvelopeSchema.parse(await health.json());
+    expect(body.ok && healthOutputSchema.parse(body.data).migrations).toEqual(migrations);
+  });
+
+  it.each(['current', 'ahead', 'unknown'] as const)('readiness stays 200 with %s migrations', async (state) => {
+    const deps = baseDeps();
+    deps.health = { ...deps.health, migrationStatus: async () => ({ state, applied: 31, expected: 31 }) };
+    const res = await buildApp(deps).request(API_PATHS.healthReady);
+    expect(res.status).toBe(200);
+    const body = looseEnvelopeSchema.parse(await res.json());
+    expect(body.ok && healthReadyOutputSchema.parse(body.data).migrations?.state).toBe(state);
+  });
+
+  it('skips the migration read when the database is down', async () => {
+    const deps = baseDeps();
+    const migrationStatus = vi.fn(async () => ({ state: 'current' as const, applied: 1, expected: 1 }));
+    deps.health = { pingDatabase: async () => false, migrationStatus };
+    const body = looseEnvelopeSchema.parse(await (await buildApp(deps).request(API_PATHS.health)).json());
+    expect(body.ok && healthOutputSchema.parse(body.data)).toEqual({ status: 'ok', version: APP_VERSION, sha: 'test-sha', database: 'down' });
+    expect(migrationStatus).not.toHaveBeenCalled();
   });
 
   const acme = { id: 't-acme', slug: 'acme', name: 'Acme Inc' };
@@ -568,6 +603,41 @@ describe('buildApp routes', () => {
     const preflight = await app.request(API_PATHS.openapi, { method: 'OPTIONS', headers: { origin: 'https://example.org', 'access-control-request-method': 'GET' } });
     expect(preflight.status).toBe(204);
     expect(preflight.headers.get('access-control-allow-methods')).toBe('GET');
+  });
+
+  it('publishes the same OpenAPI object at the root /openapi.json without auth', async () => {
+    const deps = baseDeps();
+    deps.authPort.getAuthenticatedUser = async () => { throw new Error('Public route must not resolve identity'); };
+    const app = buildApp(deps);
+    const response = await app.request('/openapi.json', { headers: { origin: 'https://example.org' } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toMatch(/^application\/json/);
+    expect(response.headers.get('cache-control')).toBe(publicCacheControl('discovery'));
+    expect(response.headers.get('access-control-allow-origin')).toBe('*');
+    expect(await response.json()).toEqual(await (await app.request(API_PATHS.openapi)).json());
+    const preflight = await app.request('/openapi.json', { method: 'OPTIONS', headers: { origin: 'https://example.org', 'access-control-request-method': 'GET' } });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get('access-control-allow-methods')).toBe('GET');
+  });
+
+  it('serves /llms.txt as markdown with same-origin links, the agent CLI commands and MCP and tokens only as planned', async () => {
+    const deps = baseDeps();
+    deps.authPort.getAuthenticatedUser = async () => { throw new Error('Public route must not resolve identity'); };
+    const response = await buildApp(deps).request('/llms.txt', { headers: { origin: 'https://example.org' } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+    expect(response.headers.get('cache-control')).toBe(publicCacheControl('discovery'));
+    expect(response.headers.get('access-control-allow-origin')).toBe('*');
+    const body = await response.text();
+    expect(body.startsWith('# Taskoid\n\n> ')).toBe(true);
+    for (const expected of [
+      '(/openapi.json)', `(${API_PATHS.openapi})`, '(/llms.txt)',
+      '`taskoid schema <command>`', '`taskoid status`', '`taskoid doctor [--server]`',
+    ]) expect(body).toContain(expected);
+    expect([...body.matchAll(/\]\(([^)]+)\)/gu)].map((match) => match[1])).toEqual(['/openapi.json', API_PATHS.openapi, '/llms.txt']);
+    expect(body.match(/^## .+$/gmu)).toEqual(['## API', '## CLI', '## Planned']);
+    const [live = ''] = body.split('## Planned');
+    expect(live).not.toMatch(/MCP|access token|github\.com/iu);
   });
 
   it.each(['POST', 'PUT', 'PATCH', 'DELETE'])('keeps unsupported OpenAPI %s requests CORS-closed', async (method) => {
@@ -892,7 +962,7 @@ describe('request correlation across body limiting', () => {
 describe('registry-wide RFC 9457 errors', () => {
   it.each(Object.entries({ ...API_ROUTES, ...PUBLIC_API_ROUTES }))('%s exposes only problem+json on its error path', async (name, route) => {
     const deps = baseDeps();
-    deps.health = { pingDatabase: async () => { throw new Error('dependency failed'); } };
+    deps.health = { ...deps.health, pingDatabase: async () => { throw new Error('dependency failed'); } };
     const path = route.path.replace(':slug', 'INVALID').replace(':version', 'invalid');
     const method = name === 'healthLive' || name === 'config' || name === 'openapi' ? 'POST' : route.method;
     const response = await buildApp(deps).request(path, {

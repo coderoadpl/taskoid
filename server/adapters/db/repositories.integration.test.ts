@@ -216,6 +216,12 @@ describe('HealthPort', () => {
     expect(await createHealthPort(db).pingDatabase()).toBe(true);
   });
 
+  it('reads the applied migrations as current against the compiled journal', async () => {
+    const status = await createHealthPort(db).migrationStatus();
+    expect(status).toMatchObject({ state: 'current' });
+    expect(status.applied).toBe(status.expected);
+  });
+
   it('reports false when the database is unreachable', async () => {
     const brokenPool = new pg.Pool({
       connectionString: 'postgresql://nobody:nobody@localhost:46354/taskoid_does_not_exist',
@@ -224,6 +230,7 @@ describe('HealthPort', () => {
     try {
       const health = createHealthPort(drizzleNodePg(brokenPool, { schema }));
       expect(await health.pingDatabase()).toBe(false);
+      expect(await health.migrationStatus()).toMatchObject({ state: 'unknown', applied: 0 });
     } finally {
       await brokenPool.end();
     }

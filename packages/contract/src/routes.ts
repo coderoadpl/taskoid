@@ -85,9 +85,16 @@ export const healthLiveOutputSchema = attestationSchema.extend({
  * successful body always reports `database: 'up'`; a down database returns the
  * `unavailable` error envelope (HTTP 503), never a 200.
  */
+const migrationStatusSchema = z.object({
+  state: z.enum(['current', 'pending', 'ahead', 'unknown']),
+  applied: z.number().int().nonnegative(),
+  expected: z.number().int().nonnegative(),
+});
+
 export const healthReadyOutputSchema = attestationSchema.extend({
   status: z.literal('ok'),
   database: z.literal('up'),
+  migrations: migrationStatusSchema.optional(),
 });
 
 /**
@@ -98,6 +105,7 @@ export const healthReadyOutputSchema = attestationSchema.extend({
 export const healthOutputSchema = attestationSchema.extend({
   status: z.literal('ok'),
   database: z.enum(['up', 'down']),
+  migrations: migrationStatusSchema.optional(),
 });
 
 /**

@@ -1,0 +1,33 @@
+{
+  "argv": [
+    "--json",
+    "--origin",
+    "http://127.0.0.1:9",
+    "status"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "origin": "http://127.0.0.1:9",
+      "workspace": "acme",
+      "route": {
+        "cwd": "<work-dir>/anon",
+        "repoRoot": null,
+        "mainRepoRoot": null,
+        "linkedWorktree": false,
+        "status": "unmapped",
+        "configPath": null
+      },
+      "currentWorkLogId": null,
+      "workLogSource": null,
+      "serverReachable": false,
+      "serverReady": null,
+      "database": null,
+      "lastSyncAt": null,
+      "warnings": [
+        "http://127.0.0.1:9 is not reachable: Network error calling /api/health/live: TypeError: fetch failed"
+      ]
+    }
+  }
+}

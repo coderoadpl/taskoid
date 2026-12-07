@@ -1,0 +1,66 @@
+{
+  "argv": [
+    "--json",
+    "doctor"
+  ],
+  "exitCode": 3,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#unauthorized",
+    "title": "unauthorized",
+    "status": 401,
+    "detail": "doctor: 1 check failed (auth)",
+    "instance": "urn:taskoid:cli",
+    "ok": false,
+    "code": "unauthorized",
+    "requestId": "<request-id>",
+    "retryable": false,
+    "details": {
+      "healthy": false,
+      "server": false,
+      "origin": "<origin>",
+      "workspace": "acme",
+      "checks": [
+        {
+          "id": "config",
+          "status": "pass",
+          "message": "origin <origin> (env), workspace acme",
+          "fix": null,
+          "code": null,
+          "httpStatus": null
+        },
+        {
+          "id": "repo",
+          "status": "skip",
+          "message": "not inside a git repository",
+          "fix": null,
+          "code": null,
+          "httpStatus": null
+        },
+        {
+          "id": "reachability",
+          "status": "pass",
+          "message": "<origin> answers (database up)",
+          "fix": null,
+          "code": null,
+          "httpStatus": null
+        },
+        {
+          "id": "auth",
+          "status": "fail",
+          "message": "not signed in: Authentication required",
+          "fix": "sign in with `taskoid login`",
+          "code": "unauthorized",
+          "httpStatus": 401
+        },
+        {
+          "id": "token-expiry",
+          "status": "not_applicable",
+          "message": "no stored token: run `taskoid login`",
+          "fix": null,
+          "code": null,
+          "httpStatus": null
+        }
+      ]
+    }
+  }
+}

@@ -315,15 +315,17 @@ export const getWorkLog = async (ctx: Ctx, id: string, deps: Pick<WorkLogDeps, '
   const { log } = stored;
   const hidden = readSensitivity(stored);
   const redact = redactsFor(ctx, hidden);
-  const [links, events, hosts] = await Promise.all([
+  const [links, events, latestEventReceivedAt, hosts] = await Promise.all([
     deps.workLogs.tasks(scope.value, log.id),
     redact ? Promise.resolve([]) : deps.workLogs.events(scope.value, log.id, DETAIL_EVENT_LIMIT),
+    deps.workLogs.latestEventReceivedAt(scope.value, log.id),
     hostEnvironments(deps, scope.value),
   ]);
   return ok({
     ...presentWorkLog(log, hidden, !redact, Date.parse(deps.clock.nowIso()), hosts),
     tasks: links.filter((link) => mayOnProject(ctx, 'task:read', link.projectId)).map(workLogTaskLinkToWire),
     events: events.map(workLogEventToWire),
+    latestEventReceivedAt,
   });
 };
 

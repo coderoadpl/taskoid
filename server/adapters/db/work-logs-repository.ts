@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, lte, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, lte, max, sql, type SQL } from 'drizzle-orm';
 import {
   appError, encodePublicId, err, t3HostMappingSchema, WORK_LOG_LIVE_STATES, workLogEventSchema, workLogSchema, workLogTaskLinkSchema, type T3HostMapping, type WorkLog, type WorkLogDisplayState,
 } from '@taskoid/domain';
@@ -170,6 +170,11 @@ export const createWorkLogRepository = (db: Db): WorkLogRepository => ({
     const rows = await db.select().from(workLogEvents).where(and(eq(workLogEvents.tenantId, tenantId), eq(workLogEvents.workLogId, workLogId)))
       .orderBy(desc(workLogEvents.occurredAt), desc(workLogEvents.id)).limit(limit);
     return rows.reverse().map(readEvent);
+  },
+  latestEventReceivedAt: async (tenantId, workLogId) => {
+    const [row] = await db.select({ latest: max(workLogEvents.receivedAt) }).from(workLogEvents)
+      .where(and(eq(workLogEvents.tenantId, tenantId), eq(workLogEvents.workLogId, workLogId)));
+    return row?.latest?.toISOString() ?? null;
   },
   findEvent: async (tenantId, workLogId, sourceEventId) => {
     const rows = await db.select().from(workLogEvents).where(and(

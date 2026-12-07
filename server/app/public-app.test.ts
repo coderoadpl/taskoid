@@ -53,7 +53,7 @@ const depsWith = (findBySlug: AppDeps['tenants']['findBySlug']): AppDeps => ({
   epics: { list: async () => [], find: async () => null, progress: async () => [] },
   overview: { read: async () => ({ projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [] }) },
   agentFeed: { scanWorkLogs: async () => ({ items: [], last: null }), scanAudit: async () => ({ items: [], last: null }) },
-  workLogs: { list: async () => ({ items: [], next: null }), find: async () => null, findBySession: async () => null, tasks: async () => [], events: async () => [], findEvent: async () => null, liveProject: async () => null, liveTask: async () => null, projectSensitivity: async () => null, eventData: async () => [], catalogVersion: async () => 0, replay: async () => ok(null), t3HostMappings: async () => [], findT3HostMapping: async () => null, writeT3HostMapping: async () => { throw new Error('Not used'); }, write: async () => { throw new Error('Not used'); }, recordReceipt: async () => { throw new Error('Not used'); } },
+  workLogs: { list: async () => ({ items: [], next: null }), find: async () => null, findBySession: async () => null, tasks: async () => [], events: async () => [], latestEventReceivedAt: async () => null, findEvent: async () => null, liveProject: async () => null, liveTask: async () => null, projectSensitivity: async () => null, eventData: async () => [], catalogVersion: async () => 0, replay: async () => ok(null), t3HostMappings: async () => [], findT3HostMapping: async () => null, writeT3HostMapping: async () => { throw new Error('Not used'); }, write: async () => { throw new Error('Not used'); }, recordReceipt: async () => { throw new Error('Not used'); } },
   portfolio: { read: async () => ({ timezone: 'UTC', today: '2026-01-01', projects: [], epics: [], tasks: [], activity: [], ticks: [] }) },
   todos: { listByTenant: async () => [], create: async () => {} },
   cards: { listByTenant: async () => [], create: async () => {}, updatePositions: async () => {} },
@@ -102,7 +102,7 @@ const depsWith = (findBySlug: AppDeps['tenants']['findBySlug']): AppDeps => ({
     findStaffGrant: async () => null,
     findMember: async () => null,
   },
-  health: { pingDatabase: async () => true },
+  health: { pingDatabase: async () => true, migrationStatus: async () => ({ state: 'current', applied: 1, expected: 1 }) },
   backfills: {
     loadCheckpoint: async () => null,
     saveCheckpoint: async () => {},

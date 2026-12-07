@@ -83,7 +83,7 @@ import { BETTER_AUTH_API_PATH_PATTERN } from '#adapters/auth/create-auth.js';
 import type { AppDeps } from './composition.js';
 import { parseLimit } from './internal-app.js';
 import { reportUnhandledException } from './exception-reporting.js';
-import { registerPublicRoutes } from './public-app.js';
+import { registerDiscoveryRoutes, registerPublicRoutes } from './public-app.js';
 import { requestContext, requestIdMiddleware, respond, storedResponse } from './respond.js';
 import { telemetryMiddleware } from './telemetry.js';
 import { getWorkspace, getCurrentMe, updateWorkspace } from '#core/index.js';
@@ -158,23 +158,23 @@ export const buildApp = (deps: AppDeps) => {
 
   app.get(API_PATHS.healthLive, (c) => respond(c.req, ok({ status: 'ok' as const, ...attestation })));
 
-  app.get(API_PATHS.healthReady, async (c) =>
-    respond(c.req,
-      (await deps.health.pingDatabase())
-        ? ok({ status: 'ok' as const, ...attestation, database: 'up' as const })
-        : err(unavailable('Database is not reachable')),
-    ),
-  );
+  app.get(API_PATHS.healthReady, async (c) => {
+    if (!(await deps.health.pingDatabase())) return respond(c.req, err(unavailable('Database is not reachable')));
+    const migrations = await deps.health.migrationStatus();
+    return respond(c.req, migrations.state === 'pending'
+      ? err(appError('unavailable', `Database schema is behind: ${String(migrations.applied)} of ${String(migrations.expected)} migrations applied`, { migrations }))
+      : ok({ status: 'ok' as const, ...attestation, database: 'up' as const, migrations }));
+  });
 
-  app.get(API_PATHS.health, async (c) =>
-    respond(c.req,
-      ok({
-        status: 'ok' as const,
-        ...attestation,
-        database: (await deps.health.pingDatabase()) ? ('up' as const) : ('down' as const),
-      }),
-    ),
-  );
+  app.get(API_PATHS.health, async (c) => {
+    const database = (await deps.health.pingDatabase()) ? ('up' as const) : ('down' as const);
+    return respond(c.req, ok({
+      status: 'ok' as const,
+      ...attestation,
+      database,
+      ...(database === 'up' ? { migrations: await deps.health.migrationStatus() } : {}),
+    }));
+  });
 
   if (auth && !tailscaleOwner) app.on(['GET', 'POST'], BETTER_AUTH_API_PATH_PATTERN, (c) => auth.handler(c.req.raw));
 
@@ -202,6 +202,7 @@ export const buildApp = (deps: AppDeps) => {
     });
   }
 
+  registerDiscoveryRoutes(app);
   if (!tailscaleOwner) registerPublicRoutes(app, deps);
 
   if (!tailscaleOwner) app.use('/api/*', async (c, next) => {
