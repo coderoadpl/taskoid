@@ -5,7 +5,7 @@ import {
   problemSchema, projectIdSchema, statusIdSchema, taskCreateInputSchema, taskIdSchema, taskUpdateInputSchema, workLogEventInputSchema,
   workLogIdSchema, type TaskBulkRequest,
 } from '@taskoid/contract';
-import { decodePublicId, epicStateSchema, err, newCommentSchema, ok, validation, type AppError, type Result } from '@taskoid/domain';
+import { appError, decodePublicId, epicStateSchema, err, newCommentSchema, ok, validation, type AppError, type Result } from '@taskoid/domain';
 import type { RepoConfigMatch, RepoConfigResolver } from './repo-config.js';
 import { SCHEMA_VERSION, type PagedData } from './shape.js';
 
@@ -22,6 +22,7 @@ interface ToolSuccess {
   data: unknown;
   nextCursor?: string | null;
   paged?: PagedData;
+  proposal?: true;
 }
 
 type ToolOutcome = Result<ToolSuccess, AppError>;
@@ -59,14 +60,29 @@ const taskRefSchema = z.union([taskIdSchema, z.string().regex(TASK_REF)]).meta({
 
 const metaSchema = z.strictObject({ requestId: z.string(), schemaVersion: z.literal(SCHEMA_VERSION), nextCursor: z.string().nullable(), truncated: z.boolean() });
 const looseRecord = z.looseObject({});
-const itemsData = z.looseObject({ items: z.array(looseRecord) });
-const proposalData = z.strictObject({ proposed: z.literal(true), plan: looseRecord, hint: z.string() });
-const itemOutcome = z.union([
-  z.looseObject({ ok: z.literal(true), value: z.unknown() }),
-  z.looseObject({ ok: z.literal(false), error: looseRecord }),
-]);
-const outcomesData = z.strictObject({ items: z.array(itemOutcome) });
-const writeData = z.union([proposalData, looseRecord]);
+const versioned = z.looseObject({ id: z.string(), version: z.int() });
+const proposalData = z.strictObject({
+  proposed: z.literal(true), plan: z.strictObject({ tool: z.string(), arguments: z.record(z.string(), z.unknown()) }), hint: z.string(),
+});
+const dryRunOf = (result: z.ZodType) => z.looseObject({ dryRun: z.literal(true), result, changes: z.array(looseRecord), warnings: z.array(z.string()) });
+const writeOf = (applied: z.ZodType) => z.union([proposalData, applied, dryRunOf(applied)]);
+const outcomesOf = (value: z.ZodType) => z.strictObject({
+  items: z.array(z.union([
+    z.looseObject({ ok: z.literal(true), value }),
+    z.looseObject({ ok: z.literal(false), error: z.looseObject({ code: z.string() }) }),
+  ])),
+});
+const bulkData = writeOf(z.looseObject({
+  mode: z.string(),
+  results: z.array(z.union([
+    z.looseObject({ clientItemId: z.string(), op: z.string(), ok: z.literal(true), task: versioned }),
+    z.looseObject({ clientItemId: z.string(), op: z.string(), ok: z.literal(false), problem: looseRecord }),
+  ])),
+}));
+const epicWrite = z.looseObject({ epic: versioned, tasks: z.array(z.looseObject({ id: z.string() })) });
+const commentWrite = z.looseObject({ comment: versioned });
+const workLogLink = z.looseObject({ workLog: versioned, link: looseRecord });
+const workLogEvent = z.looseObject({ workLog: versioned, event: looseRecord, duplicate: z.boolean() });
 
 const jsonSchemaOf = (schema: z.ZodType, io: 'input' | 'output'): Record<string, unknown> =>
   z.toJSONSchema(schema, { io, unrepresentable: 'any', target: 'draft-2020-12' });
@@ -85,8 +101,10 @@ interface ToolSpec<S extends z.ZodType> {
   input: S;
   data: z.ZodType;
   hints: [readOnly: boolean, destructive: boolean, idempotent: boolean];
-  run: (args: z.output<S>, context: ToolContext) => Promise<ToolOutcome>;
+  run: (args: z.output<S>, context: ToolContext, raw: Record<string, unknown>) => Promise<ToolOutcome>;
 }
+
+const rawArguments = z.record(z.string(), z.unknown());
 
 const defineTool = <S extends z.ZodType>(spec: ToolSpec<S>): McpTool => {
   const output = outputFor(spec.data);
@@ -101,7 +119,8 @@ const defineTool = <S extends z.ZodType>(spec: ToolSpec<S>): McpTool => {
     call: async (args, context) => {
       const parsed = spec.input.safeParse(args ?? {});
       if (!parsed.success) return err(invalidArguments(parsed.error));
-      return spec.run(parsed.data, context);
+      const raw = rawArguments.safeParse(args ?? {});
+      return spec.run(parsed.data, context, raw.success ? raw.data : {});
     },
   };
 };
@@ -117,22 +136,29 @@ const commandKey = async (parts: readonly (string | number)[]): Promise<string> 
 
 type Mode = 'apply' | 'dry_run' | 'propose';
 
-const proposal = (tool: string, args: Record<string, unknown>): ToolOutcome => {
-  const plan = Object.fromEntries(Object.entries(args).filter(([key]) => key !== 'mode'));
-  return ok({ data: {
-    proposed: true,
-    plan: { tool, arguments: plan },
-    hint: `Nothing was written. Show this plan to the user and, once approved, call ${tool} again with mode "apply" and the same arguments.`,
-  } });
+const proposal = (tool: string, raw: Record<string, unknown>): ToolOutcome => {
+  const plan = Object.fromEntries(Object.entries(raw).filter(([key]) => key !== 'mode'));
+  return ok({
+    proposal: true,
+    data: {
+      proposed: true,
+      plan: { tool, arguments: plan },
+      hint: `Nothing was written. Show this plan to the user and, once approved, call ${tool} again with plan.arguments plus mode "apply".`,
+    },
+  });
 };
 
 const isFatal = (error: AppError) => TRANSPORT_FAILURES.has(error.code);
 
+const aborted = () => err(appError('unavailable', 'The request was cancelled or timed out'));
+
 const collectEach = async <I, T>(
   items: readonly I[], call: (item: I, index: number) => Promise<Result<T, AppError>>, key: (item: I) => Record<string, string>,
+  signal: AbortSignal | undefined,
 ): Promise<ToolOutcome> => {
   const results: Record<string, unknown>[] = [];
   for (const [index, item] of items.entries()) {
+    if (signal?.aborted === true) return aborted();
     const result = await call(item, index);
     if (!result.ok && isFatal(result.error)) return result;
     results.push(result.ok ? { ...key(item), ok: true, value: result.value } : { ...key(item), ok: false, error: result.error });
@@ -141,7 +167,7 @@ const collectEach = async <I, T>(
 };
 
 const bulk = async (context: ToolContext, commandId: string, mode: Mode, ops: TaskBulkRequest['ops']): Promise<ToolOutcome> =>
-  toOutcome(await context.api({ 'Idempotency-Key': commandId }).bulkTasks({ mode: 'atomic', ops }, mode === 'dry_run'));
+  toOutcome(await context.api({ 'Idempotency-Key': commandId }).bulkTasks({ mode: 'atomic', ops }, mode === 'dry_run', context.signal));
 
 const CONTEXT_PARTS = ['projects', 'statuses', 'labels', 'epics', 'tasks'] as const;
 type ContextPart = (typeof CONTEXT_PARTS)[number];
@@ -242,7 +268,7 @@ const findTasks = defineTool({
     limit: limitSchema.default(20), cursor: cursorSchema.optional(),
     fields: z.array(z.string().min(1).max(50)).max(40).optional().meta({ description: 'Task fields to keep (id is always kept), e.g. ["title","statusId","due"].' }),
   }),
-  data: itemsData,
+  data: z.looseObject({ items: z.array(z.looseObject({ id: z.string() })) }),
   hints: [true, false, true],
   run: async (args, context) => {
     const page = await context.api().listTasks({
@@ -281,7 +307,7 @@ const getTasks = defineTool({
     ids: z.array(taskRefSchema).min(1).max(50),
     include: z.array(z.enum(['labels', 'relations'])).max(2).optional(),
   }),
-  data: outcomesData,
+  data: outcomesOf(z.looseObject({ task: versioned, url: z.string() })),
   hints: [true, false, true],
   run: async (args, context) => {
     const api = context.api();
@@ -294,7 +320,7 @@ const getTasks = defineTool({
         task, url: `taskoid://task/${task.id}`,
         ...(include.has('labels') ? { labels } : {}), ...(include.has('relations') ? relations : {}),
       });
-    }, (id) => ({ id }));
+    }, (id) => ({ id }), context.signal);
   },
 });
 
@@ -307,10 +333,10 @@ const createTasks = defineTool({
     items: z.array(taskCreateInputSchema.extend({ clientItemId: z.string().min(1).max(100) }).strict()).min(1).max(50),
     mode: modeSchema,
   }),
-  data: writeData,
+  data: bulkData,
   hints: [false, false, true],
-  run: async (args, context) => {
-    if (args.mode === 'propose') return proposal('create_tasks', args);
+  run: async (args, context, raw) => {
+    if (args.mode === 'propose') return proposal('create_tasks', raw);
     return bulk(context, args.commandId, args.mode, args.items.map(({ clientItemId, ...input }) => ({ clientItemId, op: 'create' as const, input })));
   },
 });
@@ -324,10 +350,10 @@ const updateTasks = defineTool({
     items: z.array(z.strictObject({ id: taskIdSchema, expectedVersion: expectedVersionSchema.optional(), set: taskUpdateInputSchema })).min(1).max(50),
     mode: modeSchema,
   }),
-  data: writeData,
+  data: bulkData,
   hints: [false, true, true],
-  run: async (args, context) => {
-    if (args.mode === 'propose') return proposal('update_tasks', args);
+  run: async (args, context, raw) => {
+    if (args.mode === 'propose') return proposal('update_tasks', raw);
     return bulk(context, args.commandId, args.mode, args.items.map((item, index) => ({
       clientItemId: `${index + 1}`, op: 'update' as const, id: item.id, input: item.set,
       ...(item.expectedVersion === undefined ? {} : { ifMatch: ifMatch(item.expectedVersion) }),
@@ -347,13 +373,13 @@ const completeTasks = defineTool({
     })).min(1).max(50),
     mode: modeSchema,
   }),
-  data: writeData,
+  data: bulkData,
   hints: [false, true, true],
-  run: async (args, context) => {
+  run: async (args, context, raw) => {
     if (args.items.some((item) => item.occurrenceKey !== undefined && item.occurrenceKey !== null)) {
       return err(validation('occurrenceKey is not supported yet: recurring task occurrences cannot be completed individually'));
     }
-    if (args.mode === 'propose') return proposal('complete_tasks', args);
+    if (args.mode === 'propose') return proposal('complete_tasks', raw);
     return bulk(context, args.commandId, args.mode, args.items.map((item, index) => ({
       clientItemId: `${index + 1}`, op: item.action, id: item.id, input: {},
       ...(item.expectedVersion === undefined ? {} : { ifMatch: ifMatch(item.expectedVersion) }),
@@ -375,16 +401,16 @@ const addComments = defineTool({
     })).min(1).max(50),
     mode: modeSchema,
   }),
-  data: z.union([proposalData, outcomesData]),
+  data: z.union([proposalData, outcomesOf(z.union([commentWrite, dryRunOf(commentWrite)]))]),
   hints: [false, false, true],
-  run: async (args, context) => {
+  run: async (args, context, raw) => {
     if (args.items.some((item) => (item.attachments?.length ?? 0) > 0)) return err(validation('Comment attachments are not supported yet'));
-    if (args.mode === 'propose') return proposal('add_comments', args);
+    if (args.mode === 'propose') return proposal('add_comments', raw);
     const api = context.api();
     return collectEach(args.items, async (item, index) => api.addComment(
-      item.taskId, { body: item.body, ...(item.kind === undefined ? {} : { kind: item.kind }) }, args.mode === 'dry_run', undefined,
+      item.taskId, { body: item.body, ...(item.kind === undefined ? {} : { kind: item.kind }) }, args.mode === 'dry_run', context.signal,
       await commandKey(['add_comments', args.commandId, index, item.taskId, item.clientCommentId]),
-    ), (item) => ({ taskId: item.taskId, clientCommentId: item.clientCommentId }));
+    ), (item) => ({ taskId: item.taskId, clientCommentId: item.clientCommentId }), context.signal);
   },
 });
 
@@ -402,18 +428,19 @@ const linkSession = defineTool({
     workLogId: workLogIdSchema.optional(), taskIds: z.array(taskIdSchema).min(1).max(50),
     relation: z.enum(['primary', 'supporting', 'review']).optional(), mode: modeSchema,
   }),
-  data: z.union([proposalData, outcomesData]),
+  data: z.union([proposalData, outcomesOf(z.union([workLogLink, dryRunOf(workLogLink)]))]),
   hints: [false, false, true],
-  run: async (args, context) => {
+  run: async (args, context, raw) => {
     const workLogId = workLogFor(args.workLogId, context);
     if (!workLogId.ok) return workLogId;
-    if (args.mode === 'propose') return proposal('link_session', { ...args, workLogId: workLogId.value });
+    if (args.mode === 'propose') return proposal('link_session', { ...raw, workLogId: workLogId.value });
     const api = context.api();
     return collectEach(args.taskIds, async (taskId, index) => api.linkWorkLogTask(workLogId.value, taskId,
       args.relation === undefined ? {} : { relation: args.relation }, {
         dryRun: args.mode === 'dry_run',
         idempotencyKey: await commandKey(['link_session', args.commandId, index, workLogId.value, taskId]),
-      }), (taskId) => ({ taskId }));
+        signal: context.signal,
+      }), (taskId) => ({ taskId }), context.signal);
   },
 });
 
@@ -427,19 +454,19 @@ const appendSessionEvent = defineTool({
     workLogId: workLogIdSchema.optional(), sourceEventId: eventFields.sourceEventId, event: eventFields.eventName,
     summary: eventFields.summary, title: eventFields.title, artifacts: eventFields.artifacts, ended: z.boolean().optional(), mode: modeSchema,
   }),
-  data: writeData,
+  data: writeOf(workLogEvent),
   hints: [false, false, true],
-  run: async (args, context) => {
+  run: async (args, context, raw) => {
     const workLogId = workLogFor(args.workLogId, context);
     if (!workLogId.ok) return workLogId;
-    if (args.mode === 'propose') return proposal('append_session_event', { ...args, workLogId: workLogId.value });
+    if (args.mode === 'propose') return proposal('append_session_event', { ...raw, workLogId: workLogId.value });
     return toOutcome(await context.api().addWorkLogEvent(workLogId.value, {
       sourceEventId: args.sourceEventId, eventName: args.event,
       ...(args.summary === undefined ? {} : { summary: args.summary }),
       ...(args.title === undefined ? {} : { title: args.title }),
       ...(args.artifacts === undefined ? {} : { artifacts: args.artifacts }),
       ...(args.ended === true ? { state: 'ended' as const } : {}),
-    }, { dryRun: args.mode === 'dry_run' }));
+    }, { dryRun: args.mode === 'dry_run', signal: context.signal }));
   },
 });
 
@@ -448,7 +475,7 @@ const getChanges = defineTool({
   title: 'Get workspace changes',
   description: 'Reads the workspace change feed after a cursor. Without a cursor it returns the current head; keep meta.nextCursor and pass it next time.',
   input: z.strictObject({ cursor: z.string().regex(/^(0|[1-9][0-9]*)$/).optional(), limit: limitSchema.optional() }),
-  data: z.strictObject({ items: z.array(looseRecord), nextSeq: z.string(), hasMore: z.boolean() }),
+  data: z.strictObject({ items: z.array(z.looseObject({ seq: z.string() })), nextSeq: z.string(), hasMore: z.boolean() }),
   hints: [true, false, true],
   run: async (args, context) => {
     const page = await context.api().listChanges({
@@ -473,7 +500,7 @@ const listEpics = defineTool({
   title: 'List epics',
   description: 'Lists epics with their progress, optionally by state. Follow meta.nextCursor for more.',
   input: z.strictObject({ state: epicStateSchema.optional(), limit: limitSchema.optional(), cursor: cursorSchema.optional() }),
-  data: itemsData,
+  data: z.looseObject({ items: z.array(versioned) }),
   hints: [true, false, true],
   run: async (args, context) => {
     const page = await context.api().listEpics({
@@ -503,56 +530,45 @@ const createEpic = defineTool({
   title: 'Create an epic',
   description: 'Creates one epic. Retrying with the same commandId creates it once. Attach tasks afterwards with update_tasks (set.epicId).',
   input: z.strictObject({ commandId: commandIdSchema, epic: epicCreateInputSchema, mode: modeSchema }),
-  data: writeData,
+  data: writeOf(epicWrite),
   hints: [false, false, true],
-  run: async (args, context) => {
-    if (args.mode === 'propose') return proposal('create_epic', args);
-    return toOutcome(await context.api({ 'Idempotency-Key': args.commandId }).createEpic(args.epic, args.mode === 'dry_run'));
+  run: async (args, context, raw) => {
+    if (args.mode === 'propose') return proposal('create_epic', raw);
+    return toOutcome(await context.api({ 'Idempotency-Key': args.commandId }).createEpic(args.epic, args.mode === 'dry_run', context.signal));
   },
 });
 
 const EPIC_ACTIONS = ['start', 'complete', 'cancel', 'reopen'] as const;
 type EpicAction = (typeof EPIC_ACTIONS)[number];
 
-const versionOf = (value: unknown): number | undefined => {
-  const parsed = z.object({ epic: z.object({ version: z.int() }) }).safeParse(value);
-  return parsed.success ? parsed.data.epic.version : undefined;
-};
-
 const updateEpic = defineTool({
   name: 'update_epic',
   title: 'Update an epic',
-  description: 'Keeps one epic current: changes its fields (set), moves it through its lifecycle (action: start, complete, cancel, reopen), or both, fields first. Pass expectedVersion to refuse overwriting a newer edit.',
+  description: 'Keeps one epic current: changes its fields (set) or moves it through its lifecycle (action: start, complete, cancel, reopen), one of the two per call. Pass expectedVersion to refuse overwriting a newer edit.',
   input: z.strictObject({
     commandId: commandIdSchema, id: epicIdSchema, expectedVersion: expectedVersionSchema.optional(),
     set: epicUpdateInputSchema.optional(), action: z.enum(EPIC_ACTIONS).optional(),
     openTasks: epicCloseInputSchema.shape.openTasks.meta({ description: 'For complete or cancel: keep open tasks attached (default) or detach them.' }),
     mode: modeSchema,
-  }).refine((value) => value.set !== undefined || value.action !== undefined, 'Supply set, action or both'),
-  data: writeData,
+  }).refine((value) => (value.set !== undefined) !== (value.action !== undefined), 'Supply either set or action, not both'),
+  data: writeOf(epicWrite),
   hints: [false, true, true],
-  run: async (args, context) => {
-    if (args.mode === 'propose') return proposal('update_epic', args);
+  run: async (args, context, raw) => {
+    if (args.mode === 'propose') return proposal('update_epic', raw);
     const dryRun = args.mode === 'dry_run';
-    const writer = async (step: 'set' | EpicAction) => context.api({ 'Idempotency-Key': await commandKey(['update_epic', args.commandId, args.id, step]) });
-    let version = args.expectedVersion;
-    let updated: unknown = null;
-    if (args.set !== undefined) {
-      const result = await (await writer('set')).updateEpic(args.id, args.set, ifMatch(version), dryRun);
-      if (!result.ok) return result;
-      updated = result.value;
-      version = dryRun ? version : versionOf(result.value) ?? version;
-    }
-    if (args.action === undefined) return ok({ data: updated });
-    const api = await writer(args.action);
+    const version = ifMatch(args.expectedVersion);
+    const { signal } = context;
+    const { action } = args;
+    const api = context.api({ 'Idempotency-Key': await commandKey(['update_epic', args.commandId, args.id, action ?? 'set']) });
+    if (action === undefined) return toOutcome(await api.updateEpic(args.id, args.set ?? {}, version, dryRun, signal));
     const close = args.openTasks === undefined ? {} : { openTasks: args.openTasks };
     const transitions: Record<EpicAction, () => ReturnType<ApiClient['startEpic']>> = {
-      start: () => api.startEpic(args.id, ifMatch(version), dryRun),
-      complete: () => api.completeEpic(args.id, close, ifMatch(version), dryRun),
-      cancel: () => api.cancelEpic(args.id, close, ifMatch(version), dryRun),
-      reopen: () => api.reopenEpic(args.id, ifMatch(version), dryRun),
+      start: () => api.startEpic(args.id, version, dryRun, signal),
+      complete: () => api.completeEpic(args.id, close, version, dryRun, signal),
+      cancel: () => api.cancelEpic(args.id, close, version, dryRun, signal),
+      reopen: () => api.reopenEpic(args.id, version, dryRun, signal),
     };
-    return toOutcome(await transitions[args.action]());
+    return toOutcome(await transitions[action]());
   },
 });
 

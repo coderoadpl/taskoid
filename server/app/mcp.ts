@@ -41,6 +41,13 @@ const unsupportedVersion = (id: JsonRpcId | null, requested: string) =>
 
 const headerMismatch = (id: JsonRpcId | null, message: string) => rpcFailure(400, id, JSON_RPC_ERRORS.headerMismatch, message);
 
+const validateClientResponse = (c: McpContext): Response | null => {
+  const headerVersion = c.req.header('mcp-protocol-version');
+  if (headerVersion === undefined || headerVersion === LEGACY_PROTOCOL_VERSION) return null;
+  if (!isSupportedProtocolVersion(headerVersion)) return unsupportedVersion(null, headerVersion);
+  return rpcFailure(400, null, JSON_RPC_ERRORS.invalidRequest, `MCP ${LATEST_PROTOCOL_VERSION} accepts no JSON-RPC responses from clients`);
+};
+
 interface Envelope {
   id: JsonRpcId | null;
   method: string;
@@ -130,6 +137,10 @@ export const registerMcpRoute = (app: Hono<Vars>, deps: AppDeps) => {
       }
       const classified = classifyMessage(message);
       if (classified.kind === 'invalid') return rpcFailure(400, classified.id, JSON_RPC_ERRORS.invalidRequest, 'Invalid JSON-RPC message');
+      if (classified.kind === 'response') {
+        const rejected = validateClientResponse(c);
+        if (rejected !== null) return rejected;
+      }
       const envelope: Envelope | null = classified.kind === 'request'
         ? { id: classified.request.id, method: classified.request.method, params: classified.request.params, isRequest: true }
         : classified.kind === 'notification'

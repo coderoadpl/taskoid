@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { notFound } from '@taskoid/domain';
 
-import { MAX_RESULT_CHARS, errorResult, markUntrusted, serializedSize, successResult, truncateToBudget, type PagedData } from './shape.js';
+import { MAX_RESULT_CHARS, errorResult, markUntrusted, proposalResult, serializedSize, successResult, truncateToBudget, type PagedData } from './shape.js';
 
 const within = (limit: number) => (candidate: unknown) => serializedSize(candidate) <= limit;
 
@@ -76,5 +76,24 @@ describe('tool results', () => {
     const huge = successResult(null, 'req', null, pagedOf(2, 60_000));
     expect(serializedSize(huge)).toBeLessThanOrEqual(MAX_RESULT_CHARS);
     expect(huge.structuredContent['meta']).toMatchObject({ truncated: true, nextCursor: 'after-0' });
+  });
+});
+
+describe('proposalResult', () => {
+  const planOf = (count: number) => ({
+    proposed: true, plan: { tool: 'create_tasks', arguments: { items: Array.from({ length: count }, (_, index) => ({ title: `T${index}`, description: 'd'.repeat(1000) })) } }, hint: 'h',
+  });
+
+  it('keeps the executable argument keys of a plan within the budget', () => {
+    const result = proposalResult(planOf(2), 'mcp:tools/create_tasks', 'req');
+    expect(result.isError).toBeUndefined();
+    expect(result.structuredContent).toMatchObject({ ok: true, data: planOf(2), meta: { truncated: false } });
+  });
+
+  it('answers payload_too_large for a plan over the budget and never truncates it', () => {
+    const result = proposalResult(planOf(40), 'mcp:tools/create_tasks', 'req');
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({ ok: false, error: { code: 'payload_too_large', detail: expect.stringContaining('split it into fewer operations') } });
+    expect(serializedSize(result)).toBeLessThanOrEqual(MAX_RESULT_CHARS);
   });
 });

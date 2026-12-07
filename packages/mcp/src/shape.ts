@@ -1,5 +1,5 @@
 import { problemSchema, toProblem, type Problem } from '@taskoid/contract';
-import type { AppError } from '@taskoid/domain';
+import { appError, type AppError } from '@taskoid/domain';
 
 export const SCHEMA_VERSION = '1';
 export const MAX_RESULT_CHARS = 28_000;
@@ -155,4 +155,11 @@ export const errorResult = (error: AppError, instance: string, requestId: string
   const failureOf = (candidate: unknown, truncated: boolean) => toolResult({ ok: false, error: candidate, meta: meta(truncated) }, true);
   const shaped = truncateToBudget(problem, (candidate) => withinBudget(failureOf(candidate, true)));
   return failureOf(shaped.data, shaped.truncated);
+};
+
+export const proposalResult = (data: unknown, instance: string, requestId: string): CallToolResult => {
+  const result = successOf(data, { requestId, schemaVersion: SCHEMA_VERSION, nextCursor: null, truncated: false });
+  if (withinBudget(result)) return result;
+  const tooLarge = appError('payload_too_large', `The proposed plan exceeds the ${MAX_RESULT_CHARS}-character result limit; split it into fewer operations`);
+  return errorResult(tooLarge, instance, requestId);
 };

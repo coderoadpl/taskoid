@@ -94,6 +94,15 @@ describe('createGoldenNormalizer', () => {
       list: '[1,2]',
     });
   });
+
+  it('normalizes an embedded JSON document that starts with whitespace', () => {
+    const normalize = createGoldenNormalizer('http://localhost:41234');
+    const envelope = { ok: true, data: { id: 'tsk_01m875289ee1n8amcqhxtyj25t' }, meta: { nextCursor: 'WyIyMDI2Il0' } };
+    expect(normalize({ text: `\n  ${JSON.stringify(envelope, null, 2)}\n`, list: ` \t[${JSON.stringify(envelope)}]` })).toEqual({
+      text: JSON.stringify({ ok: true, data: { id: '<tsk#1>' }, meta: { nextCursor: '<cursor>' } }),
+      list: JSON.stringify([{ ok: true, data: { id: '<tsk#1>' }, meta: { nextCursor: '<cursor>' } }]),
+    });
+  });
 });
 
 describe('golden files', () => {

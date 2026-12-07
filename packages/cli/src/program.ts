@@ -5,6 +5,7 @@ import { workLogEventInputSchema, workLogLinkTaskInputSchema, workLogsQuerySchem
 import { portfolioQuerySchema, type Overview, type Portfolio } from '@taskoid/contract';
 import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInputSchema, projectUpdateInputSchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema } from '@taskoid/contract';
 import { workspaceUpdateSchema } from '@taskoid/domain';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
@@ -1732,6 +1733,17 @@ const unlessMissing = async <T>(read: () => Promise<T>): Promise<T | null> => {
   }
 };
 
+const GIT_ENV_OVERRIDES = new Set(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_CEILING_DIRECTORIES', 'GIT_CONFIG']);
+
+const gitEnv = (): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(process.env).filter(([key]) => !GIT_ENV_OVERRIDES.has(key) && !key.startsWith('GIT_CONFIG_')));
+
+const listWorktrees = (directory: string) => new Promise<string | null>((resolve) => {
+  execFile('git', ['worktree', 'list', '--porcelain'], { cwd: directory, env: gitEnv(), encoding: 'utf8', timeout: 2_000 }, (error, stdout) => {
+    resolve(error === null ? stdout : null);
+  });
+});
+
 const repoFs: RepoFs = {
   realpath: (path) => unlessMissing(() => realpath(path)),
   lstat: (path) => unlessMissing(async () => {
@@ -1739,6 +1751,7 @@ const repoFs: RepoFs = {
     return stats.isFile() ? 'file' : stats.isDirectory() ? 'directory' : 'other';
   }),
   readText: (path) => readFile(path, 'utf8'),
+  listWorktrees,
 };
 
 const writeStdout = async (line: string) => {

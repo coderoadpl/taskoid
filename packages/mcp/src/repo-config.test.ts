@@ -7,6 +7,7 @@ interface Tree {
   directories?: string[];
   links?: Record<string, string>;
   other?: string[];
+  worktrees?: Record<string, string>;
 }
 
 const parentsOf = (path: string) => {
@@ -44,8 +45,12 @@ const fakeFs = (tree: Tree): RepoFs & { reads: string[] } => {
       if (text === undefined) throw new Error(`ENOENT ${path}`);
       return text;
     },
+    listWorktrees: async (directory) => tree.worktrees?.[directory] ?? null,
   };
 };
+
+const listing = (main: string, worktree: string, bare = false) =>
+  `worktree ${main}\n${bare ? 'bare' : 'HEAD 0123\nbranch refs/heads/main'}\n\nworktree ${worktree}\nHEAD 4567\nbranch refs/heads/wt\n`;
 
 const project = { version: 1, workspaceId: 'wsp_01hw938nkre008000000000001', mode: 'project', projectId: 'prj_01hw938nkre008000000000002' };
 const declined = { version: 1, declined: true, askedAt: '2026-12-01' };
@@ -77,6 +82,7 @@ describe('findRepoConfig', () => {
         '/wt/.git': 'gitdir: /repo/.git/worktrees/wt\n', '/repo/.git/worktrees/wt/commondir': '../..\n',
         '/repo/.taskoid.json': config(project), '/wt/.taskoid.json': config(declined),
       },
+      worktrees: { '/wt': listing('/repo', '/wt') },
     });
     expect(await findRepoConfig('/wt', fs)).toMatchObject({ ok: true, value: { path: '/repo/.taskoid.json' } });
   });
@@ -85,6 +91,7 @@ describe('findRepoConfig', () => {
     const fs = fakeFs({
       directories: ['/repo/.git/worktrees/wt'],
       files: { '/wt/.git': 'gitdir: /repo/.git/worktrees/wt', '/repo/.git/worktrees/wt/commondir': '../..', '/wt/.taskoid.json': config(declined) },
+      worktrees: { '/wt': listing('/repo', '/wt') },
     });
     expect(await findRepoConfig('/wt', fs)).toMatchObject({ ok: true, value: { path: '/wt/.taskoid.json' } });
   });
@@ -106,6 +113,32 @@ describe('findRepoConfig', () => {
     expect(separate.reads).not.toContain('/store/.taskoid.json');
   });
 
+  describe('a main checkout created with --separate-git-dir', () => {
+    const tree = (worktrees: Record<string, string> | undefined): Tree => ({
+      directories: ['/tmp/ext/.git/worktrees/wt', '/home/me/main'],
+      files: {
+        '/home/me/main/.git': 'gitdir: /tmp/ext/.git\n', '/wt/.git': 'gitdir: /tmp/ext/.git/worktrees/wt\n',
+        '/tmp/ext/.git/worktrees/wt/commondir': '../..\n',
+        '/tmp/ext/.taskoid.json': config(declined), '/home/me/main/.taskoid.json': config(project),
+      },
+      ...(worktrees === undefined ? {} : { worktrees }),
+    });
+
+    it('never takes the parent of the external git dir as the main checkout', async () => {
+      for (const worktrees of [undefined, { '/wt': listing('/elsewhere', '/wt') }, { '/wt': listing('/tmp/ext/.git', '/wt', true) }]) {
+        const fs = fakeFs(tree(worktrees));
+        expect(await findRepoConfig('/wt', fs)).toMatchObject(validationError);
+        expect(fs.reads).not.toContain('/tmp/ext/.taskoid.json');
+      }
+    });
+
+    it('accepts the main checkout git lists when its .git file points at the common dir', async () => {
+      const fs = fakeFs(tree({ '/wt': listing('/home/me/main', '/wt') }));
+      expect(await findRepoConfig('/wt', fs)).toMatchObject({ ok: true, value: { path: '/home/me/main/.taskoid.json' } });
+      expect(fs.reads).not.toContain('/tmp/ext/.taskoid.json');
+    });
+  });
+
   it('resolves cwd through symlinks and rejects a symlinked or non-regular config', async () => {
     const linkedCwd = fakeFs({ directories: ['/real/repo/.git'], links: { '/link': '/real/repo' }, files: { '/real/repo/.taskoid.json': config(project) } });
     expect(await findRepoConfig('/link', linkedCwd)).toMatchObject({ ok: true, value: { path: '/real/repo/.taskoid.json' } });
@@ -122,6 +155,7 @@ describe('findRepoConfig', () => {
         '/wt/.git': 'gitdir: /repo/.git/worktrees/wt', '/repo/.git/worktrees/wt/commondir': '../..',
         '/repo/.taskoid.json': '{', '/wt/.taskoid.json': config(project),
       },
+      worktrees: { '/wt': listing('/repo', '/wt') },
     });
     expect(await findRepoConfig('/wt', fs)).toMatchObject(validationError);
   });

@@ -34,9 +34,10 @@ const MASKED_KEYS: Record<string, string> = {
 };
 
 const parseJsonDocument = (text: string): { value: unknown } | null => {
-  if (!text.startsWith('{') && !text.startsWith('[')) return null;
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return null;
   try {
-    const value: unknown = JSON.parse(text);
+    const value: unknown = JSON.parse(trimmed);
     return { value };
   } catch {
     return null;

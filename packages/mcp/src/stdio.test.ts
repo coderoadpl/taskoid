@@ -109,6 +109,56 @@ describe('stdio transport', () => {
     expect(replies[1]).toMatchObject({ id: 1 });
   });
 
+  it('measures the line limit in UTF-8 bytes, not UTF-16 units', async () => {
+    const sink = collector();
+    const wide = 'ł'.repeat(60);
+    expect(wide.length).toBeLessThan(100);
+    await runStdio(stalledServer(), { input: paced([`${wide}\n`, ...lines(ping(1))], async () => undefined), write: sink.write }, { maxLineLength: 100 });
+    const replies = sink.replies();
+    expect(replies).toHaveLength(2);
+    expect(replies[0]).toMatchObject({ id: null, error: { code: -32600, message: 'Message exceeds the 100-byte limit' } });
+    expect(replies[1]).toMatchObject({ id: 1 });
+  });
+
+  it('keeps multi-byte characters intact across chunk boundaries', async () => {
+    const sink = collector();
+    const bytes = new TextEncoder().encode(`${JSON.stringify({ ...ping('żółw'), params: { note: 'zażółć' } })}\n`);
+    const replies: string[] = [];
+    const echo: McpServer = { handle: async (message) => { replies.push(JSON.stringify(message)); return null; } };
+    const split = bytes.findIndex((byte) => byte >= 0x80) + 1;
+    await runStdio(echo, { input: paced([bytes.slice(0, split), bytes.slice(split)], async () => undefined), write: sink.write });
+    expect(replies).toEqual([JSON.stringify({ ...ping('żółw'), params: { note: 'zażółć' } })]);
+  });
+
+  it('ignores a malformed cancellation instead of aborting the request', async () => {
+    const sink = collector();
+    const signals: (AbortSignal | undefined)[] = [];
+    const server = stalledServer((signal) => signals.push(signal));
+    const withoutVersion = { method: 'notifications/cancelled', params: { requestId: 1 } };
+    const withId = { jsonrpc: '2.0', id: 9, method: 'notifications/cancelled', params: { requestId: 1 } };
+    const badParams = { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1.5 } };
+    await runStdio(server, { input: paced(lines(ping(1), withoutVersion, withId, badParams), async () => undefined), write: sink.write });
+    expect(signals[0]?.aborted).toBe(false);
+    expect(sink.replies().map((reply) => reply.id)).toContain(1);
+  });
+
+  it('holds the concurrency slot until a timed-out handler settles', async () => {
+    const sink = collector();
+    const events: string[] = [];
+    const slow: McpServer = {
+      handle: async (message) => {
+        const id = z.object({ id: z.number() }).parse(message).id;
+        events.push(`start ${id}`);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        events.push(`end ${id}`);
+        return { jsonrpc: '2.0', id, result: {} };
+      },
+    };
+    await runStdio(slow, { input: paced(lines(ping(1), ping(2)), async () => undefined), write: sink.write }, { maxConcurrency: 1, requestTimeoutMs: 1 });
+    expect(events).toEqual(['start 1', 'end 1', 'start 2', 'end 2']);
+    expect(sink.replies().map((reply) => reply.error?.message)).toEqual(['Request timed out', 'Request timed out']);
+  });
+
   it('caps concurrent requests', async () => {
     const sink = collector();
     const server = stalledServer();

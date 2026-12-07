@@ -34,6 +34,7 @@ export interface RepoFs {
   realpath: (path: string) => Promise<string | null>;
   lstat: (path: string) => Promise<EntryKind | null>;
   readText: (path: string) => Promise<string>;
+  listWorktrees: (directory: string) => Promise<string | null>;
 }
 
 interface GitCheckout {
@@ -44,11 +45,6 @@ interface GitCheckout {
 type Lookup<T> = Promise<Result<T, AppError>>;
 
 const join = (directory: string, name: string) => (directory === '/' ? `/${name}` : `${directory}/${name}`);
-const dirname = (path: string) => {
-  const index = path.lastIndexOf('/');
-  return index <= 0 ? '/' : path.slice(0, index);
-};
-const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 const resolveFrom = (base: string, path: string) => (path.startsWith('/') ? path : join(base, path));
 
 const ancestors = (cwd: string): string[] => {
@@ -60,9 +56,28 @@ const ancestors = (cwd: string): string[] => {
 
 const corrupt = (directory: string, reason: string) => err(validation(`${join(directory, '.git')} is not a usable git checkout: ${reason}`));
 
+const gitDirTarget = (text: string) => /^gitdir: (.+)$/m.exec(text)?.[1]?.trim();
+
+const gitDirOf = async (worktree: string, fs: RepoFs): Promise<string | null> => {
+  const dotGit = join(worktree, '.git');
+  const kind = await fs.lstat(dotGit);
+  if (kind === 'directory') return fs.realpath(dotGit);
+  if (kind !== 'file') return null;
+  const target = gitDirTarget(await fs.readText(dotGit));
+  return target === undefined || target === '' ? null : fs.realpath(resolveFrom(worktree, target));
+};
+
+const listedMainWorktree = async (top: string, commonDir: string, fs: RepoFs): Promise<string | null> => {
+  const listing = await fs.listWorktrees(top);
+  const block = listing?.split('\n\n')[0]?.split('\n') ?? [];
+  const listed = /^worktree (.+)$/.exec(block[0] ?? '')?.[1];
+  if (listed === undefined || block.includes('bare')) return null;
+  const main = await fs.realpath(listed);
+  return main !== null && await gitDirOf(main, fs) === commonDir ? main : null;
+};
+
 const mainCheckoutOf = async (top: string, fs: RepoFs): Lookup<string> => {
-  const gitFile = /^gitdir: (.+)$/m.exec(await fs.readText(join(top, '.git')));
-  const target = gitFile?.[1]?.trim();
+  const target = gitDirTarget(await fs.readText(join(top, '.git')));
   if (target === undefined || target === '') return corrupt(top, 'missing gitdir');
   const gitDir = await fs.realpath(resolveFrom(top, target));
   if (gitDir === null) return corrupt(top, 'gitdir does not exist');
@@ -71,10 +86,8 @@ const mainCheckoutOf = async (top: string, fs: RepoFs): Lookup<string> => {
   if (commonDirKind !== 'file') return corrupt(top, 'commondir is not a regular file');
   const commonDir = await fs.realpath(resolveFrom(gitDir, (await fs.readText(join(gitDir, 'commondir'))).trim()));
   if (commonDir === null) return corrupt(top, 'commondir does not exist');
-  const main = dirname(commonDir);
-  if (basename(commonDir) !== '.git' || await fs.lstat(commonDir) !== 'directory') {
-    return corrupt(top, 'the main checkout of this worktree cannot be located (separate git dir or bare repository)');
-  }
+  const main = await listedMainWorktree(top, commonDir, fs);
+  if (main === null) return corrupt(top, 'git lists no main checkout whose git dir is this worktree\'s common dir (separate git dir or bare repository)');
   return ok(main);
 };
 

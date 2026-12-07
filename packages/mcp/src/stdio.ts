@@ -15,9 +15,7 @@ export interface StdioLimits {
 
 const DEFAULT_LIMITS = { maxLineLength: 1_048_576, maxConcurrency: 16, requestTimeoutMs: 120_000 } as const;
 
-const cancelledSchema = z.object({
-  method: z.literal('notifications/cancelled'), params: z.object({ requestId: z.union([z.string(), z.int()]) }),
-});
+const cancelledParamsSchema = z.object({ requestId: z.union([z.string(), z.int()]) });
 
 type AbortReason = 'cancelled' | 'timeout';
 
@@ -33,8 +31,26 @@ const abortedBy = (signal: AbortSignal) => new Promise<'aborted'>((resolve) => {
   signal.addEventListener('abort', () => resolve('aborted'), { once: true });
 });
 
+const cancelledRequest = (message: unknown): JsonRpcId | undefined => {
+  const classified = classifyMessage(message);
+  if (classified.kind !== 'notification' || classified.notification.method !== 'notifications/cancelled') return undefined;
+  const params = cancelledParamsSchema.safeParse(classified.notification.params);
+  return params.success ? params.data.requestId : undefined;
+};
+
+const joined = (pieces: readonly Uint8Array[], size: number): Uint8Array => {
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const piece of pieces) {
+    bytes.set(piece, offset);
+    offset += piece.length;
+  }
+  return bytes;
+};
+
 export const runStdio = async (server: McpServer, transport: StdioTransport, limits: StdioLimits = {}): Promise<void> => {
   const { maxLineLength, maxConcurrency, requestTimeoutMs } = { ...DEFAULT_LIMITS, ...limits };
+  const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const pending = new Set<Promise<void>>();
   const inflight = new Map<JsonRpcId, AbortController>();
@@ -57,8 +73,9 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
     const controller = new AbortController();
     inflight.set(id, controller);
     const timer = setTimeout(() => controller.abort('timeout' satisfies AbortReason), requestTimeoutMs);
+    const handling = server.handle(message, { signal: controller.signal, notify: send });
     try {
-      const outcome = await Promise.race([server.handle(message, { signal: controller.signal, notify: send }), abortedBy(controller.signal)]);
+      const outcome = await Promise.race([handling, abortedBy(controller.signal)]);
       if (outcome === 'aborted' || controller.signal.aborted) {
         if (controller.signal.reason === 'timeout') {
           await send(rpcError(id, JSON_RPC_ERRORS.internalError, 'Request timed out', { timeoutMs: requestTimeoutMs }));
@@ -69,6 +86,7 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
     } catch {
       await send(rpcError(id, JSON_RPC_ERRORS.internalError, 'Internal error'));
     } finally {
+      await handling.catch(() => null);
       clearTimeout(timer);
       if (inflight.get(id) === controller) inflight.delete(id);
     }
@@ -87,38 +105,44 @@ export const runStdio = async (server: McpServer, transport: StdioTransport, lim
       await send(rpcError(null, JSON_RPC_ERRORS.parseError, 'Parse error'));
       return;
     }
-    const cancel = cancelledSchema.safeParse(parsed.message);
-    if (cancel.success) {
-      inflight.get(cancel.data.params.requestId)?.abort('cancelled' satisfies AbortReason);
+    const cancelled = cancelledRequest(parsed.message);
+    if (cancelled !== undefined) {
+      inflight.get(cancelled)?.abort('cancelled' satisfies AbortReason);
       return;
     }
     while (pending.size >= maxConcurrency) await Promise.race(pending);
     track(run(parsed.message));
   };
 
-  const oversized = () => send(rpcError(null, JSON_RPC_ERRORS.invalidRequest, `Message exceeds the ${maxLineLength}-character limit`));
+  const oversized = () => send(rpcError(null, JSON_RPC_ERRORS.invalidRequest, `Message exceeds the ${maxLineLength}-byte limit`));
 
-  let buffer = '';
+  let pieces: Uint8Array[] = [];
+  let size = 0;
   let discarding = false;
   for await (const chunk of transport.input) {
-    buffer += typeof chunk === 'string' ? chunk : decoder.decode(chunk, { stream: true });
-    let newline = buffer.indexOf('\n');
+    let bytes = typeof chunk === 'string' ? encoder.encode(chunk) : chunk;
+    let newline = bytes.indexOf(0x0a);
     while (newline !== -1) {
-      const line = buffer.slice(0, newline);
-      buffer = buffer.slice(newline + 1);
+      const head = bytes.subarray(0, newline);
       if (discarding) discarding = false;
-      else if (line.length > maxLineLength) await oversized();
-      else await handleLine(line);
-      newline = buffer.indexOf('\n');
+      else if (size + head.length > maxLineLength) await oversized();
+      else await handleLine(decoder.decode(joined([...pieces, head], size + head.length)));
+      pieces = [];
+      size = 0;
+      bytes = bytes.subarray(newline + 1);
+      newline = bytes.indexOf(0x0a);
     }
-    if (buffer.length > maxLineLength) {
-      if (!discarding) await oversized();
+    if (discarding || bytes.length === 0) continue;
+    pieces.push(bytes.slice());
+    size += bytes.length;
+    if (size > maxLineLength) {
+      await oversized();
       discarding = true;
-      buffer = '';
+      pieces = [];
+      size = 0;
     }
   }
-  buffer += decoder.decode();
-  if (!discarding) await handleLine(buffer);
+  if (!discarding) await handleLine(decoder.decode(joined(pieces, size)));
   await Promise.all(pending);
   await writing;
 };

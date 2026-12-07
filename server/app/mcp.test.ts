@@ -170,4 +170,17 @@ describe('POST /mcp', () => {
       expect(response.headers.get('allow')).toBe('POST');
     }
   });
+
+  it('checks MCP-Protocol-Version before accepting a client JSON-RPC response', async () => {
+    const app = buildApp(signedIn());
+    const reply = { jsonrpc: '2.0', id: 'c1', result: {} };
+    const unsupported = await app.request(MCP_PATH, rpc(reply, { 'MCP-Protocol-Version': '1999-01-01', authorization: 'Bearer wrong' }));
+    expect(unsupported.status).toBe(400);
+    expect(rpcErrorSchema.parse(await unsupported.json()).error.code).toBe(-32022);
+    const latest = await app.request(MCP_PATH, rpc(reply, { ...modern, authorization: 'Bearer wrong' }));
+    expect(latest.status).toBe(400);
+    expect(rpcErrorSchema.parse(await latest.json()).error.code).toBe(-32600);
+    const legacy = await app.request(MCP_PATH, rpc(reply, { 'MCP-Protocol-Version': '2025-11-25' }));
+    expect(legacy.status).toBe(202);
+  });
 });

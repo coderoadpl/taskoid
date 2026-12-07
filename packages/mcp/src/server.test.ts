@@ -13,7 +13,7 @@ import { META_PROTOCOL_VERSION, META_SUBSCRIPTION_ID } from './protocol.js';
 import { repoConfigSchema, type RepoConfigResolver } from './repo-config.js';
 import { MAX_RESULT_CHARS, markUntrusted } from './shape.js';
 import { createMcpServer, type McpServerOptions } from './server.js';
-import { TOOLS } from './tools.js';
+import { TOOLS, toolByName, type ToolContext } from './tools.js';
 
 const json = (status: number, body: unknown, type = 'application/json') =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': type } });
@@ -160,6 +160,11 @@ const callTool = async (server: ReturnType<typeof createMcpServer>, name: string
   toolResultSchema.parse(await resultOf(server, request(9, 'tools/call', { name, arguments: args })));
 
 const taskId = (n: number) => publicId('tsk', uuidFor(n));
+const toolContext = (api: ReturnType<typeof fakeApi>, signal?: AbortSignal): ToolContext => ({
+  api: createMcpApi({ baseUrl: 'http://api.test', fetchImpl: resilientFetch(api.fetchImpl), headers: () => ({}) }),
+  resolveRepoConfig: undefined, workLogId: () => WORK_LOG, signal,
+});
+const metaOk = { requestId: 'r', schemaVersion: '1', nextCursor: null, truncated: false };
 const epicId = (n: number) => publicId('epc', epicFixture(n).id);
 const projectConfig = (config: Record<string, unknown>): RepoConfigResolver => async () => ok({
   path: '/repo/.taskoid.json', config: repoConfigSchema.parse({ version: 1, workspaceId: me.workspace.id, ...config }),
@@ -311,10 +316,80 @@ describe('tools/call', () => {
     };
     for (const [name, args] of Object.entries(proposals)) {
       const result = await callTool(server, name, { ...args, mode: 'propose' });
-      expect(result.structuredContent).toMatchObject({ ok: true, data: { proposed: true, plan: { tool: name, arguments: markUntrusted(args) } } });
+      expect(result.structuredContent).toMatchObject({ ok: true, data: { proposed: true, plan: { tool: name, arguments: args } } });
       expect(result.structuredContent.data).not.toHaveProperty('plan.arguments.mode');
     }
     expect(api.writes()).toEqual([]);
+  });
+
+  it('returns plan arguments that execute unchanged with mode apply', async () => {
+    const api = fakeApi();
+    api.epics.push(epicFixture(1));
+    const server = serverWith(api, { workLogId: () => WORK_LOG });
+    const planSchema = z.object({ data: z.object({ plan: z.object({ tool: z.string(), arguments: z.record(z.string(), z.unknown()) }) }) });
+    const proposals: Record<string, Record<string, unknown>> = {
+      create_tasks: { commandId: 'r1', items: [{ clientItemId: 'a', title: 'Check tyres', description: 'Front pair' }] },
+      update_tasks: { commandId: 'r2', items: [{ id: taskId(1), set: { title: 'New' } }] },
+      complete_tasks: { commandId: 'r3', items: [{ id: taskId(1), action: 'complete' }] },
+      add_comments: { commandId: 'r4', items: [{ taskId: taskId(1), clientCommentId: 'c1', body: 'Hi' }] },
+      link_session: { commandId: 'r5', taskIds: [taskId(1)] },
+      append_session_event: { sourceEventId: 'e1', event: 'tool.call', summary: 'Ran tests', title: 'Tests' },
+      create_epic: { commandId: 'r6', epic: { name: 'Camper', description: 'Spring trip' } },
+      update_epic: { commandId: 'r7', id: epicId(1), set: { name: 'Renamed' } },
+    };
+    for (const [name, args] of Object.entries(proposals)) {
+      const { plan } = planSchema.parse(await callTool(server, name, { ...args, mode: 'propose' }).then((result) => result.structuredContent)).data;
+      expect(plan.tool).toBe(name);
+      expect(JSON.stringify(plan.arguments)).not.toContain('untrusted');
+      const tool = toolByName(plan.tool);
+      const outcome = await tool?.call({ ...plan.arguments, mode: 'apply' }, toolContext(api));
+      expect(outcome?.ok === true ? 'applied' : outcome?.error.code, name).not.toBe('validation');
+    }
+    expect(api.writes().length).toBeGreaterThanOrEqual(6);
+  });
+
+  it('refuses a plan over the result budget instead of truncating it', async () => {
+    const items = Array.from({ length: 50 }, (_, index) => ({ clientItemId: `i${index}`, title: `Task ${index}`, description: 'd'.repeat(1000) }));
+    const result = await callTool(serverWith(fakeApi()), 'create_tasks', { commandId: 'big', items, mode: 'propose' });
+    expect(result).toMatchObject({ isError: true, structuredContent: { ok: false, error: { code: 'payload_too_large', detail: expect.stringContaining('fewer operations') } } });
+    expect(result.structuredContent.meta.truncated).toBe(false);
+  });
+
+  it('stops add_comments between items once the request is cancelled', async () => {
+    const api = fakeApi();
+    const controller = new AbortController();
+    const fetchImpl = api.fetchImpl;
+    api.fetchImpl = async (input, init) => {
+      const response = await fetchImpl(input, init);
+      if (init?.method === 'POST') controller.abort();
+      return response;
+    };
+    const items = [1, 2, 3].map((n) => ({ taskId: taskId(n), clientCommentId: `c${n}`, body: `Body ${n}` }));
+    const outcome = await toolByName('add_comments')?.call({ commandId: 'cancel-1', items }, toolContext(api, controller.signal));
+    expect(outcome).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    expect(api.writes()).toHaveLength(1);
+  });
+
+  it('passes the request signal to every API call', async () => {
+    const api = fakeApi();
+    api.epics.push(epicFixture(1));
+    const controller = new AbortController();
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const fetchImpl = api.fetchImpl;
+    api.fetchImpl = async (input, init) => {
+      signals.push(init?.signal);
+      return fetchImpl(input, init);
+    };
+    const context = toolContext(api, controller.signal);
+    await toolByName('create_tasks')?.call({ commandId: 's1', items: [{ clientItemId: 'a', title: 'T' }] }, context);
+    await toolByName('add_comments')?.call({ commandId: 's2', items: [{ taskId: taskId(1), clientCommentId: 'c', body: 'B' }] }, context);
+    await toolByName('link_session')?.call({ commandId: 's3', taskIds: [taskId(1)] }, context);
+    await toolByName('append_session_event')?.call({ sourceEventId: 's4', event: 'tool.call' }, context);
+    await toolByName('create_epic')?.call({ commandId: 's5', epic: { name: 'E' } }, context);
+    await toolByName('update_epic')?.call({ commandId: 's6', id: epicId(1), action: 'start' }, context);
+    expect(signals).toHaveLength(6);
+    controller.abort();
+    expect(signals.every((signal) => signal?.aborted === true)).toBe(true);
   });
 
   it('reports a failed connect as an isError result and connects again on the next call', async () => {
@@ -433,19 +508,33 @@ describe('pagination within the result budget', () => {
 });
 
 describe('update_epic', () => {
-  it('applies the field change first and then the lifecycle action with the new version', async () => {
+  it('changes fields with one PATCH carrying the expected version', async () => {
     const api = fakeApi();
     api.epics.push(epicFixture(1));
-    const result = await callTool(serverWith(api), 'update_epic', { commandId: 'e1', id: epicId(1), expectedVersion: 1, set: { name: 'Renamed' }, action: 'complete', openTasks: 'detach' });
-    expect(result.structuredContent).toMatchObject({ ok: true, data: { epic: { version: 3 } } });
-    const [patch, complete] = api.writes();
-    expect([patch?.method, patch?.path, patch?.headers.get('If-Match')]).toEqual(['PATCH', `/api/v1/epics/${epicId(1)}`, '"1"']);
-    expect([complete?.path, complete?.headers.get('If-Match'), JSON.parse(complete?.body ?? '{}')]).toEqual([`/api/v1/epics/${epicId(1)}/complete`, '"2"', { openTasks: 'detach' }]);
-    expect(patch?.headers.get('Idempotency-Key')).not.toBe(complete?.headers.get('Idempotency-Key'));
+    const result = await callTool(serverWith(api), 'update_epic', { commandId: 'e1', id: epicId(1), expectedVersion: 1, set: { name: 'Renamed' } });
+    expect(result.structuredContent).toMatchObject({ ok: true, data: { epic: { version: 2 } } });
+    expect(api.writes().map((call) => [call.method, call.path, call.headers.get('If-Match')])).toEqual([['PATCH', `/api/v1/epics/${epicId(1)}`, '"1"']]);
   });
 
-  it('requires set or action', async () => {
-    expect(await callTool(serverWith(fakeApi()), 'update_epic', { commandId: 'e2', id: epicId(1) })).toMatchObject({ isError: true, structuredContent: { error: { code: 'validation' } } });
+  it('runs one lifecycle action with its close options', async () => {
+    const api = fakeApi();
+    api.epics.push(epicFixture(1));
+    await callTool(serverWith(api), 'update_epic', { commandId: 'e1', id: epicId(1), expectedVersion: 1, action: 'complete', openTasks: 'detach' });
+    const [complete, ...rest] = api.writes();
+    expect(rest).toEqual([]);
+    expect([complete?.path, complete?.headers.get('If-Match'), JSON.parse(complete?.body ?? '{}')]).toEqual([`/api/v1/epics/${epicId(1)}/complete`, '"1"', { openTasks: 'detach' }]);
+  });
+
+  it('requires exactly one of set or action', async () => {
+    const api = fakeApi();
+    api.epics.push(epicFixture(1));
+    const server = serverWith(api);
+    for (const args of [{}, { set: { name: 'Renamed' }, action: 'complete' }]) {
+      const result = await callTool(server, 'update_epic', { commandId: 'e2', id: epicId(1), ...args });
+      expect(result).toMatchObject({ isError: true, structuredContent: { error: { code: 'validation' } } });
+      expect(JSON.stringify(result.structuredContent.error)).toContain('Supply either set or action, not both');
+    }
+    expect(api.writes()).toEqual([]);
   });
 });
 
@@ -479,6 +568,21 @@ describe('output schemas', () => {
         expect(parsed.success, `${tool.name} ${JSON.stringify(args)}: ${parsed.error?.message ?? ''}`).toBe(true);
       }
     }
+  });
+
+  it('rejects a success payload that lacks the fields the tool promises', () => {
+    const output = (name: string) => toolByName(name)?.output;
+    const success = (data: unknown) => ({ ok: true, data, meta: metaOk });
+    for (const name of ['find_tasks', 'list_epics', 'get_tasks', 'add_comments', 'link_session']) {
+      expect(output(name)?.safeParse(success({})).success, name).toBe(false);
+    }
+    for (const name of ['create_epic', 'update_epic']) {
+      expect(output(name)?.safeParse(success({ tasks: [] })).success, name).toBe(false);
+      expect(output(name)?.safeParse(success({ epic: { id: epicId(1), version: 2 }, tasks: [] })).success, name).toBe(true);
+    }
+    expect(output('create_tasks')?.safeParse(success({ mode: 'atomic' })).success).toBe(false);
+    expect(output('append_session_event')?.safeParse(success({ workLog: { id: WORK_LOG, version: 1 }, duplicate: false })).success).toBe(false);
+    expect(output('create_epic')?.safeParse(success({ proposed: true, plan: { tool: 'create_epic' }, hint: 'h' })).success).toBe(false);
   });
 });
 

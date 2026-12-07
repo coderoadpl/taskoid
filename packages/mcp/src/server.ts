@@ -7,7 +7,7 @@ import {
   type JsonRpcOutbound, type JsonRpcRequest, type JsonRpcResponse,
 } from './protocol.js';
 import type { RepoConfigResolver } from './repo-config.js';
-import { MAX_RESULT_CHARS, errorResult, markUntrusted, problemOf, serializedSize, successResult, truncateToBudget, type CallToolResult } from './shape.js';
+import { MAX_RESULT_CHARS, errorResult, markUntrusted, problemOf, proposalResult, serializedSize, successResult, truncateToBudget, type CallToolResult } from './shape.js';
 import { TOOLS, toolByName, type McpApi, type ToolContext } from './tools.js';
 
 export interface McpServerOptions {
@@ -75,9 +75,9 @@ export const createMcpServer = (options: McpServerOptions): McpServer => {
     let result: CallToolResult;
     try {
       const outcome = await tool.call(params.data.arguments, context);
-      result = outcome.ok
-        ? successResult(outcome.value.data, requestId, outcome.value.nextCursor ?? null, outcome.value.paged)
-        : errorResult(outcome.error, instance, requestId);
+      if (!outcome.ok) result = errorResult(outcome.error, instance, requestId);
+      else if (outcome.value.proposal === true) result = proposalResult(outcome.value.data, instance, requestId);
+      else result = successResult(outcome.value.data, requestId, outcome.value.nextCursor ?? null, outcome.value.paged);
     } catch {
       result = errorResult(internal(`Tool ${tool.name} failed`), instance, requestId);
     }
