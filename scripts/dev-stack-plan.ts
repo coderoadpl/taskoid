@@ -1,13 +1,19 @@
 import { join } from 'node:path';
 
+import {
+  DEFAULT_DB_PORT,
+  DEFAULT_MAILPIT_API_PORT,
+  DEFAULT_MAILPIT_SMTP_PORT,
+  localDatabaseUrl,
+  localMailpitApiUrl,
+  parseDevPort,
+} from '../server/core/config.js';
+
 export type StackCommand = 'up' | 'down';
 export type StackMode = 'docker' | 'native';
 
 export const DEV_COMPOSE_FILE = 'docker-compose.dev.yml';
 
-const DEFAULT_DB_PORT = 46354;
-const DEFAULT_MAILPIT_SMTP_PORT = 46325;
-const DEFAULT_MAILPIT_API_PORT = 46380;
 const EMBEDDED_POSTGRES_PACKAGE = '@embedded-postgres/linux-x64@16.15.0-beta.19';
 
 export interface StackEnv {
@@ -64,15 +70,6 @@ export const selectStackMode = (env: StackEnv, dockerDaemonAvailable: () => bool
     throw new Error(`TASKOID_DEV_STACK must be "docker" or "native", got "${requested}"`);
   }
   return dockerDaemonAvailable() ? 'docker' : 'native';
-};
-
-const portFrom = (value: string | undefined, fallback: number, name: string): number => {
-  if (value === undefined || value === '') return fallback;
-  const port = Number(value);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error(`${name} must be a TCP port, got "${value}"`);
-  }
-  return port;
 };
 
 const POSTGRES_DEFAULT_PORT = 5432;
@@ -137,9 +134,9 @@ export const classifyMailpitPid = (
 };
 
 export const nativeStackPlan = (env: StackEnv, home: string): NativeStackPlan => {
-  const port = portFrom(env.DB_PORT, DEFAULT_DB_PORT, 'DB_PORT');
-  const smtpPort = portFrom(env.MAILPIT_SMTP_PORT, DEFAULT_MAILPIT_SMTP_PORT, 'MAILPIT_SMTP_PORT');
-  const apiPort = portFrom(env.MAILPIT_API_PORT, DEFAULT_MAILPIT_API_PORT, 'MAILPIT_API_PORT');
+  const port = parseDevPort(env.DB_PORT, DEFAULT_DB_PORT, 'DB_PORT');
+  const smtpPort = parseDevPort(env.MAILPIT_SMTP_PORT, DEFAULT_MAILPIT_SMTP_PORT, 'MAILPIT_SMTP_PORT');
+  const apiPort = parseDevPort(env.MAILPIT_API_PORT, DEFAULT_MAILPIT_API_PORT, 'MAILPIT_API_PORT');
   const baseDir = env.TASKOID_PG_DIR ?? join(home, '.local', 'share', 'taskoid-pg');
   const stateDir =
     env.TASKOID_STATE_DIR ?? join(env.XDG_STATE_HOME ?? join(home, '.local', 'state'), 'taskoid');
@@ -152,13 +149,13 @@ export const nativeStackPlan = (env: StackEnv, home: string): NativeStackPlan =>
       port,
     },
     database: databasePlan(
-      env.DATABASE_URL ?? `postgresql://taskoid:taskoid@localhost:${String(port)}/taskoid`,
+      env.DATABASE_URL ?? localDatabaseUrl(port),
     ),
     mailpit: {
       bin: env.TASKOID_MAILPIT_BIN ?? join(home, '.local', 'share', 'taskoid-mailpit', 'bin', 'mailpit'),
       smtpPort,
       apiPort,
-      apiUrl: `http://localhost:${String(apiPort)}`,
+      apiUrl: localMailpitApiUrl(apiPort),
       pidFile: join(stateDir, 'mailpit.pid'),
       logFile: join(stateDir, 'mailpit.log'),
     },

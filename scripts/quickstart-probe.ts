@@ -13,14 +13,14 @@ import { basename, join, relative, sep } from 'node:path';
 import pg from 'pg';
 import { z } from 'zod';
 
+import { resolveDatabaseUrl } from '../server/core/config.js';
+
 import { assert, fail, rootDir, run, SmokeFailure, tsxBin } from './smoke-cli.js';
 import { bootServer, ephemeralPort, killServer } from './server-harness.js';
 
 const PROBE_DB = 'taskoid_quickstart';
 const COMPOSE_PROJECT = 'taskoid-dev';
-const baseDatabaseUrl =
-  process.env['DATABASE_URL'] ??
-  'postgresql://taskoid:taskoid@localhost:46354/taskoid';
+const baseDatabaseUrl = resolveDatabaseUrl(process.env);
 const probeUrlObject = new URL(baseDatabaseUrl);
 probeUrlObject.pathname = `/${PROBE_DB}`;
 const probeDatabaseUrl = probeUrlObject.toString();

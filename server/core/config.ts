@@ -14,8 +14,37 @@ import { TENANT_CREATION_MODES } from '@taskoid/domain';
  * consuming edge.
  */
 
-export const DEFAULT_DATABASE_URL =
-  'postgresql://taskoid:taskoid@localhost:46354/taskoid';
+export const DEFAULT_DB_PORT = 46354;
+export const DEFAULT_MAILPIT_SMTP_PORT = 46325;
+export const DEFAULT_MAILPIT_API_PORT = 46380;
+
+export const localDatabaseUrl = (port: number): string =>
+  `postgresql://taskoid:taskoid@localhost:${String(port)}/taskoid`;
+
+export const DEFAULT_DATABASE_URL = localDatabaseUrl(DEFAULT_DB_PORT);
+
+export const localMailpitApiUrl = (port: number): string => `http://localhost:${String(port)}`;
+
+const tcpPort = z.coerce.number().int().min(1).max(65535);
+const httpUrl = z.url({ protocol: /^https?$/ });
+
+export const parseDevPort = (value: string | undefined, fallback: number, name: string): number => {
+  const parsed = tcpPort.safeParse(value === undefined || value === '' ? fallback : value);
+  if (!parsed.success) throw new Error(`${name} must be a TCP port, got "${value}"`);
+  return parsed.data;
+};
+
+type MailpitEnv = Readonly<Record<string, string | undefined>>;
+
+export const resolveMailpitSmtpPort = (env: MailpitEnv): number =>
+  env['SMTP_PORT'] === undefined
+    ? parseDevPort(env['MAILPIT_SMTP_PORT'], DEFAULT_MAILPIT_SMTP_PORT, 'MAILPIT_SMTP_PORT')
+    : parseDevPort(env['SMTP_PORT'], DEFAULT_MAILPIT_SMTP_PORT, 'SMTP_PORT');
+
+export const resolveMailpitApiUrl = (env: MailpitEnv): string =>
+  env['MAILPIT_API_URL'] === undefined
+    ? localMailpitApiUrl(parseDevPort(env['MAILPIT_API_PORT'], DEFAULT_MAILPIT_API_PORT, 'MAILPIT_API_PORT'))
+    : httpUrl.parse(env['MAILPIT_API_URL']);
 
 /** The placeholder secret that ships in `.env.example`; refused on any deploy. */
 export const DEV_ONLY_SECRET = 'dev-only-secret-do-not-use-in-prod';
@@ -23,6 +52,9 @@ export const DEV_ONLY_SECRET = 'dev-only-secret-do-not-use-in-prod';
 const dbDriverSchema = z.enum(['node-postgres', 'neon-http']);
 
 const databaseUrlField = z.string().default(DEFAULT_DATABASE_URL);
+
+export const resolveDatabaseUrl = (env: Readonly<Record<string, string | undefined>>): string =>
+  databaseUrlField.parse(env['DATABASE_URL']);
 
 // Platform-follows default read once at load: neon-http under Vercel, node-postgres
 // otherwise — an explicit DB_DRIVER always wins. Shared so the runtime server and
@@ -102,7 +134,7 @@ export const serverEnvSchema = z.object({
   // a plain local boot captures magic links with no extra config; a real deploy
   // overrides host/port/creds explicitly.
   SMTP_HOST: z.string().default('localhost'),
-  SMTP_PORT: z.coerce.number().int().positive().default(46325),
+  SMTP_PORT: z.coerce.number().int().positive().default(DEFAULT_MAILPIT_SMTP_PORT),
   SMTP_SECURE: z
     .enum(['true', 'false'])
     .default('false')

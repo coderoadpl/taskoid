@@ -1,11 +1,12 @@
 import { ok } from '@taskoid/domain';
+import { DEFAULT_DB_PORT } from '#core/config.js';
 import { catalogSnapshotSchema } from '#core/index.js';
 import { createAuth } from '#adapters/auth/create-auth.js';
 import { createDb } from '#adapters/db/client.js';
 import type { AppDeps } from './composition.js';
 
 const auth = createAuth(
-  createDb('node-postgres', 'postgresql://user:pass@localhost:46354/taskoid_test'),
+  createDb('node-postgres', `postgresql://user:pass@localhost:${String(DEFAULT_DB_PORT)}/taskoid_test`),
   {
     secret: 'test-secret-value-that-is-at-least-32-chars',
     baseUrl: 'http://localhost',

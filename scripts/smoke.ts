@@ -5,15 +5,16 @@ import { join } from 'node:path';
 
 import pg from 'pg';
 
+import { resolveDatabaseUrl, resolveMailpitApiUrl } from '../server/core/config.js';
+
 import { assert, driveCli, fail, rootDir, run, SmokeFailure, tsxBin } from './smoke-cli.js';
-import { bootServer, ephemeralPort, killServer, MAILPIT_API_URL } from './server-harness.js';
+import { bootServer, ephemeralPort, killServer } from './server-harness.js';
 import { clearMailpit, waitForMailpit } from './mailpit.js';
 import { assertCliBinary } from './smoke-binary.js';
 
+const mailpitApiUrl = resolveMailpitApiUrl(process.env);
 const SMOKE_DB = 'taskoid_smoke';
-const baseDatabaseUrl =
-  process.env['DATABASE_URL'] ??
-  'postgresql://taskoid:taskoid@localhost:46354/taskoid';
+const baseDatabaseUrl = resolveDatabaseUrl(process.env);
 const smokeUrlObject = new URL(baseDatabaseUrl);
 smokeUrlObject.pathname = `/${SMOKE_DB}`;
 const smokeDatabaseUrl = smokeUrlObject.toString();
@@ -135,10 +136,10 @@ try {
   await setupDatabase(baseDatabaseUrl);
   await migrateAndSeed(smokeDatabaseUrl);
   console.log('smoke: waiting for Mailpit...');
-  await waitForMailpit(MAILPIT_API_URL).catch((cause: unknown) => {
-    fail(`Mailpit is not reachable at ${MAILPIT_API_URL}. Is it up (pnpm run db:up)?\n${String(cause)}`);
+  await waitForMailpit(mailpitApiUrl).catch((cause: unknown) => {
+    fail(`Mailpit is not reachable at ${mailpitApiUrl}. Is it up (pnpm run db:up)?\n${String(cause)}`);
   });
-  await clearMailpit(MAILPIT_API_URL);
+  await clearMailpit(mailpitApiUrl);
   const port = await ephemeralPort();
   console.log(`smoke: booting server on port ${port}...`);
   const webDistDir = mkdtempSync(join(tmpdir(), 'smoke-web-'));
@@ -154,7 +155,7 @@ try {
       email: 'demo@taskoid.test',
       password: 'demo-taskoid-1234',
       tenant: 'acme',
-      mailpitApiUrl: MAILPIT_API_URL,
+      mailpitApiUrl,
     },
     homes,
   );
