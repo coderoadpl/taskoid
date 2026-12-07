@@ -17,7 +17,7 @@ gates.
 | `project.yml` | The XcodeGen spec. `Taskoid.xcodeproj` is generated from it and gitignored. |
 | `Config/` | xcconfig layers: `Base` (Swift 6, strict concurrency, warnings as errors, deployment targets 26.0); `Signing` (bundle and App Group IDs, then the optional `Local.xcconfig`); `Unsigned` (ad-hoc signing for the gates). |
 | `Tools/` | A SwiftPM package that pins XcodeGen 2.49.0 with a committed `Package.resolved`. |
-| `scripts/` | `bootstrap.sh`, `gate.sh` and `pick-sim.sh`. |
+| `scripts/` | `bootstrap.sh`, `gate.sh`, `pick-sim.sh` and `archive.sh`. |
 
 `TaskoidAPI` holds the generated HTTP client (see [API codegen](#api-codegen)).
 The other module bodies are placeholders until the GRDB store, sync, features
@@ -180,15 +180,34 @@ The macOS CI job is staged in
 [.github/workflows-staged/apple.yml](../.github/workflows-staged/apple.yml).
 It is never a required check.
 
-## Signing
+## Install on the owner's machines
 
-The gates build unsigned, using ad-hoc signatures from `Config/Unsigned.xcconfig`.
-To sign on a device:
+Run the commands below from the repository root on the Mac that owns the Xcode
+signing account. The gates still use `Config/Unsigned.xcconfig`; to preview
+these commands without signing or uploading, run `apple/scripts/archive.sh --dry-run all`.
 
-1. Copy `Config/Local.xcconfig.example` to `Config/Local.xcconfig`. It is gitignored.
-2. Set `DEVELOPMENT_TEAM` in that file.
-
-The team ID stays out of the repository.
+1. **O1 — Set the paid Apple Developer team.** Check membership at
+   [Apple Developer](https://developer.apple.com/account). If needed, create the
+   gitignored file with
+   `test -e apple/Config/Local.xcconfig || cp apple/Config/Local.xcconfig.example apple/Config/Local.xcconfig`.
+   Set `DEVELOPMENT_TEAM = <id>` in `apple/Config/Local.xcconfig`; keep the ID out
+   of Git.
+2. **O2 — Sign in to Xcode and install on the Mac.** In Xcode → Settings →
+   Accounts, add the Apple ID for that team. Run `apple/scripts/archive.sh mac-local`.
+   This uses automatic provisioning and installs the development-signed build at
+   `~/Applications/Taskoid.app`; it does not use Developer ID notarization. If an
+   older copy was installed, the script prints where it saved it.
+3. **O3 — Create the iOS app record.** In [App Store Connect](https://appstoreconnect.apple.com/apps),
+   choose New App → iOS, name `Taskoid`, bundle ID `pl.coderoad.taskoid`, and SKU
+   `taskoid-ios`. The bundle ID cannot be changed after creation.
+   Run `apple/scripts/archive.sh ios-archive` before O4; run it before creating
+   the record if the bundle ID is not yet listed. Rebuild the archive after any
+   team change; Xcode exports with the archive's team.
+4. **O4 — Upload to TestFlight.** This is a store upload. Only when you intend to
+   upload the existing iOS archive, run `TASKOID_UPLOAD_OK=1 apple/scripts/archive.sh ios-upload`.
+   Install the build from TestFlight, connect the iPhone to Tailscale, and enter
+   the tailnet origin URL in Taskoid. Check that onboarding says “Connected as …”
+   on both devices.
 
 ## Hosts and the toolchain probe
 
