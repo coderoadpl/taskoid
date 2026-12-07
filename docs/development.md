@@ -166,6 +166,7 @@ alias):
 | labels | `label list\|create\|update\|delete\|restore`, plus `label rename <id> <name>` (alias `add`) |
 | audit, trash | `audit list\|revert <aud_…>`, `trash list` |
 | identity | `me`, `whoami`, `workspace show\|update`, `version`, `health` |
+| diagnostics | bare `status` (the `status-set` alias without a verb), `doctor [--server]`, `schema <command>\|--list` (`GET /llms.txt` points agents at them; session workflow: [taskoid-sync skill](skills/taskoid-sync/SKILL.md)) |
 | auth, origins | `register`, `login`, `login-link`, `logout`, `account change-password\|request-password-reset`, `origin list\|use` |
 | foundation | `tenant list\|create\|switch`, `todo list\|add`, `card list\|add\|move`, `member …`, `staff …`, `domain …`, `public profile` |
 
@@ -258,7 +259,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   across its whole production dependency closure), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links),
   vitest with coverage (`node`/`web`/`config`), and then the compiler/gate probes (`pnpm run test:probes`)
-  in a separate single-fork run without coverage across **<!--count:test-files-->261<!--/count--> test files**; coverage thresholds are
+  in a separate single-fork run without coverage across **<!--count:test-files-->264<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
@@ -271,7 +272,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   `check` green AND `smoke` green.**
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->312<!--/count--> integration tests against a real
+<!--count:integration-tests-->313<!--/count--> integration tests against a real
 Postgres and <!--count:e2e-tests-->47<!--/count--> Playwright tests across
 <!--count:e2e-specs-->17<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and
@@ -437,6 +438,14 @@ create `secrets/backup-passphrase`, then add `--profile backup` (hourly encrypte
 ./ops/backup/restore.sh <artifact>.dump.gpg` restores. `pnpm run dr:drill`
 times the whole backup-and-restore cycle on the dev stack; `pnpm run demo:m1`
 is the M1 agent demo ([demo-m1.md](demo-m1.md)).
+
+### Upgrade
+
+1. Back up the database (`ops/backup/backup.sh`, or check that the `backup` profile published a fresh artifact).
+2. Pull the new release.
+3. Migrate: the Docker entrypoint migrates on startup; a native server needs `pnpm run db:migrate` against its `DATABASE_URL` first.
+4. Start the server and wait for `GET /api/health/ready` to answer 200. It answers 503 while migrations are pending, and `/api/health` then reports `migrations.state: "pending"`.
+5. Run `taskoid doctor --server`: the `migrations` check must pass.
 
 ## Taskoid error contract
 

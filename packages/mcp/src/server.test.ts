@@ -50,7 +50,7 @@ const workLogRecord = {
   state: 'active', evidenceLevel: 'client-reported', startedAt: NOW, lastActivityAt: NOW, endedAt: null, localSequence: 0, version: 1,
   open: { kind: 'terminal', agentKind: 'claude-code', sessionId: 'session-1', host: 'mac', cwd: null, argv: ['claude', '--resume', 'session-1'] },
 };
-const workLogDetail = workLogDetailSchema.parse({ ...workLogRecord, tasks: [], events: [] });
+const workLogDetail = workLogDetailSchema.parse({ ...workLogRecord, tasks: [], events: [], latestEventReceivedAt: null });
 
 const progress = { total: 0, notStarted: 0, started: 0, completed: 0, cancelled: 0, percent: null, points: null };
 

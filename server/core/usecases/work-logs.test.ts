@@ -65,6 +65,8 @@ const fixture = () => {
     },
     tasks: async (_tenant, id) => links.filter((link) => link.workLogId === id).map((link) => ({ taskId: link.taskId, relation: link.relation, projectId: taskProjects.get(link.taskId) ?? '' })),
     events: async (_tenant, id) => events.filter((event) => event.workLogId === id),
+    latestEventReceivedAt: async (_tenant, id) => events.filter((event) => event.workLogId === id)
+      .reduce<string | null>((latest, event) => (latest === null || event.receivedAt > latest ? event.receivedAt : latest), null),
     findEvent: async (_tenant, id, source) => events.find((event) => event.workLogId === id && event.sourceEventId === source) ?? null,
     liveProject: async (_tenant, id) => (id === PROJECT || id === HIDDEN ? { sensitive: sensitiveProjects.has(id) } : null),
     liveTask: async (_tenant, id) => { const projectId = taskProjects.get(id); return projectId ? { projectId, sensitive: sensitiveProjects.has(projectId) } : null; },
@@ -426,6 +428,17 @@ describe('work log reads', () => {
     await routeWorkLog(owner, id, { projectId: encodePublicId('prj', HIDDEN) }, f.deps, writeRequest, serializeTestWrite);
     expect(await getWorkLog(listed, id, f.deps)).toMatchObject({ ok: false, error: { code: 'not_found' } });
     expect(await getWorkLog(owner, 'wl_bad', f.deps)).toMatchObject({ ok: false, error: { code: 'validation' } });
+  });
+
+  it('reports the newest received event time even when that event occurred earlier than the others', async () => {
+    const f = fixture();
+    await upsert(f, { host: 'mbp' });
+    const id = wire(f.logs[0]?.id);
+    expect(await getWorkLog(owner, id, f.deps)).toMatchObject({ ok: true, value: { latestEventReceivedAt: null } });
+    await addWorkLogEvent(owner, id, { sourceEventId: 'e-1', eventName: 'turn.end', occurredAt: '2026-12-07T09:00:00Z' }, f.deps, writeRequest, serializeTestWrite);
+    f.tick('2026-12-07T11:00:00.000Z');
+    await addWorkLogEvent(owner, id, { sourceEventId: 'e-2', eventName: 'turn.end', occurredAt: '2026-12-01T09:00:00Z' }, f.deps, writeRequest, serializeTestWrite);
+    expect(await getWorkLog(owner, id, f.deps)).toMatchObject({ ok: true, value: { latestEventReceivedAt: '2026-12-07T11:00:00.000Z' } });
   });
 });
 

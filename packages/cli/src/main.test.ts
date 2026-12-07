@@ -130,6 +130,8 @@ interface FakeApi {
   workspace: Mock<Async<Workspace>>;
   updateWorkspace: Mock<AsyncIn<{ locale?: string; weekStart?: number; timezone?: string; name?: string }, Workspace | { dryRun: true }>>;
   health: Mock<Async<Health>>;
+  healthLive: Mock<Async<{ status: 'ok'; version: string }>>;
+  healthReady: Mock<Async<Health>>;
   me: Mock<Async<Me>>;
   listTenants: Mock<Async<TenantList>>;
   createTenant: Mock<AsyncIn<{ slug: string; name: string }, TenantCreate>>;
@@ -227,6 +229,8 @@ const h = vi.hoisted(
       sectionArchive: vi.fn(),
       currentMe: vi.fn(), workspace: vi.fn(), updateWorkspace: vi.fn(),
       health: vi.fn<Async<Health>>(),
+      healthLive: vi.fn<Async<{ status: 'ok'; version: string }>>(),
+      healthReady: vi.fn<Async<Health>>(),
       me: vi.fn<Async<Me>>(),
       listTenants: vi.fn<Async<TenantList>>(),
       createTenant: vi.fn<AsyncIn<{ slug: string; name: string }, TenantCreate>>(),
@@ -375,6 +379,8 @@ beforeEach(() => {
     h.api.currentMe, h.api.workspace, h.api.updateWorkspace,
     h.api.overview, h.api.portfolio,
     h.api.health,
+    h.api.healthLive,
+    h.api.healthReady,
     h.api.me,
     h.api.listTenants,
     h.api.createTenant,
@@ -1614,7 +1620,7 @@ it('project CLI can clear its parent and icon explicitly', async () => {
   expect(h.api.projectUpdate).toHaveBeenCalledWith(catalogId, { parentId: null, icon: null }, false);
 });
 
-it.each([['project', 'projects'], ['status', 'statuses'], ['section', 'sections']] as const)('%s list --all follows cursors and emits one JSON envelope', async (command, method) => {
+it.each([['project', 'projects'], ['status', 'statuses'], ['status-set', 'statuses'], ['section', 'sections']] as const)('%s list --all follows cursors and emits one JSON envelope', async (command, method) => {
   h.api[method].mockResolvedValueOnce(ok({ items: [{ id: 'first' }], nextCursor: 'next' })).mockResolvedValueOnce(ok({ items: [{ id: 'second' }], nextCursor: null }));
   await run('--json', command, 'list', '--all', '--include-archived', '--limit', '1', ...(command === 'project' ? [] : ['--project-id', catalogId]));
   expect(h.api[method]).toHaveBeenCalledTimes(2);
@@ -2375,6 +2381,97 @@ describe('worklog commands', () => {
     await run('t3', 'unmap-host', 'mbp');
     expect(h.api.unmapT3Host).toHaveBeenLastCalledWith('mbp', { dryRun: false });
     expect(logSpy).toHaveBeenLastCalledWith('unmapped: mbp');
+  });
+});
+
+describe('status, doctor and schema commands', () => {
+  let dir: string;
+  const health = { status: 'ok' as const, database: 'up', version: '1.2.3' };
+  beforeEach(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'taskoid-diag-')));
+    vi.stubEnv('T3CODE_THREAD_ID', 'thread-a');
+    vi.stubEnv('ANTIGRAVITY_CONVERSATION_ID', '');
+    h.api.health.mockResolvedValue(ok(health));
+    h.api.healthLive.mockResolvedValue(ok({ status: 'ok', version: '1.2.3' }));
+    h.api.healthReady.mockResolvedValue(ok(health));
+    h.api.listWorkLogs.mockReset().mockResolvedValue(ok({ items: [], nextCursor: null }));
+    h.api.currentMe.mockResolvedValue(ok({ email: 'me@example.test', workspace: { id: 'wsp_test', name: 'Home', locale: 'pl' } }));
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const clientError = (error: AppError, path: string) => ({ ...toProblem(error, { instance: path, requestId: 'req_test' }), message: error.message });
+  const networkError = (path: string) => clientError(appError('internal', `Network error calling ${path}: fetch failed`, { transport: 'network' }), path);
+  const inDirectory = async (...args: string[]): Promise<void> => {
+    const cwd = process.cwd();
+    process.chdir(dir);
+    try {
+      await run(...args);
+    } finally {
+      process.chdir(cwd);
+    }
+  };
+
+  it('status reports the server and the session WorkLog lookup and exits 0', async () => {
+    await inDirectory('--json', 'status');
+    expect(soleJson()).toEqual({ ok: true, data: expect.objectContaining({
+      origin: 'http://localhost:46317', serverReachable: true, serverReady: true, database: 'up', currentWorkLogId: null,
+      workLogSource: null, warnings: ['No WorkLog found for the current T3 thread'],
+    }) });
+    expect(h.api.listWorkLogs).toHaveBeenCalledWith({ limit: 200 }, expect.any(AbortSignal));
+    expect(process.exitCode).toBe(0);
+    logSpy.mockClear();
+    await inDirectory('status');
+    expect(String(logSpy.mock.calls[0]?.[0])).toContain('http://localhost:46317');
+  });
+
+  it('status stays exit 0 when the server is unreachable', async () => {
+    h.api.healthLive.mockResolvedValue(err(networkError('/api/health/live')));
+    h.api.health.mockResolvedValue(err(networkError('/api/health')));
+    h.api.healthReady.mockResolvedValue(err(networkError('/api/health/ready')));
+    await inDirectory('--json', 'status');
+    expect(soleJson()).toEqual({ ok: true, data: expect.objectContaining({ serverReachable: false, currentWorkLogId: null }) });
+    expect(h.api.listWorkLogs).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('doctor exits 0 with warnings only and with the taxonomy code on a failure', async () => {
+    await inDirectory('--json', 'doctor');
+    expect(soleJson()).toMatchObject({ ok: true, data: { healthy: true, checks: expect.arrayContaining([
+      expect.objectContaining({ id: 'token-expiry', status: 'not_applicable', message: 'no stored token: run `taskoid login`' }),
+    ]) } });
+    expect(process.exitCode).toBe(0);
+    logSpy.mockClear();
+    h.api.currentMe.mockResolvedValue(err(clientError(appError('unauthorized', 'Sign in first'), '/api/v1/me')));
+    await inDirectory('--json', 'doctor', '--server');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'unauthorized', detail: expect.stringContaining('doctor: 1 check failed (auth)') });
+    expect(h.api.healthReady).toHaveBeenCalled();
+    expect(process.exitCode).toBe(3);
+  });
+
+  it('doctor prints its checks before the error line in human mode', async () => {
+    h.api.healthLive.mockResolvedValue(err(networkError('/api/health/live')));
+    h.api.health.mockResolvedValue(err(networkError('/api/health')));
+    await inDirectory('doctor');
+    expect(String(logSpy.mock.calls[0]?.[0])).toMatch(/FAIL reachability/u);
+    expect(process.exitCode).toBe(8);
+  });
+
+  it('schema prints a command schema, the list, and taxonomy errors without touching the API', async () => {
+    await run('--json', 'schema', 'task', 'add');
+    expect(soleJson()).toMatchObject({ ok: true, data: { command: 'task.add', operationId: 'tasksCreate', input: { type: 'object' } } });
+    logSpy.mockClear();
+    await run('--json', 'schema', '--list');
+    expect(soleJson()).toMatchObject({ ok: true, data: { commands: expect.arrayContaining([expect.objectContaining({ command: 'task.add' })]) } });
+    logSpy.mockClear();
+    await run('schema', 'task.show');
+    expect(JSON.parse(String(logSpy.mock.calls[0]?.[0]))).toMatchObject({ operationId: 'taskGet' });
+    await run('--json', 'schema');
+    expect(process.exitCode).toBe(2);
+    await run('--json', 'schema', 'task.fly');
+    expect(process.exitCode).toBe(5);
+    expect(h.api.health).not.toHaveBeenCalled();
   });
 });
 

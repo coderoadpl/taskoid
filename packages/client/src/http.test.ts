@@ -266,7 +266,7 @@ describe('createApiClient', () => {
 
     await expect(client.health()).resolves.toMatchObject({
       ok: false,
-      error: { code: 'internal', message: expect.stringContaining('/api/health') },
+      error: { code: 'internal', message: expect.stringContaining('/api/health'), details: { transport: 'network' } },
     });
   });
 
@@ -280,7 +280,54 @@ describe('createApiClient', () => {
 
     await expect(client.me()).resolves.toMatchObject({
       ok: false,
-      error: { code: 'internal', message: expect.stringContaining('502') },
+      error: { code: 'internal', message: expect.stringContaining('502'), details: { httpStatus: 502 } },
+    });
+  });
+
+  it.each([[401, 'unauthorized'], [403, 'forbidden']] as const)('keeps a non-JSON HTTP %i from a proxy as %s', async (status, code) => {
+    const fetchImpl: typeof fetch = async () => new Response('denied by proxy', { status, headers: { 'content-type': 'text/plain' } });
+    const client = createApiClient({ baseUrl: '', fetchImpl });
+
+    await expect(client.currentMe()).resolves.toMatchObject({
+      ok: false,
+      error: { code, status, details: { httpStatus: status }, message: `Non-JSON response from /api/v1/me (HTTP ${String(status)})` },
+    });
+  });
+
+  it.each([[401, 'unauthorized'], [403, 'forbidden'], [502, 'internal'], [503, 'internal']] as const)(
+    'keeps a plain-JSON HTTP %i from a proxy as %s with its status',
+    async (status, code) => {
+      const fetchImpl: typeof fetch = async () => jsonResponse({ message: 'denied by proxy' }, status);
+      const client = createApiClient({ baseUrl: '', fetchImpl });
+
+      await expect(client.currentMe()).resolves.toMatchObject({
+        ok: false,
+        error: { code, details: { httpStatus: status }, message: expect.stringContaining(`HTTP ${String(status)}`) },
+      });
+      await expect(client.openapi()).resolves.toMatchObject({ ok: false, error: { code, details: { httpStatus: status } } });
+    },
+  );
+
+  it('keeps the HTTP status when a failing problem+json body does not parse as a problem', async () => {
+    const fetchImpl: typeof fetch = async () => jsonResponse({ error: 'bad gateway' }, 502, 'application/problem+json');
+    const client = createApiClient({ baseUrl: '', fetchImpl });
+
+    await expect(client.currentMe()).resolves.toMatchObject({ ok: false, error: { code: 'internal', details: { httpStatus: 502 } } });
+  });
+
+  it('maps a body stream that breaks mid-read to a network failure', async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"ok":true,'));
+        controller.error(new TypeError('socket hang up'));
+      },
+    });
+    const fetchImpl: typeof fetch = async () => new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
+    const client = createApiClient({ baseUrl: '', fetchImpl });
+
+    await expect(client.currentMe()).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'internal', message: expect.stringContaining('socket hang up'), details: { transport: 'network' } },
     });
   });
 

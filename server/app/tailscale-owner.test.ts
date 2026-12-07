@@ -143,7 +143,28 @@ describe('Tailscale single-owner request boundary', () => {
     expect(reader.findOwner).not.toHaveBeenCalled();
   });
 
-  it('does not expose legacy writes, Better Auth, anonymous discovery, or the SPA', async () => {
+  it.each(['/llms.txt', '/openapi.json', API_ROUTES.openapi.path])('serves %s to an owner device and a registered tagged agent through Serve', async (path) => {
+    const { native, reader } = fixture();
+    for (const response of [await native(path), await native(path, tagged(), noLogin)]) {
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toContain('max-age');
+    }
+    expect((await native(path, { method: 'HEAD' })).status).toBe(200);
+    expect((await native(path, { method: 'OPTIONS', headers: { origin, 'access-control-request-method': 'GET' } })).status).toBe(204);
+    expect(reader.findOwner).not.toHaveBeenCalled();
+  });
+
+  it.each(['/llms.txt', '/openapi.json', API_ROUTES.openapi.path])('refuses %s without a trusted Serve identity, host and read method', async (path) => {
+    const { app, native } = fixture();
+    expect((await app.request(`http://${host}${path}`, { headers: { 'Tailscale-User-Login': login } })).status).toBe(401);
+    expect((await native(path, {}, noLogin)).status).toBe(401);
+    expect((await native(path, { headers: { 'Tailscale-User-Login': 'intruder@example.test' } })).status).toBe(401);
+    expect((await native(path, {}, { authority: 'other.example-tailnet.ts.net' })).status).toBe(403);
+    expect((await native(path, { method: 'POST', headers: attribution, body: '{}' })).status).toBe(404);
+    expect((await native(`${path}/extra`)).status).toBe(404);
+  });
+
+  it('does not expose legacy writes, Better Auth, tenant profiles, or the SPA', async () => {
     const { native, legacyWrite, betterAuth } = fixture();
     expect((await native(API_PATHS.todos, write())).status).toBe(404);
     expect((await native(API_PATHS.tenants, write())).status).toBe(404);
