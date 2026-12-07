@@ -164,7 +164,7 @@ const SCENARIO: Step[] = [
   { name: 'worklog-route', home: 'owner', argv: ['--json', 'worklog', 'route', '{{worklog}}', 'WEB'] },
   { name: 'worklog-link-task', home: 'owner', argv: ['--json', 'worklog', 'link-task', '{{worklog}}', 'WEB-1', '--relation', 'supporting'] },
   { name: 'worklog-link-task--not-found', home: 'owner', argv: ['--json', 'worklog', 'link-task', '{{worklog}}', 'WEB-99'] },
-  { name: 'worklog-event', home: 'owner', argv: ['--json', 'worklog', 'event', '{{worklog}}', 'turn.completed', '--source-event-id', 'golden-evt-1', '--occurred-at', '2026-12-01T10:00:00Z', '--data', '{"turns":1}', '--state', 'idle'] },
+  { name: 'worklog-event', home: 'owner', argv: ['--json', 'worklog', 'event', '{{worklog}}', 'turn.completed', '--source-event-id', 'golden-evt-1', '--occurred-at', '2026-12-01T10:00:00Z', '--data', '{"turns":1}', '--state', 'idle', '--local-sequence', '3'] },
   { name: 'worklog-event--duplicate', home: 'owner', argv: ['--json', 'worklog', 'event', '{{worklog}}', 'turn.completed', '--source-event-id', 'golden-evt-1'] },
   { name: 'worklog-update', home: 'owner', argv: ['--json', 'worklog', 'update', '{{worklog}}', '--summary', 'Pricing copy drafted', '--if-match', '"4"'] },
   { name: 'worklog-update--alias-edit', home: 'owner', argv: ['--json', 'worklog', 'edit', '{{worklog}}', '--state', 'ended', '--ended-at', '2026-12-01T11:00:00Z'] },

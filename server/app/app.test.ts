@@ -400,7 +400,8 @@ describe('buildApp routes', () => {
     });
     const workLogRows: WorkLog[] = [];
     deps.workLogs = {
-      ...deps.workLogs, find: async () => workLogRows[0] ?? null, liveProject: async () => true, liveTask: async () => ({ projectId: storedTask.projectId }),
+      ...deps.workLogs, find: async () => { const log = workLogRows.at(-1); return log ? { log, sensitive: false } : null; },
+      liveProject: async () => ({ sensitive: false }), liveTask: async () => ({ projectId: storedTask.projectId, sensitive: false }),
       write: async (plan) => { workLogRows.push(...plan.rows); return ok({ response: plan.response, replayed: false }); },
       recordReceipt: async (_tenant, _log, _request, response) => ok({ response, replayed: false }),
     };

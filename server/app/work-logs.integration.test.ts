@@ -34,6 +34,10 @@ const wire = { project: publicId('prj', projectId), second: publicId('prj', seco
   foreignProject: publicId('prj', foreignProjectId), task: publicId('tsk', taskId), missingTask: publicId('tsk', uuid(999)) };
 let app: ReturnType<typeof buildApp>;
 let databaseCreated = false;
+let closing = false;
+pool.on('error', (error: unknown) => {
+  if (!closing || !(typeof error === 'object' && error !== null && 'code' in error && error.code === '57P01')) throw error;
+});
 
 const users = { fixture: 'worklog-owner', foreign: 'worklog-foreign-owner' } as const;
 const send = (path: string, init: { method?: string; body?: unknown; headers?: Record<string, string>; tenant?: string; user?: keyof typeof users } = {}) => app.request(path, {
@@ -97,9 +101,13 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
-  await pool.end();
-  if (databaseCreated) await admin.query(`DROP DATABASE ${database}`);
-  await admin.end();
+  try {
+    closing = true;
+    await pool.end();
+    if (databaseCreated) await admin.query(`DROP DATABASE ${database} WITH (FORCE)`);
+  } finally {
+    await admin.end();
+  }
 });
 
 describe('WorkLog API', () => {
@@ -127,6 +135,24 @@ describe('WorkLog API', () => {
     expect(row).toMatchObject({ title: 'Newest', version: created.workLog.version });
   });
 
+  it('settles concurrent upserts of one session on a single row with the newest sequence', async () => {
+    const responses = await Promise.all([1, 2, 3, 4, 5].map((sequence) => upsert('s-race', { title: `Race ${sequence}`, localSequence: sequence })));
+    expect(responses.map((response) => response.status).every((status) => status === 200 || status === 409)).toBe(true);
+    expect(responses[4]?.status).toBe(200);
+    const rows = await rowsFor('s-race');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ title: 'Race 5', localSequence: 5 });
+  });
+
+  it('stores one event when the same sourceEventId arrives concurrently', async () => {
+    const { workLog } = await data(await upsert('s-event-race'), workLogWriteResultSchema);
+    const event = { sourceEventId: 'evt-race', eventName: 'turn.completed', localSequence: 1, data: {} };
+    const results = await Promise.all([1, 2, 3, 4].map(async () =>
+      data(await send(at(API_PATHS.workLogEvent, workLog.id), { method: 'POST', body: event }), workLogEventResultSchema)));
+    expect(results.filter((result) => !result.duplicate)).toHaveLength(1);
+    expect(await db.select().from(workLogEvents).where(eq(workLogEvents.sourceEventId, 'evt-race'))).toHaveLength(1);
+  });
+
   it('previews an upsert with dryRun without writing', async () => {
     const response = await send(`${sessionPath('s-dry')}?dryRun=true`, { method: 'PUT', body: { host: 'macbook', title: 'Preview' } });
     expect(response.status).toBe(200);
@@ -135,7 +161,7 @@ describe('WorkLog API', () => {
 
   it('dedupes events on sourceEventId and applies their state fields', async () => {
     const { workLog } = await data(await upsert('s-events'), workLogWriteResultSchema);
-    const event = { sourceEventId: 'evt-1', eventName: 'turn.completed', occurredAt: '2026-12-02T10:00:00.000Z', data: { turns: 1 }, state: 'idle', summary: 'Done a turn' };
+    const event = { sourceEventId: 'evt-1', eventName: 'turn.completed', occurredAt: '2026-12-02T10:00:00.000Z', localSequence: 1, data: { turns: 1 }, state: 'idle', summary: 'Done a turn' };
     const first = await data(await send(at(API_PATHS.workLogEvent, workLog.id), { method: 'POST', body: event }), workLogEventResultSchema);
     expect(first).toMatchObject({ duplicate: false, workLog: { state: 'idle', summary: 'Done a turn', version: workLog.version + 1 } });
     const again = await data(await send(at(API_PATHS.workLogEvent, workLog.id), { method: 'POST', body: event }), workLogEventResultSchema);

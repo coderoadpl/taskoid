@@ -10,7 +10,7 @@ describe('audit authorization', () => {
   it.each(['owner', 'admin'] as const)('allows %s and scopes the cursor read to the workspace', async (staffRole) => {
     const list = vi.fn(async () => []);
     expect(await listAudit({ ...context, identity: { ...context.identity, staffRole } }, '123', 51, { audit: { list } })).toEqual({ ok: true, value: [] });
-    expect(list).toHaveBeenCalledExactlyOnceWith('t1', '123', 51, undefined);
+    expect(list).toHaveBeenCalledExactlyOnceWith('t1', '123', 51, undefined, { projectIds: null, includeSensitive: true });
   });
   it.each([
     [['audit:read', 'tasks:read', 'comments:read'], ['p1']],
@@ -20,7 +20,7 @@ describe('audit authorization', () => {
     const list = vi.fn(async () => []);
     const identity = { ...context.identity, scopes, projectAccess: { mode: 'listed', projectIds: ['p1'] } as const };
     await listAudit({ ...context, identity }, '123', 51, { audit: { list } });
-    expect(list).toHaveBeenCalledExactlyOnceWith('t1', '123', 51, expected);
+    expect(list).toHaveBeenCalledExactlyOnceWith('t1', '123', 51, expected, null);
   });
   it.each([null, 'member'])('denies member or visitor %s before accessing the repository', async (memberId) => {
     const list = vi.fn(async () => []);
@@ -35,5 +35,16 @@ it('requires audit:read from a token even when it has task and comment read acce
   expect(await listAudit({ ...context, identity }, '0', 1, { audit: { list } })).toMatchObject({ ok: false, error: { code: 'forbidden' } });
   expect(list).not.toHaveBeenCalled();
   expect(await listAudit({ ...context, identity: { ...identity, scopes: [...identity.scopes, 'audit:read'] } }, '0', 1, { audit: { list } })).toEqual({ ok: true, value: [] });
-  expect(list).toHaveBeenCalledExactlyOnceWith('t1', '0', 1, undefined);
+  expect(list).toHaveBeenCalledExactlyOnceWith('t1', '0', 1, undefined, null);
+});
+
+it.each([
+  [['audit:read', 'worklogs:read'], { projectIds: ['p1'], includeSensitive: false }],
+  [['audit:read', 'worklogs:read', 'sensitive:read'], { projectIds: ['p1'], includeSensitive: true }],
+  [['audit:read'], null],
+] as const)('passes the work log projects and sensitivity allowed by token scopes %j', async (scopes, expected) => {
+  const list = vi.fn(async () => []);
+  const identity = { ...context.identity, scopes, projectAccess: { mode: 'listed', projectIds: ['p1'] } as const };
+  await listAudit({ ...context, identity }, '0', 1, { audit: { list } });
+  expect(list).toHaveBeenCalledExactlyOnceWith('t1', '0', 1, [], expected);
 });

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { appError, encodePublicId, err, ok, type Identity, type WorkLog, type WorkLogEvent, type WorkLogTaskLink } from '@taskoid/domain';
+import { appError, encodePublicId, err, ok, WORK_LOG_LIVE_STATES, type Identity, type WorkLog, type WorkLogEvent, type WorkLogTaskLink } from '@taskoid/domain';
 import type { Ctx } from '../context.js';
 import { serializeTestWrite, writeRequest } from '../testing/write.js';
-import type { WorkLogRepository } from '../work-log-port.js';
+import type { WorkLogRepository, WorkLogWrite } from '../work-log-port.js';
 import type { PlannedWrite, WriteRequest } from '../write.js';
 import { addWorkLogEvent, getWorkLog, linkWorkLogTask, listWorkLogs, routeWorkLog, updateWorkLog, upsertWorkLog } from './work-logs.js';
 
@@ -20,6 +20,11 @@ const identity: Identity = {
 };
 const owner: Ctx = { tenantCreationMode: 'closed', identity };
 const listed: Ctx = { tenantCreationMode: 'closed', identity: { ...identity, projectAccess: { mode: 'listed', projectIds: [PROJECT] }, scopes: ['worklogs:read', 'worklogs:write', 'tasks:read'] } };
+const human: Ctx = { tenantCreationMode: 'closed', identity: { ...identity, actor: {
+  id: ACTOR, tenantId: TENANT, kind: 'human', displayName: 'Owner', userId: 'owner', agentKind: null, hostLabel: null, color: 'blue', disabledAt: null,
+} } };
+const withScopes = (ctx: Ctx, scopes: string[]): Ctx => ({ ...ctx, identity: { ...ctx.identity, scopes } });
+const prj = (id: string) => encodePublicId('prj', id) ?? '';
 
 const fixture = () => {
   const logs: WorkLog[] = [];
@@ -31,21 +36,33 @@ const fixture = () => {
   let clock = '2026-12-07T10:00:00.000Z';
   const remember = (request: WriteRequest, body: string) => { if (request.idempotencyKey) receipts.set(request.idempotencyKey, body); };
   const taskProjects = new Map([[TASK, PROJECT], [HIDDEN_TASK, HIDDEN]]);
+  const sensitiveProjects = new Set<string>();
+  const guards: WorkLogWrite[] = [];
+  const stored = (log: WorkLog) => ({ log, sensitive: log.projectId !== null && sensitiveProjects.has(log.projectId) });
+  const live = (log: WorkLog) => WORK_LOG_LIVE_STATES.some((state) => state === log.state);
+  const stateMatches = (log: WorkLog, state: string | undefined, stalledBefore: string) => {
+    if (state === undefined) return true;
+    const stalled = live(log) && log.lastActivityAt <= stalledBefore;
+    return state === 'stalled' ? stalled : log.state === state && !stalled;
+  };
   const workLogs: WorkLogRepository = {
     list: async (_tenant, page, visible) => {
-      const items = logs.filter((log) => (visible === null || log.projectId === null || visible.includes(log.projectId))
-        && (page.projectId === undefined || log.projectId === page.projectId) && (page.state === undefined || log.state === page.state)
+      const items = logs.filter((log) => (visible === null || (log.projectId !== null && visible.includes(log.projectId)))
+        && (page.projectId === undefined || log.projectId === page.projectId) && stateMatches(log, page.state, page.stalledBefore)
         && (page.unrouted === undefined || (log.projectId === null) === page.unrouted)
         && (page.taskId === undefined || links.some((link) => link.workLogId === log.id && link.taskId === page.taskId)));
-      return { items: items.slice(0, page.limit), next: items.length > page.limit ? { createdAt: items[page.limit - 1]?.startedAt ?? '', id: items[page.limit - 1]?.id ?? '' } : null };
+      return { items: items.slice(0, page.limit).map(stored), next: items.length > page.limit ? { createdAt: items[page.limit - 1]?.startedAt ?? '', id: items[page.limit - 1]?.id ?? '' } : null };
     },
-    find: async (_tenant, id) => logs.find((log) => log.id === id) ?? null,
-    findBySession: async (_tenant, key) => logs.find((log) => log.agentKind === key.agentKind && log.nativeSessionId === key.nativeSessionId) ?? null,
+    find: async (_tenant, id) => { const log = logs.find((row) => row.id === id); return log ? stored(log) : null; },
+    findBySession: async (_tenant, key) => {
+      const log = logs.find((row) => row.agentKind === key.agentKind && row.nativeSessionId === key.nativeSessionId);
+      return log ? stored(log) : null;
+    },
     tasks: async (_tenant, id) => links.filter((link) => link.workLogId === id).map((link) => ({ taskId: link.taskId, relation: link.relation, projectId: taskProjects.get(link.taskId) ?? '' })),
     events: async (_tenant, id) => events.filter((event) => event.workLogId === id),
     findEvent: async (_tenant, id, source) => events.find((event) => event.workLogId === id && event.sourceEventId === source) ?? null,
-    liveProject: async (_tenant, id) => id === PROJECT || id === HIDDEN,
-    liveTask: async (_tenant, id) => { const projectId = taskProjects.get(id); return projectId ? { projectId } : null; },
+    liveProject: async (_tenant, id) => (id === PROJECT || id === HIDDEN ? { sensitive: sensitiveProjects.has(id) } : null),
+    liveTask: async (_tenant, id) => { const projectId = taskProjects.get(id); return projectId ? { projectId, sensitive: sensitiveProjects.has(projectId) } : null; },
     replay: async (_tenant, request) => {
       const body = request.idempotencyKey ? receipts.get(request.idempotencyKey) : undefined;
       return ok(body === undefined ? null : { response: { status: 200, headers: {}, body }, replayed: true });
@@ -60,9 +77,10 @@ const fixture = () => {
       if (write.link) {
         const link = write.link;
         const current = links.find((entry) => entry.workLogId === row.id && entry.taskId === link.taskId);
-        if (current) current.relation = link.relation; else links.push({ ...link, workLogId: row.id });
+        if (current) current.relation = link.relation; else links.push({ taskId: link.taskId, relation: link.relation, workLogId: row.id });
       }
       writes.push(plan);
+      guards.push(write);
       remember(plan.request, plan.response.body);
       return ok({ response: plan.response, replayed: false });
     },
@@ -73,7 +91,7 @@ const fixture = () => {
     ids: { nextId: () => `019b0000-0000-7000-8000-${String(++counter).padStart(12, '0')}` },
     clock: { nowIso: () => clock, now: () => new Date(clock) },
   };
-  return { deps, logs, events, links, writes, tick: (at: string) => { clock = at; } };
+  return { deps, logs, events, links, writes, guards, sensitiveProjects, receipts, tick: (at: string) => { clock = at; } };
 };
 
 const upsert = (f: ReturnType<typeof fixture>, body: object, ctx = owner, request: WriteRequest = writeRequest) =>
@@ -151,7 +169,7 @@ describe('work log updates', () => {
 
   it('links readable tasks idempotently and hides unreadable ones', async () => {
     const f = fixture();
-    await upsert(f, { host: 'mbp' }, listed);
+    await upsert(f, { host: 'mbp', projectId: prj(PROJECT) }, listed);
     const id = wire(f.logs[0]?.id);
     const task = encodePublicId('tsk', TASK) ?? '';
     expect(await linkWorkLogTask(listed, id, task, {}, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
@@ -179,16 +197,19 @@ describe('work log reads', () => {
     const f = fixture();
     await upsert(f, { host: 'mbp', projectId: encodePublicId('prj', HIDDEN) });
     await upsertWorkLog(owner, 'codex', 'session-2', { host: 'mbp' }, f.deps, writeRequest, serializeTestWrite);
-    expect(await listWorkLogs(listed, {}, f.deps)).toMatchObject({ ok: true, value: { items: [{ nativeSessionId: 'session-2' }] } });
+    await upsertWorkLog(owner, 'codex', 'session-3', { host: 'mbp', projectId: prj(PROJECT) }, f.deps, writeRequest, serializeTestWrite);
+    expect(await listWorkLogs(listed, {}, f.deps)).toMatchObject({ ok: true, value: { items: [{ nativeSessionId: 'session-3' }] } });
+    expect(await listWorkLogs(listed, { unrouted: 'true' }, f.deps)).toEqual({ ok: true, value: { items: [], nextCursor: null } });
+    expect(await listWorkLogs(owner, { unrouted: 'true' }, f.deps)).toMatchObject({ ok: true, value: { items: [{ nativeSessionId: 'session-2' }] } });
     expect(await listWorkLogs(listed, { projectId: encodePublicId('prj', HIDDEN) }, f.deps)).toEqual({ ok: true, value: { items: [], nextCursor: null } });
-    expect(await listWorkLogs(owner, { unrouted: 'false' }, f.deps)).toMatchObject({ ok: true, value: { items: [{ nativeSessionId: 'session-1' }] } });
+    expect(await listWorkLogs(owner, { unrouted: 'false' }, f.deps)).toMatchObject({ ok: true, value: { items: [{ nativeSessionId: 'session-1' }, { nativeSessionId: 'session-3' }] } });
     expect(await listWorkLogs(owner, { limit: '1' }, f.deps)).toMatchObject({ ok: true, value: { nextCursor: expect.any(String) } });
     expect(await listWorkLogs({ ...owner, identity: { ...identity, scopes: ['tasks:read'] } }, {}, f.deps)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
   });
 
   it('returns a log with readable links and its events, hiding logs in unlisted projects', async () => {
     const f = fixture();
-    await upsert(f, { host: 'mbp' });
+    await upsert(f, { host: 'mbp', projectId: prj(PROJECT) });
     const id = wire(f.logs[0]?.id);
     await linkWorkLogTask(owner, id, encodePublicId('tsk', TASK) ?? '', {}, f.deps, writeRequest, serializeTestWrite);
     await linkWorkLogTask(owner, id, encodePublicId('tsk', HIDDEN_TASK) ?? '', {}, f.deps, writeRequest, serializeTestWrite);
@@ -197,5 +218,176 @@ describe('work log reads', () => {
     await routeWorkLog(owner, id, { projectId: encodePublicId('prj', HIDDEN) }, f.deps, writeRequest, serializeTestWrite);
     expect(await getWorkLog(listed, id, f.deps)).toMatchObject({ ok: false, error: { code: 'not_found' } });
     expect(await getWorkLog(owner, 'wl_bad', f.deps)).toMatchObject({ ok: false, error: { code: 'validation' } });
+  });
+});
+
+const bodyOf = (result: unknown) => {
+  if (typeof result !== 'object' || result === null || !('ok' in result) || !result.ok || !('value' in result)) return null;
+  const { value } = result;
+  return typeof value === 'object' && value !== null && 'response' in value && typeof value.response === 'object' && value.response !== null
+    && 'body' in value.response && typeof value.response.body === 'string' ? JSON.parse(value.response.body) : null;
+};
+
+describe('work log project scoping', () => {
+  it('lets a write-only token create, update and route without the read scope', async () => {
+    const f = fixture();
+    const writer = withScopes(owner, ['worklogs:write']);
+    expect(await upsert(f, { host: 'mbp', title: 'Write only' }, writer)).toMatchObject({ ok: true });
+    const id = wire(f.logs[0]?.id);
+    expect(await updateWorkLog(writer, id, { title: 'Still writing' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    expect(await routeWorkLog(writer, id, { projectId: prj(PROJECT) }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    expect(await listWorkLogs(writer, {}, f.deps)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+  });
+
+  it('keeps unrouted logs away from project-scoped tokens', async () => {
+    const f = fixture();
+    expect(await upsert(f, { host: 'mbp' }, listed)).toMatchObject({ ok: false, error: { code: 'forbidden', message: 'A project-scoped token must target an allowed project' } });
+    expect(await upsert(f, { host: 'mbp', projectId: null }, listed)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    await upsert(f, { host: 'mbp' });
+    const id = wire(f.logs[0]?.id);
+    expect(await updateWorkLog(listed, id, { title: 'x' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(await getWorkLog(listed, id, f.deps)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    await routeWorkLog(owner, id, { projectId: prj(PROJECT) }, f.deps, writeRequest, serializeTestWrite);
+    expect(await routeWorkLog(listed, id, { projectId: null }, f.deps, writeRequest, serializeTestWrite))
+      .toMatchObject({ ok: false, error: { code: 'forbidden', message: 'A project-scoped token cannot unroute a work log' } });
+    expect(f.logs[0]?.projectId).toBe(PROJECT);
+  });
+
+  it('guards the write with the project sensitivity it decided on', async () => {
+    const f = fixture();
+    f.sensitiveProjects.add(PROJECT);
+    await upsert(f, { host: 'mbp' }, human);
+    const id = wire(f.logs[0]?.id);
+    await routeWorkLog(human, id, { projectId: prj(PROJECT) }, f.deps, writeRequest, serializeTestWrite);
+    expect(f.guards.at(-1)).toMatchObject({ routeTo: { projectId: PROJECT, expectedSensitivity: 'sensitive' } });
+    await updateWorkLog(human, id, { title: 'Next' }, f.deps, writeRequest, serializeTestWrite);
+    expect(f.guards.at(-1)).toMatchObject({ projectGuard: { projectId: PROJECT, expectedSensitivity: 'sensitive' } });
+    await linkWorkLogTask(human, id, encodePublicId('tsk', TASK) ?? '', {}, f.deps, writeRequest, serializeTestWrite);
+    expect(f.guards.at(-1)).toMatchObject({ link: { taskId: TASK, expectedProjectId: PROJECT } });
+    await routeWorkLog(human, id, { projectId: null }, f.deps, writeRequest, serializeTestWrite);
+    expect(f.guards.at(-1)).toMatchObject({ routeTo: null });
+  });
+});
+
+describe('work log sensitive projects', () => {
+  const reader = withScopes(human, ['worklogs:read', 'worklogs:write', 'tasks:read']);
+  const artifacts = [{ kind: 'pr', value: 'https://github.com/o/r/pull/1' }];
+
+  it('redacts summaries, artifacts and events without sensitive:read', async () => {
+    const f = fixture();
+    f.sensitiveProjects.add(PROJECT);
+    const created = await upsert(f, { host: 'mbp', projectId: prj(PROJECT), title: 'Plan', summary: 'Private notes', artifacts }, reader);
+    expect(bodyOf(created)).toMatchObject({ data: { workLog: { title: 'Plan', summary: '[sensitive]', artifacts: [] } } });
+    const id = wire(f.logs[0]?.id);
+    const event = await addWorkLogEvent(reader, id, { sourceEventId: 'e-1', eventName: 'note', data: { text: 'secret' } }, f.deps, writeRequest, serializeTestWrite);
+    expect(bodyOf(event)).toMatchObject({ data: { event: { data: {} } } });
+    expect(await listWorkLogs(reader, {}, f.deps)).toMatchObject({ ok: true, value: { items: [{ summary: '[sensitive]', artifacts: [] }] } });
+    expect(await getWorkLog(reader, id, f.deps)).toMatchObject({ ok: true, value: { summary: '[sensitive]', artifacts: [], events: [] } });
+    expect(await updateWorkLog(reader, id, { title: 'x' }, f.deps, { ...writeRequest, ifMatch: '"9"' }, serializeTestWrite))
+      .toMatchObject({ ok: false, error: { details: { current: { summary: '[sensitive]', artifacts: [] } } } });
+    const full = withScopes(human, ['worklogs:read', 'sensitive:read']);
+    expect(await getWorkLog(full, id, f.deps)).toMatchObject({ ok: true, value: { summary: 'Private notes', artifacts, events: [{ data: { text: 'secret' } }] } });
+  });
+
+  it('redacts a replayed response when the caller cannot read sensitive content', async () => {
+    const f = fixture();
+    f.sensitiveProjects.add(PROJECT);
+    const request = { ...writeRequest, idempotencyKey: 'sensitive-1' };
+    await upsert(f, { host: 'mbp', projectId: prj(PROJECT), summary: 'Private notes' }, human, request);
+    expect(bodyOf(await upsert(f, { host: 'mbp', projectId: prj(PROJECT), summary: 'Private notes' }, reader, request)))
+      .toMatchObject({ data: { workLog: { summary: '[sensitive]', artifacts: [] } } });
+  });
+
+  it('refuses a replay once the log left the caller\'s projects', async () => {
+    const f = fixture();
+    const request = { ...writeRequest, idempotencyKey: 'moved-1' };
+    await upsert(f, { host: 'mbp', projectId: prj(PROJECT) }, listed, request);
+    await routeWorkLog(owner, wire(f.logs[0]?.id), { projectId: prj(HIDDEN) }, f.deps, writeRequest, serializeTestWrite);
+    expect(await upsert(f, { host: 'mbp', projectId: prj(PROJECT) }, listed, request)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+  });
+
+  it('rejects agent writes that carry sensitive data into a sensitive project and lets humans through', async () => {
+    const f = fixture();
+    f.sensitiveProjects.add(PROJECT);
+    const rejected = { ok: false, error: { code: 'sensitive_content_rejected', details: { matched: ['amount'] } } };
+    expect(await upsert(f, { host: 'mbp', projectId: prj(PROJECT), summary: 'Invoice for 1 250,00 zł' })).toMatchObject(rejected);
+    expect(await upsert(f, { host: 'mbp', projectId: prj(PROJECT), summary: 'Merged PR #53' })).toMatchObject({ ok: true });
+    const id = wire(f.logs[0]?.id);
+    expect(await updateWorkLog(owner, id, { artifacts: [{ kind: 'url', value: 'https://example.com/?mail=jan@firma.pl' }] }, f.deps, writeRequest, serializeTestWrite))
+      .toMatchObject({ ok: false, error: { code: 'sensitive_content_rejected' } });
+    expect(await addWorkLogEvent(owner, id, { sourceEventId: 'e-1', eventName: 'note', data: { nested: ['Paid $1,200.50'] } }, f.deps, writeRequest, serializeTestWrite))
+      .toMatchObject(rejected);
+    expect(await updateWorkLog(human, id, { summary: 'Invoice for 1 250,00 zł' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    await upsertWorkLog(owner, 'codex', 'session-2', { host: 'mbp', summary: 'Call +48 600 700 800' }, f.deps, writeRequest, serializeTestWrite);
+    expect(await routeWorkLog(owner, wire(f.logs[1]?.id), { projectId: prj(PROJECT) }, f.deps, writeRequest, serializeTestWrite))
+      .toMatchObject({ ok: false, error: { code: 'sensitive_content_rejected', details: { matched: ['phone'] } } });
+  });
+});
+
+describe('work log parents and sequences', () => {
+  it('rejects self parents, unknown parents and cycles', async () => {
+    const f = fixture();
+    await upsert(f, { host: 'mbp' });
+    await upsertWorkLog(owner, 'codex', 'session-2', { host: 'mbp' }, f.deps, writeRequest, serializeTestWrite);
+    const [first, second] = [wire(f.logs[0]?.id), wire(f.logs[1]?.id)];
+    expect(await updateWorkLog(owner, second, { parentWorkLogId: first }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    expect(f.guards.at(-1)).toMatchObject({ parent: { id: f.logs[0]?.id, expectedProjectId: null } });
+    expect(await updateWorkLog(owner, first, { parentWorkLogId: second }, f.deps, writeRequest, serializeTestWrite))
+      .toMatchObject({ ok: false, error: { code: 'validation', message: 'Parent work log would create a cycle' } });
+    expect(await updateWorkLog(owner, first, { parentWorkLogId: first }, f.deps, writeRequest, serializeTestWrite))
+      .toMatchObject({ ok: false, error: { code: 'validation', message: 'A work log cannot be its own parent' } });
+    expect(await updateWorkLog(owner, first, { parentWorkLogId: wire('019b0000-0000-7000-8000-0000000000ff') }, f.deps, writeRequest, serializeTestWrite))
+      .toMatchObject({ ok: false, error: { code: 'validation', message: 'Unknown parent work log' } });
+    await routeWorkLog(owner, first, { projectId: prj(HIDDEN) }, f.deps, writeRequest, serializeTestWrite);
+    expect(await upsertWorkLog(listed, 'codex', 'session-3', { host: 'mbp', projectId: prj(PROJECT), parentWorkLogId: first }, f.deps, writeRequest, serializeTestWrite))
+      .toMatchObject({ ok: false, error: { code: 'validation', message: 'Unknown parent work log' } });
+  });
+
+  it('rejects an upsert without a sequence once a sequence is stored', async () => {
+    const f = fixture();
+    await upsert(f, { host: 'mbp', localSequence: 2 });
+    expect(await upsert(f, { host: 'mbp', title: 'Unordered' })).toMatchObject({ ok: false, error: { code: 'conflict', details: { reason: 'stale_local_sequence', localSequence: 2 } } });
+  });
+
+  it('stores stale events without rewinding the description', async () => {
+    const f = fixture();
+    await upsert(f, { host: 'mbp', summary: 'Current', localSequence: 2 });
+    const id = wire(f.logs[0]?.id);
+    expect(await addWorkLogEvent(owner, id, { sourceEventId: 'old', eventName: 'note', summary: 'Old', state: 'ended', localSequence: 1 }, f.deps, writeRequest, serializeTestWrite))
+      .toMatchObject({ ok: true });
+    expect(await addWorkLogEvent(owner, id, { sourceEventId: 'unordered', eventName: 'note', summary: 'Unordered' }, f.deps, writeRequest, serializeTestWrite))
+      .toMatchObject({ ok: true });
+    expect(f.events.map((event) => event.sourceEventId)).toEqual(['old', 'unordered']);
+    expect(f.logs[0]).toMatchObject({ summary: 'Current', state: 'active', localSequence: 2, version: 3 });
+    expect(f.writes.at(-1)?.audit[0]?.changes).toEqual([{ field: 'event', before: null, after: { sourceEventId: 'unordered', eventName: 'note' } }]);
+    expect(await addWorkLogEvent(owner, id, { sourceEventId: 'new', eventName: 'note', summary: 'Fresh', localSequence: 3 }, f.deps, writeRequest, serializeTestWrite))
+      .toMatchObject({ ok: true });
+    expect(f.logs[0]).toMatchObject({ summary: 'Fresh', localSequence: 3, version: 4 });
+  });
+
+  it('treats an older unsequenced event as stale on a never-sequenced log', async () => {
+    const f = fixture();
+    await upsert(f, { host: 'mbp', summary: 'Current' });
+    const id = wire(f.logs[0]?.id);
+    await addWorkLogEvent(owner, id, { sourceEventId: 'late', eventName: 'note', summary: 'Late', occurredAt: '2026-12-07T09:00:00Z' }, f.deps, writeRequest, serializeTestWrite);
+    expect(f.logs[0]).toMatchObject({ summary: 'Current', lastActivityAt: '2026-12-07T10:00:00.000Z', version: 2 });
+  });
+});
+
+describe('work log stalled state', () => {
+  it('derives stalled after 24 hours of silence and filters on it', async () => {
+    const f = fixture();
+    await upsert(f, { host: 'mbp' });
+    await upsertWorkLog(owner, 'codex', 'session-2', { host: 'mbp', state: 'ended' }, f.deps, writeRequest, serializeTestWrite);
+    const id = wire(f.logs[0]?.id);
+    f.tick('2026-12-08T09:59:59.000Z');
+    expect(await getWorkLog(owner, id, f.deps)).toMatchObject({ ok: true, value: { state: 'active' } });
+    expect(await listWorkLogs(owner, { state: 'stalled' }, f.deps)).toEqual({ ok: true, value: { items: [], nextCursor: null } });
+    f.tick('2026-12-08T10:00:00.000Z');
+    expect(await getWorkLog(owner, id, f.deps)).toMatchObject({ ok: true, value: { state: 'stalled' } });
+    expect(await listWorkLogs(owner, { state: 'stalled' }, f.deps)).toMatchObject({ ok: true, value: { items: [{ id, state: 'stalled' }] } });
+    expect(await listWorkLogs(owner, { state: 'active' }, f.deps)).toEqual({ ok: true, value: { items: [], nextCursor: null } });
+    f.tick('2026-12-09T10:00:00.000Z');
+    expect(await listWorkLogs(owner, { state: 'ended' }, f.deps)).toMatchObject({ ok: true, value: { items: [{ nativeSessionId: 'session-2', state: 'ended' }] } });
   });
 });

@@ -46,7 +46,7 @@
           "startedAt": "<timestamp>",
           "lastActivityAt": "<timestamp>",
           "endedAt": "<timestamp>",
-          "localSequence": 2,
+          "localSequence": 3,
           "version": 6
         }
       ],

@@ -2141,6 +2141,9 @@ describe('worklog commands', () => {
     h.api.listWorkLogs.mockResolvedValueOnce(ok({ items: [], nextCursor: 'next' })).mockResolvedValueOnce(ok({ items: [], nextCursor: null }));
     await run('worklog', 'list', '--project', 'one', '--task', 'ONE-1', '--routed', '--all', '--json');
     expect(h.api.listWorkLogs).toHaveBeenLastCalledWith({ projectId, taskId, unrouted: 'false', cursor: 'next' });
+    h.api.listWorkLogs.mockResolvedValueOnce(ok({ items: [log], nextCursor: 'later' }));
+    await run('worklog', 'list', '--task', 'ONE-1', '--limit', '1');
+    expect(String(logSpy.mock.calls.at(-1)?.[0])).toBe(`${id}\t[active]\tcodex\tPricing\tunrouted\nmore: taskoid worklog list --task ONE-1 --limit 1 --cursor later`);
     h.api.getWorkLog.mockReset().mockResolvedValue(ok({ ...log, projectId: 'prj_x', tasks: [{ taskId, relation: 'review' }],
       events: [{ occurredAt: '2026-12-01T10:00:00.000Z', eventName: 'turn.completed', sourceEventId: 'e-1' }] }));
     await run('worklog', 'show', id);
@@ -2164,6 +2167,12 @@ describe('worklog commands', () => {
     }
     await run('worklog', 'upsert', 'codex', 's-1', '--state', 'sleeping', '--json');
     expect(process.exitCode).toBe(2);
+    await run('worklog', 'upsert', 'codex', 's-1', '--host', 'mac', '--if-match', '"4"', '--json');
+    expect(h.api.upsertWorkLog).toHaveBeenLastCalledWith('codex', 's-1', { host: 'mac' }, { ifMatch: '"4"', dryRun: false });
+    h.api.upsertWorkLog.mockClear();
+    await run('worklog', 'upsert', 'codex', 's-1', '--if-match', 'nope', '--json');
+    expect(process.exitCode).toBe(2);
+    expect(h.api.upsertWorkLog).not.toHaveBeenCalled();
   });
   it('updates, links, records events and routes', async () => {
     for (const fn of [h.api.updateWorkLog, h.api.routeWorkLog]) fn.mockReset().mockResolvedValue(written);
@@ -2181,16 +2190,29 @@ describe('worklog commands', () => {
     h.api.getTask.mockResolvedValue(err(appError('not_found', 'Task not found')));
     await run('worklog', 'link-task', id, 'ONE-9', '--json');
     expect(process.exitCode).toBe(5);
+    h.api.getTask.mockResolvedValue(ok({ task: { id: taskId } }));
+    await run('worklog', 'link-task', id, 'ONE-1', '--relation', 'review', '--if-match', '"3"', '--json');
+    expect(h.api.linkWorkLogTask).toHaveBeenLastCalledWith(id, taskId, { relation: 'review' }, { ifMatch: '"3"', dryRun: false });
     h.api.addWorkLogEvent.mockReset().mockResolvedValue(ok({ workLog: log, event: { eventName: 'turn.completed', sourceEventId: 'e-1' }, duplicate: true }));
     await run('worklog', 'event', id, 'turn.completed', '--source-event-id', 'e-1', '--data', '{"turns":2}', '--summary', 'none', '--state', 'idle');
     expect(h.api.addWorkLogEvent).toHaveBeenLastCalledWith(id, { sourceEventId: 'e-1', eventName: 'turn.completed', summary: null, state: 'idle', data: { turns: 2 } }, { dryRun: false });
     expect(logSpy).toHaveBeenLastCalledWith(`duplicate: turn.completed [e-1] on ${id}`);
     await run('worklog', 'event', id, 'turn.completed', '--source-event-id', 'e-2', '--data', '"text"', '--json');
     expect(process.exitCode).toBe(2);
+    await run('worklog', 'event', id, 'turn.started', '--source-event-id', 'e-3', '--local-sequence', '7', '--if-match', '"5"', '--json');
+    expect(h.api.addWorkLogEvent).toHaveBeenLastCalledWith(id, { sourceEventId: 'e-3', eventName: 'turn.started', localSequence: 7 }, { ifMatch: '"5"', dryRun: false });
+    await run('worklog', 'event', id, 'turn.started', '--source-event-id', 'e-4', '--local-sequence', '-1', '--json');
+    expect(process.exitCode).toBe(2);
     await run('worklog', 'route', id, 'one', '--dry-run', '--json');
     expect(h.api.routeWorkLog).toHaveBeenLastCalledWith(id, projectId, { dryRun: true });
     await run('worklog', 'route', id, 'none');
     expect(h.api.routeWorkLog).toHaveBeenLastCalledWith(id, null, { dryRun: false });
     expect(logSpy).toHaveBeenLastCalledWith(`routed: ${id}\t[active]\tcodex\tPricing\tunrouted`);
+    await run('worklog', 'route', id, 'one', '--if-match', '"6"', '--json');
+    expect(h.api.routeWorkLog).toHaveBeenLastCalledWith(id, projectId, { ifMatch: '"6"', dryRun: false });
+    h.api.routeWorkLog.mockClear();
+    await run('worklog', 'route', id, 'none', '--if-match', 'W/"6"', '--json');
+    expect(process.exitCode).toBe(2);
+    expect(h.api.routeWorkLog).not.toHaveBeenCalled();
   });
 });

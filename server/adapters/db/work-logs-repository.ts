@@ -1,6 +1,8 @@
-import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
-import { appError, encodePublicId, err, workLogEventSchema, workLogSchema, workLogTaskLinkSchema, type WorkLog } from '@taskoid/domain';
-import type { WorkLogRepository } from '#core/index.js';
+import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, lte, sql, type SQL } from 'drizzle-orm';
+import {
+  appError, encodePublicId, err, WORK_LOG_LIVE_STATES, workLogEventSchema, workLogSchema, workLogTaskLinkSchema, type WorkLog, type WorkLogDisplayState,
+} from '@taskoid/domain';
+import type { StoredWorkLog, WorkLogRepository, WorkLogWrite } from '#core/index.js';
 import { applyWrite } from './write-pipeline.js';
 import { findWriteReceipt } from './write-receipt.js';
 import type { Db } from './client.js';
@@ -29,6 +31,33 @@ const iso = (value: Date | null) => value?.toISOString() ?? null;
 const readLog = (row: typeof workLogs.$inferSelect): WorkLog => workLogSchema.parse({
   ...row, startedAt: row.startedAt.toISOString(), lastActivityAt: row.lastActivityAt.toISOString(), endedAt: iso(row.endedAt),
 });
+const withProject = { row: workLogs, sensitivity: projects.sensitivity };
+const projectJoin = and(eq(projects.tenantId, workLogs.tenantId), eq(projects.id, workLogs.projectId));
+const readStored = ({ row, sensitivity }: { row: typeof workLogs.$inferSelect; sensitivity: string | null }): StoredWorkLog =>
+  ({ log: readLog(row), sensitive: sensitivity === 'sensitive' });
+const isLive = (state: WorkLogDisplayState) => WORK_LOG_LIVE_STATES.some((live) => live === state);
+const stateFilter = (state: WorkLogDisplayState | undefined, stalledBefore: Date) => {
+  if (state === undefined) return undefined;
+  if (state === 'stalled') return and(inArray(workLogs.state, [...WORK_LOG_LIVE_STATES]), lte(workLogs.lastActivityAt, stalledBefore));
+  return isLive(state) ? and(eq(workLogs.state, state), gt(workLogs.lastActivityAt, stalledBefore)) : eq(workLogs.state, state);
+};
+
+const projectSensitivityIs = (tenantId: string, guard: NonNullable<WorkLogWrite['projectGuard']>, includeTrashed: boolean) =>
+  sql`EXISTS (SELECT 1 FROM projects WHERE tenant_id = ${tenantId} AND id = ${guard.projectId}::uuid
+    AND (deleted_at IS NULL OR ${includeTrashed}::boolean) AND sensitivity = ${guard.expectedSensitivity} FOR SHARE)`;
+
+const guards = (tenantId: string, write: WorkLogWrite): SQL[] => {
+  const project = write.routeTo ? projectSensitivityIs(tenantId, write.routeTo, false)
+    : write.projectGuard ? projectSensitivityIs(tenantId, write.projectGuard, true) : null;
+  return [
+    ...(project ? [project] : []),
+    ...(write.link ? [sql`EXISTS (SELECT 1 FROM tasks WHERE tenant_id = ${tenantId} AND id = ${write.link.taskId}::uuid
+      AND project_id = ${write.link.expectedProjectId}::uuid AND deleted_at IS NULL FOR SHARE)`] : []),
+    ...(write.parent ? [sql`EXISTS (SELECT 1 FROM work_logs WHERE tenant_id = ${tenantId} AND id = ${write.parent.id}::uuid
+      AND project_id IS NOT DISTINCT FROM ${write.parent.expectedProjectId}::uuid FOR SHARE)`] : []),
+  ];
+};
+
 const readEvent = (row: typeof workLogEvents.$inferSelect) => workLogEventSchema.parse({
   ...row, occurredAt: row.occurredAt.toISOString(), receivedAt: row.receivedAt.toISOString(),
 });
@@ -42,33 +71,35 @@ const isConstraint = (error: unknown, constraints: string[]): boolean => {
 export const createWorkLogRepository = (db: Db): WorkLogRepository => ({
   list: async (tenantId, page, visibleProjectIds) => {
     const { after, limit } = page;
-    const rows = await db.select().from(workLogs).where(and(
+    if (visibleProjectIds !== null && visibleProjectIds.length === 0) return { items: [], next: null };
+    const rows = await db.select(withProject).from(workLogs).leftJoin(projects, projectJoin).where(and(
       eq(workLogs.tenantId, tenantId),
-      visibleProjectIds === null ? undefined : or(isNull(workLogs.projectId), inArray(workLogs.projectId, [...visibleProjectIds])),
+      visibleProjectIds === null ? undefined : inArray(workLogs.projectId, [...visibleProjectIds]),
       page.projectId === undefined ? undefined : eq(workLogs.projectId, page.projectId),
-      page.state === undefined ? undefined : eq(workLogs.state, page.state),
+      stateFilter(page.state, new Date(page.stalledBefore)),
       page.agentKind === undefined ? undefined : eq(workLogs.agentKind, page.agentKind),
       page.unrouted === undefined ? undefined : page.unrouted ? isNull(workLogs.projectId) : isNotNull(workLogs.projectId),
       page.taskId === undefined ? undefined : exists(db.select({ id: workLogTasks.taskId }).from(workLogTasks).where(and(
         eq(workLogTasks.tenantId, tenantId), eq(workLogTasks.workLogId, workLogs.id), eq(workLogTasks.taskId, page.taskId)))),
       after === null ? undefined : sql`(date_trunc('milliseconds', ${workLogs.startedAt}), ${workLogs.id}) > (${after.createdAt}::timestamptz, ${after.id}::uuid)`,
     )).orderBy(sql`date_trunc('milliseconds', ${workLogs.startedAt})`, asc(workLogs.id)).limit(limit + 1);
-    const items = rows.slice(0, limit).map(readLog);
-    const last = items.at(-1);
+    const items = rows.slice(0, limit).map(readStored);
+    const last = items.at(-1)?.log;
     return { items, next: rows.length > limit && last ? { createdAt: last.startedAt, id: last.id } : null };
   },
   find: async (tenantId, id) => {
-    const rows = await db.select().from(workLogs).where(and(eq(workLogs.tenantId, tenantId), eq(workLogs.id, id))).limit(1);
-    return rows[0] ? readLog(rows[0]) : null;
+    const rows = await db.select(withProject).from(workLogs).leftJoin(projects, projectJoin)
+      .where(and(eq(workLogs.tenantId, tenantId), eq(workLogs.id, id))).limit(1);
+    return rows[0] ? readStored(rows[0]) : null;
   },
   findBySession: async (tenantId, key) => {
-    const rows = await db.select().from(workLogs).where(and(
+    const rows = await db.select(withProject).from(workLogs).leftJoin(projects, projectJoin).where(and(
       eq(workLogs.tenantId, tenantId), eq(workLogs.agentKind, key.agentKind),
       sql`coalesce(${workLogs.installationId}::text, '') = ${key.installationId ?? ''}`,
       sql`coalesce(${workLogs.nativeThreadId}, ${workLogs.nativeSessionId}) = ${key.nativeThreadId ?? key.nativeSessionId}`,
       sql`coalesce(${workLogs.agentId}, '') = ${key.agentId ?? ''}`,
     )).limit(1);
-    return rows[0] ? readLog(rows[0]) : null;
+    return rows[0] ? readStored(rows[0]) : null;
   },
   tasks: async (tenantId, workLogId) => {
     const rows = await db.select({ taskId: workLogTasks.taskId, relation: workLogTasks.relation, projectId: tasks.projectId }).from(workLogTasks)
@@ -87,14 +118,15 @@ export const createWorkLogRepository = (db: Db): WorkLogRepository => ({
     return rows[0] ? readEvent(rows[0]) : null;
   },
   liveProject: async (tenantId, projectId) => {
-    const rows = await db.select({ id: projects.id }).from(projects)
+    const rows = await db.select({ sensitivity: projects.sensitivity }).from(projects)
       .where(and(eq(projects.tenantId, tenantId), eq(projects.id, projectId), isNull(projects.deletedAt))).limit(1);
-    return rows.length > 0;
+    return rows[0] ? { sensitive: rows[0].sensitivity === 'sensitive' } : null;
   },
   liveTask: async (tenantId, taskId) => {
-    const rows = await db.select({ projectId: tasks.projectId }).from(tasks)
+    const rows = await db.select({ projectId: tasks.projectId, sensitivity: projects.sensitivity }).from(tasks)
+      .innerJoin(projects, and(eq(projects.tenantId, tasks.tenantId), eq(projects.id, tasks.projectId)))
       .where(and(eq(tasks.tenantId, tenantId), eq(tasks.id, taskId), isNull(tasks.deletedAt))).limit(1);
-    return rows[0] ?? null;
+    return rows[0] ? { projectId: rows[0].projectId, sensitive: rows[0].sensitivity === 'sensitive' } : null;
   },
   replay: (tenantId, request) => findWriteReceipt(db, tenantId, request),
   write: async (plan, write) => {
@@ -104,8 +136,6 @@ export const createWorkLogRepository = (db: Db): WorkLogRepository => ({
     const version = write.expectedVersion === null
       ? sql`NOT EXISTS (SELECT 1 FROM work_logs WHERE tenant_id = ${tenantId} AND id = ${log.id}::uuid)`
       : sql`EXISTS (SELECT 1 FROM work_logs WHERE tenant_id = ${tenantId} AND id = ${log.id}::uuid AND version = ${write.expectedVersion} FOR UPDATE)`;
-    const route = write.routeTo ? sql` AND EXISTS (SELECT 1 FROM projects WHERE tenant_id = ${tenantId} AND id = ${write.routeTo}::uuid AND deleted_at IS NULL FOR SHARE)` : sql``;
-    const link = write.link ? sql` AND EXISTS (SELECT 1 FROM tasks WHERE tenant_id = ${tenantId} AND id = ${write.link.taskId}::uuid AND deleted_at IS NULL FOR SHARE)` : sql``;
     const related = sql`
       written_event AS (
         INSERT INTO work_log_events (id, tenant_id, work_log_id, event_name, source_event_id, occurred_at, received_at, data)
@@ -117,7 +147,8 @@ export const createWorkLogRepository = (db: Db): WorkLogRepository => ({
       written_link AS (
         INSERT INTO worklog_tasks (tenant_id, work_log_id, task_id, relation)
         SELECT ${tenantId}, ${log.id}::uuid, r."taskId", r.relation
-        FROM jsonb_to_recordset(${JSON.stringify(write.link ? [write.link] : [])}::jsonb) AS r("taskId" uuid, relation text), eligible
+        FROM jsonb_to_recordset(${JSON.stringify(write.link ? [{ taskId: write.link.taskId, relation: write.link.relation }] : [])}::jsonb)
+        AS r("taskId" uuid, relation text), eligible
         ON CONFLICT (work_log_id, task_id) DO UPDATE SET relation = EXCLUDED.relation WHERE worklog_tasks.tenant_id = EXCLUDED.tenant_id
         RETURNING task_id
       ),`;
@@ -127,7 +158,7 @@ export const createWorkLogRepository = (db: Db): WorkLogRepository => ({
         SELECT ${tenantId}, ${recordList} FROM jsonb_to_recordset(${JSON.stringify(plan.rows)}::jsonb) AS r(${recordShape}), eligible
         ON CONFLICT (id) DO UPDATE SET ${updates} WHERE work_logs.tenant_id = EXCLUDED.tenant_id
         RETURNING id
-      `, related, sql`${version}${route}${link}`);
+      `, related, sql.join([version, ...guards(tenantId, write)], sql` AND `));
     } catch (error) {
       if (isConstraint(error, ['work_logs_session_identity_uidx', 'work_log_events_source_key', 'work_logs_pkey'])) {
         return err(appError('conflict', 'Work log changed during the write', { reason: 'workspace_changed' }));

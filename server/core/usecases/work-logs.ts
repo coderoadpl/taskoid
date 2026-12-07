@@ -1,5 +1,6 @@
 import {
-  appError, decodePublicId, err, forbidden, ok, stripUrlUserinfo, validation, validationDetails, workLogAgentKindSchema, workLogIdentityTextSchema, workLogSchema,
+  allowsProject, appError, decodePublicId, detectSensitiveContent, err, forbidden, ok, stripUrlUserinfo, validation, validationDetails,
+  WORK_LOG_STALLED_AFTER_MS, workLogAgentKindSchema, workLogIdentityTextSchema, workLogSchema,
   type AppError, type FieldChange, type PageRequest, type Result, type WorkLog, type WorkLogEvent,
 } from '@taskoid/domain';
 import {
@@ -7,29 +8,70 @@ import {
   workLogsQuerySchema, workLogTaskLinkToWire, workLogToWire, workLogUpdateInputSchema, workLogUpsertInputSchema,
   type workLogEventResultSchema, type workLogLinkResultSchema, type workLogWriteResultSchema,
 } from '@taskoid/contract';
-import type { z } from 'zod';
-import { authorizeTenant, mayOnProject } from '../authorize.js';
+import { z } from 'zod';
+import { authorizeTenant, mayOnProject, mayOnUnresolvedProject } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import type { Clock, IdGenerator } from '../ports.js';
 import { isCatalogRetry } from '../project-catalog.js';
-import type { WorkLogListFilter, WorkLogRepository, WorkLogWrite } from '../work-log-port.js';
-import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
+import type { ProjectSensitivity, StoredWorkLog, WorkLogListFilter, WorkLogRepository, WorkLogWrite } from '../work-log-port.js';
+import { executePlan, type AppliedWrite, type DryRun, type StoredResponse, type WriteRequest } from '../write.js';
 import { liveActor } from './task-update.js';
 
 export interface WorkLogDeps { workLogs: WorkLogRepository; ids: IdGenerator; clock: Clock }
 type WriteResult = z.infer<typeof workLogWriteResultSchema>;
 type LinkResult = z.infer<typeof workLogLinkResultSchema>;
 type EventResult = z.infer<typeof workLogEventResultSchema>;
+type Outcome<O> = Result<AppliedWrite | DryRun<O>, AppError>;
+type RouteChange = { projectId: string; sensitive: boolean } | null;
+type ParentLink = NonNullable<WorkLogWrite['parent']>;
 
 const DETAIL_EVENT_LIMIT = 200;
+const PARENT_HOP_LIMIT = 64;
+const REDACTED = '[sensitive]';
 const missingLog = () => err(appError('not_found', 'Work log not found'));
 const missingProject = () => err(appError('not_found', 'Project not found'));
 const missingTask = () => err(appError('not_found', 'Task not found'));
 const invalid = (message: string, error: z.ZodError) => err(validation(message, validationDetails(error)));
 
-const readable = (ctx: Ctx, log: WorkLog) => log.projectId === null || mayOnProject(ctx, 'worklog:read', log.projectId);
-const writable = (ctx: Ctx, log: WorkLog | null): Result<WorkLog | null, AppError> => log === null ? ok(null) : !readable(ctx, log) ? missingLog()
-  : log.projectId === null || mayOnProject(ctx, 'worklog:write', log.projectId) ? ok(log) : err(forbidden('Cannot write work logs in this project'));
+const listedAccess = (ctx: Ctx) => ctx.identity.projectAccess?.mode === 'listed';
+const canReadSensitive = (ctx: Ctx) => ctx.identity.scopes?.includes('sensitive:read') !== false;
+const projectVisible = (ctx: Ctx, projectId: string | null) =>
+  projectId === null ? !listedAccess(ctx) : allowsProject(ctx.identity.projectAccess, projectId);
+const mayOnLog = (ctx: Ctx, capability: 'worklog:read' | 'worklog:write', projectId: string | null) =>
+  projectId === null ? mayOnUnresolvedProject(ctx, capability) : mayOnProject(ctx, capability, projectId);
+const readable = (ctx: Ctx, log: WorkLog) => mayOnLog(ctx, 'worklog:read', log.projectId);
+const writable = (ctx: Ctx, stored: StoredWorkLog | null): Result<StoredWorkLog | null, AppError> => {
+  if (stored === null) return ok(null);
+  if (!projectVisible(ctx, stored.log.projectId)) return missingLog();
+  return mayOnLog(ctx, 'worklog:write', stored.log.projectId) ? ok(stored) : err(forbidden('Cannot write work logs in this project'));
+};
+const taskReadable = async (ctx: Ctx, deps: Pick<WorkLogDeps, 'workLogs'>, tenantId: string, taskId: string) => {
+  const task = await deps.workLogs.liveTask(tenantId, taskId);
+  return task && mayOnProject(ctx, 'task:read', task.projectId) ? ok(task) : missingTask();
+};
+
+const presentWorkLog = (log: WorkLog, sensitive: boolean, readSensitive: boolean, nowMs: number) => {
+  const wire = workLogToWire(log, nowMs);
+  return sensitive && !readSensitive ? { ...wire, summary: wire.summary === null ? null : REDACTED, artifacts: [] } : wire;
+};
+const viewer = (ctx: Ctx, sensitive: boolean, nowMs: number) => (log: WorkLog) => presentWorkLog(log, sensitive, canReadSensitive(ctx), nowMs);
+const redactsFor = (ctx: Ctx, sensitive: boolean) => sensitive && !canReadSensitive(ctx);
+const presentEvent = (event: WorkLogEvent, redact: boolean) => {
+  const wire = workLogEventToWire(event);
+  return redact ? { ...wire, data: {} } : wire;
+};
+
+const leaves = (value: unknown): string[] => {
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return value.flatMap(leaves);
+  return typeof value === 'object' && value !== null ? Object.values(value).flatMap(leaves) : [];
+};
+const contentAllowed = (ctx: Ctx, sensitive: boolean, values: readonly unknown[]): Result<true, AppError> => {
+  if (!sensitive || ctx.identity.actor?.kind !== 'agent') return ok(true);
+  const matched = detectSensitiveContent(values.flatMap(leaves));
+  return matched.length === 0 ? ok(true) : err(appError('sensitive_content_rejected', 'Sensitive project content policy rejected this write', { matched }));
+};
+const describedContent = (log: WorkLog) => [log.title, log.summary, log.artifacts];
 
 const readScope = (ctx: Ctx, scope: Result<string, AppError>) => {
   if (!scope.ok) return scope;
@@ -52,11 +94,11 @@ const optionalId = (prefix: 'prj' | 'ins' | 'wl' | 'tsk', value: string | null |
   return decoded === null ? err(validation(`Invalid ${prefix} id`)) : ok(decoded);
 };
 
-const checkIfMatch = (log: WorkLog | null, request: WriteRequest): Result<true, AppError> => {
+const checkIfMatch = (log: WorkLog | null, request: WriteRequest, present: (log: WorkLog) => unknown): Result<true, AppError> => {
   if (request.ifMatch === undefined) return ok(true);
   if (!ifMatchSchema.safeParse(request.ifMatch).success) return err(validation('Invalid If-Match validator'));
   if (log === null) return err(appError('precondition_failed', 'Resource version has changed'));
-  return request.ifMatch === `"${log.version}"` ? ok(true) : err(appError('precondition_failed', 'Resource version has changed', { current: workLogToWire(log) }));
+  return request.ifMatch === `"${log.version}"` ? ok(true) : err(appError('precondition_failed', 'Resource version has changed', { current: present(log) }));
 };
 
 const instant = (value: string | null | undefined) => (value === undefined || value === null ? value : new Date(value).toISOString());
@@ -80,6 +122,47 @@ const fieldChanges = (before: WorkLog | null, after: WorkLog): FieldChange[] => 
 const touched = (before: WorkLog, after: WorkLog, now: string, explicit: string | undefined): WorkLog =>
   explicit === undefined && fieldChanges(before, after).length > 0 ? { ...after, lastActivityAt: now } : after;
 
+const sensitivity = (sensitive: boolean): ProjectSensitivity => (sensitive ? 'sensitive' : 'normal');
+const projectWrite = (projectId: string | null, sensitive: boolean, route: RouteChange | undefined): Pick<WorkLogWrite, 'routeTo' | 'projectGuard'> => {
+  if (route !== undefined) return { routeTo: route === null ? null : { projectId: route.projectId, expectedSensitivity: sensitivity(route.sensitive) } };
+  return projectId === null ? {} : { projectGuard: { projectId, expectedSensitivity: sensitivity(sensitive) } };
+};
+
+const scopedRequest = (request: WriteRequest): WriteRequest =>
+  request.actorId ? { ...request, principal: `${request.principal}:actor:${request.actorId}` } : request;
+
+const replayBodySchema = z.looseObject({
+  data: z.looseObject({
+    workLog: z.looseObject({ id: z.string(), summary: z.string().nullable() }),
+    event: z.looseObject({}).optional(),
+  }),
+});
+const parseBody = (body: string): unknown => {
+  try {
+    return JSON.parse(body);
+  } catch {
+    return null;
+  }
+};
+const authorizeReplay = async (ctx: Ctx, deps: WorkLogDeps, tenantId: string, replay: AppliedWrite, extraTaskId?: string): Promise<Result<AppliedWrite, AppError>> => {
+  const parsed = replayBodySchema.safeParse(parseBody(replay.response.body));
+  if (!parsed.success) return missingLog();
+  const id = decodePublicId('wl', parsed.data.data.workLog.id);
+  const stored = id === null ? null : await deps.workLogs.find(tenantId, id);
+  const access = writable(ctx, stored);
+  if (!access.ok) return access;
+  if (access.value === null) return missingLog();
+  if (extraTaskId !== undefined) {
+    const task = await taskReadable(ctx, deps, tenantId, extraTaskId);
+    if (!task.ok) return task;
+  }
+  if (!redactsFor(ctx, access.value.sensitive)) return ok(replay);
+  const { data } = parsed.data;
+  const workLog = { ...data.workLog, summary: data.workLog.summary === null ? null : REDACTED, artifacts: [] };
+  const body = { ...parsed.data, data: { ...data, workLog, ...(data.event ? { event: { ...data.event, data: {} } } : {}) } };
+  return ok({ ...replay, response: { ...replay.response, body: JSON.stringify(body) } });
+};
+
 interface Planned<O> {
   before: WorkLog | null;
   next: WorkLog;
@@ -88,10 +171,11 @@ interface Planned<O> {
   write: WorkLogWrite;
   output: (log: WorkLog) => O;
 }
-const commit = async <O>(tenantId: string, deps: WorkLogDeps, request: WriteRequest, planned: Planned<O>, serialize: (data: O) => StoredResponse) => {
+interface Commit { ctx: Ctx; deps: WorkLogDeps; tenantId: string; request: WriteRequest; extraTaskId?: string }
+const commit = async <O>({ ctx, deps, tenantId, request, extraTaskId }: Commit, planned: Planned<O>, serialize: (data: O) => StoredResponse) => {
   const changes = [...fieldChanges(planned.before, planned.next), ...(planned.extra ?? [])];
   const current = planned.before;
-  const result = current !== null && changes.length === 0
+  const result: Outcome<O> = current !== null && changes.length === 0
     ? await executePlan({ tenantId, result: current, rows: [], audit: [] }, request, planned.output, serialize,
       (write) => deps.workLogs.recordReceipt(tenantId, current, request, write.response))
     : await (async () => {
@@ -99,7 +183,8 @@ const commit = async <O>(tenantId: string, deps: WorkLogDeps, request: WriteRequ
       const audit = [{ id: deps.ids.nextId(), entityType: 'work_log', entityId: workLogToWire(log).id, action: planned.action, changes }];
       return executePlan({ tenantId, result: log, rows: [log], audit }, request, planned.output, serialize, (write) => deps.workLogs.write(write, planned.write));
     })();
-  return isCatalogRetry(result) ? 'retry' as const : result;
+  if (isCatalogRetry(result)) return 'retry' as const;
+  return result.ok && 'replayed' in result.value && result.value.replayed ? authorizeReplay(ctx, deps, tenantId, result.value, extraTaskId) : result;
 };
 
 const retrying = async <T>(attempt: () => Promise<Result<T, AppError> | 'retry'>): Promise<Result<T, AppError>> => {
@@ -110,21 +195,38 @@ const retrying = async <T>(attempt: () => Promise<Result<T, AppError> | 'retry'>
   return err(appError('conflict', 'Work log is changing; retry the request'));
 };
 
-const replayed = async (deps: WorkLogDeps, tenantId: string, request: WriteRequest) => deps.workLogs.replay(tenantId, request);
-
-const routeTarget = async (ctx: Ctx, deps: WorkLogDeps, tenantId: string, current: string | null, target: string | null | undefined) => {
-  if (target === undefined || target === null || target === current) return ok(true);
-  return mayOnProject(ctx, 'worklog:write', target) && await deps.workLogs.liveProject(tenantId, target) ? ok(true) : missingProject();
+const replayed = async (ctx: Ctx, deps: WorkLogDeps, tenantId: string, request: WriteRequest, extraTaskId?: string) => {
+  const replay = await deps.workLogs.replay(tenantId, request);
+  if (!replay.ok || replay.value === null) return replay;
+  const authorized = await authorizeReplay(ctx, deps, tenantId, replay.value, extraTaskId);
+  return authorized.ok ? ok(authorized.value) : authorized;
 };
-const parentExists = async (ctx: Ctx, deps: WorkLogDeps, tenantId: string, parentId: string | null | undefined) => {
-  if (parentId === undefined || parentId === null) return ok(true);
+
+const routeTarget = async (ctx: Ctx, deps: WorkLogDeps, tenantId: string, target: string | null): Promise<Result<RouteChange, AppError>> => {
+  if (target === null) return listedAccess(ctx) ? err(forbidden('A project-scoped token cannot unroute a work log')) : ok(null);
+  if (!mayOnProject(ctx, 'worklog:write', target)) return missingProject();
+  const project = await deps.workLogs.liveProject(tenantId, target);
+  return project ? ok({ projectId: target, sensitive: project.sensitive }) : missingProject();
+};
+
+const validateParent = async (ctx: Ctx, deps: WorkLogDeps, tenantId: string, selfId: string | null,
+  parentId: string | null | undefined): Promise<Result<ParentLink | null, AppError>> => {
+  if (parentId === undefined || parentId === null) return ok(null);
+  if (parentId === selfId) return err(validation('A work log cannot be its own parent'));
   const parent = await deps.workLogs.find(tenantId, parentId);
-  return parent !== null && readable(ctx, parent) ? ok(true) : err(validation('Unknown parent work log'));
+  if (!parent || !projectVisible(ctx, parent.log.projectId)) return err(validation('Unknown parent work log'));
+  const visited = new Set([parentId]);
+  let ancestor = parent.log.parentWorkLogId;
+  for (let hops = 0; ancestor !== null; hops++) {
+    if (hops >= PARENT_HOP_LIMIT || ancestor === selfId || visited.has(ancestor)) return err(validation('Parent work log would create a cycle'));
+    visited.add(ancestor);
+    ancestor = (await deps.workLogs.find(tenantId, ancestor))?.log.parentWorkLogId ?? null;
+  }
+  return ok({ id: parentId, expectedProjectId: parent.log.projectId });
 };
+const parentWrite = (parent: ParentLink | null): Pick<WorkLogWrite, 'parent'> => (parent === null ? {} : { parent });
 
-const toWrite = (log: WorkLog): WriteResult => ({ workLog: workLogToWire(log) });
-
-export const listWorkLogs = async (ctx: Ctx, query: unknown, deps: Pick<WorkLogDeps, 'workLogs'>) => {
+export const listWorkLogs = async (ctx: Ctx, query: unknown, deps: Pick<WorkLogDeps, 'workLogs' | 'clock'>) => {
   const scope = readScope(ctx, authorizeTenant(ctx, 'worklog:read'));
   if (!scope.ok) return scope;
   const parsed = workLogsQuerySchema.safeParse(query);
@@ -135,15 +237,15 @@ export const listWorkLogs = async (ctx: Ctx, query: unknown, deps: Pick<WorkLogD
   if (!projectId.ok) return projectId;
   const taskId = optionalId('tsk', parsed.data.taskId);
   if (!taskId.ok) return taskId;
+  const { state, agentKind, unrouted } = parsed.data;
   const empty = ok({ items: [], nextCursor: null });
   if (projectId.value && !mayOnProject(ctx, 'worklog:read', projectId.value)) return empty;
-  if (taskId.value) {
-    const task = await deps.workLogs.liveTask(scope.value, taskId.value);
-    if (!task || !mayOnProject(ctx, 'task:read', task.projectId)) return empty;
-  }
-  const { state, agentKind, unrouted } = parsed.data;
+  if (unrouted === 'true' && listedAccess(ctx)) return empty;
+  if (taskId.value && !(await taskReadable(ctx, deps, scope.value, taskId.value)).ok) return empty;
+  const nowMs = Date.parse(deps.clock.nowIso());
   const filter: PageRequest & WorkLogListFilter = {
     ...page.data,
+    stalledBefore: new Date(nowMs - WORK_LOG_STALLED_AFTER_MS).toISOString(),
     ...(projectId.value ? { projectId: projectId.value } : {}),
     ...(taskId.value ? { taskId: taskId.value } : {}),
     ...(state ? { state } : {}),
@@ -152,26 +254,38 @@ export const listWorkLogs = async (ctx: Ctx, query: unknown, deps: Pick<WorkLogD
   };
   const access = ctx.identity.projectAccess;
   const result = await deps.workLogs.list(scope.value, filter, access?.mode === 'listed' ? access.projectIds : null);
-  return ok({ items: result.items.map(workLogToWire), nextCursor: result.next === null ? null : encodeCursor(result.next) });
+  const readSensitive = canReadSensitive(ctx);
+  return ok({
+    items: result.items.map(({ log, sensitive }) => presentWorkLog(log, sensitive, readSensitive, nowMs)),
+    nextCursor: result.next === null ? null : encodeCursor(result.next),
+  });
 };
 
-export const getWorkLog = async (ctx: Ctx, id: string, deps: Pick<WorkLogDeps, 'workLogs'>) => {
+export const getWorkLog = async (ctx: Ctx, id: string, deps: Pick<WorkLogDeps, 'workLogs' | 'clock'>) => {
   const scope = readScope(ctx, authorizeTenant(ctx, 'worklog:read'));
   if (!scope.ok) return scope;
   const key = logId(id);
   if (!key.ok) return key;
-  const log = await deps.workLogs.find(scope.value, key.value);
-  if (!log || !readable(ctx, log)) return missingLog();
-  const [links, events] = await Promise.all([deps.workLogs.tasks(scope.value, log.id), deps.workLogs.events(scope.value, log.id, DETAIL_EVENT_LIMIT)]);
+  const stored = await deps.workLogs.find(scope.value, key.value);
+  if (!stored || !readable(ctx, stored.log)) return missingLog();
+  const { log, sensitive } = stored;
+  const redact = redactsFor(ctx, sensitive);
+  const [links, events] = await Promise.all([
+    deps.workLogs.tasks(scope.value, log.id),
+    redact ? Promise.resolve([]) : deps.workLogs.events(scope.value, log.id, DETAIL_EVENT_LIMIT),
+  ]);
   return ok({
-    ...workLogToWire(log),
+    ...presentWorkLog(log, sensitive, !redact, Date.parse(deps.clock.nowIso())),
     tasks: links.filter((link) => mayOnProject(ctx, 'task:read', link.projectId)).map(workLogTaskLinkToWire),
     events: events.map(workLogEventToWire),
   });
 };
 
+const staleSequence = (localSequence: number) =>
+  err(appError('conflict', 'A newer update from this session is already stored', { reason: 'stale_local_sequence', localSequence }));
+
 export const upsertWorkLog = async (ctx: Ctx, agentKind: string, nativeSessionId: string, body: unknown, deps: WorkLogDeps,
-  request: WriteRequest, serialize: (data: WriteResult) => StoredResponse) => {
+  rawRequest: WriteRequest, serialize: (data: WriteResult) => StoredResponse) => {
   const scope = writeScope(ctx, authorizeTenant(ctx, 'worklog:write'));
   if (!scope.ok) return scope;
   const kind = workLogAgentKindSchema.safeParse(agentKind);
@@ -185,27 +299,34 @@ export const upsertWorkLog = async (ctx: Ctx, agentKind: string, nativeSessionId
   if (!installation.ok) return installation;
   const project = optionalId('prj', projectId);
   if (!project.ok) return project;
-  const parent = optionalId('wl', parentWorkLogId);
-  if (!parent.ok) return parent;
+  const parentRef = optionalId('wl', parentWorkLogId);
+  if (!parentRef.ok) return parentRef;
   const { tenantId } = scope.value;
+  const request = scopedRequest(rawRequest);
   const key = { installationId: installation.value ?? null, agentKind: kind.data, nativeSessionId: session.data, nativeThreadId: nativeThreadId ?? null, agentId: agentId ?? null };
   return retrying(async () => {
-    const replay = await replayed(deps, tenantId, request);
+    const replay = await replayed(ctx, deps, tenantId, request);
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
     const found = writable(ctx, await deps.workLogs.findBySession(tenantId, key));
     if (!found.ok) return found;
-    const existing = found.value;
-    const match = checkIfMatch(existing, request);
-    if (!match.ok) return match;
-    if (existing && localSequence !== undefined && localSequence < existing.localSequence) {
-      return err(appError('conflict', 'A newer update from this session is already stored', { reason: 'stale_local_sequence', localSequence: existing.localSequence }));
+    const stored = found.value;
+    const existing = stored?.log ?? null;
+    if (!existing && (project.value === undefined || project.value === null) && listedAccess(ctx)) {
+      return err(forbidden('A project-scoped token must target an allowed project'));
     }
-    const route = await routeTarget(ctx, deps, tenantId, existing?.projectId ?? null, project.value);
-    if (!route.ok) return route;
-    const parentCheck = await parentExists(ctx, deps, tenantId, parent.value);
-    if (!parentCheck.ok) return parentCheck;
     const now = deps.clock.nowIso();
+    const nowMs = Date.parse(now);
+    const match = checkIfMatch(existing, request, viewer(ctx, stored?.sensitive ?? false, nowMs));
+    if (!match.ok) return match;
+    if (existing && ((localSequence !== undefined && localSequence < existing.localSequence) || (localSequence === undefined && existing.localSequence > 0))) {
+      return staleSequence(existing.localSequence);
+    }
+    const routing = project.value !== undefined && project.value !== (existing?.projectId ?? null);
+    const route = routing ? await routeTarget(ctx, deps, tenantId, project.value ?? null) : ok(undefined);
+    if (!route.ok) return route;
+    const parent = await validateParent(ctx, deps, tenantId, existing?.id ?? null, parentRef.value);
+    if (!parent.ok) return parent;
     const base = existing ?? workLogSchema.parse({
       id: deps.ids.nextId(), tenantId, projectId: null, actorId: scope.value.actorId, tokenId: null, installationId: key.installationId,
       agentKind: key.agentKind, provider: null, nativeSessionId: key.nativeSessionId, nativeThreadId: key.nativeThreadId, rootSessionId: null,
@@ -214,28 +335,29 @@ export const upsertWorkLog = async (ctx: Ctx, agentKind: string, nativeSessionId
       modelServed: null, title: null, summary: null, artifacts: [], state: 'active', evidenceLevel: 'client-reported',
       startedAt: instant(startedAt) ?? now, lastActivityAt: now, endedAt: null, localSequence: 0, version: 1,
     });
-    const merged = described(base, description, parent.value, {
+    const merged = described(base, description, parentRef.value, {
       host, localSequence: Math.max(base.localSequence, localSequence ?? 0), ...(project.value === undefined ? {} : { projectId: project.value }),
     });
     const next = existing ? touched(existing, merged, now, description.lastActivityAt) : merged;
-    const routeTo = project.value !== undefined && project.value !== (existing?.projectId ?? null) ? { routeTo: project.value } : {};
-    return commit(tenantId, deps, request, {
+    const sensitive = route.value === undefined ? stored?.sensitive ?? false : route.value?.sensitive ?? false;
+    const content = contentAllowed(ctx, sensitive, describedContent(next));
+    if (!content.ok) return content;
+    const present = viewer(ctx, sensitive, nowMs);
+    return commit({ ctx, deps, tenantId, request }, {
       before: existing, next, action: existing ? 'work_log.update' : 'work_log.create',
-      write: { expectedVersion: existing?.version ?? null, ...routeTo }, output: toWrite,
+      write: { expectedVersion: existing?.version ?? null, ...projectWrite(next.projectId, sensitive, route.value), ...parentWrite(parent.value) },
+      output: (saved): WriteResult => ({ workLog: present(saved) }),
     }, serialize);
   });
 };
 
-const loadWritable = async (ctx: Ctx, deps: WorkLogDeps, tenantId: string, id: string, request: WriteRequest) => {
-  const log = await deps.workLogs.find(tenantId, id);
-  if (!log) return missingLog();
-  const found = writable(ctx, log);
+const loadWritable = async (ctx: Ctx, deps: WorkLogDeps, tenantId: string, id: string): Promise<Result<StoredWorkLog, AppError>> => {
+  const found = writable(ctx, await deps.workLogs.find(tenantId, id));
   if (!found.ok) return found;
-  const match = checkIfMatch(log, request);
-  return match.ok ? ok(log) : match;
+  return found.value === null ? missingLog() : ok(found.value);
 };
 
-export const updateWorkLog = async (ctx: Ctx, id: string, body: unknown, deps: WorkLogDeps, request: WriteRequest,
+export const updateWorkLog = async (ctx: Ctx, id: string, body: unknown, deps: WorkLogDeps, rawRequest: WriteRequest,
   serialize: (data: WriteResult) => StoredResponse) => {
   const scope = writeScope(ctx, authorizeTenant(ctx, 'worklog:write'));
   if (!scope.ok) return scope;
@@ -244,24 +366,35 @@ export const updateWorkLog = async (ctx: Ctx, id: string, body: unknown, deps: W
   const parsed = workLogUpdateInputSchema.safeParse(body);
   if (!parsed.success) return invalid('Invalid work log update', parsed.error);
   const { parentWorkLogId, ...description } = parsed.data;
-  const parent = optionalId('wl', parentWorkLogId);
-  if (!parent.ok) return parent;
-  if (parent.value === key.value) return err(validation('A work log cannot be its own parent'));
+  const parentRef = optionalId('wl', parentWorkLogId);
+  if (!parentRef.ok) return parentRef;
   const { tenantId } = scope.value;
+  const request = scopedRequest(rawRequest);
   return retrying(async () => {
-    const replay = await replayed(deps, tenantId, request);
+    const loaded = await loadWritable(ctx, deps, tenantId, key.value);
+    if (!loaded.ok) return loaded;
+    const replay = await replayed(ctx, deps, tenantId, request);
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
-    const log = await loadWritable(ctx, deps, tenantId, key.value, request);
-    if (!log.ok) return log;
-    const parentCheck = await parentExists(ctx, deps, tenantId, parent.value);
-    if (!parentCheck.ok) return parentCheck;
-    const next = touched(log.value, described(log.value, description, parent.value), deps.clock.nowIso(), description.lastActivityAt);
-    return commit(tenantId, deps, request, { before: log.value, next, action: 'work_log.update', write: { expectedVersion: log.value.version }, output: toWrite }, serialize);
+    const { log, sensitive } = loaded.value;
+    const now = deps.clock.nowIso();
+    const present = viewer(ctx, sensitive, Date.parse(now));
+    const match = checkIfMatch(log, request, present);
+    if (!match.ok) return match;
+    const parent = await validateParent(ctx, deps, tenantId, log.id, parentRef.value);
+    if (!parent.ok) return parent;
+    const next = touched(log, described(log, description, parentRef.value), now, description.lastActivityAt);
+    const content = contentAllowed(ctx, sensitive, describedContent(next));
+    if (!content.ok) return content;
+    return commit({ ctx, deps, tenantId, request }, {
+      before: log, next, action: 'work_log.update',
+      write: { expectedVersion: log.version, ...projectWrite(log.projectId, sensitive, undefined), ...parentWrite(parent.value) },
+      output: (saved): WriteResult => ({ workLog: present(saved) }),
+    }, serialize);
   });
 };
 
-export const linkWorkLogTask = async (ctx: Ctx, id: string, taskRef: string, body: unknown, deps: WorkLogDeps, request: WriteRequest,
+export const linkWorkLogTask = async (ctx: Ctx, id: string, taskRef: string, body: unknown, deps: WorkLogDeps, rawRequest: WriteRequest,
   serialize: (data: LinkResult) => StoredResponse) => {
   const scope = writeScope(ctx, authorizeTenant(ctx, 'worklog:write'));
   if (!scope.ok) return scope;
@@ -272,25 +405,36 @@ export const linkWorkLogTask = async (ctx: Ctx, id: string, taskRef: string, bod
   const parsed = workLogLinkTaskInputSchema.safeParse(body ?? {});
   if (!parsed.success) return invalid('Invalid work log task link', parsed.error);
   const { tenantId } = scope.value;
+  const request = scopedRequest(rawRequest);
   const link = { taskId, relation: parsed.data.relation };
   return retrying(async () => {
-    const replay = await replayed(deps, tenantId, request);
+    const loaded = await loadWritable(ctx, deps, tenantId, key.value);
+    if (!loaded.ok) return loaded;
+    const task = await taskReadable(ctx, deps, tenantId, taskId);
+    if (!task.ok) return task;
+    const replay = await replayed(ctx, deps, tenantId, request, taskId);
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
-    const log = await loadWritable(ctx, deps, tenantId, key.value, request);
-    if (!log.ok) return log;
-    const task = await deps.workLogs.liveTask(tenantId, taskId);
-    if (!task || !mayOnProject(ctx, 'task:read', task.projectId)) return missingTask();
-    const current = (await deps.workLogs.tasks(tenantId, log.value.id)).find((row) => row.taskId === taskId);
+    const { log, sensitive } = loaded.value;
+    const present = viewer(ctx, sensitive, Date.parse(deps.clock.nowIso()));
+    const match = checkIfMatch(log, request, present);
+    if (!match.ok) return match;
+    const current = (await deps.workLogs.tasks(tenantId, log.id)).find((row) => row.taskId === taskId);
     const extra = current?.relation === link.relation ? [] : [{ field: 'tasks', before: current ? json(workLogTaskLinkToWire(current)) : null, after: json(workLogTaskLinkToWire(link)) }];
-    return commit(tenantId, deps, request, {
-      before: log.value, next: log.value, action: 'work_log.link_task', extra, write: { expectedVersion: log.value.version, link },
-      output: (saved): LinkResult => ({ workLog: workLogToWire(saved), link: workLogTaskLinkToWire(link) }),
+    return commit({ ctx, deps, tenantId, request, extraTaskId: taskId }, {
+      before: log, next: log, action: 'work_log.link_task', extra,
+      write: { expectedVersion: log.version, ...projectWrite(log.projectId, sensitive, undefined), link: { ...link, expectedProjectId: task.value.projectId } },
+      output: (saved): LinkResult => ({ workLog: present(saved), link: workLogTaskLinkToWire(link) }),
     }, serialize);
   });
 };
 
-export const addWorkLogEvent = async (ctx: Ctx, id: string, body: unknown, deps: WorkLogDeps, request: WriteRequest,
+const staleEvent = (log: WorkLog, localSequence: number | undefined, occurredAt: string | undefined) =>
+  (localSequence !== undefined && localSequence < log.localSequence)
+  || (localSequence === undefined && log.localSequence > 0)
+  || (localSequence === undefined && log.localSequence === 0 && occurredAt !== undefined && Date.parse(occurredAt) < Date.parse(log.lastActivityAt));
+
+export const addWorkLogEvent = async (ctx: Ctx, id: string, body: unknown, deps: WorkLogDeps, rawRequest: WriteRequest,
   serialize: (data: EventResult) => StoredResponse) => {
   const scope = writeScope(ctx, authorizeTenant(ctx, 'worklog:write'));
   if (!scope.ok) return scope;
@@ -298,34 +442,45 @@ export const addWorkLogEvent = async (ctx: Ctx, id: string, body: unknown, deps:
   if (!key.ok) return key;
   const parsed = workLogEventInputSchema.safeParse(body);
   if (!parsed.success) return invalid('Invalid work log event', parsed.error);
-  const { sourceEventId, eventName, occurredAt, data, ...description } = parsed.data;
+  const { sourceEventId, eventName, occurredAt, data, localSequence, ...description } = parsed.data;
   const { tenantId } = scope.value;
+  const request = scopedRequest(rawRequest);
   return retrying(async () => {
-    const replay = await replayed(deps, tenantId, request);
+    const loaded = await loadWritable(ctx, deps, tenantId, key.value);
+    if (!loaded.ok) return loaded;
+    const replay = await replayed(ctx, deps, tenantId, request);
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
-    const log = await loadWritable(ctx, deps, tenantId, key.value, request);
-    if (!log.ok) return log;
-    const duplicate = await deps.workLogs.findEvent(tenantId, log.value.id, sourceEventId);
+    const { log, sensitive } = loaded.value;
+    const now = deps.clock.nowIso();
+    const present = viewer(ctx, sensitive, Date.parse(now));
+    const redact = redactsFor(ctx, sensitive);
+    const match = checkIfMatch(log, request, present);
+    if (!match.ok) return match;
+    const guard = projectWrite(log.projectId, sensitive, undefined);
+    const duplicate = await deps.workLogs.findEvent(tenantId, log.id, sourceEventId);
     if (duplicate) {
-      return commit(tenantId, deps, request, {
-        before: log.value, next: log.value, action: 'work_log.event', write: { expectedVersion: log.value.version },
-        output: (saved): EventResult => ({ workLog: workLogToWire(saved), event: workLogEventToWire(duplicate), duplicate: true }),
+      return commit({ ctx, deps, tenantId, request }, {
+        before: log, next: log, action: 'work_log.event', write: { expectedVersion: log.version, ...guard },
+        output: (saved): EventResult => ({ workLog: present(saved), event: presentEvent(duplicate, redact), duplicate: true }),
       }, serialize);
     }
-    const now = deps.clock.nowIso();
-    const event: WorkLogEvent = { id: deps.ids.nextId(), workLogId: log.value.id, eventName, sourceEventId, occurredAt: instant(occurredAt) ?? now, receivedAt: now, data: data ?? {} };
-    const next = described(log.value, description, undefined,
-      description.lastActivityAt === undefined ? { lastActivityAt: later(log.value.lastActivityAt, event.occurredAt) } : {});
-    return commit(tenantId, deps, request, {
-      before: log.value, next, action: 'work_log.event', extra: [{ field: 'event', before: null, after: { sourceEventId, eventName } }],
-      write: { expectedVersion: log.value.version, event },
-      output: (saved): EventResult => ({ workLog: workLogToWire(saved), event: workLogEventToWire(event), duplicate: false }),
+    const event: WorkLogEvent = { id: deps.ids.nextId(), workLogId: log.id, eventName, sourceEventId, occurredAt: instant(occurredAt) ?? now, receivedAt: now, data: data ?? {} };
+    const next = staleEvent(log, localSequence, occurredAt) ? log : described(log, description, undefined, {
+      ...(description.lastActivityAt === undefined ? { lastActivityAt: later(log.lastActivityAt, event.occurredAt) } : {}),
+      localSequence: Math.max(log.localSequence, localSequence ?? 0),
+    });
+    const content = contentAllowed(ctx, sensitive, [...describedContent(next), event.data]);
+    if (!content.ok) return content;
+    return commit({ ctx, deps, tenantId, request }, {
+      before: log, next, action: 'work_log.event', extra: [{ field: 'event', before: null, after: { sourceEventId, eventName } }],
+      write: { expectedVersion: log.version, ...guard, event },
+      output: (saved): EventResult => ({ workLog: present(saved), event: presentEvent(event, redact), duplicate: false }),
     }, serialize);
   });
 };
 
-export const routeWorkLog = async (ctx: Ctx, id: string, body: unknown, deps: WorkLogDeps, request: WriteRequest,
+export const routeWorkLog = async (ctx: Ctx, id: string, body: unknown, deps: WorkLogDeps, rawRequest: WriteRequest,
   serialize: (data: WriteResult) => StoredResponse) => {
   const scope = writeScope(ctx, authorizeTenant(ctx, 'worklog:write'));
   if (!scope.ok) return scope;
@@ -337,17 +492,28 @@ export const routeWorkLog = async (ctx: Ctx, id: string, body: unknown, deps: Wo
   if (!project.ok) return project;
   const target = project.value ?? null;
   const { tenantId } = scope.value;
+  const request = scopedRequest(rawRequest);
   return retrying(async () => {
-    const replay = await replayed(deps, tenantId, request);
+    const loaded = await loadWritable(ctx, deps, tenantId, key.value);
+    if (!loaded.ok) return loaded;
+    const { log, sensitive: currentSensitive } = loaded.value;
+    const route = target === log.projectId ? ok(undefined) : await routeTarget(ctx, deps, tenantId, target);
+    if (!route.ok) return route;
+    const replay = await replayed(ctx, deps, tenantId, request);
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
-    const log = await loadWritable(ctx, deps, tenantId, key.value, request);
-    if (!log.ok) return log;
-    const route = await routeTarget(ctx, deps, tenantId, log.value.projectId, target);
-    if (!route.ok) return route;
-    return commit(tenantId, deps, request, {
-      before: log.value, next: { ...log.value, projectId: target }, action: 'work_log.route',
-      write: { expectedVersion: log.value.version, routeTo: target }, output: toWrite,
+    const nowMs = Date.parse(deps.clock.nowIso());
+    const match = checkIfMatch(log, request, viewer(ctx, currentSensitive, nowMs));
+    if (!match.ok) return match;
+    const sensitive = route.value === undefined ? currentSensitive : route.value?.sensitive ?? false;
+    const next = { ...log, projectId: target };
+    const content = contentAllowed(ctx, sensitive, describedContent(next));
+    if (!content.ok) return content;
+    const present = viewer(ctx, sensitive, nowMs);
+    return commit({ ctx, deps, tenantId, request }, {
+      before: log, next, action: 'work_log.route',
+      write: { expectedVersion: log.version, ...projectWrite(log.projectId, sensitive, route.value) },
+      output: (saved): WriteResult => ({ workLog: present(saved) }),
     }, serialize);
   });
 };

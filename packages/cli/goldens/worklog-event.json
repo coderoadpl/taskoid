@@ -12,7 +12,9 @@
     "--data",
     "{\"turns\":1}",
     "--state",
-    "idle"
+    "idle",
+    "--local-sequence",
+    "3"
   ],
   "exitCode": 0,
   "stdout": {
@@ -53,7 +55,7 @@
         "startedAt": "<timestamp>",
         "lastActivityAt": "<timestamp>",
         "endedAt": null,
-        "localSequence": 2,
+        "localSequence": 3,
         "version": 4
       },
       "event": {

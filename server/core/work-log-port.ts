@@ -1,12 +1,13 @@
-import type { AppError, Page, PageRequest, Result, WorkLog, WorkLogAgentKind, WorkLogEvent, WorkLogState, WorkLogTaskLink } from '@taskoid/domain';
+import type { AppError, Page, PageRequest, Result, WorkLog, WorkLogAgentKind, WorkLogDisplayState, WorkLogEvent, WorkLogTaskLink } from '@taskoid/domain';
 import type { AppliedWrite, PlannedWrite, StoredResponse, WriteRequest } from './write.js';
 
 export interface WorkLogListFilter {
   projectId?: string;
-  state?: WorkLogState;
+  state?: WorkLogDisplayState;
   unrouted?: boolean;
   agentKind?: WorkLogAgentKind;
   taskId?: string;
+  stalledBefore: string;
 }
 
 export interface WorkLogSessionKey {
@@ -17,22 +18,35 @@ export interface WorkLogSessionKey {
   agentId: string | null;
 }
 
+export interface StoredWorkLog {
+  log: WorkLog;
+  sensitive: boolean;
+}
+
+export type ProjectSensitivity = 'normal' | 'sensitive';
+interface ProjectGuard {
+  projectId: string;
+  expectedSensitivity: ProjectSensitivity;
+}
+
 export interface WorkLogWrite {
   expectedVersion: number | null;
-  routeTo?: string | null;
+  routeTo?: ProjectGuard | null;
+  projectGuard?: ProjectGuard;
   event?: WorkLogEvent;
-  link?: WorkLogTaskLink;
+  link?: WorkLogTaskLink & { expectedProjectId: string };
+  parent?: { id: string; expectedProjectId: string | null };
 }
 
 export interface WorkLogRepository {
-  list(tenantId: string, page: PageRequest & WorkLogListFilter, visibleProjectIds: readonly string[] | null): Promise<Page<WorkLog>>;
-  find(tenantId: string, id: string): Promise<WorkLog | null>;
-  findBySession(tenantId: string, key: WorkLogSessionKey): Promise<WorkLog | null>;
+  list(tenantId: string, page: PageRequest & WorkLogListFilter, visibleProjectIds: readonly string[] | null): Promise<Page<StoredWorkLog>>;
+  find(tenantId: string, id: string): Promise<StoredWorkLog | null>;
+  findBySession(tenantId: string, key: WorkLogSessionKey): Promise<StoredWorkLog | null>;
   tasks(tenantId: string, workLogId: string): Promise<(WorkLogTaskLink & { projectId: string })[]>;
   events(tenantId: string, workLogId: string, limit: number): Promise<WorkLogEvent[]>;
   findEvent(tenantId: string, workLogId: string, sourceEventId: string): Promise<WorkLogEvent | null>;
-  liveProject(tenantId: string, projectId: string): Promise<boolean>;
-  liveTask(tenantId: string, taskId: string): Promise<{ projectId: string } | null>;
+  liveProject(tenantId: string, projectId: string): Promise<{ sensitive: boolean } | null>;
+  liveTask(tenantId: string, taskId: string): Promise<{ projectId: string; sensitive: boolean } | null>;
   replay(tenantId: string, request: WriteRequest): Promise<Result<AppliedWrite | null, AppError>>;
   write(plan: PlannedWrite<WorkLog>, write: WorkLogWrite): Promise<Result<AppliedWrite, AppError>>;
   recordReceipt(tenantId: string, log: Pick<WorkLog, 'id' | 'version'>, request: WriteRequest, response: StoredResponse): Promise<Result<AppliedWrite, AppError>>;

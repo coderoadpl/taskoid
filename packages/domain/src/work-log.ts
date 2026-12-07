@@ -24,17 +24,51 @@ export const workLogTitleSchema = z.string().trim().min(1).max(200);
 export const workLogSummarySchema = z.string().refine((summary) => new TextEncoder().encode(summary).length <= 4096, 'Summary must be at most 4 KiB')
   .meta({ maxLength: 4096 });
 
-const USERINFO_WITHOUT_SCHEME = /^[^\s/@:]+:[^\s/@]*@/u;
-const HIERARCHICAL_URL = /^[a-z][a-z0-9+.-]*:\/\//iu;
+const URL_SCHEMES = ['http:', 'https:', 'ssh:', 'git:', 'git+ssh:', 'git+https:'];
+const THREAD_URL = /^https?:\/\//iu;
+const REPOSITORY_URL = /^(?:https?|ssh|git|git\+ssh|git\+https):\/\//iu;
+const SCP_ADDRESS = /^(?:([a-z0-9._-]+)(:[^@\s/]*)?@)?([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?):([^\s/][^\s]*)$/iu;
+const SCP_RESERVED_HOSTS = new Set(['http', 'https', 'ssh', 'git', 'ftp', 'file', 'javascript', 'data']);
+
+const parsedUrl = (value: string, scheme: RegExp) => {
+  if (value.includes('\\') || !scheme.test(value) || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  return URL_SCHEMES.includes(url.protocol) ? url : null;
+};
+
+const scpAddress = (value: string) => {
+  const match = SCP_ADDRESS.exec(value);
+  if (!match) return null;
+  const [, , password, host = '', path = ''] = match;
+  return SCP_RESERVED_HOSTS.has(host.toLowerCase()) || /^[^/]*@/u.test(path) ? null : { password, host, path };
+};
 
 export const stripUrlUserinfo = (value: string): string => {
-  if (!HIERARCHICAL_URL.test(value) || !URL.canParse(value)) return value.replace(USERINFO_WITHOUT_SCHEME, '');
-  const url = new URL(value);
-  if (url.username === '' && url.password === '') return value;
-  url.username = '';
-  url.password = '';
-  return url.toString();
+  const url = parsedUrl(value, REPOSITORY_URL);
+  if (url) {
+    if (url.username === '' && url.password === '') return value;
+    url.username = '';
+    url.password = '';
+    return url.toString();
+  }
+  const scp = scpAddress(value);
+  if (!scp) throw new Error('Unrecognized repository address');
+  return value.startsWith('git@') && scp.password === undefined ? value : `${scp.host}:${scp.path}`;
 };
+
+export const workLogThreadUrlSchema = workLogTextSchema(2048)
+  .refine((value) => ['http:', 'https:'].includes(parsedUrl(value, THREAD_URL)?.protocol ?? ''), 'Thread URL must be an http or https URL');
+export const workLogRepositoryUrlSchema = workLogTextSchema(2048)
+  .refine((value) => parsedUrl(value, REPOSITORY_URL) !== null || scpAddress(value) !== null, 'Repository URL must be an http, https, ssh or git URL or an scp-like git address');
+
+export const WORK_LOG_STALLED_AFTER_MS = 24 * 60 * 60 * 1000;
+export const WORK_LOG_LIVE_STATES = ['active', 'idle', 'waiting'] as const satisfies readonly WorkLogState[];
+export const workLogDisplayStateSchema = z.enum([...workLogStateSchema.options, 'stalled']);
+export type WorkLogDisplayState = z.infer<typeof workLogDisplayStateSchema>;
+const isLiveState = (state: WorkLogState) => WORK_LOG_LIVE_STATES.some((live) => live === state);
+
+export const deriveWorkLogState = (log: Pick<WorkLog, 'state' | 'lastActivityAt'>, nowMs: number): WorkLogDisplayState =>
+  isLiveState(log.state) && nowMs - Date.parse(log.lastActivityAt) >= WORK_LOG_STALLED_AFTER_MS ? 'stalled' : log.state;
 
 export const workLogSchema = z.object({
   id: z.uuid(), tenantId: z.string(), projectId: z.uuid().nullable(),

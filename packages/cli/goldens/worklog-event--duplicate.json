@@ -47,7 +47,7 @@
         "startedAt": "<timestamp>",
         "lastActivityAt": "<timestamp>",
         "endedAt": null,
-        "localSequence": 2,
+        "localSequence": 3,
         "version": 4
       },
       "event": {

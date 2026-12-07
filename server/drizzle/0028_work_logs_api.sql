@@ -57,7 +57,23 @@ ALTER TABLE work_logs
     AND (worktree_path IS NULL OR length(worktree_path) BETWEEN 1 AND 4096)
     AND (model_requested IS NULL OR length(model_requested) BETWEEN 1 AND 200)
     AND (model_served IS NULL OR length(model_served) BETWEEN 1 AND 200)
+    AND (parent_work_log_id IS NULL OR parent_work_log_id <> id)
   );
+--> statement-breakpoint
+WITH ranked AS (
+  SELECT id, agent_id, row_number() OVER (
+    PARTITION BY tenant_id, coalesce(installation_id::text, ''), agent_kind, coalesce(native_thread_id, native_session_id), coalesce(agent_id, '')
+    ORDER BY last_activity_at DESC, started_at DESC, id DESC
+  ) AS rn
+  FROM work_logs
+)
+UPDATE work_logs w
+SET agent_id = CASE
+  WHEN ranked.agent_id IS NULL THEN 'legacy-' || ranked.id::text
+  ELSE left(ranked.agent_id, 460) || '-legacy-' || ranked.id::text
+END
+FROM ranked
+WHERE w.id = ranked.id AND ranked.rn > 1;
 --> statement-breakpoint
 CREATE UNIQUE INDEX IF NOT EXISTS work_logs_session_identity_uidx ON work_logs (
   tenant_id, coalesce(installation_id::text, ''), agent_kind, coalesce(native_thread_id, native_session_id), coalesce(agent_id, '')

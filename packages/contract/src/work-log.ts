@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import {
-  decodePublicId, encodePublicId, workLogAgentKindSchema, workLogArtifactSchema, workLogEventDataSchema, workLogEventNameSchema,
-  workLogIdentityTextSchema, workLogRelationSchema, workLogResumeSchema, workLogSchema, workLogStateSchema, workLogSummarySchema,
-  workLogTextSchema, workLogTitleSchema, type WorkLog, type WorkLogEvent, type WorkLogTaskLink,
+  decodePublicId, deriveWorkLogState, encodePublicId, workLogAgentKindSchema, workLogArtifactSchema, workLogDisplayStateSchema, workLogEventDataSchema,
+  workLogEventNameSchema, workLogIdentityTextSchema, workLogRelationSchema, workLogRepositoryUrlSchema, workLogResumeSchema, workLogSchema,
+  workLogStateSchema, workLogSummarySchema, workLogTextSchema, workLogThreadUrlSchema, workLogTitleSchema, type WorkLog, type WorkLogEvent,
+  type WorkLogTaskLink,
 } from '@taskoid/domain';
 import { actorIdSchema } from './epic-id.js';
 import { pageQueryInputSchema, pageSchema } from './pagination.js';
@@ -19,7 +20,7 @@ const instant = z.iso.datetime({ offset: true });
 
 export const workLogWireSchema = workLogSchema.omit({ tenantId: true, tokenId: true }).extend({
   id: workLogIdSchema, projectId: projectIdSchema.nullable(), actorId: actorIdSchema.nullable(),
-  installationId: installationIdSchema.nullable(), parentWorkLogId: workLogIdSchema.nullable(),
+  installationId: installationIdSchema.nullable(), parentWorkLogId: workLogIdSchema.nullable(), state: workLogDisplayStateSchema,
 });
 export type WorkLogWire = z.infer<typeof workLogWireSchema>;
 export const workLogEventWireSchema = z.object({
@@ -33,7 +34,7 @@ const optionalText = (max: number) => workLogTextSchema(max).nullable().optional
 const workLogDescriptionFields = {
   provider: optionalText(512), rootSessionId: optionalText(512), forkedFromThreadId: optionalText(512), agentType: optionalText(512),
   parentWorkLogId: workLogIdSchema.nullable().optional(), t3EnvironmentId: optionalText(512), t3ThreadId: optionalText(512),
-  threadUrl: optionalText(2048), cwd: optionalText(4096), repoRoot: optionalText(4096), repositoryUrl: optionalText(2048),
+  threadUrl: workLogThreadUrlSchema.nullable().optional(), cwd: optionalText(4096), repoRoot: optionalText(4096), repositoryUrl: workLogRepositoryUrlSchema.nullable().optional(),
   gitBranch: optionalText(512), commitSha: optionalText(128), worktreePath: optionalText(4096), resume: workLogResumeSchema.nullable().optional(),
   modelRequested: optionalText(200), modelServed: optionalText(200),
   title: workLogTitleSchema.nullable().optional(), summary: workLogSummarySchema.nullable().optional(),
@@ -52,10 +53,11 @@ export const workLogEventInputSchema = z.strictObject({
   sourceEventId: sourceEventIdSchema, eventName: workLogEventNameSchema, occurredAt: instant.optional(), data: workLogEventDataSchema.optional(),
   title: workLogDescriptionFields.title, summary: workLogDescriptionFields.summary, artifacts: workLogDescriptionFields.artifacts,
   state: workLogDescriptionFields.state, endedAt: workLogDescriptionFields.endedAt, lastActivityAt: workLogDescriptionFields.lastActivityAt,
+  localSequence: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
 });
 export const workLogRouteInputSchema = z.strictObject({ projectId: projectIdSchema.nullable() });
 export const workLogsQuerySchema = pageQueryInputSchema.extend({
-  projectId: projectIdSchema.optional(), state: workLogStateSchema.optional(), unrouted: z.enum(['true', 'false']).optional(),
+  projectId: projectIdSchema.optional(), state: workLogDisplayStateSchema.optional(), unrouted: z.enum(['true', 'false']).optional(),
   agentKind: workLogAgentKindSchema.optional(), taskId: taskIdSchema.optional(),
 }).strict();
 export type WorkLogUpsertInput = z.input<typeof workLogUpsertInputSchema>;
@@ -71,7 +73,8 @@ export const workLogEventResultSchema = z.object({ workLog: workLogWireSchema, e
 export const workLogEventOutputSchema = z.union([workLogEventResultSchema, dryRunSchema(workLogEventResultSchema)]);
 
 const publicOrNull = (prefix: 'prj' | 'act' | 'ins' | 'wl', id: string | null) => (id === null ? null : encodePublicId(prefix, id));
-export const workLogToWire = (log: WorkLog): WorkLogWire => workLogWireSchema.parse({ ...log,
+export const workLogToWire = (log: WorkLog, nowMs?: number): WorkLogWire => workLogWireSchema.parse({ ...log,
+  state: nowMs === undefined ? log.state : deriveWorkLogState(log, nowMs),
   id: encodePublicId('wl', log.id), projectId: publicOrNull('prj', log.projectId), actorId: publicOrNull('act', log.actorId),
   installationId: publicOrNull('ins', log.installationId), parentWorkLogId: publicOrNull('wl', log.parentWorkLogId),
 });
