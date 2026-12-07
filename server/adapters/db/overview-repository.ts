@@ -1,7 +1,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
-  colorTokenSchema, deriveWorkLogOpen, encodePublicId, epicStateSchema, PUBLIC_ID_ALPHABET, statusCategorySchema, workLogResumeSchema, type PublicIdPrefix,
+  colorTokenSchema, deriveWorkLogOpen, encodePublicId, epicStateSchema, PUBLIC_ID_ALPHABET, statusCategorySchema, type PublicIdPrefix,
 } from '@taskoid/domain';
 import type { OverviewRepository } from '#core/overview-port.js';
 import type { Db } from './client.js';
@@ -30,7 +30,7 @@ const snapshotSchema = z.object({ rows: z.array(z.object({
     id: z.uuid(), agentKind: z.enum(['claude-code', 'codex', 't3-code', 'antigravity', 'other']),
     projectId: z.uuid().nullable(), taskIds: z.array(z.uuid()), host: z.string(), lastActivityAt: instant,
     nativeSessionId: z.string(), nativeThreadId: z.string().nullable(), t3EnvironmentId: z.string().nullable(), t3ThreadId: z.string().nullable(),
-    threadUrl: z.string().nullable(), cwd: z.string().nullable(), repoRoot: z.string().nullable(), resume: workLogResumeSchema.nullable(),
+    threadUrl: z.string().nullable(), cwd: z.string().nullable(), repoRoot: z.string().nullable(),
     mappedEnvironmentId: z.string().nullable(),
   })),
 })).length(1) });
@@ -76,7 +76,7 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
         GROUP BY t.project_id
       ), scoped_logs AS NOT MATERIALIZED (
         SELECT l.* FROM work_logs l WHERE ${access.withWorkLogs} AND l.tenant_id = ${tenantId}
-          AND (l.project_id IS NULL OR l.project_id IN (SELECT p.id FROM visible_projects p))
+          AND ((${access.projectIds === null} AND l.project_id IS NULL) OR l.project_id IN (SELECT p.id FROM visible_projects p))
       ), log_activity AS (
         SELECT project_id, max(activity) AS activity FROM (
           SELECT l.project_id, max(l.last_activity_at) AS activity FROM scoped_logs l
@@ -145,7 +145,7 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
         SELECT l.id, l.agent_kind AS "agentKind", l.project_id AS "projectId", links.tasks AS "taskIds", l.host,
           l.last_activity_at AS "lastActivityAt", l.native_session_id AS "nativeSessionId", l.native_thread_id AS "nativeThreadId",
           l.t3_environment_id AS "t3EnvironmentId", l.t3_thread_id AS "t3ThreadId", l.thread_url AS "threadUrl", l.cwd, l.repo_root AS "repoRoot",
-          l.resume, m.environment_id AS "mappedEnvironmentId"
+          m.environment_id AS "mappedEnvironmentId"
         FROM scoped_logs l LEFT JOIN t3_host_mappings m ON m.tenant_id = l.tenant_id AND m.host = l.host CROSS JOIN LATERAL (
           SELECT coalesce(jsonb_agg(t.id ORDER BY t.id) FILTER (WHERE ${access.withTasks} AND p.id IS NOT NULL AND t.deleted_at IS NULL), '[]'::jsonb) AS tasks,
             count(*) FILTER (WHERE p.id IS NOT NULL AND t.deleted_at IS NULL) AS visible, count(*) AS total

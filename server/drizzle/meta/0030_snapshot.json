@@ -3558,6 +3558,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
         "updated_at": {
           "name": "updated_at",
           "type": "timestamp with time zone",
@@ -3600,7 +3607,11 @@
         },
         "t3_host_mappings_environment_check": {
           "name": "t3_host_mappings_environment_check",
-          "value": "length(\"t3_host_mappings\".\"environment_id\") BETWEEN 1 AND 512 AND \"t3_host_mappings\".\"environment_id\" !~ '[[:cntrl:][:space:]/]'"
+          "value": "length(\"t3_host_mappings\".\"environment_id\") BETWEEN 1 AND 512 AND \"t3_host_mappings\".\"environment_id\" !~ '[[:cntrl:][:space:]/]' AND \"t3_host_mappings\".\"environment_id\" NOT IN ('.', '..')"
+        },
+        "t3_host_mappings_version_check": {
+          "name": "t3_host_mappings_version_check",
+          "value": "\"t3_host_mappings\".\"version\" >= 1"
         }
       },
       "isRLSEnabled": false

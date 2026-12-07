@@ -2337,10 +2337,12 @@ describe('worklog commands', () => {
     await run('worklog', 'link-thread', id, 't3-thread://env-1/thread-1', '--json');
     expect(process.exitCode).toBe(2);
     expect(h.api.linkWorkLogThread).not.toHaveBeenCalled();
-    const terminal = { kind: 'terminal', host: 'mbp', cwd: '/work', argv: ['codex', 'resume', 's-1'], remoteArgv: ['ssh', '-t', 'mbp', 'codex', 'resume', 's-1'] };
+    const terminal = { kind: 'terminal', agentKind: 'codex', sessionId: 's-1', host: 'mbp', cwd: '/work', argv: ['codex', 'resume', 's-1'] };
     h.api.getWorkLog.mockReset().mockResolvedValue(ok({ ...log, open: terminal }));
     await run('worklog', 'open', id, '--print', '--local-host', 'studio');
-    expect(logSpy).toHaveBeenLastCalledWith('run: ssh -t mbp codex resume s-1');
+    expect(logSpy).toHaveBeenLastCalledWith('Resume on mbp in /work: codex resume s-1');
+    await run('worklog', 'open', id, '--local-host', 'mbp');
+    expect(logSpy).toHaveBeenLastCalledWith('Resume in /work (not a directory under a trusted root, not run): codex resume s-1');
     h.api.getWorkLog.mockResolvedValue(ok({ ...log, open: { kind: 'url', url } }));
     logSpy.mockClear();
     await run('worklog', 'open', id, '--print', '--platform', 'linux', '--json');
@@ -2350,7 +2352,7 @@ describe('worklog commands', () => {
     h.api.getWorkLog.mockResolvedValue(err(appError('not_found', 'Work log not found')));
     await run('worklog', 'open', id, '--json');
     expect(process.exitCode).toBe(5);
-    const mapping = { host: 'mbp', environmentId: 'env-1', updatedAt: '2026-12-07T10:00:00.000Z' };
+    const mapping = { host: 'mbp', environmentId: 'env-1', version: 1, updatedAt: '2026-12-07T10:00:00.000Z' };
     h.api.mapT3Host.mockReset().mockResolvedValue(ok({ mapping }));
     await run('t3', 'map-host', 'mbp', url);
     expect(h.api.mapT3Host).toHaveBeenLastCalledWith('mbp', 'env-1', { dryRun: false });

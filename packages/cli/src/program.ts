@@ -57,7 +57,7 @@ import {
   type CliProfile,
 } from './config.js';
 import { hostHeaders } from './host-label.js';
-import { describeOpen, runOpen, type OpenExecutor } from './open-action.js';
+import { describeOpen, localTrustedRoots, realDirectory, runOpen, type OpenExecutor } from './open-action.js';
 import { emit, type OutputMode } from './output.js';
 import { CLI_VERSION } from './version.js';
 
@@ -1747,7 +1747,7 @@ worklog.command('link-thread <id> <url>').description('Link a WorkLog to its T3 
     const input = parseArgs(workLogLinkThreadInputSchema, { url }, ctx.output);
     if (input) emit(await ctx.api.linkWorkLogThread(id, input.url, workLogCall(ctx, condition)), ctx.output, workLogWritten('linked'));
   });
-worklog.command('open <id>').description('Open a WorkLog: its T3 thread in the browser, a local resume here, a remote one over ssh -t')
+worklog.command('open <id>').description('Open a WorkLog: its T3 thread in the browser, a local resume in a trusted directory, otherwise the command to copy')
   .option('--print', 'print the action instead of running it', false)
   .option('--platform <darwin|linux|win32>', 'platform whose URL opener to use (default: this one)')
   .option('--local-host <label>', 'host label of this machine (default: its hostname)')
@@ -1758,7 +1758,9 @@ worklog.command('open <id>').description('Open a WorkLog: its T3 thread in the b
     const log = await ctx.api.getWorkLog(id);
     if (!log.ok) { emit(log, ctx.output, () => ''); return; }
     const localHost = z.string().optional().parse(raw['localHost']) ?? hostHeaders(hostname())['Taskoid-Host'] ?? 'localhost';
-    emit(await runOpen(log.value.open, { localHost, platform, print: raw['print'] === true, execute: spawnExecutor(ctx.output.json) }), ctx.output, describeOpen);
+    emit(await runOpen(log.value.open, {
+      localHost, platform, trustedRoots: localTrustedRoots(process.cwd()), realDirectory, print: raw['print'] === true, execute: spawnExecutor(ctx.output.json),
+    }), ctx.output, describeOpen);
   });
 
 const t3 = program.command('t3').description('T3 Code links: which T3 environment serves each host');

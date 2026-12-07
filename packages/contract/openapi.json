@@ -9428,6 +9428,16 @@
               }
             }
           },
+          "412": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "413": {
             "description": "RFC 9457 problem details",
             "content": {
@@ -9629,6 +9639,16 @@
             }
           },
           "409": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
             "description": "RFC 9457 problem details",
             "content": {
               "application/problem+json": {
@@ -34372,9 +34392,22 @@
                               "type": "string",
                               "const": "terminal"
                             },
+                            "agentKind": {
+                              "type": "string",
+                              "enum": [
+                                "claude-code",
+                                "codex"
+                              ]
+                            },
+                            "sessionId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$"
+                            },
                             "host": {
                               "type": "string",
-                              "minLength": 1
+                              "minLength": 1,
+                              "maxLength": 512,
+                              "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                             },
                             "cwd": {
                               "anyOf": [
@@ -34392,21 +34425,15 @@
                               "items": {
                                 "type": "string"
                               }
-                            },
-                            "remoteArgv": {
-                              "minItems": 4,
-                              "type": "array",
-                              "items": {
-                                "type": "string"
-                              }
                             }
                           },
                           "required": [
                             "kind",
+                            "agentKind",
+                            "sessionId",
                             "host",
                             "cwd",
-                            "argv",
-                            "remoteArgv"
+                            "argv"
                           ]
                         },
                         {
@@ -34752,9 +34779,22 @@
                                           "type": "string",
                                           "const": "terminal"
                                         },
+                                        "agentKind": {
+                                          "type": "string",
+                                          "enum": [
+                                            "claude-code",
+                                            "codex"
+                                          ]
+                                        },
+                                        "sessionId": {
+                                          "type": "string",
+                                          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$"
+                                        },
                                         "host": {
                                           "type": "string",
-                                          "minLength": 1
+                                          "minLength": 1,
+                                          "maxLength": 512,
+                                          "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                                         },
                                         "cwd": {
                                           "anyOf": [
@@ -34772,21 +34812,15 @@
                                           "items": {
                                             "type": "string"
                                           }
-                                        },
-                                        "remoteArgv": {
-                                          "minItems": 4,
-                                          "type": "array",
-                                          "items": {
-                                            "type": "string"
-                                          }
                                         }
                                       },
                                       "required": [
                                         "kind",
+                                        "agentKind",
+                                        "sessionId",
                                         "host",
                                         "cwd",
-                                        "argv",
-                                        "remoteArgv"
+                                        "argv"
                                       ]
                                     },
                                     {
@@ -35138,9 +35172,22 @@
                                             "type": "string",
                                             "const": "terminal"
                                           },
+                                          "agentKind": {
+                                            "type": "string",
+                                            "enum": [
+                                              "claude-code",
+                                              "codex"
+                                            ]
+                                          },
+                                          "sessionId": {
+                                            "type": "string",
+                                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$"
+                                          },
                                           "host": {
                                             "type": "string",
-                                            "minLength": 1
+                                            "minLength": 1,
+                                            "maxLength": 512,
+                                            "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                                           },
                                           "cwd": {
                                             "anyOf": [
@@ -35158,21 +35205,15 @@
                                             "items": {
                                               "type": "string"
                                             }
-                                          },
-                                          "remoteArgv": {
-                                            "minItems": 4,
-                                            "type": "array",
-                                            "items": {
-                                              "type": "string"
-                                            }
                                           }
                                         },
                                         "required": [
                                           "kind",
+                                          "agentKind",
+                                          "sessionId",
                                           "host",
                                           "cwd",
-                                          "argv",
-                                          "remoteArgv"
+                                          "argv"
                                         ]
                                       },
                                       {
@@ -35489,9 +35530,22 @@
                                     "type": "string",
                                     "const": "terminal"
                                   },
+                                  "agentKind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claude-code",
+                                      "codex"
+                                    ]
+                                  },
+                                  "sessionId": {
+                                    "type": "string",
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$"
+                                  },
                                   "host": {
                                     "type": "string",
-                                    "minLength": 1
+                                    "minLength": 1,
+                                    "maxLength": 512,
+                                    "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                                   },
                                   "cwd": {
                                     "anyOf": [
@@ -35509,21 +35563,15 @@
                                     "items": {
                                       "type": "string"
                                     }
-                                  },
-                                  "remoteArgv": {
-                                    "minItems": 4,
-                                    "type": "array",
-                                    "items": {
-                                      "type": "string"
-                                    }
                                   }
                                 },
                                 "required": [
                                   "kind",
+                                  "agentKind",
+                                  "sessionId",
                                   "host",
                                   "cwd",
-                                  "argv",
-                                  "remoteArgv"
+                                  "argv"
                                 ]
                               },
                               {
@@ -41735,6 +41783,11 @@
                         "maxLength": 512,
                         "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                       },
+                      "version": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
                       "updatedAt": {
                         "type": "string",
                         "format": "date-time",
@@ -41744,6 +41797,7 @@
                     "required": [
                       "host",
                       "environmentId",
+                      "version",
                       "updatedAt"
                     ]
                   }
@@ -41777,6 +41831,11 @@
                             "maxLength": 512,
                             "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                           },
+                          "version": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
                           "updatedAt": {
                             "type": "string",
                             "format": "date-time",
@@ -41786,6 +41845,7 @@
                         "required": [
                           "host",
                           "environmentId",
+                          "version",
                           "updatedAt"
                         ]
                       }
@@ -41944,6 +42004,11 @@
                         "maxLength": 512,
                         "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                       },
+                      "version": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
                       "updatedAt": {
                         "type": "string",
                         "format": "date-time",
@@ -41953,6 +42018,7 @@
                     "required": [
                       "host",
                       "environmentId",
+                      "version",
                       "updatedAt"
                     ]
                   }
@@ -41986,6 +42052,11 @@
                             "maxLength": 512,
                             "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                           },
+                          "version": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
                           "updatedAt": {
                             "type": "string",
                             "format": "date-time",
@@ -41995,6 +42066,7 @@
                         "required": [
                           "host",
                           "environmentId",
+                          "version",
                           "updatedAt"
                         ]
                       }
@@ -42163,6 +42235,11 @@
                       "maxLength": 512,
                       "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                     },
+                    "version": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
                     "updatedAt": {
                       "type": "string",
                       "format": "date-time",
@@ -42172,6 +42249,7 @@
                   "required": [
                     "host",
                     "environmentId",
+                    "version",
                     "updatedAt"
                   ]
                 }
@@ -59699,9 +59777,22 @@
                                 "type": "string",
                                 "const": "terminal"
                               },
+                              "agentKind": {
+                                "type": "string",
+                                "enum": [
+                                  "claude-code",
+                                  "codex"
+                                ]
+                              },
+                              "sessionId": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$"
+                              },
                               "host": {
                                 "type": "string",
-                                "minLength": 1
+                                "minLength": 1,
+                                "maxLength": 512,
+                                "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                               },
                               "cwd": {
                                 "anyOf": [
@@ -59719,21 +59810,15 @@
                                 "items": {
                                   "type": "string"
                                 }
-                              },
-                              "remoteArgv": {
-                                "minItems": 4,
-                                "type": "array",
-                                "items": {
-                                  "type": "string"
-                                }
                               }
                             },
                             "required": [
                               "kind",
+                              "agentKind",
+                              "sessionId",
                               "host",
                               "cwd",
-                              "argv",
-                              "remoteArgv"
+                              "argv"
                             ]
                           },
                           {
@@ -60254,9 +60339,22 @@
                                     "type": "string",
                                     "const": "terminal"
                                   },
+                                  "agentKind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claude-code",
+                                      "codex"
+                                    ]
+                                  },
+                                  "sessionId": {
+                                    "type": "string",
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$"
+                                  },
                                   "host": {
                                     "type": "string",
-                                    "minLength": 1
+                                    "minLength": 1,
+                                    "maxLength": 512,
+                                    "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                                   },
                                   "cwd": {
                                     "anyOf": [
@@ -60274,21 +60372,15 @@
                                     "items": {
                                       "type": "string"
                                     }
-                                  },
-                                  "remoteArgv": {
-                                    "minItems": 4,
-                                    "type": "array",
-                                    "items": {
-                                      "type": "string"
-                                    }
                                   }
                                 },
                                 "required": [
                                   "kind",
+                                  "agentKind",
+                                  "sessionId",
                                   "host",
                                   "cwd",
-                                  "argv",
-                                  "remoteArgv"
+                                  "argv"
                                 ]
                               },
                               {
@@ -61043,9 +61135,22 @@
                         "type": "string",
                         "const": "terminal"
                       },
+                      "agentKind": {
+                        "type": "string",
+                        "enum": [
+                          "claude-code",
+                          "codex"
+                        ]
+                      },
+                      "sessionId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$"
+                      },
                       "host": {
                         "type": "string",
-                        "minLength": 1
+                        "minLength": 1,
+                        "maxLength": 512,
+                        "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                       },
                       "cwd": {
                         "anyOf": [
@@ -61063,21 +61168,15 @@
                         "items": {
                           "type": "string"
                         }
-                      },
-                      "remoteArgv": {
-                        "minItems": 4,
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
                       }
                     },
                     "required": [
                       "kind",
+                      "agentKind",
+                      "sessionId",
                       "host",
                       "cwd",
-                      "argv",
-                      "remoteArgv"
+                      "argv"
                     ]
                   },
                   {
@@ -61626,9 +61725,22 @@
                                 "type": "string",
                                 "const": "terminal"
                               },
+                              "agentKind": {
+                                "type": "string",
+                                "enum": [
+                                  "claude-code",
+                                  "codex"
+                                ]
+                              },
+                              "sessionId": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$"
+                              },
                               "host": {
                                 "type": "string",
-                                "minLength": 1
+                                "minLength": 1,
+                                "maxLength": 512,
+                                "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                               },
                               "cwd": {
                                 "anyOf": [
@@ -61646,21 +61758,15 @@
                                 "items": {
                                   "type": "string"
                                 }
-                              },
-                              "remoteArgv": {
-                                "minItems": 4,
-                                "type": "array",
-                                "items": {
-                                  "type": "string"
-                                }
                               }
                             },
                             "required": [
                               "kind",
+                              "agentKind",
+                              "sessionId",
                               "host",
                               "cwd",
-                              "argv",
-                              "remoteArgv"
+                              "argv"
                             ]
                           },
                           {
@@ -62158,9 +62264,22 @@
                                     "type": "string",
                                     "const": "terminal"
                                   },
+                                  "agentKind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claude-code",
+                                      "codex"
+                                    ]
+                                  },
+                                  "sessionId": {
+                                    "type": "string",
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$"
+                                  },
                                   "host": {
                                     "type": "string",
-                                    "minLength": 1
+                                    "minLength": 1,
+                                    "maxLength": 512,
+                                    "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                                   },
                                   "cwd": {
                                     "anyOf": [
@@ -62178,21 +62297,15 @@
                                     "items": {
                                       "type": "string"
                                     }
-                                  },
-                                  "remoteArgv": {
-                                    "minItems": 4,
-                                    "type": "array",
-                                    "items": {
-                                      "type": "string"
-                                    }
                                   }
                                 },
                                 "required": [
                                   "kind",
+                                  "agentKind",
+                                  "sessionId",
                                   "host",
                                   "cwd",
-                                  "argv",
-                                  "remoteArgv"
+                                  "argv"
                                 ]
                               },
                               {
@@ -62825,9 +62938,22 @@
                                 "type": "string",
                                 "const": "terminal"
                               },
+                              "agentKind": {
+                                "type": "string",
+                                "enum": [
+                                  "claude-code",
+                                  "codex"
+                                ]
+                              },
+                              "sessionId": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$"
+                              },
                               "host": {
                                 "type": "string",
-                                "minLength": 1
+                                "minLength": 1,
+                                "maxLength": 512,
+                                "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                               },
                               "cwd": {
                                 "anyOf": [
@@ -62845,21 +62971,15 @@
                                 "items": {
                                   "type": "string"
                                 }
-                              },
-                              "remoteArgv": {
-                                "minItems": 4,
-                                "type": "array",
-                                "items": {
-                                  "type": "string"
-                                }
                               }
                             },
                             "required": [
                               "kind",
+                              "agentKind",
+                              "sessionId",
                               "host",
                               "cwd",
-                              "argv",
-                              "remoteArgv"
+                              "argv"
                             ]
                           },
                           {
@@ -63335,9 +63455,22 @@
                                     "type": "string",
                                     "const": "terminal"
                                   },
+                                  "agentKind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claude-code",
+                                      "codex"
+                                    ]
+                                  },
+                                  "sessionId": {
+                                    "type": "string",
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$"
+                                  },
                                   "host": {
                                     "type": "string",
-                                    "minLength": 1
+                                    "minLength": 1,
+                                    "maxLength": 512,
+                                    "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                                   },
                                   "cwd": {
                                     "anyOf": [
@@ -63355,21 +63488,15 @@
                                     "items": {
                                       "type": "string"
                                     }
-                                  },
-                                  "remoteArgv": {
-                                    "minItems": 4,
-                                    "type": "array",
-                                    "items": {
-                                      "type": "string"
-                                    }
                                   }
                                 },
                                 "required": [
                                   "kind",
+                                  "agentKind",
+                                  "sessionId",
                                   "host",
                                   "cwd",
-                                  "argv",
-                                  "remoteArgv"
+                                  "argv"
                                 ]
                               },
                               {
@@ -63979,9 +64106,22 @@
                                 "type": "string",
                                 "const": "terminal"
                               },
+                              "agentKind": {
+                                "type": "string",
+                                "enum": [
+                                  "claude-code",
+                                  "codex"
+                                ]
+                              },
+                              "sessionId": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$"
+                              },
                               "host": {
                                 "type": "string",
-                                "minLength": 1
+                                "minLength": 1,
+                                "maxLength": 512,
+                                "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                               },
                               "cwd": {
                                 "anyOf": [
@@ -63999,21 +64139,15 @@
                                 "items": {
                                   "type": "string"
                                 }
-                              },
-                              "remoteArgv": {
-                                "minItems": 4,
-                                "type": "array",
-                                "items": {
-                                  "type": "string"
-                                }
                               }
                             },
                             "required": [
                               "kind",
+                              "agentKind",
+                              "sessionId",
                               "host",
                               "cwd",
-                              "argv",
-                              "remoteArgv"
+                              "argv"
                             ]
                           },
                           {
@@ -64489,9 +64623,22 @@
                                     "type": "string",
                                     "const": "terminal"
                                   },
+                                  "agentKind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claude-code",
+                                      "codex"
+                                    ]
+                                  },
+                                  "sessionId": {
+                                    "type": "string",
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$"
+                                  },
                                   "host": {
                                     "type": "string",
-                                    "minLength": 1
+                                    "minLength": 1,
+                                    "maxLength": 512,
+                                    "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                                   },
                                   "cwd": {
                                     "anyOf": [
@@ -64509,21 +64656,15 @@
                                     "items": {
                                       "type": "string"
                                     }
-                                  },
-                                  "remoteArgv": {
-                                    "minItems": 4,
-                                    "type": "array",
-                                    "items": {
-                                      "type": "string"
-                                    }
                                   }
                                 },
                                 "required": [
                                   "kind",
+                                  "agentKind",
+                                  "sessionId",
                                   "host",
                                   "cwd",
-                                  "argv",
-                                  "remoteArgv"
+                                  "argv"
                                 ]
                               },
                               {
@@ -65139,9 +65280,22 @@
                               "type": "string",
                               "const": "terminal"
                             },
+                            "agentKind": {
+                              "type": "string",
+                              "enum": [
+                                "claude-code",
+                                "codex"
+                              ]
+                            },
+                            "sessionId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$"
+                            },
                             "host": {
                               "type": "string",
-                              "minLength": 1
+                              "minLength": 1,
+                              "maxLength": 512,
+                              "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                             },
                             "cwd": {
                               "anyOf": [
@@ -65159,21 +65313,15 @@
                               "items": {
                                 "type": "string"
                               }
-                            },
-                            "remoteArgv": {
-                              "minItems": 4,
-                              "type": "array",
-                              "items": {
-                                "type": "string"
-                              }
                             }
                           },
                           "required": [
                             "kind",
+                            "agentKind",
+                            "sessionId",
                             "host",
                             "cwd",
-                            "argv",
-                            "remoteArgv"
+                            "argv"
                           ]
                         },
                         {
@@ -65671,9 +65819,22 @@
                                 "type": "string",
                                 "const": "terminal"
                               },
+                              "agentKind": {
+                                "type": "string",
+                                "enum": [
+                                  "claude-code",
+                                  "codex"
+                                ]
+                              },
+                              "sessionId": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$"
+                              },
                               "host": {
                                 "type": "string",
-                                "minLength": 1
+                                "minLength": 1,
+                                "maxLength": 512,
+                                "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                               },
                               "cwd": {
                                 "anyOf": [
@@ -65691,21 +65852,15 @@
                                 "items": {
                                   "type": "string"
                                 }
-                              },
-                              "remoteArgv": {
-                                "minItems": 4,
-                                "type": "array",
-                                "items": {
-                                  "type": "string"
-                                }
                               }
                             },
                             "required": [
                               "kind",
+                              "agentKind",
+                              "sessionId",
                               "host",
                               "cwd",
-                              "argv",
-                              "remoteArgv"
+                              "argv"
                             ]
                           },
                           {
@@ -66181,9 +66336,22 @@
                                     "type": "string",
                                     "const": "terminal"
                                   },
+                                  "agentKind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claude-code",
+                                      "codex"
+                                    ]
+                                  },
+                                  "sessionId": {
+                                    "type": "string",
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$"
+                                  },
                                   "host": {
                                     "type": "string",
-                                    "minLength": 1
+                                    "minLength": 1,
+                                    "maxLength": 512,
+                                    "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                                   },
                                   "cwd": {
                                     "anyOf": [
@@ -66201,21 +66369,15 @@
                                     "items": {
                                       "type": "string"
                                     }
-                                  },
-                                  "remoteArgv": {
-                                    "minItems": 4,
-                                    "type": "array",
-                                    "items": {
-                                      "type": "string"
-                                    }
                                   }
                                 },
                                 "required": [
                                   "kind",
+                                  "agentKind",
+                                  "sessionId",
                                   "host",
                                   "cwd",
-                                  "argv",
-                                  "remoteArgv"
+                                  "argv"
                                 ]
                               },
                               {
@@ -67136,9 +67298,22 @@
                                 "type": "string",
                                 "const": "terminal"
                               },
+                              "agentKind": {
+                                "type": "string",
+                                "enum": [
+                                  "claude-code",
+                                  "codex"
+                                ]
+                              },
+                              "sessionId": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$"
+                              },
                               "host": {
                                 "type": "string",
-                                "minLength": 1
+                                "minLength": 1,
+                                "maxLength": 512,
+                                "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                               },
                               "cwd": {
                                 "anyOf": [
@@ -67156,21 +67331,15 @@
                                 "items": {
                                   "type": "string"
                                 }
-                              },
-                              "remoteArgv": {
-                                "minItems": 4,
-                                "type": "array",
-                                "items": {
-                                  "type": "string"
-                                }
                               }
                             },
                             "required": [
                               "kind",
+                              "agentKind",
+                              "sessionId",
                               "host",
                               "cwd",
-                              "argv",
-                              "remoteArgv"
+                              "argv"
                             ]
                           },
                           {
@@ -67646,9 +67815,22 @@
                                     "type": "string",
                                     "const": "terminal"
                                   },
+                                  "agentKind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claude-code",
+                                      "codex"
+                                    ]
+                                  },
+                                  "sessionId": {
+                                    "type": "string",
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$"
+                                  },
                                   "host": {
                                     "type": "string",
-                                    "minLength": 1
+                                    "minLength": 1,
+                                    "maxLength": 512,
+                                    "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
                                   },
                                   "cwd": {
                                     "anyOf": [
@@ -67666,21 +67848,15 @@
                                     "items": {
                                       "type": "string"
                                     }
-                                  },
-                                  "remoteArgv": {
-                                    "minItems": 4,
-                                    "type": "array",
-                                    "items": {
-                                      "type": "string"
-                                    }
                                   }
                                 },
                                 "required": [
                                   "kind",
+                                  "agentKind",
+                                  "sessionId",
                                   "host",
                                   "cwd",
-                                  "argv",
-                                  "remoteArgv"
+                                  "argv"
                                 ]
                               },
                               {

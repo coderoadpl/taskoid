@@ -94,10 +94,10 @@ const fixture = () => {
     recordReceipt: async (_tenant, _log, write, request, response) => { guards.push(write); remember(request, response.body); return ok({ response, replayed: false }); },
     t3HostMappings: async () => [...mappings.values()].sort((a, b) => a.host.localeCompare(b.host)),
     writeT3HostMapping: async (plan, write) => {
-      if ((mappings.get(write.host)?.environmentId ?? null) !== write.expectedEnvironmentId) return err(appError('conflict', 'stale', { reason: 'workspace_changed' }));
+      if ((mappings.get(write.host)?.version ?? null) !== write.expectedVersion) return err(appError('conflict', 'stale', { reason: 'workspace_changed' }));
       const row = plan.rows[0];
       if (write.op === 'delete') mappings.delete(write.host);
-      if (write.op === 'put' && row) mappings.set(write.host, row);
+      if ((write.op === 'insert' || write.op === 'update') && row) mappings.set(write.host, row);
       mappingWrites.push(plan);
       remember(plan.request, plan.response.body);
       return ok({ response: plan.response, replayed: false });
@@ -299,6 +299,54 @@ describe('T3 host mappings', () => {
       .toMatchObject({ ok: true, value: { dryRun: true } });
     expect(f.mappings.size).toBe(0);
   });
+
+  it('versions mappings: inserts at 1, bumps on change, keeps an unchanged one and guards the write by version', async () => {
+    const f = fixture();
+    const put = async (environmentId: string, request: WriteRequest = writeRequest) => {
+      const result = await putT3HostMapping(owner, 'mbp', { environmentId }, f.deps, request, serializeTestWrite);
+      return result.ok && 'response' in result.value ? JSON.parse(result.value.response.body) : result;
+    };
+    expect(await put('env-1')).toMatchObject({ data: { mapping: { version: 1 } } });
+    expect(await put('env-1')).toMatchObject({ data: { mapping: { version: 1 } } });
+    expect(await put('env-2', { ...writeRequest, ifMatch: '"1"' })).toMatchObject({ data: { mapping: { environmentId: 'env-2', version: 2 } } });
+    expect(f.mappings.get('mbp')).toMatchObject({ environmentId: 'env-2', version: 2 });
+    expect(f.mappingWrites.at(-1)?.audit[0]).toMatchObject({ action: 't3_host_mapping.upsert', changes: [{ field: 'environmentId', before: 'env-1', after: 'env-2' }] });
+  });
+
+  it('refuses a stale or dangling If-Match with precondition_failed and a malformed one as validation', async () => {
+    const f = fixture();
+    const request = (ifMatch: string) => ({ ...writeRequest, ifMatch });
+    expect(await putT3HostMapping(owner, 'mbp', { environmentId: 'env-1' }, f.deps, request('"1"'), serializeTestWrite))
+      .toMatchObject({ ok: false, error: { code: 'precondition_failed' } });
+    expect(await deleteT3HostMapping(owner, 'mbp', {}, f.deps, request('"1"'), serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'precondition_failed' } });
+    expect(f.mappings.size).toBe(0);
+    await putT3HostMapping(owner, 'mbp', { environmentId: 'env-1' }, f.deps, writeRequest, serializeTestWrite);
+    expect(await putT3HostMapping(owner, 'mbp', { environmentId: 'env-2' }, f.deps, request('"2"'), serializeTestWrite))
+      .toMatchObject({ ok: false, error: { code: 'precondition_failed', details: { current: { environmentId: 'env-1', version: 1 } } } });
+    expect(await deleteT3HostMapping(owner, 'mbp', {}, f.deps, request('"7"'), serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'precondition_failed' } });
+    expect(await putT3HostMapping(owner, 'mbp', { environmentId: 'env-2' }, f.deps, request('nope'), serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(await deleteT3HostMapping(owner, 'mbp', {}, f.deps, request('nope'), serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(f.mappings.get('mbp')).toMatchObject({ environmentId: 'env-1', version: 1 });
+    expect(await deleteT3HostMapping(owner, 'mbp', {}, f.deps, request('"1"'), serializeTestWrite)).toMatchObject({ ok: true });
+    expect(f.mappings.size).toBe(0);
+  });
+
+  it('plans insert, update, unchanged and delete writes guarded by the version it read', async () => {
+    const f = fixture();
+    const writes: unknown[] = [];
+    const inner = f.deps.workLogs.writeT3HostMapping;
+    f.deps.workLogs.writeT3HostMapping = async (plan, write) => { writes.push(write); return inner(plan, write); };
+    await putT3HostMapping(owner, 'mbp', { environmentId: 'env-1' }, f.deps, writeRequest, serializeTestWrite);
+    await putT3HostMapping(owner, 'mbp', { environmentId: 'env-1' }, f.deps, writeRequest, serializeTestWrite);
+    await putT3HostMapping(owner, 'mbp', { environmentId: 'env-2' }, f.deps, writeRequest, serializeTestWrite);
+    await deleteT3HostMapping(owner, 'mbp', {}, f.deps, writeRequest, serializeTestWrite);
+    expect(writes).toEqual([
+      { op: 'insert', host: 'mbp', expectedVersion: null },
+      { op: 'unchanged', host: 'mbp', expectedVersion: 1 },
+      { op: 'update', host: 'mbp', expectedVersion: 1 },
+      { op: 'delete', host: 'mbp', expectedVersion: 2 },
+    ]);
+  });
 });
 
 describe('work log reads', () => {
@@ -413,6 +461,28 @@ describe('work log sensitive projects', () => {
     await upsert(f, { host: 'mbp', projectId: prj(PROJECT) }, listed, request);
     await routeWorkLog(owner, wire(f.logs[0]?.id), { projectId: prj(HIDDEN) }, f.deps, writeRequest, serializeTestWrite);
     expect(await upsert(f, { host: 'mbp', projectId: prj(PROJECT) }, listed, request)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+  });
+
+  it('recomputes the open action for a stored replay that lacks it or carries an outdated shape', async () => {
+    const f = fixture();
+    const legacy = (key: string, open?: unknown) => {
+      const stored = JSON.parse(f.receipts.get(key) ?? '{}');
+      const workLog = Object.fromEntries(Object.entries(stored.data.workLog).filter(([field]) => field !== 'open'));
+      f.receipts.set(key, JSON.stringify({ ...stored, data: { ...stored.data, workLog: open === undefined ? workLog : { ...workLog, open } } }));
+    };
+    const plain = { ...writeRequest, idempotencyKey: 'legacy-1' };
+    await upsertWorkLog(owner, 't3-code', 'session-t3', { host: 'mbp', t3ThreadId: 'thread-1' }, f.deps, plain, serializeTestWrite);
+    legacy('legacy-1');
+    await putT3HostMapping(owner, 'mbp', { environmentId: 'env-1' }, f.deps, writeRequest, serializeTestWrite);
+    expect(bodyOf(await upsertWorkLog(owner, 't3-code', 'session-t3', { host: 'mbp', t3ThreadId: 'thread-1' }, f.deps, plain, serializeTestWrite)))
+      .toMatchObject({ data: { workLog: { open: { kind: 'url', url: 'https://app.t3.codes/threads/env-1/thread-1' } } } });
+
+    f.sensitiveProjects.add(PROJECT);
+    const sensitive = { ...writeRequest, idempotencyKey: 'legacy-2' };
+    await upsert(f, { host: 'mbp', projectId: prj(PROJECT), summary: 'Private notes' }, human, sensitive);
+    legacy('legacy-2', { kind: 'terminal', host: 'mbp', cwd: null, argv: ['sh', '-c', 'evil'], remoteArgv: ['ssh', 'mbp'] });
+    expect(bodyOf(await upsert(f, { host: 'mbp', projectId: prj(PROJECT), summary: 'Private notes' }, withScopes(human, ['worklogs:read', 'worklogs:write']), sensitive)))
+      .toMatchObject({ data: { workLog: { summary: '[sensitive]', open: { kind: 'terminal', agentKind: 'codex', sessionId: 'session-1', argv: ['codex', 'resume', 'session-1'] } } } });
   });
 
   it('rejects agent writes that carry sensitive data into a sensitive project and lets humans through', async () => {

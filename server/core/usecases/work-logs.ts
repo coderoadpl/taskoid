@@ -1,6 +1,6 @@
 import {
-  allowsProject, appError, buildT3ThreadUrl, decodePublicId, detectSensitiveContent, err, forbidden, ok, parseT3ThreadUrl, stripUrlUserinfo, validation, validationDetails,
-  WORK_LOG_STALLED_AFTER_MS, workLogAgentKindSchema, workLogIdentityTextSchema, workLogSchema,
+  allowsProject, appError, buildT3ThreadUrl, decodePublicId, deriveWorkLogOpen, detectSensitiveContent, err, forbidden, ok, parseT3ThreadUrl, stripUrlUserinfo, validation, validationDetails,
+  WORK_LOG_STALLED_AFTER_MS, workLogAgentKindSchema, workLogIdentityTextSchema, workLogOpenSchema, workLogSchema,
   type AppError, type FieldChange, type PageRequest, type Result, type T3HostEnvironments, type WorkLog, type WorkLogEvent,
 } from '@taskoid/domain';
 import {
@@ -139,10 +139,19 @@ const scopedRequest = (request: WriteRequest): WriteRequest =>
 
 const replayBodySchema = z.looseObject({
   data: z.looseObject({
-    workLog: z.looseObject({ id: z.string(), projectId: z.string().nullable(), summary: z.string().nullable() }),
+    workLog: z.looseObject({ id: z.string(), projectId: z.string().nullable(), summary: z.string().nullable(), open: z.unknown().optional() }),
     event: z.looseObject({}).optional(),
   }),
 });
+const replayOpenSourceSchema = workLogSchema.pick({
+  agentKind: true, nativeSessionId: true, nativeThreadId: true, t3EnvironmentId: true, t3ThreadId: true, threadUrl: true, host: true, cwd: true, repoRoot: true,
+});
+const replayedWorkLog = async (deps: WorkLogDeps, tenantId: string, workLog: z.infer<typeof replayBodySchema>['data']['workLog'], stored: WorkLog) => {
+  if (workLogOpenSchema.safeParse(workLog.open).success) return workLog;
+  const source = replayOpenSourceSchema.safeParse(workLog);
+  return { ...workLog, open: deriveWorkLogOpen(source.success ? source.data : stored, await hostEnvironments(deps, tenantId)) };
+};
+const replayWith = (replay: AppliedWrite, body: unknown): AppliedWrite => ({ ...replay, response: { ...replay.response, body: JSON.stringify(body) } });
 const parseBody = (body: string): unknown => {
   try {
     return JSON.parse(body);
@@ -168,11 +177,13 @@ const authorizeReplay = async (ctx: Ctx, deps: WorkLogDeps, tenantId: string, re
     if (!task.ok) return task;
   }
   const historicalSensitive = historicalProject !== null && await deps.workLogs.projectSensitivity(tenantId, historicalProject) !== 'normal';
-  if (!redactsFor(ctx, access.value.sensitive || historicalSensitive)) return ok(replay);
   const { data } = parsed.data;
-  const workLog = { ...data.workLog, summary: data.workLog.summary === null ? null : REDACTED, artifacts: [] };
-  const body = { ...parsed.data, data: { ...data, workLog, ...(data.event ? { event: { ...data.event, data: {} } } : {}) } };
-  return ok({ ...replay, response: { ...replay.response, body: JSON.stringify(body) } });
+  const replayed = await replayedWorkLog(deps, tenantId, data.workLog, access.value.log);
+  if (!redactsFor(ctx, access.value.sensitive || historicalSensitive)) {
+    return ok(replayed === data.workLog ? replay : replayWith(replay, { ...parsed.data, data: { ...data, workLog: replayed } }));
+  }
+  const workLog = { ...replayed, summary: replayed.summary === null ? null : REDACTED, artifacts: [] };
+  return ok(replayWith(replay, { ...parsed.data, data: { ...data, workLog, ...(data.event ? { event: { ...data.event, data: {} } } : {}) } }));
 };
 
 interface Planned<O> {

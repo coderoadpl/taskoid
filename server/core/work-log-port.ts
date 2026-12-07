@@ -38,11 +38,9 @@ export interface WorkLogWrite {
   parent?: { id: string; expectedProjectId: string | null; catalogVersion: number };
 }
 
-export interface T3HostMappingWrite {
-  op: 'put' | 'delete' | 'unchanged';
-  host: string;
-  expectedEnvironmentId: string | null;
-}
+export type T3HostMappingWrite =
+  | { op: 'insert'; host: string; expectedVersion: null }
+  | { op: 'update' | 'delete' | 'unchanged'; host: string; expectedVersion: number };
 
 export interface WorkLogRepository {
   list(tenantId: string, page: PageRequest & WorkLogListFilter, visibleProjectIds: readonly string[] | null): Promise<Page<StoredWorkLog>>;

@@ -276,6 +276,26 @@ it('includes a WorkLog begun before the window when its last activity overlaps i
   ]);
 });
 
+it('never shows a listed token an unrouted WorkLog, even one linked to a task it can read', async () => {
+  const unrouted = workLogId(8100);
+  const at = new Date('2026-12-02T10:00:00Z');
+  const wireId = encodePublicId('wl', unrouted);
+  await db.insert(workLogs).values({
+    id: unrouted, tenantId, projectId: null, agentKind: 't3-code', state: 'ended', startedAt: at, lastActivityAt: at, host: 'dev-host', nativeSessionId: 'unrouted-session',
+  });
+  await db.insert(workLogTasks).values({ tenantId, workLogId: unrouted, taskId: taskId(0) });
+  try {
+    const ticks = (data: Awaited<ReturnType<typeof read>>['data']) => data.projects.flatMap((p) => p.epics.flatMap((e) => e.ticks)).map((t) => t.workLogId);
+    const listed = await read(listedHeaders, path('2026-12-02', '2026-12-02'));
+    expect(ticks(listed.data)).toEqual([encodePublicId('wl', workLogId(0))]);
+    expect(new Date(listed.data.projects.find((p) => p.key === key(0))?.lastActivityAt ?? 0).toISOString()).not.toBe(at.toISOString());
+    expect(ticks((await read(ownerHeaders, path('2026-12-02', '2026-12-02'))).data)).toContain(wireId);
+  } finally {
+    await db.delete(workLogTasks).where(eq(workLogTasks.workLogId, unrouted));
+    await db.delete(workLogs).where(eq(workLogs.id, unrouted));
+  }
+});
+
 it('includes out-of-window WorkLogs in activity without returning them as ticks', async () => {
   const { data } = await read();
   expect(data.projects[0]?.key).toBe(key(2));

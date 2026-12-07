@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { err, ok, type Result } from './result.js';
 import { validation, type AppError } from './errors.js';
-import { isT3InternalUri, T3_INTERNAL_URI_MESSAGE, workLogIdentityTextSchema, workLogT3IdSchema, workLogTextSchema } from './work-log.js';
+import { isT3IdSegment, isT3InternalUri, T3_INTERNAL_URI_MESSAGE, workLogIdentityTextSchema, workLogTextSchema } from './work-log.js';
 import { parseT3ThreadUrl } from './work-log-open.js';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -11,7 +11,7 @@ const present = (value: string | undefined) => (value === undefined || value.tri
 
 const t3Id = (name: string, value: string): Result<string, AppError> => {
   if (isT3InternalUri(value)) return err(validation(`${name}: ${T3_INTERNAL_URI_MESSAGE}`));
-  return workLogT3IdSchema.safeParse(value).success ? ok(value) : err(validation(`${name} is not a valid T3 id`));
+  return isT3IdSegment(value) ? ok(value) : err(validation(`${name} is not a valid T3 id`));
 };
 
 export const captureT3Thread = (env: Env): Result<T3ThreadCapture | null, AppError> => {

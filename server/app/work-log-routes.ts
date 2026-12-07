@@ -54,7 +54,7 @@ export const registerWorkLogRoutes = (app: WorkLogApp, deps: AppDeps) => {
   write('POST', API_PATHS.workLogLinkThread, (context, c, body, request, serialize) => linkWorkLogThread(context, param(c, 'id'), body, deps, request, serialize));
   app.get(API_PATHS.t3HostMappings, async (c) => respond(c.req, await listT3HostMappings(ctx(c.get('identity')), deps)));
   writeRoute('PUT', API_PATHS.t3HostMappingPut, (context, c, body, request, serialize) =>
-    putT3HostMapping(context, param(c, 'id'), body, deps, request, serialize), () => null);
+    putT3HostMapping(context, param(c, 'id'), body, deps, request, serialize), (data: { mapping: { version: number } }) => `"${String(data.mapping.version)}"`);
   writeRoute('DELETE', API_PATHS.t3HostMappingDelete, (context, c, body, request, serialize) =>
     deleteT3HostMapping(context, param(c, 'id'), body, deps, request, serialize), () => null);
 };

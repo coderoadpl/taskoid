@@ -117,6 +117,15 @@ describe('readPortfolio sensitive projects', () => {
     expect(data.projects[0]?.epics[0]?.span).toMatchObject({ start: '2026-11-10', startSource: 'firstActivity' });
   });
 
+  it('scopes a listed token to its project ids so the repository cannot return unrouted WorkLogs', async () => {
+    const { read } = await run(snapshot({ projects: [project(1, 'LST')] }), {
+      projectAccess: { mode: 'listed', projectIds: [uuid(1)] }, scopes: ['projects:read', 'tasks:read', 'epics:read', 'worklogs:read'],
+    });
+    expect(read.mock.calls[0]?.[2]).toMatchObject({ projectIds: [uuid(1)] });
+    const owner = await run(snapshot({ projects: [project(1, 'LST')] }));
+    expect(owner.read.mock.calls[0]?.[2]).toMatchObject({ projectIds: null });
+  });
+
   it('includes sensitive activity for a caller with sensitive read', async () => {
     const { data, read } = await run(snapshot({
       projects: [project(1, 'SEC')],

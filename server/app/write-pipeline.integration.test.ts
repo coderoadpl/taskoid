@@ -216,7 +216,7 @@ describe('v1 shared write pipeline with real Postgres', () => {
       expect(await counts(fixture.table)).toEqual(before);
       const first = await send();
       expect(first.status).toBe(200);
-      if (['workspaceUpdate', 'tasksBulk', 'tasksQuick', 'auditRevert', 'taskRelationCreate', 'taskRelationDelete', 't3HostMappingPut', 't3HostMappingDelete'].includes(name)) expect(first.headers.get('etag')).toBeNull();
+      if (['workspaceUpdate', 'tasksBulk', 'tasksQuick', 'auditRevert', 'taskRelationCreate', 'taskRelationDelete', 't3HostMappingDelete'].includes(name)) expect(first.headers.get('etag')).toBeNull();
       else expect(first.headers.get('etag')).toMatch(/^"[1-9][0-9]*"$/);
       const body = await first.text();
       const firstCount = await counts(fixture.table);

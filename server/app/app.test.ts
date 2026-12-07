@@ -418,7 +418,7 @@ describe('buildApp routes', () => {
       liveProject: async () => ({ sensitive: false }), liveTask: async () => ({ projectId: storedTask.projectId, sensitive: false }),
       write: async (plan) => { workLogRows.push(...plan.rows); return ok({ response: plan.response, replayed: false }); },
       recordReceipt: async (_tenant, _log, _write, _request, response) => ok({ response, replayed: false }),
-      t3HostMappings: async () => (name === 't3HostMappingDelete' ? [{ host: 'mac', environmentId: 'env-0', updatedAt: '2026-11-23T00:00:00.000Z' }] : []),
+      t3HostMappings: async () => (name === 't3HostMappingDelete' ? [{ host: 'mac', environmentId: 'env-0', version: 1, updatedAt: '2026-11-23T00:00:00.000Z' }] : []),
       writeT3HostMapping: async (plan) => ok({ response: plan.response, replayed: false }),
     };
     if (name.startsWith('workLog') && name !== 'workLogUpsert') await upsertWorkLog(fixture.ctx, 'codex', 'session-1', { host: 'mac', projectId }, deps, writeRequest, serializeTestWrite);

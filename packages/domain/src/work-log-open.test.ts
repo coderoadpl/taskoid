@@ -3,7 +3,7 @@ import { buildT3ThreadUrl, deriveWorkLogOpen, isSshSafeHost, parseT3ThreadUrl, t
 
 const base: WorkLogOpenSource = {
   agentKind: 'claude-code', nativeSessionId: 'session-1', nativeThreadId: null, t3EnvironmentId: null, t3ThreadId: null,
-  threadUrl: null, host: 'mbp', cwd: '/work/repo', repoRoot: '/work/repo', resume: null,
+  threadUrl: null, host: 'mbp', cwd: '/work/repo', repoRoot: '/work/repo',
 };
 
 describe('T3 thread links', () => {
@@ -15,13 +15,20 @@ describe('T3 thread links', () => {
       'https://app.t3.codes/threads/env-1', 'https://app.t3.codes/threads/env-1/thread-1/extra', 'https://app.t3.codes/threads/env-1/thread-1?x=1',
       'https://app.t3.codes/threads/env-1/thread-1#frag', 'https://user@app.t3.codes/threads/env-1/thread-1', 'https://app.t3.codes:444/threads/e/t',
       'https://app.t3.codes/threads/env-1/t3-thread%3A%2F%2Fx', 'https://app.t3.codes/projects/env-1/thread-1', 'not a url',
+      'https://app.t3.codes/threads/./thread-1', 'https://app.t3.codes/threads/../thread-1', 'https://app.t3.codes/threads/env-1/.',
+      'https://app.t3.codes/threads/env-1/..', 'https://app.t3.codes/threads/%2e/thread-1', 'https://app.t3.codes/threads/env-1/%2e%2e',
+      'https://app.t3.codes/threads/env-1/%2E%2E', 'https://app.t3.codes/threads/a/b/../c', 'https://app.t3.codes/threads/env-1/thread-1/',
+      'https://app.t3.codes/threads/env-1/thread%2F1', 'https://app.t3.codes//threads/env-1/thread-1',
     ]) expect(parseT3ThreadUrl(url), url).toBeNull();
   });
 
   it('builds a link that parses back to the same ids', () => {
-    const url = buildT3ThreadUrl('env 1', 'thread/1');
-    expect(url).toBe('https://app.t3.codes/threads/env%201/thread%2F1');
-    expect(parseT3ThreadUrl(buildT3ThreadUrl('env-1', 'thread-1'))).toEqual({ environmentId: 'env-1', threadId: 'thread-1' });
+    const url = buildT3ThreadUrl('env 1', 'thread-1');
+    expect(url).toBe('https://app.t3.codes/threads/env%201/thread-1');
+    expect(url === null ? null : parseT3ThreadUrl(url)).toEqual({ environmentId: 'env 1', threadId: 'thread-1' });
+    for (const [environmentId, threadId] of [['env-1', 'thread/1'], ['.', 'thread-1'], ['env-1', '..'], ['', 'thread-1']] as const) {
+      expect(buildT3ThreadUrl(environmentId, threadId), `${environmentId} ${threadId}`).toBeNull();
+    }
   });
 
   it('rejects hosts that ssh would read as an option', () => {
@@ -49,14 +56,19 @@ describe('deriveWorkLogOpen', () => {
       .toEqual({ kind: 'url', url: 'https://app.t3.codes/threads/e/t' });
   });
 
-  it('resumes Claude Code and Codex sessions as argv with an ssh variant', () => {
+  it('resumes Claude Code and Codex sessions with argv built from the agent kind and session id', () => {
     expect(deriveWorkLogOpen(base)).toEqual({
-      kind: 'terminal', host: 'mbp', cwd: '/work/repo', argv: ['claude', '--resume', 'session-1'], remoteArgv: ['ssh', '-t', 'mbp', 'claude', '--resume', 'session-1'],
+      kind: 'terminal', agentKind: 'claude-code', sessionId: 'session-1', host: 'mbp', cwd: '/work/repo', argv: ['claude', '--resume', 'session-1'],
     });
-    expect(deriveWorkLogOpen({ ...base, agentKind: 'codex', nativeThreadId: 'thread-9' })).toMatchObject({ argv: ['codex', 'resume', 'thread-9'] });
-    expect(deriveWorkLogOpen({ ...base, resume: { executable: 'claude', args: ['-r', 'x; rm -rf /'] } }))
-      .toMatchObject({ argv: ['claude', '-r', 'x; rm -rf /'] });
+    expect(deriveWorkLogOpen({ ...base, agentKind: 'codex', nativeThreadId: 'thread-9' }))
+      .toMatchObject({ agentKind: 'codex', sessionId: 'thread-9', argv: ['codex', 'resume', 'thread-9'] });
     expect(deriveWorkLogOpen({ ...base, host: '-oProxyCommand=evil' })).toMatchObject({ kind: 'copy', text: 'session-1' });
+  });
+
+  it('copies a session id that is not safe to put on a command line', () => {
+    for (const sessionId of ['-x', 'a b', 'x;rm', '$(id)', '`id`', 'a\nb', '.hidden']) {
+      expect(deriveWorkLogOpen({ ...base, nativeSessionId: sessionId }), sessionId).toEqual({ kind: 'copy', text: sessionId, label: 'Claude Code session id' });
+    }
   });
 
   it('copies Antigravity conversation ids with the workspace and any other session id', () => {

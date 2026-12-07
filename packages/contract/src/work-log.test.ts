@@ -104,7 +104,7 @@ describe('work log contract', () => {
   });
 
   it('computes the open action with the tenant host mappings', () => {
-    expect(workLogToWire(log).open).toEqual({ kind: 'terminal', host: 'mbp', cwd: null, argv: ['codex', 'resume', 's-1'], remoteArgv: ['ssh', '-t', 'mbp', 'codex', 'resume', 's-1'] });
+    expect(workLogToWire(log).open).toEqual({ kind: 'terminal', agentKind: 'codex', sessionId: 's-1', host: 'mbp', cwd: null, argv: ['codex', 'resume', 's-1'] });
     const t3 = { ...log, agentKind: 't3-code' as const, t3ThreadId: 'thread-1' };
     expect(workLogToWire(t3).open).toMatchObject({ kind: 'copy', text: 'thread-1' });
     expect(workLogToWire(t3, undefined, new Map([['mbp', 'env-1']])).open).toEqual({ kind: 'url', url: 'https://app.t3.codes/threads/env-1/thread-1' });
