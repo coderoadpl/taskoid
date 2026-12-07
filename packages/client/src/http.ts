@@ -60,6 +60,7 @@ import {
   type StaffRevokeInput,
   type TenantCreateInput,
   type TaskRelationCreateInput,
+  type WorkLogEventInput, type WorkLogsQuery, type WorkLogUpdateInput, type WorkLogUpsertInput,
   type WriteMethod,
 } from '@taskoid/contract';
 import {
@@ -196,6 +197,11 @@ const withIdempotencyKey = (options: ApiClientOptions, key: string | undefined):
   : { ...options, headers: () => ({ ...options.headers?.(), 'Idempotency-Key': key }) };
 const versionedPath = (path: string, id: string, dryRun: boolean) => path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : '');
 
+interface WriteCall { ifMatch?: string | undefined; dryRun?: boolean | undefined; idempotencyKey?: string | undefined; signal?: AbortSignal | undefined }
+const writeOptions = (options: ApiClientOptions, call: WriteCall) => withIdempotencyKey(withIfMatch(options, call.ifMatch), call.idempotencyKey);
+const workLogPath = (path: string, params: Record<string, string>, dryRun = false) =>
+  path.replace(/:([A-Za-z]+)/g, (_, key: string) => encodeURIComponent(params[key] ?? '')) + (dryRun ? '?dryRun=true' : '');
+
 const catalogQueryString = (query: Record<string, unknown>): string => {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
@@ -295,6 +301,13 @@ export const createApiClient = (options: ApiClientOptions) => ({
   cancelEpic: (id: string, input: EpicCloseInput = {}, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request(withIfMatch(options, ifMatch), API_ROUTES.epicCancel.method, versionedPath(API_ROUTES.epicCancel.path, id, dryRun), API_ROUTES.epicCancel.contract.output, input, signal),
   reopenEpic: (id: string, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request(withIfMatch(options, ifMatch), API_ROUTES.epicReopen.method, versionedPath(API_ROUTES.epicReopen.path, id, dryRun), API_ROUTES.epicReopen.contract.output, {}, signal),
   restoreEpic: (id: string, ifMatch?: string, dryRun = false, signal?: AbortSignal) => request(withIfMatch(options, ifMatch), API_ROUTES.epicRestore.method, versionedPath(API_ROUTES.epicRestore.path, id, dryRun), API_ROUTES.epicRestore.contract.output, {}, signal),
+  listWorkLogs: (query: WorkLogsQuery = {}, signal?: AbortSignal) => request(options, API_ROUTES.workLogs.method, API_ROUTES.workLogs.path + catalogQueryString(query), API_ROUTES.workLogs.contract.output, undefined, signal),
+  getWorkLog: (id: string, signal?: AbortSignal) => request(options, API_ROUTES.workLogGet.method, workLogPath(API_ROUTES.workLogGet.path, { id }), API_ROUTES.workLogGet.contract.output, undefined, signal),
+  upsertWorkLog: (agentKind: string, nativeSessionId: string, input: WorkLogUpsertInput, call: WriteCall = {}) => request(writeOptions(options, call), API_ROUTES.workLogUpsert.method, workLogPath(API_ROUTES.workLogUpsert.path, { agentKind, id: nativeSessionId }, call.dryRun), API_ROUTES.workLogUpsert.contract.output, input, call.signal),
+  updateWorkLog: (id: string, input: WorkLogUpdateInput, call: WriteCall = {}) => request(writeOptions(options, call), API_ROUTES.workLogUpdate.method, workLogPath(API_ROUTES.workLogUpdate.path, { id }, call.dryRun), API_ROUTES.workLogUpdate.contract.output, input, call.signal),
+  linkWorkLogTask: (id: string, taskId: string, input: { relation?: 'primary' | 'supporting' | 'review' } = {}, call: WriteCall = {}) => request(writeOptions(options, call), API_ROUTES.workLogLinkTask.method, workLogPath(API_ROUTES.workLogLinkTask.path, { id, taskId }, call.dryRun), API_ROUTES.workLogLinkTask.contract.output, input, call.signal),
+  addWorkLogEvent: (id: string, input: WorkLogEventInput, call: WriteCall = {}) => request(writeOptions(options, call), API_ROUTES.workLogEvent.method, workLogPath(API_ROUTES.workLogEvent.path, { id }, call.dryRun), API_ROUTES.workLogEvent.contract.output, input, call.signal),
+  routeWorkLog: (id: string, projectId: string | null, call: WriteCall = {}) => request(writeOptions(options, call), API_ROUTES.workLogRoute.method, workLogPath(API_ROUTES.workLogRoute.path, { id }, call.dryRun), API_ROUTES.workLogRoute.contract.output, { projectId }, call.signal),
   listTrash: (query: TrashQuery = {}, signal?: AbortSignal) => request(options, API_ROUTES.trash.method, API_ROUTES.trash.path + catalogQueryString(query), API_ROUTES.trash.contract.output, undefined, signal),
   revertAudit: (id: string, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.auditRevert.method, API_ROUTES.auditRevert.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), API_ROUTES.auditRevert.contract.output, {}, signal),
   deleteLabel: (id: string, dryRun = false, signal?: AbortSignal) => request(options, API_ROUTES.labelDelete.method, API_ROUTES.labelDelete.path.replace(':id', encodeURIComponent(id)) + (dryRun ? '?dryRun=true' : ''), labelWriteOutputSchema, {}, signal),

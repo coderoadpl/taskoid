@@ -36,7 +36,9 @@ const NON_COLLECTION_V1_PATHS: readonly string[] = [
   '/api/v1/overview',
 ];
 const NON_COLLECTION_V1_INTENTS: readonly string[] = ['POST /api/v1/audit/:id/revert'];
-const NESTED_V1_ITEM_ROUTES: readonly string[] = ['DELETE /api/v1/tasks/:id/relations/:relationId'];
+const NESTED_V1_ITEM_ROUTES: readonly string[] = [
+  'DELETE /api/v1/tasks/:id/relations/:relationId', 'PUT /api/v1/worklogs/by-session/:agentKind/:id', 'PUT /api/v1/worklogs/:id/tasks/:taskId',
+];
 
 const METHODS = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'];
 const intents: readonly string[] = API_ITEM_INTENTS;

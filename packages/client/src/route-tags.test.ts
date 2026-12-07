@@ -40,6 +40,8 @@ const clientMethods = {
   tasks: 'listTasks',
   epics: 'listEpics', epicGet: 'getEpic', epicCreate: 'createEpic', epicUpdate: 'updateEpic', epicDelete: 'deleteEpic',
   epicStart: 'startEpic', epicComplete: 'completeEpic', epicCancel: 'cancelEpic', epicReopen: 'reopenEpic', epicRestore: 'restoreEpic',
+  workLogs: 'listWorkLogs', workLogGet: 'getWorkLog', workLogUpsert: 'upsertWorkLog', workLogUpdate: 'updateWorkLog',
+  workLogLinkTask: 'linkWorkLogTask', workLogEvent: 'addWorkLogEvent', workLogRoute: 'routeWorkLog',
   audit: 'listAudit', changes: 'listChanges', portfolio: 'portfolio', overview: 'overview', syncSnapshot: 'getSyncSnapshot',
   tasksCreate: 'addTask',
   cards: 'listCards',

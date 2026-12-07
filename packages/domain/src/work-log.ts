@@ -10,15 +10,15 @@ export const workLogRelationSchema = z.enum(['primary', 'supporting', 'review'])
 export type WorkLogRelation = z.infer<typeof workLogRelationSchema>;
 export const workLogArtifactKindSchema = z.enum(['pr', 'commit', 'branch', 'file', 'url']);
 
-const plainText = (max: number) => z.string().min(1).max(max).regex(/^[^\u0000-\u001f\u007f]*$/u, 'Control characters are not allowed');
-export const workLogIdentityTextSchema = plainText(512);
+export const workLogTextSchema = (max: number) => z.string().min(1).max(max).regex(/^[^\u0000-\u001f\u007f]*$/u, 'Control characters are not allowed');
+export const workLogIdentityTextSchema = workLogTextSchema(512);
 
 export const workLogResumeSchema = z.strictObject({
-  executable: plainText(512),
+  executable: workLogTextSchema(512),
   args: z.array(z.string().max(4096).regex(/^[^\u0000]*$/u, 'NUL is not allowed in an argument')).max(64),
 });
 export type WorkLogResume = z.infer<typeof workLogResumeSchema>;
-export const workLogArtifactSchema = z.strictObject({ kind: workLogArtifactKindSchema, value: plainText(2048) });
+export const workLogArtifactSchema = z.strictObject({ kind: workLogArtifactKindSchema, value: workLogTextSchema(2048) });
 export type WorkLogArtifact = z.infer<typeof workLogArtifactSchema>;
 export const workLogTitleSchema = z.string().trim().min(1).max(200);
 export const workLogSummarySchema = z.string().refine((summary) => new TextEncoder().encode(summary).length <= 4096, 'Summary must be at most 4 KiB')
@@ -57,7 +57,8 @@ export const workLogTaskLinkSchema = z.object({ taskId: z.uuid(), relation: work
 export type WorkLogTaskLink = z.infer<typeof workLogTaskLinkSchema>;
 
 export const workLogEventNameSchema = z.string().min(1).max(64).regex(/^[a-z][a-z0-9_.-]*$/u);
-export const workLogEventDataSchema = z.record(z.string(), z.json());
+export const workLogEventDataSchema = z.record(z.string(), z.unknown())
+  .refine((data) => new TextEncoder().encode(JSON.stringify(data)).length <= 16_384, 'Event data must be at most 16 KiB of JSON');
 export const workLogEventSchema = z.object({
   id: z.uuid(), workLogId: z.uuid(), eventName: workLogEventNameSchema, sourceEventId: z.string().min(1).max(200),
   occurredAt: z.iso.datetime(), receivedAt: z.iso.datetime(), data: workLogEventDataSchema,
