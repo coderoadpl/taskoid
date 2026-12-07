@@ -450,4 +450,26 @@ describe('planTodoistJsonMigration', () => {
     expect(plan[3]).toMatchObject({ conflictsWith: ['/b/.claude/todoist.json', '/t-wt-y/.claude/todoist.json'] });
     expect(plan[5]).toMatchObject({ conflictsWith: ['/a/.claude/todoist.json', '/t-wt-y/.claude/todoist.json'] });
   });
+
+  it('keeps losing entries under a key shared only with target duplicates in unresolved repository conflicts', () => {
+    const targetWinnerZ: TodoistJsonCandidate = {
+      source: '/t/.claude/todoist.json', target: '/t/.taskoid.json', primary: true, repoKey: 'z', document: { projectId: 'a' },
+    };
+    const dupAtTargetY: TodoistJsonCandidate = {
+      source: '/t-wt-dup/.claude/todoist.json', target: '/t/.taskoid.json', primary: false, repoKey: 'y', document: { projectId: 'a' },
+    };
+    const loserY: TodoistJsonCandidate = {
+      source: '/t-wt-bad/.claude/todoist.json', target: '/t/.taskoid.json', primary: false, repoKey: 'y', document: { projectId: 'b' },
+    };
+    const cloneC = clone('/c/.claude/todoist.json', '/c/.taskoid.json', 'y', { projectId: 'a' });
+
+    const plan = planTodoistJsonMigration([targetWinnerZ, dupAtTargetY, loserY, cloneC], options);
+    expect(plan.map((item) => [item.source, item.status, 'scope' in item ? item.scope : null])).toEqual([
+      ['/t/.claude/todoist.json', 'conflict', 'repository'],
+      ['/t-wt-dup/.claude/todoist.json', 'duplicate', 'target'],
+      ['/t-wt-bad/.claude/todoist.json', 'conflict', 'target'],
+      ['/c/.claude/todoist.json', 'conflict', 'repository'],
+    ]);
+    expect(plan[3]).toMatchObject({ conflictsWith: ['/t/.claude/todoist.json', '/t-wt-bad/.claude/todoist.json'] });
+  });
 });

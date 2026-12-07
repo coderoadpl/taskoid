@@ -76,7 +76,7 @@ const discoverEntries = (start: string, maxDepth = TODOIST_JSON_MAX_DEPTH): { so
     try {
       entries = readdirSync(directory, { withFileTypes: true });
     } catch (error) {
-      if (depth === 0 && (own === null || isRegularFile(own))) {
+      if (depth === 0) {
         unreadableDirs.push({
           source: directory,
           target: own === null ? join(directory, TASKOID_JSON) : directory,

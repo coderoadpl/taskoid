@@ -368,7 +368,7 @@ export const planTodoistJsonMigration = (
   for (const candidate of ordered) {
     const key = candidate.repoKey;
     const item = items.get(candidate);
-    if (key === undefined || key === null || item === undefined || winners.get(candidate.target)?.repoKeys.has(key) === true) continue;
+    if (key === undefined || key === null || item === undefined || winners.get(candidate.target)?.candidate.repoKey === key) continue;
     if (item.status === 'invalid' || item.status === 'conflict') {
       unresolvedByRepository.set(key, [...unresolvedByRepository.get(key) ?? [], item.source]);
     }

@@ -563,4 +563,28 @@ describe('migrateTodoistJson', () => {
     expect(existsSync(join(root, 'git-scp', '.taskoid.json'))).toBe(false);
     expect(existsSync(join(root, 'git-ssh', '.taskoid.json'))).toBe(false);
   });
+
+  it('reports scan errors on execute-only explicit directories even when .claude/todoist.json is invalid', () => {
+    const blockedDir = join(root, 'blocked-with-dangling-link');
+    mkdirSync(join(blockedDir, '.claude'), { recursive: true });
+    const brokenLink = join(blockedDir, '.claude', 'todoist.json');
+    symlinkSync(join(root, 'missing.json'), brokenLink);
+    const valid = join(root, 'valid-sibling');
+    todoist(valid, { projectId: 'a' });
+
+    chmodSync(blockedDir, 0o111);
+    let report: ReturnType<typeof migrateTodoistJson>;
+    try {
+      report = migrateTodoistJson([blockedDir, valid], { ...options, projectMap, write: true });
+    } finally {
+      chmodSync(blockedDir, 0o755);
+    }
+    expect(report.counts).toMatchObject({ convert: 1, invalid: 2, written: 1 });
+    expect(report.items).toEqual([
+      expect.objectContaining({ status: 'invalid', write: 'skipped', source: brokenLink, error: expect.objectContaining({ message: '.claude/todoist.json is not a regular file' }) }),
+      expect.objectContaining({ status: 'convert', write: 'written', target: join(valid, '.taskoid.json') }),
+      expect.objectContaining({ status: 'invalid', write: 'skipped', source: blockedDir, target: blockedDir, error: expect.objectContaining({ message: 'Directory is not readable' }) }),
+    ]);
+    expect(existsSync(join(valid, '.taskoid.json'))).toBe(true);
+  });
 });
