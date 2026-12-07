@@ -46,11 +46,65 @@ export type SwiftPin = z.infer<typeof pinSchema>;
 export const parsePackageResolved = (text: string): readonly SwiftPin[] =>
   resolvedSchema.parse(JSON.parse(text)).pins;
 
-export const declaresDependencies = (packageSwift: string): boolean => /\.package\s*\(/.test(packageSwift);
+const blockCommentEnd = (swift: string, start: number): number => {
+  let depth = 0;
+  let i = start;
+  while (i < swift.length) {
+    const pair = swift.slice(i, i + 2);
+    if (pair === '/*') {
+      depth += 1;
+      i += 2;
+    } else if (pair === '*/') {
+      depth -= 1;
+      i += 2;
+      if (depth === 0) return i;
+    } else {
+      i += 1;
+    }
+  }
+  return i;
+};
+
+const stringLiteralEnd = (swift: string, start: number): number => {
+  let i = start + 1;
+  while (i < swift.length) {
+    const char = swift.charAt(i);
+    if (char === '\\') i += 2;
+    else if (char === '"' || char === '\n') return i + 1;
+    else i += 1;
+  }
+  return i;
+};
+
+const withoutComments = (swift: string): string => {
+  let code = '';
+  let i = 0;
+  while (i < swift.length) {
+    const pair = swift.slice(i, i + 2);
+    if (pair === '//') {
+      const lineEnd = swift.indexOf('\n', i);
+      i = lineEnd === -1 ? swift.length : lineEnd;
+    } else if (pair === '/*') {
+      i = blockCommentEnd(swift, i);
+      code += ' ';
+    } else if (swift.charAt(i) === '"') {
+      const end = stringLiteralEnd(swift, i);
+      code += swift.slice(i, end);
+      i = end;
+    } else {
+      code += swift.charAt(i);
+      i += 1;
+    }
+  }
+  return code;
+};
 
 const PACKAGE_DECLARATION = /\.package\s*\(/g;
-const PACKAGE_URL = /\.package\s*\(\s*(?:name\s*:\s*"[^"]*"\s*,\s*)?url\s*:\s*"([^"]+)"/g;
+const PACKAGE_URL = /\.package\s*\(\s*(?:name\s*:\s*"[^"]*"\s*,\s*)?url\s*:\s*"([^"]+)"\s*[,)]/g;
 const PACKAGE_PATH = /\.package\s*\(\s*(?:name\s*:\s*"[^"]*"\s*,\s*)?path\s*:/g;
+
+export const declaresDependencies = (packageSwift: string): boolean =>
+  /\.package\s*\(/.test(withoutComments(packageSwift));
 
 const normalizedUrl = (url: string): string => url.replace(/\/+$/, '').replace(/\.git$/, '').toLowerCase();
 
@@ -59,11 +113,14 @@ interface DeclaredPackage {
   readonly url: string;
 }
 
-export const declaredPackages = (packageSwift: string): readonly DeclaredPackage[] =>
-  [...packageSwift.matchAll(PACKAGE_URL)].map((match) => {
+const packagesIn = (code: string): readonly DeclaredPackage[] =>
+  [...code.matchAll(PACKAGE_URL)].map((match) => {
     const url = match[1] ?? '';
     return { identity: normalizedUrl(url).split('/').at(-1) ?? url, url };
   });
+
+export const declaredPackages = (packageSwift: string): readonly DeclaredPackage[] =>
+  packagesIn(withoutComments(packageSwift));
 
 const countOf = (pattern: RegExp, text: string): number => [...text.matchAll(pattern)].length;
 
@@ -72,8 +129,9 @@ export const declarationProblems = (
   packageSwift: string,
   pins: readonly SwiftPin[],
 ): string[] => {
+  const code = withoutComments(packageSwift);
   const pinsByIdentity = new Map(pins.map((pin) => [pin.identity, pin]));
-  const declared = declaredPackages(packageSwift);
+  const declared = packagesIn(code);
   const problems = declared.flatMap(({ identity, url }) => {
     const pin = pinsByIdentity.get(identity);
     if (pin === undefined) return [`${packageDir}: declares ${identity}, which Package.resolved does not pin.`];
@@ -82,11 +140,11 @@ export const declarationProblems = (
     }
     return [];
   });
-  const paths = countOf(PACKAGE_PATH, packageSwift);
+  const paths = countOf(PACKAGE_PATH, code);
   if (paths > 0) {
     problems.push(`${packageDir}: declares a path dependency; only remote source-control dependencies are allowed.`);
   }
-  const unverifiable = countOf(PACKAGE_DECLARATION, packageSwift) - declared.length - paths;
+  const unverifiable = countOf(PACKAGE_DECLARATION, code) - declared.length - paths;
   if (unverifiable > 0) {
     problems.push(
       `${packageDir}: ${String(unverifiable)} dependency declaration(s) not in the literal .package(url: "…") form; the licence check cannot verify them.`,

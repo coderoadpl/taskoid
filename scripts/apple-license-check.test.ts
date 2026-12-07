@@ -65,6 +65,8 @@ describe('apple-license-check', () => {
   it('detects declared dependencies in a manifest', () => {
     expect(declaresDependencies('dependencies: [ .package(url: "x", exact: "1.0.0") ]')).toBe(true);
     expect(declaresDependencies('targets: [ .target(name: "A") ]')).toBe(false);
+    expect(declaresDependencies('.package /* local */ (path: "../Local")')).toBe(true);
+    expect(declaresDependencies('// .package(url: "https://example.org/x.git", from: "1.0.0")')).toBe(false);
   });
 
   it('derives SwiftPM identities from every declared package URL', () => {
@@ -102,10 +104,19 @@ describe('apple-license-check', () => {
     for (const declaration of [
       '.package(id: "jpsim.yams", exact: "5.4.0")',
       '.package(url: yamsURL, exact: "5.4.0")',
-      '.package(/* local */ path: "../Local")',
+      '.package(url: "https://github.com/jpsim/Yams.git".lowercased(), exact: "5.4.0")',
     ]) {
       expect(declarationProblems('apple/Tools', `${yamsManifest},\n${declaration}`, [yamsPin()])).toEqual([unverifiable]);
     }
+  });
+
+  it('ignores declarations inside comments', () => {
+    const manifest = [
+      `${yamsManifest},`,
+      '// .package(id: "org.example", exact: "1.0.0"),',
+      '/* .package(url: "https://example.org/x.git", from: "1.0.0") /* nested */ .package(path: "../Local") */',
+    ].join('\n');
+    expect(declarationProblems('apple/Tools', manifest, [yamsPin()])).toEqual([]);
   });
 
   it('rejects a declared dependency that Package.resolved does not pin', () => {
@@ -128,6 +139,8 @@ describe('apple-license-check', () => {
       'apple/Tools: declares a path dependency; only remote source-control dependencies are allowed.',
     ]);
     expect(declarationProblems('apple/Tools', '.package(name: "Local", path: "../Local")', [])).toHaveLength(1);
+    expect(declarationProblems('apple/Tools', '.package(/* local */ path: "../Local")', [])).toHaveLength(1);
+    expect(declarationProblems('apple/Tools', '.package /* local */ (path: "../Local")', [])).toHaveLength(1);
   });
 
   it('accepts a tagged pin from the allow-listed location', () => {
@@ -185,8 +198,13 @@ describe('apple-license-check', () => {
 
   it('counts pins across packages and passes a clean scratch tree', () => {
     const root = scratchRepo({
+      'apple/Kit': { manifest: yamsManifest, resolved: resolvedFile([yamsPin()]) },
       'apple/Tools': { manifest: yamsManifest, resolved: resolvedFile([yamsPin()]) },
     });
-    expect(checkAppleLicenses(root, ['apple/Tools'], yamsPolicy)).toEqual({ problems: [], packages: 1, pins: 1 });
+    expect(checkAppleLicenses(root, ['apple/Kit', 'apple/Tools'], yamsPolicy)).toEqual({
+      problems: [],
+      packages: 2,
+      pins: 2,
+    });
   });
 });

@@ -59,8 +59,9 @@ How the gates run:
 The Swift grep lint fails on:
 
 - `@unchecked Sendable`, `nonisolated(unsafe)`, `try!`, `as!`, `fatalError(`
-  and `@_exported import` in the module and app sources;
-- `import JavaScriptCore` anywhere in `apple/`;
+  and `@_exported` in the module and app sources;
+- `import JavaScriptCore` anywhere in `apple/` outside the `apple/build/`
+  output;
 - `print(` in `TaskoidKit/Sources`;
 - a `TaskoidKit` target importing a `Taskoid*` module outside its layer
   (`TaskoidSync`: API, Store; `TaskoidFeatures`: Sync, Store; `TaskoidSystem`:
@@ -79,7 +80,7 @@ every pin in both `Package.resolved` files to a licence and fails on:
 - a path dependency, or a declaration not in the literal
   `.package(url: "…")` form, which the check cannot verify.
 
-It needs no Xcode, so it also runs on Linux CI.
+Declarations inside Swift comments are ignored. It needs no Xcode, so it also runs on Linux CI.
 
 The macOS CI job is staged in
 [.github/workflows-staged/apple.yml](../.github/workflows-staged/apple.yml).

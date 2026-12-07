@@ -42,7 +42,7 @@ kit_import_lint() {
 swift_lint() {
   local failed=0
   local -a production=("$kit_dir/Sources" "$apple_dir/Apps")
-  local -a banned=('@unchecked[[:space:]]+Sendable' 'nonisolated\(unsafe\)' 'try!' 'as!' 'fatalError\(' '@_exported[[:space:]]+import')
+  local -a banned=('@unchecked[[:space:]]+Sendable' 'nonisolated\(unsafe\)' 'try!' 'as!' 'fatalError\(' '@_exported([^[:alnum:]_]|$)')
   local pattern
   for pattern in "${banned[@]}"; do
     if grep -rnE --include='*.swift' "$pattern" "${production[@]}"; then
@@ -50,8 +50,13 @@ swift_lint() {
       failed=1
     fi
   done
+  local -a source_roots=()
+  local entry
+  for entry in "$apple_dir"/* "$apple_dir"/.[!.]*; do
+    [[ -e "$entry" && "$entry" != "$apple_dir/build" ]] && source_roots+=("$entry")
+  done
   if grep -rnE --include='*.swift' --exclude-dir=.build --exclude-dir=.swiftpm \
-    "${import_prefix}JavaScriptCore([^[:alnum:]_]|\$)" "$apple_dir" | grep -v "^$apple_dir/build/"; then
+    "${import_prefix}JavaScriptCore([^[:alnum:]_]|\$)" "${source_roots[@]}"; then
     echo "swift-lint: JavaScriptCore is banned (PRD §11.4)." >&2
     failed=1
   fi
