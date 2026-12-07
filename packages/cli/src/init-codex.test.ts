@@ -1,4 +1,4 @@
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -353,6 +353,23 @@ describe('initCodex', () => {
     expect(readdirSync(config.projectDir).sort()).toEqual(['AGENTS.md', 'config.toml']);
   });
 
+  it('refuses an AGENTS.md link whose target differs from config.toml only in case and writes nothing', () => {
+    const shared = dirs();
+    mkdirSync(shared.projectDir);
+    writeFileSync(join(shared.projectDir, 'config.toml'), '# mine\n');
+    symlinkSync('CONFIG.toml', join(shared.projectDir, 'AGENTS.md'));
+    const caseInsensitive = existsSync(join(shared.projectDir, 'CONFIG.toml'));
+    const before = snapshot(shared.projectDir);
+    const result = initCodex({ codexHome: shared.projectDir, projectDir: shared.projectDir, dryRun: false });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.message).toMatch(caseInsensitive ? /^config\.toml and AGENTS\.md both resolve to .*; targets collide; nothing was written$/u : /does not resolve; nothing was written$/u);
+    }
+    expect(snapshot(shared.projectDir)).toEqual(before);
+    expect(readdirSync(shared.projectDir).sort()).toEqual(['AGENTS.md', 'config.toml']);
+    expect(readlinkSync(join(shared.projectDir, 'AGENTS.md'))).toBe('CONFIG.toml');
+  });
+
   it('shares one directory between the Codex home and the project when the four files stay distinct', () => {
     const fresh = dirs();
     const report = run({ codexHome: fresh.projectDir, projectDir: fresh.projectDir });
@@ -534,10 +551,38 @@ describe('initCodex', () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error.message).toMatch(/AGENTS\.md: disk full; 2 earlier write\(s\) could not be rolled back$/u);
-      expect(result.error.details).toMatchObject({ rolledBack: [], cleanupErrors: [] });
+      expect(result.error.details).toMatchObject({ rolledBack: [], cleanupErrors: [], leftDirectories: [] });
     }
     expect(readdirSync(target.codexHome).sort()).toEqual(['config.toml', 'hooks.json']);
-    expect(readdirSync(target.projectDir, { recursive: true })).toEqual(['.agents', join('.agents', 'skills'), join('.agents', 'skills', 'taskoid')]);
+    expect(readdirSync(target.projectDir, { recursive: true })).toEqual([]);
+  });
+
+  it('removes every empty created directory on rollback and reports a created directory that is no longer empty', () => {
+    const target = dirs();
+    mkdirSync(target.projectDir);
+    writeFileSync(join(target.projectDir, 'AGENTS.md'), '# Rules\n');
+    const foreign = join(target.codexHome, 'foreign.txt');
+    let renames = 0;
+    const result = initCodex({ ...target, dryRun: false }, {
+      rename: (from, to) => {
+        renames += 1;
+        if (renames === 3) {
+          writeFileSync(foreign, 'not ours\n');
+          throw new Error('disk full');
+        }
+        renameSync(from, to);
+      },
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.message).toBe(
+        `Cannot write ${join(target.projectDir, 'AGENTS.md')}: disk full; every earlier write was rolled back; 1 created director(ies) left in place because they are not empty (${target.codexHome})`,
+      );
+      expect(result.error.details).toMatchObject({ rolledBack: [join(target.codexHome, 'config.toml'), join(target.codexHome, 'hooks.json')], cleanupErrors: [], leftDirectories: [target.codexHome] });
+    }
+    expect(readdirSync(target.codexHome)).toEqual(['foreign.txt']);
+    expect(readdirSync(target.projectDir)).toEqual(['AGENTS.md']);
+    expect(read(join(target.projectDir, 'AGENTS.md'))).toBe('# Rules\n');
   });
 
   it('refuses a root that is a file', () => {

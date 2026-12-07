@@ -4,7 +4,7 @@ import { StringDecoder } from 'node:string_decoder';
 import type { Writable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import { workLogIdentityTextSchema } from '@taskoid/domain';
+import { hookIdentityText } from '@taskoid/domain';
 import { z } from 'zod';
 
 import { flushHookQueue, runHook, type HookDeps } from './hook.js';
@@ -83,8 +83,8 @@ const sessionIdOf = (event: Record<string, unknown>, threadId: string): string =
   const thread = nestedThreadSchema.safeParse(event['thread']);
   const nested = thread.success ? thread.data : {};
   for (const value of [...SESSION_ID_KEYS.map((key) => event[key]), ...SESSION_ID_KEYS.map((key) => nested[key])]) {
-    const parsed = typeof value === 'string' ? workLogIdentityTextSchema.safeParse(value.trim()) : null;
-    if (parsed?.success === true) return parsed.data;
+    const parsed = hookIdentityText(value);
+    if (parsed !== undefined) return parsed;
   }
   return threadId;
 };

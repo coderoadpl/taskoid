@@ -78,6 +78,10 @@ if (mode === 'plain') {
     setTimeout(() => finish(0), 300);
   } else if (mode === 'hang' || mode === 'grandchild-hang' || mode === 'grandchild-quiet-hang') {
     setInterval(() => {}, 1000);
+  } else if (mode === 'gate') {
+    out({ type: 'turn.completed', usage: { input_tokens: 1 } });
+    while (!existsSync(process.argv[3])) await new Promise((resolve) => setTimeout(resolve, 10));
+    finish(0);
   } else if (mode === 'grandchild' || mode === 'grandchild-quiet') {
     out({ type: 'turn.completed', usage: { input_tokens: 1 } });
     finish(0);
@@ -347,6 +351,13 @@ describe('runWrap', () => {
     expect(unsafe.entries[0]?.nativeSessionId).toBe(PARENT);
   });
 
+  it('falls back to the thread id when the session id is a lone surrogate and still records the WorkLog', async () => {
+    const result = await wrap([], { command: shim('codex-surrogate-session', { thread_id: THREAD, session_id: '\uD800' }), bare: true });
+    expect(result.exitCode).toBe(0);
+    expect(result.entries.map((entry) => [entry.nativeSessionId, entry.threadId])).toEqual([[THREAD, THREAD], [THREAD, THREAD], [THREAD, THREAD]]);
+    expect(summary(result.entries).map(([event]) => event)).toEqual(['SessionStart', 'Stop', 'SessionEnd']);
+  });
+
   it('forwards SIGINT, exits 128 + 2 and records the interruption after the end', async () => {
     const signals = new EventEmitter();
     let sent = false;
@@ -375,27 +386,31 @@ describe('runWrap', () => {
 
   it('aborts the final flush at exactly 5000 ms when no bound is given', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const timeouts = new Set<AbortSignal>();
-    vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
-      const never = new AbortController().signal;
-      timeouts.add(never);
-      return never;
-    });
-    const combined = vi.spyOn(AbortSignal, 'any');
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => new AbortController().signal);
+    const fetched: AbortSignal[] = [];
+    const recording: typeof fetch = (input, init) => {
+      if (init?.signal instanceof AbortSignal) fetched.push(init.signal);
+      return hangingFetch(input, init);
+    };
+    const gate = join(root, `gate-${String(counter + 1)}`);
+    const until = async (condition: () => boolean, failure: string): Promise<void> => {
+      for (let attempt = 0; attempt < 1000; attempt += 1) {
+        if (condition()) return;
+        await sleep(5);
+      }
+      throw new Error(failure);
+    };
     try {
       let settled = false;
-      const running = wrap([], { fetchImpl: hangingFetch, stdinIsTTY: true }).finally(() => {
+      const running = wrap(['gate', gate], { fetchImpl: recording, stdinIsTTY: true }).finally(() => {
         settled = true;
       });
-      const finalSignal = async (): Promise<AbortSignal> => {
-        for (let attempt = 0; attempt < 1000; attempt += 1) {
-          const open = combined.mock.calls.flatMap(([sources]) => sources).find((signal) => !signal.aborted && !timeouts.has(signal));
-          if (open !== undefined && vi.getTimerCount() === 1) return open;
-          await sleep(5);
-        }
-        throw new Error('the final flush never started');
-      };
-      const signal = await finalSignal();
+      await until(() => fetched.length > 0, 'the background flush never started');
+      writeFileSync(gate, '');
+      const open = () => fetched.slice(1).find((candidate) => !candidate.aborted);
+      await until(() => fetched[0]?.aborted === true && open() !== undefined && vi.getTimerCount() === 1, 'the final flush never started');
+      const signal = open();
+      if (signal === undefined) throw new Error('the final flush lost its signal');
       vi.advanceTimersByTime(4999);
       expect(signal.aborted).toBe(false);
       await sleep(20);

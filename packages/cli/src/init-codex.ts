@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { err, ok, validation, type AppError, type Result } from '@taskoid/domain';
@@ -78,7 +78,7 @@ const deepestExisting = (absolute: string): { existing: string; real: string; mi
     existing = dirname(existing);
   }
   try {
-    return { existing, real: realpathSync(existing), missing };
+    return { existing, real: realpathSync.native(existing), missing };
   } catch (error) {
     if (osCode(error) === 'ENOENT') throw new UnsafeFileError(`${existing} is a symbolic link that does not resolve`);
     throw error;
@@ -185,7 +185,7 @@ const linkTargetInside = (root: string, path: string): string => {
   if (!stats.isSymbolicLink()) return path;
   let real: string;
   try {
-    real = realpathSync(path);
+    real = realpathSync.native(path);
   } catch {
     throw new UnsafeFileError(`${path} is a symbolic link that does not resolve`);
   }
@@ -216,13 +216,52 @@ const planFile = (
   };
 };
 
+const swapCase = (name: string): string =>
+  [...name].map((char) => (char === char.toLowerCase() ? char.toUpperCase() : char.toLowerCase())).join('');
+
+const sameNode = (left: string, right: string): boolean => {
+  try {
+    const a = statSync(left, { bigint: true });
+    const b = statSync(right, { bigint: true });
+    return a.dev === b.dev && a.ino === b.ino;
+  } catch (error) {
+    const code = osCode(error);
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+    throw error;
+  }
+};
+
+const caseInsensitiveAt = (directory: string): boolean => {
+  const { real } = deepestExisting(directory);
+  const variant = swapCase(basename(real));
+  return variant === basename(real) || sameNode(real, join(dirname(real), variant));
+};
+
+const nodeKey = (path: string): string | null => {
+  try {
+    const stats = statSync(path, { bigint: true });
+    return `node:${String(stats.dev)}:${String(stats.ino)}`;
+  } catch (error) {
+    const code = osCode(error);
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+    throw error;
+  }
+};
+
+const collisionKeys = (target: string): string[] => {
+  const path = caseInsensitiveAt(dirname(target)) ? `fold:${target.normalize('NFC').toLowerCase()}` : `path:${target}`;
+  const node = nodeKey(target);
+  return node === null ? [path] : [path, node];
+};
+
 const assertNoCollision = (planned: readonly PlannedFile[]): void => {
   const seen = new Map<string, string>();
   for (const file of planned) {
     const target = canonical(file.target);
-    const other = seen.get(target);
+    const keys = collisionKeys(target);
+    const other = keys.map((key) => seen.get(key)).find((name) => name !== undefined);
     if (other !== undefined) throw new InitCodexError(`${other} and ${file.file} both resolve to ${target}; targets collide`);
-    seen.set(target, file.file);
+    for (const key of keys) seen.set(key, file.file);
   }
 };
 
@@ -288,18 +327,26 @@ const removeTemporaries = (temporaries: readonly string[], cleanupErrors: string
   }
 };
 
-const removeCreated = (created: readonly string[], cleanupErrors: string[]): void => {
+interface Cleanup { cleanupErrors: string[]; leftDirectories: string[] }
+
+const NOT_EMPTY: ReadonlySet<string | undefined> = new Set(['ENOTEMPTY', 'EEXIST']);
+
+const removeCreated = (created: readonly string[], cleanup: Cleanup): void => {
   for (const directory of [...created].reverse()) {
     try {
       rmdirSync(directory);
     } catch (error) {
-      cleanupErrors.push(`${directory}: ${message(error)}`);
+      if (NOT_EMPTY.has(osCode(error))) cleanup.leftDirectories.push(directory);
+      else cleanup.cleanupErrors.push(`${directory}: ${message(error)}`);
     }
   }
 };
 
-const leftovers = (cleanupErrors: readonly string[]): string =>
-  (cleanupErrors.length === 0 ? '' : `; ${String(cleanupErrors.length)} leftover path(s) could not be removed (${cleanupErrors.join('; ')})`);
+const leftovers = ({ cleanupErrors, leftDirectories }: Cleanup): string =>
+  (cleanupErrors.length === 0 ? '' : `; ${String(cleanupErrors.length)} leftover path(s) could not be removed (${cleanupErrors.join('; ')})`)
+  + (leftDirectories.length === 0 ? '' : `; ${String(leftDirectories.length)} created director(ies) left in place because they are not empty (${leftDirectories.join('; ')})`);
+
+const isClean = ({ cleanupErrors, leftDirectories }: Cleanup): boolean => cleanupErrors.length === 0 && leftDirectories.length === 0;
 
 interface Staged { planned: PlannedFile; temporary: string; backup: { bytes: Buffer; mode: number } | null }
 
@@ -327,12 +374,12 @@ const apply = (planned: readonly PlannedFile[], files: readonly InitCodexFile[],
       const backup = backupOf(file, io);
       staged.push({ planned: file, temporary: stage(file, scratch), backup });
     } catch (error) {
-      const cleanupErrors: string[] = [];
-      removeTemporaries(scratch.temporaries, cleanupErrors);
-      removeCreated(scratch.created, cleanupErrors);
+      const cleanup: Cleanup = { cleanupErrors: [], leftDirectories: [] };
+      removeTemporaries(scratch.temporaries, cleanup.cleanupErrors);
+      removeCreated(scratch.created, cleanup);
       return err(validation(
-        `Cannot write ${file.path}: ${message(error)}${cleanupErrors.length === 0 ? '; nothing was written' : leftovers(cleanupErrors)}`,
-        { files, applied: [], rolledBack: [], failed: file.path, cleanupErrors },
+        `Cannot write ${file.path}: ${message(error)}${isClean(cleanup) ? '; nothing was written' : leftovers(cleanup)}`,
+        { files, applied: [], rolledBack: [], failed: file.path, ...cleanup },
       ));
     }
   }
@@ -343,7 +390,7 @@ const apply = (planned: readonly PlannedFile[], files: readonly InitCodexFile[],
       io.rename(item.temporary, item.planned.target);
       committed.push(item);
     } catch (error) {
-      const cleanupErrors: string[] = [];
+      const cleanup: Cleanup = { cleanupErrors: [], leftDirectories: [] };
       const rolledBack: string[] = [];
       for (const done of [...committed].reverse()) {
         try {
@@ -353,13 +400,13 @@ const apply = (planned: readonly PlannedFile[], files: readonly InitCodexFile[],
           continue;
         }
       }
-      removeTemporaries(scratch.temporaries, cleanupErrors);
-      if (rolledBack.length === committed.length) removeCreated(scratch.created, cleanupErrors);
+      removeTemporaries(scratch.temporaries, cleanup.cleanupErrors);
+      removeCreated(scratch.created, cleanup);
       const applied = committed.map((done) => done.planned.path);
       const kept = applied.length - rolledBack.length;
       return err(validation(
-        `Cannot write ${item.planned.path}: ${message(error)}; ${kept === 0 ? 'every earlier write was rolled back' : `${String(kept)} earlier write(s) could not be rolled back`}${leftovers(cleanupErrors)}`,
-        { files, applied, rolledBack, failed: item.planned.path, cleanupErrors },
+        `Cannot write ${item.planned.path}: ${message(error)}; ${kept === 0 ? 'every earlier write was rolled back' : `${String(kept)} earlier write(s) could not be rolled back`}${leftovers(cleanup)}`,
+        { files, applied, rolledBack, failed: item.planned.path, ...cleanup },
       ));
     }
   }

@@ -32,10 +32,10 @@ const wellFormedTextSchema = z.string().refine(isWellFormedText, { message: 'mus
 export type HookPayload = z.infer<typeof hookPayloadSchema>;
 type Env = Readonly<Record<string, string | undefined>>;
 
-const identityText = (value: unknown): string | undefined => {
+export const hookIdentityText = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
-  return workLogIdentityTextSchema.safeParse(trimmed).success ? trimmed : undefined;
+  return workLogIdentityTextSchema.safeParse(trimmed).success && isWellFormedText(trimmed) ? trimmed : undefined;
 };
 const pathText = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -169,7 +169,7 @@ export const normalizeHook = (harness: HookHarness, event: HookEvent, payload: H
   const nestedThread = codex ? hookPayloadSchema.safeParse(payload['thread']) : null;
   const thread = nestedThread?.success === true ? nestedThread.data : {};
   if (harness !== 'antigravity') {
-    nativeSessionId = pick(payload, identityText, 'session_id', 'sessionId') ?? (codex ? pick(thread, identityText, 'sessionId', 'session_id', 'id') : undefined);
+    nativeSessionId = pick(payload, hookIdentityText, 'session_id', 'sessionId') ?? (codex ? pick(thread, hookIdentityText, 'sessionId', 'session_id', 'id') : undefined);
   }
   if (nativeSessionId === undefined) return err(validation(`The ${harness} hook payload has no session id`));
   const stopHookActive = payload['stop_hook_active'] === true || payload['stopHookActive'] === true;
@@ -177,27 +177,27 @@ export const normalizeHook = (harness: HookHarness, event: HookEvent, payload: H
   const failing = event === 'PostToolUseFailure' || event === 'StopFailure' || modelFailed;
   return ok({
     harness, event, nativeSessionId, stopHookActive, modelFailed,
-    nativeThreadId: codex ? pick(payload, identityText, 'thread_id', 'threadId') ?? pick(thread, identityText, 'id') : undefined,
-    rootSessionId: pick(payload, identityText, 'root_session_id', 'rootSessionId')
-      ?? (codex ? pick(payload, identityText, 'parent_session_id', 'parentSessionId') ?? pick(thread, identityText, 'sessionId', 'session_id') : undefined),
+    nativeThreadId: codex ? pick(payload, hookIdentityText, 'thread_id', 'threadId') ?? pick(thread, hookIdentityText, 'id') : undefined,
+    rootSessionId: pick(payload, hookIdentityText, 'root_session_id', 'rootSessionId')
+      ?? (codex ? pick(payload, hookIdentityText, 'parent_session_id', 'parentSessionId') ?? pick(thread, hookIdentityText, 'sessionId', 'session_id') : undefined),
     forkedFromThreadId: codex
-      ? pick(payload, identityText, 'forked_from_id', 'forkedFromId', 'forked_from_thread_id', 'forkedFromThreadId', 'parent_thread_id', 'parentThreadId')
-        ?? pick(thread, identityText, 'forkedFromId', 'forked_from_id')
+      ? pick(payload, hookIdentityText, 'forked_from_id', 'forkedFromId', 'forked_from_thread_id', 'forkedFromThreadId', 'parent_thread_id', 'parentThreadId')
+        ?? pick(thread, hookIdentityText, 'forkedFromId', 'forked_from_id')
       : undefined,
-    agentId: pick(payload, identityText, 'agent_id', 'agentId'),
-    agentType: pick(payload, identityText, 'agent_type', 'agentType'),
+    agentId: pick(payload, hookIdentityText, 'agent_id', 'agentId'),
+    agentType: pick(payload, hookIdentityText, 'agent_type', 'agentType'),
     cwd, repoRoot: repoRoot ?? pick(payload, pathText, 'workspaceRoot', 'workspace_root'),
     transcriptPath: pick(payload, pathText, 'transcript_path', 'transcriptPath'),
-    source: allowed(SESSION_SOURCES, pick(payload, identityText, 'source'), undefined),
-    promptId: pick(payload, identityText, 'prompt_id', 'promptId'),
-    toolUseId: pick(payload, identityText, 'tool_use_id', 'toolUseId'),
-    toolName: pick(payload, identityText, 'tool_name', 'toolName'),
-    turnId: pick(payload, identityText, 'turn_id', 'turnId'),
-    runId: event === 'SessionStart' ? pick(payload, identityText, 'event_id', 'eventId', 'run_id', 'runId', 'invocation_id', 'invocationId') : undefined,
-    model: pick(payload, identityText, 'model'),
+    source: allowed(SESSION_SOURCES, pick(payload, hookIdentityText, 'source'), undefined),
+    promptId: pick(payload, hookIdentityText, 'prompt_id', 'promptId'),
+    toolUseId: pick(payload, hookIdentityText, 'tool_use_id', 'toolUseId'),
+    toolName: pick(payload, hookIdentityText, 'tool_name', 'toolName'),
+    turnId: pick(payload, hookIdentityText, 'turn_id', 'turnId'),
+    runId: event === 'SessionStart' ? pick(payload, hookIdentityText, 'event_id', 'eventId', 'run_id', 'runId', 'invocation_id', 'invocationId') : undefined,
+    model: pick(payload, hookIdentityText, 'model'),
     prompt: event === 'UserPromptSubmit' ? rawText(payload, 'prompt', 'user_prompt', 'userPrompt') : undefined,
     failure: failing ? hookFailure(payload, event === 'PostToolUseFailure' ? 'tool_error' : 'unknown') : undefined,
-    reason: event === 'SessionEnd' ? allowed(END_REASONS, pick(payload, identityText, 'reason'), 'other') : undefined,
+    reason: event === 'SessionEnd' ? allowed(END_REASONS, pick(payload, hookIdentityText, 'reason'), 'other') : undefined,
     ...t3,
   });
 };
@@ -268,10 +268,19 @@ export interface HookDedupeParts {
   sourceId: string;
   epoch: number;
 }
-export const hookDedupeKey = (parts: HookDedupeParts): string =>
-  [
+export const HOOK_DEDUPE_KEY_MAX = 4096;
+export const hookDedupeKey = (parts: HookDedupeParts): string => {
+  const raw = [
     parts.destination, parts.installationId, parts.harness, parts.nativeSessionId, parts.threadId ?? '', parts.agentId ?? '', parts.event,
     parts.sourceKind, parts.sourceId, String(parts.epoch),
+  ].map(encodeURIComponent).join('|');
+  return raw.length <= HOOK_DEDUPE_KEY_MAX ? raw : `h:${sha256Hex(raw)}`;
+};
+export type HookLegacyDedupeParts = Omit<HookDedupeParts, 'sourceKind'>;
+export const legacyHookDedupeKey = (parts: HookLegacyDedupeParts): string =>
+  [
+    parts.destination, parts.installationId, parts.harness, parts.nativeSessionId, parts.threadId ?? '', parts.agentId ?? '', parts.event,
+    parts.epoch === 0 ? parts.sourceId : `${parts.sourceId}@${String(parts.epoch)}`,
   ].map(encodeURIComponent).join('|');
 
 type HookLocation = { repoRoot: string | null; worktreePath: string | null };
@@ -328,7 +337,7 @@ const outboxEventSchema = z.object({
 });
 export const hookOutboxEntrySchema = z.object({
   version: z.literal(2),
-  key: z.string().min(1).max(4096),
+  key: z.string().min(1).max(HOOK_DEDUPE_KEY_MAX),
   sequence: z.number().int().positive(),
   createdAt: z.iso.datetime({ offset: true }),
   origin: wellFormedTextSchema.min(1),
@@ -361,6 +370,7 @@ export interface HookPlanInput {
 }
 export interface HookPlan {
   entry: HookOutboxEntry | null;
+  aliases?: readonly string[];
   context: HookContextPlan | null;
   state: HookSessionState;
 }
@@ -486,12 +496,18 @@ export const planHook = (input: HookPlanInput): HookPlan => {
   }
   const epoch = reopening ? log.epoch + 1 : log.epoch;
   const sequence = Math.max(nowMs, state.lastSequence + 1);
-  const key = hookDedupeKey({
+  const identity = {
     destination: `${input.origin}|${input.workspace ?? ''}`, installationId: input.installationId, harness: session.harness,
-    nativeSessionId: session.nativeSessionId, threadId, agentId, event: session.event, epoch,
+    nativeSessionId: session.nativeSessionId, threadId, agentId, event: session.event,
+  };
+  const key = hookDedupeKey({
+    ...identity, epoch,
     ...(spec === 'activity' ? { sourceKind: 'stop', sourceId: String(sequence) } : { sourceKind: spec.sourceKind, sourceId: spec.sourceId }),
   });
-  if (state.sentKeys.includes(key)) return { entry: null, context, state };
+  const aliases = spec === 'activity'
+    ? []
+    : [legacyHookDedupeKey({ ...identity, epoch: log.epoch, sourceId: session.event === 'SessionStart' ? input.payloadDigest : spec.sourceId })];
+  if ([key, ...aliases].some((known) => state.sentKeys.includes(known))) return { entry: null, context, state };
   state = withHookLogState({ ...state, lastSequence: sequence }, logKey, spec === 'activity'
     ? { lastStopAt: nowMs, outcome: undefined }
     : {
@@ -518,7 +534,7 @@ export const planHook = (input: HookPlanInput): HookPlan => {
     upsert: agentId === null ? upsert : { ...upsert, ...defined({ agentId, agentType: session.agentType }) },
     parent: agentId === null ? null : base, workLogEvent,
   };
-  return { entry, context, state };
+  return { entry, aliases, context, state };
 };
 
 export interface HookContextStatus { workLogId: string | null; pending: number }

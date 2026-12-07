@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
 import { toProblem, workLogEventToWire, workLogToWire } from '@taskoid/contract';
-import { decodePublicId, emptyHookSessionState, encodePublicId, type WorkLog } from '@taskoid/domain';
+import { decodePublicId, emptyHookSessionState, encodePublicId, legacyHookDedupeKey, type WorkLog } from '@taskoid/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -441,6 +441,53 @@ describe('runHook events', () => {
     expect((await hook(harness, 'codex', 'PreToolUse', { session_id: 's' }, server.fetchImpl)).action).toBe('ignored');
     expect((await hook(harness, 'codex', 'Stop', {}, server.fetchImpl)).action).toBe('ignored');
     expect(server.requests).toHaveLength(0);
+  });
+});
+
+describe('runHook across the dedupe key upgrade', () => {
+  const tool = (sessionId: string) => ({ session_id: sessionId, tool_name: 'mcp__taskoid__task_get', tool_use_id: 'tu-1' });
+  const legacyFor = (outboxDir: string, sessionId: string) => legacyHookDedupeKey({
+    destination: hookDestination(ORIGIN, 'acme'), installationId: openHookOutbox(outboxDir).installationId, harness: 'claude-code', nativeSessionId: sessionId,
+    threadId: null, agentId: null, event: 'PostToolUse', sourceId: 'tu-1', epoch: 0,
+  });
+
+  it('dedupes a replayed PostToolUse whose pre-upgrade key was already sent', async () => {
+    const harness = setup();
+    openHookOutbox(harness.outboxDir).writeState(scope('up-1'), { ...emptyHookSessionState(), sentKeys: [legacyFor(harness.outboxDir, 'up-1')] });
+    const server = fakeServer();
+    expect(await hook(harness, 'claude-code', 'PostToolUse', tool('up-1'), server.fetchImpl)).toMatchObject({ queued: false, pending: 0 });
+    expect(server.requests.filter((request) => request.path.endsWith('/events'))).toEqual([]);
+    expect(readdirSync(join(harness.outboxDir, 'entries'))).toEqual([]);
+  });
+
+  it('refuses to queue a PostToolUse offline while its pre-upgrade entry is still pending', async () => {
+    const harness = setup();
+    expect(await hook(harness, 'claude-code', 'PostToolUse', tool('up-2'), downFetch)).toMatchObject({ queued: true, pending: 1 });
+    const entries = join(harness.outboxDir, 'entries');
+    const [name = ''] = readdirSync(entries);
+    const legacy = legacyFor(harness.outboxDir, 'up-2');
+    const queued = z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(join(entries, name), 'utf8')));
+    rmSync(join(entries, name));
+    writeFileSync(join(entries, `${hookDigest(legacy)}.json`), JSON.stringify({ ...queued, key: legacy }), { mode: 0o600 });
+    openHookOutbox(harness.outboxDir).writeState(scope('up-2'), emptyHookSessionState());
+    expect(openHookOutbox(harness.outboxDir).list().map(({ entry }) => entry.key)).toEqual([legacy]);
+    expect(await hook(harness, 'claude-code', 'PostToolUse', tool('up-2'), downFetch)).toMatchObject({ queued: false, pending: 1 });
+    expect(readdirSync(entries)).toEqual([`${hookDigest(legacy)}.json`]);
+  });
+
+  it('queues, lists intact and dedupes an event whose raw key would exceed 4096 characters', async () => {
+    const origin = 'https://taskoid.example';
+    const longConfig: CliConfig = { version: 2, currentOrigin: origin, profiles: { [origin]: { token: 'tok', tenant: 'acme' } } };
+    const harness = setup();
+    const payload = { session_id: 's', tool_name: 'mcp__taskoid__task_get', tool_use_id: '漢'.repeat(444) };
+    expect(await hook(harness, 'claude-code', 'PostToolUse', payload, downFetch, { config: longConfig })).toMatchObject({ queued: true, pending: 1 });
+    const listed = openHookOutbox(harness.outboxDir).list();
+    expect(listed).toHaveLength(1);
+    expect(listed[0]?.entry).toMatchObject({ origin, workspace: 'acme', nativeSessionId: 's', event: 'PostToolUse' });
+    expect(listed[0]?.entry.key).toMatch(/^h:[0-9a-f]{64}$/u);
+    expect(readdirSync(join(harness.outboxDir, 'entries'))).toHaveLength(1);
+    expect(await hook(harness, 'claude-code', 'PostToolUse', payload, downFetch, { config: longConfig })).toMatchObject({ queued: false, pending: 1 });
+    expect(openHookOutbox(harness.outboxDir).list()).toHaveLength(1);
   });
 });
 

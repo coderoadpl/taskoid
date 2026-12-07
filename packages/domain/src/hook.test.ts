@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  checkedHookRoute, emptyHookSessionState, extractTaskRefs, formatHookContext, HOOK_CONTEXT_MAX_LINES, HOOK_EVENTS, HOOK_HARNESSES, hookDedupeKey,
+  checkedHookRoute, emptyHookSessionState, extractTaskRefs, formatHookContext, HOOK_CONTEXT_MAX_LINES, HOOK_DEDUPE_KEY_MAX, HOOK_EVENTS, HOOK_HARNESSES, hookDedupeKey,
   hookLogKey, hookOutboxEntrySchema, hookOutput, hookPayloadDigest, isNonBlockingHookOutput, isTaskoidTool, normalizeHook, parseHookEvent, parseHookHarness, planHook,
-  isWellFormedText, rememberSentKey, renderHookContext, STOP_DEBOUNCE_MS, stopDue, taskRefsChanged,
+  isWellFormedText, legacyHookDedupeKey, rememberSentKey, renderHookContext, STOP_DEBOUNCE_MS, stopDue, taskRefsChanged,
   type HookEvent, type HookHarness, type HookPayload, type HookPlanInput, type HookRoute, type HookSession, type HookSessionState,
 } from './hook.js';
 import { encodePublicId } from './public-id.js';
@@ -220,6 +220,18 @@ describe('dedupe', () => {
     expect(hookDedupeKey({ ...parts, sourceId: 'x', epoch: 1 })).not.toBe(hookDedupeKey(parts));
   });
 
+  it('keeps a key of at most 4096 characters verbatim and hashes a longer one', () => {
+    const parts = {
+      destination: 'https://taskoid.example|acme', installationId: 'ins_1', harness: 'claude-code', nativeSessionId: 's', threadId: null, agentId: null,
+      event: 'PostToolUse', sourceKind: 'tool', sourceId: '', epoch: 0,
+    } as const;
+    const room = HOOK_DEDUPE_KEY_MAX - hookDedupeKey(parts).length;
+    expect(hookDedupeKey({ ...parts, sourceId: 'a'.repeat(room) })).toHaveLength(HOOK_DEDUPE_KEY_MAX);
+    const hashed = hookDedupeKey({ ...parts, sourceId: 'a'.repeat(room + 1) });
+    expect(hashed).toMatch(/^h:[0-9a-f]{64}$/u);
+    expect(hookDedupeKey({ ...parts, sourceId: 'a'.repeat(room + 2) })).not.toBe(hashed);
+  });
+
   it('keeps the latest 64 sent keys', () => {
     let state: HookSessionState = emptyHookSessionState();
     for (let index = 0; index < 70; index += 1) state = rememberSentKey(state, `k${String(index)}`);
@@ -329,6 +341,25 @@ describe('planHook', () => {
     const child = plan({ session: session('claude-code', 'Stop', { session_id: 's', agent_id: 'agent-7' }) });
     expect(child.entry?.agentId).toBe('agent-7');
     expect(plan({ session: session('claude-code', 'Stop', { session_id: 's' }), state: child.state, nowMs: NOW + 1 }).entry).not.toBeNull();
+  });
+
+  it('dedupes a PostToolUse replayed after an upgrade when its pre-upgrade key was already sent', () => {
+    const tool = session('claude-code', 'PostToolUse', { session_id: 's', tool_name: 'mcp__taskoid__task_get', tool_use_id: 'tu-1' });
+    const legacy = ['https://taskoid.example|acme', INSTALLATION, 'claude-code', 's', '', '', 'PostToolUse', 'tu-1'].map(encodeURIComponent).join('|');
+    expect(legacyHookDedupeKey({
+      destination: 'https://taskoid.example|acme', installationId: INSTALLATION, harness: 'claude-code', nativeSessionId: 's', threadId: null, agentId: null,
+      event: 'PostToolUse', sourceId: 'tu-1', epoch: 0,
+    })).toBe(legacy);
+    const fresh = plan({ session: tool });
+    expect(fresh.entry).not.toBeNull();
+    expect(fresh.aliases).toEqual([legacy]);
+    expect(fresh.entry?.key).not.toBe(legacy);
+    const upgraded: HookSessionState = { ...emptyHookSessionState(), sentKeys: [legacy] };
+    expect(plan({ session: tool, state: upgraded }).entry).toBeNull();
+    const start = session('claude-code', 'SessionStart', { session_id: 's', source: 'startup' });
+    const startLegacy = ['https://taskoid.example|acme', INSTALLATION, 'claude-code', 's', '', '', 'SessionStart', 'digest'].map(encodeURIComponent).join('|');
+    expect(plan({ session: start }).aliases).toEqual([startLegacy]);
+    expect(plan({ session: start, state: { ...emptyHookSessionState(), sentKeys: [startLegacy] } }).entry).toBeNull();
   });
 
   it('dedupes a replayed SessionStart after it was sent', () => {

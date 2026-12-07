@@ -403,7 +403,7 @@ export const runHook = async (request: HookRequest, deps: HookDeps): Promise<Hoo
       session: session.value, route, state: outbox.readState(scope), nowMs: deps.now(), host, installationId: outbox.installationId,
       origin: target.origin, workspace: target.workspace, payloadDigest: hookPayloadDigest(payload),
     });
-    const enqueued = plan.entry === null ? null : outbox.enqueue(plan.entry);
+    const enqueued = plan.entry === null ? null : outbox.enqueue(plan.entry, plan.aliases);
     if (enqueued !== 'full') outbox.writeState(scope, plan.state);
     return { plan, enqueued };
   }, request.signal);

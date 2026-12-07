@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  chmodSync, closeSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeSync,
+  chmodSync, closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -37,7 +37,7 @@ type DestinationRecord = z.infer<typeof destinationRecordSchema>;
 
 export interface HookOutbox {
   installationId: string;
-  enqueue: (entry: HookOutboxEntry) => 'queued' | 'duplicate' | 'full';
+  enqueue: (entry: HookOutboxEntry, aliases?: readonly string[]) => 'queued' | 'duplicate' | 'full';
   list: () => QueuedEntry[];
   remove: (id: string) => void;
   readState: (scope: HookStateScope) => HookSessionState;
@@ -191,7 +191,8 @@ export const openHookOutbox = (root: string): HookOutbox => {
 
   return {
     installationId,
-    enqueue: (entry) => {
+    enqueue: (entry, aliases = []) => {
+      if (aliases.some((alias) => existsSync(join(entries, `${hookDigest(alias)}.json`)))) return 'duplicate';
       if (!makeRoom()) return 'full';
       return writePrivate(entries, `${hookDigest(entry.key)}.json`, entry, false) ? 'queued' : 'duplicate';
     },
