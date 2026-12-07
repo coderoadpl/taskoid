@@ -12,6 +12,7 @@ export const epicRecord = sql`jsonb_build_object('id', id, 'tenantId', tenant_id
 const epicRows = (plan: PlannedWrite<CatalogRow>) => plan.rows.flatMap((row) => row.kind === 'epic' ? [{ ...row.value, refNumber: Number(row.value.ref.slice(2)) }] : []);
 const detachments = (plan: PlannedWrite<CatalogRow>) => plan.rows.flatMap((row) => row.kind !== 'epic' || !row.detachGroup ? [] : row.detachGroup.taskIds
   .map((taskId) => ({ epicId: row.value.id, groupId: row.detachGroup?.groupId, taskId, ord: plan.rows.findIndex((r) => r.kind !== 'epic' && r.value.id === taskId) + 1 })));
+const workLogLinks = (plan: PlannedWrite<CatalogRow>, field: 'workLogLinks' | 'workLogUnlinks') => plan.rows.flatMap((row) => row.kind === 'epic' ? row[field] ?? [] : []);
 export const nextEpicNumber = (plan: PlannedWrite<CatalogRow>) => Math.max(0, ...plan.rows.flatMap((row) => row.kind === 'epic' && row.advanceEpicCounter ? [Number(row.value.ref.slice(2)) + 1] : []));
 
 export const epicWrites = (plan: PlannedWrite<CatalogRow>) => sql`
@@ -29,4 +30,13 @@ export const epicWrites = (plan: PlannedWrite<CatalogRow>) => sql`
  SELECT ${plan.tenantId}, d."epicId", d."groupId", d."taskId", ${auditSeq(plan, sql`d.ord`)}
  FROM jsonb_to_recordset(${JSON.stringify(detachments(plan))}::jsonb) AS d("epicId" uuid, "groupId" uuid, "taskId" uuid, ord integer), eligible
  WHERE EXISTS (SELECT 1 FROM written_epic) RETURNING task_id
+ ), linked_worklog AS (
+ INSERT INTO worklog_tasks (tenant_id, work_log_id, task_id, relation)
+ SELECT ${plan.tenantId}, l."workLogId", l."taskId", 'supporting'
+ FROM jsonb_to_recordset(${JSON.stringify(workLogLinks(plan, 'workLogLinks'))}::jsonb) AS l("workLogId" uuid, "taskId" uuid), eligible
+ WHERE EXISTS (SELECT 1 FROM written_epic) ON CONFLICT (work_log_id, task_id) DO NOTHING RETURNING task_id
+ ), unlinked_worklog AS (
+ DELETE FROM worklog_tasks w USING jsonb_to_recordset(${JSON.stringify(workLogLinks(plan, 'workLogUnlinks'))}::jsonb) AS l("workLogId" uuid, "taskId" uuid)
+ WHERE w.tenant_id = ${plan.tenantId} AND w.work_log_id = l."workLogId" AND w.task_id = l."taskId" AND w.relation = 'supporting'
+ AND EXISTS (SELECT 1 FROM eligible) AND EXISTS (SELECT 1 FROM written_epic) RETURNING w.task_id
  ),`;

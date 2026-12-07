@@ -28,6 +28,7 @@
         "blockedReason": null,
         "assigneeActorId": null,
         "externalRefs": [],
+        "completedAt": "<timestamp>",
         "id": "<tsk#3>",
         "tenantId": "tenant-acme",
         "workspaceId": "<wsp#1>",
@@ -39,7 +40,6 @@
         "updatedByActorId": "<act#1>",
         "createdAt": "<timestamp>",
         "updatedAt": "<timestamp>",
-        "completedAt": "<timestamp>",
         "cancelledAt": null,
         "version": 2
       },

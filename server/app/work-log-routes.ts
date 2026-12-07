@@ -43,7 +43,7 @@ export const registerWorkLogRoutes = (app: WorkLogApp, deps: AppDeps) => {
     writeRoute(method, path, run, (data) => `"${data.workLog.version}"`);
 
   app.get(API_PATHS.workLogs, async (c) => respond(c.req, await listWorkLogs(ctx(c.get('identity')), c.req.query(), deps)));
-  app.get(API_PATHS.workLogGet, async (c) => respondVersioned(c.req, await getWorkLog(ctx(c.get('identity')), param(c, 'id'), deps)));
+  app.get(API_PATHS.workLogGet, async (c) => respondVersioned(c.req, await getWorkLog(ctx(c.get('identity')), param(c, 'id'), deps, c.req.query())));
   write('PUT', API_PATHS.workLogUpsert, (context, c, body, request, serialize) =>
     upsertWorkLog(context, param(c, 'agentKind'), param(c, 'id'), body, deps, request, serialize));
   write('PATCH', API_PATHS.workLogUpdate, (context, c, body, request, serialize) => updateWorkLog(context, param(c, 'id'), body, deps, request, serialize));

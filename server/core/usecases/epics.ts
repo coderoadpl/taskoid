@@ -4,16 +4,16 @@ import {
   type AppError, type AuditEvent, type Epic, type EpicAction, type EpicProgress, type Result, type Task,
 } from '@taskoid/domain';
 import {
-  decodeRankCursor, emptyProjectInputSchema, epicRecordToWire, ifMatchSchema, encodeRankCursor, epicCloseInputSchema, epicCreateInputSchema, epicListQuerySchema, epicToWire,
-  epicUpdateInputSchema, PAGE_LIMIT_DEFAULT, taskListItem, type EpicWriteResult,
+  auditEventIdSchema, decodeRankCursor, emptyProjectInputSchema, epicBatchInputSchema, epicBatchResultSchema, epicRecordToWire, ifMatchSchema, encodeRankCursor, epicCloseInputSchema, epicCreateInputSchema, epicListQuerySchema, epicToWire,
+  epicUpdateInputSchema, PAGE_LIMIT_DEFAULT, taskListItem, type EpicBatchResult, type EpicWriteResult,
 } from '@taskoid/contract';
-import type { z } from 'zod';
-import { authorize, authorizeTenant, mayOnProject } from '../authorize.js';
+import { z } from 'zod';
+import { authorize, authorizeTenant, mayOnProject, mayOnUnresolvedProject } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import type { EpicRepository } from '../ports.js';
-import { catalogRank, isCatalogRetry, planCatalog, taskCascadeSchema, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
-import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
-import { liveActor } from './task-update.js';
+import { catalogRank, isCatalogRetry, planCatalog, planCatalogBatch, taskCascadeSchema, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
+import { executePlan, type AppliedWrite, type StoredResponse, type WriteRequest } from '../write.js';
+import { inheritEpic, liveActor } from './task-update.js';
 import { taskDescendants } from './task-tree.js';
 
 export type EpicCommand = 'create' | 'update' | 'delete' | 'restore' | EpicAction;
@@ -127,7 +127,7 @@ const freeRank = (snapshot: CatalogSnapshot, epic: Epic) => {
   return ranks.includes(epic.rank) ? generateKeyBetween(ranks.at(-1) ?? null, null) : epic.rank;
 };
 
-const withEpic = (epic: Epic, extra: Partial<Pick<Extract<CatalogRow, { kind: 'epic' }>, 'detachGroup' | 'advanceEpicCounter'>> = {}): CatalogRow => ({ kind: 'epic', value: epic, ...extra });
+const withEpic = (epic: Epic, extra: Partial<Pick<Extract<CatalogRow, { kind: 'epic' }>, 'detachGroup' | 'advanceEpicCounter' | 'workLogLinks' | 'workLogUnlinks'>> = {}): CatalogRow => ({ kind: 'epic', value: epic, ...extra });
 const checkEpicVersion = (epic: Epic, ifMatch: string | undefined): Result<true, AppError> => {
   if (ifMatch === undefined) return ok(true);
   if (!ifMatchSchema.safeParse(ifMatch).success) return err(validation('Invalid If-Match validator'));
@@ -209,7 +209,7 @@ const epicOutput = (ctx: Ctx, snapshot: CatalogSnapshot, planned: Pick<EpicPlan,
   const tasks = snapshot.tasks.map((task) => changed.get(task.id) ?? task);
   return {
     epic: epicToWire(planned.epic, progress ?? snapshotProgress(ctx, snapshot, tasks, planned.epic.id)),
-    tasks: planned.changed.filter((task) => mayOnProject(ctx, 'task:read', task.projectId)).map(taskListItem),
+    tasks: visibleTaskItems(ctx, snapshot.projects, planned.changed),
   };
 };
 export const concealedTasks = (ctx: Ctx, changed: readonly Task[]) => changed.filter((task) => !mayOnProject(ctx, 'task:read', task.projectId)).map((task) => encodePublicId('tsk', task.id) ?? '');
@@ -245,12 +245,259 @@ export const writeEpic = async (ctx: Ctx, command: EpicCommand, idOrRef: string 
   return err(appError('conflict', 'Workspace is changing; retry the request'));
 };
 
+type EpicBatchProposal = z.output<typeof epicBatchInputSchema>['proposals'][number];
+
+const groupTasks = (tasks: readonly Task[], field: 'parentId' | 'epicId') => {
+  const groups = new Map<string | null, Task[]>();
+  for (const task of tasks) {
+    const group = groups.get(task[field]);
+    if (group) group.push(task);
+    else groups.set(task[field], [task]);
+  }
+  return groups;
+};
+
+const resolveEpicBatch = (ctx: Ctx, tenantId: string, snapshot: CatalogSnapshot, proposals: readonly EpicBatchProposal[]) => {
+  const projects = new Map(snapshot.projects.filter((p) => p.tenantId === tenantId && p.deletedAt === null).map((p) => [p.id, p]));
+  const tasks = snapshot.tasks.filter((task) => task.tenantId === tenantId && task.deletedAt === null);
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  const children = groupTasks(tasks, 'parentId');
+  const resolved: { proposal: EpicBatchProposal; trees: { root: Task; descendants: Task[] }[] }[] = [];
+  for (const proposal of proposals) {
+    if (proposal.projectId != null) {
+      const id = decodePublicId('prj', proposal.projectId);
+      const project = id === null ? undefined : projects.get(id);
+      if (id === null || !project || !mayOnProject(ctx, 'project:read', id)) return err(appError('not_found', 'Project not found'));
+      if (!mayOnProject(ctx, 'epic:create', id)) return err(forbidden('Cannot create an epic for this project'));
+      if (project.archivedAt !== null) return err(appError('conflict', 'Cannot create an epic for an archived project'));
+    }
+    const trees: { root: Task; descendants: Task[] }[] = [];
+    for (const publicId of proposal.rootTaskIds) {
+      const root = byId.get(decodePublicId('tsk', publicId) ?? '');
+      if (!root || !mayOnProject(ctx, 'task:read', root.projectId)) return err(appError('not_found', 'Task not found'));
+      if (!mayOnProject(ctx, 'task:update', root.projectId)) return err(forbidden('Cannot link a task in this project'));
+      if (root.parentId !== null || projects.get(root.projectId)?.archivedAt !== null) return err(appError('conflict', 'A proposed task must be a live root task in an active project'));
+      const descendants = [...children.get(root.id) ?? []];
+      for (const child of descendants) for (const nested of children.get(child.id) ?? []) descendants.push(nested);
+      if (descendants.some((task) => !mayOnProject(ctx, 'task:update', task.projectId))) return err(forbidden('Cannot link a subtask in this project'));
+      trees.push({ root, descendants });
+    }
+    resolved.push({ proposal, trees });
+  }
+  return ok(resolved);
+};
+
+type WorkLogLink = { workLogId: string; taskId: string };
+const readsSensitive = (ctx: Ctx) => ctx.identity.scopes?.includes('sensitive:read') !== false;
+const workLogAccess = (ctx: Ctx, snapshot: CatalogSnapshot, workLogId: string) => {
+  const log = snapshot.workLogs.find((candidate) => candidate.id === workLogId);
+  if (!log) return err(appError('not_found', 'Work log not found'));
+  if (log.projectId === null) {
+    if (!mayOnUnresolvedProject(ctx, 'worklog:read')) return err(appError('not_found', 'Work log not found'));
+    return mayOnUnresolvedProject(ctx, 'worklog:write') ? ok(log) : err(forbidden('Cannot link an unrouted work log'));
+  }
+  const project = snapshot.projects.find((p) => p.id === log.projectId);
+  if (!mayOnProject(ctx, 'worklog:read', log.projectId) || (project?.sensitivity === 'sensitive' && !readsSensitive(ctx))) return err(appError('not_found', 'Work log not found'));
+  return mayOnProject(ctx, 'worklog:write', log.projectId) ? ok(log) : err(forbidden('Cannot link a work log in this project'));
+};
+const workLogWriteGrant = (ctx: Ctx) => authorize(ctx, 'worklog:write') === null && ctx.identity.scopes?.includes('worklogs:write') !== false;
+const newWorkLogLinks = (ctx: Ctx, snapshot: CatalogSnapshot, links: readonly WorkLogLink[]): Result<WorkLogLink[], AppError> => {
+  const created: WorkLogLink[] = [];
+  for (const link of links) {
+    const log = workLogAccess(ctx, snapshot, link.workLogId);
+    if (!log.ok) return log;
+    if (!log.value.links.some((existing) => existing.taskId === link.taskId)) created.push(link);
+  }
+  return ok(created);
+};
+export const workLogLinksWire = (links: readonly WorkLogLink[]) => links.map((link) => ({ workLogId: encodePublicId('wl', link.workLogId), taskId: encodePublicId('tsk', link.taskId) }));
+const workLogLinksChangeSchema = z.array(z.object({ workLogId: z.string(), taskId: z.string() }));
+export const batchWorkLogLinks = (event: AuditEvent): WorkLogLink[] => {
+  const parsed = workLogLinksChangeSchema.safeParse(event.changes.find((change) => change.field === 'workLogLinks')?.after);
+  return (parsed.success ? parsed.data : []).flatMap((link) => {
+    const workLogId = decodePublicId('wl', link.workLogId);
+    const taskId = decodePublicId('tsk', link.taskId);
+    return workLogId === null || taskId === null ? [] : [{ workLogId, taskId }];
+  });
+};
+
+const REDACTED = '[sensitive]';
+export const visibleTaskItems = (ctx: Ctx, projects: CatalogSnapshot['projects'], tasks: readonly Task[]) => {
+  const sensitive = new Set(projects.filter((p) => p.sensitivity === 'sensitive').map((p) => p.id));
+  const sensitiveReader = readsSensitive(ctx);
+  return tasks.filter((task) => mayOnProject(ctx, 'task:read', task.projectId)).map((task) => {
+    const item = taskListItem(task);
+    return sensitiveReader || !sensitive.has(task.projectId) ? item : { ...item, blockedReason: item.blockedReason === null ? null : REDACTED, externalRefs: [] };
+  });
+};
+
+const storedEnvelopeSchema = z.looseObject({ ok: z.boolean(), data: z.unknown() });
+const jsonOf = (body: string): unknown => {
+  try {
+    return JSON.parse(body);
+  } catch {
+    return null;
+  }
+};
+const storedEnvelope = (replay: AppliedWrite) => storedEnvelopeSchema.safeParse(jsonOf(replay.response.body));
+export const replayData = <T>(replay: AppliedWrite, schema: z.ZodType<T>): Result<T | null, AppError> => {
+  const stored = storedEnvelope(replay);
+  if (stored.success && !stored.data.ok) return ok(null);
+  const data = schema.safeParse(stored.success ? stored.data.data : null);
+  return data.success ? ok(data.data) : err(appError('conflict', 'The stored receipt can no longer be read'));
+};
+export const withReplayData = (replay: AppliedWrite, data: unknown): AppliedWrite => {
+  const stored = storedEnvelope(replay);
+  return { ...replay, response: { ...replay.response, body: JSON.stringify({ ...(stored.success ? stored.data : { ok: true }), data }) } };
+};
+
+const replayEpicBatch = (ctx: Ctx, snapshot: CatalogSnapshot, replay: AppliedWrite): Result<AppliedWrite, AppError> => {
+  const data = replayData(replay, epicBatchResultSchema);
+  if (!data.ok || data.value === null) return data.ok ? ok(replay) : data;
+  return ok(withReplayData(replay, epicBatchResultSchema.parse({
+    ...data.value, epics: data.value.epics.map((epic) => ({ ...epic, progress: snapshotProgress(ctx, snapshot, snapshot.tasks, decodePublicId('epc', epic.id) ?? '') })),
+  })));
+};
+
+export const epicBatchRequest = (ctx: Ctx, request: WriteRequest): WriteRequest => {
+  const projects = readableProjects(ctx);
+  return { ...request, requestHash: JSON.stringify([request.requestHash, ctx.identity.actor?.id, ctx.identity.staffRole, projects === null ? null : [...projects].sort()]) };
+};
+
+export const commitEpicBatch = async (ctx: Ctx, input: unknown, deps: CatalogDeps, request: WriteRequest,
+  serialize: (data: EpicBatchResult) => StoredResponse) => {
+  const scope = authorizeTenant(ctx, 'epic:create');
+  if (!scope.ok) return scope;
+  const actor = liveActor(ctx, scope.value);
+  if (!actor.ok) return actor;
+  const grants = ctx.identity.scopes;
+  if (grants && (!grants.includes('epics:write') || !grants.includes('projects:read'))) return err(forbidden('Epic batches require epics:write and projects:read'));
+  const parsed = epicBatchInputSchema.safeParse(input);
+  if (!parsed.success) return err(validation('Invalid epic batch', validationDetails(parsed.error)));
+  if (request.ifMatch !== undefined) return err(validation('If-Match is not supported on an epic batch'));
+  const { proposals } = parsed.data;
+  const rootIds = proposals.flatMap((p) => p.rootTaskIds.flatMap((id) => decodePublicId('tsk', id) ?? []));
+  if (rootIds.length > 0 && (authorize(ctx, 'task:update') !== null || grants?.includes('tasks:update') === false)) return err(forbidden('Linking tasks requires tasks:update'));
+  const requestedLinks = parsed.data.workLogLinks.flatMap((link) => {
+    const workLogId = decodePublicId('wl', link.workLogId);
+    const taskId = decodePublicId('tsk', link.taskId);
+    return workLogId === null || taskId === null ? [] : [{ workLogId, taskId }];
+  });
+  if (requestedLinks.length > 0 && !workLogWriteGrant(ctx)) return err(forbidden('Linking work logs requires worklogs:write'));
+  const writeRequest = epicBatchRequest(ctx, request);
+  for (let attempt = 0; attempt < 32; attempt++) {
+    const snapshot = await deps.catalog.snapshot(scope.value, { epicBatch: { rootIds }, workLogs: [...new Set(requestedLinks.map((link) => link.workLogId))] });
+    const resolved = resolveEpicBatch(ctx, scope.value, snapshot, proposals);
+    if (!resolved.ok) return resolved;
+    const createdLinks = newWorkLogLinks(ctx, snapshot, requestedLinks);
+    if (!createdLinks.ok) return createdLinks;
+    const replay = await deps.catalog.replay(scope.value, writeRequest);
+    if (!replay.ok) return replay;
+    if (replay.value) return replayEpicBatch(ctx, snapshot, replay.value);
+    if (!snapshot.workspaceId) return err(appError('not_found', 'Workspace not found'));
+    if (snapshot.nextEpicNumber + proposals.length > MAX_EPIC_REF_NUMBER) return err(appError('conflict', 'Workspace epic reference range is exhausted'));
+    const at = deps.clock.nowIso();
+    const stamp = { updatedAt: at, updatedByActorId: actor.value.id };
+    const rows: CatalogRow[] = [];
+    const before: CatalogRow[] = [];
+    const linked: Task[] = [];
+    const epics: EpicBatchResult['epics'] = [];
+    const ids: [string, string][] = [];
+    let rank = snapshot.epics.filter((e) => e.deletedAt === null).map((e) => e.rank).sort().at(-1) ?? null;
+    let ref = snapshot.nextEpicNumber;
+    for (const { proposal, trees } of resolved.value) {
+      const state = proposal.state ?? 'planned';
+      rank = generateKeyBetween(rank, null);
+      const epic = epicSchema.parse({ id: deps.ids.nextId(), tenantId: scope.value, workspaceId: snapshot.workspaceId, ref: `E-${ref++}`, rank, state,
+        name: proposal.name, description: proposal.summary ?? '', ownerActorId: null, color: 'gray', startOn: proposal.startOn ?? null, targetOn: proposal.targetOn ?? null,
+        startedAt: state === 'active' ? at : null, completedAt: state === 'completed' ? at : null, cancelledAt: state === 'cancelled' ? at : null,
+        createdAt: at, createdByActorId: actor.value.id, deletedAt: null, deletionId: null, version: 1, ...stamp });
+      const roots: Task[] = [];
+      const proposalRoots = new Set(trees.map(({ root }) => root.id));
+      const epicLinks = createdLinks.value.filter((link) => proposalRoots.has(link.taskId));
+      rows.push(withEpic(epic, { advanceEpicCounter: true, ...(epicLinks.length === 0 ? {} : { workLogLinks: epicLinks }) }));
+      for (const { root, descendants } of trees) {
+        if ([root, ...descendants].some((task) => task.epicId !== null)) return err(appError('conflict', 'A proposed task is already linked to an epic', { reason: 'epic_already_linked' }));
+        const next = { ...root, ...stamp, epicId: epic.id, version: root.version + 1 };
+        roots.push(next);
+        linked.push(root, ...descendants);
+        const treeRows: CatalogRow[] = [{ kind: 'task', value: next }];
+        before.push({ kind: 'task', value: root });
+        inheritEpic(treeRows, before, descendants, next, at, actor.value.id);
+        for (const row of treeRows) rows.push(row);
+      }
+      const wire = epicToWire(epic, snapshotProgress(ctx, snapshot, roots, epic.id));
+      epics.push(wire);
+      ids.push([proposal.key, wire.id]);
+    }
+    const id = deps.ids.nextId();
+    const revertAuditId = auditEventIdSchema.parse(encodePublicId('aud', id));
+    const plan = planCatalogBatch(scope.value, rows, before, { id, entityType: 'epic_batch', entityId: revertAuditId, action: 'epic_batch.create',
+      changes: [{ field: 'epicIds', before: null, after: epics.map((e) => e.id) }, { field: 'epicByProposal', before: null, after: Object.fromEntries(ids) },
+        ...(createdLinks.value.length === 0 ? [] : [{ field: 'workLogLinks', before: null, after: workLogLinksWire(createdLinks.value) }])] }, deps);
+    const data = epicBatchResultSchema.parse({ epics, epicIds: Object.fromEntries(ids), revertAuditId });
+    const result = await executePlan({ ...plan, concealed: concealedTasks(ctx, linked) }, writeRequest, () => data, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
+    if (!isCatalogRetry(result)) return result;
+  }
+  return err(appError('conflict', 'Workspace is changing; retry the request'));
+};
+
 const EPIC_REVERTED_FIELDS = new Set(['name', 'description', 'ownerActorId', 'startOn', 'targetOn', 'color', 'rank', 'state', 'startedAt', 'completedAt', 'cancelledAt']);
 export const detachGroupOf = (event: AuditEvent) => {
   const value = event.changes.find((change) => change.field === 'detachGroupId')?.after;
   return typeof value === 'string' ? value : null;
 };
 const stale = (message: string) => err(appError('conflict', message, { reason: 'stale_revert' }));
+
+const batchWorkLogUnlinks = (ctx: Ctx, event: AuditEvent, snapshot: CatalogSnapshot): Result<WorkLogLink[], AppError> => {
+  const links = batchWorkLogLinks(event);
+  if (links.length > 0 && !workLogWriteGrant(ctx)) return err(forbidden('Reverting work log links requires worklogs:write'));
+  const unchanged: WorkLogLink[] = [];
+  for (const link of links) {
+    const current = snapshot.workLogs.find((log) => log.id === link.workLogId)?.links.find((existing) => existing.taskId === link.taskId);
+    if (current?.relation !== 'supporting') continue;
+    const access = workLogAccess(ctx, snapshot, link.workLogId);
+    if (!access.ok) return err(forbidden('Reverting an epic batch needs write permission on every work log it would unlink'));
+    unchanged.push(link);
+  }
+  return ok(unchanged);
+};
+
+export const planEpicBatchRevert = (ctx: Ctx, event: AuditEvent, epicIds: readonly string[], snapshot: CatalogSnapshot, reads: { at: string; nextId: () => string }) => {
+  const scope = authorizeTenant(ctx, 'epic:write');
+  if (!scope.ok) return scope;
+  const actor = liveActor(ctx, scope.value);
+  if (!actor.ok) return actor;
+  if (ctx.identity.scopes?.includes('epics:write') === false) return err(forbidden('Reverting an epic batch requires epics:write'));
+  if (actor.value.kind === 'agent') return err(appError('proposal_required', 'Deleting epics requires a human-approved proposal'));
+  const epics = new Map(snapshot.epics.filter((e) => e.tenantId === scope.value && e.deletedAt === null).map((e) => [e.id, e]));
+  const links = groupTasks(snapshot.tasks.filter((t) => t.tenantId === scope.value && t.deletedAt === null), 'epicId');
+  const rows: CatalogRow[] = [];
+  const before: CatalogRow[] = [];
+  const changed: Task[] = [];
+  const seq = BigInt(event.seq);
+  const unlinks = batchWorkLogUnlinks(ctx, event, snapshot);
+  if (!unlinks.ok) return unlinks;
+  for (const id of epicIds) {
+    const epic = epics.get(id);
+    if (!epic || epic.version !== 1) return stale('An epic changed after batch creation');
+    const tasks = links.get(id) ?? [];
+    if (tasks.some((t) => !mayOnProject(ctx, 'task:update', t.projectId))) return err(forbidden('Reverting an epic batch needs update permission on every task it would detach'));
+    if (tasks.some((t) => t.epicLinkSeq === null || BigInt(t.epicLinkSeq) >= seq)) return stale('An epic acquired a newer task link');
+    const at = reads.at;
+    const deletionId = reads.nextId();
+    rows.push(withEpic({ ...epic, updatedAt: at, updatedByActorId: actor.value.id, version: epic.version + 1, deletedAt: at, deletionId }, {
+      ...(tasks.length === 0 ? {} : { detachGroup: { groupId: deletionId, taskIds: tasks.map((t) => t.id) } }),
+      ...(rows.length === 0 && unlinks.value.length > 0 ? { workLogUnlinks: unlinks.value } : {}),
+    }));
+    before.push(withEpic(epic));
+    const detach = relink(tasks, null, at, actor.value.id, id);
+    for (const row of detach.rows) rows.push(row);
+    for (const row of detach.before) before.push(row);
+    for (const task of detach.changed) changed.push(task);
+  }
+  return ok({ rows, before, changed, unlinked: unlinks.value });
+};
 
 export const planEpicRevert = (ctx: Ctx, event: AuditEvent, epicId: string, snapshot: CatalogSnapshot, reads: { at: string; nextId: () => string }): Result<EpicPlan, AppError> => {
   const field = (name: string) => event.changes.find((change) => change.field === name);

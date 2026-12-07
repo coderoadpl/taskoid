@@ -29,10 +29,10 @@ it('registry task and comment routes describe If-Match, 412 and no-store ETags w
     expect(operation).toBeDefined();
     expect(operation?.responses).not.toHaveProperty('304');
     expect(operation?.parameters.some((p) => p.name === 'If-None-Match')).toBe(false);
-    if (name === 'tasks' || name === 'tasksBulk' || name === 'tasksQuick' || name === 'taskComments' || name.startsWith('taskRelation')) {
+    if (name === 'tasks' || name === 'tasksBulk' || name === 'tasksQuick' || name === 'taskComments' || name === 'taskImportedAuditEvents' || name.startsWith('taskRelation')) {
       expect(operation?.parameters.some((p) => p.name === 'If-Match')).toBe(false);
       expect(operation?.responses['200']?.headers ?? {}).not.toHaveProperty('ETag');
-      if (name.startsWith('taskRelation') || name === 'taskComments') expect(operation?.responses).not.toHaveProperty('412');
+      if (name.startsWith('taskRelation') || name === 'taskComments' || name === 'taskImportedAuditEvents') expect(operation?.responses).not.toHaveProperty('412');
       continue;
     }
     expect(operation?.responses['200']?.headers).toMatchObject({ ETag: { schema: { type: 'string' } }, 'Cache-Control': { schema: { const: 'no-store' } } });

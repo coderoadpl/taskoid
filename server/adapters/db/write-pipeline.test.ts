@@ -38,7 +38,20 @@ describe('atomic write driver boundary', () => {
     const execute = vi.spyOn(db, 'execute');
     await expect(applyTestTask(db, { ...plan, audit: [] })).rejects.toThrow('Every planned row');
     await expect(applyTestTask(db, { ...plan, rows: [] })).rejects.toThrow('Every planned row');
+    await expect(applyTestTask(db, { ...plan, auditOnly: true })).rejects.toThrow('Every planned row');
+    await expect(applyTestTask(db, { ...plan, rows: [], audit: [], auditOnly: true })).rejects.toThrow('Every planned row');
     expect(execute).not.toHaveBeenCalled();
+  });
+  it('writes an audit-only plan with its own event time and source', async () => {
+    const execute = vi.spyOn(db, 'execute').mockResolvedValue(driverResult('applied', plan.response));
+    const entry = { ...plan.audit[0], id: plan.result.id, entityType: 'task', entityId: 'tsk_x', action: 'task.imported_audit', changes: [], at: '2025-01-01T00:00:00.000Z', source: 'import' as const };
+    expect(await applyTestTask(db, { ...plan, rows: [], audit: [entry], auditOnly: true })).toMatchObject({ ok: true });
+    const statement = execute.mock.calls[0]?.[0];
+    if (!statement || typeof statement === 'string') throw new Error('Expected SQL wrapper');
+    const query = new PgDialect().sqlToQuery(statement.getSQL());
+    expect(query.sql).toContain("COALESCE((e.value->>'at')::timestamptz, now())");
+    expect(query.sql).toContain("COALESCE(e.value->>'source',");
+    expect(query.params).toContain(JSON.stringify([entry]));
   });
   it('refuses absent driver outcomes and missing completed responses', async () => {
     const execute = vi.spyOn(db, 'execute').mockResolvedValue({ command: 'SELECT', rowCount: 0, oid: 0, fields: [], rows: [] });

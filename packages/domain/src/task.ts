@@ -26,6 +26,7 @@ export const newTaskSchema = z.object({
   blocked: z.boolean().default(false), blockedReason: catalogLengthSchema(280).nullable().default(null), assigneeActorId: z.uuid().nullable().default(null),
   externalRefs: z.array(externalRefSchema).max(100).refine((refs) => new Set(refs.map((r) => JSON.stringify([r.source, r.id]))).size === refs.length, 'Duplicate external refs').default([]),
   allowTerminal: z.boolean().default(false),
+  completedAt: z.iso.datetime({ offset: true }).refine(notYearZero, YEAR_RANGE).optional(),
 }).strict();
 export const taskSchema = newTaskSchema.omit({ allowTerminal: true }).extend({
   due: dateSpecOutputSchema.nullable().default(null), deadline: dateSpecOutputSchema.nullable().default(null), start: dateSpecOutputSchema.nullable().default(null),

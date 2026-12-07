@@ -70,6 +70,9 @@ export const planTask = (ctx: Ctx, input: unknown, snapshot: CatalogSnapshot, re
   const assigneeActorId = wire.assigneeActorId === null ? null : decodePublicId('act', wire.assigneeActorId);
   if (wire.assigneeActorId !== null && !snapshot.actors.some((a) => a.id === assigneeActorId && a.disabledAt === null)) return err(appError('not_found', 'Assignee not found'));
   if (['completed', 'cancelled'].includes(status.category) && !wire.allowTerminal) return err(validation('Creating in a terminal status requires allowTerminal: true'));
+  if (wire.completedAt !== undefined && (status.category !== 'completed' || Date.parse(wire.completedAt) > Date.parse(reads.at))) {
+    return err(validation('completedAt requires a completed status and cannot be in the future'));
+  }
   const parentId = wire.parentId === null ? null : decodePublicId('tsk', wire.parentId);
   if (wire.epicId !== undefined && parentId !== null) return err(subtaskEpicError());
   const explicitEpic = wire.epicId == null ? null : decodePublicId('epc', wire.epicId);
@@ -84,12 +87,15 @@ export const planTask = (ctx: Ctx, input: unknown, snapshot: CatalogSnapshot, re
     ref: `${project.key}-${snapshot.refNumbers[project.id] ?? 1}`, statusCategory: status.category,
     rank: generateKeyBetween(snapshot.lastTaskRanks[project.id] ?? null, null),
     createdBy: ctx.identity.userId, createdByActorId: actor.id, updatedByActorId: actor.id, createdAt: at, updatedAt: at, deletedAt: null,
-    completedAt: status.category === 'completed' ? at : null, cancelledAt: status.category === 'cancelled' ? at : null, version: 1,
+    completedAt: status.category !== 'completed' ? null : wire.completedAt === undefined ? at : new Date(wire.completedAt).toISOString(),
+    cancelledAt: status.category === 'cancelled' ? at : null, version: 1,
   });
   const tree = validateTaskTree([...snapshot.taskTree, value]);
   if (!tree.ok) return tree;
   return ok(planCatalog(scope.value, [{ kind: 'task', value, ...(quickAdd ? { quickAdd } : {}) }], [], 'create', { ids: { nextId: () => reads.auditId } }));
 };
+const expiredReceipt = (error: AppError) => error.code === 'conflict'
+  && typeof error.details === 'object' && error.details !== null && 'reason' in error.details && error.details.reason === 'idempotency_receipt_retained';
 export const addTask = async (ctx: Ctx, input: unknown, deps: TaskDeps, request: WriteRequest,
   serialize: (data: { task: ReturnType<typeof taskToWire> }) => StoredResponse, quickAdd?: QuickAddMetadata) => {
   const scope = authorizeTenant(ctx, 'task:write');
@@ -107,9 +113,12 @@ export const addTask = async (ctx: Ctx, input: unknown, deps: TaskDeps, request:
       externalRefs: parsed.data.externalRefs,
     } });
     const replay = await deps.catalog.replay(scope.value, request);
-    if (!replay.ok) return replay;
-    if (replay.value) return ok(replay.value);
     const match = matchExternalRefs(snapshot, parsed.data.externalRefs);
+    if (!replay.ok) {
+      if (!expiredReceipt(replay.error) || !match.ok || match.value === null) return replay;
+      return ok({ response: serialize({ task: taskToWire(match.value) }), replayed: false });
+    }
+    if (replay.value) return ok(replay.value);
     if (!match.ok) return match;
     const existing = match.value;
     if (existing) {

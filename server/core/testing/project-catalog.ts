@@ -55,7 +55,7 @@ export const catalogFixture = () => {
       .filter(({ value }) => value.projectId === projectId && (page.includeArchived || value.archivedAt === null))
       .filter(({ value }) => page.after === null || value.rank > page.after.rank || (value.rank === page.after.rank && value.id > page.after.id))
       .sort((a, b) => a.value.rank < b.value.rank ? -1 : a.value.rank > b.value.rank ? 1 : a.value.id < b.value.id ? -1 : 1).slice(0, page.limit + 1),
-    snapshot: async (tenantId, selection) => structuredClone({ ...state, relationEndpoints: state.tasks.filter((task) => task.tenantId === tenantId), epicStates: state.epics.filter((e) => e.tenantId === tenantId && e.deletedAt === null).map((e) => ({ id: e.id, state: e.state, deletedAt: e.deletedAt })), taskTree: state.tasks.filter((t) => t.tenantId === tenantId && t.deletedAt === null), wipCounts: selection?.wipCounts ? wipCounts(tenantId) : {}, externalRefOwners: state.tasks.flatMap((t) => t.externalRefs.map((r) => ({ ...r, taskId: t.id }))), cascadeTasks: state.tasks.map((task) => taskCascadeSchema.parse(task)), projects: state.projects.filter((p) => p.tenantId === tenantId), statuses: state.statuses.filter((p) => p.tenantId === tenantId), sections: state.sections.filter((p) => p.tenantId === tenantId) }),
+    snapshot: async (tenantId, selection) => structuredClone({ ...state, relationEndpoints: state.tasks.filter((task) => task.tenantId === tenantId), epicStates: state.epics.filter((e) => e.tenantId === tenantId && e.deletedAt === null).map((e) => ({ id: e.id, state: e.state, deletedAt: e.deletedAt })), taskTree: state.tasks.filter((t) => t.tenantId === tenantId && t.deletedAt === null), wipCounts: selection?.wipCounts ? wipCounts(tenantId) : {}, externalRefOwners: state.tasks.flatMap((t) => t.externalRefs.map((r) => ({ ...r, taskId: t.id }))), cascadeTasks: state.tasks.map((task) => taskCascadeSchema.parse(task)), importedAuditSourceIds: writes.flatMap((write) => write.audit).filter((event) => event.action === 'task.imported_audit' && event.entityId === selection?.importedAudit?.taskId).flatMap((event) => event.changes.flatMap((change) => change.field === 'sourceId' && typeof change.after === 'string' ? [change.after] : [])), projects: state.projects.filter((p) => p.tenantId === tenantId), statuses: state.statuses.filter((p) => p.tenantId === tenantId), sections: state.sections.filter((p) => p.tenantId === tenantId) }),
     replay: async (tenantId, request) => receipt(tenantId, request),
     statusReferences: async (tenantId, statusId) => state.tasks.filter((t) => t.tenantId === tenantId && t.statusId === statusId && t.deletedAt === null).length,
     apply: async (plan, revision) => {
@@ -67,6 +67,8 @@ export const catalogFixture = () => {
           state.epics = [...state.epics.filter((e) => e.id !== row.value.id), row.value];
           if (row.advanceEpicCounter) state.nextEpicNumber = Math.max(state.nextEpicNumber, Number(row.value.ref.slice(2)) + 1);
           const group = row.detachGroup;
+          for (const link of row.workLogLinks ?? []) state.workLogs = state.workLogs.map((log) => log.id === link.workLogId && !log.links.some((l) => l.taskId === link.taskId) ? { ...log, links: [...log.links, { taskId: link.taskId, relation: 'supporting' }] } : log);
+          for (const link of row.workLogUnlinks ?? []) state.workLogs = state.workLogs.map((log) => log.id === link.workLogId ? { ...log, links: log.links.filter((l) => l.taskId !== link.taskId || l.relation !== 'supporting') } : log);
           if (group) state.epicDetachments.push(...group.taskIds.map((taskId) => ({ groupId: group.groupId, taskId, linkSeq: String(seq + BigInt(plan.rows.findIndex((r) => r.kind !== 'epic' && r.value.id === taskId)) + 1n) })));
         }
         if (row.kind === 'task-cascade') state.tasks = state.tasks.map((task) => task.id === row.value.id ? { ...task, ...row.value, parentId: task.parentId, epicLinkSeq: linkSeq(task, { ...task, epicId: row.value.epicId }, at) } : task);
@@ -82,7 +84,7 @@ export const catalogFixture = () => {
         return rank ? [[p.id, rank]] : [];
       }));
       state.reservedTaskKeys = [...new Set(state.tasks.filter((t) => t.deletedAt === null).map((t) => t.ref.split('-')[0] ?? ''))];
-      seq += BigInt(plan.audit.length);
+      seq += BigInt(plan.audit.length + Number(plan.primaryAudit !== undefined));
       state.revision++;
       writes.push(plan);
       return ok({ response: plan.response, replayed: false });

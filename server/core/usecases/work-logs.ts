@@ -5,7 +5,7 @@ import {
 } from '@taskoid/domain';
 import {
   encodeCursor, ifMatchSchema, pageQuerySchema, workLogEventInputSchema, workLogEventToWire, workLogLinkTaskInputSchema, workLogLinkThreadInputSchema, workLogRouteInputSchema,
-  workLogsQuerySchema, workLogTaskLinkToWire, workLogToWire, workLogUpdateInputSchema, workLogUpsertInputSchema,
+  workLogGetQuerySchema, workLogsQuerySchema, workLogTaskLinkToWire, workLogToWire, workLogUpdateInputSchema, workLogUpsertInputSchema,
   type workLogEventResultSchema, type workLogLinkResultSchema, type workLogWriteResultSchema,
 } from '@taskoid/contract';
 import { z } from 'zod';
@@ -305,9 +305,17 @@ export const listWorkLogs = async (ctx: Ctx, query: unknown, deps: Pick<WorkLogD
   });
 };
 
-export const getWorkLog = async (ctx: Ctx, id: string, deps: Pick<WorkLogDeps, 'workLogs' | 'clock'>) => {
+const detailEvents = async (deps: Pick<WorkLogDeps, 'workLogs'>, tenantId: string, workLogId: string, sourceEventId: string | undefined) => {
+  if (sourceEventId === undefined) return deps.workLogs.events(tenantId, workLogId, DETAIL_EVENT_LIMIT);
+  const event = await deps.workLogs.findEvent(tenantId, workLogId, sourceEventId);
+  return event === null ? [] : [event];
+};
+
+export const getWorkLog = async (ctx: Ctx, id: string, deps: Pick<WorkLogDeps, 'workLogs' | 'clock'>, query: unknown = {}) => {
   const scope = readScope(ctx, authorizeTenant(ctx, 'worklog:read'));
   if (!scope.ok) return scope;
+  const parsed = workLogGetQuerySchema.safeParse(query);
+  if (!parsed.success) return invalid('Invalid work log query', parsed.error);
   const key = logId(id);
   if (!key.ok) return key;
   const stored = await deps.workLogs.find(scope.value, key.value);
@@ -315,9 +323,10 @@ export const getWorkLog = async (ctx: Ctx, id: string, deps: Pick<WorkLogDeps, '
   const { log } = stored;
   const hidden = readSensitivity(stored);
   const redact = redactsFor(ctx, hidden);
+  if (parsed.data.sourceEventId !== undefined && redact) return err(forbidden('Cannot inspect work log events without sensitive:read'));
   const [links, events, latestEventReceivedAt, hosts] = await Promise.all([
     deps.workLogs.tasks(scope.value, log.id),
-    redact ? Promise.resolve([]) : deps.workLogs.events(scope.value, log.id, DETAIL_EVENT_LIMIT),
+    redact ? Promise.resolve([]) : detailEvents(deps, scope.value, log.id, parsed.data.sourceEventId),
     deps.workLogs.latestEventReceivedAt(scope.value, log.id),
     hostEnvironments(deps, scope.value),
   ]);
@@ -497,6 +506,9 @@ export const linkWorkLogTask = async (ctx: Ctx, id: string, taskRef: string, bod
   });
 };
 
+const expiredReceipt = (error: AppError) =>
+  error.code === 'conflict' && z.object({ reason: z.literal('idempotency_receipt_retained') }).safeParse(error.details).success;
+
 const staleEvent = (log: WorkLog, localSequence: number | undefined) =>
   (localSequence !== undefined && localSequence < log.localSequence) || (localSequence === undefined && log.localSequence > 0);
 
@@ -515,13 +527,18 @@ export const addWorkLogEvent = async (ctx: Ctx, id: string, body: unknown, deps:
     const loaded = await loadWritable(ctx, deps, tenantId, key.value);
     if (!loaded.ok) return loaded;
     const replay = await replayed(ctx, deps, tenantId, request);
-    if (!replay.ok) return replay;
-    if (replay.value) return ok(replay.value);
+    if (!replay.ok && !expiredReceipt(replay.error)) return replay;
+    if (replay.ok && replay.value) return ok(replay.value);
     const { log, sensitive } = loaded.value;
     const hidden = readSensitivity(loaded.value);
     const now = deps.clock.nowIso();
     const present = viewer(ctx, hidden, Date.parse(now), await hostEnvironments(deps, tenantId));
     const redact = redactsFor(ctx, hidden);
+    if (!replay.ok) {
+      const recorded = await deps.workLogs.findEvent(tenantId, log.id, sourceEventId);
+      if (!recorded) return replay;
+      return ok({ response: serialize({ workLog: present(log), event: presentEvent(recorded, redact), duplicate: true }), replayed: true });
+    }
     const match = checkIfMatch(log, request, present);
     if (!match.ok) return match;
     const guard = { ...readGuard(hidden), ...projectWrite(log.projectId, sensitive, undefined) };

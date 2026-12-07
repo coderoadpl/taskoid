@@ -41,7 +41,7 @@ export const taskToWire = (task: Task) => taskWireSchema.parse({ ...task,
 export const taskListItem = (task: Task) => taskListItemSchema.parse(taskToWire(task));
 
 export const taskPositionSchema = z.object({ before: taskIdSchema.optional(), after: taskIdSchema.optional() }).strict();
-export const taskUpdateInputSchema = taskCreateInputSchema.omit({ allowTerminal: true }).extend({
+export const taskUpdateInputSchema = taskCreateInputSchema.omit({ allowTerminal: true, completedAt: true }).extend({
   description: taskCreateInputSchema.shape.description.removeDefault(), priority: taskCreateInputSchema.shape.priority.removeDefault(),
   parentId: taskCreateInputSchema.shape.parentId.removeDefault(), sectionId: taskCreateInputSchema.shape.sectionId.removeDefault(), epicId: taskCreateInputSchema.shape.epicId,
   due: taskCreateInputSchema.shape.due.removeDefault(), deadline: taskCreateInputSchema.shape.deadline.removeDefault(), start: taskCreateInputSchema.shape.start.removeDefault(),

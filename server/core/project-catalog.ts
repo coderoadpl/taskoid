@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  commentSchema, epicSchema, epicStateSchema, labelSchema, quickAddMetadataSchema, taskRelationSchema, taskSchema, taskStatusAction, encodePublicId, appError, err, fieldChangeSchema, generateKeyBetween, ok, projectSchema, sectionSchema, statusSchema,
+  commentSchema, epicSchema, workLogTaskLinkSchema, epicStateSchema, labelSchema, quickAddMetadataSchema, taskRelationSchema, taskSchema, taskStatusAction, encodePublicId, appError, err, fieldChangeSchema, generateKeyBetween, ok, projectSchema, sectionSchema, statusSchema,
   type AppError, type Result, type Project, type ProjectListItem, type PageRequest, type Label,
 } from '@taskoid/domain';
 import { commentToWire, epicRecordToWire, taskRelationToWire, ifMatchSchema, labelToWire, taskToWire, taskWireSchema, projectToWire, sectionToWire, statusToWire } from '@taskoid/contract';
@@ -23,12 +23,14 @@ const taskCascadeWire = (task: z.infer<typeof taskCascadeSchema>) => taskCascade
 export type CascadeTask = z.infer<typeof taskCascadeSchema>;
 const causeSchema = z.object({ kind: z.enum(['task', 'epic']), id: z.uuid() }).optional();
 const detachGroupSchema = z.object({ groupId: z.uuid(), taskIds: z.array(z.uuid()) });
+const workLogLinkRowSchema = z.object({ workLogId: z.uuid(), taskId: z.uuid() });
 const catalogRowSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('comment'), value: commentSchema }),
   z.object({ kind: z.literal('task_relation'), value: taskRelationSchema, operation: z.literal('delete').optional() }),
   z.object({ kind: z.literal('task'), value: taskSchema, causedBy: causeSchema, epicLink: z.enum(['keep', 'advance']).optional(), quickAdd: quickAddMetadataSchema.optional() }),
   z.object({ kind: z.literal('task-cascade'), value: taskCascadeSchema, advanceRefCounter: z.boolean().optional(), causedBy: causeSchema }),
-  z.object({ kind: z.literal('epic'), value: epicSchema, detachGroup: detachGroupSchema.optional(), advanceEpicCounter: z.boolean().optional() }),
+  z.object({ kind: z.literal('epic'), value: epicSchema, detachGroup: detachGroupSchema.optional(), advanceEpicCounter: z.boolean().optional(),
+    workLogLinks: z.array(workLogLinkRowSchema).optional(), workLogUnlinks: z.array(workLogLinkRowSchema).optional() }),
   z.object({ kind: z.literal('label'), value: labelSchema }),
   z.object({ kind: z.literal('project'), value: projectSchema }),
   z.object({ kind: z.literal('status'), value: statusSchema, operation: z.literal('delete').optional() }),
@@ -48,6 +50,8 @@ export const catalogSnapshotSchema = z.object({
   epicDetachments: z.array(z.object({ groupId: z.uuid(), taskId: z.uuid(), linkSeq: z.string().regex(/^[1-9][0-9]*$/) })).default([]),
   externalRefOwners: z.array(z.object({ taskId: z.uuid(), source: z.string(), id: z.string() })).default([]),
   relations: z.array(taskRelationSchema).default([]),
+  importedAuditSourceIds: z.array(z.string()).default([]),
+  workLogs: z.array(z.object({ id: z.uuid(), projectId: z.uuid().nullable(), links: z.array(workLogTaskLinkSchema) })).default([]),
   relationEndpoints: z.array(taskSchema.pick({ id: true, projectId: true, ref: true, deletedAt: true })).default([]),
   cascadeTasks: z.array(taskCascadeSchema).default([]),
   tasks: z.array(taskSchema).default([]), labels: z.array(labelSchema).default([]), refNumbers: z.record(z.string(), z.number().int().positive()).default({}),
@@ -73,6 +77,9 @@ interface CatalogSelection {
   trashedLabelId?: string;
   epicStates?: boolean;
   epicWrite?: { idOrRef: string | null; tasks: boolean; groups: string[]; deletionGroup: boolean };
+  epicBatch?: { rootIds: string[] } | { epicIds: string[] };
+  workLogs?: string[];
+  importedAudit?: { taskId: string };
 }
 export interface ProjectCatalog {
   findLabel(tenantId: string, id: string): Promise<Label | null>;
@@ -141,6 +148,11 @@ export const planCatalog = (tenantId: string, rows: CatalogRow[], before: Catalo
     };
   }) };
 };
+export const planCatalogBatch = (tenantId: string, rows: CatalogRow[], before: CatalogRow[], primaryAudit: NonNullable<ChangeSet<CatalogRow>['primaryAudit']>, deps: Pick<CatalogDeps, 'ids'>): ChangeSet<CatalogRow> => {
+  const plan = planCatalog(tenantId, rows, before, 'update', deps);
+  return { ...plan, primaryAudit, audit: plan.audit.map((event) => ({ ...event, causeEventId: primaryAudit.id })) };
+};
+
 export const checkCatalogCondition = (row: VersionedCatalogRow, request: WriteRequest): Result<true, AppError> => {
   if (request.ifMatch === undefined) return ok(true);
   if (!ifMatchSchema.safeParse(request.ifMatch).success) return err(appError('validation', 'Invalid If-Match validator'));

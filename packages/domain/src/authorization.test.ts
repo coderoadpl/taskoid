@@ -80,6 +80,7 @@ const EXPECTED: Record<Capability, Record<Principal, boolean>> = {
   'label:write': { owner: true, admin: true, member: true, visitor: false },
   'epic:read': { owner: true, admin: true, member: true, visitor: false },
   'epic:write': { owner: true, admin: true, member: true, visitor: false },
+  'epic:create': { owner: true, admin: true, member: true, visitor: false },
   'task:read': { owner: true, admin: true, member: true, visitor: false },
   'comment:read': { owner: true, admin: true, member: true, visitor: false },
   'comment:create': { owner: true, admin: true, member: true, visitor: false },

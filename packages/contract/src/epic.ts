@@ -1,8 +1,11 @@
 import { z } from 'zod';
 import { encodePublicId, epicFieldsSchema, epicSchema, epicStateSchema, refineEpicDates, type Epic, type EpicProgress } from '@taskoid/domain';
+import { auditEventIdSchema } from './audit-id.js';
 import { actorIdSchema, epicIdSchema } from './epic-id.js';
 import { pageQueryInputSchema, pageSchema } from './pagination.js';
-import { taskListItemSchema } from './task.js';
+import { projectIdSchema } from './project.js';
+import { taskIdSchema, taskListItemSchema } from './task.js';
+import { workLogIdSchema } from './work-log.js';
 import { dryRunSchema } from './write.js';
 
 const count = z.number().int().nonnegative();
@@ -44,3 +47,35 @@ export const epicWriteResultSchema = z.object({ epic: epicWireSchema, tasks: z.a
 export type EpicWriteResult = z.infer<typeof epicWriteResultSchema>;
 export const epicWriteOutputSchema = z.union([epicWriteResultSchema, dryRunSchema(epicWriteResultSchema)]);
 export const epicsListOutputSchema = pageSchema(epicWireSchema);
+
+const epicProposalSchema = z.strictObject({
+  key: z.string().min(1).max(200).refine((key) => key !== '__proto__', 'Reserved proposal key'),
+  projectId: projectIdSchema.nullable().optional(), name: epicFieldsSchema.shape.name, state: epicStateSchema.optional(),
+  startOn: epicFieldsSchema.shape.startOn.optional(), targetOn: epicFieldsSchema.shape.targetOn.optional(),
+  summary: epicFieldsSchema.shape.description.optional(), rootTaskIds: z.array(taskIdSchema).max(500).default([]),
+}).superRefine(refineEpicDates);
+const epicWorkLogLinkSchema = z.strictObject({ workLogId: workLogIdSchema, taskId: taskIdSchema });
+export const epicBatchInputSchema = z.strictObject({
+  proposals: z.array(epicProposalSchema).min(1).max(100), workLogLinks: z.array(epicWorkLogLinkSchema).max(500).default([]),
+}).superRefine(({ proposals, workLogLinks }, ctx) => {
+  const keys = new Set<string>();
+  const roots = new Set<string>();
+  for (const [i, proposal] of proposals.entries()) {
+    if (keys.has(proposal.key)) ctx.addIssue({ code: 'custom', path: ['proposals', i, 'key'], message: 'Duplicate proposal key' });
+    keys.add(proposal.key);
+    for (const [j, id] of proposal.rootTaskIds.entries()) {
+      if (roots.has(id)) ctx.addIssue({ code: 'custom', path: ['proposals', i, 'rootTaskIds', j], message: 'Duplicate root task' });
+      roots.add(id);
+    }
+  }
+  const links = new Set<string>();
+  for (const [i, link] of workLogLinks.entries()) {
+    if (!roots.has(link.taskId)) ctx.addIssue({ code: 'custom', path: ['workLogLinks', i, 'taskId'], message: 'A work log can only be linked to a proposed root task' });
+    if (links.has(link.workLogId + link.taskId)) ctx.addIssue({ code: 'custom', path: ['workLogLinks', i], message: 'Duplicate work log link' });
+    links.add(link.workLogId + link.taskId);
+  }
+});
+export const epicBatchResultSchema = z.object({ epics: z.array(epicWireSchema), epicIds: z.record(z.string(), epicIdSchema), revertAuditId: auditEventIdSchema });
+export const epicBatchOutputSchema = z.union([epicBatchResultSchema, dryRunSchema(epicBatchResultSchema)]);
+export type EpicBatchInput = z.input<typeof epicBatchInputSchema>;
+export type EpicBatchResult = z.output<typeof epicBatchResultSchema>;
