@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, check, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { tenants } from './app-schema.js';
 import { tasks } from './task-schema.js';
 import { projects } from './workspace-schema.js';
@@ -21,13 +21,13 @@ export const workLogs = pgTable('work_logs', {
   title: text('title'), summary: text('summary'), artifacts: jsonb('artifacts').$type<{ kind: string; value: string }[]>().notNull().default([]),
   evidenceLevel: text('evidence_level', { enum: ['client-reported', 'connector-observed'] }).notNull().default('client-reported'),
   endedAt: timestamp('ended_at', { withTimezone: true }), localSequence: bigint('local_sequence', { mode: 'number' }).notNull().default(0),
-  version: integer('version').notNull().default(1),
+  version: integer('version').notNull().default(1), sensitiveTainted: boolean('sensitive_tainted').notNull().default(false),
 }, (t) => [
   unique('work_logs_tenant_id_id_key').on(t.tenantId, t.id),
   foreignKey({ name: 'work_logs_project_fk', columns: [t.tenantId, t.projectId], foreignColumns: [projects.tenantId, projects.id] }).onDelete('cascade'),
   foreignKey({ name: 'work_logs_parent_fk', columns: [t.tenantId, t.parentWorkLogId], foreignColumns: [t.tenantId, t.id] }).onDelete('set null'),
   index('work_logs_tenant_started_at_idx').on(t.tenantId, t.startedAt),
-  index('work_logs_tenant_last_activity_at_idx').on(t.tenantId, t.lastActivityAt),
+  index('work_logs_tenant_last_activity_id_idx').on(t.tenantId, t.lastActivityAt.desc(), t.id.desc()),
   index('work_logs_tenant_project_idx').on(t.tenantId, t.projectId),
   index('work_logs_tenant_parent_idx').on(t.tenantId, t.parentWorkLogId).where(sql`${t.parentWorkLogId} IS NOT NULL`),
   uniqueIndex('work_logs_session_identity_uidx').on(t.tenantId, sql`coalesce(${t.installationId}::text, '')`, t.agentKind, sql`coalesce(${t.nativeThreadId}, ${t.nativeSessionId})`, sql`coalesce(${t.agentId}, '')`),

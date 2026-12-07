@@ -13,6 +13,7 @@ COPY packages/contract/package.json packages/contract/
 COPY packages/client/package.json packages/client/
 COPY packages/auth-client/package.json packages/auth-client/
 COPY packages/cli/package.json packages/cli/
+COPY packages/mcp/package.json packages/mcp/
 COPY server/package.json server/
 COPY web/package.json web/
 RUN corepack enable && corepack prepare --activate
@@ -32,7 +33,7 @@ RUN pnpm exec tsc -p tsconfig.docker.json \
 # is a production dependency in its own right: under npm it resolved here only
 # because hoisting flattened it out of @opentelemetry/sdk-trace-node.
 # The filter keeps it to the server and the workspace packages it depends on
-# (@taskoid/domain, @taskoid/contract); the SPA ships as built assets.
+# (@taskoid/domain, @taskoid/contract, @taskoid/mcp, @taskoid/client); the SPA ships as built assets.
 FROM node:24-bookworm@sha256:19cd848a0e073d34bd8cd5545a1b6b4d28489b3e3b607366621ced442bd5f6b4 AS prod-deps
 WORKDIR /build
 ENV CI=true
@@ -42,6 +43,7 @@ COPY packages/contract/package.json packages/contract/
 COPY packages/client/package.json packages/client/
 COPY packages/auth-client/package.json packages/auth-client/
 COPY packages/cli/package.json packages/cli/
+COPY packages/mcp/package.json packages/mcp/
 COPY server/package.json server/
 COPY web/package.json web/
 RUN corepack enable && corepack prepare --activate

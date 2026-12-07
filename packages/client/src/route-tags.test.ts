@@ -43,7 +43,7 @@ const clientMethods = {
   workLogs: 'listWorkLogs', workLogGet: 'getWorkLog', workLogUpsert: 'upsertWorkLog', workLogUpdate: 'updateWorkLog',
   workLogLinkTask: 'linkWorkLogTask', workLogEvent: 'addWorkLogEvent', workLogRoute: 'routeWorkLog', workLogLinkThread: 'linkWorkLogThread',
   t3HostMappings: 'listT3HostMappings', t3HostMappingPut: 'mapT3Host', t3HostMappingDelete: 'unmapT3Host',
-  audit: 'listAudit', changes: 'listChanges', portfolio: 'portfolio', overview: 'overview', syncSnapshot: 'getSyncSnapshot',
+  audit: 'listAudit', changes: 'listChanges', portfolio: 'portfolio', overview: 'overview', agentFeed: 'agentFeed', syncSnapshot: 'getSyncSnapshot',
   tasksCreate: 'addTask',
   cards: 'listCards',
   cardsCreate: 'addCard',

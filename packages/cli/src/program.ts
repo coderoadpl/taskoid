@@ -2,12 +2,13 @@ import { taskCliUpdate } from './task-input.js';
 import { editCommentSchema, newCommentSchema, newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
 import { tasksFilterSchema, trashQuerySchema, taskBulkEnvelopeSchema, epicCreateInputSchema, epicUpdateInputSchema, epicListQuerySchema, epicCloseInputSchema, quickAddInputSchema, type EpicWire, type QuickAddPreview } from '@taskoid/contract';
 import { t3HostMappingPutInputSchema, workLogEventInputSchema, workLogLinkTaskInputSchema, workLogLinkThreadInputSchema, workLogsQuerySchema, workLogUpdateInputSchema, workLogUpsertInputSchema, type WorkLogWire } from '@taskoid/contract';
-import { portfolioQuerySchema, type Overview, type Portfolio } from '@taskoid/contract';
+import { agentFeedQuerySchema, portfolioQuerySchema, type AgentFeedItem, type Overview, type Portfolio } from '@taskoid/contract';
 import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInputSchema, projectUpdateInputSchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema } from '@taskoid/contract';
 import { captureAntigravitySession, captureT3Thread, parseT3ThreadUrl, workspaceUpdateSchema } from '@taskoid/domain';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync, statSync } from 'node:fs';
+import { lstat, readFile, realpath } from 'node:fs/promises';
 import { resolve as resolvePath } from 'node:path';
 import { hostname } from 'node:os';
 import { Command, Option } from 'commander';
@@ -20,6 +21,7 @@ import {
   idempotencyKeySchema, pageQueryInputSchema, tailscaleWriteAttributionSchema,
   auditQuerySchema,
   TENANT_HEADER,
+  EXIT_CODE_BY_ERROR_CODE,
   cardCreateInputSchema,
   cardMoveInputSchema,
   memberEnsureInputSchema,
@@ -60,13 +62,16 @@ import {
   type CliProfile,
 } from './config.js';
 import { hostHeaders } from './host-label.js';
+import { collectStatus, doctorLines, doctorResult, runDoctor, statusLines, type AuthMode, type TokenExpiry } from './diagnostics.js';
 import { describeOpen, localTrustedRoots, realDirectory, runOpen, type OpenExecutor } from './open-action.js';
 import { emit, type OutputMode } from './output.js';
 import { isDirectory, resolveRepoConfig, TASKOID_JSON, type RepoResolution } from './repo-config.js';
+import { commandSchema, listCommandSchemas } from './schema-command.js';
 import { renderTodoistImport, runTodoistImport, todoistImportOptionsSchema } from './todoist-import.js';
 import { fileTodoistImportReceipts, todoistReceiptFile } from './todoist-import-receipts.js';
 import { migrateTodoistJson, type MigrationReport } from './todoist-json-migration.js';
 import { CLI_VERSION } from './version.js';
+import { createMcpApi, createMcpServer, findRepoConfig, resilientFetch, runStdio, type McpApi, type RepoFs } from '@taskoid/mcp';
 
 export const program = new Command('taskoid')
   .description('Reference client for the taskoid API — the agent feedback loop')
@@ -175,6 +180,15 @@ const winningSetting = (candidates: readonly (readonly [string, string | undefin
   for (const [name, value, source] of candidates) if (value !== undefined) return { name, value, source };
   return undefined;
 };
+interface LocationFlags { origin?: string | undefined; apiUrl?: string | undefined; workspace?: string | undefined; tenant?: string | undefined }
+const originSettingOf = (flags: LocationFlags, env: NodeJS.ProcessEnv) => winningSetting([
+  ['--origin', flags.origin, 'flag'], ['--api-url', flags.apiUrl, 'flag'],
+  ['TASKOID_ORIGIN', env['TASKOID_ORIGIN'], 'env'], ['TASKOID_API_URL', env['TASKOID_API_URL'], 'env'],
+]);
+const workspaceSettingOf = (flags: LocationFlags, env: NodeJS.ProcessEnv) => winningSetting([
+  ['--workspace', flags.workspace, 'flag'], ['--tenant', flags.tenant, 'flag'],
+  ['TASKOID_WORKSPACE', env['TASKOID_WORKSPACE'], 'env'], ['TASKOID_TENANT', env['TASKOID_TENANT'], 'env'],
+]);
 
 // The HTTP client appends `/api/...` to the base URL, so a trailing slash would become `//api/...`.
 const originSettingSchema = z.url().transform((url) => url.replace(/\/+$/, ''));
@@ -189,57 +203,66 @@ const parseSetting = <T>(schema: z.ZodType<T, string>, setting: Setting | undefi
     : { ok: false, field: setting.name, messages: result.error.issues.map((issue) => issue.message) };
 };
 
-const rejectSettings = (output: OutputMode, ...results: SettingResult<unknown>[]): never => {
-  const fieldErrors = Object.fromEntries(results.flatMap((result) => result.ok ? [] : [[result.field, result.messages]]));
-  emit(err(validation('Invalid CLI arguments', { formErrors: [], fieldErrors })), output, () => '');
+const settingsError = (results: SettingResult<unknown>[]): AppError => validation('Invalid CLI arguments', {
+  formErrors: [], fieldErrors: Object.fromEntries(results.flatMap((result) => result.ok ? [] : [[result.field, result.messages]])),
+});
+
+const bail = (error: AppError, output: OutputMode): never => {
+  emit(err(error), output, () => '');
   throw new CliBail();
 };
 
-const tailscaleWriteAttribution = (globals: z.output<typeof globalOptionsSchema>, env: NodeJS.ProcessEnv, output: OutputMode, host?: string) => {
+type GlobalOptions = z.output<typeof globalOptionsSchema>;
+
+const tailscaleAttribution = (globals: GlobalOptions, env: NodeJS.ProcessEnv, host?: string) => {
   const actor = parseSetting(tailscaleWriteAttributionSchema.shape.actor, winningSetting([
     ['--actor', globals.actor, 'flag'], ['TASKOID_ACTOR', env['TASKOID_ACTOR'], 'env'],
   ]));
   const session = parseSetting(tailscaleWriteAttributionSchema.shape.session, winningSetting([
     ['--session', globals.session, 'flag'], ['TASKOID_SESSION', env['TASKOID_SESSION'], 'env'],
   ]));
-  if (!actor.ok || !session.ok) return rejectSettings(output, actor, session);
-  return {
+  if (!actor.ok || !session.ok) return err(settingsError([actor, session]));
+  return ok({
     ...(actor.value === undefined ? {} : { actor: actor.value }),
     ...(session.value === undefined ? {} : { session: session.value }),
     ...(host === undefined ? {} : { host }),
-  };
+  });
 };
 
-const cliCtx = (requireBetterAuth = false, migrateConfig = true): CliCtx => {
-  const config = loadConfig(migrateConfig);
-  const rawGlobals = program.opts<{ json: boolean }>();
-  const globals = parseArgs(globalOptionsSchema, rawGlobals, rawGlobals.json);
-  if (globals === undefined) throw new CliBail();
-  const output = { json: globals.json, quiet: globals.quiet };
-  const env = process.env;
-  const originSetting = winningSetting([
-    ['--origin', globals.origin, 'flag'], ['--api-url', globals.apiUrl, 'flag'],
-    ['TASKOID_ORIGIN', env['TASKOID_ORIGIN'], 'env'], ['TASKOID_API_URL', env['TASKOID_API_URL'], 'env'],
-  ]);
-  const workspaceSetting = winningSetting([
-    ['--workspace', globals.workspace, 'flag'], ['--tenant', globals.tenant, 'flag'],
-    ['TASKOID_WORKSPACE', env['TASKOID_WORKSPACE'], 'env'], ['TASKOID_TENANT', env['TASKOID_TENANT'], 'env'],
-  ]);
+const tailscaleWriteAttribution = (globals: GlobalOptions, env: NodeJS.ProcessEnv, output: OutputMode, host?: string) => {
+  const attribution = tailscaleAttribution(globals, env, host);
+  return attribution.ok ? attribution.value : bail(attribution.error, output);
+};
+
+const resolveSettings = (config: CliConfig, globals: GlobalOptions, env: NodeJS.ProcessEnv, cwd: string) => {
+  const originSetting = originSettingOf(globals, env);
+  const workspaceSetting = workspaceSettingOf(globals, env);
   const originResult = parseSetting(originSettingSchema, originSetting);
   const workspaceResult = parseSetting(canonicalSlugSchema, workspaceSetting);
-  if (!originResult.ok || !workspaceResult.ok) return rejectSettings(output, originResult, workspaceResult);
+  if (!originResult.ok || !workspaceResult.ok) return err(settingsError([originResult, workspaceResult]));
   const apiUrl = originResult.value;
   const workspaceSlug = workspaceResult.value;
-  const resolved = resolveCliConfig({
+  return ok(resolveCliConfig({
     config,
-    cwd: process.cwd(),
+    cwd,
     env: {
       ...(originSetting?.source === 'env' && apiUrl !== undefined ? { TASKOID_API_URL: apiUrl } : {}),
       ...(workspaceSetting?.source === 'env' && workspaceSlug !== undefined ? { TASKOID_TENANT: workspaceSlug } : {}),
     },
     ...(originSetting?.source === 'flag' && apiUrl !== undefined ? { apiUrl } : {}),
     ...(workspaceSetting?.source === 'flag' && workspaceSlug !== undefined ? { tenant: workspaceSlug } : {}),
-  });
+  }));
+};
+
+const cliCtx = (requireBetterAuth = false, migrateConfig = true): CliCtx => {
+  const config = loadConfig({ persistMigration: migrateConfig });
+  const rawGlobals = program.opts<{ json: boolean }>();
+  const globals = parseArgs(globalOptionsSchema, rawGlobals, rawGlobals.json);
+  if (globals === undefined) throw new CliBail();
+  const output = { json: globals.json, quiet: globals.quiet };
+  const env = process.env;
+  const settings = resolveSettings(config, globals, env, process.cwd());
+  const resolved = settings.ok ? settings.value : bail(settings.error, output);
   const { origin, originSource, profile, tenant } = resolved;
   const native = profile.authMode === 'tailscale-single-owner';
   if (native && requireBetterAuth) {
@@ -645,8 +668,13 @@ const pageLines = <T>(data: { items: T[]; nextCursor: string | null }, empty: st
   ...(data.nextCursor === null ? [] : [`more: ${more} --cursor ${data.nextCursor}`]),
 ].join('\n');
 
+const shellWord = (value: string): string => /^[A-Za-z0-9_@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
 const moreCommand = (base: string, flags: Record<string, string | number | boolean | undefined>): string =>
-  [base, ...Object.entries(flags).flatMap(([flag, value]) => value === undefined || value === false ? [] : value === true ? [flag] : [flag, String(value)])].join(' ');
+  [base, ...Object.entries(flags).flatMap(([flag, value]) => value === undefined || value === false ? [] : value === true ? [flag] : [flag, shellWord(String(value))])].join(' ');
+const invocationFlags = (): Record<string, string | undefined> => {
+  const flags = program.opts<LocationFlags>();
+  return { '--origin': originSettingOf(flags, process.env)?.value, '--workspace': workspaceSettingOf(flags, process.env)?.value };
+};
 
 const auditListArgsSchema = auditQuerySchema.extend({ all: z.boolean() });
 
@@ -788,7 +816,19 @@ project.command('restore <id>').description('Restore a deleted project from the 
   emit(await ctx.api.projectRestore(id, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `restored: ${projectLine(data)}`);
 });
 
-const statusSet = program.command('status-set').alias('status').description("A project's workflow statuses");
+const statusSet = program.command('status-set').alias('status')
+  .description("A project's workflow statuses; bare `taskoid status` reports the current WorkLog, server reachability and last sync and never fails offline")
+  .action(async (_options: unknown, command: Command) => {
+    if (command.parent?.args[0] !== 'status') {
+      command.help({ error: true });
+      return;
+    }
+    const ctx = cliCtx();
+    emit(ok(await collectStatus({
+      api: ctx.api, origin: ctx.origin, workspace: ctx.tenant, resolution: resolveRepoConfig(process.cwd()), authMode: cliAuthMode(ctx.profile),
+      env: process.env, host: hostHeaders(hostname())['Taskoid-Host'],
+    })), ctx.output, statusLines);
+  });
 withProjectScope(withPaging(statusSet.command('list').description('List the statuses of a project')))
   .action(async (options: unknown) => {
     const ctx = cliCtx();
@@ -1545,6 +1585,8 @@ const overviewLines = (data: Overview): string => [
   ...data.blocked.map((t) => `blocked\t${t.ref}\t${t.title}`),
   ...data.needsDecision.map((t) => `decide\t${t.ref}\t${t.title}\t${t.reasons.join(',')}`),
   ...data.activeWorkLogs.map((log) => `active\t${log.id}\t${log.agentKind}\t${log.host}`),
+  ...data.unroutedWorkLogs.map((log) => `unrouted\t${log.id}\t${log.agentKind}\t${log.host}\t${log.repoRoot ?? log.cwd ?? '-'}`),
+  ...(data.unroutedWorkLogs.length === 0 ? [] : ['route: taskoid worklog route <id> <KEY|prj_>']),
 ].join('\n');
 
 program.command('overview').description('Projects, epic progress, blocked work and active agent sessions at a glance')
@@ -1587,6 +1629,34 @@ program.command('portfolio').description(`Projects with their epics on a time ax
       from: raw.from ?? localDay(-PORTFOLIO_DAYS_BACK), to: raw.to ?? localDay(PORTFOLIO_DAYS_AHEAD), ...(raw.includeClosed ? { includeClosed: 'true' } : {}),
     }, ctx.output);
     if (query) emit(await ctx.api.portfolio(query), ctx.output, portfolioLines);
+  });
+
+const agentFeedLine = (item: AgentFeedItem): string => item.kind === 'worklog'
+  ? `${item.occurredAt}\tworklog\t${item.id}\t[${item.displayState}]\t${item.agentKind}\t${item.host}\t${item.title ?? '-'}\t${item.projectId ?? 'unrouted'}`
+  : `${item.occurredAt}\t${item.action}\t${item.entityId}\t${item.agentKind}\t${item.host ?? '-'}\t${item.projectId ?? '-'}`;
+
+program.command('agent-feed').description('Agent work sessions and agent audit events, newest first, one page at a time')
+  .option('--agent-kind <kind>').option('--host <label>').option('--project <KEY|prj_>').option('--action <action>')
+  .option('--kind <worklog|audit>').option('--unrouted', 'only items without a project').option('--routed', 'only items with a project')
+  .option('--cursor <cursor>').option('--limit <n>')
+  .action(async (options: unknown) => {
+    const ctx = cliCtx();
+    const { project: projectFlag, unrouted, routed, ...rest } = optionsRecord(options);
+    if (unrouted === true && routed === true) {
+      emit(err(validation('Invalid CLI arguments', { formErrors: ['--routed and --unrouted cannot be combined'], fieldErrors: {} })), ctx.output, () => '');
+      return;
+    }
+    const project = await resolveProject(ctx.api, z.string().optional().parse(projectFlag), true);
+    if (!project.ok) { emit(project, ctx.output, () => ''); return; }
+    const query = parseArgs(agentFeedQuerySchema, {
+      ...rest, ...(project.value ? { projectId: project.value } : {}),
+      ...(unrouted === true ? { unrouted: 'true' } : routed === true ? { unrouted: 'false' } : {}),
+    }, ctx.output);
+    if (!query) return;
+    emit(await ctx.api.agentFeed(query), ctx.output, (data) => pageLines(data, 'no agent activity', agentFeedLine, moreCommand(`${moreCommand('taskoid', invocationFlags())} agent-feed`, {
+      '--agent-kind': query.agentKind, '--host': query.host, '--project': query.projectId, '--action': query.action,
+      '--kind': query.kind, '--unrouted': query.unrouted === 'true', '--routed': query.unrouted === 'false', '--limit': query.limit,
+    })));
   });
 
 const worklog = program.command('worklog').description('Agent work sessions (WorkLogs) and their links to tasks');
@@ -1847,6 +1917,44 @@ repo.command('resolve').description('Resolve the .taskoid.json mapping for a dir
     emit(ok(resolution), output, resolutionLine);
   });
 
+const cliAuthMode = (profile: CliProfile): AuthMode => profile.authMode ?? 'better-auth';
+
+const tokenExpiry = (profile: CliProfile): TokenExpiry => {
+  if (profile.authMode === 'tailscale-single-owner') return { kind: 'not_applicable', reason: 'Tailscale single-owner profiles carry no token' };
+  if (profile.token === null) return { kind: 'not_applicable', reason: 'no stored token: run `taskoid login`' };
+  return { kind: 'not_applicable', reason: 'the server exposes no expiry for this session token' };
+};
+
+program.command('doctor').description('Check the origin, workspace, server, sign-in, token expiry and .taskoid.json; every failure names its fix')
+  .option('--server', 'also assert full server readiness: database and migrations', false)
+  .action(async (options: unknown) => {
+    const ctx = cliCtx();
+    const input = parseArgs(z.object({ server: z.boolean() }), optionsRecord(options), ctx.output);
+    if (input === undefined) return;
+    const report = await runDoctor({
+      api: ctx.api, origin: ctx.origin, originSource: ctx.originSource, workspace: ctx.tenant, resolution: resolveRepoConfig(process.cwd()),
+      authMode: cliAuthMode(ctx.profile), server: input.server, tokenExpiry: tokenExpiry(ctx.profile), now: new Date(),
+    });
+    const result = doctorResult(report);
+    if (!result.ok && !ctx.output.json) console.log(doctorLines(report));
+    emit(result, ctx.output, doctorLines);
+  });
+
+program.command('schema [command...]').description('JSON Schema of a command\'s request, query and response from the OpenAPI contract (task.add or "task add")')
+  .option('--list', 'list every command that has a schema', false)
+  .option('--quick', 'with `task add`: the schema of `task add --quick` (task.add.quick)', false)
+  .action((words: string[], options: unknown) => {
+    const output = localOutput();
+    const input = parseArgs(z.object({ list: z.boolean(), quick: z.boolean() }), optionsRecord(options), output);
+    if (input === undefined) return;
+    if (input.list) {
+      emit(ok({ commands: listCommandSchemas(CLI_VERSION) }), output,
+        (data) => data.commands.map((entry) => `${entry.command}\t${entry.method} ${entry.path}`).join('\n'));
+      return;
+    }
+    emit(commandSchema(CLI_VERSION, input.quick ? [...words, 'quick'] : words), output, (schema) => JSON.stringify(schema, null, 2));
+  });
+
 const migrationLines = (report: MigrationReport): string => [
   ...report.items.flatMap((item) => [
     `${item.status}\t${item.write}\t${item.source} -> ${item.target}`,
@@ -1921,6 +2029,137 @@ migrate.command('todoist-json [paths...]')
       write: input.write && !globals.dryRun,
     })), output, migrationLines);
   });
+
+const isMissing = (error: unknown) => error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR');
+
+const unlessMissing = async <T>(read: () => Promise<T>): Promise<T | null> => {
+  try {
+    return await read();
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw error;
+  }
+};
+
+const GIT_ENV_OVERRIDES = new Set(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_CEILING_DIRECTORIES', 'GIT_CONFIG']);
+
+const gitEnv = (): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(process.env).filter(([key]) => !GIT_ENV_OVERRIDES.has(key) && !key.startsWith('GIT_CONFIG_')));
+
+const listWorktrees = (directory: string) => new Promise<string | null>((resolve) => {
+  execFile('git', ['worktree', 'list', '--porcelain'], { cwd: directory, env: gitEnv(), encoding: 'utf8', timeout: 2_000 }, (error, stdout) => {
+    resolve(error === null ? stdout : null);
+  });
+});
+
+const gitTopLevel = (directory: string) => new Promise<string | null>((resolve) => {
+  execFile('git', ['rev-parse', '--path-format=absolute', '--show-toplevel'], { cwd: directory, env: gitEnv(), encoding: 'utf8', timeout: 2_000 }, (error, stdout) => {
+    const top = stdout.replace(/\r?\n$/, '');
+    resolve(error === null && top !== '' ? top : null);
+  });
+});
+
+const repoFs: RepoFs = {
+  realpath: (path) => unlessMissing(() => realpath(path)),
+  lstat: (path) => unlessMissing(async () => {
+    const stats = await lstat(path);
+    return stats.isFile() ? 'file' : stats.isDirectory() ? 'directory' : 'other';
+  }),
+  readText: (path) => readFile(path, 'utf8'),
+  listWorktrees,
+  gitTopLevel,
+};
+
+const writeStdout = (line: string) => new Promise<void>((resolve) => {
+  const { stdout } = process;
+  if (stdout.destroyed || stdout.write(line)) {
+    resolve();
+    return;
+  }
+  const settle = () => {
+    stdout.off('drain', settle).off('close', settle).off('error', settle);
+    resolve();
+  };
+  stdout.on('drain', settle).on('close', settle).on('error', settle);
+});
+
+const releaseStdio = () => {
+  process.stdin.destroy();
+  process.stdout.destroy();
+};
+
+const writeStderr = (text: string, timeoutMs: number) => new Promise<void>((resolve) => {
+  const { stderr } = process;
+  let settled = false;
+  const done = () => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    stderr.off('error', done);
+    resolve();
+  };
+  const timer = setTimeout(done, timeoutMs);
+  stderr.once('error', done);
+  try {
+    stderr.write(text, (error) => {
+      if (!error) done();
+    });
+  } catch {
+    done();
+  }
+});
+
+const exitAfterOverflow = async (): Promise<never> => {
+  await writeStderr('taskoid mcp: replies backed up behind a stdout nobody reads; shutting down\n', 200);
+  process.exit(EXIT_CODE_BY_ERROR_CODE.unavailable);
+};
+
+const mcpConnection = (globals: GlobalOptions, env: NodeJS.ProcessEnv): Result<McpApi, AppError> => {
+  let config: CliConfig;
+  try {
+    config = loadConfig({ persistMigration: false });
+  } catch (error) {
+    return err(validation(error instanceof Error ? error.message : String(error)));
+  }
+  const settings = resolveSettings(config, globals, env, process.cwd());
+  if (!settings.ok) return settings;
+  const { profile, tenant, apiUrl } = settings.value;
+  const native = profile.authMode === 'tailscale-single-owner';
+  const host = hostHeaders(hostname());
+  const attribution = native ? tailscaleAttribution(globals, env, host['Taskoid-Host']) : ok(undefined);
+  if (!attribution.ok) return attribution;
+  return ok(createMcpApi({
+    baseUrl: apiUrl,
+    fetchImpl: resilientFetch(),
+    ...(attribution.value === undefined ? {} : { writeAttribution: attribution.value }),
+    headers: () => ({
+      'Taskoid-Source': 'mcp', ...(native ? {} : host),
+      ...(!native && profile.token ? { authorization: `Bearer ${profile.token}` } : {}),
+      ...(tenant ? { [TENANT_HEADER]: tenant } : {}),
+    }),
+  }));
+};
+
+program.command('mcp').description('Serve the Taskoid MCP tools over stdio (newline-delimited JSON-RPC)').action(async () => {
+  const globals = globalOptionsSchema.safeParse(program.opts());
+  const env = process.env;
+  const server = createMcpServer({
+    connect: async () => globals.success ? mcpConnection(globals.data, env) : err(validation('Invalid CLI arguments', z.treeifyError(globals.error))),
+    resolveRepoConfig: (cwd) => findRepoConfig(cwd ?? process.cwd(), repoFs),
+    workLogId: () => env['TASKOID_WORKLOG_ID'],
+    serverInfo: { name: 'taskoid', version: CLI_VERSION },
+  });
+  const stdio = { released: false };
+  await runStdio(server, {
+    input: process.stdin,
+    write: writeStdout,
+    close: () => {
+      stdio.released = true;
+      releaseStdio();
+    },
+  });
+  if (stdio.released) await exitAfterOverflow();
+});
 
 const leafPaths = (command: Command): string[] =>
   command.commands.flatMap((child) => child.commands.length === 0 ? [commandPath(child)] : leafPaths(child));

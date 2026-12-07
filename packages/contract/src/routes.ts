@@ -11,6 +11,7 @@ import { syncSnapshotSchema } from './sync.js';
 import { changesPageSchema, changesQuerySchema, eventsStreamQuerySchema, liveEventSchema } from './changes.js';
 import { portfolioQuerySchema, portfolioSchema } from './portfolio.js';
 import { overviewSchema } from './overview.js';
+import { agentFeedPageSchema, agentFeedQuerySchema } from './agent-feed.js';
 import { emptyT3HostMappingInputSchema, t3HostMappingPutInputSchema, t3HostMappingsSchema, t3HostMappingWriteOutputSchema } from './t3.js';
 import { workLogDetailSchema, workLogEventInputSchema, workLogGetQuerySchema, workLogEventOutputSchema, workLogLinkOutputSchema, workLogLinkTaskInputSchema, workLogLinkThreadInputSchema, workLogRouteInputSchema, workLogsPageSchema, workLogsQuerySchema, workLogUpdateInputSchema, workLogUpsertInputSchema, workLogWriteOutputSchema } from './work-log.js';
 import { taskWireSchema, taskListItemSchema, taskCreateInputSchema, taskUpdateInputSchema, taskIntentInputSchema, tasksFilterSchema } from './task.js';
@@ -85,9 +86,16 @@ export const healthLiveOutputSchema = attestationSchema.extend({
  * successful body always reports `database: 'up'`; a down database returns the
  * `unavailable` error envelope (HTTP 503), never a 200.
  */
+const migrationStatusSchema = z.object({
+  state: z.enum(['current', 'pending', 'ahead', 'unknown']),
+  applied: z.number().int().nonnegative(),
+  expected: z.number().int().nonnegative(),
+});
+
 export const healthReadyOutputSchema = attestationSchema.extend({
   status: z.literal('ok'),
   database: z.literal('up'),
+  migrations: migrationStatusSchema.optional(),
 });
 
 /**
@@ -98,6 +106,7 @@ export const healthReadyOutputSchema = attestationSchema.extend({
 export const healthOutputSchema = attestationSchema.extend({
   status: z.literal('ok'),
   database: z.enum(['up', 'down']),
+  migrations: migrationStatusSchema.optional(),
 });
 
 /**
@@ -486,6 +495,13 @@ export const API_ROUTES = {
       errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'],
     },
   },
+  agentFeed: {
+    method: 'GET', path: '/api/v1/agent-feed',
+    contract: {
+      output: agentFeedPageSchema, query: agentFeedQuerySchema, response: 'envelope',
+      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'],
+    },
+  },
   changes: {
     method: 'GET', path: '/api/v1/changes',
     contract: {
@@ -614,6 +630,7 @@ export const API_PATHS = {
   t3HostMappings: API_ROUTES.t3HostMappings.path,
   t3HostMappingPut: API_ROUTES.t3HostMappingPut.path,
   t3HostMappingDelete: API_ROUTES.t3HostMappingDelete.path,
+  agentFeed: API_ROUTES.agentFeed.path,
   taskDelete: API_ROUTES.taskDelete.path,
   taskRestore: API_ROUTES.taskRestore.path,
   tasksBulk: API_ROUTES.tasksBulk.path,

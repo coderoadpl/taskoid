@@ -99,6 +99,15 @@ describe('route schemas parse their example payloads', () => {
     expect(healthOutputSchema.safeParse({ status: 'ok', version: '0.1.0', database: 'up' }).success).toBe(false);
   });
 
+  it('health outputs accept an optional migration state', () => {
+    const migrations = { state: 'pending', applied: 29, expected: 31 };
+    const example = { status: 'ok', version: '0.1.0', sha: 'deadbeef', database: 'up', migrations };
+    expect(healthOutputSchema.parse(example)).toEqual(example);
+    expect(healthReadyOutputSchema.parse(example)).toEqual(example);
+    expect(healthOutputSchema.safeParse({ ...example, migrations: { ...migrations, state: 'later' } }).success).toBe(false);
+    expect(healthOutputSchema.safeParse({ ...example, migrations: { ...migrations, applied: -1 } }).success).toBe(false);
+  });
+
   it('healthLiveOutputSchema carries attestation without a database field', () => {
     const example = { status: 'ok', version: '0.1.0', sha: 'deadbeef' };
     expect(healthLiveOutputSchema.parse(example)).toEqual(example);

@@ -121,7 +121,7 @@ rejected.)
 
 Taskoid is a pnpm workspace whose package boundary is the license boundary
 (PRD §11.1, §13.1): the Apache-2.0 packages under `packages/` (`domain`,
-`contract`, `client`, `auth-client`, `cli`) and the AGPL-3.0-only `server/` and
+`contract`, `client`, `auth-client`, `cli`, `mcp`) and the AGPL-3.0-only `server/` and
 `web/`. Workspace packages import each other by name (`@taskoid/domain`, …);
 inside `server/` the `#core/*` and `#adapters/*` subpath imports stay.
 Per-package one-screen summaries live beside the code — [`packages/CLAUDE.md`](packages/CLAUDE.md), [`server/CLAUDE.md`](server/CLAUDE.md), [`web/CLAUDE.md`](web/CLAUDE.md) (each with `AGENTS.md` symlink) — read the one for the package you are editing.
@@ -140,7 +140,9 @@ Per-package one-screen summaries live beside the code — [`packages/CLAUDE.md`]
 - Nothing imports `server/` except `server/` (and its Vercel platform entry
   `api/index.ts`); an Apache package imports nothing outside `packages/` but
   npm modules (`server/`, `web/` and every root path are AGPL).
-  `web` and `packages/cli` import `@taskoid/client` (+ `@taskoid/auth-client`).
+  `web` and `packages/cli` import `@taskoid/client` (+ `@taskoid/auth-client`);
+  `packages/mcp` imports only `client`, `contract`, `domain` and zod, and is
+  served by `taskoid mcp` (stdio) and `POST /mcp` (`server/app/mcp.ts`).
 - `@vercel/*` / `@neondatabase/*` only inside `server/adapters/` (and the
   platform entry `api/index.ts`).
 - Every Apache package's production dependency closure stays on the license

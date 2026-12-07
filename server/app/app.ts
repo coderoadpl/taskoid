@@ -3,6 +3,7 @@ import { registerLabelRoutes } from './label-routes.js';
 import { registerEpicRoutes } from './epic-routes.js';
 import { registerPortfolioRoute } from './portfolio-route.js';
 import { registerOverviewRoute } from './overview-route.js';
+import { registerAgentFeedRoute } from './agent-feed-route.js';
 import { registerTaskRelationRoutes } from './task-relation-routes.js';
 import { registerProjectRoutes } from './project-routes.js';
 import { registerLiveRoutes } from './live-routes.js';
@@ -82,7 +83,7 @@ import { BETTER_AUTH_API_PATH_PATTERN } from '#adapters/auth/create-auth.js';
 import type { AppDeps } from './composition.js';
 import { parseLimit } from './internal-app.js';
 import { reportUnhandledException } from './exception-reporting.js';
-import { registerPublicRoutes } from './public-app.js';
+import { registerDiscoveryRoutes, registerPublicRoutes } from './public-app.js';
 import { requestContext, requestIdMiddleware, respond, storedResponse } from './respond.js';
 import { telemetryMiddleware } from './telemetry.js';
 import { getWorkspace, getCurrentMe, updateWorkspace } from '#core/index.js';
@@ -90,6 +91,7 @@ import { workspaceUpdateSchema } from '@taskoid/domain';
 import { parseWriteRequest, readJsonBody } from './write-request.js';
 import { APP_VERSION } from './version.js';
 import { tailscaleAuthorization } from './tailscale-owner.js';
+import { registerMcpRoute } from './mcp.js';
 
 type Vars = { Variables: { identity: Identity; sessionId: string | null } };
 
@@ -157,23 +159,25 @@ export const buildApp = (deps: AppDeps) => {
 
   app.get(API_PATHS.healthLive, (c) => respond(c.req, ok({ status: 'ok' as const, ...attestation })));
 
-  app.get(API_PATHS.healthReady, async (c) =>
-    respond(c.req,
-      (await deps.health.pingDatabase())
-        ? ok({ status: 'ok' as const, ...attestation, database: 'up' as const })
-        : err(unavailable('Database is not reachable')),
-    ),
-  );
+  app.get(API_PATHS.healthReady, async (c) => {
+    if (!(await deps.health.pingDatabase())) return respond(c.req, err(unavailable('Database is not reachable')));
+    const migrations = await deps.health.migrationStatus();
+    return respond(c.req, migrations.state === 'pending'
+      ? err(appError('unavailable', `Database schema is behind: ${String(migrations.applied)} of ${String(migrations.expected)} migrations applied`, { migrations }))
+      : ok({ status: 'ok' as const, ...attestation, database: 'up' as const, migrations }));
+  });
 
-  app.get(API_PATHS.health, async (c) =>
-    respond(c.req,
-      ok({
-        status: 'ok' as const,
-        ...attestation,
-        database: (await deps.health.pingDatabase()) ? ('up' as const) : ('down' as const),
-      }),
-    ),
-  );
+  app.get(API_PATHS.health, async (c) => {
+    const database = (await deps.health.pingDatabase()) ? ('up' as const) : ('down' as const);
+    return respond(c.req, ok({
+      status: 'ok' as const,
+      ...attestation,
+      database,
+      ...(database === 'up' ? { migrations: await deps.health.migrationStatus() } : {}),
+    }));
+  });
+
+  registerMcpRoute(app, deps);
 
   if (auth && !tailscaleOwner) app.on(['GET', 'POST'], BETTER_AUTH_API_PATH_PATTERN, (c) => auth.handler(c.req.raw));
 
@@ -201,6 +205,7 @@ export const buildApp = (deps: AppDeps) => {
     });
   }
 
+  registerDiscoveryRoutes(app);
   if (!tailscaleOwner) registerPublicRoutes(app, deps);
 
   if (!tailscaleOwner) app.use('/api/*', async (c, next) => {
@@ -265,6 +270,7 @@ export const buildApp = (deps: AppDeps) => {
   registerEpicRoutes(app, deps);
   registerPortfolioRoute(app, deps);
   registerOverviewRoute(app, deps);
+  registerAgentFeedRoute(app, deps);
   registerTaskRelationRoutes(app, deps);
   registerCommentRoutes(app, deps);
   registerWorkLogRoutes(app, deps);

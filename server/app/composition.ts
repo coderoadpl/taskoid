@@ -20,6 +20,8 @@ import type { PortfolioRepository } from '#core/portfolio-port.js';
 import { createOverviewRepository } from '#adapters/db/overview-repository.js';
 import { createWorkLogRepository } from '#adapters/db/work-logs-repository.js';
 import type { OverviewRepository } from '#core/overview-port.js';
+import { createAgentFeedRepository } from '#adapters/db/agent-feed-repository.js';
+import type { AgentFeedRepository } from '#core/agent-feed-port.js';
 import type { WorkLogRepository } from '#core/work-log-port.js';
 import { createCardRepository } from '#adapters/db/cards-repository.js';
 import { createMemberRepository } from '#adapters/db/members-repository.js';
@@ -94,6 +96,7 @@ export interface AppDeps {
   epics: EpicRepository;
   portfolio: PortfolioRepository;
   overview: OverviewRepository;
+  agentFeed: AgentFeedRepository;
   workLogs: WorkLogRepository;
   audit: AuditRepository;
   changes: ChangeFeed;
@@ -287,6 +290,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort; pe
     epics: createEpicRepository(db),
     portfolio: createPortfolioRepository(db),
     overview: createOverviewRepository(db),
+    agentFeed: createAgentFeedRepository(db),
     workLogs: createWorkLogRepository(db),
     audit: createAuditRepository(db),
     changes: createChangeFeed(db),

@@ -191,6 +191,9 @@ importers:
       '@taskoid/domain':
         specifier: workspace:*
         version: link:../domain
+      '@taskoid/mcp':
+        specifier: workspace:*
+        version: link:../mcp
 
   packages/client:
     dependencies:
@@ -218,6 +221,21 @@ importers:
 
   packages/domain:
     dependencies:
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
+
+  packages/mcp:
+    dependencies:
+      '@taskoid/client':
+        specifier: workspace:*
+        version: link:../client
+      '@taskoid/contract':
+        specifier: workspace:*
+        version: link:../contract
+      '@taskoid/domain':
+        specifier: workspace:*
+        version: link:../domain
       zod:
         specifier: ^4.4.3
         version: 4.4.3
@@ -263,6 +281,9 @@ importers:
       '@taskoid/domain':
         specifier: workspace:*
         version: link:../packages/domain
+      '@taskoid/mcp':
+        specifier: workspace:*
+        version: link:../packages/mcp
       better-auth:
         specifier: ^1.3.4
         version: 1.6.23(@opentelemetry/api@1.9.1)(drizzle-kit@0.31.8)(drizzle-orm@0.45.2(@neondatabase/serverless@1.1.0)(@opentelemetry/api@1.9.1)(@types/pg@8.20.0)(kysely@0.29.2)(pg@8.22.0))(pg@8.22.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(vitest@3.2.7(@types/node@24.13.2)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@2.2.0))(msw@2.15.0(@types/node@24.13.2)(typescript@5.9.3))(tsx@4.22.5)(yaml@2.9.0))

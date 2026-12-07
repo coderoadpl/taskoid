@@ -12,6 +12,7 @@ import type {
 } from '#core/index.js';
 
 import type { Db } from './client.js';
+import { createMigrationStatusReader } from './migration-status.js';
 import { members, tenantAdmins, tenantDomains, tenants, todos } from './schema.js';
 
 const parseStaffRole = (raw: string): StaffRole | null => {
@@ -185,4 +186,5 @@ export const createHealthPort = (db: Db): HealthPort => ({
       return false;
     }
   },
+  migrationStatus: createMigrationStatusReader(db),
 });

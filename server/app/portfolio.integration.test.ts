@@ -1,4 +1,4 @@
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
@@ -476,5 +476,52 @@ it('gives a sensitive-read caller without epic read Unplanned ticks and progress
   } finally {
     await db.delete(workLogs).where(eq(workLogs.id, workLogId(8010)));
     await db.delete(tasks).where(eq(tasks.id, taskId(5001)));
+  }
+});
+
+it('keeps a WorkLog linked to a sensitive task out of activity and ticks for a caller without sensitive read', async () => {
+  const sensitiveTask = { ...taskRow(6002, 0, 40, null), epicId: null, epicLinkSeq: null };
+  const taintedLog: typeof workLogs.$inferInsert = {
+    id: workLogId(8020), tenantId, projectId: projectId(2), agentKind: 't3-code', state: 'ended', host: 'dev-host',
+    nativeSessionId: 'tainted-root', startedAt: new Date('2026-11-20T10:00:00Z'), lastActivityAt: new Date('2026-11-20T10:00:00Z'),
+  };
+  try {
+    await db.insert(projects).values({ id: projectId(40), tenantId, key: 'SNS', name: 'Sensitive', sensitivity: 'sensitive', createdAt, updatedAt: createdAt });
+    await db.insert(statuses).values({ id: statusId(40), tenantId, projectId: projectId(40), name: 'Started', rank: 'a1', category: 'started' });
+    await db.insert(epics).values({
+      id: epicId(700), tenantId, workspaceId, refNumber: 701, name: 'Epic 701', color: 'gray', rank: rank(700), state: 'active',
+      targetOn: '2026-12-15', createdAt, updatedAt: createdAt, createdByActorId: actorId, updatedByActorId: actorId,
+    });
+    await db.insert(tasks).values([taskRow(6001, 700, 2, null), sensitiveTask]);
+    await db.insert(workLogs).values(taintedLog);
+    await db.insert(workLogTasks).values([
+      { tenantId, workLogId: workLogId(8020), taskId: taskId(6001) },
+      { tenantId, workLogId: workLogId(8020), taskId: taskId(6002) },
+    ]);
+    const epicOf = async (headers: Record<string, string>) =>
+      (await read(headers)).data.projects.find((p) => p.key === key(2))?.epics.find((e) => e.ref === 'E-701');
+    const tick = { workLogId: encodePublicId('wl', workLogId(8020)) };
+    const verify = async () => {
+      const hidden = await epicOf(listedHeaders);
+      expect(hidden?.span).not.toMatchObject({ start: '2026-11-20' });
+      expect(hidden?.ticks).toEqual([]);
+      const shown = await epicOf(ownerHeaders);
+      expect(shown?.span).toMatchObject({ start: '2026-11-20', startSource: 'firstActivity' });
+      expect(shown?.ticks).toEqual([expect.objectContaining(tick)]);
+    };
+    await verify();
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL session_replication_role = 'replica'`);
+      await tx.update(workLogs).set({ sensitiveTainted: false }).where(eq(workLogs.id, workLogId(8020)));
+    });
+    const [latch] = await db.select({ tainted: workLogs.sensitiveTainted }).from(workLogs).where(eq(workLogs.id, workLogId(8020)));
+    expect(latch?.tainted).toBe(false);
+    await verify();
+  } finally {
+    await db.delete(workLogs).where(eq(workLogs.id, workLogId(8020)));
+    await db.delete(tasks).where(inArray(tasks.id, [taskId(6001), taskId(6002)]));
+    await db.delete(epics).where(eq(epics.id, epicId(700)));
+    await db.delete(statuses).where(eq(statuses.id, statusId(40)));
+    await db.delete(projects).where(eq(projects.id, projectId(40)));
   }
 });

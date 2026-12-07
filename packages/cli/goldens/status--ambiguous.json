@@ -1,0 +1,31 @@
+{
+  "argv": [
+    "--json",
+    "status"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "origin": "<origin>",
+      "workspace": "acme",
+      "route": {
+        "cwd": "<work-dir>/owner",
+        "repoRoot": null,
+        "mainRepoRoot": null,
+        "linkedWorktree": false,
+        "status": "unmapped",
+        "configPath": null
+      },
+      "currentWorkLogId": null,
+      "workLogSource": null,
+      "lastSyncAt": null,
+      "serverReachable": true,
+      "serverReady": true,
+      "database": "up",
+      "warnings": [
+        "Several WorkLogs match the current T3 thread; none was picked"
+      ]
+    }
+  }
+}

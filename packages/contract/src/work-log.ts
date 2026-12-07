@@ -28,7 +28,9 @@ export const workLogEventWireSchema = z.object({
   sourceEventId: sourceEventIdSchema, eventName: workLogEventNameSchema, occurredAt: z.iso.datetime(), receivedAt: z.iso.datetime(), data: workLogEventDataSchema,
 });
 export const workLogTaskLinkWireSchema = z.object({ taskId: taskIdSchema, relation: workLogRelationSchema });
-export const workLogDetailSchema = workLogWireSchema.extend({ tasks: z.array(workLogTaskLinkWireSchema), events: z.array(workLogEventWireSchema) });
+export const workLogDetailSchema = workLogWireSchema.extend({
+  tasks: z.array(workLogTaskLinkWireSchema), events: z.array(workLogEventWireSchema), latestEventReceivedAt: z.iso.datetime().nullable(),
+});
 export const workLogsPageSchema = pageSchema(workLogWireSchema);
 
 const optionalText = (max: number) => workLogTextSchema(max).nullable().optional();

@@ -6,11 +6,13 @@ import { z } from 'zod';
 
 export const GOLDENS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'packages/cli/goldens');
 
-export const goldenRecordSchema = z.object({
-  argv: z.array(z.string()).min(1),
-  exitCode: z.number().int().min(0),
-  stdout: z.unknown(),
-}).strict();
+const argvSchema = z.array(z.string()).min(1);
+const exitCodeSchema = z.number().int().min(0);
+
+export const goldenRecordSchema = z.union([
+  z.object({ argv: argvSchema, exitCode: exitCodeSchema, stdout: z.unknown() }).strict(),
+  z.object({ transport: z.literal('stdio'), argv: argvSchema, stdin: z.array(z.unknown()).min(1), exitCode: exitCodeSchema, stdout: z.array(z.unknown()) }).strict(),
+]);
 
 export type GoldenRecord = z.output<typeof goldenRecordSchema>;
 
@@ -29,6 +31,17 @@ const MASKED_KEYS: Record<string, string> = {
   requestId: '<request-id>',
   nextCursor: '<cursor>',
   contentVersion: '<content-version>',
+};
+
+const parseJsonDocument = (text: string): { value: unknown } | null => {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return null;
+  try {
+    const value: unknown = JSON.parse(trimmed);
+    return { value };
+  } catch {
+    return null;
+  }
 };
 
 // The normalization contract lives in docs/development.md (CLI goldens). A
@@ -63,7 +76,10 @@ export const createGoldenNormalizer = (origin: string, workDirs: readonly string
       if (key === 'version' && SEMVER.test(value)) return '<version>';
       if (key === 'today' && ISO_DATE.test(value)) return '<today>';
     }
-    if (typeof value === 'string') return normalizeString(value);
+    if (typeof value === 'string') {
+      const embedded = parseJsonDocument(value);
+      return embedded === null ? normalizeString(value) : JSON.stringify(normalize(embedded.value));
+    }
     if (Array.isArray(value)) return value.map((item) => normalize(item));
     if (value !== null && typeof value === 'object') {
       return Object.fromEntries(Object.entries(value).map(([entryKey, entry]) => [entryKey, normalize(entry, entryKey)]));

@@ -229,6 +229,7 @@ const APACHE_ELEMENTS = [
   'core-client',
   'adapter-auth-client',
   'app-cli',
+  'app-mcp',
 ];
 const WEB_ELEMENTS = [
   'web-main',
@@ -261,6 +262,7 @@ const BOUNDARY_SETTINGS = {
     { type: 'core-client', pattern: 'packages/client/**', mode: 'full' },
     { type: 'adapter-auth-client', pattern: 'packages/auth-client/**', mode: 'full' },
     { type: 'app-cli', pattern: 'packages/cli/**', mode: 'full' },
+    { type: 'app-mcp', pattern: 'packages/mcp/**', mode: 'full' },
     { type: 'core-server', pattern: 'server/core/**', mode: 'full' },
     { type: 'adapter-db', pattern: 'server/adapters/db/**', mode: 'full' },
     { type: 'adapter-auth', pattern: 'server/adapters/auth/**', mode: 'full' },
@@ -271,6 +273,7 @@ const BOUNDARY_SETTINGS = {
     { type: 'adapter-tailscale', pattern: 'server/adapters/tailscale/**', mode: 'full' },
     { type: 'adapter-jobs', pattern: 'server/adapters/jobs/**', mode: 'full' },
     { type: 'app-server', pattern: 'server/app/**', mode: 'full' },
+    { type: 'migration-journal', pattern: 'server/drizzle/meta/_journal.json', mode: 'full' },
     { type: 'server-other', pattern: 'server/**', mode: 'full' },
     { type: 'platform-entry', pattern: 'api/**', mode: 'full' },
     { type: 'web-main', pattern: 'web/src/main.tsx', mode: 'full' },
@@ -333,6 +336,10 @@ const BOUNDARY_RULES = {
           ],
         },
         {
+          from: ['adapter-db'],
+          allow: ['migration-journal'],
+        },
+        {
           from: ['app-server'],
           allow: [
             'core-domain',
@@ -345,6 +352,7 @@ const BOUNDARY_RULES = {
             'adapter-tailscale',
             'adapter-jobs',
             'app-server',
+            'app-mcp',
           ],
         },
         {
@@ -441,7 +449,11 @@ const BOUNDARY_RULES = {
         },
         {
           from: ['app-cli'],
-          allow: ['core-domain', 'core-contract', 'core-client', 'adapter-auth-client', 'app-cli'],
+          allow: ['core-domain', 'core-contract', 'core-client', 'adapter-auth-client', 'app-cli', 'app-mcp'],
+        },
+        {
+          from: ['app-mcp'],
+          allow: ['core-domain', 'core-contract', 'core-client', 'app-mcp'],
         },
       ],
     },
@@ -460,6 +472,11 @@ const BOUNDARY_RULES = {
           from: ['core-client'],
           disallow: ['react', 'react-dom', 'hono', 'drizzle-orm', 'better-auth', 'pg'],
           message: '@taskoid/client is framework-agnostic (PRD §3.1)',
+        },
+        {
+          from: ['app-mcp'],
+          disallow: ['react', 'react-dom', 'hono', 'drizzle-orm', 'better-auth', 'pg', 'commander'],
+          message: '@taskoid/mcp is transport-agnostic TypeScript over @taskoid/client and zod (US-035)',
         },
         {
           from: APACHE_ELEMENTS,

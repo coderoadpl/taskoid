@@ -21,6 +21,7 @@ export const auditEvents = pgTable('audit_events', {
 }, (t) => [
   uniqueIndex('audit_events_tenant_seq_uidx').on(t.tenantId, t.seq),
   index('audit_events_entity_idx').on(t.tenantId, t.entityId, t.seq),
+  index('audit_events_tenant_at_id_idx').on(t.tenantId, t.at.desc(), t.id.desc()),
   check('audit_events_source_check', sql`${t.source} IN ('web','macos','ios','cli','mcp','api','hook','import','system')`),
 ]);
 

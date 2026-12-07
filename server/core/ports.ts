@@ -282,8 +282,15 @@ export interface AuthPort {
   getAuthenticatedUser(requestHeaders: Headers, options?: { dryRun: boolean }): Promise<AuthenticatedUser | null>;
 }
 
+export interface MigrationStatus {
+  state: 'current' | 'pending' | 'ahead' | 'unknown';
+  applied: number;
+  expected: number;
+}
+
 export interface HealthPort {
   pingDatabase(): Promise<boolean>;
+  migrationStatus(): Promise<MigrationStatus>;
 }
 
 type DnsRecordPurpose = 'ownership-verification' | 'pointing';

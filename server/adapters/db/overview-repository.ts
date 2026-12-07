@@ -1,15 +1,21 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
-  colorTokenSchema, deriveWorkLogOpen, encodePublicId, epicStateSchema, PUBLIC_ID_ALPHABET, statusCategorySchema, type PublicIdPrefix,
+  colorTokenSchema, deriveWorkLogOpen, encodePublicId, epicStateSchema, PUBLIC_ID_ALPHABET, statusCategorySchema, workLogStateSchema, type PublicIdPrefix,
 } from '@taskoid/domain';
 import type { OverviewRepository } from '#core/overview-port.js';
 import type { Db } from './client.js';
 import { yearZeroAsBc } from './task-storage.js';
+import { workLogVisible } from './work-log-visibility.js';
 
 const count = z.number().int().nonnegative();
 const instant = z.iso.datetime({ offset: true });
 const taskSummary = z.object({ id: z.uuid(), ref: z.string(), title: z.string(), projectId: z.uuid() });
+const agentKind = z.enum(['claude-code', 'codex', 't3-code', 'antigravity', 'other']);
+const openSource = {
+  nativeSessionId: z.string(), nativeThreadId: z.string().nullable(), t3EnvironmentId: z.string().nullable(), t3ThreadId: z.string().nullable(),
+  threadUrl: z.string().nullable(), cwd: z.string().nullable(), repoRoot: z.string().nullable(), mappedEnvironmentId: z.string().nullable(),
+};
 const snapshotSchema = z.object({ rows: z.array(z.object({
   projects: z.array(z.object({
     id: z.uuid(), key: z.string(), name: z.string(), color: colorTokenSchema,
@@ -27,20 +33,21 @@ const snapshotSchema = z.object({ rows: z.array(z.object({
     hasQuestion: z.boolean(), reviewStatusId: z.uuid().nullable(), agentStatusAfter: z.string().nullable(),
   })),
   activeWorkLogs: z.array(z.object({
-    id: z.uuid(), agentKind: z.enum(['claude-code', 'codex', 't3-code', 'antigravity', 'other']),
-    projectId: z.uuid().nullable(), taskIds: z.array(z.uuid()), host: z.string(), lastActivityAt: instant,
-    nativeSessionId: z.string(), nativeThreadId: z.string().nullable(), t3EnvironmentId: z.string().nullable(), t3ThreadId: z.string().nullable(),
-    threadUrl: z.string().nullable(), cwd: z.string().nullable(), repoRoot: z.string().nullable(),
-    mappedEnvironmentId: z.string().nullable(),
+    id: z.uuid(), agentKind, projectId: z.uuid().nullable(), taskIds: z.array(z.uuid()), host: z.string(), lastActivityAt: instant, ...openSource,
+  })),
+  unroutedWorkLogs: z.array(z.object({
+    id: z.uuid(), agentKind, state: workLogStateSchema, host: z.string(), title: z.string().nullable(), repositoryUrl: z.string().nullable(),
+    lastActivityAt: instant, ...openSource,
   })),
 })).length(1) });
 
 const publicId = (prefix: PublicIdPrefix, uuid: string): string => z.string().parse(encodePublicId(prefix, uuid));
+const hostEnvironment = (host: string, mappedEnvironmentId: string | null) => new Map(mappedEnvironmentId === null ? [] : [[host, mappedEnvironmentId]]);
 const wireTask = <T extends z.output<typeof taskSummary>>(task: T) => ({
   ...task, id: publicId('tsk', task.id), projectId: publicId('prj', task.projectId),
 });
 
-const taskAuditEntityId = (id: SQL) => sql`(
+export const taskAuditEntityId = (id: SQL) => sql`(
   SELECT 'tsk_' || string_agg(substr(${PUBLIC_ID_ALPHABET}, digit + 1, 1), '' ORDER BY start_bit)
   FROM generate_series(1, 126, 5) AS bits(start_bit)
   CROSS JOIN LATERAL (VALUES (substring(B'00' || ('x' || replace(${id}::text, '-', ''))::bit(128), start_bit, 5)::integer)) AS digits(digit)
@@ -76,7 +83,7 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
         GROUP BY t.project_id
       ), scoped_logs AS NOT MATERIALIZED (
         SELECT l.* FROM work_logs l WHERE ${access.withWorkLogs} AND l.tenant_id = ${tenantId}
-          AND ((${access.projectIds === null} AND l.project_id IS NULL) OR l.project_id IN (SELECT p.id FROM visible_projects p))
+          AND ${workLogVisible({ tenantId: sql`l.tenant_id`, id: sql`l.id`, projectId: sql`l.project_id`, sensitiveTainted: sql`l.sensitive_tainted` }, access)}
       ), log_activity AS (
         SELECT project_id, max(activity) AS activity FROM (
           SELECT l.project_id, max(l.last_activity_at) AS activity FROM scoped_logs l
@@ -154,13 +161,25 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
           WHERE lt.tenant_id = l.tenant_id AND lt.work_log_id = l.id
         ) links
         WHERE l.state = 'active'
-          AND (l.project_id IS NOT NULL OR links.visible > 0 OR (${access.projectIds === null && access.includeSensitive} AND links.total = 0))
+          AND (l.project_id IS NOT NULL OR links.visible > 0 OR (${access.withUnrouted} AND links.total = 0))
+      ), unrouted_output AS (
+        SELECT l.id, l.agent_kind AS "agentKind", l.state, l.host, l.title, l.repository_url AS "repositoryUrl",
+          l.last_activity_at AS "lastActivityAt", l.native_session_id AS "nativeSessionId", l.native_thread_id AS "nativeThreadId",
+          l.t3_environment_id AS "t3EnvironmentId", l.t3_thread_id AS "t3ThreadId", l.thread_url AS "threadUrl", l.cwd, l.repo_root AS "repoRoot",
+          m.environment_id AS "mappedEnvironmentId"
+        FROM scoped_logs l LEFT JOIN t3_host_mappings m ON m.tenant_id = l.tenant_id AND m.host = l.host AND m.deleted_at IS NULL
+        WHERE ${access.withUnrouted} AND l.project_id IS NULL AND NOT EXISTS (
+          SELECT 1 FROM worklog_tasks lt JOIN tasks t ON t.id = lt.task_id AND t.tenant_id = lt.tenant_id AND t.deleted_at IS NULL
+          WHERE lt.tenant_id = l.tenant_id AND lt.work_log_id = l.id AND t.project_id NOT IN (SELECT p.id FROM visible_projects p)
+        )
+        ORDER BY l.last_activity_at DESC, l.id LIMIT ${access.unroutedLimit}
       ) SELECT
         coalesce((SELECT jsonb_agg(p ORDER BY p."lastActivityAt" DESC, p.id) FROM projects_output p), '[]'::jsonb) AS projects,
         coalesce((SELECT jsonb_agg(e ORDER BY e.ref, e.id) FROM epics_output e), '[]'::jsonb) AS epics,
         coalesce((SELECT jsonb_agg(b ORDER BY b.ref, b.id) FROM blocked_output b), '[]'::jsonb) AS blocked,
         coalesce((SELECT jsonb_agg(c ORDER BY c.ref, c.id) FROM decision_candidates c), '[]'::jsonb) AS candidates,
-        coalesce((SELECT jsonb_agg(l ORDER BY l."lastActivityAt" DESC, l.id) FROM logs_output l), '[]'::jsonb) AS "activeWorkLogs"
+        coalesce((SELECT jsonb_agg(l ORDER BY l."lastActivityAt" DESC, l.id) FROM logs_output l), '[]'::jsonb) AS "activeWorkLogs",
+        coalesce((SELECT jsonb_agg(u ORDER BY u."lastActivityAt" DESC, u.id) FROM unrouted_output u), '[]'::jsonb) AS "unroutedWorkLogs"
     `);
     const [snapshot] = snapshotSchema.parse(result).rows;
     if (!snapshot) throw new Error('Overview query returned no result');
@@ -178,7 +197,12 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
         id: publicId('wl', id), agentKind, projectId: projectId === null ? null : publicId('prj', projectId), host,
         lastActivityAt: new Date(lastActivityAt).toISOString(),
         taskIds: taskIds.map((task) => publicId('tsk', task)),
-        open: deriveWorkLogOpen({ ...source, agentKind, host }, new Map(mappedEnvironmentId === null ? [] : [[host, mappedEnvironmentId]])),
+        open: deriveWorkLogOpen({ ...source, agentKind, host }, hostEnvironment(host, mappedEnvironmentId)),
+      })),
+      unroutedWorkLogs: snapshot.unroutedWorkLogs.map(({ id, agentKind, state, host, title, repositoryUrl, lastActivityAt, mappedEnvironmentId, ...source }) => ({
+        id: publicId('wl', id), agentKind, state, host, title, repoRoot: source.repoRoot, cwd: source.cwd, repositoryUrl,
+        lastActivityAt: new Date(lastActivityAt).toISOString(),
+        open: deriveWorkLogOpen({ ...source, agentKind, host }, hostEnvironment(host, mappedEnvironmentId)),
       })),
     };
   },

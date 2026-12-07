@@ -11,13 +11,19 @@ import { EXIT_CODE_BY_ERROR_CODE, problemSchema } from '@taskoid/contract';
 import { program } from './program.js';
 
 const goldensDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'goldens');
-const goldenSchema = z.object({ argv: z.array(z.string()).min(1), exitCode: z.number().int(), stdout: z.unknown() }).strict();
+const goldenSchema = z.union([
+  z.object({ argv: z.array(z.string()).min(1), exitCode: z.number().int(), stdout: z.unknown() }).strict(),
+  z.object({ transport: z.literal('stdio'), argv: z.array(z.string()).min(1), stdin: z.array(z.unknown()).min(1), exitCode: z.number().int(), stdout: z.array(z.unknown()) }).strict(),
+]);
+const rpcIdSchema = z.object({ id: z.union([z.string(), z.number()]) });
 const okEnvelopeSchema = z.object({ ok: z.literal(true), data: z.unknown(), idempotentReplayed: z.literal(true).optional() }).strict();
 
 const goldens = readdirSync(goldensDir).filter((file) => file.endsWith('.json')).sort().map((file) => ({
   file,
   ...goldenSchema.parse(JSON.parse(readFileSync(join(goldensDir, file), 'utf8'))),
 }));
+const jsonGoldens = goldens.flatMap((golden) => 'transport' in golden ? [] : [golden]);
+const stdioGoldens = goldens.flatMap((golden) => 'transport' in golden ? [golden] : []);
 
 const takesValue = (command: Command, token: string): boolean => {
   const flag = token.split('=')[0];
@@ -28,11 +34,12 @@ const takesValue = (command: Command, token: string): boolean => {
 interface Resolved {
   path: string[];
   tokens: { command: Command; used: string }[];
+  unmatched: boolean;
 }
 
 const resolve = (argv: readonly string[]): Resolved => {
   let current: Command = program;
-  const resolved: Resolved = { path: [], tokens: [] };
+  const resolved: Resolved = { path: [], tokens: [], unmatched: false };
   for (let i = 0; i < argv.length && current.commands.length > 0; i += 1) {
     const token = argv[i] ?? '';
     if (token.startsWith('-')) {
@@ -40,7 +47,10 @@ const resolve = (argv: readonly string[]): Resolved => {
       continue;
     }
     const next = current.commands.find((command) => command.name() === token || command.aliases().includes(token));
-    if (next === undefined) break;
+    if (next === undefined) {
+      resolved.unmatched = true;
+      break;
+    }
     resolved.path.push(next.name());
     resolved.tokens.push({ command: next, used: token });
     current = next;
@@ -50,6 +60,14 @@ const resolve = (argv: readonly string[]): Resolved => {
 
 const leaves = (command: Command, prefix: string[] = []): string[][] =>
   command.commands.flatMap((child) => child.commands.length === 0 ? [[...prefix, child.name()]] : leaves(child, [...prefix, child.name()]));
+
+const isBareStatus = ({ path, tokens, unmatched }: Resolved): boolean =>
+  !unmatched && path.join(' ') === 'status-set' && tokens.length === 1 && tokens[0]?.used === 'status';
+
+const isRunnable = (argv: readonly string[]): boolean => {
+  const resolved = resolve(argv);
+  return isBareStatus(resolved) || leaves(program).some((path) => path.join(' ') === resolved.path.join(' '));
+};
 
 const aliasesOf = (command: Command, prefix: string[] = []): string[] =>
   command.commands.flatMap((child) => [
@@ -85,15 +103,35 @@ describe('CLI golden corpus (NFR-17)', () => {
     expect(coverageGaps(withoutCanonical)).toEqual({ commands: ['label create'], aliases: [] });
   });
 
-  it('every golden runs a real command in --json mode', () => {
+  it('every golden runs a real command, in --json mode unless it pins a stdio transport', () => {
     for (const golden of goldens) {
-      expect(golden.argv, golden.file).toContain('--json');
-      expect(leaves(program).map((path) => path.join(' ')), golden.file).toContain(resolve(golden.argv).path.join(' '));
+      expect(isRunnable(golden.argv), golden.file).toBe(true);
+    }
+    for (const golden of jsonGoldens) expect(golden.argv, golden.file).toContain('--json');
+  });
+
+  it('a stdio golden answers every request once, by id, and exits 0', () => {
+    expect(stdioGoldens.map((golden) => golden.file)).toContain('mcp.json');
+    for (const golden of stdioGoldens) {
+      const requested = golden.stdin.flatMap((message) => rpcIdSchema.safeParse(message).data?.id ?? []);
+      expect(golden.stdout.map((message) => rpcIdSchema.parse(message).id), golden.file).toEqual(requested);
+      expect(golden.exitCode, golden.file).toBe(0);
     }
   });
 
+  it.each([
+    [['--json', 'status'], true],
+    [['--json', 'status', 'bogus'], false],
+    [['--json', 'status', 'list'], true],
+    [['--json', 'status-set', 'list'], true],
+    [['--json', 'status-set'], false],
+    [['--json', 'task'], false],
+  ] as const)('treats %o as runnable: %s', (argv, runnable) => {
+    expect(isRunnable(argv)).toBe(runnable);
+  });
+
   it('every golden exit code is the taxonomy code of its envelope', () => {
-    for (const golden of goldens) {
+    for (const golden of jsonGoldens) {
       const success = okEnvelopeSchema.safeParse(golden.stdout);
       if (success.success) {
         expect(golden.exitCode, golden.file).toBe(0);
@@ -105,7 +143,7 @@ describe('CLI golden corpus (NFR-17)', () => {
   });
 
   it('the corpus pins a validation the server answers (400), not only ones the CLI raises itself', () => {
-    const instances = goldens.flatMap((golden) => {
+    const instances = jsonGoldens.flatMap((golden) => {
       const problem = problemSchema.safeParse(golden.stdout);
       return problem.success && problem.data.code === 'validation' ? [problem.data.instance] : [];
     });

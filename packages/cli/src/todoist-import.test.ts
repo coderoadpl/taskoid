@@ -152,9 +152,9 @@ const mockTaskoid = (setup: MockSetup = {}) => {
       if (detail !== undefined && detailed !== undefined) {
         const sourceEventId = url.searchParams.get('sourceEventId');
         if (sourceEventId !== null && setup.redactEvents === 'forbidden') return problem('forbidden', 'Cannot inspect work log events without sensitive:read');
-        if (setup.redactEvents === 'legacy') return envelope({ ...detailed, summary: '[sensitive]', artifacts: [], tasks: [], events: [] });
+        if (setup.redactEvents === 'legacy') return envelope({ ...detailed, summary: '[sensitive]', artifacts: [], tasks: [], events: [], latestEventReceivedAt: null });
         const logged = storedEvents.get(detail) ?? [];
-        return envelope({ ...detailed, tasks: [], events: sourceEventId === null ? logged.slice(-200) : logged.filter((event) => event['sourceEventId'] === sourceEventId) });
+        return envelope({ ...detailed, tasks: [], events: sourceEventId === null ? logged.slice(-200) : logged.filter((event) => event['sourceEventId'] === sourceEventId), latestEventReceivedAt: null });
       }
       const [, listed] = /^\/api\/v1\/tasks\/([^/]+)\/comments$/u.exec(path) ?? [];
       if (listed !== undefined) return page(comments.get(listed) ?? []);
@@ -1028,6 +1028,7 @@ describe('Todoist import executor', () => {
     const created = paths.findIndex((path) => path.startsWith('POST') && path.endsWith('/tasks'));
     expect(audit).toBeGreaterThanOrEqual(0);
     expect(created).toBeGreaterThan(audit);
+    expect(paths).not.toContain(`POST ${API_PATHS.epicBatch}`);
     const { markers, pending, pendingBatches } = receipts.read();
     expect(markers[String(first)]).toBe(id('aud', 400));
     expect(markers['todoist:v1:task:c-new']).toMatch(/^tsk_/u);

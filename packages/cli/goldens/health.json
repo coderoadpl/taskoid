@@ -10,7 +10,12 @@
       "version": "<version>",
       "sha": "unknown",
       "status": "ok",
-      "database": "up"
+      "database": "up",
+      "migrations": {
+        "state": "current",
+        "applied": 32,
+        "expected": 32
+      }
     }
   }
 }
