@@ -1,0 +1,37 @@
+{
+  "argv": [
+    "--json",
+    "worklog",
+    "open",
+    "{{claudeLog}}",
+    "--print",
+    "--platform",
+    "linux",
+    "--local-host",
+    "golden-other"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "open": {
+        "kind": "terminal",
+        "agentKind": "claude-code",
+        "sessionId": "golden-claude",
+        "host": "<host>",
+        "cwd": "/work/golden",
+        "argv": [
+          "claude",
+          "--resume",
+          "golden-claude"
+        ]
+      },
+      "step": {
+        "kind": "copy",
+        "text": "claude --resume golden-claude",
+        "label": "Resume on golden-host in /work/golden"
+      },
+      "ran": false
+    }
+  }
+}

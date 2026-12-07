@@ -27,6 +27,7 @@ const task = (p: number, e: number | null, patch: Partial<PortfolioTask> = {}): 
 const tick = (n: number, p: number, e: number | null): PortfolioSnapshot['ticks'][number] => ({
   id: uuid(n), projectId: uuid(p), epicId: e === null ? null : uuid(e), at: now, state: 'active', agentKind: 't3-code', host: 'dev-host',
   nativeSessionId: `session-${n}`, nativeThreadId: null, t3EnvironmentId: null, t3ThreadId: null,
+  open: { kind: 'copy', text: `session-${n}`, label: 'T3 Code session id' },
 });
 const snapshot = (patch: Partial<PortfolioSnapshot>): PortfolioSnapshot => ({
   today: '2026-12-03', timezone: 'Europe/Warsaw', projects: [], epics: [], tasks: [], activity: [], ticks: [], ...patch,
@@ -114,6 +115,15 @@ describe('readPortfolio sensitive projects', () => {
     expect(read.mock.calls[0]?.[2]).toMatchObject({ includeSensitive: false, withEpics: true, withTicks: true });
     expect(data.projects).toMatchObject([{ key: 'SEC', unplanned: null, epics: [{ ref: 'E-11', percent: 50, ticks: [] }] }]);
     expect(data.projects[0]?.epics[0]?.span).toMatchObject({ start: '2026-11-10', startSource: 'firstActivity' });
+  });
+
+  it('scopes a listed token to its project ids so the repository cannot return unrouted WorkLogs', async () => {
+    const { read } = await run(snapshot({ projects: [project(1, 'LST')] }), {
+      projectAccess: { mode: 'listed', projectIds: [uuid(1)] }, scopes: ['projects:read', 'tasks:read', 'epics:read', 'worklogs:read'],
+    });
+    expect(read.mock.calls[0]?.[2]).toMatchObject({ projectIds: [uuid(1)] });
+    const owner = await run(snapshot({ projects: [project(1, 'LST')] }));
+    expect(owner.read.mock.calls[0]?.[2]).toMatchObject({ projectIds: null });
   });
 
   it('includes sensitive activity for a caller with sensitive read', async () => {

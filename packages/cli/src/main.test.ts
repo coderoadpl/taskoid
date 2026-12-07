@@ -1,5 +1,6 @@
 import { taskCreateInputSchema } from '@taskoid/contract';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -78,6 +79,10 @@ interface FakeApi {
   linkWorkLogTask: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   addWorkLogEvent: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   routeWorkLog: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  linkWorkLogThread: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  listT3HostMappings: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  mapT3Host: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
+  unmapT3Host: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   listEpics: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   overview: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
   portfolio: Mock<(...args: unknown[]) => Promise<Result<unknown, AppError>>>;
@@ -190,6 +195,7 @@ const h = vi.hoisted(
     onToken: null,
     api: {
       listWorkLogs: vi.fn(), getWorkLog: vi.fn(), upsertWorkLog: vi.fn(), updateWorkLog: vi.fn(), linkWorkLogTask: vi.fn(), addWorkLogEvent: vi.fn(), routeWorkLog: vi.fn(),
+      linkWorkLogThread: vi.fn(), listT3HostMappings: vi.fn(), mapT3Host: vi.fn(), unmapT3Host: vi.fn(),
       overview: vi.fn(), portfolio: vi.fn(),
       listEpics: vi.fn(), getEpic: vi.fn(), createEpic: vi.fn(), commitEpicBatch: vi.fn(), updateEpic: vi.fn(), deleteEpic: vi.fn(),
       startEpic: vi.fn(), completeEpic: vi.fn(), cancelEpic: vi.fn(), reopenEpic: vi.fn(), restoreEpic: vi.fn(),
@@ -2226,6 +2232,10 @@ describe('worklog commands', () => {
   const projectId = 'prj_01hw938nkre008000000000012';
   beforeEach(() => {
     h.api.projects.mockResolvedValue(ok({ items: [{ ...catalogItem, id: projectId }], nextCursor: null }));
+    for (const name of ['T3CODE_THREAD_ID', 'T3CODE_ENVIRONMENT_ID', 'ANTIGRAVITY_CONVERSATION_ID']) vi.stubEnv(name, undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
   it('lists and shows work logs with human lines and resolved filters', async () => {
     h.api.listWorkLogs.mockReset().mockResolvedValueOnce(ok({ items: [log], nextCursor: 'next' }));
@@ -2309,6 +2319,352 @@ describe('worklog commands', () => {
     await run('worklog', 'route', id, 'none', '--if-match', 'W/"6"', '--json');
     expect(process.exitCode).toBe(2);
     expect(h.api.routeWorkLog).not.toHaveBeenCalled();
+  });
+  it('captures the T3 thread and the Antigravity conversation unless told not to', async () => {
+    h.api.upsertWorkLog.mockReset().mockResolvedValue(written);
+    vi.stubEnv('T3CODE_THREAD_ID', 'thread-7');
+    vi.stubEnv('T3CODE_ENVIRONMENT_ID', 'env-7');
+    await run('worklog', 'upsert', 'claude-code', 's-1', '--host', 'mac', '--json');
+    expect(h.api.upsertWorkLog).toHaveBeenLastCalledWith('claude-code', 's-1', { host: 'mac', t3ThreadId: 'thread-7', t3EnvironmentId: 'env-7' }, { dryRun: false });
+    await run('worklog', 'upsert', 'claude-code', 's-1', '--host', 'mac', '--fields', '{"t3ThreadId":"thread-own"}', '--json');
+    expect(h.api.upsertWorkLog).toHaveBeenLastCalledWith('claude-code', 's-1', { host: 'mac', t3ThreadId: 'thread-own', t3EnvironmentId: 'env-7' }, { dryRun: false });
+    await run('worklog', 'upsert', 'claude-code', 's-1', '--host', 'mac', '--no-capture', '--json');
+    expect(h.api.upsertWorkLog).toHaveBeenLastCalledWith('claude-code', 's-1', { host: 'mac' }, { dryRun: false });
+    vi.stubEnv('T3CODE_THREAD_ID', 't3-thread://env-7/thread-7');
+    h.api.upsertWorkLog.mockClear();
+    await run('worklog', 'upsert', 'claude-code', 's-1', '--host', 'mac', '--json');
+    expect(process.exitCode).toBe(2);
+    expect(h.api.upsertWorkLog).not.toHaveBeenCalled();
+    vi.stubEnv('T3CODE_THREAD_ID', undefined);
+    await run('worklog', 'upsert', 'antigravity', '-', '--host', 'mac', '--hook-payload', '{"conversationId":"conv-1","workspaceRoot":"/work/repo"}', '--cwd', '/work/repo/web', '--json');
+    expect(h.api.upsertWorkLog).toHaveBeenLastCalledWith('antigravity', 'conv-1', { host: 'mac', repoRoot: '/work/repo', cwd: '/work/repo/web' }, { dryRun: false });
+    vi.stubEnv('ANTIGRAVITY_CONVERSATION_ID', 'conv-env');
+    await run('worklog', 'upsert', 'antigravity', '-', '--host', 'mac', '--json');
+    expect(h.api.upsertWorkLog).toHaveBeenLastCalledWith('antigravity', 'conv-env', { host: 'mac' }, { dryRun: false });
+    h.api.upsertWorkLog.mockClear();
+    for (const argv of [['antigravity', '-', '--no-capture'], ['codex', '-'], ['antigravity', 's-1', '--hook-payload', '[1]']]) {
+      await run('worklog', 'upsert', ...argv, '--host', 'mac', '--json');
+      expect(process.exitCode).toBe(2);
+    }
+    expect(h.api.upsertWorkLog).not.toHaveBeenCalled();
+  });
+  it('links a T3 thread, prints the open action and manages host mappings', async () => {
+    h.api.linkWorkLogThread.mockReset().mockResolvedValue(written);
+    const url = 'https://app.t3.codes/threads/env-1/thread-1';
+    await run('worklog', 'link-thread', id, url, '--if-match', '"2"');
+    expect(h.api.linkWorkLogThread).toHaveBeenLastCalledWith(id, url, { ifMatch: '"2"', dryRun: false });
+    expect(logSpy).toHaveBeenLastCalledWith(`linked: ${id}\t[active]\tcodex\tPricing\tunrouted`);
+    h.api.linkWorkLogThread.mockClear();
+    await run('worklog', 'link-thread', id, 't3-thread://env-1/thread-1', '--json');
+    expect(process.exitCode).toBe(2);
+    expect(h.api.linkWorkLogThread).not.toHaveBeenCalled();
+    const terminal = { kind: 'terminal', agentKind: 'codex', sessionId: 's-1', host: 'mbp', cwd: '/work', argv: ['codex', 'resume', 's-1'] };
+    h.api.getWorkLog.mockReset().mockResolvedValue(ok({ ...log, open: terminal }));
+    await run('worklog', 'open', id, '--print', '--local-host', 'studio');
+    expect(logSpy).toHaveBeenLastCalledWith('Resume on mbp in /work: codex resume s-1');
+    await run('worklog', 'open', id, '--local-host', 'mbp');
+    expect(logSpy).toHaveBeenLastCalledWith('Resume in /work (not a directory under a trusted root, not run): codex resume s-1');
+    h.api.getWorkLog.mockResolvedValue(ok({ ...log, open: { kind: 'url', url } }));
+    logSpy.mockClear();
+    await run('worklog', 'open', id, '--print', '--platform', 'linux', '--json');
+    expect(soleJson()).toEqual({ ok: true, data: { open: { kind: 'url', url }, step: { kind: 'run', argv: ['xdg-open', url], cwd: null }, ran: false } });
+    await run('worklog', 'open', id, '--print', '--platform', 'beos', '--json');
+    expect(process.exitCode).toBe(2);
+    h.api.getWorkLog.mockResolvedValue(err(appError('not_found', 'Work log not found')));
+    await run('worklog', 'open', id, '--json');
+    expect(process.exitCode).toBe(5);
+    const mapping = { host: 'mbp', environmentId: 'env-1', version: 1, updatedAt: '2026-12-07T10:00:00.000Z' };
+    h.api.mapT3Host.mockReset().mockResolvedValue(ok({ mapping }));
+    await run('t3', 'map-host', 'mbp', url);
+    expect(h.api.mapT3Host).toHaveBeenLastCalledWith('mbp', 'env-1', { dryRun: false });
+    expect(logSpy).toHaveBeenLastCalledWith('mapped: mbp -> env-1');
+    await run('t3', 'map-host', 'mbp', 'env-2', '--dry-run', '--json');
+    expect(h.api.mapT3Host).toHaveBeenLastCalledWith('mbp', 'env-2', { dryRun: true });
+    h.api.mapT3Host.mockClear();
+    await run('t3', 'map-host', 'mbp', 'env 2', '--json');
+    expect(process.exitCode).toBe(2);
+    expect(h.api.mapT3Host).not.toHaveBeenCalled();
+    h.api.listT3HostMappings.mockReset().mockResolvedValueOnce(ok({ items: [mapping] })).mockResolvedValueOnce(ok({ items: [] }));
+    await run('t3', 'host-mappings');
+    expect(logSpy).toHaveBeenLastCalledWith('mbp\tenv-1');
+    await run('t3', 'host-mappings');
+    expect(logSpy).toHaveBeenLastCalledWith('no host mappings');
+    h.api.unmapT3Host.mockReset().mockResolvedValue(ok({ mapping }));
+    await run('t3', 'unmap-host', 'mbp');
+    expect(h.api.unmapT3Host).toHaveBeenLastCalledWith('mbp', { dryRun: false });
+    expect(logSpy).toHaveBeenLastCalledWith('unmapped: mbp');
+  });
+});
+
+describe('repo resolve and migrate todoist-json commands', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'taskoid-local-')));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const todoistFile = (path: string, value: unknown): void => {
+    mkdirSync(join(path, '.claude'), { recursive: true });
+    writeFileSync(join(path, '.claude', 'todoist.json'), JSON.stringify(value));
+  };
+  const inDirectory = async (directory: string, ...args: string[]): Promise<void> => {
+    const cwd = process.cwd();
+    process.chdir(directory);
+    try {
+      await run(...args);
+    } finally {
+      process.chdir(cwd);
+    }
+  };
+
+  it('resolves a shared directory without picking a project and prints candidates', async () => {
+    writeFileSync(join(dir, '.taskoid.json'), JSON.stringify({ version: 1, workspaceId: 'acme', mode: 'shared', routes: [{ projectId: 'prj_1', label: 'Book' }] }));
+    await run('repo', 'resolve', '--cwd', dir, '--json');
+    expect(soleJson()).toEqual({ ok: true, data: expect.objectContaining({ status: 'shared', candidates: [{ projectId: 'prj_1', label: 'Book' }] }) });
+    expect(process.exitCode).toBe(0);
+    logSpy.mockClear();
+    await run('repo', 'resolve', '--cwd', dir);
+    expect(logSpy).toHaveBeenCalledWith(`shared: 1 candidate(s), none picked (${join(dir, '.taskoid.json')})\n  prj_1\tBook`);
+    expect(h.api.health).not.toHaveBeenCalled();
+  });
+
+  it('prints one line per resolution status', async () => {
+    await run('repo', 'resolve', '--cwd', dir);
+    expect(logSpy).toHaveBeenLastCalledWith(`unmapped: no .taskoid.json for ${dir}`);
+    writeFileSync(join(dir, '.taskoid.json'), JSON.stringify({ version: 1, declined: true, askedAt: '2026-11-07' }));
+    await run('repo', 'resolve', '--cwd', dir);
+    expect(logSpy).toHaveBeenLastCalledWith(`declined on 2026-11-07 (${join(dir, '.taskoid.json')})`);
+    writeFileSync(join(dir, '.taskoid.json'), JSON.stringify({ version: 1, workspaceId: 'acme', mode: 'project', projectId: 'prj_1' }));
+    await run('repo', 'resolve', '--cwd', dir);
+    expect(logSpy).toHaveBeenLastCalledWith(`project prj_1 in workspace acme (${join(dir, '.taskoid.json')})`);
+  });
+
+  it('defaults to the current directory', async () => {
+    await inDirectory(dir, 'repo', 'resolve', '--json');
+    expect(soleJson()).toMatchObject({ ok: true, data: { status: 'unmapped', cwd: dir } });
+  });
+
+  it('exits 2 on an invalid .taskoid.json or a missing directory', async () => {
+    writeFileSync(join(dir, '.taskoid.json'), JSON.stringify({ version: 1, workspaceId: 'acme', mode: 'project', projectId: 'p', sensitivity: 'private' }));
+    await run('repo', 'resolve', '--cwd', dir, '--json');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: `Invalid .taskoid.json: ${join(dir, '.taskoid.json')}`, details: { issues: [expect.stringContaining('sensitivity')] } });
+    expect(process.exitCode).toBe(2);
+    logSpy.mockClear();
+    await run('repo', 'resolve', '--cwd', join(dir, 'missing'), '--json');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: `--cwd is not a directory: ${join(dir, 'missing')}` });
+    expect(process.exitCode).toBe(2);
+  });
+
+  it('previews a migration with the root workspace and origin flags, then writes it', async () => {
+    todoistFile(dir, { projectId: 'a', projectName: 'A', sensitive: true });
+    await run('migrate', 'todoist-json', dir, '--workspace', 'acme', '--origin', 'https://taskoid.example/api', '--json');
+    expect(soleJson()).toMatchObject({
+      ok: true,
+      data: {
+        write: false,
+        items: [{ status: 'convert', write: 'dry-run', taskoidJson: { origin: 'https://taskoid.example', workspaceId: 'acme', projectId: 'a' } }],
+        counts: { convert: 1, written: 0 },
+      },
+    });
+    await run('migrate', 'todoist-json', dir, '--tenant', 'acme', '--write', '--dry-run');
+    expect(() => readFileSync(join(dir, '.taskoid.json'))).toThrow();
+    logSpy.mockClear();
+    await run('migrate', 'todoist-json', dir, '--workspace', 'acme', '--write');
+    expect(logSpy).toHaveBeenCalledWith([
+      `invalid\tskipped\t${join(dir, '.claude', 'todoist.json')} -> ${join(dir, '.taskoid.json')}`,
+      '  Writing needs Taskoid project ids; pass --project-map',
+      'written: convert 0, duplicate 0, conflict 0, invalid 1, written 0, unchanged 0, targetExists 0',
+    ].join('\n'));
+    expect(() => readFileSync(join(dir, '.taskoid.json'))).toThrow();
+    const map = join(dir, 'map.json');
+    writeFileSync(map, JSON.stringify({ a: 'prj_01j2g00000e008000000000001' }));
+    logSpy.mockClear();
+    await run('migrate', 'todoist-json', dir, '--workspace', 'acme', '--project-map', map, '--write');
+    expect(logSpy).toHaveBeenCalledWith([
+      `convert\twritten\t${join(dir, '.claude', 'todoist.json')} -> ${join(dir, '.taskoid.json')}`,
+      '  warning(sensitive-dropped) $.sensitive: Sensitivity (true) is a project property on the server; set it on the Taskoid project, not in .taskoid.json',
+      'written: convert 1, duplicate 0, conflict 0, invalid 0, written 1, unchanged 0, targetExists 0',
+    ].join('\n'));
+    expect(JSON.parse(readFileSync(join(dir, '.taskoid.json'), 'utf8'))).toEqual({ version: 1, workspaceId: 'acme', mode: 'project', projectId: 'prj_01j2g00000e008000000000001', displayName: 'A' });
+  });
+
+  it('remaps project ids and reports an invalid file without failing the run', async () => {
+    const map = join(dir, 'map.json');
+    writeFileSync(map, JSON.stringify({ a: 'prj_a' }));
+    todoistFile(join(dir, 'one'), { projectId: 'a' });
+    todoistFile(join(dir, 'two'), { projectId: 'b' });
+    await run('migrate', 'todoist-json', join(dir, 'one'), join(dir, 'two'), '--workspace', 'acme', '--project-map', map);
+    expect(logSpy).toHaveBeenLastCalledWith([
+      `convert\tdry-run\t${join(dir, 'one', '.claude', 'todoist.json')} -> ${join(dir, 'one', '.taskoid.json')}`,
+      `invalid\tskipped\t${join(dir, 'two', '.claude', 'todoist.json')} -> ${join(dir, 'two', '.taskoid.json')}`,
+      '  Project map is incomplete',
+      'dry run: convert 1, duplicate 0, conflict 0, invalid 1, written 0, unchanged 0, targetExists 0',
+    ].join('\n'));
+    expect(process.exitCode).toBe(0);
+  });
+
+  it('describes duplicates and conflicts of one target', async () => {
+    const repo = join(dir, 'repo');
+    mkdirSync(repo);
+    execFileSync('git', ['init', '-q'], { cwd: repo, stdio: 'ignore' });
+    todoistFile(repo, { projectId: 'a' });
+    todoistFile(join(repo, 'same'), { projectId: 'a' });
+    todoistFile(join(repo, 'other'), { projectId: 'b' });
+    await inDirectory(repo, 'migrate', 'todoist-json', '--workspace', 'acme');
+    expect(logSpy).toHaveBeenLastCalledWith([
+      `convert\tdry-run\t${join(repo, '.claude', 'todoist.json')} -> ${join(repo, '.taskoid.json')}`,
+      '  warning(project-id-kept) $.projectId: No project map given; the Todoist project id a was kept as is',
+      `conflict\tskipped\t${join(repo, 'other', '.claude', 'todoist.json')} -> ${join(repo, '.taskoid.json')}`,
+      '  warning(project-id-kept) $.projectId: No project map given; the Todoist project id b was kept as is',
+      `  differs from ${join(repo, '.claude', 'todoist.json')}, which wins`,
+      `duplicate\tskipped\t${join(repo, 'same', '.claude', 'todoist.json')} -> ${join(repo, '.taskoid.json')}`,
+      '  warning(project-id-kept) $.projectId: No project map given; the Todoist project id a was kept as is',
+      `  same mapping as ${join(repo, '.claude', 'todoist.json')}`,
+      'dry run: convert 1, duplicate 1, conflict 1, invalid 0, written 0, unchanged 0, targetExists 0',
+    ].join('\n'));
+  });
+
+  it('exits 2 on a bad project map, a bad origin or a missing path', async () => {
+    const map = join(dir, 'map.json');
+    for (const [content, message] of [['{ nope', '--project-map is not readable JSON'], ['{"a":""}', '--project-map must map Todoist project ids to Taskoid project ids']] as const) {
+      writeFileSync(map, content);
+      logSpy.mockClear();
+      await run('migrate', 'todoist-json', dir, '--project-map', map, '--json');
+      expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: expect.stringContaining(message) });
+      expect(process.exitCode).toBe(2);
+    }
+    logSpy.mockClear();
+    await run('migrate', 'todoist-json', join(dir, 'missing'), '--json');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: `Path not found: ${join(dir, 'missing')}` });
+    logSpy.mockClear();
+    await run('migrate', 'todoist-json', dir, '--origin', 'not a url', '--json');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: '--origin must be a valid URL' });
+    expect(process.exitCode).toBe(2);
+
+    const pipe = join(dir, 'map.pipe');
+    execFileSync('mkfifo', [pipe]);
+    logSpy.mockClear();
+    await run('migrate', 'todoist-json', dir, '--project-map', pipe, '--json');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: '--project-map must be a regular file' });
+    expect(process.exitCode).toBe(2);
+
+    const mapDir = join(dir, 'map-dir');
+    mkdirSync(mapDir);
+    logSpy.mockClear();
+    await run('migrate', 'todoist-json', dir, '--project-map', mapDir, '--json');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: '--project-map must be a regular file' });
+    expect(process.exitCode).toBe(2);
+  });
+
+  it('prints conflict without a winner when disagreeing worktrees have no main mapping', async () => {
+    const repo = join(dir, 'wt-conflict-cli');
+    const wtOne = join(dir, 'wt-conflict-1');
+    const wtTwo = join(dir, 'wt-conflict-2');
+    mkdirSync(repo);
+    execFileSync('git', ['init', '-q'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['-c', 'user.name=taskoid', '-c', 'user.email=taskoid@example.test', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['worktree', 'add', '-q', wtOne], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['worktree', 'add', '-q', wtTwo], { cwd: repo, stdio: 'ignore' });
+    todoistFile(wtOne, { projectId: 'a' });
+    todoistFile(wtTwo, { projectId: 'b' });
+    await run('migrate', 'todoist-json', wtOne, wtTwo, '--workspace', 'acme');
+    expect(logSpy).toHaveBeenLastCalledWith([
+      `conflict\tskipped\t${join(wtOne, '.claude', 'todoist.json')} -> ${join(repo, '.taskoid.json')}`,
+      '  warning(project-id-kept) $.projectId: No project map given; the Todoist project id a was kept as is',
+      `  disagrees with ${join(wtTwo, '.claude', 'todoist.json')}; nothing written`,
+      `conflict\tskipped\t${join(wtTwo, '.claude', 'todoist.json')} -> ${join(repo, '.taskoid.json')}`,
+      '  warning(project-id-kept) $.projectId: No project map given; the Todoist project id b was kept as is',
+      `  disagrees with ${join(wtOne, '.claude', 'todoist.json')}; nothing written`,
+      'dry run: convert 0, duplicate 0, conflict 2, invalid 0, written 0, unchanged 0, targetExists 0',
+    ].join('\n'));
+  });
+
+  it('keeps explicit broken symlinks as per-item invalid and preserves winner notices for repository duplicates', async () => {
+    const valid = join(dir, 'sym-batch-valid');
+    todoistFile(valid, { projectId: 'a' });
+    const holder = join(dir, 'sym-batch-broken');
+    mkdirSync(join(holder, '.claude'), { recursive: true });
+    const brokenLink = join(holder, '.claude', 'todoist.json');
+    symlinkSync(join(dir, 'does-not-exist.json'), brokenLink);
+
+    logSpy.mockClear();
+    await run('migrate', 'todoist-json', brokenLink, valid, '--workspace', 'acme', '--json');
+    expect(process.exitCode).toBe(0);
+    expect(soleJson()).toMatchObject({
+      ok: true,
+      data: {
+        counts: { convert: 1, invalid: 1 },
+        items: [
+          { status: 'invalid', source: brokenLink },
+          { status: 'convert', target: join(valid, '.taskoid.json') },
+        ],
+      },
+    });
+
+    const cloneA = join(dir, 'dup-win-a');
+    const cloneB = join(dir, 'dup-win-b');
+    mkdirSync(cloneA);
+    mkdirSync(cloneB);
+    execFileSync('git', ['init', '-q'], { cwd: cloneA, stdio: 'ignore' });
+    execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/org/dup-win.git'], { cwd: cloneA, stdio: 'ignore' });
+    execFileSync('git', ['init', '-q'], { cwd: cloneB, stdio: 'ignore' });
+    execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/org/dup-win.git'], { cwd: cloneB, stdio: 'ignore' });
+    todoistFile(cloneA, { projectId: 'a' });
+    todoistFile(cloneB, { projectId: 'a' });
+    todoistFile(join(cloneB, 'sub'), { projectId: 'b' });
+
+    logSpy.mockClear();
+    await run('migrate', 'todoist-json', cloneA, cloneB, '--workspace', 'acme');
+    expect(logSpy).toHaveBeenLastCalledWith([
+      `convert\tdry-run\t${join(cloneA, '.claude', 'todoist.json')} -> ${join(cloneA, '.taskoid.json')}`,
+      '  warning(project-id-kept) $.projectId: No project map given; the Todoist project id a was kept as is',
+      `duplicate\tdry-run\t${join(cloneB, '.claude', 'todoist.json')} -> ${join(cloneB, '.taskoid.json')}`,
+      '  warning(project-id-kept) $.projectId: No project map given; the Todoist project id a was kept as is',
+      `  same mapping as ${join(cloneA, '.claude', 'todoist.json')} (another clone of the same repository)`,
+      `conflict\tskipped\t${join(cloneB, 'sub', '.claude', 'todoist.json')} -> ${join(cloneB, '.taskoid.json')}`,
+      '  warning(project-id-kept) $.projectId: No project map given; the Todoist project id b was kept as is',
+      `  differs from ${join(cloneB, '.claude', 'todoist.json')}, which wins`,
+      'dry run: convert 1, duplicate 1, conflict 1, invalid 0, written 0, unchanged 0, targetExists 0',
+    ].join('\n'));
+
+    const regularFile = join(dir, 'plain-file');
+    writeFileSync(regularFile, 'hello\n');
+    const enotdirChild = join(regularFile, 'child');
+    logSpy.mockClear();
+    await run('migrate', 'todoist-json', enotdirChild, valid, '--workspace', 'acme', '--json');
+    expect(process.exitCode).toBe(0);
+    expect(soleJson()).toMatchObject({
+      ok: true,
+      data: {
+        counts: { convert: 1, invalid: 1 },
+        items: [
+          { status: 'invalid', write: 'skipped', source: enotdirChild },
+          { status: 'convert', target: join(valid, '.taskoid.json') },
+        ],
+      },
+    });
+
+    const unreadableDir = join(dir, 'execute-only-dir');
+    mkdirSync(unreadableDir);
+    chmodSync(unreadableDir, 0o111);
+    try {
+      logSpy.mockClear();
+      await run('migrate', 'todoist-json', unreadableDir, valid, '--workspace', 'acme', '--json');
+    } finally {
+      chmodSync(unreadableDir, 0o755);
+    }
+    expect(process.exitCode).toBe(0);
+    expect(soleJson()).toMatchObject({
+      ok: true,
+      data: {
+        counts: { convert: 1, invalid: 1 },
+        items: [
+          { status: 'convert', target: join(valid, '.taskoid.json') },
+          { status: 'invalid', write: 'skipped', source: unreadableDir, error: { message: 'Directory is not readable' } },
+        ],
+      },
+    });
   });
 });
 

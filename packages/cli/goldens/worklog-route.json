@@ -46,7 +46,19 @@
         "lastActivityAt": "<timestamp>",
         "endedAt": null,
         "localSequence": 2,
-        "version": 2
+        "version": 2,
+        "open": {
+          "kind": "terminal",
+          "agentKind": "codex",
+          "sessionId": "golden-session",
+          "host": "<host>",
+          "cwd": null,
+          "argv": [
+            "codex",
+            "resume",
+            "golden-session"
+          ]
+        }
       }
     }
   }

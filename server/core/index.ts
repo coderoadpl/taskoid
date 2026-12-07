@@ -39,4 +39,5 @@ export { readRelations, writeTaskRelation } from './usecases/task-relations.js';
 export * from './usecases/changes.js';
 export * from './usecases/sync-snapshot.js';
 export * from './work-log-port.js';
-export { addWorkLogEvent, getWorkLog, linkWorkLogTask, listWorkLogs, routeWorkLog, updateWorkLog, upsertWorkLog } from './usecases/work-logs.js';
+export { addWorkLogEvent, getWorkLog, linkWorkLogTask, linkWorkLogThread, listWorkLogs, routeWorkLog, updateWorkLog, upsertWorkLog } from './usecases/work-logs.js';
+export { deleteT3HostMapping, listT3HostMappings, putT3HostMapping } from './usecases/t3-host-mappings.js';

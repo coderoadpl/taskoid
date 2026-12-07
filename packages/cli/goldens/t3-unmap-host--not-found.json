@@ -1,0 +1,20 @@
+{
+  "argv": [
+    "--json",
+    "t3",
+    "unmap-host",
+    "golden-studio"
+  ],
+  "exitCode": 5,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#not_found",
+    "title": "not found",
+    "status": 404,
+    "detail": "T3 host mapping not found",
+    "instance": "/api/v1/t3-host-mappings/golden-studio",
+    "ok": false,
+    "code": "not_found",
+    "requestId": "<request-id>",
+    "retryable": false
+  }
+}

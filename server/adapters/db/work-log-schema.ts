@@ -58,3 +58,16 @@ export const workLogEvents = pgTable('work_log_events', {
   unique('work_log_events_source_key').on(t.tenantId, t.workLogId, t.sourceEventId),
   index('work_log_events_log_occurred_idx').on(t.tenantId, t.workLogId, t.occurredAt),
 ]);
+
+export const t3HostMappings = pgTable('t3_host_mappings', {
+  tenantId: text('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  host: text('host').notNull(), environmentId: text('environment_id').notNull(),
+  version: integer('version').notNull().default(1),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  deletedAt: timestamp('deleted_at', { withTimezone: true }),
+}, (t) => [
+  primaryKey({ name: 't3_host_mappings_pkey', columns: [t.tenantId, t.host] }),
+  check('t3_host_mappings_host_check', sql`length(${t.host}) BETWEEN 1 AND 512 AND ${t.host} !~ '[[:cntrl:][:space:]]' AND left(${t.host}, 1) <> '-'`),
+  check('t3_host_mappings_environment_check', sql`length(${t.environmentId}) BETWEEN 1 AND 512 AND ${t.environmentId} !~ '[[:cntrl:][:space:]/]' AND ${t.environmentId} NOT IN ('.', '..')`),
+  check('t3_host_mappings_version_check', sql`${t.version} >= 1`),
+]);

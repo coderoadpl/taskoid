@@ -67,8 +67,9 @@ export const createAuditRepository = (db: Db): AuditRepository => ({
         .where(and(eq(workLogs.tenantId, tenantId), eq(workLogs.id, workLogEntityUuid),
           workLogAccess.projectIds === null ? undefined : and(isNotNull(workLogs.projectId), inArray(workLogs.projectId, [...workLogAccess.projectIds])),
           workLogAccess.includeSensitive ? undefined : or(isNull(workLogs.projectId), eq(projects.sensitivity, 'normal')))))));
+    const mappingVisible = workLogAccess === null ? ne(auditEvents.entityType, 't3_host_mapping') : undefined;
     const rows = await db.select().from(auditEvents)
-      .where(and(eq(auditEvents.tenantId, tenantId), gt(auditEvents.seq, BigInt(after)), commentVisible, workLogVisible))
+      .where(and(eq(auditEvents.tenantId, tenantId), gt(auditEvents.seq, BigInt(after)), commentVisible, workLogVisible, mappingVisible))
       .orderBy(asc(auditEvents.seq)).limit(limit);
     return rows.map(readEvent);
   },

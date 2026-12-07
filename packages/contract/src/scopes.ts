@@ -7,5 +7,9 @@ export const PROJECT_SCOPE_BY_ROUTE = {
 
 export const WORKLOG_SCOPE_BY_ROUTE = {
   workLogs: 'worklogs:read', workLogGet: 'worklogs:read', workLogUpsert: 'worklogs:write', workLogUpdate: 'worklogs:write',
-  workLogLinkTask: 'worklogs:write', workLogEvent: 'worklogs:write', workLogRoute: 'worklogs:write',
+  workLogLinkTask: 'worklogs:write', workLogEvent: 'worklogs:write', workLogRoute: 'worklogs:write', workLogLinkThread: 'worklogs:write',
+} as const;
+
+export const T3_SCOPE_BY_ROUTE = {
+  t3HostMappings: 'worklogs:read', t3HostMappingPut: 'worklogs:write', t3HostMappingDelete: 'worklogs:write',
 } as const;

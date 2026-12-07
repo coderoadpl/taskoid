@@ -1,13 +1,13 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { z } from 'zod';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { API_PATHS, workLogDetailSchema, workLogEventResultSchema, workLogLinkResultSchema, workLogsPageSchema, workLogWriteResultSchema } from '@taskoid/contract';
+import { API_PATHS, overviewSchema, portfolioSchema, t3HostMappingsSchema, t3HostMappingWriteResultSchema, workLogDetailSchema, workLogEventResultSchema, workLogLinkResultSchema, workLogsPageSchema, workLogWriteResultSchema } from '@taskoid/contract';
 import { encodePublicId } from '@taskoid/domain';
 import * as schema from '#adapters/db/schema.js';
-import { actors, auditEvents, projects, statuses, tasks, tenantAdmins, tenants, workLogEvents, workLogs, workLogTasks } from '#adapters/db/schema.js';
+import { actors, auditEvents, projects, statuses, t3HostMappings, tasks, tenantAdmins, tenants, workLogEvents, workLogs, workLogTasks } from '#adapters/db/schema.js';
 import { buildApp } from './app.js';
 import { createDeps } from './composition.js';
 import { parseEnv } from './env.js';
@@ -247,5 +247,124 @@ describe('WorkLog API', () => {
   it('keeps the overview and portfolio answering with work logs present', async () => {
     expect((await send('/api/v1/overview')).status).toBe(200);
     expect((await send('/api/v1/portfolio?from=2026-11-01&to=2026-12-31')).status).toBe(200);
+  });
+});
+
+describe('T3 thread links', () => {
+  const t3Path = (session: string) => API_PATHS.workLogUpsert.replace(':agentKind', 't3-code').replace(':id', session);
+  const mappingPath = (host: string) => at(API_PATHS.t3HostMappingPut, host);
+  const thread = (env: string, id: string) => `https://app.t3.codes/threads/${env}/${id}`;
+  const mappingAudit = () => db.select().from(auditEvents).where(and(eq(auditEvents.tenantId, tenantId), eq(auditEvents.entityType, 't3_host_mapping')));
+
+  it('stores host mappings per tenant and flips a legacy T3 log from copy to url', async () => {
+    const { workLog } = await data(await send(t3Path('s-legacy-t3'), { method: 'PUT', body: { host: 'studio', t3ThreadId: 'thread-legacy' } }), workLogWriteResultSchema);
+    expect(workLog.open).toMatchObject({ kind: 'copy', text: 'thread-legacy' });
+    const put = await send(mappingPath('studio'), { method: 'PUT', body: { environmentId: 'env-studio' } });
+    expect(put.headers.get('etag')).toBe('"1"');
+    expect((await data(put, t3HostMappingWriteResultSchema)).mapping).toMatchObject({ host: 'studio', environmentId: 'env-studio', version: 1 });
+    const detail = await data(await send(at(API_PATHS.workLogGet, workLog.id)), workLogDetailSchema);
+    expect(detail.open).toEqual({ kind: 'url', url: thread('env-studio', 'thread-legacy') });
+    expect((await data(await send(API_PATHS.t3HostMappings), t3HostMappingsSchema)).items).toMatchObject([{ host: 'studio', environmentId: 'env-studio' }]);
+    expect((await data(await send(API_PATHS.t3HostMappings, { tenant: outside, user: 'foreign' }), t3HostMappingsSchema)).items).toEqual([]);
+    await data(await send(mappingPath('studio'), { method: 'PUT', body: { environmentId: 'env-foreign' }, tenant: outside, user: 'foreign' }), t3HostMappingWriteResultSchema);
+    await problem(await send(mappingPath('studio'), { method: 'PUT', body: { environmentId: 'env-stale' }, headers: { 'If-Match': '"2"' } }), 412, 'precondition_failed');
+    const moved = await data(await send(mappingPath('studio'), { method: 'PUT', body: { environmentId: 'env-moved' }, headers: { 'If-Match': '"1"' } }), t3HostMappingWriteResultSchema);
+    expect(moved.mapping).toMatchObject({ environmentId: 'env-moved', version: 2 });
+    await data(await send(mappingPath('studio'), { method: 'PUT', body: { environmentId: 'env-moved' } }), t3HostMappingWriteResultSchema);
+    await problem(await send(at(API_PATHS.t3HostMappingDelete, 'studio'), { method: 'DELETE', body: {}, headers: { 'If-Match': '"1"' } }), 412, 'precondition_failed');
+    expect((await mappingAudit()).map((event) => event.action)).toEqual(['t3_host_mapping.upsert', 't3_host_mapping.upsert']);
+    await data(await send(at(API_PATHS.t3HostMappingDelete, 'studio'), { method: 'DELETE', body: {} }), t3HostMappingWriteResultSchema);
+    expect(await db.select().from(t3HostMappings).where(and(eq(t3HostMappings.host, 'studio'), isNull(t3HostMappings.deletedAt))))
+      .toEqual([expect.objectContaining({ tenantId: outside, environmentId: 'env-foreign' })]);
+    expect(await db.select().from(t3HostMappings).where(and(eq(t3HostMappings.tenantId, tenantId), eq(t3HostMappings.host, 'studio'))))
+      .toEqual([expect.objectContaining({ environmentId: 'env-moved', version: 3, deletedAt: expect.any(Date) })]);
+    expect(await mappingAudit()).toHaveLength(3);
+    await problem(await send(at(API_PATHS.t3HostMappingDelete, 'studio'), { method: 'DELETE', body: {} }), 404, 'not_found');
+    const after = await data(await send(at(API_PATHS.workLogGet, workLog.id)), workLogDetailSchema);
+    expect(after.open).toMatchObject({ kind: 'copy', text: 'thread-legacy' });
+    await problem(await send(mappingPath('-oProxyCommand=x'), { method: 'PUT', body: { environmentId: 'env' } }), 400, 'validation');
+    await problem(await send(mappingPath('studio'), { method: 'PUT', body: { environmentId: 'env/1' } }), 400, 'validation');
+  });
+
+  it('links a thread idempotently under If-Match and previews it with dryRun', async () => {
+    const { workLog } = await data(await upsert('s-link-thread'), workLogWriteResultSchema);
+    const path = at(API_PATHS.workLogLinkThread, workLog.id);
+    const url = thread('env-1', 'thread-1');
+    const preview = await send(`${path}?dryRun=true`, { method: 'POST', body: { url } });
+    expect(await preview.json()).toMatchObject({ ok: true, data: { dryRun: true } });
+    expect((await rowsFor('s-link-thread'))[0]?.t3ThreadId).toBeNull();
+    await problem(await send(path, { method: 'POST', body: { url }, headers: { 'If-Match': `"${workLog.version + 3}"` } }), 412, 'precondition_failed');
+    await problem(await send(path, { method: 'POST', body: { url: 't3-thread://env-1/thread-1' } }), 400, 'validation');
+    const linked = await send(path, { method: 'POST', body: { url }, headers: { 'If-Match': `"${workLog.version}"` } });
+    expect(linked.headers.get('etag')).toBe(`"${workLog.version + 1}"`);
+    const body = await data(linked, workLogWriteResultSchema);
+    expect(body.workLog).toMatchObject({ t3EnvironmentId: 'env-1', t3ThreadId: 'thread-1', threadUrl: url, open: { kind: 'url', url }, lastActivityAt: workLog.lastActivityAt });
+    const repeated = await data(await send(path, { method: 'POST', body: { url } }), workLogWriteResultSchema);
+    expect(repeated.workLog.version).toBe(body.workLog.version);
+    const audit = await db.select().from(auditEvents).where(and(eq(auditEvents.entityId, workLog.id), eq(auditEvents.action, 'work_log.link_thread')));
+    expect(audit).toHaveLength(1);
+    await problem(await send(path, { method: 'POST', body: { url }, tenant: outside, user: 'foreign' }), 404, 'not_found');
+  });
+
+  it('serves the open action on overview work logs', async () => {
+    await data(await send(t3Path('s-overview-t3'), { method: 'PUT', body: { host: 'overview-host', t3ThreadId: 'thread-ov' } }), workLogWriteResultSchema);
+    await data(await send(mappingPath('overview-host'), { method: 'PUT', body: { environmentId: 'env-ov' } }), t3HostMappingWriteResultSchema);
+    await data(await upsert('s-overview-codex', { host: 'overview-codex', cwd: '/work/repo' }), workLogWriteResultSchema);
+    const overview = await data(await send('/api/v1/overview'), overviewSchema);
+    const byHost = new Map(overview.activeWorkLogs.map((log) => [log.host, log.open]));
+    expect(byHost.get('overview-host')).toEqual({ kind: 'url', url: thread('env-ov', 'thread-ov') });
+    expect(byHost.get('overview-codex')).toMatchObject({ kind: 'terminal', host: 'overview-codex', cwd: '/work/repo', argv: ['codex', 'resume', 's-overview-codex'] });
+  });
+
+  it('tombstones a deleted mapping and keeps its version monotonic so a stale If-Match fails after recreate', async () => {
+    const host = 'tomb-host';
+    const session = 's-tomb-t3';
+    const { workLog } = await data(await send(t3Path(session), { method: 'PUT', body: { host, t3ThreadId: 'thread-tomb' } }), workLogWriteResultSchema);
+    await data(await send(at(API_PATHS.workLogLinkTask, workLog.id).replace(':taskId', wire.task), { method: 'PUT', body: {} }), workLogLinkResultSchema);
+    const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+    const opens = async () => {
+      const detail = await data(await send(at(API_PATHS.workLogGet, workLog.id)), workLogDetailSchema);
+      const overview = await data(await send('/api/v1/overview'), overviewSchema);
+      const portfolio = await data(await send(`/api/v1/portfolio?from=${day(-3)}&to=${day(3)}`), portfolioSchema);
+      const ticks = portfolio.projects.flatMap((project) => [...project.epics.flatMap((epic) => epic.ticks), ...(project.unplanned?.ticks ?? [])]);
+      return {
+        detail: detail.open,
+        overview: overview.activeWorkLogs.find((log) => log.host === host)?.open,
+        portfolio: ticks.find((tick) => tick.nativeSessionId === session)?.open,
+      };
+    };
+    const url = (env: string) => ({ kind: 'url', url: thread(env, 'thread-tomb') });
+    const copy = { kind: 'copy', text: 'thread-tomb' };
+    const mapping = () => db.select().from(t3HostMappings).where(and(eq(t3HostMappings.tenantId, tenantId), eq(t3HostMappings.host, host)));
+
+    const created = await send(mappingPath(host), { method: 'PUT', body: { environmentId: 'env-tomb' } });
+    expect(created.headers.get('etag')).toBe('"1"');
+    await data(created, t3HostMappingWriteResultSchema);
+    expect(await opens()).toMatchObject({ detail: url('env-tomb'), overview: url('env-tomb'), portfolio: url('env-tomb') });
+
+    await data(await send(at(API_PATHS.t3HostMappingDelete, host), { method: 'DELETE', body: {}, headers: { 'If-Match': '"1"' } }), t3HostMappingWriteResultSchema);
+    expect(await mapping()).toEqual([expect.objectContaining({ environmentId: 'env-tomb', version: 2, deletedAt: expect.any(Date) })]);
+    expect((await data(await send(API_PATHS.t3HostMappings), t3HostMappingsSchema)).items.map((item) => item.host)).not.toContain(host);
+    expect(await opens()).toMatchObject({ detail: copy, overview: copy, portfolio: copy });
+    await problem(await send(mappingPath(host), { method: 'PUT', body: { environmentId: 'env-tomb' }, headers: { 'If-Match': '"2"' } }), 412, 'precondition_failed');
+    await problem(await send(at(API_PATHS.t3HostMappingDelete, host), { method: 'DELETE', body: {} }), 404, 'not_found');
+
+    const recreated = await send(mappingPath(host), { method: 'PUT', body: { environmentId: 'env-tomb' } });
+    expect(recreated.headers.get('etag')).toBe('"3"');
+    expect((await data(recreated, t3HostMappingWriteResultSchema)).mapping).toMatchObject({ environmentId: 'env-tomb', version: 3 });
+    expect(await mapping()).toEqual([expect.objectContaining({ environmentId: 'env-tomb', version: 3, deletedAt: null })]);
+    expect(await opens()).toMatchObject({ detail: url('env-tomb'), overview: url('env-tomb'), portfolio: url('env-tomb') });
+    const audit = await db.select().from(auditEvents).where(and(eq(auditEvents.tenantId, tenantId), eq(auditEvents.entityType, 't3_host_mapping'), eq(auditEvents.entityId, host)));
+    expect(audit.map((event) => event.action)).toEqual(['t3_host_mapping.upsert', 't3_host_mapping.delete', 't3_host_mapping.upsert']);
+
+    await problem(await send(mappingPath(host), { method: 'PUT', body: { environmentId: 'env-stale' }, headers: { 'If-Match': '"1"' } }), 412, 'precondition_failed');
+    await problem(await send(at(API_PATHS.t3HostMappingDelete, host), { method: 'DELETE', body: {}, headers: { 'If-Match': '"1"' } }), 412, 'precondition_failed');
+    expect(await mapping()).toEqual([expect.objectContaining({ environmentId: 'env-tomb', version: 3, deletedAt: null })]);
+    const moved = await send(mappingPath(host), { method: 'PUT', body: { environmentId: 'env-tomb-2' }, headers: { 'If-Match': '"3"' } });
+    expect(moved.headers.get('etag')).toBe('"4"');
+    await data(moved, t3HostMappingWriteResultSchema);
+    expect(await opens()).toMatchObject({ detail: url('env-tomb-2'), overview: url('env-tomb-2'), portfolio: url('env-tomb-2') });
+    await data(await send(at(API_PATHS.t3HostMappingDelete, host), { method: 'DELETE', body: {}, headers: { 'If-Match': '"4"' } }), t3HostMappingWriteResultSchema);
+    expect(await mapping()).toEqual([expect.objectContaining({ version: 5, deletedAt: expect.any(Date) })]);
   });
 });

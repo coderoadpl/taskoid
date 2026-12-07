@@ -11,7 +11,8 @@ import { syncSnapshotSchema } from './sync.js';
 import { changesPageSchema, changesQuerySchema, eventsStreamQuerySchema, liveEventSchema } from './changes.js';
 import { portfolioQuerySchema, portfolioSchema } from './portfolio.js';
 import { overviewSchema } from './overview.js';
-import { workLogDetailSchema, workLogEventInputSchema, workLogEventOutputSchema, workLogLinkOutputSchema, workLogLinkTaskInputSchema, workLogRouteInputSchema, workLogsPageSchema, workLogsQuerySchema, workLogUpdateInputSchema, workLogUpsertInputSchema, workLogWriteOutputSchema } from './work-log.js';
+import { emptyT3HostMappingInputSchema, t3HostMappingPutInputSchema, t3HostMappingsSchema, t3HostMappingWriteOutputSchema } from './t3.js';
+import { workLogDetailSchema, workLogEventInputSchema, workLogEventOutputSchema, workLogLinkOutputSchema, workLogLinkTaskInputSchema, workLogLinkThreadInputSchema, workLogRouteInputSchema, workLogsPageSchema, workLogsQuerySchema, workLogUpdateInputSchema, workLogUpsertInputSchema, workLogWriteOutputSchema } from './work-log.js';
 import { taskWireSchema, taskListItemSchema, taskCreateInputSchema, taskUpdateInputSchema, taskIntentInputSchema, tasksFilterSchema } from './task.js';
 import { labelWireSchema, labelWriteOutputSchema } from './label.js';
 import { commentsPageSchema, commentWriteOutputSchema } from './comment.js';
@@ -345,7 +346,7 @@ export const publicTenantProfilePath = (slug: string, version: string): string =
 
 export const API_ITEM_INTENTS = Object.freeze([
   'complete', 'reopen', 'cancel', 'restore', 'archive', 'unarchive',
-  'decide', 'apply', 'revert', 'test', 'rotate', 'revoke', 'route', 'events',
+  'decide', 'apply', 'revert', 'test', 'rotate', 'revoke', 'route', 'events', 'link-thread',
   'start', 'close',
   'comments', 'attachments', 'statuses', 'sections', 'reminders', 'relations', 'imported-audit-events',
   'skip', 'pause', 'resume', 'stop',
@@ -467,6 +468,10 @@ export const API_ROUTES = {
   workLogLinkTask: { method: 'PUT', path: '/api/v1/worklogs/:id/tasks/:taskId', contract: { input: workLogLinkTaskInputSchema, output: workLogLinkOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   workLogEvent: { method: 'POST', path: '/api/v1/worklogs/:id/events', contract: { input: workLogEventInputSchema, output: workLogEventOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   workLogRoute: { method: 'POST', path: '/api/v1/worklogs/:id/route', contract: { input: workLogRouteInputSchema, output: workLogWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  workLogLinkThread: { method: 'POST', path: '/api/v1/worklogs/:id/link-thread', contract: { input: workLogLinkThreadInputSchema, output: workLogWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  t3HostMappings: { method: 'GET', path: '/api/v1/t3-host-mappings', contract: { output: t3HostMappingsSchema, response: 'envelope', errors: ['unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal'] } },
+  t3HostMappingPut: { method: 'PUT', path: '/api/v1/t3-host-mappings/:id', contract: { input: t3HostMappingPutInputSchema, output: t3HostMappingWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
+  t3HostMappingDelete: { method: 'DELETE', path: '/api/v1/t3-host-mappings/:id', contract: { input: emptyT3HostMappingInputSchema, output: t3HostMappingWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   overview: {
     method: 'GET', path: '/api/v1/overview',
     contract: {
@@ -605,6 +610,10 @@ export const API_PATHS = {
   workLogLinkTask: API_ROUTES.workLogLinkTask.path,
   workLogEvent: API_ROUTES.workLogEvent.path,
   workLogRoute: API_ROUTES.workLogRoute.path,
+  workLogLinkThread: API_ROUTES.workLogLinkThread.path,
+  t3HostMappings: API_ROUTES.t3HostMappings.path,
+  t3HostMappingPut: API_ROUTES.t3HostMappingPut.path,
+  t3HostMappingDelete: API_ROUTES.t3HostMappingDelete.path,
   taskDelete: API_ROUTES.taskDelete.path,
   taskRestore: API_ROUTES.taskRestore.path,
   tasksBulk: API_ROUTES.tasksBulk.path,

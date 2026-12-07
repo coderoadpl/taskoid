@@ -45,6 +45,18 @@
       "endedAt": "<timestamp>",
       "localSequence": 3,
       "version": 6,
+      "open": {
+        "kind": "terminal",
+        "agentKind": "codex",
+        "sessionId": "golden-session",
+        "host": "<host>",
+        "cwd": null,
+        "argv": [
+          "codex",
+          "resume",
+          "golden-session"
+        ]
+      },
       "tasks": [
         {
           "taskId": "<tsk#1>",

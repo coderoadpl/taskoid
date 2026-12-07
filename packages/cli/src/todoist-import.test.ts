@@ -37,7 +37,8 @@ const workLog = (values: Record<string, unknown>, workLogId: string, agentKind: 
     nativeSessionId, nativeThreadId: null, rootSessionId: null, forkedFromThreadId: null, agentId: null, agentType: null, parentWorkLogId: null,
     t3EnvironmentId: null, t3ThreadId: null, threadUrl: null, host: 'mock', cwd: null, repoRoot: null, repositoryUrl: null,
     gitBranch: null, commitSha: null, worktreePath: null, resume: null, modelRequested: null, modelServed: null, title: null, summary: null,
-    artifacts: [], state: 'ended', startedAt: at, lastActivityAt: at, endedAt: at, localSequence: 0, version: 1, evidenceLevel: 'client-reported', ...values,
+    artifacts: [], state: 'ended', startedAt: at, lastActivityAt: at, endedAt: at, localSequence: 0, version: 1, evidenceLevel: 'client-reported',
+    open: { kind: 'copy', text: nativeSessionId, label: 'Session' }, ...values,
   });
 
 const unavailableProblem = () => Response.json(toProblem(appError('unavailable', 'Injected failure'), { requestId: 'fixture', instance: '/mock' }), {

@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { epicSchema, projectSchema, statusCategorySchema } from '@taskoid/domain';
+import { deriveWorkLogOpen, epicSchema, projectSchema, statusCategorySchema } from '@taskoid/domain';
 import type { PortfolioRepository } from '#core/portfolio-port.js';
 import type { Db } from './client.js';
 
@@ -23,6 +23,8 @@ const rowSchema = z.object({
     t3EnvironmentId: z.string().nullable(), t3ThreadId: z.string().nullable(),
     agentKind: z.enum(['claude-code', 'codex', 't3-code', 'antigravity', 'other']),
     state: z.enum(['active', 'idle', 'waiting', 'interrupted', 'failed', 'ended']),
+    threadUrl: z.string().nullable(), cwd: z.string().nullable(), repoRoot: z.string().nullable(),
+    mappedEnvironmentId: z.string().nullable(),
   })),
 });
 const rowsSchema = z.object({ rows: z.array(rowSchema) });
@@ -70,7 +72,7 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
           min((l.started_at AT TIME ZONE w.timezone)::date) AS "firstOn", max(l.last_activity_at) AS "lastActivityAt"
         FROM visible_log_links a JOIN work_logs l ON l.id = a.work_log_id CROSS JOIN workspace w
         WHERE l.tenant_id = ${tenantId}
-          AND (l.project_id IS NULL OR l.project_id IN (SELECT id FROM log_projects))
+          AND ((${options.projectIds === null} AND l.project_id IS NULL) OR l.project_id IN (SELECT id FROM log_projects))
         GROUP BY a.project_id, a.epic_id, w.timezone
       ), window_dates AS (
         SELECT timezone, ${query.from}::date AS first_day, ${query.to}::date + 1 AS after_last_day,
@@ -114,12 +116,14 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
         FROM window_dates WHERE left_until < right_from
       ), window_logs AS MATERIALIZED (
         SELECT l.id, l.started_at AS at, l.agent_kind AS "agentKind", l.state, l.host,
-          l.native_session_id AS "nativeSessionId", l.native_thread_id AS "nativeThreadId", l.t3_environment_id AS "t3EnvironmentId", l.t3_thread_id AS "t3ThreadId"
+          l.native_session_id AS "nativeSessionId", l.native_thread_id AS "nativeThreadId", l.t3_environment_id AS "t3EnvironmentId", l.t3_thread_id AS "t3ThreadId",
+          l.thread_url AS "threadUrl", l.cwd, l.repo_root AS "repoRoot",
+          (SELECT m.environment_id FROM t3_host_mappings m WHERE m.tenant_id = l.tenant_id AND m.host = l.host AND m.deleted_at IS NULL) AS "mappedEnvironmentId"
         FROM work_logs l
         WHERE l.tenant_id = ${tenantId}
           AND l.started_at < ((${query.to}::date + 2)::timestamp AT TIME ZONE 'UTC')
           AND l.last_activity_at >= ((${query.from}::date - 1)::timestamp AT TIME ZONE 'UTC')
-          AND (l.project_id IS NULL OR l.project_id IN (SELECT id FROM log_projects))
+          AND ((${options.projectIds === null} AND l.project_id IS NULL) OR l.project_id IN (SELECT id FROM log_projects))
           AND EXISTS (SELECT 1 FROM window_ranges r WHERE l.started_at < r.ends_at AND l.last_activity_at >= r.starts_at)
       ), tick_rows AS (
         SELECT a.project_id AS "projectId", a.epic_id AS "epicId", l.*
@@ -144,6 +148,12 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
       FROM workspace`);
     const row = rowsSchema.parse(result).rows[0];
     if (row === undefined) throw new Error('Resolved workspace disappeared before portfolio read');
-    return row;
+    return {
+      ...row,
+      ticks: row.ticks.map(({ threadUrl, cwd, repoRoot, mappedEnvironmentId, ...tick }) => ({
+        ...tick,
+        open: deriveWorkLogOpen({ ...tick, threadUrl, cwd, repoRoot }, new Map(mappedEnvironmentId === null ? [] : [[tick.host, mappedEnvironmentId]])),
+      })),
+    };
   },
 });

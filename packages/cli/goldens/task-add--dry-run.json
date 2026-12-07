@@ -33,6 +33,7 @@
           "blockedReason": null,
           "assigneeActorId": null,
           "externalRefs": [],
+          "completedAt": null,
           "id": "<tsk#2>",
           "tenantId": "tenant-acme",
           "workspaceId": "<wsp#1>",
@@ -44,7 +45,6 @@
           "updatedByActorId": "<act#1>",
           "createdAt": "<timestamp>",
           "updatedAt": "<timestamp>",
-          "completedAt": null,
           "cancelledAt": null,
           "version": 1
         }
@@ -177,6 +177,13 @@
           "id": "<tsk#2>"
         },
         {
+          "field": "completedAt",
+          "before": null,
+          "after": null,
+          "entity": "task",
+          "id": "<tsk#2>"
+        },
+        {
           "field": "id",
           "before": null,
           "after": "<tsk#2>",
@@ -250,13 +257,6 @@
           "field": "updatedAt",
           "before": null,
           "after": "<timestamp>",
-          "entity": "task",
-          "id": "<tsk#2>"
-        },
-        {
-          "field": "completedAt",
-          "before": null,
-          "after": null,
           "entity": "task",
           "id": "<tsk#2>"
         },

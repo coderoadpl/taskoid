@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +20,7 @@ interface Step {
   home: Home;
   argv: string[];
   capture?: Record<string, string>;
+  env?: Record<string, string>;
   before?: (vars: Map<string, string>, db: pg.Client) => Promise<void>;
 }
 
@@ -54,6 +56,58 @@ const writeBulkFile = async (vars: Map<string, string>): Promise<void> => {
 const setTodoistFixture = async (vars: Map<string, string>): Promise<void> => {
   vars.set('todoistFixture', fileURLToPath(new URL('../../packages/domain/src/todoist-import-fixture.json', import.meta.url)));
 };
+
+const writeJson = (path: string, value: unknown): void => {
+  mkdirSync(join(path, '..'), { recursive: true });
+  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+};
+
+const gitRepo = (path: string): void => {
+  mkdirSync(path, { recursive: true });
+  for (const args of [['init', '-q'], ['commit', '-q', '--allow-empty', '-m', 'init']]) {
+    execFileSync('git', ['-c', 'user.name=taskoid', '-c', 'user.email=taskoid@example.test', '-c', 'init.defaultBranch=main', ...args], { cwd: path, stdio: 'ignore' });
+  }
+};
+
+const linkedWorktree = (repo: string, path: string): void => {
+  execFileSync('git', ['worktree', 'add', '-q', path], { cwd: repo, stdio: 'ignore' });
+};
+
+const writeLocalFixtures = async (vars: Map<string, string>): Promise<void> => {
+  const root = join(vars.get('workDir') ?? tmpdir(), 'local');
+  gitRepo(join(root, 'mapped'));
+  writeJson(join(root, 'mapped', '.taskoid.json'), { version: 1, workspaceId: 'acme', mode: 'project', projectId: 'prj_01j0000000e008000000000001', displayName: 'Mapped' });
+  linkedWorktree(join(root, 'mapped'), join(root, 'mapped-wt'));
+  mkdirSync(join(root, 'mapped-wt', 'src'));
+  writeJson(join(root, 'shared', '.taskoid.json'), { version: 1, workspaceId: 'acme', mode: 'shared', routes: [
+    { projectId: 'prj_01j0000000e008000000000002', label: 'Book', description: 'chapters' },
+    { projectId: 'prj_01j0000000e008000000000003', label: 'Blog' },
+  ] });
+  mkdirSync(join(root, 'shared', 'notes'));
+  writeJson(join(root, 'invalid', '.taskoid.json'), { version: 1, workspaceId: 'acme', mode: 'project', projectId: 'prj_01j0000000e008000000000001', sensitivity: 'private' });
+  const todoist = join(root, 'todoist');
+  gitRepo(join(todoist, 'app'));
+  writeJson(join(todoist, 'app', '.claude', 'todoist.json'), { projectId: '2203306141', projectName: 'App', sessionLogTaskId: '9001', sensitive: false });
+  linkedWorktree(join(todoist, 'app'), join(todoist, 'app-wt'));
+  writeJson(join(todoist, 'app-wt', '.claude', 'todoist.json'), { projectId: '2203306141', projectName: 'App', sessionLogTaskId: '9001', sensitive: false });
+  writeJson(join(todoist, 'print3d', '.claude', 'todoist.json'), { declined: true, askedAt: '2026-11-07' });
+  writeJson(join(todoist, 'repositories', '.claude', 'todoist.json'), {
+    projectId: '2203306142', projectName: 'Repositories', sharedCwd: true, themes: 'misc',
+    alternatives: [
+      { projectId: '2203306143', displayName: 'Book', themes: ['chapters', 'edits'], sensitive: true },
+      { projectId: '2203306144', projectName: 'Ads', themes: 'campaigns' },
+    ],
+  });
+  writeJson(join(root, 'todoist-map.json'), {
+    2203306141: 'prj_01j2g00000e008000000000001',
+    2203306142: 'prj_01j2g00000e008000000000002',
+    2203306143: 'prj_01j2g00000e008000000000003',
+    2203306144: 'prj_01j2g00000e008000000000004',
+  });
+  vars.set('local', root);
+};
+
+const T3_THREAD = 'https://app.t3.codes/threads/golden-env/golden-thread';
 
 const SCENARIO: Step[] = [
   { name: 'version', home: 'anon', argv: ['--json', 'version'] },
@@ -178,6 +232,26 @@ const SCENARIO: Step[] = [
   { name: 'worklog-get--alias-show', home: 'owner', argv: ['--json', 'worklog', 'show', '{{worklog}}'] },
   { name: 'worklog-list--task', home: 'owner', argv: ['--json', 'worklog', 'list', '--task', 'WEB-1'] },
   { name: 'worklog-route--unroute', home: 'owner', argv: ['--json', 'worklog', 'route', '{{worklog}}', 'none'] },
+  { name: 'worklog-upsert--t3-env', home: 'owner', argv: ['--json', 'worklog', 'upsert', 't3-code', 'golden-t3', '--host', 'golden-host'], env: { T3CODE_THREAD_ID: 'golden-thread', T3CODE_ENVIRONMENT_ID: 'golden-env' }, capture: { t3Log: 'data.workLog.id' } },
+  { name: 'worklog-upsert--t3-legacy', home: 'owner', argv: ['--json', 'worklog', 'upsert', 't3-code', 'golden-t3-legacy', '--host', 'golden-studio'], env: { T3CODE_THREAD_ID: 'legacy-thread' }, capture: { legacyLog: 'data.workLog.id' } },
+  { name: 'worklog-upsert--t3-internal-uri', home: 'owner', argv: ['--json', 'worklog', 'upsert', 't3-code', 'golden-t3-bad', '--host', 'golden-host'], env: { T3CODE_THREAD_ID: 't3-thread://golden-env/golden-thread' } },
+  { name: 't3-map-host--dry-run', home: 'owner', argv: ['--json', '--dry-run', 't3', 'map-host', 'golden-studio', 'studio-env'] },
+  { name: 't3-map-host', home: 'owner', argv: ['--json', 't3', 'map-host', 'golden-studio', 'https://app.t3.codes/threads/studio-env/any-thread'] },
+  { name: 't3-map-host--validation', home: 'owner', argv: ['--json', 't3', 'map-host', 'golden-studio', 'studio env'] },
+  { name: 't3-host-mappings', home: 'owner', argv: ['--json', 't3', 'host-mappings'] },
+  { name: 'worklog-get--t3-mapped', home: 'owner', argv: ['--json', 'worklog', 'get', '{{legacyLog}}'] },
+  { name: 'worklog-open--print-t3', home: 'owner', argv: ['--json', 'worklog', 'open', '{{t3Log}}', '--print', '--platform', 'linux', '--local-host', 'golden-host'] },
+  { name: 't3-unmap-host--dry-run', home: 'owner', argv: ['--json', '--dry-run', 't3', 'unmap-host', 'golden-studio'] },
+  { name: 't3-unmap-host', home: 'owner', argv: ['--json', 't3', 'unmap-host', 'golden-studio'] },
+  { name: 't3-unmap-host--not-found', home: 'owner', argv: ['--json', 't3', 'unmap-host', 'golden-studio'] },
+  { name: 'worklog-get--t3-unmapped', home: 'owner', argv: ['--json', 'worklog', 'get', '{{legacyLog}}'] },
+  { name: 'worklog-upsert--claude', home: 'owner', argv: ['--json', 'worklog', 'upsert', 'claude-code', 'golden-claude', '--host', 'golden-host', '--cwd', '/work/golden'], capture: { claudeLog: 'data.workLog.id' } },
+  { name: 'worklog-open--print-terminal', home: 'owner', argv: ['--json', 'worklog', 'open', '{{claudeLog}}', '--print', '--platform', 'linux', '--local-host', 'golden-host'] },
+  { name: 'worklog-open--print-remote', home: 'owner', argv: ['--json', 'worklog', 'open', '{{claudeLog}}', '--print', '--platform', 'linux', '--local-host', 'golden-other'] },
+  { name: 'worklog-upsert--antigravity', home: 'owner', argv: ['--json', 'worklog', 'upsert', 'antigravity', '-', '--host', 'golden-host', '--hook-payload', '{"conversationId":"golden-conversation","workspaceRoot":"/work/golden"}'] },
+  { name: 'worklog-link-thread--dry-run', home: 'owner', argv: ['--json', '--dry-run', 'worklog', 'link-thread', '{{claudeLog}}', T3_THREAD] },
+  { name: 'worklog-link-thread--internal-uri', home: 'owner', argv: ['--json', 'worklog', 'link-thread', '{{claudeLog}}', 't3-thread://golden-env/golden-thread'] },
+  { name: 'worklog-link-thread', home: 'owner', argv: ['--json', 'worklog', 'link-thread', '{{claudeLog}}', T3_THREAD] },
   { name: 'overview', home: 'owner', argv: ['--json', 'overview'] },
   { name: 'portfolio', home: 'owner', argv: ['--json', 'portfolio', '--from', '2020-01-01', '--to', '2020-01-31', '--include-closed'] },
   { name: 'portfolio--validation', home: 'owner', argv: ['--json', 'portfolio', '--from', '2026-12-05', '--to', '2026-12-01'] },
@@ -243,6 +317,11 @@ const SCENARIO: Step[] = [
   { name: 'account-request-password-reset', home: 'anon', argv: ['--json', 'account', 'request-password-reset', '--email', 'demo@taskoid.test'] },
   { name: 'account-change-password', home: 'member', argv: ['--json', 'account', 'change-password', '--current-password', 'golden-member-1234', '--new-password', 'golden-member-5678'] },
   { name: 'logout', home: 'member', argv: ['--json', 'logout'] },
+  { name: 'repo-resolve', home: 'anon', argv: ['--json', 'repo', 'resolve', '--cwd', '{{local}}/mapped-wt/src'], before: writeLocalFixtures },
+  { name: 'repo-resolve--shared', home: 'anon', argv: ['--json', 'repo', 'resolve', '--cwd', '{{local}}/shared/notes'] },
+  { name: 'repo-resolve--invalid', home: 'anon', argv: ['--json', 'repo', 'resolve', '--cwd', '{{local}}/invalid'] },
+  { name: 'migrate-todoist-json', home: 'anon', argv: ['--json', '--workspace', 'acme', '--origin', 'https://taskoid.example', 'migrate', 'todoist-json', '{{local}}/todoist'] },
+  { name: 'migrate-todoist-json--write', home: 'anon', argv: ['--json', '--workspace', 'acme', 'migrate', 'todoist-json', '{{local}}/todoist', '--project-map', '{{local}}/todoist-map.json', '--write'] },
 ];
 
 const updating = process.env['TASKOID_CLI_GOLDENS'] === 'update';
@@ -287,7 +366,7 @@ describe('CLI golden corpus (NFR-17)', () => {
       mkdirSync(dir);
       return [home, dir];
     }));
-    const normalize = createGoldenNormalizer(server.baseUrl);
+    const normalize = createGoldenNormalizer(server.baseUrl, [workDir, realpathSync(workDir)]);
     const mismatches: string[] = [];
     try {
       for (const step of SCENARIO) {
@@ -297,6 +376,7 @@ describe('CLI golden corpus (NFR-17)', () => {
         const result = await run(process.execPath, [bundle, ...argv], {
           HOME: home, TASKOID_ORIGIN: server.baseUrl, TASKOID_WORKSPACE: 'acme',
           TASKOID_API_URL: undefined, TASKOID_TENANT: undefined, TASKOID_ACTOR: undefined, TASKOID_SESSION: undefined,
+          T3CODE_THREAD_ID: undefined, T3CODE_ENVIRONMENT_ID: undefined, ANTIGRAVITY_CONVERSATION_ID: undefined, ...step.env,
         }, home);
         let parsed: unknown;
         try {
