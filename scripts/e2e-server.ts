@@ -6,6 +6,8 @@ import pg from 'pg';
 
 import { distFreshnessWarning } from '../server/app/dist-freshness.js';
 
+import { resolveDatabaseUrl, resolveMailpitApiUrl, resolveMailpitSmtpPort } from '../server/core/config.js';
+
 import { assert, delay, fail, rootDir, run, SmokeFailure, tsxBin } from './smoke-cli.js';
 import { clearMailpit, waitForMailpit } from './mailpit.js';
 
@@ -16,14 +18,9 @@ import { clearMailpit, waitForMailpit } from './mailpit.js';
 const PORT = 29390;
 const E2E_DB = 'taskoid_e2e';
 const WEB_DIST_DIR = join(rootDir, 'dist/web');
-// The dev/CI Mailpit (docker-compose.dev.yml): the real smtp adapter delivers
-// the US-026 magic link here; the magic-link spec reads it back over its HTTP API.
-const MAILPIT_SMTP_PORT = 46325;
-const MAILPIT_API_URL = 'http://localhost:46380';
+const mailpitApiUrl = resolveMailpitApiUrl(process.env);
 
-const baseDatabaseUrl =
-  process.env['DATABASE_URL'] ??
-  'postgresql://taskoid:taskoid@localhost:46354/taskoid';
+const baseDatabaseUrl = resolveDatabaseUrl(process.env);
 const e2eUrlObject = new URL(baseDatabaseUrl);
 e2eUrlObject.pathname = `/${E2E_DB}`;
 const e2eDatabaseUrl = e2eUrlObject.toString();
@@ -121,7 +118,7 @@ const bootServer = (): void => {
       // Real smtp transport → the dev/CI Mailpit captures the magic-link send.
       EMAIL_TRANSPORT: 'smtp',
       SMTP_HOST: 'localhost',
-      SMTP_PORT: String(MAILPIT_SMTP_PORT),
+      SMTP_PORT: String(resolveMailpitSmtpPort(process.env)),
       SMTP_SECURE: 'false',
       // Surfaced by the domains settings page (US-019) as the DNS record tenants
       // create; the noop provisioner still verifies every domain regardless.
@@ -160,10 +157,10 @@ try {
   await migrateAndSeed(e2eDatabaseUrl);
   await registerLocalhostTenant(e2eDatabaseUrl);
   console.log('e2e: waiting for Mailpit...');
-  await waitForMailpit(MAILPIT_API_URL).catch((cause: unknown) => {
-    fail(`Mailpit is not reachable at ${MAILPIT_API_URL}. Is it up (pnpm run db:up)?\n${String(cause)}`);
+  await waitForMailpit(mailpitApiUrl).catch((cause: unknown) => {
+    fail(`Mailpit is not reachable at ${mailpitApiUrl}. Is it up (pnpm run db:up)?\n${String(cause)}`);
   });
-  await clearMailpit(MAILPIT_API_URL);
+  await clearMailpit(mailpitApiUrl);
   await buildWebIfStale();
   await ensurePortFree(PORT);
   console.log(`e2e: booting server on port ${PORT}...`);

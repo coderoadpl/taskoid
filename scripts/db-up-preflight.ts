@@ -7,8 +7,10 @@
  */
 import { spawnSync } from 'node:child_process';
 
+import { DEFAULT_DB_PORT, parseDevPort } from '../server/core/config.js';
+
 const LEGACY_PROJECT = 'demo';
-const dbPort = process.env['DB_PORT'] ?? '46354';
+const dbPort = parseDevPort(process.env['DB_PORT'], DEFAULT_DB_PORT, 'DB_PORT');
 
 const probe = spawnSync('docker', [
   'ps',

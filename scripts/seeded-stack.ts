@@ -4,10 +4,12 @@ import { join } from 'node:path';
 
 import pg from 'pg';
 
+import { resolveDatabaseUrl } from '../server/core/config.js';
+
 import { assert, run, tsxBin } from './smoke-cli.js';
 import { bootServer, ephemeralPort, killServer } from './server-harness.js';
 
-const baseDatabaseUrl = process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
+const baseDatabaseUrl = resolveDatabaseUrl(process.env);
 
 export const databaseUrlFor = (name: string): string => {
   const url = new URL(baseDatabaseUrl);
