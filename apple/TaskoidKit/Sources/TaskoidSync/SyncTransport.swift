@@ -1,0 +1,236 @@
+import Foundation
+import TaskoidAPI
+import TaskoidStore
+
+package typealias SyncSnapshot = Components.Schemas.SyncSnapshotResponse.DataPayload
+package typealias SyncOverview = Components.Schemas.OverviewResponse.DataPayload
+package typealias SyncPortfolio = Components.Schemas.PortfolioResponse.DataPayload
+package typealias QuickRequest = Components.Schemas.TasksQuickRequest
+package typealias PortfolioQuery = Operations.Portfolio.Input.Query
+
+package struct VerifiedScope: Sendable {
+    package let identity: StoreIdentity
+    package let workspaceSlug: String
+    package let timezone: String
+    package let inboxProjectId: String
+
+    package init(identity: StoreIdentity, workspaceSlug: String, timezone: String, inboxProjectId: String) {
+        self.identity = identity
+        self.workspaceSlug = workspaceSlug
+        self.timezone = timezone
+        self.inboxProjectId = inboxProjectId
+    }
+
+    var receiptBinding: String { "\(identity.origin)|\(identity.principalId)" }
+}
+
+package struct SyncReceipt: Codable, Equatable, Sendable {
+    package let idempotentReplayed: Bool
+    package let etag: String?
+
+    package init(idempotentReplayed: Bool, etag: String? = nil) {
+        self.idempotentReplayed = idempotentReplayed
+        self.etag = etag
+    }
+
+    init(_ metadata: TaskoidResponseMetadata) {
+        self.init(idempotentReplayed: metadata.idempotentReplayed, etag: metadata.etag)
+    }
+}
+
+package protocol SyncTransport: Sendable {
+    var scope: StoreIdentity { get }
+    func verifyScope() async throws -> VerifiedScope
+    func hasChanges(since: String) async throws -> Bool
+    func snapshot() async throws -> SyncSnapshot
+    func overview() async throws -> SyncOverview
+    func portfolio(_ query: PortfolioQuery) async throws -> SyncPortfolio
+    func previewQuick(_ request: QuickRequest) async throws -> Bool
+    func send(_ command: SyncCommand, idempotencyKey: String) async throws -> SyncReceipt
+}
+
+package enum SyncError: Error, Equatable {
+    case invalidOrigin
+    case httpsRequired
+    case scopeMismatch
+    case accessLost
+    case busy
+    case superseded
+    case problem(TaskoidError)
+    case httpDenial(status: Int)
+    case network
+    case invalidResponse
+    case unknownProblem
+    case invalidCommand
+    case invalidClock
+}
+
+package enum SyncCredential: Sendable {
+    case authorization(String)
+    case cookie(String)
+
+    fileprivate var headers: [String: String] {
+        switch self {
+        case .authorization(let value): ["Authorization": value]
+        case .cookie(let value): ["Cookie": value]
+        }
+    }
+}
+
+package struct HTTPSyncTransport: SyncTransport {
+    package let scope: StoreIdentity
+    private let workspaceSlug: String
+    private let client: TaskoidClient
+
+    package init(
+        scope: StoreIdentity,
+        workspaceSlug: String,
+        sessionID: UUID,
+        host: String,
+        credential: SyncCredential? = nil
+    ) throws {
+        let origin = try Self.origin(scope.origin)
+        self.scope = StoreIdentity(origin: origin.absoluteString, principalId: scope.principalId, workspaceId: scope.workspaceId)
+        self.workspaceSlug = workspaceSlug
+        client = TaskoidClient(
+            serverURL: origin, workspaceSlug: workspaceSlug, sessionID: sessionID, host: host,
+            session: Self.session(credential: credential)
+        )
+    }
+
+    package static func origin(_ value: String) throws -> URL {
+        guard var parts = URLComponents(string: value),
+              let scheme = parts.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = parts.percentEncodedHost?.lowercased(), !host.isEmpty, !host.contains("%"),
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              parts.percentEncodedPath.isEmpty || parts.percentEncodedPath == "/",
+              parts.port.map({ (1...65535).contains($0) }) ?? true else {
+            throw SyncError.invalidOrigin
+        }
+        if scheme == "http" {
+            #if DEBUG
+            guard ["localhost", "127.0.0.1", "[::1]"].contains(host) else { throw SyncError.httpsRequired }
+            #else
+            throw SyncError.httpsRequired
+            #endif
+        }
+        parts.scheme = scheme
+        parts.percentEncodedHost = host
+        parts.path = ""
+        if (scheme == "https" && parts.port == 443) || (scheme == "http" && parts.port == 80) {
+            parts.port = nil
+        }
+        guard let origin = parts.url else { throw SyncError.invalidOrigin }
+        return origin
+    }
+
+    package static func session(credential: SyncCredential? = nil) -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.urlCredentialStorage = nil
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForResource = 30
+        configuration.httpAdditionalHeaders = credential?.headers
+        return URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+    }
+
+    package func verifyScope() async throws -> VerifiedScope {
+        let me = try await request { try await client.currentMe().data }
+        guard me.user.id == scope.principalId, me.workspace.id == scope.workspaceId,
+              me.workspace.slug == workspaceSlug else { throw SyncError.scopeMismatch }
+        return .init(identity: scope, workspaceSlug: me.workspace.slug, timezone: me.workspace.timezone, inboxProjectId: me.inboxProjectId)
+    }
+
+    package func hasChanges(since: String) async throws -> Bool {
+        try await request {
+            let page = try await client.changes(.init(since: since, limit: 1)).data
+            return page.nextSeq != since || !page.items.isEmpty
+        }
+    }
+
+    package func snapshot() async throws -> SyncSnapshot {
+        try await request { try await client.syncSnapshot().data }
+    }
+
+    package func overview() async throws -> SyncOverview {
+        try await request { try await client.overview().data }
+    }
+
+    package func portfolio(_ query: PortfolioQuery) async throws -> SyncPortfolio {
+        try await request { try await client.portfolio(query).data }
+    }
+
+    package func previewQuick(_ body: QuickRequest) async throws -> Bool {
+        guard body.mode == .preview, body.acceptOneOff != true else { throw SyncError.invalidCommand }
+        return try await request {
+            guard let preview = try await client.tasksQuick(body).data.value1?.preview else {
+                throw SyncError.invalidResponse
+            }
+            return !preview.blockers.isEmpty
+        }
+    }
+
+    package func send(_ command: SyncCommand, idempotencyKey: String) async throws -> SyncReceipt {
+        let write = TaskoidWriteOptions(clientMutationId: idempotencyKey)
+        return try await request {
+            let metadata: TaskoidResponseMetadata
+            switch command {
+            case .quickCapture(let capture):
+                let response = try await client.tasksQuick(capture.request(.create), write: write)
+                guard response.data.value2 != nil else { throw SyncError.invalidResponse }
+                metadata = response.metadata
+            case .createTask(let body):
+                metadata = try await client.tasksCreate(body, write: write).metadata
+            case .updateTask(let id, let ifMatch, let body):
+                metadata = try await client.taskUpdate(id: id, body: body, write: write, ifMatch: ifMatch).metadata
+            case .completeTask(let id, let ifMatch, let body):
+                metadata = try await client.taskComplete(id: id, body: body, write: write, ifMatch: ifMatch).metadata
+            case .reopenTask(let id, let ifMatch, let body):
+                metadata = try await client.taskReopen(id: id, body: body, write: write, ifMatch: ifMatch).metadata
+            case .addComment(let id, let body):
+                metadata = try await client.commentCreate(id: id, body: body, write: write).metadata
+            }
+            return SyncReceipt(metadata)
+        }
+    }
+
+    private func request<Value>(_ operation: () async throws -> Value) async throws -> Value {
+        do {
+            return try await operation()
+        } catch let error as TaskoidProblemError {
+            let status = error.problem.status
+            if [401, 403].contains(status), !AccessGuard.deniesAccess(.problem(error.kind)) {
+                throw SyncError.httpDenial(status: status)
+            }
+            if error.kind == .cursorExpired && status != 410 { throw SyncError.invalidResponse }
+            if case .unknown = error.kind { throw SyncError.unknownProblem }
+            throw SyncError.problem(error.kind)
+        } catch let error as SyncError {
+            throw error
+        } catch let error as TaskoidProtocolError {
+            if case .invalidProblem(let status) = error {
+                if [401, 403].contains(status) { throw SyncError.httpDenial(status: status) }
+                if status >= 500 { throw SyncError.problem(.unavailable) }
+            }
+            throw SyncError.invalidResponse
+        } catch is URLError {
+            try Task.checkCancellation()
+            throw SyncError.network
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw SyncError.invalidResponse
+        }
+    }
+}
+
+private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? {
+        nil
+    }
+}

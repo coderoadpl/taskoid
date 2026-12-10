@@ -77,7 +77,7 @@ package struct TaskoidTaskPatch: Sendable {
 
     package init() {}
 
-    fileprivate func encode() throws -> Components.Schemas.TaskUpdateRequest {
+    package func encode() throws -> Components.Schemas.TaskUpdateRequest {
         try .init(
             title: title, description: description, parentId: parentId.encode(), epicId: epicId.encode(),
             projectId: projectId, statusId: statusId, sectionId: sectionId.encode(), priority: priority, labelIds: labelIds,
@@ -188,7 +188,7 @@ package struct TaskoidClient: Sendable {
         try await perform { try await $0.taskComments(.init(path: .init(id: id), query: query)).ok.body.json }
     }
 
-    package func tasksQuick(_ body: Components.Schemas.TasksQuickRequest, write: TaskoidWriteOptions, query: Operations.TasksQuick.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.TasksQuickResponse.DataPayload> {
+    package func tasksQuick(_ body: Components.Schemas.TasksQuickRequest, write: TaskoidWriteOptions? = nil, query: Operations.TasksQuick.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.TasksQuickResponse.DataPayload> {
         try await perform(write) { try await $0.tasksQuick(.init(query: query, body: .json(body))).ok.body.json }
     }
 
@@ -197,8 +197,11 @@ package struct TaskoidClient: Sendable {
     }
 
     package func taskUpdate(id: String, patch: TaskoidTaskPatch, write: TaskoidWriteOptions, ifMatch: String? = nil, query: Operations.TaskUpdate.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.TaskUpdateResponse.DataPayload> {
-        let body = try patch.encode()
-        return try await perform(write, ifMatch: ifMatch) { try await $0.taskUpdate(.init(path: .init(id: id), query: query, body: .json(body))).ok.body.json }
+        try await taskUpdate(id: id, body: patch.encode(), write: write, ifMatch: ifMatch, query: query)
+    }
+
+    package func taskUpdate(id: String, body: Components.Schemas.TaskUpdateRequest, write: TaskoidWriteOptions, ifMatch: String? = nil, query: Operations.TaskUpdate.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.TaskUpdateResponse.DataPayload> {
+        try await perform(write, ifMatch: ifMatch) { try await $0.taskUpdate(.init(path: .init(id: id), query: query, body: .json(body))).ok.body.json }
     }
 
     package func taskComplete(id: String, body: Components.Schemas.TaskCompleteRequest = .init(), write: TaskoidWriteOptions, ifMatch: String? = nil, query: Operations.TaskComplete.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.TaskCompleteResponse.DataPayload> {

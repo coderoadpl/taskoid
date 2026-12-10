@@ -20,9 +20,30 @@ gates.
 | `scripts/` | `bootstrap.sh`, `gate.sh` and `pick-sim.sh`. |
 
 `TaskoidAPI` holds the generated HTTP client (see [API codegen](#api-codegen)),
-and `TaskoidStore` the local database (see [Local store](#local-store)). The
-other module bodies are placeholders until sync, features and system
-integrations land.
+`TaskoidStore` the [local database](#local-store), and `TaskoidSync` the
+[sync engine](#offline-sync). App UI and system integrations are still placeholders.
+
+## Offline sync
+
+The engine verifies the account and workspace, checks an existing cursor before
+replaying pending writes, and commits the snapshot, read models and widgets in
+one transaction. Cursor expiry clears the cache without clearing the outbox.
+Confirmed access loss also blocks pending writes and leaves their local text
+available in `UnsyncedChanges`. The poller checks immediately, then every 15 s
+in the foreground or 60 s without a key window, with capped backoff on failures.
+
+A retry uses the original idempotency key and is never sent after the 24-hour
+receipt window or under a different origin and principal. Offline Quick Add
+previews the original text and reference time; blockers require review. Once a
+capture is cleared to create, a retry replays that create without re-previewing.
+Plain HTTP is available only in debug builds and only on loopback.
+
+The Apple gates exercise replay against a fake transport. With a seeded local
+dev server, run the opt-in write test against real receipts:
+
+```bash
+TASKOID_LIVE_URL=http://127.0.0.1:46317 swift test --package-path apple/TaskoidKit --filter LiveSync
+```
 
 ## Local store
 
@@ -47,8 +68,9 @@ follows the same rules:
   read and read only the `widget_*` tables and `meta`.
 - **Schema.** Migration `v1` creates `meta`, the projection tables, `task_fts`
   (FTS5, kept in step with `task` by triggers), `read_model`, `outbox`, the six
-  `widget_*` tables and `reminder_schedule`. A store written by a newer schema
-  refuses to open.
+  `widget_*` tables and `reminder_schedule`. Migration `v2` retains each outbox
+  entry's receipt binding and Quick Add create phase. A store written by a newer
+  schema refuses to open.
 - **Outbox.** A sender claims a row with one compare-and-set `UPDATE`. Only the
   matching lease owner and attempt can acknowledge, release or block it, even
   when the same owner claims an expired lease again.
