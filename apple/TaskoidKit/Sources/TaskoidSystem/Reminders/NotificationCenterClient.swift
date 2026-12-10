@@ -1,13 +1,27 @@
+import CryptoKit
 import Foundation
 import UserNotifications
 
+package struct ReminderMetadata: Equatable, Sendable {
+    package let fireAtEpoch: Double
+    package let contentHash: String
+    package let url: String
+}
+
+extension ScheduledReminder {
+    package var metadata: ReminderMetadata {
+        let titleHash = SHA256.hash(data: Data(content.title.utf8)).map { String(format: "%02x", $0) }.joined()
+        return .init(fireAtEpoch: fireAt.timeIntervalSince1970.rounded(.up), contentHash: titleHash, url: content.url)
+    }
+}
+
 package struct PendingNotification: Equatable, Sendable {
     package let identifier: String
-    package let content: ReminderContent?
+    package let metadata: ReminderMetadata?
 
-    package init(identifier: String, content: ReminderContent? = nil) {
+    package init(identifier: String, metadata: ReminderMetadata? = nil) {
         self.identifier = identifier
-        self.content = content
+        self.metadata = metadata
     }
 }
 
@@ -67,31 +81,37 @@ package struct UserNotificationCenterClient: NotificationCenterClient {
         let content = UNMutableNotificationContent()
         content.title = reminder.content.title
         content.sound = .default
-        content.userInfo = ["url": reminder.content.url]
+        let metadata = reminder.metadata
+        content.userInfo = ["url": metadata.url, "fireAtEpoch": metadata.fireAtEpoch, "contentHash": metadata.contentHash]
         let trigger = UNCalendarNotificationTrigger(dateMatching: reminder.content.dateComponents, repeats: false)
         return UNNotificationRequest(identifier: reminder.identifier, content: content, trigger: trigger)
     }
 
     nonisolated static func pendingNotification(_ request: UNNotificationRequest) -> PendingNotification {
+        let userInfo = request.content.userInfo
         guard let trigger = request.trigger as? UNCalendarNotificationTrigger, !trigger.repeats,
-              let url = request.content.userInfo["url"] as? String else { return .init(identifier: request.identifier) }
-        return .init(identifier: request.identifier,
-                     content: .init(title: request.content.title, dateComponents: trigger.dateComponents, url: url))
+              let url = userInfo["url"] as? String, let fireAtEpoch = userInfo["fireAtEpoch"] as? Double,
+              let contentHash = userInfo["contentHash"] as? String else { return .init(identifier: request.identifier) }
+        return .init(identifier: request.identifier, metadata: .init(fireAtEpoch: fireAtEpoch, contentHash: contentHash, url: url))
     }
 }
 
 package actor InMemoryNotificationCenterClient: NotificationCenterClient {
+    private struct AddFailure: Error {}
+
     private var status: UNAuthorizationStatus
     private let grantsAuthorization: Bool
+    private let failingIdentifiers: Set<String>
     private var pending: [String: PendingNotification]
     package private(set) var authorizationRequests = 0
     package private(set) var additions: [ScheduledReminder] = []
     package private(set) var removals: [[String]] = []
 
     package init(status: UNAuthorizationStatus = .notDetermined, grantsAuthorization: Bool = true,
-                 pending: [PendingNotification] = []) {
+                 pending: [PendingNotification] = [], failingIdentifiers: Set<String> = []) {
         self.status = status
         self.grantsAuthorization = grantsAuthorization
+        self.failingIdentifiers = failingIdentifiers
         self.pending = Dictionary(pending.map { ($0.identifier, $0) }, uniquingKeysWith: { _, latest in latest })
     }
 
@@ -107,9 +127,10 @@ package actor InMemoryNotificationCenterClient: NotificationCenterClient {
         pending.values.sorted { $0.identifier < $1.identifier }
     }
 
-    package func add(_ reminder: ScheduledReminder) {
+    package func add(_ reminder: ScheduledReminder) throws {
+        guard !failingIdentifiers.contains(reminder.identifier) else { throw AddFailure() }
         additions.append(reminder)
-        pending[reminder.identifier] = .init(identifier: reminder.identifier, content: reminder.content)
+        pending[reminder.identifier] = .init(identifier: reminder.identifier, metadata: reminder.metadata)
     }
 
     package func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {

@@ -19,6 +19,15 @@ package struct SyncEffects: Sendable {
         self.accessRevoked = accessRevoked
         self.projectionChanged = projectionChanged
     }
+
+    package func followed(by next: SyncEffects) -> SyncEffects {
+        SyncEffects(
+            widgetsChanged: { await widgetsChanged(); await next.widgetsChanged() },
+            snapshotCommitted: { await snapshotCommitted(); await next.snapshotCommitted() },
+            accessRevoked: { await accessRevoked(); await next.accessRevoked() },
+            projectionChanged: { await projectionChanged(); await next.projectionChanged() }
+        )
+    }
 }
 
 package struct SyncReport: Sendable {
@@ -111,7 +120,7 @@ package actor SyncEngine {
                     let changed = try await transport.hasChanges(since: cursor)
                     if poll && !changed && candidates.isEmpty && !needsSnapshot { return nil }
                 } catch SyncError.problem(.cursorExpired) {
-                    revision = try await resetProjection(expectedCursor: cursor, accessEpoch: accessEpoch)
+                    revision = try await resetProjection(expectedCursor: cursor, accessEpoch: accessEpoch, preserveReminders: true)
                 }
             }
             needsSnapshot = true
@@ -128,22 +137,23 @@ package actor SyncEngine {
                 throw SyncError.accessLost
             }
             if phase == .read && AccessGuard.deniesAccess(error) {
-                _ = try await resetProjection(expectedCursor: meta[.cursorSeq], accessEpoch: accessEpoch)
+                _ = try await resetProjection(expectedCursor: meta[.cursorSeq], accessEpoch: accessEpoch, preserveReminders: false)
             }
             throw error
         }
     }
 
-    private func resetProjection(expectedCursor: String?, accessEpoch: String?) async throws -> String {
+    private func resetProjection(expectedCursor: String?, accessEpoch: String?, preserveReminders: Bool) async throws -> String {
         let revision = UUID().uuidString
         try await store.write { transaction in
             guard try transaction.meta(.cursorSeq) == expectedCursor,
                   try transaction.meta(.accessEpoch) == accessEpoch else { throw SyncError.superseded }
             try transaction.purgeCachedContent(clearReminderSchedule: false)
             try transaction.setMeta(.projectionRevision, revision)
+            if preserveReminders { try transaction.setMeta(.awaitingSnapshotAfterCursorExpiry, "true") }
         }
         await effects.widgetsChanged()
-        await effects.projectionChanged()
+        if !preserveReminders { await effects.projectionChanged() }
         return revision
     }
 

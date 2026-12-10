@@ -14,18 +14,28 @@ package struct ReminderContent: Equatable, Sendable {
     package let url: String
 }
 
+package struct ReminderNamespace: Sendable {
+    package let reminderPrefix: String
+    package let snoozePrefix: String
+
+    package init(storeKey: StoreKey) {
+        reminderPrefix = "taskoid.reminder.\(storeKey.rawValue)."
+        snoozePrefix = "taskoid.snooze.\(storeKey.rawValue)."
+    }
+}
+
 package enum ReminderPlanner {
-    package static let identifierPrefix = "taskoid.reminder."
     private static let openCategories: Set<String> = ["backlog", "unstarted", "started"]
     private static let triggerUnits: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second, .timeZone]
 
-    package static func plan(tasks: [TaskRecord], now: Date) -> [ScheduledReminder] {
-        Array(tasks.compactMap { reminder(for: $0, now: now) }
-            .sorted { ($0.fireAt, $0.taskID) < ($1.fireAt, $1.taskID) }
-            .prefix(60))
+    package static func plan(tasks: [TaskRecord], sensitiveProjectIDs: Set<String>, namespace: ReminderNamespace,
+                             now: Date) -> [ScheduledReminder] {
+        Array(tasks.compactMap {
+            reminder(for: $0, redact: sensitiveProjectIDs.contains($0.projectId), namespace: namespace, now: now)
+        }.sorted { ($0.fireAt, $0.taskID) < ($1.fireAt, $1.taskID) }.prefix(60))
     }
 
-    private static func reminder(for task: TaskRecord, now: Date) -> ScheduledReminder? {
+    private static func reminder(for task: TaskRecord, redact: Bool, namespace: ReminderNamespace, now: Date) -> ScheduledReminder? {
         guard openCategories.contains(task.statusCategory), task.dueDate == nil,
               let at = task.dueAt, let tz = task.dueTz, let zone = TimeZone(identifier: tz),
               let fireAt = instant(at, in: zone), fireAt > now,
@@ -35,8 +45,9 @@ package enum ReminderPlanner {
         calendar.timeZone = TimeZone(secondsFromGMT: zone.secondsFromGMT(for: triggerDate)) ?? .gmt
         var components = calendar.dateComponents(triggerUnits, from: triggerDate)
         components.calendar = calendar
-        let content = ReminderContent(title: task.title, dateComponents: components, url: "taskoid://task/\(task.id)")
-        return ScheduledReminder(taskID: task.id, fireAt: fireAt, identifier: identifierPrefix + task.id, content: content)
+        let title = redact ? "Taskoid reminder" : task.title
+        let content = ReminderContent(title: title, dateComponents: components, url: "taskoid://task/\(task.id)")
+        return ScheduledReminder(taskID: task.id, fireAt: fireAt, identifier: namespace.reminderPrefix + task.id, content: content)
     }
 
     private static func instant(_ timestamp: String, in zone: TimeZone) -> Date? {

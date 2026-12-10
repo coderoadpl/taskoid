@@ -4,10 +4,15 @@ import TaskoidStore
 import TaskoidSync
 import UserNotifications
 
+package struct ReminderSchedulingError: Error {
+    package let failures: [String: any Error]
+}
+
 package actor ReminderScheduler {
     private enum Change: Sendable { case reconcile, snapshotCommitted, purge }
 
     private let store: any TaskoidStore
+    private let namespace: ReminderNamespace
     private let center: any NotificationCenterClient
     private let now: @Sendable () -> Date
     private let logger = Logger(subsystem: "pl.coderoad.taskoid", category: "reminders")
@@ -17,15 +22,15 @@ package actor ReminderScheduler {
 
     package init(store: any TaskoidStore, center: any NotificationCenterClient, now: @escaping @Sendable () -> Date = { .now }) {
         self.store = store
+        namespace = ReminderNamespace(storeKey: store.identity.key)
         self.center = center
         self.now = now
     }
 
-    package nonisolated func syncEffects(widgetsChanged: @escaping @Sendable () async -> Void = {}) -> SyncEffects {
-        SyncEffects(widgetsChanged: widgetsChanged,
-                    snapshotCommitted: { await self.applySyncEffect(.snapshotCommitted) },
+    package nonisolated func syncEffects(chaining existing: SyncEffects = .init()) -> SyncEffects {
+        SyncEffects(snapshotCommitted: { await self.applyWithLogging(.snapshotCommitted) },
                     accessRevoked: { await self.purgeCachedContent() },
-                    projectionChanged: { await self.applySyncEffect(.reconcile) })
+                    projectionChanged: { await self.applyWithLogging(.reconcile) }).followed(by: existing)
     }
 
     package func ensureAuthorizedForDueEdit() async throws -> Bool {
@@ -33,7 +38,7 @@ package actor ReminderScheduler {
         let request = Task {
             let status = await center.authorizationStatus()
             let allowed = status == .notDetermined ? try await center.requestAuthorization() : Self.permitsScheduling(status)
-            if allowed { try await reconcile() }
+            if allowed { await applyWithLogging(.reconcile) }
             return allowed
         }
         authorization = request
@@ -49,7 +54,7 @@ package actor ReminderScheduler {
         try? await apply(.purge)
     }
 
-    private func applySyncEffect(_ change: Change) async {
+    private func applyWithLogging(_ change: Change) async {
         do {
             try await apply(change)
         } catch {
@@ -69,7 +74,8 @@ package actor ReminderScheduler {
                 try await reconcilePending()
             case .purge:
                 suspended = true
-                await remove(ownedPending().map(\.identifier))
+                let identifiers = await center.pendingNotificationRequests().map(\.identifier)
+                await remove(identifiers.filter { $0.hasPrefix(namespace.reminderPrefix) || $0.hasPrefix(namespace.snoozePrefix) })
             }
         }
         tail = Task { _ = await work.result }
@@ -77,25 +83,27 @@ package actor ReminderScheduler {
     }
 
     private func reconcilePending() async throws {
-        let pending = await ownedPending()
+        let pending = await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix(namespace.reminderPrefix) }
         guard !suspended, Self.permitsScheduling(await center.authorizationStatus()) else {
             await remove(pending.map(\.identifier))
             return
         }
-        let tasks = try await store.write { transaction in
-            try transaction.meta(.accessRevoked) == nil ? transaction.tasks() : []
-        }
-        let desired = ReminderPlanner.plan(tasks: tasks, now: now())
+        guard let projection = try await store.reminderProjection() else { return }
+        let desired = ReminderPlanner.plan(tasks: projection.tasks, sensitiveProjectIDs: projection.sensitiveProjectIDs,
+                                           namespace: namespace, now: now())
         let desiredIDs = Set(desired.map(\.identifier))
         await remove(pending.map(\.identifier).filter { !desiredIDs.contains($0) })
         let existing = Dictionary(pending.map { ($0.identifier, $0) }, uniquingKeysWith: { _, latest in latest })
-        for reminder in desired where existing[reminder.identifier]?.content != reminder.content {
-            try await center.add(reminder)
+        var failures: [String: any Error] = [:]
+        for reminder in desired where existing[reminder.identifier]?.metadata != reminder.metadata {
+            do {
+                try await center.add(reminder)
+            } catch {
+                failures[reminder.identifier] = error
+                if existing[reminder.identifier] != nil { await remove([reminder.identifier]) }
+            }
         }
-    }
-
-    private func ownedPending() async -> [PendingNotification] {
-        await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix(ReminderPlanner.identifierPrefix) }
+        if !failures.isEmpty { throw ReminderSchedulingError(failures: failures) }
     }
 
     private func remove(_ identifiers: [String]) async {

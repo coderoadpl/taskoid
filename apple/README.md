@@ -54,29 +54,40 @@ TASKOID_LIVE_URL=http://127.0.0.1:46317 swift test --package-path apple/TaskoidK
 
 ## Local reminders
 
-`ReminderScheduler` plans from the local task projection, without a network
-request. It keeps the nearest 60 future timed dues on open tasks, ordered by
-instant and then task ID. Date-only dues are skipped. The pending system queue
-is diffed by identifier and payload: replacing a due updates the request under
-`taskoid.reminder.<taskId>`; unchanged requests are left in place. The payload's
-`url` opens `taskoid://task/<taskId>`. `reminder_schedule` is reserved in the
-schema but has no store read/write API in this change.
+`ReminderScheduler` reads local tasks and project sensitivity in one transaction,
+without a network request. It keeps the nearest 60 future timed dues on open
+tasks, ordered by instant and then task ID. Date-only dues are skipped.
+Sensitive projects use the generic title `Taskoid reminder`, with no project
+name or body. The pending system queue is diffed by identifier and `userInfo`
+metadata, not by the date components returned by the notification center.
+Replacing a due updates `taskoid.reminder.<storeKeyHash>.<taskId>`; unchanged
+requests are left in place. The payload's `url` opens `taskoid://task/<taskId>`.
+`reminder_schedule` is reserved in the schema but has no store read/write API
+in this change.
 
-An explicit wire offset determines the instant. For a wall time without an
-explicit offset, the task's time zone applies. Warsaw's missing
+Snapshot projections store timed dues as UTC instants (`...Z`). An explicit
+offset also determines the instant; only floating local due-date inputs are
+resolved as wall times in the task's time zone. Warsaw's missing
 `2027-03-28T02:30` becomes `03:30 CEST` (`01:30Z`); the repeated
-`2027-10-31T02:30` uses the first occurrence (`00:30Z`), unless the wire value
+`2027-10-31T02:30` uses the first occurrence (`00:30Z`), unless the input
 carries `+01:00` (`01:30Z`). The one-shot trigger uses Gregorian components and
 the resolved fixed offset, so it cannot pick the other occurrence. Fractional
 seconds round up to the next whole second in the trigger.
 
-Compose one scheduler for the active store and pass `scheduler.syncEffects()`
-to the `SyncEngine`. Snapshot commits and optimistic task edits reconcile;
-confirmed access loss clears only pending `taskoid.reminder.*` requests. On
-recovery a fresh snapshot resumes scheduling. Call `reconcile()` at launch and
-`ensureAuthorizedForDueEdit()` only after an explicit user due-date edit. The
-app shells do not instantiate the scheduler or make this authorization call in
-this change; the package tests use an in-memory notification center.
+Compose one scheduler per store and pass `scheduler.syncEffects(chaining:)`
+to the `SyncEngine`. Snapshot commits and optimistic task edits reconcile.
+Cursor expiry leaves scheduled reminders in place until the replacement
+snapshot commits. Routine reconciliation leaves snoozes and other stores'
+requests alone; confirmed access loss clears only this store's reminders and
+reserved `taskoid.snooze.<storeKeyHash>.*` requests. A fresh snapshot resumes
+scheduling on recovery.
+
+M4-12 delivers the library core only. The app shells do not instantiate the
+scheduler in this change. App-level `reconcile()` at launch, explicit
+`ensureAuthorizedForDueEdit()` after a user due-date edit, and real notification
+delivery UI tests follow once the editors exist: M4-08/M4-13 on macOS and
+M4-15 on iOS. The package tests use an in-memory notification center; US-086
+remains open.
 
 ## Local store
 
