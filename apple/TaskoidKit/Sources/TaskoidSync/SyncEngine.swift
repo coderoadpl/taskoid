@@ -6,15 +6,18 @@ package struct SyncEffects: Sendable {
     let widgetsChanged: @Sendable () async -> Void
     let snapshotCommitted: @Sendable () async -> Void
     let accessRevoked: @Sendable () async -> Void
+    let projectionChanged: @Sendable () async -> Void
 
     package init(
         widgetsChanged: @escaping @Sendable () async -> Void = {},
         snapshotCommitted: @escaping @Sendable () async -> Void = {},
-        accessRevoked: @escaping @Sendable () async -> Void = {}
+        accessRevoked: @escaping @Sendable () async -> Void = {},
+        projectionChanged: @escaping @Sendable () async -> Void = {}
     ) {
         self.widgetsChanged = widgetsChanged
         self.snapshotCommitted = snapshotCommitted
         self.accessRevoked = accessRevoked
+        self.projectionChanged = projectionChanged
     }
 }
 
@@ -54,10 +57,10 @@ package actor SyncEngine {
     package func enqueue(_ command: SyncCommand, optimisticTask: TaskRecord? = nil, mutationID: UUID = UUID()) async throws -> OutboxRecord {
         let now = try clock.now()
         let entry = try command.entry(createdAt: now, mutationID: mutationID)
-        let (record, changed) = try await store.write { transaction in
+        let (record, widgetsChanged, projectionChanged) = try await store.write { transaction in
             guard try transaction.meta(.accessRevoked) == nil else { throw SyncError.accessLost }
             let record = try transaction.enqueue(entry)
-            guard let optimisticTask, try transaction.meta(.cursorSeq) != nil else { return (record, false) }
+            guard let optimisticTask, try transaction.meta(.cursorSeq) != nil else { return (record, false, false) }
             try transaction.upsert(optimisticTask)
             try transaction.setMeta(.projectionRevision, UUID().uuidString)
             let timezone = try transaction.meta(.workspaceTimezone) ?? "UTC"
@@ -66,9 +69,10 @@ package actor SyncEngine {
             for (kind, rows) in widgets {
                 if try transaction.rewriteWidgets(kind, rows: rows) { changed = true }
             }
-            return (record, changed)
+            return (record, changed, true)
         }
-        if changed { await effects.widgetsChanged() }
+        if widgetsChanged { await effects.widgetsChanged() }
+        if projectionChanged { await effects.projectionChanged() }
         return record
     }
 
@@ -139,6 +143,7 @@ package actor SyncEngine {
             try transaction.setMeta(.projectionRevision, revision)
         }
         await effects.widgetsChanged()
+        await effects.projectionChanged()
         return revision
     }
 

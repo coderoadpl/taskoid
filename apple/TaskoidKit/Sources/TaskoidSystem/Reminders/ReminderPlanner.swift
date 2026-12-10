@@ -1,0 +1,61 @@
+import Foundation
+import TaskoidStore
+
+package struct ScheduledReminder: Equatable, Sendable {
+    package let taskID: String
+    package let fireAt: Date
+    package let identifier: String
+    package let content: ReminderContent
+}
+
+package struct ReminderContent: Equatable, Sendable {
+    package let title: String
+    package let dateComponents: DateComponents
+    package let url: String
+}
+
+package enum ReminderPlanner {
+    package static let identifierPrefix = "taskoid.reminder."
+    private static let openCategories: Set<String> = ["backlog", "unstarted", "started"]
+    private static let triggerUnits: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second, .timeZone]
+
+    package static func plan(tasks: [TaskRecord], now: Date) -> [ScheduledReminder] {
+        Array(tasks.compactMap { reminder(for: $0, now: now) }
+            .sorted { ($0.fireAt, $0.taskID) < ($1.fireAt, $1.taskID) }
+            .prefix(60))
+    }
+
+    private static func reminder(for task: TaskRecord, now: Date) -> ScheduledReminder? {
+        guard openCategories.contains(task.statusCategory), task.dueDate == nil,
+              let at = task.dueAt, let tz = task.dueTz, let zone = TimeZone(identifier: tz),
+              let fireAt = instant(at, in: zone), fireAt > now,
+              task.id.wholeMatch(of: /[A-Za-z0-9_-]+/) != nil else { return nil }
+        let triggerDate = Date(timeIntervalSince1970: fireAt.timeIntervalSince1970.rounded(.up))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: zone.secondsFromGMT(for: triggerDate)) ?? .gmt
+        var components = calendar.dateComponents(triggerUnits, from: triggerDate)
+        components.calendar = calendar
+        let content = ReminderContent(title: task.title, dateComponents: components, url: "taskoid://task/\(task.id)")
+        return ScheduledReminder(taskID: task.id, fireAt: fireAt, identifier: identifierPrefix + task.id, content: content)
+    }
+
+    private static func instant(_ timestamp: String, in zone: TimeZone) -> Date? {
+        guard let match = timestamp.wholeMatch(of: /([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2})(:[0-9]{2})?(\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})?/) else { return nil }
+        let seconds = match.2 ?? ":00"
+        let fraction = match.3 ?? ""
+        let offset = match.4 ?? "Z"
+        let iso8601 = Date.ISO8601FormatStyle(includingFractionalSeconds: !fraction.isEmpty)
+        guard let parsed = try? iso8601.parse("\(match.1)\(seconds)\(fraction)\(offset)") else { return nil }
+        if match.4 != nil { return parsed }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let wallTime = calendar.dateComponents(triggerUnits.subtracting([.timeZone]), from: parsed)
+        let fractionalSecond = parsed.timeIntervalSince1970 - parsed.timeIntervalSince1970.rounded(.down)
+        calendar.timeZone = zone
+        guard let midnight = calendar.date(from: DateComponents(year: wallTime.year, month: wallTime.month, day: wallTime.day)),
+              let resolved = calendar.nextDate(after: midnight.addingTimeInterval(-1), matching: wallTime,
+                                               matchingPolicy: .nextTimePreservingSmallerComponents, repeatedTimePolicy: .first) else { return nil }
+        return resolved.addingTimeInterval(fractionalSecond)
+    }
+}
