@@ -38,26 +38,26 @@ const fixtures: Fixture[] = APACHE_PACKAGES.flatMap((pkg) => [
   },
   {
     pkg,
-    target: 'the AGPL scripts/',
+    target: 'the FSL-covered scripts/',
     rel: join(probeDir(pkg), 'scripts-path-probe.ts'),
     content: "import '../../../../scripts/license-policy.js';\n",
   },
   {
     pkg,
-    target: 'the AGPL root package.json',
+    target: 'the FSL-covered root package.json',
     rel: join(probeDir(pkg), 'root-manifest-probe.ts'),
     content:
       "import manifest from '../../../../package.json' with { type: 'json' };\n\nexport const version = manifest.version;\n",
   },
   {
     pkg,
-    target: 'the AGPL scripts/ from a JavaScript file',
+    target: 'the FSL-covered scripts/ from a JavaScript file',
     rel: join(probeDir(pkg), 'scripts-path-probe.js'),
     content: "import '../../../../scripts/license-policy.js';\n",
   },
   {
     pkg,
-    target: 'the AGPL root package.json from a JavaScript file',
+    target: 'the FSL-covered root package.json from a JavaScript file',
     rel: join(probeDir(pkg), 'root-manifest-probe.js'),
     content:
       "import manifest from '../../../../package.json' with { type: 'json' };\n\nexport const version = manifest.version;\n",
@@ -140,7 +140,7 @@ describe.each(fixtures)('packages/$pkg importing $target', (fixture) => {
 });
 
 describe('the license-boundary rules stay configured as errors', () => {
-  it('dependency-cruiser keeps the Apache → AGPL ban and the unresolvable ban', () => {
+  it('dependency-cruiser keeps the Apache package path ban and the unresolvable ban', () => {
     const depConfig: { forbidden: Array<{ name: string; severity: string }> } = require(
       join(demoRoot, '.dependency-cruiser.cjs'),
     );
@@ -150,7 +150,7 @@ describe('the license-boundary rules stay configured as errors', () => {
   });
 });
 
-describe('AGPL paths outside server/ and web/', () => {
+describe('FSL-covered paths outside server/ and web/', () => {
   it.each(fixtures.filter((fixture) => !fixture.target.startsWith('server/')))(
     'ESLint rejects packages/$pkg importing $target as an unknown element',
     (fixture) => {

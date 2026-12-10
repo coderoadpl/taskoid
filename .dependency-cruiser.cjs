@@ -54,7 +54,7 @@ module.exports = {
       name: 'apache-packages-never-import-agpl',
       severity: 'error',
       comment:
-        'The license boundary is the package boundary (PRD §11.1, §13.1): an Apache-2.0 package under packages/ imports only packages/ and installed npm modules. Every other local path is AGPL (server/, web/, the root and its scripts, configs and manifest), so it is banned by path, and an unresolved bare name (an undeclared @taskoid/server or @taskoid/web) fails closed.',
+        'The license boundary is the package boundary (PRD §11.1, §13.1): an Apache-2.0 package under packages/ imports only packages/ and installed npm modules. All other local paths (including the FSL-covered server, web and root code) are banned by path, and an unresolved bare name (an undeclared @taskoid/server or @taskoid/web) fails closed.',
       from: { path: '^packages/' },
       to: {
         path: '^(?!packages/)',
@@ -66,7 +66,7 @@ module.exports = {
       name: 'apache-packages-declare-their-dependencies',
       severity: 'error',
       comment:
-        'Node resolution walks up to the root node_modules, so an Apache package could import an npm module only the AGPL root declares, outside the manifest closure license-check walks. Production source under packages/ imports only what its own package.json lists in dependencies, optionalDependencies or peerDependencies. Test files are exempt: they run on the root dev toolchain (vitest, msw, Testing Library) and never enter the published closure; the path ban still keeps them off AGPL files.',
+        'Node resolution walks up to the root node_modules, so an Apache package could import an npm module only the root declares, outside the manifest closure license-check walks. Production source under packages/ imports only what its own package.json lists in dependencies, optionalDependencies or peerDependencies. Test files are exempt: they run on the root dev toolchain (vitest, msw, Testing Library) and never enter the published closure; the path ban still keeps them within the Apache packages.',
       from: { path: '^packages/', pathNot: '\\.(test|spec)\\.[jt]sx?$' },
       to: { dependencyTypes: ['npm-no-pkg', 'npm-unknown', 'npm-dev'] },
     },

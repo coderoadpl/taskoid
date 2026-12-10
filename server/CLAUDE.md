@@ -7,7 +7,7 @@ normative). This file is the one-screen distillation for anyone editing
 
 ## What this package is
 
-`@taskoid/server`, AGPL-3.0-only (PRD §11.1): the use-cases and ports
+`@taskoid/server`, `FSL-1.1-ALv2` ([ADR-0021](../docs/decisions/0021-fsl-1-1-alv2-license.md)): the use-cases and ports
 (`core/`, layer core/server), their implementations (`adapters/`: `db/`,
 `auth/`, `email/`, `domain-provisioning/`, `jobs/`), the Hono composition and routes
 (`app/`), and the migrations (`drizzle/`). Inside the package `#core/*` and

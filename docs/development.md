@@ -15,7 +15,7 @@ adds a real resource end-to-end in 30 minutes.
 The repository is a pnpm workspace whose package boundary is the license
 boundary (PRD §11.1): the Apache-2.0 packages `packages/domain`,
 `packages/contract`, `packages/client`, `packages/auth-client`,
-`packages/cli` (the `taskoid` binary) and `packages/mcp` (the MCP server), and the AGPL-3.0-only `server/` (use-cases,
+`packages/cli` (the `taskoid` binary) and `packages/mcp` (the MCP server), and the `FSL-1.1-ALv2` `server/` (use-cases,
 ports, adapters, the Hono app and `server/drizzle` migrations) and `web/` (the
 SPA). Every script runs from the repository root. The foundation docs still
 say `core/domain`, `apps/web` and so on;

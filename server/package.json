@@ -2,7 +2,7 @@
   "name": "@taskoid/server",
   "description": "Taskoid API server: use-cases, ports, adapters and the Hono composition",
   "private": true,
-  "license": "AGPL-3.0-only",
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "imports": {
     "#core/*": "./core/*",
