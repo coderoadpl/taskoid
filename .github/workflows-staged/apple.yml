@@ -36,6 +36,10 @@ jobs:
           xcodebuild -version
           swift --version
           xcrun simctl list runtimes
+      - name: Archive script syntax and dry run
+        run: |
+          bash -n apple/scripts/archive.sh
+          apple/scripts/archive.sh --dry-run all
       - name: G-SPM
         run: apple/scripts/gate.sh spm
       - name: G-MAC
