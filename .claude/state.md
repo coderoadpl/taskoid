@@ -8,6 +8,13 @@ Repo bootstrapped 2026-11-10 from the PRD topic (claude-tmp/taskoid-prd). Servic
 - 2026-12-03, runda poprawek US-094: stała kwalifikacja wiersza „Unplanned”, poprawne końce i zakresy dat, znaczniki z przecinających okno WorkLogów, widoczność zadań zgodna z detalem epiki oraz odrębne zapytania o znaczniki i historię. Lokalnie `check` (3 163), integracja PostgreSQL (297) i `smoke` zielone. Diagnostyka na 4 800 zadaniach i 8 001 WorkLogach: 755 ms właściciel, 391 ms sesja o ograniczonym zakresie projektów. Obie sesje uwierzytelnia Better Auth; przydział ograniczonych uprawnień jest atrapą, ponieważ docelowe tokeny są poza zakresem US-094.
 - Decyzje podjęte za Ciebie: epiki bez projektu domowego mają osobne `unassignedEpics`, bez przypisywania do losowego projektu (`cofnij osobną grupę epik bez projektu`); prognoza bez historii kończy się dziś lub w dniu rozpoczęcia, jeśli jest późniejszy (`cofnij domyślną prognozę bez historii`).
 
+## NFR-3 — Overview i Portfolio (2026-12-10)
+
+- Branch `perf/overview-portfolio-nfr3` z `d50b157`, PostgreSQL 16.15 na elitedesk-800-g5. Diagnostyka wskazała wielokrotne skanowanie indeksu tenantu w Overview, powtarzany odczyt zbioru zadań dla każdej relacji blokującej i zależny od planu skorelowany filtr wrażliwości w Portfolio. Bez zmian limitu 1000 ms, timeoutów i migracji.
+- `EXPLAIN (ANALYZE, BUFFERS)` przed i po, bez ręcznego `ANALYZE`: Overview 1461,4 → 110,3 ms, Portfolio w zakresie projektów 330,8 → 85,0 ms. Po `ANALYZE`: odpowiednio 54,1 i 50,6 ms; Portfolio dla 3660 dni 221,7 ms. Odczyty sesji i middleware wykonują się w PostgreSQL poniżej 0,1 ms każdy. Test zgodności z detalem epiki trwał 2696 ms w pełnej integracji; samo ustawienie wrażliwości projektu w fixture kosztuje około 1,8 s przez trigger trwałej klasyfikacji.
+- Na elitedesk-800-g5: `check` 4291/4291 i 188/188 prób, `test:integration` 423/423, `smoke` PASS (159,3 s).
+- Decyzja podjęta za Ciebie: wykorzystać istniejące indeksy kluczy, a listę WorkLogów powiązanych z projektami wrażliwymi obliczać raz na zapytanie dla tenantu (`cofnij optymalizację odczytów NFR-3`).
+
 ## Backlog niezawodności — 2026-12-10
 
 - Zakres na `fix/backlog-59-67-76-78` od `d50b157`: #59 (Git), #67 (GPG), #76 (Playwright), #78 (port Compose w CI). Aktywne pliki workflow i `apple/` bez zmian. #17 tylko weryfikacja, bez zmiany limitów Vitest.
