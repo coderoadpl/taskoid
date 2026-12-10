@@ -18,6 +18,7 @@ describe('isLicenseAllowed', () => {
     'GPL-3.0-only',
     'GPL-2.0+',
     'AGPL-3.0-or-later',
+    'FSL-1.1-ALv2',
     'LGPL-2.1-only',
     'SSPL-1.0',
     'UNLICENSED',

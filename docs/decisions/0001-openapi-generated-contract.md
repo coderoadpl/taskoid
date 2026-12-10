@@ -64,7 +64,7 @@ truth and adds a published artifact that other toolchains can read.
 - Every contract change produces a reviewable diff of `openapi.json` in the PR,
   which makes additive-only violations visible to reviewers who do not read zod.
 - `packages/contract` publishes under Apache-2.0 (ADR-0010), so third parties
-  can generate clients without touching AGPL code.
+  can generate clients without importing server code.
 
 ## Enforcement
 

@@ -6,7 +6,11 @@ import {
 import type { OverviewRepository } from '#core/overview-port.js';
 import type { Db } from './client.js';
 import { yearZeroAsBc } from './task-storage.js';
-import { workLogVisible } from './work-log-visibility.js';
+import { workLogLinkedTasks, workLogsLinkedToSensitiveProjects, workLogVisible } from './work-log-visibility.js';
+
+const logRef = { id: sql`l.id`, tenantId: sql`l.tenant_id` };
+const linkedTasks = workLogLinkedTasks(logRef);
+const linkedTasksIncludingDeleted = workLogLinkedTasks(logRef, 'including-deleted');
 
 const count = z.number().int().nonnegative();
 const instant = z.iso.datetime({ offset: true });
@@ -81,18 +85,20 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
         FROM readable_tasks t CROSS JOIN (SELECT timezone FROM tenants WHERE id = ${tenantId}) w
         CROSS JOIN LATERAL (VALUES (CASE WHEN t.status_category NOT IN ('completed','cancelled') THEN ${localDueDate} END)) d(local_date)
         GROUP BY t.project_id
+      ), sensitive_log_ids AS MATERIALIZED (
+        ${workLogsLinkedToSensitiveProjects(sql`${tenantId}`)}
       ), scoped_logs AS NOT MATERIALIZED (
         SELECT l.* FROM work_logs l WHERE ${access.withWorkLogs} AND l.tenant_id = ${tenantId}
-          AND ${workLogVisible({ tenantId: sql`l.tenant_id`, id: sql`l.id`, projectId: sql`l.project_id`, sensitiveTainted: sql`l.sensitive_tainted` }, access)}
+          AND ${workLogVisible({ tenantId: sql`l.tenant_id`, id: sql`l.id`, projectId: sql`l.project_id`, sensitiveTainted: sql`l.sensitive_tainted` }, access,
+            sql`SELECT work_log_id FROM sensitive_log_ids`)}
       ), log_activity AS (
         SELECT project_id, max(activity) AS activity FROM (
           SELECT l.project_id, max(l.last_activity_at) AS activity FROM scoped_logs l
           WHERE l.project_id IS NOT NULL GROUP BY l.project_id
           UNION ALL
-          SELECT t.project_id, max(l.last_activity_at) AS activity FROM readable_tasks t
-          JOIN worklog_tasks lt ON lt.task_id = t.id AND lt.tenant_id = ${tenantId}
-          JOIN scoped_logs l ON l.id = lt.work_log_id AND l.tenant_id = lt.tenant_id
-          GROUP BY t.project_id
+          SELECT t.project_id, max(l.last_activity_at) AS activity FROM scoped_logs l
+          JOIN LATERAL ${linkedTasks} t ON t.project_id IN (SELECT id FROM visible_projects)
+          WHERE ${access.withTasks} GROUP BY t.project_id
         ) log_sources GROUP BY project_id
       ), projects_output AS (
         SELECT p.id, p.key, p.name, p.color, coalesce(c."openCount", 0) AS "openCount",
@@ -156,9 +162,7 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
         FROM scoped_logs l LEFT JOIN t3_host_mappings m ON m.tenant_id = l.tenant_id AND m.host = l.host AND m.deleted_at IS NULL CROSS JOIN LATERAL (
           SELECT coalesce(jsonb_agg(t.id ORDER BY t.id) FILTER (WHERE ${access.withTasks} AND p.id IS NOT NULL AND t.deleted_at IS NULL), '[]'::jsonb) AS tasks,
             count(*) FILTER (WHERE p.id IS NOT NULL AND t.deleted_at IS NULL) AS visible, count(*) AS total
-          FROM worklog_tasks lt JOIN tasks t ON t.id = lt.task_id AND t.tenant_id = lt.tenant_id
-          LEFT JOIN visible_projects p ON p.id = t.project_id
-          WHERE lt.tenant_id = l.tenant_id AND lt.work_log_id = l.id
+          FROM ${linkedTasksIncludingDeleted} t LEFT JOIN visible_projects p ON p.id = t.project_id
         ) links
         WHERE l.state = 'active'
           AND (l.project_id IS NOT NULL OR links.visible > 0 OR (${access.withUnrouted} AND links.total = 0))
@@ -169,8 +173,8 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
           m.environment_id AS "mappedEnvironmentId"
         FROM scoped_logs l LEFT JOIN t3_host_mappings m ON m.tenant_id = l.tenant_id AND m.host = l.host AND m.deleted_at IS NULL
         WHERE ${access.withUnrouted} AND l.project_id IS NULL AND NOT EXISTS (
-          SELECT 1 FROM worklog_tasks lt JOIN tasks t ON t.id = lt.task_id AND t.tenant_id = lt.tenant_id AND t.deleted_at IS NULL
-          WHERE lt.tenant_id = l.tenant_id AND lt.work_log_id = l.id AND t.project_id NOT IN (SELECT p.id FROM visible_projects p)
+          SELECT 1 FROM ${linkedTasks} t
+          WHERE t.project_id NOT IN (SELECT p.id FROM visible_projects p)
         )
         ORDER BY l.last_activity_at DESC, l.id LIMIT ${access.unroutedLimit}
       ) SELECT

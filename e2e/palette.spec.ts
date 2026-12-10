@@ -1,6 +1,8 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { API_ROUTES, envelopeSchema, projectWireSchema, taskCreateOutputSchema, taskGetOutputSchema } from '@taskoid/contract';
 
+import { pressPaletteShortcut } from './palette-shortcut.js';
+
 interface Seeded {
   readonly id: string;
   readonly ref: string;
@@ -42,7 +44,7 @@ const readTask = async (page: Page, ref: string) => {
 const keyFor = (base: string, testInfo: TestInfo) => (testInfo.retry === 0 ? base : `${base}R`);
 
 const openPalette = async (page: Page, title = 'Command palette', input = 'Type a command or search') => {
-  await page.keyboard.press('ControlOrMeta+k');
+  await pressPaletteShortcut(page);
   const palette = page.getByRole('dialog', { name: title });
   const field = palette.getByRole('combobox', { name: input });
   await expect(field).toBeFocused();
