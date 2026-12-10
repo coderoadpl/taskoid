@@ -1,7 +1,8 @@
 import Foundation
+import TaskoidSync
 import Testing
 
-private struct SyncCodes: Decodable {
+private struct RecordedSyncCodes: Decodable {
     let retryable: [String]
     let accessLost: [String]
     let ambiguousDenial: [String]
@@ -9,8 +10,8 @@ private struct SyncCodes: Decodable {
 
 @Test func exportsAllThreeSyncCodeLists() throws {
     let url = try #require(Bundle.module.url(forResource: "sync-codes", withExtension: "json", subdirectory: "Fixtures"))
-    let codes = try JSONDecoder().decode(SyncCodes.self, from: Data(contentsOf: url))
-    #expect(!codes.retryable.isEmpty)
-    #expect(!codes.accessLost.isEmpty)
-    #expect(!codes.ambiguousDenial.isEmpty)
+    let codes = try JSONDecoder().decode(RecordedSyncCodes.self, from: Data(contentsOf: url))
+    #expect(SyncCodes.retryable.sorted() == codes.retryable.sorted())
+    #expect(SyncCodes.accessLost.sorted() == codes.accessLost.sorted())
+    #expect(SyncCodes.ambiguousDenial.sorted() == codes.ambiguousDenial.sorted())
 }

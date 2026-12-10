@@ -1,8 +1,8 @@
 import GRDB
 
 package enum StoreSchema {
-    package static let version = 1
-    package static let migrationIdentifiers = ["v1"]
+    package static let version = 2
+    package static let migrationIdentifiers = ["v1", "v2"]
 
     package static let projectionTables = [
         "project", "status", "section", "label", "task", "epic", "comment", "task_relation", "task_label",
@@ -15,6 +15,13 @@ package enum StoreSchema {
     package static var migrator: DatabaseMigrator {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1", migrate: createVersion1)
+        migrator.registerMigration("v2") { db in
+            try db.execute(sql: """
+                ALTER TABLE outbox ADD COLUMN receiptBinding TEXT;
+                ALTER TABLE outbox ADD COLUMN quickCreatePrepared INTEGER NOT NULL DEFAULT 0;
+                UPDATE meta SET value = '2' WHERE key = 'schemaVersion';
+                """)
+        }
         return migrator
     }
 
@@ -164,7 +171,7 @@ package enum StoreSchema {
         }
         try db.execute(
             sql: "INSERT INTO meta (key, value) VALUES (?, ?)",
-            arguments: [MetaKey.schemaVersion.rawValue, String(version)]
+            arguments: [MetaKey.schemaVersion.rawValue, "1"]
         )
     }
 }

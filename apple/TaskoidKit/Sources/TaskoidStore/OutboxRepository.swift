@@ -45,6 +45,8 @@ package struct OutboxRecord: Codable, Hashable, Sendable, FetchableRecord, Mutab
     package var blockReason: String?
     package var attempts: Int
     package var firstAttemptAt: Int64?
+    package var receiptBinding: String?
+    package var quickCreatePrepared = false
     package var leaseOwner: String?
     package var leaseUntil: Int64?
     package var lastErrorCode: String?
@@ -98,7 +100,22 @@ package struct OutboxRepository: Sendable {
     }
 
     package func claim(id: Int64, lease: OutboxLease, now: Date) async throws -> OutboxLeaseClaim? {
-        try await writer.write { db in try Self.claim(id: id, lease: lease, now: now, in: db) }
+        try await writer.write { db in try Self.claim(id: id, lease: lease, now: now, binding: nil, in: db) }
+    }
+
+    package func claim(
+        id: Int64, lease: OutboxLease, now: Date, receiptBinding: String, accessEpoch: String?
+    ) async throws -> OutboxLeaseClaim? {
+        try await writer.write { db in
+            guard try StoreTransaction(db: db).meta(.accessEpoch) == accessEpoch else { return nil }
+            return try Self.claim(id: id, lease: lease, now: now, binding: receiptBinding, in: db)
+        }
+    }
+
+    package func replayCandidates() async throws -> [OutboxRecord] {
+        try await writer.read { db in
+            try OutboxRecord.fetchAll(db, sql: "SELECT * FROM outbox WHERE state IN ('queued', 'attempted') ORDER BY createdAt, id")
+        }
     }
 
     package func claimable(now: Date) async throws -> [OutboxRecord] {
@@ -142,6 +159,20 @@ package struct OutboxRepository: Sendable {
         )
     }
 
+    package func needsReview(id: Int64, claim: OutboxLeaseClaim) async throws -> Bool {
+        try await updateLeased(
+            id: id, claim: claim,
+            sql: "UPDATE outbox SET state = 'needsReview', leaseOwner = NULL, leaseUntil = NULL",
+            arguments: []
+        )
+    }
+
+    package func prepareQuickCreate(id: Int64, claim: OutboxLeaseClaim) async throws -> Bool {
+        try await updateLeased(
+            id: id, claim: claim, sql: "UPDATE outbox SET quickCreatePrepared = 1", arguments: []
+        )
+    }
+
     package func entries() async throws -> [OutboxRecord] {
         try await writer.read { db in try OutboxRecord.order(Column("id")).fetchAll(db) }
     }
@@ -166,18 +197,21 @@ package struct OutboxRepository: Sendable {
         return record
     }
 
-    private static func claim(id: Int64, lease: OutboxLease, now: Date, in db: Database) throws -> OutboxLeaseClaim? {
+    private static func claim(id: Int64, lease: OutboxLease, now: Date, binding: String?, in db: Database) throws -> OutboxLeaseClaim? {
         let nowMilliseconds = now.storeMilliseconds
         let attempt = try Int.fetchOne(
             db,
             sql: """
-                UPDATE outbox SET state = 'attempted', leaseOwner = ?, leaseUntil = ?, firstAttemptAt = COALESCE(firstAttemptAt, ?), attempts = attempts + 1
+                UPDATE outbox SET state = 'attempted', leaseOwner = ?, leaseUntil = ?,
+                    receiptBinding = CASE WHEN firstAttemptAt IS NULL THEN ? ELSE receiptBinding END,
+                    firstAttemptAt = COALESCE(firstAttemptAt, ?), attempts = attempts + 1
                 WHERE id = ? AND (state = 'queued' OR (state = 'attempted' AND leaseUntil < ?))
                 RETURNING attempts
                 """,
             arguments: [
                 lease.owner,
                 now.addingTimeInterval(lease.duration).storeMilliseconds,
+                binding,
                 nowMilliseconds,
                 id,
                 nowMilliseconds,

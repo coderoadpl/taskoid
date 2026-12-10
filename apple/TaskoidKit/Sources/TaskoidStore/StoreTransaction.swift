@@ -37,9 +37,15 @@ package struct StoreTransaction {
         try record.upsert(db)
     }
 
-    package func replaceProjection(_ projection: Projection, cursorSeq: String, snapshotAt: String) throws {
+    package func tasks() throws -> [TaskRecord] {
+        try TaskRecord.order(Column("projectId"), Column("rank"), Column("id")).fetchAll(db)
+    }
+
+    package func replaceProjection(
+        _ projection: Projection, cursorSeq: String, snapshotAt: String, clearWidgets: Bool = true
+    ) throws {
         try clearProjection()
-        try WidgetProjectionWriter.clearAll(in: db)
+        if clearWidgets { try WidgetProjectionWriter.clearAll(in: db) }
         for record in projection.projects { try record.insert(db) }
         for record in projection.statuses { try record.insert(db) }
         for record in projection.sections { try record.insert(db) }
@@ -59,10 +65,23 @@ package struct StoreTransaction {
         }
     }
 
-    package func purgeCachedContent() throws {
+    package func removeAcknowledgedOutbox(ids: [Int64]) throws {
+        for id in ids {
+            try db.execute(sql: "DELETE FROM outbox WHERE state = 'acknowledged' AND id = ?", arguments: [id])
+        }
+    }
+
+    package func blockPendingOutbox(reason: String) throws {
+        try db.execute(sql: """
+            UPDATE outbox SET state = 'blocked', blockReason = ?, leaseOwner = NULL, leaseUntil = NULL
+            WHERE state IN ('queued', 'attempted', 'needsReview')
+            """, arguments: [reason])
+    }
+
+    package func purgeCachedContent(clearReminderSchedule: Bool = true) throws {
         try clearProjection()
         try db.execute(sql: "DELETE FROM read_model")
-        try db.execute(sql: "DELETE FROM reminder_schedule")
+        if clearReminderSchedule { try db.execute(sql: "DELETE FROM reminder_schedule") }
         try WidgetProjectionWriter.clearAll(in: db)
         try setMeta(.cursorSeq, nil)
         try setMeta(.snapshotAt, nil)

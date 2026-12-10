@@ -11,6 +11,10 @@ package enum MetaKey: String, CaseIterable, Sendable {
     case principalId
     case workspaceId
     case workspaceSlug
+    case workspaceTimezone
+    case accessEpoch
+    case projectionRevision
+    case accessRevoked
 }
 
 package struct ProjectRecord: Codable, Hashable, Sendable, FetchableRecord, PersistableRecord {
