@@ -40,7 +40,7 @@ jobs:
           POSTGRES_PASSWORD: taskoid
           POSTGRES_DB: taskoid
         ports:
-          - 46354:5432
+          - '5432'
         options: >-
           --health-cmd "pg_isready -U taskoid"
           --health-interval 10s
@@ -51,14 +51,22 @@ jobs:
       mailpit:
         image: axllent/mailpit:v1.21@sha256:81370195cd4a0eab9604d17c2617a7525b0486f9365555253b6c5376c6350f1a
         ports:
-          - 46325:1025
-          - 46380:8025
+          - '1025'
+          - '8025'
         env:
           MP_SMTP_AUTH_ACCEPT_ANY: 'true'
           MP_SMTP_AUTH_ALLOW_INSECURE: 'true'
-    env:
-      DATABASE_URL: postgresql://taskoid:taskoid@localhost:46354/taskoid
     steps:
+      - name: Export service endpoints
+        env:
+          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+          MAILPIT_SMTP_PORT: ${{ job.services.mailpit.ports['1025'] }}
+          MAILPIT_API_PORT: ${{ job.services.mailpit.ports['8025'] }}
+        run: |
+          printf '%s\n' \
+            "DATABASE_URL=postgresql://taskoid:taskoid@localhost:${POSTGRES_PORT:?}/taskoid" \
+            "MAILPIT_SMTP_PORT=${MAILPIT_SMTP_PORT:?}" \
+            "MAILPIT_API_URL=http://localhost:${MAILPIT_API_PORT:?}" >> "$GITHUB_ENV"
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
@@ -87,7 +95,7 @@ jobs:
           POSTGRES_PASSWORD: taskoid
           POSTGRES_DB: taskoid
         ports:
-          - 46354:5432
+          - '5432'
         options: >-
           --health-cmd "pg_isready -U taskoid"
           --health-interval 10s
@@ -98,14 +106,22 @@ jobs:
       mailpit:
         image: axllent/mailpit:v1.21@sha256:81370195cd4a0eab9604d17c2617a7525b0486f9365555253b6c5376c6350f1a
         ports:
-          - 46325:1025
-          - 46380:8025
+          - '1025'
+          - '8025'
         env:
           MP_SMTP_AUTH_ACCEPT_ANY: 'true'
           MP_SMTP_AUTH_ALLOW_INSECURE: 'true'
-    env:
-      DATABASE_URL: postgresql://taskoid:taskoid@localhost:46354/taskoid
     steps:
+      - name: Export service endpoints
+        env:
+          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+          MAILPIT_SMTP_PORT: ${{ job.services.mailpit.ports['1025'] }}
+          MAILPIT_API_PORT: ${{ job.services.mailpit.ports['8025'] }}
+        run: |
+          printf '%s\n' \
+            "DATABASE_URL=postgresql://taskoid:taskoid@localhost:${POSTGRES_PORT:?}/taskoid" \
+            "MAILPIT_SMTP_PORT=${MAILPIT_SMTP_PORT:?}" \
+            "MAILPIT_API_URL=http://localhost:${MAILPIT_API_PORT:?}" >> "$GITHUB_ENV"
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
