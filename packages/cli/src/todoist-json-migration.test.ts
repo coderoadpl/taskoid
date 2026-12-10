@@ -3,9 +3,14 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { discoverTodoistJson, migrateTodoistJson, repositoryKey } from './todoist-json-migration.js';
+
+vi.mock(import('./repo-config.js'), async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, discoverGit: (directory: string) => actual.discoverGit(directory, 10_000) };
+});
 
 const git = (cwd: string, ...args: string[]): void => {
   execFileSync('git', ['-c', 'user.name=taskoid', '-c', 'user.email=taskoid@example.test', '-c', 'init.defaultBranch=main', ...args], {

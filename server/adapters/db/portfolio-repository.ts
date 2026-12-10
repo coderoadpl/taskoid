@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { deriveWorkLogOpen, epicSchema, projectSchema, statusCategorySchema } from '@taskoid/domain';
 import type { PortfolioRepository } from '#core/portfolio-port.js';
 import type { Db } from './client.js';
-import { workLogTainted } from './work-log-visibility.js';
+import { workLogLinkedTasks, workLogsLinkedToSensitiveProjects, workLogTainted } from './work-log-visibility.js';
 
 const date = z.iso.date();
 const instant = z.iso.datetime({ offset: true });
@@ -33,7 +33,10 @@ const rowsSchema = z.object({ rows: z.array(rowSchema) });
 export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
   read: async (tenantId, query, options) => {
     const projectScope = options.projectIds === null ? sql`true` : sql`id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(options.projectIds)}::jsonb))`;
-    const untainted = sql`(${options.includeSensitive} OR NOT ${workLogTainted({ tenantId: sql`l.tenant_id`, id: sql`l.id`, sensitiveTainted: sql`l.sensitive_tainted` })})`;
+    const untainted = options.includeSensitive ? sql`true` : sql`NOT ${workLogTainted(
+      { tenantId: sql`l.tenant_id`, id: sql`l.id`, sensitiveTainted: sql`l.sensitive_tainted` },
+      sql`SELECT work_log_id FROM sensitive_log_ids`,
+    )}`;
     const result = await db.execute(sql`
       WITH workspace AS (
         SELECT timezone, (${options.at}::timestamptz AT TIME ZONE timezone)::date AS today FROM tenants WHERE id = ${tenantId}
@@ -51,8 +54,14 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
         FROM tasks t JOIN readable_projects p ON p.id = t.project_id
         WHERE ${options.withTasks} AND t.tenant_id = ${tenantId} AND t.deleted_at IS NULL
       ), blocked_tasks AS (
-        SELECT DISTINCT r.to_task_id FROM task_relations r JOIN readable_tasks b ON b.id = r.from_task_id
-        WHERE r.tenant_id = ${tenantId} AND r.kind = 'blocks' AND b.status_category NOT IN ('completed','cancelled')
+        SELECT DISTINCT r.to_task_id
+        FROM task_relations r CROSS JOIN LATERAL (
+          -- A UUID lookup stays bounded even when the planner underestimates the tenant's task count.
+          SELECT tenant_id, deleted_at, status_category, project_id FROM tasks WHERE id = r.from_task_id OFFSET 0
+        ) b
+        WHERE ${options.withTasks} AND r.tenant_id = ${tenantId} AND r.kind = 'blocks' AND b.tenant_id = r.tenant_id
+          AND b.deleted_at IS NULL AND b.status_category NOT IN ('completed','cancelled')
+          AND b.project_id IN (SELECT id FROM readable_projects)
       ), task_rows AS (
         SELECT t.project_id AS "projectId", t.epic_id AS "epicId", t.parent_id IS NULL AS root,
           t.status_category AS "statusCategory", t.estimate, t.updated_at AS "updatedAt", t.epic_link_seq::text AS "linkSeq", t.points_scheme AS "pointsScheme",
@@ -65,6 +74,8 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
           (e.completed_at AT TIME ZONE w.timezone)::date AS "completedAt", (e.cancelled_at AT TIME ZONE w.timezone)::date AS "cancelledAt"
         FROM epics e CROSS JOIN workspace w WHERE ${options.withEpics} AND e.tenant_id = ${tenantId} AND e.deleted_at IS NULL
           AND (${options.projectIds === null} OR EXISTS (SELECT 1 FROM readable_tasks t WHERE t.epic_id = e.id))
+      ), sensitive_log_ids AS MATERIALIZED (
+        ${workLogsLinkedToSensitiveProjects(sql`${tenantId}`)}
       ), visible_log_links AS (
         SELECT DISTINCT t.project_id, t.epic_id, lt.work_log_id
         FROM worklog_tasks lt JOIN readable_tasks t ON t.id = lt.task_id JOIN log_projects p ON p.id = t.project_id
@@ -133,14 +144,8 @@ export const createPortfolioRepository = (db: Db): PortfolioRepository => ({
         SELECT a.project_id AS "projectId", a.epic_id AS "epicId", l.*
         FROM window_logs l CROSS JOIN LATERAL (
           SELECT DISTINCT t.project_id, t.epic_id
-          -- OFFSET 0 prevents the planner from flattening these key lookups into per-log tenant scans.
-          FROM (
-            SELECT task_id, tenant_id FROM worklog_tasks WHERE work_log_id = l.id OFFSET 0
-          ) lt CROSS JOIN LATERAL (
-            SELECT project_id, epic_id, tenant_id FROM tasks WHERE id = lt.task_id AND deleted_at IS NULL OFFSET 0
-          ) t
-          WHERE ${options.withTasks} AND lt.tenant_id = ${tenantId} AND t.tenant_id = lt.tenant_id
-            AND t.project_id IN (SELECT id FROM log_projects)
+          FROM ${workLogLinkedTasks({ id: sql`l.id`, tenantId: sql`${tenantId}` })} t
+          WHERE ${options.withTasks} AND t.project_id IN (SELECT id FROM log_projects)
         ) a
       )
       SELECT timezone, today::text,

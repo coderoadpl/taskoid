@@ -11,7 +11,8 @@ composition of
 
 It also changes decision 6 of Taskoid's
 [ADR-0010](0010-license-split-workspace.md), which said `apple/` would join the
-pnpm workspace. The Apache/AGPL boundary itself is unchanged.
+pnpm workspace. The Apache side of the license boundary is unchanged;
+[ADR-0021](0021-fsl-1-1-alv2-license.md) changes the application license only.
 
 ## Context
 

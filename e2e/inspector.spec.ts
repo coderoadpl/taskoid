@@ -1,6 +1,8 @@
 import { expect, test, type Locator, type Page, type PlaywrightTestArgs, type TestInfo } from '@playwright/test';
 import { API_ROUTES, envelopeSchema, epicWriteResultSchema, projectWireSchema, taskCreateOutputSchema } from '@taskoid/contract';
 
+import { pressPaletteShortcut } from './palette-shortcut.js';
+
 interface Viewport {
   readonly width: number;
   readonly key: string;
@@ -166,7 +168,7 @@ const epicRowAndLocaleDates = (viewport: Viewport) => async ({ page, baseURL }: 
   await expect(due).toHaveValue('24/12/2026');
   await expect(due).toHaveAttribute('placeholder', 'dd/mm/yyyy');
 
-  await page.keyboard.press('ControlOrMeta+k');
+  await pressPaletteShortcut(page);
   const palette = page.getByRole('dialog', { name: 'Command palette' });
   await palette.getByRole('combobox').fill('Language: Polski');
   await palette.getByRole('option', { name: 'Language: Polski', exact: true }).click();

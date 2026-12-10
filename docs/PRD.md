@@ -1,4 +1,4 @@
-# PRD — Taskoid: an agent-native, open-source task manager
+# PRD — Taskoid: an agent-native, source-available task manager
 
 Version: 0.4, 2026-12-03. Revision 0.4 applies the owner's **Native-First (macOS + iOS SwiftUI) + Tailscale-First + 100% Todoist Replacement** strategy after completing the live Todoist audit ([R10](research/10-todoist-usage-and-replacement-audit.md)):
 - **Native Apple FIRST, Web UI frozen for now:** Web work stops after M2 PRs 1–9 (`ed17df0`) until after dogfooding. The primary human client is one shared **SwiftUI macOS + iOS app** with Todoist-class smoothness, Polish natural-language Quick Add (reusing the already-built `quick-add` parser, VoiceInk-friendly), **Raycast extension** + `taskoid://` deep links, local reminders, and native Home/Lock Screen widgets.
@@ -81,7 +81,7 @@ Learned: the benchmark is the unified API v1 at `https://api.todoist.com/api/v1`
 
 Learned: Vikunja (AGPL-3.0-or-later, Go + Vue, Postgres/MySQL/SQLite, S3, official MCP over Streamable HTTP with per-capability, expiring tokens, Cloud Personal €4/month or €40/year) covers much of Taskoid's brief, but its desktop is Electron and its core is not TypeScript [R02 §1; https://github.com/go-vikunja/vikunja ; https://vikunja.io/help/mcp/]. Plane (AGPL-3.0, Django + React, official MCP with 30 resource tools / 207 actions, PAT via `X-API-Key`, 60 req/min per key, Pro $8/user/month) is the strongest sprint tool but splits Community/Commercial [R02 §2; https://developers.plane.so/api-reference/introduction]. Super Productivity (MIT, Angular/TypeScript, Electron + Capacitor, local MCP with off-by-default permissions, capture tokens `sp_cap_...` limited to 30 calls/min and 200 new tasks/day, op-log sync server on Postgres) is the closest personal/local-first reference [R02 §10; https://raw.githubusercontent.com/super-productivity/super-productivity/master/docs/wiki/3.01-API.md]. Kan is the closest TypeScript stack (Next.js, tRPC, Better Auth, Drizzle, Postgres, 46-tool MCP, local stdio on any plan) [R02 §16; https://docs.kan.bn/integrations/mcp-server]. Linear models agents as app users (`actor=app`) that are delegates, not human assignees, with agent sessions and no paid seats [R02 §17; https://linear.app/developers/agents]. Twenty binds API keys to roles and offers an MCP "meta mode" (`learn_tools`, `execute_tool`, `get_tool_catalog`) [R02 §21; https://docs.twenty.com/user-guide/ai/capabilities/mcp]. Donetick silently ignores unknown POST fields — an anti-pattern for agents [R02 §14; https://docs.donetick.com/advance-settings/api/]. Huly is frozen and its hosting shut down; Focalboard is unmaintained; Planka is source-available, not OSI; AppFlowy's server moved to a closed commercial fork; Cal.com went closed-source in April 2026 [R02 Summary, §3, §4, §11, §15, §22]. Vikunja's filter limits (16 KiB, depth 100) are a reference for guard values [R02 "Codebases"; https://github.com/go-vikunja/vikunja/tree/main/pkg/models].
 
-Decisions driven: few composable MCP tools instead of Plane's 207 actions (§8.4); agent actors as delegates with per-agent tokens (§6.14, §9); Vikunja-style capability presets (§9.3); capture limits per token (§9.6); strict unknown-field rejection (§8.1); AGPL server with all agent features in the free self-host (§13.1); benchmark trio Vikunja / Plane / Super Productivity with Kan as the TS reference (§20 M0 reading list). Confidence: medium-high.
+Decisions driven: few composable MCP tools instead of Plane's 207 actions (§8.4); agent actors as delegates with per-agent tokens (§6.14, §9); Vikunja-style capability presets (§9.3); capture limits per token (§9.6); strict unknown-field rejection (§8.1); all agent features in the free self-host (§13.1); benchmark trio Vikunja / Plane / Super Productivity with Kan as the TS reference (§20 M0 reading list). Confidence: medium-high.
 
 ### 2.4 R03 — Agent-native integration (partial: no live interop tests)
 
@@ -1013,7 +1013,7 @@ v1 needs plain Postgres 16/17 with `pg_trgm` and `citext`: no logical replicatio
 
 ### 11.1 Monorepo layout (extends agentproofarch)
 
-Taskoid starts as a copy of agentproofarch `demo/` with a `FOUNDATION.md` (upstream URL, forked SHA `19d31b1` or newer, date, foundation-owned paths), as the foundation prescribes [R09 "How a new APP graduates"]. The foundation is a single package with subpath imports; Taskoid becomes a pnpm workspace because the Apache-licensed packages must be publishable separately from the AGPL server (§13.1):
+Taskoid starts as a copy of agentproofarch `demo/` with a `FOUNDATION.md` (upstream URL, forked SHA `19d31b1` or newer, date, foundation-owned paths), as the foundation prescribes [R09 "How a new APP graduates"]. The foundation is a single package with subpath imports; Taskoid becomes a pnpm workspace because the Apache-licensed packages must be publishable separately from the FSL-covered server (§13.1):
 
 ```text
 taskoid/
@@ -1025,15 +1025,15 @@ taskoid/
     cli/           Apache-2.0  taskoid binary incl. hooks, mcp (stdio), import, export
     mcp/           Apache-2.0  MCP tool definitions shared by stdio and remote transports
     fixtures/      Apache-2.0  golden corpus (JSON) run by the TS and Swift test suites
-  server/          AGPL-3.0    core/server use-cases + ports, adapters (db, auth, email, storage, jobs, push), apps/server (Hono), remote /mcp
-  web/             AGPL-3.0    React 19 SPA (foundation stack)
+  server/          FSL-1.1-ALv2 core/server use-cases + ports, adapters (db, auth, email, storage, jobs, push), apps/server (Hono), remote /mcp
+  web/             FSL-1.1-ALv2 React 19 SPA (foundation stack)
   apple/           Apache-2.0  Xcode project (TaskoidMac, TaskoidIOS, widget and intent targets) + Swift packages TaskoidAPI, TaskoidStore, TaskoidSync, TaskoidFeatures, TaskoidSystem
-  relay/           AGPL-3.0    APNs push relay service; keys never in the repo
-  ops/             AGPL-3.0    compose files, backup/restore, dr-acceptance
+  relay/           FSL-1.1-ALv2 APNs push relay service; keys never in the repo
+  ops/             FSL-1.1-ALv2 compose files, backup/restore, dr-acceptance
   docs/            CC-BY-4.0   architecture, ADRs (Taskoid numbering), self-host guide
 ```
 
-Boundaries stay lint-enforced twice: `domain` imports zod only; `contract` imports `domain`; `client`, `cli`, `mcp` import `contract`/`domain`/`client` only (`cli-is-a-pure-api-client` rule extended to `mcp`); nothing imports `server` except `server` [R09 "How lint enforces it"]. The web SPA stays AGPL with the server because it ships from the same commit; it imports only Apache packages, so the license boundary is the package boundary.
+Boundaries stay lint-enforced twice: `domain` imports zod only; `contract` imports `domain`; `client`, `cli`, `mcp` import `contract`/`domain`/`client` only (`cli-is-a-pure-api-client` rule extended to `mcp`); nothing imports `server` except `server` [R09 "How lint enforces it"]. The web SPA shares the server’s FSL license because it ships from the same commit; it imports only Apache packages, so the license boundary is the package boundary.
 
 ### 11.2 Divergence register (each becomes a Taskoid ADR in M0–M3)
 
@@ -1048,7 +1048,7 @@ Boundaries stay lint-enforced twice: `domain` imports zod only; `contract` impor
 | D7 | Contiguous integer positions | Fractional rank keys | Concurrent agents and humans reordering |
 | D8 | No i18n (English) | PL + EN UI, PL + EN date parsing; slug transliteration fix | Owner and Polish users |
 | D9 | POST verb-ish subpaths | REST verbs with intent sub-resources | OpenAPI clarity |
-| D10 | Single package | pnpm workspace with license-split packages | Apache vs AGPL distribution |
+| D10 | Single package | pnpm workspace with license-split packages | Separate SDK and application distribution terms |
 | D11 | StoragePort and JobsPort deferred | Both built (attachments; reminders, recurrence, webhooks, purge) | Triggers fired |
 | D12 | Vercel + Docker equal targets | Docker is the primary target; Vercel only for the SIL-0 demo with polling | SSE, MCP, jobs need a resident process; Vercel Functions end streams at 800/1800 s [R06b §1] |
 | D13 | `{ok:false,error}` error envelope | RFC 9457 problem details with `ok:false` and `code` extensions | One error shape for REST, CLI and MCP [R03 §5] |
@@ -1143,11 +1143,13 @@ Specified in §16.3; adds migrations state, last restore-drill date and an insta
 
 ### 13.1 License
 
-Decision: **server, web SPA, relay and ops in AGPL-3.0-only; `domain`, `contract`, `client`, `cli`, `mcp`, `fixtures` and the Apple apps in Apache-2.0; hosting operations (provisioning, billing integration, fleet admin, multi-tenant backup orchestration) in a separate private repository that talks to the server over its admin API and is never a self-host dependency** [R06 Recommendation A; https://www.apache.org/licenses/LICENSE-2.0]. AGPL keeps reciprocity without a non-compete; Twenty proves the AGPL + permissive SDK split [R02 §21]. Apache Apple clients are the simplest App Store posture: the Guidelines contain no GPL ban, but DPLA 3.3.4(A)(v) requires compliance with every FOSS licence, and copyleft apps needed extra machinery (Nextcloud an exception, Element X dual licensing, Bitwarden commercial store builds) while Home Assistant ships Apache-2.0 [R06b §3; https://developer.apple.com/support/terms/apple-developer-program-license-agreement/]. Dependencies flow `server → shared` and `apps → shared`, never `apps → server`. Rejected: FSL/BSL (not open source [R06 §1]); Apache for everything (no reciprocity); AGPL Apple apps (exception or dual licensing from the first contribution [R06b Recommendation 6]). DCO, no CLA: hosted runs the same AGPL code. Before the first release: legal review of the AGPL text (R06 could not fetch it), a dependency-licence audit of Apple builds, in-app notices (FR-122) [R08 §14].
+Decision ([ADR-0021](decisions/0021-fsl-1-1-alv2-license.md)): **the root, server, web SPA and ops use FSL-1.1-ALv2; shared packages and Apple apps stay Apache-2.0.** The planned relay inherits the root license. FSL permits internal self-hosting and restricts Competing Use as defined in the license; each covered version receives an additional Apache 2.0 grant two years after it is made available. Hosting operations (provisioning, billing integration, fleet admin, multi-tenant backup orchestration) remain in a separate private repository that talks to the server over its admin API and is never a self-host dependency.
+
+The Apache clients retain their App Store posture [R06b §3; https://developer.apple.com/support/terms/apple-developer-program-license-agreement/]. Dependencies flow from server and apps into the shared packages, never from those packages into the server. Contributions use DCO, not a CLA. Before the first release: review the applicable license terms and rights, audit Apple build dependencies, and include in-app notices (FR-122) [R08 §14].
 
 ### 13.2 Open vs paid
 
-Everything a user needs is free in self-host: all views, agent surface, tokens, MCP, importer, export, backups tooling. Paid = convenience: hosting, automatic backups with PITR, managed upgrades, push relay at volume (self-host fair use free), email delivery, support. No paid feature flags inside the AGPL server; a test asserts self-host boots with zero commercial configuration [R02 Recommendation 10]. No bundled AI credits.
+Everything a user needs is free in self-host: all views, agent surface, tokens, MCP, importer, export, backups tooling. Paid = convenience: hosting, automatic backups with PITR, managed upgrades, push relay at volume (self-host fair use free), email delivery, support. No paid feature flags inside the server; a test asserts self-host boots with zero commercial configuration [R02 Recommendation 10]. No bundled AI credits.
 
 ### 13.3 Pricing
 
@@ -1874,7 +1876,7 @@ xcrun stapler staple "$BUILD/DeveloperID/Taskoid.app"
 | Hook payloads change in Claude Code or Codex | Technical | Thin `taskoid hook <harness>` adapters; `taskoid doctor`; pinned-version contract tests. |
 | oidc-provider single maintainer; CIMD is a draft | Security | Pinned versions; static pre-registration fallback [R04 §3]. |
 | App Review of the hosted plan under 3.1.3(b); fee changes (Epic, EU) | Business | StoreKit at launch, no external links, honest review notes; storefront-keyed regional policy [R08 §17; R06b §5]. |
-| AGPL scares contributors | Business | Apache clients; Twenty and Apple precedents [R02 §21; R06b §3]. |
+| FSL terms deter some contributors | Business | Apache clients from day one; additional Apache 2.0 grant for each application version after two years (ADR-0021). |
 | Paddle KYC refuses the sp. z o.o. | Business | `BillingPort`; Polar second; Stripe + accountant last [R06b §4]. |
 | Neon 0.25 CU too small | Operations | Measure in M8; recompute; Fly MPG alternative [R06b Recommendation 1]. |
 | Prompt-injected agent mass-modifies data | Security | Proposals, approval binding, ceilings, audit revert, Plans undo. |
@@ -1892,7 +1894,7 @@ Answer as "1A, 2C, …". ★ = recommendation.
 3. **Hosting provider for SIL-3** [R06b §1]. A) Fly FRA + Neon FRA + R2 `eu` (≈ $33/mo) ★ B) Fly + Fly Managed Postgres (≈ $49/mo; PITR retention UNVERIFIED) C) Railway + Neon (SSE capped at 15 min) D) Hetzner + Coolify.
 4. **What "one shared core" means for the Apple apps** [R05 Recommendation; R08 §18]. A) one authoritative TS core (server + web), generated Swift client, golden corpus; offline captures get dates parsed on sync ★ B) A + a small TS kernel in JavaScriptCore after a 1–2 agent-week prototype (+2–5 agent-weeks), full offline parsing C) A + a Swift port of the PL/EN date parser held equal by the corpus.
 5. **iOS purchase path at public launch** [R06b §5; R08 §15–17]. A) StoreKit + web Paddle, shared entitlement, no external links in v1 ★ B) A + a US-storefront web link now C) no purchase UI (3.1.3(b) review risk) D) direct Mac + web only.
-6. **Server license.** A) AGPL-3.0-only server + Apache-2.0 clients ★ B) Apache-2.0 everything C) AGPL everything.
+6. **Server license (original options; superseded by [ADR-0021](decisions/0021-fsl-1-1-alv2-license.md)).** A) AGPL-3.0-only server + Apache-2.0 clients ★ B) Apache-2.0 everything C) AGPL everything.
 7. **SQLite single-node option**. A) never B) v2 if self-hosters ask ★ C) v1 alongside Postgres.
 8. **Encryption.** A) field encryption at rest for sensitive projects only ★ B) field encryption for all workspaces C) add optional E2E vault notes in v2 on top of A.
 9. **Default statuses for new projects.** A) Backlog / Todo / In progress / Review / Done / Cancelled ★ B) the owner's current Backlog / In progress / Blocked / Done (Blocked as a status) C) minimal Todo / Doing / Done.

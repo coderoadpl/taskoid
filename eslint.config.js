@@ -488,7 +488,7 @@ const BOUNDARY_RULES = {
           from: APACHE_ELEMENTS,
           disallow: ['@taskoid/server', '@taskoid/web'],
           message:
-            'Apache-2.0 packages never import the AGPL server or web: the license boundary is the package boundary (PRD §11.1, §13.1)',
+            'Apache-2.0 packages never import the FSL-covered server or web: the license boundary is the package boundary (PRD §11.1, §13.1)',
         },
         {
           from: WEB_ELEMENTS,
@@ -590,9 +590,7 @@ export default tseslint.config(
     rules: BOUNDARY_RULES,
   },
   {
-    // An Apache package may import only other packages/ elements and npm
-    // modules; every unclassified local file (scripts/, e2e/, the root
-    // manifest) is AGPL, so an import of it is a license-boundary breach.
+    // Element-type rules alone do not catch imports of unclassified files.
     files: ['packages/**/*.{ts,tsx,js,mjs,cjs}'],
     rules: {
       'boundaries/no-unknown': 'error',
