@@ -11,7 +11,7 @@ gates.
 
 | Path | What it is |
 |---|---|
-| `TaskoidKit/` | One local SwiftPM package. It holds all the logic as five library targets: `TaskoidAPI`, `TaskoidStore`, `TaskoidSync`, `TaskoidFeatures`, `TaskoidSystem`. Target dependencies declare the layer rules; `gate.sh spm` enforces them with a layer-import lint and an explicit target-dependency import check in `swift build`. |
+| `TaskoidKit/` | One local SwiftPM package. It holds all the logic as five library targets: `TaskoidAPI`, `TaskoidStore`, `TaskoidSync`, `TaskoidFeatures`, `TaskoidSystem`, plus the `TaskoidStoreProbe` test executable. Target dependencies declare the layer rules; `gate.sh spm` enforces them with a layer-import lint and an explicit target-dependency import check in `swift build`. |
 | `Apps/TaskoidMac`, `Apps/TaskoidIOS` | Thin app entry points. Both products are named `Taskoid` and share the bundle ID `pl.coderoad.taskoid`. |
 | `AppTests/` | Hosted unit tests for each app. The `TaskoidMac` and `TaskoidIOS` schemes also run every `TaskoidKit` test target. |
 | `project.yml` | The XcodeGen spec. `Taskoid.xcodeproj` is generated from it and gitignored. |
@@ -19,9 +19,75 @@ gates.
 | `Tools/` | A SwiftPM package that pins XcodeGen 2.49.0 with a committed `Package.resolved`. |
 | `scripts/` | `bootstrap.sh`, `gate.sh` and `pick-sim.sh`. |
 
-`TaskoidAPI` holds the generated HTTP client (see [API codegen](#api-codegen)).
-The other module bodies are placeholders until the GRDB store, sync, features
-and system integrations land.
+`TaskoidAPI` holds the generated HTTP client (see [API codegen](#api-codegen)),
+and `TaskoidStore` the local database (see [Local store](#local-store)). The
+other module bodies are placeholders until sync, features and system
+integrations land.
+
+## Local store
+
+`TaskoidStore` keeps one SQLite database per signed-in workspace, through
+[GRDB](https://github.com/groue/GRDB.swift) 7.12.1 (MIT, pinned exactly). The
+app, its widgets and its extensions open the same file, so every connection
+follows the same rules:
+
+- **Location.** `<App Group container>/Library/Application Support/Taskoid/stores/<key>.sqlite`,
+  with the App Group `TASKOID_APP_GROUP` (`group.pl.coderoad.taskoid`). Without a
+  group container (an unsigned or misconfigured build) the store moves to the
+  app's own `Application Support/Taskoid/stores/`, logs a notice and reports
+  `widgetsAvailable == false`; it never crashes.
+- **Key.** The lowercase hex SHA-256 of `origin|principalId|workspaceId`. The
+  active key lives in the App Group's `UserDefaults` under `activeStoreKey`.
+  The database records its identity in `meta` and refuses to open for another
+  one.
+- **Connections.** A `DatabasePool` in WAL mode with persistent WAL,
+  `busyMode` timeout 5 s, `foreign_keys = ON`, `synchronous = NORMAL` and
+  suspension notifications observed. Opening and migrating run inside an
+  `NSFileCoordinator` write; widgets open a read-only pool inside a coordinated
+  read and read only the `widget_*` tables and `meta`.
+- **Schema.** Migration `v1` creates `meta`, the projection tables, `task_fts`
+  (FTS5, kept in step with `task` by triggers), `read_model`, `outbox`, the six
+  `widget_*` tables and `reminder_schedule`. A store written by a newer schema
+  refuses to open.
+- **Outbox.** A sender claims a row with one compare-and-set `UPDATE`. Only the
+  matching lease owner and attempt can acknowledge, release or block it, even
+  when the same owner claims an expired lease again.
+- **Widgets.** A full projection replacement clears the `widget_*` rows. Callers
+  that repopulate them do so in the same transaction as the new cursor. Widget
+  callers open a `WidgetProjectionReader` for each snapshot and close it as soon
+  as the snapshot is read.
+- **Purge.** Closes all in-process store pools for the database before deleting
+  the `.sqlite`, `-wal` and `-shm` files. After purge, callers trigger a widget
+  timeline reload so widgets discard the previous snapshot.
+
+### Two-process prototype
+
+`TaskoidStoreProbe` is a small executable the tests launch as a second process
+(macOS only). It prints `ready`, waits for `go` on stdin, runs one mode and
+prints a JSON report as its last line:
+
+| Mode | What it does |
+|---|---|
+| `read` | Reads `widget_today` with `meta.cursorSeq` until it sees the target sequence, counting busy errors and inconsistent reads. |
+| `write` | Enqueues outbox rows, each through a freshly opened store. |
+| `claim` | Claims one outbox row at a given clock and lease. |
+
+The tests find the probe next to the test bundle, so they need no host path.
+The `MultiProcess` suite proves three cases: a child reader observes the
+initial, midpoint and final cursors without seeing `SQLITE_BUSY` or a
+half-written projection, and the WAL truncates afterwards; parent and child
+writers land every row with a
+unique `clientMutationId`; a suspension notification in the parent neither
+blocks the child nor stops the parent after resume. Run it in a loop with:
+
+```bash
+cd apple/TaskoidKit
+for i in $(seq 1 20); do swift test --force-resolved-versions --parallel --filter TaskoidStoreTests.MultiProcess || break; done
+```
+
+The store tests share one process, and a suspension notification reaches every
+pool in it, so each store test takes the `storeExclusive` trait and they run
+one at a time.
 
 ## API codegen
 
@@ -159,7 +225,8 @@ The Swift grep lint fails on:
 - `print(` in `TaskoidKit/Sources`;
 - a `TaskoidKit` target importing a `Taskoid*` module outside its layer
   (`TaskoidSync`: API, Store; `TaskoidFeatures`: Sync, Store; `TaskoidSystem`:
-  Store, Sync; the rest: none), reported with file and line.
+  Store, Sync; `TaskoidStoreProbe`: Store; the rest: none), reported with file
+  and line.
 
 The JS gate `pnpm run check` runs `pnpm run apple:license-check`
 ([scripts/apple-license-check.ts](../scripts/apple-license-check.ts)). It maps

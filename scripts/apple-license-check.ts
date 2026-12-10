@@ -15,6 +15,7 @@ const SWIFT_PACKAGE_DIRS: readonly string[] = ['apple/TaskoidKit', 'apple/Tools'
 
 const SWIFT_PIN_LICENSES: Readonly<Record<string, SwiftPinPolicy>> = {
   aexml: { location: 'https://github.com/tadija/AEXML.git', license: 'MIT' },
+  'grdb.swift': { location: 'https://github.com/groue/GRDB.swift', license: 'MIT' },
   jsonutilities: { location: 'https://github.com/yonaskolb/JSONUtilities.git', license: 'MIT' },
   openapikit: { location: 'https://github.com/mattpolzin/OpenAPIKit', license: 'MIT' },
   pathkit: { location: 'https://github.com/kylef/PathKit.git', license: 'BSD-2-Clause' },

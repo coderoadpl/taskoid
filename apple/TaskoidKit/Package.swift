@@ -16,6 +16,7 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-openapi-runtime", exact: "1.13.4"),
         .package(url: "https://github.com/apple/swift-openapi-urlsession", exact: "1.4.0"),
         .package(url: "https://github.com/apple/swift-http-types", exact: "1.8.0"),
+        .package(url: "https://github.com/groue/GRDB.swift", exact: "7.12.1"),
     ],
     targets: [
         .target(
@@ -27,12 +28,13 @@ let package = Package(
             ],
             plugins: [.plugin(name: "OpenAPIGenerator", package: "swift-openapi-generator")]
         ),
-        .target(name: "TaskoidStore"),
+        .target(name: "TaskoidStore", dependencies: [.product(name: "GRDB", package: "GRDB.swift")]),
+        .executableTarget(name: "TaskoidStoreProbe", dependencies: ["TaskoidStore"]),
         .target(name: "TaskoidSync", dependencies: ["TaskoidAPI", "TaskoidStore"]),
         .target(name: "TaskoidFeatures", dependencies: ["TaskoidSync", "TaskoidStore"]),
         .target(name: "TaskoidSystem", dependencies: ["TaskoidStore", "TaskoidSync"]),
         .testTarget(name: "TaskoidAPITests", dependencies: ["TaskoidAPI"], resources: [.copy("Fixtures")]),
-        .testTarget(name: "TaskoidStoreTests", dependencies: ["TaskoidStore"]),
+        .testTarget(name: "TaskoidStoreTests", dependencies: ["TaskoidStore", "TaskoidStoreProbe"]),
         .testTarget(name: "TaskoidSyncTests", dependencies: ["TaskoidSync"], resources: [.copy("Fixtures")]),
         .testTarget(name: "TaskoidFeaturesTests", dependencies: ["TaskoidFeatures"]),
         .testTarget(name: "TaskoidSystemTests", dependencies: ["TaskoidSystem"]),
