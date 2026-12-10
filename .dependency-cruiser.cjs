@@ -66,13 +66,29 @@ module.exports = {
       name: 'apache-packages-declare-their-dependencies',
       severity: 'error',
       comment:
-        'Node resolution walks up to the root node_modules, so an Apache package could import an npm module only the root declares, outside the manifest closure license-check walks. Production source under packages/ imports only what its own package.json lists in dependencies, optionalDependencies or peerDependencies. Test files are exempt: they run on the root dev toolchain (vitest, msw, Testing Library) and never enter the published closure; the path ban still keeps them within the Apache packages.',
-      from: { path: '^packages/', pathNot: '\\.(test|spec)\\.[jt]sx?$' },
+        'Node resolution walks up to the root node_modules, so an Apache package could import an npm module only the root declares, outside the manifest closure license-check walks. Production source under packages/ and raycast/ imports only what its own package.json lists in dependencies, optionalDependencies or peerDependencies. Test files are exempt: they run on the root dev toolchain (vitest, msw, Testing Library) and never enter the published closure; the path ban still keeps them within the Apache packages.',
+      from: { path: '^(packages|raycast)/', pathNot: '\\.(test|spec)\\.[jt]sx?$' },
       to: { dependencyTypes: ['npm-no-pkg', 'npm-unknown', 'npm-dev'] },
     },
     // `adapters/domain-provisioning` below is reserved for US-009 (DomainPort);
     // the directory does not exist yet — the ban is pre-wired so it holds from
     // the day the adapter lands.
+    {
+      name: 'raycast-only-shared',
+      severity: 'error',
+      from: { path: '^raycast/' },
+      to: {
+        path: '^(?!raycast/|packages/(domain|contract|client)/)',
+        pathNot: '(^|/)node_modules/',
+        dependencyTypesNot: ['core'],
+      },
+    },
+    {
+      name: 'raycast-core-is-framework-agnostic',
+      severity: 'error',
+      from: { path: '^raycast/src/core/' },
+      to: { path: `^raycast/src/(?!core/)|${external('@raycast/[^/]+|react|react-dom')}` },
+    },
     {
       name: 'web-never-server-side',
       severity: 'error',
@@ -242,8 +258,10 @@ module.exports = {
   ],
   options: {
     doNotFollow: { path: 'node_modules' },
+    exclude: { path: '^raycast/(dist/|raycast-env\\.d\\.ts$)' },
     tsPreCompilationDeps: true,
     tsConfig: { fileName: 'tsconfig.json' },
+    webpackConfig: { fileName: `${module.path}/raycast/dependency-resolution.cjs` },
     enhancedResolveOptions: {
       exportsFields: ['exports'],
       conditionNames: ['types', 'import', 'require', 'node', 'default'],

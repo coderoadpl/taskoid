@@ -1,0 +1,80 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "@taskoid/raycast",
+  "title": "Taskoid",
+  "description": "Capture tasks and open work from your private Taskoid workspace.",
+  "icon": "taskoid.png",
+  "author": "coderoadpl",
+  "platforms": [
+    "macOS"
+  ],
+  "categories": [
+    "Productivity"
+  ],
+  "license": "Apache-2.0",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "ray build -e dist -o dist --exit-on-error",
+    "dev": "ray develop"
+  },
+  "commands": [
+    {
+      "name": "quick-add",
+      "title": "Quick Add",
+      "description": "Preview and capture a task from natural-language text.",
+      "mode": "view"
+    },
+    {
+      "name": "overview",
+      "title": "Overview / Epics",
+      "description": "See this quarter's epics in order of risk.",
+      "mode": "view"
+    },
+    {
+      "name": "open-task",
+      "title": "Open in Taskoid",
+      "description": "Find an open task and show it in the native Taskoid app.",
+      "mode": "view"
+    }
+  ],
+  "preferences": [
+    {
+      "name": "origin",
+      "title": "Taskoid Origin",
+      "description": "The HTTPS origin of the private Taskoid listener on your tailnet.",
+      "type": "textfield",
+      "placeholder": "https://taskoid.example.ts.net",
+      "required": true
+    },
+    {
+      "name": "workspace",
+      "title": "Workspace Slug",
+      "description": "The slug of the workspace configured on the Taskoid listener.",
+      "type": "textfield",
+      "required": true
+    },
+    {
+      "name": "host",
+      "title": "Host Label",
+      "description": "An optional name for audit attribution. Defaults to this Mac's hostname.",
+      "type": "textfield",
+      "required": false
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "1.104.25",
+    "@raycast/utils": "2.3.3",
+    "@taskoid/client": "workspace:*",
+    "@taskoid/contract": "workspace:*",
+    "@taskoid/domain": "workspace:*",
+    "react": "19.0.0",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.17",
+    "@types/react": "19.0.10",
+    "typescript": "5.9.3"
+  }
+}

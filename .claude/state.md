@@ -8,6 +8,12 @@ Repo bootstrapped 2026-11-10 from the PRD topic (claude-tmp/taskoid-prd). Servic
 - 2026-12-03, runda poprawek US-094: stała kwalifikacja wiersza „Unplanned”, poprawne końce i zakresy dat, znaczniki z przecinających okno WorkLogów, widoczność zadań zgodna z detalem epiki oraz odrębne zapytania o znaczniki i historię. Lokalnie `check` (3 163), integracja PostgreSQL (297) i `smoke` zielone. Diagnostyka na 4 800 zadaniach i 8 001 WorkLogach: 755 ms właściciel, 391 ms sesja o ograniczonym zakresie projektów. Obie sesje uwierzytelnia Better Auth; przydział ograniczonych uprawnień jest atrapą, ponieważ docelowe tokeny są poza zakresem US-094.
 - Decyzje podjęte za Ciebie: epiki bez projektu domowego mają osobne `unassignedEpics`, bez przypisywania do losowego projektu (`cofnij osobną grupę epik bez projektu`); prognoza bez historii kończy się dziś lub w dniu rozpoczęcia, jeśli jest późniejszy (`cofnij domyślną prognozę bez historii`).
 
+## M4-11 — Raycast (US-067, część 2)
+
+- 2026-12-10, `feat/m4-11-raycast-extension`: lokalne rozszerzenie Apache-2.0 z trzema poleceniami. Quick Add pokazuje tokeny i blokery, rozróżnia podgląd od zapisu i zachowuje klucz idempotencji przy ponowieniu. Overview pokazuje epiki bieżącego kwartału; Open in Taskoid pobiera wszystkie strony otwartych zadań do wyszukiwania Raycast. Klient działa przez istniejący listener Tailscale bez logowania. Instrukcja: [Raycast](../raycast/README.md).
+- Weryfikacja na elitedesk-800-g5: `check` (4 324 testy, w tym 33 testy rdzenia Raycast, oraz 188 prób kontrolnych), `doc-lint` z dołączonym README i build z trzema bundlami przeszły. Pierwszy `smoke` po przejściu polecenia w tło przerwał się na rejestracji (`fetch failed`). Osobna próba rejestracji z tym samym serwerem testowym i izolowanym Mailpitem przeszła; pełny `smoke` w trybie pierwszoplanowym przeszedł w 154,5 s. Nie uruchamiano UI ani linków natywnych na macOS.
+- Decyzje podjęte za Ciebie: ryzyko epik od przeterminowanych przez zablokowane i bliskie terminy do braku terminu (`cofnij kolejność ryzyka epik w Raycast`); HTTP tylko dla lokalnego loopbacku, HTTPS dla połączeń zdalnych (`cofnij dopuszczenie HTTP tylko na loopbacku`).
+
 ## NFR-3 — Overview i Portfolio (2026-12-10)
 
 - Branch `perf/overview-portfolio-nfr3` z `d50b157`, PostgreSQL 16.15 na elitedesk-800-g5. Diagnostyka wskazała wielokrotne skanowanie indeksu tenantu w Overview, powtarzany odczyt zbioru zadań dla każdej relacji blokującej i zależny od planu skorelowany filtr wrażliwości w Portfolio. Bez zmian limitu 1000 ms, timeoutów i migracji.

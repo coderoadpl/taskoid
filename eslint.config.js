@@ -230,6 +230,7 @@ const APACHE_ELEMENTS = [
   'adapter-auth-client',
   'app-cli',
   'app-mcp',
+  'app-raycast',
 ];
 const WEB_ELEMENTS = [
   'web-main',
@@ -263,6 +264,7 @@ const BOUNDARY_SETTINGS = {
     { type: 'adapter-auth-client', pattern: 'packages/auth-client/**', mode: 'full' },
     { type: 'app-cli', pattern: 'packages/cli/**', mode: 'full' },
     { type: 'app-mcp', pattern: 'packages/mcp/**', mode: 'full' },
+    { type: 'app-raycast', pattern: 'raycast/**', mode: 'full' },
     { type: 'core-server', pattern: 'server/core/**', mode: 'full' },
     { type: 'adapter-db', pattern: 'server/adapters/db/**', mode: 'full' },
     { type: 'adapter-auth', pattern: 'server/adapters/auth/**', mode: 'full' },
@@ -455,6 +457,10 @@ const BOUNDARY_RULES = {
           from: ['app-mcp'],
           allow: ['core-domain', 'core-contract', 'core-client', 'app-mcp'],
         },
+        {
+          from: ['app-raycast'],
+          allow: ['core-domain', 'core-contract', 'core-client', 'app-raycast'],
+        },
       ],
     },
   ],
@@ -517,7 +523,7 @@ const BOUNDARY_RULES = {
  */
 export default tseslint.config(
   {
-    ignores: ['node_modules/**', 'dist/**', 'packages/*/dist/**', 'server/drizzle/**', 'apple/**'],
+    ignores: ['node_modules/**', 'dist/**', 'packages/*/dist/**', 'server/drizzle/**', 'apple/**', 'raycast/dist/**', 'raycast/raycast-env.d.ts'],
   },
   {
     // Suppression policy (frontend-lint-plan §Suppression policy): an
@@ -610,6 +616,20 @@ export default tseslint.config(
     files: ['server/adapters/auth/**/*.{ts,tsx}', 'packages/auth-client/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-syntax': ['error', AS_BAN],
+    },
+  },
+  {
+    files: ['raycast/src/**/*.{ts,tsx}'],
+    plugins: { react, 'react-hooks': reactHooks },
+    settings: { react: { version: 'detect' } },
+    rules: {
+      'boundaries/no-unknown': 'error',
+      'react-hooks/exhaustive-deps': 'error',
+      'react-hooks/rules-of-hooks': 'error',
+      'react/no-unstable-nested-components': 'error',
+      'no-restricted-imports': ['error', {
+        patterns: ['#core/*', '#adapters/*', '@taskoid/server', '@taskoid/server/*', '@taskoid/web', '@taskoid/web/*'],
+      }],
     },
   },
   {

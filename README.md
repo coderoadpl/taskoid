@@ -13,6 +13,7 @@ Taskoid is split by package (PRD §11.1, §13.1; [ADR-0021](docs/decisions/0021-
 | Path | License |
 |---|---|
 | `packages/` (`domain`, `contract`, `client`, `auth-client`, `cli`, `mcp`) | Apache-2.0 |
+| `raycast/` | Apache-2.0 ([raycast/LICENSE](raycast/LICENSE)) |
 | `apple/` | Apache-2.0 ([apple/LICENSE](apple/LICENSE)) |
 | `server/`, `web/`, `ops/` and paths without a more specific license | FSL-1.1-ALv2 ([LICENSE](LICENSE)) |
 | `docs/` | CC-BY-4.0 ([docs/LICENSE](docs/LICENSE)); the upstream copies in `docs/foundation/` keep the foundation's MIT license ([docs/foundation/LICENSE](docs/foundation/LICENSE)) |

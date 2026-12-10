@@ -19,7 +19,7 @@
     "typecheck": "tsc --noEmit",
     "typecheck:islands": "tsc --noEmit -p tsconfig.islands.json",
     "lint": "node --max-old-space-size=4096 node_modules/eslint/bin/eslint.js .",
-    "depcruise": "depcruise packages server web scripts api",
+    "depcruise": "depcruise packages server web scripts api raycast",
     "license-check": "tsx scripts/license-check.ts",
     "apple:license-check": "tsx scripts/apple-license-check.ts",
     "knip": "knip",

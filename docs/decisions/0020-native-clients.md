@@ -87,4 +87,12 @@ as `eslint.config.js`, `knip.jsonc` and the root `check` script.
 | M4 (M4-02) | `openapi:check` also byte-compares the Swift-facing `openapi.json`. |
 | M4 (M4-11) | `raycast/` joins ESLint, dependency-cruiser, knip, vitest and the Apache list of `license-check`, as an amendment to this ADR. |
 
+## Amendment M4-11: `raycast/`
+
+`raycast/` is the Apache-2.0 workspace `@taskoid/raycast`. It ships as a local/private Raycast extension. The distribution build accepts Apache-2.0; Store submission is deferred. Raycast reads the name and command entries from the workspace manifest.
+
+Only `@taskoid/client`, `@taskoid/contract` and `@taskoid/domain` cross into the extension from the monorepo. The `raycast-only-shared` dependency-cruiser rule, ESLint's app boundary and the production dependency declaration rule enforce that split. The `raycast-core-is-framework-agnostic` rule keeps UI and React out of `src/core/`. Dependency-cruiser resolves the host-provided `@raycast/api` module to its installed declaration file through an exact alias: the SDK has no Node runtime entry. The real runtime module is supplied by Raycast, not bundled or stubbed.
+
+The pnpm lock and existing `check` gate cover the extension's manifest, TypeScript, ESLint, dependency-cruiser, knip, doc-lint and the Node Vitest project, with coverage for `src/core/`. `license-check` walks the production closure and checks the extension's Apache licence file. Raycast commands are knip entry points. `ray build -e dist` uses the pinned Raycast SDK and an extension-local compiler; the local build runs on Linux, while loading it in Raycast and following links to Taskoid require macOS.
+
 Revert phrase: `cofnij jeden ADR-0020 dla klientów natywnych`.

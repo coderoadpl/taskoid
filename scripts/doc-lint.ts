@@ -241,7 +241,7 @@ const countDecls = (files: readonly string[]): number =>
   files.reduce((total, file) => total + (readFileSync(file, 'utf8').match(TEST_DECL)?.length ?? 0), 0);
 
 const defaultRunTestFiles = (): string[] =>
-  ['packages', 'server', 'web', 'scripts', 'config-regression', 'eslint-plugin-agentproofarch']
+  ['packages', 'server', 'web', 'raycast', 'scripts', 'config-regression', 'eslint-plugin-agentproofarch']
     .flatMap((root) => (existsSync(join(repoRoot, root)) ? walkTestFiles(join(repoRoot, root)) : []))
     .filter((file) => !file.endsWith('.integration.test.ts'));
 

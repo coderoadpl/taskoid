@@ -121,7 +121,7 @@ rejected.)
 
 Taskoid is a pnpm workspace whose package boundary is the license boundary
 (PRD §11.1, §13.1; [ADR-0021](docs/decisions/0021-fsl-1-1-alv2-license.md)).
-`packages/` (`domain`, `contract`, `client`, `auth-client`, `cli`, `mcp`) is
+`packages/` (`domain`, `contract`, `client`, `auth-client`, `cli`, `mcp`) and `raycast/` are
 Apache-2.0. The root, `server/`, `web/` and `ops/` use `FSL-1.1-ALv2`.
 `apple/` stays Apache-2.0 outside pnpm. Workspace packages import each other by
 name (`@taskoid/domain`, …); inside `server/` the `#core/*` and `#adapters/*`

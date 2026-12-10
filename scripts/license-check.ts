@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util';
 import { z } from 'zod';
 
 import {
+  APACHE_ROOT_WORKSPACES,
   describeViolation,
   licenseViolations,
   type ClosureReader,
@@ -51,12 +52,20 @@ const packagesRoot = join(repoRoot, APACHE_PACKAGES_DIR);
 const packageDirs = readdirSync(packagesRoot, { withFileTypes: true })
   .filter((entry) => entry.isDirectory() && existsSync(join(packagesRoot, entry.name, 'package.json')))
   .map((entry) => join(packagesRoot, entry.name));
+for (const workspace of APACHE_ROOT_WORKSPACES) {
+  const dir = join(repoRoot, workspace);
+  if (values.root === undefined || existsSync(dir)) packageDirs.push(dir);
+}
 
 const problems: string[] = [];
 let checkedPackages = 0;
 
 for (const packageDir of packageDirs) {
   const rel = relative(repoRoot, packageDir);
+  if (!existsSync(join(packageDir, 'package.json'))) {
+    problems.push(`${rel}: missing package.json for an Apache workspace.`);
+    continue;
+  }
   const manifest = readManifest(packageDir);
   if (manifest.license !== APACHE_LICENSE) {
     problems.push(`${rel}: package.json license must be "${APACHE_LICENSE}" (PRD §11.1).`);
