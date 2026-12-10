@@ -111,6 +111,21 @@ package final class GRDBTaskoidStore: TaskoidStore {
         }
     }
 
+    package func reminderProjection() async throws -> (tasks: [TaskRecord], sensitiveProjectIDs: Set<String>)? {
+        try await pool.read { db in
+            let transaction = StoreTransaction(db: db)
+            if try transaction.meta(.accessRevoked) != nil { return ([], []) }
+            guard try transaction.meta(.awaitingSnapshotAfterCursorExpiry) == nil else { return nil }
+            let sensitiveProjectIDs = try String.fetchAll(db, sql: """
+                SELECT id FROM project
+                WHERE CASE WHEN json_valid(CAST(json AS TEXT))
+                    THEN json_extract(CAST(json AS TEXT), '$.sensitivity') IS NOT 'normal'
+                    ELSE 1 END
+                """)
+            return (try transaction.tasks(), Set(sensitiveProjectIDs))
+        }
+    }
+
     package func searchTasks(matching text: String, limit: Int = 50) async throws -> [TaskRecord] {
         guard let pattern = FTS5Pattern(matchingAllPrefixesIn: text) else { return [] }
         return try await pool.read { db in
@@ -182,7 +197,8 @@ package final class GRDBTaskoidStore: TaskoidStore {
     }
 
     private static func canonicalDatabaseURL(_ url: URL) -> URL {
-        url.standardizedFileURL.resolvingSymlinksInPath()
+        let parent = url.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
+        return parent.appending(path: url.lastPathComponent, directoryHint: .notDirectory).resolvingSymlinksInPath()
     }
 
     private static func purge(at databaseURL: URL) throws {

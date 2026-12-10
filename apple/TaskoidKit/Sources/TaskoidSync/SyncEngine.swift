@@ -6,15 +6,27 @@ package struct SyncEffects: Sendable {
     let widgetsChanged: @Sendable () async -> Void
     let snapshotCommitted: @Sendable () async -> Void
     let accessRevoked: @Sendable () async -> Void
+    let projectionChanged: @Sendable () async -> Void
 
     package init(
         widgetsChanged: @escaping @Sendable () async -> Void = {},
         snapshotCommitted: @escaping @Sendable () async -> Void = {},
-        accessRevoked: @escaping @Sendable () async -> Void = {}
+        accessRevoked: @escaping @Sendable () async -> Void = {},
+        projectionChanged: @escaping @Sendable () async -> Void = {}
     ) {
         self.widgetsChanged = widgetsChanged
         self.snapshotCommitted = snapshotCommitted
         self.accessRevoked = accessRevoked
+        self.projectionChanged = projectionChanged
+    }
+
+    package func followed(by next: SyncEffects) -> SyncEffects {
+        SyncEffects(
+            widgetsChanged: { await widgetsChanged(); await next.widgetsChanged() },
+            snapshotCommitted: { await snapshotCommitted(); await next.snapshotCommitted() },
+            accessRevoked: { await accessRevoked(); await next.accessRevoked() },
+            projectionChanged: { await projectionChanged(); await next.projectionChanged() }
+        )
     }
 }
 
@@ -54,10 +66,10 @@ package actor SyncEngine {
     package func enqueue(_ command: SyncCommand, optimisticTask: TaskRecord? = nil, mutationID: UUID = UUID()) async throws -> OutboxRecord {
         let now = try clock.now()
         let entry = try command.entry(createdAt: now, mutationID: mutationID)
-        let (record, changed) = try await store.write { transaction in
+        let (record, widgetsChanged, projectionChanged) = try await store.write { transaction in
             guard try transaction.meta(.accessRevoked) == nil else { throw SyncError.accessLost }
             let record = try transaction.enqueue(entry)
-            guard let optimisticTask, try transaction.meta(.cursorSeq) != nil else { return (record, false) }
+            guard let optimisticTask, try transaction.meta(.cursorSeq) != nil else { return (record, false, false) }
             try transaction.upsert(optimisticTask)
             try transaction.setMeta(.projectionRevision, UUID().uuidString)
             let timezone = try transaction.meta(.workspaceTimezone) ?? "UTC"
@@ -66,9 +78,10 @@ package actor SyncEngine {
             for (kind, rows) in widgets {
                 if try transaction.rewriteWidgets(kind, rows: rows) { changed = true }
             }
-            return (record, changed)
+            return (record, changed, true)
         }
-        if changed { await effects.widgetsChanged() }
+        if widgetsChanged { await effects.widgetsChanged() }
+        if projectionChanged { await effects.projectionChanged() }
         return record
     }
 
@@ -107,7 +120,7 @@ package actor SyncEngine {
                     let changed = try await transport.hasChanges(since: cursor)
                     if poll && !changed && candidates.isEmpty && !needsSnapshot { return nil }
                 } catch SyncError.problem(.cursorExpired) {
-                    revision = try await resetProjection(expectedCursor: cursor, accessEpoch: accessEpoch)
+                    revision = try await resetProjection(expectedCursor: cursor, accessEpoch: accessEpoch, preserveReminders: true)
                 }
             }
             needsSnapshot = true
@@ -124,21 +137,23 @@ package actor SyncEngine {
                 throw SyncError.accessLost
             }
             if phase == .read && AccessGuard.deniesAccess(error) {
-                _ = try await resetProjection(expectedCursor: meta[.cursorSeq], accessEpoch: accessEpoch)
+                _ = try await resetProjection(expectedCursor: meta[.cursorSeq], accessEpoch: accessEpoch, preserveReminders: false)
             }
             throw error
         }
     }
 
-    private func resetProjection(expectedCursor: String?, accessEpoch: String?) async throws -> String {
+    private func resetProjection(expectedCursor: String?, accessEpoch: String?, preserveReminders: Bool) async throws -> String {
         let revision = UUID().uuidString
         try await store.write { transaction in
             guard try transaction.meta(.cursorSeq) == expectedCursor,
                   try transaction.meta(.accessEpoch) == accessEpoch else { throw SyncError.superseded }
             try transaction.purgeCachedContent(clearReminderSchedule: false)
             try transaction.setMeta(.projectionRevision, revision)
+            if preserveReminders { try transaction.setMeta(.awaitingSnapshotAfterCursorExpiry, "true") }
         }
         await effects.widgetsChanged()
+        if !preserveReminders { await effects.projectionChanged() }
         return revision
     }
 
