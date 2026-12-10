@@ -1,3 +1,5 @@
+export const APACHE_ROOT_WORKSPACES: readonly string[] = ['raycast'];
+
 export const ALLOWED_LICENSES: ReadonlySet<string> = new Set([
   '0BSD',
   'Apache-2.0',

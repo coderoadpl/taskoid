@@ -50,6 +50,10 @@
         "@opentelemetry/core"
       ]
     },
+    "raycast": {
+      "entry": ["src/quick-add.tsx", "src/overview.tsx", "src/open-task.tsx", "src/**/*.test.ts"],
+      "project": ["src/**/*.{ts,tsx}"]
+    },
     "web": {
       "entry": [
         "**/*.test.{ts,tsx}",

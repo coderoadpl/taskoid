@@ -30,6 +30,7 @@ export default defineConfig({
         'web/**/*.ts',
         'web/**/*.tsx',
         'scripts/**/*.ts',
+        'raycast/src/core/**/*.ts',
       ],
       exclude: [
         '**/node_modules/**',
@@ -136,6 +137,7 @@ export default defineConfig({
             'server/**/*.test.ts',
             'server/**/*.test.tsx',
             'scripts/**/*.test.ts',
+            'raycast/src/core/**/*.test.ts',
             'eslint-plugin-agentproofarch/**/*.test.js',
             // Island cores are pure TS (architecture.md §Client application
             // state): their unit tests run here, in plain node — no jsdom —
