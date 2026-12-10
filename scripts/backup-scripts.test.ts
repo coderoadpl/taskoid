@@ -1,7 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -42,7 +41,8 @@ interface Sandbox {
 let box: Sandbox;
 
 beforeEach(() => {
-  const root = mkdtempSync(join(tmpdir(), 'backup-scripts-'));
+  // macOS's default TMPDIR can make the nested gpg-agent socket exceed sun_path.
+  const root = mkdtempSync('/tmp/taskoid-bak-');
   const bin = join(root, 'bin');
   mkdirSync(bin);
   const backups = join(root, 'backups');
