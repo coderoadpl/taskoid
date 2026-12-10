@@ -3,7 +3,7 @@
 The native SwiftUI clients for macOS and iOS/iPadOS (PRD §11.1). This
 directory is licensed under the Apache License 2.0 ([LICENSE](LICENSE)), like
 the TypeScript packages under `packages/`. It talks to the server only over
-HTTP and reads no AGPL source.
+HTTP and does not import FSL-covered application code.
 [ADR-0020](../docs/decisions/0020-native-clients.md) records the layout and the
 gates.
 
