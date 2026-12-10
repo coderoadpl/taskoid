@@ -12,12 +12,14 @@ package final class GRDBTaskoidStore: TaskoidStore {
     package let identity: StoreIdentity
     package let databaseURL: URL
     package let outbox: OutboxRepository
-    private let pool: DatabasePool
+    package let installID: String
+    let pool: DatabasePool
 
-    private init(identity: StoreIdentity, databaseURL: URL, pool: DatabasePool) {
+    private init(identity: StoreIdentity, databaseURL: URL, pool: DatabasePool, installID: String) {
         self.identity = identity
         self.databaseURL = databaseURL
         self.pool = pool
+        self.installID = installID
         outbox = OutboxRepository(writer: pool)
     }
 
@@ -40,33 +42,32 @@ package final class GRDBTaskoidStore: TaskoidStore {
         )
         return try openStores.withLock { stores in
             let canonicalURL = canonicalDatabaseURL(databaseURL)
-            let pool = try FileCoordination.write(canonicalURL) { url in
+            let (pool, installID) = try FileCoordination.write(canonicalURL) { url in
                 let pool = try DatabasePool(
                     path: url.path(percentEncoded: false),
                     configuration: StoreConfiguration.make(readonly: false, options: options)
                 )
                 do {
-                    try prepare(pool, for: identity)
+                    return (pool, try prepare(pool, for: identity))
                 } catch {
                     try? pool.close()
                     throw error
                 }
-                return pool
             }
-            let store = GRDBTaskoidStore(identity: identity, databaseURL: canonicalURL, pool: pool)
+            let store = GRDBTaskoidStore(identity: identity, databaseURL: canonicalURL, pool: pool, installID: installID)
             stores = stores.mapValues { $0.filter { $0.value != nil } }.filter { !$0.value.isEmpty }
             stores[canonicalURL, default: []].append(WeakStore(value: store))
             return store
         }
     }
 
-    private static func prepare(_ pool: DatabasePool, for identity: StoreIdentity) throws {
+    private static func prepare(_ pool: DatabasePool, for identity: StoreIdentity) throws -> String {
         let migrator = StoreSchema.migrator
         if try pool.read(migrator.hasBeenSuperseded) {
             throw StoreError.schemaTooNew
         }
         try migrator.migrate(pool)
-        try pool.write { db in
+        return try pool.write { db in
             let recorded: [(MetaKey, String)] = [
                 (.origin, identity.origin),
                 (.principalId, identity.principalId),
@@ -85,7 +86,8 @@ package final class GRDBTaskoidStore: TaskoidStore {
                 principalId: try transaction.meta(.principalId) ?? "",
                 workspaceId: try transaction.meta(.workspaceId) ?? ""
             )
-            guard stored == identity else { throw StoreError.identityMismatch }
+            guard stored == identity, let installID = try transaction.meta(.installId) else { throw StoreError.identityMismatch }
+            return installID
         }
     }
 

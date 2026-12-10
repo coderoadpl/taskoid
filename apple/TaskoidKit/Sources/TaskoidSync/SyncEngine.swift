@@ -51,11 +51,17 @@ package actor SyncEngine {
     }
 
     @discardableResult
-    package func enqueue(_ command: SyncCommand, optimisticTask: TaskRecord? = nil, mutationID: UUID = UUID()) async throws -> OutboxRecord {
+    package func enqueue(
+        _ command: SyncCommand, optimisticTask: TaskRecord? = nil, mutationID: UUID = UUID(), replacing reviewed: OutboxRecord? = nil
+    ) async throws -> OutboxRecord {
         let now = try clock.now()
         let entry = try command.entry(createdAt: now, mutationID: mutationID)
         let (record, changed) = try await store.write { transaction in
             guard try transaction.meta(.accessRevoked) == nil else { throw SyncError.accessLost }
+            if let reviewed {
+                guard reviewed.state == .needsReview || reviewed.blockReason == "rejected:precondition_failed",
+                      try transaction.discardUnsynced(reviewed) else { throw SyncError.superseded }
+            }
             let record = try transaction.enqueue(entry)
             guard let optimisticTask, try transaction.meta(.cursorSeq) != nil else { return (record, false) }
             try transaction.upsert(optimisticTask)

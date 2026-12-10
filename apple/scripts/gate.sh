@@ -6,7 +6,7 @@ repo_root="$(cd "$apple_dir/.." && pwd)"
 kit_dir="$apple_dir/TaskoidKit"
 
 usage() {
-  echo "usage: apple/scripts/gate.sh spm|mac|ios|all" >&2
+  echo "usage: apple/scripts/gate.sh spm|mac|mac-ui|ios|all" >&2
   exit 2
 }
 
@@ -100,6 +100,11 @@ gate_mac() {
   xcodebuild_test TaskoidMac 'platform=macOS,arch=arm64' dd LM_SKIP_METADATA_EXTRACTION=YES
 }
 
+gate_mac_ui() {
+  "$apple_dir/scripts/bootstrap.sh"
+  xcodebuild_test TaskoidMacUI 'platform=macOS,arch=arm64' dd-ui LM_SKIP_METADATA_EXTRACTION=YES
+}
+
 gate_ios() {
   "$apple_dir/scripts/bootstrap.sh"
   local udid
@@ -111,6 +116,7 @@ gate_ios() {
 case "$1" in
   spm) gate_spm ;;
   mac) gate_mac ;;
+  mac-ui) gate_mac_ui ;;
   ios) gate_ios ;;
   all) gate_spm; gate_mac; gate_ios ;;
   *) usage ;;

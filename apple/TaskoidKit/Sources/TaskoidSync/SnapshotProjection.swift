@@ -54,12 +54,18 @@ struct SnapshotProjection: Sendable {
             models.append(try ReadModelRecord(kind: "portfolio", key: query.cacheKey, json: WireJSON.encode(portfolio), fetchedAt: now))
         }
         readModels = models
-        let taskWidgets = WidgetRows.tasks(records.tasks, now: now, timezone: scope.timezone)
+        let widgetProjects = Set(source.projects.filter { $0.sensitivity == .normal && $0.archivedAt == nil }.map(\.id))
+        let widgetTasks = records.tasks.filter { widgetProjects.contains($0.projectId) }
+        let widgetTaskIDs = Set(widgetTasks.map(\.id))
+        let excludedEpics = Set(records.tasks.filter { !widgetProjects.contains($0.projectId) }.compactMap(\.epicId))
+        let taskWidgets = WidgetRows.tasks(widgetTasks, now: now, timezone: scope.timezone)
         widgets = taskWidgets.merging([
-            .project: records.projects.filter { $0.archivedAt == nil }.map { WidgetRows.row("project", $0.id, $0.name) },
-            .epics: source.epics.filter { $0.state == .active }.map { WidgetRows.row("epic", $0.id, $0.name) },
-            .needsDecision: overview.needsDecision.map { WidgetRows.row("task", $0.id, $0.title, subtitle: $0.ref) },
-            .agents: overview.activeWorkLogs.map { WidgetRows.row("worklog", $0.id, $0.agentKind, subtitle: $0.host) },
+            .project: records.projects.filter { widgetProjects.contains($0.id) }.map { WidgetRows.row("project", $0.id, $0.name) },
+            .epics: source.epics.filter { $0.state == .active && !excludedEpics.contains($0.id) }.map { WidgetRows.row("epic", $0.id, $0.name) },
+            .needsDecision: overview.needsDecision.filter { widgetTaskIDs.contains($0.id) }.map { WidgetRows.row("task", $0.id, $0.title, subtitle: $0.ref) },
+            .agents: overview.activeWorkLogs.filter { log in
+                log.projectId.map(widgetProjects.contains) == true && log.taskIds.allSatisfy(widgetTaskIDs.contains)
+            }.map { WidgetRows.row("worklog", $0.id, $0.agentKind, subtitle: $0.host) },
         ]) { current, _ in current }
     }
 

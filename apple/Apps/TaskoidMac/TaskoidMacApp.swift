@@ -3,13 +3,28 @@ import TaskoidFeatures
 
 @main
 struct TaskoidMacApp: App {
-    @State private var workspace = MacWorkspaceModel()
+    @State private var workspace: MacWorkspaceModel
+
+    init() {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--workspace-ui-test") {
+            do {
+                _workspace = State(initialValue: try MacWorkspaceModel.uiTestFixture(environment: ProcessInfo.processInfo.environment))
+                return
+            } catch {
+                preconditionFailure("Invalid workspace UI test fixture: \(error)")
+            }
+        }
+        #endif
+        _workspace = State(initialValue: MacWorkspaceModel())
+    }
 
     var body: some Scene {
         Window("Taskoid", id: "portfolio") {
             MacRootView(workspace: workspace)
         }
         .defaultSize(width: 1250, height: 760)
+        .commands { WorkspaceCommands() }
 
         Settings {
             MacConnectionSettings(workspace: workspace)
@@ -18,35 +33,9 @@ struct TaskoidMacApp: App {
 }
 
 struct MacRootView: View {
-    enum Destination: String, CaseIterable, Identifiable {
-        case portfolio = "Portfolio"
-        case inbox = "Inbox"
-        case today = "Today"
-        case upcoming = "Upcoming"
-        case overview = "Overview"
-        case projects = "Projects"
-        case workLogs = "WorkLogs"
-        case unsynced = "Unsynced"
-
-        var id: Self { self }
-
-        var symbol: String {
-            switch self {
-            case .portfolio: "chart.bar.xaxis"
-            case .inbox: "tray"
-            case .today: "calendar"
-            case .upcoming: "calendar.badge.clock"
-            case .overview: "rectangle.grid.2x2"
-            case .projects: "folder"
-            case .workLogs: "clock.arrow.circlepath"
-            case .unsynced: "arrow.trianglehead.clockwise.icloud"
-            }
-        }
-    }
-
     let workspace: MacWorkspaceModel
-    let initialDestination: Destination = .portfolio
-    @State private var destination: Destination? = .portfolio
+    let initialDestination: WorkspaceDestination = .portfolio
+    @Environment(\.scenePhase) private var scenePhase
     @State private var onboardingPresented: Bool
 
     init(workspace: MacWorkspaceModel) {
@@ -61,22 +50,36 @@ struct MacRootView: View {
     var requiresOnboarding: Bool { workspace.portfolio == nil }
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $destination) {
-                Section("Workspace") {
-                    ForEach(Destination.allCases) { item in
-                        Label(item.rawValue, systemImage: item.symbol).tag(item)
-                    }
-                }
+        Group {
+            if let tasks = workspace.tasks {
+                split.modifier(WorkspaceSheets(model: tasks))
+                    .focusedSceneValue(\.workspaceCommands, tasks.showsSheet || onboardingPresented ? nil : tasks)
+                    .background(WorkspaceKeyMonitor(model: tasks, blocked: onboardingPresented || tasks.showsSheet))
+            } else {
+                split
             }
-            .listStyle(.sidebar)
-            .navigationTitle(workspace.workspaceName ?? "Taskoid")
-            .navigationSplitViewColumnWidth(min: 155, ideal: 182, max: 250)
+        }
+        .frame(minWidth: 850, minHeight: 540)
+        .sheet(isPresented: $onboardingPresented) { OnboardingView(workspace: workspace) }
+        .task(id: activeWorkspace) {
+            if scenePhase == .active { await workspace.tasks?.runWhileActive() }
+        }
+    }
+
+    private var activeWorkspace: ObjectIdentifier? {
+        scenePhase == .active ? workspace.tasks.map(ObjectIdentifier.init) : nil
+    }
+
+    private var split: some View {
+        NavigationSplitView {
+            WorkspaceSidebar(model: workspace.tasks)
+                .navigationTitle(workspace.workspaceName ?? "Taskoid")
+                .navigationSplitViewColumnWidth(min: 155, ideal: 182, max: 250)
         } detail: {
             detail
-                .navigationTitle((destination ?? initialDestination).rawValue)
+                .navigationTitle(workspace.tasks?.title ?? initialDestination.title)
                 .toolbar {
-                    if (destination ?? initialDestination) == .portfolio, let model = workspace.portfolio {
+                    if (workspace.tasks?.destination ?? initialDestination) == .portfolio, let model = workspace.portfolio {
                         ToolbarItemGroup { PortfolioToolbar(model: model) }
                     }
                     ToolbarItem {
@@ -84,13 +87,12 @@ struct MacRootView: View {
                     }
                 }
         }
-        .frame(minWidth: 850, minHeight: 540)
-        .sheet(isPresented: $onboardingPresented) { OnboardingView(workspace: workspace) }
     }
 
     @ViewBuilder private var detail: some View {
-        let current = destination ?? initialDestination
-        if current == .portfolio {
+        if let tasks = workspace.tasks, tasks.destination != .portfolio {
+            WorkspaceTaskScreen(model: tasks)
+        } else {
             if let model = workspace.portfolio {
                 HSplitView {
                     PortfolioTimelineView(model: model).frame(minWidth: 390, maxWidth: .infinity)
@@ -113,8 +115,6 @@ struct MacRootView: View {
                 }
                 .accessibilityIdentifier("portfolio-connect")
             }
-        } else {
-            ContentUnavailableView(current.rawValue, systemImage: current.symbol, description: Text("This view is not available in this build."))
         }
     }
 }
