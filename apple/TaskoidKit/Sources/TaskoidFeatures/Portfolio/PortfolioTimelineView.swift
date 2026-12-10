@@ -49,9 +49,11 @@ public struct PortfolioTimelineView: View {
         .background(.background)
         .focusScope(focusScope)
         .focusable()
+        .focusEffectDisabled()
         .focused($timelineFocused)
         .defaultFocus($timelineFocused, true)
-        .onKeyPress("t") {
+        .onKeyPress(characters: CharacterSet(charactersIn: "tT")) { press in
+            guard press.modifiers.intersection([.command, .control, .option]).isEmpty else { return .ignored }
             model.jumpToToday()
             return .handled
         }
@@ -325,14 +327,41 @@ private struct TimelineSlice: View {
                 progress.clip(to: shape)
                 progress.fill(Path(CGRect(x: rect.minX, y: rect.minY, width: bar.progress, height: rect.height)), with: .color(ink.opacity(0.55)))
             }
-            context.stroke(shape, with: .color(ink.opacity(0.85)), style: .init(lineWidth: 1, dash: bar.dashedEnd ? [3, 3] : []))
+            drawOutline(shape, rect: rect, derivedEnd: bar.dashedEnd && !bar.continuesRight, ink: ink, context: context)
             if bar.continuesLeft { drawContinuation(at: rect.minX + 5, y: rect.midY, direction: -1, context: context) }
             if bar.continuesRight { drawContinuation(at: rect.maxX - 5, y: rect.midY, direction: 1, context: context) }
+            if bar.source.blocked { drawBlockedBadge(on: rect, leadingOverflow: bar.continuesLeft, context: context) }
         }
         let bottom = CGFloat(row) * PortfolioLayout.rowHeight + 29
         for x in bar.ticks {
             line(context, from: .init(x: x, y: bottom - 8), to: .init(x: x, y: bottom), color: .primary, width: 1.5)
         }
+    }
+
+    private func drawOutline(_ shape: Path, rect: CGRect, derivedEnd: Bool, ink: Color, context: GraphicsContext) {
+        let stroke = GraphicsContext.Shading.color(ink.opacity(0.85))
+        guard derivedEnd else {
+            context.stroke(shape, with: stroke, lineWidth: 1)
+            return
+        }
+        let bounds = rect.insetBy(dx: -1, dy: -1)
+        let trailingWidth = min(7, rect.width / 3) + 1
+        let (end, body) = bounds.divided(atDistance: trailingWidth, from: .maxXEdge)
+        var solid = context
+        solid.clip(to: Path(body))
+        solid.stroke(shape, with: stroke, lineWidth: 1)
+        var dashed = context
+        dashed.clip(to: Path(end))
+        dashed.stroke(shape, with: stroke, style: .init(lineWidth: 1, dash: [2, 2]))
+    }
+
+    private func drawBlockedBadge(on rect: CGRect, leadingOverflow: Bool, context: GraphicsContext) {
+        let inset: CGFloat = leadingOverflow ? 15 : 8
+        let x = min(layout.width - 6, max(6, min(rect.minX + inset, rect.midX)))
+        let badge = Text(Image(systemName: "exclamationmark.circle.fill"))
+            .font(.system(size: 12, weight: .semibold)).foregroundStyle(.orange)
+        context.fill(Path(ellipseIn: CGRect(x: x - 5, y: rect.midY - 5, width: 10, height: 10)), with: .style(.background))
+        context.draw(badge, at: CGPoint(x: x, y: rect.midY))
     }
 
     private func drawContinuation(at x: CGFloat, y: CGFloat, direction: CGFloat, context: GraphicsContext) {

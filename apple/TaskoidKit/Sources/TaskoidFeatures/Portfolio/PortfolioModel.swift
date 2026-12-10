@@ -10,17 +10,18 @@ public final class PortfolioModel {
     }
 
     public var zoom: PortfolioZoom = .month {
-        didSet { if oldValue != zoom { data = nil } }
+        didSet { if oldValue != zoom { state = .loading } }
     }
 
     private(set) var state: LoadState = .idle
-    private(set) var data: PortfolioData?
     private(set) var selected: PortfolioData.Bar?
     private(set) var inspection: EpicInspection?
     private(set) var inspectionError: String?
+    private(set) var loadingInspection = false
     private(set) var loadingMoreTasks = false
     private(set) var loadingMoreLogs = false
     private(set) var refreshID = UUID()
+    private var snapshot: PortfolioSnapshot?
     private var anchor: TimelineDay
     private var loadID = UUID()
     private var selectionID = UUID()
@@ -39,18 +40,26 @@ public final class PortfolioModel {
 
     var today: TimelineDay { TimelineDay(local: now(), zone: timezone) }
     var window: PortfolioWindow { .init(zoom: zoom, anchor: anchor, weekStart: weekStart) }
+    var data: PortfolioData? {
+        guard let snapshot, snapshot.days.contains(window.visible) else { return nil }
+        return snapshot.data
+    }
     var selectedID: String? { selected?.epicID }
     var inspectionRequest: UUID { selectionID }
 
     public func jumpToToday() { setAnchor(today) }
-    public func refresh() { refreshID = UUID() }
+    public func refresh() {
+        refreshID = UUID()
+        state = .loading
+        if selectedID != nil { beginInspectionRequest() }
+    }
 
     func move(_ screens: Int) { setAnchor(window.neighboringAnchor(screens)) }
 
     private func setAnchor(_ newAnchor: TimelineDay) {
         let before = window
         anchor = newAnchor
-        if before != window { data = nil }
+        if before != window { state = .loading }
     }
 
     func load() async {
@@ -59,27 +68,53 @@ public final class PortfolioModel {
         let id = UUID()
         loadID = id
         state = .loading
+
+        func isCurrent() -> Bool {
+            !Task.isCancelled && loadID == id && window == self.window && refresh == refreshID
+        }
+
+        do {
+            if let cached = try await repository.cachedWindow(visible: window.visible), isCurrent() {
+                snapshot = cached
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard isCurrent() else { return }
+            if (error as? SyncError) == .accessLost { clearRevokedData() }
+        }
+
+        guard isCurrent() else { return }
         do {
             let response = try await repository.load(visible: window.visible, expanded: window.expanded, slot: window.zoom.cacheSlot)
-            guard !Task.isCancelled, loadID == id, window == self.window, refresh == refreshID else { return }
-            data = response.data
+            guard isCurrent() else { return }
+            if let snapshot = response.snapshot { self.snapshot = snapshot }
             state = response.offline ? .offline : .synced
         } catch is CancellationError {
             return
         } catch {
-            guard !Task.isCancelled, loadID == id, window == self.window, refresh == refreshID else { return }
-            data = nil
+            guard isCurrent() else { return }
+            if (error as? SyncError) == .accessLost { clearRevokedData() }
             state = .failed(ConnectionFeedback.message(for: error))
-            if let error = error as? SyncError, error == .accessLost || error == .superseded { select(nil) }
         }
+    }
+
+    private func clearRevokedData() {
+        snapshot = nil
+        select(nil)
     }
 
     func select(_ bar: PortfolioData.Bar?) {
         guard bar?.epicID != selectedID else { return }
         selected = bar?.epicID == nil ? nil : bar
-        selectionID = UUID()
         inspection = nil
+        beginInspectionRequest()
+    }
+
+    private func beginInspectionRequest() {
+        selectionID = UUID()
         inspectionError = nil
+        loadingInspection = selectedID != nil
         loadingMoreTasks = false
         loadingMoreLogs = false
     }
@@ -87,7 +122,9 @@ public final class PortfolioModel {
     func loadInspection() async {
         guard let id = selectedID else { return }
         let request = selectionID
+        loadingInspection = true
         inspectionError = nil
+        defer { if request == selectionID { loadingInspection = false } }
         do {
             let result = try await repository.inspect(epicID: id)
             guard !Task.isCancelled, request == selectionID else { return }
@@ -98,7 +135,7 @@ public final class PortfolioModel {
     }
 
     func loadMoreTasks() async {
-        guard !loadingMoreTasks, let epicID = selectedID, let cursor = inspection?.tasks.nextCursor else { return }
+        guard !loadingInspection, !loadingMoreTasks, let epicID = selectedID, let cursor = inspection?.tasks.nextCursor else { return }
         let request = selectionID
         loadingMoreTasks = true
         inspectionError = nil
@@ -113,7 +150,7 @@ public final class PortfolioModel {
     }
 
     func loadMoreWorkLogs() async {
-        guard !loadingMoreLogs, let epicID = selectedID, let cursor = inspection?.workLogs.nextCursor else { return }
+        guard !loadingInspection, !loadingMoreLogs, let epicID = selectedID, let cursor = inspection?.workLogs.nextCursor else { return }
         let request = selectionID
         loadingMoreLogs = true
         inspectionError = nil
@@ -135,10 +172,10 @@ public final class PortfolioModel {
 
     private func handleInspectionError(_ error: any Error, request: UUID) {
         guard !(error is CancellationError), !Task.isCancelled, request == selectionID else { return }
-        if let error = error as? SyncError, error == .accessLost || error == .superseded {
-            data = nil
+        if (error as? SyncError) == .accessLost {
+            loadID = UUID()
+            clearRevokedData()
             state = .failed(ConnectionFeedback.message(for: error))
-            select(nil)
         } else {
             inspectionError = ConnectionFeedback.message(for: error)
         }

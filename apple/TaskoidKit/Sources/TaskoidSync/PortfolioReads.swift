@@ -49,7 +49,7 @@ package struct PortfolioDays: Codable, Equatable, Sendable {
         self.through = through
     }
 
-    func contains(_ other: Self) -> Bool { from <= other.from && other.through <= through }
+    package func contains(_ other: Self) -> Bool { from <= other.from && other.through <= through }
 }
 
 package struct PortfolioData: Codable, Sendable {

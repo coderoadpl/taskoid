@@ -16,6 +16,16 @@ struct WorkLogActions {
     let links: any LinkOpener
     let pasteboard: any PasteboardWriter
 
+    static func buttonTitle(for action: EpicWorkLog.Action) -> String {
+        switch action {
+        case .url: return "Open thread"
+        case .terminal: return "Copy resume command"
+        case .copy(let value, _):
+            guard let url = URLComponents(string: value), url.scheme != nil, let host = url.host, !host.isEmpty else { return "Copy ID" }
+            return "Copy link"
+        }
+    }
+
     func perform(_ action: EpicWorkLog.Action) -> Bool {
         switch action {
         case .url(let raw):
@@ -84,9 +94,8 @@ public struct EpicInspectorView: View {
                         summary(selected, detail: model.inspection?.summary)
                         if let error = model.inspectionError {
                             Label(error, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.secondary)
-                            if model.inspection == nil {
-                                Button("Retry") { Task { await model.loadInspection() } }
-                            }
+                            Button("Retry") { Task { await model.loadInspection() } }
+                                .disabled(model.loadingInspection || model.loadingMoreTasks || model.loadingMoreLogs)
                         }
                         if let inspection = model.inspection {
                             tasks(inspection.tasks)
@@ -154,7 +163,8 @@ public struct EpicInspectorView: View {
                 }
             }
             if page.nextCursor != nil {
-                Button("Load more tasks") { Task { await model.loadMoreTasks() } }.disabled(model.loadingMoreTasks)
+                Button("Load more tasks") { Task { await model.loadMoreTasks() } }
+                    .disabled(model.loadingInspection || model.loadingMoreTasks)
             }
         }
     }
@@ -178,19 +188,20 @@ public struct EpicInspectorView: View {
             }
             if let actionFeedback { Text(verbatim: actionFeedback).font(.caption).foregroundStyle(.secondary) }
             if page.nextCursor != nil {
-                Button("Load more WorkLogs") { Task { await model.loadMoreWorkLogs() } }.disabled(model.loadingMoreLogs)
+                Button("Load more WorkLogs") { Task { await model.loadMoreWorkLogs() } }
+                    .disabled(model.loadingInspection || model.loadingMoreLogs)
             }
         }
     }
 
     private func actionButton(_ action: EpicWorkLog.Action) -> some View {
-        let label: String
+        let label = WorkLogActions.buttonTitle(for: action)
         let icon: String
         let help: String
         switch action {
-        case .url: (label, icon, help) = ("Open thread", "arrow.up.right", "Open the WorkLog thread in its default app.")
-        case .terminal: (label, icon, help) = ("Copy resume command", "document.on.document", "Copy the command without running it.")
-        case .copy(_, let hint): (label, icon, help) = ("Copy resume command", "document.on.document", hint)
+        case .url: (icon, help) = ("arrow.up.right", "Open the WorkLog thread in its default app.")
+        case .terminal: (icon, help) = ("document.on.document", "Copy the command without running it.")
+        case .copy(_, let hint): (icon, help) = ("document.on.document", hint)
         }
         return Button {
             let success = actions.perform(action)

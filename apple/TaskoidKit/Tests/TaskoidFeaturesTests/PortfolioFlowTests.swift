@@ -24,13 +24,70 @@ struct PortfolioFlowTests {
 
         await transport.setFailure(.network, whileVerifying: true)
         relaunched.move(1)
+        #expect(relaunched.state == .loading && relaunched.data != nil)
         await relaunched.load()
         #expect(relaunched.state == .offline && relaunched.data != nil)
         relaunched.move(1)
+        #expect(relaunched.state == .loading && relaunched.data == nil)
         await relaunched.load()
         #expect(relaunched.state == .offline && relaunched.data == nil)
         relaunched.jumpToToday()
         #expect(relaunched.window.visible.from == "2026-12-01")
+    }
+
+    @Test func zoomShowsPersistedCacheBeforeStartingTheNetworkRead() async throws {
+        let fixture = try FlowFixture()
+        defer { fixture.removeFiles() }
+        let transport = StubPortfolioTransport(scope: fixture.connection.identity)
+        let original = try fixture.model(transport: transport)
+        await original.load()
+        #expect(original.state == .synced)
+
+        let relaunched = try fixture.model(transport: transport)
+        relaunched.zoom = .week
+        #expect(relaunched.state == .loading && relaunched.data == nil)
+        await transport.beforeNextPortfolioRead {
+            await MainActor.run {
+                #expect(relaunched.state == .loading)
+                #expect(relaunched.data?.groups.first?.bars.first?.epicID == "epic")
+            }
+        }
+        await transport.setFailure(.network, whileVerifying: false)
+        await relaunched.load()
+        #expect(relaunched.state == .offline && relaunched.data != nil)
+    }
+
+    @Test func supersededPortfolioReadRetriesWithoutClosingTheInspector() async throws {
+        let fixture = try FlowFixture()
+        defer { fixture.removeFiles() }
+        let transport = StubPortfolioTransport(scope: fixture.connection.identity)
+        let model = try fixture.model(transport: transport)
+        await model.load()
+        model.select(try #require(model.data?.groups.first?.bars.first))
+        await model.loadInspection()
+
+        let store = try fixture.store()
+        await transport.beforeNextPortfolioRead {
+            try await store.write { transaction in
+                try transaction.setMeta(.accessEpoch, UUID().uuidString)
+            }
+            await MainActor.run {
+                #expect(model.state == .loading)
+                #expect(model.data != nil && model.selectedID == "epic")
+                #expect(model.inspection?.workLogs.items.map(\.id) == ["work-log"])
+            }
+        }
+        await model.load()
+        #expect(await transport.portfolioRequests.count == 3)
+        #expect(model.state == .synced && model.data != nil && model.selectedID == "epic")
+        #expect(model.inspection?.workLogs.items.map(\.id) == ["work-log"])
+        #expect(model.inspectionError == nil)
+
+        await transport.setFailure(.superseded, whileVerifying: false)
+        await model.load()
+        #expect(await transport.portfolioRequests.count == 5)
+        #expect(model.state == .failed(ConnectionFeedback.message(for: SyncError.superseded)))
+        #expect(model.data != nil && model.selectedID == "epic" && model.inspection != nil)
     }
 
     @Test func verifiedAccessLossPurgesCacheAndPreventsSubsequentOfflineReuse() async throws {
@@ -39,10 +96,12 @@ struct PortfolioFlowTests {
         let transport = StubPortfolioTransport(scope: fixture.connection.identity)
         let model = try fixture.model(transport: transport)
         await model.load()
-        #expect(model.data != nil)
+        model.select(try #require(model.data?.groups.first?.bars.first))
+        await model.loadInspection()
+        #expect(model.inspection != nil)
         await transport.setFailure(.httpDenial(status: 403), whileVerifying: true)
         await model.load()
-        #expect(model.data == nil)
+        #expect(model.data == nil && model.selectedID == nil && model.inspection == nil)
         let store = try fixture.store()
         #expect(try await store.readModel(kind: "portfolio-window-v1", key: "month") == nil)
         #expect(try await store.meta()[.accessRevoked] == "true")
@@ -74,6 +133,30 @@ struct PortfolioFlowTests {
         #expect(model.selectedID == nil && model.inspection == nil)
     }
 
+    @Test func refreshRequestsNewDetailAndWorkLogsForTheOpenInspector() async throws {
+        let fixture = try FlowFixture()
+        defer { fixture.removeFiles() }
+        let transport = StubPortfolioTransport(scope: fixture.connection.identity)
+        let model = try fixture.model(transport: transport)
+        await model.load()
+        model.select(try #require(model.data?.groups.first?.bars.first))
+        await model.loadInspection()
+        let previousRequest = model.inspectionRequest
+        #expect(model.inspection?.summary.name == "Release")
+        #expect(model.inspection?.workLogs.items.map(\.id) == ["work-log"])
+
+        await transport.updateInspection()
+        model.refresh()
+        #expect(model.inspectionRequest != previousRequest)
+        #expect(model.selectedID == "epic" && model.loadingInspection)
+        #expect(model.inspection?.summary.name == "Release")
+        #expect(model.inspection?.workLogs.items.map(\.id) == ["work-log"])
+        await model.loadInspection()
+        #expect(model.selectedID == "epic" && !model.loadingInspection)
+        #expect(model.inspection?.summary.name == "Updated release")
+        #expect(model.inspection?.workLogs.items.map(\.id) == ["work-log-updated"])
+    }
+
     @Test func openThreadUsesTheExactHTTPSURLAndRejectsOtherSchemes() throws {
         let recorder = ActionRecorder()
         let actions = WorkLogActions(links: recorder, pasteboard: recorder)
@@ -83,6 +166,12 @@ struct PortfolioFlowTests {
         #expect(!actions.perform(.url("file:///Applications/Terminal.app")))
         #expect(!actions.perform(.url("https://user:pass@app.t3.codes/threads/environment/thread")))
         #expect(recorder.opened.count == 1 && recorder.copied.isEmpty)
+    }
+
+    @Test func workLogActionTitlesDistinguishResumeCommandsFromCopiedIDsAndLinks() {
+        #expect(WorkLogActions.buttonTitle(for: .terminal(["codex", "resume", "session-1"])) == "Copy resume command")
+        #expect(WorkLogActions.buttonTitle(for: .copy("thread-id", label: "T3 Code thread id")) == "Copy ID")
+        #expect(WorkLogActions.buttonTitle(for: .copy("https://app.t3.codes/threads/env/thread", label: "Thread link")) == "Copy link")
     }
 
     @Test func terminalAndCopyUseOnlyThePasteboard() {
@@ -185,8 +274,16 @@ private actor StubPortfolioTransport: PortfolioReadTransport {
     private(set) var inspectorRequests: Set<String> = []
     private var failure: SyncError?
     private var failVerification = false
+    private var portfolioReadHook: (@Sendable () async throws -> Void)?
+    private var inspectionUpdated = false
 
     init(scope: StoreIdentity) { self.scope = scope }
+
+    func beforeNextPortfolioRead(_ hook: @escaping @Sendable () async throws -> Void) {
+        portfolioReadHook = hook
+    }
+
+    func updateInspection() { inspectionUpdated = true }
 
     func setFailure(_ error: SyncError, whileVerifying: Bool) {
         failure = error
@@ -198,8 +295,12 @@ private actor StubPortfolioTransport: PortfolioReadTransport {
         return .init(identity: scope, workspaceSlug: "pinned", timezone: "UTC", inboxProjectId: "inbox")
     }
 
-    func readPortfolio(_ days: PortfolioDays) throws -> PortfolioData {
+    func readPortfolio(_ days: PortfolioDays) async throws -> PortfolioData {
         portfolioRequests.append(days)
+        if let hook = portfolioReadHook {
+            portfolioReadHook = nil
+            try await hook()
+        }
         if let failure { throw failure }
         return .init(timezone: "UTC", groups: [.init(id: "project", key: "P", name: "Project", bars: [
             .init(epicID: "epic", ref: "E-1", name: "Release", start: "2026-12-07", end: "2026-12-31", endSource: "projected",
@@ -209,7 +310,8 @@ private actor StubPortfolioTransport: PortfolioReadTransport {
 
     func epicSummary(id: String) -> EpicSummary {
         inspectorRequests.insert("summary:\(id)")
-        return .init(name: "Release", ref: "E-1", description: "Summary", state: "active", percent: 40, completed: 2, total: 5)
+        return .init(name: inspectionUpdated ? "Updated release" : "Release", ref: "E-1", description: "Summary",
+                     state: "active", percent: 40, completed: 2, total: 5)
     }
 
     func epicTasks(epicID: String, cursor: String?) -> PortfolioPage<EpicTask> {
@@ -219,7 +321,8 @@ private actor StubPortfolioTransport: PortfolioReadTransport {
 
     func epicWorkLogs(epicID: String, cursor: String?) -> PortfolioPage<EpicWorkLog> {
         inspectorRequests.insert("worklogs:\(epicID):\(cursor ?? "first")")
-        let log = EpicWorkLog(id: cursor == nil ? "work-log" : "work-log-2", title: "Verification", host: "dev", agentKind: "t3-code",
+        let firstID = inspectionUpdated ? "work-log-updated" : "work-log"
+        let log = EpicWorkLog(id: cursor == nil ? firstID : "work-log-2", title: "Verification", host: "dev", agentKind: "t3-code",
                              state: "ended", timestamp: Date(timeIntervalSince1970: 1_796_981_400), action: .url("https://app.t3.codes/threads/env/thread"))
         return .init(items: [log], nextCursor: cursor == nil ? "next" : nil)
     }

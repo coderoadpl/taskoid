@@ -69,9 +69,8 @@ public final class MacWorkspaceModel {
 
     public convenience init(defaults: UserDefaults = .standard) {
         let session = UUID()
-        let host = "taskoid-mac-\(ProcessInfo.processInfo.hostName)"
         self.init(defaults: defaults, onboarding: OnboardingModel()) { connection in
-            try PortfolioRepository.live(connection: connection, sessionID: session, host: host, appGroup: "group.pl.coderoad.taskoid")
+            try PortfolioRepository.live(connection: connection, sessionID: session, appGroup: "group.pl.coderoad.taskoid")
         }
     }
 

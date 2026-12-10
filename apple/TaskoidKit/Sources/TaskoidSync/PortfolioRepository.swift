@@ -5,8 +5,13 @@ package enum PortfolioCacheSlot: String, CaseIterable, Sendable {
     case week, month, quarter
 }
 
+package struct PortfolioSnapshot: Codable, Sendable {
+    package let days: PortfolioDays
+    package let data: PortfolioData
+}
+
 package struct PortfolioWindowRead: Sendable {
-    package let data: PortfolioData?
+    package let snapshot: PortfolioSnapshot?
     package let offline: Bool
 }
 
@@ -23,11 +28,6 @@ package struct EpicInspection: Sendable {
 }
 
 package struct PortfolioRepository: Sendable {
-    private struct CachedWindow: Codable {
-        let days: PortfolioDays
-        let data: PortfolioData
-    }
-
     private static let cacheKind = "portfolio-window-v1"
     private let store: any TaskoidStore
     private let transport: any PortfolioReadTransport
@@ -40,31 +40,29 @@ package struct PortfolioRepository: Sendable {
         access = AccessGuard(store: store, transport: transport, effects: .init(), activeStore: activeStore)
     }
 
-    package static func live(connection: WorkspaceConnection, sessionID: UUID, host: String, appGroup: String) throws -> Self {
-        let transport = try HTTPSyncTransport(scope: connection.identity, workspaceSlug: connection.slug, sessionID: sessionID, host: host)
+    package static func live(connection: WorkspaceConnection, sessionID: UUID, appGroup: String) throws -> Self {
+        let transport = try HTTPSyncTransport(scope: connection.identity, workspaceSlug: connection.slug, sessionID: sessionID, host: "taskoid-mac")
         let store = try GRDBTaskoidStore.open(location: StoreLocation.resolve(appGroup: appGroup), identity: transport.scope)
         return try Self(store: store, transport: transport, activeStore: ActiveStoreKey(suiteName: appGroup))
     }
 
     package func load(visible: PortfolioDays, expanded: PortfolioDays, slot: PortfolioCacheSlot) async throws -> PortfolioWindowRead {
         do {
-            let data = try await scopedRead { epoch in
+            let snapshot = try await scopedRead { epoch in
                 let data = try await transport.readPortfolio(expanded)
-                let window = CachedWindow(days: expanded, data: data)
-                let record = try ReadModelRecord(kind: Self.cacheKind, key: slot.rawValue, json: WireJSON.encode(window), fetchedAt: .now)
+                let snapshot = PortfolioSnapshot(days: expanded, data: data)
+                let record = try ReadModelRecord(kind: Self.cacheKind, key: slot.rawValue, json: WireJSON.encode(snapshot), fetchedAt: .now)
                 try Task.checkCancellation()
                 try await store.write { transaction in
                     guard try transaction.meta(.accessEpoch) == epoch else { throw SyncError.superseded }
                     try transaction.putReadModel(record)
                     try transaction.setMeta(.accessRevoked, nil)
                 }
-                return data
+                return snapshot
             }
-            return .init(data: data, offline: false)
-        } catch SyncError.network {
-            return try await offlineWindow(visible)
-        } catch SyncError.problem(.unavailable), SyncError.problem(.tailnetIdentityUnavailable) {
-            return try await offlineWindow(visible)
+            return .init(snapshot: snapshot, offline: false)
+        } catch SyncError.network, SyncError.problem(.unavailable), SyncError.problem(.tailnetIdentityUnavailable) {
+            return try await .init(snapshot: cachedWindow(visible: visible), offline: true)
         }
     }
 
@@ -86,6 +84,24 @@ package struct PortfolioRepository: Sendable {
     }
 
     private func scopedRead<T>(detail: Bool = false, operation: (String?) async throws -> T) async throws -> T {
+        try await retrySuperseded { try await readOnce(detail: detail, operation: operation) }
+    }
+
+    private func retrySuperseded<T>(_ operation: () async throws -> T) async throws -> T {
+        do {
+            return try await operation()
+        } catch SyncError.superseded {
+            try Task.checkCancellation()
+            do {
+                return try await operation()
+            } catch SyncError.superseded {
+                guard try await store.meta()[.accessRevoked] == nil else { throw SyncError.accessLost }
+                throw SyncError.superseded
+            }
+        }
+    }
+
+    private func readOnce<T>(detail: Bool, operation: (String?) async throws -> T) async throws -> T {
         let epoch = try await store.meta()[.accessEpoch]
         var phase = AccessGuard.Phase.verification
         do {
@@ -107,20 +123,22 @@ package struct PortfolioRepository: Sendable {
         }
     }
 
-    private func offlineWindow(_ visible: PortfolioDays) async throws -> PortfolioWindowRead {
-        let initial = try await store.meta()
-        guard initial[.accessRevoked] == nil else { throw SyncError.accessLost }
-        var newest: (date: Int64, data: PortfolioData)?
-        for slot in PortfolioCacheSlot.allCases {
-            guard let record = try await store.readModel(kind: Self.cacheKind, key: slot.rawValue),
-                  let cached = try? WireJSON.decode(CachedWindow.self, from: record.json), cached.days.contains(visible)
-            else { continue }
-            if newest.map({ $0.date < record.fetchedAt }) ?? true { newest = (record.fetchedAt, cached.data) }
+    package func cachedWindow(visible: PortfolioDays) async throws -> PortfolioSnapshot? {
+        try await retrySuperseded {
+            let initial = try await store.meta()
+            guard initial[.accessRevoked] == nil else { throw SyncError.accessLost }
+            var newest: (date: Int64, snapshot: PortfolioSnapshot)?
+            for slot in PortfolioCacheSlot.allCases {
+                guard let record = try await store.readModel(kind: Self.cacheKind, key: slot.rawValue),
+                      let snapshot = try? WireJSON.decode(PortfolioSnapshot.self, from: record.json), snapshot.days.contains(visible)
+                else { continue }
+                if newest.map({ $0.date < record.fetchedAt }) ?? true { newest = (record.fetchedAt, snapshot) }
+            }
+            try Task.checkCancellation()
+            let final = try await store.meta()
+            guard final[.accessRevoked] == nil else { throw SyncError.accessLost }
+            guard final[.accessEpoch] == initial[.accessEpoch] else { throw SyncError.superseded }
+            return newest?.snapshot
         }
-        try Task.checkCancellation()
-        let final = try await store.meta()
-        guard final[.accessRevoked] == nil else { throw SyncError.accessLost }
-        guard final[.accessEpoch] == initial[.accessEpoch] else { throw SyncError.superseded }
-        return .init(data: newest?.data, offline: true)
     }
 }
