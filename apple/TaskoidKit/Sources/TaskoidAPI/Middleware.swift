@@ -39,7 +39,7 @@ actor ResponseMetadataCapture {
 }
 
 struct TaskoidMiddleware: ClientMiddleware {
-    let workspaceSlug: String
+    let workspaceSlug: String?
     let sessionID: UUID
     let host: String
     let source: TaskoidSource
@@ -55,7 +55,11 @@ struct TaskoidMiddleware: ClientMiddleware {
         next: @Sendable (HTTPRequest, HTTPBody?, URL) async throws -> (HTTPResponse, HTTPBody?)
     ) async throws -> (HTTPResponse, HTTPBody?) {
         var request = request
-        try set(workspaceSlug, for: TaskoidHeaders.tenant, in: &request.headerFields)
+        if let workspaceSlug {
+            try set(workspaceSlug, for: TaskoidHeaders.tenant, in: &request.headerFields)
+        } else if operationID != Operations.CurrentMe.id {
+            throw TaskoidProtocolError.invalidRequestHeader("x-tenant")
+        }
         if let write {
             let key = write.clientMutationId
             guard (1...255).contains(key.utf8.count), key.utf8.allSatisfy({ (33...126).contains($0) }) else {

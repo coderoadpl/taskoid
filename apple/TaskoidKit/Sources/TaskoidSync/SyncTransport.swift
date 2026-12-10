@@ -36,10 +36,13 @@ package struct SyncReceipt: Codable, Equatable, Sendable {
     }
 }
 
-package protocol SyncTransport: Sendable {
+package protocol ScopedTransport: Sendable {
     var scope: StoreIdentity { get }
-    var receiptBinding: String { get }
     func verifyScope() async throws -> VerifiedScope
+}
+
+package protocol SyncTransport: ScopedTransport {
+    var receiptBinding: String { get }
     func hasChanges(since: String) async throws -> Bool
     func snapshot() async throws -> SyncSnapshot
     func overview() async throws -> SyncOverview
@@ -89,7 +92,8 @@ package struct HTTPSyncTransport: SyncTransport {
         sessionID: UUID,
         host: String,
         credential: SyncCredential? = nil,
-        receiptBinding: String = UUID().uuidString.lowercased()
+        receiptBinding: String = UUID().uuidString.lowercased(),
+        session: URLSession? = nil
     ) throws {
         let origin = try Self.origin(scope.origin)
         guard let binding = UUID(uuidString: receiptBinding), binding.uuid.6 >> 4 == 4, binding.uuid.8 >> 6 == 2 else {
@@ -100,7 +104,7 @@ package struct HTTPSyncTransport: SyncTransport {
         self.workspaceSlug = workspaceSlug
         client = TaskoidClient(
             serverURL: origin, workspaceSlug: workspaceSlug, sessionID: sessionID, host: host,
-            session: Self.session(credential: credential)
+            session: session ?? Self.session(credential: credential)
         )
     }
 
@@ -203,6 +207,10 @@ package struct HTTPSyncTransport: SyncTransport {
     }
 
     private func request<Value>(_ operation: () async throws -> Value) async throws -> Value {
+        try await Self.normalized(operation)
+    }
+
+    static func normalized<Value>(_ operation: () async throws -> Value) async throws -> Value {
         do {
             return try await operation()
         } catch let error as TaskoidProblemError {
@@ -229,6 +237,31 @@ package struct HTTPSyncTransport: SyncTransport {
         } catch {
             throw SyncError.invalidResponse
         }
+    }
+}
+
+extension HTTPSyncTransport: PortfolioReadTransport {
+    package func readPortfolio(_ days: PortfolioDays) async throws -> PortfolioData {
+        try await PortfolioData(portfolio(.init(from: days.from, to: days.through, includeClosed: ._true)))
+    }
+
+    package func epicSummary(id: String) async throws -> EpicSummary {
+        let epic = try await request { try await client.epicGet(id: id).data }
+        guard epic.id == id, epic.workspaceId == scope.workspaceId else { throw SyncError.invalidResponse }
+        return .init(name: epic.name, ref: epic.ref, description: epic.description, state: epic.state.rawValue,
+                     percent: epic.progress.percent.map(Double.init), completed: epic.progress.completed, total: epic.progress.total)
+    }
+
+    package func epicTasks(epicID: String, cursor: String?) async throws -> PortfolioPage<EpicTask> {
+        let page = try await request { try await client.tasks(.init(cursor: cursor, limit: 50, epicId: epicID)).data }
+        guard page.items.allSatisfy({ $0.epicId == epicID }) else { throw SyncError.invalidResponse }
+        return .init(items: page.items.map { .init(id: $0.id, ref: $0.ref, title: $0.title, status: $0.statusCategory) },
+                     nextCursor: page.nextCursor)
+    }
+
+    package func epicWorkLogs(epicID: String, cursor: String?) async throws -> PortfolioPage<EpicWorkLog> {
+        let page = try await request { try await client.workLogs(.init(cursor: cursor, limit: 50, epicId: epicID)).data }
+        return .init(items: page.items.map(EpicWorkLog.init), nextCursor: page.nextCursor)
     }
 }
 

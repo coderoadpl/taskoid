@@ -10,7 +10,7 @@ package enum SyncCodes {
 
 struct AccessGuard: Sendable {
     let store: any TaskoidStore
-    let transport: any SyncTransport
+    let transport: any ScopedTransport
     let effects: SyncEffects
     let activeStore: ActiveStoreKey?
 

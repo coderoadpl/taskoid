@@ -1,0 +1,78 @@
+#if os(macOS)
+import SwiftUI
+
+public struct OnboardingView: View {
+    private let workspace: MacWorkspaceModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var verifyID: UUID?
+
+    public init(workspace: MacWorkspaceModel) {
+        self.workspace = workspace
+    }
+
+    public var body: some View {
+        @Bindable var model = workspace.onboarding
+        VStack(alignment: .leading, spacing: 18) {
+            Label("CONNECT TASKOID", systemImage: "point.3.connected.trianglepath.dotted")
+                .font(.caption2.weight(.semibold)).tracking(1.5).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Connect to your workspace").font(.title.weight(.semibold))
+                Text("Connect your Mac to Tailscale, then use the HTTPS address of your Taskoid server. In single-owner mode, Tailscale identifies the owner and the server grants access to one workspace. No Taskoid password is needed.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Server origin").font(.headline)
+                TextField("https://taskoid.example.ts.net", text: $model.origin)
+                    .textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced))
+                    .onSubmit(check)
+                    .accessibilityLabel("Server origin")
+                if case .failed(let reason) = model.phase {
+                    Label(reason, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.orange)
+                }
+            }
+            if case let .verified(connection) = model.phase {
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.title2)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: connection.name).fontWeight(.semibold)
+                        Text(verbatim: connection.slug).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text("Verified workspace").font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(10)
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                .accessibilityElement(children: .combine)
+            }
+            HStack {
+                Button("Cancel", role: .cancel) { dismiss() }
+                Spacer()
+                if model.phase == .checking { ProgressView().controlSize(.small).accessibilityLabel("Checking connection") }
+                if case .verified = model.phase {
+                    Button("Use this workspace") {
+                        workspace.pinWorkspace()
+                        if case .verified = model.phase { dismiss() }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Check connection", action: check)
+                        .disabled(model.phase == .checking || model.origin.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+        .padding(24)
+        .frame(width: 470)
+        .task(id: verifyID) {
+            if verifyID != nil { await model.verify() }
+        }
+    }
+
+    private func check() {
+        guard workspace.onboarding.phase != .checking,
+              !workspace.onboarding.origin.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        verifyID = UUID()
+    }
+}
+#endif

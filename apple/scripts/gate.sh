@@ -82,6 +82,7 @@ gate_spm() {
 
 xcodebuild_test() {
   local scheme="$1" destination="$2" derived="$3"
+  shift 3
   xcodebuild \
     -project "$apple_dir/Taskoid.xcodeproj" \
     -scheme "$scheme" \
@@ -90,12 +91,13 @@ xcodebuild_test() {
     -skipPackagePluginValidation \
     -onlyUsePackageVersionsFromResolvedFile \
     -derivedDataPath "$apple_dir/build/$derived" \
+    "$@" \
     test
 }
 
 gate_mac() {
   "$apple_dir/scripts/bootstrap.sh"
-  xcodebuild_test TaskoidMac 'platform=macOS,arch=arm64' dd
+  xcodebuild_test TaskoidMac 'platform=macOS,arch=arm64' dd LM_SKIP_METADATA_EXTRACTION=YES
 }
 
 gate_ios() {
