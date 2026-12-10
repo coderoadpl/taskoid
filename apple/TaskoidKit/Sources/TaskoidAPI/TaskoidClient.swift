@@ -102,13 +102,13 @@ package enum TaskoidSource: String, Sendable {
 
 package struct TaskoidClient: Sendable {
     private let serverURL: URL
-    private let workspaceSlug: String
+    private let workspaceSlug: String?
     private let sessionID: UUID
     private let host: String
     private let source: TaskoidSource
     private let transport: URLSessionTransport
 
-    package init(serverURL: URL, workspaceSlug: String, sessionID: UUID, host: String, session: URLSession, source: TaskoidSource = .platformDefault) {
+    package init(serverURL: URL, workspaceSlug: String?, sessionID: UUID, host: String, session: URLSession, source: TaskoidSource = .platformDefault) {
         self.serverURL = serverURL
         self.workspaceSlug = workspaceSlug
         self.sessionID = sessionID

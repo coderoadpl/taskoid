@@ -21,7 +21,25 @@ gates.
 
 `TaskoidAPI` holds the generated HTTP client (see [API codegen](#api-codegen)),
 `TaskoidStore` the [local database](#local-store), and `TaskoidSync` the
-[sync engine](#offline-sync). App UI and system integrations are still placeholders.
+[sync engine](#offline-sync). macOS opens on the [Portfolio](#macos-portfolio);
+secondary screens, iOS UI, and system integrations are not part of this slice.
+
+## macOS Portfolio
+
+Enter the Taskoid HTTPS origin while connected to Tailscale. **Check connection**
+verifies `/api/v1/me`; **Use this workspace** pins the one workspace granted in
+single-owner mode. There is no Taskoid password. Change the pin in Settings.
+Only Debug builds accept HTTP on loopback.
+
+The home timeline shows week, month, or quarter. Use the arrows to browse, or
+press `T` while the timeline has focus to return to today. Each read includes
+one adjacent period on either side. The most recent window for each zoom is
+stored in SQLite and can be reopened offline while it covers the selected
+period. Epic detail, linked tasks, and WorkLogs require a live connection.
+
+Select an epic bar or its row to open the inspector. **Open thread** hands the
+server-provided HTTPS URL to macOS. **Copy resume command** writes the supplied
+text or shell-quoted arguments to the clipboard; Taskoid never runs them.
 
 ## Offline sync
 
