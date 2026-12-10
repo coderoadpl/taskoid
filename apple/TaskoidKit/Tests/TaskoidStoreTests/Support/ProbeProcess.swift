@@ -29,11 +29,13 @@ struct ProbeOutcome {
 enum ProbeFailure: Error, CustomStringConvertible {
     case executableNotFound(String)
     case exitedBeforeReady(status: Int32, standardError: String)
+    case missingSequence(Int, output: String?)
 
     var description: String {
         switch self {
         case .executableNotFound(let start): "TaskoidStoreProbe not found in any ancestor of \(start)"
         case .exitedBeforeReady(let status, let standardError): "probe exited (\(status)) before ready: \(standardError)"
+        case .missingSequence(let seq, let output): "expected probe sequence \(seq), received \(output ?? "EOF")"
         }
     }
 }
@@ -112,6 +114,13 @@ final class ProbeProcess {
     func go() throws {
         try input.fileHandleForWriting.write(contentsOf: Data("go\n".utf8))
         try input.fileHandleForWriting.close()
+    }
+
+    func awaitSequence(_ seq: Int) async throws {
+        let output = try await lines.next()
+        guard output == "seq:\(seq)" else {
+            throw ProbeFailure.missingSequence(seq, output: output)
+        }
     }
 
     func finish() async throws -> ProbeOutcome {

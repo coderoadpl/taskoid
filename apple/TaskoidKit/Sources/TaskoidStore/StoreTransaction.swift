@@ -39,6 +39,7 @@ package struct StoreTransaction {
 
     package func replaceProjection(_ projection: Projection, cursorSeq: String, snapshotAt: String) throws {
         try clearProjection()
+        try WidgetProjectionWriter.clearAll(in: db)
         for record in projection.projects { try record.insert(db) }
         for record in projection.statuses { try record.insert(db) }
         for record in projection.sections { try record.insert(db) }

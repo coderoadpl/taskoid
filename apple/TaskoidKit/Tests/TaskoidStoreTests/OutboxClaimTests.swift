@@ -13,7 +13,7 @@ actor OutboxClaimer {
     }
 
     func claim(id: Int64, leaseMilliseconds: Int64, now: Date) async throws -> Bool {
-        try await store.outbox.claim(id: id, lease: OutboxLease(owner: owner, duration: Double(leaseMilliseconds) / 1000), now: now)
+        try await store.outbox.claim(id: id, lease: OutboxLease(owner: owner, duration: Double(leaseMilliseconds) / 1000), now: now) != nil
     }
 
     func close() throws {
@@ -100,21 +100,42 @@ struct OutboxClaim {
         let now = Date(storeMilliseconds: Self.start)
         let lease = OutboxLease(owner: "holder", duration: 30)
 
-        #expect(try await store.outbox.claim(id: id, lease: lease, now: now))
+        let first = try #require(try await store.outbox.claim(id: id, lease: lease, now: now))
+        let intruder = OutboxLeaseClaim(owner: "intruder", attempt: first.attempt)
         #expect(try await store.outbox.claimable(now: now).isEmpty)
-        #expect(try await !store.outbox.acknowledge(id: id, owner: "intruder", result: Data("{}".utf8)))
-        #expect(try await store.outbox.release(id: id, owner: "holder", lastErrorCode: "network"))
+        #expect(try await !store.outbox.acknowledge(id: id, claim: intruder, result: Data("{}".utf8)))
+        #expect(try await store.outbox.release(id: id, claim: first, lastErrorCode: "network"))
         let released = try #require(try await store.outbox.entry(id: id))
         #expect(released.state == .queued)
         #expect(released.lastErrorCode == "network")
         #expect(released.leaseOwner == nil)
 
-        #expect(try await store.outbox.claim(id: id, lease: lease, now: now))
-        #expect(try await store.outbox.acknowledge(id: id, owner: "holder", result: Data("{}".utf8)))
+        let second = try #require(try await store.outbox.claim(id: id, lease: lease, now: now))
+        #expect(try await store.outbox.acknowledge(id: id, claim: second, result: Data("{}".utf8)))
         let acknowledged = try #require(try await store.outbox.entry(id: id))
         #expect(acknowledged.state == .acknowledged)
         #expect(acknowledged.attempts == 2)
-        #expect(try await !store.outbox.claim(id: id, lease: lease, now: now.addingTimeInterval(3600)))
+        #expect(try await store.outbox.claim(id: id, lease: lease, now: now.addingTimeInterval(3600)) == nil)
+    }
+
+    @Test func aReclaimedLeaseRejectsEverySettlementFromTheSameOwnersPreviousAttempt() async throws {
+        let directory = try TemporaryDirectory()
+        let store = try StoreFixture.open(directory.databaseURL)
+        defer { try? store.close() }
+        let id = try #require(try await store.outbox.enqueue(StoreFixture.entry("reclaim me")).id)
+        let now = Date(storeMilliseconds: Self.start)
+        let lease = OutboxLease(owner: "holder", duration: 30)
+        let first = try #require(try await store.outbox.claim(id: id, lease: lease, now: now))
+        let second = try #require(try await store.outbox.claim(id: id, lease: lease, now: now.addingTimeInterval(31)))
+        #expect(first.owner == second.owner)
+        #expect(second.attempt == first.attempt + 1)
+        let reclaimed = try #require(try await store.outbox.entry(id: id))
+
+        #expect(try await !store.outbox.release(id: id, claim: first, lastErrorCode: "network"))
+        #expect(try await !store.outbox.block(id: id, claim: first, reason: "stale"))
+        #expect(try await !store.outbox.acknowledge(id: id, claim: first, result: Data("{}".utf8)))
+        #expect(try await store.outbox.entry(id: id) == reclaimed)
+        #expect(try await store.outbox.block(id: id, claim: second, reason: "current"))
     }
 }
 #endif

@@ -76,6 +76,16 @@ package struct OutboxLease: Hashable, Sendable {
     }
 }
 
+package struct OutboxLeaseClaim: Hashable, Sendable {
+    package let owner: String
+    package let attempt: Int
+
+    package init(owner: String, attempt: Int) {
+        self.owner = owner
+        self.attempt = attempt
+    }
+}
+
 package struct OutboxRepository: Sendable {
     private let writer: any DatabaseWriter
 
@@ -87,7 +97,7 @@ package struct OutboxRepository: Sendable {
         try await writer.write { db in try Self.insert(entry, in: db) }
     }
 
-    package func claim(id: Int64, lease: OutboxLease, now: Date) async throws -> Bool {
+    package func claim(id: Int64, lease: OutboxLease, now: Date) async throws -> OutboxLeaseClaim? {
         try await writer.write { db in try Self.claim(id: id, lease: lease, now: now, in: db) }
     }
 
@@ -105,28 +115,28 @@ package struct OutboxRepository: Sendable {
         }
     }
 
-    package func acknowledge(id: Int64, owner: String, result: Data) async throws -> Bool {
+    package func acknowledge(id: Int64, claim: OutboxLeaseClaim, result: Data) async throws -> Bool {
         try await updateLeased(
             id: id,
-            owner: owner,
+            claim: claim,
             sql: "UPDATE outbox SET state = 'acknowledged', ackResult = ?, leaseOwner = NULL, leaseUntil = NULL",
             arguments: [result]
         )
     }
 
-    package func release(id: Int64, owner: String, lastErrorCode: String?) async throws -> Bool {
+    package func release(id: Int64, claim: OutboxLeaseClaim, lastErrorCode: String?) async throws -> Bool {
         try await updateLeased(
             id: id,
-            owner: owner,
+            claim: claim,
             sql: "UPDATE outbox SET state = 'queued', lastErrorCode = ?, leaseOwner = NULL, leaseUntil = NULL",
             arguments: [lastErrorCode]
         )
     }
 
-    package func block(id: Int64, owner: String, reason: String) async throws -> Bool {
+    package func block(id: Int64, claim: OutboxLeaseClaim, reason: String) async throws -> Bool {
         try await updateLeased(
             id: id,
-            owner: owner,
+            claim: claim,
             sql: "UPDATE outbox SET state = 'blocked', blockReason = ?, leaseOwner = NULL, leaseUntil = NULL",
             arguments: [reason]
         )
@@ -140,11 +150,11 @@ package struct OutboxRepository: Sendable {
         try await writer.read { db in try OutboxRecord.fetchOne(db, key: id) }
     }
 
-    private func updateLeased(id: Int64, owner: String, sql: String, arguments: StatementArguments) async throws -> Bool {
+    private func updateLeased(id: Int64, claim: OutboxLeaseClaim, sql: String, arguments: StatementArguments) async throws -> Bool {
         try await writer.write { db in
             try db.execute(
-                sql: sql + " WHERE id = ? AND state = 'attempted' AND leaseOwner = ?",
-                arguments: arguments + [id, owner]
+                sql: sql + " WHERE id = ? AND state = 'attempted' AND leaseOwner = ? AND attempts = ?",
+                arguments: arguments + [id, claim.owner, claim.attempt]
             )
             return db.changesCount == 1
         }
@@ -156,12 +166,14 @@ package struct OutboxRepository: Sendable {
         return record
     }
 
-    static func claim(id: Int64, lease: OutboxLease, now: Date, in db: Database) throws -> Bool {
+    private static func claim(id: Int64, lease: OutboxLease, now: Date, in db: Database) throws -> OutboxLeaseClaim? {
         let nowMilliseconds = now.storeMilliseconds
-        try db.execute(
+        let attempt = try Int.fetchOne(
+            db,
             sql: """
                 UPDATE outbox SET state = 'attempted', leaseOwner = ?, leaseUntil = ?, firstAttemptAt = COALESCE(firstAttemptAt, ?), attempts = attempts + 1
                 WHERE id = ? AND (state = 'queued' OR (state = 'attempted' AND leaseUntil < ?))
+                RETURNING attempts
                 """,
             arguments: [
                 lease.owner,
@@ -171,6 +183,6 @@ package struct OutboxRepository: Sendable {
                 nowMilliseconds,
             ]
         )
-        return db.changesCount == 1
+        return attempt.map { OutboxLeaseClaim(owner: lease.owner, attempt: $0) }
     }
 }

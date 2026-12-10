@@ -1,7 +1,14 @@
 import Foundation
 import GRDB
+import Synchronization
 
 package final class GRDBTaskoidStore: TaskoidStore {
+    private struct WeakStore {
+        weak var value: GRDBTaskoidStore?
+    }
+
+    private static let openStores = Mutex<[URL: [WeakStore]]>([:])
+
     package let identity: StoreIdentity
     package let databaseURL: URL
     package let outbox: OutboxRepository
@@ -31,20 +38,26 @@ package final class GRDBTaskoidStore: TaskoidStore {
             at: databaseURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        let pool = try FileCoordination.write(databaseURL) { url in
-            let pool = try DatabasePool(
-                path: url.path(percentEncoded: false),
-                configuration: StoreConfiguration.make(readonly: false, options: options)
-            )
-            do {
-                try prepare(pool, for: identity)
-            } catch {
-                try? pool.close()
-                throw error
+        return try openStores.withLock { stores in
+            let canonicalURL = canonicalDatabaseURL(databaseURL)
+            let pool = try FileCoordination.write(canonicalURL) { url in
+                let pool = try DatabasePool(
+                    path: url.path(percentEncoded: false),
+                    configuration: StoreConfiguration.make(readonly: false, options: options)
+                )
+                do {
+                    try prepare(pool, for: identity)
+                } catch {
+                    try? pool.close()
+                    throw error
+                }
+                return pool
             }
-            return pool
+            let store = GRDBTaskoidStore(identity: identity, databaseURL: canonicalURL, pool: pool)
+            stores = stores.mapValues { $0.filter { $0.value != nil } }.filter { !$0.value.isEmpty }
+            stores[canonicalURL, default: []].append(WeakStore(value: store))
+            return store
         }
-        return GRDBTaskoidStore(identity: identity, databaseURL: databaseURL, pool: pool)
     }
 
     private static func prepare(_ pool: DatabasePool, for identity: StoreIdentity) throws {
@@ -151,16 +164,36 @@ package final class GRDBTaskoidStore: TaskoidStore {
     }
 
     package func close() throws {
-        try pool.close()
+        try Self.openStores.withLock { stores in
+            try pool.close()
+            stores[databaseURL]?.removeAll { $0.value == nil || $0.value === self }
+            if stores[databaseURL]?.isEmpty == true {
+                stores.removeValue(forKey: databaseURL)
+            }
+        }
     }
 
     package func purge() throws {
-        try pool.close()
-        try Self.deleteFiles(at: databaseURL)
+        try Self.purge(at: databaseURL)
     }
 
     package static func purge(location: StoreLocation, key: StoreKey) throws {
-        try deleteFiles(at: location.databaseURL(for: key))
+        try purge(at: location.databaseURL(for: key))
+    }
+
+    private static func canonicalDatabaseURL(_ url: URL) -> URL {
+        url.standardizedFileURL.resolvingSymlinksInPath()
+    }
+
+    private static func purge(at databaseURL: URL) throws {
+        try openStores.withLock { stores in
+            let canonicalURL = canonicalDatabaseURL(databaseURL)
+            for handle in stores[canonicalURL] ?? [] {
+                try handle.value?.pool.close()
+            }
+            stores.removeValue(forKey: canonicalURL)
+            try deleteFiles(at: canonicalURL)
+        }
     }
 
     private static func deleteFiles(at databaseURL: URL) throws {

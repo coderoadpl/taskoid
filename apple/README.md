@@ -49,12 +49,16 @@ follows the same rules:
   (FTS5, kept in step with `task` by triggers), `read_model`, `outbox`, the six
   `widget_*` tables and `reminder_schedule`. A store written by a newer schema
   refuses to open.
-- **Outbox.** A sender claims a row with one compare-and-set `UPDATE` and a
-  lease; only the lease holder acknowledges, releases or blocks it, and an
-  expired lease can be claimed again.
-- **Widgets.** Every projection change rewrites the `widget_*` rows in the same
-  transaction, so a widget never reads a half-applied change.
-- **Purge.** Closes the pool and deletes the `.sqlite`, `-wal` and `-shm` files.
+- **Outbox.** A sender claims a row with one compare-and-set `UPDATE`. Only the
+  matching lease owner and attempt can acknowledge, release or block it, even
+  when the same owner claims an expired lease again.
+- **Widgets.** A full projection replacement clears the `widget_*` rows. Callers
+  that repopulate them do so in the same transaction as the new cursor. Widget
+  callers open a `WidgetProjectionReader` for each snapshot and close it as soon
+  as the snapshot is read.
+- **Purge.** Closes all in-process store pools for the database before deleting
+  the `.sqlite`, `-wal` and `-shm` files. After purge, callers trigger a widget
+  timeline reload so widgets discard the previous snapshot.
 
 ### Two-process prototype
 
@@ -69,9 +73,10 @@ prints a JSON report as its last line:
 | `claim` | Claims one outbox row at a given clock and lease. |
 
 The tests find the probe next to the test bundle, so they need no host path.
-The `MultiProcess` suite proves three cases: a child reader never sees
-`SQLITE_BUSY` or a half-written projection while the parent writes, and the
-WAL truncates afterwards; parent and child writers land every row with a
+The `MultiProcess` suite proves three cases: a child reader observes the
+initial, midpoint and final cursors without seeing `SQLITE_BUSY` or a
+half-written projection, and the WAL truncates afterwards; parent and child
+writers land every row with a
 unique `clientMutationId`; a suspension notification in the parent neither
 blocks the child nor stops the parent after resume. Run it in a loop with:
 

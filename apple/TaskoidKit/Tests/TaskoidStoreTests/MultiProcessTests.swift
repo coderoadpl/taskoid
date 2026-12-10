@@ -6,12 +6,14 @@ import TaskoidStore
 @Suite(.storeExclusive)
 struct MultiProcess {
     private static let rounds = 2000
+    private static let midpoint = rounds / 2
     private static let writerCount = 200
 
-    private func readerArguments(_ path: URL, untilSeq: Int) -> [String] {
+    private func readerArguments(_ path: URL) -> [String] {
         [
             "read", "--path", path.path(percentEncoded: false),
-            "--until-seq", "\(untilSeq)",
+            "--until-seq", "\(Self.rounds)",
+            "--checkpoint-seqs", "0,\(Self.midpoint)",
             "--expect-rows", "\(WidgetKind.today.rowLimit)",
             "--deadline-seconds", "120",
         ]
@@ -30,7 +32,7 @@ struct MultiProcess {
         #expect(result.otherErrors == 0)
         #expect(result.inconsistentReads == 0)
         #expect(result.reachedTarget)
-        #expect(result.reads > 0)
+        #expect(result.distinctSeqs > 2)
     }
 
     private func expectCleanWriter(_ outcome: ProbeOutcome, count: Int) throws {
@@ -47,9 +49,14 @@ struct MultiProcess {
         defer { try? store.close() }
         try await StoreFixture.publish(seq: 0, to: store)
 
-        let reader = try await ProbeProcess.launch(readerArguments(directory.databaseURL, untilSeq: Self.rounds))
+        let reader = try await ProbeProcess.launch(readerArguments(directory.databaseURL))
         try reader.go()
-        for seq in 1...Self.rounds {
+        try await reader.awaitSequence(0)
+        for seq in 1...Self.midpoint {
+            try await StoreFixture.publish(seq: seq, to: store)
+        }
+        try await reader.awaitSequence(Self.midpoint)
+        for seq in (Self.midpoint + 1)...Self.rounds {
             try await StoreFixture.publish(seq: seq, to: store)
         }
         try expectCleanReader(try await reader.finish())
@@ -84,18 +91,19 @@ struct MultiProcess {
         let store = try StoreFixture.open(directory.databaseURL)
         defer { try? store.close() }
         try await StoreFixture.publish(seq: 0, to: store)
-        let half = Self.rounds / 2
 
-        let reader = try await ProbeProcess.launch(readerArguments(directory.databaseURL, untilSeq: Self.rounds))
+        let reader = try await ProbeProcess.launch(readerArguments(directory.databaseURL))
         try reader.go()
-        for seq in 1...half {
+        try await reader.awaitSequence(0)
+        for seq in 1...Self.midpoint {
             try await StoreFixture.publish(seq: seq, to: store)
         }
+        try await reader.awaitSequence(Self.midpoint)
 
         StoreSuspension.suspend()
         var suspendedFailure: StoreFailure?
         do {
-            try await StoreFixture.publish(seq: half + 1, to: store)
+            try await StoreFixture.publish(seq: Self.midpoint + 1, to: store)
         } catch {
             suspendedFailure = StoreFailure(error)
         }
@@ -106,7 +114,7 @@ struct MultiProcess {
         try expectCleanWriter(try await writer.finish(), count: Self.writerCount)
 
         StoreSuspension.resume()
-        for seq in (half + 1)...Self.rounds {
+        for seq in (Self.midpoint + 1)...Self.rounds {
             try await StoreFixture.publish(seq: seq, to: store)
         }
         try expectCleanReader(try await reader.finish())

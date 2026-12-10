@@ -85,6 +85,37 @@ struct StoreContent {
         #expect(try await store.widgetSnapshot(.epics).rows == Array(rows.prefix(WidgetKind.epics.rowLimit)))
     }
 
+    @Test func replacingWithAnEmptyProjectionClearsWidgetsWithTheNewCursor() async throws {
+        let directory = try TemporaryDirectory()
+        let store = try StoreFixture.open(directory.databaseURL)
+        defer { try? store.close() }
+        try await StoreFixture.publish(seq: 3, to: store)
+        try await store.write { transaction in
+            for kind in WidgetKind.allCases {
+                try transaction.rewriteWidgets(kind, rows: StoreFixture.widgetRows(seq: 3))
+            }
+        }
+        let reader = try #require(try WidgetProjectionReader.open(at: directory.databaseURL))
+        defer { try? reader.close() }
+        for kind in WidgetKind.allCases {
+            let original = try reader.snapshot(kind)
+            #expect(original.cursorSeq == "3")
+            #expect(!original.rows.isEmpty)
+        }
+
+        let snapshotAt = "2026-12-10T12:00:00Z"
+        try await store.write { transaction in
+            try transaction.replaceProjection(Projection(), cursorSeq: "4", snapshotAt: snapshotAt)
+        }
+
+        for kind in WidgetKind.allCases {
+            let replaced = try reader.snapshot(kind)
+            #expect(replaced.cursorSeq == "4")
+            #expect(replaced.snapshotAt == snapshotAt)
+            #expect(replaced.rows.isEmpty)
+        }
+    }
+
     @Test func purgingCachedContentKeepsTheOutbox() async throws {
         let directory = try TemporaryDirectory()
         let store = try StoreFixture.open(directory.databaseURL)
@@ -121,6 +152,29 @@ struct StoreContent {
 
         try store.purge()
         #expect(!files.contains(where: StoreFixture.exists))
+    }
+
+    @Test func purgeByKeyClosesEveryOpenHandleForTheCanonicalURL() async throws {
+        let directory = try TemporaryDirectory()
+        let location = StoreLocation(storesDirectory: directory.url, widgetsAvailable: true)
+        let alias = directory.url.appending(path: "alias", directoryHint: .isDirectory)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: directory.url)
+        let aliasLocation = StoreLocation(storesDirectory: alias, widgetsAvailable: true)
+        let key = StoreFixture.identity.key
+        let aliasStore = try GRDBTaskoidStore.open(location: aliasLocation, identity: StoreFixture.identity)
+        let store = try GRDBTaskoidStore.open(location: location, identity: StoreFixture.identity)
+        defer {
+            try? store.close()
+            try? aliasStore.close()
+        }
+        try await StoreFixture.publish(seq: 1, to: store)
+        #expect(try await aliasStore.meta()[.cursorSeq] == "1")
+
+        try GRDBTaskoidStore.purge(location: location, key: key)
+
+        await #expect(throws: (any Error).self) { try await store.meta() }
+        await #expect(throws: (any Error).self) { try await aliasStore.meta() }
+        #expect(!StoreFiles.urls(of: location.databaseURL(for: key)).contains(where: StoreFixture.exists))
     }
 
     @Test func purgeByKeyRemovesAClosedStore() async throws {

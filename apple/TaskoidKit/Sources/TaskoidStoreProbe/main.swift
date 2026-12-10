@@ -61,6 +61,10 @@ struct Arguments {
         return value
     }
 
+    var checkpointSeqs: Set<String> {
+        Set((values["checkpoint-seqs"] ?? "").split(separator: ",").map(String.init))
+    }
+
     var path: URL {
         get throws { URL(filePath: try string("path")) }
     }
@@ -96,6 +100,7 @@ func runRead(_ arguments: Arguments) throws -> ProbeReport {
     defer { try? reader.close() }
     awaitGo()
     var seen = Set<String>()
+    var checkpoints = arguments.checkpointSeqs
     while !report.reachedTarget && ContinuousClock.now < deadline {
         do {
             let snapshot = try reader.snapshot(.today)
@@ -106,6 +111,9 @@ func runRead(_ arguments: Arguments) throws -> ProbeReport {
                 report.inconsistentReads += 1
             }
             seen.insert(seq)
+            if checkpoints.remove(seq) != nil {
+                emit("seq:\(seq)")
+            }
             report.lastSeq = seq
             report.reachedTarget = seq == untilSeq
         } catch {
@@ -152,7 +160,7 @@ func runClaim(_ arguments: Arguments) async throws -> ProbeReport {
     let now = Date(storeMilliseconds: Int64(try arguments.int("now-ms")))
     awaitGo()
     do {
-        report.claimed = try await store.outbox.claim(id: id, lease: lease, now: now)
+        report.claimed = try await store.outbox.claim(id: id, lease: lease, now: now) != nil
     } catch {
         report.record(error)
     }
