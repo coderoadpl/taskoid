@@ -41,27 +41,33 @@ struct OutboxReplayer: Sendable {
     }
 
     private func replay(_ claim: ClaimedEntry, binding: String) async throws -> SyncReceipt? {
-        let entry = try await claim.current()
-        guard try await canReplay(entry, claim: claim, binding: binding) else { return nil }
-        let command: SyncCommand
+        var sendStarted = false
         do {
-            command = try SyncCommand(entry)
-        } catch {
-            try await claim.block(reason: "rejected:validation")
-            return nil
-        }
-        do {
+            let entry = try await claim.current()
+            guard try await canReplay(entry, claim: claim, binding: binding) else { return nil }
+            guard let command = try? SyncCommand(entry) else {
+                try await claim.block(reason: "rejected:validation")
+                return nil
+            }
             if case .quickCapture(let capture) = command, !entry.quickCreatePrepared {
                 let quickReplay = QuickCaptureReplayer(transport: transport)
                 guard try await quickReplay.prepare(capture, claim: claim) else { return nil }
                 guard try await canReplay(claim.current(), claim: claim, binding: binding) else { return nil }
             }
             try Task.checkCancellation()
+            sendStarted = true
             let receipt = try await transport.send(command, idempotencyKey: entry.clientMutationId)
             guard try await outbox.acknowledge(id: claim.id, claim: claim.token, result: WireJSON.encode(receipt)) else {
                 throw SyncError.superseded
             }
             return receipt
+        } catch is CancellationError {
+            if !sendStarted {
+                _ = try? await Task.detached {
+                    try await outbox.release(id: claim.id, claim: claim.token, lastErrorCode: nil)
+                }.value
+            }
+            throw CancellationError()
         } catch let error as SyncError {
             switch error {
             case .busy, .superseded, .invalidClock: throw error
@@ -133,7 +139,9 @@ struct QuickCaptureReplayer: Sendable {
     let transport: any SyncTransport
 
     func prepare(_ capture: QuickCapture, claim: ClaimedEntry) async throws -> Bool {
-        if try await transport.previewQuick(capture.request(.preview)) {
+        let requiresReview = try await transport.previewQuick(capture.request(.preview))
+        try Task.checkCancellation()
+        if requiresReview {
             guard try await claim.outbox.needsReview(id: claim.id, claim: claim.token) else { throw SyncError.superseded }
             return false
         }

@@ -69,6 +69,7 @@ actor FakeSyncTransport: SyncTransport {
     }
 
     nonisolated let scope: StoreIdentity
+    nonisolated let receiptBinding: String
     private var currentSnapshot: SyncSnapshot
     private var receipts: [String: SyncReceipt] = [:]
     private(set) var sent: [Send] = []
@@ -81,11 +82,13 @@ actor FakeSyncTransport: SyncTransport {
     private var blockers = false
     private var timeoutAfterCommit = false
     private var changed = false
-    private var beforeSnapshot: (@Sendable () async -> Void)?
+    private var beforeSnapshot: (@Sendable () async throws -> Void)?
+    private var beforePreview: (@Sendable () async -> Void)?
     private var beforeSend: (@Sendable () async throws -> Void)?
 
-    init(scope: StoreIdentity, snapshot: SyncSnapshot) {
+    init(scope: StoreIdentity, snapshot: SyncSnapshot, receiptBinding: String = UUID().uuidString.lowercased()) {
         self.scope = scope
+        self.receiptBinding = receiptBinding
         currentSnapshot = snapshot
     }
 
@@ -99,7 +102,8 @@ actor FakeSyncTransport: SyncTransport {
     func setTimeoutAfterCommit() { timeoutAfterCommit = true }
     func setChanged(_ value: Bool) { changed = value }
     func setSnapshot(_ value: SyncSnapshot) { currentSnapshot = value }
-    func onSnapshot(_ handler: @escaping @Sendable () async -> Void) { beforeSnapshot = handler }
+    func onSnapshot(_ handler: @escaping @Sendable () async throws -> Void) { beforeSnapshot = handler }
+    func onPreview(_ handler: (@Sendable () async -> Void)?) { beforePreview = handler }
     func onSend(_ handler: @escaping @Sendable () async throws -> Void) { beforeSend = handler }
 
     func verifyScope() throws -> VerifiedScope {
@@ -116,7 +120,7 @@ actor FakeSyncTransport: SyncTransport {
 
     func snapshot() async throws -> SyncSnapshot {
         operations.append("snapshot")
-        await beforeSnapshot?()
+        try await beforeSnapshot?()
         return currentSnapshot
     }
 
@@ -130,9 +134,10 @@ actor FakeSyncTransport: SyncTransport {
         return .init(today: "2026-01-02", timezone: "UTC", projects: [], unassignedEpics: [])
     }
 
-    func previewQuick(_ request: QuickRequest) -> Bool {
+    func previewQuick(_ request: QuickRequest) async -> Bool {
         operations.append("preview")
         previews.append(request)
+        await beforePreview?()
         return blockers
     }
 

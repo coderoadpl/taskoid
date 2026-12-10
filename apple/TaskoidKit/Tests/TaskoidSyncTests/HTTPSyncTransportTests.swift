@@ -3,6 +3,26 @@ import TaskoidSync
 import Testing
 
 @Suite struct HTTPSyncTransportTests {
+    @Test func receiptBindingIsRandomByDefaultAndCanBeRestoredExplicitly() throws {
+        let identity = SyncFixture.identity
+        let sessionID = UUID()
+        let first = try HTTPSyncTransport(scope: identity, workspaceSlug: "acme", sessionID: sessionID, host: "test")
+        let second = try HTTPSyncTransport(scope: identity, workspaceSlug: "acme", sessionID: sessionID, host: "test")
+        let restored = try HTTPSyncTransport(scope: identity, workspaceSlug: "acme", sessionID: sessionID, host: "test",
+                                             receiptBinding: first.receiptBinding)
+        #expect(first.receiptBinding != second.receiptBinding)
+        #expect(restored.receiptBinding == first.receiptBinding)
+        #expect(first.receiptBinding == first.receiptBinding.lowercased())
+    }
+
+    @Test func rejectsAnIdentityDerivedReceiptBinding() {
+        let identity = SyncFixture.identity
+        #expect(throws: SyncError.invalidReceiptBinding) {
+            try HTTPSyncTransport(scope: identity, workspaceSlug: "acme", sessionID: UUID(), host: "test",
+                                  receiptBinding: "\(identity.origin)|\(identity.principalId)")
+        }
+    }
+
     @Test(arguments: ["http://taskoid.example.test", "http://192.168.1.5", "http://127.0.0.2", "http://localhost.example.test"])
     func rejectsCleartextOutsideLoopback(origin: String) {
         #expect(throws: SyncError.httpsRequired) { try HTTPSyncTransport.origin(origin) }

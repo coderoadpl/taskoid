@@ -20,8 +20,6 @@ package struct VerifiedScope: Sendable {
         self.timezone = timezone
         self.inboxProjectId = inboxProjectId
     }
-
-    var receiptBinding: String { "\(identity.origin)|\(identity.principalId)" }
 }
 
 package struct SyncReceipt: Codable, Equatable, Sendable {
@@ -40,6 +38,7 @@ package struct SyncReceipt: Codable, Equatable, Sendable {
 
 package protocol SyncTransport: Sendable {
     var scope: StoreIdentity { get }
+    var receiptBinding: String { get }
     func verifyScope() async throws -> VerifiedScope
     func hasChanges(since: String) async throws -> Bool
     func snapshot() async throws -> SyncSnapshot
@@ -63,6 +62,7 @@ package enum SyncError: Error, Equatable {
     case unknownProblem
     case invalidCommand
     case invalidClock
+    case invalidReceiptBinding
 }
 
 package enum SyncCredential: Sendable {
@@ -79,6 +79,7 @@ package enum SyncCredential: Sendable {
 
 package struct HTTPSyncTransport: SyncTransport {
     package let scope: StoreIdentity
+    package let receiptBinding: String
     private let workspaceSlug: String
     private let client: TaskoidClient
 
@@ -87,10 +88,15 @@ package struct HTTPSyncTransport: SyncTransport {
         workspaceSlug: String,
         sessionID: UUID,
         host: String,
-        credential: SyncCredential? = nil
+        credential: SyncCredential? = nil,
+        receiptBinding: String = UUID().uuidString.lowercased()
     ) throws {
         let origin = try Self.origin(scope.origin)
+        guard let binding = UUID(uuidString: receiptBinding), binding.uuid.6 >> 4 == 4, binding.uuid.8 >> 6 == 2 else {
+            throw SyncError.invalidReceiptBinding
+        }
         self.scope = StoreIdentity(origin: origin.absoluteString, principalId: scope.principalId, workspaceId: scope.workspaceId)
+        self.receiptBinding = binding.uuidString.lowercased()
         self.workspaceSlug = workspaceSlug
         client = TaskoidClient(
             serverURL: origin, workspaceSlug: workspaceSlug, sessionID: sessionID, host: host,

@@ -33,9 +33,16 @@ available in `UnsyncedChanges`. The poller checks immediately, then every 15 s
 in the foreground or 60 s without a key window, with capped backoff on failures.
 
 A retry uses the original idempotency key and is never sent after the 24-hour
-receipt window or under a different origin and principal. Offline Quick Add
-previews the original text and reference time; blockers require review. Once a
-capture is cleared to create, a retry replays that create without re-previewing.
+receipt window or when the transport's `receiptBinding` has changed, even for
+the same account and workspace. `HTTPSyncTransport` generates a random UUIDv4
+by default. To retry across a transport restart, the credential lifecycle must
+persist and supply that marker only while the credential and grants are unchanged;
+replace or discard it on sign-out, re-authentication, grant changes or uncertain
+continuity. Never derive it from store identity or credential values.
+
+Offline Quick Add previews the original text and reference time; blockers
+require review. Once a capture is cleared to create, a retry replays that create
+without re-previewing.
 Plain HTTP is available only in debug builds and only on loopback.
 
 The Apple gates exercise replay against a fake transport. With a seeded local

@@ -20,6 +20,18 @@ struct AccessGuard: Sendable {
         return scope
     }
 
+    func acceptVerifiedBinding(_ binding: String, previous: [MetaKey: String]) async throws -> String? {
+        let expectedEpoch = previous[.accessEpoch]
+        guard previous[.receiptBinding] != binding else { return expectedEpoch }
+        let epoch = UUID().uuidString
+        try await store.write { transaction in
+            guard try transaction.meta(.accessEpoch) == expectedEpoch else { throw SyncError.superseded }
+            try transaction.setMeta(.accessEpoch, epoch)
+            try transaction.setMeta(.receiptBinding, binding)
+        }
+        return epoch
+    }
+
     enum Phase {
         case verification, read, replay
     }
@@ -48,18 +60,29 @@ struct AccessGuard: Sendable {
         }
     }
 
-    func purge(expectedEpoch: String?) async throws {
-        let purged = try await store.write { transaction in
-            guard try transaction.meta(.accessEpoch) == expectedEpoch else { return false }
-            try transaction.purgeCachedContent()
-            try transaction.blockPendingOutbox(reason: "access_lost")
-            try transaction.setMeta(.accessRevoked, "true")
-            try transaction.setMeta(.accessEpoch, UUID().uuidString)
-            try transaction.setMeta(.projectionRevision, UUID().uuidString)
-            try transaction.setMeta(.receiptBinding, nil)
-            return true
+    func purge(expectedEpoch: String?) async throws -> Bool {
+        do {
+            let purged = try await store.write { transaction in
+                guard try transaction.meta(.accessEpoch) == expectedEpoch else { return false }
+                try transaction.purgeCachedContent()
+                try transaction.blockPendingOutbox(reason: "access_lost")
+                try transaction.setMeta(.accessRevoked, "true")
+                try transaction.setMeta(.accessEpoch, UUID().uuidString)
+                try transaction.setMeta(.projectionRevision, UUID().uuidString)
+                try transaction.setMeta(.receiptBinding, nil)
+                return true
+            }
+            guard purged else { return false }
+        } catch {
+            if let meta = try? await store.meta(), meta[.accessEpoch] != expectedEpoch { return false }
+            await invalidateActiveStore()
+            throw error
         }
-        guard purged else { return }
+        await invalidateActiveStore()
+        return true
+    }
+
+    private func invalidateActiveStore() async {
         if activeStore?.current == store.identity.key { activeStore?.clear() }
         await effects.accessRevoked()
         await effects.widgetsChanged()

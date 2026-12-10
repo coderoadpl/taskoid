@@ -57,7 +57,7 @@ package actor SyncEngine {
         let (record, changed) = try await store.write { transaction in
             guard try transaction.meta(.accessRevoked) == nil else { throw SyncError.accessLost }
             let record = try transaction.enqueue(entry)
-            guard let optimisticTask else { return (record, false) }
+            guard let optimisticTask, try transaction.meta(.cursorSeq) != nil else { return (record, false) }
             try transaction.upsert(optimisticTask)
             try transaction.setMeta(.projectionRevision, UUID().uuidString)
             let timezone = try transaction.meta(.workspaceTimezone) ?? "UTC"
@@ -93,11 +93,13 @@ package actor SyncEngine {
         defer { running = false }
         try Task.checkCancellation()
         let meta = try await store.meta()
-        let accessEpoch = meta[.accessEpoch]
+        var accessEpoch = meta[.accessEpoch]
         var revision = meta[.projectionRevision]
         var phase = AccessGuard.Phase.verification
         do {
             let scope = try await access.verify()
+            let binding = transport.receiptBinding
+            accessEpoch = try await access.acceptVerifiedBinding(binding, previous: meta)
             phase = .read
             let candidates = try await store.outbox.replayCandidates()
             if let cursor = meta[.cursorSeq], poll || !candidates.isEmpty {
@@ -110,15 +112,15 @@ package actor SyncEngine {
             }
             needsSnapshot = true
             phase = .replay
-            let receipts = try await replay.replay(candidates, binding: scope.receiptBinding, accessEpoch: accessEpoch)
+            let receipts = try await replay.replay(candidates, binding: binding, accessEpoch: accessEpoch)
             phase = .read
-            let cursor = try await refresh(scope: scope, portfolio: portfolio, expectedRevision: revision)
+            let cursor = try await refresh(scope: scope, portfolio: portfolio, expectedRevision: revision, accessEpoch: accessEpoch)
             needsSnapshot = false
             return SyncReport(cursor: cursor, receipts: receipts)
         } catch let error as SyncError {
             needsSnapshot = true
             if await access.confirmsLoss(error, phase: phase) {
-                try await access.purge(expectedEpoch: accessEpoch)
+                guard try await access.purge(expectedEpoch: accessEpoch) else { throw SyncError.superseded }
                 throw SyncError.accessLost
             }
             if phase == .read && AccessGuard.deniesAccess(error) {
@@ -140,7 +142,9 @@ package actor SyncEngine {
         return revision
     }
 
-    private func refresh(scope: VerifiedScope, portfolio: PortfolioQuery?, expectedRevision: String?) async throws -> String {
+    private func refresh(
+        scope: VerifiedScope, portfolio: PortfolioQuery?, expectedRevision: String?, accessEpoch: String?
+    ) async throws -> String {
         let acknowledged = try await store.outbox.entries().filter { $0.state == .acknowledged }.compactMap(\.id)
         let snapshot = try await transport.snapshot()
         let overview = try await transport.overview()
@@ -149,10 +153,11 @@ package actor SyncEngine {
         let update = try SnapshotProjection(snapshot: snapshot, overview: overview, portfolio: timeline, query: portfolio,
                                             scope: scope, now: clock.now())
         let widgetsChanged = try await store.write { transaction in
-            guard try transaction.meta(.projectionRevision) == expectedRevision else { throw SyncError.superseded }
+            guard try transaction.meta(.projectionRevision) == expectedRevision,
+                  try transaction.meta(.accessEpoch) == accessEpoch else { throw SyncError.superseded }
             try transaction.replaceProjection(update.records, cursorSeq: update.cursor, snapshotAt: update.fetchedAt, clearWidgets: false)
             try transaction.setMeta(.projectionRevision, UUID().uuidString)
-            try transaction.setMeta(.receiptBinding, scope.receiptBinding)
+            try transaction.setMeta(.accessEpoch, UUID().uuidString)
             try transaction.setMeta(.workspaceSlug, scope.workspaceSlug)
             try transaction.setMeta(.workspaceTimezone, scope.timezone)
             try transaction.setMeta(.accessRevoked, nil)

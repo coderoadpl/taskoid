@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import TaskoidAPI
 import TaskoidStore
 import Testing
@@ -31,7 +32,7 @@ import Testing
         let uncertain = try #require(try await fixture.store.outbox.entries().first)
         #expect(uncertain.state == .queued)
         #expect(uncertain.attempts == 1)
-        #expect(uncertain.receiptBinding == "https://taskoid.example.test|owner")
+        #expect(uncertain.receiptBinding == fixture.transport.receiptBinding)
         #expect(uncertain.firstAttemptAt == SyncFixture.now.storeMilliseconds)
 
         fixture.clock.advance(86_399)
@@ -76,6 +77,37 @@ import Testing
         #expect(try WireJSON.decode(SyncSnapshot.SnapshotPayload.TasksPayloadPayload.self, from: persisted.json).labelIds == ["label-1"])
     }
 
+    @Test func optimisticEditDuringCursorResetQueuesWithoutRestoringTheClearedTask() async throws {
+        let fixture = try SyncFixture()
+        defer { fixture.clean() }
+        try await fixture.engine.sync()
+        var edited = try #require(try await fixture.store.tasks().first)
+        edited.title = "Offline edit"
+        await fixture.transport.setCursorError(.problem(.cursorExpired))
+        await fixture.transport.setSnapshot(try SyncFixture.snapshot(seq: "11"))
+        let pause = SuspensionPoint()
+        await fixture.transport.onSnapshot { await pause.pause() }
+        let resetting = Task { try await fixture.engine.poll() }
+        await pause.waitUntilPaused()
+        await fixture.transport.onSnapshot {}
+
+        let edit = try await fixture.engine.enqueue(
+            .updateTask(id: edited.id, ifMatch: "\"1\"", body: .init(title: edited.title)), optimisticTask: edited
+        )
+        #expect(try await fixture.store.meta()[.cursorSeq] == nil)
+        #expect(try await fixture.store.tasks().isEmpty)
+        #expect(try await fixture.store.widgetSnapshot(.today).rows.isEmpty)
+        #expect(try await fixture.store.outbox.entries() == [edit])
+        await pause.resume()
+        #expect(try await resetting.value?.cursor == "11")
+        #expect(await fixture.transport.sent.isEmpty)
+
+        await fixture.transport.setCursorError(nil)
+        let report = try await fixture.engine.sync()
+        #expect(report.receipts[edit.clientMutationId] != nil)
+        #expect(await fixture.transport.sent.map(\.key) == [edit.clientMutationId])
+    }
+
     @Test(arguments: [-1.0, 86_400.0, 86_401.0])
     func outOfWindowAttemptsAreBlocked(delta: TimeInterval) async throws {
         let fixture = try SyncFixture()
@@ -91,19 +123,25 @@ import Testing
         #expect(await fixture.transport.sent.count == 1)
     }
 
-    @Test func attemptsWithADifferentBindingAreNeverSent() async throws {
+    @Test func rotatingBindingForTheSameIdentityBlocksAnUncertainWrite() async throws {
         let fixture = try SyncFixture()
         defer { fixture.clean() }
         let entry = try await fixture.engine.enqueue(SyncFixture.create())
         let id = try #require(entry.id)
-        let claim = try #require(try await fixture.store.outbox.claim(id: id, lease: .init(owner: "old-process", duration: 30),
-                                                                     now: SyncFixture.now, receiptBinding: "https://taskoid.example.test|old-user", accessEpoch: nil))
-        #expect(try await fixture.store.outbox.release(id: id, claim: claim, lastErrorCode: "network"))
-        try await fixture.engine.sync()
+        await fixture.transport.setTimeoutAfterCommit()
+        await #expect(throws: SyncError.network) { try await fixture.engine.sync() }
+        #expect(await fixture.transport.sent.map(\.key) == [entry.clientMutationId])
+
+        let rotated = FakeSyncTransport(scope: fixture.store.identity, snapshot: try SyncFixture.snapshot())
+        #expect(rotated.receiptBinding != fixture.transport.receiptBinding)
+        let engine = try SyncEngine(store: fixture.store, transport: rotated, clock: fixture.clock.clock)
+        let report = try await engine.sync()
         let blocked = try #require(try await fixture.store.outbox.entry(id: id))
         #expect(blocked.state == .blocked)
         #expect(blocked.blockReason == "receipt_binding_changed")
-        #expect(await fixture.transport.sent.isEmpty)
+        #expect(blocked.receiptBinding == fixture.transport.receiptBinding)
+        #expect(report.receipts.isEmpty)
+        #expect(await !rotated.operations.contains("send"))
     }
 
     @Test(arguments: [SyncError.problem(.unauthorized), SyncError.problem(.insufficientScope)])
@@ -132,6 +170,37 @@ import Testing
         #expect(unsynced.map(\.reason) == ["access_lost"])
         #expect(unsynced.first?.copyText.contains("Draft to keep") == true)
         #expect(await fixture.transport.sent.isEmpty)
+    }
+
+    @Test func confirmedAccessLossInvalidatesAndNotifiesEvenWhenPurgeIsLocked() async throws {
+        let suite = "taskoid-sync-tests.\(UUID().uuidString)"
+        let active = ActiveStoreKey(suiteName: suite)
+        let effects = AccessLossEffects()
+        let fixture = try SyncFixture(effects: .init(
+            widgetsChanged: { await effects.record(.widgets) },
+            accessRevoked: { await effects.record(.accessRevoked) }
+        ), activeStore: active)
+        defer {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+            fixture.clean()
+        }
+        try await fixture.engine.sync()
+        await effects.reset()
+        active.activate(fixture.store.identity.key)
+        await fixture.transport.setVerificationError(.httpDenial(status: 401))
+
+        var connection: OpaquePointer?
+        let opened = sqlite3_open_v2(fixture.store.databaseURL.path, &connection, SQLITE_OPEN_READWRITE, nil)
+        defer { _ = sqlite3_close(connection) }
+        try #require(opened == SQLITE_OK)
+        try #require(sqlite3_exec(connection, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK)
+        await #expect {
+            try await fixture.engine.sync()
+        } throws: { StoreFailure($0) == .busy }
+
+        #expect(try await fixture.store.tasks().map(\.title) == ["Seed task"])
+        #expect(active.current == nil)
+        #expect(await effects.events == [.accessRevoked, .widgets])
     }
 
     @Test func anAmbiguousWriteDenialOnlyPurgesOnFailedScopeCheck() async throws {
@@ -207,14 +276,60 @@ import Testing
     }
 
     @Test(arguments: [true, false])
+    func delayed401CannotRevokeNewlyVerifiedAccess(rotateBinding: Bool) async throws {
+        let suite = "taskoid-sync-tests.\(UUID().uuidString)"
+        let active = ActiveStoreKey(suiteName: suite)
+        let fixture = try SyncFixture(activeStore: active)
+        defer {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+            fixture.clean()
+        }
+        try await fixture.engine.sync()
+        let oldEpoch = try #require(try await fixture.store.meta()[.accessEpoch])
+        let pause = SuspensionPoint()
+        await fixture.transport.onSnapshot {
+            await pause.pause()
+            throw SyncError.httpDenial(status: 401)
+        }
+        let oldSync = Task { try await fixture.engine.sync() }
+        await pause.waitUntilPaused()
+
+        let binding = rotateBinding ? UUID().uuidString.lowercased() : fixture.transport.receiptBinding
+        let current = FakeSyncTransport(scope: fixture.store.identity, snapshot: try SyncFixture.snapshot(seq: "8"), receiptBinding: binding)
+        let engine = try SyncEngine(store: fixture.store, transport: current, clock: fixture.clock.clock, activeStore: active)
+        if rotateBinding {
+            #expect(try await engine.poll() == nil)
+        } else {
+            #expect(try await engine.sync().cursor == "8")
+        }
+        let newEpoch = try #require(try await fixture.store.meta()[.accessEpoch])
+        #expect(newEpoch != oldEpoch)
+        active.activate(fixture.store.identity.key)
+        let draft = try await engine.enqueue(SyncFixture.create(title: "Draft for the current session"))
+        await fixture.transport.setVerificationError(.httpDenial(status: 401))
+        await pause.resume()
+        await #expect(throws: SyncError.superseded) { try await oldSync.value }
+
+        let meta = try await fixture.store.meta()
+        #expect(meta[.accessEpoch] == newEpoch)
+        #expect(meta[.accessRevoked] == nil)
+        #expect(meta[.cursorSeq] == (rotateBinding ? "7" : "8"))
+        #expect(try await fixture.store.tasks().map(\.title) == ["Seed task"])
+        #expect(try await fixture.store.outbox.entries() == [draft])
+        #expect(active.current == fixture.store.identity.key)
+    }
+
+    @Test(arguments: [true, false])
     func offlinePolishCaptureReusesOriginalPreviewContext(blockers: Bool) async throws {
         let fixture = try SyncFixture()
         defer { fixture.clean() }
+        try await fixture.engine.sync()
         let text = "Kupić uszczelkę jutro o 10 #Kamper p2"
-        let local = TaskRecord(id: "local-1", projectId: "inbox", rank: "V0V", statusCategory: "unstarted", title: text, json: Data())
+        let local = TaskRecord(id: "local-1", projectId: "inbox", rank: "V0V", statusCategory: "unstarted",
+                               title: text, dueDate: "2026-01-01", json: Data())
         let capture = QuickCapture(text: text, referenceInstant: SyncFixture.now, timezone: "Europe/Warsaw", locale: .pl)
         let queued = try await fixture.engine.enqueue(.quickCapture(capture), optimisticTask: local)
-        #expect(try await fixture.store.tasks().first?.title == text)
+        #expect(try await fixture.store.tasks().first { $0.id == local.id }?.title == text)
         #expect(try await fixture.store.widgetSnapshot(.nextTask).rows.first?.title == text)
         fixture.clock.advance(86_400)
         await fixture.transport.setBlockers(blockers)
@@ -237,6 +352,32 @@ import Testing
             #expect(await fixture.transport.sent.map(\.key) == [queued.clientMutationId])
             #expect(try await fixture.engine.unsyncedChanges().items.isEmpty)
         }
+    }
+
+    @Test func cancellationAfterQuickPreviewReleasesTheLeaseBeforeSend() async throws {
+        let fixture = try SyncFixture()
+        defer { fixture.clean() }
+        let capture = QuickCapture(text: "Jutro o 10", referenceInstant: SyncFixture.now, timezone: "Europe/Warsaw", locale: .pl)
+        let queued = try await fixture.engine.enqueue(.quickCapture(capture))
+        let pause = SuspensionPoint()
+        await fixture.transport.onPreview { await pause.pause() }
+        let cancelled = Task { try await fixture.engine.sync() }
+        await pause.waitUntilPaused()
+        #expect(try await fixture.store.outbox.entries().first?.state == .attempted)
+        cancelled.cancel()
+        await pause.resume()
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+
+        let released = try #require(try await fixture.store.outbox.entries().first)
+        #expect(released.state == .queued)
+        #expect(released.leaseOwner == nil)
+        #expect(released.leaseUntil == nil)
+        #expect(await !fixture.transport.operations.contains("send"))
+        await fixture.transport.onPreview(nil)
+        let report = try await fixture.engine.sync()
+        #expect(report.receipts[queued.clientMutationId]?.idempotentReplayed == false)
+        #expect(await fixture.transport.sent.map(\.key) == [queued.clientMutationId])
+        #expect(try await fixture.store.outbox.entries().isEmpty)
     }
 
     @Test func quickCreateRetryDoesNotRunANewPreviewAfterCommit() async throws {
@@ -264,4 +405,13 @@ import Testing
         #expect(try await fixture.engine.poll()?.cursor == "8")
         #expect(try await fixture.store.widgetSnapshot(.today).cursorSeq == "8")
     }
+}
+
+private actor AccessLossEffects {
+    enum Event: Sendable { case widgets, accessRevoked }
+
+    private(set) var events: [Event] = []
+
+    func record(_ event: Event) { events.append(event) }
+    func reset() { events.removeAll() }
 }

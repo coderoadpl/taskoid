@@ -75,12 +75,14 @@ private actor ReceiptObserver: SyncTransport {
 
     private let base: HTTPSyncTransport
     nonisolated let scope: StoreIdentity
+    nonisolated let receiptBinding: String
     private var dropNext = false
     private(set) var attempts: [Attempt] = []
 
     init(_ base: HTTPSyncTransport) {
         self.base = base
         scope = base.scope
+        receiptBinding = base.receiptBinding
     }
 
     func dropNextReply() { dropNext = true }
