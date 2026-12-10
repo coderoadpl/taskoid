@@ -86,7 +86,7 @@ export_archive() {
 
 install_mac() {
   local exported_app="$1" applications="$HOME/Applications"
-  local installed_app="$applications/Taskoid.app" staging="$applications/.taskoid-install-$$"
+  local installed_app="$applications/Taskoid.app" staging="$HOME/.taskoid-install-$$"
   local previous_app="$staging/Taskoid.previous.app" has_previous=0
   run mkdir -p "$applications"
   run mkdir "$staging"
@@ -120,9 +120,17 @@ ios_archive() {
   archive TaskoidIOS 'generic/platform=iOS'
 }
 
+require_ios_archive_team() {
+  local archive_dir="$build_dir/TaskoidIOS.xcarchive" archive_team
+  [[ -d "$archive_dir" ]] || fail 'ios-upload: create the archive first with apple/scripts/archive.sh ios-archive.'
+  if ! archive_team="$(plutil -extract ApplicationProperties.Team raw -expect string -o - "$archive_dir/Info.plist" 2>/dev/null)" || [[ "$archive_team" != "$team" ]]; then
+    fail 'ios-upload: cannot confirm that the archive team matches DEVELOPMENT_TEAM; recreate it with apple/scripts/archive.sh ios-archive.'
+  fi
+}
+
 ios_upload() {
-  if [[ "$dry_run" == 0 && ! -d "$build_dir/TaskoidIOS.xcarchive" ]]; then
-    fail 'ios-upload: create the archive first with apple/scripts/archive.sh ios-archive.'
+  if [[ "$dry_run" == 0 ]]; then
+    require_ios_archive_team
   fi
   export_archive TaskoidIOS ExportOptions-TestFlight.plist "$build_dir/export"
 }
