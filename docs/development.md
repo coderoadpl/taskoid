@@ -15,7 +15,7 @@ adds a real resource end-to-end in 30 minutes.
 The repository is a pnpm workspace whose package boundary is the license
 boundary (PRD §11.1): the Apache-2.0 packages `packages/domain`,
 `packages/contract`, `packages/client`, `packages/auth-client`,
-`packages/cli` (the `taskoid` binary) and `packages/mcp` (the MCP server), and the AGPL-3.0-only `server/` (use-cases,
+`packages/cli` (the `taskoid` binary) and `packages/mcp` (the MCP server), and the `FSL-1.1-ALv2` `server/` (use-cases,
 ports, adapters, the Hono app and `server/drizzle` migrations) and `web/` (the
 SPA). Every script runs from the repository root. The foundation docs still
 say `core/domain`, `apps/web` and so on;
@@ -279,7 +279,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   [ADR-0020](decisions/0020-native-clients.md)), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links),
   vitest with coverage (`node`/`web`/`config`), and then the compiler/gate probes (`pnpm run test:probes`)
-  in a separate single-fork run without coverage across **<!--count:test-files-->290<!--/count--> test files**; coverage thresholds are
+  in a separate single-fork run without coverage across **<!--count:test-files-->291<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
@@ -328,7 +328,7 @@ pnpm run test:integration   # repositories, against a real Postgres
 pnpm run e2e                # real Chromium over the real stack
 ```
 
-<!--count:config-regression-->111<!--/count--> config-regression probes guard the
+<!--count:config-regression-->112<!--/count--> config-regression probes guard the
 boundary (the license boundary between `packages/` and `server/` included), license allow-list, island-core and migration rules — most feed a violating fixture and
 assert the gate still goes red
 ([ADR-0004](foundation/decisions/0004-no-exceptions-enforcement.md)).

@@ -153,7 +153,8 @@ a divergence but a fork of the architecture; it needs an owner decision.
 - **License-split workspace (PRD §11.2 D10, US-002).** The single package
   became a pnpm workspace (`pnpm-workspace.yaml` `packages:`) whose package
   boundary is the license boundary: Apache-2.0 `packages/{domain,contract,client,auth-client,cli}`,
-  AGPL-3.0-only `server/` and `web/` (and `ops/` and the root), CC-BY-4.0
+  FSL-1.1-ALv2 `server/`, `web/`, `ops/` and the root (replacing AGPL-3.0-only
+  in [ADR-0021](docs/decisions/0021-fsl-1-1-alv2-license.md)), and CC-BY-4.0
   `docs/`, each with its own `LICENSE`. The rest of this entry is what moved
   in the foundation-owned paths:
   - Imports: the root `#core/*` / `#adapters/*` map is gone. Workspace
@@ -173,7 +174,7 @@ a divergence but a fork of the architecture; it needs an owner decision.
     server adapters may no longer import `core-client` (they never did after
     the move); a `boundaries/external` ban on `@taskoid/server` / `@taskoid/web`
     for Apache and web elements; `boundaries/no-unknown` for `packages/**`, so
-    an import of an unclassified AGPL root file is an error; `CLIENT_CONSTRUCTION_BANS`, `VI_MOCK_BAN` and
+    an import of an unclassified root file is an error; `CLIENT_CONSTRUCTION_BANS`, `VI_MOCK_BAN` and
     the `AUTH_API_LITERAL_BAN` carve-out follow the new names.
   - `eslint-plugin-agentproofarch/rules/query-descriptors-only.js` accepts
     `@taskoid/client` (was `#core/client/`) and the `web/src/...` paths.

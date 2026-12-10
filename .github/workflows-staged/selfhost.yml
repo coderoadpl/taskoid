@@ -1,0 +1,65 @@
+name: selfhost
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  docker-smoke:
+    if: github.repository == 'coderoadpl/taskoid'
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE_FILE: docker-compose.prod.yml
+      APP_PORT: '29317'
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          package_json_file: package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+
+      - name: Write .env for the compose stack
+        run: |
+          origin="http://localhost:$APP_PORT"
+          cp .env.example .env
+          {
+            echo "APP_BASE_URL=$origin"
+            echo "SEED_ON_START=true"
+            echo "APP_COMMIT_SHA=${GITHUB_SHA}"
+          } >> .env
+          echo "BASE_URL=$origin" >> "$GITHUB_ENV"
+
+      - name: Build image and boot the stack
+        run: docker compose up -d --build
+
+      - name: Wait for the app to become healthy
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS "$BASE_URL/api/health/ready" >/dev/null 2>&1; then
+              echo "app is ready"; exit 0
+            fi
+            sleep 2
+          done
+          echo "app did not become healthy in time"; exit 1
+
+      - name: Smoke the containerized stack via the CLI
+        run: pnpm run smoke:remote
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Tear down
+        if: always()
+        run: docker compose down -v

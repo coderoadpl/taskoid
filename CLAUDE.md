@@ -120,10 +120,12 @@ rejected.)
 ## Layer rules (enforced, but know them anyway)
 
 Taskoid is a pnpm workspace whose package boundary is the license boundary
-(PRD §11.1, §13.1): the Apache-2.0 packages under `packages/` (`domain`,
-`contract`, `client`, `auth-client`, `cli`, `mcp`) and the AGPL-3.0-only `server/` and
-`web/`. Workspace packages import each other by name (`@taskoid/domain`, …);
-inside `server/` the `#core/*` and `#adapters/*` subpath imports stay.
+(PRD §11.1, §13.1; [ADR-0021](docs/decisions/0021-fsl-1-1-alv2-license.md)).
+`packages/` (`domain`, `contract`, `client`, `auth-client`, `cli`, `mcp`) is
+Apache-2.0. The root, `server/`, `web/` and `ops/` use `FSL-1.1-ALv2`.
+`apple/` stays Apache-2.0 outside pnpm. Workspace packages import each other by
+name (`@taskoid/domain`, …); inside `server/` the `#core/*` and `#adapters/*`
+subpath imports stay.
 Per-package one-screen summaries live beside the code — [`packages/CLAUDE.md`](packages/CLAUDE.md), [`server/CLAUDE.md`](server/CLAUDE.md), [`web/CLAUDE.md`](web/CLAUDE.md) (each with `AGENTS.md` symlink) — read the one for the package you are editing.
 
 - The core layers are pure TypeScript: no hono, react, drizzle, better-auth, pg,
@@ -139,7 +141,7 @@ Per-package one-screen summaries live beside the code — [`packages/CLAUDE.md`]
   outside the server root.
 - Nothing imports `server/` except `server/` (and its Vercel platform entry
   `api/index.ts`); an Apache package imports nothing outside `packages/` but
-  npm modules (`server/`, `web/` and every root path are AGPL).
+  npm modules.
   `web` and `packages/cli` import `@taskoid/client` (+ `@taskoid/auth-client`);
   `packages/mcp` imports only `client`, `contract`, `domain` and zod, and is
   served by `taskoid mcp` (stdio) and `POST /mcp` (`server/app/mcp.ts`).

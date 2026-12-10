@@ -33,7 +33,7 @@ separately licensed package with its own `LICENSE` and `package.json`.
 - `mcp` → `client` + `contract` + `domain`, plus zod.
 - Nothing outside `packages/` except installed npm modules: `server/`, `web/`
   and every root path (`scripts/`, `e2e/`, `ops/`, root configs, the root
-  `package.json`) are AGPL, so they are banned by path and by package name —
+  `package.json`) are covered by FSL, so they are banned by path and by package name —
   the license boundary is the package boundary. Never `hono`, `react`, `drizzle`, `pg`,
   `@vercel/*`, `@neondatabase/*`.
 - Production source imports only npm modules its own `package.json` declares

@@ -32,3 +32,4 @@ this index.
 | D18 | [0018 Epics: one flat, cross-project task grouping](0018-epics.md) | hard delete default (epics join the D5 soft-delete list) | M2 (US-092) |
 | D19 | [0019 Private Tailscale listener for one workspace](0019-tailscale-single-owner.md) | session-based identity and host-based tenant resolution | M2.5 (US-029) |
 | D20 | [0020 Native clients: `apple/` and `raycast/`](0020-native-clients.md) | TypeScript-only layout under the JS gates; `check` composition | M4 (M4-01 Apple, M4-11 Raycast) |
+| D21 | [0021 FSL-1.1-ALv2 application license](0021-fsl-1-1-alv2-license.md) | Application license in D10; workspace and import rules unchanged | Existing license and boundary gates retained |

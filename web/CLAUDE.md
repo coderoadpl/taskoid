@@ -7,7 +7,7 @@ editing `web/`.
 
 ## What this package is
 
-`@taskoid/web`, AGPL-3.0-only (PRD §11.1): the React SPA. It ships from the
+`@taskoid/web`, `FSL-1.1-ALv2` ([ADR-0021](../docs/decisions/0021-fsl-1-1-alv2-license.md)): the React SPA. It ships from the
 same commit as the server, so it shares the server's license; it imports only
 Apache packages, so the license boundary stays the package boundary.
 

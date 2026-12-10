@@ -192,7 +192,7 @@ const overviewFor = async (authorization: string) => {
   return envelope.parse(await response.json()).data;
 };
 
-it('returns authorized summaries for 2,000 tasks and 4,000 completed work logs under one second', async () => {
+it('returns authorized summaries for 2,000 tasks and 4,000 completed work logs under one second', async ({ annotate }) => {
   const auth = { ...headers, authorization: 'fixture' };
   expect((await app.request(endpoint.path, { headers: auth })).status).toBe(200);
   const start = performance.now();
@@ -205,7 +205,9 @@ it('returns authorized summaries for 2,000 tasks and 4,000 completed work logs u
   expect(data.projects.find((project) => project.key === 'PA')).toMatchObject({ key: 'PA', openCount: 99, startedCount: 99, nextDueOn: '2026-12-02', lastActivityAt: recent.toISOString() });
   expect(data.epics).toMatchObject([{ ref: 'E-1', progress: { total: 2, completed: 1, percent: 50 } }]);
   expect(data.blocked).toMatchObject([{ ref: 'PA-1', blocked: false, openBlockerCount: 1 }, { ref: 'PA-2', blocked: true, openBlockerCount: 0 }]);
-  expect(elapsed, `Overview took ${elapsed.toFixed(1)} ms`).toBeLessThan(1000);
+  const diagnostic = `Overview took ${elapsed.toFixed(1)} ms`;
+  await annotate(diagnostic, 'Overview budget');
+  expect(elapsed, diagnostic).toBeLessThan(1000);
 });
 
 it('deduplicates agent questions and attributes archived Review assignments to the latest status change', async () => {
