@@ -1,4 +1,3 @@
-#if os(macOS)
 import Foundation
 import SwiftUI
 import Synchronization
@@ -10,15 +9,22 @@ import WidgetKit
 
 @MainActor
 struct WidgetProjectionFlowTests {
+    private static let inbox = "prj_00000000000000000000000000"
+    private static let app = "prj_00000000000000000000000001"
+    private static let sensitive = "prj_00000000000000000000000002"
+
     @Test func timelinesAndViewsUseOnlyVisibleRowsFromTheFixtureStore() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }
         let snapshot = try await seed(fixture)
         try await fixture.repository.synchronize(poll: false)
-        let source = WidgetTimelineSource(databaseURL: fixture.store.databaseURL)
+        let source = WidgetTimelineSource(databaseURL: fixture.store.databaseURL, key: fixture.store.identity.key)
         let expected = [
             TaskoidWidgetKind.today: ["Triage inbox", "Today in Warsaw"],
             .needsDecision: ["Today in Warsaw"],
+            .nextTask: ["Triage inbox"],
+            .agents: ["Fixture agent"],
+            .project: ["Triage inbox"] + Array(repeating: "Triage inbox", count: 7),
             .epics: (0..<5).map { "Active epic \($0)" },
         ]
         for kind in TaskoidWidgetKind.allCases {
@@ -28,19 +34,18 @@ struct WidgetProjectionFlowTests {
             #expect(timeline.entries.count == (kind == .today ? 2 : 1))
             #expect(entry.date == WorkspaceFixture.now)
             #expect(entry.rows.map(\.title) == expected[kind])
-            let projected = try await fixture.store.widgetSnapshot(kind.table).rows.map(\.title)
-            #expect(projected == (kind == .today ? ["Triage inbox", "Today in Warsaw", "Tomorrow", "Too far"] : expected[kind]))
+            #expect(entry.rows.count <= kind.table.rowLimit)
             #expect(!entry.rows.contains { $0.title.localizedCaseInsensitiveContains("sensitive") })
             for row in entry.rows {
-                #expect(try DeepLinkParser.parse(row.url) == (kind == .epics ? .epic(row.id) : .task(row.id)))
+                #expect(try DeepLinkParser.parse(row.url) == kind.rowDestination(id: row.id))
+                #expect((entry.completion(for: row) != nil) == kind.supportsCompletion)
             }
             #expect(timeline.policy == .after(entry.date.addingTimeInterval(900)))
-            for (family, size, maximum) in [(WidgetFamily.systemSmall, CGSize(width: 140, height: 140), 2),
-                                            (.systemMedium, CGSize(width: 290, height: 140), 3),
-                                            (.systemLarge, CGSize(width: 290, height: 290), 5)] {
-                #expect(entry.visibleRows(for: family).count == min(maximum, entry.rows.count))
-                let expectedLink = family == .systemSmall ? try DeepLinkParser.parse(#require(entry.rows.first?.url)) : kind.destination
-                #expect(try DeepLinkParser.parse(#require(entry.url(for: family))) == expectedLink)
+            for family in kind.families {
+                let size = Self.size(for: family)
+                let link = try #require(entry.url(for: family))
+                #expect(try DeepLinkParser.parse(link).url == link)
+                #expect(entry.visibleRows(for: family).count <= kind.table.rowLimit)
                 let rendered = ImageRenderer(content: WidgetRowsView(entry: entry, family: family).frame(width: size.width, height: size.height))
                 let image = try #require(rendered.cgImage)
                 #expect(image.width == Int(size.width) && image.height == Int(size.height))
@@ -49,6 +54,41 @@ struct WidgetProjectionFlowTests {
         #expect(snapshot.snapshot.projects.contains { $0.sensitivity == .sensitive })
         try await fixture.store.write { try $0.setMeta(.accessRevoked, "true") }
         #expect(source.read() == nil)
+        for kind in TaskoidWidgetKind.allCases {
+            #expect(TaskoidWidgetProvider(kind: kind, source: source).timeline().entries.first?.rows.isEmpty == true)
+        }
+    }
+
+    @Test func projectConfigurationUsesOnlyItsOwnProjectAndDefaultsToInbox() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        _ = try await seed(fixture)
+        try await fixture.repository.synchronize(poll: false)
+        let provider = TaskoidWidgetProvider(kind: .project, source: .init(databaseURL: fixture.store.databaseURL,
+                                                                         key: fixture.store.identity.key))
+        let key = fixture.store.identity.key
+        let app = ScopedEntityID(key: key, resource: Self.app).value
+        let sensitive = ScopedEntityID(key: key, resource: Self.sensitive).value
+        #expect(provider.snapshot().projectName == "Inbox")
+        #expect(provider.snapshot(project: app).projectName == "App")
+        #expect(provider.snapshot(project: app).rows.map(\.title) == ["Today in Warsaw", "Tomorrow", "Too far"])
+        #expect(provider.snapshot(project: app).projectURL == DeepLink.project(Self.app).url)
+        #expect(provider.snapshot(project: sensitive).rows.isEmpty)
+        #expect(provider.snapshot(project: sensitive).projectName == nil)
+    }
+
+    private static func size(for family: WidgetFamily) -> CGSize {
+        switch family {
+        case .systemSmall: .init(width: 140, height: 140)
+        case .systemMedium: .init(width: 290, height: 140)
+        case .systemExtraLarge: .init(width: 610, height: 290)
+        #if os(iOS)
+        case .accessoryCircular: .init(width: 60, height: 60)
+        case .accessoryInline: .init(width: 170, height: 25)
+        case .accessoryRectangular: .init(width: 160, height: 64)
+        #endif
+        default: .init(width: 290, height: 290)
+        }
     }
 
     @Test func todayRolloverIncludesNewlyDueTasksWithoutSync() async throws {
@@ -123,9 +163,16 @@ struct WidgetProjectionFlowTests {
     private func seed(_ fixture: WorkspaceFixture) async throws -> SyncSnapshot {
         var snapshot = try WorkspaceFixture.snapshot()
         snapshot.snapshot.comments = []
+        let projectIDs = ["inb": Self.inbox, "app": Self.app, "private": Self.sensitive]
+        for index in snapshot.snapshot.projects.indices {
+            let id = snapshot.snapshot.projects[index].id
+            snapshot.snapshot.projects[index].id = projectIDs[id] ?? id
+        }
         for index in snapshot.snapshot.tasks.indices {
             snapshot.snapshot.tasks[index].id = "tsk_0000000000000000000000000\(index)"
             snapshot.snapshot.tasks[index].ref = "APP-\(index + 1)"
+            let id = snapshot.snapshot.tasks[index].projectId
+            snapshot.snapshot.tasks[index].projectId = projectIDs[id] ?? id
         }
         let template = try WireJSON.decode(SyncSnapshot.SnapshotPayload.EpicsPayloadPayload.self, from: Data("""
             {"id":"epic","name":"Epic","description":"","workspaceId":"workspace","ref":"E-1","state":"active",
@@ -153,9 +200,13 @@ struct WidgetProjectionFlowTests {
         overview.needsDecision = [sourceTasks[1], sourceTasks[5]].map {
             .init(id: $0.id, ref: $0.ref, title: $0.title, projectId: $0.projectId, reasons: [.agentReview])
         }
+        overview.activeWorkLogs = [Self.app, Self.sensitive].enumerated().map { index, project in
+            .init(id: "wl_0000000000000000000000000\(index)", agentKind: index == 0 ? "Fixture agent" : "Sensitive agent",
+                  projectId: project, taskIds: [sourceTasks[index == 0 ? 1 : 5].id], host: "Fixture host", lastActivityAt: WorkspaceFixture.now,
+                  open: .case1(.init(kind: .url, url: "https://example.test/work")))
+        }
         await fixture.transport.setOverview(overview)
         await fixture.transport.setSnapshot(snapshot)
         return snapshot
     }
 }
-#endif

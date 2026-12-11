@@ -6,6 +6,7 @@ TASKOID_WIDGET_ENTITLEMENTS = Config/Entitlements/TaskoidWidgets--signed.entitle
 TASKOID_SHARE_APP_GROUP = $(TASKOID_APP_GROUP)
 TASKOID_IOS_ENTITLEMENTS = Config/Entitlements/TaskoidIOS--signed.entitlements
 TASKOID_SHARE_ENTITLEMENTS = Config/Entitlements/TaskoidShare--signed.entitlements
+TASKOID_IOS_WIDGET_ENTITLEMENTS = Config/Entitlements/TaskoidIOSWidgets--signed.entitlements
 CODE_SIGN_STYLE = Automatic
 DEVELOPMENT_TEAM =
 

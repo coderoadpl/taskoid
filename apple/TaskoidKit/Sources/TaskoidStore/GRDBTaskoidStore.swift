@@ -152,19 +152,8 @@ package final class GRDBTaskoidStore: TaskoidStore {
     }
 
     package func searchTasks(matching text: String, limit: Int = 50) async throws -> [TaskRecord] {
-        guard let pattern = FTS5Pattern(matchingAllPrefixesIn: text) else { return [] }
-        return try await pool.read { db in
-            try TaskRecord.fetchAll(
-                db,
-                sql: """
-                    SELECT task.* FROM task
-                    JOIN task_fts ON task_fts.rowid = task.rowid
-                    WHERE task_fts MATCH ?
-                    ORDER BY bm25(task_fts), task.rank
-                    LIMIT ?
-                    """,
-                arguments: [pattern, limit]
-            )
+        try await pool.read { db in
+            try StoreTransaction(db: db).searchTasks(matching: text, limit: limit)
         }
     }
 

@@ -11,6 +11,9 @@ struct MacDeepLinkTests {
         let widget = try #require(Bundle(url: plugIns.appending(path: "TaskoidWidgets.appex")))
         let declaration = try #require(widget.object(forInfoDictionaryKey: "NSExtension") as? [String: String])
         #expect(declaration["NSExtensionPointIdentifier"] == "com.apple.widgetkit-extension")
+        #expect(widget.bundleIdentifier == Bundle.main.bundleIdentifier.map { "\($0).widgets" })
+        #expect(widget.object(forInfoDictionaryKey: "TaskoidAppGroup") as? String == Bundle.main.object(forInfoDictionaryKey: "TaskoidAppGroup") as? String)
+        #expect(widget.executableURL.map { FileManager.default.isExecutableFile(atPath: $0.path()) } == true)
     }
 
     @Test func rootURLHandlerDoesNotReplaceTheOpenConnectionForm() async throws {

@@ -1,8 +1,8 @@
 import GRDB
 
 package enum StoreSchema {
-    package static let version = 2
-    package static let migrationIdentifiers = ["v1", "v2"]
+    package static let version = 3
+    package static let migrationIdentifiers = ["v1", "v2", "v3"]
 
     package static let projectionTables = [
         "project", "status", "section", "label", "task", "epic", "comment", "task_relation", "task_label",
@@ -10,7 +10,7 @@ package enum StoreSchema {
 
     package static let tables = ["meta"] + projectionTables + [
         "task_fts", "read_model", "outbox",
-    ] + WidgetKind.allCases.map(\.tableName) + ["reminder_schedule"]
+    ] + WidgetKind.allCases.map(\.tableName) + ["reminder_schedule", "widget_project_tasks", "widget_project_catalog"]
 
     package static var migrator: DatabaseMigrator {
         var migrator = DatabaseMigrator()
@@ -20,6 +20,28 @@ package enum StoreSchema {
                 ALTER TABLE outbox ADD COLUMN receiptBinding TEXT;
                 ALTER TABLE outbox ADD COLUMN quickCreatePrepared INTEGER NOT NULL DEFAULT 0;
                 UPDATE meta SET value = '2' WHERE key = 'schemaVersion';
+                """)
+        }
+        migrator.registerMigration("v3") { db in
+            try db.execute(sql: """
+                CREATE TABLE widget_project_catalog (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    name TEXT NOT NULL,
+                    isInbox INTEGER NOT NULL
+                );
+                CREATE INDEX widget_project_catalog_default ON widget_project_catalog(isInbox DESC, name, id);
+                CREATE TABLE widget_project_tasks (
+                    projectId TEXT NOT NULL,
+                    position INTEGER NOT NULL,
+                    entityId TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    subtitle TEXT,
+                    deepLink TEXT,
+                    json BLOB,
+                    PRIMARY KEY (projectId, position)
+                ) WITHOUT ROWID;
+                CREATE INDEX widget_project_tasks_entityId ON widget_project_tasks(entityId);
+                UPDATE meta SET value = '3' WHERE key = 'schemaVersion';
                 """)
         }
         return migrator

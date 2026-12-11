@@ -85,8 +85,8 @@ public final class IOSWorkspaceNavigation {
     }
 
     public var isSelectedProjectMissing: Bool {
-        guard let selectedProject else { return false }
-        return workspace.tasks?.contents?.project(matching: selectedProject) == nil
+        guard let selectedProject, let contents = workspace.tasks?.contents else { return false }
+        return contents.project(matching: selectedProject) == nil
     }
 
     public func reconcile() {

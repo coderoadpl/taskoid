@@ -5,6 +5,8 @@ import TaskoidStore
 struct SnapshotProjection: Sendable {
     let records: Projection
     let widgets: [WidgetKind: [WidgetRow]]
+    let projectWidgets: [String: [WidgetRow]]
+    let projectCatalog: [WidgetProjectSummary]
     let readModels: [ReadModelRecord]
     let cursor: String
     let fetchedAt: String
@@ -61,6 +63,8 @@ struct SnapshotProjection: Sendable {
         let excludedEpics = Set(records.tasks.filter { !widgetProjects.contains($0.projectId) }.compactMap(\.epicId))
         let widgetEpics = Set(widgetTasks.compactMap(\.epicId)).subtracting(excludedEpics)
         let taskWidgets = WidgetRows.tasks(widgetTasks, timezone: scope.timezone)
+        projectWidgets = WidgetRows.projectTasks(widgetTasks)
+        projectCatalog = records.projects.filter { widgetProjects.contains($0.id) }.map(WidgetProjectSummary.init)
         widgets = taskWidgets.merging([
             .project: records.projects.filter { widgetProjects.contains($0.id) }.map { WidgetRows.row("project", $0.id, $0.name) },
             .epics: source.epics.filter { $0.state == .active && widgetEpics.contains($0.id) }.map { WidgetRows.row("epic", $0.id, $0.name) },
@@ -126,6 +130,14 @@ enum WidgetRows {
                 .map { row("task", $0.task.id, $0.task.title, subtitle: $0.due) },
             .nextTask: ordered.prefix(1).map { row("task", $0.task.id, $0.task.title, subtitle: $0.due) },
         ]
+    }
+
+    static func projectTasks(_ tasks: [TaskRecord]) -> [String: [WidgetRow]] {
+        Dictionary(grouping: tasks.filter { ["backlog", "unstarted", "started"].contains($0.statusCategory) }, by: \.projectId)
+            .mapValues { tasks in
+                tasks.sorted { ($0.rank, $0.id) < ($1.rank, $1.id) }.prefix(WidgetKind.project.rowLimit)
+                    .map { row("task", $0.id, $0.title) }
+            }
     }
 
     static func row(_ type: String, _ id: String, _ title: String, subtitle: String? = nil) -> WidgetRow {
