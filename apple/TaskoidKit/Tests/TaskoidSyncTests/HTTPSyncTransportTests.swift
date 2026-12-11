@@ -15,6 +15,20 @@ import Testing
         #expect(first.receiptBinding == first.receiptBinding.lowercased())
     }
 
+    @Test func unresolvedQuickAddDecodesFromAnHTTP400Problem() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [UnresolvedQuickAddProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let transport = try HTTPSyncTransport(scope: SyncFixture.identity, workspaceSlug: "acme", sessionID: UUID(),
+                                              host: "test", session: session)
+        let command = SyncCommand.quickCapture(.init(text: "Call #Unknown", referenceInstant: SyncFixture.now,
+                                                      timezone: "UTC", locale: .en))
+        await #expect(throws: SyncError.quickAddUnresolved) {
+            try await transport.send(command, idempotencyKey: UUID().uuidString)
+        }
+    }
+
     @Test func rejectsAnIdentityDerivedReceiptBinding() {
         let identity = SyncFixture.identity
         #expect(throws: SyncError.invalidReceiptBinding) {
@@ -46,4 +60,32 @@ import Testing
     @Test func canonicalizesAnHTTPSOrigin() throws {
         #expect(try HTTPSyncTransport.origin("HTTPS://TASKOID.example.test:443/").absoluteString == "https://taskoid.example.test")
     }
+}
+
+private final class UnresolvedQuickAddProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        do {
+            let url = try #require(request.url)
+            try #require(url.path() == "/api/v1/tasks/quick" && request.httpMethod == "POST")
+            try #require(request.value(forHTTPHeaderField: "Idempotency-Key") != nil)
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 400, httpVersion: nil,
+                                                        headerFields: ["Content-Type": "application/problem+json"]))
+            let body = Data("""
+                {"ok":false,"code":"validation","type":"https://example.invalid/errors#validation","title":"validation",
+                "status":400,"detail":"Quick add has unresolved tokens","instance":"/api/v1/tasks/quick",
+                "requestId":"test","retryable":false,"details":{"reason":"quick_add_unresolved",
+                "blockers":[{"code":"unknown_name","start":5,"end":13,"text":"#Unknown"}]}}
+                """.utf8)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: body)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
 }

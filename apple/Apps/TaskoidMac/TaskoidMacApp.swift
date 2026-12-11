@@ -16,7 +16,8 @@ struct TaskoidMacApp: App {
         }
 
         MenuBarExtra("Quick Add", systemImage: "plus.circle", isInserted: .constant(!MacQuickAddShortcut.isHostedTest)) {
-            MacQuickAddContent(workspace: quickAddShortcut.workspace)
+            MacQuickAddContent(workspace: quickAddShortcut.workspace, shortcutError: { quickAddShortcut.error },
+                               dismissPanel: { quickAddShortcut.dismissPanel() })
                 .onAppear { quickAddShortcut.dismissPanel() }
         }
         .menuBarExtraStyle(.window)

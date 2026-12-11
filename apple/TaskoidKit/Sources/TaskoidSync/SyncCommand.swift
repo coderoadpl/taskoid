@@ -15,6 +15,7 @@ package struct QuickCapture: Sendable {
     }
 
     package var referenceInstant: Date { context.referenceInstant }
+    package var timezone: String { context.timezone }
     package var acceptsOneOff: Bool { context.acceptOneOff == true }
 
     package init(text: String, referenceInstant: Date, timezone: String, locale: QuickRequest.LocalePayload,

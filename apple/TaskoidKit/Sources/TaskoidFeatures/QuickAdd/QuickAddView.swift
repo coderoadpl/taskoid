@@ -24,6 +24,14 @@ public struct QuickAddView: View {
                 .onSubmit { submit() }
                 .accessibilityIdentifier("quick-add-text")
             details
+            if model.pendingCaptureCount > 0 {
+                Label("Pending sync: \(model.pendingCaptureCount)", systemImage: "tray.and.arrow.up")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if model.reviewCaptureCount > 0 {
+                Label("Needs review: \(model.reviewCaptureCount)", systemImage: "exclamationmark.circle")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             if model.confirmationShown {
                 HStack {
                     Text("Add this as a one-off task?").font(.callout)
@@ -39,7 +47,7 @@ public struct QuickAddView: View {
                 feedback
                 Spacer()
                 if !model.confirmationShown {
-                    Button(model.isOffline ? "Save offline" : "Add task") { submit() }
+                    Button(submitTitle) { submit() }
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.return, modifiers: [.command])
                         .disabled(!model.canSubmit)
@@ -49,7 +57,10 @@ public struct QuickAddView: View {
         .padding(16)
         .frame(width: 440)
         .defaultFocus($inputFocused, true)
-        .task { inputFocused = true }
+        .task {
+            inputFocused = true
+            await model.refreshUnsynced()
+        }
         .onChange(of: appearsActive) { _, active in
             if active {
                 inputFocused = true
@@ -58,10 +69,17 @@ public struct QuickAddView: View {
         }
     }
 
+    private var submitTitle: LocalizedStringKey {
+        if case .failed = model.phase { return "Save raw" }
+        return model.isOffline ? "Save offline" : "Add task"
+    }
+
     @ViewBuilder private var details: some View {
         switch model.phase {
         case .ready(let preview):
-            if let reference = model.referenceInstant { chips(preview.chips(reference: reference)) }
+            if let reference = model.referenceInstant {
+                chips(preview.chips(reference: reference, dayTimezone: model.referenceTimezone))
+            }
             ForEach(Array(preview.blockers.enumerated()), id: \.offset) { _, blocker in
                 Text(blocker.message).font(.callout).foregroundStyle(.secondary)
             }

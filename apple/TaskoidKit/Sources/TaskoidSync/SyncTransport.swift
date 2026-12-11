@@ -179,7 +179,7 @@ package struct HTTPSyncTransport: SyncTransport {
             guard let preview = try await client.tasksQuick(body).data.value1?.preview else {
                 throw SyncError.invalidResponse
             }
-            return try QuickPreview(preview)
+            return QuickPreview(preview)
         }
     }
 

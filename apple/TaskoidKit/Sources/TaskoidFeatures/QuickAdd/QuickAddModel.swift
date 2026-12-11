@@ -30,6 +30,9 @@ public final class QuickAddModel {
     private(set) var saved: SaveState?
     private(set) var saveError: String?
     private(set) var networkAvailable = true
+    private(set) var pendingCaptureCount = 0
+    private(set) var reviewCaptureCount = 0
+    private static let inputLimit = 2_000
     private var capture: QuickCapture?
     private var lastSavedID: String?
     private var stopped = false
@@ -53,10 +56,11 @@ public final class QuickAddModel {
 
     var isOffline: Bool { !networkAvailable || phase == .offline }
     var referenceInstant: Date? { capture?.referenceInstant }
+    var referenceTimezone: TimeZone { capture.flatMap { TimeZone(identifier: $0.timezone) } ?? .current }
     var canSubmit: Bool {
-        guard capture != nil, !isSaving, !stopped else { return false }
+        guard let capture, capture.text.utf16.count <= Self.inputLimit, !isSaving, !stopped else { return false }
         switch phase {
-        case .offline: return true
+        case .offline, .failed: return true
         case .ready(let preview): return preview.blockers.allSatisfy(\.code.isRecurrence)
         default: return false
         }
@@ -102,7 +106,7 @@ public final class QuickAddModel {
         confirmationShown = false
         guard !stopped, phase != .accessLost else { return }
         guard let capture else { phase = .idle; return }
-        guard capture.text.utf16.count <= 2_000 else { phase = .failed("Use up to 2,000 characters."); return }
+        guard capture.text.utf16.count <= Self.inputLimit else { phase = .failed("Use up to 2,000 characters."); return }
         guard networkAvailable else { phase = .offline; return }
         phase = .loading
         previewTask = Task { [weak self, engine, debounce] in
@@ -118,7 +122,7 @@ public final class QuickAddModel {
                 self?.phase = .ready(preview)
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.handlePreviewError(error)
+                await self?.handlePreviewError(error)
             }
         }
     }
@@ -141,9 +145,11 @@ public final class QuickAddModel {
             text = ""
             lastSavedID = queued.clientMutationId
             saved = .savedLocally
+            await refreshUnsynced()
             if monitor != nil { scheduleReplay() }
         } catch SyncError.accessLost {
             markAccessLost()
+            await refreshUnsynced()
         } catch {
             saveError = "Could not save this capture on this Mac. Your text is still here."
         }
@@ -151,23 +157,36 @@ public final class QuickAddModel {
 
     func waitForPreview() async { await previewTask?.value }
 
+    func refreshUnsynced() async {
+        let savedID = lastSavedID
+        guard let changes = try? await engine.unsyncedChanges(), !stopped else { return }
+        let captures = changes.items.filter { $0.kind == .quickCapture }
+        pendingCaptureCount = captures.count { $0.state == .queued || $0.state == .attempted }
+        reviewCaptureCount = captures.count { $0.state == .needsReview || $0.state == .blocked }
+        guard let savedID, lastSavedID == savedID else { return }
+        let item = captures.first { $0.id == savedID }
+        if item == nil { saved = .synced }
+        if item?.state == .needsReview || item?.state == .blocked { saved = .needsReview }
+    }
+
     func replayPending() async throws -> Bool {
         guard !stopped, networkAvailable else { return false }
-        guard try await engine.hasPendingQuickCaptures() else { return false }
         do {
-            try await engine.sync()
-            if let id = lastSavedID {
-                let item = try await engine.unsyncedChanges().items.first(where: { $0.id == id })
-                if lastSavedID == id {
-                    if item == nil { saved = .synced }
-                    if item?.state == .needsReview || item?.state == .blocked { saved = .needsReview }
-                }
+            guard try await engine.hasPendingQuickCaptures() else {
+                await refreshUnsynced()
+                return false
             }
+            try await engine.sync()
             if phase == .offline { refreshPreview() }
+            await refreshUnsynced()
             return try await engine.hasPendingQuickCaptures()
         } catch SyncError.accessLost {
             markAccessLost()
+            await refreshUnsynced()
             return false
+        } catch {
+            await refreshUnsynced()
+            throw error
         }
     }
 
@@ -193,11 +212,13 @@ public final class QuickAddModel {
         }
     }
 
-    private func handlePreviewError(_ error: any Error) {
+    private func handlePreviewError(_ error: any Error) async {
         switch error {
         case SyncError.network, SyncError.problem(.unavailable), SyncError.problem(.tailnetIdentityUnavailable):
             phase = .offline
-        case SyncError.accessLost: markAccessLost()
+        case SyncError.accessLost:
+            markAccessLost()
+            await refreshUnsynced()
         default: phase = .failed(ConnectionFeedback.message(for: error))
         }
     }

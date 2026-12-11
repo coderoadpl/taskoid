@@ -12,41 +12,57 @@ final class MacQuickAddShortcut: NSObject, NSApplicationDelegate {
         return env["TASKOID_MAC_TEST_HOST"] == "1" || env["XCTestConfigurationFilePath"] != nil
     }
 
-    let workspace = MacWorkspaceModel(defaults: MacQuickAddShortcut.isHostedTest
-        ? UserDefaults(suiteName: "taskoid.test.\(UUID())") ?? .standard : .standard)
-    private(set) var binding: HotKeyBinding = MacQuickAddShortcut.isHostedTest ? .quickAdd : .load()
+    private enum ShortcutError: Error { case persistence }
+
+    let workspace: MacWorkspaceModel
+    private(set) var binding: HotKeyBinding
     private(set) var error: String?
+    private let defaults: UserDefaults
+    private let testSuite: String?
     private let hotKey = CarbonHotKey()
     private var panel: NSPanel?
+
+    override init() {
+        testSuite = Self.isHostedTest ? "taskoid.test.\(UUID())" : nil
+        defaults = testSuite.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+        workspace = MacWorkspaceModel(defaults: defaults)
+        binding = Self.isHostedTest ? .quickAdd : .load(from: defaults)
+        super.init()
+    }
+
+    isolated deinit { removeTestDefaults() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !Self.isHostedTest else { return }
         register(binding)
     }
 
-    func applicationWillTerminate(_ notification: Notification) { hotKey.unbind() }
+    func applicationWillTerminate(_ notification: Notification) {
+        hotKey.unbind()
+        removeTestDefaults()
+    }
 
     func update(_ candidate: HotKeyBinding) {
-        guard register(candidate) else { return }
-        do {
-            try candidate.save()
-            binding = candidate
-        } catch {
-            self.error = "The shortcut could not be saved."
-        }
+        register(candidate, persisting: {
+            do { try candidate.save(to: defaults) } catch { throw ShortcutError.persistence }
+        })
     }
 
     func dismissPanel() { panel?.orderOut(nil) }
 
-    @discardableResult
-    private func register(_ candidate: HotKeyBinding) -> Bool {
+    private func removeTestDefaults() {
+        if let testSuite { defaults.removePersistentDomain(forName: testSuite) }
+    }
+
+    private func register(_ candidate: HotKeyBinding, persisting persist: () throws -> Void = {}) {
         do {
-            try hotKey.bind(candidate) { [weak self] in self?.showPanel() }
+            try hotKey.bind(candidate, persisting: persist) { [weak self] in self?.showPanel() }
+            binding = candidate
             error = nil
-            return true
+        } catch ShortcutError.persistence {
+            error = "The shortcut could not be saved."
         } catch {
             self.error = "\(candidate.displayName) is unavailable. Try a different shortcut."
-            return false
         }
     }
 
@@ -55,7 +71,8 @@ final class MacQuickAddShortcut: NSObject, NSApplicationDelegate {
         self.panel = panel
         panel.contentViewController = NSHostingController(rootView:
             ScrollView {
-                MacQuickAddContent(workspace: workspace)
+                MacQuickAddContent(workspace: workspace, shortcutError: { [weak self] in self?.error },
+                                   dismissPanel: { [weak self] in self?.dismissPanel() })
                     .onExitCommand { [weak self] in self?.dismissPanel() }
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -87,17 +104,39 @@ final class MacQuickAddShortcut: NSObject, NSApplicationDelegate {
 
 struct MacQuickAddContent: View {
     let workspace: MacWorkspaceModel
+    let shortcutError: () -> String?
+    let dismissPanel: () -> Void
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        if let model = workspace.quickAdd {
-            QuickAddView(model: model).id(ObjectIdentifier(model))
-        } else {
-            VStack(alignment: .leading, spacing: 10) {
-                Label("Quick Add", systemImage: "plus.circle.fill").font(.headline)
-                Text("Connect to a Taskoid workspace to save captures.").foregroundStyle(.secondary)
-                SettingsLink { Text("Open Settings") }
+        let error = shortcutError()
+        VStack(alignment: .leading, spacing: 0) {
+            if let model = workspace.quickAdd {
+                QuickAddView(model: model).id(ObjectIdentifier(model))
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("Quick Add", systemImage: "plus.circle.fill").font(.headline)
+                    Text("Connect to a Taskoid workspace to save captures.").foregroundStyle(.secondary)
+                    if error == nil { settingsButton }
+                }
+                .padding(16)
             }
-            .padding(16)
+            if let error {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(error, systemImage: "exclamationmark.triangle").font(.callout)
+                    settingsButton
+                }
+                .padding(16)
+            }
+        }
+        .frame(width: 440, alignment: .leading)
+    }
+
+    private var settingsButton: some View {
+        Button("Open Settings") {
+            NSApp.activate()
+            dismissPanel()
+            openSettings()
         }
     }
 }

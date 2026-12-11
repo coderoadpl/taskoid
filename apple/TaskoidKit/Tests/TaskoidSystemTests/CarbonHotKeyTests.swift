@@ -31,6 +31,26 @@ struct CarbonHotKeyTests {
         #expect(HotKeyBinding.load(from: defaults) == .quickAdd)
     }
 
+    @Test func persistenceFailureKeepsThePreviousRegistrationActive() throws {
+        enum SaveError: Error { case failed }
+        let registrar = RecordingRegistrar()
+        let hotKey = CarbonHotKey(registrar: registrar)
+        var opened = 0
+        try hotKey.bind(.quickAdd) { opened += 1 }
+        let alternative = HotKeyBinding(key: .f8, modifiers: [.command, .shift])
+
+        #expect(throws: SaveError.failed) {
+            try hotKey.bind(alternative, persisting: {
+                #expect(registrar.active.count == 2)
+                throw SaveError.failed
+            }, action: { opened += 10 })
+        }
+        #expect(registrar.unregisters == [UInt32(kVK_F8)])
+        registrar.press(UInt32(kVK_Space))
+        registrar.press(UInt32(kVK_F8))
+        #expect(opened == 1)
+    }
+
     @Test func registrationReplacesOnlyOnSuccessAndUnregistersOnRelease() throws {
         let registrar = RecordingRegistrar()
         var hotKey: CarbonHotKey? = CarbonHotKey(registrar: registrar)

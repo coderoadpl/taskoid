@@ -231,14 +231,14 @@ const withProperties = (schema: JsonObject, map: (value: Json, key: string, prop
   return isObject(properties) ? { ...schema, properties: mapValues(properties, (value, key) => map(value, key, properties)) } : schema;
 };
 
-const widenOpenEnums: SchemaVisitor = (schema) =>
-  withProperties(schema, (value, key, properties) =>
-    OPEN_ENUMS.some(
+const widenOpenEnums: SchemaVisitor = (schema, pointer) =>
+  withProperties(schema, (value, key, properties) => {
+    const quickAddBlocker = key === 'code' && pointer.startsWith(`${pointerAt('/components/schemas', 'tasksQuickResponse')}/`)
+      && pointer.endsWith('/properties/blockers/items');
+    return quickAddBlocker || OPEN_ENUMS.some(
       (rule) => rule.property === key && (rule.siblingProperty === undefined || rule.siblingProperty in properties),
-    )
-      ? widenEnum(value)
-      : value,
-  );
+    ) ? widenEnum(value) : value;
+  });
 
 const fallbackBranch = (tag: string): JsonObject => ({
   type: 'object',

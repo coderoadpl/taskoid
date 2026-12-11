@@ -10,7 +10,7 @@ struct QuickAddFlowTests {
         let fixture = try CaptureFixture()
         defer { fixture.clean() }
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [US025PreviewProtocol.self]
+        configuration.protocolClasses = [QuickPreviewProtocol.self]
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
         let transport = try HTTPSyncTransport(scope: fixture.store.identity, workspaceSlug: "acme", sessionID: UUID(),
@@ -25,6 +25,31 @@ struct QuickAddFlowTests {
         #expect(preview.chips(reference: reference).map(\.title) == ["Tomorrow 10:00", "Kamper", "P2"])
         #expect(preview.blockers.isEmpty)
         #expect(model.canSubmit)
+    }
+
+    @Test func futureBlockerAndDateChipsDecodeThroughHTTP() async throws {
+        let fixture = try CaptureFixture(host: "quick-add-future.invalid")
+        defer { fixture.clean() }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [QuickPreviewProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let transport = try HTTPSyncTransport(scope: fixture.store.identity, workspaceSlug: "acme", sessionID: UUID(),
+                                              host: "test", session: session)
+        let model = fixture.model(engine: try SyncEngine(store: fixture.store, transport: transport),
+                                  now: { CaptureFixture.reference.addingTimeInterval(6 * 3_600) })
+        model.text = "Call #Kamper"
+        await model.waitForPreview()
+        guard case .ready(let preview) = model.phase else { Issue.record("Expected the forward-compatible preview over HTTP"); return }
+        let reference = try #require(model.referenceInstant)
+        #expect(preview.chips(reference: reference, dayTimezone: model.referenceTimezone).map(\.title) ==
+                ["Today", "Deadline: Tomorrow", "Start: Today 10:00"])
+        #expect(preview.priority == nil)
+        let blocker = try #require(preview.blockers.first)
+        #expect(blocker.code == .unknown)
+        #expect(blocker.message == "Review this part of the capture: #Kamper")
+        #expect(!blocker.code.isRecurrence)
+        #expect(!model.canSubmit)
     }
 
     @Test func debounceRetainsTheLatestRawDraft() async throws {
@@ -159,7 +184,7 @@ struct QuickAddFlowTests {
         #expect(await fixture.transport.sent.isEmpty)
     }
 
-    @Test func supersededPreviewIsRetriedButNeverEnablesStaleSubmission() async throws {
+    @Test func supersededPreviewIsRetriedThenAllowsRawCapture() async throws {
         let fixture = try CaptureFixture()
         defer { fixture.clean() }
         await fixture.transport.onPreview {
@@ -170,11 +195,59 @@ struct QuickAddFlowTests {
         await model.waitForPreview()
         #expect(await fixture.transport.previews.count == 2)
         #expect(model.phase == .failed("Workspace access changed during the request. Refresh to try again."))
-        #expect(!model.canSubmit)
+        #expect(model.canSubmit)
         #expect(!model.isOffline)
         await model.submit()
-        #expect(model.text == "Kupić uszczelkę")
+        #expect(model.saved == .savedLocally)
+        #expect(try await fixture.store.outbox.entries().first?.rawText == "Kupić uszczelkę")
+        #expect(await fixture.transport.sent.isEmpty)
+    }
+
+    @Test func internalPreviewErrorAllowsRawSaveButOversizedInputDoesNot() async throws {
+        let fixture = try CaptureFixture()
+        defer { fixture.clean() }
+        await fixture.transport.onPreview { throw SyncError.problem(.internalError) }
+        let model = fixture.model()
+        let limit = String(repeating: "🛠", count: 1_000)
+        model.text = limit + "!"
+        #expect(model.phase == .failed("Use up to 2,000 characters."))
+        #expect(!model.canSubmit)
+        await model.submit()
         #expect(try await fixture.store.outbox.entries().isEmpty)
+
+        model.text = limit
+        await model.waitForPreview()
+        #expect(model.phase == .failed("Taskoid could not read this data from the server. Try again."))
+        #expect(model.canSubmit)
+        await model.submit()
+        #expect(try await fixture.store.outbox.entries().first?.rawText == limit)
+        #expect(model.pendingCaptureCount == 1)
+    }
+
+    @Test func unsyncedCountsSurviveTypingAndReloadFromTheOutbox() async throws {
+        let fixture = try CaptureFixture()
+        defer { fixture.clean() }
+        let model = fixture.model()
+        model.setNetworkAvailable(false)
+        model.text = "First capture"
+        await model.submit()
+        model.text = "N"
+        #expect(model.saved == nil)
+        #expect(model.pendingCaptureCount == 1)
+        #expect(model.reviewCaptureCount == 0)
+
+        await fixture.transport.setPreview(.init(blockers: [.init(.unknown, "First capture")]))
+        model.setNetworkAvailable(true)
+        #expect(try await model.replayPending() == false)
+        #expect(model.pendingCaptureCount == 0)
+        #expect(model.reviewCaptureCount == 1)
+        model.text = "Next capture"
+        #expect(model.reviewCaptureCount == 1)
+        #expect(await fixture.transport.sent.isEmpty)
+
+        let relaunched = fixture.model()
+        #expect(try await relaunched.replayPending() == false)
+        #expect(relaunched.reviewCaptureCount == 1)
     }
 
     @Test func accessRevocationPreservesDraftAndBlocksLocalAndRemoteWrites() async throws {
@@ -215,9 +288,9 @@ private struct CaptureFixture {
     let transport: CaptureTransport
     let engine: SyncEngine
 
-    init() throws {
+    init(host: String = "quick-add.invalid") throws {
         folder = FileManager.default.temporaryDirectory.appending(component: "taskoid-capture-\(UUID())")
-        let identity = StoreIdentity(origin: "https://quick-add.invalid", principalId: "person", workspaceId: "workspace")
+        let identity = StoreIdentity(origin: "https://\(host)", principalId: "person", workspaceId: "workspace")
         store = try GRDBTaskoidStore.open(at: folder.appending(component: "store.sqlite"), identity: identity,
                                           options: .init(observesSuspensionNotifications: false))
         transport = CaptureTransport(scope: identity)
@@ -293,8 +366,8 @@ private actor CaptureTransport: SyncTransport {
     }
 }
 
-private final class US025PreviewProtocol: URLProtocol, @unchecked Sendable {
-    override class func canInit(with request: URLRequest) -> Bool { request.url?.host() == "quick-add.invalid" }
+private final class QuickPreviewProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
@@ -310,7 +383,8 @@ private final class US025PreviewProtocol: URLProtocol, @unchecked Sendable {
                     "slug":"acme","timezone":"Europe/Warsaw","weekStart":1}}}
                     """.utf8)
             case ("POST", "/api/v1/tasks/quick"):
-                body = try Data(contentsOf: #require(Bundle.module.url(forResource: "quick-add-us025", withExtension: "json", subdirectory: "Fixtures")))
+                let fixture = url.host() == "quick-add-future.invalid" ? "quick-add-future" : "quick-add-us025"
+                body = try Data(contentsOf: #require(Bundle.module.url(forResource: fixture, withExtension: "json", subdirectory: "Fixtures")))
             default:
                 throw URLError(.unsupportedURL)
             }

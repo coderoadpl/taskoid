@@ -43,19 +43,22 @@ text or shell-quoted arguments to the clipboard; Taskoid never runs them.
 
 ## macOS Quick Add
 
-Kliknij ikonę **Quick Add** na pasku menu lub naciśnij **⌃⌥Space** w dowolnej
-aplikacji. Jeśli skrót koliduje z Raycastem lub VoiceInk, wybierz inny klawisz i
-modyfikatory w **Settings → Quick Add shortcut**. Zapis ze schowka lub z
-dyktowania działa w tym samym polu; przycisk zapisu ma też skrót **⌘↩**.
+Click **Quick Add** in the menu bar or press **⌃⌥Space** from any app.
+macOS Input Sources can reserve this combination for switching input sources.
+If it conflicts with macOS, Raycast, or VoiceInk, open Quick Add from the menu
+bar and choose another key and modifiers in **Settings → Quick Add shortcut**.
+Paste or dictate into the same field and press **⌘↩** to save.
 
-Podgląd używa serwerowego `tasksQuick`. Nierozpoznane powtórzenie nie zmienia
-się w zwykłe zadanie bez **Add once**. Bez sieci zapis zachowuje cały tekst, a
-aplikacja próbuje go wysłać po powrocie połączenia. Wiersze z blokadami parsera
-zostają lokalnie oznaczone jako `needsReview`.
+The preview comes from the server's `tasksQuick` endpoint. Unrecognized repeat
+text does not become a one-off task unless you choose **Add once**. If the
+preview fails or you are offline, you can still save the full text locally.
+Taskoid retries when it can reach the server. Captures that the server cannot
+resolve remain on this Mac and count toward **Needs review**.
 
-Sprawdzenie ręczne poza bramkami: uruchom Taskoid, uaktywnij inną aplikację,
-naciśnij **⌃⌥Space** i zacznij pisać bez klikania w panel. Powtórz z nowym
-skrótem po jego ustawieniu. Testy automatyczne nie rejestrują skrótu w systemie.
+To check the shortcut manually, open Taskoid, switch to another app, and press
+**⌃⌥Space**. You should be able to type immediately without clicking the panel.
+Repeat with a custom shortcut after setting it. Automated tests do not
+register a system shortcut.
 
 ## Offline sync
 

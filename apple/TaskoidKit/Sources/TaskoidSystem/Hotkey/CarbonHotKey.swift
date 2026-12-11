@@ -18,10 +18,17 @@ public final class CarbonHotKey {
     public convenience init() { self.init(registrar: SystemRegistrar()) }
     init(registrar: any Registrar) { self.registrar = registrar }
 
-    public func bind(_ binding: HotKeyBinding, action: @escaping @MainActor () -> Void) throws {
+    public func bind(_ binding: HotKeyBinding, persisting persist: () throws -> Void = {},
+                     action: @escaping @MainActor () -> Void) throws {
         guard binding.isValid else { throw RegistrationError.invalidBinding }
-        guard registration?.0 != binding else { return }
+        guard registration?.0 != binding else { try persist(); return }
         let unregister = try registrar.register(key: binding.key.carbonCode, modifiers: binding.carbonModifiers, action: action)
+        do {
+            try persist()
+        } catch {
+            unregister()
+            throw error
+        }
         registration?.1()
         registration = (binding, unregister)
     }
