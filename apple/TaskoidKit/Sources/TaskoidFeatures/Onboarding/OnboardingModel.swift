@@ -72,31 +72,45 @@ public final class MacWorkspaceModel {
     private var connection: WorkspaceConnection?
     private let defaults: UserDefaults
     public private(set) var quickAdd: QuickAddModel?
-    private let makeWorkspace: (WorkspaceConnection) throws -> (PortfolioRepository, WorkspaceRepository?)
+    private let makeWorkspace: (WorkspaceConnection) throws -> (PortfolioRepository, WorkspaceRepository?, ReminderScheduler?)
     private let monitorQuickAdd: Bool
 
-    public convenience init(defaults: UserDefaults = .standard, appGroup: String? = nil,
+    public convenience init(defaults: UserDefaults = .standard, appGroup: String? = nil, localReminders: Bool = false,
                             widgetsChanged: @escaping @Sendable () async -> Void = {}) {
         let session = UUID()
-        self.init(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: true) { connection in
+        let center = localReminders ? UserNotificationCenterClient() : nil
+        self.init(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: true, assemble: { connection in
+            var scheduler: ReminderScheduler?
             let (portfolio, tasks) = try WorkspaceRepository.live(
-                connection: connection, sessionID: session, appGroup: appGroup, widgetsChanged: widgetsChanged
+                connection: connection, sessionID: session, appGroup: appGroup,
+                makeEffects: { store in
+                    scheduler = center.map { ReminderScheduler(store: store, center: $0) }
+                    return scheduler?.syncEffects() ?? .init()
+                }, widgetsChanged: widgetsChanged
             )
-            return (portfolio, tasks)
-        }
+            return (portfolio, tasks, scheduler)
+        })
     }
 
     convenience init(defaults: UserDefaults, onboarding: OnboardingModel, makeRepository: @escaping (WorkspaceConnection) throws -> PortfolioRepository) {
         self.init(defaults: defaults, onboarding: onboarding, makeWorkspace: { (try makeRepository($0), nil) })
     }
 
-    init(
-        defaults: UserDefaults, onboarding: OnboardingModel, monitorQuickAdd: Bool = false,
+    convenience init(
+        defaults: UserDefaults, onboarding: OnboardingModel,
         makeWorkspace: @escaping (WorkspaceConnection) throws -> (PortfolioRepository, WorkspaceRepository?)
     ) {
+        self.init(defaults: defaults, onboarding: onboarding, monitorQuickAdd: false, assemble: { connection in
+            let (portfolio, tasks) = try makeWorkspace(connection)
+            return (portfolio, tasks, nil)
+        })
+    }
+
+    init(defaults: UserDefaults, onboarding: OnboardingModel, monitorQuickAdd: Bool,
+         assemble: @escaping (WorkspaceConnection) throws -> (PortfolioRepository, WorkspaceRepository?, ReminderScheduler?)) {
         self.defaults = defaults
         self.onboarding = onboarding
-        self.makeWorkspace = makeWorkspace
+        self.makeWorkspace = assemble
         self.monitorQuickAdd = monitorQuickAdd
         if let stored = defaults.data(forKey: Self.key) {
             do {
@@ -112,12 +126,14 @@ public final class MacWorkspaceModel {
     public var workspaceName: String? { connection?.name }
     public var workspaceSlug: String? { connection?.slug }
     public var originAddress: String? { connection?.origin.absoluteString }
+    package var reminderStoreKey: StoreKey? { connection?.identity.key }
 
     public func dismissLinkedCapture() { linkedCapture = nil }
 
     @discardableResult
     public func receiveDeepLink(_ url: URL, formPresented: Bool = false) -> Task<Void, Never>? {
-        deepLinkRouter.receive(url) { [weak self] link in
+        let expectedTasks = tasks
+        return deepLinkRouter.receive(url) { [weak self] link in
             guard let self else { throw CancellationError() }
             if case .add(let capture) = link {
                 guard !formPresented, !connectionSettingsPresented, linkedCapture == nil, tasks?.showsSheet != true else {
@@ -127,6 +143,7 @@ public final class MacWorkspaceModel {
                 return
             }
             guard let tasks, let portfolio else { throw DeepLinkRouter.NavigationError.connectWorkspace }
+            guard tasks === expectedTasks else { throw CancellationError() }
             try await tasks.openDeepLink(link, portfolio: portfolio)
             try Task.checkCancellation()
             guard self.tasks === tasks else { throw CancellationError() }
@@ -154,7 +171,7 @@ public final class MacWorkspaceModel {
     }
 
     private func install(_ pinned: WorkspaceConnection, persist: Bool, now: @escaping @Sendable () -> Date = { .now }) throws {
-        let (repository, taskRepository) = try makeWorkspace(pinned)
+        let (repository, taskRepository, scheduler) = try makeWorkspace(pinned)
         if persist { defaults.set(try JSONEncoder().encode(pinned), forKey: Self.key) }
         if connection != pinned {
             deepLinkRouter.cancelNavigation()
@@ -165,7 +182,7 @@ public final class MacWorkspaceModel {
         tasks?.repository.deselectWidgets()
         taskRepository?.selectWidgets()
         tasks = taskRepository.map { repository in
-            MacTasksModel(repository: repository, timezone: pinned.timezone, now: now, onRevoked: { @MainActor [weak timeline] in
+            MacTasksModel(repository: repository, timezone: pinned.timezone, now: now, reminders: scheduler, onRevoked: { @MainActor [weak timeline] in
                 timeline?.clearRevokedData()
                 timeline?.refresh()
             })
@@ -217,6 +234,7 @@ enum ConnectionFeedback {
         case .accessLost, .scopeMismatch, .httpDenial, .problem(.unauthorized), .problem(.authRequired), .problem(.forbidden),
              .problem(.insufficientScope), .problem(.workspaceNotFound):
             return "The server did not grant access to this workspace. Check the Tailscale owner and pinned connection."
+        case .busy: return "This task has a change waiting to sync."
         case .superseded: return "Workspace access changed during the request. Refresh to try again."
         default: return "Taskoid could not read this data from the server. Try again."
         }

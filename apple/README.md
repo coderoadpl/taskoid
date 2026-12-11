@@ -118,13 +118,12 @@ TASKOID_LIVE_URL=http://127.0.0.1:46317 swift test --package-path apple/TaskoidK
 `ReminderScheduler` reads local tasks and project sensitivity in one transaction,
 without a network request. It keeps the nearest 60 future timed dues on open
 tasks, ordered by instant and then task ID. Date-only dues are skipped.
-Sensitive projects use the generic title `Taskoid reminder`, with no project
-name or body. The pending system queue is diffed by identifier and `userInfo`
-metadata, not by the date components returned by the notification center.
-Replacing a due updates `taskoid.reminder.<storeKeyHash>.<taskId>`; unchanged
-requests are left in place. The payload's `url` opens `taskoid://task/<taskId>`.
-`reminder_schedule` is reserved in the schema but has no store read/write API
-in this change.
+Only projects explicitly marked normal may expose a task title; sensitive or
+unknown projects use `Taskoid reminder`, with no project name or body. The
+pending system queue is diffed by identifier and `userInfo` metadata, not by
+the date components returned by the notification center. Replacing a due
+updates `taskoid.reminder.<storeKeyHash>.<taskId>`; unchanged requests are left
+in place. `reminder_schedule` remains reserved in the schema.
 
 Snapshot projections store timed dues as UTC instants (`...Z`). An explicit
 offset also determines the instant; only floating local due-date inputs are
@@ -135,20 +134,30 @@ carries `+01:00` (`01:30Z`). The one-shot trigger uses Gregorian components and
 the resolved fixed offset, so it cannot pick the other occurrence. Fractional
 seconds round up to the next whole second in the trigger.
 
-Compose one scheduler per store and pass `scheduler.syncEffects(chaining:)`
-to the `SyncEngine`. Snapshot commits and optimistic task edits reconcile.
-Cursor expiry leaves scheduled reminders in place until the replacement
-snapshot commits. Routine reconciliation leaves snoozes and other stores'
-requests alone; confirmed access loss clears only this store's reminders and
-reserved `taskoid.snooze.<storeKeyHash>.*` requests. A fresh snapshot resumes
-scheduling on recovery.
+On macOS, each workspace scheduler is chained into `SyncEngine` alongside
+widget reloads. Snapshot commits and pending task edits reconcile, including
+timed edits while offline. Cursor expiry leaves requests in place until a fresh
+snapshot commits. Confirmed access loss clears pending and delivered reminders
+and snoozes for that workspace. A fresh snapshot resumes scheduling on recovery.
 
-M4-12 delivers the library core only. The app shells do not instantiate the
-scheduler in this change. App-level `reconcile()` at launch, explicit
-`ensureAuthorizedForDueEdit()` after a user due-date edit, and real notification
-delivery UI tests follow once the editors exist: M4-08/M4-13 on macOS and
-M4-15 on iOS. The package tests use an in-memory notification center; US-086
-remains open.
+The app requests notification permission only after a user saves a new or edited
+due date or time in the task editor, never at launch, on sync, or when clearing a
+due. Tapping the body opens the task in Taskoid. **Open thread** looks up the
+latest actionable WorkLog in the active workspace and opens its HTTPS URL or
+copies its resume command or ID; it never runs commands. This lookup needs a
+connection. **Snooze 15 min** schedules one replacement under
+`taskoid.snooze.<storeKeyHash>.<taskId>` with the same actions and redaction.
+Regular reconciliation leaves snoozes and other workspaces' queues alone. An
+old notification cannot control a different active workspace.
+
+iOS due-editor wiring follows in M4-15, which closes US-086. Automated tests use
+an in-memory center and bypass live OS category registration in test hosts.
+For the manual MacBook Pro check, use a built macOS app and set the Taskoid alert
+style to Banners or Alerts under System Settings → Notifications. Save a timed
+due two minutes ahead, grant permission if prompted, and capture the delivered
+notification. Repeat as needed to check the body tap, Open thread, and Snooze 15
+min. Verify that a sensitive project shows only `Taskoid reminder`. Banner
+delivery also depends on Focus and the system notification settings.
 
 ## macOS links and widgets
 

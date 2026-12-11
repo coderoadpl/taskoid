@@ -198,6 +198,24 @@ struct RemindersTests {
         #expect(request.content.userInfo["url"] as? String == "taskoid://task/confidential")
     }
 
+    @Test func missingAndUnknownProjectsRedactReminderTitles() async throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let due = Self.timestamp(Self.now.addingTimeInterval(120))
+        let missing = Self.task("missing", dueAt: due, projectID: "missing-project")
+        let unknown = Self.task("unknown", dueAt: due, projectID: "unknown-project")
+        let normal = Self.task("normal", dueAt: due)
+        try await fixture.store.write {
+            try $0.replaceProjection(.init(projects: [Self.project("inbox", sensitivity: "normal"),
+                                                       Self.project("unknown-project", sensitivity: "unexpected")],
+                                           tasks: [missing, unknown, normal]), cursorSeq: "1", snapshotAt: Self.timestamp(Self.now))
+        }
+        try await fixture.scheduler.reconcile()
+        let additions = await fixture.center.additions
+        #expect(additions.map(\.taskID) == ["missing", "normal", "unknown"])
+        #expect(additions.map(\.content.title) == ["Taskoid reminder", normal.title, "Taskoid reminder"])
+    }
+
     @Test func cursorExpiryAndFailedSnapshotKeepRemindersUntilNewSnapshotCommits() async throws {
         let fixture = try Fixture()
         defer { fixture.clean() }
@@ -326,7 +344,8 @@ struct RemindersTests {
     private static func task(_ id: String, dueAt: String? = nil, dueDate: String? = nil,
                              zone: String? = "UTC", category: String = "unstarted", projectID: String = "inbox") -> TaskRecord {
         TaskRecord(id: id, projectId: projectID, rank: "V0V", statusCategory: category, title: "Task \(id)",
-                   dueDate: dueDate, dueAt: dueAt, dueTz: zone, json: Data("{}".utf8))
+                   dueDate: dueDate, dueAt: dueAt, dueTz: zone,
+                   json: Data(#"{"ref":"INB-1","version":1,"priority":2,"blocked":false}"#.utf8))
     }
 
     private static func project(_ id: String, sensitivity: String) -> ProjectRecord {
@@ -347,7 +366,7 @@ struct RemindersTests {
     }
 
     private static func plan(tasks: [TaskRecord], now: Date = Self.now) -> [ScheduledReminder] {
-        ReminderPlanner.plan(tasks: tasks, sensitiveProjectIDs: [], namespace: .init(storeKey: identity().key), now: now)
+        ReminderPlanner.plan(tasks: tasks, normalProjectIDs: [], namespace: .init(storeKey: identity().key), now: now)
     }
 
     private static func timestamp(_ date: Date) -> String { date.formatted(.iso8601) }

@@ -50,6 +50,10 @@ public final class DeepLinkRouter {
         navigation = nil
     }
 
+    package func showNotice(_ message: String) {
+        notice = Notice(message: message)
+    }
+
     public func dismiss(_ notice: Notice) {
         if self.notice?.id == notice.id { self.notice = nil }
     }

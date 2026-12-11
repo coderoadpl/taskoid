@@ -9,6 +9,7 @@ package struct WorkspaceRepository: Sendable {
     package let reads: WorkspaceReads
     private let clock: SyncClock
     private let timezone: String
+    private let effects: SyncEffects
     private var widgetBinding: WidgetStoreBinding?
 
     package init(
@@ -18,12 +19,14 @@ package struct WorkspaceRepository: Sendable {
         self.store = store
         self.clock = clock
         self.timezone = timezone
+        self.effects = effects
         engine = try SyncEngine(store: store, transport: transport, clock: clock, activeStore: activeStore, effects: effects)
         reads = WorkspaceReads(store: store, transport: transport, activeStore: activeStore, effects: effects)
     }
 
     package static func live(connection: WorkspaceConnection, sessionID: UUID, appGroup: String?,
-                             effects: SyncEffects = .init(), widgetsChanged: @escaping @Sendable () async -> Void) throws -> (PortfolioRepository, Self) {
+                             effects: SyncEffects = .init(), makeEffects: (GRDBTaskoidStore) -> SyncEffects = { _ in .init() },
+                             widgetsChanged: @escaping @Sendable () async -> Void) throws -> (PortfolioRepository, Self) {
         let location = try appGroup.map { try StoreLocation.resolve(appGroup: $0) } ?? StoreLocation.local()
         let store = try GRDBTaskoidStore.open(location: location, identity: connection.identity)
         let host = Host.current().localizedName ?? "local"
@@ -35,7 +38,7 @@ package struct WorkspaceRepository: Sendable {
                                               receiptBinding: store.installID)
         let activeStore = location.widgetsAvailable ? appGroup.map(ActiveStoreKey.init(suiteName:)) : nil
         let binding = activeStore.map { WidgetStoreBinding(activeStore: $0, key: connection.identity.key, notify: widgetsChanged) }
-        let liveEffects = effects.followed(by: SyncEffects(widgetsChanged: widgetsChanged, snapshotCommitted: {
+        let liveEffects = effects.followed(by: makeEffects(store)).followed(by: SyncEffects(widgetsChanged: widgetsChanged, snapshotCommitted: {
             if binding?.publish() == true { await widgetsChanged() }
         }))
         let portfolio = try PortfolioRepository(store: store, transport: transport, activeStore: activeStore, effects: liveEffects)
@@ -119,6 +122,7 @@ package struct WorkspaceRepository: Sendable {
 
     package func discard(_ item: WorkspacePending) async throws {
         guard try await store.write({ try $0.discardUnsynced(item.record) }) else { throw SyncError.superseded }
+        if item.kind.isConditionalTaskWrite { await effects.projectionChanged() }
     }
 }
 
@@ -180,8 +184,13 @@ package struct WorkspaceContents: Sendable {
         let projects = Set(snapshot.projects.map(\.id))
         let confirmed = try snapshot.tasks.filter { projects.contains($0.projectId) }.map(WorkspaceTask.init)
         confirmedTasks = confirmed
+        tasks = try Self.applyingPendingWrites(snapshot.outbox, to: confirmed, statuses: statuses)
+    }
+
+    static func applyingPendingWrites(_ outbox: [OutboxRecord], to confirmed: [WorkspaceTask],
+                                      statuses: [WorkspaceStatus]) throws -> [WorkspaceTask] {
         var optimistic = Dictionary(uniqueKeysWithValues: confirmed.map { ($0.id, $0) })
-        for row in snapshot.outbox where row.state == .queued || row.state == .attempted || row.state == .acknowledged {
+        for row in outbox where row.state == .queued || row.state == .attempted || row.state == .acknowledged {
             switch try? SyncCommand(row) {
             case let .updateTask(id, etag, body):
                 guard var task = optimistic[id] else { continue }
@@ -204,7 +213,7 @@ package struct WorkspaceContents: Sendable {
             default: break
             }
         }
-        tasks = confirmed.compactMap { optimistic[$0.id] }
+        return confirmed.compactMap { optimistic[$0.id] }
     }
 }
 
