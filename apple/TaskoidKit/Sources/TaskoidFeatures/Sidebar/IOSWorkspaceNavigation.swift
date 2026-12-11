@@ -39,10 +39,39 @@ public final class IOSWorkspaceNavigation {
         onboardingPresented = workspace.portfolio == nil
     }
 
+    public var agenda: WorkspaceDestination {
+        switch workspace.tasks?.destination {
+        case .today: .today
+        case .upcoming: .upcoming
+        default: .inbox
+        }
+    }
+
+    public var selectedProject: String? {
+        if case .project(let id) = workspace.tasks?.destination { return id }
+        return nil
+    }
+
     public func select(_ tab: IOSWorkspaceTab) {
-        if tab != .portfolio { workspace.portfolio?.closeInspector() }
+        if self.tab == tab { return }
         self.tab = tab
+        if tab != .portfolio { workspace.portfolio?.closeInspector() }
         if let destination = tab.destination { workspace.tasks?.destination = destination }
+    }
+
+    public func showAgenda(_ destination: WorkspaceDestination) {
+        guard [.inbox, .today, .upcoming].contains(destination) else { return }
+        select(.inbox)
+        workspace.tasks?.destination = destination
+    }
+
+    public func showProject(_ id: String) {
+        select(.projects)
+        workspace.tasks?.destination = .project(id)
+    }
+
+    public func showProjects() {
+        if tab == .projects { workspace.tasks?.destination = .projects }
     }
 
     public func connect() {
@@ -77,33 +106,61 @@ public final class IOSWorkspaceNavigation {
         return tasks.contents == nil ? "Workspace pinned" : "Up to date"
     }
 
+    public func showReminderLinkError() {
+        workspace.deepLinkRouter.showNotice("The WorkLog thread could not be opened.")
+    }
+
     public func signOut() async {
-        if await workspace.disconnect() { select(.portfolio) }
+        if await workspace.disconnect() { display(.portfolio) }
     }
 
     @discardableResult
     public func receive(_ url: URL) -> Task<Void, Never>? {
         let portfolio = workspace.portfolio
+        let tasks = workspace.tasks
         let formPresented = onboardingPresented
         return workspace.receiveDeepLink(url, formPresented: formPresented) { [weak self] link in
             guard let self else { throw CancellationError() }
+            guard workspace.tasks === tasks, workspace.portfolio === portfolio else { throw CancellationError() }
             switch link {
-            case .view(.portfolio): select(.portfolio)
-            case .view(.overview): select(.overview)
-            case .view(.inbox): select(.inbox)
-            case .epic(let id):
+            case .view(let view):
+                let destination = WorkspaceDestination(view)
+                tasks?.dismissSheet()
+                display(destination)
+                tasks?.destination = destination
+            case .epic, .task, .project, .workLog:
                 guard !formPresented, !onboardingPresented, workspace.linkedCapture == nil else {
                     throw DeepLinkRouter.NavigationError.formOpen
                 }
                 guard let portfolio else { throw DeepLinkRouter.NavigationError.connectWorkspace }
-                try await portfolio.requireEpic(id)
-                try Task.checkCancellation()
-                guard workspace.portfolio === portfolio else { throw CancellationError() }
-                select(.portfolio)
-                portfolio.selectEpic(id)
-            default:
+                if let tasks {
+                    try await tasks.openDeepLink(link, portfolio: portfolio)
+                    try Task.checkCancellation()
+                    guard workspace.tasks === tasks else { throw CancellationError() }
+                    if case .workLog = link { return }
+                    display(tasks.destination)
+                } else if case .epic(let id) = link {
+                    try await portfolio.requireEpic(id)
+                    try Task.checkCancellation()
+                    guard workspace.portfolio === portfolio else { throw CancellationError() }
+                    display(.portfolio)
+                    portfolio.selectEpic(id)
+                } else {
+                    throw DeepLinkRouter.NavigationError.connectWorkspace
+                }
+            case .add:
                 throw DeepLinkRouter.NavigationError.unavailable
             }
         }
+    }
+
+    private func display(_ destination: WorkspaceDestination) {
+        tab = switch destination {
+        case .portfolio: .portfolio
+        case .overview: .overview
+        case .inbox, .today, .upcoming: .inbox
+        case .projects, .project: .projects
+        }
+        if tab != .portfolio { workspace.portfolio?.closeInspector() }
     }
 }

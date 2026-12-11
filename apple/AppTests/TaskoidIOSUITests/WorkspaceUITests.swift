@@ -1,0 +1,169 @@
+import XCTest
+
+@MainActor
+final class WorkspaceUITests: XCTestCase {
+    func testPortfolioAgendaProjectBoardAndWorkLogTimeline() {
+        let app = launch()
+        XCTAssertTrue(app.navigationBars["Portfolio"].waitForExistence(timeout: 10))
+        tab("Overview", in: app).tap()
+        XCTAssertTrue(app.staticTexts["Release planning"].waitForExistence(timeout: 5))
+        tab("Inbox", in: app).tap()
+        XCTAssertTrue(app.buttons["task-inbox-task"].waitForExistence(timeout: 5))
+        agenda("Today", in: app).tap()
+        XCTAssertTrue(app.buttons["task-today-task"].waitForExistence(timeout: 5))
+        agenda("Upcoming", in: app).tap()
+        XCTAssertTrue(app.buttons["task-next-task"].waitForExistence(timeout: 5))
+        openProject(in: app)
+        XCTAssertTrue(app.buttons["task-today-task"].waitForExistence(timeout: 5))
+        app.segmentedControls.buttons["Board"].tap()
+        XCTAssertTrue(app.staticTexts["To do"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["task-today-task"].tap()
+        XCTAssertTrue(app.textFields["task-title"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textFields["task-title"].value as? String, "Prepare release")
+        let first = app.staticTexts["Started verification"]
+        let second = app.staticTexts["Recorded a WorkLog"]
+        reveal(second, in: app)
+        XCTAssertTrue(first.exists)
+        XCTAssertLessThan(first.frame.minY, second.frame.minY)
+        let thread = app.buttons["Open thread"]
+        reveal(thread, in: app)
+        thread.tap()
+        app.buttons["Done"].tap()
+        let opened = app.staticTexts["fixture-opened-url"]
+        XCTAssertTrue(opened.waitForExistence(timeout: 5))
+        XCTAssertEqual(opened.label, "https://example.test/threads/fixture")
+    }
+
+    func testOfflineSwipesCompleteAndReopenAndBoardMoveQueues() {
+        let app = launch(offline: true)
+        tab("Inbox", in: app).tap()
+        let inbox = app.buttons["task-inbox-task"]
+        XCTAssertTrue(inbox.waitForExistence(timeout: 10))
+        inbox.swipeRight()
+        app.buttons["Complete"].tap()
+        XCTAssertTrue(inbox.waitForNonExistence(timeout: 5))
+        openProject(in: app)
+        let closed = app.buttons["task-done-task"]
+        XCTAssertTrue(closed.waitForExistence(timeout: 5))
+        reveal(closed, in: app)
+        closed.swipeRight()
+        app.buttons["Reopen"].tap()
+
+        app.segmentedControls.buttons["Board"].tap()
+        let move = app.buttons["move-today-task"]
+        reveal(move, in: app)
+        move.tap()
+        app.buttons["Doing"].tap()
+        let unsynced = app.buttons["unsynced-button"]
+        XCTAssertTrue(unsynced.waitForExistence(timeout: 5))
+        let threeQueued = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "3"), object: unsynced)
+        XCTAssertEqual(XCTWaiter.wait(for: [threeQueued], timeout: 5), .completed)
+        unsynced.tap()
+        XCTAssertTrue(app.staticTexts["Unsynced changes"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Complete task"].exists)
+        XCTAssertTrue(app.staticTexts["Reopen task"].exists)
+        XCTAssertTrue(app.staticTexts["Edit task"].exists)
+    }
+
+    func testScheduleUsesTheDueEditorAndOffersReviewAfterServerConflict() {
+        let app = launch()
+        tab("Inbox", in: app).tap()
+        let task = app.buttons["task-inbox-task"]
+        XCTAssertTrue(task.waitForExistence(timeout: 10))
+        task.swipeLeft()
+        app.buttons["Schedule"].tap()
+        XCTAssertTrue(app.buttons["Save due date"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["task-due-picker"].firstMatch.exists)
+        app.buttons["Save due date"].tap()
+        let review = app.buttons["Review changes"]
+        XCTAssertTrue(review.waitForExistence(timeout: 8))
+        review.tap()
+        app.buttons["Review server version"].tap()
+        XCTAssertTrue(app.staticTexts["Current server version"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textFields["task-title"].value as? String, "Server-side triage")
+    }
+
+    private func tab(_ title: String, in app: XCUIApplication) -> XCUIElement {
+        let button = app.tabBars.buttons[title].firstMatch
+        return button.exists ? button : app.buttons[title].firstMatch
+    }
+
+    private func agenda(_ title: String, in app: XCUIApplication) -> XCUIElement {
+        let button = app.segmentedControls.buttons[title].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        return button
+    }
+
+    private func openProject(in app: XCUIApplication) {
+        tab("Projects", in: app).tap()
+        let project = app.buttons["project-release"]
+        XCTAssertTrue(project.waitForExistence(timeout: 5))
+        project.tap()
+    }
+
+    private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<4 {
+            if element.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(element.isHittable)
+    }
+
+    private func launch(offline: Bool = false) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment = [
+            "TASKOID_IOS_WORKSPACE_FIXTURE": offline ? "offline" : "online",
+            "TASKOID_TEST_SNAPSHOT": Self.snapshot(version: 1, inboxTitle: "Triage inbox"),
+            "TASKOID_TEST_CONFLICT": Self.snapshot(version: 2, inboxTitle: "Server-side triage"),
+            "TASKOID_TEST_OVERVIEW": """
+            {"projects":[{"id":"release","key":"REL","name":"Release planning","color":"gray","openCount":2,"startedCount":0,"lastActivityAt":"2026-01-02T00:00:00Z"}],
+             "epics":[],"blocked":[],"needsDecision":[],"activeWorkLogs":[],"unroutedWorkLogs":[]}
+            """,
+        ]
+        app.launch()
+        XCTAssertTrue(tab("Inbox", in: app).waitForExistence(timeout: 10), app.debugDescription)
+        return app
+    }
+
+    private static func snapshot(version: Int, inboxTitle: String) -> String {
+        let timestamp = "2026-01-02T00:00:00Z"
+        func project(_ id: String, _ key: String, _ title: String, inbox: Bool = false) -> String {
+            """
+            {"id":"\(id)","key":"\(key)","name":"\(title)","isInbox":\(inbox),"sensitivity":"normal","description":"",
+             "color":"gray","estimateScheme":"count","createdAt":"\(timestamp)","updatedAt":"\(timestamp)","version":1}
+            """
+        }
+        func status(_ id: String, _ project: String, _ title: String, _ category: String, _ rank: String) -> String {
+            """
+            {"id":"\(id)","projectId":"\(project)","name":"\(title)","category":"\(category)","color":"gray","rank":"\(rank)","isDefault":false}
+            """
+        }
+        func task(_ id: String, _ ref: String, _ title: String, _ project: String, _ status: String, _ category: String,
+                  _ rank: String, due: String = "null") -> String {
+            """
+            {"id":"\(id)","ref":"\(ref)","title":"\(title)","description":"","projectId":"\(project)","statusId":"\(status)","rank":"\(rank)",
+             "statusCategory":"\(category)","priority":2,"blocked":false,"labelIds":[],"externalRefs":[],
+             "createdAt":"\(timestamp)","updatedAt":"\(timestamp)","createdBy":"owner","createdByActorId":"actor","tenantId":"acme",
+             "updatedByActorId":"actor","workspaceId":"test-workspace","due":\(due),"version":\(version)}
+            """
+        }
+        let projects = [project("inbox", "INB", "Inbox", inbox: true), project("release", "REL", "Release planning")]
+        let statuses = [status("inbox-todo", "inbox", "To do", "unstarted", "a"),
+                        status("todo", "release", "To do", "unstarted", "a"),
+                        status("doing", "release", "Doing", "started", "b"),
+                        status("done", "release", "Done", "completed", "c")]
+        let tasks = [task("inbox-task", "INB-1", inboxTitle, "inbox", "inbox-todo", "unstarted", "a"),
+                     task("today-task", "REL-1", "Prepare release", "release", "todo", "unstarted", "a",
+                          due: #"{"kind":"date","date":"2026-01-02"}"#),
+                     task("next-task", "REL-2", "Review handoff", "release", "doing", "started", "b",
+                          due: #"{"kind":"date","date":"2026-01-03"}"#),
+                     task("done-task", "REL-3", "Archive checklist", "release", "done", "completed", "c")]
+        return """
+        {"seq":"\(version)","snapshot":{
+          "workspace":{"id":"test-workspace","name":"Test workspace","slug":"ui-tests","timezone":"UTC","weekStart":1,"locale":"en","createdAt":"\(timestamp)"},
+          "projects":[\(projects.joined(separator: ","))],"statuses":[\(statuses.joined(separator: ","))],
+          "tasks":[\(tasks.joined(separator: ","))],"epics":[],"labels":[],"sections":[],"taskRelations":[],"comments":[]}}
+        """
+    }
+}

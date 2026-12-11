@@ -240,9 +240,24 @@ public final class MacWorkspaceModel {
     }
 }
 
-#if DEBUG && os(macOS)
+#if DEBUG
 extension MacWorkspaceModel {
     public static func uiTestFixture(environment: [String: String], defaults: UserDefaults) throws -> MacWorkspaceModel {
+        try makeUITestFixture(environment: environment, defaults: defaults).workspace
+    }
+
+    public static func iosWorkspaceTestFixture(environment: [String: String], offline: Bool) async throws -> MacWorkspaceModel {
+        guard let defaults = UserDefaults(suiteName: "taskoid-ios-workspace-\(UUID())") else { throw SyncError.invalidCommand }
+        let (workspace, transport) = try makeUITestFixture(environment: environment, defaults: defaults)
+        guard let tasks = workspace.tasks else { throw SyncError.invalidCommand }
+        try await tasks.repository.synchronize(poll: false)
+        if offline { await transport.goOffline() }
+        await tasks.reload()
+        return workspace
+    }
+
+    private static func makeUITestFixture(environment: [String: String], defaults: UserDefaults) throws
+        -> (workspace: MacWorkspaceModel, transport: WorkspaceUITestTransport) {
         let id = UUID().uuidString
         guard let origin = URL(string: "https://taskoid.example.test"),
               let snapshot = environment["TASKOID_TEST_SNAPSHOT"],
@@ -261,7 +276,7 @@ extension MacWorkspaceModel {
                  WorkspaceRepository(store: store, transport: transport, timezone: pinned.timezone, clock: .init(now: now)))
         }
         try model.install(pinned, persist: false, now: now)
-        return model
+        return (model, transport)
     }
 }
 #endif

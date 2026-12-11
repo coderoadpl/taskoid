@@ -7,13 +7,14 @@ import TaskoidSystem
 @Observable
 public final class MacTasksModel {
     enum Sheet: Identifiable {
-        case palette, quickAdd(WorkspacePending?), task(String, WorkspacePending?), workLog(String), unsynced
+        case palette, quickAdd(WorkspacePending?), task(String, WorkspacePending?), schedule(String), workLog(String), unsynced
 
         var id: String {
             switch self {
             case .palette: "palette"
             case .quickAdd(let review): "quick-add-\(review?.id ?? "new")"
             case .task(let id, let review): "task-\(id)-\(review?.id ?? "detail")"
+            case .schedule(let id): "schedule-\(id)"
             case .workLog(let id): "worklog-\(id)"
             case .unsynced: "unsynced"
             }
@@ -24,6 +25,9 @@ public final class MacTasksModel {
         didSet { if destination != oldValue { selectedTaskID = nil; filter = .all } }
     }
     public var showsSheet: Bool { sheet != nil }
+    public var unsyncedCount: Int { pendings.count }
+
+    public func dismissSheet() { sheet = nil }
     public var title: String {
         if case .project(let id) = destination { return contents?.projects.first { $0.id == id }?.name ?? "Project" }
         return destination.title
@@ -36,7 +40,9 @@ public final class MacTasksModel {
     private(set) var writing = false
     private(set) var syncing = false
     var actionError: String?
-    var sheet: Sheet?
+    var sheet: Sheet? {
+        didSet { if oldValue?.id != sheet?.id { actionError = nil } }
+    }
     var selectedTaskID: String?
     var filter = ProjectList.Filter.all
     var board = false
@@ -108,8 +114,8 @@ public final class MacTasksModel {
             let index = rows.firstIndex { $0.id == selectedTaskID }.map { max(0, min(rows.count - 1, $0 + offset)) }
             selectedTaskID = rows[index ?? (offset > 0 ? 0 : rows.count - 1)].id
         case .toggleComplete:
-            guard let task = selectedTask, !task.pending else { return false }
-            enqueueMutation { try await self.repository.toggle(task) }
+            guard let task = selectedTask else { return false }
+            return toggle(task.id)
         case .edit:
             guard let task = selectedTask else { return false }
             inspect(task.id)
@@ -120,13 +126,7 @@ public final class MacTasksModel {
     func openDeepLink(_ link: DeepLink, portfolio: PortfolioModel) async throws {
         switch link {
         case .view(let view):
-            destination = switch view {
-            case .inbox: .inbox
-            case .today: .today
-            case .upcoming: .upcoming
-            case .portfolio: .portfolio
-            case .overview: .overview
-            }
+            destination = WorkspaceDestination(view)
             sheet = nil
         case .task(let reference):
             let task = try await linkedItem { contents in
@@ -147,6 +147,7 @@ public final class MacTasksModel {
             sheet = nil
             portfolio.selectEpic(id)
         case .workLog(let id):
+            guard contents?.accessRevoked != true else { throw DeepLinkRouter.NavigationError.unavailable }
             sheet = .workLog(id)
         case .add: throw DeepLinkRouter.NavigationError.unavailable
         }
@@ -186,6 +187,18 @@ public final class MacTasksModel {
     func inspect(_ id: String, review: WorkspacePending? = nil) {
         selectedTaskID = id
         sheet = .task(id, review)
+    }
+
+    @discardableResult
+    func toggle(_ id: String) -> Bool {
+        guard let task = task(id), !task.pending else { return false }
+        enqueueMutation { try await self.repository.toggle(task) }
+        return true
+    }
+
+    func schedule(_ id: String) {
+        guard let task = task(id), !task.pending else { return }
+        sheet = .schedule(id)
     }
 
     func move(_ id: String, to status: WorkspaceStatus) {
@@ -273,10 +286,12 @@ public final class MacTasksModel {
                 if case .task = sheet { sheet = nil }
                 if case .quickAdd = sheet { sheet = nil }
                 if case .workLog = sheet { sheet = nil }
+                if case .schedule = sheet { sheet = nil }
                 if !previouslyRevoked { onRevoked() }
             } else if case .task(let id, _) = sheet, task(id) == nil {
                 sheet = nil
             }
+            if case .schedule(let id) = sheet, task(id) == nil { sheet = nil }
             if case .project(let id) = destination, next.project(matching: id) == nil {
                 destination = .projects
             }
@@ -328,7 +343,10 @@ public final class MacTasksModel {
             try await self.repository.edit(task, change: change, replacing: item)
         }
         if saved, case .change(.some) = change.due, let reminders {
-            Task { _ = try? await reminders.ensureAuthorizedForDueEdit() }
+            Task {
+                guard !stopped else { return }
+                _ = try? await reminders.ensureAuthorizedForDueEdit()
+            }
         }
         return saved
     }

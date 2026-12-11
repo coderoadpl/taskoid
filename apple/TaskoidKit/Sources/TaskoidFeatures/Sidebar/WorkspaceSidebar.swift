@@ -1,6 +1,6 @@
-#if os(macOS)
 import SwiftUI
 
+#if os(macOS)
 public struct WorkspaceSidebar: View {
     let model: MacTasksModel?
 
@@ -73,14 +73,17 @@ public struct WorkspaceSheets: ViewModifier {
                 if let workspace { DeepLinkNoticeView(router: workspace.deepLinkRouter) }
             }
         }
-        .onChange(of: model.sheet?.id) { model.actionError = nil }
     }
 }
 
-private struct WorkspaceSheetContent: View {
-    let model: MacTasksModel
+#endif
 
-    var body: some View {
+public struct WorkspaceSheetContent: View {
+    private let model: MacTasksModel
+
+    public init(model: MacTasksModel) { self.model = model }
+
+    public var body: some View {
         if let sheet = model.sheet {
             Group {
                 switch sheet {
@@ -88,6 +91,8 @@ private struct WorkspaceSheetContent: View {
                 case .quickAdd(let item): WorkspaceCaptureSheet(model: model, review: item)
                 case .task(let id, let review):
                     if let task = model.serverTask(id) { TaskDetailView(model: model, task: task, review: review) }
+                case .schedule(let id):
+                    if let task = model.serverTask(id) { TaskScheduleView(model: model, task: task) }
                 case .workLog(let id): LinkedWorkLogView(model: model, id: id)
                 case .unsynced: UnsyncedView(model: model)
                 }
@@ -160,9 +165,9 @@ private struct WorkspacePaletteView: View {
             }
         }
         .padding(16)
-        .frame(width: 440)
+        .workspaceSheetSize(width: 440)
         .onAppear { searchFocused = true }
-        .onExitCommand { model.sheet = nil }
+        .workspaceExitCommand(model.dismissSheet)
     }
 
     private func run(_ item: WorkspacePaletteItem) {
@@ -175,4 +180,3 @@ private struct WorkspacePaletteView: View {
         return .handled
     }
 }
-#endif

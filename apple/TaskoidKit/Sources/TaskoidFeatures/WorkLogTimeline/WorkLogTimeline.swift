@@ -7,23 +7,16 @@ struct TaskWorkLogOrder {
     }
 }
 
-#if os(macOS)
 import SwiftUI
 
 struct WorkLogTimeline: View {
     let model: MacTasksModel
     let taskID: String
-    let actions: WorkLogActions
+    @Environment(\.openURL) private var openURL
     @State private var logs: [EpicWorkLog] = []
     @State private var nextCursor: String?
     @State private var loading = false
     @State private var error: String?
-
-    init(model: MacTasksModel, taskID: String, actions: WorkLogActions = .init(links: WorkspaceLinkOpener(), pasteboard: SystemPasteboardWriter())) {
-        self.model = model
-        self.taskID = taskID
-        self.actions = actions
-    }
 
     var body: some View {
         Section("WorkLog timeline") {
@@ -39,7 +32,8 @@ struct WorkLogTimeline: View {
                     Text(log.timestamp, format: .dateTime).font(.caption).foregroundStyle(.secondary)
                     if let action = log.action {
                         Button(WorkLogActions.buttonTitle(for: action)) {
-                            if !actions.perform(action) { error = "Taskoid could not perform this action." }
+                            let failed = { error = "Taskoid could not perform this action." }
+                            if !workspaceWorkLogActions(openURL: openURL, rejected: failed).perform(action) { failed() }
                         }
                     }
                 }
@@ -76,4 +70,3 @@ struct WorkLogTimeline: View {
         }
     }
 }
-#endif

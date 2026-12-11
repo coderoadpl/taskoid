@@ -1,4 +1,4 @@
-#if DEBUG && os(macOS)
+#if DEBUG
 import Foundation
 import TaskoidStore
 
@@ -8,6 +8,7 @@ package actor WorkspaceUITestTransport: WorkspaceReadTransport, PortfolioReadTra
     private var current: SyncSnapshot
     private let afterConflict: SyncSnapshot
     private let overviewData: SyncOverview
+    private var offline = false
 
     package init(scope: StoreIdentity, snapshot: Data, afterConflict: Data, overview: Data) throws {
         self.scope = scope
@@ -16,8 +17,11 @@ package actor WorkspaceUITestTransport: WorkspaceReadTransport, PortfolioReadTra
         overviewData = try WireJSON.decode(SyncOverview.self, from: overview)
     }
 
-    package func verifyScope() -> VerifiedScope {
-        .init(identity: scope, workspaceSlug: "ui-tests", timezone: "UTC", inboxProjectId: "inbox")
+    package func goOffline() { offline = true }
+
+    package func verifyScope() throws -> VerifiedScope {
+        if offline { throw SyncError.network }
+        return .init(identity: scope, workspaceSlug: "ui-tests", timezone: "UTC", inboxProjectId: "inbox")
     }
 
     package func hasChanges(since: String) -> Bool { current.seq != since }
@@ -31,6 +35,7 @@ package actor WorkspaceUITestTransport: WorkspaceReadTransport, PortfolioReadTra
     }
 
     package func send(_ command: SyncCommand, idempotencyKey: String) throws -> SyncReceipt {
+        if offline { throw SyncError.network }
         if case .updateTask = command {
             current = afterConflict
             throw SyncError.problem(.preconditionFailed)
@@ -39,15 +44,22 @@ package actor WorkspaceUITestTransport: WorkspaceReadTransport, PortfolioReadTra
     }
 
     package func readPortfolio(_ days: PortfolioDays) -> PortfolioData { .init(timezone: "UTC", groups: []) }
-    package func workLog(id: String) throws -> EpicWorkLog { throw SyncError.invalidCommand }
+    package func workLog(id: String) throws -> EpicWorkLog {
+        guard !offline else { throw SyncError.network }
+        return .init(id: id, title: "Recorded a WorkLog", host: "stub", agentKind: "test", state: "completed",
+                     timestamp: Date(timeIntervalSince1970: 1_767_312_000), action: .url("https://example.test/threads/fixture"))
+    }
 
     package func epicSummary(id: String) throws -> EpicSummary { throw SyncError.invalidCommand }
     package func epicTasks(epicID: String, cursor: String?) -> PortfolioPage<EpicTask> { .init(items: [], nextCursor: nil) }
     package func epicWorkLogs(epicID: String, cursor: String?) -> PortfolioPage<EpicWorkLog> { .init(items: [], nextCursor: nil) }
     package func taskWorkLogs(taskID: String, cursor: String?) -> PortfolioPage<EpicWorkLog> {
-        .init(items: [.init(id: "log", title: "Recorded a WorkLog", host: "stub", agentKind: "test", state: "completed",
-                           timestamp: Date(timeIntervalSince1970: 1_767_312_000), action: .copy("Fixture note", label: "Copy note"))],
-              nextCursor: nil)
+        .init(items: [
+            .init(id: "log", title: "Recorded a WorkLog", host: "stub", agentKind: "test", state: "completed",
+                  timestamp: Date(timeIntervalSince1970: 1_767_312_000), action: .url("https://example.test/threads/fixture")),
+            .init(id: "older-log", title: "Started verification", host: "stub", agentKind: "test", state: "active",
+                  timestamp: Date(timeIntervalSince1970: 1_767_311_999), action: .terminal(["taskoid", "resume", "fixture"])),
+        ], nextCursor: nil)
     }
 }
 #endif

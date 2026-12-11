@@ -1,0 +1,46 @@
+import TaskoidFeatures
+import TaskoidSystem
+import UIKit
+import UserNotifications
+
+@MainActor
+final class IOSNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    static func isHostedTest(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        environment["TASKOID_IOS_TEST_HOST"] == "1" || environment["XCTestConfigurationFilePath"] != nil ||
+            environment["TASKOID_IOS_PORTFOLIO_FIXTURE"] != nil || environment["TASKOID_IOS_WORKSPACE_FIXTURE"] != nil
+    }
+
+    lazy var navigation = IOSWorkspaceNavigation(workspace: MacWorkspaceModel(localReminders: !Self.isHostedTest()))
+
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        if !Self.isHostedTest() {
+            let center = UNUserNotificationCenter.current()
+            center.setNotificationCategories([ReminderNotificationCategory.make()])
+            center.delegate = self
+        }
+        return true
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            didReceive response: UNNotificationResponse) async {
+        let event = ReminderNotificationResponse(actionIdentifier: response.actionIdentifier, request: response.notification.request)
+        await receive(event)
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
+    }
+
+    private func receive(_ response: ReminderNotificationResponse) async {
+        let navigation = navigation
+        await navigation.workspace.receiveReminderResponse(response, route: { url in
+            await navigation.receive(url)?.value
+        }, openLink: { url in
+            UIApplication.shared.open(url) { success in
+                if !success { navigation.showReminderLinkError() }
+            }
+            return true
+        })
+    }
+}

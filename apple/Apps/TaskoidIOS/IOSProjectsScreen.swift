@@ -1,0 +1,71 @@
+import SwiftUI
+import TaskoidFeatures
+
+struct IOSProjectsScreen: View {
+    let model: MacTasksModel
+    let navigation: IOSWorkspaceNavigation
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    var body: some View {
+        if sizeClass == .regular {
+            NavigationSplitView {
+                index
+                    .navigationSplitViewColumnWidth(min: 200, ideal: 260)
+            } detail: {
+                if navigation.selectedProject != nil {
+                    project
+                } else {
+                    ContentUnavailableView("Select a project", systemImage: "folder")
+                        .toolbar { IOSUnsyncedToolbar(model: model) }
+                }
+            }
+        } else {
+            NavigationStack {
+                index
+                    .toolbar { IOSUnsyncedToolbar(model: model) }
+                    .navigationDestination(isPresented: Binding(
+                        get: { navigation.selectedProject != nil },
+                        set: { if !$0 { navigation.showProjects() } }
+                    )) { project }
+            }
+        }
+    }
+
+    private var index: some View {
+        WorkspaceProjectIndex(model: model, openProject: navigation.showProject)
+            .navigationTitle("Projects")
+            .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var project: some View {
+        WorkspaceTaskScreen(model: model, directNavigation: true)
+            .navigationTitle(model.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { IOSUnsyncedToolbar(model: model) }
+    }
+}
+
+struct IOSUnsyncedToolbar: ToolbarContent {
+    let model: MacTasksModel?
+
+    var body: some ToolbarContent {
+        if let model, model.unsyncedCount > 0 {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { model.dispatch(.unsynced) } label: {
+                    Image(systemName: "tray.and.arrow.up")
+                        .overlay(alignment: .topTrailing) {
+                            Text(model.unsyncedCount > 99 ? "99+" : "\(model.unsyncedCount)")
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 4).padding(.vertical, 2)
+                                .background(.red, in: .capsule)
+                                .offset(x: 8, y: -7)
+                        }
+                }
+                .accessibilityLabel("Unsynced changes")
+                .accessibilityValue("\(model.unsyncedCount)")
+                .accessibilityIdentifier("unsynced-button")
+            }
+        }
+    }
+}

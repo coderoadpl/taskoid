@@ -193,42 +193,46 @@ struct MacReminderFlowTests {
         })
     }
 
-    private struct SuspendingNotificationCenter: NotificationCenterClient {
-        let promptStarted = AsyncStream<Void>.makeStream()
-        let scheduled = AsyncStream<ScheduledReminder>.makeStream()
-        private let authorization = AsyncStream<Void>.makeStream()
-        private let center = InMemoryNotificationCenterClient()
 
-        var authorizationRequests: Int { get async { await center.authorizationRequests } }
-
-        func authorizationStatus() async -> UNAuthorizationStatus { await center.authorizationStatus() }
-
-        func requestAuthorization() async -> Bool {
-            promptStarted.continuation.finish()
-            for await _ in authorization.stream { }
-            return await center.requestAuthorization()
-        }
-
-        func allowAuthorization() { authorization.continuation.finish() }
-
-        func pendingNotificationRequests() async -> [PendingNotification] { await center.pendingNotificationRequests() }
-
-        func add(_ reminder: ScheduledReminder) async throws {
-            try await center.add(reminder)
-            scheduled.continuation.yield(reminder)
-        }
-
-        func removePendingNotificationRequests(withIdentifiers identifiers: [String]) async {
-            await center.removePendingNotificationRequests(withIdentifiers: identifiers)
-        }
-
-        func removeDeliveredReminders(in namespace: ReminderNamespace) async {
-            await center.removeDeliveredReminders(in: namespace)
-        }
-    }
 
     private actor EffectRecorder {
         private(set) var reloads = 0
         func widgetsChanged() { reloads += 1 }
+    }
+}
+
+struct SuspendingNotificationCenter: NotificationCenterClient {
+    let promptStarted = AsyncStream<Void>.makeStream()
+    let scheduled = AsyncStream<ScheduledReminder>.makeStream()
+    private let authorization = AsyncStream<Void>.makeStream()
+    private let center = InMemoryNotificationCenterClient()
+
+    var authorizationRequests: Int { get async { await center.authorizationRequests } }
+
+    var additions: [ScheduledReminder] { get async { await center.additions } }
+
+    func authorizationStatus() async -> UNAuthorizationStatus { await center.authorizationStatus() }
+
+    func requestAuthorization() async -> Bool {
+        promptStarted.continuation.finish()
+        for await _ in authorization.stream { }
+        return await center.requestAuthorization()
+    }
+
+    func allowAuthorization() { authorization.continuation.finish() }
+
+    func pendingNotificationRequests() async -> [PendingNotification] { await center.pendingNotificationRequests() }
+
+    func add(_ reminder: ScheduledReminder) async throws {
+        try await center.add(reminder)
+        scheduled.continuation.yield(reminder)
+    }
+
+    func removePendingNotificationRequests(withIdentifiers identifiers: [String]) async {
+        await center.removePendingNotificationRequests(withIdentifiers: identifiers)
+    }
+
+    func removeDeliveredReminders(in namespace: ReminderNamespace) async {
+        await center.removeDeliveredReminders(in: namespace)
     }
 }

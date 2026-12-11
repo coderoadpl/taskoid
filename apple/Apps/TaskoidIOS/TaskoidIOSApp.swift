@@ -3,32 +3,29 @@ import TaskoidFeatures
 
 @main
 struct TaskoidIOSApp: App {
+    @UIApplicationDelegateAdaptor private var delegate: IOSNotificationDelegate
+
     var body: some Scene {
         WindowGroup {
             #if DEBUG
-            if let fixture = ProcessInfo.processInfo.environment["TASKOID_IOS_PORTFOLIO_FIXTURE"] {
-                IOSPortfolioUITestRoot(offline: fixture == "offline")
+            let environment = ProcessInfo.processInfo.environment
+            if let mode = environment["TASKOID_IOS_WORKSPACE_FIXTURE"] {
+                IOSFixtureRoot { try await MacWorkspaceModel.iosWorkspaceTestFixture(environment: environment, offline: mode == "offline") }
+            } else if let mode = environment["TASKOID_IOS_PORTFOLIO_FIXTURE"] {
+                IOSFixtureRoot { try await MacWorkspaceModel.iosPortfolioTestFixture(offline: mode == "offline") }
             } else {
-                IOSRootView(workspace: MacWorkspaceModel())
+                IOSRootView(navigation: delegate.navigation)
             }
             #else
-            IOSRootView(workspace: MacWorkspaceModel())
+            IOSRootView(navigation: delegate.navigation)
             #endif
         }
     }
 }
 
 struct IOSRootView: View {
-    private enum Sheet: Identifiable {
-        case onboarding, capture(LinkedCapture), inspector(PortfolioModel)
-
-        var id: String {
-            switch self {
-            case .onboarding: "onboarding"
-            case .capture(let capture): capture.id.uuidString
-            case .inspector: "inspector"
-            }
-        }
+    private enum Sheet {
+        case onboarding, capture(LinkedCapture), inspector(PortfolioModel), workspace(MacTasksModel)
     }
 
     @State private var navigation: IOSWorkspaceNavigation
@@ -36,7 +33,11 @@ struct IOSRootView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     init(workspace: MacWorkspaceModel) {
-        _navigation = State(initialValue: IOSWorkspaceNavigation(workspace: workspace))
+        self.init(navigation: IOSWorkspaceNavigation(workspace: workspace))
+    }
+
+    init(navigation: IOSWorkspaceNavigation) {
+        _navigation = State(initialValue: navigation)
     }
 
     var selectedTab: IOSWorkspaceTab { navigation.tab }
@@ -50,17 +51,15 @@ struct IOSRootView: View {
         TabView(selection: Binding(get: { selectedTab }, set: navigation.select)) {
             ForEach(IOSWorkspaceTab.allCases) { tab in
                 Tab(tab.title, systemImage: tab.icon, value: tab) {
-                    NavigationStack {
-                        content(tab)
-                            .navigationTitle(tab.title)
-                            .navigationBarTitleDisplayMode(.inline)
-                    }
+                    tabContent(tab)
                 }
             }
         }
-        .sheet(item: Binding(get: { sheet }, set: { if $0 == nil { dismissSheet() } })) { sheet in
-            sheetContent(sheet)
-                .safeAreaInset(edge: .top, spacing: 0) { DeepLinkNoticeView(router: workspace.deepLinkRouter) }
+        .sheet(isPresented: Binding(get: { sheet != nil }, set: { if !$0 { dismissSheet() } })) {
+            if let sheet {
+                sheetContent(sheet)
+                    .safeAreaInset(edge: .top, spacing: 0) { DeepLinkNoticeView(router: workspace.deepLinkRouter) }
+            }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if sheet == nil { DeepLinkNoticeView(router: workspace.deepLinkRouter) }
@@ -90,6 +89,7 @@ struct IOSRootView: View {
     private var sheet: Sheet? {
         if showsOnboarding { return .onboarding }
         if let capture = workspace.linkedCapture { return .capture(capture) }
+        if let model = workspace.tasks, model.showsSheet { return .workspace(model) }
         if sizeClass != .regular, selectedTab == .portfolio, let model = workspace.portfolio, model.showsInspector {
             return .inspector(model)
         }
@@ -101,6 +101,7 @@ struct IOSRootView: View {
         case .onboarding: navigation.onboardingPresented = false
         case .capture: workspace.dismissLinkedCapture()
         case .inspector(let model): model.closeInspector()
+        case .workspace(let model): model.dismissSheet()
         case nil: break
         }
     }
@@ -112,10 +113,26 @@ struct IOSRootView: View {
                 .scrollDismissesKeyboard(.interactively)
         case .capture(let capture):
             LinkedQuickAddView(workspace: workspace, capture: capture).id(capture.id)
+        case .workspace(let model):
+            WorkspaceSheetContent(model: model).id(ObjectIdentifier(model))
         case .inspector(let model):
             EpicInspectorView(model: model)
                 .presentationDragIndicator(.visible)
                 .accessibilityIdentifier("epic-inspector-sheet")
+        }
+    }
+
+    @ViewBuilder private func tabContent(_ tab: IOSWorkspaceTab) -> some View {
+        if tab == .projects, let model = workspace.tasks {
+            IOSProjectsScreen(model: model, navigation: navigation)
+                .id(ObjectIdentifier(model))
+        } else {
+            NavigationStack {
+                content(tab)
+                    .navigationTitle(tab == .inbox ? navigation.agenda.title : tab.title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { IOSUnsyncedToolbar(model: workspace.tasks) }
+            }
         }
     }
 
@@ -140,16 +157,30 @@ struct IOSRootView: View {
             }
         case .overview:
             if let model = workspace.tasks {
-                OverviewView(model: model, linksEnabled: false).id(ObjectIdentifier(model))
+                OverviewView(model: model, openProject: navigation.showProject).id(ObjectIdentifier(model))
             } else {
                 connectPlaceholder
             }
-        case .inbox, .projects:
-            if let model = workspace.tasks {
-                IOSWorkspacePreview(model: model, tab: tab).id(ObjectIdentifier(model))
+        case .inbox:
+            if let model = workspace.tasks, tab == selectedTab {
+                VStack(spacing: 0) {
+                    Picker("Agenda", selection: Binding(get: { navigation.agenda }, set: navigation.showAgenda)) {
+                        Text("Inbox").tag(WorkspaceDestination.inbox)
+                        Text("Today").tag(WorkspaceDestination.today)
+                        Text("Upcoming").tag(WorkspaceDestination.upcoming)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .accessibilityIdentifier("agenda-picker")
+                    WorkspaceTaskScreen(model: model, directNavigation: true)
+                }
+                .id(ObjectIdentifier(model))
             } else {
                 connectPlaceholder
             }
+        case .projects:
+            connectPlaceholder
         }
     }
 

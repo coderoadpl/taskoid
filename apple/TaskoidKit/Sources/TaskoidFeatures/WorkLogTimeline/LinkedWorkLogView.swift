@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 import TaskoidSystem
 import TaskoidSync
@@ -8,7 +7,7 @@ struct LinkedWorkLogView: View {
     let id: String
     @State private var workLog: EpicWorkLog?
     @State private var error: String?
-    private let actions = WorkLogActions(links: WorkspaceLinkOpener(), pasteboard: SystemPasteboardWriter())
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -19,7 +18,8 @@ struct LinkedWorkLogView: View {
                 Text(workLog.timestamp, format: .dateTime).font(.callout).foregroundStyle(.secondary)
                 if let action = workLog.action {
                     Button(WorkLogActions.buttonTitle(for: action)) {
-                        if !actions.perform(action) { error = "Taskoid could not perform this action." }
+                        let failed = { error = "Taskoid could not perform this action." }
+                        if !workspaceWorkLogActions(openURL: openURL, rejected: failed).perform(action) { failed() }
                     }
                 }
             } else if error == nil {
@@ -32,7 +32,7 @@ struct LinkedWorkLogView: View {
             }
         }
         .padding(20)
-        .frame(width: 450, alignment: .leading)
+        .workspaceSheetSize(width: 450)
         .task(id: id) {
             do {
                 let result = try await model.repository.reads.workLog(id: id)
@@ -45,4 +45,3 @@ struct LinkedWorkLogView: View {
         .accessibilityIdentifier("linked-worklog-sheet")
     }
 }
-#endif
