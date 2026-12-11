@@ -4,10 +4,12 @@ import TaskoidFeatures
 @main
 struct TaskoidMacApp: App {
     @NSApplicationDelegateAdaptor private var quickAddShortcut: MacQuickAddShortcut
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
         Window("Taskoid", id: "portfolio") {
             MacRootView(workspace: quickAddShortcut.workspace)
+                .onAppear { quickAddShortcut.openWorkspaceWindow = { [openWindow] in openWindow(id: "portfolio") } }
                 .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
         }
         .handlesExternalEvents(matching: ["*"])

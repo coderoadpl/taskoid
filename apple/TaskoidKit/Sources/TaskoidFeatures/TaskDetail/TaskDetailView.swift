@@ -192,7 +192,7 @@ struct TaskDetailView: View {
                                      priority: priority == baseline.priority ? nil : priority,
                                      due: draftDue == baseline.due ? .unchanged : .change(draftDue))
         Task {
-            if await model.mutate({ try await model.repository.edit(current, change: edit, replacing: review) }) { close() }
+            if await model.saveTaskEdit(current, change: edit, replacing: review) { close() }
         }
     }
 

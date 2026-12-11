@@ -51,10 +51,14 @@ public final class MacTasksModel {
     @ObservationIgnored private var mutationTail: Task<Bool, Never>?
     @ObservationIgnored private var queuedMutationCount = 0
 
-    init(repository: WorkspaceRepository, timezone: String, now: @escaping @Sendable () -> Date = { .now }, onRevoked: @escaping @MainActor () -> Void = {}) {
+    let reminders: ReminderScheduler?
+
+    init(repository: WorkspaceRepository, timezone: String, now: @escaping @Sendable () -> Date = { .now },
+         reminders: ReminderScheduler? = nil, onRevoked: @escaping @MainActor () -> Void = {}) {
         self.repository = repository
         self.timezone = TimeZone(identifier: timezone) ?? .gmt
         self.now = now
+        self.reminders = reminders
         self.onRevoked = onRevoked
     }
 
@@ -291,6 +295,17 @@ public final class MacTasksModel {
     @discardableResult
     func mutate(sync: Bool = true, _ mutation: @escaping @MainActor () async throws -> Void) async -> Bool {
         await enqueueMutation(sync: sync, mutation).value
+    }
+
+    func saveTaskEdit(_ task: WorkspaceTask, change: WorkspaceTaskEdit, replacing item: WorkspacePending? = nil,
+                      sync: Bool = true) async -> Bool {
+        let saved = await mutate(sync: sync) {
+            try await self.repository.edit(task, change: change, replacing: item)
+        }
+        if saved, case .change(.some) = change.due, let reminders {
+            Task { _ = try? await reminders.ensureAuthorizedForDueEdit() }
+        }
+        return saved
     }
 
     @discardableResult

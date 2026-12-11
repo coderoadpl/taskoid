@@ -76,6 +76,24 @@ package struct WorkspaceReads: Sendable {
         try await scoped(detail: true) { _ in try await transport.taskWorkLogs(taskID: taskID, cursor: cursor) }
     }
 
+    package func latestTaskWorkLogAction(taskID: String) async throws -> EpicWorkLog.Action? {
+        try await scoped(detail: true) { _ in
+            var latest: EpicWorkLog?
+            var cursor: String?
+            var seen: Set<String> = []
+            repeat {
+                try Task.checkCancellation()
+                let page = try await transport.taskWorkLogs(taskID: taskID, cursor: cursor)
+                for log in page.items where log.action != nil {
+                    if latest.map({ ($0.timestamp, $0.id) < (log.timestamp, log.id) }) ?? true { latest = log }
+                }
+                cursor = page.nextCursor
+                if let cursor, !seen.insert(cursor).inserted { throw SyncError.invalidResponse }
+            } while cursor != nil
+            return latest?.action
+        }
+    }
+
     private func scoped<T>(detail: Bool = false, operation: (String?) async throws -> T) async throws -> T {
         try await retrySuperseded {
             let initial = try await store.meta()
@@ -89,11 +107,7 @@ package struct WorkspaceReads: Sendable {
                 try await validate(epoch)
                 return result
             } catch let error as SyncError {
-                if await access.confirmsLoss(error, phase: phase) {
-                    try Task.checkCancellation()
-                    guard try await access.purge(expectedEpoch: epoch) else { throw SyncError.superseded }
-                    throw SyncError.accessLost
-                }
+                try await access.purgeIfAccessLost(error, phase: phase, expectedEpoch: epoch)
                 throw error
             }
         }

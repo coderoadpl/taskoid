@@ -198,6 +198,24 @@ struct RemindersTests {
         #expect(request.content.userInfo["url"] as? String == "taskoid://task/confidential")
     }
 
+    @Test func missingAndUnknownProjectsRedactReminderTitles() async throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let due = Self.timestamp(Self.now.addingTimeInterval(120))
+        let missing = Self.task("missing", dueAt: due, projectID: "missing-project")
+        let unknown = Self.task("unknown", dueAt: due, projectID: "unknown-project")
+        let normal = Self.task("normal", dueAt: due)
+        try await fixture.store.write {
+            try $0.replaceProjection(.init(projects: [Self.project("inbox", sensitivity: "normal"),
+                                                       Self.project("unknown-project", sensitivity: "unexpected")],
+                                           tasks: [missing, unknown, normal]), cursorSeq: "1", snapshotAt: Self.timestamp(Self.now))
+        }
+        try await fixture.scheduler.reconcile()
+        let additions = await fixture.center.additions
+        #expect(additions.map(\.taskID) == ["missing", "normal", "unknown"])
+        #expect(additions.map(\.content.title) == ["Taskoid reminder", normal.title, "Taskoid reminder"])
+    }
+
     @Test func cursorExpiryAndFailedSnapshotKeepRemindersUntilNewSnapshotCommits() async throws {
         let fixture = try Fixture()
         defer { fixture.clean() }
@@ -229,7 +247,33 @@ struct RemindersTests {
         #expect(await events.recorded.last == .snapshot)
     }
 
-    @Test func reconciliationAndRevocationStayInTheirWorkspaceAndOnlyRevocationClearsSnoozes() async throws {
+    @Test func reconciliationRemovesSnoozesForDeletedAndLocallyCompletedTasksButKeepsOpenOnes() async throws {
+        let fixture = try Fixture(center: .init(status: .authorized))
+        defer { fixture.clean() }
+        try await fixture.store.write { transaction in
+            for id in ["open", "completed", "deleted"] {
+                try transaction.upsert(Self.task(id))
+            }
+        }
+        for id in ["open", "completed", "deleted"] {
+            let payload = ReminderNotificationPayload(taskID: id, storeKey: fixture.store.identity.key, isRedacted: true)
+            try await fixture.scheduler.snooze(payload, isCurrent: { true })
+        }
+        let pending = await fixture.center.pendingNotificationRequests()
+        #expect(pending.count == 3)
+
+        let engine = try SyncEngine(store: fixture.store, transport: Transport(scope: fixture.store.identity))
+        try await engine.enqueue(.completeTask(id: "completed", ifMatch: "\"1\"", body: .init()))
+        try await fixture.store.write { try $0.deleteTask(id: "deleted") }
+        #expect(try await fixture.store.tasks().first { $0.id == "completed" }?.statusCategory == "unstarted")
+        try await fixture.scheduler.reconcile()
+
+        #expect(await fixture.center.removals == [[Self.snoozeID("completed"), Self.snoozeID("deleted")]])
+        #expect(await fixture.center.pendingNotificationRequests() == pending.filter { $0.identifier == Self.snoozeID("open") })
+        #expect(await fixture.center.additions.count == 3)
+    }
+
+    @Test func reconciliationAndRevocationStayInTheirWorkspaceAndPreserveOpenSnoozesUntilRevocation() async throws {
         let ownSnooze = PendingNotification(identifier: Self.snoozeID("shared"))
         let otherSnooze = PendingNotification(identifier: Self.snoozeID("shared", workspaceID: "other"))
         let ownOrphan = PendingNotification(identifier: Self.reminderID("orphan"))
@@ -326,7 +370,8 @@ struct RemindersTests {
     private static func task(_ id: String, dueAt: String? = nil, dueDate: String? = nil,
                              zone: String? = "UTC", category: String = "unstarted", projectID: String = "inbox") -> TaskRecord {
         TaskRecord(id: id, projectId: projectID, rank: "V0V", statusCategory: category, title: "Task \(id)",
-                   dueDate: dueDate, dueAt: dueAt, dueTz: zone, json: Data("{}".utf8))
+                   dueDate: dueDate, dueAt: dueAt, dueTz: zone,
+                   json: Data(#"{"ref":"INB-1","version":1,"priority":2,"blocked":false}"#.utf8))
     }
 
     private static func project(_ id: String, sensitivity: String) -> ProjectRecord {
@@ -347,7 +392,7 @@ struct RemindersTests {
     }
 
     private static func plan(tasks: [TaskRecord], now: Date = Self.now) -> [ScheduledReminder] {
-        ReminderPlanner.plan(tasks: tasks, sensitiveProjectIDs: [], namespace: .init(storeKey: identity().key), now: now)
+        ReminderPlanner.plan(tasks: tasks, normalProjectIDs: [], namespace: .init(storeKey: identity().key), now: now)
     }
 
     private static func timestamp(_ date: Date) -> String { date.formatted(.iso8601) }

@@ -2,7 +2,8 @@ import Foundation
 import TaskoidStore
 
 package struct ScheduledReminder: Equatable, Sendable {
-    package let taskID: String
+    package let payload: ReminderNotificationPayload
+    package var taskID: String { payload.taskID }
     package let fireAt: Date
     package let identifier: String
     package let content: ReminderContent
@@ -15,10 +16,12 @@ package struct ReminderContent: Equatable, Sendable {
 }
 
 package struct ReminderNamespace: Sendable {
+    let storeKey: StoreKey
     package let reminderPrefix: String
     package let snoozePrefix: String
 
     package init(storeKey: StoreKey) {
+        self.storeKey = storeKey
         reminderPrefix = "taskoid.reminder.\(storeKey.rawValue)."
         snoozePrefix = "taskoid.snooze.\(storeKey.rawValue)."
     }
@@ -28,18 +31,27 @@ package enum ReminderPlanner {
     private static let openCategories: Set<String> = ["backlog", "unstarted", "started"]
     private static let triggerUnits: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second, .timeZone]
 
-    package static func plan(tasks: [TaskRecord], sensitiveProjectIDs: Set<String>, namespace: ReminderNamespace,
+    static func isOpen(_ task: TaskRecord) -> Bool {
+        openCategories.contains(task.statusCategory)
+    }
+
+    package static func plan(tasks: [TaskRecord], normalProjectIDs: Set<String>, namespace: ReminderNamespace,
                              now: Date) -> [ScheduledReminder] {
         Array(tasks.compactMap {
-            reminder(for: $0, redact: sensitiveProjectIDs.contains($0.projectId), namespace: namespace, now: now)
+            reminder(for: $0, redact: !normalProjectIDs.contains($0.projectId), namespace: namespace, now: now)
         }.sorted { ($0.fireAt, $0.taskID) < ($1.fireAt, $1.taskID) }.prefix(60))
     }
 
     private static func reminder(for task: TaskRecord, redact: Bool, namespace: ReminderNamespace, now: Date) -> ScheduledReminder? {
-        guard openCategories.contains(task.statusCategory), task.dueDate == nil,
+        guard task.dueDate == nil,
               let at = task.dueAt, let tz = task.dueTz, let zone = TimeZone(identifier: tz),
-              let fireAt = instant(at, in: zone), fireAt > now,
-              task.id.wholeMatch(of: /[A-Za-z0-9_-]+/) != nil else { return nil }
+              let fireAt = instant(at, in: zone), fireAt > now else { return nil }
+        return notification(for: task, redact: redact, namespace: namespace, fireAt: fireAt, zone: zone, snoozed: false)
+    }
+
+    static func notification(for task: TaskRecord, redact: Bool, namespace: ReminderNamespace, fireAt: Date,
+                             zone: TimeZone, snoozed: Bool) -> ScheduledReminder? {
+        guard isOpen(task), task.id.wholeMatch(of: /[A-Za-z0-9_-]+/) != nil else { return nil }
         let triggerDate = Date(timeIntervalSince1970: fireAt.timeIntervalSince1970.rounded(.up))
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: zone.secondsFromGMT(for: triggerDate)) ?? .gmt
@@ -47,7 +59,9 @@ package enum ReminderPlanner {
         components.calendar = calendar
         let title = redact ? "Taskoid reminder" : task.title
         let content = ReminderContent(title: title, dateComponents: components, url: "taskoid://task/\(task.id)")
-        return ScheduledReminder(taskID: task.id, fireAt: fireAt, identifier: namespace.reminderPrefix + task.id, content: content)
+        let prefix = snoozed ? namespace.snoozePrefix : namespace.reminderPrefix
+        let payload = ReminderNotificationPayload(taskID: task.id, storeKey: namespace.storeKey, isRedacted: redact)
+        return ScheduledReminder(payload: payload, fireAt: fireAt, identifier: prefix + task.id, content: content)
     }
 
     private static func instant(_ timestamp: String, in zone: TimeZone) -> Date? {

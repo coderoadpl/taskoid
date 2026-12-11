@@ -31,6 +31,7 @@ package protocol NotificationCenterClient: Sendable {
     func pendingNotificationRequests() async -> [PendingNotification]
     func add(_ reminder: ScheduledReminder) async throws
     func removePendingNotificationRequests(withIdentifiers identifiers: [String]) async
+    func removeDeliveredReminders(in namespace: ReminderNamespace) async
 }
 
 @MainActor
@@ -77,19 +78,36 @@ package struct UserNotificationCenterClient: NotificationCenterClient {
         center.removePendingNotificationRequests(withIdentifiers: identifiers)
     }
 
+    package func removeDeliveredReminders(in namespace: ReminderNamespace) async {
+        let identifiers: [String] = await withCheckedContinuation { continuation in
+            center.getDeliveredNotifications { @Sendable notifications in
+                continuation.resume(returning: notifications.map(\.request.identifier).filter {
+                    $0.hasPrefix(namespace.reminderPrefix) || $0.hasPrefix(namespace.snoozePrefix)
+                })
+            }
+        }
+        if !identifiers.isEmpty { center.removeDeliveredNotifications(withIdentifiers: identifiers) }
+    }
+
     nonisolated static func request(for reminder: ScheduledReminder) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
         content.title = reminder.content.title
         content.sound = .default
         let metadata = reminder.metadata
-        content.userInfo = ["url": metadata.url, "fireAtEpoch": metadata.fireAtEpoch, "contentHash": metadata.contentHash]
+        content.categoryIdentifier = ReminderNotificationCategory.identifier
+        var info = reminder.payload.userInfo
+        info["url"] = metadata.url
+        info["fireAtEpoch"] = metadata.fireAtEpoch
+        info["contentHash"] = metadata.contentHash
+        content.userInfo = info
         let trigger = UNCalendarNotificationTrigger(dateMatching: reminder.content.dateComponents, repeats: false)
         return UNNotificationRequest(identifier: reminder.identifier, content: content, trigger: trigger)
     }
 
     nonisolated static func pendingNotification(_ request: UNNotificationRequest) -> PendingNotification {
         let userInfo = request.content.userInfo
-        guard let trigger = request.trigger as? UNCalendarNotificationTrigger, !trigger.repeats,
+        guard ReminderNotificationPayload(request) != nil,
+              let trigger = request.trigger as? UNCalendarNotificationTrigger, !trigger.repeats,
               let url = userInfo["url"] as? String, let fireAtEpoch = userInfo["fireAtEpoch"] as? Double,
               let contentHash = userInfo["contentHash"] as? String else { return .init(identifier: request.identifier) }
         return .init(identifier: request.identifier, metadata: .init(fireAtEpoch: fireAtEpoch, contentHash: contentHash, url: url))
@@ -106,6 +124,7 @@ package actor InMemoryNotificationCenterClient: NotificationCenterClient {
     package private(set) var authorizationRequests = 0
     package private(set) var additions: [ScheduledReminder] = []
     package private(set) var removals: [[String]] = []
+    package private(set) var deliveredPurges = 0
 
     package init(status: UNAuthorizationStatus = .notDetermined, grantsAuthorization: Bool = true,
                  pending: [PendingNotification] = [], failingIdentifiers: Set<String> = []) {
@@ -132,6 +151,8 @@ package actor InMemoryNotificationCenterClient: NotificationCenterClient {
         additions.append(reminder)
         pending[reminder.identifier] = .init(identifier: reminder.identifier, metadata: reminder.metadata)
     }
+
+    package func removeDeliveredReminders(in namespace: ReminderNamespace) { deliveredPurges += 1 }
 
     package func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {
         removals.append(identifiers)

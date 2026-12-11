@@ -74,7 +74,9 @@ package actor SyncEngine {
         let entry = try command.entry(createdAt: now, mutationID: mutationID)
         let (record, widgetsChanged, projectionChanged) = try await store.write { transaction in
             guard try transaction.meta(.accessRevoked) == nil else { throw SyncError.accessLost }
-            if let taskID, try transaction.replayCandidates().contains(where: { try SyncCommand($0).taskID == taskID }) {
+            if let taskID, try transaction.replayCandidates().contains(where: { row in
+                try row.kind.isConditionalTaskWrite && SyncCommand(row).taskID == taskID
+            }) {
                 throw SyncError.busy
             }
             if let reviewed {
@@ -82,7 +84,7 @@ package actor SyncEngine {
                       try transaction.discardUnsynced(reviewed) else { throw SyncError.superseded }
             }
             let record = try transaction.enqueue(entry)
-            guard let optimisticTask, try transaction.meta(.cursorSeq) != nil else { return (record, false, false) }
+            guard let optimisticTask, try transaction.meta(.cursorSeq) != nil else { return (record, false, record.kind.isConditionalTaskWrite) }
             try transaction.upsert(optimisticTask)
             try transaction.setMeta(.projectionRevision, UUID().uuidString)
             let timezone = try transaction.meta(.workspaceTimezone) ?? "UTC"
@@ -121,13 +123,8 @@ package actor SyncEngine {
             }
             return result
         } catch let error as SyncError {
+            try await access.purgeIfAccessLost(error, phase: phase, expectedEpoch: epoch)
             try Task.checkCancellation()
-            if error == .accessLost, try await store.meta()[.accessRevoked] != nil { throw error }
-            if await access.confirmsLoss(error, phase: phase) {
-                try Task.checkCancellation()
-                guard try await access.purge(expectedEpoch: epoch) else { throw SyncError.superseded }
-                throw SyncError.accessLost
-            }
             throw error
         }
     }
@@ -198,16 +195,12 @@ package actor SyncEngine {
             needsSnapshot = false
             return SyncReport(cursor: cursor, receipts: receipts)
         } catch let error as SyncError {
-            try Task.checkCancellation()
             needsSnapshot = true
-            if await access.confirmsLoss(error, phase: phase) {
-                try Task.checkCancellation()
-                guard try await access.purge(expectedEpoch: accessEpoch) else { throw SyncError.superseded }
-                throw SyncError.accessLost
-            }
-            try Task.checkCancellation()
+            try await access.purgeIfAccessLost(error, phase: phase, expectedEpoch: accessEpoch)
             if phase == .read && AccessGuard.deniesAccess(error) {
-                _ = try await resetProjection(expectedCursor: meta[.cursorSeq], accessEpoch: accessEpoch, preserveReminders: false)
+                _ = try await Task { [accessEpoch] in
+                    try await resetProjection(expectedCursor: meta[.cursorSeq], accessEpoch: accessEpoch, preserveReminders: false)
+                }.value
             }
             throw error
         }

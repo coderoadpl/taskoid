@@ -1,5 +1,6 @@
 #if os(macOS)
 import SwiftUI
+import TaskoidSystem
 import TaskoidSync
 
 struct UnsyncedView: View {

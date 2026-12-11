@@ -9,7 +9,12 @@ package struct ReminderSchedulingError: Error {
 }
 
 package actor ReminderScheduler {
-    private enum Change: Sendable { case reconcile, snapshotCommitted, purge }
+    private enum Change: Sendable {
+        case reconcile, snapshotCommitted, purge
+        case snooze(ReminderNotificationPayload, @MainActor @Sendable () -> Bool, fireAt: Date)
+    }
+
+    private struct SnoozeUnavailable: Error {}
 
     private let store: any TaskoidStore
     private let namespace: ReminderNamespace
@@ -54,6 +59,10 @@ package actor ReminderScheduler {
         try? await apply(.purge)
     }
 
+    package func snooze(_ payload: ReminderNotificationPayload, isCurrent: @escaping @MainActor @Sendable () -> Bool) async throws {
+        try await apply(.snooze(payload, isCurrent, fireAt: now().addingTimeInterval(15 * 60)))
+    }
+
     private func applyWithLogging(_ change: Change) async {
         do {
             try await apply(change)
@@ -76,6 +85,9 @@ package actor ReminderScheduler {
                 suspended = true
                 let identifiers = await center.pendingNotificationRequests().map(\.identifier)
                 await remove(identifiers.filter { $0.hasPrefix(namespace.reminderPrefix) || $0.hasPrefix(namespace.snoozePrefix) })
+                await center.removeDeliveredReminders(in: namespace)
+            case let .snooze(payload, isCurrent, fireAt):
+                try await scheduleSnooze(payload, isCurrent: isCurrent, fireAt: fireAt)
             }
         }
         tail = Task { _ = await work.result }
@@ -83,13 +95,19 @@ package actor ReminderScheduler {
     }
 
     private func reconcilePending() async throws {
-        let pending = await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix(namespace.reminderPrefix) }
-        guard !suspended, Self.permitsScheduling(await center.authorizationStatus()) else {
-            await remove(pending.map(\.identifier))
-            return
+        let requests = await center.pendingNotificationRequests()
+        let pending = requests.filter { $0.identifier.hasPrefix(namespace.reminderPrefix) }
+        let snoozes = requests.map(\.identifier).filter { $0.hasPrefix(namespace.snoozePrefix) }
+        let canSchedule = !suspended ? Self.permitsScheduling(await center.authorizationStatus()) : false
+        if !canSchedule { await remove(pending.map(\.identifier)) }
+        guard canSchedule || !snoozes.isEmpty, let projection = try await store.reminderProjection() else { return }
+        let tasks = try projection.applyingPendingWrites()
+        if !snoozes.isEmpty {
+            let openIDs = Set(tasks.filter(ReminderPlanner.isOpen).map(\.id))
+            await remove(snoozes.filter { !openIDs.contains(String($0.dropFirst(namespace.snoozePrefix.count))) })
         }
-        guard let projection = try await store.reminderProjection() else { return }
-        let desired = ReminderPlanner.plan(tasks: projection.tasks, sensitiveProjectIDs: projection.sensitiveProjectIDs,
+        guard canSchedule else { return }
+        let desired = ReminderPlanner.plan(tasks: tasks, normalProjectIDs: projection.normalProjectIDs,
                                            namespace: namespace, now: now())
         let desiredIDs = Set(desired.map(\.identifier))
         await remove(pending.map(\.identifier).filter { !desiredIDs.contains($0) })
@@ -104,6 +122,20 @@ package actor ReminderScheduler {
             }
         }
         if !failures.isEmpty { throw ReminderSchedulingError(failures: failures) }
+    }
+
+    private func scheduleSnooze(_ payload: ReminderNotificationPayload, isCurrent: @MainActor @Sendable () -> Bool,
+                                fireAt: Date) async throws {
+        guard payload.storeKey == namespace.storeKey, !suspended,
+              Self.permitsScheduling(await center.authorizationStatus()),
+              let projection = try await store.reminderProjection(),
+              let task = try projection.applyingPendingWrites().first(where: { $0.id == payload.taskID }),
+              await isCurrent() else { throw SnoozeUnavailable() }
+        let redact = payload.isRedacted || !projection.normalProjectIDs.contains(task.projectId)
+        guard let reminder = ReminderPlanner.notification(for: task, redact: redact, namespace: namespace,
+                                                          fireAt: fireAt, zone: .gmt, snoozed: true) else { throw SnoozeUnavailable() }
+        try await center.add(reminder)
+        if !(await isCurrent()) { await remove([reminder.identifier]) }
     }
 
     private func remove(_ identifiers: [String]) async {

@@ -24,6 +24,8 @@ final class MacQuickAddShortcut: NSObject, NSApplicationDelegate {
     private let testSuite: String?
     private let hotKey = CarbonHotKey()
     private var panel: NSPanel?
+    private var notificationDelegate: MacNotificationDelegate?
+    var openWorkspaceWindow: (() -> Void)?
 
     override init() {
         testSuite = Self.isHostedTest ? "taskoid.test.\(UUID())" : nil
@@ -44,12 +46,25 @@ final class MacQuickAddShortcut: NSObject, NSApplicationDelegate {
         }
         #endif
         let group = Bundle.main.object(forInfoDictionaryKey: "TaskoidAppGroup") as? String
-        guard let group, !group.isEmpty, !isHostedTest else { return MacWorkspaceModel(defaults: defaults) }
+        guard !isHostedTest else { return MacWorkspaceModel(defaults: defaults) }
+        guard let group, !group.isEmpty else { return MacWorkspaceModel(defaults: defaults, localReminders: true) }
         let reloadGate = TaskoidWidgetReloadGate(appGroup: group)
-        return MacWorkspaceModel(defaults: defaults, appGroup: group, widgetsChanged: { await reloadGate.reloadIfChanged() })
+        return MacWorkspaceModel(defaults: defaults, appGroup: group, localReminders: true, widgetsChanged: { await reloadGate.reloadIfChanged() })
     }
 
     isolated deinit { removeTestDefaults() }
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        let delegate = MacNotificationDelegate { [weak self] response in
+            guard let self else { return }
+            await workspace.receiveReminderResponse(response) {
+                NSApp.activate()
+                self.openWorkspaceWindow?()
+            }
+        }
+        notificationDelegate = delegate
+        delegate.install(isHostedTest: Self.isHostedTest)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !Self.isHostedTest else { return }

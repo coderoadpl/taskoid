@@ -36,7 +36,16 @@ struct AccessGuard: Sendable {
         case verification, read, replay
     }
 
-    func confirmsLoss(_ error: SyncError, phase: Phase) async -> Bool {
+    func purgeIfAccessLost(_ error: SyncError, phase: Phase, expectedEpoch: String?) async throws {
+        try await Task {
+            guard await confirmsLoss(error, phase: phase) else { return }
+            if error == .accessLost, try await store.meta()[.accessRevoked] != nil { throw error }
+            guard try await purge(expectedEpoch: expectedEpoch) else { throw SyncError.superseded }
+            throw SyncError.accessLost
+        }.value
+    }
+
+    private func confirmsLoss(_ error: SyncError, phase: Phase) async -> Bool {
         switch error {
         case .scopeMismatch, .accessLost, .problem(.workspaceNotFound):
             return true
@@ -60,7 +69,7 @@ struct AccessGuard: Sendable {
         }
     }
 
-    func purge(expectedEpoch: String?) async throws -> Bool {
+    private func purge(expectedEpoch: String?) async throws -> Bool {
         do {
             let purged = try await store.write { transaction in
                 guard try transaction.meta(.accessEpoch) == expectedEpoch else { return false }

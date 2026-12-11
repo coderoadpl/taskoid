@@ -94,6 +94,7 @@ actor WorkspaceStub: WorkspaceReadTransport {
     private(set) var attempts: [Attempt] = []
     private(set) var quickRequests: [QuickRequest] = []
     private(set) var logTaskIDs: [String] = []
+    private var taskLogPages: [String: PortfolioPage<EpicWorkLog>] = [:]
     private(set) var openedLogIDs: [String] = []
 
     init(scope: StoreIdentity, binding: String) throws {
@@ -111,6 +112,7 @@ actor WorkspaceStub: WorkspaceReadTransport {
     func onNextOverview(_ callback: @escaping @Sendable () async throws -> Void) { overviewHook = callback }
 
     func verifyScope() throws -> VerifiedScope {
+        try Task.checkCancellation()
         if let verification { throw verification }
         return .init(identity: scope, workspaceSlug: "acme", timezone: "Europe/Warsaw", inboxProjectId: "inb")
     }
@@ -147,8 +149,11 @@ actor WorkspaceStub: WorkspaceReadTransport {
                      timestamp: WorkspaceFixture.now, action: nil)
     }
 
+    func setTaskLogPages(_ value: [String: PortfolioPage<EpicWorkLog>]) { taskLogPages = value }
+
     func taskWorkLogs(taskID: String, cursor: String?) -> PortfolioPage<EpicWorkLog> {
         logTaskIDs.append(taskID)
+        if let page = taskLogPages[cursor ?? ""] { return page }
         let newer = EpicWorkLog(id: "new", title: "New log", host: "host", agentKind: "t3", state: "open",
                                 timestamp: WorkspaceFixture.now, action: .url("https://example.test/threads/one"))
         let older = EpicWorkLog(id: "old", title: "Old log", host: "host", agentKind: "codex", state: "ended",

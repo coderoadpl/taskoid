@@ -113,18 +113,26 @@ package final class GRDBTaskoidStore: TaskoidStore {
         }
     }
 
-    package func reminderProjection() async throws -> (tasks: [TaskRecord], sensitiveProjectIDs: Set<String>)? {
+    package func reminderProjection() async throws -> ReminderProjection? {
         try await pool.read { db in
             let transaction = StoreTransaction(db: db)
-            if try transaction.meta(.accessRevoked) != nil { return ([], []) }
+            if try transaction.meta(.accessRevoked) != nil {
+                return ReminderProjection(tasks: [], normalProjectIDs: [], statuses: [], pendingWrites: [])
+            }
             guard try transaction.meta(.awaitingSnapshotAfterCursorExpiry) == nil else { return nil }
-            let sensitiveProjectIDs = try String.fetchAll(db, sql: """
+            let normalProjectIDs = try String.fetchAll(db, sql: """
                 SELECT id FROM project
                 WHERE CASE WHEN json_valid(CAST(json AS TEXT))
-                    THEN json_extract(CAST(json AS TEXT), '$.sensitivity') IS NOT 'normal'
-                    ELSE 1 END
+                    THEN json_extract(CAST(json AS TEXT), '$.sensitivity') = 'normal'
+                    ELSE 0 END
                 """)
-            return (try transaction.tasks(), Set(sensitiveProjectIDs))
+            let writes = try OutboxRecord.fetchAll(db, sql: """
+                SELECT * FROM outbox WHERE kind IN ('updateTask', 'completeTask', 'reopenTask')
+                AND state IN ('queued', 'attempted', 'acknowledged') ORDER BY id
+                """)
+            return try ReminderProjection(tasks: transaction.tasks(), normalProjectIDs: Set(normalProjectIDs),
+                                          statuses: writes.isEmpty ? [] : StatusRecord.order(Column("rank"), Column("id")).fetchAll(db),
+                                          pendingWrites: writes)
         }
     }
 
