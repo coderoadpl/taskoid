@@ -21,8 +21,8 @@ gates.
 
 `TaskoidAPI` holds the generated HTTP client (see [API codegen](#api-codegen)),
 `TaskoidStore` the [local database](#local-store), and `TaskoidSync` the
-[sync engine](#offline-sync). macOS opens on the [Portfolio](#macos-portfolio);
-secondary screens, iOS UI, and system integrations are not part of this slice.
+[sync engine](#offline-sync). macOS opens on the [Portfolio](#macos-portfolio)
+and offers [Quick Add](#macos-quick-add) from the menu bar.
 
 ## macOS Portfolio
 
@@ -40,6 +40,22 @@ period. Epic detail, linked tasks, and WorkLogs require a live connection.
 Select an epic bar or its row to open the inspector. **Open thread** hands the
 server-provided HTTPS URL to macOS. **Copy resume command** writes the supplied
 text or shell-quoted arguments to the clipboard; Taskoid never runs them.
+
+## macOS Quick Add
+
+Kliknij ikonę **Quick Add** na pasku menu lub naciśnij **⌃⌥Space** w dowolnej
+aplikacji. Jeśli skrót koliduje z Raycastem lub VoiceInk, wybierz inny klawisz i
+modyfikatory w **Settings → Quick Add shortcut**. Zapis ze schowka lub z
+dyktowania działa w tym samym polu; przycisk zapisu ma też skrót **⌘↩**.
+
+Podgląd używa serwerowego `tasksQuick`. Nierozpoznane powtórzenie nie zmienia
+się w zwykłe zadanie bez **Add once**. Bez sieci zapis zachowuje cały tekst, a
+aplikacja próbuje go wysłać po powrocie połączenia. Wiersze z blokadami parsera
+zostają lokalnie oznaczone jako `needsReview`.
+
+Sprawdzenie ręczne poza bramkami: uruchom Taskoid, uaktywnij inną aplikację,
+naciśnij **⌃⌥Space** i zacznij pisać bez klikania w panel. Powtórz z nowym
+skrótem po jego ustawieniu. Testy automatyczne nie rejestrują skrótu w systemie.
 
 ## Offline sync
 

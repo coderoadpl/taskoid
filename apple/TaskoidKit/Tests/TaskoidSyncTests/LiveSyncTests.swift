@@ -91,7 +91,7 @@ private actor ReceiptObserver: SyncTransport {
     func snapshot() async throws -> SyncSnapshot { try await base.snapshot() }
     func overview() async throws -> SyncOverview { try await base.overview() }
     func portfolio(_ query: PortfolioQuery) async throws -> SyncPortfolio { try await base.portfolio(query) }
-    func previewQuick(_ request: QuickRequest) async throws -> Bool { try await base.previewQuick(request) }
+    func previewQuick(_ request: QuickRequest) async throws -> QuickPreview { try await base.previewQuick(request) }
 
     func send(_ command: SyncCommand, idempotencyKey: String) async throws -> SyncReceipt {
         let receipt = try await base.send(command, idempotencyKey: idempotencyKey)

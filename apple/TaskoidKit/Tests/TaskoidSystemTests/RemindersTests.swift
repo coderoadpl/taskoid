@@ -428,7 +428,7 @@ struct RemindersTests {
         }
 
         func portfolio(_ query: PortfolioQuery) throws -> SyncPortfolio { throw SyncError.network }
-        func previewQuick(_ request: QuickRequest) throws -> Bool { throw SyncError.network }
+        func previewQuick(_ request: QuickRequest) throws -> QuickPreview { throw SyncError.network }
         func send(_ command: SyncCommand, idempotencyKey: String) throws -> SyncReceipt { throw SyncError.network }
     }
 }

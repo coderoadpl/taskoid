@@ -65,19 +65,28 @@ public final class MacWorkspaceModel {
     public private(set) var startupError: String?
     private var connection: WorkspaceConnection?
     private let defaults: UserDefaults
-    private let makeRepository: (WorkspaceConnection) throws -> PortfolioRepository
+    public private(set) var quickAdd: QuickAddModel?
+    private let makeWorkspace: (WorkspaceConnection) throws -> (PortfolioRepository, SyncEngine?)
 
     public convenience init(defaults: UserDefaults = .standard) {
         let session = UUID()
-        self.init(defaults: defaults, onboarding: OnboardingModel()) { connection in
-            try PortfolioRepository.live(connection: connection, sessionID: session, appGroup: "group.pl.coderoad.taskoid")
-        }
+        self.init(defaults: defaults, onboarding: OnboardingModel(), makeWorkspace: { connection in
+            let (portfolio, sync) = try PortfolioRepository.liveWorkspace(
+                connection: connection, sessionID: session, appGroup: "group.pl.coderoad.taskoid"
+            )
+            return (portfolio, sync)
+        })
     }
 
-    init(defaults: UserDefaults, onboarding: OnboardingModel, makeRepository: @escaping (WorkspaceConnection) throws -> PortfolioRepository) {
+    convenience init(defaults: UserDefaults, onboarding: OnboardingModel, makeRepository: @escaping (WorkspaceConnection) throws -> PortfolioRepository) {
+        self.init(defaults: defaults, onboarding: onboarding, makeWorkspace: { (try makeRepository($0), nil) })
+    }
+
+    private init(defaults: UserDefaults, onboarding: OnboardingModel,
+                 makeWorkspace: @escaping (WorkspaceConnection) throws -> (PortfolioRepository, SyncEngine?)) {
         self.defaults = defaults
         self.onboarding = onboarding
-        self.makeRepository = makeRepository
+        self.makeWorkspace = makeWorkspace
         if let stored = defaults.data(forKey: Self.key) {
             do {
                 let connection = try JSONDecoder().decode(WorkspaceConnection.self, from: stored)
@@ -103,9 +112,14 @@ public final class MacWorkspaceModel {
     }
 
     private func install(_ pinned: WorkspaceConnection, persist: Bool) throws {
-        let repository = try makeRepository(pinned)
+        let (repository, sync) = try makeWorkspace(pinned)
         if persist { defaults.set(try JSONEncoder().encode(pinned), forKey: Self.key) }
         portfolio = PortfolioModel(repository: repository, timezone: pinned.timezone, weekStart: pinned.weekStart)
+        let draft = connection?.identity == pinned.identity ? quickAdd?.text : nil
+        quickAdd?.stop()
+        quickAdd = sync.map { QuickAddModel(engine: $0) }
+        if let draft { quickAdd?.text = draft }
+        quickAdd?.start()
         connection = pinned
         startupError = nil
     }

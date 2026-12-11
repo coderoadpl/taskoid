@@ -3,17 +3,23 @@ import TaskoidFeatures
 
 @main
 struct TaskoidMacApp: App {
-    @State private var workspace = MacWorkspaceModel()
+    @NSApplicationDelegateAdaptor private var quickAddShortcut: MacQuickAddShortcut
 
     var body: some Scene {
         Window("Taskoid", id: "portfolio") {
-            MacRootView(workspace: workspace)
+            MacRootView(workspace: quickAddShortcut.workspace)
         }
         .defaultSize(width: 1250, height: 760)
 
         Settings {
-            MacConnectionSettings(workspace: workspace)
+            MacConnectionSettings(workspace: quickAddShortcut.workspace, shortcut: quickAddShortcut)
         }
+
+        MenuBarExtra("Quick Add", systemImage: "plus.circle", isInserted: .constant(!MacQuickAddShortcut.isHostedTest)) {
+            MacQuickAddContent(workspace: quickAddShortcut.workspace)
+                .onAppear { quickAddShortcut.dismissPanel() }
+        }
+        .menuBarExtraStyle(.window)
     }
 }
 
@@ -138,6 +144,7 @@ private struct PortfolioToolbar: View {
 
 private struct MacConnectionSettings: View {
     let workspace: MacWorkspaceModel
+    let shortcut: MacQuickAddShortcut
     @State private var editingConnection = false
 
     var body: some View {
@@ -151,6 +158,7 @@ private struct MacConnectionSettings: View {
                     editingConnection = true
                 }
             }
+            MacQuickAddSettings(shortcut: shortcut)
         }
         .formStyle(.grouped)
         .frame(width: 480)

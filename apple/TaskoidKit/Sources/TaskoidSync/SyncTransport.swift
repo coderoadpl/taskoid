@@ -47,7 +47,7 @@ package protocol SyncTransport: ScopedTransport {
     func snapshot() async throws -> SyncSnapshot
     func overview() async throws -> SyncOverview
     func portfolio(_ query: PortfolioQuery) async throws -> SyncPortfolio
-    func previewQuick(_ request: QuickRequest) async throws -> Bool
+    func previewQuick(_ request: QuickRequest) async throws -> QuickPreview
     func send(_ command: SyncCommand, idempotencyKey: String) async throws -> SyncReceipt
 }
 
@@ -64,6 +64,7 @@ package enum SyncError: Error, Equatable {
     case invalidResponse
     case unknownProblem
     case invalidCommand
+    case quickAddUnresolved
     case invalidClock
     case invalidReceiptBinding
 }
@@ -172,13 +173,13 @@ package struct HTTPSyncTransport: SyncTransport {
         try await request { try await client.portfolio(query).data }
     }
 
-    package func previewQuick(_ body: QuickRequest) async throws -> Bool {
+    package func previewQuick(_ body: QuickRequest) async throws -> QuickPreview {
         guard body.mode == .preview, body.acceptOneOff != true else { throw SyncError.invalidCommand }
         return try await request {
             guard let preview = try await client.tasksQuick(body).data.value1?.preview else {
                 throw SyncError.invalidResponse
             }
-            return !preview.blockers.isEmpty
+            return try QuickPreview(preview)
         }
     }
 
@@ -215,6 +216,11 @@ package struct HTTPSyncTransport: SyncTransport {
             return try await operation()
         } catch let error as TaskoidProblemError {
             let status = error.problem.status
+            if status == 400, error.kind == .validation,
+               let details = error.problem.details?.value as? [String: (any Sendable)?],
+               details["reason"] as? String == "quick_add_unresolved" {
+                throw SyncError.quickAddUnresolved
+            }
             if [401, 403].contains(status), !AccessGuard.deniesAccess(.problem(error.kind)) {
                 throw SyncError.httpDenial(status: status)
             }

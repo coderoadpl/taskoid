@@ -11,10 +11,21 @@ package struct QuickCapture: Sendable {
         let timezone: String
         let locale: QuickRequest.LocalePayload
         let projectId: String?
+        let acceptOneOff: Bool?
     }
 
-    package init(text: String, referenceInstant: Date, timezone: String, locale: QuickRequest.LocalePayload, projectId: String? = nil) {
-        self.init(text: text, context: .init(referenceInstant: referenceInstant, timezone: timezone, locale: locale, projectId: projectId))
+    package var referenceInstant: Date { context.referenceInstant }
+    package var acceptsOneOff: Bool { context.acceptOneOff == true }
+
+    package init(text: String, referenceInstant: Date, timezone: String, locale: QuickRequest.LocalePayload,
+                 projectId: String? = nil, acceptOneOff: Bool? = nil) {
+        self.init(text: text, context: .init(referenceInstant: referenceInstant, timezone: timezone, locale: locale,
+                                            projectId: projectId, acceptOneOff: acceptOneOff))
+    }
+
+    package func asOneOff() -> Self {
+        .init(text: text, referenceInstant: context.referenceInstant, timezone: context.timezone, locale: context.locale,
+              projectId: context.projectId, acceptOneOff: true)
     }
 
     private init(text: String, context: Context) {
@@ -29,7 +40,7 @@ package struct QuickCapture: Sendable {
 
     func request(_ mode: QuickRequest.ModePayload) -> QuickRequest {
         .init(text: text, mode: mode, referenceInstant: context.referenceInstant, timezone: context.timezone,
-              locale: context.locale, projectId: context.projectId)
+              locale: context.locale, acceptOneOff: mode == .create ? context.acceptOneOff : nil, projectId: context.projectId)
     }
 }
 
