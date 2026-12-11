@@ -23,13 +23,15 @@ struct OutboxReplayer: Sendable {
     let transport: any SyncTransport
     let clock: SyncClock
     let lease: OutboxLease
+    let access: AccessGuard
 
     func replay(_ candidates: [OutboxRecord], binding: String, accessEpoch: String?) async throws -> [String: SyncReceipt] {
         var receipts: [String: SyncReceipt] = [:]
         for candidate in candidates {
             try Task.checkCancellation()
             guard let id = candidate.id,
-                  let leaseClaim = try await outbox.claim(id: id, lease: lease, now: clock.now(), receiptBinding: binding, accessEpoch: accessEpoch) else {
+                  let leaseClaim = try await outbox.claim(id: id, lease: lease, now: clock.now(), receiptBinding: binding,
+                                                        accessEpoch: accessEpoch, checkOpen: access.checkOpen) else {
                 throw SyncError.superseded
             }
             let claim = ClaimedEntry(id: id, token: leaseClaim, outbox: outbox)
@@ -50,11 +52,12 @@ struct OutboxReplayer: Sendable {
                 return nil
             }
             if case .quickCapture(let capture) = command, !entry.quickCreatePrepared {
-                let quickReplay = QuickCaptureReplayer(transport: transport)
+                let quickReplay = QuickCaptureReplayer(transport: transport, access: access)
                 guard try await quickReplay.prepare(capture, claim: claim) else { return nil }
-                guard try await canReplay(claim.current(), claim: claim, binding: binding) else { return nil }
             }
+            guard try await canReplay(claim.current(), claim: claim, binding: binding) else { return nil }
             try Task.checkCancellation()
+            try access.checkOpen()
             sendStarted = true
             let receipt = try await transport.send(command, idempotencyKey: entry.clientMutationId)
             guard try await outbox.acknowledge(id: claim.id, claim: claim.token, result: WireJSON.encode(receipt)) else {
@@ -128,8 +131,7 @@ struct ClaimedEntry: Sendable {
     let outbox: OutboxRepository
 
     func current() async throws -> OutboxRecord {
-        guard let entry = try await outbox.entry(id: id), entry.state == .attempted,
-              entry.leaseOwner == token.owner, entry.attempts == token.attempt else { throw SyncError.superseded }
+        guard let entry = try await outbox.entry(id: id, claimedBy: token) else { throw SyncError.superseded }
         return entry
     }
 
@@ -140,8 +142,11 @@ struct ClaimedEntry: Sendable {
 
 struct QuickCaptureReplayer: Sendable {
     let transport: any SyncTransport
+    let access: AccessGuard
 
     func prepare(_ capture: QuickCapture, claim: ClaimedEntry) async throws -> Bool {
+        try Task.checkCancellation()
+        try access.checkOpen()
         let preview = try await transport.previewQuick(capture.request(.preview))
         try Task.checkCancellation()
         if preview.requiresReview(acceptOneOff: capture.acceptsOneOff) {

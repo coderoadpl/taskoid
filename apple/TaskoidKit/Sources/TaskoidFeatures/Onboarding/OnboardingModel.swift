@@ -47,10 +47,10 @@ public final class OnboardingModel {
         }
     }
 
-    func pin(using save: (WorkspaceConnection) throws -> Void) {
+    func pin(using save: (WorkspaceConnection) async throws -> Void) async {
         guard case let .verified(connection) = phase else { return }
         do {
-            try save(connection)
+            try await save(connection)
         } catch {
             phase = .failed(ConnectionFeedback.message(for: error))
         }
@@ -76,19 +76,25 @@ public final class MacWorkspaceModel {
     public private(set) var quickAdd: QuickAddModel?
     private let makeWorkspace: (WorkspaceConnection) throws -> (PortfolioRepository, WorkspaceRepository?, ReminderScheduler?)
     private let monitorQuickAdd: Bool
+    private let backgroundRefreshInvalidated: @MainActor @Sendable () -> Void
+    private var quickAddForegroundActive = false
+    private(set) var pinInProgress = false
 
     public convenience init(defaults: UserDefaults = .standard, appGroup: String? = nil, localReminders: Bool = false,
+                            backgroundRefreshInvalidated: @escaping @MainActor @Sendable () -> Void = {},
+                            widgetsInvalidated: (@Sendable () async -> Void)? = nil,
                             widgetsChanged: @escaping @Sendable () async -> Void = {}) {
-        let session = UUID()
         let center = localReminders ? UserNotificationCenterClient() : nil
-        self.init(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: true, assemble: { connection in
+        self.init(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: true,
+                  backgroundRefreshInvalidated: backgroundRefreshInvalidated, assemble: { connection in
             var scheduler: ReminderScheduler?
             let (portfolio, tasks) = try WorkspaceRepository.live(
-                connection: connection, sessionID: session, appGroup: appGroup,
+                connection: connection, sessionID: UUID(), appGroup: appGroup,
+                effects: .init(accessRevoked: { await backgroundRefreshInvalidated() }),
                 makeEffects: { store in
                     scheduler = center.map { ReminderScheduler(store: store, center: $0) }
                     return scheduler?.syncEffects() ?? .init()
-                }, widgetsChanged: widgetsChanged
+                }, widgetsInvalidated: widgetsInvalidated, widgetsChanged: widgetsChanged
             )
             return (portfolio, tasks, scheduler)
         })
@@ -109,11 +115,13 @@ public final class MacWorkspaceModel {
     }
 
     init(defaults: UserDefaults, onboarding: OnboardingModel, monitorQuickAdd: Bool,
+         backgroundRefreshInvalidated: @escaping @MainActor @Sendable () -> Void = {},
          assemble: @escaping (WorkspaceConnection) throws -> (PortfolioRepository, WorkspaceRepository?, ReminderScheduler?)) {
         self.defaults = defaults
         self.onboarding = onboarding
         self.makeWorkspace = assemble
         self.monitorQuickAdd = monitorQuickAdd
+        self.backgroundRefreshInvalidated = backgroundRefreshInvalidated
         if let stored = defaults.data(forKey: Self.key) {
             do {
                 let connection = try JSONDecoder().decode(WorkspaceConnection.self, from: stored)
@@ -131,6 +139,32 @@ public final class MacWorkspaceModel {
     package var reminderStoreKey: StoreKey? { connection?.identity.key }
 
     public func dismissLinkedCapture() { linkedCapture = nil }
+
+    private var backgroundRefreshTasks: MacTasksModel? {
+        guard !signOutInProgress, !pinInProgress, signOutError == nil else { return nil }
+        return tasks
+    }
+
+    public func isConnectedForBackgroundRefresh() async throws -> Bool {
+        guard let tasks = backgroundRefreshTasks else { return false }
+        let allowed = try await tasks.repository.engine.isBackgroundRefreshAllowed()
+        return allowed && backgroundRefreshTasks === tasks
+    }
+
+    public func refreshIfConnected() async throws -> Bool {
+        guard let tasks = backgroundRefreshTasks else { return false }
+        return try await tasks.refreshInBackground()
+    }
+
+    public func setQuickAddForegroundActive(_ active: Bool) {
+        quickAddForegroundActive = active
+        updateQuickAddMonitor()
+    }
+
+    private func updateQuickAddMonitor() {
+        if monitorQuickAdd && quickAddForegroundActive && !signOutInProgress { quickAdd?.start() }
+        else { quickAdd?.pauseMonitoring() }
+    }
 
     @discardableResult
     public func receiveDeepLink(_ url: URL, formPresented: Bool = false) -> Task<Void, Never>? {
@@ -163,8 +197,9 @@ public final class MacWorkspaceModel {
     }
 
     func disconnect() async -> Bool {
-        guard !signOutInProgress else { return false }
+        guard !signOutInProgress, !pinInProgress else { return false }
         signOutInProgress = true
+        backgroundRefreshInvalidated()
         signOutError = nil
         defer { signOutInProgress = false }
 
@@ -208,14 +243,33 @@ public final class MacWorkspaceModel {
         onboarding.resetVerification()
     }
 
-    func pinWorkspace() {
-        onboarding.pin { try install($0, persist: true) }
+    func pinWorkspace() async {
+        guard !signOutInProgress, !pinInProgress, signOutError == nil else { return }
+        pinInProgress = true
+        defer { pinInProgress = false }
+        await onboarding.pin { pinned in
+            let encoded = try JSONEncoder().encode(pinned)
+            let prepared = try makeWorkspace(pinned)
+            backgroundRefreshInvalidated()
+            deepLinkRouter.cancelNavigation()
+            portfolio?.stopForSignOut()
+            quickAdd?.stop()
+            await tasks?.stopForSignOut()
+            defaults.set(encoded, forKey: Self.key)
+            install(pinned, prepared: prepared, now: { .now })
+        }
     }
 
     func install(_ pinned: WorkspaceConnection, persist: Bool, now: @escaping @Sendable () -> Date = { .now }) throws {
-        guard !signOutInProgress, signOutError == nil else { throw SyncError.busy }
-        let (repository, taskRepository, scheduler) = try makeWorkspace(pinned)
+        guard connection == nil else { throw SyncError.busy }
+        let prepared = try makeWorkspace(pinned)
         if persist { defaults.set(try JSONEncoder().encode(pinned), forKey: Self.key) }
+        install(pinned, prepared: prepared, now: now)
+    }
+
+    private func install(_ pinned: WorkspaceConnection, prepared: (PortfolioRepository, WorkspaceRepository?, ReminderScheduler?),
+                         now: @escaping @Sendable () -> Date) {
+        let (repository, taskRepository, scheduler) = prepared
         if connection != pinned {
             deepLinkRouter.cancelNavigation()
             dismissLinkedCapture()
@@ -234,7 +288,7 @@ public final class MacWorkspaceModel {
         quickAdd?.stop()
         quickAdd = taskRepository.map { QuickAddModel(engine: $0.engine, now: now) }
         if let draft { quickAdd?.text = draft }
-        if monitorQuickAdd { quickAdd?.start() }
+        updateQuickAddMonitor()
         connection = pinned
         startupError = nil
     }

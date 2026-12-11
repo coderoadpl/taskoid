@@ -391,13 +391,13 @@ struct PortfolioFlowTests {
         onboarding.origin = "http://taskoid.invalid"
         await onboarding.verify()
         #expect(onboarding.phase == .failed("Use an HTTPS origin. Debug builds allow HTTP only on loopback."))
-        workspace.pinWorkspace()
+        await workspace.pinWorkspace()
         #expect(workspace.portfolio == nil && defaults.data(forKey: MacWorkspaceModel.key) == nil)
         onboarding.origin = "  HTTPS://TASKOID.invalid:443/  "
         await onboarding.verify()
         #expect(onboarding.phase == .verified(fixture.connection))
         #expect(defaults.data(forKey: MacWorkspaceModel.key) == nil)
-        workspace.pinWorkspace()
+        await workspace.pinWorkspace()
         #expect(workspace.workspaceSlug == "pinned" && workspace.portfolio != nil)
         let relaunched = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(), makeRepository: makeRepository)
         #expect(relaunched.originAddress == "https://taskoid.invalid")

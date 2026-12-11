@@ -50,9 +50,12 @@ public struct OnboardingView: View {
                 if model.phase == .checking { ProgressView().controlSize(.small).accessibilityLabel("Checking connection") }
                 if case .verified = model.phase {
                     Button("Use this workspace") {
-                        workspace.pinWorkspace()
-                        if case .verified = model.phase { dismiss() }
+                        Task {
+                            await workspace.pinWorkspace()
+                            if case .verified = model.phase { dismiss() }
+                        }
                     }
+                    .disabled(workspace.pinInProgress)
                     .keyboardShortcut(.defaultAction)
                 } else {
                     Button("Check connection", action: check)

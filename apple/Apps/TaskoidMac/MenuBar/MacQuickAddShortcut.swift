@@ -49,12 +49,23 @@ final class MacQuickAddShortcut: NSObject, NSApplicationDelegate {
         guard !isHostedTest else { return MacWorkspaceModel(defaults: defaults) }
         guard let group, !group.isEmpty else { return MacWorkspaceModel(defaults: defaults, localReminders: true) }
         let reloadGate = TaskoidWidgetReloadGate(appGroup: group)
-        return MacWorkspaceModel(defaults: defaults, appGroup: group, localReminders: true, widgetsChanged: { await reloadGate.reloadIfChanged() })
+        Task { await reloadGate.reloadIfChanged() }
+        return MacWorkspaceModel(defaults: defaults, appGroup: group, localReminders: true,
+                                 widgetsInvalidated: { await reloadGate.forceReloadAll() },
+                                 widgetsChanged: { await reloadGate.reloadIfChanged() })
     }
 
     isolated deinit { removeTestDefaults() }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        if !Self.isHostedTest {
+            registerQuickCaptureIntent { [weak self] url in
+                guard let self else { return nil }
+                NSApp.activate()
+                openWorkspaceWindow?()
+                return workspace.receiveDeepLink(url, formPresented: workspace.portfolio == nil && workspace.linkedCapture != nil)
+            }
+        }
         let delegate = MacNotificationDelegate { [weak self] response in
             guard let self else { return }
             await workspace.receiveReminderResponse(response) {
@@ -68,6 +79,7 @@ final class MacQuickAddShortcut: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !Self.isHostedTest else { return }
+        workspace.setQuickAddForegroundActive(true)
         register(binding)
     }
 

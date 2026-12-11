@@ -2,12 +2,18 @@ import Foundation
 import TaskoidFeatures
 import Testing
 @testable import Taskoid
+@testable import TaskoidSystem
 
 @MainActor
 struct IOSRootViewTests {
     @Test func appRegistersTaskoidURLScheme() throws {
         let types = try #require(Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]])
         #expect(types.contains { ($0["CFBundleURLSchemes"] as? [String]) == ["taskoid"] })
+    }
+
+    @Test func appDeclaresBackgroundRefreshTask() {
+        #expect(Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] == ["pl.coderoad.taskoid.refresh"])
+        #expect(Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String] == ["fetch"])
     }
 
     @Test func appEmbedsWidgetKitExtensionWithSameAppGroup() throws {
@@ -49,6 +55,30 @@ struct IOSRootViewTests {
         let root = IOSRootView(workspace: MacWorkspaceModel(defaults: defaults))
         #expect(root.selectedTab == .portfolio)
         #expect(root.showsOnboarding)
+    }
+
+    @Test func signedOutWorkspaceSkipsBackgroundSync() async throws {
+        let suite = "taskoid-ios-refresh-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = MacWorkspaceModel(defaults: defaults)
+        #expect(try await !workspace.refreshIfConnected())
+    }
+
+    @Test func quickCaptureIntentRoutesDirectlyToTheAppDraft() async throws {
+        let suite = "taskoid-ios-intent-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = MacWorkspaceModel(defaults: defaults)
+        let navigation = IOSWorkspaceNavigation(workspace: workspace)
+        let opener = quickCaptureOpener { url in
+            #expect(url.absoluteString == "taskoid://add")
+            return navigation.receive(url)
+        }
+        _ = try await OpenQuickCaptureIntent(opener: opener).perform()
+        #expect(workspace.linkedCapture?.fields == .init())
+        #expect(workspace.tasks == nil)
+        #expect(defaults.persistentDomain(forName: suite)?.isEmpty != false)
     }
 
     @Test func addLinkOnFirstLaunchKeepsAnUnsavedDraft() async throws {

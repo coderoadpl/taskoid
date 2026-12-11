@@ -23,12 +23,17 @@ public struct CompleteTaskIntent: AppIntent {
         return .result()
     }
 
-    func complete(in store: ActiveExtensionStore?, reload: @Sendable (TaskoidWidgetKind) -> Void) async throws {
+    func complete(in store: ActiveExtensionStore?, reload: @escaping @Sendable (TaskoidWidgetKind) -> Void) async throws {
         guard let store else { throw TaskIntentFailure.unavailable }
         guard let id = ScopedEntityID(task.id), DeepLink.task(id.resource).url != nil else { throw TaskIntentFailure.invalidTask }
-        _ = try await Task.detached(priority: .userInitiated) {
-            try ExtensionTaskCommands.complete(id: id.resource, storeKey: id.key, in: store)
+        try await Task.detached(priority: .userInitiated) {
+            let history = WidgetReloadHistory(directory: store.location.storesDirectory)
+            try history.withLock {
+                let kinds = TaskoidWidgetKind.taskCompletionKinds
+                try history.invalidate(kinds)
+                _ = try ExtensionTaskCommands.complete(id: id.resource, storeKey: id.key, in: store)
+                for kind in kinds { reload(kind) }
+            }
         }.value
-        for kind in TaskoidWidgetKind.taskCompletionKinds { reload(kind) }
     }
 }

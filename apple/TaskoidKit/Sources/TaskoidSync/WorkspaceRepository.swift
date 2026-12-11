@@ -28,6 +28,7 @@ package struct WorkspaceRepository: Sendable {
 
     package static func live(connection: WorkspaceConnection, sessionID: UUID, appGroup: String?,
                              effects: SyncEffects = .init(), makeEffects: (GRDBTaskoidStore) -> SyncEffects = { _ in .init() },
+                             widgetsInvalidated: (@Sendable () async -> Void)? = nil,
                              widgetsChanged: @escaping @Sendable () async -> Void) throws -> (PortfolioRepository, Self) {
         let location = try appGroup.map { try StoreLocation.resolve(appGroup: $0) } ?? StoreLocation.local()
         #if os(iOS)
@@ -50,9 +51,11 @@ package struct WorkspaceRepository: Sendable {
                                               receiptBinding: store.installID)
         let activeStore = location.widgetsAvailable ? appGroup.map(ActiveStoreKey.init(suiteName:)) : nil
         let binding = activeStore.map { WidgetStoreBinding(activeStore: $0, key: connection.identity.key, notify: widgetsChanged) }
-        let liveEffects = effects.followed(by: makeEffects(store)).followed(by: SyncEffects(widgetsChanged: widgetsChanged, snapshotCommitted: {
-            if binding?.publish() == true { await widgetsChanged() }
-        }))
+        let liveEffects = effects.followed(by: makeEffects(store)).followed(by: SyncEffects(
+            widgetsChanged: widgetsChanged, widgetsInvalidated: widgetsInvalidated, snapshotCommitted: {
+                if binding?.publish() == true { await widgetsChanged() }
+            }
+        ))
         let portfolio = try PortfolioRepository(store: store, transport: transport, activeStore: activeStore, effects: liveEffects)
         var workspace = try Self(store: store, transport: transport, timezone: connection.timezone, activeStore: activeStore, effects: liveEffects)
         workspace.widgetBinding = binding
@@ -83,10 +86,10 @@ package struct WorkspaceRepository: Sendable {
                 try transaction.setMeta(.projectionRevision, UUID().uuidString)
             }
         } catch {
-            await effects.widgetsChanged()
+            await effects.widgetsInvalidated()
             throw error
         }
-        await effects.widgetsChanged()
+        await effects.widgetsInvalidated()
     }
 
     package func createLinkedTask(title: String, projectID: String?, due: WorkspaceDue?) async throws {

@@ -463,6 +463,59 @@ import Testing
         #expect(report.receipts[queued.clientMutationId]?.idempotentReplayed == true)
     }
 
+    @Test func backgroundRefreshChecksChangesAndDownloadsForNewRevisionOrPendingWrites() async throws {
+        let fixture = try SyncFixture()
+        defer { fixture.clean() }
+        try await fixture.engine.sync()
+        #expect(try await !fixture.engine.refreshInBackground())
+        #expect(await fixture.transport.operations == ["me", "snapshot", "overview", "me", "changes:7"])
+
+        await fixture.transport.setChanged(true)
+        await fixture.transport.setSnapshot(try SyncFixture.snapshot(seq: "8"))
+        #expect(try await fixture.engine.refreshInBackground())
+        #expect(try await fixture.store.widgetSnapshot(.today).cursorSeq == "8")
+
+        await fixture.transport.setChanged(false)
+        let queued = try await fixture.engine.enqueue(.createTask(.init(title: "Pending")))
+        #expect(try await fixture.engine.refreshInBackground())
+        #expect(await fixture.transport.operations.suffix(5) == ["me", "changes:8", "send", "snapshot", "overview"])
+        #expect(await fixture.transport.sent.map(\.key) == [queued.clientMutationId])
+    }
+
+    @Test func closedSessionCannotStartOverviewAfterItsSnapshotReturns() async throws {
+        let fixture = try SyncFixture()
+        defer { fixture.clean() }
+        let pause = SuspensionPoint()
+        await fixture.transport.onSnapshot { await pause.pause() }
+        let refresh = Task { try await fixture.engine.refreshInBackground() }
+        await pause.waitUntilPaused()
+        fixture.engine.endSession()
+        await pause.resume()
+        await #expect(throws: CancellationError.self) { try await refresh.value }
+        #expect(await fixture.transport.operations == ["me", "snapshot"])
+    }
+
+    @Test(arguments: [false, true]) func sessionEpochChangePreventsStaleReplayOrAcknowledgement(sendStarted: Bool) async throws {
+        let fixture = try SyncFixture()
+        defer { fixture.clean() }
+        let capture = QuickCapture(text: "Jutro o 10", referenceInstant: SyncFixture.now, timezone: "UTC", locale: .pl)
+        _ = try await fixture.engine.enqueue(.quickCapture(capture))
+        let pause = SuspensionPoint()
+        if sendStarted { await fixture.transport.onSend { await pause.pause() } }
+        else { await fixture.transport.onPreview { await pause.pause() } }
+        let refresh = Task { try await fixture.engine.refreshInBackground() }
+        await pause.waitUntilPaused()
+        try await fixture.store.write {
+            try $0.purgeCachedContent()
+            try $0.setMeta(.accessEpoch, UUID().uuidString)
+        }
+        await pause.resume()
+        await #expect(throws: SyncError.superseded) { try await refresh.value }
+        #expect(try await fixture.store.outbox.entries().map(\.state) == [.attempted])
+        #expect(await fixture.transport.operations.contains("send") == sendStarted)
+        #expect(await !fixture.transport.operations.contains("snapshot"))
+    }
+
     @Test func pollingSkipsSnapshotWithoutChangesAndReloadsWhenFeedAdvances() async throws {
         let fixture = try SyncFixture()
         defer { fixture.clean() }

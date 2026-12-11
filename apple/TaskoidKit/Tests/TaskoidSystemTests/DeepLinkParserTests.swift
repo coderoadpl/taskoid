@@ -3,6 +3,7 @@ import TaskoidSystem
 import Testing
 
 private let bits = "01arz3ndektsv4rrffq69g5fav"
+private let widgetStore = String(repeating: "abcd", count: 16)
 
 struct DeepLinkParserTests {
     @Test(arguments: [
@@ -68,6 +69,26 @@ struct DeepLinkParserTests {
         if !["title", "project", "due"].contains(key) {
             #expect(throws: DeepLinkError.query) { try DeepLinkParser.parse("taskoid://add?title=ok&\(key)=value") }
         }
+    }
+
+    @Test(arguments: [
+        "store=\(String(repeating: "ABCD", count: 16))",
+        "store=\(widgetStore.dropLast(2))gz",
+        "store=",
+        "",
+        "store",
+        "store=\(widgetStore.dropLast())",
+        "store=\(widgetStore)0",
+        "store=\(widgetStore)&token=unexpected",
+        "%73tore=\(widgetStore)",
+        "store=\(widgetStore)&store=\(widgetStore)",
+    ]) func rejectsMalformedWidgetStoreQuery(_ query: String) {
+        #expect(throws: DeepLinkError.query) { try DeepLinkParser.parse("taskoid://task/APP-1?\(query)") }
+    }
+
+    @Test(arguments: ["epic/epc_\(bits)", "project/APP", "worklog/wl_\(bits)", "view/today"])
+    func rejectsWidgetStoreOutsideTaskRoute(_ path: String) {
+        #expect(throws: DeepLinkError.query) { try DeepLinkParser.parse("taskoid://\(path)?store=\(widgetStore)") }
     }
 
     @Test func fieldLimitsCountUTF16LikeTheDomain() throws {
