@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 import WidgetKit
 
@@ -20,22 +19,92 @@ struct WidgetRowsView: View {
     let family: WidgetFamily
 
     var body: some View {
+        #if os(iOS)
+        switch family {
+        case .accessoryInline: inline
+        case .accessoryCircular: circular
+        case .accessoryRectangular: rectangular
+        default: standard
+        }
+        #else
+        standard
+        #endif
+    }
+
+    private var standard: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Label(entry.kind.title, systemImage: entry.kind.symbol)
+            Label(entry.projectName ?? entry.kind.title, systemImage: entry.kind.symbol)
                 .font(.headline)
                 .foregroundStyle(.tint)
                 .widgetAccentable()
                 .accessibilityAddTraits(.isHeader)
+                .lineLimit(1)
+                .privacySensitive(entry.projectName != nil)
             if entry.rows.isEmpty {
                 Text(entry.kind.emptyMessage).font(.caption).foregroundStyle(.secondary)
             } else {
                 ForEach(entry.visibleRows(for: family)) { row in
-                    Link(destination: row.url) { rowLabel(row) }
-                        .buttonStyle(.plain)
+                    HStack(spacing: 6) {
+                        if family == .systemSmall {
+                            rowLabel(row)
+                        } else {
+                            Link(destination: row.url) { rowLabel(row) }
+                                .buttonStyle(.plain)
+                        }
+                        completionButton(for: row)
+                    }
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    #if os(iOS)
+    private var inline: some View {
+        Label(entry.rows.first?.title ?? entry.kind.emptyMessage, systemImage: entry.kind.symbol)
+            .privacySensitive(!entry.rows.isEmpty)
+    }
+
+    private var rectangular: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label(entry.kind.title, systemImage: entry.kind.symbol).font(.caption.weight(.semibold))
+            if let row = entry.rows.first {
+                HStack(spacing: 4) {
+                    Text(verbatim: row.title).lineLimit(1).privacySensitive()
+                    Spacer(minLength: 0)
+                    completionButton(for: row)
+                }
+            } else {
+                Text(entry.kind.emptyMessage).font(.caption)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    private var circular: some View {
+        ZStack {
+            AccessoryWidgetBackground()
+            if let row = entry.rows.first, entry.completion(for: row) != nil {
+                completionButton(for: row)
+                    .font(.title2)
+            } else {
+                Image(systemName: entry.kind.symbol)
+                    .accessibilityLabel(entry.kind.emptyMessage)
+            }
+        }
+    }
+    #endif
+
+    @ViewBuilder private func completionButton(for row: TaskoidWidgetEntry.Row) -> some View {
+        if let intent = entry.completion(for: row) {
+            Button(intent: intent) {
+                Image(systemName: "checkmark.circle")
+                    .frame(minWidth: 24, minHeight: 20)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Complete \(row.title)")
+            .privacySensitive()
+        }
     }
 
     private func rowLabel(_ row: TaskoidWidgetEntry.Row) -> some View {
@@ -51,4 +120,3 @@ struct WidgetRowsView: View {
         .privacySensitive()
     }
 }
-#endif

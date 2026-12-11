@@ -5,6 +5,8 @@ import TaskoidStore
 struct SnapshotProjection: Sendable {
     let records: Projection
     let widgets: [WidgetKind: [WidgetRow]]
+    let projectWidgets: [String: [WidgetRow]]
+    let projectCatalog: [WidgetProjectSummary]
     let readModels: [ReadModelRecord]
     let cursor: String
     let fetchedAt: String
@@ -57,17 +59,22 @@ struct SnapshotProjection: Sendable {
         let visibility = WidgetVisibility(projects: records.projects)
         let widgetProjects = visibility.projectIDs
         let widgetTasks = visibility.tasks(from: records.tasks)
-        let widgetTaskIDs = Set(widgetTasks.map(\.id))
+        let tasksByID = Dictionary(widgetTasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        guard tasksByID.count == widgetTasks.count else { throw SyncError.invalidResponse }
         let excludedEpics = Set(records.tasks.filter { !widgetProjects.contains($0.projectId) }.compactMap(\.epicId))
         let widgetEpics = Set(widgetTasks.compactMap(\.epicId)).subtracting(excludedEpics)
         let taskWidgets = WidgetRows.tasks(widgetTasks, timezone: scope.timezone)
+        projectWidgets = WidgetRows.projectTasks(widgetTasks)
+        projectCatalog = records.projects.filter { widgetProjects.contains($0.id) }.map(WidgetProjectSummary.init)
         widgets = taskWidgets.merging([
             .project: records.projects.filter { widgetProjects.contains($0.id) }.map { WidgetRows.row("project", $0.id, $0.name) },
             .epics: source.epics.filter { $0.state == .active && widgetEpics.contains($0.id) }.map { WidgetRows.row("epic", $0.id, $0.name) },
-            .needsDecision: overview.needsDecision.filter { widgetTaskIDs.contains($0.id) }.map { WidgetRows.row("task", $0.id, $0.title, subtitle: $0.ref) },
-            .agents: overview.activeWorkLogs.filter { log in
-                log.projectId.map(widgetProjects.contains) == true && log.taskIds.allSatisfy(widgetTaskIDs.contains)
-            }.map { WidgetRows.row("worklog", $0.id, $0.agentKind, subtitle: $0.host) },
+            .needsDecision: WidgetRows.needsDecision(overview, tasksByID: tasksByID),
+            .agents: overview.activeWorkLogs.compactMap { log in
+                guard let projectID = log.projectId, widgetProjects.contains(projectID),
+                      log.taskIds.allSatisfy({ tasksByID[$0]?.projectId == projectID }) else { return nil }
+                return WidgetRows.row("worklog", log.id, "Agent working")
+            },
         ]) { current, _ in current }
     }
 
@@ -109,7 +116,35 @@ struct WidgetVisibility {
     }
 }
 
+extension StoreTransaction {
+    func rebuildTaskWidgets() throws -> Bool {
+        guard try meta(.accessRevoked) == nil, try meta(.cursorSeq) != nil else { return false }
+        let visibility = WidgetVisibility(projects: try projects())
+        let completed = try pendingCompletionIDs()
+        let visibleTasks = visibility.tasks(from: try tasks()).filter { !completed.contains($0.id) }
+        var widgets = WidgetRows.tasks(visibleTasks, timezone: try meta(.workspaceTimezone) ?? "UTC")
+        let overview = try readModel(kind: "overview", key: "").flatMap { try? WireJSON.decode(SyncOverview.self, from: $0.json) }
+        let tasksByID = Dictionary(uniqueKeysWithValues: visibleTasks.map { ($0.id, $0) })
+        widgets[.needsDecision] = overview.map { WidgetRows.needsDecision($0, tasksByID: tasksByID) } ?? []
+        var changed = try rewriteProjectWidgets(WidgetRows.projectTasks(visibleTasks))
+        for (kind, rows) in widgets {
+            if try rewriteWidgets(kind, rows: rows) { changed = true }
+        }
+        return changed
+    }
+}
+
 enum WidgetRows {
+    private struct TaskReference: Decodable { let ref: String }
+
+    static func needsDecision(_ overview: SyncOverview, tasksByID: [String: TaskRecord]) -> [WidgetRow] {
+        overview.needsDecision.compactMap { decision in
+            guard let task = tasksByID[decision.id], task.projectId == decision.projectId,
+                  let reference = try? WireJSON.decode(TaskReference.self, from: task.json) else { return nil }
+            return row("task", task.id, task.title, subtitle: reference.ref)
+        }
+    }
+
     static func tasks(_ tasks: [TaskRecord], timezone: String) -> [WidgetKind: [WidgetRow]] {
         let day = WidgetDay(timezone: timezone)
         let active = tasks.filter { ["backlog", "unstarted", "started"].contains($0.statusCategory) }
@@ -126,6 +161,14 @@ enum WidgetRows {
                 .map { row("task", $0.task.id, $0.task.title, subtitle: $0.due) },
             .nextTask: ordered.prefix(1).map { row("task", $0.task.id, $0.task.title, subtitle: $0.due) },
         ]
+    }
+
+    static func projectTasks(_ tasks: [TaskRecord]) -> [String: [WidgetRow]] {
+        Dictionary(grouping: tasks.filter { ["backlog", "unstarted", "started"].contains($0.statusCategory) }, by: \.projectId)
+            .mapValues { tasks in
+                tasks.sorted { ($0.rank, $0.id) < ($1.rank, $1.id) }.prefix(WidgetKind.project.rowLimit)
+                    .map { row("task", $0.id, $0.title) }
+            }
     }
 
     static func row(_ type: String, _ id: String, _ title: String, subtitle: String? = nil) -> WidgetRow {

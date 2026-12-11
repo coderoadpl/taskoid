@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 import TaskoidSystem
 import WidgetKit
@@ -5,42 +6,49 @@ import WidgetKit
 @main
 struct TaskoidWidgets: WidgetBundle {
     var body: some Widget {
-        TaskoidProjectionWidget<TodayWidget>()
-        TaskoidProjectionWidget<NeedsDecisionWidget>()
-        TaskoidProjectionWidget<ActiveEpicsWidget>()
+        TaskoidProjectionWidget<Today>()
+        TaskoidProjectionWidget<NeedsDecision>()
+        TaskoidProjectionWidget<NextTask>()
+        TaskoidProjectionWidget<Agents>()
+        TaskoidProjectWidget()
+        TaskoidProjectionWidget<Epics>()
     }
 }
 
-private protocol WidgetDefinition {
+private var appGroup: String? { Bundle.main.object(forInfoDictionaryKey: "TaskoidAppGroup") as? String }
+
+private protocol ProjectionWidgetKind {
     static var kind: TaskoidWidgetKind { get }
-    static var description: String { get }
 }
 
-private enum TodayWidget: WidgetDefinition {
-    static let kind = TaskoidWidgetKind.today
-    static let description = "Overdue tasks and tasks due today."
-}
+private enum Today: ProjectionWidgetKind { static let kind = TaskoidWidgetKind.today }
+private enum NeedsDecision: ProjectionWidgetKind { static let kind = TaskoidWidgetKind.needsDecision }
+private enum NextTask: ProjectionWidgetKind { static let kind = TaskoidWidgetKind.nextTask }
+private enum Agents: ProjectionWidgetKind { static let kind = TaskoidWidgetKind.agents }
+private enum Epics: ProjectionWidgetKind { static let kind = TaskoidWidgetKind.epics }
 
-private enum NeedsDecisionWidget: WidgetDefinition {
-    static let kind = TaskoidWidgetKind.needsDecision
-    static let description = "Tasks waiting for a decision."
-}
-
-private enum ActiveEpicsWidget: WidgetDefinition {
-    static let kind = TaskoidWidgetKind.epics
-    static let description = "Do pięciu aktywnych epik."
-}
-
-private struct TaskoidProjectionWidget<Definition: WidgetDefinition>: Widget {
+private struct TaskoidProjectionWidget<Definition: ProjectionWidgetKind>: Widget {
     var body: some WidgetConfiguration {
         let kind = Definition.kind
-        let appGroup = Bundle.main.object(forInfoDictionaryKey: "TaskoidAppGroup") as? String
-        return StaticConfiguration(kind: "pl.coderoad.taskoid.\(kind.rawValue)",
-                                   provider: TaskoidWidgetProvider(kind: kind, appGroup: appGroup?.isEmpty == false ? appGroup : nil)) { entry in
+        return StaticConfiguration(kind: kind.identifier, provider: TaskoidWidgetProvider(kind: kind, appGroup: appGroup)) { entry in
             TaskoidWidgetEntryView(entry: entry)
         }
         .configurationDisplayName(kind.title)
-        .description(Definition.description)
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .description(kind.description)
+        .supportedFamilies(kind.families)
+    }
+}
+
+private struct TaskoidProjectWidget: Widget {
+    private let kind = TaskoidWidgetKind.project
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: kind.identifier, intent: ProjectWidgetIntent.self,
+                               provider: ProjectWidgetProvider(appGroup: appGroup)) { entry in
+            TaskoidWidgetEntryView(entry: entry)
+        }
+        .configurationDisplayName(kind.title)
+        .description(kind.description)
+        .supportedFamilies(kind.families)
     }
 }

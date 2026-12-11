@@ -72,12 +72,16 @@ package enum WidgetProjectionWriter {
         for kind in WidgetKind.allCases {
             try db.execute(sql: "DELETE FROM \(kind.tableName)")
         }
+        try db.execute(sql: "DELETE FROM widget_project_tasks")
+        try db.execute(sql: "DELETE FROM widget_project_catalog")
+        try StoreTransaction(db: db).setMeta(.widgetProjectsRevision, nil)
     }
 
     static func fetchRows(_ kind: WidgetKind, in db: Database) throws -> [WidgetRow] {
         try WidgetRow.fetchAll(
             db,
-            sql: "SELECT entityId, title, subtitle, deepLink, json FROM \(kind.tableName) ORDER BY position"
+            sql: "SELECT entityId, title, subtitle, deepLink, json FROM \(kind.tableName) ORDER BY position LIMIT ?",
+            arguments: [kind.rowLimit]
         )
     }
 }
@@ -122,12 +126,20 @@ package final class WidgetProjectionReader: Sendable {
     }
 
     package func visibleRows(for kinds: [WidgetKind]) throws -> (timezone: String, rows: [WidgetKind: [WidgetRow]])? {
+        try visiblePresentation(for: kinds, projectID: nil, includeProject: false).map { ($0.timezone, $0.rows) }
+    }
+
+    package func visiblePresentation(for kinds: [WidgetKind], projectID: String?,
+                                     includeProject: Bool) throws -> WidgetPresentation? {
         try pool.read { db in
             let transaction = StoreTransaction(db: db)
             guard try transaction.meta(.accessRevoked) == nil else { return nil }
             let timezone = try transaction.meta(.workspaceTimezone) ?? "UTC"
             let rows = try Dictionary(uniqueKeysWithValues: kinds.map { ($0, try WidgetProjectionWriter.fetchRows($0, in: db)) })
-            return (timezone, rows)
+            let project = try includeProject ? transaction.projectWidgetSummary(id: projectID) : nil
+            let projectRows = try project.map { project in try transaction.widgetProjectTasks(id: project.id) } ?? []
+            return WidgetPresentation(timezone: timezone, rows: rows, project: project, projectRows: projectRows,
+                                      projectRevision: try transaction.meta(.widgetProjectsRevision))
         }
     }
 

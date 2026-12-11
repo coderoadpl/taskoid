@@ -6,6 +6,21 @@ import Testing
 @testable import TaskoidSync
 
 @Suite struct SyncEngineTests {
+    @Test func duplicateVisibleTaskIDsRejectSnapshotWithoutReplacingWidgets() async throws {
+        let fixture = try SyncFixture()
+        defer { fixture.clean() }
+        try await fixture.engine.sync()
+        let original = try await fixture.store.widgetSnapshot(.nextTask)
+        var snapshot = try SyncFixture.snapshot(seq: "8")
+        let task = snapshot.snapshot.tasks[0]
+        snapshot.snapshot.tasks.append(task)
+        await fixture.transport.setSnapshot(snapshot)
+
+        await #expect(throws: SyncError.invalidResponse) { try await fixture.engine.sync() }
+        let after = try await fixture.store.widgetSnapshot(.nextTask)
+        #expect(after.cursorSeq == original.cursorSeq && after.rows == original.rows)
+    }
+
     @Test func offlineCreateIsSentExactlyOnceOnReconnect() async throws {
         let fixture = try SyncFixture()
         defer { fixture.clean() }

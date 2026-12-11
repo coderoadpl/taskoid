@@ -68,6 +68,55 @@ struct DeepLinkRouterTests {
         #expect(try await fixture.store.outbox.entries().isEmpty)
     }
 
+    @Test func scopedTaskIsRevalidatedAtPresentationEvenWithMatchingIDsAcrossWorkspaces() async throws {
+        let first = try WorkspaceFixture()
+        defer { first.cleanup() }
+        let second = try WorkspaceFixture(workspaceID: "second")
+        defer { second.cleanup() }
+        let suite = "taskoid-scoped-deeplink-\(UUID())"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let pointer = ActiveStoreKey(suiteName: suite)
+        var snapshot = try WorkspaceFixture.snapshot()
+        snapshot.snapshot.tasks[0].id = Self.taskID
+        await first.transport.setSnapshot(snapshot)
+        try await first.repository.engine.sync()
+        var otherSnapshot = snapshot
+        otherSnapshot.snapshot.workspace?.id = second.store.identity.workspaceId
+        otherSnapshot.snapshot.tasks[0].title = "Other workspace task"
+        await second.transport.setSnapshot(otherSnapshot)
+        try await second.repository.engine.sync()
+
+        func workspace(for fixture: WorkspaceFixture) throws -> MacWorkspaceModel {
+            let defaults = try #require(UserDefaults(suiteName: "\(suite)-\(fixture.store.identity.workspaceId)"))
+            defaults.set(try JSONEncoder().encode(connection(for: fixture)), forKey: MacWorkspaceModel.key)
+            defer { defaults.removeObject(forKey: MacWorkspaceModel.key) }
+            return MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel()) { _ in
+                try (PortfolioRepository(store: fixture.store, transport: fixture.transport),
+                     WorkspaceRepository(store: fixture.store, transport: fixture.transport, timezone: "UTC", activeStore: pointer))
+            }
+        }
+        let firstApp = try workspace(for: first)
+        let secondApp = try workspace(for: second)
+        let link = try #require(DeepLink.scopedTask(Self.taskID, storeKey: first.store.identity.key.rawValue).url)
+        pointer.activate(first.store.identity.key)
+        await firstApp.openDeepLink(link)
+        #expect(firstApp.tasks?.sheet?.id == "task-\(Self.taskID)-detail")
+        firstApp.tasks?.dismissSheet()
+
+        pointer.activate(second.store.identity.key)
+        await secondApp.openDeepLink(link)
+        await firstApp.openDeepLink(link)
+        #expect(secondApp.tasks?.sheet == nil && secondApp.deepLinkRouter.notice != nil)
+        #expect(firstApp.tasks?.sheet == nil && firstApp.deepLinkRouter.notice != nil)
+
+        pointer.activate(first.store.identity.key)
+        snapshot.snapshot.projects[0].sensitivity = .sensitive
+        await first.transport.setSnapshot(snapshot)
+        try await first.repository.engine.sync()
+        await firstApp.openDeepLink(link)
+        #expect(firstApp.tasks?.sheet == nil && firstApp.deepLinkRouter.notice != nil)
+    }
+
     @Test func captureOnlyPrefillsAndRejectedLinkLeavesItAndNavigationUntouched() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }

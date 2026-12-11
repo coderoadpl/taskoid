@@ -10,6 +10,16 @@ struct IOSRootViewTests {
         #expect(types.contains { ($0["CFBundleURLSchemes"] as? [String]) == ["taskoid"] })
     }
 
+    @Test func appEmbedsWidgetKitExtensionWithSameAppGroup() throws {
+        let plugins = try #require(Bundle.main.builtInPlugInsURL)
+        let widget = try #require(Bundle(url: plugins.appending(path: "TaskoidIOSWidgets.appex")))
+        let declaration = try #require(widget.object(forInfoDictionaryKey: "NSExtension") as? [String: String])
+        #expect(declaration["NSExtensionPointIdentifier"] == "com.apple.widgetkit-extension")
+        #expect(widget.bundleIdentifier == Bundle.main.bundleIdentifier.map { "\($0).widgets" })
+        #expect(widget.object(forInfoDictionaryKey: "TaskoidAppGroup") as? String == Bundle.main.object(forInfoDictionaryKey: "TaskoidAppGroup") as? String)
+        #expect(widget.executableURL.map { FileManager.default.isExecutableFile(atPath: $0.path()) } == true)
+    }
+
     @Test func appEmbedsShareExtensionWithScopedActivationRules() throws {
         let plugins = try #require(Bundle.main.builtInPlugInsURL)
         let share = try #require(Bundle(url: plugins.appending(path: "TaskoidShare.appex")))

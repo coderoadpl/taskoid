@@ -19,15 +19,19 @@ public enum DeepLinkParser {
         if path == "add" {
             return try .add(address.count == 1 ? .init() : capture(address[1]))
         }
-        guard address.count == 1 else { throw DeepLinkError.query }
         let route = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard address.count == 1 || route.first == "task" else { throw DeepLinkError.query }
         guard route.count == 2, !route[1].isEmpty else { throw DeepLinkError.route }
         let id = String(route[1])
         switch route[0] {
         case "task":
             guard id.wholeMatch(of: /tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}/) != nil ||
                   id.wholeMatch(of: /[A-Z]{2,6}-[1-9][0-9]*/) != nil else { throw DeepLinkError.identifier }
-            return .task(id)
+            guard address.count == 2 else { return .task(id) }
+            let query = address[1]
+            let storeKey = query.dropFirst("store=".count)
+            guard query.hasPrefix("store="), storeKey.wholeMatch(of: /[0-9a-f]{64}/) != nil else { throw DeepLinkError.query }
+            return .scopedTask(id, storeKey: String(storeKey))
         case "epic":
             guard id.wholeMatch(of: /epc_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}/) != nil else { throw DeepLinkError.identifier }
             return .epic(id)

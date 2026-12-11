@@ -235,7 +235,7 @@ notification. Repeat as needed to check the body tap, Open thread, and Snooze 15
 min. Verify that a sensitive project shows only `Taskoid reminder`. Banner
 delivery also depends on Focus and the system notification settings.
 
-## macOS links and widgets
+## macOS links
 
 Open `taskoid://task/INB-1` to focus a task or `taskoid://view/today` to switch views.
 `taskoid://add?title=Follow%20up&project=INB&due=2026-12-11` opens an editable
@@ -248,17 +248,44 @@ projects. WorkLog links emit the canonical `wl_` ID and still accept the legacy
 every 30 seconds without sending queued changes. Unexpected query keys, fragments
 and malformed routes show a dismissible banner and do not interrupt navigation.
 
-**Today**, **Needs decision** and **Epiki w toku** are read-only macOS widgets in
-small, medium and large sizes. They read the active workspace's `widget_*`
-projection with no network access; sensitive projects are excluded. Today also
-schedules a workspace-local midnight entry, so newly due tasks can appear without
-a sync. WidgetKit can otherwise reload after 15 minutes, and sync requests a
-reload when the presentation changes. Rows open Taskoid links rather than modifying tasks.
+## Widgets and Shortcuts
 
-The ad-hoc `gate.sh mac` build embeds the extension and exercises the URL
-handler and fixture-backed widget rendering. Both ad-hoc targets leave App Group
-sharing disabled. Live sharing between the app and widget on macOS awaits the
-signed **O2** build with the same `TASKOID_APP_GROUP` entitlement on both targets.
+| Widget | Home Screen or desktop | iOS Lock Screen |
+|---|---|---|
+| Today | Small, medium, large, extra large where available | — |
+| Needs decision | Small, medium | Rectangular, inline |
+| Next task | Small | Circular, rectangular |
+| Agents working | Medium | — |
+| Project | Medium, large | — |
+| Epiki w toku | Small, medium, large | — |
+
+Edit the **Project** widget to choose a project. With no selection it uses the
+normal Inbox, or the first normal project by name. If a selected project is no
+longer available, the widget stays empty. **Today** adds a timeline entry at
+midnight in the workspace time zone. **Epiki w toku** shows up to five epics.
+
+**Today**, **Next task**, and **Project** offer a checkmark that completes the
+task without opening Taskoid. The extension queues an update with the cached
+ETag and removes the task from widget projections in one short SQLite
+transaction. It closes the connection before asking WidgetKit to reload. Taskoid
+replays the queued update on its next sync. Selecting a row instead of its
+checkmark opens the corresponding item in Taskoid.
+
+Shortcuts exposes **Add Task**, **Complete Task**, **Search Tasks**, and
+**Open Task**. Add Task saves a literal title to the outbox without opening the
+app; Quick Add syntax in a title is not interpreted. Search uses the local FTS5
+index. Open Task validates the selected task before opening its `taskoid://`
+link. Widgets and Shortcuts expose only projects explicitly marked normal in the
+active workspace. They do not expose data after access is revoked. The widget
+extensions do not use the network or hold credentials.
+
+The ad-hoc gates verify the embedded widgets and exercise fixture-backed
+rendering and store access. They leave App Group sharing disabled. On
+mac-pro-m1 (Xcode 27.2), the embedded Debug bundles occupy 49,984 KiB on macOS
+and 49,860 KiB in the iOS simulator build (`du -sk`, including debug code,
+before App Intents metadata extraction). These are disk sizes, not memory
+measurements. Live sharing and process memory checks are part of
+[O2](#install-on-the-owners-machines).
 
 ## Local store
 
@@ -284,8 +311,9 @@ follows the same rules:
 - **Schema.** Migration `v1` creates `meta`, the projection tables, `task_fts`
   (FTS5, kept in step with `task` by triggers), `read_model`, `outbox`, the six
   `widget_*` tables and `reminder_schedule`. Migration `v2` retains each outbox
-  entry's receipt binding and Quick Add create phase. A store written by a newer
-  schema refuses to open.
+  entry's receipt binding and Quick Add create phase. Migration `v3` adds a
+  widget project catalog and task rows keyed by project. A store written by a
+  newer schema refuses to open.
 - **Outbox.** A sender claims a row with one compare-and-set `UPDATE`. Only the
   matching lease owner and attempt can acknowledge, release or block it, even
   when the same owner claims an expired lease again.
@@ -518,6 +546,14 @@ these commands without signing or uploading, run `apple/scripts/archive.sh --dry
    Attach Xcode to the share extension process and record the Memory Gauge
    reading while its composer is open. The unsigned simulator gate does not
    measure process memory or exercise the signed App Group.
+
+   For the widget check, use the same App Group for each app and its `.widgets`
+   target. Add Today, Next task, and a configured Project widget to a test
+   workspace. Complete tasks from the widgets with Taskoid closed, then open the
+   app and verify that sync replays the writes once. Check that Shortcuts can add
+   a task without opening Taskoid, and that search does not show tasks from
+   sensitive projects. Attach Xcode to each widget extension and record the
+   Memory Gauge during repeated completion and timeline reloads.
 
 3. **O3 — Create the iOS app record.** In [App Store Connect](https://appstoreconnect.apple.com/apps),
    choose New App → iOS, name `Taskoid`, bundle ID `pl.coderoad.taskoid`, and SKU

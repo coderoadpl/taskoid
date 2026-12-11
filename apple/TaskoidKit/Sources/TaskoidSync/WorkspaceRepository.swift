@@ -102,6 +102,10 @@ package struct WorkspaceRepository: Sendable {
         try await WorkspaceContents(store.workspaceProjection())
     }
 
+    package func isActiveWidgetStore(_ key: String) -> Bool {
+        store.identity.key.rawValue == key && activeStore?.current == store.identity.key
+    }
+
     package func synchronize(poll: Bool) async throws {
         for attempt in 0...1 {
             do {
@@ -159,7 +163,13 @@ package struct WorkspaceRepository: Sendable {
     }
 
     package func discard(_ item: WorkspacePending) async throws {
-        guard try await store.write({ try $0.discardUnsynced(item.record) }) else { throw SyncError.superseded }
+        let widgetsChanged = try await store.write { transaction in
+            guard try transaction.discardUnsynced(item.record) else { throw SyncError.superseded }
+            guard item.kind == .completeTask else { return false }
+            try transaction.setMeta(.projectionRevision, UUID().uuidString)
+            return try transaction.rebuildTaskWidgets()
+        }
+        if widgetsChanged { await effects.widgetsChanged() }
         if item.kind.isConditionalTaskWrite { await effects.projectionChanged() }
     }
 }
@@ -202,6 +212,14 @@ package struct WorkspaceContents: Sendable {
     package let accessEpoch: String?
     package let accessRevoked: Bool
     package let hasSnapshot: Bool
+
+    package func normalProject(forTaskID id: String) -> ProjectRecord? {
+        guard !accessRevoked, let task = confirmedTasks.first(where: { $0.id == id }),
+              tasks.contains(where: { $0.id == id && $0.projectID == task.projectID }),
+              let project = projects.first(where: { $0.id == task.projectID }),
+              WidgetVisibility(projects: [project]).projectIDs.contains(project.id) else { return nil }
+        return project
+    }
 
     package func project(matching reference: String, includeArchived: Bool = false) -> ProjectRecord? {
         struct Fields: Decodable { let key: String }

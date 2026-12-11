@@ -14,6 +14,7 @@ package enum MetaKey: String, CaseIterable, Sendable {
     case workspaceTimezone
     case accessEpoch
     case projectionRevision
+    case widgetProjectsRevision
     case awaitingSnapshotAfterCursorExpiry
     case accessRevoked
     case migratedLegacyInstallId

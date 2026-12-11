@@ -77,9 +77,7 @@ package actor SyncEngine {
         let (record, widgetsChanged, projectionChanged) = try await store.write { transaction in
             try access.checkOpen()
             guard try transaction.meta(.accessRevoked) == nil else { throw SyncError.accessLost }
-            if let taskID, try transaction.replayCandidates().contains(where: { row in
-                try row.kind.isConditionalTaskWrite && SyncCommand(row).taskID == taskID
-            }) {
+            if let taskID, try transaction.hasPendingConditionalTaskWrite(id: taskID) {
                 throw SyncError.busy
             }
             if let reviewed {
@@ -92,8 +90,10 @@ package actor SyncEngine {
             try transaction.setMeta(.projectionRevision, UUID().uuidString)
             let timezone = try transaction.meta(.workspaceTimezone) ?? "UTC"
             let visibility = WidgetVisibility(projects: try transaction.projects())
-            let widgets = WidgetRows.tasks(visibility.tasks(from: try transaction.tasks()), timezone: timezone)
-            var changed = false
+            let completed = try transaction.pendingCompletionIDs()
+            let tasks = visibility.tasks(from: try transaction.tasks()).filter { !completed.contains($0.id) }
+            let widgets = WidgetRows.tasks(tasks, timezone: timezone)
+            var changed = try transaction.rewriteProjectWidgets(WidgetRows.projectTasks(tasks))
             for (kind, rows) in widgets {
                 if try transaction.rewriteWidgets(kind, rows: rows) { changed = true }
             }
@@ -254,9 +254,19 @@ package actor SyncEngine {
             try transaction.setMeta(.accessRevoked, nil)
             if !acknowledged.isEmpty { try transaction.removeAcknowledgedOutbox(ids: acknowledged) }
             for model in update.readModels { try transaction.putReadModel(model) }
-            var widgetsChanged = false
+            let completed = try transaction.pendingCompletionIDs()
+            let tasks = WidgetVisibility(projects: update.records.projects).tasks(from: update.records.tasks)
+                .filter { !completed.contains($0.id) }
+            let widgets = completed.isEmpty ? update.widgets : update.widgets.merging(
+                WidgetRows.tasks(tasks, timezone: scope.timezone), uniquingKeysWith: { _, current in current }
+            )
+            let projectWidgets = completed.isEmpty ? update.projectWidgets : WidgetRows.projectTasks(tasks)
+            var widgetsChanged = try transaction.rewriteProjectWidgets(projectWidgets)
+            if try transaction.rewriteProjectCatalog(update.projectCatalog) { widgetsChanged = true }
             for kind in WidgetKind.allCases {
-                if try transaction.rewriteWidgets(kind, rows: update.widgets[kind] ?? []) { widgetsChanged = true }
+                let rows = widgets[kind] ?? []
+                let visible = kind == .needsDecision ? rows.filter { !completed.contains($0.entityId) } : rows
+                if try transaction.rewriteWidgets(kind, rows: visible) { widgetsChanged = true }
             }
             return widgetsChanged || timezoneChanged
         }

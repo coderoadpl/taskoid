@@ -82,6 +82,25 @@ struct ShareExtensionWriterTests {
         #expect(try await store.outbox.entries().isEmpty)
     }
 
+    @Test(arguments: ["DELETE FROM grdb_migrations WHERE identifier = 'v3'", "INSERT INTO grdb_migrations VALUES ('future')"])
+    func rejectsIntentTransactionsForIncompleteOrSupersededSchemas(sql: String) async throws {
+        let folder = try TemporaryDirectory()
+        let location = StoreLocation(storesDirectory: folder.url, widgetsAvailable: true)
+        let suite = "taskoid-intent-schema-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let pointer = ActiveStoreKey(suiteName: suite)
+        pointer.activate(StoreFixture.identity.key)
+        let store = try GRDBTaskoidStore.open(location: location, identity: StoreFixture.identity)
+        defer { try? store.close() }
+        try await store.write { try $0.setMeta(.workspaceSlug, "demo") }
+        try await store.pool.write { try $0.execute(sql: sql) }
+        let writer = ActiveExtensionStore(location: location, activeStore: pointer)
+        let entry = NewOutboxEntry(kind: .createTask, payload: Data(), createdAt: .now)
+        #expect(throws: ExtensionCaptureWriter.Failure.workspaceUnavailable) { try writer.write { try $0.enqueue(entry) } }
+        #expect(try await store.outbox.entries().isEmpty)
+    }
+
     @Test func serializesRevocationWithAnIndependentWriter() async throws {
         let folder = try TemporaryDirectory()
         let location = StoreLocation(storesDirectory: folder.url, widgetsAvailable: true)

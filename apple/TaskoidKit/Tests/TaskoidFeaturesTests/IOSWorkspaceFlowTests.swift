@@ -76,6 +76,18 @@ struct IOSWorkspaceFlowTests {
         #expect(navigation.selectedProject == nil && tasks.destination == .projects)
     }
 
+    @Test func keepsSelectedProjectBeforeContentsAreLoaded() throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        let navigation = try makeNavigation(fixture)
+        let tasks = try #require(navigation.workspace.tasks)
+        #expect(tasks.contents == nil)
+        navigation.showProject("app")
+        #expect(!navigation.isSelectedProjectMissing)
+        navigation.reconcile()
+        #expect(navigation.selectedProject == "app" && tasks.destination == .project("app"))
+    }
+
     @Test(arguments: [IOSWorkspaceTab.projects, .inbox])
     func reloadClearsTheSelectedProjectWhenItDisappears(on tab: IOSWorkspaceTab) async throws {
         let fixture = try WorkspaceFixture()

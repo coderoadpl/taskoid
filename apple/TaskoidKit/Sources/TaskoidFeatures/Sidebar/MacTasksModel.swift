@@ -136,6 +136,14 @@ public final class MacTasksModel {
                 destination = project.isInbox ? .inbox : .project(project.id)
             }
             inspect(task.id)
+        case .scopedTask(let id, let storeKey):
+            guard repository.isActiveWidgetStore(storeKey), await reload(),
+                  repository.isActiveWidgetStore(storeKey), let project = contents?.normalProject(forTaskID: id) else {
+                throw DeepLinkRouter.NavigationError.unavailable
+            }
+            try Task.checkCancellation()
+            destination = project.isInbox ? .inbox : .project(project.id)
+            inspect(id)
         case .project(let reference):
             let project = try await linkedItem { $0?.project(matching: reference) }
             destination = project.isInbox ? .inbox : .project(project.id)
@@ -272,13 +280,14 @@ public final class MacTasksModel {
         } while needsSync && !stopped && !Task.isCancelled
     }
 
-    func reload() async {
-        guard !stopped else { return }
+    @discardableResult
+    func reload() async -> Bool {
+        guard !stopped else { return false }
         let request = UUID()
         reloadID = request
         do {
             let next = try await repository.local()
-            guard !Task.isCancelled, request == reloadID else { return }
+            guard !stopped, !Task.isCancelled, request == reloadID else { return false }
             let previouslyRevoked = contents?.accessRevoked == true
             contents = next
             if next.accessRevoked {
@@ -295,11 +304,13 @@ public final class MacTasksModel {
             if case .project(let id) = destination, next.project(matching: id) == nil {
                 destination = .projects
             }
+            return true
         } catch {
-            guard !Task.isCancelled, request == reloadID else { return }
+            guard !stopped, !Task.isCancelled, request == reloadID else { return false }
             contents = nil
             overview = nil
             connectionMessage = ConnectionFeedback.message(for: error)
+            return false
         }
     }
 

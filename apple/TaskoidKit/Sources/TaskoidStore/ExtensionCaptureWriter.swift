@@ -7,7 +7,7 @@ package struct ExtensionCaptureWriter: Sendable {
         case invalidCapture
     }
 
-    private struct Workspace: Equatable, Sendable {
+    fileprivate struct Workspace: Equatable, Sendable {
         let identity: StoreIdentity
         let slug: String
         let accessEpoch: String?
@@ -49,7 +49,7 @@ package struct ExtensionCaptureWriter: Sendable {
         }
     }
 
-    private static func workspace(in db: Database, for key: StoreKey) throws -> Workspace {
+    fileprivate static func workspace(in db: Database, for key: StoreKey) throws -> Workspace {
         let migrator = StoreSchema.migrator
         let transaction = StoreTransaction(db: db)
         guard try migrator.hasCompletedMigrations(db), try !migrator.hasBeenSuperseded(db),
@@ -67,7 +67,7 @@ package struct ExtensionCaptureWriter: Sendable {
         try FileCoordination.write(url) { try openQueue(at: $0, readonly: false, body) }
     }
 
-    private static func openQueue<T>(at url: URL, readonly: Bool, _ body: (DatabaseQueue) throws -> T) throws -> T {
+    fileprivate static func openQueue<T>(at url: URL, readonly: Bool, _ body: (DatabaseQueue) throws -> T) throws -> T {
         let path = url.path(percentEncoded: false)
         guard FileManager.default.fileExists(atPath: path) else { throw Failure.workspaceUnavailable }
         var configuration = StoreConfiguration.make(readonly: readonly, options: .init(observesSuspensionNotifications: false))
@@ -76,5 +76,56 @@ package struct ExtensionCaptureWriter: Sendable {
         let result = Result { try body(queue) }
         try queue.close()
         return try result.get()
+    }
+}
+
+package struct ActiveExtensionStore: Sendable {
+    package let location: StoreLocation
+    package let activeStore: ActiveStoreKey
+
+    package init(location: StoreLocation, activeStore: ActiveStoreKey) {
+        self.location = location
+        self.activeStore = activeStore
+    }
+
+    package init?(appGroup: String?) {
+        guard let appGroup, !appGroup.isEmpty, let location = StoreLocation.shared(appGroup: appGroup) else { return nil }
+        self.init(location: location, activeStore: ActiveStoreKey(suiteName: appGroup))
+    }
+
+    package func read<T>(_ body: (StoreKey, StoreTransaction) throws -> T) throws -> T {
+        let key = try currentKey()
+        let result = try FileCoordination.read(location.databaseURL(for: key)) { url in
+            try ExtensionCaptureWriter.openQueue(at: url, readonly: true) { queue in
+                try queue.read { db in
+                    _ = try ExtensionCaptureWriter.workspace(in: db, for: key)
+                    return try body(key, StoreTransaction(db: db))
+                }
+            }
+        }
+        guard activeStore.current == key else { throw ExtensionCaptureWriter.Failure.workspaceUnavailable }
+        return result
+    }
+
+    package func write<T>(expectedKey: StoreKey? = nil, _ body: (StoreTransaction) throws -> T) throws -> T {
+        let key = try currentKey()
+        guard expectedKey == nil || expectedKey == key else { throw ExtensionCaptureWriter.Failure.workspaceUnavailable }
+        return try ExtensionCaptureWriter.withQueue(at: location.databaseURL(for: key)) { queue in
+            var value: T?
+            try queue.inTransaction(.immediate) { db in
+                guard activeStore.current == key else { throw ExtensionCaptureWriter.Failure.workspaceUnavailable }
+                _ = try ExtensionCaptureWriter.workspace(in: db, for: key)
+                value = try body(StoreTransaction(db: db))
+                guard activeStore.current == key else { throw ExtensionCaptureWriter.Failure.workspaceUnavailable }
+                return .commit
+            }
+            guard let value else { throw ExtensionCaptureWriter.Failure.workspaceUnavailable }
+            return value
+        }
+    }
+
+    private func currentKey() throws -> StoreKey {
+        guard location.widgetsAvailable, let key = activeStore.current else { throw ExtensionCaptureWriter.Failure.workspaceUnavailable }
+        return key
     }
 }

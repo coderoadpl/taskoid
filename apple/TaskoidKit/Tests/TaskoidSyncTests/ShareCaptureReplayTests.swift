@@ -40,7 +40,7 @@ struct ShareCaptureReplayTests {
         defer { session.invalidateAndCancel() }
         let http = try HTTPSyncTransport(scope: identity, workspaceSlug: "acme", sessionID: UUID(), host: "share-replay-test",
                                          receiptBinding: transport.receiptBinding, session: session)
-        let nextLaunch = try SyncEngine(store: reopened, transport: CaptureReplayTransport(reads: transport, writes: http))
+        let nextLaunch = try SyncEngine(store: reopened, transport: SplitReplayTransport(reads: transport, writes: http))
         let report = try #require(try await nextLaunch.poll())
         #expect(report.receipts[entry.clientMutationId]?.idempotentReplayed == false)
         try await engine.sync()
@@ -53,7 +53,7 @@ struct ShareCaptureReplayTests {
     }
 }
 
-private struct CaptureReplayTransport: SyncTransport {
+struct SplitReplayTransport: SyncTransport {
     let reads: FakeSyncTransport
     let writes: HTTPSyncTransport
     var scope: StoreIdentity { writes.scope }

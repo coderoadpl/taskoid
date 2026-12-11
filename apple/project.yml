@@ -27,6 +27,7 @@ targets:
               - public.data
     sources:
       - Apps/TaskoidMac
+      - Apps/SharedIntents
     dependencies:
       - package: TaskoidKit
         product: TaskoidFeatures
@@ -109,12 +110,15 @@ targets:
               - public.data
     sources:
       - Apps/TaskoidIOS
+      - Apps/SharedIntents
     dependencies:
       - package: TaskoidKit
         product: TaskoidFeatures
       - package: TaskoidKit
         product: TaskoidSystem
       - target: TaskoidShare
+        embed: true
+      - target: TaskoidIOSWidgets
         embed: true
     settings:
       base:
@@ -127,6 +131,27 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+  TaskoidIOSWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Apps/TaskoidWidgets
+    info:
+      path: build/TaskoidIOSWidgets-Info.plist
+      properties:
+        TaskoidAppGroup: $(TASKOID_SHARE_APP_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    dependencies:
+      - package: TaskoidKit
+        product: TaskoidSystem
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(TASKOID_BUNDLE_ID).widgets
+        CODE_SIGN_ENTITLEMENTS: $(TASKOID_IOS_WIDGET_ENTITLEMENTS)
+        INFOPLIST_KEY_CFBundleDisplayName: Taskoid Widgets
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
   TaskoidShare:
     type: app-extension
     platform: iOS
