@@ -28,6 +28,27 @@ struct PortfolioLayoutTests {
         #expect(PortfolioLayout(window: window, width: 900, today: window.end, data: nil).todayX == nil)
     }
 
+    @Test func compactRowsKeepFullNamesIndependentOfScheduleGeometry() throws {
+        let today = try day("2026-12-10")
+        let window = PortfolioWindow(zoom: .week, anchor: today, weekStart: 1)
+        let project = String(repeating: "International release programme ", count: 8)
+        let epic = String(repeating: "Weryfikacja nowej funkcji na iPhonie 👩🏽‍💻 ", count: 10)
+        let payload = PortfolioData(timezone: "UTC", groups: [.init(id: "p", key: "P", name: project, bars: [
+            .init(epicID: "epic", ref: "E-1", name: epic, start: "2026-12-08", end: "2026-12-11",
+                  endSource: "projected", percent: 50, blocked: true, ticks: []),
+            bar(nil, start: "2026-12-08", end: "2026-12-11"),
+        ])])
+        let layout = PortfolioLayout(window: window, width: 1, today: today, data: payload)
+        let section = try #require(CompactPortfolioSection.sections(in: layout).first)
+        let row = try #require(section.bars.first)
+        let rect = try #require(row.rect)
+        #expect(section.project.name == project && row.source.name == epic)
+        #expect(row.source.blocked && row.dashedEnd)
+        #expect(rect.minX >= 0 && rect.maxX <= 1)
+        #expect(abs(row.progress - rect.width / 2) < 0.0001)
+        #expect(section.bars.last?.source.epicID == nil)
+    }
+
     @Test func weekRespectsWorkspaceWeekStart() throws {
         let date = try day("2026-12-07")
         let window = PortfolioWindow(zoom: .week, anchor: date, weekStart: 7)

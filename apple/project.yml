@@ -95,6 +95,13 @@ targets:
   TaskoidIOS:
     type: application
     platform: iOS
+    info:
+      path: build/TaskoidIOS-Info.plist
+      properties:
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: $(TASKOID_BUNDLE_ID)
+            CFBundleURLSchemes: [taskoid]
     sources:
       - Apps/TaskoidIOS
     dependencies:
@@ -122,6 +129,17 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(TASKOID_BUNDLE_ID).ios-tests
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/Taskoid.app/Taskoid
         BUNDLE_LOADER: $(TEST_HOST)
+  TaskoidIOSUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - AppTests/TaskoidIOSUITests
+    dependencies:
+      - target: TaskoidIOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(TASKOID_BUNDLE_ID).ios-ui-tests
+        TEST_TARGET_NAME: TaskoidIOS
 schemes:
   TaskoidMac:
     build:
@@ -152,6 +170,8 @@ schemes:
     test:
       targets:
         - TaskoidIOSTests
+        - name: TaskoidIOSUITests
+          parallelizable: false
         - package: TaskoidKit/TaskoidAPITests
         - package: TaskoidKit/TaskoidStoreTests
         - package: TaskoidKit/TaskoidSyncTests

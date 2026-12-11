@@ -1,24 +1,25 @@
 import Foundation
-import TaskoidSync
-
-import TaskoidSystem
-
-#if os(macOS)
-import AppKit
 import SwiftUI
+import TaskoidSync
+import TaskoidSystem
 
 public struct EpicInspectorView: View {
     private let model: PortfolioModel
-    private let actions: WorkLogActions
+    @Environment(\.openURL) private var openURL
     @State private var actionFeedback: String?
 
     public init(model: PortfolioModel) {
-        self.init(model: model, actions: .init(links: WorkspaceLinkOpener(), pasteboard: SystemPasteboardWriter()))
+        self.model = model
     }
 
-    init(model: PortfolioModel, actions: WorkLogActions) {
-        self.model = model
-        self.actions = actions
+    private var actions: WorkLogActions {
+        #if os(macOS)
+        .init(links: WorkspaceLinkOpener(), pasteboard: SystemPasteboardWriter())
+        #else
+        .init(links: SwiftUILinkOpener(action: openURL, rejected: {
+            actionFeedback = "This action could not be completed."
+        }), pasteboard: SystemPasteboardWriter())
+        #endif
     }
 
     public var body: some View {
@@ -27,8 +28,15 @@ public struct EpicInspectorView: View {
                 Label("EPIC INSPECTOR", systemImage: "sidebar.trailing")
                     .font(.caption2.weight(.semibold)).tracking(1).foregroundStyle(.secondary)
                 Spacer()
-                Button { model.select(nil) } label: { Label("Close inspector", systemImage: "xmark") }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless)
+                Button { model.closeInspector() } label: {
+                    Label("Close inspector", systemImage: "xmark")
+                        .labelStyle(.iconOnly)
+                        #if os(iOS)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                        #endif
+                }
+                .buttonStyle(.borderless)
             }
             .padding(14)
             Divider()
@@ -55,6 +63,7 @@ public struct EpicInspectorView: View {
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .background(.bar)
+        .accessibilityElement(children: .contain)
         .task(id: model.inspectionRequest) {
             actionFeedback = nil
             await model.loadInspection()
@@ -150,10 +159,18 @@ public struct EpicInspectorView: View {
         case .copy(_, let hint): (icon, help) = ("document.on.document", hint)
         }
         return Button {
-            let success = actions.perform(action)
-            actionFeedback = success ? (icon == "arrow.up.right" ? nil : "Copied to the clipboard.") : "This action could not be completed."
+            actionFeedback = nil
+            if !actions.perform(action) {
+                actionFeedback = "This action could not be completed."
+            } else if icon != "arrow.up.right" {
+                actionFeedback = "Copied to the clipboard."
+            }
         } label: {
             Label(label, systemImage: icon)
+                #if os(iOS)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                #endif
         }
         .controlSize(.small).help(help)
     }
@@ -161,5 +178,18 @@ public struct EpicInspectorView: View {
 
 public extension PortfolioModel {
     var showsInspector: Bool { selectedID != nil }
+    func closeInspector() { select(nil) }
 }
-#endif
+
+@MainActor
+struct SwiftUILinkOpener: LinkOpener {
+    let action: OpenURLAction
+    let rejected: () -> Void
+
+    func open(_ url: URL) -> Bool {
+        action(url) { accepted in
+            if !accepted { rejected() }
+        }
+        return true
+    }
+}

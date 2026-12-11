@@ -124,6 +124,7 @@ public final class MacTasksModel {
             case .today: .today
             case .upcoming: .upcoming
             case .portfolio: .portfolio
+            case .overview: .overview
             }
             sheet = nil
         case .task(let reference):

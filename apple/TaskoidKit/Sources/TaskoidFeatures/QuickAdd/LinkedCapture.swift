@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import TaskoidStore
 import TaskoidSync
 import TaskoidSystem
@@ -69,8 +70,6 @@ struct LinkedCaptureInput {
     }
 }
 
-#if os(macOS)
-import SwiftUI
 
 public struct LinkedQuickAddView: View {
     private let workspace: MacWorkspaceModel
@@ -113,7 +112,11 @@ public struct LinkedQuickAddView: View {
         }
         .textFieldStyle(.roundedBorder)
         .padding(20)
+        #if os(macOS)
         .frame(width: 450)
+        #else
+        .frame(maxWidth: 450)
+        #endif
         .defaultFocus($titleFocused, true)
         .interactiveDismissDisabled(saving)
         .accessibilityIdentifier("linked-capture-sheet")
@@ -134,4 +137,3 @@ public struct LinkedQuickAddView: View {
         }
     }
 }
-#endif

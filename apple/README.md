@@ -13,7 +13,7 @@ gates.
 |---|---|
 | `TaskoidKit/` | One local SwiftPM package. It holds all the logic as five library targets: `TaskoidAPI`, `TaskoidStore`, `TaskoidSync`, `TaskoidFeatures`, `TaskoidSystem`, plus the `TaskoidStoreProbe` test executable. Target dependencies declare the layer rules; `gate.sh spm` enforces them with a layer-import lint and an explicit target-dependency import check in `swift build`. |
 | `Apps/TaskoidMac`, `Apps/TaskoidIOS` | Thin app entry points. Both products are named `Taskoid` and share the bundle ID `pl.coderoad.taskoid`. |
-| `AppTests/` | Hosted tests for each app. The `TaskoidMac` and `TaskoidIOS` schemes also run every `TaskoidKit` test target. `TaskoidMacUI` runs the stubbed macOS UI flows. |
+| `AppTests/` | Hosted tests for each app. The `TaskoidMac` and `TaskoidIOS` schemes also run the platform-appropriate `TaskoidKit` tests. `TaskoidMacUI` runs the stubbed macOS UI flows; `TaskoidIOS` includes fixture-backed Portfolio UI tests. |
 | `project.yml` | The XcodeGen spec. `Taskoid.xcodeproj` is generated from it and gitignored. |
 | `Config/` | xcconfig layers: `Base` (Swift 6, strict concurrency, warnings as errors, deployment targets 26.0); `Signing` (bundle and App Group IDs, then the optional `Local.xcconfig`); `Unsigned` (ad-hoc signing for the gates). |
 | `Tools/` | A SwiftPM package that pins XcodeGen 2.49.0 with a committed `Package.resolved`. |
@@ -24,6 +24,30 @@ gates.
 [sync engine](#offline-sync). macOS opens on the [Portfolio](#macos-portfolio).
 The sidebar links to the [task screens](#macos-tasks); the menu bar offers
 [Quick Add](#macos-quick-add).
+
+## iPhone and iPad Portfolio
+
+On iPhone and iPad, Taskoid opens on **Portfolio**. The tab bar also includes
+**Overview**, **Inbox**, **Projects**, and **Settings**. Connect to the Taskoid
+HTTPS origin over Tailscale and pin the workspace using the same setup as on
+macOS. Inbox and Projects are read-only previews; full task flows follow in M4-15.
+
+Portfolio groups epics by project. Choose Week, Month, or Quarter and use the
+arrows or **Today** to move between periods. A saved window remains visible
+offline while it covers the selected period. Tap an epic to open its inspector
+in a sheet on iPhone or beside the list at regular width on iPad. Epic details,
+linked tasks, and WorkLogs need a live connection. **Open thread** hands a
+validated HTTPS URL to the system; resume commands and IDs can only be copied.
+
+- `taskoid://epic/<id>` selects an accessible epic in the active workspace.
+- `taskoid://view/portfolio`, `taskoid://view/overview`, and `taskoid://view/inbox`
+  switch tabs.
+- `taskoid://add?title=Follow%20up` opens an editable draft and does not save it.
+  The draft stays bound to the workspace that opened it.
+
+Malformed or unsupported links show a dismissible notice without replacing the
+current screen or draft. Signing out clears the active workspace from the app
+without deleting that workspace's local outbox.
 
 ## macOS Portfolio
 
@@ -374,8 +398,14 @@ How the gates run:
   `swift` runs with `--force-resolved-versions`, and `xcodebuild` runs with
   `-onlyUsePackageVersionsFromResolvedFile`.
 - Build output goes to `apple/build/`, which is gitignored.
-- `pick-sim.sh` honours `TASKOID_SIM_UDID`, and `TASKOID_SIM_MIN_IOS` (default
-  `26.0`).
+- `pick-sim.sh` chooses an iPhone by default; `pick-sim.sh --ipad` chooses an
+  iPad. It honours `TASKOID_SIM_UDID` and `TASKOID_SIM_MIN_IOS` (default `26.0`).
+  To check both layouts, run `gate.sh ios` first with the default destination
+  and again with `TASKOID_SIM_UDID="$(apple/scripts/pick-sim.sh --ipad)"`.
+- The iOS UI tests use a debug fixture, not a live workspace. They verify the
+  saved Portfolio offline, the inspector layout, and handoff of the exact HTTPS
+  URL to SwiftUI's opener. Whether an installed T3 Code app claims that link is
+  a separate on-device check.
 
 The Swift grep lint fails on:
 

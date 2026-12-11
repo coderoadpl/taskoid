@@ -118,6 +118,13 @@ public final class PortfolioModel {
             _ = try await repository.epicSummary(id: id)
         } catch SyncError.problem(.notFound) {
             throw DeepLinkRouter.NavigationError.unavailable
+        } catch SyncError.accessLost {
+            if !Task.isCancelled {
+                loadID = UUID()
+                clearRevokedData()
+                state = .failed(ConnectionFeedback.message(for: SyncError.accessLost))
+            }
+            throw SyncError.accessLost
         }
     }
 

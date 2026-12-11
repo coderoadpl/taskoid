@@ -133,7 +133,18 @@ public final class MacWorkspaceModel {
     @discardableResult
     public func receiveDeepLink(_ url: URL, formPresented: Bool = false) -> Task<Void, Never>? {
         let expectedTasks = tasks
-        return deepLinkRouter.receive(url) { [weak self] link in
+        return receiveDeepLink(url, formPresented: formPresented) { [weak self] link in
+            guard let self, let tasks, let portfolio else { throw DeepLinkRouter.NavigationError.connectWorkspace }
+            guard tasks === expectedTasks else { throw CancellationError() }
+            try await tasks.openDeepLink(link, portfolio: portfolio)
+            try Task.checkCancellation()
+            guard self.tasks === tasks else { throw CancellationError() }
+        }
+    }
+
+    func receiveDeepLink(_ url: URL, formPresented: Bool,
+                         navigate: @escaping @MainActor (DeepLink) async throws -> Void) -> Task<Void, Never>? {
+        deepLinkRouter.receive(url) { [weak self] link in
             guard let self else { throw CancellationError() }
             if case .add(let capture) = link {
                 guard !formPresented, !connectionSettingsPresented, linkedCapture == nil, tasks?.showsSheet != true else {
@@ -142,13 +153,27 @@ public final class MacWorkspaceModel {
                 linkedCapture = LinkedCapture(fields: capture, workspace: connection?.identity)
                 return
             }
-            guard let tasks, let portfolio else { throw DeepLinkRouter.NavigationError.connectWorkspace }
-            guard tasks === expectedTasks else { throw CancellationError() }
-            try await tasks.openDeepLink(link, portfolio: portfolio)
+            try await navigate(link)
             try Task.checkCancellation()
-            guard self.tasks === tasks else { throw CancellationError() }
             dismissLinkedCapture()
         }
+    }
+
+    func disconnect() {
+        deepLinkRouter.cancelNavigation()
+        if let notice = deepLinkRouter.notice { deepLinkRouter.dismiss(notice) }
+        dismissLinkedCapture()
+        portfolio?.clearRevokedData()
+        portfolio = nil
+        tasks?.repository.deselectWidgets()
+        tasks = nil
+        quickAdd?.stop()
+        quickAdd = nil
+        defaults.removeObject(forKey: Self.key)
+        connection = nil
+        startupError = nil
+        onboarding.origin = ""
+        onboarding.resetVerification()
     }
 
     func submitLinkedCapture(_ capture: LinkedCapture, input: LinkedCaptureInput) async throws {
@@ -170,14 +195,14 @@ public final class MacWorkspaceModel {
         onboarding.pin { try install($0, persist: true) }
     }
 
-    private func install(_ pinned: WorkspaceConnection, persist: Bool, now: @escaping @Sendable () -> Date = { .now }) throws {
+    func install(_ pinned: WorkspaceConnection, persist: Bool, now: @escaping @Sendable () -> Date = { .now }) throws {
         let (repository, taskRepository, scheduler) = try makeWorkspace(pinned)
         if persist { defaults.set(try JSONEncoder().encode(pinned), forKey: Self.key) }
         if connection != pinned {
             deepLinkRouter.cancelNavigation()
             dismissLinkedCapture()
         }
-        let timeline = PortfolioModel(repository: repository, timezone: pinned.timezone, weekStart: pinned.weekStart)
+        let timeline = PortfolioModel(repository: repository, timezone: pinned.timezone, weekStart: pinned.weekStart, now: now)
         portfolio = timeline
         tasks?.repository.deselectWidgets()
         taskRepository?.selectWidgets()

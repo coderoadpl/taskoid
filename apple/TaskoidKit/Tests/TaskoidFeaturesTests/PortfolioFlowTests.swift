@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import TaskoidStore
 import TaskoidSync
 import TaskoidSystem
@@ -22,6 +23,7 @@ struct PortfolioFlowTests {
         #expect(relaunched.state == .offline)
         let layout = PortfolioLayout(window: relaunched.window, width: 620, today: relaunched.today, data: relaunched.data)
         #expect(layout.hitTest(point: .init(x: 200, y: 50))?.epicID == "epic")
+        #expect(CompactPortfolioSection.sections(in: layout).first?.bars.first?.source.name == "Release")
 
         await transport.setFailure(.network, whileVerifying: true)
         relaunched.move(1)
@@ -91,12 +93,52 @@ struct PortfolioFlowTests {
         #expect(model.data != nil && model.selectedID == "epic" && model.inspection != nil)
     }
 
-    @Test func verifiedAccessLossPurgesCacheAndPreventsSubsequentOfflineReuse() async throws {
+    @Test func iosRoutesTabsAndEpicAndDoesNotSaveIncomingCapture() async throws {
         let fixture = try FlowFixture()
         defer { fixture.removeFiles() }
+        let suite = "taskoid-ios-routing-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         let transport = StubPortfolioTransport(scope: fixture.connection.identity)
+        let workspace = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel()) { _ in
+            try fixture.repository(transport: transport)
+        }
+        try workspace.install(fixture.connection, persist: true)
+        let navigation = IOSWorkspaceNavigation(workspace: workspace)
+        let portfolio = try #require(workspace.portfolio)
+        #expect(navigation.tab == .portfolio)
+        #expect(!navigation.onboardingPresented)
+        #expect(IOSWorkspaceTab.allCases == [.portfolio, .overview, .inbox, .projects, .settings])
+        for (view, tab) in [(DeepLink.View.inbox, IOSWorkspaceTab.inbox), (.portfolio, .portfolio), (.overview, .overview)] {
+            await navigation.receive(try #require(DeepLink.view(view).url))?.value
+            #expect(navigation.tab == tab)
+        }
+        let epicID = "epc_01arz3ndektsv4rrffq69g5fav"
+        await navigation.receive(try #require(DeepLink.epic(epicID).url))?.value
+        #expect(navigation.tab == .portfolio && portfolio.selectedID == epicID)
+        #expect(await transport.inspectorRequests == ["summary:\(epicID)"])
+
+        let fields = DeepLink.Capture(title: "Review release", project: "APP", due: "2026-12-11")
+        await navigation.receive(try #require(DeepLink.add(fields).url))?.value
+        #expect(workspace.linkedCapture?.fields == fields)
+        #expect(try await fixture.store().outbox.entries().isEmpty)
+        #expect(try navigation.receive(#require(URL(string: "taskoid://view/unrecognized"))) == nil)
+        #expect(workspace.deepLinkRouter.notice != nil && workspace.linkedCapture?.fields == fields)
+        #expect(navigation.tab == .portfolio && portfolio.selectedID == epicID)
+
+        navigation.signOut()
+        #expect(defaults.data(forKey: MacWorkspaceModel.key) == nil)
+        #expect(workspace.portfolio == nil && workspace.linkedCapture == nil && portfolio.selectedID == nil)
+        #expect(try await fixture.store().outbox.entries().isEmpty)
+    }
+
+    @Test func verifiedAccessLossPurgesSensitiveCacheAndPreventsSubsequentOfflineReuse() async throws {
+        let fixture = try FlowFixture()
+        defer { fixture.removeFiles() }
+        let transport = StubPortfolioTransport(scope: fixture.connection.identity, projectName: "Confidential project")
         let model = try fixture.model(transport: transport)
         await model.load()
+        #expect(model.data?.groups.first?.name == "Confidential project")
         model.select(try #require(model.data?.groups.first?.bars.first))
         await model.loadInspection()
         #expect(model.inspection != nil)
@@ -109,7 +151,8 @@ struct PortfolioFlowTests {
         await transport.setFailure(.network, whileVerifying: true)
         let restarted = try fixture.model(transport: transport)
         await restarted.load()
-        #expect(restarted.data == nil)
+        let compact = PortfolioLayout(window: restarted.window, width: 1, today: restarted.today, data: restarted.data)
+        #expect(CompactPortfolioSection.sections(in: compact).isEmpty)
     }
 
     @Test func selectionLoadsEpicDetailTasksAndWorkLogsAndPagesByEpicID() async throws {
@@ -167,6 +210,22 @@ struct PortfolioFlowTests {
         #expect(!actions.perform(.url("file:///Applications/Terminal.app")))
         #expect(!actions.perform(.url("https://user:pass@app.t3.codes/threads/environment/thread")))
         #expect(recorder.opened.count == 1 && recorder.copied.isEmpty)
+    }
+
+    @Test func swiftUILinkAdapterPassesOnlyValidatedURLsToTheEnvironmentAction() throws {
+        let recorder = ActionRecorder()
+        let action = OpenURLAction { url in
+            _ = recorder.open(url)
+            return .handled
+        }
+        let actions = WorkLogActions(links: SwiftUILinkOpener(action: action, rejected: { Issue.record("HTTPS link rejected") }),
+                                     pasteboard: recorder)
+        let url = "https://app.t3.codes/threads/env/thread"
+        #expect(actions.perform(.url(url)))
+        #expect(!actions.perform(.url("taskoid://add?title=No")))
+        #expect(actions.perform(.terminal(["tool", "resume", "session-1"])))
+        #expect(recorder.opened == [try #require(URL(string: url))])
+        #expect(recorder.copied == ["tool resume session-1"])
     }
 
     @Test func workLogActionTitlesDistinguishResumeCommandsFromCopiedIDsAndLinks() {
@@ -278,7 +337,12 @@ private actor StubPortfolioTransport: PortfolioReadTransport {
     private var portfolioReadHook: (@Sendable () async throws -> Void)?
     private var inspectionUpdated = false
 
-    init(scope: StoreIdentity) { self.scope = scope }
+    private let projectName: String
+
+    init(scope: StoreIdentity, projectName: String = "Project") {
+        self.scope = scope
+        self.projectName = projectName
+    }
 
     func beforeNextPortfolioRead(_ hook: @escaping @Sendable () async throws -> Void) {
         portfolioReadHook = hook
@@ -303,7 +367,7 @@ private actor StubPortfolioTransport: PortfolioReadTransport {
             try await hook()
         }
         if let failure { throw failure }
-        return .init(timezone: "UTC", groups: [.init(id: "project", key: "P", name: "Project", bars: [
+        return .init(timezone: "UTC", groups: [.init(id: "project", key: "P", name: projectName, bars: [
             .init(epicID: "epic", ref: "E-1", name: "Release", start: "2026-12-07", end: "2026-12-31", endSource: "projected",
                   percent: 40, blocked: true, ticks: [Date(timeIntervalSince1970: 1_796_981_400)]),
         ])])

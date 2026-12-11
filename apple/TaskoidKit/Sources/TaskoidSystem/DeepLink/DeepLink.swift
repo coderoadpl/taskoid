@@ -2,7 +2,7 @@ import Foundation
 
 public enum DeepLink: Equatable, Sendable {
     public enum View: String, CaseIterable, Sendable {
-        case today, inbox, upcoming, portfolio
+        case today, inbox, upcoming, portfolio, overview
     }
 
     public struct Capture: Equatable, Sendable {

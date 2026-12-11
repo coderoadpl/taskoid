@@ -29,12 +29,17 @@ package struct WorkspaceRepository: Sendable {
                              widgetsChanged: @escaping @Sendable () async -> Void) throws -> (PortfolioRepository, Self) {
         let location = try appGroup.map { try StoreLocation.resolve(appGroup: $0) } ?? StoreLocation.local()
         let store = try GRDBTaskoidStore.open(location: location, identity: connection.identity)
+        #if os(macOS)
         let host = Host.current().localizedName ?? "local"
         let hostSuffix = host.utf8.map { byte in
             (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte) || [45, 46, 95].contains(byte) ? byte : 45
         }
+        let attributionHost = "taskoid-mac-" + String(decoding: hostSuffix.prefix(243), as: UTF8.self)
+        #else
+        let attributionHost = "taskoid-ios-" + store.installID.prefix(8)
+        #endif
         let transport = try HTTPSyncTransport(scope: connection.identity, workspaceSlug: connection.slug, sessionID: sessionID,
-                                              host: "taskoid-mac-" + String(decoding: hostSuffix.prefix(243), as: UTF8.self),
+                                              host: attributionHost,
                                               receiptBinding: store.installID)
         let activeStore = location.widgetsAvailable ? appGroup.map(ActiveStoreKey.init(suiteName:)) : nil
         let binding = activeStore.map { WidgetStoreBinding(activeStore: $0, key: connection.identity.key, notify: widgetsChanged) }
