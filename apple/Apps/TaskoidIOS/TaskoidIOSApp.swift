@@ -25,12 +25,13 @@ struct TaskoidIOSApp: App {
 
 struct IOSRootView: View {
     private enum Sheet: Identifiable {
-        case onboarding, capture(LinkedCapture), inspector(PortfolioModel), workspace(MacTasksModel)
+        case onboarding, capture(LinkedCapture), quickCapture(QuickAddModel), inspector(PortfolioModel), workspace(MacTasksModel)
 
         var id: String {
             switch self {
             case .onboarding: "onboarding"
             case .capture(let capture): "capture-\(capture.id)"
+            case .quickCapture: "quick-capture"
             case .inspector: "inspector"
             case .workspace: "workspace"
             }
@@ -73,6 +74,7 @@ struct IOSRootView: View {
         }
         .onOpenURL { _ = receiveURL($0) }
         .onChange(of: workspace.tasks.map(ObjectIdentifier.init)) { navigation.didConnect() }
+        .onChange(of: navigation.isSelectedProjectMissing) { navigation.reconcile() }
         .onChange(of: scenePhase) { _, phase in
             IOSWorkspaceNavigation.setStoreSuspended(phase == .background)
         }
@@ -94,8 +96,9 @@ struct IOSRootView: View {
     func receiveURL(_ url: URL) -> Task<Void, Never>? { navigation.receive(url) }
 
     private var sheet: Sheet? {
-        if showsOnboarding { return .onboarding }
         if let capture = workspace.linkedCapture { return .capture(capture) }
+        if showsOnboarding { return .onboarding }
+        if navigation.quickCapturePresented, navigation.canCapture, let model = workspace.quickAdd { return .quickCapture(model) }
         if let model = workspace.tasks, model.showsSheet { return .workspace(model) }
         if sizeClass != .regular, selectedTab == .portfolio, let model = workspace.portfolio, model.showsInspector {
             return .inspector(model)
@@ -107,6 +110,7 @@ struct IOSRootView: View {
         switch sheet {
         case .onboarding: navigation.onboardingPresented = false
         case .capture: workspace.dismissLinkedCapture()
+        case .quickCapture: navigation.quickCapturePresented = false
         case .inspector(let model): model.closeInspector()
         case .workspace(let model): model.dismissSheet()
         case nil: break
@@ -120,6 +124,14 @@ struct IOSRootView: View {
                 .scrollDismissesKeyboard(.interactively)
         case .capture(let capture):
             LinkedQuickAddView(workspace: workspace, capture: capture).id(capture.id)
+        case .quickCapture(let model):
+            ScrollView {
+                QuickAddView(model: model, close: { navigation.quickCapturePresented = false }) {
+                    Task { await navigation.captureSaved() }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .presentationDragIndicator(.visible)
         case .workspace(let model):
             WorkspaceSheetContent(model: model, retainContentDuringDismissal: true).id(ObjectIdentifier(model))
         case .inspector(let model):
@@ -138,7 +150,7 @@ struct IOSRootView: View {
                 content(tab)
                     .navigationTitle(tab == .inbox ? navigation.agenda.title : tab.title)
                     .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { IOSUnsyncedToolbar(model: workspace.tasks) }
+                    .toolbar { IOSWorkspaceToolbar(navigation: navigation, model: workspace.tasks) }
             }
         }
     }

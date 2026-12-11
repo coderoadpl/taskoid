@@ -91,6 +91,17 @@ enum FileCoordination {
         return try unwrap(outcome, coordinationError)
     }
 
+    static func move<T>(_ source: URL, to destination: URL, _ body: (URL, URL) throws -> T) throws -> T {
+        var outcome: Result<T, any Error>?
+        var coordinationError: NSError?
+        NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: source, options: .forDeleting,
+                                                         writingItemAt: destination, options: .forMerging,
+                                                         error: &coordinationError) { source, destination in
+            outcome = Result { try body(source, destination) }
+        }
+        return try unwrap(outcome, coordinationError)
+    }
+
     static func read<T>(_ url: URL, _ body: (URL) throws -> T) throws -> T {
         var outcome: Result<T, any Error>?
         var coordinationError: NSError?

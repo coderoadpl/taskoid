@@ -83,6 +83,40 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertEqual(app.textFields["task-title"].value as? String, "Server-side triage")
     }
 
+    func testQuickCaptureSavesRawTextOnlyAfterTappingSave() {
+        let app = launch(offline: true)
+        let capture = app.buttons["quick-capture-button"]
+        XCTAssertTrue(capture.waitForExistence(timeout: 5))
+        capture.tap()
+        let input = app.descendants(matching: .any)["quick-add-text"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        input.typeText("Capture from iOS")
+        let save = app.buttons["quick-add-save"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true AND label == %@", "Save offline"), object: save)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
+        XCTAssertFalse(app.buttons["unsynced-button"].exists)
+        save.tap()
+        XCTAssertTrue(app.staticTexts["Saved on this device"].waitForExistence(timeout: 5))
+        app.buttons["quick-add-close"].tap()
+        let unsynced = app.buttons["unsynced-button"]
+        XCTAssertTrue(unsynced.waitForExistence(timeout: 5))
+        XCTAssertEqual(unsynced.value as? String, "1")
+    }
+
+    func testAddDeepLinkPrefillsWithoutWriting() throws {
+        let app = launch(offline: true)
+        let url = try XCTUnwrap(URL(string: "taskoid://add?title=Test"))
+        XCUIDevice.shared.system.open(url)
+        let title = app.descendants(matching: .any)["linked-capture-title"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        XCTAssertEqual(title.value as? String, "Test")
+        XCTAssertTrue(app.buttons["Add task"].isEnabled)
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["unsynced-button"].exists)
+    }
+
     private func tab(_ title: String, in app: XCUIApplication) -> XCUIElement {
         let button = app.tabBars.buttons[title].firstMatch
         return button.exists ? button : app.buttons[title].firstMatch

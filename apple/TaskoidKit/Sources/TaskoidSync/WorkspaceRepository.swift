@@ -30,7 +30,12 @@ package struct WorkspaceRepository: Sendable {
                              effects: SyncEffects = .init(), makeEffects: (GRDBTaskoidStore) -> SyncEffects = { _ in .init() },
                              widgetsChanged: @escaping @Sendable () async -> Void) throws -> (PortfolioRepository, Self) {
         let location = try appGroup.map { try StoreLocation.resolve(appGroup: $0) } ?? StoreLocation.local()
-        let store = try GRDBTaskoidStore.open(location: location, identity: connection.identity)
+        #if os(iOS)
+        let legacy = location.widgetsAvailable ? try StoreLocation.local() : nil
+        #else
+        let legacy: StoreLocation? = nil
+        #endif
+        let store = try GRDBTaskoidStore.open(location: location, identity: connection.identity, migratingFrom: legacy)
         #if os(macOS)
         let host = Host.current().localizedName ?? "local"
         let hostSuffix = host.utf8.map { byte in

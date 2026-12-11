@@ -67,6 +67,38 @@ projection, sync cursor, cached reads, widgets, and reminders from disk. Unsynce
 outbox entries stay bound to the original workspace. Reconnect to that workspace
 to replay queued edits; other workspaces cannot replay them.
 
+## iOS Quick Capture and sharing
+
+In a connected workspace, tap **+** in the toolbar and type or dictate a draft
+using the system keyboard. Taskoid previews the parsed text online. Without a
+connection, **Save offline** queues the raw text and replays it on the next
+sync. An `add` link can also prefill a draft on first launch, but it cannot write
+without a workspace and an explicit save.
+
+From Safari or another app, use **Share → Taskoid** to open the same composer
+with editable text. A web share starts with the page title and HTTP(S) URL;
+plain text works too. Imported text is quoted so Quick Add treats it as literal
+text, not task metadata. The extension strips spoofing format controls while
+keeping RTL text and emoji joiners. It rejects raw input over 8,000 UTF-16 code
+units before normalizing, and rejects drafts over 2,000 units after quoting.
+
+The sheet displays the pinned workspace slug beside **Save to Taskoid**. If
+the active workspace changes or access is lost, the save is refused. The
+extension checks the store schema, queues the capture in the shared App Group
+and closes the database before returning to the source app. It never uses the
+network or stores credentials. The app replays the capture with its original
+idempotency key. Cancel leaves the outbox unchanged.
+
+When a signed iOS upgrade first opens a workspace with a legacy local store
+and no shared store, it verifies a SQLite backup in the App Group before
+removing the legacy database and its sidecars. Pending writes and the install
+identity stay intact. The upgrade never replaces an independent shared store.
+
+The unsigned iOS gate verifies the embedded extension and activation rules,
+Quick Capture, and prefilled links. Shared-outbox tests use two independent
+connections and an intercepted HTTP transport. Live Safari and App Group
+verification is part of [O2](#install-on-the-owners-machines).
+
 ## macOS Portfolio
 
 Enter the Taskoid HTTPS origin while connected to Tailscale. **Check connection**
@@ -475,6 +507,18 @@ these commands without signing or uploading, run `apple/scripts/archive.sh --dry
    This uses automatic provisioning and installs the development-signed build at
    `~/Applications/Taskoid.app`; it does not use Developer ID notarization. If an
    older copy was installed, the script prints where it saved it.
+
+   For the iOS share check, enable the same `TASKOID_APP_GROUP` for the app
+   (`pl.coderoad.taskoid`) and share target (`pl.coderoad.taskoid.share`), then
+   run the development-signed `TaskoidIOS` scheme on an iPhone. Pin a test
+   workspace and sync once. In Safari, share a page to Taskoid and cancel; the
+   outbox must remain unchanged. Repeat with the network off after the page
+   loads, tap **Save to Taskoid**, and check that the app shows one queued capture.
+   Reconnect and verify that the draft produces exactly one task after sync.
+   Attach Xcode to the share extension process and record the Memory Gauge
+   reading while its composer is open. The unsigned simulator gate does not
+   measure process memory or exercise the signed App Group.
+
 3. **O3 — Create the iOS app record.** In [App Store Connect](https://appstoreconnect.apple.com/apps),
    choose New App → iOS, name `Taskoid`, bundle ID `pl.coderoad.taskoid`, and SKU
    `taskoid-ios`. The bundle ID cannot be changed after creation.

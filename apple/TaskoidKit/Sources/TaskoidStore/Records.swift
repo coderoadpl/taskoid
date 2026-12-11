@@ -16,6 +16,7 @@ package enum MetaKey: String, CaseIterable, Sendable {
     case projectionRevision
     case awaitingSnapshotAfterCursorExpiry
     case accessRevoked
+    case migratedLegacyInstallId
 }
 
 package struct ProjectRecord: Codable, Hashable, Sendable, FetchableRecord, PersistableRecord {
