@@ -109,6 +109,8 @@ struct PortfolioLayout: Sendable {
 
     struct Bar: Sendable {
         let source: PortfolioData.Bar
+        let sourceIndex: Int
+        let dates: ClosedRange<Date>
         let rect: CGRect?
         let progress: CGFloat
         let dashedEnd: Bool
@@ -153,7 +155,7 @@ struct PortfolioLayout: Sendable {
         let localCalendar = TimelineDay.calendar.withTimeZone(zone)
         for group in data?.groups ?? [] {
             var bars: [Bar] = []
-            for source in group.bars {
+            for (sourceIndex, source) in group.bars.enumerated() {
                 guard let start = TimelineDay(iso: source.start), let inclusiveEnd = TimelineDay(iso: source.end),
                       start <= inclusiveEnd else { continue }
                 let end = inclusiveEnd.adding(.day, 1)
@@ -170,7 +172,7 @@ struct PortfolioLayout: Sendable {
                 let percent = CGFloat(min(1, max(0, (source.percent ?? 0) / 100)))
                 let progressEnd = x(start) + (x(end) - x(start)) * percent
                 let progress = rect == nil ? 0 : max(0, min(right, progressEnd) - left)
-                bars.append(.init(source: source, rect: rect, progress: progress,
+                bars.append(.init(source: source, sourceIndex: sourceIndex, dates: start.date...inclusiveEnd.date, rect: rect, progress: progress,
                                   dashedEnd: !["targetOn", "completedAt", "cancelledAt"].contains(source.endSource),
                                   continuesLeft: start < window.start, continuesRight: end > window.end, ticks: ticks))
             }

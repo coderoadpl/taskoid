@@ -10,6 +10,7 @@ package struct WorkspaceRepository: Sendable {
     private let clock: SyncClock
     private let timezone: String
     private let effects: SyncEffects
+    private let activeStore: ActiveStoreKey?
     private var widgetBinding: WidgetStoreBinding?
 
     package init(
@@ -20,6 +21,7 @@ package struct WorkspaceRepository: Sendable {
         self.clock = clock
         self.timezone = timezone
         self.effects = effects
+        self.activeStore = activeStore
         engine = try SyncEngine(store: store, transport: transport, clock: clock, activeStore: activeStore, effects: effects)
         reads = WorkspaceReads(store: store, transport: transport, activeStore: activeStore, effects: effects)
     }
@@ -55,6 +57,32 @@ package struct WorkspaceRepository: Sendable {
     package func selectWidgets() { widgetBinding?.select() }
 
     package func deselectWidgets() { widgetBinding?.deselect() }
+
+    package func endSession() {
+        deselectWidgets()
+        engine.endSession()
+        reads.endSession()
+    }
+
+    package func purgeForSignOut() async throws {
+        endSession()
+        if activeStore?.current == store.identity.key { activeStore?.clear() }
+        do {
+            try await store.write { transaction in
+                try transaction.purgeCachedContent()
+                try transaction.removeAcknowledgedOutbox()
+                try transaction.setMeta(.receiptBinding, nil)
+                try transaction.setMeta(.workspaceSlug, nil)
+                try transaction.setMeta(.workspaceTimezone, nil)
+                try transaction.setMeta(.accessEpoch, UUID().uuidString)
+                try transaction.setMeta(.projectionRevision, UUID().uuidString)
+            }
+        } catch {
+            await effects.widgetsChanged()
+            throw error
+        }
+        await effects.widgetsChanged()
+    }
 
     package func createLinkedTask(title: String, projectID: String?, due: WorkspaceDue?) async throws {
         let dueField: Components.Schemas.TasksCreateRequest.DuePayload? = switch due {

@@ -44,6 +44,8 @@ package struct WorkspaceReads: Sendable {
         access = AccessGuard(store: store, transport: transport, effects: effects, activeStore: activeStore)
     }
 
+    func endSession() { access.close() }
+
     package func cachedOverview() async throws -> WorkspaceOverview? {
         try await retrySuperseded {
             let initial = try await store.meta()
@@ -60,6 +62,7 @@ package struct WorkspaceReads: Sendable {
             let cache = try ReadModelRecord(kind: "overview", key: "", json: WireJSON.encode(overview), fetchedAt: .now)
             try Task.checkCancellation()
             try await store.write { transaction in
+                try access.checkOpen()
                 guard try transaction.meta(.accessEpoch) == epoch else { throw SyncError.superseded }
                 guard try transaction.meta(.accessRevoked) == nil else { throw SyncError.accessLost }
                 try transaction.putReadModel(cache)
@@ -124,6 +127,7 @@ package struct WorkspaceReads: Sendable {
     private func validate(_ epoch: String?) async throws {
         try Task.checkCancellation()
         let final = try await store.meta()
+        try access.checkOpen()
         guard final[.accessRevoked] == nil else { throw SyncError.accessLost }
         guard final[.accessEpoch] == epoch else { throw SyncError.superseded }
     }

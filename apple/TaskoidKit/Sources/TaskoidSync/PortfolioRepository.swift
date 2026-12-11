@@ -41,6 +41,8 @@ package struct PortfolioRepository: Sendable {
         access = AccessGuard(store: store, transport: transport, effects: effects, activeStore: activeStore)
     }
 
+    package func endSession() { access.close() }
+
     package func load(visible: PortfolioDays, expanded: PortfolioDays, slot: PortfolioCacheSlot) async throws -> PortfolioWindowRead {
         do {
             let snapshot = try await scopedRead { epoch in
@@ -49,6 +51,7 @@ package struct PortfolioRepository: Sendable {
                 let record = try ReadModelRecord(kind: Self.cacheKind, key: slot.rawValue, json: WireJSON.encode(snapshot), fetchedAt: .now)
                 try Task.checkCancellation()
                 try await store.write { transaction in
+                    try access.checkOpen()
                     guard try transaction.meta(.accessEpoch) == epoch else { throw SyncError.superseded }
                     try transaction.putReadModel(record)
                     try transaction.setMeta(.accessRevoked, nil)
@@ -109,6 +112,7 @@ package struct PortfolioRepository: Sendable {
             let result = try await operation(epoch)
             try Task.checkCancellation()
             let meta = try await store.meta()
+            try access.checkOpen()
             guard meta[.accessEpoch] == epoch else { throw SyncError.superseded }
             guard meta[.accessRevoked] == nil else { throw SyncError.accessLost }
             return result
@@ -131,6 +135,7 @@ package struct PortfolioRepository: Sendable {
             }
             try Task.checkCancellation()
             let final = try await store.meta()
+            try access.checkOpen()
             guard final[.accessRevoked] == nil else { throw SyncError.accessLost }
             guard final[.accessEpoch] == initial[.accessEpoch] else { throw SyncError.superseded }
             return newest?.snapshot

@@ -46,6 +46,7 @@ public final class IOSWorkspaceNavigation {
     }
 
     public func connect() {
+        guard !workspace.signOutInProgress, workspace.signOutError == nil else { return }
         workspace.prepareOnboarding()
         onboardingPresented = true
     }
@@ -59,14 +60,16 @@ public final class IOSWorkspaceNavigation {
     }
 
     public func syncNow() async {
-        guard let tasks = workspace.tasks else { return }
+        guard !workspace.signOutInProgress, workspace.signOutError == nil, let tasks = workspace.tasks else { return }
         await tasks.synchronize(waitForCurrent: true)
-        if workspace.tasks === tasks { workspace.portfolio?.refresh() }
+        if !workspace.signOutInProgress, workspace.signOutError == nil, workspace.tasks === tasks { workspace.portfolio?.refresh() }
     }
 
     public var syncInProgress: Bool { workspace.tasks?.syncing == true }
 
     public var connectionStatus: String {
+        if workspace.signOutInProgress { return "Signing out…" }
+        if let message = workspace.signOutError { return message }
         guard let tasks = workspace.tasks else { return "Not connected" }
         if tasks.syncing { return "Syncing…" }
         if tasks.contents?.accessRevoked == true { return "Workspace access lost" }
@@ -74,9 +77,8 @@ public final class IOSWorkspaceNavigation {
         return tasks.contents == nil ? "Workspace pinned" : "Up to date"
     }
 
-    public func signOut() {
-        workspace.disconnect()
-        select(.portfolio)
+    public func signOut() async {
+        if await workspace.disconnect() { select(.portfolio) }
     }
 
     @discardableResult

@@ -1,6 +1,14 @@
 import SwiftUI
 import TaskoidSync
 
+extension PortfolioLayout.Bar {
+    enum CompactID: Hashable {
+        case epic(String), unplanned(Int)
+    }
+
+    var compactID: CompactID { source.epicID.map(CompactID.epic) ?? .unplanned(sourceIndex) }
+}
+
 struct CompactPortfolioSection: Identifiable {
     let project: PortfolioData.Group
     var bars: [PortfolioLayout.Bar] = []
@@ -40,7 +48,7 @@ public struct CompactPortfolioList: View {
                 List {
                     ForEach(sections) { section in
                         Section {
-                            ForEach(section.bars, id: \.source.epicID) { bar in
+                            ForEach(section.bars, id: \.compactID) { bar in
                                 if let epicID = bar.source.epicID {
                                     Button { model.select(bar.source) } label: {
                                         CompactPortfolioRow(bar: bar, layout: layout, selectable: true)
@@ -168,7 +176,15 @@ private struct CompactPortfolioRow: View {
         .frame(minHeight: 44)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Schedule: \(bar.source.start) to \(bar.source.end)")
+        .accessibilityValue(scheduleValue)
+    }
+
+    private var scheduleValue: Text {
+        let format = Date.FormatStyle(timeZone: .gmt).year().month(.wide).day()
+        let start = bar.dates.lowerBound
+        let end = bar.dates.upperBound
+        return start == end ? Text("Schedule: \(start, format: format)") :
+            Text("Schedule: \(start, format: format) to \(end, format: format)")
     }
 
     @ViewBuilder private var metadata: some View {

@@ -65,6 +65,8 @@ package actor SyncEngine {
                                 lease: .init(owner: UUID().uuidString, duration: 90))
     }
 
+    nonisolated func endSession() { access.close() }
+
     @discardableResult
     package func enqueue(
         _ command: SyncCommand, optimisticTask: TaskRecord? = nil, mutationID: UUID = UUID(), replacing reviewed: OutboxRecord? = nil,
@@ -73,6 +75,7 @@ package actor SyncEngine {
         let now = try clock.now()
         let entry = try command.entry(createdAt: now, mutationID: mutationID)
         let (record, widgetsChanged, projectionChanged) = try await store.write { transaction in
+            try access.checkOpen()
             guard try transaction.meta(.accessRevoked) == nil else { throw SyncError.accessLost }
             if let taskID, try transaction.replayCandidates().contains(where: { row in
                 try row.kind.isConditionalTaskWrite && SyncCommand(row).taskID == taskID
@@ -113,6 +116,7 @@ package actor SyncEngine {
             try Task.checkCancellation()
             if meta[.accessRevoked] != nil {
                 try await store.write { transaction in
+                    try access.checkOpen()
                     guard try transaction.meta(.accessEpoch) == epoch else { throw SyncError.superseded }
                     try transaction.setMeta(.accessRevoked, nil)
                 }
@@ -185,6 +189,8 @@ package actor SyncEngine {
                         revision = try await resetProjection(expectedCursor: cursor, accessEpoch: accessEpoch, preserveReminders: true)
                     }
                 }
+                try Task.checkCancellation()
+                try access.checkOpen()
                 needsSnapshot = true
                 phase = .replay
                 receipts = try await replay.replay(candidates, binding: binding, accessEpoch: accessEpoch)
@@ -209,6 +215,7 @@ package actor SyncEngine {
     private func resetProjection(expectedCursor: String?, accessEpoch: String?, preserveReminders: Bool) async throws -> String {
         let revision = UUID().uuidString
         try await store.write { transaction in
+            try access.checkOpen()
             guard try transaction.meta(.cursorSeq) == expectedCursor,
                   try transaction.meta(.accessEpoch) == accessEpoch else { throw SyncError.superseded }
             try transaction.purgeCachedContent(clearReminderSchedule: false)
@@ -235,6 +242,7 @@ package actor SyncEngine {
                                             scope: scope, now: clock.now())
         try Task.checkCancellation()
         let widgetsChanged = try await store.write { transaction in
+            try access.checkOpen()
             guard try transaction.meta(.projectionRevision) == expectedRevision,
                   try transaction.meta(.accessEpoch) == accessEpoch else { throw SyncError.superseded }
             try transaction.replaceProjection(update.records, cursorSeq: update.cursor, snapshotAt: update.fetchedAt, clearWidgets: false)
@@ -252,7 +260,9 @@ package actor SyncEngine {
             }
             return widgetsChanged || timezoneChanged
         }
+        try access.checkOpen()
         if widgetsChanged { await effects.widgetsChanged() }
+        try access.checkOpen()
         await effects.snapshotCommitted()
         return update.cursor
     }

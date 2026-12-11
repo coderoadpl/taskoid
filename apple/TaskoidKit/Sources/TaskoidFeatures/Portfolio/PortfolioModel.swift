@@ -26,6 +26,7 @@ public final class PortfolioModel {
     private var snapshot: PortfolioSnapshot?
     private var anchor: TimelineDay
     private var loadID = UUID()
+    private var stopped = false
     private var selectionID = UUID()
     private let repository: PortfolioRepository
     private let weekStart: Int
@@ -54,6 +55,7 @@ public final class PortfolioModel {
 
     public func jumpToToday() { setAnchor(today) }
     public func refresh() {
+        guard !stopped else { return }
         refreshID = UUID()
         state = .loading
         if selectedID != nil { beginInspectionRequest() }
@@ -68,6 +70,7 @@ public final class PortfolioModel {
     }
 
     func load() async {
+        guard !stopped else { return }
         let window = self.window
         let refresh = refreshID
         let id = UUID()
@@ -102,6 +105,13 @@ public final class PortfolioModel {
             if (error as? SyncError) == .accessLost { clearRevokedData() }
             state = .failed(ConnectionFeedback.message(for: error))
         }
+    }
+
+    func stopForSignOut() {
+        stopped = true
+        repository.endSession()
+        loadID = UUID()
+        clearRevokedData()
     }
 
     func clearRevokedData() {

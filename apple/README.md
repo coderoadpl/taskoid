@@ -46,8 +46,10 @@ validated HTTPS URL to the system; resume commands and IDs can only be copied.
   The draft stays bound to the workspace that opened it.
 
 Malformed or unsupported links show a dismissible notice without replacing the
-current screen or draft. Signing out clears the active workspace from the app
-without deleting that workspace's local outbox.
+current screen or draft. Signing out unpins the workspace and clears its local
+projection, sync cursor, cached reads, widgets, and reminders from disk. Unsynced
+outbox entries stay bound to the original workspace. Reconnect to that workspace
+to replay queued edits; other workspaces cannot replay them.
 
 ## macOS Portfolio
 

@@ -178,21 +178,23 @@ private struct IOSConnectionSettings: View {
                 LabeledContent("Workspace", value: workspace.workspaceName ?? "Not selected")
                 if let slug = workspace.workspaceSlug { LabeledContent("Workspace slug", value: slug) }
                 Button(workspace.portfolio == nil ? "Connect to workspace" : "Switch workspace", action: navigation.connect)
+                    .disabled(workspace.signOutInProgress || workspace.signOutError != nil)
                 if workspace.portfolio != nil {
                     Button("Sync now") { Task { await navigation.syncNow() } }
-                        .disabled(navigation.syncInProgress)
+                        .disabled(navigation.syncInProgress || workspace.signOutInProgress || workspace.signOutError != nil)
                 }
             }
             if workspace.portfolio != nil {
                 Section {
                     Button("Sign out", role: .destructive) { confirmingSignOut = true }
+                        .disabled(workspace.signOutInProgress)
                 } footer: {
-                    Text("Signing out unpins this workspace on this device. Saved changes stay with the original workspace.")
+                    Text("Signing out clears offline workspace data on this device. Unsynced changes stay with the original workspace.")
                 }
             }
         }
         .confirmationDialog("Sign out of this workspace?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
-            Button("Sign out", role: .destructive, action: navigation.signOut)
+            Button("Sign out", role: .destructive) { Task { await navigation.signOut() } }
         }
     }
 }

@@ -47,7 +47,8 @@ public final class MacTasksModel {
     private let onRevoked: @MainActor () -> Void
     private var reloadID = UUID()
     private var needsSync = false
-    @ObservationIgnored private var syncWaiters: [CheckedContinuation<Void, Never>] = []
+    private var stopped = false
+    @ObservationIgnored private var syncTask: Task<Void, Never>?
     @ObservationIgnored private var mutationTail: Task<Bool, Never>?
     @ObservationIgnored private var queuedMutationCount = 0
 
@@ -196,7 +197,7 @@ public final class MacTasksModel {
 
     public func runWhileActive() async {
         do {
-            while !Task.isCancelled {
+            while !stopped && !Task.isCancelled {
                 await reload()
                 await synchronize(poll: true)
                 try await Task.sleep(for: .seconds(15))
@@ -205,17 +206,38 @@ public final class MacTasksModel {
     }
 
     func synchronize(poll: Bool = false, waitForCurrent: Bool = false) async {
-        if syncing {
+        guard !stopped, !Task.isCancelled else { return }
+        if let syncTask {
             if !poll { needsSync = true }
-            if waitForCurrent { await withCheckedContinuation { syncWaiters.append($0) } }
+            if waitForCurrent { await syncTask.value }
             return
         }
         syncing = true
+        let task = Task { await runSync(poll: poll) }
+        syncTask = task
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    func stopForSignOut() async {
+        stopped = true
+        repository.endSession()
+        syncTask?.cancel()
+        reloadID = UUID()
+        contents = nil
+        overview = nil
+        sheet = nil
+        selectedTaskID = nil
+        await syncTask?.value
+    }
+
+    private func runSync(poll: Bool) async {
         defer {
             syncing = false
-            let waiters = syncWaiters
-            syncWaiters.removeAll()
-            for waiter in waiters { waiter.resume() }
+            syncTask = nil
         }
         var polling = poll
         repeat {
@@ -234,10 +256,11 @@ public final class MacTasksModel {
             await reload()
             if destination == .overview { await loadCachedOverview() }
             polling = false
-        } while needsSync && !Task.isCancelled
+        } while needsSync && !stopped && !Task.isCancelled
     }
 
     func reload() async {
+        guard !stopped else { return }
         let request = UUID()
         reloadID = request
         do {
@@ -266,9 +289,10 @@ public final class MacTasksModel {
     }
 
     func loadCachedOverview() async {
+        guard !stopped else { return }
         do {
             let value = try await repository.reads.cachedOverview()
-            if !Task.isCancelled, contents?.accessRevoked != true { overview = value }
+            if !stopped, !Task.isCancelled, contents?.accessRevoked != true { overview = value }
         } catch SyncError.accessLost {
             overview = nil
         } catch { return }
