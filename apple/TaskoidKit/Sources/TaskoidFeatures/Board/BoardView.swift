@@ -14,7 +14,6 @@ struct BoardColumn: Identifiable {
     }
 }
 
-#if os(macOS)
 import CoreTransferable
 import SwiftUI
 import UniformTypeIdentifiers
@@ -32,22 +31,25 @@ struct BoardTaskDrag: Codable, Transferable {
 struct BoardView: View {
     let model: MacTasksModel
     let columns: [BoardColumn]
+    let directNavigation: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Select a card to move it with the menu, or drag it to another status.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                if let task = model.selectedTask {
-                    Menu("Move selected task") {
-                        ForEach(model.statuses(for: task.projectID).filter { $0.id != task.statusID }) { status in
-                            Button(status.name) { model.move(task.id, to: status) }
-                        }
-                    }.disabled(task.pending)
+            if !directNavigation {
+                HStack {
+                    Text("Select a card to move it with the menu, or drag it to another status.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    if let task = model.selectedTask {
+                        Menu("Move selected task") {
+                            ForEach(model.statuses(for: task.projectID).filter { $0.id != task.statusID }) { status in
+                                Button(status.name) { model.move(task.id, to: status) }
+                            }
+                        }.disabled(task.pending)
+                    }
                 }
+                .padding(12)
             }
-            .padding(12)
             if columns.isEmpty {
                 ContentUnavailableView("No board columns", systemImage: "rectangle.split.3x1")
             } else {
@@ -97,16 +99,23 @@ struct BoardView: View {
     }
 
     private func card(_ task: WorkspaceTask, in column: BoardColumn) -> some View {
-        Button { model.selectedTaskID = task.id } label: {
-            WorkspaceTaskRow(task: task, status: column.status?.name)
-                .padding(8)
-                .background(.background, in: .rect(cornerRadius: 7))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 7).strokeBorder(model.selectedTaskID == task.id ? Color.accentColor : .clear)
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                if directNavigation { model.inspect(task.id) } else { model.selectedTaskID = task.id }
+            } label: {
+                WorkspaceTaskRow(task: task, status: column.status?.name)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("task-\(task.id)")
+            if directNavigation {
+                TaskStatusMoveMenu(model: model, task: task).font(.caption)
+            }
         }
-        .buttonStyle(.plain)
+        .padding(8)
+        .background(.background, in: .rect(cornerRadius: 7))
+        .overlay {
+            RoundedRectangle(cornerRadius: 7).strokeBorder(model.selectedTaskID == task.id ? Color.accentColor : .clear)
+        }
         .contextMenu { TaskRowActions(model: model, task: task) }
     }
 }
-#endif

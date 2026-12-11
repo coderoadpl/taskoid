@@ -13,13 +13,7 @@ public struct EpicInspectorView: View {
     }
 
     private var actions: WorkLogActions {
-        #if os(macOS)
-        .init(links: WorkspaceLinkOpener(), pasteboard: SystemPasteboardWriter())
-        #else
-        .init(links: SwiftUILinkOpener(action: openURL, rejected: {
-            actionFeedback = "This action could not be completed."
-        }), pasteboard: SystemPasteboardWriter())
-        #endif
+        workspaceWorkLogActions(openURL: openURL) { actionFeedback = "This action could not be completed." }
     }
 
     public var body: some View {
@@ -179,17 +173,4 @@ public struct EpicInspectorView: View {
 public extension PortfolioModel {
     var showsInspector: Bool { selectedID != nil }
     func closeInspector() { select(nil) }
-}
-
-@MainActor
-struct SwiftUILinkOpener: LinkOpener {
-    let action: OpenURLAction
-    let rejected: () -> Void
-
-    func open(_ url: URL) -> Bool {
-        action(url) { accepted in
-            if !accepted { rejected() }
-        }
-        return true
-    }
 }

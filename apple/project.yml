@@ -102,11 +102,17 @@ targets:
           - CFBundleTypeRole: Editor
             CFBundleURLName: $(TASKOID_BUNDLE_ID)
             CFBundleURLSchemes: [taskoid]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: pl.coderoad.taskoid.board-task
+            UTTypeConformsTo:
+              - public.data
     sources:
       - Apps/TaskoidIOS
     dependencies:
       - package: TaskoidKit
         product: TaskoidFeatures
+      - package: TaskoidKit
+        product: TaskoidSystem
     settings:
       base:
         PRODUCT_NAME: Taskoid
@@ -168,6 +174,8 @@ schemes:
       targets:
         TaskoidIOS: all
     test:
+      environmentVariables:
+        TASKOID_IOS_TEST_HOST: '1'
       targets:
         - TaskoidIOSTests
         - name: TaskoidIOSUITests

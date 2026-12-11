@@ -1,11 +1,15 @@
-#if os(macOS)
 import SwiftUI
 import TaskoidSync
 
 public struct WorkspaceTaskScreen: View {
     @Bindable var model: MacTasksModel
 
-    public init(model: MacTasksModel) { self.model = model }
+    private let directNavigation: Bool
+
+    public init(model: MacTasksModel, directNavigation: Bool = false) {
+        self.model = model
+        self.directNavigation = directNavigation
+    }
 
     public var body: some View {
         VStack(spacing: 0) {
@@ -28,6 +32,7 @@ public struct WorkspaceTaskScreen: View {
                 Text(error).font(.callout).foregroundStyle(.red).padding(10)
             }
             screen.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .refreshable { await model.synchronize(waitForCurrent: true) }
         }
         .toolbar {
             ToolbarItemGroup {
@@ -45,32 +50,12 @@ public struct WorkspaceTaskScreen: View {
         } else {
             switch model.destination {
             case .overview: OverviewView(model: model)
-            case .projects: projectIndex
+            case .projects: WorkspaceProjectIndex(model: model) { model.destination = .project($0) }
             case .project(let id): project(id)
             case .inbox, .today, .upcoming: taskList
             case .portfolio: EmptyView()
             }
         }
-    }
-
-    private var projectIndex: some View {
-        Group {
-            if model.activeProjects.isEmpty {
-                empty("No projects", icon: "folder")
-            } else {
-                List(model.activeProjects, id: \.id) { project in
-                    Button { model.destination = .project(project.id) } label: {
-                        HStack {
-                            Label(project.name, systemImage: "folder")
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-        .accessibilityIdentifier("projects-screen")
     }
 
     private func project(_ id: String) -> some View {
@@ -79,16 +64,17 @@ public struct WorkspaceTaskScreen: View {
                 Picker("Layout", selection: $model.board) {
                     Text("List").tag(false)
                     Text("Board").tag(true)
-                }.pickerStyle(.segmented).fixedSize()
+                }.pickerStyle(.segmented).frame(maxWidth: 240)
                 Spacer()
                 Picker("Filter", selection: $model.filter) {
                     ForEach(ProjectList.Filter.allCases) { Text($0.rawValue).tag($0) }
-                }.fixedSize()
+                }.pickerStyle(.menu)
             }
             .padding(12)
             Divider()
             if model.board {
-                BoardView(model: model, columns: BoardColumn.make(model.statuses(for: id), tasks: model.taskGroups.flatMap(\.tasks)))
+                BoardView(model: model, columns: BoardColumn.make(model.statuses(for: id), tasks: model.taskGroups.flatMap(\.tasks)),
+                          directNavigation: directNavigation)
             } else {
                 taskList
             }
@@ -106,32 +92,7 @@ public struct WorkspaceTaskScreen: View {
             if model.taskGroups.isEmpty && rawInboxItems.isEmpty {
                 empty("No tasks", icon: model.destination.icon)
             } else {
-                ScrollViewReader { reader in
-                    List(selection: $model.selectedTaskID) {
-                        ForEach(model.taskGroups) { group in
-                            Section(group.title) {
-                                ForEach(group.tasks) { task in
-                                    WorkspaceTaskRow(task: task, status: task.statusID.flatMap { model.statusByID[$0]?.name })
-                                        .tag(task.id).id(task.id)
-                                        .onTapGesture(count: 2) { model.inspect(task.id) }
-                                        .contextMenu { TaskRowActions(model: model, task: task) }
-                                }
-                            }
-                        }
-                        if !rawInboxItems.isEmpty {
-                            Section("Unparsed quick adds") {
-                                ForEach(rawInboxItems) { item in
-                                    Button { model.dispatch(.unsynced) } label: {
-                                        Label(item.rawText ?? "Quick add", systemImage: "clock")
-                                    }.buttonStyle(.plain)
-                                }
-                            }
-                        }
-                    }
-                    .onChange(of: model.selectedTaskID) { _, selected in
-                        if let selected { reader.scrollTo(selected) }
-                    }
-                }
+                WorkspaceTaskListRows(model: model, rawInboxItems: rawInboxItems)
             }
         }
         .accessibilityIdentifier("\(model.destination.title.lowercased())-tasks")
@@ -193,17 +154,67 @@ struct TaskRowActions: View {
     var body: some View {
         Button("Edit task") { model.inspect(task.id) }
         Button(task.isClosed ? "Reopen" : "Complete") {
-            model.selectedTaskID = task.id
-            model.dispatch(.toggleComplete)
-        }.disabled(task.pending)
+            model.toggle(task.id)
+        }.disabled(task.pending || model.writing)
+        Button("Schedule") { model.schedule(task.id) }.disabled(task.pending || model.writing)
         if model.destination == .project(task.projectID) {
-            let statuses = model.statuses(for: task.projectID).filter { $0.id != task.statusID }
-            if !statuses.isEmpty {
-                Menu("Move to") {
-                    ForEach(statuses) { status in Button(status.name) { model.move(task.id, to: status) } }
-                }.disabled(task.pending)
+            TaskStatusMoveMenu(model: model, task: task)
+        }
+    }
+}
+
+struct TaskStatusMoveMenu: View {
+    let model: MacTasksModel
+    let task: WorkspaceTask
+
+    var body: some View {
+        let statuses = model.statuses(for: task.projectID).filter { $0.id != task.statusID }
+        if !statuses.isEmpty {
+            Menu("Move to") {
+                ForEach(statuses) { status in Button(status.name) { model.move(task.id, to: status) } }
+            }
+            .disabled(task.pending || model.writing)
+            .accessibilityIdentifier("move-\(task.id)")
+        }
+    }
+}
+
+public struct WorkspaceProjectIndex: View {
+    private let model: MacTasksModel
+    private let openProject: (String) -> Void
+
+    public init(model: MacTasksModel, openProject: @escaping (String) -> Void) {
+        self.model = model
+        self.openProject = openProject
+    }
+
+    public var body: some View {
+        Group {
+            if model.contents?.accessRevoked == true {
+                ContentUnavailableView("Workspace access revoked", systemImage: "lock")
+            } else if model.contents?.hasSnapshot == true {
+                if model.activeProjects.isEmpty {
+                    ContentUnavailableView("No projects", systemImage: "folder")
+                } else {
+                    List(model.activeProjects, id: \.id) { project in
+                        Button { openProject(project.id) } label: {
+                            HStack {
+                                Label(project.name, systemImage: "folder")
+                                Spacer()
+                                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("project-\(project.id)")
+                    }
+                }
+            } else if let message = model.connectionMessage {
+                ContentUnavailableView("No local snapshot", systemImage: "externaldrive", description: Text(message))
+            } else {
+                ProgressView("Loading workspace…")
             }
         }
+        .accessibilityIdentifier("projects-screen")
     }
 }
 
@@ -216,4 +227,3 @@ extension WorkspaceDue {
         }
     }
 }
-#endif

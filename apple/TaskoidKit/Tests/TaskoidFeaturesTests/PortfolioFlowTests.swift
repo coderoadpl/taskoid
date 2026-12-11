@@ -245,6 +245,8 @@ struct PortfolioFlowTests {
         }
         #expect(try await reopened.outbox.entries().map(\.clientMutationId) == [entry.clientMutationId])
 
+        HTTPPortfolioFixture.replayPosts.withLock { $0.removeAll() }
+        defer { HTTPPortfolioFixture.replayPosts.withLock { $0.removeAll() } }
         let session = HTTPPortfolioFixture.session()
         defer { session.invalidateAndCancel() }
         let replay = try HTTPSyncTransport(scope: identity, workspaceSlug: connection.slug, sessionID: UUID(), host: "test", session: session)

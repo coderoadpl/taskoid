@@ -10,6 +10,14 @@ struct IOSRootViewTests {
         #expect(types.contains { ($0["CFBundleURLSchemes"] as? [String]) == ["taskoid"] })
     }
 
+    @Test func hostedAndFixtureLaunchesDisableTheNotificationDelegate() {
+        #expect(!IOSNotificationDelegate.isHostedTest(environment: [:]))
+        #expect(IOSNotificationDelegate.isHostedTest(environment: ["TASKOID_IOS_TEST_HOST": "1"]))
+        #expect(IOSNotificationDelegate.isHostedTest(environment: ["TASKOID_IOS_PORTFOLIO_FIXTURE": "online"]))
+        #expect(IOSNotificationDelegate.isHostedTest(environment: ["TASKOID_IOS_WORKSPACE_FIXTURE": "offline"]))
+        #expect(IOSNotificationDelegate.isHostedTest(environment: ["XCTestConfigurationFilePath": "fixture"]))
+    }
+
     @Test func firstLaunchSelectsPortfolioAndShowsOnboarding() throws {
         let suite = "taskoid-ios-root-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))

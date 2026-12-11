@@ -2,10 +2,10 @@
 import SwiftUI
 import TaskoidFeatures
 
-struct IOSPortfolioUITestRoot: View {
-    let offline: Bool
+struct IOSFixtureRoot: View {
+    let makeWorkspace: @MainActor () async throws -> MacWorkspaceModel
     @State private var workspace: MacWorkspaceModel?
-    @State private var fixtureFailed = false
+    @State private var fixtureError: String?
     @State private var openedURL: URL?
 
     var body: some View {
@@ -22,15 +22,15 @@ struct IOSPortfolioUITestRoot: View {
                                 .accessibilityIdentifier("fixture-opened-url")
                         }
                     }
-            } else if fixtureFailed {
-                Text("Could not load the Portfolio UI test fixture.")
+            } else if let fixtureError {
+                Text(fixtureError)
             } else {
                 ProgressView()
             }
         }
         .task {
-            do { workspace = try await MacWorkspaceModel.iosPortfolioTestFixture(offline: offline) }
-            catch { fixtureFailed = true }
+            do { workspace = try await makeWorkspace() }
+            catch { fixtureError = "Could not load the workspace UI test fixture: \(error)" }
         }
     }
 }

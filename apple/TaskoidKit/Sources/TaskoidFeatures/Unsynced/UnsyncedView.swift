@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 import TaskoidSystem
 import TaskoidSync
@@ -28,7 +27,7 @@ struct UnsyncedView: View {
             }
         }
         .padding(16)
-        .frame(width: 580, height: 410)
+        .workspaceSheetSize(width: 580, height: 410)
         .accessibilityIdentifier("unsynced-sheet")
         .confirmationDialog("Discard this local change?", isPresented: .init(get: { discard != nil }, set: { if !$0 { discard = nil } }),
                             titleVisibility: .visible, presenting: discard) { item in
@@ -53,30 +52,37 @@ struct UnsyncedView: View {
                             Text(raw).lineLimit(2)
                         }
                         Text(item.reason).font(.callout).foregroundStyle(.secondary)
-                        HStack {
-                            if item.isRetryable {
-                                Button("Retry") { Task { await model.synchronize() } }.disabled(model.syncing)
-                            }
-                            if item.canEditCapture, model.contents?.accessRevoked == false {
-                                Button("Fix quick add") { model.sheet = .quickAdd(item) }
-                                Button("Save as plain Inbox title") {
-                                    guard let text = item.rawText else { return }
-                                    Task { await model.mutate { try await model.repository.capture(text, projectID: nil, replacing: item, plain: true) } }
-                                }.disabled(model.writing || (item.rawText?.utf16.count ?? 0) > 500)
-                            }
-                            if item.isConflict, let id = item.taskID, model.serverTask(id) != nil {
-                                Button("Review server version") { model.inspect(id, review: item) }
-                            }
-                            Button("Copy local change") { _ = SystemPasteboardWriter().write(item.copyText) }
-                            if item.canDiscard { Button("Discard", role: .destructive) { discard = item } }
+                        ViewThatFits(in: .horizontal) {
+                            HStack { rowActions(item) }
+                            VStack(alignment: .leading) { rowActions(item) }
                         }
-                        .buttonStyle(.borderless)
                     }
                     .padding(.vertical, 6)
                     .accessibilityIdentifier("unsynced-\(item.state.rawValue)")
                 }
             }
         }
+    }
+
+    @ViewBuilder private func rowActions(_ item: WorkspacePending) -> some View {
+        Group {
+            if item.isRetryable {
+                Button("Retry") { Task { await model.synchronize() } }.disabled(model.syncing)
+            }
+            if item.canEditCapture, model.contents?.accessRevoked == false {
+                Button("Fix quick add") { model.sheet = .quickAdd(item) }
+                Button("Save as plain Inbox title") {
+                    guard let text = item.rawText else { return }
+                    Task { await model.mutate { try await model.repository.capture(text, projectID: nil, replacing: item, plain: true) } }
+                }.disabled(model.writing || (item.rawText?.utf16.count ?? 0) > 500)
+            }
+            if item.isConflict, let id = item.taskID, model.serverTask(id) != nil {
+                Button("Review server version") { model.inspect(id, review: item) }
+            }
+            Button("Copy local change") { _ = SystemPasteboardWriter().write(item.copyText) }
+            if item.canDiscard { Button("Discard", role: .destructive) { discard = item } }
+        }
+        .buttonStyle(.borderless)
     }
 }
 
@@ -123,7 +129,7 @@ struct WorkspaceCaptureSheet: View {
             }
         }
         .padding(16)
-        .frame(width: 450)
+        .workspaceSheetSize(width: 450)
         .onAppear { typing = true }
         .accessibilityIdentifier("quick-add-sheet")
     }
@@ -136,4 +142,3 @@ struct WorkspaceCaptureSheet: View {
         }
     }
 }
-#endif

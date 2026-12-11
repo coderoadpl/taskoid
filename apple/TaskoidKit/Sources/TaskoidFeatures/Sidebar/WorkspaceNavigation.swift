@@ -1,7 +1,18 @@
 import Foundation
+import TaskoidSystem
 
 public enum WorkspaceDestination: Hashable, Sendable {
     case portfolio, overview, inbox, today, upcoming, projects, project(String)
+
+    init(_ view: DeepLink.View) {
+        self = switch view {
+        case .inbox: .inbox
+        case .today: .today
+        case .upcoming: .upcoming
+        case .portfolio: .portfolio
+        case .overview: .overview
+        }
+    }
 
     public static let primary: [Self] = [.portfolio, .overview, .inbox, .today, .upcoming, .projects]
 

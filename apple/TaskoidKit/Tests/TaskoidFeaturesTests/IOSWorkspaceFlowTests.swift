@@ -1,0 +1,187 @@
+import Foundation
+import TaskoidStore
+import TaskoidSync
+import TaskoidSystem
+import Testing
+@testable import TaskoidFeatures
+
+@MainActor
+struct IOSWorkspaceFlowTests {
+    private static let taskID = "tsk_01arz3ndektsv4rrffq69g5fav"
+    private static let workLogID = "wl_01arz3ndektsv4rrffq69g5fav"
+
+    @Test func agendaProjectsBoardDetailAndUnsyncedUseOneWorkspaceModel() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        var snapshot = try WorkspaceFixture.snapshot()
+        snapshot.snapshot.tasks[1].id = Self.taskID
+        snapshot.snapshot.tasks[1].ref = "APP-123"
+        await fixture.transport.setSnapshot(snapshot)
+        let navigation = try makeNavigation(fixture)
+        let tasks = try #require(navigation.workspace.tasks)
+        await navigation.syncNow()
+        #expect(navigation.tab == .portfolio)
+
+        for (view, tab, destination) in [
+            (DeepLink.View.inbox, IOSWorkspaceTab.inbox, WorkspaceDestination.inbox),
+            (.today, .inbox, .today), (.upcoming, .inbox, .upcoming),
+            (.overview, .overview, .overview), (.portfolio, .portfolio, .portfolio),
+        ] {
+            await navigation.receive(try #require(DeepLink.view(view).url))?.value
+            #expect(navigation.tab == tab && tasks.destination == destination)
+            if tab == .inbox { #expect(navigation.agenda == destination && !tasks.taskGroups.isEmpty) }
+        }
+
+        await navigation.receive(try #require(DeepLink.project("APP").url))?.value
+        #expect(navigation.tab == .projects && navigation.selectedProject == "app")
+        #expect(tasks.taskGroups.flatMap(\.tasks).contains { $0.id == Self.taskID })
+        tasks.board = true
+        let columns = BoardColumn.make(tasks.statuses(for: "app"), tasks: tasks.taskGroups.flatMap(\.tasks))
+        #expect(columns.first(where: { $0.id == "todo" })?.tasks.contains { $0.id == Self.taskID } == true)
+        navigation.showProjects()
+        #expect(navigation.selectedProject == nil)
+
+        for reference in ["APP-123", Self.taskID] {
+            await navigation.receive(try #require(DeepLink.task(reference).url))?.value
+            #expect(navigation.tab == .projects && navigation.selectedProject == "app")
+            #expect(tasks.sheet?.id == "task-\(Self.taskID)-detail")
+        }
+        await navigation.receive(try #require(DeepLink.workLog(Self.workLogID).url))?.value
+        #expect(tasks.sheet?.id == "worklog-\(Self.workLogID)")
+        #expect(try await tasks.repository.reads.workLog(id: Self.workLogID).id == Self.workLogID)
+        #expect(tasks.dispatch(.unsynced) && tasks.sheet?.id == "unsynced")
+        tasks.dismissSheet()
+        #expect(!tasks.showsSheet)
+    }
+
+    @Test func switchingTabsRestoresTodayAndTheSelectedProject() throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        let navigation = try makeNavigation(fixture)
+        let tasks = try #require(navigation.workspace.tasks)
+
+        navigation.showAgenda(.today)
+        navigation.select(.projects)
+        #expect(tasks.destination == .projects)
+        navigation.showProject("app")
+        navigation.select(.inbox)
+        #expect(navigation.agenda == .today && tasks.destination == .today)
+        navigation.select(.projects)
+        #expect(navigation.selectedProject == "app" && tasks.destination == .project("app"))
+
+        navigation.showProjects()
+        navigation.select(.inbox)
+        navigation.select(.projects)
+        #expect(navigation.selectedProject == nil && tasks.destination == .projects)
+    }
+
+    @Test func offlineRowActionsReplayCompleteAndReopenWithTheirOwnETags() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        let navigation = try makeNavigation(fixture)
+        let tasks = try #require(navigation.workspace.tasks)
+        await navigation.syncNow()
+        await fixture.transport.setVerification(.network)
+        navigation.showAgenda(.inbox)
+        #expect(tasks.toggle("a"))
+        navigation.showProject("app")
+        #expect(tasks.toggle("d"))
+        #expect(await tasks.mutate(sync: false) {})
+        await navigation.syncNow()
+
+        let queue = tasks.pendings
+        #expect(tasks.unsyncedCount == 2)
+        #expect(queue.map(\.kind) == [.completeTask, .reopenTask])
+        #expect(tasks.task("a")?.isClosed == true && tasks.task("d")?.isClosed == false)
+        #expect(!tasks.toggle("a"))
+        #expect(await fixture.transport.attempts.isEmpty)
+
+        await fixture.transport.setVerification(nil)
+        await navigation.syncNow()
+        let attempts = await fixture.transport.attempts
+        try #require(attempts.count == 2)
+        #expect(attempts.map(\.key) == queue.map(\.id))
+        guard case .completeTask("a", "\"4\"", _) = attempts[0].command,
+              case .reopenTask("d", "\"1\"", _) = attempts[1].command else {
+            Issue.record("Wrong commands or concurrency tokens")
+            return
+        }
+        #expect(tasks.unsyncedCount == 0)
+    }
+
+    @Test func onlySettingDueRequestsAuthorizationAndSensitiveReminderSurvivesOnlyWhileAuthorized() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        let center = SuspendingNotificationCenter()
+        let scheduler = ReminderScheduler(store: fixture.store, center: center, now: { WorkspaceFixture.now })
+        let repository = try WorkspaceRepository(store: fixture.store, transport: fixture.transport, timezone: "Europe/Warsaw",
+                                                 clock: .init { WorkspaceFixture.now }, effects: scheduler.syncEffects())
+        let navigation = try makeNavigation(fixture, repository: repository, scheduler: scheduler)
+        let tasks = try #require(navigation.workspace.tasks)
+        await navigation.syncNow()
+        #expect(await center.authorizationRequests == 0)
+        #expect(await center.pendingNotificationRequests().isEmpty)
+
+        await fixture.transport.setVerification(.network)
+        let sensitive = try #require(tasks.serverTask("f"))
+        #expect(await tasks.saveTaskEdit(sensitive, change: .init(priority: 1), sync: false))
+        #expect(await center.authorizationRequests == 0)
+        tasks.schedule("b")
+        #expect(tasks.sheet?.id == "schedule-b")
+        tasks.dismissSheet()
+        #expect(await center.authorizationRequests == 0)
+
+        let inbox = try #require(tasks.serverTask("a"))
+        #expect(await tasks.saveTaskEdit(inbox, change: .init(due: .change(nil)), sync: false))
+        #expect(await center.authorizationRequests == 0)
+
+        let scheduled = try #require(tasks.serverTask("b"))
+        let due = WorkspaceFixture.now.addingTimeInterval(120)
+        var draft = TaskDueDraft(scheduled.due, workspaceZone: tasks.timezone)
+        draft.date = due
+        #expect(await tasks.saveTaskEdit(scheduled, change: .init(due: .change(draft.due)), sync: false))
+        center.allowAuthorization()
+        var reminders = center.scheduled.stream.makeAsyncIterator()
+        let reminder = try #require(await reminders.next())
+        #expect(await center.authorizationRequests == 1)
+        #expect(reminder.fireAt == due && reminder.content.title == scheduled.title)
+
+        let other = try #require(tasks.serverTask("c"))
+        #expect(await tasks.saveTaskEdit(other, change: .init(due: .change(.date("2026-01-04"))), sync: false))
+        #expect(await center.authorizationRequests == 1)
+        #expect(await center.additions.count == 1)
+
+        await fixture.transport.setVerification(nil)
+        await navigation.syncNow()
+        #expect(tasks.unsyncedCount == 0)
+        let current = try #require(tasks.serverTask("f"))
+        #expect(await tasks.saveTaskEdit(current, change: .init(due: .change(.instant(due, timezone: "UTC"))), sync: false))
+        let redacted = try #require(await reminders.next())
+        #expect(redacted.taskID == "f" && redacted.payload.isRedacted)
+        #expect(redacted.content.title == "Taskoid reminder")
+        #expect(!redacted.content.url.contains(current.title))
+
+        navigation.showProject("private")
+        tasks.inspect(current.id)
+        #expect(tasks.showsSheet && tasks.taskGroups.flatMap(\.tasks).map(\.title) == [current.title])
+        await fixture.transport.setVerification(.problem(.forbidden))
+        await navigation.syncNow()
+        #expect(tasks.contents?.accessRevoked == true)
+        #expect(tasks.taskGroups.isEmpty && tasks.task(current.id) == nil && !tasks.showsSheet)
+        #expect(await center.pendingNotificationRequests().isEmpty)
+    }
+
+    private func makeNavigation(_ fixture: WorkspaceFixture, repository: WorkspaceRepository? = nil,
+                                scheduler: ReminderScheduler? = nil) throws -> IOSWorkspaceNavigation {
+        let connection = WorkspaceConnection(origin: try #require(URL(string: fixture.store.identity.origin)),
+                                             principalID: fixture.store.identity.principalId, workspaceID: fixture.store.identity.workspaceId,
+                                             slug: "acme", name: "Fixture", timezone: "Europe/Warsaw", weekStart: 1)
+        let name = "taskoid-ios-flow-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let workspace = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: false, assemble: { _ in
+            try (PortfolioRepository(store: fixture.store, transport: fixture.transport), repository ?? fixture.repository, scheduler)
+        })
+        try workspace.install(connection, persist: false, now: { WorkspaceFixture.now })
+        return IOSWorkspaceNavigation(workspace: workspace)
+    }
+}

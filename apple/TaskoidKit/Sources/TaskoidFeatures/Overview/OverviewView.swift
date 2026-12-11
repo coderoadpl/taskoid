@@ -3,11 +3,11 @@ import TaskoidSync
 
 public struct OverviewView: View {
     private let model: MacTasksModel
-    private let linksEnabled: Bool
+    private let openProject: ((String) -> Void)?
 
-    public init(model: MacTasksModel, linksEnabled: Bool = true) {
+    public init(model: MacTasksModel, openProject: ((String) -> Void)? = nil) {
         self.model = model
-        self.linksEnabled = linksEnabled
+        self.openProject = openProject
     }
 
     public var body: some View {
@@ -43,10 +43,12 @@ public struct OverviewView: View {
         Section(title) {
             if rows.isEmpty { Text("None").foregroundStyle(.secondary) }
             ForEach(rows) { row in
-                if linksEnabled, taskLinks, model.task(row.id) != nil {
+                if taskLinks, model.task(row.id) != nil {
                     Button { model.inspect(row.id) } label: { rowLabel(row) }.buttonStyle(.plain)
-                } else if linksEnabled, projectLinks, model.activeProjects.contains(where: { $0.id == row.id }) {
-                    Button { model.destination = .project(row.id) } label: { rowLabel(row) }.buttonStyle(.plain)
+                } else if projectLinks, model.activeProjects.contains(where: { $0.id == row.id }) {
+                    Button {
+                        if let openProject { openProject(row.id) } else { model.destination = .project(row.id) }
+                    } label: { rowLabel(row) }.buttonStyle(.plain)
                 } else {
                     rowLabel(row)
                 }

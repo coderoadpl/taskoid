@@ -13,7 +13,7 @@ gates.
 |---|---|
 | `TaskoidKit/` | One local SwiftPM package. It holds all the logic as five library targets: `TaskoidAPI`, `TaskoidStore`, `TaskoidSync`, `TaskoidFeatures`, `TaskoidSystem`, plus the `TaskoidStoreProbe` test executable. Target dependencies declare the layer rules; `gate.sh spm` enforces them with a layer-import lint and an explicit target-dependency import check in `swift build`. |
 | `Apps/TaskoidMac`, `Apps/TaskoidIOS` | Thin app entry points. Both products are named `Taskoid` and share the bundle ID `pl.coderoad.taskoid`. |
-| `AppTests/` | Hosted tests for each app. The `TaskoidMac` and `TaskoidIOS` schemes also run the platform-appropriate `TaskoidKit` tests. `TaskoidMacUI` runs the stubbed macOS UI flows; `TaskoidIOS` includes fixture-backed Portfolio UI tests. |
+| `AppTests/` | Hosted tests for each app. The `TaskoidMac` and `TaskoidIOS` schemes also run the platform-appropriate `TaskoidKit` tests. `TaskoidMacUI` runs the stubbed macOS UI flows; `TaskoidIOS` includes fixture-backed Portfolio and workspace UI tests. |
 | `project.yml` | The XcodeGen spec. `Taskoid.xcodeproj` is generated from it and gitignored. |
 | `Config/` | xcconfig layers: `Base` (Swift 6, strict concurrency, warnings as errors, deployment targets 26.0); `Signing` (bundle and App Group IDs, then the optional `Local.xcconfig`); `Unsigned` (ad-hoc signing for the gates). |
 | `Tools/` | A SwiftPM package that pins XcodeGen 2.49.0 with a committed `Package.resolved`. |
@@ -25,12 +25,12 @@ gates.
 The sidebar links to the [task screens](#macos-tasks); the menu bar offers
 [Quick Add](#macos-quick-add).
 
-## iPhone and iPad Portfolio
+## iPhone and iPad workspace
 
 On iPhone and iPad, Taskoid opens on **Portfolio**. The tab bar also includes
 **Overview**, **Inbox**, **Projects**, and **Settings**. Connect to the Taskoid
 HTTPS origin over Tailscale and pin the workspace using the same setup as on
-macOS. Inbox and Projects are read-only previews; full task flows follow in M4-15.
+macOS.
 
 Portfolio groups epics by project. Choose Week, Month, or Quarter and use the
 arrows or **Today** to move between periods. A saved window remains visible
@@ -39,9 +39,25 @@ in a sheet on iPhone or beside the list at regular width on iPad. Epic details,
 linked tasks, and WorkLogs need a live connection. **Open thread** hands a
 validated HTTPS URL to the system; resume commands and IDs can only be copied.
 
-- `taskoid://epic/<id>` selects an accessible epic in the active workspace.
-- `taskoid://view/portfolio`, `taskoid://view/overview`, and `taskoid://view/inbox`
-  switch tabs.
+In the **Inbox** tab, switch between Inbox, Today, and Upcoming. Today separates
+past-due tasks; Upcoming shows the next seven days in the workspace time zone.
+Swipe a task right to complete or reopen it, or left to schedule it. In
+**Projects**, select a project and switch between List and Board. The Projects
+tab uses a split view at regular widths. Drop a card in another status column or
+use the card's **Move to** menu.
+
+Tap a task to edit its title, status, priority, or due date, add a comment, or
+view its WorkLogs in chronological order. WorkLogs need a live connection.
+Edits queue locally and replay when connected. The **Unsynced** toolbar badge
+counts pending and blocked writes and captures that need review. If the server
+rejects a stale edit, compare the current server version with your draft before
+saving again.
+
+- `taskoid://task/<id>`, `taskoid://project/<id>`, `taskoid://worklog/<id>`, and
+  `taskoid://epic/<id>` open accessible items in the active workspace.
+- `taskoid://view/portfolio` and `taskoid://view/overview` switch tabs;
+  `taskoid://view/inbox`, `taskoid://view/today`, and `taskoid://view/upcoming`
+  open the corresponding Inbox segment.
 - `taskoid://add?title=Follow%20up` opens an editable draft and does not save it.
   The draft stays bound to the workspace that opened it.
 
@@ -160,8 +176,8 @@ carries `+01:00` (`01:30Z`). The one-shot trigger uses Gregorian components and
 the resolved fixed offset, so it cannot pick the other occurrence. Fractional
 seconds round up to the next whole second in the trigger.
 
-On macOS, each workspace scheduler is chained into `SyncEngine` alongside
-widget reloads. Snapshot commits and pending task edits reconcile, including
+On macOS and iOS, each workspace scheduler is chained into `SyncEngine`
+alongside widget reloads. Snapshot commits and pending task edits reconcile, including
 timed edits while offline. Cursor expiry leaves requests in place until a fresh
 snapshot commits. Confirmed access loss clears pending and delivered reminders
 and snoozes for that workspace. A fresh snapshot resumes scheduling on recovery.
@@ -176,8 +192,10 @@ connection. **Snooze 15 min** schedules one replacement under
 Regular reconciliation leaves snoozes and other workspaces' queues alone. An
 old notification cannot control a different active workspace.
 
-iOS due-editor wiring follows in M4-15, which closes US-086. Automated tests use
-an in-memory center and bypass live OS category registration in test hosts.
+On iOS, both the Schedule swipe action and the task detail editor use the same
+save path for due edits. Signing out clears pending and delivered reminders.
+Automated tests use an in-memory center and bypass live OS category
+registration in test hosts.
 For the manual MacBook Pro check, use a built macOS app and set the Taskoid alert
 style to Banners or Alerts under System Settings → Notifications. Save a timed
 due two minutes ahead, grant permission if prompted, and capture the delivered

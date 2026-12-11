@@ -1,11 +1,5 @@
-#if os(macOS)
 import SwiftUI
 import TaskoidSync
-
-private enum DueMode: String, CaseIterable, Identifiable {
-    case none = "None", date = "Date", timed = "Date and time"
-    var id: Self { self }
-}
 
 struct TaskDetailView: View {
     let model: MacTasksModel
@@ -14,10 +8,7 @@ struct TaskDetailView: View {
     @State private var title: String
     @State private var statusID: String?
     @State private var priority: Int
-    @State private var dueMode: DueMode
-    @State private var dueDate: Date
-    @State private var dueZoneID: String
-    private var dueZone: TimeZone { TimeZone(identifier: dueZoneID) ?? model.timezone }
+    @State private var due: TaskDueDraft
     @State private var comment = ""
     @FocusState private var editingTitle: Bool
 
@@ -30,20 +21,7 @@ struct TaskDetailView: View {
         _title = State(initialValue: draft.title)
         _statusID = State(initialValue: draft.statusID)
         _priority = State(initialValue: draft.priority)
-        switch draft.due {
-        case .date(let value):
-            _dueMode = State(initialValue: .date)
-            _dueZoneID = State(initialValue: TimeZone.gmt.identifier)
-            _dueDate = State(initialValue: TimelineDay(iso: value)?.date ?? .now)
-        case .instant(let date, let timezone):
-            _dueMode = State(initialValue: .timed)
-            _dueZoneID = State(initialValue: timezone)
-            _dueDate = State(initialValue: date)
-        case nil:
-            _dueMode = State(initialValue: .none)
-            _dueZoneID = State(initialValue: model.timezone.identifier)
-            _dueDate = State(initialValue: .now)
-        }
+        _due = State(initialValue: TaskDueDraft(draft.due, workspaceZone: model.timezone))
     }
 
     private var current: WorkspaceTask? { model.serverTask(baseline.id) }
@@ -87,9 +65,9 @@ struct TaskDetailView: View {
                 }
             }.padding(16)
         }
-        .frame(width: 620, height: 630)
+        .workspaceSheetSize(width: 620, height: 630)
         .accessibilityIdentifier("task-detail-sheet")
-        .onAppear { editingTitle = review == nil }
+        .workspaceFocusOnAppear { editingTitle = review == nil }
     }
 
     private var fields: some View {
@@ -107,26 +85,7 @@ struct TaskDetailView: View {
             Picker("Priority", selection: $priority) {
                 ForEach(1...4, id: \.self) { Text("P\($0)").tag($0) }
             }
-            Picker("Due", selection: $dueMode) {
-                ForEach(DueMode.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .onChange(of: dueMode) { before, after in
-                if after == .timed, before == .date || dueZoneID == TimeZone.gmt.identifier {
-                    var calendar = Calendar(identifier: .gregorian)
-                    calendar.timeZone = model.timezone
-                    let components = TimelineDay.calendar.dateComponents([.year, .month, .day], from: dueDate)
-                    dueDate = calendar.date(from: components) ?? dueDate
-                    dueZoneID = model.timezone.identifier
-                } else if after == .date {
-                    dueDate = TimelineDay(local: dueDate, zone: dueZone).date
-                    dueZoneID = TimeZone.gmt.identifier
-                }
-            }
-            if dueMode != .none {
-                DatePicker(dueMode == .date ? "Due date" : "Due time (\(dueZone.identifier))", selection: $dueDate,
-                           displayedComponents: dueMode == .date ? [.date] : [.date, .hourAndMinute])
-                    .environment(\.timeZone, dueZone)
-            }
+            TaskDueFields(draft: $due)
         }
         .disabled(pending || waitingForServer)
     }
@@ -164,16 +123,8 @@ struct TaskDetailView: View {
         }
     }
 
-    private var draftDue: WorkspaceDue? {
-        switch dueMode {
-        case .none: nil
-        case .date: .date(TimelineDay(dueDate).iso)
-        case .timed: .instant(dueDate, timezone: dueZoneID)
-        }
-    }
-
     private var hasChanges: Bool {
-        title != baseline.title || statusID != baseline.statusID || priority != baseline.priority || draftDue != baseline.due
+        title != baseline.title || statusID != baseline.statusID || priority != baseline.priority || due.due != baseline.due
     }
 
     private var validFields: Bool {
@@ -190,7 +141,7 @@ struct TaskDetailView: View {
         let edit = WorkspaceTaskEdit(title: title == baseline.title ? nil : title,
                                      statusID: statusID == baseline.statusID ? nil : statusID,
                                      priority: priority == baseline.priority ? nil : priority,
-                                     due: draftDue == baseline.due ? .unchanged : .change(draftDue))
+                                     due: due.due == baseline.due ? .unchanged : .change(due.due))
         Task {
             if await model.saveTaskEdit(current, change: edit, replacing: review) { close() }
         }
@@ -212,4 +163,3 @@ struct TaskDetailView: View {
 
     private func close() { model.sheet = review == nil ? nil : .unsynced }
 }
-#endif
