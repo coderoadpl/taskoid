@@ -297,16 +297,20 @@ describe('toSwiftDocument', () => {
     expect(remaining.filter((values) => widenedEnumValues.some((widened) => widened.every((value) => values.includes(value))))).toEqual([]);
   });
 
-  it('widens Problem.code and keeps quick-add code enums closed', () => {
+  it('widens Problem.code and quick-add blocker codes while keeping warning enums closed', () => {
     const document = realDocument();
     const swift = toSwiftDocument(document);
     expect(at(swift, 'components', 'schemas', 'Problem', 'properties', 'code')).toEqual({ type: 'string' });
-    const quickAddCodes = (input: JsonObject): string[][] => objectNodes(at(input, 'components', 'schemas', 'tasksQuickResponse'))
-      .flatMap((node) => objectNodes(at(node, 'properties', 'code')).map(enumValues));
-    const canonicalCodes = quickAddCodes(document);
-    expect(canonicalCodes).not.toHaveLength(0);
-    expect(canonicalCodes.every((values) => values.length > 0)).toBe(true);
-    expect(quickAddCodes(swift)).toEqual(canonicalCodes);
+    const quickAddNodes = (input: JsonObject, field: 'warnings' | 'blockers'): JsonObject[] =>
+      objectNodes(at(input, 'components', 'schemas', 'tasksQuickResponse'))
+        .flatMap((node) => objectNodes(at(node, 'properties', field, 'items', 'properties', 'code')));
+    const canonicalWarnings = quickAddNodes(document, 'warnings').map(enumValues);
+    expect(canonicalWarnings).not.toHaveLength(0);
+    expect(canonicalWarnings.every((values) => values.length > 0)).toBe(true);
+    expect(quickAddNodes(swift, 'warnings').map(enumValues)).toEqual(canonicalWarnings);
+    const swiftBlockers = quickAddNodes(swift, 'blockers');
+    expect(swiftBlockers).not.toHaveLength(0);
+    expect(swiftBlockers.every((node) => enumValues(node).length === 0 && node['type'] === 'string')).toBe(true);
   });
 
   it('inlines JSON-value $defs as an unconstrained schema and rejects any other $defs', () => {
