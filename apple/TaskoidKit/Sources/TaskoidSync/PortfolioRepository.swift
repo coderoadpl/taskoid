@@ -40,14 +40,6 @@ package struct PortfolioRepository: Sendable {
         access = AccessGuard(store: store, transport: transport, effects: .init(), activeStore: activeStore)
     }
 
-    package static func liveWorkspace(connection: WorkspaceConnection, sessionID: UUID, appGroup: String) throws -> (Self, SyncEngine) {
-        let transport = try HTTPSyncTransport(scope: connection.identity, workspaceSlug: connection.slug, sessionID: sessionID, host: "taskoid-mac")
-        let store = try GRDBTaskoidStore.open(location: StoreLocation.resolve(appGroup: appGroup), identity: transport.scope)
-        let activeStore = ActiveStoreKey(suiteName: appGroup)
-        return try (Self(store: store, transport: transport, activeStore: activeStore),
-                    SyncEngine(store: store, transport: transport, activeStore: activeStore))
-    }
-
     package func load(visible: PortfolioDays, expanded: PortfolioDays, slot: PortfolioCacheSlot) async throws -> PortfolioWindowRead {
         do {
             let snapshot = try await scopedRead { epoch in

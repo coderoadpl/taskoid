@@ -50,6 +50,30 @@ struct LiveSyncTests {
         let titles = try await base.snapshot().snapshot.tasks.map(\.title)
         #expect(titles.filter { $0 == title }.count == 1)
         #expect(titles.filter { $0 == uncertainTitle }.count == 1)
+
+        let workspace = try WorkspaceRepository(store: fixture.store, transport: base, timezone: me.workspace.timezone)
+        let local = try await workspace.local()
+        let task = try #require(local.confirmedTasks.first { $0.title == title })
+        let serverTitle = "Server edited \(title)"
+        _ = try await base.send(.updateTask(id: task.id, ifMatch: task.etag, body: .init(title: serverTitle)),
+                                idempotencyKey: UUID().uuidString.lowercased())
+        let draft = WorkspaceTaskEdit(title: "Local edited \(title)", due: .change(.date("2027-01-02")))
+        try await workspace.edit(task, change: draft)
+        try await workspace.synchronize(poll: false)
+        let conflicted = try await workspace.local()
+        let conflict = try #require(conflicted.pending.first { $0.isConflict && $0.taskID == task.id })
+        let current = try #require(conflicted.confirmedTasks.first { $0.id == task.id })
+        #expect(current.title == serverTitle)
+        #expect(current.etag != task.etag)
+        #expect(conflict.proposedEdit?.title == draft.title)
+
+        try await workspace.edit(current, change: draft, replacing: conflict)
+        try await workspace.synchronize(poll: false)
+        let resolved = try await workspace.local()
+        let edited = try #require(resolved.confirmedTasks.first { $0.id == task.id })
+        #expect(edited.title == draft.title)
+        #expect(edited.due == .date("2027-01-02"))
+        #expect(resolved.pending.isEmpty)
     }
 
     private static func demoCredential(_ origin: URL) async throws -> SyncCredential {

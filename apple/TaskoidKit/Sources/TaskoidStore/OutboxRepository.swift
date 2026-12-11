@@ -113,9 +113,7 @@ package struct OutboxRepository: Sendable {
     }
 
     package func replayCandidates() async throws -> [OutboxRecord] {
-        try await writer.read { db in
-            try OutboxRecord.fetchAll(db, sql: "SELECT * FROM outbox WHERE state IN ('queued', 'attempted') ORDER BY createdAt, id")
-        }
+        try await writer.read { try StoreTransaction(db: $0).replayCandidates() }
     }
 
     package func claimable(now: Date) async throws -> [OutboxRecord] {

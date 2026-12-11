@@ -108,6 +108,60 @@ import Testing
         #expect(await fixture.transport.sent.map(\.key) == [edit.clientMutationId])
     }
 
+    @Test func widgetEpicsRequireEvidenceFromANormalProject() async throws {
+        let fixture = try SyncFixture()
+        defer { fixture.clean() }
+        var snapshot = try SyncFixture.snapshot()
+        var sensitive = try #require(snapshot.snapshot.projects.first)
+        sensitive.id = "private"
+        sensitive.sensitivity = .sensitive
+        snapshot.snapshot.projects.append(sensitive)
+
+        let epic = try WireJSON.decode(SyncSnapshot.SnapshotPayload.EpicsPayloadPayload.self, from: Data("""
+            {"id":"private-epic","name":"Sensitive epic title","description":"","workspaceId":"workspace",
+             "ref":"E-1","state":"active","rank":"a","color":"gray","ownerActorId":null,
+             "startOn":null,"targetOn":null,"startedAt":null,"completedAt":null,"cancelledAt":null,
+             "createdByActorId":"actor","updatedByActorId":"actor","createdAt":"2026-01-01T00:00:00Z",
+             "updatedAt":"2026-01-01T00:00:00Z","version":1,
+             "progress":{"total":0,"notStarted":0,"started":0,"completed":0,"cancelled":0,"percent":null,"points":null}}
+            """.utf8))
+        var publicEpic = epic
+        publicEpic.id = "public-epic"
+        publicEpic.name = "Normal epic title"
+        snapshot.snapshot.epics = [epic, publicEpic]
+        snapshot.snapshot.tasks[0].epicId = publicEpic.id
+        await fixture.transport.setSnapshot(snapshot)
+
+        try await fixture.engine.sync()
+        let widget = try await fixture.store.widgetSnapshot(.epics)
+        #expect(widget.rows.map(\.entityId) == [publicEpic.id])
+    }
+
+    @Test func anOptimisticTaskInASensitiveProjectNeverEntersTaskWidgets() async throws {
+        let fixture = try SyncFixture()
+        defer { fixture.clean() }
+        var snapshot = try SyncFixture.snapshot()
+        var sensitive = try #require(snapshot.snapshot.projects.first)
+        sensitive.id = "private"
+        sensitive.sensitivity = .sensitive
+        snapshot.snapshot.projects.append(sensitive)
+        await fixture.transport.setSnapshot(snapshot)
+        try await fixture.engine.sync()
+
+        var optimistic = try #require(try await fixture.store.tasks().first)
+        optimistic.id = "local-private"
+        optimistic.projectId = sensitive.id
+        optimistic.title = "Private draft"
+        optimistic.dueDate = "2025-01-01"
+        optimistic.dueAt = nil
+        try await fixture.engine.enqueue(.createTask(.init(title: optimistic.title, projectId: sensitive.id)), optimisticTask: optimistic)
+
+        #expect(try await fixture.store.tasks().contains { $0.id == "local-private" })
+        for kind in [WidgetKind.today, .nextTask] {
+            #expect(try await fixture.store.widgetSnapshot(kind).rows.map(\.entityId) == ["task-1"])
+        }
+    }
+
     @Test(arguments: [-1.0, 86_400.0, 86_401.0])
     func outOfWindowAttemptsAreBlocked(delta: TimeInterval) async throws {
         let fixture = try SyncFixture()

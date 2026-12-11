@@ -1,0 +1,138 @@
+#if os(macOS)
+import SwiftUI
+import TaskoidSync
+
+struct UnsyncedView: View {
+    let model: MacTasksModel
+    @State private var discard: WorkspacePending?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Unsynced changes").font(.title2.bold())
+                Spacer()
+                Button("Done") { model.sheet = nil }.keyboardShortcut(.cancelAction)
+            }
+            if model.pendings.isEmpty {
+                ContentUnavailableView("Everything is synced", systemImage: "checkmark.circle")
+            } else {
+                List {
+                    section("Needs attention", model.pendings.filter { !$0.isRetryable })
+                    section("Pending", model.pendings.filter(\.isRetryable))
+                }
+                .listStyle(.inset)
+            }
+            if let error = model.actionError ?? model.connectionMessage {
+                Text(error).font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+        .frame(width: 580, height: 410)
+        .accessibilityIdentifier("unsynced-sheet")
+        .confirmationDialog("Discard this local change?", isPresented: .init(get: { discard != nil }, set: { if !$0 { discard = nil } }),
+                            titleVisibility: .visible, presenting: discard) { item in
+            Button("Discard change", role: .destructive) {
+                Task { await model.mutate(sync: false) { try await model.repository.discard(item) } }
+            }
+        } message: { item in
+            Text(item.isRetryable ? "Discarding stops future retries. It does not undo a change already received by the server." :
+                    "The local edit will be removed. The server version will not change.")
+        }
+    }
+
+    @ViewBuilder private func section(_ title: String, _ items: [WorkspacePending]) -> some View {
+        if !items.isEmpty {
+            Section(title) {
+                ForEach(items) { item in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(item.label).font(.headline)
+                        if let task = item.taskID.flatMap({ model.serverTask($0) }) {
+                            Text("\(task.ref) · \(task.title)").lineLimit(2)
+                        } else if let raw = item.rawText, model.contents?.accessRevoked != true {
+                            Text(raw).lineLimit(2)
+                        }
+                        Text(item.reason).font(.callout).foregroundStyle(.secondary)
+                        HStack {
+                            if item.isRetryable {
+                                Button("Retry") { Task { await model.synchronize() } }.disabled(model.syncing)
+                            }
+                            if item.canEditCapture, model.contents?.accessRevoked == false {
+                                Button("Fix quick add") { model.sheet = .quickAdd(item) }
+                                Button("Save as plain Inbox title") {
+                                    guard let text = item.rawText else { return }
+                                    Task { await model.mutate { try await model.repository.capture(text, projectID: nil, replacing: item, plain: true) } }
+                                }.disabled(model.writing || (item.rawText?.utf16.count ?? 0) > 500)
+                            }
+                            if item.isConflict, let id = item.taskID, model.serverTask(id) != nil {
+                                Button("Review server version") { model.inspect(id, review: item) }
+                            }
+                            Button("Copy local change") { _ = SystemPasteboardWriter().write(item.copyText) }
+                            if item.canDiscard { Button("Discard", role: .destructive) { discard = item } }
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    .padding(.vertical, 6)
+                    .accessibilityIdentifier("unsynced-\(item.state.rawValue)")
+                }
+            }
+        }
+    }
+}
+
+extension WorkspacePending {
+    var label: String {
+        switch kind {
+        case .quickCapture: "Quick add"
+        case .createTask: "Create task"
+        case .updateTask: "Edit task"
+        case .completeTask: "Complete task"
+        case .reopenTask: "Reopen task"
+        case .addComment: "Add comment"
+        }
+    }
+}
+
+struct WorkspaceCaptureSheet: View {
+    let model: MacTasksModel
+    let review: WorkspacePending?
+    @State private var text: String
+    @FocusState private var typing: Bool
+
+    init(model: MacTasksModel, review: WorkspacePending?) {
+        self.model = model
+        self.review = review
+        _text = State(initialValue: review?.rawText ?? "")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(review == nil ? "Quick add" : "Fix quick add").font(.title2.bold())
+            TextField("What needs doing?", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .focused($typing)
+                .accessibilityIdentifier("quick-add-text")
+            Text("Taskoid saves the original text locally and parses it when connected. Check Unsynced if the parse needs review.")
+                .font(.callout).foregroundStyle(.secondary)
+            if let error = model.actionError { Text(error).foregroundStyle(.red) }
+            HStack {
+                Spacer()
+                Button("Cancel") { model.sheet = review == nil ? nil : .unsynced }.keyboardShortcut(.cancelAction)
+                Button("Add task") { save() }.keyboardShortcut(.defaultAction)
+                    .disabled(model.writing || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || text.utf16.count > 2000)
+            }
+        }
+        .padding(16)
+        .frame(width: 450)
+        .onAppear { typing = true }
+        .accessibilityIdentifier("quick-add-sheet")
+    }
+
+    private func save() {
+        Task {
+            if await model.mutate({ try await model.repository.capture(text, projectID: nil, replacing: review) }) {
+                model.sheet = review == nil ? nil : .unsynced
+            }
+        }
+    }
+}
+#endif

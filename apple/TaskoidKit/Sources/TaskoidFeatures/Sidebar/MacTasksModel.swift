@@ -1,0 +1,262 @@
+import Foundation
+import Observation
+import TaskoidSync
+
+@MainActor
+@Observable
+public final class MacTasksModel {
+    enum Sheet: Identifiable {
+        case palette, quickAdd(WorkspacePending?), task(String, WorkspacePending?), unsynced
+
+        var id: String {
+            switch self {
+            case .palette: "palette"
+            case .quickAdd(let review): "quick-add-\(review?.id ?? "new")"
+            case .task(let id, let review): "task-\(id)-\(review?.id ?? "detail")"
+            case .unsynced: "unsynced"
+            }
+        }
+    }
+
+    public var destination: WorkspaceDestination = .portfolio {
+        didSet { if destination != oldValue { selectedTaskID = nil; filter = .all } }
+    }
+    public var showsSheet: Bool { sheet != nil }
+    public var title: String {
+        if case .project(let id) = destination { return contents?.projects.first { $0.id == id }?.name ?? "Project" }
+        return destination.title
+    }
+
+    private(set) var contents: WorkspaceContents?
+    private(set) var overview: WorkspaceOverview?
+    private(set) var overviewError: String?
+    private(set) var connectionMessage: String?
+    private(set) var writing = false
+    private(set) var syncing = false
+    var actionError: String?
+    var sheet: Sheet?
+    var selectedTaskID: String?
+    var filter = ProjectList.Filter.all
+    var board = false
+
+    let timezone: TimeZone
+    let repository: WorkspaceRepository
+    private let now: @Sendable () -> Date
+    private let onRevoked: @MainActor () -> Void
+    private var reloadID = UUID()
+    private var needsSync = false
+    @ObservationIgnored private var mutationTail: Task<Bool, Never>?
+    @ObservationIgnored private var queuedMutationCount = 0
+
+    init(repository: WorkspaceRepository, timezone: String, now: @escaping @Sendable () -> Date = { .now }, onRevoked: @escaping @MainActor () -> Void = {}) {
+        self.repository = repository
+        self.timezone = TimeZone(identifier: timezone) ?? .gmt
+        self.now = now
+        self.onRevoked = onRevoked
+    }
+
+    var pendings: [WorkspacePending] { contents?.pending ?? [] }
+    var conflict: WorkspacePending? { pendings.first { $0.isConflict } }
+    var activeProjects: [(id: String, name: String)] {
+        (contents?.projects ?? []).filter { $0.archivedAt == nil && !$0.isInbox }.map { ($0.id, $0.name) }
+    }
+
+    var taskGroups: [TaskGroup] {
+        guard let contents else { return [] }
+        let days = TaskDays(now: now(), timezone: timezone)
+        switch destination {
+        case .inbox: return Inbox.groups(in: contents)
+        case .today: return Today.groups(in: contents, days: days)
+        case .upcoming: return Upcoming.groups(in: contents, days: days)
+        case .project(let id):
+            let tasks = ProjectList.tasks(in: contents, projectID: id, filter: filter)
+            return tasks.isEmpty ? [] : [.init(title: title, tasks: tasks)]
+        default: return []
+        }
+    }
+
+    var selectedTask: WorkspaceTask? { taskGroups.lazy.flatMap(\.tasks).first { $0.id == selectedTaskID } }
+    var statusByID: [String: WorkspaceStatus] { Dictionary(uniqueKeysWithValues: (contents?.statuses ?? []).map { ($0.id, $0) }) }
+
+    func task(_ id: String) -> WorkspaceTask? { contents?.tasks.first { $0.id == id } }
+    func serverTask(_ id: String) -> WorkspaceTask? { contents?.confirmedTasks.first { $0.id == id } }
+    func statuses(for projectID: String) -> [WorkspaceStatus] {
+        (contents?.statuses ?? []).filter { $0.projectID == projectID && !$0.isArchived }
+    }
+
+    @discardableResult
+    public func dispatch(_ action: WorkspaceAction) -> Bool {
+        switch action {
+        case .navigate(let target): destination = target
+        case .quickAdd:
+            guard contents?.accessRevoked != true else { return false }
+            sheet = .quickAdd(nil)
+        case .palette: sheet = .palette
+        case .unsynced: sheet = .unsynced
+        case .previous, .next:
+            let rows = taskGroups.flatMap(\.tasks)
+            guard !rows.isEmpty else { return false }
+            let offset = action == .next ? 1 : -1
+            let index = rows.firstIndex { $0.id == selectedTaskID }.map { max(0, min(rows.count - 1, $0 + offset)) }
+            selectedTaskID = rows[index ?? (offset > 0 ? 0 : rows.count - 1)].id
+        case .toggleComplete:
+            guard let task = selectedTask, !task.pending else { return false }
+            enqueueMutation { try await self.repository.toggle(task) }
+        case .edit:
+            guard let task = selectedTask else { return false }
+            inspect(task.id)
+        }
+        return true
+    }
+
+    func runPaletteAction(_ action: WorkspaceAction) {
+        guard case .palette = sheet, dispatch(action) else { return }
+        if case .palette = sheet { sheet = nil }
+    }
+
+    func inspect(_ id: String, review: WorkspacePending? = nil) {
+        selectedTaskID = id
+        sheet = .task(id, review)
+    }
+
+    func move(_ id: String, to status: WorkspaceStatus) {
+        guard let task = task(id), task.projectID == status.projectID,
+              statuses(for: task.projectID).contains(status), task.statusID != status.id,
+              !task.pending else { return }
+        enqueueMutation { try await self.repository.edit(task, change: .init(statusID: status.id)) }
+    }
+
+    public func runWhileActive() async {
+        do {
+            while !Task.isCancelled {
+                await reload()
+                await synchronize(poll: true)
+                try await Task.sleep(for: .seconds(15))
+            }
+        } catch { return }
+    }
+
+    func synchronize(poll: Bool = false) async {
+        if syncing {
+            if !poll { needsSync = true }
+            return
+        }
+        syncing = true
+        defer { syncing = false }
+        var polling = poll
+        repeat {
+            needsSync = false
+            do {
+                try await repository.synchronize(poll: polling)
+                connectionMessage = nil
+            } catch is CancellationError {
+                return
+            } catch SyncError.superseded {
+            } catch SyncError.busy {
+                connectionMessage = nil
+            } catch {
+                connectionMessage = ConnectionFeedback.message(for: error)
+            }
+            await reload()
+            if destination == .overview { await loadCachedOverview() }
+            polling = false
+        } while needsSync && !Task.isCancelled
+    }
+
+    func reload() async {
+        let request = UUID()
+        reloadID = request
+        do {
+            let next = try await repository.local()
+            guard !Task.isCancelled, request == reloadID else { return }
+            let previouslyRevoked = contents?.accessRevoked == true
+            contents = next
+            if next.accessRevoked {
+                overview = nil
+                if case .task = sheet { sheet = nil }
+                if case .quickAdd = sheet { sheet = nil }
+                if !previouslyRevoked { onRevoked() }
+            } else if case .task(let id, _) = sheet, task(id) == nil {
+                sheet = nil
+            }
+            if case .project(let id) = destination, !activeProjects.contains(where: { $0.id == id }) {
+                destination = .projects
+            }
+        } catch {
+            guard !Task.isCancelled, request == reloadID else { return }
+            contents = nil
+            overview = nil
+            connectionMessage = ConnectionFeedback.message(for: error)
+        }
+    }
+
+    func loadCachedOverview() async {
+        do {
+            let value = try await repository.reads.cachedOverview()
+            if !Task.isCancelled, contents?.accessRevoked != true { overview = value }
+        } catch SyncError.accessLost {
+            overview = nil
+        } catch { return }
+    }
+
+    func loadOverview() async {
+        overviewError = nil
+        await loadCachedOverview()
+        guard !Task.isCancelled else { return }
+        do {
+            let value = try await repository.reads.overview()
+            guard !Task.isCancelled, contents?.accessRevoked != true else { return }
+            overview = value
+        } catch is CancellationError {
+            return
+        } catch SyncError.superseded {
+            await loadCachedOverview()
+        } catch {
+            guard !Task.isCancelled else { return }
+            overviewError = ConnectionFeedback.message(for: error)
+            if (error as? SyncError) == .accessLost { await reload() }
+        }
+    }
+
+    @discardableResult
+    func mutate(sync: Bool = true, _ mutation: @escaping @MainActor () async throws -> Void) async -> Bool {
+        await enqueueMutation(sync: sync, mutation).value
+    }
+
+    @discardableResult
+    private func enqueueMutation(sync: Bool = true, _ mutation: @escaping @MainActor () async throws -> Void) -> Task<Bool, Never> {
+        let previous = mutationTail
+        queuedMutationCount += 1
+        writing = true
+        let next = Task {
+            _ = await previous?.value
+            let succeeded = await performMutation(sync: sync, mutation)
+            queuedMutationCount -= 1
+            if queuedMutationCount == 0 {
+                mutationTail = nil
+                writing = false
+            }
+            return succeeded
+        }
+        mutationTail = next
+        return next
+    }
+
+    private func performMutation(sync: Bool, _ mutation: () async throws -> Void) async -> Bool {
+        actionError = nil
+        do {
+            try await mutation()
+            await reload()
+            if sync { Task { await synchronize() } }
+            return true
+        } catch {
+            actionError = switch error as? SyncError {
+            case .invalidCommand: "This change is incomplete or no longer applies. Check the fields and try again."
+            case .superseded: "This entry changed while you were reviewing it. The list has been refreshed."
+            default: ConnectionFeedback.message(for: error)
+            }
+            await reload()
+            return false
+        }
+    }
+}

@@ -1,0 +1,151 @@
+import Foundation
+import TaskoidAPI
+import TaskoidStore
+@testable import TaskoidSync
+
+struct WorkspaceFixture {
+    static let now = Date(timeIntervalSince1970: 1_767_312_000)
+    let folder: URL
+    let store: GRDBTaskoidStore
+    let transport: WorkspaceStub
+    let repository: WorkspaceRepository
+
+    init() throws {
+        folder = FileManager.default.temporaryDirectory.appending(component: "taskoid-workspace-\(UUID())")
+        let identity = StoreIdentity(origin: "https://taskoid.example.test", principalId: "owner", workspaceId: "workspace")
+        store = try GRDBTaskoidStore.open(at: folder.appending(component: "store.sqlite"), identity: identity,
+                                          options: .init(observesSuspensionNotifications: false))
+        transport = try WorkspaceStub(scope: identity, binding: store.installID)
+        repository = try WorkspaceRepository(store: store, transport: transport, timezone: "Europe/Warsaw", clock: .init { Self.now })
+    }
+
+    func cleanup() {
+        try? store.close()
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    static func snapshot(title: String = "Triage inbox", version: Int = 4) throws -> SyncSnapshot {
+        let timestamp = "2026-01-01T10:00:00Z"
+        func project(_ id: String, _ key: String, _ title: String, inbox: Bool = false, sensitive: Bool = false) -> String {
+            """
+            {"id":"\(id)","key":"\(key)","name":"\(title)","isInbox":\(inbox),"sensitivity":"\(sensitive ? "sensitive" : "normal")",
+             "description":"","color":"gray","estimateScheme":"count","createdAt":"\(timestamp)","updatedAt":"\(timestamp)","version":1}
+            """
+        }
+        func status(_ id: String, _ project: String, _ name: String, _ category: String, rank: String = "a") -> String {
+            """
+            {"id":"\(id)","projectId":"\(project)","name":"\(name)","category":"\(category)","color":"gray","rank":"\(rank)","isDefault":false}
+            """
+        }
+        func task(_ id: String, _ name: String, project: String, status: String, category: String = "unstarted",
+                  due: String = "null", blocked: Bool = false, version: Int = 1) -> String {
+            """
+            {"id":"\(id)","title":"\(name)","description":"","projectId":"\(project)","statusId":"\(status)","rank":"\(id)",
+             "statusCategory":"\(category)","ref":"T-\(id)","priority":2,"blocked":\(blocked),"labelIds":[],"externalRefs":[],
+             "createdAt":"\(timestamp)","updatedAt":"\(timestamp)","createdBy":"owner","createdByActorId":"actor","tenantId":"acme",
+             "updatedByActorId":"actor","workspaceId":"workspace","due":\(due),"version":\(version)}
+            """
+        }
+        let projects = [project("inb", "INB", "Inbox", inbox: true), project("app", "APP", "App"),
+                        project("private", "PVT", "Sensitive", sensitive: true)]
+        let statuses = [status("inbox-todo", "inb", "To do", "unstarted"), status("todo", "app", "To do", "unstarted"),
+                        status("doing", "app", "Doing", "started", rank: "b"), status("done", "app", "Done", "completed", rank: "c")]
+        let tasks = [
+            task("a", title, project: "inb", status: "inbox-todo", due: #"{"kind":"date","date":"2026-01-01"}"#, version: version),
+            task("b", "Today in Warsaw", project: "app", status: "todo", due: #"{"kind":"instant","at":"2026-01-01T23:30:00Z","tz":"UTC"}"#),
+            task("c", "Tomorrow", project: "app", status: "doing", category: "started", due: #"{"kind":"date","date":"2026-01-03"}"#, blocked: true),
+            task("d", "Done", project: "app", status: "done", category: "completed", due: #"{"kind":"date","date":"2026-01-02"}"#),
+            task("e", "Too far", project: "app", status: "todo", due: #"{"kind":"date","date":"2026-01-10"}"#),
+            task("f", "Sensitive title", project: "private", status: "private-todo", due: #"{"kind":"date","date":"2026-01-01"}"#),
+        ]
+        return try WireJSON.decode(SyncSnapshot.self, from: Data("""
+            {"seq":"\(version)","snapshot": {
+              "workspace":{"id":"workspace","name":"Acme","slug":"acme","timezone":"Europe/Warsaw","weekStart":1,"locale":"en","createdAt":"\(timestamp)"},
+              "projects":[\(projects.joined(separator: ","))],"statuses":[\(statuses.joined(separator: ","))],
+              "tasks":[\(tasks.joined(separator: ","))],"epics":[],"labels":[],"sections":[],"taskRelations":[],
+              "comments":[{"id":"note","taskId":"a","kind":"note","body":"Existing note","authorActorId":"actor","createdAt":"\(timestamp)","version":1}]
+            }}
+            """.utf8))
+    }
+
+    static func overview(_ name: String) throws -> SyncOverview {
+        try WireJSON.decode(SyncOverview.self, from: Data("""
+            {"projects":[{"id":"app","key":"APP","name":"\(name)","color":"gray","openCount":2,"startedCount":1,"lastActivityAt":"2026-01-01T10:00:00Z"}],
+             "epics":[],"blocked":[],"needsDecision":[],"activeWorkLogs":[],"unroutedWorkLogs":[]}
+            """.utf8))
+    }
+}
+
+actor WorkspaceStub: WorkspaceReadTransport {
+    struct Attempt: Sendable {
+        let key: String
+        let command: SyncCommand
+    }
+
+    nonisolated let scope: StoreIdentity
+    nonisolated let receiptBinding: String
+    private var currentSnapshot: SyncSnapshot
+    private var currentOverview: SyncOverview
+    private var verification: SyncError?
+    private var reject: SyncError?
+    private var blockers = false
+    private var overviewHook: (@Sendable () async throws -> Void)?
+    private(set) var overviews = 0
+    private(set) var attempts: [Attempt] = []
+    private(set) var quickRequests: [QuickRequest] = []
+    private(set) var logTaskIDs: [String] = []
+
+    init(scope: StoreIdentity, binding: String) throws {
+        self.scope = scope
+        receiptBinding = binding
+        currentSnapshot = try WorkspaceFixture.snapshot()
+        currentOverview = try WorkspaceFixture.overview("Saved App")
+    }
+
+    func setVerification(_ error: SyncError?) { verification = error }
+    func setWriteError(_ error: SyncError?) { reject = error }
+    func setBlockers(_ value: Bool) { blockers = value }
+    func setSnapshot(_ value: SyncSnapshot) { currentSnapshot = value }
+    func setOverview(_ value: SyncOverview) { currentOverview = value }
+    func onNextOverview(_ callback: @escaping @Sendable () async throws -> Void) { overviewHook = callback }
+
+    func verifyScope() throws -> VerifiedScope {
+        if let verification { throw verification }
+        return .init(identity: scope, workspaceSlug: "acme", timezone: "Europe/Warsaw", inboxProjectId: "inb")
+    }
+
+    func hasChanges(since: String) -> Bool { currentSnapshot.seq != since }
+    func snapshot() -> SyncSnapshot { currentSnapshot }
+    func overview() async throws -> SyncOverview {
+        overviews += 1
+        let value = currentOverview
+        let hook = overviewHook
+        overviewHook = nil
+        try await hook?()
+        return value
+    }
+
+    func portfolio(_ query: PortfolioQuery) -> SyncPortfolio {
+        .init(today: "2026-01-02", timezone: "Europe/Warsaw", projects: [], unassignedEpics: [])
+    }
+
+    func previewQuick(_ request: QuickRequest) -> QuickPreview {
+        quickRequests.append(request)
+        return .init(blockers: blockers ? [.init(.unknownName, request.text)] : [])
+    }
+
+    func send(_ command: SyncCommand, idempotencyKey: String) throws -> SyncReceipt {
+        attempts.append(.init(key: idempotencyKey, command: command))
+        if let reject { throw reject }
+        return .init(idempotentReplayed: false)
+    }
+
+    func taskWorkLogs(taskID: String, cursor: String?) -> PortfolioPage<EpicWorkLog> {
+        logTaskIDs.append(taskID)
+        let newer = EpicWorkLog(id: "new", title: "New log", host: "host", agentKind: "t3", state: "open",
+                                timestamp: WorkspaceFixture.now, action: .url("https://example.test/threads/one"))
+        let older = EpicWorkLog(id: "old", title: "Old log", host: "host", agentKind: "codex", state: "ended",
+                                timestamp: WorkspaceFixture.now.addingTimeInterval(-1), action: .terminal(["codex", "resume", "one"]))
+        return .init(items: [newer, older], nextCursor: nil)
+    }
+}

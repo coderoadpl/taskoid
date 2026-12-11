@@ -34,7 +34,10 @@ struct SyncFixture {
             {
               "seq": "\(seq)", "snapshot": {
                 "workspace": {"id":"\(workspaceId)","name":"Acme","slug":"acme","timezone":"UTC","weekStart":1,"locale":"en","createdAt":"2026-01-01T00:00:00Z"},
-                "projects": [], "statuses": [], "sections": [], "labels": [], "epics": [], "comments": [], "taskRelations": [],
+                "projects": [{
+                  "id":"inbox","key":"INB","name":"Inbox","isInbox":true,"sensitivity":"normal","description":"",
+                  "color":"gray","estimateScheme":"count","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","version":1
+                }], "statuses": [], "sections": [], "labels": [], "epics": [], "comments": [], "taskRelations": [],
                 "tasks": [{
                   "id":"task-1","title":"Seed task","description":"Seed description","workspaceId":"\(workspaceId)","tenantId":"acme",
                   "projectId":"inbox","statusId":"todo","statusCategory":"unstarted","rank":"V0V","ref":"INB-1","priority":2,

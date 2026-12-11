@@ -52,11 +52,11 @@ struct WorkLogActions {
 import AppKit
 import SwiftUI
 
-private struct WorkspaceLinkOpener: LinkOpener {
+struct WorkspaceLinkOpener: LinkOpener {
     func open(_ url: URL) -> Bool { NSWorkspace.shared.open(url) }
 }
 
-private struct SystemPasteboardWriter: PasteboardWriter {
+struct SystemPasteboardWriter: PasteboardWriter {
     func write(_ value: String) -> Bool {
         NSPasteboard.general.clearContents()
         return NSPasteboard.general.setString(value, forType: .string)

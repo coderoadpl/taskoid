@@ -13,6 +13,13 @@ targets:
   TaskoidMac:
     type: application
     platform: macOS
+    info:
+      path: build/TaskoidMac-Info.plist
+      properties:
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: pl.coderoad.taskoid.board-task
+            UTTypeConformsTo:
+              - public.data
     sources:
       - Apps/TaskoidMac
     dependencies:
@@ -43,6 +50,17 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(TASKOID_BUNDLE_ID).mac-tests
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/Taskoid.app/Contents/MacOS/Taskoid
         BUNDLE_LOADER: $(TEST_HOST)
+  TaskoidMacUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - AppTests/TaskoidMacUITests
+    dependencies:
+      - target: TaskoidMac
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(TASKOID_BUNDLE_ID).mac-ui-tests
+        TEST_TARGET_NAME: TaskoidMac
   TaskoidIOS:
     type: application
     platform: iOS
@@ -88,6 +106,14 @@ schemes:
         - package: TaskoidKit/TaskoidSyncTests
         - package: TaskoidKit/TaskoidFeaturesTests
         - package: TaskoidKit/TaskoidSystemTests
+  TaskoidMacUI:
+    build:
+      targets:
+        TaskoidMac: all
+    test:
+      targets:
+        - name: TaskoidMacUITests
+          parallelizable: false
   TaskoidIOS:
     build:
       targets:

@@ -1,0 +1,88 @@
+import Foundation
+
+public enum WorkspaceDestination: Hashable, Sendable {
+    case portfolio, overview, inbox, today, upcoming, projects, project(String)
+
+    public static let primary: [Self] = [.portfolio, .overview, .inbox, .today, .upcoming, .projects]
+
+    public var title: String {
+        switch self {
+        case .portfolio: "Portfolio"
+        case .overview: "Overview"
+        case .inbox: "Inbox"
+        case .today: "Today"
+        case .upcoming: "Upcoming"
+        case .projects: "Projects"
+        case .project: "Project"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .portfolio: "chart.bar.xaxis"
+        case .overview: "rectangle.grid.2x2"
+        case .inbox: "tray"
+        case .today: "calendar"
+        case .upcoming: "calendar.badge.clock"
+        case .projects, .project: "folder"
+        }
+    }
+}
+
+public enum WorkspaceAction: Equatable, Sendable {
+    case navigate(WorkspaceDestination), quickAdd, previous, next, toggleComplete, edit, palette, unsynced
+}
+
+public struct WorkspaceShortcuts: Sendable {
+    private var prefixAt: TimeInterval?
+
+    public init() {}
+
+    public mutating func reset() { prefixAt = nil }
+
+    public mutating func route(_ key: String, at timestamp: TimeInterval, typing: Bool, modified: Bool) -> (WorkspaceAction?, consumed: Bool) {
+        let prefix = prefixAt
+        reset()
+        guard !typing, !modified else { return (nil, false) }
+        if let prefix, (0...0.8).contains(timestamp - prefix) {
+            switch key {
+            case "p": return (.navigate(.portfolio), true)
+            case "o": return (.navigate(.overview), true)
+            case "i": return (.navigate(.inbox), true)
+            case "t": return (.navigate(.today), true)
+            case "u": return (.navigate(.upcoming), true)
+            default: break
+            }
+        }
+        switch key {
+        case "g": prefixAt = timestamp; return (nil, true)
+        case "q": return (.quickAdd, true)
+        case "j": return (.next, true)
+        case "k": return (.previous, true)
+        case "x": return (.toggleComplete, true)
+        case "e": return (.edit, true)
+        default: return (nil, false)
+        }
+    }
+}
+
+struct WorkspacePaletteItem: Identifiable {
+    let title: String
+    let hint: String
+    let action: WorkspaceAction
+    var id: String { title }
+
+    static let commands: [Self] = zip(WorkspaceDestination.primary, ["G P", "G O", "G I", "G T", "G U", ""]).map {
+        .init(title: $0.title, hint: $1, action: .navigate($0))
+    } + [
+        .init(title: "Quick add", hint: "Q", action: .quickAdd),
+        .init(title: "Edit selected task", hint: "E", action: .edit),
+        .init(title: "Complete or reopen selected task", hint: "X", action: .toggleComplete),
+        .init(title: "Unsynced changes", hint: "", action: .unsynced),
+    ]
+
+    static func matching(_ query: String, commands: [Self]) -> [Self] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty ? commands : commands.filter { $0.title.localizedCaseInsensitiveContains(query) }
+    }
+}

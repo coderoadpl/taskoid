@@ -9,6 +9,9 @@ import TaskoidSystem
 final class MacQuickAddShortcut: NSObject, NSApplicationDelegate {
     static var isHostedTest: Bool {
         let env = ProcessInfo.processInfo.environment
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--workspace-ui-test") { return true }
+        #endif
         return env["TASKOID_MAC_TEST_HOST"] == "1" || env["XCTestConfigurationFilePath"] != nil
     }
 
@@ -25,9 +28,22 @@ final class MacQuickAddShortcut: NSObject, NSApplicationDelegate {
     override init() {
         testSuite = Self.isHostedTest ? "taskoid.test.\(UUID())" : nil
         defaults = testSuite.flatMap(UserDefaults.init(suiteName:)) ?? .standard
-        workspace = MacWorkspaceModel(defaults: defaults)
+        workspace = Self.makeWorkspace(defaults: defaults)
         binding = Self.isHostedTest ? .quickAdd : .load(from: defaults)
         super.init()
+    }
+
+    private static func makeWorkspace(defaults: UserDefaults) -> MacWorkspaceModel {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--workspace-ui-test") {
+            do {
+                return try MacWorkspaceModel.uiTestFixture(environment: ProcessInfo.processInfo.environment, defaults: defaults)
+            } catch {
+                preconditionFailure("Invalid workspace UI test fixture: \(error)")
+            }
+        }
+        #endif
+        return MacWorkspaceModel(defaults: defaults)
     }
 
     isolated deinit { removeTestDefaults() }

@@ -271,6 +271,13 @@ extension HTTPSyncTransport: PortfolioReadTransport {
     }
 }
 
+extension HTTPSyncTransport: WorkspaceReadTransport {
+    package func taskWorkLogs(taskID: String, cursor: String?) async throws -> PortfolioPage<EpicWorkLog> {
+        let page = try await request { try await client.workLogs(.init(cursor: cursor, limit: 50, taskId: taskID)).data }
+        return .init(items: page.items.map(EpicWorkLog.init), nextCursor: page.nextCursor)
+    }
+}
+
 private final class NoRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,

@@ -53,6 +53,13 @@ package enum SyncCommand: Sendable {
     case reopenTask(id: String, ifMatch: String?, body: Components.Schemas.TaskReopenRequest)
     case addComment(id: String, body: Components.Schemas.CommentCreateRequest)
 
+    var taskID: String? {
+        switch self {
+        case .updateTask(let id, _, _), .completeTask(let id, _, _), .reopenTask(let id, _, _), .addComment(let id, _): id
+        case .quickCapture, .createTask: nil
+        }
+    }
+
     func entry(createdAt: Date, mutationID: UUID) throws -> NewOutboxEntry {
         switch self {
         case .quickCapture(let capture):
