@@ -42,7 +42,6 @@ struct TaskDueDraft {
         } else if mode == .date {
             date = TimelineDay(local: date, zone: zone).date
             zoneID = TimeZone.gmt.identifier
-
         }
         self.mode = mode
     }

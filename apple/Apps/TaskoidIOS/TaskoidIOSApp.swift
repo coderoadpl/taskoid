@@ -24,8 +24,17 @@ struct TaskoidIOSApp: App {
 }
 
 struct IOSRootView: View {
-    private enum Sheet {
+    private enum Sheet: Identifiable {
         case onboarding, capture(LinkedCapture), inspector(PortfolioModel), workspace(MacTasksModel)
+
+        var id: String {
+            switch self {
+            case .onboarding: "onboarding"
+            case .capture(let capture): "capture-\(capture.id)"
+            case .inspector: "inspector"
+            case .workspace: "workspace"
+            }
+        }
     }
 
     @State private var navigation: IOSWorkspaceNavigation
@@ -55,11 +64,9 @@ struct IOSRootView: View {
                 }
             }
         }
-        .sheet(isPresented: Binding(get: { sheet != nil }, set: { if !$0 { dismissSheet() } })) {
-            if let sheet {
-                sheetContent(sheet)
-                    .safeAreaInset(edge: .top, spacing: 0) { DeepLinkNoticeView(router: workspace.deepLinkRouter) }
-            }
+        .sheet(item: Binding(get: { sheet }, set: { if $0 == nil { dismissSheet() } })) { sheet in
+            sheetContent(sheet)
+                .safeAreaInset(edge: .top, spacing: 0) { DeepLinkNoticeView(router: workspace.deepLinkRouter) }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if sheet == nil { DeepLinkNoticeView(router: workspace.deepLinkRouter) }
@@ -114,7 +121,7 @@ struct IOSRootView: View {
         case .capture(let capture):
             LinkedQuickAddView(workspace: workspace, capture: capture).id(capture.id)
         case .workspace(let model):
-            WorkspaceSheetContent(model: model).id(ObjectIdentifier(model))
+            WorkspaceSheetContent(model: model, retainContentDuringDismissal: true).id(ObjectIdentifier(model))
         case .inspector(let model):
             EpicInspectorView(model: model)
                 .presentationDragIndicator(.visible)
@@ -162,7 +169,7 @@ struct IOSRootView: View {
                 connectPlaceholder
             }
         case .inbox:
-            if let model = workspace.tasks, tab == selectedTab {
+            if let model = workspace.tasks {
                 VStack(spacing: 0) {
                     Picker("Agenda", selection: Binding(get: { navigation.agenda }, set: navigation.showAgenda)) {
                         Text("Inbox").tag(WorkspaceDestination.inbox)
@@ -173,7 +180,7 @@ struct IOSRootView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                     .accessibilityIdentifier("agenda-picker")
-                    WorkspaceTaskScreen(model: model, directNavigation: true)
+                    if tab == selectedTab { WorkspaceTaskScreen(model: model, directNavigation: true) }
                 }
                 .id(ObjectIdentifier(model))
             } else {

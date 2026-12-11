@@ -39,39 +39,35 @@ public final class IOSWorkspaceNavigation {
         onboardingPresented = workspace.portfolio == nil
     }
 
-    public var agenda: WorkspaceDestination {
-        switch workspace.tasks?.destination {
-        case .today: .today
-        case .upcoming: .upcoming
-        default: .inbox
+    public private(set) var agenda: WorkspaceDestination = .inbox
+    public private(set) var selectedProject: String?
+
+    private func destination(for tab: IOSWorkspaceTab) -> WorkspaceDestination? {
+        switch tab {
+        case .inbox: agenda
+        case .projects: selectedProject.map(WorkspaceDestination.project) ?? .projects
+        default: tab.destination
         }
     }
 
-    public var selectedProject: String? {
-        if case .project(let id) = workspace.tasks?.destination { return id }
-        return nil
-    }
-
     public func select(_ tab: IOSWorkspaceTab) {
-        if self.tab == tab { return }
-        self.tab = tab
-        if tab != .portfolio { workspace.portfolio?.closeInspector() }
-        if let destination = tab.destination { workspace.tasks?.destination = destination }
+        guard self.tab != tab else { return }
+        if let destination = destination(for: tab) { display(destination) }
+        else {
+            self.tab = tab
+            workspace.portfolio?.closeInspector()
+        }
     }
 
     public func showAgenda(_ destination: WorkspaceDestination) {
         guard [.inbox, .today, .upcoming].contains(destination) else { return }
-        select(.inbox)
-        workspace.tasks?.destination = destination
+        display(destination)
     }
 
-    public func showProject(_ id: String) {
-        select(.projects)
-        workspace.tasks?.destination = .project(id)
-    }
+    public func showProject(_ id: String) { display(.project(id)) }
 
     public func showProjects() {
-        if tab == .projects { workspace.tasks?.destination = .projects }
+        if tab == .projects { display(.projects) }
     }
 
     public func connect() {
@@ -81,7 +77,8 @@ public final class IOSWorkspaceNavigation {
     }
 
     public func didConnect() {
-        if let destination = tab.destination { workspace.tasks?.destination = destination }
+        selectedProject = nil
+        if let destination = destination(for: tab) { workspace.tasks?.destination = destination }
     }
 
     public static func setStoreSuspended(_ suspended: Bool) {
@@ -111,7 +108,11 @@ public final class IOSWorkspaceNavigation {
     }
 
     public func signOut() async {
-        if await workspace.disconnect() { display(.portfolio) }
+        if await workspace.disconnect() {
+            agenda = .inbox
+            selectedProject = nil
+            display(.portfolio)
+        }
     }
 
     @discardableResult
@@ -127,7 +128,6 @@ public final class IOSWorkspaceNavigation {
                 let destination = WorkspaceDestination(view)
                 tasks?.dismissSheet()
                 display(destination)
-                tasks?.destination = destination
             case .epic, .task, .project, .workLog:
                 guard !formPresented, !onboardingPresented, workspace.linkedCapture == nil else {
                     throw DeepLinkRouter.NavigationError.formOpen
@@ -155,12 +155,20 @@ public final class IOSWorkspaceNavigation {
     }
 
     private func display(_ destination: WorkspaceDestination) {
-        tab = switch destination {
-        case .portfolio: .portfolio
-        case .overview: .overview
-        case .inbox, .today, .upcoming: .inbox
-        case .projects, .project: .projects
+        switch destination {
+        case .portfolio: tab = .portfolio
+        case .overview: tab = .overview
+        case .inbox, .today, .upcoming:
+            agenda = destination
+            tab = .inbox
+        case .projects:
+            selectedProject = nil
+            tab = .projects
+        case .project(let id):
+            selectedProject = id
+            tab = .projects
         }
         if tab != .portfolio { workspace.portfolio?.closeInspector() }
+        workspace.tasks?.destination = destination
     }
 }

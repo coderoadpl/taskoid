@@ -80,25 +80,40 @@ public struct WorkspaceSheets: ViewModifier {
 
 public struct WorkspaceSheetContent: View {
     private let model: MacTasksModel
+    private let retainContentDuringDismissal: Bool
+    @State private var lastSheet: MacTasksModel.Sheet?
 
-    public init(model: MacTasksModel) { self.model = model }
+    public init(model: MacTasksModel, retainContentDuringDismissal: Bool = false) {
+        self.model = model
+        self.retainContentDuringDismissal = retainContentDuringDismissal
+        _lastSheet = State(initialValue: model.sheet)
+    }
 
     public var body: some View {
-        if let sheet = model.sheet {
-            Group {
-                switch sheet {
-                case .palette: WorkspacePaletteView(model: model)
-                case .quickAdd(let item): WorkspaceCaptureSheet(model: model, review: item)
-                case .task(let id, let review):
-                    if let task = model.serverTask(id) { TaskDetailView(model: model, task: task, review: review) }
-                case .schedule(let id):
-                    if let task = model.serverTask(id) { TaskScheduleView(model: model, task: task) }
-                case .workLog(let id): LinkedWorkLogView(model: model, id: id)
-                case .unsynced: UnsyncedView(model: model)
-                }
+        Group {
+            if let sheet = model.sheet ?? (retainContentDuringDismissal ? lastSheet : nil) {
+                content(sheet)
             }
-            .id(sheet.id)
         }
+        .onChange(of: model.sheet?.id) {
+            if retainContentDuringDismissal, let sheet = model.sheet { lastSheet = sheet }
+        }
+    }
+
+    private func content(_ sheet: MacTasksModel.Sheet) -> some View {
+        Group {
+            switch sheet {
+            case .palette: WorkspacePaletteView(model: model)
+            case .quickAdd(let item): WorkspaceCaptureSheet(model: model, review: item)
+            case .task(let id, let review):
+                if let task = model.serverTask(id) { TaskDetailView(model: model, task: task, review: review) }
+            case .schedule(let id):
+                if let task = model.serverTask(id) { TaskScheduleView(model: model, task: task) }
+            case .workLog(let id): LinkedWorkLogView(model: model, id: id)
+            case .unsynced: UnsyncedView(model: model)
+            }
+        }
+        .id(sheet.id)
     }
 }
 

@@ -37,11 +37,13 @@ struct IOSProjectsScreen: View {
             .navigationBarTitleDisplayMode(.inline)
     }
 
-    private var project: some View {
-        WorkspaceTaskScreen(model: model, directNavigation: true)
-            .navigationTitle(model.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { IOSUnsyncedToolbar(model: model) }
+    @ViewBuilder private var project: some View {
+        if navigation.tab == .projects {
+            WorkspaceTaskScreen(model: model, directNavigation: true)
+                .navigationTitle(model.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { IOSUnsyncedToolbar(model: model) }
+        }
     }
 }
 

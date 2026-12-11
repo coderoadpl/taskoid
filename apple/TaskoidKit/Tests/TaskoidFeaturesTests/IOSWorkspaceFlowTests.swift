@@ -54,6 +54,27 @@ struct IOSWorkspaceFlowTests {
         #expect(!tasks.showsSheet)
     }
 
+    @Test func switchingTabsRestoresTodayAndTheSelectedProject() throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        let navigation = try makeNavigation(fixture)
+        let tasks = try #require(navigation.workspace.tasks)
+
+        navigation.showAgenda(.today)
+        navigation.select(.projects)
+        #expect(tasks.destination == .projects)
+        navigation.showProject("app")
+        navigation.select(.inbox)
+        #expect(navigation.agenda == .today && tasks.destination == .today)
+        navigation.select(.projects)
+        #expect(navigation.selectedProject == "app" && tasks.destination == .project("app"))
+
+        navigation.showProjects()
+        navigation.select(.inbox)
+        navigation.select(.projects)
+        #expect(navigation.selectedProject == nil && tasks.destination == .projects)
+    }
+
     @Test func offlineRowActionsReplayCompleteAndReopenWithTheirOwnETags() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }
