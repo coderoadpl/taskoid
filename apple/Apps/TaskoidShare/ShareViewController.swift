@@ -12,12 +12,10 @@ final class ShareViewController: UIViewController {
         isModalInPresentation = true
         let host = UIHostingController(rootView: ShareCaptureScreen(load: { [weak self] in
             guard let self, let context = extensionContext else { throw CancellationError() }
-            let payload = try await Self.payload(from: context.inputItems.compactMap { $0 as? NSExtensionItem })
-            guard let group = Bundle.main.object(forInfoDictionaryKey: "TaskoidAppGroup") as? String,
-                  !group.isEmpty, let model = QuickAddModel.shareCapture(appGroup: group, payload: payload) else {
-                throw ShareError.noWorkspace
+            let group = Bundle.main.object(forInfoDictionaryKey: "TaskoidAppGroup") as? String ?? ""
+            return try await QuickAddModel.shareCapture(appGroup: group) {
+                try await Self.payload(from: context.inputItems.compactMap { $0 as? NSExtensionItem })
             }
-            return model
         }, cancel: { [weak self] in self?.finish(saved: false) }, saved: { [weak self] in self?.finish(saved: true) }))
         addChild(host)
         host.view.translatesAutoresizingMaskIntoConstraints = false
@@ -70,14 +68,14 @@ final class ShareViewController: UIViewController {
                 }
             }
         }
+        for item in items {
+            if let title = item.attributedTitle?.string {
+                do { return try SharePayloadExtractor.extract(title: title) }
+                catch SharePayloadExtractor.Failure.empty { }
+            }
+        }
         throw SharePayloadExtractor.Failure.empty
     }
-}
-
-private enum ShareError: LocalizedError {
-    case noWorkspace
-
-    var errorDescription: String? { "Open Taskoid and sync a workspace before sharing to it." }
 }
 
 private struct ShareCaptureScreen: View {

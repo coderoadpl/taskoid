@@ -59,6 +59,7 @@ public final class IOSWorkspaceNavigation {
 
     public func select(_ tab: IOSWorkspaceTab) {
         guard self.tab != tab else { return }
+        if tab == .projects { reconcile() }
         if let destination = destination(for: tab) { display(destination) }
         else {
             self.tab = tab
@@ -83,8 +84,15 @@ public final class IOSWorkspaceNavigation {
         onboardingPresented = true
     }
 
+    public var isSelectedProjectMissing: Bool {
+        guard let selectedProject else { return false }
+        return workspace.tasks?.contents?.project(matching: selectedProject) == nil
+    }
+
     public func reconcile() {
-        if tab == .projects, workspace.tasks?.destination == .projects { selectedProject = nil }
+        guard isSelectedProjectMissing else { return }
+        if tab == .projects { display(.projects) }
+        else { selectedProject = nil }
     }
 
     public func didConnect() {

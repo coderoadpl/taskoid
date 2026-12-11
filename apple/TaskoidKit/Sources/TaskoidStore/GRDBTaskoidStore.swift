@@ -26,9 +26,11 @@ package final class GRDBTaskoidStore: TaskoidStore {
     package static func open(
         location: StoreLocation,
         identity: StoreIdentity,
-        options: StoreOptions = StoreOptions()
+        options: StoreOptions = StoreOptions(),
+        migratingFrom legacy: StoreLocation? = nil
     ) throws -> GRDBTaskoidStore {
-        try open(at: location.databaseURL(for: identity.key), identity: identity, options: options)
+        try open(at: location.databaseURL(for: identity.key), identity: identity, options: options,
+                 legacyURL: location.widgetsAvailable ? legacy?.databaseURL(for: identity.key) : nil)
     }
 
     package static func open(
@@ -36,19 +38,31 @@ package final class GRDBTaskoidStore: TaskoidStore {
         identity: StoreIdentity,
         options: StoreOptions = StoreOptions()
     ) throws -> GRDBTaskoidStore {
+        try open(at: databaseURL, identity: identity, options: options, legacyURL: nil)
+    }
+
+    private static func open(at databaseURL: URL, identity: StoreIdentity, options: StoreOptions,
+                             legacyURL: URL?) throws -> GRDBTaskoidStore {
         try FileManager.default.createDirectory(
             at: databaseURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
         return try openStores.withLock { stores in
             let canonicalURL = canonicalDatabaseURL(databaseURL)
+            if let legacyURL = legacyURL.map(canonicalDatabaseURL), legacyURL != canonicalURL,
+               StoreFiles.urls(of: legacyURL).contains(where: { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }) {
+                guard stores[legacyURL]?.contains(where: { $0.value != nil }) != true else {
+                    throw StoreError.coordinationFailed("the legacy store is still open")
+                }
+                try LegacyStoreMigration.migrate(from: legacyURL, to: canonicalURL, identity: identity)
+            }
             let (pool, installID) = try FileCoordination.write(canonicalURL) { url in
                 let pool = try DatabasePool(
                     path: url.path(percentEncoded: false),
                     configuration: StoreConfiguration.make(readonly: false, options: options)
                 )
                 do {
-                    return (pool, try prepare(pool, for: identity))
+                    return (pool, try prepare(pool, for: identity, clearMigrationMarker: legacyURL != nil))
                 } catch {
                     try? pool.close()
                     throw error
@@ -61,7 +75,7 @@ package final class GRDBTaskoidStore: TaskoidStore {
         }
     }
 
-    private static func prepare(_ pool: DatabasePool, for identity: StoreIdentity) throws -> String {
+    private static func prepare(_ pool: DatabasePool, for identity: StoreIdentity, clearMigrationMarker: Bool) throws -> String {
         let migrator = StoreSchema.migrator
         if try pool.read(migrator.hasBeenSuperseded) {
             throw StoreError.schemaTooNew
@@ -87,6 +101,7 @@ package final class GRDBTaskoidStore: TaskoidStore {
                 workspaceId: try transaction.meta(.workspaceId) ?? ""
             )
             guard stored == identity, let installID = try transaction.meta(.installId) else { throw StoreError.identityMismatch }
+            if clearMigrationMarker { try transaction.setMeta(.migratedLegacyInstallId, nil) }
             return installID
         }
     }

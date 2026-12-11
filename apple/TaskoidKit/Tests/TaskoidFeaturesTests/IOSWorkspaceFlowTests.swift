@@ -54,11 +54,12 @@ struct IOSWorkspaceFlowTests {
         #expect(!tasks.showsSheet)
     }
 
-    @Test func switchingTabsRestoresTodayAndTheSelectedProject() throws {
+    @Test func switchingTabsRestoresTodayAndTheSelectedProject() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }
         let navigation = try makeNavigation(fixture)
         let tasks = try #require(navigation.workspace.tasks)
+        await navigation.syncNow()
 
         navigation.showAgenda(.today)
         navigation.select(.projects)
@@ -75,13 +76,15 @@ struct IOSWorkspaceFlowTests {
         #expect(navigation.selectedProject == nil && tasks.destination == .projects)
     }
 
-    @Test func reloadClearsTheSelectedProjectWhenItDisappears() async throws {
+    @Test(arguments: [IOSWorkspaceTab.projects, .inbox])
+    func reloadClearsTheSelectedProjectWhenItDisappears(on tab: IOSWorkspaceTab) async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }
         let navigation = try makeNavigation(fixture)
         let tasks = try #require(navigation.workspace.tasks)
         await navigation.syncNow()
         navigation.showProject("app")
+        navigation.select(tab)
         #expect(navigation.selectedProject == "app")
 
         var snapshot = try WorkspaceFixture.snapshot(version: 5)
@@ -91,9 +94,12 @@ struct IOSWorkspaceFlowTests {
         await fixture.transport.setSnapshot(snapshot)
         try await tasks.repository.synchronize(poll: false)
         await tasks.reload()
+        #expect(navigation.isSelectedProjectMissing)
         navigation.reconcile()
-        #expect(navigation.selectedProject == nil)
-        #expect(tasks.destination == .projects && navigation.tab == .projects)
+        #expect(navigation.selectedProject == nil && navigation.tab == tab)
+        if tab == .inbox { #expect(tasks.destination == .inbox) }
+        navigation.select(.projects)
+        #expect(navigation.selectedProject == nil && tasks.destination == .projects && navigation.tab == .projects)
     }
 
     @Test(arguments: [false, true]) func quickCapturePreviewsOnlineAndSavesRawOffline(offline: Bool) async throws {

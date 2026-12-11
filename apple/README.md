@@ -77,12 +77,22 @@ without a workspace and an explicit save.
 
 From Safari or another app, use **Share → Taskoid** to open the same composer
 with editable text. A web share starts with the page title and HTTP(S) URL;
-plain text works too. Unsupported URL schemes and input over 2,000 UTF-16 code
-units are rejected rather than silently altered. The share extension never
-uses the network or stores credentials. Saving writes to the pinned workspace
-through the shared App Group, closes the database connection, and then returns
-to the source app. The main app replays the entry using its original idempotency
-key. Cancel leaves the outbox unchanged.
+plain text works too. Imported text is quoted so Quick Add treats it as literal
+text, not task metadata. The extension strips spoofing format controls while
+keeping RTL text and emoji joiners. It rejects raw input over 8,000 UTF-16 code
+units before normalizing, and rejects drafts over 2,000 units after quoting.
+
+The sheet displays the pinned workspace slug beside **Save to Taskoid**. If
+the active workspace changes or access is lost, the save is refused. The
+extension checks the store schema, queues the capture in the shared App Group
+and closes the database before returning to the source app. It never uses the
+network or stores credentials. The app replays the capture with its original
+idempotency key. Cancel leaves the outbox unchanged.
+
+When a signed iOS upgrade first opens a workspace with a legacy local store
+and no shared store, it verifies a SQLite backup in the App Group before
+removing the legacy database and its sidecars. Pending writes and the install
+identity stay intact. The upgrade never replaces an independent shared store.
 
 The unsigned iOS gate verifies the embedded extension and activation rules,
 Quick Capture, and prefilled links. Shared-outbox tests use two independent

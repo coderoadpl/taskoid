@@ -74,7 +74,7 @@ struct IOSRootView: View {
         }
         .onOpenURL { _ = receiveURL($0) }
         .onChange(of: workspace.tasks.map(ObjectIdentifier.init)) { navigation.didConnect() }
-        .onChange(of: workspace.tasks?.destination) { navigation.reconcile() }
+        .onChange(of: navigation.isSelectedProjectMissing) { navigation.reconcile() }
         .onChange(of: scenePhase) { _, phase in
             IOSWorkspaceNavigation.setStoreSuspended(phase == .background)
         }

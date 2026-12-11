@@ -38,7 +38,7 @@ package struct StoreLocation: Hashable, Sendable {
                                                              appropriateFor: nil, create: true))
     }
 
-    private static func local(applicationSupport: URL) -> StoreLocation {
+    package static func local(applicationSupport: URL) -> StoreLocation {
         StoreLocation(storesDirectory: appending(fallbackStoresPath, to: applicationSupport), widgetsAvailable: false)
     }
 

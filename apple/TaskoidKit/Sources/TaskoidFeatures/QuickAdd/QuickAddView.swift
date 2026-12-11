@@ -66,7 +66,14 @@ public struct QuickAddView: View {
                 }
             }
             HStack {
-                feedback
+                VStack(alignment: .leading, spacing: 4) {
+                    if let slug = model.shareWorkspaceSlug {
+                        Text("Workspace: \(slug)")
+                            .font(.callout.weight(.semibold))
+                            .accessibilityIdentifier("quick-add-workspace")
+                    }
+                    feedback
+                }
                 Spacer()
                 if !model.confirmationShown {
                     Button(submitTitle) { submit() }
@@ -121,7 +128,8 @@ public struct QuickAddView: View {
                 Button("Retry") { model.refreshPreview() }.controlSize(.small)
             }
         case .accessLost:
-            Label("Workspace access changed. Reconnect in Settings. Your draft is still here.", systemImage: "lock")
+            Label(model.isShareCapture ? "The selected workspace changed or is unavailable. Open Taskoid and share again." :
+                      "Workspace access changed. Reconnect in Settings. Your draft is still here.", systemImage: "lock")
                 .font(.callout).foregroundStyle(.secondary)
         case .offline, .idle: EmptyView()
         }

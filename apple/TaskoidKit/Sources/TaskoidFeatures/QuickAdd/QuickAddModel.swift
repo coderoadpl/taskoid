@@ -59,15 +59,27 @@ public final class QuickAddModel {
         }
     }
 
-    public static func shareCapture(appGroup: String, payload: SharePayload) -> QuickAddModel? {
-        guard let location = StoreLocation.shared(appGroup: appGroup),
-              let writer = ExtensionCaptureWriter(location: location, activeStore: .init(suiteName: appGroup)) else { return nil }
+    private struct ShareWorkspaceUnavailable: LocalizedError {
+        var errorDescription: String? { "Open Taskoid and sync a workspace before sharing to it." }
+    }
+
+    public static func shareCapture(appGroup: String, loadPayload: @MainActor () async throws -> SharePayload) async throws -> QuickAddModel {
+        guard !appGroup.isEmpty, let location = StoreLocation.shared(appGroup: appGroup) else { throw ShareWorkspaceUnavailable() }
+        return try await shareCapture(location: location, activeStore: .init(suiteName: appGroup), loadPayload: loadPayload)
+    }
+
+    static func shareCapture(location: StoreLocation, activeStore: ActiveStoreKey,
+                             loadPayload: @MainActor () async throws -> SharePayload) async throws -> QuickAddModel {
+        guard let writer = ExtensionCaptureWriter(location: location, activeStore: activeStore) else { throw ShareWorkspaceUnavailable() }
+        let payload = try await loadPayload()
+        try Task.checkCancellation()
         let model = QuickAddModel(extensionWriter: writer)
         model.text = payload.text
         return model
     }
 
     var isShareCapture: Bool { extensionWriter != nil }
+    var shareWorkspaceSlug: String? { extensionWriter?.workspaceSlug }
 
     var isOffline: Bool { !networkAvailable || phase == .offline }
     var referenceInstant: Date? { capture?.referenceInstant }

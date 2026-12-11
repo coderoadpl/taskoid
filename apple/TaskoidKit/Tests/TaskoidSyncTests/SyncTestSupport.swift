@@ -64,7 +64,10 @@ final class ManualSyncClock: Sendable {
     func advance(_ seconds: TimeInterval) { time.withLock { $0.addTimeInterval(seconds) } }
 }
 
-actor FakeSyncTransport: SyncTransport {
+actor FakeSyncTransport: WorkspaceReadTransport {
+    func workLog(id: String) throws -> EpicWorkLog { throw SyncError.problem(.notFound) }
+    func taskWorkLogs(taskID: String, cursor: String?) -> PortfolioPage<EpicWorkLog> { .init(items: [], nextCursor: nil) }
+
     struct Send: Sendable {
         let key: String
         let command: SyncCommand

@@ -20,29 +20,44 @@ public enum SharePayloadExtractor {
     }
 
     package static let textLimit = 2_000
+    private static let rawLimit = 4 * textLimit
 
     public static func extract(title: String? = nil, url: URL? = nil, text: String? = nil) throws -> SharePayload {
+        let link = url?.absoluteString
+        for input in [title, text, link].compactMap(\.self) {
+            guard input.utf16.prefix(rawLimit + 1).count <= rawLimit else { throw Failure.tooLong }
+        }
         let plain = normalize(text ?? "")
+        let heading = normalize(title ?? "")
         let raw: String
-        if let url {
+        if let url, let link {
             guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
-                  let host = url.host(), !host.isEmpty, url.user == nil, url.password == nil else {
+                  let host = url.host(), !host.isEmpty, url.user == nil, url.password == nil,
+                  !link.unicodeScalars.contains(where: { isSeparator($0) || isSpoofingFormat($0) }) else {
                 throw Failure.unsupportedURL
             }
-            let link = url.absoluteString
-            guard !link.unicodeScalars.contains(where: isSeparator) else { throw Failure.unsupportedURL }
-            let title = normalize(title ?? "")
-            raw = [title.isEmpty ? (plain == link ? "" : plain) : title, link].filter { !$0.isEmpty }.joined(separator: " ")
+            let literal = heading.isEmpty ? (plain == link ? "" : plain) : heading
+            raw = literal.isEmpty ? link : "\(quoted(literal)) \(link)"
         } else {
-            raw = plain.isEmpty ? normalize(title ?? "") : plain
+            let literal = plain.isEmpty ? heading : plain
+            guard !literal.isEmpty else { throw Failure.empty }
+            raw = quoted(literal)
         }
-        guard !raw.isEmpty else { throw Failure.empty }
         guard raw.utf16.count <= textLimit else { throw Failure.tooLong }
         return SharePayload(text: raw)
     }
 
+    private static func quoted(_ text: String) -> String {
+        let escaped = text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        return "\"\(escaped)\""
+    }
+
     private static func normalize(_ text: String) -> String {
-        text.unicodeScalars.split(whereSeparator: isSeparator).map(String.init).joined(separator: " ")
+        text.unicodeScalars.filter { !isSpoofingFormat($0) }.split(whereSeparator: isSeparator).map(String.init).joined(separator: " ")
+    }
+
+    private static func isSpoofingFormat(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.properties.generalCategory == .format && scalar.value != 0x200C && scalar.value != 0x200D
     }
 
     private static func isSeparator(_ scalar: Unicode.Scalar) -> Bool {
