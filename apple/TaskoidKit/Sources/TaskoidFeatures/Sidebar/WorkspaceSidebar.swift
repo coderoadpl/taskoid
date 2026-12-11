@@ -67,7 +67,7 @@ private struct WorkspaceSheetContent: View {
             Group {
                 switch sheet {
                 case .palette: WorkspacePaletteView(model: model)
-                case .quickAdd(let item): QuickAddView(model: model, review: item)
+                case .quickAdd(let item): WorkspaceCaptureSheet(model: model, review: item)
                 case .task(let id, let review):
                     if let task = model.serverTask(id) { TaskDetailView(model: model, task: task, review: review) }
                 case .unsynced: UnsyncedView(model: model)

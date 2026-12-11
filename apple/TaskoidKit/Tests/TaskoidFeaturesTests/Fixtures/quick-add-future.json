@@ -1,0 +1,32 @@
+{
+  "ok": true,
+  "data": {
+    "mode": "preview",
+    "preview": {
+      "task": {
+        "title": "Call",
+        "projectId": "prj_01kc000000e008000000000001",
+        "sectionId": null,
+        "labelIds": [],
+        "priority": 4,
+        "due": {"kind": "date", "date": "2026-11-30"},
+        "deadline": {"kind": "date", "date": "2026-12-01"},
+        "start": {"kind": "instant", "at": "2026-11-30T09:00:00.000Z", "tz": "Europe/Warsaw"},
+        "durationMinutes": null,
+        "assigneeActorId": null
+      },
+      "tokens": [{"kind": "project", "start": 5, "end": 12, "text": "#Kamper", "name": "Kamper"}],
+      "resolutions": [],
+      "warnings": [],
+      "blockers": [{"code": "future_blocker", "start": 5, "end": 12, "text": "#Kamper"}],
+      "metadata": {
+        "originalText": "Call #Kamper",
+        "tokens": [],
+        "parserVersion": "1",
+        "locale": "pl",
+        "referenceInstant": "2026-11-29T23:30:00.000Z",
+        "timezone": "Europe/Warsaw"
+      }
+    }
+  }
+}

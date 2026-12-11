@@ -129,9 +129,9 @@ actor WorkspaceStub: WorkspaceReadTransport {
         .init(today: "2026-01-02", timezone: "Europe/Warsaw", projects: [], unassignedEpics: [])
     }
 
-    func previewQuick(_ request: QuickRequest) -> Bool {
+    func previewQuick(_ request: QuickRequest) -> QuickPreview {
         quickRequests.append(request)
-        return blockers
+        return .init(blockers: blockers ? [.init(.unknownName, request.text)] : [])
     }
 
     func send(_ command: SyncCommand, idempotencyKey: String) throws -> SyncReceipt {

@@ -36,7 +36,7 @@ let package = Package(
         .testTarget(name: "TaskoidAPITests", dependencies: ["TaskoidAPI"], resources: [.copy("Fixtures")]),
         .testTarget(name: "TaskoidStoreTests", dependencies: ["TaskoidStore", "TaskoidStoreProbe"]),
         .testTarget(name: "TaskoidSyncTests", dependencies: ["TaskoidSync", "TaskoidAPI", "TaskoidStore"], resources: [.copy("Fixtures")]),
-        .testTarget(name: "TaskoidFeaturesTests", dependencies: ["TaskoidFeatures", "TaskoidSync", "TaskoidStore", "TaskoidAPI"]),
+        .testTarget(name: "TaskoidFeaturesTests", dependencies: ["TaskoidFeatures", "TaskoidSync", "TaskoidStore", "TaskoidAPI"], resources: [.copy("Fixtures")]),
         .testTarget(name: "TaskoidSystemTests", dependencies: ["TaskoidSystem"]),
     ],
     swiftLanguageModes: [.v6]

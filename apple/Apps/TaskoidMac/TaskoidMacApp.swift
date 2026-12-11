@@ -3,32 +3,25 @@ import TaskoidFeatures
 
 @main
 struct TaskoidMacApp: App {
-    @State private var workspace: MacWorkspaceModel
-
-    init() {
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--workspace-ui-test") {
-            do {
-                _workspace = State(initialValue: try MacWorkspaceModel.uiTestFixture(environment: ProcessInfo.processInfo.environment))
-                return
-            } catch {
-                preconditionFailure("Invalid workspace UI test fixture: \(error)")
-            }
-        }
-        #endif
-        _workspace = State(initialValue: MacWorkspaceModel())
-    }
+    @NSApplicationDelegateAdaptor private var quickAddShortcut: MacQuickAddShortcut
 
     var body: some Scene {
         Window("Taskoid", id: "portfolio") {
-            MacRootView(workspace: workspace)
+            MacRootView(workspace: quickAddShortcut.workspace)
         }
         .defaultSize(width: 1250, height: 760)
         .commands { WorkspaceCommands() }
 
         Settings {
-            MacConnectionSettings(workspace: workspace)
+            MacConnectionSettings(workspace: quickAddShortcut.workspace, shortcut: quickAddShortcut)
         }
+
+        MenuBarExtra("Quick Add", systemImage: "plus.circle", isInserted: .constant(!MacQuickAddShortcut.isHostedTest)) {
+            MacQuickAddContent(workspace: quickAddShortcut.workspace, shortcutError: { quickAddShortcut.error },
+                               dismissPanel: { quickAddShortcut.dismissPanel() })
+                .onAppear { quickAddShortcut.dismissPanel() }
+        }
+        .menuBarExtraStyle(.window)
     }
 }
 
@@ -138,6 +131,7 @@ private struct PortfolioToolbar: View {
 
 private struct MacConnectionSettings: View {
     let workspace: MacWorkspaceModel
+    let shortcut: MacQuickAddShortcut
     @State private var editingConnection = false
 
     var body: some View {
@@ -151,6 +145,7 @@ private struct MacConnectionSettings: View {
                     editingConnection = true
                 }
             }
+            MacQuickAddSettings(shortcut: shortcut)
         }
         .formStyle(.grouped)
         .frame(width: 480)

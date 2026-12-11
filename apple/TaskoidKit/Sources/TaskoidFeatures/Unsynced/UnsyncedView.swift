@@ -92,7 +92,7 @@ extension WorkspacePending {
     }
 }
 
-struct QuickAddView: View {
+struct WorkspaceCaptureSheet: View {
     let model: MacTasksModel
     let review: WorkspacePending?
     @State private var text: String

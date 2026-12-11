@@ -4,7 +4,7 @@ import TaskoidStore
 
 package struct WorkspaceRepository: Sendable {
     private let store: GRDBTaskoidStore
-    private let engine: SyncEngine
+    package let engine: SyncEngine
     package let reads: WorkspaceReads
     private let clock: SyncClock
     private let timezone: String
@@ -20,7 +20,7 @@ package struct WorkspaceRepository: Sendable {
         reads = WorkspaceReads(store: store, transport: transport, activeStore: activeStore)
     }
 
-    package static func live(connection: WorkspaceConnection, sessionID: UUID, appGroup: String) throws -> Self {
+    package static func live(connection: WorkspaceConnection, sessionID: UUID, appGroup: String) throws -> (PortfolioRepository, Self) {
         let store = try GRDBTaskoidStore.open(location: StoreLocation.resolve(appGroup: appGroup), identity: connection.identity)
         let host = Host.current().localizedName ?? "local"
         let hostSuffix = host.utf8.map { byte in
@@ -29,7 +29,9 @@ package struct WorkspaceRepository: Sendable {
         let transport = try HTTPSyncTransport(scope: connection.identity, workspaceSlug: connection.slug, sessionID: sessionID,
                                               host: "taskoid-mac-" + String(decoding: hostSuffix.prefix(243), as: UTF8.self),
                                               receiptBinding: store.installID)
-        return try Self(store: store, transport: transport, timezone: connection.timezone, activeStore: ActiveStoreKey(suiteName: appGroup))
+        let activeStore = ActiveStoreKey(suiteName: appGroup)
+        return try (PortfolioRepository(store: store, transport: transport, activeStore: activeStore),
+                    Self(store: store, transport: transport, timezone: connection.timezone, activeStore: activeStore))
     }
 
     package func local() async throws -> WorkspaceContents {

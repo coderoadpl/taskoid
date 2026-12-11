@@ -96,6 +96,45 @@ package actor SyncEngine {
         return record
     }
 
+    package func quickPreview(_ capture: QuickCapture) async throws -> QuickPreview {
+        let meta = try await store.meta()
+        let epoch = meta[.accessEpoch]
+        var phase = AccessGuard.Phase.verification
+        do {
+            _ = try await access.verify()
+            try Task.checkCancellation()
+            phase = .replay
+            let result = try await transport.previewQuick(capture.request(.preview))
+            try Task.checkCancellation()
+            if meta[.accessRevoked] != nil {
+                try await store.write { transaction in
+                    guard try transaction.meta(.accessEpoch) == epoch else { throw SyncError.superseded }
+                    try transaction.setMeta(.accessRevoked, nil)
+                }
+            } else {
+                let current = try await store.meta()
+                guard current[.accessRevoked] == nil else { throw SyncError.accessLost }
+                guard current[.accessEpoch] == epoch else { throw SyncError.superseded }
+            }
+            return result
+        } catch let error as SyncError {
+            try Task.checkCancellation()
+            if error == .accessLost, try await store.meta()[.accessRevoked] != nil { throw error }
+            if await access.confirmsLoss(error, phase: phase) {
+                try Task.checkCancellation()
+                guard try await access.purge(expectedEpoch: epoch) else { throw SyncError.superseded }
+                throw SyncError.accessLost
+            }
+            throw error
+        }
+    }
+
+    package func hasPendingQuickCaptures() async throws -> Bool {
+        try await store.outbox.entries().contains {
+            $0.kind == .quickCapture && [.queued, .attempted, .acknowledged].contains($0.state)
+        }
+    }
+
     package func unsyncedChanges() async throws -> UnsyncedChanges {
         try await UnsyncedChanges(entries: store.outbox.entries())
     }

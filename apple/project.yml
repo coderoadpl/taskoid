@@ -25,6 +25,8 @@ targets:
     dependencies:
       - package: TaskoidKit
         product: TaskoidFeatures
+      - package: TaskoidKit
+        product: TaskoidSystem
     settings:
       base:
         PRODUCT_NAME: Taskoid
@@ -95,6 +97,8 @@ schemes:
       targets:
         TaskoidMac: all
     test:
+      environmentVariables:
+        TASKOID_MAC_TEST_HOST: '1'
       targets:
         - TaskoidMacTests
         - package: TaskoidKit/TaskoidAPITests

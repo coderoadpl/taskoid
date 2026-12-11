@@ -69,28 +69,32 @@ public final class MacWorkspaceModel {
     public private(set) var startupError: String?
     private var connection: WorkspaceConnection?
     private let defaults: UserDefaults
-    private let makeRepository: (WorkspaceConnection) throws -> PortfolioRepository
-    private let makeTaskRepository: (WorkspaceConnection) throws -> WorkspaceRepository?
+    public private(set) var quickAdd: QuickAddModel?
+    private let makeWorkspace: (WorkspaceConnection) throws -> (PortfolioRepository, WorkspaceRepository?)
+    private let monitorQuickAdd: Bool
 
     public convenience init(defaults: UserDefaults = .standard) {
         let session = UUID()
-        let group = "group.pl.coderoad.taskoid"
-        self.init(defaults: defaults, onboarding: OnboardingModel(), makeTaskRepository: { connection in
-            try WorkspaceRepository.live(connection: connection, sessionID: session, appGroup: group)
-        }) { connection in
-            try PortfolioRepository.live(connection: connection, sessionID: session, appGroup: group)
+        self.init(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: true) { connection in
+            let (portfolio, tasks) = try WorkspaceRepository.live(
+                connection: connection, sessionID: session, appGroup: "group.pl.coderoad.taskoid"
+            )
+            return (portfolio, tasks)
         }
     }
 
-    init(
-        defaults: UserDefaults, onboarding: OnboardingModel,
-        makeTaskRepository: @escaping (WorkspaceConnection) throws -> WorkspaceRepository? = { _ in nil },
-        makeRepository: @escaping (WorkspaceConnection) throws -> PortfolioRepository
+    convenience init(defaults: UserDefaults, onboarding: OnboardingModel, makeRepository: @escaping (WorkspaceConnection) throws -> PortfolioRepository) {
+        self.init(defaults: defaults, onboarding: onboarding, makeWorkspace: { (try makeRepository($0), nil) })
+    }
+
+    private init(
+        defaults: UserDefaults, onboarding: OnboardingModel, monitorQuickAdd: Bool = false,
+        makeWorkspace: @escaping (WorkspaceConnection) throws -> (PortfolioRepository, WorkspaceRepository?)
     ) {
         self.defaults = defaults
         self.onboarding = onboarding
-        self.makeRepository = makeRepository
-        self.makeTaskRepository = makeTaskRepository
+        self.makeWorkspace = makeWorkspace
+        self.monitorQuickAdd = monitorQuickAdd
         if let stored = defaults.data(forKey: Self.key) {
             do {
                 let connection = try JSONDecoder().decode(WorkspaceConnection.self, from: stored)
@@ -116,8 +120,7 @@ public final class MacWorkspaceModel {
     }
 
     private func install(_ pinned: WorkspaceConnection, persist: Bool, now: @escaping @Sendable () -> Date = { .now }) throws {
-        let repository = try makeRepository(pinned)
-        let taskRepository = try makeTaskRepository(pinned)
+        let (repository, taskRepository) = try makeWorkspace(pinned)
         if persist { defaults.set(try JSONEncoder().encode(pinned), forKey: Self.key) }
         let timeline = PortfolioModel(repository: repository, timezone: pinned.timezone, weekStart: pinned.weekStart)
         portfolio = timeline
@@ -127,6 +130,11 @@ public final class MacWorkspaceModel {
                 timeline?.refresh()
             })
         }
+        let draft = connection?.identity == pinned.identity ? quickAdd?.text : nil
+        quickAdd?.stop()
+        quickAdd = taskRepository.map { QuickAddModel(engine: $0.engine, now: now) }
+        if let draft { quickAdd?.text = draft }
+        if monitorQuickAdd { quickAdd?.start() }
         connection = pinned
         startupError = nil
     }
@@ -134,10 +142,9 @@ public final class MacWorkspaceModel {
 
 #if DEBUG && os(macOS)
 extension MacWorkspaceModel {
-    public static func uiTestFixture(environment: [String: String]) throws -> MacWorkspaceModel {
+    public static func uiTestFixture(environment: [String: String], defaults: UserDefaults) throws -> MacWorkspaceModel {
         let id = UUID().uuidString
         guard let origin = URL(string: "https://taskoid.example.test"),
-              let defaults = UserDefaults(suiteName: "taskoid.ui-test.\(id)"),
               let snapshot = environment["TASKOID_TEST_SNAPSHOT"],
               let conflict = environment["TASKOID_TEST_CONFLICT"],
               let overview = environment["TASKOID_TEST_OVERVIEW"] else { throw SyncError.invalidCommand }
@@ -149,11 +156,9 @@ extension MacWorkspaceModel {
         let transport = try WorkspaceUITestTransport(scope: pinned.identity, snapshot: Data(snapshot.utf8),
                                                      afterConflict: Data(conflict.utf8), overview: Data(overview.utf8))
         let now: @Sendable () -> Date = { Date(timeIntervalSince1970: 1_767_312_000) }
-        let model = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(discover: { _ in pinned }),
-                                      makeTaskRepository: { _ in
-            try WorkspaceRepository(store: store, transport: transport, timezone: pinned.timezone, clock: .init(now: now))
-        }) { _ in
-            try PortfolioRepository(store: store, transport: transport)
+        let model = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(discover: { _ in pinned })) { _ in
+            try (PortfolioRepository(store: store, transport: transport),
+                 WorkspaceRepository(store: store, transport: transport, timezone: pinned.timezone, clock: .init(now: now)))
         }
         try model.install(pinned, persist: false, now: now)
         return model

@@ -152,6 +152,8 @@ public final class MacTasksModel {
             } catch is CancellationError {
                 return
             } catch SyncError.superseded {
+            } catch SyncError.busy {
+                connectionMessage = nil
             } catch {
                 connectionMessage = ConnectionFeedback.message(for: error)
             }

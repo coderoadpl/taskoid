@@ -1,0 +1,101 @@
+{
+  "ok": true,
+  "data": {
+    "mode": "preview",
+    "preview": {
+      "task": {
+        "title": "Kupić uszczelkę",
+        "projectId": "prj_01kc000000e008000000000001",
+        "sectionId": null,
+        "labelIds": [],
+        "priority": 2,
+        "due": {
+          "kind": "instant",
+          "at": "2026-11-30T09:00:00.000Z",
+          "tz": "Europe/Warsaw"
+        },
+        "deadline": null,
+        "start": null,
+        "durationMinutes": null,
+        "assigneeActorId": null
+      },
+      "tokens": [
+        {
+          "kind": "date",
+          "start": 16,
+          "end": 26,
+          "text": "jutro o 10",
+          "field": "due",
+          "value": {
+            "kind": "instant",
+            "at": "2026-11-30T09:00:00.000Z",
+            "tz": "Europe/Warsaw"
+          }
+        },
+        {
+          "kind": "project",
+          "start": 27,
+          "end": 34,
+          "text": "#Kamper",
+          "name": "Kamper"
+        },
+        {
+          "kind": "priority",
+          "start": 35,
+          "end": 37,
+          "text": "p2",
+          "priority": 2
+        }
+      ],
+      "resolutions": [
+        {
+          "kind": "project",
+          "start": 27,
+          "end": 34,
+          "text": "#Kamper",
+          "status": "resolved",
+          "id": "prj_01kc000000e008000000000001",
+          "name": "Kamper",
+          "candidates": []
+        }
+      ],
+      "warnings": [],
+      "blockers": [],
+      "metadata": {
+        "originalText": "Kupić uszczelkę jutro o 10 #Kamper p2",
+        "tokens": [
+          {
+            "kind": "date",
+            "start": 16,
+            "end": 26,
+            "text": "jutro o 10",
+            "field": "due",
+            "value": {
+              "kind": "instant",
+              "at": "2026-11-30T09:00:00.000Z",
+              "tz": "Europe/Warsaw"
+            }
+          },
+          {
+            "kind": "project",
+            "start": 27,
+            "end": 34,
+            "text": "#Kamper",
+            "name": "Kamper"
+          },
+          {
+            "kind": "priority",
+            "start": 35,
+            "end": 37,
+            "text": "p2",
+            "priority": 2
+          }
+        ],
+        "parserVersion": "1",
+        "locale": "pl",
+        "referenceInstant": "2026-11-29T17:30:00.000Z",
+        "timezone": "Europe/Warsaw"
+      }
+    }
+  }
+}

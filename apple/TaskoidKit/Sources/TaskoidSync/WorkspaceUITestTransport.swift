@@ -26,7 +26,9 @@ package actor WorkspaceUITestTransport: WorkspaceReadTransport, PortfolioReadTra
     package func portfolio(_ query: PortfolioQuery) -> SyncPortfolio {
         .init(today: "2026-01-02", timezone: "UTC", projects: [], unassignedEpics: [])
     }
-    package func previewQuick(_ request: QuickRequest) -> Bool { true }
+    package func previewQuick(_ request: QuickRequest) -> QuickPreview {
+        .init(blockers: [.init(.unknownName, request.text)])
+    }
 
     package func send(_ command: SyncCommand, idempotencyKey: String) throws -> SyncReceipt {
         if case .updateTask = command {

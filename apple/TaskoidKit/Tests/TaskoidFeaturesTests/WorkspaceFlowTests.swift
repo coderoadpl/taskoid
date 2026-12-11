@@ -94,6 +94,26 @@ struct WorkspaceFlowTests {
         #expect(try await fixture.repository.local().pending.isEmpty)
     }
 
+    @Test @MainActor func menuCaptureAppearsInWorkspaceQueueAndReplaysThroughWorkspace() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        let capture = QuickAddModel(engine: fixture.repository.engine, debounce: .zero, now: { WorkspaceFixture.now })
+        capture.setNetworkAvailable(false)
+        capture.text = "Book a table tomorrow"
+        await capture.submit()
+
+        let queued = try #require(try await fixture.repository.local().pending.first)
+        #expect(queued.kind == .quickCapture)
+        #expect(queued.rawText == "Book a table tomorrow")
+        #expect(capture.pendingCaptureCount == 1)
+
+        try await fixture.repository.synchronize(poll: false)
+        await capture.refreshUnsynced()
+        #expect(try await fixture.repository.local().pending.isEmpty)
+        #expect(capture.pendingCaptureCount == 0)
+        #expect(capture.saved == .synced)
+    }
+
     @Test @MainActor func paletteReplacesSheetInPlaceAndNavigationDismissesIt() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }

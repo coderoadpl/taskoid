@@ -21,8 +21,9 @@ gates.
 
 `TaskoidAPI` holds the generated HTTP client (see [API codegen](#api-codegen)),
 `TaskoidStore` the [local database](#local-store), and `TaskoidSync` the
-[sync engine](#offline-sync). macOS opens on the [Portfolio](#macos-portfolio);
-the sidebar links to the [task screens](#macos-tasks).
+[sync engine](#offline-sync). macOS opens on the [Portfolio](#macos-portfolio).
+The sidebar links to the [task screens](#macos-tasks); the menu bar offers
+[Quick Add](#macos-quick-add).
 
 ## macOS Portfolio
 
@@ -40,6 +41,25 @@ period. Epic detail, linked tasks, and WorkLogs require a live connection.
 Select an epic bar or its row to open the inspector. **Open thread** hands the
 server-provided HTTPS URL to macOS. **Copy resume command** writes the supplied
 text or shell-quoted arguments to the clipboard; Taskoid never runs them.
+
+## macOS Quick Add
+
+Click **Quick Add** in the menu bar or press **⌃⌥Space** from any app.
+macOS Input Sources can reserve this combination for switching input sources.
+If it conflicts with macOS, Raycast, or VoiceInk, open Quick Add from the menu
+bar and choose another key and modifiers in **Settings → Quick Add shortcut**.
+Paste or dictate into the same field and press **⌘↩** to save.
+
+The preview comes from the server's `tasksQuick` endpoint. Unrecognized repeat
+text does not become a one-off task unless you choose **Add once**. If the
+preview fails or you are offline, you can still save the full text locally.
+Taskoid retries when it can reach the server. Captures that the server cannot
+resolve remain on this Mac and count toward **Needs review**.
+
+To check the shortcut manually, open Taskoid, switch to another app, and press
+**⌃⌥Space**. You should be able to type immediately without clicking the panel.
+Repeat with a custom shortcut after setting it. Automated tests do not
+register a system shortcut.
 
 ## macOS Tasks
 

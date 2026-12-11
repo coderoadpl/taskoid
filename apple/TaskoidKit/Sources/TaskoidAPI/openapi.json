@@ -11670,16 +11670,7 @@
                           "type": "object",
                           "properties": {
                             "code": {
-                              "type": "string",
-                              "enum": [
-                                "unknown_name",
-                                "ambiguous_name",
-                                "recurrence_recognized",
-                                "recurrence_not_recognized",
-                                "empty_title",
-                                "title_too_long",
-                                "project_required"
-                              ]
+                              "type": "string"
                             },
                             "start": {
                               "type": "integer",
@@ -13230,16 +13221,7 @@
                           "type": "object",
                           "properties": {
                             "code": {
-                              "type": "string",
-                              "enum": [
-                                "unknown_name",
-                                "ambiguous_name",
-                                "recurrence_recognized",
-                                "recurrence_not_recognized",
-                                "empty_title",
-                                "title_too_long",
-                                "project_required"
-                              ]
+                              "type": "string"
                             },
                             "start": {
                               "type": "integer",
@@ -14798,16 +14780,7 @@
                               "type": "object",
                               "properties": {
                                 "code": {
-                                  "type": "string",
-                                  "enum": [
-                                    "unknown_name",
-                                    "ambiguous_name",
-                                    "recurrence_recognized",
-                                    "recurrence_not_recognized",
-                                    "empty_title",
-                                    "title_too_long",
-                                    "project_required"
-                                  ]
+                                  "type": "string"
                                 },
                                 "start": {
                                   "type": "integer",

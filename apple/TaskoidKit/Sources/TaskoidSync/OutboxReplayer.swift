@@ -68,6 +68,9 @@ struct OutboxReplayer: Sendable {
                 }.value
             }
             throw CancellationError()
+        } catch SyncError.quickAddUnresolved {
+            guard try await outbox.needsReview(id: claim.id, claim: claim.token) else { throw SyncError.superseded }
+            return nil
         } catch let error as SyncError {
             switch error {
             case .busy, .superseded, .invalidClock: throw error
@@ -139,9 +142,9 @@ struct QuickCaptureReplayer: Sendable {
     let transport: any SyncTransport
 
     func prepare(_ capture: QuickCapture, claim: ClaimedEntry) async throws -> Bool {
-        let requiresReview = try await transport.previewQuick(capture.request(.preview))
+        let preview = try await transport.previewQuick(capture.request(.preview))
         try Task.checkCancellation()
-        if requiresReview {
+        if preview.requiresReview(acceptOneOff: capture.acceptsOneOff) {
             guard try await claim.outbox.needsReview(id: claim.id, claim: claim.token) else { throw SyncError.superseded }
             return false
         }

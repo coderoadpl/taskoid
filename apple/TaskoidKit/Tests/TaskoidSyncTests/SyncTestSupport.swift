@@ -137,11 +137,11 @@ actor FakeSyncTransport: SyncTransport {
         return .init(today: "2026-01-02", timezone: "UTC", projects: [], unassignedEpics: [])
     }
 
-    func previewQuick(_ request: QuickRequest) async -> Bool {
+    func previewQuick(_ request: QuickRequest) async -> QuickPreview {
         operations.append("preview")
         previews.append(request)
         await beforePreview?()
-        return blockers
+        return QuickPreview(blockers: blockers ? [.init(.ambiguousName, "#Project")] : [])
     }
 
     func send(_ command: SyncCommand, idempotencyKey: String) async throws -> SyncReceipt {
