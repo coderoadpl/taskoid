@@ -13,7 +13,7 @@ gates.
 |---|---|
 | `TaskoidKit/` | One local SwiftPM package. It holds all the logic as five library targets: `TaskoidAPI`, `TaskoidStore`, `TaskoidSync`, `TaskoidFeatures`, `TaskoidSystem`, plus the `TaskoidStoreProbe` test executable. Target dependencies declare the layer rules; `gate.sh spm` enforces them with a layer-import lint and an explicit target-dependency import check in `swift build`. |
 | `Apps/TaskoidMac`, `Apps/TaskoidIOS` | Thin app entry points. Both products are named `Taskoid` and share the bundle ID `pl.coderoad.taskoid`. |
-| `AppTests/` | Hosted unit tests for each app. The `TaskoidMac` and `TaskoidIOS` schemes also run every `TaskoidKit` test target. |
+| `AppTests/` | Hosted tests for each app. The `TaskoidMac` and `TaskoidIOS` schemes also run every `TaskoidKit` test target. `TaskoidMacUI` runs the stubbed macOS UI flows. |
 | `project.yml` | The XcodeGen spec. `Taskoid.xcodeproj` is generated from it and gitignored. |
 | `Config/` | xcconfig layers: `Base` (Swift 6, strict concurrency, warnings as errors, deployment targets 26.0); `Signing` (bundle and App Group IDs, then the optional `Local.xcconfig`); `Unsigned` (ad-hoc signing for the gates). |
 | `Tools/` | A SwiftPM package that pins XcodeGen 2.49.0 with a committed `Package.resolved`. |
@@ -22,7 +22,7 @@ gates.
 `TaskoidAPI` holds the generated HTTP client (see [API codegen](#api-codegen)),
 `TaskoidStore` the [local database](#local-store), and `TaskoidSync` the
 [sync engine](#offline-sync). macOS opens on the [Portfolio](#macos-portfolio);
-secondary screens, iOS UI, and system integrations are not part of this slice.
+the sidebar links to the [task screens](#macos-tasks).
 
 ## macOS Portfolio
 
@@ -40,6 +40,29 @@ period. Epic detail, linked tasks, and WorkLogs require a live connection.
 Select an epic bar or its row to open the inspector. **Open thread** hands the
 server-provided HTTPS URL to macOS. **Copy resume command** writes the supplied
 text or shell-quoted arguments to the clipboard; Taskoid never runs them.
+
+## macOS Tasks
+
+Open Overview, Inbox, Today, Upcoming, or Projects from the sidebar. Today
+separates overdue and due-today work; Upcoming groups the following seven days
+in the workspace time zone. A project can switch between list and board. Drop a
+card in another status, or select it and use **Move selected task**.
+
+Use `q` for Quick Add, `g p` / `g o` / `g i` / `g t` / `g u` to navigate,
+`j` / `k` to select a task, `x` to complete or reopen, `e` to edit, and `⌘K` for
+commands. Single-key shortcuts leave text entry alone. Task details show
+comments and a live, oldest-first WorkLog timeline.
+
+Edits, status moves, completion and comments are queued locally. **Unsynced**
+shows pending writes, retries, definitive rejections and Quick Adds that need
+review. If the task changed on the server, compare its current version with
+your preserved draft before applying your edit again.
+
+Run `apple/scripts/gate.sh mac-ui` only in an interactive MacBook Pro session,
+where you can accept the **Enable UI Automation** prompt. Do not run it on
+headless `mac-pro-m1`: waiting for that prompt can also stall subsequent hosted
+unit tests. Use `gate.sh spm` and `gate.sh mac` on the headless host. The UI
+fixture uses a temporary database and never connects to a real workspace.
 
 ## Offline sync
 
@@ -64,7 +87,7 @@ without re-previewing.
 Plain HTTP is available only in debug builds and only on loopback.
 
 The Apple gates exercise replay against a fake transport. With a seeded local
-dev server, run the opt-in write test against real receipts:
+dev server, run the opt-in write test for real receipts and `If-Match` conflicts:
 
 ```bash
 TASKOID_LIVE_URL=http://127.0.0.1:46317 swift test --package-path apple/TaskoidKit --filter LiveSync

@@ -1,0 +1,159 @@
+#if os(macOS)
+import SwiftUI
+
+public struct WorkspaceSidebar: View {
+    let model: MacTasksModel?
+
+    public init(model: MacTasksModel?) { self.model = model }
+
+    public var body: some View {
+        List(selection: selection) {
+            Section("Workspace") {
+                ForEach(WorkspaceDestination.primary, id: \.self) { item in
+                    Label(item.title, systemImage: item.icon)
+                        .tag(item)
+                        .accessibilityIdentifier("navigation-\(item.title.lowercased())")
+                }
+            }
+            if let model, !model.activeProjects.isEmpty {
+                Section("Projects") {
+                    ForEach(model.activeProjects, id: \.id) { project in
+                        Label(project.name, systemImage: "folder")
+                            .tag(WorkspaceDestination.project(project.id))
+                            .accessibilityIdentifier("project-\(project.id)")
+                    }
+                }
+            }
+            if let model, !model.pendings.isEmpty {
+                Section {
+                    Button {
+                        model.dispatch(.unsynced)
+                    } label: {
+                        Label("Unsynced", systemImage: "arrow.trianglehead.clockwise.icloud")
+                            .badge(model.pendings.count)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityValue("\(model.pendings.count)")
+                    .accessibilityIdentifier("unsynced-badge")
+                }
+            }
+        }
+        .listStyle(.sidebar)
+    }
+
+    private var selection: Binding<WorkspaceDestination?> {
+        .init(get: { model?.destination ?? .portfolio }, set: { if let value = $0 { model?.destination = value } })
+    }
+}
+
+public struct WorkspaceSheets: ViewModifier {
+    let model: MacTasksModel
+
+    public init(model: MacTasksModel) { self.model = model }
+
+    public func body(content: Content) -> some View {
+        content.sheet(isPresented: Binding(get: { model.showsSheet }, set: { if !$0 { model.sheet = nil } })) {
+            WorkspaceSheetContent(model: model)
+        }
+        .onChange(of: model.sheet?.id) { model.actionError = nil }
+    }
+}
+
+private struct WorkspaceSheetContent: View {
+    let model: MacTasksModel
+
+    var body: some View {
+        if let sheet = model.sheet {
+            Group {
+                switch sheet {
+                case .palette: WorkspacePaletteView(model: model)
+                case .quickAdd(let item): QuickAddView(model: model, review: item)
+                case .task(let id, let review):
+                    if let task = model.serverTask(id) { TaskDetailView(model: model, task: task, review: review) }
+                case .unsynced: UnsyncedView(model: model)
+                }
+            }
+            .id(sheet.id)
+        }
+    }
+}
+
+private struct WorkspacePaletteView: View {
+    let model: MacTasksModel
+    @State private var query = ""
+    @State private var selected = 0
+    @FocusState private var searchFocused: Bool
+
+    private var results: [WorkspacePaletteItem] {
+        let projects = model.activeProjects.map {
+            WorkspacePaletteItem(title: "Open project: \($0.name)", hint: "", action: .navigate(.project($0.id)))
+        }
+        let commands = WorkspacePaletteItem.commands + projects
+        return WorkspacePaletteItem.matching(query, commands: commands.filter { available($0.action) })
+    }
+
+    private func available(_ action: WorkspaceAction) -> Bool {
+        switch action {
+        case .edit: model.selectedTask != nil
+        case .toggleComplete: model.selectedTask?.pending == false
+        case .unsynced: !model.pendings.isEmpty
+        case .quickAdd: model.contents?.accessRevoked != true
+        default: true
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            TextField("Search commands", text: $query)
+                .textFieldStyle(.roundedBorder)
+                .focused($searchFocused)
+                .onSubmit { if results.indices.contains(selected) { run(results[selected]) } }
+                .onChange(of: query) { selected = 0 }
+                .onKeyPress(.downArrow) { step(by: 1) }
+                .onKeyPress(.upArrow) { step(by: -1) }
+                .accessibilityIdentifier("palette-search")
+            if results.isEmpty {
+                Text("No matching commands").foregroundStyle(.secondary).padding(.vertical, 16)
+            } else {
+                ScrollViewReader { reader in
+                    ScrollView {
+                        LazyVStack(spacing: 2) {
+                            ForEach(Array(results.enumerated()), id: \.offset) { index, item in
+                                Button { run(item) } label: {
+                                    HStack {
+                                        Text(item.title)
+                                        Spacer()
+                                        Text(item.hint).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                    }
+                                    .padding(8)
+                                    .background(index == selected ? Color.accentColor.opacity(0.13) : .clear,
+                                                in: .rect(cornerRadius: 6))
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .id(index)
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 350)
+                    .onChange(of: selected) { reader.scrollTo(selected) }
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 440)
+        .onAppear { searchFocused = true }
+        .onExitCommand { model.sheet = nil }
+    }
+
+    private func run(_ item: WorkspacePaletteItem) {
+        model.runPaletteAction(item.action)
+    }
+
+    private func step(by offset: Int) -> KeyPress.Result {
+        guard !results.isEmpty else { return .ignored }
+        selected = min(results.count - 1, max(0, selected + offset))
+        return .handled
+    }
+}
+#endif

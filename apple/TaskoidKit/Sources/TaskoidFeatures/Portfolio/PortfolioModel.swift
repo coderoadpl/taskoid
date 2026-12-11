@@ -99,7 +99,7 @@ public final class PortfolioModel {
         }
     }
 
-    private func clearRevokedData() {
+    func clearRevokedData() {
         snapshot = nil
         select(nil)
     }

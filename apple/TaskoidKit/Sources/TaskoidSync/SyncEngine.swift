@@ -63,17 +63,28 @@ package actor SyncEngine {
     }
 
     @discardableResult
-    package func enqueue(_ command: SyncCommand, optimisticTask: TaskRecord? = nil, mutationID: UUID = UUID()) async throws -> OutboxRecord {
+    package func enqueue(
+        _ command: SyncCommand, optimisticTask: TaskRecord? = nil, mutationID: UUID = UUID(), replacing reviewed: OutboxRecord? = nil,
+        requiringNoPendingTaskWriteFor taskID: String? = nil
+    ) async throws -> OutboxRecord {
         let now = try clock.now()
         let entry = try command.entry(createdAt: now, mutationID: mutationID)
         let (record, widgetsChanged, projectionChanged) = try await store.write { transaction in
             guard try transaction.meta(.accessRevoked) == nil else { throw SyncError.accessLost }
+            if let taskID, try transaction.replayCandidates().contains(where: { try SyncCommand($0).taskID == taskID }) {
+                throw SyncError.busy
+            }
+            if let reviewed {
+                guard reviewed.state == .needsReview || reviewed.blockReason == "rejected:precondition_failed",
+                      try transaction.discardUnsynced(reviewed) else { throw SyncError.superseded }
+            }
             let record = try transaction.enqueue(entry)
             guard let optimisticTask, try transaction.meta(.cursorSeq) != nil else { return (record, false, false) }
             try transaction.upsert(optimisticTask)
             try transaction.setMeta(.projectionRevision, UUID().uuidString)
             let timezone = try transaction.meta(.workspaceTimezone) ?? "UTC"
-            let widgets = WidgetRows.tasks(try transaction.tasks(), now: now, timezone: timezone)
+            let visibility = WidgetVisibility(projects: try transaction.projects())
+            let widgets = WidgetRows.tasks(visibility.tasks(from: try transaction.tasks()), now: now, timezone: timezone)
             var changed = false
             for (kind, rows) in widgets {
                 if try transaction.rewriteWidgets(kind, rows: rows) { changed = true }

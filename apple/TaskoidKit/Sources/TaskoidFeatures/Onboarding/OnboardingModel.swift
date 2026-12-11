@@ -1,6 +1,9 @@
 import Foundation
 import Observation
 import TaskoidSync
+#if DEBUG && os(macOS)
+import TaskoidStore
+#endif
 
 @MainActor
 @Observable
@@ -62,22 +65,32 @@ public final class MacWorkspaceModel {
 
     public let onboarding: OnboardingModel
     public private(set) var portfolio: PortfolioModel?
+    public private(set) var tasks: MacTasksModel?
     public private(set) var startupError: String?
     private var connection: WorkspaceConnection?
     private let defaults: UserDefaults
     private let makeRepository: (WorkspaceConnection) throws -> PortfolioRepository
+    private let makeTaskRepository: (WorkspaceConnection) throws -> WorkspaceRepository?
 
     public convenience init(defaults: UserDefaults = .standard) {
         let session = UUID()
-        self.init(defaults: defaults, onboarding: OnboardingModel()) { connection in
-            try PortfolioRepository.live(connection: connection, sessionID: session, appGroup: "group.pl.coderoad.taskoid")
+        let group = "group.pl.coderoad.taskoid"
+        self.init(defaults: defaults, onboarding: OnboardingModel(), makeTaskRepository: { connection in
+            try WorkspaceRepository.live(connection: connection, sessionID: session, appGroup: group)
+        }) { connection in
+            try PortfolioRepository.live(connection: connection, sessionID: session, appGroup: group)
         }
     }
 
-    init(defaults: UserDefaults, onboarding: OnboardingModel, makeRepository: @escaping (WorkspaceConnection) throws -> PortfolioRepository) {
+    init(
+        defaults: UserDefaults, onboarding: OnboardingModel,
+        makeTaskRepository: @escaping (WorkspaceConnection) throws -> WorkspaceRepository? = { _ in nil },
+        makeRepository: @escaping (WorkspaceConnection) throws -> PortfolioRepository
+    ) {
         self.defaults = defaults
         self.onboarding = onboarding
         self.makeRepository = makeRepository
+        self.makeTaskRepository = makeTaskRepository
         if let stored = defaults.data(forKey: Self.key) {
             do {
                 let connection = try JSONDecoder().decode(WorkspaceConnection.self, from: stored)
@@ -102,14 +115,51 @@ public final class MacWorkspaceModel {
         onboarding.pin { try install($0, persist: true) }
     }
 
-    private func install(_ pinned: WorkspaceConnection, persist: Bool) throws {
+    private func install(_ pinned: WorkspaceConnection, persist: Bool, now: @escaping @Sendable () -> Date = { .now }) throws {
         let repository = try makeRepository(pinned)
+        let taskRepository = try makeTaskRepository(pinned)
         if persist { defaults.set(try JSONEncoder().encode(pinned), forKey: Self.key) }
-        portfolio = PortfolioModel(repository: repository, timezone: pinned.timezone, weekStart: pinned.weekStart)
+        let timeline = PortfolioModel(repository: repository, timezone: pinned.timezone, weekStart: pinned.weekStart)
+        portfolio = timeline
+        tasks = taskRepository.map { repository in
+            MacTasksModel(repository: repository, timezone: pinned.timezone, now: now, onRevoked: { @MainActor [weak timeline] in
+                timeline?.clearRevokedData()
+                timeline?.refresh()
+            })
+        }
         connection = pinned
         startupError = nil
     }
 }
+
+#if DEBUG && os(macOS)
+extension MacWorkspaceModel {
+    public static func uiTestFixture(environment: [String: String]) throws -> MacWorkspaceModel {
+        let id = UUID().uuidString
+        guard let origin = URL(string: "https://taskoid.example.test"),
+              let defaults = UserDefaults(suiteName: "taskoid.ui-test.\(id)"),
+              let snapshot = environment["TASKOID_TEST_SNAPSHOT"],
+              let conflict = environment["TASKOID_TEST_CONFLICT"],
+              let overview = environment["TASKOID_TEST_OVERVIEW"] else { throw SyncError.invalidCommand }
+        let pinned = WorkspaceConnection(origin: origin, principalID: "test-owner", workspaceID: "test-workspace",
+                                         slug: "ui-tests", name: "Test workspace", timezone: "UTC", weekStart: 1)
+        let folder = FileManager.default.temporaryDirectory.appending(component: "taskoid-ui-test-\(id)")
+        let path = folder.appending(component: "store.sqlite")
+        let store = try GRDBTaskoidStore.open(at: path, identity: pinned.identity)
+        let transport = try WorkspaceUITestTransport(scope: pinned.identity, snapshot: Data(snapshot.utf8),
+                                                     afterConflict: Data(conflict.utf8), overview: Data(overview.utf8))
+        let now: @Sendable () -> Date = { Date(timeIntervalSince1970: 1_767_312_000) }
+        let model = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(discover: { _ in pinned }),
+                                      makeTaskRepository: { _ in
+            try WorkspaceRepository(store: store, transport: transport, timezone: pinned.timezone, clock: .init(now: now))
+        }) { _ in
+            try PortfolioRepository(store: store, transport: transport)
+        }
+        try model.install(pinned, persist: false, now: now)
+        return model
+    }
+}
+#endif
 
 enum ConnectionFeedback {
     static func message(for error: any Error) -> String {

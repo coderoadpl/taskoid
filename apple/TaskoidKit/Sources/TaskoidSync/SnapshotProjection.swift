@@ -54,12 +54,20 @@ struct SnapshotProjection: Sendable {
             models.append(try ReadModelRecord(kind: "portfolio", key: query.cacheKey, json: WireJSON.encode(portfolio), fetchedAt: now))
         }
         readModels = models
-        let taskWidgets = WidgetRows.tasks(records.tasks, now: now, timezone: scope.timezone)
+        let visibility = WidgetVisibility(projects: records.projects)
+        let widgetProjects = visibility.projectIDs
+        let widgetTasks = visibility.tasks(from: records.tasks)
+        let widgetTaskIDs = Set(widgetTasks.map(\.id))
+        let excludedEpics = Set(records.tasks.filter { !widgetProjects.contains($0.projectId) }.compactMap(\.epicId))
+        let widgetEpics = Set(widgetTasks.compactMap(\.epicId)).subtracting(excludedEpics)
+        let taskWidgets = WidgetRows.tasks(widgetTasks, now: now, timezone: scope.timezone)
         widgets = taskWidgets.merging([
-            .project: records.projects.filter { $0.archivedAt == nil }.map { WidgetRows.row("project", $0.id, $0.name) },
-            .epics: source.epics.filter { $0.state == .active }.map { WidgetRows.row("epic", $0.id, $0.name) },
-            .needsDecision: overview.needsDecision.map { WidgetRows.row("task", $0.id, $0.title, subtitle: $0.ref) },
-            .agents: overview.activeWorkLogs.map { WidgetRows.row("worklog", $0.id, $0.agentKind, subtitle: $0.host) },
+            .project: records.projects.filter { widgetProjects.contains($0.id) }.map { WidgetRows.row("project", $0.id, $0.name) },
+            .epics: source.epics.filter { $0.state == .active && widgetEpics.contains($0.id) }.map { WidgetRows.row("epic", $0.id, $0.name) },
+            .needsDecision: overview.needsDecision.filter { widgetTaskIDs.contains($0.id) }.map { WidgetRows.row("task", $0.id, $0.title, subtitle: $0.ref) },
+            .agents: overview.activeWorkLogs.filter { log in
+                log.projectId.map(widgetProjects.contains) == true && log.taskIds.allSatisfy(widgetTaskIDs.contains)
+            }.map { WidgetRows.row("worklog", $0.id, $0.agentKind, subtitle: $0.host) },
         ]) { current, _ in current }
     }
 
@@ -81,6 +89,24 @@ struct SnapshotProjection: Sendable {
 
 extension PortfolioQuery {
     package var cacheKey: String { "\(from):\(to)\(includeClosed == ._true ? ":closed" : "")" }
+}
+
+struct WidgetVisibility {
+    private struct ProjectSensitivity: Decodable {
+        let sensitivity: SyncSnapshot.SnapshotPayload.ProjectsPayloadPayload.SensitivityPayload
+    }
+
+    let projectIDs: Set<String>
+
+    init(projects: [ProjectRecord]) {
+        projectIDs = Set(projects.lazy.filter { project in
+            project.archivedAt == nil && (try? WireJSON.decode(ProjectSensitivity.self, from: project.json).sensitivity) == .normal
+        }.map(\.id))
+    }
+
+    func tasks(from records: [TaskRecord]) -> [TaskRecord] {
+        records.filter { projectIDs.contains($0.projectId) }
+    }
 }
 
 enum WidgetRows {
