@@ -105,6 +105,13 @@ package final class WidgetProjectionReader: Sendable {
         }
     }
 
+    package func visibleRows(for kinds: [WidgetKind]) throws -> [WidgetKind: [WidgetRow]] {
+        try pool.read { db in
+            guard try StoreTransaction(db: db).meta(.accessRevoked) == nil else { return [:] }
+            return try Dictionary(uniqueKeysWithValues: kinds.map { ($0, try WidgetProjectionWriter.fetchRows($0, in: db)) })
+        }
+    }
+
     package func close() throws {
         try pool.close()
     }

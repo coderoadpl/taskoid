@@ -31,13 +31,13 @@ let package = Package(
         .target(name: "TaskoidStore", dependencies: [.product(name: "GRDB", package: "GRDB.swift")]),
         .executableTarget(name: "TaskoidStoreProbe", dependencies: ["TaskoidStore"]),
         .target(name: "TaskoidSync", dependencies: ["TaskoidAPI", "TaskoidStore"]),
-        .target(name: "TaskoidFeatures", dependencies: ["TaskoidSync", "TaskoidStore"]),
+        .target(name: "TaskoidFeatures", dependencies: ["TaskoidSync", "TaskoidStore", "TaskoidSystem"]),
         .target(name: "TaskoidSystem", dependencies: ["TaskoidStore", "TaskoidSync"]),
         .testTarget(name: "TaskoidAPITests", dependencies: ["TaskoidAPI"], resources: [.copy("Fixtures")]),
         .testTarget(name: "TaskoidStoreTests", dependencies: ["TaskoidStore", "TaskoidStoreProbe"]),
         .testTarget(name: "TaskoidSyncTests", dependencies: ["TaskoidSync", "TaskoidAPI", "TaskoidStore"], resources: [.copy("Fixtures")]),
-        .testTarget(name: "TaskoidFeaturesTests", dependencies: ["TaskoidFeatures", "TaskoidSync", "TaskoidStore", "TaskoidAPI"], resources: [.copy("Fixtures")]),
-        .testTarget(name: "TaskoidSystemTests", dependencies: ["TaskoidSystem"]),
+        .testTarget(name: "TaskoidFeaturesTests", dependencies: ["TaskoidFeatures", "TaskoidSync", "TaskoidStore", "TaskoidAPI", "TaskoidSystem"], resources: [.copy("Fixtures")]),
+        .testTarget(name: "TaskoidSystemTests", dependencies: ["TaskoidSystem", "TaskoidStore"]),
     ],
     swiftLanguageModes: [.v6]
 )

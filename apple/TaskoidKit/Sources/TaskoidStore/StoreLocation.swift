@@ -21,11 +21,25 @@ package struct StoreLocation: Hashable, Sendable {
             try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         }
     ) throws -> StoreLocation {
-        if let container = groupContainer(appGroup) {
-            return StoreLocation(storesDirectory: appending(storesPath, to: container), widgetsAvailable: true)
-        }
+        if let shared = shared(appGroup: appGroup, groupContainer: groupContainer) { return shared }
         logger.notice("No App Group container for \(appGroup, privacy: .public); the store falls back to Application Support and widgets are unavailable.")
-        return StoreLocation(storesDirectory: appending(fallbackStoresPath, to: try applicationSupport()), widgetsAvailable: false)
+        return local(applicationSupport: try applicationSupport())
+    }
+
+    package static func shared(
+        appGroup: String,
+        groupContainer: (String) -> URL? = { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) }
+    ) -> StoreLocation? {
+        groupContainer(appGroup).map { StoreLocation(storesDirectory: appending(storesPath, to: $0), widgetsAvailable: true) }
+    }
+
+    package static func local() throws -> StoreLocation {
+        local(applicationSupport: try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                             appropriateFor: nil, create: true))
+    }
+
+    private static func local(applicationSupport: URL) -> StoreLocation {
+        StoreLocation(storesDirectory: appending(fallbackStoresPath, to: applicationSupport), widgetsAvailable: false)
     }
 
     package func databaseURL(for key: StoreKey) -> URL {

@@ -14,7 +14,8 @@ public final class PortfolioModel {
     }
 
     private(set) var state: LoadState = .idle
-    private(set) var selected: PortfolioData.Bar?
+    private var selectedBar: PortfolioData.Bar?
+    private(set) var selectedID: String?
     private(set) var inspection: EpicInspection?
     private(set) var inspectionError: String?
     private(set) var loadingInspection = false
@@ -44,7 +45,10 @@ public final class PortfolioModel {
         guard let snapshot, snapshot.days.contains(window.visible) else { return nil }
         return snapshot.data
     }
-    var selectedID: String? { selected?.epicID }
+    var selected: PortfolioData.Bar? {
+        guard let selectedID else { return nil }
+        return data?.groups.lazy.flatMap(\.bars).first { $0.epicID == selectedID } ?? selectedBar
+    }
     var inspectionRequest: UUID { selectionID }
 
     public func jumpToToday() { setAnchor(today) }
@@ -105,8 +109,13 @@ public final class PortfolioModel {
     }
 
     func select(_ bar: PortfolioData.Bar?) {
-        guard bar?.epicID != selectedID else { return }
-        selected = bar?.epicID == nil ? nil : bar
+        selectEpic(bar?.epicID, bar: bar)
+    }
+
+    func selectEpic(_ id: String?, bar: PortfolioData.Bar? = nil) {
+        guard id != selectedID else { return }
+        selectedID = id
+        selectedBar = id == nil ? nil : bar
         inspection = nil
         beginInspectionRequest()
     }

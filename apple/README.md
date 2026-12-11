@@ -150,6 +150,27 @@ delivery UI tests follow once the editors exist: M4-08/M4-13 on macOS and
 M4-15 on iOS. The package tests use an in-memory notification center; US-086
 remains open.
 
+## macOS links and widgets
+
+Open `taskoid://task/INB-1` to focus a task or `taskoid://view/today` to switch views.
+`taskoid://add?title=Follow%20up&project=INB&due=2026-12-11` opens an editable
+Quick Add sheet. It saves only after **Add task**; the optional due field accepts
+an ISO date or timestamp. Other routes use public IDs, with project keys also
+accepted for projects. WorkLog deep links use the `wlg_` URL prefix, which maps
+to the API's `wl_` ID. Unexpected query keys, fragments and malformed routes
+show a dismissible banner and do not navigate.
+
+**Today**, **Needs decision** and **Epiki w toku** are read-only macOS widgets in
+small, medium and large sizes. They read the active workspace's `widget_*`
+projection with no network access; sensitive projects are excluded. WidgetKit
+can reload after 15 minutes, and sync requests a reload only if the displayed
+content hash changes. Rows open Taskoid links rather than modifying tasks.
+
+The ad-hoc `gate.sh mac` build embeds the extension and exercises the URL
+handler and fixture-backed widget rendering. Both ad-hoc targets leave App Group
+sharing disabled. Live sharing between the app and widget on macOS awaits the
+signed **O2** build with the same `TASKOID_APP_GROUP` entitlement on both targets.
+
 ## Local store
 
 `TaskoidStore` keeps one SQLite database per signed-in workspace, through
@@ -159,8 +180,8 @@ follows the same rules:
 
 - **Location.** `<App Group container>/Library/Application Support/Taskoid/stores/<key>.sqlite`,
   with the App Group `TASKOID_APP_GROUP` (`group.pl.coderoad.taskoid`). Without a
-  group container (an unsigned or misconfigured build) the store moves to the
-  app's own `Application Support/Taskoid/stores/`, logs a notice and reports
+  group container (an ad-hoc or misconfigured build) the store uses the
+  app's own `Application Support/Taskoid/stores/` and reports
   `widgetsAvailable == false`; it never crashes.
 - **Key.** The lowercase hex SHA-256 of `origin|principalId|workspaceId`. The
   active key lives in the App Group's `UserDefaults` under `activeStoreKey`.
@@ -351,7 +372,7 @@ The Swift grep lint fails on:
   output;
 - `print(` in `TaskoidKit/Sources`;
 - a `TaskoidKit` target importing a `Taskoid*` module outside its layer
-  (`TaskoidSync`: API, Store; `TaskoidFeatures`: Sync, Store; `TaskoidSystem`:
+  (`TaskoidSync`: API, Store; `TaskoidFeatures`: Sync, Store, System; `TaskoidSystem`:
   Store, Sync; `TaskoidStoreProbe`: Store; the rest: none), reported with file
   and line.
 

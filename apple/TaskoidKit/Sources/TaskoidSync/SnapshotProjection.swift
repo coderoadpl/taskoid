@@ -134,7 +134,8 @@ enum WidgetRows {
         var link = URLComponents()
         link.scheme = "taskoid"
         link.host = type
-        link.path = "/\(id)"
+        let linkID = type == "worklog" && id.hasPrefix("wl_") ? "wlg_" + id.dropFirst(3) : id
+        link.path = "/\(linkID)"
         return .init(entityId: id, title: title, subtitle: subtitle, deepLink: link.string)
     }
 
