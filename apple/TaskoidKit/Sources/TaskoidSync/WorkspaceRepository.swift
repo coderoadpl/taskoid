@@ -54,16 +54,18 @@ package struct WorkspaceRepository: Sendable {
                   item.kind == (task.isClosed ? .reopenTask : .completeTask) else { throw SyncError.invalidCommand }
         }
         try await engine.enqueue(task.isClosed ? .reopenTask(id: task.id, ifMatch: task.etag, body: .init()) :
-                                  .completeTask(id: task.id, ifMatch: task.etag, body: .init()), replacing: item?.record)
+                                  .completeTask(id: task.id, ifMatch: task.etag, body: .init()), replacing: item?.record,
+                                 requiringNoPendingTaskWriteFor: task.id)
     }
 
     package func edit(_ task: WorkspaceTask, change: WorkspaceTaskEdit, replacing item: WorkspacePending? = nil) async throws {
-        guard !task.pending, !change.isEmpty else { throw SyncError.invalidCommand }
+        guard !change.isEmpty else { throw SyncError.invalidCommand }
+        guard !task.pending else { throw SyncError.busy }
         if let item {
-            guard item.isConflict, item.taskID == task.id, let rejectedETag = item.rejectedETag,
+            guard item.isConflict, item.kind == .updateTask, item.taskID == task.id, let rejectedETag = item.rejectedETag,
                   rejectedETag != task.etag else { throw SyncError.invalidCommand }
         }
-        try await engine.enqueue(change.command(for: task), replacing: item?.record)
+        try await engine.enqueue(change.command(for: task), replacing: item?.record, requiringNoPendingTaskWriteFor: task.id)
     }
 
     package func comment(_ task: WorkspaceTask, body: String) async throws {
@@ -158,12 +160,7 @@ package struct WorkspacePending: Identifiable, Sendable {
 
     private var command: SyncCommand? { try? SyncCommand(record) }
 
-    package var taskID: String? {
-        switch command {
-        case .updateTask(let id, _, _), .completeTask(let id, _, _), .reopenTask(let id, _, _), .addComment(let id, _): id
-        default: nil
-        }
-    }
+    package var taskID: String? { command?.taskID }
 
     package var rejectedETag: String? {
         switch command {

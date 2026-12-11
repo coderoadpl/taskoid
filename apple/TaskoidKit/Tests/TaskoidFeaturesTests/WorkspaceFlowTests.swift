@@ -94,6 +94,99 @@ struct WorkspaceFlowTests {
         #expect(try await fixture.repository.local().pending.isEmpty)
     }
 
+    @Test @MainActor func paletteReplacesSheetInPlaceAndNavigationDismissesIt() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        try await fixture.repository.synchronize(poll: false)
+        let model = MacTasksModel(repository: fixture.repository, timezone: "Europe/Warsaw")
+        await model.reload()
+        model.dispatch(.navigate(.inbox))
+        model.dispatch(.next)
+
+        for (action, sheetID) in [(WorkspaceAction.quickAdd, "quick-add-new"), (.unsynced, "unsynced"), (.edit, "task-a-detail")] {
+            model.dispatch(.palette)
+            model.runPaletteAction(action)
+            #expect(model.showsSheet)
+            #expect(model.sheet?.id == sheetID)
+        }
+        model.dispatch(.palette)
+        model.runPaletteAction(.navigate(.today))
+        #expect(!model.showsSheet)
+        #expect(model.destination == .today)
+    }
+
+    @Test @MainActor func consecutiveShortcutTogglesQueueBothTasksInOrder() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        try await fixture.repository.synchronize(poll: false)
+        await fixture.transport.setVerification(.network)
+        let model = MacTasksModel(repository: fixture.repository, timezone: "Europe/Warsaw")
+        await model.reload()
+        model.dispatch(.navigate(.project("app")))
+
+        #expect(model.dispatch(.next))
+        #expect(model.dispatch(.toggleComplete))
+        #expect(model.dispatch(.next))
+        #expect(model.dispatch(.toggleComplete))
+        #expect(await model.mutate(sync: false) {})
+
+        let writes = try await fixture.repository.local().pending
+        #expect(writes.map(\.taskID) == ["b", "c"])
+        #expect(writes.map(\.kind) == [.completeTask, .completeTask])
+        #expect(!model.writing)
+    }
+
+    @Test func confirmedTaskCannotBypassQueuedOrAttemptedWriteGuards() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        try await fixture.repository.synchronize(poll: false)
+        let task = try #require(try await fixture.repository.local().confirmedTasks.first { $0.id == "a" })
+        #expect(!task.pending)
+        let outcomes = try await withThrowingTaskGroup(of: Bool.self, returning: [Bool].self) { group in
+            for title in ["First edit", "Second edit"] {
+                group.addTask {
+                    do {
+                        try await fixture.repository.edit(task, change: .init(title: title))
+                        return true
+                    } catch SyncError.busy {
+                        return false
+                    }
+                }
+            }
+            return try await group.reduce(into: []) { $0.append($1) }
+        }
+        #expect(outcomes.filter { $0 }.count == 1)
+        await #expect(throws: SyncError.busy) { try await fixture.repository.toggle(task) }
+        let queued = try #require(try await fixture.store.outbox.entries().first)
+        let id = try #require(queued.id)
+        let claim = try await fixture.store.outbox.claim(id: id, lease: .init(owner: "test", duration: 90), now: WorkspaceFixture.now)
+        try #require(claim != nil)
+
+        await #expect(throws: SyncError.busy) { try await fixture.repository.edit(task, change: .init(title: "Third edit")) }
+        await #expect(throws: SyncError.busy) { try await fixture.repository.toggle(task) }
+        #expect(try await fixture.store.outbox.entries().map(\.state) == [.attempted])
+    }
+
+    @Test func editCannotReplaceARejectedCompletion() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        try await fixture.repository.synchronize(poll: false)
+        let task = try #require(try await fixture.repository.local().confirmedTasks.first { $0.id == "a" })
+        try await fixture.repository.toggle(task)
+        await fixture.transport.setSnapshot(try WorkspaceFixture.snapshot(version: 5))
+        await fixture.transport.setWriteError(.problem(.preconditionFailed))
+        try await fixture.repository.synchronize(poll: false)
+        let contents = try await fixture.repository.local()
+        let current = try #require(contents.confirmedTasks.first { $0.id == "a" })
+        let completion = try #require(contents.pending.first)
+        #expect(completion.kind == .completeTask && completion.isConflict && completion.rejectedETag != current.etag)
+
+        await #expect(throws: SyncError.invalidCommand) {
+            try await fixture.repository.edit(current, change: .init(title: "Wrong replacement"), replacing: completion)
+        }
+        #expect(try await fixture.repository.local().pending.map(\.id) == [completion.id])
+    }
+
     @Test func conflictRefreshLeavesOriginalDraftUntilExplicitReplacement() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }

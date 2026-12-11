@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 @testable import Taskoid
 
@@ -14,6 +15,28 @@ struct MacCommandsTests {
         #expect(input.route(try event("q", time: 2), firstResponder: nil, blocked: false).0 == .quickAdd)
         #expect(input.route(try event("j", time: 3, repeatKey: true), firstResponder: nil, blocked: false).0 == .next)
         #expect(!input.route(try event("x", time: 3, repeatKey: true), firstResponder: nil, blocked: false).consumed)
+    }
+
+    @Test func swiftUIHostingViewAllowsShortcutsButAnActiveFieldEditorKeepsKeystrokes() throws {
+        let hostingView = NSHostingView(rootView: Text("Workspace"))
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 300, height: 100),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = hostingView
+
+        var input = MacShortcutInput()
+        let key = try event("j", time: 1)
+        #expect(input.route(key, firstResponder: hostingView, blocked: false).0 == .next)
+
+        let field = NSTextField(string: "Task title")
+        window.contentView = field
+        field.selectText(nil)
+        let editor = try #require(window.firstResponder as? NSTextView)
+        #expect(editor === field.currentEditor())
+        #expect(editor.isFieldEditor)
+        #expect(!input.route(key, firstResponder: editor, blocked: false).consumed)
+        #expect(!input.route(key, firstResponder: NSTextView(), blocked: false).consumed)
     }
 
     @Test func appKitFieldEditorAndSheetsKeepTextAndCommandKeyEvents() throws {

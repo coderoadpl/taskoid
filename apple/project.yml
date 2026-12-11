@@ -13,6 +13,13 @@ targets:
   TaskoidMac:
     type: application
     platform: macOS
+    info:
+      path: build/TaskoidMac-Info.plist
+      properties:
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: pl.coderoad.taskoid.board-task
+            UTTypeConformsTo:
+              - public.data
     sources:
       - Apps/TaskoidMac
     dependencies:

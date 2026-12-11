@@ -45,6 +45,8 @@ public final class MacTasksModel {
     private let onRevoked: @MainActor () -> Void
     private var reloadID = UUID()
     private var needsSync = false
+    @ObservationIgnored private var mutationTail: Task<Bool, Never>?
+    @ObservationIgnored private var queuedMutationCount = 0
 
     init(repository: WorkspaceRepository, timezone: String, now: @escaping @Sendable () -> Date = { .now }, onRevoked: @escaping @MainActor () -> Void = {}) {
         self.repository = repository
@@ -99,12 +101,17 @@ public final class MacTasksModel {
             selectedTaskID = rows[index ?? (offset > 0 ? 0 : rows.count - 1)].id
         case .toggleComplete:
             guard let task = selectedTask, !task.pending else { return false }
-            Task { _ = await mutate { try await self.repository.toggle(task) } }
+            enqueueMutation { try await self.repository.toggle(task) }
         case .edit:
             guard let task = selectedTask else { return false }
             inspect(task.id)
         }
         return true
+    }
+
+    func runPaletteAction(_ action: WorkspaceAction) {
+        guard case .palette = sheet, dispatch(action) else { return }
+        if case .palette = sheet { sheet = nil }
     }
 
     func inspect(_ id: String, review: WorkspacePending? = nil) {
@@ -116,7 +123,7 @@ public final class MacTasksModel {
         guard let task = task(id), task.projectID == status.projectID,
               statuses(for: task.projectID).contains(status), task.statusID != status.id,
               !task.pending else { return }
-        Task { _ = await mutate { try await self.repository.edit(task, change: .init(statusID: status.id)) } }
+        enqueueMutation { try await self.repository.edit(task, change: .init(statusID: status.id)) }
     }
 
     public func runWhileActive() async {
@@ -210,10 +217,30 @@ public final class MacTasksModel {
     }
 
     @discardableResult
-    func mutate(sync: Bool = true, _ mutation: () async throws -> Void) async -> Bool {
-        guard !writing else { return false }
+    func mutate(sync: Bool = true, _ mutation: @escaping @MainActor () async throws -> Void) async -> Bool {
+        await enqueueMutation(sync: sync, mutation).value
+    }
+
+    @discardableResult
+    private func enqueueMutation(sync: Bool = true, _ mutation: @escaping @MainActor () async throws -> Void) -> Task<Bool, Never> {
+        let previous = mutationTail
+        queuedMutationCount += 1
         writing = true
-        defer { writing = false }
+        let next = Task {
+            _ = await previous?.value
+            let succeeded = await performMutation(sync: sync, mutation)
+            queuedMutationCount -= 1
+            if queuedMutationCount == 0 {
+                mutationTail = nil
+                writing = false
+            }
+            return succeeded
+        }
+        mutationTail = next
+        return next
+    }
+
+    private func performMutation(sync: Bool, _ mutation: () async throws -> Void) async -> Bool {
         actionError = nil
         do {
             try await mutation()

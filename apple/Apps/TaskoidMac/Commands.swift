@@ -34,7 +34,7 @@ struct MacShortcutInput {
     mutating func route(_ event: NSEvent, firstResponder: NSResponder?, blocked: Bool) -> (WorkspaceAction?, consumed: Bool) {
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift, .function])
         let key = event.charactersIgnoringModifiers ?? ""
-        let typing = firstResponder is NSTextInputClient || firstResponder is NSTextField
+        let typing = firstResponder is NSTextView || firstResponder is NSTextField
         if blocked || (event.isARepeat && key != "j" && key != "k") {
             shortcuts.reset()
             return (nil, false)

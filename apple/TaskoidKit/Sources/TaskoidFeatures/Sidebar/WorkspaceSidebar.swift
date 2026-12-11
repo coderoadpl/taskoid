@@ -47,12 +47,23 @@ public struct WorkspaceSidebar: View {
 }
 
 public struct WorkspaceSheets: ViewModifier {
-    @Bindable var model: MacTasksModel
+    let model: MacTasksModel
 
     public init(model: MacTasksModel) { self.model = model }
 
     public func body(content: Content) -> some View {
-        content.sheet(item: $model.sheet) { sheet in
+        content.sheet(isPresented: Binding(get: { model.showsSheet }, set: { if !$0 { model.sheet = nil } })) {
+            WorkspaceSheetContent(model: model)
+        }
+        .onChange(of: model.sheet?.id) { model.actionError = nil }
+    }
+}
+
+private struct WorkspaceSheetContent: View {
+    let model: MacTasksModel
+
+    var body: some View {
+        if let sheet = model.sheet {
             Group {
                 switch sheet {
                 case .palette: WorkspacePaletteView(model: model)
@@ -64,7 +75,6 @@ public struct WorkspaceSheets: ViewModifier {
             }
             .id(sheet.id)
         }
-        .onChange(of: model.sheet?.id) { model.actionError = nil }
     }
 }
 
@@ -137,8 +147,7 @@ private struct WorkspacePaletteView: View {
     }
 
     private func run(_ item: WorkspacePaletteItem) {
-        model.sheet = nil
-        model.dispatch(item.action)
+        model.runPaletteAction(item.action)
     }
 
     private func step(by offset: Int) -> KeyPress.Result {

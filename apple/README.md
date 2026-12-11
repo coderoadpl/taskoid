@@ -58,9 +58,11 @@ shows pending writes, retries, definitive rejections and Quick Adds that need
 review. If the task changed on the server, compare its current version with
 your preserved draft before applying your edit again.
 
-Run `apple/scripts/gate.sh mac-ui` in a logged-in macOS session with UI
-Automation enabled. The Debug-only fixture uses a temporary database and never
-connects to a real workspace.
+Run `apple/scripts/gate.sh mac-ui` only in an interactive MacBook Pro session,
+where you can accept the **Enable UI Automation** prompt. Do not run it on
+headless `mac-pro-m1`: waiting for that prompt can also stall subsequent hosted
+unit tests. Use `gate.sh spm` and `gate.sh mac` on the headless host. The UI
+fixture uses a temporary database and never connects to a real workspace.
 
 ## Offline sync
 
