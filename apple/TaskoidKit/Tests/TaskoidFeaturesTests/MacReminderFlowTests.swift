@@ -8,10 +8,10 @@ import UserNotifications
 
 @MainActor
 struct MacReminderFlowTests {
-    @Test func startupAndBackgroundSyncDoNotPromptButAnExplicitDueEditSchedulesOffline() async throws {
+    @Test func dueEditFinishesWhileAuthorizationIsPendingAndSchedulesOfflineAfterGrant() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }
-        let center = InMemoryNotificationCenterClient()
+        let center = SuspendingNotificationCenter()
         let scheduler = ReminderScheduler(store: fixture.store, center: center, now: { WorkspaceFixture.now })
         let suite = "taskoid-reminder-flow-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -31,10 +31,18 @@ struct MacReminderFlowTests {
         await fixture.transport.setVerification(.network)
         let task = try #require(model.task("a"))
         let due = WorkspaceFixture.now.addingTimeInterval(120)
-        #expect(await model.saveTaskEdit(task, change: .init(due: .change(.instant(due, timezone: "UTC"))), sync: false))
+        let save = Task {
+            await model.saveTaskEdit(task, change: .init(due: .change(.instant(due, timezone: "UTC"))), sync: false)
+        }
+        for await _ in center.promptStarted.stream { }
+        #expect(!model.writing)
+        if model.writing { center.allowAuthorization() }
+        #expect(await save.value)
+        center.allowAuthorization()
+        var requests = center.scheduled.stream.makeAsyncIterator()
+        let reminder = try #require(await requests.next())
         #expect(await center.authorizationRequests == 1)
-        let reminder = try #require(await center.additions.first { $0.taskID == task.id })
-        #expect(reminder.fireAt == due && reminder.content.title == task.title)
+        #expect(reminder.taskID == task.id && reminder.fireAt == due && reminder.content.title == task.title)
         #expect(try await fixture.store.tasks().first { $0.id == task.id }?.dueAt == nil)
 
         let queued = try #require(model.pendings.first { $0.taskID == task.id })
@@ -46,7 +54,7 @@ struct MacReminderFlowTests {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }
         let namespace = ReminderNamespace(storeKey: fixture.store.identity.key)
-        let snooze = PendingNotification(identifier: namespace.snoozePrefix + "INB-1")
+        let snooze = PendingNotification(identifier: namespace.snoozePrefix + "a")
         let center = InMemoryNotificationCenterClient(status: .authorized, pending: [snooze])
         let scheduler = ReminderScheduler(store: fixture.store, center: center, now: { WorkspaceFixture.now })
         let events = EffectRecorder()
@@ -54,6 +62,7 @@ struct MacReminderFlowTests {
         let repo = try WorkspaceRepository(store: fixture.store, transport: fixture.transport, timezone: "UTC", effects: effects)
         try await repo.engine.sync()
         #expect(!(try await fixture.store.tasks()).isEmpty)
+        #expect(await center.pendingNotificationRequests().contains(snooze))
         let before = await events.reloads
         let started = AsyncStream<Void>.makeStream()
         let resume = AsyncStream<Void>.makeStream()
@@ -72,6 +81,32 @@ struct MacReminderFlowTests {
         #expect(await events.reloads == before + 1)
         #expect(await center.pendingNotificationRequests().isEmpty)
         #expect(await center.deliveredPurges == 1)
+    }
+
+    @Test(arguments: [401, 403]) func cancelledOverviewReadStillPurgesAfterAccessDenial(status: Int) async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        try await fixture.repository.engine.sync()
+        #expect(!(try await fixture.store.tasks()).isEmpty)
+
+        let started = AsyncStream<Void>.makeStream()
+        let resume = AsyncStream<Void>.makeStream()
+        let transport = fixture.transport
+        let denial = SyncError.httpDenial(status: status)
+        await transport.onNextOverview {
+            started.continuation.finish()
+            for await _ in resume.stream { }
+            await transport.setVerification(denial)
+            throw denial
+        }
+        let read = Task { try await fixture.repository.reads.overview() }
+        for await _ in started.stream { }
+        read.cancel()
+        resume.continuation.finish()
+
+        await #expect(throws: SyncError.accessLost) { try await read.value }
+        #expect(try await fixture.store.meta()[.accessRevoked] == "true")
+        #expect(try await fixture.store.tasks().isEmpty)
     }
 
     @Test(arguments: [false, true]) func queuedAndAttemptedCommentsDoNotLockConditionalTaskWrites(attempted: Bool) async throws {
@@ -156,6 +191,40 @@ struct MacReminderFlowTests {
                  WorkspaceRepository(store: fixture.store, transport: fixture.transport, timezone: "UTC",
                                      clock: .init { WorkspaceFixture.now }, effects: effects), scheduler)
         })
+    }
+
+    private struct SuspendingNotificationCenter: NotificationCenterClient {
+        let promptStarted = AsyncStream<Void>.makeStream()
+        let scheduled = AsyncStream<ScheduledReminder>.makeStream()
+        private let authorization = AsyncStream<Void>.makeStream()
+        private let center = InMemoryNotificationCenterClient()
+
+        var authorizationRequests: Int { get async { await center.authorizationRequests } }
+
+        func authorizationStatus() async -> UNAuthorizationStatus { await center.authorizationStatus() }
+
+        func requestAuthorization() async -> Bool {
+            promptStarted.continuation.finish()
+            for await _ in authorization.stream { }
+            return await center.requestAuthorization()
+        }
+
+        func allowAuthorization() { authorization.continuation.finish() }
+
+        func pendingNotificationRequests() async -> [PendingNotification] { await center.pendingNotificationRequests() }
+
+        func add(_ reminder: ScheduledReminder) async throws {
+            try await center.add(reminder)
+            scheduled.continuation.yield(reminder)
+        }
+
+        func removePendingNotificationRequests(withIdentifiers identifiers: [String]) async {
+            await center.removePendingNotificationRequests(withIdentifiers: identifiers)
+        }
+
+        func removeDeliveredReminders(in namespace: ReminderNamespace) async {
+            await center.removeDeliveredReminders(in: namespace)
+        }
     }
 
     private actor EffectRecorder {

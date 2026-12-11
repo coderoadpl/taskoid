@@ -95,13 +95,19 @@ package actor ReminderScheduler {
     }
 
     private func reconcilePending() async throws {
-        let pending = await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix(namespace.reminderPrefix) }
-        guard !suspended, Self.permitsScheduling(await center.authorizationStatus()) else {
-            await remove(pending.map(\.identifier))
-            return
+        let requests = await center.pendingNotificationRequests()
+        let pending = requests.filter { $0.identifier.hasPrefix(namespace.reminderPrefix) }
+        let snoozes = requests.map(\.identifier).filter { $0.hasPrefix(namespace.snoozePrefix) }
+        let canSchedule = !suspended ? Self.permitsScheduling(await center.authorizationStatus()) : false
+        if !canSchedule { await remove(pending.map(\.identifier)) }
+        guard canSchedule || !snoozes.isEmpty, let projection = try await store.reminderProjection() else { return }
+        let tasks = try projection.applyingPendingWrites()
+        if !snoozes.isEmpty {
+            let openIDs = Set(tasks.filter(ReminderPlanner.isOpen).map(\.id))
+            await remove(snoozes.filter { !openIDs.contains(String($0.dropFirst(namespace.snoozePrefix.count))) })
         }
-        guard let projection = try await store.reminderProjection() else { return }
-        let desired = try ReminderPlanner.plan(tasks: projection.applyingPendingWrites(), normalProjectIDs: projection.normalProjectIDs,
+        guard canSchedule else { return }
+        let desired = ReminderPlanner.plan(tasks: tasks, normalProjectIDs: projection.normalProjectIDs,
                                            namespace: namespace, now: now())
         let desiredIDs = Set(desired.map(\.identifier))
         await remove(pending.map(\.identifier).filter { !desiredIDs.contains($0) })

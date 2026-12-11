@@ -247,7 +247,33 @@ struct RemindersTests {
         #expect(await events.recorded.last == .snapshot)
     }
 
-    @Test func reconciliationAndRevocationStayInTheirWorkspaceAndOnlyRevocationClearsSnoozes() async throws {
+    @Test func reconciliationRemovesSnoozesForDeletedAndLocallyCompletedTasksButKeepsOpenOnes() async throws {
+        let fixture = try Fixture(center: .init(status: .authorized))
+        defer { fixture.clean() }
+        try await fixture.store.write { transaction in
+            for id in ["open", "completed", "deleted"] {
+                try transaction.upsert(Self.task(id))
+            }
+        }
+        for id in ["open", "completed", "deleted"] {
+            let payload = ReminderNotificationPayload(taskID: id, storeKey: fixture.store.identity.key, isRedacted: true)
+            try await fixture.scheduler.snooze(payload, isCurrent: { true })
+        }
+        let pending = await fixture.center.pendingNotificationRequests()
+        #expect(pending.count == 3)
+
+        let engine = try SyncEngine(store: fixture.store, transport: Transport(scope: fixture.store.identity))
+        try await engine.enqueue(.completeTask(id: "completed", ifMatch: "\"1\"", body: .init()))
+        try await fixture.store.write { try $0.deleteTask(id: "deleted") }
+        #expect(try await fixture.store.tasks().first { $0.id == "completed" }?.statusCategory == "unstarted")
+        try await fixture.scheduler.reconcile()
+
+        #expect(await fixture.center.removals == [[Self.snoozeID("completed"), Self.snoozeID("deleted")]])
+        #expect(await fixture.center.pendingNotificationRequests() == pending.filter { $0.identifier == Self.snoozeID("open") })
+        #expect(await fixture.center.additions.count == 3)
+    }
+
+    @Test func reconciliationAndRevocationStayInTheirWorkspaceAndPreserveOpenSnoozesUntilRevocation() async throws {
         let ownSnooze = PendingNotification(identifier: Self.snoozeID("shared"))
         let otherSnooze = PendingNotification(identifier: Self.snoozeID("shared", workspaceID: "other"))
         let ownOrphan = PendingNotification(identifier: Self.reminderID("orphan"))

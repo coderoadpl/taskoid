@@ -112,6 +112,7 @@ actor WorkspaceStub: WorkspaceReadTransport {
     func onNextOverview(_ callback: @escaping @Sendable () async throws -> Void) { overviewHook = callback }
 
     func verifyScope() throws -> VerifiedScope {
+        try Task.checkCancellation()
         if let verification { throw verification }
         return .init(identity: scope, workspaceSlug: "acme", timezone: "Europe/Warsaw", inboxProjectId: "inb")
     }

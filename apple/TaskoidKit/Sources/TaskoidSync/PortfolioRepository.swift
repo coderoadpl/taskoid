@@ -113,11 +113,7 @@ package struct PortfolioRepository: Sendable {
             guard meta[.accessRevoked] == nil else { throw SyncError.accessLost }
             return result
         } catch let error as SyncError {
-            if await access.confirmsLoss(error, phase: phase) {
-                try Task.checkCancellation()
-                guard try await access.purge(expectedEpoch: epoch) else { throw SyncError.superseded }
-                throw SyncError.accessLost
-            }
+            try await access.purgeIfAccessLost(error, phase: phase, expectedEpoch: epoch)
             throw error
         }
     }

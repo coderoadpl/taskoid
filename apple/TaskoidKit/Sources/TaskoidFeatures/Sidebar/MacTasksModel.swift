@@ -299,12 +299,13 @@ public final class MacTasksModel {
 
     func saveTaskEdit(_ task: WorkspaceTask, change: WorkspaceTaskEdit, replacing item: WorkspacePending? = nil,
                       sync: Bool = true) async -> Bool {
-        await mutate(sync: sync) {
+        let saved = await mutate(sync: sync) {
             try await self.repository.edit(task, change: change, replacing: item)
-            if case .change(.some) = change.due, let reminders = self.reminders {
-                _ = try? await reminders.ensureAuthorizedForDueEdit()
-            }
         }
+        if saved, case .change(.some) = change.due, let reminders {
+            Task { _ = try? await reminders.ensureAuthorizedForDueEdit() }
+        }
+        return saved
     }
 
     @discardableResult

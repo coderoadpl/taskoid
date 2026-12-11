@@ -123,13 +123,8 @@ package actor SyncEngine {
             }
             return result
         } catch let error as SyncError {
+            try await access.purgeIfAccessLost(error, phase: phase, expectedEpoch: epoch)
             try Task.checkCancellation()
-            if error == .accessLost, try await store.meta()[.accessRevoked] != nil { throw error }
-            if await access.confirmsLoss(error, phase: phase) {
-                try Task.checkCancellation()
-                guard try await access.purge(expectedEpoch: epoch) else { throw SyncError.superseded }
-                throw SyncError.accessLost
-            }
             throw error
         }
     }
@@ -201,15 +196,12 @@ package actor SyncEngine {
             return SyncReport(cursor: cursor, receipts: receipts)
         } catch let error as SyncError {
             needsSnapshot = true
-            try await Task { [phase, accessEpoch] in
-                if await access.confirmsLoss(error, phase: phase) {
-                    guard try await access.purge(expectedEpoch: accessEpoch) else { throw SyncError.superseded }
-                    throw SyncError.accessLost
-                }
-                if phase == .read && AccessGuard.deniesAccess(error) {
-                    _ = try await resetProjection(expectedCursor: meta[.cursorSeq], accessEpoch: accessEpoch, preserveReminders: false)
-                }
-            }.value
+            try await access.purgeIfAccessLost(error, phase: phase, expectedEpoch: accessEpoch)
+            if phase == .read && AccessGuard.deniesAccess(error) {
+                _ = try await Task { [accessEpoch] in
+                    try await resetProjection(expectedCursor: meta[.cursorSeq], accessEpoch: accessEpoch, preserveReminders: false)
+                }.value
+            }
             throw error
         }
     }

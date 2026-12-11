@@ -31,6 +31,10 @@ package enum ReminderPlanner {
     private static let openCategories: Set<String> = ["backlog", "unstarted", "started"]
     private static let triggerUnits: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second, .timeZone]
 
+    static func isOpen(_ task: TaskRecord) -> Bool {
+        openCategories.contains(task.statusCategory)
+    }
+
     package static func plan(tasks: [TaskRecord], normalProjectIDs: Set<String>, namespace: ReminderNamespace,
                              now: Date) -> [ScheduledReminder] {
         Array(tasks.compactMap {
@@ -47,7 +51,7 @@ package enum ReminderPlanner {
 
     static func notification(for task: TaskRecord, redact: Bool, namespace: ReminderNamespace, fireAt: Date,
                              zone: TimeZone, snoozed: Bool) -> ScheduledReminder? {
-        guard openCategories.contains(task.statusCategory), task.id.wholeMatch(of: /[A-Za-z0-9_-]+/) != nil else { return nil }
+        guard isOpen(task), task.id.wholeMatch(of: /[A-Za-z0-9_-]+/) != nil else { return nil }
         let triggerDate = Date(timeIntervalSince1970: fireAt.timeIntervalSince1970.rounded(.up))
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: zone.secondsFromGMT(for: triggerDate)) ?? .gmt
