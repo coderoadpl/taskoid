@@ -109,7 +109,7 @@ gate_ios() {
   "$apple_dir/scripts/bootstrap.sh"
   local udid
   udid="$("$apple_dir/scripts/pick-sim.sh")"
-  xcodebuild_test TaskoidIOS "platform=iOS Simulator,id=$udid" dd-ios
+  xcodebuild_test TaskoidIOS "platform=iOS Simulator,id=$udid" dd-ios LM_SKIP_METADATA_EXTRACTION=YES
 }
 
 [[ $# -eq 1 ]] || usage

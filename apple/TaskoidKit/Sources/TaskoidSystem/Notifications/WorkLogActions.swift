@@ -62,12 +62,20 @@ package struct WorkspaceLinkOpener: LinkOpener {
     package func open(_ url: URL) -> Bool { NSWorkspace.shared.open(url) }
 }
 
+#elseif os(iOS)
+import UIKit
+#endif
+
 package struct SystemPasteboardWriter: PasteboardWriter {
     package init() {}
 
     package func write(_ value: String) -> Bool {
+        #if os(macOS)
         NSPasteboard.general.clearContents()
         return NSPasteboard.general.setString(value, forType: .string)
+        #else
+        UIPasteboard.general.string = value
+        return true
+        #endif
     }
 }
-#endif

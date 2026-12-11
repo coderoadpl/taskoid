@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import TaskoidAPI
 import TaskoidStore
 
@@ -8,23 +9,41 @@ package enum SyncCodes {
     package static let ambiguousDenial: Set<String> = ["forbidden", "insufficient_scope", "not_found"]
 }
 
-struct AccessGuard: Sendable {
+final class AccessGuard: Sendable {
     let store: any TaskoidStore
     let transport: any ScopedTransport
     let effects: SyncEffects
     let activeStore: ActiveStoreKey?
+    private let closed = Mutex(false)
+
+    init(store: any TaskoidStore, transport: any ScopedTransport, effects: SyncEffects, activeStore: ActiveStoreKey?) {
+        self.store = store
+        self.transport = transport
+        self.effects = effects
+        self.activeStore = activeStore
+    }
+
+    func close() { closed.withLock { $0 = true } }
+
+    func checkOpen() throws {
+        guard !closed.withLock({ $0 }) else { throw CancellationError() }
+    }
 
     func verify() async throws -> VerifiedScope {
+        try checkOpen()
         let scope = try await transport.verifyScope()
+        try checkOpen()
         guard scope.identity == store.identity else { throw SyncError.scopeMismatch }
         return scope
     }
 
     func acceptVerifiedBinding(_ binding: String, previous: [MetaKey: String]) async throws -> String? {
+        try checkOpen()
         let expectedEpoch = previous[.accessEpoch]
         guard previous[.receiptBinding] != binding else { return expectedEpoch }
         let epoch = UUID().uuidString
         try await store.write { transaction in
+            try self.checkOpen()
             guard try transaction.meta(.accessEpoch) == expectedEpoch else { throw SyncError.superseded }
             try transaction.setMeta(.accessEpoch, epoch)
             try transaction.setMeta(.receiptBinding, binding)
@@ -72,6 +91,7 @@ struct AccessGuard: Sendable {
     private func purge(expectedEpoch: String?) async throws -> Bool {
         do {
             let purged = try await store.write { transaction in
+                try self.checkOpen()
                 guard try transaction.meta(.accessEpoch) == expectedEpoch else { return false }
                 try transaction.purgeCachedContent()
                 try transaction.blockPendingOutbox(reason: "access_lost")
@@ -83,6 +103,7 @@ struct AccessGuard: Sendable {
             }
             guard purged else { return false }
         } catch {
+            try checkOpen()
             if let meta = try? await store.meta(), meta[.accessEpoch] != expectedEpoch { return false }
             await invalidateActiveStore()
             throw error

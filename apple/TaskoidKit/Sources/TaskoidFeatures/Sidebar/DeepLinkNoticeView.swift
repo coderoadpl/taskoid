@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 import TaskoidSystem
 
@@ -22,4 +21,3 @@ public struct DeepLinkNoticeView: View {
         }
     }
 }
-#endif

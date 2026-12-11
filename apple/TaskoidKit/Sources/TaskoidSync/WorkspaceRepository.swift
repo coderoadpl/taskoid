@@ -10,6 +10,7 @@ package struct WorkspaceRepository: Sendable {
     private let clock: SyncClock
     private let timezone: String
     private let effects: SyncEffects
+    private let activeStore: ActiveStoreKey?
     private var widgetBinding: WidgetStoreBinding?
 
     package init(
@@ -20,6 +21,7 @@ package struct WorkspaceRepository: Sendable {
         self.clock = clock
         self.timezone = timezone
         self.effects = effects
+        self.activeStore = activeStore
         engine = try SyncEngine(store: store, transport: transport, clock: clock, activeStore: activeStore, effects: effects)
         reads = WorkspaceReads(store: store, transport: transport, activeStore: activeStore, effects: effects)
     }
@@ -29,12 +31,17 @@ package struct WorkspaceRepository: Sendable {
                              widgetsChanged: @escaping @Sendable () async -> Void) throws -> (PortfolioRepository, Self) {
         let location = try appGroup.map { try StoreLocation.resolve(appGroup: $0) } ?? StoreLocation.local()
         let store = try GRDBTaskoidStore.open(location: location, identity: connection.identity)
+        #if os(macOS)
         let host = Host.current().localizedName ?? "local"
         let hostSuffix = host.utf8.map { byte in
             (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte) || [45, 46, 95].contains(byte) ? byte : 45
         }
+        let attributionHost = "taskoid-mac-" + String(decoding: hostSuffix.prefix(243), as: UTF8.self)
+        #else
+        let attributionHost = "taskoid-ios-" + store.installID.prefix(8)
+        #endif
         let transport = try HTTPSyncTransport(scope: connection.identity, workspaceSlug: connection.slug, sessionID: sessionID,
-                                              host: "taskoid-mac-" + String(decoding: hostSuffix.prefix(243), as: UTF8.self),
+                                              host: attributionHost,
                                               receiptBinding: store.installID)
         let activeStore = location.widgetsAvailable ? appGroup.map(ActiveStoreKey.init(suiteName:)) : nil
         let binding = activeStore.map { WidgetStoreBinding(activeStore: $0, key: connection.identity.key, notify: widgetsChanged) }
@@ -50,6 +57,32 @@ package struct WorkspaceRepository: Sendable {
     package func selectWidgets() { widgetBinding?.select() }
 
     package func deselectWidgets() { widgetBinding?.deselect() }
+
+    package func endSession() {
+        deselectWidgets()
+        engine.endSession()
+        reads.endSession()
+    }
+
+    package func purgeForSignOut() async throws {
+        endSession()
+        if activeStore?.current == store.identity.key { activeStore?.clear() }
+        do {
+            try await store.write { transaction in
+                try transaction.purgeCachedContent()
+                try transaction.removeAcknowledgedOutbox()
+                try transaction.setMeta(.receiptBinding, nil)
+                try transaction.setMeta(.workspaceSlug, nil)
+                try transaction.setMeta(.workspaceTimezone, nil)
+                try transaction.setMeta(.accessEpoch, UUID().uuidString)
+                try transaction.setMeta(.projectionRevision, UUID().uuidString)
+            }
+        } catch {
+            await effects.widgetsChanged()
+            throw error
+        }
+        await effects.widgetsChanged()
+    }
 
     package func createLinkedTask(title: String, projectID: String?, due: WorkspaceDue?) async throws {
         let dueField: Components.Schemas.TasksCreateRequest.DuePayload? = switch due {

@@ -80,6 +80,10 @@ package struct StoreTransaction {
         }
     }
 
+    package func removeAcknowledgedOutbox() throws {
+        try db.execute(sql: "DELETE FROM outbox WHERE state = 'acknowledged'")
+    }
+
     package func blockPendingOutbox(reason: String) throws {
         try db.execute(sql: """
             UPDATE outbox SET state = 'blocked', blockReason = ?, leaseOwner = NULL, leaseUntil = NULL

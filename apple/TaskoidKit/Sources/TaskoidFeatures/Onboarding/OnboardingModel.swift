@@ -68,6 +68,8 @@ public final class MacWorkspaceModel {
     public private(set) var portfolio: PortfolioModel?
     public private(set) var tasks: MacTasksModel?
     public private(set) var startupError: String?
+    public private(set) var signOutInProgress = false
+    public private(set) var signOutError: String?
     public var connectionSettingsPresented = false
     private var connection: WorkspaceConnection?
     private let defaults: UserDefaults
@@ -133,6 +135,18 @@ public final class MacWorkspaceModel {
     @discardableResult
     public func receiveDeepLink(_ url: URL, formPresented: Bool = false) -> Task<Void, Never>? {
         let expectedTasks = tasks
+        return receiveDeepLink(url, formPresented: formPresented) { [weak self] link in
+            guard let self, let tasks, let portfolio else { throw DeepLinkRouter.NavigationError.connectWorkspace }
+            guard tasks === expectedTasks else { throw CancellationError() }
+            try await tasks.openDeepLink(link, portfolio: portfolio)
+            try Task.checkCancellation()
+            guard self.tasks === tasks else { throw CancellationError() }
+        }
+    }
+
+    func receiveDeepLink(_ url: URL, formPresented: Bool,
+                         navigate: @escaping @MainActor (DeepLink) async throws -> Void) -> Task<Void, Never>? {
+        guard !signOutInProgress, signOutError == nil else { return nil }
         return deepLinkRouter.receive(url) { [weak self] link in
             guard let self else { throw CancellationError() }
             if case .add(let capture) = link {
@@ -142,13 +156,41 @@ public final class MacWorkspaceModel {
                 linkedCapture = LinkedCapture(fields: capture, workspace: connection?.identity)
                 return
             }
-            guard let tasks, let portfolio else { throw DeepLinkRouter.NavigationError.connectWorkspace }
-            guard tasks === expectedTasks else { throw CancellationError() }
-            try await tasks.openDeepLink(link, portfolio: portfolio)
+            try await navigate(link)
             try Task.checkCancellation()
-            guard self.tasks === tasks else { throw CancellationError() }
             dismissLinkedCapture()
         }
+    }
+
+    func disconnect() async -> Bool {
+        guard !signOutInProgress else { return false }
+        signOutInProgress = true
+        signOutError = nil
+        defer { signOutInProgress = false }
+
+        deepLinkRouter.cancelNavigation()
+        if let notice = deepLinkRouter.notice { deepLinkRouter.dismiss(notice) }
+        dismissLinkedCapture()
+        onboarding.resetVerification()
+        portfolio?.stopForSignOut()
+        quickAdd?.stop()
+        quickAdd = nil
+        await tasks?.stopForSignOut()
+        do {
+            try await tasks?.repository.purgeForSignOut()
+        } catch {
+            await tasks?.reminders?.purgeCachedContent()
+            signOutError = "Taskoid could not clear its offline data. Try signing out again."
+            return false
+        }
+        await tasks?.reminders?.purgeCachedContent()
+        defaults.removeObject(forKey: Self.key)
+        connection = nil
+        portfolio = nil
+        tasks = nil
+        startupError = nil
+        onboarding.origin = ""
+        return true
     }
 
     func submitLinkedCapture(_ capture: LinkedCapture, input: LinkedCaptureInput) async throws {
@@ -170,14 +212,15 @@ public final class MacWorkspaceModel {
         onboarding.pin { try install($0, persist: true) }
     }
 
-    private func install(_ pinned: WorkspaceConnection, persist: Bool, now: @escaping @Sendable () -> Date = { .now }) throws {
+    func install(_ pinned: WorkspaceConnection, persist: Bool, now: @escaping @Sendable () -> Date = { .now }) throws {
+        guard !signOutInProgress, signOutError == nil else { throw SyncError.busy }
         let (repository, taskRepository, scheduler) = try makeWorkspace(pinned)
         if persist { defaults.set(try JSONEncoder().encode(pinned), forKey: Self.key) }
         if connection != pinned {
             deepLinkRouter.cancelNavigation()
             dismissLinkedCapture()
         }
-        let timeline = PortfolioModel(repository: repository, timezone: pinned.timezone, weekStart: pinned.weekStart)
+        let timeline = PortfolioModel(repository: repository, timezone: pinned.timezone, weekStart: pinned.weekStart, now: now)
         portfolio = timeline
         tasks?.repository.deselectWidgets()
         taskRepository?.selectWidgets()

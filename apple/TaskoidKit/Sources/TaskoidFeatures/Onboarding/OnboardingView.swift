@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 
 public struct OnboardingView: View {
@@ -17,7 +16,7 @@ public struct OnboardingView: View {
                 .font(.caption2.weight(.semibold)).tracking(1.5).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Connect to your workspace").font(.title.weight(.semibold))
-                Text("Connect your Mac to Tailscale, then use the HTTPS address of your Taskoid server. In single-owner mode, Tailscale identifies the owner and the server grants access to one workspace. No Taskoid password is needed.")
+                Text("Connect this device to Tailscale, then use the HTTPS address of your Taskoid server. In single-owner mode, Tailscale identifies the owner and the server grants access to one workspace. No Taskoid password is needed.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Divider()
@@ -63,7 +62,12 @@ public struct OnboardingView: View {
             }
         }
         .padding(24)
+        #if os(macOS)
         .frame(width: 470)
+        #else
+        .frame(maxWidth: 470)
+        #endif
+        .accessibilityIdentifier("workspace-onboarding")
         .task(id: verifyID) {
             if verifyID != nil { await model.verify() }
         }
@@ -75,4 +79,3 @@ public struct OnboardingView: View {
         verifyID = UUID()
     }
 }
-#endif

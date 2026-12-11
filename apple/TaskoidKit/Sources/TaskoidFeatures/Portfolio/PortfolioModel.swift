@@ -26,6 +26,7 @@ public final class PortfolioModel {
     private var snapshot: PortfolioSnapshot?
     private var anchor: TimelineDay
     private var loadID = UUID()
+    private var stopped = false
     private var selectionID = UUID()
     private let repository: PortfolioRepository
     private let weekStart: Int
@@ -54,6 +55,7 @@ public final class PortfolioModel {
 
     public func jumpToToday() { setAnchor(today) }
     public func refresh() {
+        guard !stopped else { return }
         refreshID = UUID()
         state = .loading
         if selectedID != nil { beginInspectionRequest() }
@@ -68,6 +70,7 @@ public final class PortfolioModel {
     }
 
     func load() async {
+        guard !stopped else { return }
         let window = self.window
         let refresh = refreshID
         let id = UUID()
@@ -104,6 +107,13 @@ public final class PortfolioModel {
         }
     }
 
+    func stopForSignOut() {
+        stopped = true
+        repository.endSession()
+        loadID = UUID()
+        clearRevokedData()
+    }
+
     func clearRevokedData() {
         snapshot = nil
         select(nil)
@@ -118,6 +128,13 @@ public final class PortfolioModel {
             _ = try await repository.epicSummary(id: id)
         } catch SyncError.problem(.notFound) {
             throw DeepLinkRouter.NavigationError.unavailable
+        } catch SyncError.accessLost {
+            if !Task.isCancelled {
+                loadID = UUID()
+                clearRevokedData()
+                state = .failed(ConnectionFeedback.message(for: SyncError.accessLost))
+            }
+            throw SyncError.accessLost
         }
     }
 

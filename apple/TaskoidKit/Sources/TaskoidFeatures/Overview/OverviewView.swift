@@ -1,11 +1,16 @@
-#if os(macOS)
 import SwiftUI
 import TaskoidSync
 
-struct OverviewView: View {
-    let model: MacTasksModel
+public struct OverviewView: View {
+    private let model: MacTasksModel
+    private let linksEnabled: Bool
 
-    var body: some View {
+    public init(model: MacTasksModel, linksEnabled: Bool = true) {
+        self.model = model
+        self.linksEnabled = linksEnabled
+    }
+
+    public var body: some View {
         Group {
             if let overview = model.overview {
                 List {
@@ -38,9 +43,9 @@ struct OverviewView: View {
         Section(title) {
             if rows.isEmpty { Text("None").foregroundStyle(.secondary) }
             ForEach(rows) { row in
-                if taskLinks, model.task(row.id) != nil {
+                if linksEnabled, taskLinks, model.task(row.id) != nil {
                     Button { model.inspect(row.id) } label: { rowLabel(row) }.buttonStyle(.plain)
-                } else if projectLinks, model.activeProjects.contains(where: { $0.id == row.id }) {
+                } else if linksEnabled, projectLinks, model.activeProjects.contains(where: { $0.id == row.id }) {
                     Button { model.destination = .project(row.id) } label: { rowLabel(row) }.buttonStyle(.plain)
                 } else {
                     rowLabel(row)
@@ -53,4 +58,3 @@ struct OverviewView: View {
         LabeledContent(row.title, value: row.detail)
     }
 }
-#endif
