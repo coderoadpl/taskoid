@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import TaskoidSync
+import TaskoidSystem
 
 @MainActor
 @Observable
@@ -110,6 +111,14 @@ public final class PortfolioModel {
 
     func select(_ bar: PortfolioData.Bar?) {
         selectEpic(bar?.epicID, bar: bar)
+    }
+
+    func requireEpic(_ id: String) async throws {
+        do {
+            _ = try await repository.epicSummary(id: id)
+        } catch SyncError.problem(.notFound) {
+            throw DeepLinkRouter.NavigationError.unavailable
+        }
     }
 
     func selectEpic(_ id: String?, bar: PortfolioData.Bar? = nil) {

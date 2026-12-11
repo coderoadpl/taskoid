@@ -32,7 +32,6 @@ struct MacRootView: View {
     let initialDestination: WorkspaceDestination = .portfolio
     @Environment(\.scenePhase) private var scenePhase
     @State private var onboardingPresented: Bool
-    @State private var linkTask: Task<Void, Never>?
 
     init(workspace: MacWorkspaceModel) {
         self.workspace = workspace
@@ -74,10 +73,7 @@ struct MacRootView: View {
         .overlay(alignment: .topTrailing) {
             if !modalPresented { DeepLinkNoticeView(router: workspace.deepLinkRouter) }
         }
-        .onOpenURL { url in
-            linkTask?.cancel()
-            linkTask = Task { await receiveURL(url) }
-        }
+        .onOpenURL { url in _ = receiveURL(url) }
         .task(id: workspace.deepLinkRouter.notice?.id) {
             if let notice = workspace.deepLinkRouter.notice {
                 do {
@@ -91,7 +87,9 @@ struct MacRootView: View {
         }
     }
 
-    @MainActor func receiveURL(_ url: URL) async { await workspace.openDeepLink(url) }
+    @MainActor func receiveURL(_ url: URL) -> Task<Void, Never>? {
+        workspace.receiveDeepLink(url, formPresented: onboardingPresented)
+    }
 
     private var auxiliaryPresented: Bool { onboardingPresented || (workspace.tasks == nil && workspace.linkedCapture != nil) }
 
@@ -168,9 +166,8 @@ private struct PortfolioToolbar: View {
 }
 
 private struct MacConnectionSettings: View {
-    let workspace: MacWorkspaceModel
+    @Bindable var workspace: MacWorkspaceModel
     let shortcut: MacQuickAddShortcut
-    @State private var editingConnection = false
 
     var body: some View {
         Form {
@@ -180,13 +177,16 @@ private struct MacConnectionSettings: View {
                 if let slug = workspace.workspaceSlug { LabeledContent("Workspace slug", value: slug) }
                 Button(workspace.portfolio == nil ? "Connect to workspace…" : "Change connection…") {
                     workspace.prepareOnboarding()
-                    editingConnection = true
+                    workspace.connectionSettingsPresented = true
                 }
             }
             MacQuickAddSettings(shortcut: shortcut)
         }
         .formStyle(.grouped)
         .frame(width: 480)
-        .sheet(isPresented: $editingConnection) { OnboardingView(workspace: workspace) }
+        .sheet(isPresented: $workspace.connectionSettingsPresented) {
+            OnboardingView(workspace: workspace)
+                .overlay(alignment: .topTrailing) { DeepLinkNoticeView(router: workspace.deepLinkRouter) }
+        }
     }
 }

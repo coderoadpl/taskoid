@@ -13,22 +13,40 @@ struct MacDeepLinkTests {
         #expect(declaration["NSExtensionPointIdentifier"] == "com.apple.widgetkit-extension")
     }
 
-    @Test func rootURLHandlerPrefillsTheComposerAndRejectsForbiddenQueries() async throws {
+    @Test func rootURLHandlerDoesNotReplaceTheOpenConnectionForm() async throws {
         let suite = "TaskoidMacDeepLinkTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let root = MacRootView(defaults: defaults)
         let add = try #require(URL(string: "taskoid://add?title=Draft%20from%20a%20link&project=APP&due=2026-12-11"))
-        await root.receiveURL(add)
-        let capture = try #require(root.workspace.linkedCapture)
-        #expect(capture.fields.title == "Draft from a link")
-        #expect(capture.fields.project == "APP")
-        #expect(capture.fields.due == "2026-12-11")
-        #expect(root.workspace.deepLinkRouter.notice == nil)
+        await root.receiveURL(add)?.value
+        #expect(root.workspace.linkedCapture == nil)
+        #expect(root.workspace.deepLinkRouter.notice?.message == "Finish or close the open form before opening another link.")
+    }
 
+    @Test func invalidURLDoesNotCancelActiveNavigation() async throws {
+        let suite = "TaskoidMacDeepLinkTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let root = MacRootView(defaults: defaults)
+        let router = root.workspace.deepLinkRouter
+        let valid = try #require(URL(string: "taskoid://task/APP-1"))
         let invalid = try #require(URL(string: "taskoid://task/APP-1?url=redacted"))
-        await root.receiveURL(invalid)
-        #expect(root.workspace.deepLinkRouter.notice?.message == "This Taskoid link is invalid.")
-        #expect(root.workspace.linkedCapture?.id == capture.id)
+        let entered = AsyncStream<Void>.makeStream()
+        let resume = AsyncStream<Void>.makeStream()
+        defer { resume.continuation.finish() }
+        var completed = false
+        let active = try #require(router.receive(valid) { _ in
+            entered.continuation.finish()
+            for await _ in resume.stream { break }
+            try Task.checkCancellation()
+            completed = true
+        })
+        for await _ in entered.stream { }
+        #expect(root.receiveURL(invalid) == nil)
+        #expect(router.notice?.message == "This Taskoid link is invalid.")
+        resume.continuation.finish()
+        await active.value
+        #expect(!active.isCancelled && completed)
     }
 }

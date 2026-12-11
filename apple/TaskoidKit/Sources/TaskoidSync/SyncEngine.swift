@@ -42,8 +42,11 @@ package actor SyncEngine {
     private let access: AccessGuard
     private let effects: SyncEffects
     private let replay: OutboxReplayer
+    private enum Mode { case sync, poll, linkRefresh }
+
     private var running = false
     private var needsSnapshot = false
+    private var nextLinkRefresh: ContinuousClock.Instant?
 
     package init(
         store: any TaskoidStore,
@@ -84,7 +87,7 @@ package actor SyncEngine {
             try transaction.setMeta(.projectionRevision, UUID().uuidString)
             let timezone = try transaction.meta(.workspaceTimezone) ?? "UTC"
             let visibility = WidgetVisibility(projects: try transaction.projects())
-            let widgets = WidgetRows.tasks(visibility.tasks(from: try transaction.tasks()), now: now, timezone: timezone)
+            let widgets = WidgetRows.tasks(visibility.tasks(from: try transaction.tasks()), timezone: timezone)
             var changed = false
             for (kind, rows) in widgets {
                 if try transaction.rewriteWidgets(kind, rows: rows) { changed = true }
@@ -141,51 +144,68 @@ package actor SyncEngine {
 
     @discardableResult
     package func sync(portfolio: PortfolioQuery? = nil) async throws -> SyncReport {
-        guard let report = try await execute(poll: false, portfolio: portfolio) else { throw SyncError.superseded }
+        guard let report = try await execute(.sync, portfolio: portfolio) else { throw SyncError.superseded }
         return report
     }
 
     @discardableResult
     package func poll(portfolio: PortfolioQuery? = nil) async throws -> SyncReport? {
-        try await execute(poll: true, portfolio: portfolio)
+        try await execute(.poll, portfolio: portfolio)
     }
 
-    private func execute(poll: Bool, portfolio: PortfolioQuery?) async throws -> SyncReport? {
+    package func refreshForDeepLink() async throws {
+        _ = try await execute(.linkRefresh, portfolio: nil)
+    }
+
+    private func execute(_ mode: Mode, portfolio: PortfolioQuery?) async throws -> SyncReport? {
+        try Task.checkCancellation()
         guard !running else { throw SyncError.busy }
+        if mode == .linkRefresh {
+            let now = ContinuousClock.now
+            if let nextLinkRefresh, now < nextLinkRefresh { return nil }
+            nextLinkRefresh = now.advanced(by: .seconds(30))
+        }
         running = true
         defer { running = false }
-        try Task.checkCancellation()
         let meta = try await store.meta()
         var accessEpoch = meta[.accessEpoch]
         var revision = meta[.projectionRevision]
         var phase = AccessGuard.Phase.verification
         do {
             let scope = try await access.verify()
-            let binding = transport.receiptBinding
-            accessEpoch = try await access.acceptVerifiedBinding(binding, previous: meta)
+            try Task.checkCancellation()
             phase = .read
-            let candidates = try await store.outbox.replayCandidates()
-            if let cursor = meta[.cursorSeq], poll || !candidates.isEmpty {
-                do {
-                    let changed = try await transport.hasChanges(since: cursor)
-                    if poll && !changed && candidates.isEmpty && !needsSnapshot { return nil }
-                } catch SyncError.problem(.cursorExpired) {
-                    revision = try await resetProjection(expectedCursor: cursor, accessEpoch: accessEpoch, preserveReminders: true)
+            var receipts: [String: SyncReceipt] = [:]
+            if mode != .linkRefresh {
+                let binding = transport.receiptBinding
+                accessEpoch = try await access.acceptVerifiedBinding(binding, previous: meta)
+                let candidates = try await store.outbox.replayCandidates()
+                if let cursor = meta[.cursorSeq], mode == .poll || !candidates.isEmpty {
+                    do {
+                        let changed = try await transport.hasChanges(since: cursor)
+                        if mode == .poll && !changed && candidates.isEmpty && !needsSnapshot { return nil }
+                    } catch SyncError.problem(.cursorExpired) {
+                        revision = try await resetProjection(expectedCursor: cursor, accessEpoch: accessEpoch, preserveReminders: true)
+                    }
                 }
+                needsSnapshot = true
+                phase = .replay
+                receipts = try await replay.replay(candidates, binding: binding, accessEpoch: accessEpoch)
+                phase = .read
             }
-            needsSnapshot = true
-            phase = .replay
-            let receipts = try await replay.replay(candidates, binding: binding, accessEpoch: accessEpoch)
-            phase = .read
-            let cursor = try await refresh(scope: scope, portfolio: portfolio, expectedRevision: revision, accessEpoch: accessEpoch)
+            let cursor = try await refresh(scope: scope, portfolio: portfolio, expectedRevision: revision,
+                                           accessEpoch: accessEpoch, reconcileOutbox: mode != .linkRefresh)
             needsSnapshot = false
             return SyncReport(cursor: cursor, receipts: receipts)
         } catch let error as SyncError {
+            try Task.checkCancellation()
             needsSnapshot = true
             if await access.confirmsLoss(error, phase: phase) {
+                try Task.checkCancellation()
                 guard try await access.purge(expectedEpoch: accessEpoch) else { throw SyncError.superseded }
                 throw SyncError.accessLost
             }
+            try Task.checkCancellation()
             if phase == .read && AccessGuard.deniesAccess(error) {
                 _ = try await resetProjection(expectedCursor: meta[.cursorSeq], accessEpoch: accessEpoch, preserveReminders: false)
             }
@@ -208,15 +228,19 @@ package actor SyncEngine {
     }
 
     private func refresh(
-        scope: VerifiedScope, portfolio: PortfolioQuery?, expectedRevision: String?, accessEpoch: String?
+        scope: VerifiedScope, portfolio: PortfolioQuery?, expectedRevision: String?, accessEpoch: String?, reconcileOutbox: Bool
     ) async throws -> String {
-        let acknowledged = try await store.outbox.entries().filter { $0.state == .acknowledged }.compactMap(\.id)
+        try Task.checkCancellation()
+        let acknowledged = reconcileOutbox ? try await store.outbox.entries().filter { $0.state == .acknowledged }.compactMap(\.id) : []
         let snapshot = try await transport.snapshot()
+        try Task.checkCancellation()
         let overview = try await transport.overview()
+        try Task.checkCancellation()
         let timeline: SyncPortfolio?
         if let portfolio { timeline = try await transport.portfolio(portfolio) } else { timeline = nil }
         let update = try SnapshotProjection(snapshot: snapshot, overview: overview, portfolio: timeline, query: portfolio,
                                             scope: scope, now: clock.now())
+        try Task.checkCancellation()
         let widgetsChanged = try await store.write { transaction in
             guard try transaction.meta(.projectionRevision) == expectedRevision,
                   try transaction.meta(.accessEpoch) == accessEpoch else { throw SyncError.superseded }
@@ -224,15 +248,16 @@ package actor SyncEngine {
             try transaction.setMeta(.projectionRevision, UUID().uuidString)
             try transaction.setMeta(.accessEpoch, UUID().uuidString)
             try transaction.setMeta(.workspaceSlug, scope.workspaceSlug)
+            let timezoneChanged = try transaction.meta(.workspaceTimezone) != scope.timezone
             try transaction.setMeta(.workspaceTimezone, scope.timezone)
             try transaction.setMeta(.accessRevoked, nil)
-            try transaction.removeAcknowledgedOutbox(ids: acknowledged)
+            if !acknowledged.isEmpty { try transaction.removeAcknowledgedOutbox(ids: acknowledged) }
             for model in update.readModels { try transaction.putReadModel(model) }
             var widgetsChanged = false
             for kind in WidgetKind.allCases {
                 if try transaction.rewriteWidgets(kind, rows: update.widgets[kind] ?? []) { widgetsChanged = true }
             }
-            return widgetsChanged
+            return widgetsChanged || timezoneChanged
         }
         if widgetsChanged { await effects.widgetsChanged() }
         await effects.snapshotCommitted()

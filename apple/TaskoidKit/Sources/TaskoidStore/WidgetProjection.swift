@@ -14,6 +14,22 @@ package enum WidgetKind: String, CaseIterable, Sendable {
     package var rowLimit: Int { self == .epics ? 5 : 10 }
 }
 
+package struct WidgetDay: Sendable {
+    private var calendar: Calendar
+
+    package init(timezone: String) {
+        calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: timezone) ?? .gmt
+    }
+
+    package func key(for date: Date) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    package func end(of date: Date) -> Date? { calendar.dateInterval(of: .day, for: date)?.end }
+}
+
 package struct WidgetRow: Codable, Hashable, Sendable, FetchableRecord {
     package var entityId: String
     package var title: String
@@ -105,10 +121,13 @@ package final class WidgetProjectionReader: Sendable {
         }
     }
 
-    package func visibleRows(for kinds: [WidgetKind]) throws -> [WidgetKind: [WidgetRow]] {
+    package func visibleRows(for kinds: [WidgetKind]) throws -> (timezone: String, rows: [WidgetKind: [WidgetRow]])? {
         try pool.read { db in
-            guard try StoreTransaction(db: db).meta(.accessRevoked) == nil else { return [:] }
-            return try Dictionary(uniqueKeysWithValues: kinds.map { ($0, try WidgetProjectionWriter.fetchRows($0, in: db)) })
+            let transaction = StoreTransaction(db: db)
+            guard try transaction.meta(.accessRevoked) == nil else { return nil }
+            let timezone = try transaction.meta(.workspaceTimezone) ?? "UTC"
+            let rows = try Dictionary(uniqueKeysWithValues: kinds.map { ($0, try WidgetProjectionWriter.fetchRows($0, in: db)) })
+            return (timezone, rows)
         }
     }
 

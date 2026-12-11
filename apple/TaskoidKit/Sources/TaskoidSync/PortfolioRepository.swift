@@ -61,6 +61,10 @@ package struct PortfolioRepository: Sendable {
         }
     }
 
+    package func epicSummary(id: String) async throws -> EpicSummary {
+        try await scopedRead(detail: true) { _ in try await transport.epicSummary(id: id) }
+    }
+
     package func inspect(epicID: String) async throws -> EpicInspection {
         try await scopedRead(detail: true) { _ in
             async let summary = transport.epicSummary(id: epicID)

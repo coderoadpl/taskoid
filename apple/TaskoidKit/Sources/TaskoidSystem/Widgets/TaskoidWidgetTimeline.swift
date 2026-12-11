@@ -64,32 +64,40 @@ public struct TaskoidWidgetEntry: TimelineEntry, Sendable {
 }
 
 struct WidgetTimelineSource: Sendable {
-    let read: @Sendable () -> [TaskoidWidgetKind: [TaskoidWidgetEntry.Row]]
+    struct Content: Sendable {
+        let timezone: String
+        let rows: [TaskoidWidgetKind: [TaskoidWidgetEntry.Row]]
+    }
+
+    let read: @Sendable () -> Content?
+
+    init(read: @escaping @Sendable () -> Content?) {
+        self.read = read
+    }
 
     init(appGroup: String?) {
-        read = {
-            guard let appGroup, let location = StoreLocation.shared(appGroup: appGroup) else { return [:] }
+        self.init {
+            guard let appGroup, let location = StoreLocation.shared(appGroup: appGroup) else { return nil }
             let selection = ActiveStoreKey(suiteName: appGroup)
-            guard let key = selection.current else { return [:] }
+            guard let key = selection.current else { return nil }
             let content = Self.read(at: location.databaseURL(for: key))
-            return selection.current == key ? content : [:]
+            return selection.current == key ? content : nil
         }
     }
 
     init(databaseURL: URL) {
-        read = { Self.read(at: databaseURL) }
+        self.init { Self.read(at: databaseURL) }
     }
 
-    private static func read(at url: URL) -> [TaskoidWidgetKind: [TaskoidWidgetEntry.Row]] {
+    private static func read(at url: URL) -> Content? {
         let kinds = TaskoidWidgetKind.allCases
         do {
-            guard let reader = try WidgetProjectionReader.open(at: url) else { return [:] }
+            guard let reader = try WidgetProjectionReader.open(at: url) else { return nil }
             defer { try? reader.close() }
-            let rows = try reader.visibleRows(for: kinds.map(\.table))
-            guard !rows.isEmpty else { return [:] }
-            return Dictionary(uniqueKeysWithValues: kinds.map { kind in
+            guard let projection = try reader.visibleRows(for: kinds.map(\.table)) else { return nil }
+            let rows = Dictionary(uniqueKeysWithValues: kinds.map { kind in
                 var seen = Set<String>()
-                let links = (rows[kind.table] ?? []).prefix(kind.table.rowLimit).compactMap { row -> TaskoidWidgetEntry.Row? in
+                let links = (projection.rows[kind.table] ?? []).prefix(kind.table.rowLimit).compactMap { row -> TaskoidWidgetEntry.Row? in
                     let expected: DeepLink = kind == .epics ? .epic(row.entityId) : .task(row.entityId)
                     guard let link = row.deepLink, (try? DeepLinkParser.parse(link)) == expected, let url = expected.url,
                           seen.insert(row.entityId).inserted else { return nil }
@@ -97,7 +105,8 @@ struct WidgetTimelineSource: Sendable {
                 }
                 return (kind, links)
             })
-        } catch { return [:] }
+            return Content(timezone: projection.timezone, rows: rows)
+        } catch { return nil }
     }
 }
 
@@ -119,7 +128,7 @@ public struct TaskoidWidgetProvider: TimelineProvider {
     public func placeholder(in context: Context) -> TaskoidWidgetEntry { placeholder() }
 
     public func getSnapshot(in context: Context, completion: @escaping (TaskoidWidgetEntry) -> Void) {
-        completion(context.isPreview ? placeholder() : entry(at: now()))
+        completion(context.isPreview ? placeholder() : entry(at: now(), content: source.read()))
     }
 
     public func getTimeline(in context: Context, completion: @escaping (Timeline<TaskoidWidgetEntry>) -> Void) {
@@ -128,13 +137,23 @@ public struct TaskoidWidgetProvider: TimelineProvider {
 
     func timeline() -> Timeline<TaskoidWidgetEntry> {
         let date = now()
-        return Timeline(entries: [entry(at: date)], policy: .after(date.addingTimeInterval(15 * 60)))
+        let content = source.read()
+        var entries = [entry(at: date, content: content)]
+        if kind == .today, let content, let midnight = WidgetDay(timezone: content.timezone).end(of: date) {
+            entries.append(entry(at: midnight, content: content))
+        }
+        return Timeline(entries: entries, policy: .after(date.addingTimeInterval(15 * 60)))
     }
 
     private func placeholder() -> TaskoidWidgetEntry { .init(date: now(), kind: kind, rows: []) }
 
-    private func entry(at date: Date) -> TaskoidWidgetEntry {
-        .init(date: date, kind: kind, rows: source.read()[kind] ?? [])
+    private func entry(at date: Date, content: WidgetTimelineSource.Content?) -> TaskoidWidgetEntry {
+        var rows = content?.rows[kind] ?? []
+        if kind == .today, let content {
+            let day = WidgetDay(timezone: content.timezone).key(for: date)
+            rows = rows.filter { row in row.subtitle.map { $0 <= day } ?? false }
+        }
+        return .init(date: date, kind: kind, rows: rows)
     }
 }
 
@@ -150,7 +169,6 @@ public actor TaskoidWidgetReloadGate {
     init(source: WidgetTimelineSource, reload: @escaping @Sendable () -> Void) {
         self.source = source
         self.reload = reload
-        lastContent = Self.contentHash(source.read())
     }
 
     public func reloadIfChanged() {
@@ -159,9 +177,15 @@ public actor TaskoidWidgetReloadGate {
         reload()
     }
 
-    private static func contentHash(_ content: [TaskoidWidgetKind: [TaskoidWidgetEntry.Row]]) -> SHA256.Digest? {
-        let rows = TaskoidWidgetKind.allCases.map { content[$0] ?? [] }
-        return (try? JSONEncoder.sorted.encode(rows)).map { SHA256.hash(data: $0) }
+    private struct Presentation: Encodable {
+        let timezone: String?
+        let rows: [[TaskoidWidgetEntry.Row]]
+    }
+
+    private static func contentHash(_ content: WidgetTimelineSource.Content?) -> SHA256.Digest? {
+        let rows = TaskoidWidgetKind.allCases.map { content?.rows[$0] ?? [] }
+        let presentation = Presentation(timezone: content?.timezone, rows: rows)
+        return (try? JSONEncoder.sorted.encode(presentation)).map { SHA256.hash(data: $0) }
     }
 }
 

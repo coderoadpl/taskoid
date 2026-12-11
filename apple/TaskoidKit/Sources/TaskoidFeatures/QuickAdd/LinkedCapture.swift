@@ -1,10 +1,12 @@
 import Foundation
+import TaskoidStore
 import TaskoidSync
 import TaskoidSystem
 
 public struct LinkedCapture: Identifiable, Sendable {
     public let id = UUID()
     public let fields: DeepLink.Capture
+    let workspace: StoreIdentity?
 }
 
 struct LinkedCaptureInput {
@@ -118,15 +120,12 @@ public struct LinkedQuickAddView: View {
     }
 
     private func save() async {
-        guard !saving, let tasks = workspace.tasks else { return }
+        guard !saving else { return }
         saving = true
         defer { saving = false }
         error = nil
         do {
-            try await tasks.submitLinkedCapture(input) {
-                workspace.tasks === tasks && workspace.linkedCapture?.id == capture.id
-            }
-            if workspace.linkedCapture?.id == capture.id { workspace.dismissLinkedCapture() }
+            try await workspace.submitLinkedCapture(capture, input: input)
         } catch is CancellationError {
         } catch let validation as LinkedCaptureInput.Invalid {
             error = validation.localizedDescription

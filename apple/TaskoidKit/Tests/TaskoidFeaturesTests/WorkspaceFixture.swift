@@ -10,9 +10,9 @@ struct WorkspaceFixture {
     let transport: WorkspaceStub
     let repository: WorkspaceRepository
 
-    init() throws {
+    init(workspaceID: String = "workspace") throws {
         folder = FileManager.default.temporaryDirectory.appending(component: "taskoid-workspace-\(UUID())")
-        let identity = StoreIdentity(origin: "https://taskoid.example.test", principalId: "owner", workspaceId: "workspace")
+        let identity = StoreIdentity(origin: "https://taskoid.example.test", principalId: "owner", workspaceId: workspaceID)
         store = try GRDBTaskoidStore.open(at: folder.appending(component: "store.sqlite"), identity: identity,
                                           options: .init(observesSuspensionNotifications: false))
         transport = try WorkspaceStub(scope: identity, binding: store.installID)

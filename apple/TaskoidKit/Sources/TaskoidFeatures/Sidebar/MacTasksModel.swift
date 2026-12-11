@@ -135,11 +135,13 @@ public final class MacTasksModel {
             destination = project.isInbox ? .inbox : .project(project.id)
             sheet = nil
         case .epic(let id):
+            try await portfolio.requireEpic(id)
+            try Task.checkCancellation()
             destination = .portfolio
             sheet = nil
             portfolio.selectEpic(id)
         case .workLog(let id):
-            sheet = .workLog("wl_" + id.dropFirst("wlg_".count))
+            sheet = .workLog(id)
         case .add: throw DeepLinkRouter.NavigationError.unavailable
         }
     }
@@ -159,7 +161,12 @@ public final class MacTasksModel {
         try Task.checkCancellation()
         if contents?.accessRevoked == true { throw DeepLinkRouter.NavigationError.unavailable }
         if let item = lookup(contents) { return item }
-        await Task { await synchronize(waitForCurrent: true) }.value
+        do {
+            try await repository.engine.refreshForDeepLink()
+        } catch {
+            try Task.checkCancellation()
+        }
+        await reload()
         try Task.checkCancellation()
         guard let item = lookup(contents), contents?.accessRevoked != true else { throw DeepLinkRouter.NavigationError.unavailable }
         return item

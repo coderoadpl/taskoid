@@ -25,10 +25,11 @@ struct WidgetProjectionFlowTests {
             let provider = TaskoidWidgetProvider(kind: kind, source: source, now: { WorkspaceFixture.now })
             let timeline = provider.timeline()
             let entry = try #require(timeline.entries.first)
-            #expect(timeline.entries.count == 1)
+            #expect(timeline.entries.count == (kind == .today ? 2 : 1))
             #expect(entry.date == WorkspaceFixture.now)
             #expect(entry.rows.map(\.title) == expected[kind])
-            #expect(try await fixture.store.widgetSnapshot(kind.table).rows.map(\.title) == expected[kind])
+            let projected = try await fixture.store.widgetSnapshot(kind.table).rows.map(\.title)
+            #expect(projected == (kind == .today ? ["Triage inbox", "Today in Warsaw", "Tomorrow", "Too far"] : expected[kind]))
             #expect(!entry.rows.contains { $0.title.localizedCaseInsensitiveContains("sensitive") })
             for row in entry.rows {
                 #expect(try DeepLinkParser.parse(row.url) == (kind == .epics ? .epic(row.id) : .task(row.id)))
@@ -47,7 +48,38 @@ struct WidgetProjectionFlowTests {
         }
         #expect(snapshot.snapshot.projects.contains { $0.sensitivity == .sensitive })
         try await fixture.store.write { try $0.setMeta(.accessRevoked, "true") }
-        #expect(source.read().isEmpty)
+        #expect(source.read() == nil)
+    }
+
+    @Test func todayRolloverIncludesNewlyDueTasksWithoutSync() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        _ = try await seed(fixture)
+        try await fixture.repository.synchronize(poll: false)
+        let beforeMidnight = try Date.ISO8601FormatStyle().parse("2026-01-02T22:59:00Z")
+        let warsawMidnight = try Date.ISO8601FormatStyle().parse("2026-01-02T23:00:00Z")
+        let provider = TaskoidWidgetProvider(kind: .today, source: .init(databaseURL: fixture.store.databaseURL), now: { beforeMidnight })
+        let entries = provider.timeline().entries
+        #expect(entries.map(\.date) == [beforeMidnight, warsawMidnight])
+        #expect(entries.map { $0.rows.map(\.title) } == [
+            ["Triage inbox", "Today in Warsaw"],
+            ["Triage inbox", "Today in Warsaw", "Tomorrow"],
+        ])
+        #expect(await fixture.transport.overviews == 1)
+    }
+
+    @Test func reloadGateDefersItsFirstReadUntilNotification() async {
+        let reads = Mutex(0)
+        let reloads = Mutex(0)
+        let gate = TaskoidWidgetReloadGate(source: .init {
+            reads.withLock { $0 += 1 }
+            return nil
+        }, reload: { reloads.withLock { $0 += 1 } })
+        #expect(reads.withLock { $0 } == 0)
+        await gate.reloadIfChanged()
+        await gate.reloadIfChanged()
+        #expect(reads.withLock { $0 } == 2)
+        #expect(reloads.withLock { $0 } == 1)
     }
 
     @Test func reloadIsChainedAndHashesPresentationNotCursorOrNonWidgetPayload() async throws {

@@ -11,15 +11,18 @@ struct DeepLinkParserTests {
         ("taskoid://epic/epc_\(bits)", .epic("epc_\(bits)")),
         ("taskoid://project/prj_\(bits)", .project("prj_\(bits)")),
         ("taskoid://project/AB", .project("AB")),
-        ("taskoid://worklog/wlg_\(bits)", .workLog("wlg_\(bits)")),
+        ("taskoid://worklog/wl_\(bits)", .workLog("wl_\(bits)")),
+        ("taskoid://worklog/wlg_\(bits)", .workLog("wl_\(bits)")),
         ("taskoid://view/today", .view(.today)),
         ("taskoid://view/inbox", .view(.inbox)),
         ("taskoid://view/upcoming", .view(.upcoming)),
         ("taskoid://view/portfolio", .view(.portfolio)),
         ("taskoid://add", .add(.init())),
         ("taskoid://add?due=&title=", .add(.init(title: "", due: ""))),
-        ("taskoid://add?title=%C5%BB%C3%B3%C5%82%C4%87%20%26%20%23%20a+b&project=APP&due=2026-12-11",
+        ("taskoid://add?title=%C5%BB%C3%B3%C5%82%C4%87%20%26%20%23%20a%2Bb&project=APP&due=2026-12-11",
          .add(.init(title: "Żółć & # a+b", project: "APP", due: "2026-12-11"))),
+        ("taskoid://add?title=Kupi%C4%87+mleko", .add(.init(title: "Kupić mleko"))),
+        ("taskoid://add?due=2026-12-11T12%3A30%3A00%2B01%3A00", .add(.init(due: "2026-12-11T12:30:00+01:00"))),
         ("taskoid://add?project=prj_\(bits)", .add(.init(project: "prj_\(bits)"))),
     ]) func acceptsAndRoundTrips(_ raw: String, _ expected: DeepLink) throws {
         #expect(try DeepLinkParser.parse(raw) == expected)
@@ -43,10 +46,16 @@ struct DeepLinkParserTests {
         "taskoid://task/aPP-1", "taskoid://task/APP-１", "taskoid://task/prj_\(bits)", "taskoid://task/tsk_\(bits.uppercased())",
         "taskoid://task/tsk_8\(bits.dropFirst())", "taskoid://task/tsk_\(bits.dropLast())", "taskoid://task/tsk_\(bits)0",
         "taskoid://task/tsk_\(bits.dropLast())i", "taskoid://task/tsk_\(bits.dropLast())l", "taskoid://task/tsk_\(bits.dropLast())o",
-        "taskoid://task/tsk_\(bits.dropLast())u", "taskoid://epic/EP-1", "taskoid://project/APP-1", "taskoid://worklog/wl_\(bits)",
+        "taskoid://task/tsk_\(bits.dropLast())u", "taskoid://epic/EP-1", "taskoid://project/APP-1", "taskoid://worklog/wl_8\(bits.dropFirst())",
         "taskoid://worklog/epc_\(bits)", "taskoid://unknown/APP-1",
     ]) func malformedLinksAreRejected(_ raw: String) {
         #expect(throws: DeepLinkError.self) { try DeepLinkParser.parse(raw) }
+    }
+
+    @Test func workLogURLsAlwaysUseTheCanonicalPrefix() {
+        let canonical = "taskoid://worklog/wl_\(bits)"
+        #expect(DeepLink.workLog("wlg_\(bits)").url?.absoluteString == canonical)
+        #expect(DeepLink.workLog("wl_\(bits)").url?.absoluteString == canonical)
     }
 
     @Test(arguments: ["origin", "token", "url", "unknown", "%74oken", "%6frigin", "title", "project", "due"])

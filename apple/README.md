@@ -154,17 +154,21 @@ remains open.
 
 Open `taskoid://task/INB-1` to focus a task or `taskoid://view/today` to switch views.
 `taskoid://add?title=Follow%20up&project=INB&due=2026-12-11` opens an editable
-Quick Add sheet. It saves only after **Add task**; the optional due field accepts
-an ISO date or timestamp. Other routes use public IDs, with project keys also
-accepted for projects. WorkLog deep links use the `wlg_` URL prefix, which maps
-to the API's `wl_` ID. Unexpected query keys, fragments and malformed routes
-show a dismissible banner and do not navigate.
+Quick Add sheet unless a form is already open. The draft belongs to the workspace
+that opened it and saves only after **Add task**. Query values accept `+` as a
+space and `%2B` as a literal plus; the optional due field accepts an ISO date or
+timestamp. Other routes use public IDs, with project keys also accepted for
+projects. WorkLog links emit the canonical `wl_` ID and still accept the legacy
+`wlg_` alias. Task and project cache misses can refresh the snapshot at most once
+every 30 seconds without sending queued changes. Unexpected query keys, fragments
+and malformed routes show a dismissible banner and do not interrupt navigation.
 
 **Today**, **Needs decision** and **Epiki w toku** are read-only macOS widgets in
 small, medium and large sizes. They read the active workspace's `widget_*`
-projection with no network access; sensitive projects are excluded. WidgetKit
-can reload after 15 minutes, and sync requests a reload only if the displayed
-content hash changes. Rows open Taskoid links rather than modifying tasks.
+projection with no network access; sensitive projects are excluded. Today also
+schedules a workspace-local midnight entry, so newly due tasks can appear without
+a sync. WidgetKit can otherwise reload after 15 minutes, and sync requests a
+reload when the presentation changes. Rows open Taskoid links rather than modifying tasks.
 
 The ad-hoc `gate.sh mac` build embeds the extension and exercises the URL
 handler and fixture-backed widget rendering. Both ad-hoc targets leave App Group

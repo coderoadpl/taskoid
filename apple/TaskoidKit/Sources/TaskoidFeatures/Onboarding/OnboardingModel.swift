@@ -1,10 +1,8 @@
 import Foundation
 import Observation
+import TaskoidStore
 import TaskoidSync
 import TaskoidSystem
-#if DEBUG && os(macOS)
-import TaskoidStore
-#endif
 
 @MainActor
 @Observable
@@ -70,6 +68,7 @@ public final class MacWorkspaceModel {
     public private(set) var portfolio: PortfolioModel?
     public private(set) var tasks: MacTasksModel?
     public private(set) var startupError: String?
+    public var connectionSettingsPresented = false
     private var connection: WorkspaceConnection?
     private let defaults: UserDefaults
     public private(set) var quickAdd: QuickAddModel?
@@ -116,11 +115,15 @@ public final class MacWorkspaceModel {
 
     public func dismissLinkedCapture() { linkedCapture = nil }
 
-    public func openDeepLink(_ url: URL) async {
-        await deepLinkRouter.open(url) { link in
+    @discardableResult
+    public func receiveDeepLink(_ url: URL, formPresented: Bool = false) -> Task<Void, Never>? {
+        deepLinkRouter.receive(url) { [weak self] link in
+            guard let self else { throw CancellationError() }
             if case .add(let capture) = link {
-                linkedCapture = LinkedCapture(fields: capture)
-                tasks?.sheet = nil
+                guard !formPresented, !connectionSettingsPresented, linkedCapture == nil, tasks?.showsSheet != true else {
+                    throw DeepLinkRouter.NavigationError.formOpen
+                }
+                linkedCapture = LinkedCapture(fields: capture, workspace: connection?.identity)
                 return
             }
             guard let tasks, let portfolio else { throw DeepLinkRouter.NavigationError.connectWorkspace }
@@ -129,6 +132,16 @@ public final class MacWorkspaceModel {
             guard self.tasks === tasks else { throw CancellationError() }
             dismissLinkedCapture()
         }
+    }
+
+    func submitLinkedCapture(_ capture: LinkedCapture, input: LinkedCaptureInput) async throws {
+        func isCurrent() -> Bool {
+            guard let boundWorkspace = capture.workspace else { return false }
+            return boundWorkspace == connection?.identity && linkedCapture?.id == capture.id
+        }
+        guard let tasks, isCurrent() else { throw CancellationError() }
+        try await tasks.submitLinkedCapture(input) { self.tasks === tasks && isCurrent() }
+        if isCurrent() { dismissLinkedCapture() }
     }
 
     public func prepareOnboarding() {
@@ -143,6 +156,10 @@ public final class MacWorkspaceModel {
     private func install(_ pinned: WorkspaceConnection, persist: Bool, now: @escaping @Sendable () -> Date = { .now }) throws {
         let (repository, taskRepository) = try makeWorkspace(pinned)
         if persist { defaults.set(try JSONEncoder().encode(pinned), forKey: Self.key) }
+        if connection != pinned {
+            deepLinkRouter.cancelNavigation()
+            dismissLinkedCapture()
+        }
         let timeline = PortfolioModel(repository: repository, timezone: pinned.timezone, weekStart: pinned.weekStart)
         portfolio = timeline
         tasks?.repository.deselectWidgets()

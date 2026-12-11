@@ -10,29 +10,44 @@ public final class DeepLinkRouter {
     }
 
     public enum NavigationError: Error {
-        case connectWorkspace, unavailable
+        case connectWorkspace, unavailable, formOpen
     }
 
     public private(set) var notice: Notice?
+    @ObservationIgnored private var navigation: Task<Void, Never>?
 
     public init() {}
 
-    public func open(_ url: URL, navigate: @MainActor (DeepLink) async throws -> Void) async {
-        guard !Task.isCancelled else { return }
-        do {
-            let link = try DeepLinkParser.parse(url)
-            notice = nil
-            try await navigate(link)
-        } catch is CancellationError {
-        } catch {
-            guard !Task.isCancelled else { return }
-            let message = switch error {
-            case is DeepLinkError: "This Taskoid link is invalid."
-            case NavigationError.connectWorkspace: "Connect to a workspace to open this Taskoid link."
-            default: "This item is not available in the active workspace."
-            }
-            notice = Notice(message: message)
+    @discardableResult
+    public func receive(_ url: URL, navigate: @escaping @MainActor (DeepLink) async throws -> Void) -> Task<Void, Never>? {
+        guard let link = try? DeepLinkParser.parse(url) else {
+            notice = Notice(message: "This Taskoid link is invalid.")
+            return nil
         }
+        cancelNavigation()
+        notice = nil
+        let task = Task { [weak self] in
+            do {
+                try Task.checkCancellation()
+                try await navigate(link)
+            } catch is CancellationError {
+            } catch {
+                guard !Task.isCancelled else { return }
+                let message = switch error {
+                case NavigationError.connectWorkspace: "Connect to a workspace to open this Taskoid link."
+                case NavigationError.formOpen: "Finish or close the open form before opening another link."
+                default: "This item is not available in the active workspace."
+                }
+                self?.notice = Notice(message: message)
+            }
+        }
+        navigation = task
+        return task
+    }
+
+    public func cancelNavigation() {
+        navigation?.cancel()
+        navigation = nil
     }
 
     public func dismiss(_ notice: Notice) {

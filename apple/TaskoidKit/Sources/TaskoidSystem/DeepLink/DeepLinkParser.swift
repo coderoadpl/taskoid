@@ -35,13 +35,18 @@ public enum DeepLinkParser {
             guard isProjectReference(id) else { throw DeepLinkError.identifier }
             return .project(id)
         case "worklog":
-            guard id.wholeMatch(of: /wlg_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}/) != nil else { throw DeepLinkError.identifier }
-            return .workLog(id)
+            return try .workLog(canonicalWorkLogID(id))
         case "view":
             guard let view = DeepLink.View(rawValue: id) else { throw DeepLinkError.route }
             return .view(view)
         default: throw DeepLinkError.route
         }
+    }
+
+    static func canonicalWorkLogID(_ id: String) throws -> String {
+        let canonical = id.hasPrefix("wlg_") ? "wl_" + id.dropFirst(4) : id
+        guard canonical.wholeMatch(of: /wl_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}/) != nil else { throw DeepLinkError.identifier }
+        return canonical
     }
 
     public static func isProjectReference(_ value: String) -> Bool {
@@ -56,7 +61,8 @@ public enum DeepLinkParser {
             guard pair.count == 2, ["title", "project", "due"].contains(pair[0]), values[pair[0]] == nil else {
                 throw DeepLinkError.query
             }
-            guard let value = pair[1].removingPercentEncoding, !hasControlCharacters(value) else {
+            let encoded = pair[1].replacingOccurrences(of: "+", with: " ")
+            guard let value = encoded.removingPercentEncoding, !hasControlCharacters(value) else {
                 throw DeepLinkError.invalidCharacters
             }
             values[pair[0]] = value
