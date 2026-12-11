@@ -16,13 +16,13 @@ struct IOSProjectsScreen: View {
                     project
                 } else {
                     ContentUnavailableView("Select a project", systemImage: "folder")
-                        .toolbar { IOSUnsyncedToolbar(model: model) }
+                        .toolbar { IOSWorkspaceToolbar(navigation: navigation, model: model) }
                 }
             }
         } else {
             NavigationStack {
                 index
-                    .toolbar { IOSUnsyncedToolbar(model: model) }
+                    .toolbar { IOSWorkspaceToolbar(navigation: navigation, model: model) }
                     .navigationDestination(isPresented: Binding(
                         get: { navigation.selectedProject != nil },
                         set: { if !$0 { navigation.showProjects() } }
@@ -42,15 +42,24 @@ struct IOSProjectsScreen: View {
             WorkspaceTaskScreen(model: model, directNavigation: true)
                 .navigationTitle(model.title)
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { IOSUnsyncedToolbar(model: model) }
+                .toolbar { IOSWorkspaceToolbar(navigation: navigation, model: model) }
         }
     }
 }
 
-struct IOSUnsyncedToolbar: ToolbarContent {
+struct IOSWorkspaceToolbar: ToolbarContent {
+    let navigation: IOSWorkspaceNavigation
     let model: MacTasksModel?
 
     var body: some ToolbarContent {
+        if navigation.canCapture {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { navigation.quickCapturePresented = true } label: {
+                    Label("Quick Capture", systemImage: "plus")
+                }
+                .accessibilityIdentifier("quick-capture-button")
+            }
+        }
         if let model, model.unsyncedCount > 0 {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { model.dispatch(.unsynced) } label: {

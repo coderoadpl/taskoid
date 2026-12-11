@@ -4,15 +4,37 @@ import TaskoidSync
 public struct QuickAddView: View {
     @Bindable private var model: QuickAddModel
     @FocusState private var inputFocused: Bool
+    @State private var submitting = false
     @Environment(\.appearsActive) private var appearsActive
 
-    public init(model: QuickAddModel) { self.model = model }
+    private let close: (() -> Void)?
+    private let didSave: () -> Void
+
+    public init(model: QuickAddModel, close: (() -> Void)? = nil, didSave: @escaping () -> Void = {}) {
+        self.model = model
+        self.close = close
+        self.didSave = didSave
+    }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Quick Add", systemImage: "plus.circle.fill")
-                .font(.headline)
-            if model.isOffline, model.phase != .accessLost {
+            HStack {
+                Label("Quick Add", systemImage: "plus.circle.fill").font(.headline)
+                if let close {
+                    Spacer()
+                    Button(model.isShareCapture ? "Cancel" : "Done") {
+                        guard !submitting, !model.isSaving else { return }
+                        if model.isShareCapture { model.stop() }
+                        close()
+                    }
+                    .disabled(submitting || model.isSaving)
+                    .accessibilityIdentifier("quick-add-close")
+                }
+            }
+            if model.isShareCapture, model.phase == .offline {
+                Label("Taskoid will sync this the next time it connects.", systemImage: "tray.and.arrow.up")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else if model.isOffline, model.phase != .accessLost {
                 Label("Offline · Saved text is parsed when you reconnect.", systemImage: "wifi.slash")
                     .font(.callout).foregroundStyle(.secondary)
             }
@@ -51,11 +73,17 @@ public struct QuickAddView: View {
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.return, modifiers: [.command])
                         .disabled(!model.canSubmit)
+                        .accessibilityIdentifier("quick-add-save")
                 }
             }
         }
         .padding(16)
+        #if os(macOS)
         .frame(width: 440)
+        #else
+        .frame(maxWidth: 440)
+        .interactiveDismissDisabled(submitting || model.isSaving)
+        #endif
         .defaultFocus($inputFocused, true)
         .task {
             inputFocused = true
@@ -70,6 +98,7 @@ public struct QuickAddView: View {
     }
 
     private var submitTitle: LocalizedStringKey {
+        if model.isShareCapture { return "Save to Taskoid" }
         if case .failed = model.phase { return "Save raw" }
         return model.isOffline ? "Save offline" : "Add task"
     }
@@ -120,19 +149,26 @@ public struct QuickAddView: View {
         Group {
             if let error = model.saveError { Text(error) }
             else if model.isSaving { Text("Saving…") }
-            else if model.saved == .savedLocally { Label("Saved on this Mac", systemImage: "tray.and.arrow.down") }
+            else if model.saved == .savedLocally { Label("Saved on this device", systemImage: "tray.and.arrow.down") }
             else if model.saved == .synced { Label("Task added", systemImage: "checkmark.circle") }
             else if model.saved == .needsReview { Label("Saved capture needs review", systemImage: "exclamationmark.circle") }
-            else { Text("⌘↩ to save") }
+            else {
+                #if os(macOS)
+                Text("⌘↩ to save")
+                #endif
+            }
         }
         .font(.caption)
         .foregroundStyle(.secondary)
     }
 
     private func submit(acceptOneOff: Bool = false) {
+        guard !submitting else { return }
+        submitting = true
         Task {
-            await model.submit(acceptOneOff: acceptOneOff)
-            inputFocused = true
+            defer { submitting = false }
+            if await model.submit(acceptOneOff: acceptOneOff) { didSave() }
+            if !model.isShareCapture { inputFocused = true }
         }
     }
 }

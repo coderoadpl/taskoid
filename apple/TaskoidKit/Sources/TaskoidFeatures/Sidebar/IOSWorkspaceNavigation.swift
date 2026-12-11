@@ -33,6 +33,13 @@ public final class IOSWorkspaceNavigation {
     public let workspace: MacWorkspaceModel
     public private(set) var tab: IOSWorkspaceTab = .portfolio
     public var onboardingPresented = false
+    public var quickCapturePresented = false
+
+    public var canCapture: Bool {
+        workspace.quickAdd != nil && workspace.tasks?.contents?.accessRevoked != true && !workspace.signOutInProgress
+    }
+
+    public func captureSaved() async { await workspace.tasks?.reload() }
 
     public init(workspace: MacWorkspaceModel) {
         self.workspace = workspace
@@ -76,7 +83,12 @@ public final class IOSWorkspaceNavigation {
         onboardingPresented = true
     }
 
+    public func reconcile() {
+        if tab == .projects, workspace.tasks?.destination == .projects { selectedProject = nil }
+    }
+
     public func didConnect() {
+        quickCapturePresented = false
         selectedProject = nil
         if let destination = destination(for: tab) { workspace.tasks?.destination = destination }
     }
@@ -119,7 +131,7 @@ public final class IOSWorkspaceNavigation {
     public func receive(_ url: URL) -> Task<Void, Never>? {
         let portfolio = workspace.portfolio
         let tasks = workspace.tasks
-        let formPresented = onboardingPresented
+        let formPresented = (onboardingPresented && portfolio != nil) || quickCapturePresented
         return workspace.receiveDeepLink(url, formPresented: formPresented) { [weak self] link in
             guard let self else { throw CancellationError() }
             guard workspace.tasks === tasks, workspace.portfolio === portfolio else { throw CancellationError() }

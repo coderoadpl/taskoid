@@ -10,6 +10,20 @@ struct IOSRootViewTests {
         #expect(types.contains { ($0["CFBundleURLSchemes"] as? [String]) == ["taskoid"] })
     }
 
+    @Test func appEmbedsShareExtensionWithScopedActivationRules() throws {
+        let plugins = try #require(Bundle.main.builtInPlugInsURL)
+        let share = try #require(Bundle(url: plugins.appending(path: "TaskoidShare.appex")))
+        let extensionInfo = try #require(share.object(forInfoDictionaryKey: "NSExtension") as? [String: Any])
+        #expect(extensionInfo["NSExtensionPointIdentifier"] as? String == "com.apple.share-services")
+        #expect(extensionInfo["NSExtensionPrincipalClass"] as? String == "TaskoidShare.ShareViewController")
+        let attributes = try #require(extensionInfo["NSExtensionAttributes"] as? [String: Any])
+        let rules = try #require(attributes["NSExtensionActivationRule"] as? [String: Any])
+        #expect(rules["NSExtensionActivationSupportsWebURLWithMaxCount"] as? Int == 1)
+        #expect(rules["NSExtensionActivationSupportsText"] as? Bool == true)
+        #expect(rules.count == 2)
+        #expect(share.object(forInfoDictionaryKey: "TaskoidAppGroup") as? String == Bundle.main.object(forInfoDictionaryKey: "TaskoidAppGroup") as? String)
+    }
+
     @Test func hostedAndFixtureLaunchesDisableTheNotificationDelegate() {
         #expect(!IOSNotificationDelegate.isHostedTest(environment: [:]))
         #expect(IOSNotificationDelegate.isHostedTest(environment: ["TASKOID_IOS_TEST_HOST": "1"]))
@@ -25,6 +39,21 @@ struct IOSRootViewTests {
         let root = IOSRootView(workspace: MacWorkspaceModel(defaults: defaults))
         #expect(root.selectedTab == .portfolio)
         #expect(root.showsOnboarding)
+    }
+
+    @Test func addLinkOnFirstLaunchKeepsAnUnsavedDraft() async throws {
+        let suite = "taskoid-ios-root-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = MacWorkspaceModel(defaults: defaults)
+        let root = IOSRootView(workspace: workspace)
+        #expect(root.showsOnboarding)
+        await root.receiveURL(try #require(URL(string: "taskoid://add?title=Test")))?.value
+        let draft = try #require(workspace.linkedCapture)
+        #expect(draft.fields.title == "Test")
+        #expect(workspace.tasks == nil)
+        await root.receiveURL(try #require(URL(string: "taskoid://add?title=Other")))?.value
+        #expect(workspace.linkedCapture?.id == draft.id)
     }
 
     @Test func connectedRootRoutesTabsAndEpicAndInvalidLinkDoesNotDismissIt() async throws {

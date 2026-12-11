@@ -1,0 +1,113 @@
+{
+  "ok": true,
+  "data": {
+    "mode": "create",
+    "task": {
+      "assigneeActorId": null,
+      "blocked": false,
+      "blockedReason": null,
+      "cancelledAt": null,
+      "completedAt": null,
+      "createdAt": "2026-12-01T10:00:00.000Z",
+      "createdBy": "<auth-id#1>",
+      "createdByActorId": "<act#1>",
+      "deadline": null,
+      "description": "",
+      "due": {
+        "date": "2026-12-12",
+        "kind": "date"
+      },
+      "durationMinutes": null,
+      "epicId": "<epc#1>",
+      "estimate": null,
+      "externalRefs": [],
+      "id": "<tsk#1>",
+      "labelIds": [],
+      "parentId": null,
+      "priority": 4,
+      "projectId": "<prj#1>",
+      "rank": "V0V",
+      "ref": "INB-1",
+      "sectionId": null,
+      "start": null,
+      "statusCategory": "unstarted",
+      "statusId": "<sts#1>",
+      "tenantId": "tenant-acme",
+      "title": "Release notes",
+      "updatedAt": "2026-12-01T10:00:00.000Z",
+      "updatedByActorId": "<act#1>",
+      "version": 1,
+      "workspaceId": "<wsp#1>"
+    },
+    "preview": {
+      "blockers": [],
+      "metadata": {
+        "locale": "en",
+        "originalText": "Write changelog tomorrow at 10 p2",
+        "parserVersion": "1",
+        "referenceInstant": "2026-12-01T10:00:00.000Z",
+        "timezone": "UTC",
+        "tokens": [
+          {
+            "end": 30,
+            "field": "due",
+            "kind": "date",
+            "start": 16,
+            "text": "tomorrow at 10",
+            "value": {
+              "at": "2026-12-02T10:00:00.000Z",
+              "kind": "instant",
+              "tz": "UTC"
+            }
+          },
+          {
+            "end": 33,
+            "kind": "priority",
+            "priority": 2,
+            "start": 31,
+            "text": "p2"
+          }
+        ]
+      },
+      "resolutions": [],
+      "task": {
+        "assigneeActorId": null,
+        "deadline": null,
+        "due": {
+          "at": "2026-12-02T10:00:00.000Z",
+          "kind": "instant",
+          "tz": "UTC"
+        },
+        "durationMinutes": null,
+        "labelIds": [],
+        "priority": 2,
+        "projectId": null,
+        "sectionId": null,
+        "start": null,
+        "title": "Write changelog"
+      },
+      "tokens": [
+        {
+          "end": 30,
+          "field": "due",
+          "kind": "date",
+          "start": 16,
+          "text": "tomorrow at 10",
+          "value": {
+            "at": "2026-12-02T10:00:00.000Z",
+            "kind": "instant",
+            "tz": "UTC"
+          }
+        },
+        {
+          "end": 33,
+          "kind": "priority",
+          "priority": 2,
+          "start": 31,
+          "text": "p2"
+        }
+      ],
+      "warnings": []
+    }
+  }
+}

@@ -75,6 +75,53 @@ struct IOSWorkspaceFlowTests {
         #expect(navigation.selectedProject == nil && tasks.destination == .projects)
     }
 
+    @Test func reloadClearsTheSelectedProjectWhenItDisappears() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        let navigation = try makeNavigation(fixture)
+        let tasks = try #require(navigation.workspace.tasks)
+        await navigation.syncNow()
+        navigation.showProject("app")
+        #expect(navigation.selectedProject == "app")
+
+        var snapshot = try WorkspaceFixture.snapshot(version: 5)
+        snapshot.snapshot.projects.removeAll { $0.id == "app" }
+        snapshot.snapshot.tasks.removeAll { $0.projectId == "app" }
+        snapshot.snapshot.statuses.removeAll { $0.projectId == "app" }
+        await fixture.transport.setSnapshot(snapshot)
+        try await tasks.repository.synchronize(poll: false)
+        await tasks.reload()
+        navigation.reconcile()
+        #expect(navigation.selectedProject == nil)
+        #expect(tasks.destination == .projects && navigation.tab == .projects)
+    }
+
+    @Test(arguments: [false, true]) func quickCapturePreviewsOnlineAndSavesRawOffline(offline: Bool) async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        let navigation = try makeNavigation(fixture)
+        await navigation.syncNow()
+        #expect(navigation.canCapture)
+        if offline { await fixture.transport.setVerification(.network) }
+        let composer = try #require(navigation.workspace.quickAdd)
+        let text = "Capture tomorrow in the workspace"
+        composer.text = text
+        await composer.waitForPreview()
+        #expect(composer.isOffline == offline)
+        #expect(await fixture.transport.quickRequests.map(\.text) == (offline ? [] : [text]))
+        #expect(try await fixture.store.outbox.entries().isEmpty)
+        #expect(await composer.submit())
+        await navigation.captureSaved()
+        #expect(navigation.workspace.tasks?.unsyncedCount == 1)
+        let queued = try #require(try await fixture.store.outbox.entries().first)
+        #expect(queued.kind == .quickCapture && queued.rawText == text)
+        #expect(await fixture.transport.attempts.isEmpty)
+        await fixture.transport.setVerification(nil)
+        await navigation.syncNow()
+        #expect(await fixture.transport.attempts.map(\.key) == [queued.clientMutationId])
+        #expect(navigation.workspace.tasks?.unsyncedCount == 0)
+    }
+
     @Test func offlineRowActionsReplayCompleteAndReopenWithTheirOwnETags() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }

@@ -39,6 +39,11 @@ package struct QuickCapture: Sendable {
         self.init(text: text, context: try WireJSON.decode(Context.self, from: entry.payload))
     }
 
+    package func enqueueFromExtension(_ writer: ExtensionCaptureWriter) async throws -> OutboxRecord {
+        let entry = try SyncCommand.quickCapture(self).entry(createdAt: .now, mutationID: UUID())
+        return try await Task.detached(priority: .userInitiated) { try writer.enqueue(entry) }.value
+    }
+
     func request(_ mode: QuickRequest.ModePayload) -> QuickRequest {
         .init(text: text, mode: mode, referenceInstant: context.referenceInstant, timezone: context.timezone,
               locale: context.locale, acceptOneOff: mode == .create ? context.acceptOneOff : nil, projectId: context.projectId)

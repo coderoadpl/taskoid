@@ -5,3 +5,6 @@ PROVISIONING_PROFILE_SPECIFIER =
 TASKOID_WIDGET_APP_GROUP =
 TASKOID_MAC_ENTITLEMENTS = Config/Entitlements/TaskoidMac.entitlements
 TASKOID_WIDGET_ENTITLEMENTS = Config/Entitlements/TaskoidWidgets.entitlements
+TASKOID_SHARE_APP_GROUP =
+TASKOID_IOS_ENTITLEMENTS = Config/Entitlements/TaskoidIOS.entitlements
+TASKOID_SHARE_ENTITLEMENTS = Config/Entitlements/TaskoidShare.entitlements

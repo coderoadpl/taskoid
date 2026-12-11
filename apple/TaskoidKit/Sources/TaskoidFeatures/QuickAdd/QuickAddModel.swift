@@ -1,7 +1,9 @@
 import Foundation
 import Network
 import Observation
+import TaskoidStore
 import TaskoidSync
+import TaskoidSystem
 
 @MainActor
 @Observable
@@ -32,11 +34,12 @@ public final class QuickAddModel {
     private(set) var networkAvailable = true
     private(set) var pendingCaptureCount = 0
     private(set) var reviewCaptureCount = 0
-    private static let inputLimit = 2_000
+    private static let inputLimit = SharePayloadExtractor.textLimit
     private var capture: QuickCapture?
     private var lastSavedID: String?
     private var stopped = false
-    private let engine: SyncEngine
+    private let engine: SyncEngine?
+    private let extensionWriter: ExtensionCaptureWriter?
     private let makeCapture: (String) -> QuickCapture
     private let debounce: Duration
     @ObservationIgnored private var previewTask: Task<Void, Never>?
@@ -44,15 +47,27 @@ public final class QuickAddModel {
     @ObservationIgnored private var replayRequested = false
     @ObservationIgnored private var monitor: NWPathMonitor?
 
-    init(engine: SyncEngine, debounce: Duration = .milliseconds(250),
+    init(engine: SyncEngine? = nil, extensionWriter: ExtensionCaptureWriter? = nil, debounce: Duration = .milliseconds(250),
          now: @escaping () -> Date = { .now }, timezone: @escaping () -> String = { TimeZone.current.identifier },
          isPolish: @escaping () -> Bool = { Locale.current.language.languageCode == .polish }) {
         self.engine = engine
+        self.extensionWriter = extensionWriter
+        networkAvailable = engine != nil
         self.debounce = debounce
         makeCapture = { text in
             QuickCapture(text: text, referenceInstant: now(), timezone: timezone(), locale: isPolish() ? .pl : .en)
         }
     }
+
+    public static func shareCapture(appGroup: String, payload: SharePayload) -> QuickAddModel? {
+        guard let location = StoreLocation.shared(appGroup: appGroup),
+              let writer = ExtensionCaptureWriter(location: location, activeStore: .init(suiteName: appGroup)) else { return nil }
+        let model = QuickAddModel(extensionWriter: writer)
+        model.text = payload.text
+        return model
+    }
+
+    var isShareCapture: Bool { extensionWriter != nil }
 
     var isOffline: Bool { !networkAvailable || phase == .offline }
     var referenceInstant: Date? { capture?.referenceInstant }
@@ -67,7 +82,7 @@ public final class QuickAddModel {
     }
 
     func start() {
-        guard monitor == nil, !stopped else { return }
+        guard engine != nil, monitor == nil, !stopped else { return }
         let monitor = NWPathMonitor()
         self.monitor = monitor
         monitor.pathUpdateHandler = { [weak self] path in
@@ -91,7 +106,7 @@ public final class QuickAddModel {
     isolated deinit { stop() }
 
     func setNetworkAvailable(_ available: Bool) {
-        guard !stopped, networkAvailable != available else { return }
+        guard engine != nil, !stopped, networkAvailable != available else { return }
         networkAvailable = available
         if !available {
             replayTask?.cancel()
@@ -107,7 +122,7 @@ public final class QuickAddModel {
         guard !stopped, phase != .accessLost else { return }
         guard let capture else { phase = .idle; return }
         guard capture.text.utf16.count <= Self.inputLimit else { phase = .failed("Use up to 2,000 characters."); return }
-        guard networkAvailable else { phase = .offline; return }
+        guard let engine, networkAvailable else { phase = .offline; return }
         phase = .loading
         previewTask = Task { [weak self, engine, debounce] in
             do {
@@ -127,39 +142,52 @@ public final class QuickAddModel {
         }
     }
 
-    func submit(acceptOneOff: Bool = false) async {
-        guard canSubmit, let capture else { return }
+    @discardableResult
+    func submit(acceptOneOff: Bool = false) async -> Bool {
+        guard canSubmit, let capture else { return false }
         let needsConfirmation: Bool
         if case .ready(let preview) = phase { needsConfirmation = !preview.blockers.isEmpty } else { needsConfirmation = false }
         if needsConfirmation && !acceptOneOff {
             confirmationShown = true
-            return
+            return false
         }
-        guard !acceptOneOff || (needsConfirmation && confirmationShown) else { return }
+        guard !acceptOneOff || (needsConfirmation && confirmationShown) else { return false }
         isSaving = true
         saveError = nil
         defer { isSaving = false }
         do {
-            let queued = try await engine.enqueue(.quickCapture(acceptOneOff ? capture.asOneOff() : capture))
-            guard !stopped else { return }
+            let command = acceptOneOff ? capture.asOneOff() : capture
+            let queued: OutboxRecord
+            if let engine {
+                queued = try await engine.enqueue(.quickCapture(command))
+            } else if let extensionWriter {
+                queued = try await command.enqueueFromExtension(extensionWriter)
+            } else {
+                return false
+            }
+            guard !stopped else { return false }
             text = ""
             lastSavedID = queued.clientMutationId
             saved = .savedLocally
             await refreshUnsynced()
             if monitor != nil { scheduleReplay() }
+            return true
         } catch SyncError.accessLost {
             markAccessLost()
             await refreshUnsynced()
+        } catch ExtensionCaptureWriter.Failure.workspaceUnavailable {
+            markAccessLost()
         } catch {
-            saveError = "Could not save this capture on this Mac. Your text is still here."
+            saveError = "Could not save this capture. Your text is still here."
         }
+        return false
     }
 
     func waitForPreview() async { await previewTask?.value }
 
     func refreshUnsynced() async {
         let savedID = lastSavedID
-        guard let changes = try? await engine.unsyncedChanges(), !stopped else { return }
+        guard let engine, let changes = try? await engine.unsyncedChanges(), !stopped else { return }
         let captures = changes.items.filter { $0.kind == .quickCapture }
         pendingCaptureCount = captures.count { $0.state == .queued || $0.state == .attempted }
         reviewCaptureCount = captures.count { $0.state == .needsReview || $0.state == .blocked }
@@ -170,7 +198,7 @@ public final class QuickAddModel {
     }
 
     func replayPending() async throws -> Bool {
-        guard !stopped, networkAvailable else { return false }
+        guard let engine, !stopped, networkAvailable else { return false }
         do {
             guard try await engine.hasPendingQuickCaptures() else {
                 await refreshUnsynced()

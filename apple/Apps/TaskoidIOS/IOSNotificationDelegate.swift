@@ -10,7 +10,11 @@ final class IOSNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNoti
             environment["TASKOID_IOS_PORTFOLIO_FIXTURE"] != nil || environment["TASKOID_IOS_WORKSPACE_FIXTURE"] != nil
     }
 
-    lazy var navigation = IOSWorkspaceNavigation(workspace: MacWorkspaceModel(localReminders: !Self.isHostedTest()))
+    lazy var navigation: IOSWorkspaceNavigation = {
+        let group = Bundle.main.object(forInfoDictionaryKey: "TaskoidAppGroup") as? String
+        let appGroup = group.flatMap { $0.isEmpty ? nil : $0 }
+        return IOSWorkspaceNavigation(workspace: MacWorkspaceModel(appGroup: appGroup, localReminders: !Self.isHostedTest()))
+    }()
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         if !Self.isHostedTest() {

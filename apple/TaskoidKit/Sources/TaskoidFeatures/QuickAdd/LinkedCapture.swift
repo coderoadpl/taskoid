@@ -119,7 +119,6 @@ public struct LinkedQuickAddView: View {
         #endif
         .defaultFocus($titleFocused, true)
         .interactiveDismissDisabled(saving)
-        .accessibilityIdentifier("linked-capture-sheet")
     }
 
     private func save() async {

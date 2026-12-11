@@ -98,6 +98,7 @@ targets:
     info:
       path: build/TaskoidIOS-Info.plist
       properties:
+        TaskoidAppGroup: $(TASKOID_SHARE_APP_GROUP)
         CFBundleURLTypes:
           - CFBundleTypeRole: Editor
             CFBundleURLName: $(TASKOID_BUNDLE_ID)
@@ -113,16 +114,47 @@ targets:
         product: TaskoidFeatures
       - package: TaskoidKit
         product: TaskoidSystem
+      - target: TaskoidShare
+        embed: true
     settings:
       base:
         PRODUCT_NAME: Taskoid
         PRODUCT_MODULE_NAME: Taskoid
         PRODUCT_BUNDLE_IDENTIFIER: $(TASKOID_BUNDLE_ID)
+        CODE_SIGN_ENTITLEMENTS: $(TASKOID_IOS_ENTITLEMENTS)
         INFOPLIST_KEY_CFBundleDisplayName: Taskoid
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+  TaskoidShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Apps/TaskoidShare
+    info:
+      path: build/TaskoidShare-Info.plist
+      properties:
+        TaskoidAppGroup: $(TASKOID_SHARE_APP_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+    dependencies:
+      - package: TaskoidKit
+        product: TaskoidFeatures
+      - package: TaskoidKit
+        product: TaskoidSystem
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(TASKOID_BUNDLE_ID).share
+        CODE_SIGN_ENTITLEMENTS: $(TASKOID_SHARE_ENTITLEMENTS)
+        INFOPLIST_KEY_CFBundleDisplayName: Taskoid
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
   TaskoidIOSTests:
     type: bundle.unit-test
     platform: iOS
