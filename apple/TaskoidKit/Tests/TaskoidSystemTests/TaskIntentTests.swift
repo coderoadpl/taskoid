@@ -92,6 +92,57 @@ private struct IntentStoreFixture: Sendable {
 }
 
 @Suite struct CompleteTaskIntentTests {
+    @Test func restartAfterSQLitePurgeReloadsPrivateTimelinesBeforeRecordingTheEmptyHashes() async throws {
+        let fixture = try IntentStoreFixture()
+        defer { fixture.close() }
+        try await fixture.populate(2)
+        let history = WidgetReloadHistory(directory: fixture.folder)
+        let source = WidgetTimelineSource(store: fixture.access)
+        await TaskoidWidgetReloadGate(source: source, history: history, reload: { _ in }).reloadIfChanged()
+        let populated = try history.read()
+        let affected = TaskoidWidgetKind.allCases.filter { populated[$0.rawValue]?.isEmpty == false }
+        #expect(Set(affected) == Set(TaskoidWidgetKind.taskCompletionKinds))
+
+        try await fixture.store.write { try $0.purgeCachedContent() }
+        #expect(try history.read() == populated)
+        let reloads = Mutex<[TaskoidWidgetKind]>([])
+        let restarted = TaskoidWidgetReloadGate(source: source, history: history, reload: { kind in
+            #expect((try? history.read()[kind.rawValue]) == populated[kind.rawValue])
+            reloads.withLock { $0.append(kind) }
+        })
+        #expect(reloads.withLock { $0 }.isEmpty)
+        await restarted.reloadIfChanged()
+        await restarted.reloadIfChanged()
+        #expect(reloads.withLock { $0 } == affected)
+        #expect(try history.read().values.allSatisfy(\.isEmpty))
+    }
+
+    @Test func appReloadsRevertedProjectionAfterIndependentIntentInvalidatesItsHistory() async throws {
+        let fixture = try IntentStoreFixture()
+        defer { fixture.close() }
+        try await fixture.populate(2)
+        let history = WidgetReloadHistory(directory: fixture.folder)
+        let source = WidgetTimelineSource(store: fixture.access)
+        let appReloads = Mutex<[TaskoidWidgetKind]>([])
+        let gate = TaskoidWidgetReloadGate(source: source, history: history, reload: { kind in appReloads.withLock { $0.append(kind) } })
+        await gate.reloadIfChanged()
+        appReloads.withLock { $0.removeAll() }
+        let initial = try #require(source.read()).rows[.nextTask]
+
+        try await fixture.completion(0).complete(in: fixture.access) { _ in }
+        #expect(source.read()?.rows[.nextTask] != initial)
+        let queued = try #require(try await fixture.store.outbox.entries().first?.id)
+        let claim = try #require(try await fixture.store.outbox.claim(id: queued, lease: .init(owner: "test", duration: 90), now: .now))
+        #expect(try await fixture.store.outbox.block(id: queued, claim: claim, reason: "rejected"))
+        try await fixture.populate(2)
+        #expect(source.read()?.rows[.nextTask] == initial)
+
+        await gate.reloadIfChanged()
+        await gate.reloadIfChanged()
+        #expect(Set(appReloads.withLock { $0 }) == Set(TaskoidWidgetKind.taskCompletionKinds))
+        #expect(appReloads.withLock { $0.count } == TaskoidWidgetKind.taskCompletionKinds.count)
+    }
+
     @Test func completionIsVisibleInEveryProjectionBeforeTimelineReload() async throws {
         let fixture = try IntentStoreFixture()
         defer { fixture.close() }

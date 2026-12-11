@@ -236,17 +236,88 @@ struct IOSWorkspaceFlowTests {
         #expect(await center.pendingNotificationRequests().isEmpty)
     }
 
+    @Test func signOutJoinsBackgroundSnapshotBeforePurgingAndDoesNotStartOverview() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        let navigation = try makeNavigation(fixture)
+        let workspace = navigation.workspace
+        try await fixture.repository.synchronize(poll: false)
+        let originalOverviews = await fixture.transport.overviews
+        try await seedAcknowledgedCapture(fixture)
+        let pause = BackgroundSnapshotPause()
+        await fixture.transport.onNextSnapshot { await pause.wait() }
+        let refresh = Task { try await workspace.refreshIfConnected() }
+        for await _ in pause.started.stream {}
+
+        let signOut = Task { await navigation.signOut() }
+        for await _ in pause.cancelled.stream {}
+        #expect(workspace.signOutInProgress)
+        #expect(try await fixture.store.meta()[.cursorSeq] != nil)
+        #expect(try await fixture.store.outbox.entries().map(\.state) == [.acknowledged])
+        await pause.resume()
+        await signOut.value
+        await #expect(throws: CancellationError.self) { try await refresh.value }
+
+        #expect(workspace.tasks == nil)
+        #expect(await fixture.transport.overviews == originalOverviews)
+        #expect(await fixture.transport.attempts.isEmpty)
+        #expect(try await fixture.store.meta()[.cursorSeq] == nil)
+        #expect(try await fixture.store.outbox.entries().isEmpty)
+    }
+
+    @Test func revokedWorkspaceColdRefreshWithAcknowledgedCaptureDoesNotStartNetworking() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        try await seedAcknowledgedCapture(fixture)
+        try await fixture.store.write { try $0.setMeta(.accessRevoked, "true") }
+        let navigation = try makeNavigation(fixture, monitorQuickAdd: true)
+        let workspace = navigation.workspace
+        #expect(workspace.quickAdd?.isMonitoringNetwork == false)
+        #expect(try await !workspace.isConnectedForBackgroundRefresh())
+        #expect(try await !workspace.refreshIfConnected())
+        #expect(await fixture.transport.verifications == 0)
+        #expect(await fixture.transport.snapshots == 0)
+        #expect(await fixture.transport.overviews == 0)
+        #expect(await fixture.transport.attempts.isEmpty)
+        #expect(try await fixture.store.outbox.entries().map(\.state) == [.acknowledged])
+    }
+
+    private func seedAcknowledgedCapture(_ fixture: WorkspaceFixture) async throws {
+        let capture = QuickCapture(text: "Saved capture", referenceInstant: WorkspaceFixture.now, timezone: "UTC", locale: .en)
+        let row = try await fixture.repository.engine.enqueue(.quickCapture(capture))
+        let id = try #require(row.id)
+        let claim = try #require(try await fixture.store.outbox.claim(id: id, lease: .init(owner: "test", duration: 90), now: WorkspaceFixture.now))
+        try #require(try await fixture.store.outbox.acknowledge(id: id, claim: claim, result: Data("{}".utf8)))
+    }
+
     private func makeNavigation(_ fixture: WorkspaceFixture, repository: WorkspaceRepository? = nil,
-                                scheduler: ReminderScheduler? = nil) throws -> IOSWorkspaceNavigation {
+                                scheduler: ReminderScheduler? = nil, monitorQuickAdd: Bool = false) throws -> IOSWorkspaceNavigation {
         let connection = WorkspaceConnection(origin: try #require(URL(string: fixture.store.identity.origin)),
                                              principalID: fixture.store.identity.principalId, workspaceID: fixture.store.identity.workspaceId,
                                              slug: "acme", name: "Fixture", timezone: "Europe/Warsaw", weekStart: 1)
         let name = "taskoid-ios-flow-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: name))
-        let workspace = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: false, assemble: { _ in
+        let workspace = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: monitorQuickAdd, assemble: { _ in
             try (PortfolioRepository(store: fixture.store, transport: fixture.transport), repository ?? fixture.repository, scheduler)
         })
         try workspace.install(connection, persist: false, now: { WorkspaceFixture.now })
         return IOSWorkspaceNavigation(workspace: workspace)
     }
+}
+
+private actor BackgroundSnapshotPause {
+    nonisolated let started = AsyncStream.makeStream(of: Void.self)
+    nonisolated let cancelled = AsyncStream.makeStream(of: Void.self)
+    private var waiting: CheckedContinuation<Void, Never>?
+
+    func wait() async {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                waiting = continuation
+                started.continuation.finish()
+            }
+        } onCancel: { cancelled.continuation.finish() }
+    }
+
+    func resume() { waiting?.resume(); waiting = nil }
 }

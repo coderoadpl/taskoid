@@ -115,7 +115,7 @@ final class AccessGuard: Sendable {
     private func invalidateActiveStore() async {
         if activeStore?.current == store.identity.key { activeStore?.clear() }
         await effects.accessRevoked()
-        await effects.widgetsChanged()
+        await effects.widgetsInvalidated()
     }
 
     static func deniesAccess(_ error: SyncError) -> Bool {

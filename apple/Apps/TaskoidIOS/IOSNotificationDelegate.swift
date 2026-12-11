@@ -10,32 +10,54 @@ final class IOSNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNoti
             environment["TASKOID_IOS_PORTFOLIO_FIXTURE"] != nil || environment["TASKOID_IOS_WORKSPACE_FIXTURE"] != nil
     }
 
-    lazy var navigation = Self.makeNavigation()
-    private let storeActivity = IOSStoreActivity()
-    private lazy var backgroundRefresh = BackgroundRefreshCoordinator(
-        scheduler: IOSBackgroundRefreshScheduler(activity: storeActivity),
-        sync: IOSBackgroundRefreshRunner { [weak self] in
-            try await self?.navigation.workspace.refreshIfConnected() ?? false
-        }
-    )
-
-    func sceneDidChange(inBackground: Bool) {
-        storeActivity.updateScene(inBackground: inBackground)
-        if inBackground, !Self.isHostedTest() { backgroundRefresh.didEnterBackground() }
-    }
+    private static let appGroup = (Bundle.main.object(forInfoDictionaryKey: "TaskoidAppGroup") as? String).flatMap { $0.isEmpty ? nil : $0 }
+    private static let reloadGate = TaskoidWidgetReloadGate(appGroup: appGroup)
+    private static let storeActivity = IOSStoreActivity()
+    private static let navigationForApp = makeNavigation()
 
     private static func makeNavigation() -> IOSWorkspaceNavigation {
-        let group = Bundle.main.object(forInfoDictionaryKey: "TaskoidAppGroup") as? String
-        let appGroup = group.flatMap { $0.isEmpty ? nil : $0 }
-        let reloadGate = TaskoidWidgetReloadGate(appGroup: appGroup)
-        return IOSWorkspaceNavigation(workspace: MacWorkspaceModel(appGroup: appGroup, localReminders: !isHostedTest(),
-                                                                   widgetsChanged: { await reloadGate.reloadIfChanged() }))
+        let gate = reloadGate
+        return IOSWorkspaceNavigation(workspace: MacWorkspaceModel(
+            appGroup: appGroup, localReminders: !isHostedTest(),
+            backgroundRefreshInvalidated: { cancelPendingRefresh() },
+            widgetsInvalidated: { await gate.forceReloadAll() },
+            widgetsChanged: { await gate.reloadIfChanged() }
+        ))
+    }
+
+    private static let backgroundRefresh = BackgroundRefreshCoordinator(
+        scheduler: IOSBackgroundRefreshScheduler(activity: storeActivity),
+        sync: IOSBackgroundRefreshRunner(connected: {
+            try await navigationForApp.workspace.isConnectedForBackgroundRefresh()
+        }, run: {
+            try await navigationForApp.workspace.refreshIfConnected()
+        })
+    )
+
+    private static func cancelPendingRefresh() { backgroundRefresh.cancelPending() }
+
+    var navigation: IOSWorkspaceNavigation { Self.navigationForApp }
+
+    static func receiveQuickCapture(_ url: URL) -> Task<Void, Never>? { navigationForApp.receive(url) }
+
+    func sceneDidChange(inBackground: Bool, active: Bool) {
+        let checkSchedule = inBackground && !Self.isHostedTest()
+        if checkSchedule { Self.storeActivity.beginRefresh() }
+        Self.storeActivity.updateScene(inBackground: inBackground)
+        guard !Self.isHostedTest() else { return }
+        navigation.workspace.setQuickAddForegroundActive(active)
+        if checkSchedule {
+            Task {
+                defer { Self.storeActivity.endRefresh() }
+                await Self.backgroundRefresh.didEnterBackground()
+            }
+        }
     }
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         if !Self.isHostedTest() {
-            registerQuickCaptureIntent()
-            backgroundRefresh.register()
+            Self.backgroundRefresh.register()
+            if Self.appGroup != nil { Task { await Self.reloadGate.reloadIfChanged() } }
             let center = UNUserNotificationCenter.current()
             center.setNotificationCategories([ReminderNotificationCategory.make()])
             center.delegate = self

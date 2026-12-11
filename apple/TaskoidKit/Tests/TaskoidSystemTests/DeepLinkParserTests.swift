@@ -73,6 +73,10 @@ struct DeepLinkParserTests {
 
     @Test(arguments: [
         "store=\(String(repeating: "ABCD", count: 16))",
+        "store=\(widgetStore.dropLast(2))gz",
+        "store=",
+        "",
+        "store",
         "store=\(widgetStore.dropLast())",
         "store=\(widgetStore)0",
         "store=\(widgetStore)&token=unexpected",

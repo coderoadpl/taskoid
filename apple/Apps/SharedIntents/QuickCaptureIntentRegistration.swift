@@ -1,17 +1,18 @@
 import AppIntents
+import Foundation
 import TaskoidSystem
-#if os(iOS)
-import UIKit
-#elseif os(macOS)
-import AppKit
-#endif
 
-func registerQuickCaptureIntent() {
-    AppDependencyManager.shared.add(dependency: QuickCaptureOpener { url in
-        #if os(iOS)
-        await UIApplication.shared.open(url)
-        #elseif os(macOS)
-        NSWorkspace.shared.open(url)
-        #endif
-    })
+@MainActor
+func registerQuickCaptureIntent(route: @escaping @MainActor @Sendable (URL) -> Task<Void, Never>?) {
+    let opener = quickCaptureOpener(route: route)
+    AppDependencyManager.shared.add(dependency: opener)
+}
+
+@MainActor
+func quickCaptureOpener(route: @escaping @MainActor @Sendable (URL) -> Task<Void, Never>?) -> QuickCaptureOpener {
+    QuickCaptureOpener { url in
+        guard let navigation = route(url) else { return false }
+        await navigation.value
+        return true
+    }
 }

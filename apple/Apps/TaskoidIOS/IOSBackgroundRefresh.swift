@@ -29,8 +29,10 @@ final class IOSStoreActivity {
 }
 
 struct IOSBackgroundRefreshRunner: BackgroundRefreshSyncing {
+    let connected: @MainActor () async throws -> Bool
     let run: @MainActor () async throws -> Bool
 
+    func isConnected() async throws -> Bool { try await connected() }
     func refreshIfConnected() async throws -> Bool { try await run() }
 }
 
@@ -51,6 +53,10 @@ struct IOSBackgroundRefreshScheduler: BackgroundRefreshScheduling {
         let request = BGAppRefreshTaskRequest(identifier: identifier)
         request.earliestBeginDate = earliestBeginDate
         try BGTaskScheduler.shared.submit(request)
+    }
+
+    func cancel(identifier: String) {
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier)
     }
 }
 

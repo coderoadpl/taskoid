@@ -6,6 +6,12 @@ struct TaskoidIOSApp: App {
     @UIApplicationDelegateAdaptor private var delegate: IOSNotificationDelegate
     @Environment(\.scenePhase) private var scenePhase
 
+    init() {
+        if !IOSNotificationDelegate.isHostedTest() {
+            registerQuickCaptureIntent(route: IOSNotificationDelegate.receiveQuickCapture)
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
             #if DEBUG
@@ -21,8 +27,8 @@ struct TaskoidIOSApp: App {
             IOSRootView(navigation: delegate.navigation)
             #endif
         }
-        .onChange(of: scenePhase) { _, phase in
-            delegate.sceneDidChange(inBackground: phase == .background)
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            delegate.sceneDidChange(inBackground: phase == .background, active: phase == .active)
         }
     }
 }

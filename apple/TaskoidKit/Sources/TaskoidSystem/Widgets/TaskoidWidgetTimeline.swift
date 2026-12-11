@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import TaskoidStore
 import WidgetKit
@@ -259,31 +260,108 @@ public struct TaskoidWidgetProvider: TimelineProvider {
     }
 }
 
+struct WidgetReloadHistory: Sendable {
+    private let directory: URL
+
+    init(directory: URL) { self.directory = directory }
+
+    private var file: URL { directory.appending(path: "widget-reload-hashes.json") }
+
+    func withLock<T>(_ body: () throws -> T) throws -> T {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let lockFile = directory.appending(path: "widget-reload-hashes.lock")
+        let fd = open(lockFile.path(percentEncoded: false), O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
+        guard fd >= 0 else { throw POSIXError(.EIO) }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX) == 0 else { throw POSIXError(.EIO) }
+        return try body()
+    }
+
+    func read() throws -> [String: Data] {
+        do {
+            let data = try Data(contentsOf: file)
+            return (try? JSONDecoder().decode([String: Data].self, from: data)) ?? [:]
+        } catch CocoaError.fileReadNoSuchFile {
+            return [:]
+        }
+    }
+
+    func write(_ hashes: [String: Data]) throws {
+        try JSONEncoder().encode(hashes).write(to: file, options: .atomic)
+    }
+
+    func invalidate(_ kinds: [TaskoidWidgetKind]) throws {
+        var hashes = try read()
+        for kind in kinds { hashes.removeValue(forKey: kind.rawValue) }
+        try write(hashes)
+    }
+}
+
 public actor TaskoidWidgetReloadGate {
     private static let logger = Logger(subsystem: "pl.coderoad.taskoid", category: "widgets")
     private let source: WidgetTimelineSource
     private let reload: @Sendable (TaskoidWidgetKind) -> Void
-    private var lastContent: [TaskoidWidgetKind: SHA256.Digest]
+    private let history: WidgetReloadHistory?
+    private var lastReloadedHashes = Dictionary(uniqueKeysWithValues: TaskoidWidgetKind.allCases.map { ($0.rawValue, Data()) })
 
     public init(appGroup: String?) {
-        self.init(source: .init(appGroup: appGroup), captureBaseline: true, reload: { kind in
+        let shared = appGroup.flatMap { StoreLocation.shared(appGroup: $0) }
+        self.init(source: .init(appGroup: appGroup), history: shared.map { .init(directory: $0.storesDirectory) }, reload: { kind in
             WidgetCenter.shared.reloadTimelines(ofKind: kind.identifier)
             Self.logger.info("Requested widget timeline reload (kind: \(kind.rawValue, privacy: .public))")
         })
     }
 
-    init(source: WidgetTimelineSource, captureBaseline: Bool = false,
-         reload: @escaping @Sendable (TaskoidWidgetKind) -> Void) {
+    init(source: WidgetTimelineSource, history: WidgetReloadHistory? = nil, reload: @escaping @Sendable (TaskoidWidgetKind) -> Void) {
         self.source = source
+        self.history = history
         self.reload = reload
-        lastContent = captureBaseline ? Self.hashes(for: source.read()) : [:]
     }
 
     public func reloadIfChanged() {
+        guard let history else {
+            lastReloadedHashes = requestChanges(since: lastReloadedHashes)
+            return
+        }
+        do {
+            try history.withLock {
+                let previous = try history.read()
+                let updated = requestChanges(since: previous)
+                if previous != updated { try history.write(updated) }
+            }
+        } catch {
+            Self.logger.error("Could not reconcile shared widget reload hashes")
+            for kind in TaskoidWidgetKind.allCases { reload(kind) }
+        }
+    }
+
+    public func forceReloadAll() {
+        if let history {
+            do {
+                try history.withLock {
+                    try? history.write([:])
+                    for kind in TaskoidWidgetKind.allCases { reload(kind) }
+                }
+                return
+            } catch {
+                Self.logger.error("Could not lock shared widget reload hashes for invalidation")
+            }
+        }
+        lastReloadedHashes = [:]
+        for kind in TaskoidWidgetKind.allCases { reload(kind) }
+    }
+
+    private func requestChanges(since previous: [String: Data]) -> [String: Data] {
         let hashes = Self.hashes(for: source.read())
-        let changed = TaskoidWidgetKind.allCases.filter { lastContent[$0] != hashes[$0] }
-        lastContent = hashes
-        for kind in changed { reload(kind) }
+        var requested = previous
+        for kind in TaskoidWidgetKind.allCases {
+            let hash = hashes[kind] ?? Data()
+            if previous[kind.rawValue] != hash {
+                reload(kind)
+                requested[kind.rawValue] = hash
+            }
+        }
+        return requested
     }
 
     private struct Presentation: Encodable {
@@ -295,7 +373,7 @@ public actor TaskoidWidgetReloadGate {
         let projectRevision: String?
     }
 
-    private static func hashes(for content: WidgetTimelineSource.Content?) -> [TaskoidWidgetKind: SHA256.Digest] {
+    private static func hashes(for content: WidgetTimelineSource.Content?) -> [TaskoidWidgetKind: Data] {
         guard let content else { return [:] }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
@@ -308,7 +386,7 @@ public actor TaskoidWidgetReloadGate {
                                             projectName: isProject ? content.projectName : nil,
                                             projectURL: isProject ? content.projectURL : nil,
                                             projectRevision: isProject ? content.projectRevision : nil)
-            return (try? encoder.encode(presentation)).map { (kind, SHA256.hash(data: $0)) }
+            return (try? encoder.encode(presentation)).map { (kind, Data(SHA256.hash(data: $0))) }
         })
     }
 }

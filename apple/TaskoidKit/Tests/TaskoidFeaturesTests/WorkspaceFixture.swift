@@ -89,7 +89,10 @@ actor WorkspaceStub: WorkspaceReadTransport {
     private var verification: SyncError?
     private var reject: SyncError?
     private var blockers = false
+    private var snapshotHook: (@Sendable () async -> Void)?
     private var overviewHook: (@Sendable () async throws -> Void)?
+    private(set) var verifications = 0
+    private(set) var snapshots = 0
     private(set) var overviews = 0
     private(set) var attempts: [Attempt] = []
     private(set) var quickRequests: [QuickRequest] = []
@@ -109,16 +112,24 @@ actor WorkspaceStub: WorkspaceReadTransport {
     func setBlockers(_ value: Bool) { blockers = value }
     func setSnapshot(_ value: SyncSnapshot) { currentSnapshot = value }
     func setOverview(_ value: SyncOverview) { currentOverview = value }
+    func onNextSnapshot(_ callback: @escaping @Sendable () async -> Void) { snapshotHook = callback }
     func onNextOverview(_ callback: @escaping @Sendable () async throws -> Void) { overviewHook = callback }
 
     func verifyScope() throws -> VerifiedScope {
+        verifications += 1
         try Task.checkCancellation()
         if let verification { throw verification }
         return .init(identity: scope, workspaceSlug: "acme", timezone: "Europe/Warsaw", inboxProjectId: "inb")
     }
 
     func hasChanges(since: String) -> Bool { currentSnapshot.seq != since }
-    func snapshot() -> SyncSnapshot { currentSnapshot }
+    func snapshot() async -> SyncSnapshot {
+        snapshots += 1
+        let hook = snapshotHook
+        snapshotHook = nil
+        await hook?()
+        return currentSnapshot
+    }
     func overview() async throws -> SyncOverview {
         overviews += 1
         let value = currentOverview

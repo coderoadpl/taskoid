@@ -55,6 +55,7 @@ public final class MacTasksModel {
     private var needsSync = false
     private var stopped = false
     @ObservationIgnored private var syncTask: Task<Void, Never>?
+    @ObservationIgnored private var backgroundRefreshTask: Task<Bool, any Error>?
     @ObservationIgnored private var mutationTail: Task<Bool, Never>?
     @ObservationIgnored private var queuedMutationCount = 0
 
@@ -243,16 +244,35 @@ public final class MacTasksModel {
         }
     }
 
+    func refreshInBackground() async throws -> Bool {
+        try Task.checkCancellation()
+        guard !stopped, backgroundRefreshTask == nil else { return false }
+        let task = Task {
+            defer { backgroundRefreshTask = nil }
+            return try await repository.engine.refreshInBackground()
+        }
+        backgroundRefreshTask = task
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
     func stopForSignOut() async {
         stopped = true
         repository.endSession()
-        syncTask?.cancel()
+        let sync = syncTask
+        let background = backgroundRefreshTask
+        sync?.cancel()
+        background?.cancel()
         reloadID = UUID()
         contents = nil
         overview = nil
         sheet = nil
         selectedTaskID = nil
-        await syncTask?.value
+        await sync?.value
+        _ = await background?.result
     }
 
     private func runSync(poll: Bool) async {

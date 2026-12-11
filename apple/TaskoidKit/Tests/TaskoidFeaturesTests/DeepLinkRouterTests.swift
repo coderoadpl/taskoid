@@ -279,7 +279,7 @@ struct DeepLinkRouterTests {
         #expect(draft.workspace == firstConnection.identity)
         let originalTasks = try #require(workspace.tasks)
         await onboarding.verify()
-        workspace.pinWorkspace()
+        await workspace.pinWorkspace()
         #expect(workspace.tasks !== originalTasks)
         #expect(workspace.linkedCapture == nil)
 

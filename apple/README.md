@@ -296,11 +296,13 @@ measurements. Live sharing and process memory checks are part of
 
 ### iOS background refresh
 
-Taskoid requests its next `BGAppRefreshTask` when it enters the background and
-again when a refresh starts, at least 15 minutes after each request. iOS controls
-whether and when it runs. Taskoid skips a signed-out or revoked workspace and
-cancels the sync if iOS expires the task or the 25-second local deadline elapses.
-On sync, only widget kinds whose projected content changed request a reload.
+With a connected workspace, Taskoid requests its next `BGAppRefreshTask` on
+background entry and at the start of a refresh, at least 15 minutes after each
+request. iOS controls whether and when it runs. Sign-out and revoked access
+cancel pending requests; expiration or the 25-second local deadline cancels
+an active refresh. With a valid revision and no outstanding writes, Taskoid
+checks for changes before downloading a snapshot. Sync reloads changed widget
+kinds; sign-out and revoked access invalidate all widget timelines.
 The WidgetKit timelines remain the baseline; APNs push is deferred to M6 (US-073).
 
 For the interactive O2 check, run an App Group-enabled build from Xcode on a

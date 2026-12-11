@@ -4,17 +4,20 @@ import TaskoidStore
 
 package struct SyncEffects: Sendable {
     let widgetsChanged: @Sendable () async -> Void
+    let widgetsInvalidated: @Sendable () async -> Void
     let snapshotCommitted: @Sendable () async -> Void
     let accessRevoked: @Sendable () async -> Void
     let projectionChanged: @Sendable () async -> Void
 
     package init(
         widgetsChanged: @escaping @Sendable () async -> Void = {},
+        widgetsInvalidated: (@Sendable () async -> Void)? = nil,
         snapshotCommitted: @escaping @Sendable () async -> Void = {},
         accessRevoked: @escaping @Sendable () async -> Void = {},
         projectionChanged: @escaping @Sendable () async -> Void = {}
     ) {
         self.widgetsChanged = widgetsChanged
+        self.widgetsInvalidated = widgetsInvalidated ?? widgetsChanged
         self.snapshotCommitted = snapshotCommitted
         self.accessRevoked = accessRevoked
         self.projectionChanged = projectionChanged
@@ -23,6 +26,7 @@ package struct SyncEffects: Sendable {
     package func followed(by next: SyncEffects) -> SyncEffects {
         SyncEffects(
             widgetsChanged: { await widgetsChanged(); await next.widgetsChanged() },
+            widgetsInvalidated: { await widgetsInvalidated(); await next.widgetsInvalidated() },
             snapshotCommitted: { await snapshotCommitted(); await next.snapshotCommitted() },
             accessRevoked: { await accessRevoked(); await next.accessRevoked() },
             projectionChanged: { await projectionChanged(); await next.projectionChanged() }
@@ -62,7 +66,7 @@ package actor SyncEngine {
         self.effects = effects
         access = AccessGuard(store: store, transport: transport, effects: effects, activeStore: activeStore)
         replay = OutboxReplayer(outbox: store.outbox, transport: transport, clock: clock,
-                                lease: .init(owner: UUID().uuidString, duration: 90))
+                                lease: .init(owner: UUID().uuidString, duration: 90), access: access)
     }
 
     nonisolated func endSession() { access.close() }
@@ -158,6 +162,13 @@ package actor SyncEngine {
         _ = try await execute(.linkRefresh, portfolio: nil)
     }
 
+    package func isBackgroundRefreshAllowed() async throws -> Bool {
+        try access.checkOpen()
+        let revoked = try await store.meta()[.accessRevoked] != nil
+        try access.checkOpen()
+        return !revoked
+    }
+
     package func refreshInBackground() async throws -> Bool {
         try await execute(.backgroundRefresh, portfolio: nil) != nil
     }
@@ -187,10 +198,17 @@ package actor SyncEngine {
                 let binding = transport.receiptBinding
                 accessEpoch = try await access.acceptVerifiedBinding(binding, previous: meta)
                 let candidates = try await store.outbox.replayCandidates()
-                if let cursor = meta[.cursorSeq], mode == .poll || !candidates.isEmpty {
+                let canCheckBackgroundChanges = mode == .backgroundRefresh && revision != nil
+                    && accessEpoch == meta[.accessEpoch] && meta[.accessRevoked] == nil
+                let canSkipSnapshot = (mode == .poll || canCheckBackgroundChanges) && candidates.isEmpty && !needsSnapshot
+                if let cursor = meta[.cursorSeq], mode == .poll || canSkipSnapshot || !candidates.isEmpty {
                     do {
+                        try Task.checkCancellation()
+                        try access.checkOpen()
                         let changed = try await transport.hasChanges(since: cursor)
-                        if mode == .poll && !changed && candidates.isEmpty && !needsSnapshot { return nil }
+                        try Task.checkCancellation()
+                        try access.checkOpen()
+                        if !changed, canSkipSnapshot, try await !store.outbox.hasAcknowledgedEntries() { return nil }
                     } catch SyncError.problem(.cursorExpired) {
                         revision = try await resetProjection(expectedCursor: cursor, accessEpoch: accessEpoch, preserveReminders: true)
                     }
@@ -238,10 +256,14 @@ package actor SyncEngine {
     ) async throws -> String {
         try Task.checkCancellation()
         let acknowledged = reconcileOutbox ? try await store.outbox.entries().filter { $0.state == .acknowledged }.compactMap(\.id) : []
+        try Task.checkCancellation()
+        try access.checkOpen()
         let snapshot = try await transport.snapshot()
         try Task.checkCancellation()
+        try access.checkOpen()
         let overview = try await transport.overview()
         try Task.checkCancellation()
+        try access.checkOpen()
         let timeline: SyncPortfolio?
         if let portfolio { timeline = try await transport.portfolio(portfolio) } else { timeline = nil }
         let update = try SnapshotProjection(snapshot: snapshot, overview: overview, portfolio: timeline, query: portfolio,

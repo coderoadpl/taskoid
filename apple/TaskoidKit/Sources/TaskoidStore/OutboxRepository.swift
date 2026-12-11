@@ -85,13 +85,29 @@ package struct OutboxLease: Hashable, Sendable {
     }
 }
 
-package struct OutboxLeaseClaim: Hashable, Sendable {
+package struct OutboxLeaseClaim: Sendable {
+    struct Fence: Sendable {
+        let accessEpoch: String?
+        let checkOpen: @Sendable () throws -> Void
+
+        func allows(_ db: Database) throws -> Bool {
+            try checkOpen()
+            return try StoreTransaction(db: db).meta(.accessEpoch) == accessEpoch
+        }
+    }
+
     package let owner: String
     package let attempt: Int
+    fileprivate let fence: Fence?
 
     package init(owner: String, attempt: Int) {
+        self.init(owner: owner, attempt: attempt, fence: nil)
+    }
+
+    fileprivate init(owner: String, attempt: Int, fence: Fence?) {
         self.owner = owner
         self.attempt = attempt
+        self.fence = fence
     }
 }
 
@@ -111,16 +127,33 @@ package struct OutboxRepository: Sendable {
     }
 
     package func claim(
-        id: Int64, lease: OutboxLease, now: Date, receiptBinding: String, accessEpoch: String?
+        id: Int64, lease: OutboxLease, now: Date, receiptBinding: String, accessEpoch: String?,
+        checkOpen: @escaping @Sendable () throws -> Void
     ) async throws -> OutboxLeaseClaim? {
-        try await writer.write { db in
-            guard try StoreTransaction(db: db).meta(.accessEpoch) == accessEpoch else { return nil }
-            return try Self.claim(id: id, lease: lease, now: now, binding: receiptBinding, in: db)
+        let fence = OutboxLeaseClaim.Fence(accessEpoch: accessEpoch, checkOpen: checkOpen)
+        return try await writer.write { db in
+            guard try fence.allows(db) else { return nil }
+            return try Self.claim(id: id, lease: lease, now: now, binding: receiptBinding, fence: fence, in: db)
+        }
+    }
+
+    package func entry(id: Int64, claimedBy claim: OutboxLeaseClaim) async throws -> OutboxRecord? {
+        try await writer.read { db in
+            guard try claim.fence?.allows(db) != false,
+                  let entry = try OutboxRecord.fetchOne(db, key: id), entry.state == .attempted,
+                  entry.leaseOwner == claim.owner, entry.attempts == claim.attempt else { return nil }
+            return entry
         }
     }
 
     package func replayCandidates() async throws -> [OutboxRecord] {
         try await writer.read { try StoreTransaction(db: $0).replayCandidates() }
+    }
+
+    package func hasAcknowledgedEntries() async throws -> Bool {
+        try await writer.read { db in
+            try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM outbox WHERE state = 'acknowledged')") ?? false
+        }
     }
 
     package func claimable(now: Date) async throws -> [OutboxRecord] {
@@ -188,6 +221,7 @@ package struct OutboxRepository: Sendable {
 
     private func updateLeased(id: Int64, claim: OutboxLeaseClaim, sql: String, arguments: StatementArguments) async throws -> Bool {
         try await writer.write { db in
+            guard try claim.fence?.allows(db) != false else { return false }
             try db.execute(
                 sql: sql + " WHERE id = ? AND state = 'attempted' AND leaseOwner = ? AND attempts = ?",
                 arguments: arguments + [id, claim.owner, claim.attempt]
@@ -202,7 +236,8 @@ package struct OutboxRepository: Sendable {
         return record
     }
 
-    private static func claim(id: Int64, lease: OutboxLease, now: Date, binding: String?, in db: Database) throws -> OutboxLeaseClaim? {
+    private static func claim(id: Int64, lease: OutboxLease, now: Date, binding: String?,
+                              fence: OutboxLeaseClaim.Fence? = nil, in db: Database) throws -> OutboxLeaseClaim? {
         let nowMilliseconds = now.storeMilliseconds
         let attempt = try Int.fetchOne(
             db,
@@ -222,6 +257,6 @@ package struct OutboxRepository: Sendable {
                 nowMilliseconds,
             ]
         )
-        return attempt.map { OutboxLeaseClaim(owner: lease.owner, attempt: $0) }
+        return attempt.map { OutboxLeaseClaim(owner: lease.owner, attempt: $0, fence: fence) }
     }
 }

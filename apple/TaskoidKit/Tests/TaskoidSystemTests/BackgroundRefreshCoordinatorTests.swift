@@ -20,12 +20,12 @@ struct BackgroundRefreshCoordinatorTests {
             return true
         }
         let coordinator = BackgroundRefreshCoordinator(scheduler: scheduler, sync: runner, clock: clock)
-        coordinator.didEnterBackground()
+        await coordinator.didEnterBackground()
         #expect(scheduler.requests.isEmpty)
         coordinator.register()
         coordinator.register()
         #expect(scheduler.registered == ["pl.coderoad.taskoid.refresh"])
-        coordinator.didEnterBackground()
+        await coordinator.didEnterBackground()
         let task = RefreshTask()
         try scheduler.deliver(task)
         #expect(await task.result() == true)
@@ -40,14 +40,64 @@ struct BackgroundRefreshCoordinatorTests {
         #expect(scheduler.requests.map(\.date) == Array(repeating: clock.now.addingTimeInterval(900), count: 2))
     }
 
-    @Test func unavailableRegistrationDoesNotSubmitRequests() {
+    @Test func unavailableRegistrationDoesNotSubmitRequests() async {
         let scheduler = Scheduler()
         scheduler.canRegister = false
         let coordinator = BackgroundRefreshCoordinator(scheduler: scheduler, sync: Runner { true }, clock: Clock())
         coordinator.register()
-        coordinator.didEnterBackground()
+        await coordinator.didEnterBackground()
         #expect(scheduler.registered == ["pl.coderoad.taskoid.refresh"])
         #expect(scheduler.requests.isEmpty)
+    }
+
+    @Test func signedOutBackgroundEntryCancelsInsteadOfSubmitting() async {
+        let scheduler = Scheduler()
+        let runner = Runner { true }
+        runner.connected = false
+        let coordinator = BackgroundRefreshCoordinator(scheduler: scheduler, sync: runner, clock: Clock())
+        coordinator.register()
+        await coordinator.didEnterBackground()
+        #expect(scheduler.requests.isEmpty)
+        #expect(scheduler.cancellations == [BackgroundRefreshCoordinator.identifier])
+    }
+
+    @Test func signOutCancelsPreviouslyScheduledRequest() async {
+        let scheduler = Scheduler()
+        let runner = Runner { true }
+        let coordinator = BackgroundRefreshCoordinator(scheduler: scheduler, sync: runner, clock: Clock())
+        coordinator.register()
+        await coordinator.didEnterBackground()
+        #expect(scheduler.requests.count == 1)
+        runner.connected = false
+        coordinator.cancelPending()
+        #expect(scheduler.cancellations == [BackgroundRefreshCoordinator.identifier])
+    }
+
+    @Test func disconnectedWakeCancelsPendingWithoutSyncOrRescheduling() async throws {
+        let scheduler = Scheduler()
+        let runner = Runner { true }
+        runner.connected = false
+        let coordinator = BackgroundRefreshCoordinator(scheduler: scheduler, sync: runner, clock: Clock())
+        coordinator.register()
+        let task = RefreshTask()
+        try scheduler.deliver(task)
+        #expect(await task.result() == true)
+        #expect(runner.calls == 0)
+        #expect(scheduler.requests.isEmpty)
+        #expect(scheduler.cancellations == [BackgroundRefreshCoordinator.identifier])
+    }
+
+    @Test func revocationDuringRefreshCancelsNextWake() async throws {
+        let scheduler = Scheduler()
+        let runner = Runner { throw Failure.unavailable }
+        runner.didRun = { runner.connected = false }
+        let coordinator = BackgroundRefreshCoordinator(scheduler: scheduler, sync: runner, clock: Clock())
+        coordinator.register()
+        let task = RefreshTask()
+        try scheduler.deliver(task)
+        #expect(await task.result() == false)
+        #expect(scheduler.requests.count == 1)
+        #expect(scheduler.cancellations == [BackgroundRefreshCoordinator.identifier])
     }
 
     @Test func schedulerFailureDoesNotPreventTheCurrentRefresh() async throws {
@@ -134,11 +184,16 @@ struct BackgroundRefreshCoordinatorTests {
     private final class Runner: BackgroundRefreshSyncing {
         let run: @MainActor () async throws -> Bool
         private(set) var calls = 0
+        var connected = true
+        var didRun: (() -> Void)?
+
+        func isConnected() async -> Bool { connected }
 
         init(_ run: @escaping @MainActor () async throws -> Bool) { self.run = run }
 
         func refreshIfConnected() async throws -> Bool {
             calls += 1
+            defer { didRun?() }
             return try await run()
         }
     }
@@ -147,7 +202,10 @@ struct BackgroundRefreshCoordinatorTests {
         var launch: (@MainActor (any BackgroundRefreshTask) -> Void)?
         var registered: [String] = []
         var requests: [(identifier: String, date: Date)] = []
+        var cancellations: [String] = []
         var canRegister = true
+
+        func cancel(identifier: String) { cancellations.append(identifier) }
         var rejectSubmission = false
 
         func register(identifier: String, launch: @escaping @MainActor (any BackgroundRefreshTask) -> Void) -> Bool {

@@ -46,6 +46,9 @@ public final class QuickAddModel {
     @ObservationIgnored private var replayTask: Task<Void, Never>?
     @ObservationIgnored private var replayRequested = false
     @ObservationIgnored private var monitor: NWPathMonitor?
+    @ObservationIgnored private var monitorID: UUID?
+
+    var isMonitoringNetwork: Bool { monitor != nil }
 
     init(engine: SyncEngine? = nil, extensionWriter: ExtensionCaptureWriter? = nil, debounce: Duration = .milliseconds(250),
          now: @escaping () -> Date = { .now }, timezone: @escaping () -> String = { TimeZone.current.identifier },
@@ -97,22 +100,32 @@ public final class QuickAddModel {
         guard engine != nil, monitor == nil, !stopped else { return }
         let monitor = NWPathMonitor()
         self.monitor = monitor
+        let id = UUID()
+        monitorID = id
         monitor.pathUpdateHandler = { [weak self] path in
             let available = path.status == .satisfied
             Task { @MainActor in
-                self?.setNetworkAvailable(available)
-                if available { self?.scheduleReplay() }
+                guard let self, self.monitorID == id else { return }
+                self.setNetworkAvailable(available)
+                if available { self.scheduleReplay() }
             }
         }
         monitor.start(queue: DispatchQueue(label: "taskoid.quick-add.network"))
     }
 
-    func stop() {
-        stopped = true
+    func pauseMonitoring() {
+        monitorID = nil
         monitor?.cancel()
         monitor = nil
-        previewTask?.cancel()
         replayTask?.cancel()
+        replayTask = nil
+        replayRequested = false
+    }
+
+    func stop() {
+        stopped = true
+        pauseMonitoring()
+        previewTask?.cancel()
     }
 
     isolated deinit { stop() }

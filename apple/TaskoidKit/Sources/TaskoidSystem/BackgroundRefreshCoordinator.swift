@@ -11,10 +11,12 @@ public protocol BackgroundRefreshTask: AnyObject {
 public protocol BackgroundRefreshScheduling {
     func register(identifier: String, launch: @escaping @MainActor (any BackgroundRefreshTask) -> Void) -> Bool
     func submit(identifier: String, earliestBeginDate: Date) throws
+    func cancel(identifier: String)
 }
 
 @MainActor
 public protocol BackgroundRefreshSyncing {
+    func isConnected() async throws -> Bool
     func refreshIfConnected() async throws -> Bool
 }
 
@@ -37,6 +39,7 @@ public final class BackgroundRefreshCoordinator {
     private let sync: any BackgroundRefreshSyncing
     private let clock: any BackgroundRefreshClock
     private var registered = false
+    private var generation = UUID()
 
     public init(scheduler: any BackgroundRefreshScheduling, sync: any BackgroundRefreshSyncing,
                 clock: any BackgroundRefreshClock = SystemBackgroundRefreshClock()) {
@@ -54,7 +57,29 @@ public final class BackgroundRefreshCoordinator {
         if !registered { Self.logger.error("Could not register background refresh") }
     }
 
-    public func didEnterBackground() { scheduleNext() }
+    public func didEnterBackground() async {
+        guard registered else { return }
+        _ = try? await scheduleIfConnected(generation: generation)
+    }
+
+    public func cancelPending() {
+        generation = UUID()
+        scheduler.cancel(identifier: Self.identifier)
+    }
+
+    private func scheduleIfConnected(generation: UUID) async throws -> Bool {
+        let connected = try await sync.isConnected()
+        try Task.checkCancellation()
+        guard self.generation == generation else { return false }
+        if connected { scheduleNext() }
+        else { cancelPending() }
+        return connected
+    }
+
+    private func cancelIfDisconnected(generation: UUID) async {
+        if !Task.isCancelled, (try? await sync.isConnected()) == false,
+           !Task.isCancelled, self.generation == generation { cancelPending() }
+    }
 
     private func scheduleNext() {
         guard registered else { return }
@@ -68,8 +93,8 @@ public final class BackgroundRefreshCoordinator {
     private func start(_ task: any BackgroundRefreshTask) {
         let run = Run(task)
         task.onExpiration { [weak run] in run?.finish(success: false) }
-        scheduleNext()
         guard !run.completed else { return }
+        let generation = self.generation
         run.deadline = Task { [clock] in
             do {
                 try await clock.sleep(for: .seconds(25))
@@ -77,14 +102,20 @@ public final class BackgroundRefreshCoordinator {
                 run.finish(success: false)
             } catch { return }
         }
-        run.work = Task { [sync] in
+        run.work = Task {
             do {
                 try Task.checkCancellation()
+                guard try await scheduleIfConnected(generation: generation) else {
+                    run.finish(success: true)
+                    return
+                }
                 let synced = try await sync.refreshIfConnected()
                 try Task.checkCancellation()
+                await cancelIfDisconnected(generation: generation)
                 Self.logger.info("Background refresh finished (synced: \(synced))")
                 run.finish(success: true)
             } catch {
+                await cancelIfDisconnected(generation: generation)
                 run.finish(success: false)
             }
         }
