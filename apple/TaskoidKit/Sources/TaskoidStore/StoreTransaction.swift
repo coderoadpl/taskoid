@@ -57,6 +57,7 @@ package struct StoreTransaction {
         for record in projection.taskLabels { try record.insert(db) }
         try setMeta(.cursorSeq, cursorSeq)
         try setMeta(.snapshotAt, snapshotAt)
+        try setMeta(.awaitingSnapshotAfterCursorExpiry, nil)
     }
 
     package func clearProjection() throws {
@@ -85,5 +86,6 @@ package struct StoreTransaction {
         try WidgetProjectionWriter.clearAll(in: db)
         try setMeta(.cursorSeq, nil)
         try setMeta(.snapshotAt, nil)
+        try setMeta(.awaitingSnapshotAfterCursorExpiry, nil)
     }
 }
