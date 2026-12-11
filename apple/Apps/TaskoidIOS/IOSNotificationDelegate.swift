@@ -11,6 +11,18 @@ final class IOSNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNoti
     }
 
     lazy var navigation = Self.makeNavigation()
+    private let storeActivity = IOSStoreActivity()
+    private lazy var backgroundRefresh = BackgroundRefreshCoordinator(
+        scheduler: IOSBackgroundRefreshScheduler(activity: storeActivity),
+        sync: IOSBackgroundRefreshRunner { [weak self] in
+            try await self?.navigation.workspace.refreshIfConnected() ?? false
+        }
+    )
+
+    func sceneDidChange(inBackground: Bool) {
+        storeActivity.updateScene(inBackground: inBackground)
+        if inBackground, !Self.isHostedTest() { backgroundRefresh.didEnterBackground() }
+    }
 
     private static func makeNavigation() -> IOSWorkspaceNavigation {
         let group = Bundle.main.object(forInfoDictionaryKey: "TaskoidAppGroup") as? String
@@ -22,6 +34,8 @@ final class IOSNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNoti
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         if !Self.isHostedTest() {
+            registerQuickCaptureIntent()
+            backgroundRefresh.register()
             let center = UNUserNotificationCenter.current()
             center.setNotificationCategories([ReminderNotificationCategory.make()])
             center.delegate = self

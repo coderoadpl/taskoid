@@ -10,6 +10,11 @@ struct IOSRootViewTests {
         #expect(types.contains { ($0["CFBundleURLSchemes"] as? [String]) == ["taskoid"] })
     }
 
+    @Test func appDeclaresBackgroundRefreshTask() {
+        #expect(Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] == ["pl.coderoad.taskoid.refresh"])
+        #expect(Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String] == ["fetch"])
+    }
+
     @Test func appEmbedsWidgetKitExtensionWithSameAppGroup() throws {
         let plugins = try #require(Bundle.main.builtInPlugInsURL)
         let widget = try #require(Bundle(url: plugins.appending(path: "TaskoidIOSWidgets.appex")))
@@ -49,6 +54,14 @@ struct IOSRootViewTests {
         let root = IOSRootView(workspace: MacWorkspaceModel(defaults: defaults))
         #expect(root.selectedTab == .portfolio)
         #expect(root.showsOnboarding)
+    }
+
+    @Test func signedOutWorkspaceSkipsBackgroundSync() async throws {
+        let suite = "taskoid-ios-refresh-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = MacWorkspaceModel(defaults: defaults)
+        #expect(try await !workspace.refreshIfConnected())
     }
 
     @Test func addLinkOnFirstLaunchKeepsAnUnsavedDraft() async throws {

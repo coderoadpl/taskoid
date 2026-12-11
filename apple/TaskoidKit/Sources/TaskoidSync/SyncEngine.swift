@@ -42,7 +42,7 @@ package actor SyncEngine {
     private let access: AccessGuard
     private let effects: SyncEffects
     private let replay: OutboxReplayer
-    private enum Mode { case sync, poll, linkRefresh }
+    private enum Mode { case sync, poll, linkRefresh, backgroundRefresh }
 
     private var running = false
     private var needsSnapshot = false
@@ -158,6 +158,10 @@ package actor SyncEngine {
         _ = try await execute(.linkRefresh, portfolio: nil)
     }
 
+    package func refreshInBackground() async throws -> Bool {
+        try await execute(.backgroundRefresh, portfolio: nil) != nil
+    }
+
     private func execute(_ mode: Mode, portfolio: PortfolioQuery?) async throws -> SyncReport? {
         try Task.checkCancellation()
         guard !running else { throw SyncError.busy }
@@ -169,6 +173,8 @@ package actor SyncEngine {
         running = true
         defer { running = false }
         let meta = try await store.meta()
+        if mode == .backgroundRefresh, meta[.accessRevoked] != nil { return nil }
+        try Task.checkCancellation()
         var accessEpoch = meta[.accessEpoch]
         var revision = meta[.projectionRevision]
         var phase = AccessGuard.Phase.verification

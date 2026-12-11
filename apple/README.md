@@ -279,6 +279,13 @@ link. Widgets and Shortcuts expose only projects explicitly marked normal in the
 active workspace. They do not expose data after access is revoked. The widget
 extensions do not use the network or hold credentials.
 
+**Add Task** in the iOS and macOS Control Center gallery is a control, distinct
+from the Shortcuts action of the same name. It opens `taskoid://add` in Taskoid
+and shows Quick Capture; nothing is queued until you choose to save. For the
+O2 gallery check, add **Add Task** from Control Center, capture the gallery
+screenshot, then activate the control and verify that it opens an unsaved draft.
+Use a build with App Intents metadata extraction enabled; the gates skip it.
+
 The ad-hoc gates verify the embedded widgets and exercise fixture-backed
 rendering and store access. They leave App Group sharing disabled. On
 mac-pro-m1 (Xcode 27.2), the embedded Debug bundles occupy 49,984 KiB on macOS
@@ -286,6 +293,29 @@ and 49,860 KiB in the iOS simulator build (`du -sk`, including debug code,
 before App Intents metadata extraction). These are disk sizes, not memory
 measurements. Live sharing and process memory checks are part of
 [O2](#install-on-the-owners-machines).
+
+### iOS background refresh
+
+Taskoid requests its next `BGAppRefreshTask` when it enters the background and
+again when a refresh starts, at least 15 minutes after each request. iOS controls
+whether and when it runs. Taskoid skips a signed-out or revoked workspace and
+cancels the sync if iOS expires the task or the 25-second local deadline elapses.
+On sync, only widget kinds whose projected content changed request a reload.
+The WidgetKit timelines remain the baseline; APNs push is deferred to M6 (US-073).
+
+For the interactive O2 check, run an App Group-enabled build from Xcode on a
+physical iPhone with Background App Refresh enabled, connect a test workspace,
+and send Taskoid to the background. Make a change on the server that affects
+one widget kind. Pause execution in Xcode and enter the following in LLDB:
+
+```text
+e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"pl.coderoad.taskoid.refresh"]
+```
+
+Continue execution and look for `background-refresh` with `synced: true` and a
+`widgets` reload for the affected kind. The simulator may reject scheduling
+with `BGTaskSchedulerError.unavailable`; an LLDB invocation alone does not
+verify delivery.
 
 ## Local store
 

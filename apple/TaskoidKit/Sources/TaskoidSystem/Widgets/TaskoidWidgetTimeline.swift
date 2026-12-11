@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import TaskoidStore
 import WidgetKit
+import os
 
 public enum TaskoidWidgetKind: String, CaseIterable, Sendable {
     case today, needsDecision, nextTask, agents, project, epics
@@ -259,39 +260,55 @@ public struct TaskoidWidgetProvider: TimelineProvider {
 }
 
 public actor TaskoidWidgetReloadGate {
+    private static let logger = Logger(subsystem: "pl.coderoad.taskoid", category: "widgets")
     private let source: WidgetTimelineSource
-    private let reload: @Sendable () -> Void
-    private var lastContent: SHA256.Digest?
+    private let reload: @Sendable (TaskoidWidgetKind) -> Void
+    private var lastContent: [TaskoidWidgetKind: SHA256.Digest]
 
     public init(appGroup: String?) {
-        self.init(source: .init(appGroup: appGroup), reload: { WidgetCenter.shared.reloadAllTimelines() })
+        self.init(source: .init(appGroup: appGroup), captureBaseline: true, reload: { kind in
+            WidgetCenter.shared.reloadTimelines(ofKind: kind.identifier)
+            Self.logger.info("Requested widget timeline reload (kind: \(kind.rawValue, privacy: .public))")
+        })
     }
 
-    init(source: WidgetTimelineSource, reload: @escaping @Sendable () -> Void) {
+    init(source: WidgetTimelineSource, captureBaseline: Bool = false,
+         reload: @escaping @Sendable (TaskoidWidgetKind) -> Void) {
         self.source = source
         self.reload = reload
+        lastContent = captureBaseline ? Self.hashes(for: source.read()) : [:]
     }
 
     public func reloadIfChanged() {
-        guard let hash = Self.contentHash(source.read()), hash != lastContent else { return }
-        lastContent = hash
-        reload()
+        let hashes = Self.hashes(for: source.read())
+        let changed = TaskoidWidgetKind.allCases.filter { lastContent[$0] != hashes[$0] }
+        lastContent = hashes
+        for kind in changed { reload(kind) }
     }
 
     private struct Presentation: Encodable {
         let timezone: String?
-        let rows: [[TaskoidWidgetEntry.Row]]
+        let rows: [TaskoidWidgetEntry.Row]
         let key: String?
         let projectName: String?
+        let projectURL: URL?
         let projectRevision: String?
     }
 
-    private static func contentHash(_ content: WidgetTimelineSource.Content?) -> SHA256.Digest? {
-        let rows = TaskoidWidgetKind.allCases.map { content?.rows[$0] ?? [] }
-        let presentation = Presentation(timezone: content?.timezone, rows: rows, key: content?.key?.rawValue,
-                                        projectName: content?.projectName, projectRevision: content?.projectRevision)
+    private static func hashes(for content: WidgetTimelineSource.Content?) -> [TaskoidWidgetKind: SHA256.Digest] {
+        guard let content else { return [:] }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        return (try? encoder.encode(presentation)).map { SHA256.hash(data: $0) }
+        return Dictionary(uniqueKeysWithValues: TaskoidWidgetKind.allCases.compactMap { kind in
+            let rows = content.rows[kind] ?? []
+            let isProject = kind == .project
+            guard !rows.isEmpty || (isProject && content.projectURL != nil) else { return nil }
+            let presentation = Presentation(timezone: kind == .today ? content.timezone : nil, rows: rows,
+                                            key: kind.supportsCompletion ? content.key?.rawValue : nil,
+                                            projectName: isProject ? content.projectName : nil,
+                                            projectURL: isProject ? content.projectURL : nil,
+                                            projectRevision: isProject ? content.projectRevision : nil)
+            return (try? encoder.encode(presentation)).map { (kind, SHA256.hash(data: $0)) }
+        })
     }
 }

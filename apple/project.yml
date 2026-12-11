@@ -100,6 +100,8 @@ targets:
       path: build/TaskoidIOS-Info.plist
       properties:
         TaskoidAppGroup: $(TASKOID_SHARE_APP_GROUP)
+        BGTaskSchedulerPermittedIdentifiers: [pl.coderoad.taskoid.refresh]
+        UIBackgroundModes: [fetch]
         CFBundleURLTypes:
           - CFBundleTypeRole: Editor
             CFBundleURLName: $(TASKOID_BUNDLE_ID)

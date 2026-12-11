@@ -12,6 +12,7 @@ struct TaskoidWidgets: WidgetBundle {
         TaskoidProjectionWidget<Agents>()
         TaskoidProjectWidget()
         TaskoidProjectionWidget<Epics>()
+        AddTaskControl()
     }
 }
 

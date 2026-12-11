@@ -4,6 +4,7 @@ import TaskoidFeatures
 @main
 struct TaskoidIOSApp: App {
     @UIApplicationDelegateAdaptor private var delegate: IOSNotificationDelegate
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -19,6 +20,9 @@ struct TaskoidIOSApp: App {
             #else
             IOSRootView(navigation: delegate.navigation)
             #endif
+        }
+        .onChange(of: scenePhase) { _, phase in
+            delegate.sceneDidChange(inBackground: phase == .background)
         }
     }
 }
@@ -75,9 +79,6 @@ struct IOSRootView: View {
         .onOpenURL { _ = receiveURL($0) }
         .onChange(of: workspace.tasks.map(ObjectIdentifier.init)) { navigation.didConnect() }
         .onChange(of: navigation.isSelectedProjectMissing) { navigation.reconcile() }
-        .onChange(of: scenePhase) { _, phase in
-            IOSWorkspaceNavigation.setStoreSuspended(phase == .background)
-        }
         .task(id: activeWorkspace) {
             guard activeWorkspace != nil else { return }
             await workspace.tasks?.runWhileActive()

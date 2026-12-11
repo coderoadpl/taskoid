@@ -132,6 +132,11 @@ public final class MacWorkspaceModel {
 
     public func dismissLinkedCapture() { linkedCapture = nil }
 
+    public func refreshIfConnected() async throws -> Bool {
+        guard !signOutInProgress, signOutError == nil, let tasks else { return false }
+        return try await tasks.repository.engine.refreshInBackground()
+    }
+
     @discardableResult
     public func receiveDeepLink(_ url: URL, formPresented: Bool = false) -> Task<Void, Never>? {
         let expectedTasks = tasks

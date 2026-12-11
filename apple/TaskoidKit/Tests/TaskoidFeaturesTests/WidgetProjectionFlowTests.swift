@@ -144,33 +144,34 @@ struct WidgetProjectionFlowTests {
         let gate = TaskoidWidgetReloadGate(source: .init {
             reads.withLock { $0 += 1 }
             return nil
-        }, reload: { reloads.withLock { $0 += 1 } })
+        }, reload: { _ in reloads.withLock { $0 += 1 } })
         #expect(reads.withLock { $0 } == 0)
         await gate.reloadIfChanged()
         await gate.reloadIfChanged()
         #expect(reads.withLock { $0 } == 2)
-        #expect(reloads.withLock { $0 } == 1)
+        #expect(reloads.withLock { $0 } == 0)
     }
 
     @Test func reloadIsChainedAndHashesPresentationNotCursorOrNonWidgetPayload() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }
         var snapshot = try await seed(fixture)
-        let reloads = Mutex(0)
+        let reloads = Mutex<[TaskoidWidgetKind]>([])
         let existingCalls = Mutex(0)
         let source = WidgetTimelineSource(databaseURL: fixture.store.databaseURL)
-        let gate = TaskoidWidgetReloadGate(source: source, reload: { reloads.withLock { $0 += 1 } })
+        let gate = TaskoidWidgetReloadGate(source: source, reload: { kind in reloads.withLock { $0.append(kind) } })
         let effects = SyncEffects(widgetsChanged: { existingCalls.withLock { $0 += 1 } })
             .followed(by: SyncEffects(widgetsChanged: { await gate.reloadIfChanged() }))
         let engine = try SyncEngine(store: fixture.store, transport: fixture.transport, clock: .init { WorkspaceFixture.now }, effects: effects)
-        try await engine.sync()
-        #expect(reloads.withLock { $0 } == 1 && existingCalls.withLock { $0 } == 1)
+        #expect(try await engine.refreshInBackground())
+        #expect(reloads.withLock { $0 } == TaskoidWidgetKind.allCases && existingCalls.withLock { $0 } == 1)
+        reloads.withLock { $0.removeAll() }
 
         snapshot.seq = "5"
         snapshot.snapshot.tasks[5].title = "Renamed sensitive task"
         await fixture.transport.setSnapshot(snapshot)
-        try await engine.sync()
-        #expect(reloads.withLock { $0 } == 1 && existingCalls.withLock { $0 } == 1)
+        #expect(try await engine.refreshInBackground())
+        #expect(reloads.withLock { $0 }.isEmpty && existingCalls.withLock { $0 } == 1)
 
         let before = try await fixture.store.widgetSnapshot(.today).rows
         try await fixture.store.write { transaction in
@@ -179,15 +180,24 @@ struct WidgetProjectionFlowTests {
             })
         }
         await gate.reloadIfChanged()
-        #expect(reloads.withLock { $0 } == 1)
+        #expect(reloads.withLock { $0 }.isEmpty)
 
         snapshot.seq = "6"
         snapshot.snapshot.tasks[0].title = "A visible title changed"
         await fixture.transport.setSnapshot(snapshot)
-        try await engine.sync()
-        #expect(reloads.withLock { $0 } == 2 && existingCalls.withLock { $0 } == 2)
+        #expect(try await engine.refreshInBackground())
         await gate.reloadIfChanged()
-        #expect(reloads.withLock { $0 } == 2)
+        #expect(reloads.withLock { $0 } == [.today, .nextTask, .project] && existingCalls.withLock { $0 } == 2)
+        reloads.withLock { $0.removeAll() }
+
+        await fixture.transport.setVerification(.httpDenial(status: 403))
+        await #expect(throws: SyncError.accessLost) { try await engine.refreshInBackground() }
+        #expect(reloads.withLock { $0 } == TaskoidWidgetKind.allCases)
+        reloads.withLock { $0.removeAll() }
+
+        await fixture.transport.setVerification(.network)
+        #expect(try await !engine.refreshInBackground())
+        #expect(reloads.withLock { $0 }.isEmpty)
     }
 
     private func seed(_ fixture: WorkspaceFixture) async throws -> SyncSnapshot {

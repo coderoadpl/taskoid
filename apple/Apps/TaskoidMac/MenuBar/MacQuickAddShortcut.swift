@@ -55,6 +55,7 @@ final class MacQuickAddShortcut: NSObject, NSApplicationDelegate {
     isolated deinit { removeTestDefaults() }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        if !Self.isHostedTest { registerQuickCaptureIntent() }
         let delegate = MacNotificationDelegate { [weak self] response in
             guard let self else { return }
             await workspace.receiveReminderResponse(response) {

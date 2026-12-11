@@ -1,0 +1,78 @@
+import BackgroundTasks
+import TaskoidFeatures
+import TaskoidSystem
+import UIKit
+
+@MainActor
+final class IOSStoreActivity {
+    private var inBackground = UIApplication.shared.applicationState == .background
+    private var refreshCount = 0
+
+    func updateScene(inBackground: Bool) {
+        self.inBackground = inBackground
+        updateSuspension()
+    }
+
+    func beginRefresh() {
+        refreshCount += 1
+        updateSuspension()
+    }
+
+    func endRefresh() {
+        refreshCount -= 1
+        updateSuspension()
+    }
+
+    private func updateSuspension() {
+        IOSWorkspaceNavigation.setStoreSuspended(inBackground && refreshCount == 0)
+    }
+}
+
+struct IOSBackgroundRefreshRunner: BackgroundRefreshSyncing {
+    let run: @MainActor () async throws -> Bool
+
+    func refreshIfConnected() async throws -> Bool { try await run() }
+}
+
+struct IOSBackgroundRefreshScheduler: BackgroundRefreshScheduling {
+    let activity: IOSStoreActivity
+
+    func register(identifier: String, launch: @escaping @MainActor (any BackgroundRefreshTask) -> Void) -> Bool {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
+            MainActor.assumeIsolated {
+                guard let refresh = task as? BGAppRefreshTask else { task.setTaskCompleted(success: false); return }
+                activity.beginRefresh()
+                launch(IOSBackgroundRefreshTask(task: refresh, activity: activity))
+            }
+        }
+    }
+
+    func submit(identifier: String, earliestBeginDate: Date) throws {
+        let request = BGAppRefreshTaskRequest(identifier: identifier)
+        request.earliestBeginDate = earliestBeginDate
+        try BGTaskScheduler.shared.submit(request)
+    }
+}
+
+private final class IOSBackgroundRefreshTask: BackgroundRefreshTask {
+    private let task: BGAppRefreshTask
+    private let activity: IOSStoreActivity
+
+    init(task: BGAppRefreshTask, activity: IOSStoreActivity) {
+        self.task = task
+        self.activity = activity
+    }
+
+    func onExpiration(_ handler: @escaping @MainActor @Sendable () -> Void) {
+        task.expirationHandler = Self.bridgeExpiration(handler)
+    }
+
+    func complete(success: Bool) {
+        activity.endRefresh()
+        task.setTaskCompleted(success: success)
+    }
+
+    private nonisolated static func bridgeExpiration(_ handler: @escaping @MainActor @Sendable () -> Void) -> () -> Void {
+        { Task { @MainActor in handler() } }
+    }
+}

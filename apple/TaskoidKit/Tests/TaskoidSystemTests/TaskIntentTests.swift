@@ -75,6 +75,22 @@ private struct IntentStoreFixture: Sendable {
     }
 }
 
+@Suite struct OpenQuickCaptureIntentTests {
+    @Test @MainActor func opensAnEmptyCaptureWithoutWritingToTheOutbox() async throws {
+        let fixture = try IntentStoreFixture()
+        defer { fixture.close() }
+        try await fixture.populate(1)
+        let opened = Mutex<[URL]>([])
+        let intent = OpenQuickCaptureIntent(opener: QuickCaptureOpener { url in
+            opened.withLock { $0.append(url) }
+            return true
+        })
+        _ = try await intent.perform()
+        #expect(opened.withLock { $0.map(\.absoluteString) } == ["taskoid://add"])
+        #expect(try await fixture.store.outbox.entries().isEmpty)
+    }
+}
+
 @Suite struct CompleteTaskIntentTests {
     @Test func completionIsVisibleInEveryProjectionBeforeTimelineReload() async throws {
         let fixture = try IntentStoreFixture()
