@@ -43,7 +43,10 @@ final class MacQuickAddShortcut: NSObject, NSApplicationDelegate {
             }
         }
         #endif
-        return MacWorkspaceModel(defaults: defaults)
+        let group = Bundle.main.object(forInfoDictionaryKey: "TaskoidAppGroup") as? String
+        guard let group, !group.isEmpty, !isHostedTest else { return MacWorkspaceModel(defaults: defaults) }
+        let reloadGate = TaskoidWidgetReloadGate(appGroup: group)
+        return MacWorkspaceModel(defaults: defaults, appGroup: group, widgetsChanged: { await reloadGate.reloadIfChanged() })
     }
 
     isolated deinit { removeTestDefaults() }

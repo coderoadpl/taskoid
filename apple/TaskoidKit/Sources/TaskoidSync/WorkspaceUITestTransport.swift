@@ -39,6 +39,8 @@ package actor WorkspaceUITestTransport: WorkspaceReadTransport, PortfolioReadTra
     }
 
     package func readPortfolio(_ days: PortfolioDays) -> PortfolioData { .init(timezone: "UTC", groups: []) }
+    package func workLog(id: String) throws -> EpicWorkLog { throw SyncError.invalidCommand }
+
     package func epicSummary(id: String) throws -> EpicSummary { throw SyncError.invalidCommand }
     package func epicTasks(epicID: String, cursor: String?) -> PortfolioPage<EpicTask> { .init(items: [], nextCursor: nil) }
     package func epicWorkLogs(epicID: String, cursor: String?) -> PortfolioPage<EpicWorkLog> { .init(items: [], nextCursor: nil) }

@@ -1,18 +1,20 @@
 import Foundation
 import Observation
 import TaskoidSync
+import TaskoidSystem
 
 @MainActor
 @Observable
 public final class MacTasksModel {
     enum Sheet: Identifiable {
-        case palette, quickAdd(WorkspacePending?), task(String, WorkspacePending?), unsynced
+        case palette, quickAdd(WorkspacePending?), task(String, WorkspacePending?), workLog(String), unsynced
 
         var id: String {
             switch self {
             case .palette: "palette"
             case .quickAdd(let review): "quick-add-\(review?.id ?? "new")"
             case .task(let id, let review): "task-\(id)-\(review?.id ?? "detail")"
+            case .workLog(let id): "worklog-\(id)"
             case .unsynced: "unsynced"
             }
         }
@@ -45,6 +47,7 @@ public final class MacTasksModel {
     private let onRevoked: @MainActor () -> Void
     private var reloadID = UUID()
     private var needsSync = false
+    @ObservationIgnored private var syncWaiters: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private var mutationTail: Task<Bool, Never>?
     @ObservationIgnored private var queuedMutationCount = 0
 
@@ -109,6 +112,66 @@ public final class MacTasksModel {
         return true
     }
 
+    func openDeepLink(_ link: DeepLink, portfolio: PortfolioModel) async throws {
+        switch link {
+        case .view(let view):
+            destination = switch view {
+            case .inbox: .inbox
+            case .today: .today
+            case .upcoming: .upcoming
+            case .portfolio: .portfolio
+            }
+            sheet = nil
+        case .task(let reference):
+            let task = try await linkedItem { contents in
+                contents?.confirmedTasks.first { $0.id == reference || $0.ref == reference }
+            }
+            if let project = contents?.project(matching: task.projectID) {
+                destination = project.isInbox ? .inbox : .project(project.id)
+            }
+            inspect(task.id)
+        case .project(let reference):
+            let project = try await linkedItem { $0?.project(matching: reference) }
+            destination = project.isInbox ? .inbox : .project(project.id)
+            sheet = nil
+        case .epic(let id):
+            try await portfolio.requireEpic(id)
+            try Task.checkCancellation()
+            destination = .portfolio
+            sheet = nil
+            portfolio.selectEpic(id)
+        case .workLog(let id):
+            sheet = .workLog(id)
+        case .add: throw DeepLinkRouter.NavigationError.unavailable
+        }
+    }
+
+    func submitLinkedCapture(_ input: LinkedCaptureInput, isCurrent: () -> Bool) async throws {
+        let local = try await repository.local()
+        guard isCurrent(), !Task.isCancelled else { throw CancellationError() }
+        guard !local.accessRevoked else { throw SyncError.accessLost }
+        let (title, projectID, due) = try input.prepare(in: local, timezone: timezone)
+        try await repository.createLinkedTask(title: title, projectID: projectID, due: due)
+        await reload()
+        Task { await synchronize() }
+    }
+
+    private func linkedItem<T>(_ lookup: (WorkspaceContents?) -> T?) async throws -> T {
+        await reload()
+        try Task.checkCancellation()
+        if contents?.accessRevoked == true { throw DeepLinkRouter.NavigationError.unavailable }
+        if let item = lookup(contents) { return item }
+        do {
+            try await repository.engine.refreshForDeepLink()
+        } catch {
+            try Task.checkCancellation()
+        }
+        await reload()
+        try Task.checkCancellation()
+        guard let item = lookup(contents), contents?.accessRevoked != true else { throw DeepLinkRouter.NavigationError.unavailable }
+        return item
+    }
+
     func runPaletteAction(_ action: WorkspaceAction) {
         guard case .palette = sheet, dispatch(action) else { return }
         if case .palette = sheet { sheet = nil }
@@ -136,13 +199,19 @@ public final class MacTasksModel {
         } catch { return }
     }
 
-    func synchronize(poll: Bool = false) async {
+    func synchronize(poll: Bool = false, waitForCurrent: Bool = false) async {
         if syncing {
             if !poll { needsSync = true }
+            if waitForCurrent { await withCheckedContinuation { syncWaiters.append($0) } }
             return
         }
         syncing = true
-        defer { syncing = false }
+        defer {
+            syncing = false
+            let waiters = syncWaiters
+            syncWaiters.removeAll()
+            for waiter in waiters { waiter.resume() }
+        }
         var polling = poll
         repeat {
             needsSync = false
@@ -175,11 +244,12 @@ public final class MacTasksModel {
                 overview = nil
                 if case .task = sheet { sheet = nil }
                 if case .quickAdd = sheet { sheet = nil }
+                if case .workLog = sheet { sheet = nil }
                 if !previouslyRevoked { onRevoked() }
             } else if case .task(let id, _) = sheet, task(id) == nil {
                 sheet = nil
             }
-            if case .project(let id) = destination, !activeProjects.contains(where: { $0.id == id }) {
+            if case .project(let id) = destination, next.project(matching: id) == nil {
                 destination = .projects
             }
         } catch {

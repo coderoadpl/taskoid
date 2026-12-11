@@ -48,12 +48,30 @@ public struct WorkspaceSidebar: View {
 
 public struct WorkspaceSheets: ViewModifier {
     let model: MacTasksModel
+    let workspace: MacWorkspaceModel?
 
-    public init(model: MacTasksModel) { self.model = model }
+    public init(model: MacTasksModel, workspace: MacWorkspaceModel? = nil) {
+        self.model = model
+        self.workspace = workspace
+    }
 
     public func body(content: Content) -> some View {
-        content.sheet(isPresented: Binding(get: { model.showsSheet }, set: { if !$0 { model.sheet = nil } })) {
-            WorkspaceSheetContent(model: model)
+        content.sheet(isPresented: Binding(get: { model.showsSheet || workspace?.linkedCapture != nil }, set: { shown in
+            if !shown {
+                model.sheet = nil
+                workspace?.dismissLinkedCapture()
+            }
+        })) {
+            Group {
+                if let workspace, let capture = workspace.linkedCapture {
+                    LinkedQuickAddView(workspace: workspace, capture: capture).id(capture.id)
+                } else {
+                    WorkspaceSheetContent(model: model)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if let workspace { DeepLinkNoticeView(router: workspace.deepLinkRouter) }
+            }
         }
         .onChange(of: model.sheet?.id) { model.actionError = nil }
     }
@@ -70,6 +88,7 @@ private struct WorkspaceSheetContent: View {
                 case .quickAdd(let item): WorkspaceCaptureSheet(model: model, review: item)
                 case .task(let id, let review):
                     if let task = model.serverTask(id) { TaskDetailView(model: model, task: task, review: review) }
+                case .workLog(let id): LinkedWorkLogView(model: model, id: id)
                 case .unsynced: UnsyncedView(model: model)
                 }
             }

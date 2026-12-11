@@ -8,7 +8,9 @@ struct TaskoidMacApp: App {
     var body: some Scene {
         Window("Taskoid", id: "portfolio") {
             MacRootView(workspace: quickAddShortcut.workspace)
+                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
         }
+        .handlesExternalEvents(matching: ["*"])
         .defaultSize(width: 1250, height: 760)
         .commands { WorkspaceCommands() }
 
@@ -45,19 +47,53 @@ struct MacRootView: View {
     var body: some View {
         Group {
             if let tasks = workspace.tasks {
-                split.modifier(WorkspaceSheets(model: tasks))
-                    .focusedSceneValue(\.workspaceCommands, tasks.showsSheet || onboardingPresented ? nil : tasks)
-                    .background(WorkspaceKeyMonitor(model: tasks, blocked: onboardingPresented || tasks.showsSheet))
+                split.modifier(WorkspaceSheets(model: tasks, workspace: workspace))
+                    .focusedSceneValue(\.workspaceCommands, modalPresented ? nil : tasks)
+                    .background(WorkspaceKeyMonitor(model: tasks, blocked: modalPresented))
             } else {
                 split
             }
         }
         .frame(minWidth: 850, minHeight: 540)
-        .sheet(isPresented: $onboardingPresented) { OnboardingView(workspace: workspace) }
+        .sheet(isPresented: Binding(get: { auxiliaryPresented }, set: { shown in
+            if !shown {
+                workspace.dismissLinkedCapture()
+                onboardingPresented = false
+            }
+        })) {
+            Group {
+                if let capture = workspace.linkedCapture {
+                    LinkedQuickAddView(workspace: workspace, capture: capture).id(capture.id)
+                } else {
+                    OnboardingView(workspace: workspace)
+                }
+            }
+            .overlay(alignment: .topTrailing) { DeepLinkNoticeView(router: workspace.deepLinkRouter) }
+        }
+        .overlay(alignment: .topTrailing) {
+            if !modalPresented { DeepLinkNoticeView(router: workspace.deepLinkRouter) }
+        }
+        .onOpenURL { url in _ = receiveURL(url) }
+        .task(id: workspace.deepLinkRouter.notice?.id) {
+            if let notice = workspace.deepLinkRouter.notice {
+                do {
+                    try await Task.sleep(for: .seconds(6))
+                    workspace.deepLinkRouter.dismiss(notice)
+                } catch { return }
+            }
+        }
         .task(id: activeWorkspace) {
             if scenePhase == .active { await workspace.tasks?.runWhileActive() }
         }
     }
+
+    @MainActor func receiveURL(_ url: URL) -> Task<Void, Never>? {
+        workspace.receiveDeepLink(url, formPresented: onboardingPresented)
+    }
+
+    private var auxiliaryPresented: Bool { onboardingPresented || (workspace.tasks == nil && workspace.linkedCapture != nil) }
+
+    private var modalPresented: Bool { auxiliaryPresented || workspace.linkedCapture != nil || workspace.tasks?.showsSheet == true }
 
     private var activeWorkspace: ObjectIdentifier? {
         scenePhase == .active ? workspace.tasks.map(ObjectIdentifier.init) : nil
@@ -130,9 +166,8 @@ private struct PortfolioToolbar: View {
 }
 
 private struct MacConnectionSettings: View {
-    let workspace: MacWorkspaceModel
+    @Bindable var workspace: MacWorkspaceModel
     let shortcut: MacQuickAddShortcut
-    @State private var editingConnection = false
 
     var body: some View {
         Form {
@@ -142,13 +177,16 @@ private struct MacConnectionSettings: View {
                 if let slug = workspace.workspaceSlug { LabeledContent("Workspace slug", value: slug) }
                 Button(workspace.portfolio == nil ? "Connect to workspace…" : "Change connection…") {
                     workspace.prepareOnboarding()
-                    editingConnection = true
+                    workspace.connectionSettingsPresented = true
                 }
             }
             MacQuickAddSettings(shortcut: shortcut)
         }
         .formStyle(.grouped)
         .frame(width: 480)
-        .sheet(isPresented: $editingConnection) { OnboardingView(workspace: workspace) }
+        .sheet(isPresented: $workspace.connectionSettingsPresented) {
+            OnboardingView(workspace: workspace)
+                .overlay(alignment: .topTrailing) { DeepLinkNoticeView(router: workspace.deepLinkRouter) }
+        }
     }
 }

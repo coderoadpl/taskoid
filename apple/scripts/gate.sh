@@ -15,7 +15,7 @@ import_prefix='(^|[^[:alnum:]_])import[[:space:]]+((typealias|struct|class|enum|
 allowed_kit_imports() {
   case "$1" in
     TaskoidSync) echo "TaskoidAPI TaskoidStore" ;;
-    TaskoidFeatures) echo "TaskoidSync TaskoidStore" ;;
+    TaskoidFeatures) echo "TaskoidSync TaskoidStore TaskoidSystem" ;;
     TaskoidSystem) echo "TaskoidStore TaskoidSync" ;;
     TaskoidStoreProbe) echo "TaskoidStore" ;;
     *) echo "" ;;

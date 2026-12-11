@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import TaskoidAPI
 import TaskoidStore
 
@@ -8,20 +9,23 @@ package struct WorkspaceRepository: Sendable {
     package let reads: WorkspaceReads
     private let clock: SyncClock
     private let timezone: String
+    private var widgetBinding: WidgetStoreBinding?
 
     package init(
         store: GRDBTaskoidStore, transport: any WorkspaceReadTransport, timezone: String,
-        clock: SyncClock = .init(), activeStore: ActiveStoreKey? = nil
+        clock: SyncClock = .init(), activeStore: ActiveStoreKey? = nil, effects: SyncEffects = .init()
     ) throws {
         self.store = store
         self.clock = clock
         self.timezone = timezone
-        engine = try SyncEngine(store: store, transport: transport, clock: clock, activeStore: activeStore)
-        reads = WorkspaceReads(store: store, transport: transport, activeStore: activeStore)
+        engine = try SyncEngine(store: store, transport: transport, clock: clock, activeStore: activeStore, effects: effects)
+        reads = WorkspaceReads(store: store, transport: transport, activeStore: activeStore, effects: effects)
     }
 
-    package static func live(connection: WorkspaceConnection, sessionID: UUID, appGroup: String) throws -> (PortfolioRepository, Self) {
-        let store = try GRDBTaskoidStore.open(location: StoreLocation.resolve(appGroup: appGroup), identity: connection.identity)
+    package static func live(connection: WorkspaceConnection, sessionID: UUID, appGroup: String?,
+                             effects: SyncEffects = .init(), widgetsChanged: @escaping @Sendable () async -> Void) throws -> (PortfolioRepository, Self) {
+        let location = try appGroup.map { try StoreLocation.resolve(appGroup: $0) } ?? StoreLocation.local()
+        let store = try GRDBTaskoidStore.open(location: location, identity: connection.identity)
         let host = Host.current().localizedName ?? "local"
         let hostSuffix = host.utf8.map { byte in
             (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte) || [45, 46, 95].contains(byte) ? byte : 45
@@ -29,9 +33,28 @@ package struct WorkspaceRepository: Sendable {
         let transport = try HTTPSyncTransport(scope: connection.identity, workspaceSlug: connection.slug, sessionID: sessionID,
                                               host: "taskoid-mac-" + String(decoding: hostSuffix.prefix(243), as: UTF8.self),
                                               receiptBinding: store.installID)
-        let activeStore = ActiveStoreKey(suiteName: appGroup)
-        return try (PortfolioRepository(store: store, transport: transport, activeStore: activeStore),
-                    Self(store: store, transport: transport, timezone: connection.timezone, activeStore: activeStore))
+        let activeStore = location.widgetsAvailable ? appGroup.map(ActiveStoreKey.init(suiteName:)) : nil
+        let binding = activeStore.map { WidgetStoreBinding(activeStore: $0, key: connection.identity.key, notify: widgetsChanged) }
+        let liveEffects = effects.followed(by: SyncEffects(widgetsChanged: widgetsChanged, snapshotCommitted: {
+            if binding?.publish() == true { await widgetsChanged() }
+        }))
+        let portfolio = try PortfolioRepository(store: store, transport: transport, activeStore: activeStore, effects: liveEffects)
+        var workspace = try Self(store: store, transport: transport, timezone: connection.timezone, activeStore: activeStore, effects: liveEffects)
+        workspace.widgetBinding = binding
+        return (portfolio, workspace)
+    }
+
+    package func selectWidgets() { widgetBinding?.select() }
+
+    package func deselectWidgets() { widgetBinding?.deselect() }
+
+    package func createLinkedTask(title: String, projectID: String?, due: WorkspaceDue?) async throws {
+        let dueField: Components.Schemas.TasksCreateRequest.DuePayload? = switch due {
+        case .date(let date): .case1(.init(kind: .date, date: date))
+        case .instant(let date, let timezone): .case2(.init(kind: .instant, at: date, tz: timezone))
+        case nil: nil
+        }
+        try await engine.enqueue(.createTask(.init(title: validatedText(title, maximum: 500), projectId: projectID, due: dueField)))
     }
 
     package func local() async throws -> WorkspaceContents {
@@ -99,6 +122,34 @@ package struct WorkspaceRepository: Sendable {
     }
 }
 
+private final class WidgetStoreBinding: Sendable {
+    private let selected = Mutex(false)
+    private let activeStore: ActiveStoreKey
+    private let key: StoreKey
+    private let notify: @Sendable () async -> Void
+
+    init(activeStore: ActiveStoreKey, key: StoreKey, notify: @escaping @Sendable () async -> Void) {
+        self.activeStore = activeStore
+        self.key = key
+        self.notify = notify
+    }
+
+    func select() {
+        selected.withLock { $0 = true }
+        if publish() { Task { await notify() } }
+    }
+
+    func deselect() { selected.withLock { $0 = false } }
+
+    func publish() -> Bool {
+        selected.withLock { isSelected in
+            guard isSelected, activeStore.current != key else { return false }
+            activeStore.activate(key)
+            return true
+        }
+    }
+}
+
 package struct WorkspaceContents: Sendable {
     package let projects: [ProjectRecord]
     package let statuses: [WorkspaceStatus]
@@ -109,6 +160,14 @@ package struct WorkspaceContents: Sendable {
     package let accessEpoch: String?
     package let accessRevoked: Bool
     package let hasSnapshot: Bool
+
+    package func project(matching reference: String, includeArchived: Bool = false) -> ProjectRecord? {
+        struct Fields: Decodable { let key: String }
+        return projects.first { project in
+            (includeArchived || project.archivedAt == nil) &&
+                (project.id == reference || (try? WireJSON.decode(Fields.self, from: project.json).key) == reference)
+        }
+    }
 
     init(_ snapshot: WorkspaceProjection) throws {
         projects = snapshot.projects

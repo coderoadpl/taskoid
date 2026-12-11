@@ -33,11 +33,12 @@ package struct PortfolioRepository: Sendable {
     private let transport: any PortfolioReadTransport
     private let access: AccessGuard
 
-    package init(store: any TaskoidStore, transport: any PortfolioReadTransport, activeStore: ActiveStoreKey? = nil) throws {
+    package init(store: any TaskoidStore, transport: any PortfolioReadTransport, activeStore: ActiveStoreKey? = nil,
+                 effects: SyncEffects = .init()) throws {
         guard store.identity == transport.scope else { throw SyncError.scopeMismatch }
         self.store = store
         self.transport = transport
-        access = AccessGuard(store: store, transport: transport, effects: .init(), activeStore: activeStore)
+        access = AccessGuard(store: store, transport: transport, effects: effects, activeStore: activeStore)
     }
 
     package func load(visible: PortfolioDays, expanded: PortfolioDays, slot: PortfolioCacheSlot) async throws -> PortfolioWindowRead {
@@ -58,6 +59,10 @@ package struct PortfolioRepository: Sendable {
         } catch SyncError.network, SyncError.problem(.unavailable), SyncError.problem(.tailnetIdentityUnavailable) {
             return try await .init(snapshot: cachedWindow(visible: visible), offline: true)
         }
+    }
+
+    package func epicSummary(id: String) async throws -> EpicSummary {
+        try await scopedRead(detail: true) { _ in try await transport.epicSummary(id: id) }
     }
 
     package func inspect(epicID: String) async throws -> EpicInspection {

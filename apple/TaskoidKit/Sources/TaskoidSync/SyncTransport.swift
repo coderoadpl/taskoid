@@ -272,6 +272,19 @@ extension HTTPSyncTransport: PortfolioReadTransport {
 }
 
 extension HTTPSyncTransport: WorkspaceReadTransport {
+    package func workLog(id: String) async throws -> EpicWorkLog {
+        let log = try await request { try await client.workLogGet(id: id).data }
+        guard log.id == id else { throw SyncError.invalidResponse }
+        let action: EpicWorkLog.Action? = switch log.open {
+        case .case1(let open): .url(open.url)
+        case .case2(let open): .terminal(open.argv)
+        case .case3(let open): .copy(open.text, label: open.label)
+        case .case4: nil
+        }
+        return .init(id: log.id, title: log.title ?? "Untitled WorkLog", host: log.host, agentKind: log.agentKind,
+                     state: log.state, timestamp: log.lastActivityAt, action: action)
+    }
+
     package func taskWorkLogs(taskID: String, cursor: String?) async throws -> PortfolioPage<EpicWorkLog> {
         let page = try await request { try await client.workLogs(.init(cursor: cursor, limit: 50, taskId: taskID)).data }
         return .init(items: page.items.map(EpicWorkLog.init), nextCursor: page.nextCursor)

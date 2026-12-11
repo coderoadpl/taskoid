@@ -10,9 +10,9 @@ struct WorkspaceFixture {
     let transport: WorkspaceStub
     let repository: WorkspaceRepository
 
-    init() throws {
+    init(workspaceID: String = "workspace") throws {
         folder = FileManager.default.temporaryDirectory.appending(component: "taskoid-workspace-\(UUID())")
-        let identity = StoreIdentity(origin: "https://taskoid.example.test", principalId: "owner", workspaceId: "workspace")
+        let identity = StoreIdentity(origin: "https://taskoid.example.test", principalId: "owner", workspaceId: workspaceID)
         store = try GRDBTaskoidStore.open(at: folder.appending(component: "store.sqlite"), identity: identity,
                                           options: .init(observesSuspensionNotifications: false))
         transport = try WorkspaceStub(scope: identity, binding: store.installID)
@@ -94,6 +94,7 @@ actor WorkspaceStub: WorkspaceReadTransport {
     private(set) var attempts: [Attempt] = []
     private(set) var quickRequests: [QuickRequest] = []
     private(set) var logTaskIDs: [String] = []
+    private(set) var openedLogIDs: [String] = []
 
     init(scope: StoreIdentity, binding: String) throws {
         self.scope = scope
@@ -138,6 +139,12 @@ actor WorkspaceStub: WorkspaceReadTransport {
         attempts.append(.init(key: idempotencyKey, command: command))
         if let reject { throw reject }
         return .init(idempotentReplayed: false)
+    }
+
+    func workLog(id: String) -> EpicWorkLog {
+        openedLogIDs.append(id)
+        return .init(id: id, title: "Linked WorkLog", host: "host", agentKind: "t3", state: "active",
+                     timestamp: WorkspaceFixture.now, action: nil)
     }
 
     func taskWorkLogs(taskID: String, cursor: String?) -> PortfolioPage<EpicWorkLog> {

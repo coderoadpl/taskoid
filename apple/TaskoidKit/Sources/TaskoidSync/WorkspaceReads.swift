@@ -3,6 +3,7 @@ import TaskoidAPI
 import TaskoidStore
 
 package protocol WorkspaceReadTransport: SyncTransport {
+    func workLog(id: String) async throws -> EpicWorkLog
     func taskWorkLogs(taskID: String, cursor: String?) async throws -> PortfolioPage<EpicWorkLog>
 }
 
@@ -37,10 +38,10 @@ package struct WorkspaceReads: Sendable {
     private let transport: any WorkspaceReadTransport
     private let access: AccessGuard
 
-    package init(store: GRDBTaskoidStore, transport: any WorkspaceReadTransport, activeStore: ActiveStoreKey?) {
+    package init(store: GRDBTaskoidStore, transport: any WorkspaceReadTransport, activeStore: ActiveStoreKey?, effects: SyncEffects) {
         self.store = store
         self.transport = transport
-        access = AccessGuard(store: store, transport: transport, effects: .init(), activeStore: activeStore)
+        access = AccessGuard(store: store, transport: transport, effects: effects, activeStore: activeStore)
     }
 
     package func cachedOverview() async throws -> WorkspaceOverview? {
@@ -65,6 +66,10 @@ package struct WorkspaceReads: Sendable {
             }
             return WorkspaceOverview(overview)
         }
+    }
+
+    package func workLog(id: String) async throws -> EpicWorkLog {
+        try await scoped(detail: true) { _ in try await transport.workLog(id: id) }
     }
 
     package func taskWorkLogs(taskID: String, cursor: String? = nil) async throws -> PortfolioPage<EpicWorkLog> {

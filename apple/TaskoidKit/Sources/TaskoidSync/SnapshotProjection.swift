@@ -60,7 +60,7 @@ struct SnapshotProjection: Sendable {
         let widgetTaskIDs = Set(widgetTasks.map(\.id))
         let excludedEpics = Set(records.tasks.filter { !widgetProjects.contains($0.projectId) }.compactMap(\.epicId))
         let widgetEpics = Set(widgetTasks.compactMap(\.epicId)).subtracting(excludedEpics)
-        let taskWidgets = WidgetRows.tasks(widgetTasks, now: now, timezone: scope.timezone)
+        let taskWidgets = WidgetRows.tasks(widgetTasks, timezone: scope.timezone)
         widgets = taskWidgets.merging([
             .project: records.projects.filter { widgetProjects.contains($0.id) }.map { WidgetRows.row("project", $0.id, $0.name) },
             .epics: source.epics.filter { $0.state == .active && widgetEpics.contains($0.id) }.map { WidgetRows.row("epic", $0.id, $0.name) },
@@ -110,21 +110,19 @@ struct WidgetVisibility {
 }
 
 enum WidgetRows {
-    static func tasks(_ tasks: [TaskRecord], now: Date, timezone: String) -> [WidgetKind: [WidgetRow]] {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: timezone) ?? .gmt
-        let today = day(now, in: calendar)
+    static func tasks(_ tasks: [TaskRecord], timezone: String) -> [WidgetKind: [WidgetRow]] {
+        let day = WidgetDay(timezone: timezone)
         let active = tasks.filter { ["backlog", "unstarted", "started"].contains($0.statusCategory) }
         let transcoder = DateTranscoding()
         let ordered = active.map { task in
             let instant = task.dueAt.flatMap { try? transcoder.decode($0) }
-            return (task: task, due: task.dueDate ?? instant.map { day($0, in: calendar) })
+            return (task: task, due: task.dueDate ?? instant.map { day.key(for: $0) })
         }.sorted {
             ($0.due ?? "~", $0.task.dueAt ?? "", $0.task.rank, $0.task.id) <
             ($1.due ?? "~", $1.task.dueAt ?? "", $1.task.rank, $1.task.id)
         }
         return [
-            .today: ordered.filter { ($0.due ?? "~") <= today }.prefix(WidgetKind.today.rowLimit)
+            .today: ordered.lazy.filter { $0.due != nil }.prefix(WidgetKind.today.rowLimit)
                 .map { row("task", $0.task.id, $0.task.title, subtitle: $0.due) },
             .nextTask: ordered.prefix(1).map { row("task", $0.task.id, $0.task.title, subtitle: $0.due) },
         ]
@@ -136,10 +134,5 @@ enum WidgetRows {
         link.host = type
         link.path = "/\(id)"
         return .init(entityId: id, title: title, subtitle: subtitle, deepLink: link.string)
-    }
-
-    private static func day(_ date: Date, in calendar: Calendar) -> String {
-        let parts = calendar.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 }

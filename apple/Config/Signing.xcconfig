@@ -1,5 +1,8 @@
 TASKOID_BUNDLE_ID = pl.coderoad.taskoid
 TASKOID_APP_GROUP = group.pl.coderoad.taskoid
+TASKOID_WIDGET_APP_GROUP = $(TASKOID_APP_GROUP)
+TASKOID_MAC_ENTITLEMENTS = Config/Entitlements/TaskoidMac--signed.entitlements
+TASKOID_WIDGET_ENTITLEMENTS = Config/Entitlements/TaskoidWidgets--signed.entitlements
 CODE_SIGN_STYLE = Automatic
 DEVELOPMENT_TEAM =
 

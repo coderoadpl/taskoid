@@ -88,10 +88,10 @@ public struct EpicInspectorView: View {
             }
             .padding(14)
             Divider()
-            if let selected = model.selected {
+            if model.showsInspector {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        summary(selected, detail: model.inspection?.summary)
+                        summary(model.selected, detail: model.inspection?.summary)
                         if let error = model.inspectionError {
                             Label(error, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.secondary)
                             Button("Retry") { Task { await model.loadInspection() } }
@@ -117,25 +117,27 @@ public struct EpicInspectorView: View {
         }
     }
 
-    private func summary(_ bar: PortfolioData.Bar, detail: EpicSummary?) -> some View {
+    private func summary(_ bar: PortfolioData.Bar?, detail: EpicSummary?) -> some View {
         let state = detail?.state.capitalized
-        let progress = (detail == nil ? bar.percent : detail?.percent).map { $0 / 100 }
+        let progress = (detail == nil ? bar?.percent : detail?.percent).map { $0 / 100 }
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(verbatim: detail?.ref ?? bar.ref ?? "").font(.system(.caption, design: .monospaced))
+                Text(verbatim: detail?.ref ?? bar?.ref ?? "").font(.system(.caption, design: .monospaced))
                 Spacer()
                 if let state { Text(verbatim: state).font(.caption) }
             }
             .foregroundStyle(.secondary)
-            Text(verbatim: detail?.name ?? bar.name).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            Text(verbatim: detail?.name ?? bar?.name ?? "Epic").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
             if let description = detail?.description, !description.isEmpty {
                 Text(verbatim: description).font(.callout).textSelection(.enabled)
             }
-            Text("\(bar.start) → \(bar.end)").font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
-            if !["completedAt", "cancelledAt", "targetOn"].contains(bar.endSource) {
-                Text("Derived end").font(.caption2).foregroundStyle(.secondary)
+            if let bar {
+                Text("\(bar.start) → \(bar.end)").font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+                if !["completedAt", "cancelledAt", "targetOn"].contains(bar.endSource) {
+                    Text("Derived end").font(.caption2).foregroundStyle(.secondary)
+                }
+                if bar.blocked { Label("Blocked", systemImage: "exclamationmark.circle.fill").font(.caption).foregroundStyle(.orange) }
             }
-            if bar.blocked { Label("Blocked", systemImage: "exclamationmark.circle.fill").font(.caption).foregroundStyle(.orange) }
             if let progress {
                 ProgressView(value: min(1, max(0, progress))) {
                     if let detail { Text("\(detail.completed) of \(detail.total) tasks complete").font(.caption) }
