@@ -20,7 +20,7 @@ package enum ExtensionTaskCommands {
                 .entry(createdAt: now, mutationID: UUID())
             let row = try transaction.enqueue(entry)
             try transaction.setMeta(.projectionRevision, UUID().uuidString)
-            try transaction.removeTaskFromWidgets(id: id)
+            _ = try transaction.rebuildTaskWidgets()
             return row
         }
     }

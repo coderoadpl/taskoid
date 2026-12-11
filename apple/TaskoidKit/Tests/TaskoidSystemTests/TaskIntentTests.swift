@@ -43,10 +43,16 @@ private struct IntentStoreFixture: Sendable {
         let otherTasks = [Self.privateProject, Self.unknownProject, Self.malformedProject, Self.absentProject].enumerated()
             .map { Self.task(60 + $0.offset, project: $0.element) }
         let rows = tasks.prefix(10).map { WidgetRow(entityId: $0.id, title: $0.title, subtitle: "2026-01-02", deepLink: DeepLink.task($0.id).url?.absoluteString) }
+        let overview = SyncOverview(projects: [], epics: [], blocked: [], needsDecision: tasks.map {
+            .init(id: $0.id, ref: "PRJ-1", title: $0.title, projectId: $0.projectId, reasons: [.agentQuestion])
+        }, activeWorkLogs: [], unroutedWorkLogs: [])
+        let cached = try ReadModelRecord(kind: "overview", key: "", json: JSONEncoder().encode(overview), fetchedAt: .now)
         try await store.write { transaction in
             try transaction.replaceProjection(.init(projects: projects, tasks: tasks + otherTasks), cursorSeq: "1", snapshotAt: "fixture")
             try transaction.setMeta(.workspaceSlug, "demo")
-            for kind in [WidgetKind.today, .nextTask, .needsDecision] { try transaction.rewriteWidgets(kind, rows: rows) }
+            try transaction.putReadModel(cached)
+            for kind in [WidgetKind.today, .needsDecision] { try transaction.rewriteWidgets(kind, rows: rows) }
+            try transaction.rewriteWidgets(.nextTask, rows: Array(rows.prefix(1)))
             try transaction.rewriteProjectCatalog([WidgetProjectSummary(normal)])
             try transaction.rewriteProjectWidgets([Self.project: rows])
         }
@@ -77,6 +83,7 @@ private struct IntentStoreFixture: Sendable {
         let reloads = Mutex<[TaskoidWidgetKind]>([])
         let key = IntentStoreFixture.identity.key
         let before = try await fixture.store.meta()[.projectionRevision]
+        #expect(try await fixture.store.widgetSnapshot(.nextTask).rows.map(\.entityId) == [IntentStoreFixture.id(0)])
         try await fixture.completion(0).complete(in: fixture.access) { kind in
             let source = WidgetTimelineSource(store: fixture.access)
             #expect(source.read(kind: kind)?.rows[kind]?.map(\.id) == [IntentStoreFixture.id(1)])
@@ -94,6 +101,28 @@ private struct IntentStoreFixture: Sendable {
             try await fixture.completion(0).complete(in: fixture.access) { _ in Issue.record("Duplicate write reloaded widgets") }
         }
         #expect(try await fixture.store.outbox.entries() == [row])
+    }
+
+    @Test func acknowledgedCompletionRejectsDuplicateAndIsExcludedFromQueries() async throws {
+        let fixture = try IntentStoreFixture()
+        defer { fixture.close() }
+        try await fixture.populate(2)
+        try await fixture.completion(0).complete(in: fixture.access) { _ in }
+        let row = try #require(try await fixture.store.outbox.entries().first)
+        let id = try #require(row.id)
+        let claim = try #require(try await fixture.store.outbox.claim(id: id, lease: .init(owner: "test", duration: 90), now: .now))
+        try #require(try await fixture.store.outbox.acknowledge(id: id, claim: claim, result: Data("{}".utf8)))
+        let acknowledged = try await fixture.store.outbox.entries()
+        #expect(acknowledged.map(\.state) == [.acknowledged])
+
+        let query = TaskQuery(store: fixture.access)
+        let ids = (0...1).map { fixture.completion($0).task.id }
+        #expect(try await query.entities(for: ids).map(\.id) == [ids[1]])
+        #expect(try await query.entities(matching: "week").map(\.id) == [ids[1]])
+        await #expect(throws: SyncError.busy) {
+            try await fixture.completion(0).complete(in: fixture.access) { _ in Issue.record("Acknowledged completion reloaded widgets") }
+        }
+        #expect(try await fixture.store.outbox.entries() == acknowledged)
     }
 
     @Test func revocationNonNormalAndStaleSelectionsRejectWithoutSideEffects() async throws {
@@ -130,17 +159,17 @@ private struct IntentStoreFixture: Sendable {
         let writeCommitted = AsyncStream<Void>.makeStream()
         let read = Task.detached {
             defer { readReady.continuation.finish() }
-            var previous = Set((0..<10).map(IntentStoreFixture.id))
+            var rows: [String] = []
             for await _ in writeCommitted.stream {
                 let presentation = try #require(try reader.visiblePresentation(for: tables, projectID: scope.resource, includeProject: true))
-                let rows = Set(presentation.projectRows.map(\.entityId))
-                #expect(rows.isSubset(of: previous))
-                for table in tables { #expect(Set((presentation.rows[table] ?? []).map(\.entityId)) == rows) }
-                previous = rows
+                rows = presentation.projectRows.map(\.entityId)
+                #expect((presentation.rows[.today] ?? []).map(\.entityId) == rows)
+                #expect((presentation.rows[.needsDecision] ?? []).map(\.entityId) == rows)
+                #expect((presentation.rows[.nextTask] ?? []).map(\.entityId) == Array(rows.prefix(1)))
                 progress.withLock { $0 += 1 }
                 readReady.continuation.yield(())
             }
-            return previous
+            return rows
         }
         defer { writeCommitted.continuation.finish(); readReady.continuation.finish() }
         var ready = readReady.stream.makeAsyncIterator()
@@ -197,6 +226,37 @@ private struct IntentStoreFixture: Sendable {
 }
 
 @Suite struct TaskQueryTests {
+    @Test func openTaskRejectsOldEntityAfterWorkspaceSwitchOrSensitivityChange() async throws {
+        let fixture = try IntentStoreFixture()
+        defer { fixture.close() }
+        try await fixture.populate(1)
+        let first = IntentStoreFixture.identity
+        let second = StoreIdentity(origin: first.origin, principalId: first.principalId, workspaceId: "another-workspace")
+        let otherStore = try GRDBTaskoidStore.open(location: fixture.access.location, identity: second)
+        defer { try? otherStore.close() }
+        let local = try await fixture.store.workspaceProjection()
+        try await otherStore.write { transaction in
+            try transaction.replaceProjection(.init(projects: local.projects, tasks: local.tasks), cursorSeq: "1", snapshotAt: "fixture")
+            try transaction.setMeta(.workspaceSlug, "other")
+        }
+        let query = TaskQuery(store: fixture.access)
+        let entity = try #require(try await query.entities(matching: "week").first)
+        let originalURL = try #require(try await query.url(for: entity))
+        #expect(try DeepLinkParser.parse(originalURL) == .scopedTask(IntentStoreFixture.id(0), storeKey: first.key.rawValue))
+
+        fixture.access.activeStore.activate(second.key)
+        #expect(try await query.url(for: entity) == nil)
+        let otherEntity = try #require(try await query.entities(matching: "week").first)
+        #expect(try await query.url(for: otherEntity) != nil)
+
+        fixture.access.activeStore.activate(first.key)
+        let sensitive = IntentStoreFixture.projectRecord(IntentStoreFixture.project, name: "Private", body: #"{"sensitivity":"sensitive"}"#)
+        try await fixture.store.write { transaction in
+            try transaction.replaceProjection(.init(projects: [sensitive], tasks: local.tasks), cursorSeq: "2", snapshotAt: "fixture")
+        }
+        #expect(try await query.url(for: entity) == nil)
+    }
+
     @Test func omitsSensitiveUnknownMalformedMissingAndRevokedProjects() async throws {
         let fixture = try IntentStoreFixture()
         defer { fixture.close() }
@@ -207,7 +267,7 @@ private struct IntentStoreFixture: Sendable {
         let results = try await query.entities(matching: "week budg")
         #expect(results.map(\.id) == [ids[0]])
         let entity = try #require(results.first)
-        #expect(try await query.url(for: entity) == DeepLink.task(IntentStoreFixture.id(0)).url)
+        #expect(try await query.url(for: entity) == DeepLink.scopedTask(IntentStoreFixture.id(0), storeKey: IntentStoreFixture.identity.key.rawValue).url)
         let projects = WidgetProjectQuery(store: fixture.access)
         #expect(try await projects.suggestedEntities().map(\.name) == ["Project"])
         #expect(try await projects.entities(matching: "Private").isEmpty)

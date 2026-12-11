@@ -103,7 +103,7 @@ extension StoreTransaction {
 
     package func hasPendingConditionalTaskWrite(id: String) throws -> Bool {
         try Bool.fetchOne(db, sql: """
-            SELECT EXISTS (SELECT 1 FROM outbox WHERE state IN ('queued', 'attempted')
+            SELECT EXISTS (SELECT 1 FROM outbox WHERE state IN ('queued', 'attempted', 'acknowledged')
             AND kind IN ('updateTask', 'completeTask', 'reopenTask')
             AND json_extract(CAST(payload AS TEXT), '$.id') = ?)
             """, arguments: [id]) == true
@@ -114,13 +114,5 @@ extension StoreTransaction {
             SELECT DISTINCT json_extract(CAST(payload AS TEXT), '$.id') FROM outbox WHERE kind = 'completeTask'
             AND state IN ('queued', 'attempted', 'acknowledged') AND json_type(CAST(payload AS TEXT), '$.id') = 'text'
             """))
-    }
-
-    package func removeTaskFromWidgets(id: String) throws {
-        for kind in [WidgetKind.today, .needsDecision, .nextTask] {
-            try db.execute(sql: "DELETE FROM \(kind.tableName) WHERE entityId = ?", arguments: [id])
-        }
-        try db.execute(sql: "DELETE FROM widget_project_tasks WHERE entityId = ?", arguments: [id])
-        if db.changesCount != 0 { try setMeta(.widgetProjectsRevision, UUID().uuidString) }
     }
 }

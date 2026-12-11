@@ -23,7 +23,7 @@ struct WidgetProjectionFlowTests {
             TaskoidWidgetKind.today: ["Triage inbox", "Today in Warsaw"],
             .needsDecision: ["Today in Warsaw"],
             .nextTask: ["Triage inbox"],
-            .agents: ["Fixture agent"],
+            .agents: ["Agent working"],
             .project: ["Triage inbox"] + Array(repeating: "Triage inbox", count: 7),
             .epics: (0..<5).map { "Active epic \($0)" },
         ]
@@ -57,6 +57,36 @@ struct WidgetProjectionFlowTests {
         for kind in TaskoidWidgetKind.allCases {
             #expect(TaskoidWidgetProvider(kind: kind, source: source).timeline().entries.first?.rows.isEmpty == true)
         }
+    }
+
+    @Test func newerOverviewCannotExposeTaskOrAgentTextFromUnverifiedProjects() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        let snapshot = try await seed(fixture)
+        let stable = snapshot.snapshot.tasks[1]
+        let moved = snapshot.snapshot.tasks[0]
+        var overview = try WorkspaceFixture.overview("Fixture")
+        overview.needsDecision = [
+            .init(id: stable.id, ref: "SECRET-1", title: "Private renamed task", projectId: stable.projectId, reasons: [.agentReview]),
+            .init(id: moved.id, ref: "SECRET-2", title: "Private moved task", projectId: Self.sensitive, reasons: [.agentReview]),
+            .init(id: moved.id, ref: "SECRET-3", title: "Unverified move", projectId: Self.app, reasons: [.agentReview]),
+        ]
+        overview.activeWorkLogs = [(Self.app, stable.id), (Self.sensitive, moved.id), (Self.app, moved.id)].enumerated().map { index, link in
+            .init(id: "wl_0000000000000000000000000\(index)", agentKind: "Private agent \(index)", projectId: link.0,
+                  taskIds: [link.1], host: "Private host", lastActivityAt: WorkspaceFixture.now,
+                  open: .case1(.init(kind: .url, url: "https://example.test/work")))
+        }
+        await fixture.transport.setOverview(overview)
+        try await fixture.repository.synchronize(poll: false)
+
+        let decisions = try await fixture.store.widgetSnapshot(.needsDecision).rows
+        #expect(decisions.map(\.entityId) == [stable.id])
+        #expect(decisions.map(\.title) == [stable.title])
+        #expect(decisions.map(\.subtitle) == [stable.ref])
+        let agents = try await fixture.store.widgetSnapshot(.agents).rows
+        #expect(agents.map(\.entityId) == [overview.activeWorkLogs[0].id])
+        #expect(agents.map(\.title) == ["Agent working"])
+        #expect(agents.allSatisfy { $0.subtitle == nil })
     }
 
     @Test func projectConfigurationUsesOnlyItsOwnProjectAndDefaultsToInbox() async throws {

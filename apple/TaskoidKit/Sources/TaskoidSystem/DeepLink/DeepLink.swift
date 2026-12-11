@@ -17,13 +17,17 @@ public enum DeepLink: Equatable, Sendable {
         }
     }
 
-    case task(String), epic(String), project(String), workLog(String), view(View), add(Capture)
+    case task(String), scopedTask(String, storeKey: String), epic(String), project(String), workLog(String), view(View), add(Capture)
 
     public var url: URL? {
         var parts = URLComponents()
         parts.scheme = "taskoid"
         switch self {
         case .task(let id): parts.host = "task"; parts.path = "/\(id)"
+        case .scopedTask(let id, let storeKey):
+            parts.host = "task"
+            parts.path = "/\(id)"
+            parts.queryItems = [URLQueryItem(name: "store", value: storeKey)]
         case .epic(let id): parts.host = "epic"; parts.path = "/\(id)"
         case .project(let id): parts.host = "project"; parts.path = "/\(id)"
         case .workLog(let id):

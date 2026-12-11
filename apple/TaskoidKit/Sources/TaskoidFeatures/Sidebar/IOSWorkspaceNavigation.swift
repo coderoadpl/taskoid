@@ -148,7 +148,7 @@ public final class IOSWorkspaceNavigation {
                 let destination = WorkspaceDestination(view)
                 tasks?.dismissSheet()
                 display(destination)
-            case .epic, .task, .project, .workLog:
+            case .epic, .task, .scopedTask, .project, .workLog:
                 guard !formPresented, !onboardingPresented, workspace.linkedCapture == nil else {
                     throw DeepLinkRouter.NavigationError.formOpen
                 }

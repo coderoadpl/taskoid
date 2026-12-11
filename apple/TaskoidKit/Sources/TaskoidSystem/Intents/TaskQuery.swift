@@ -13,8 +13,9 @@ public struct TaskQuery: EntityStringQuery {
         guard let store else { return [] }
         return await Task.detached {
             (try? store.read { key, transaction in
-                try identifiers.compactMap { id in
-                    guard let scoped = ScopedEntityID(id), scoped.key == key,
+                let completed = try transaction.pendingCompletionIDs()
+                return try identifiers.compactMap { id in
+                    guard let scoped = ScopedEntityID(id), scoped.key == key, !completed.contains(scoped.resource),
                           DeepLink.task(scoped.resource).url != nil,
                           let task = try transaction.normalTask(id: scoped.resource) else { return nil }
                     return TaskEntity(key: key, taskID: task.id, title: task.title)
@@ -27,18 +28,26 @@ public struct TaskQuery: EntityStringQuery {
         guard let store, string.utf16.prefix(501).count <= 500 else { return [] }
         return await Task.detached {
             (try? store.read { key, transaction in
-                try transaction.searchTasks(matching: string, normalProjectsOnly: true).compactMap { task in
-                    guard DeepLink.task(task.id).url != nil else { return nil }
+                let completed = try transaction.pendingCompletionIDs()
+                let matches = try transaction.searchTasks(matching: string, limit: 50 + completed.count, normalProjectsOnly: true)
+                return Array(matches.lazy.compactMap { task -> TaskEntity? in
+                    guard !completed.contains(task.id), DeepLink.task(task.id).url != nil else { return nil }
                     return TaskEntity(key: key, taskID: task.id, title: task.title)
-                }
+                }.prefix(50))
             }) ?? []
         }.value
     }
 
     public func url(for entity: TaskEntity) async throws -> URL? {
-        guard let id = ScopedEntityID(entity.id),
-              try await entities(for: [entity.id]).first != nil else { return nil }
-        return DeepLink.task(id.resource).url
+        guard let store, let id = ScopedEntityID(entity.id) else { return nil }
+        let visible = await Task.detached {
+            (try? store.read { key, transaction in
+                guard key == id.key else { return false }
+                return try transaction.normalTask(id: id.resource) != nil
+            }) == true
+        }.value
+        guard visible, store.activeStore.current == id.key else { return nil }
+        return DeepLink.scopedTask(id.resource, storeKey: id.key.rawValue).url
     }
 }
 

@@ -33,6 +33,10 @@ package struct StoreTransaction {
         try WidgetProjectionWriter.rewrite(kind, rows: rows, in: db)
     }
 
+    package func readModel(kind: String, key: String) throws -> ReadModelRecord? {
+        try ReadModelRecord.fetchOne(db, key: ["kind": kind, "key": key])
+    }
+
     package func putReadModel(_ record: ReadModelRecord) throws {
         try record.upsert(db)
     }
