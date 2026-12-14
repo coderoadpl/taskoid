@@ -511,6 +511,9 @@ const en = {
   includeClosed: "Include closed",
   portfolioUnplanned: "Unplanned",
   portfolioProjected: "projected",
+  overviewEpicsLoading: "Loading epics",
+  overviewEpicsFailed: "Epics could not be loaded. Projects, tasks and agent sessions below are current.",
+  overviewEpicsOutsideTimeline: "Epics outside the timeline",
 };
 
 export type Message = keyof typeof en;
@@ -1028,6 +1031,9 @@ const pl: Record<Message, string> = {
   includeClosed: "Pokaż zamknięte",
   portfolioUnplanned: "Poza epikami",
   portfolioProjected: "prognoza",
+  overviewEpicsLoading: "Wczytywanie epik",
+  overviewEpicsFailed: "Nie udało się wczytać epik. Projekty, zadania i sesje agentów poniżej są aktualne.",
+  overviewEpicsOutsideTimeline: "Epiki poza osią czasu",
 };
 
 export type Locale = 'en' | 'pl';

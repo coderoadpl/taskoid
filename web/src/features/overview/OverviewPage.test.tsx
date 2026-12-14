@@ -2,7 +2,7 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Overview, Portfolio } from '@taskoid/contract';
 
@@ -11,17 +11,28 @@ import { TaskInspectorContext, type TaskInspectorValue } from '../../components/
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
 import { OverviewPage } from './OverviewPage.js';
-import { EMPTY_OVERVIEW, EMPTY_PORTFOLIO, GARDEN, LIFE, ONLY_INBOX, OVERVIEW, PORTFOLIO, PROJECTS, prj, THREAD_URL } from './overview.fixture.js';
+import {
+  EDGE_OVERVIEW, EMPTY_OVERVIEW, EMPTY_PORTFOLIO, GARDEN, INBOX, INBOX_PORTFOLIO, LIFE, ONLY_INBOX, OVERVIEW, PORTFOLIO, PROJECTS, prj, THREAD_URL,
+} from './overview.fixture.js';
 
 const ok = (data: unknown) => HttpResponse.json({ ok: true, data });
 
-const serve = (overview: Overview, portfolio: Portfolio, projects: readonly unknown[]) => {
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
+  vi.setSystemTime(new Date('2026-12-14T12:00:00Z'));
+});
+
+afterEach(() => vi.useRealTimers());
+
+const serve = (overview: Overview, portfolio: Portfolio | 'error', projects: readonly unknown[]) => {
   const portfolioQueries: URLSearchParams[] = [];
   server.use(
     http.get('/api/v1/overview', () => ok(overview)),
     http.get('/api/v1/portfolio', ({ request }) => {
       portfolioQueries.push(new URL(request.url).searchParams);
-      return ok(portfolio);
+      return portfolio === 'error'
+        ? HttpResponse.json({ ok: false, error: { code: 'internal', message: 'boom' } }, { status: 500 })
+        : ok(portfolio);
     }),
     http.get('/api/v1/projects', () => ok({ items: projects, nextCursor: null })),
   );
@@ -72,7 +83,9 @@ describe('OverviewPage', () => {
     expect(within(life).getByText('Blocked')).toBeInTheDocument();
     expect(within(life).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40');
     expect(screen.getByRole('region', { name: 'Epics without a project' })).toHaveTextContent('Write memoir');
-    expect(queries[0]?.get('from')).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
+    expect(queries[0]?.get('from')).toBe('2021-12-20');
+    expect(queries[0]?.get('to')).toBe('2031-12-08');
+    expect(screen.queryByRole('region', { name: 'Epics outside the timeline' })).not.toBeInTheDocument();
 
     await userEvent.click(within(life).getByRole('button', { name: 'Add a subproject to Life' }));
     expect(dialog.create).toHaveBeenCalledWith(prj(LIFE));
@@ -108,6 +121,46 @@ describe('OverviewPage', () => {
     expect(unrouted).toHaveTextContent('Loose ends');
     expect(within(unrouted ?? sessions).queryByRole('link')).not.toBeInTheDocument();
     expect(within(unrouted ?? sessions).getByRole('button', { name: 'Copy link' })).toBeInTheDocument();
+  });
+
+  it('lists a task that is blocked and needs a decision once with both tags', async () => {
+    serve(EDGE_OVERVIEW, INBOX_PORTFOLIO, PROJECTS);
+    const errors = vi.spyOn(console, 'error');
+    await renderOverview();
+
+    const attention = await screen.findByRole('region', { name: 'Needs attention' });
+    const rows = within(attention).getAllByRole('button', { name: /LIF-2/u });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent('Agent review');
+    expect(rows[0]).toHaveTextContent('Blocked');
+    expect(within(attention).getAllByRole('button')).toHaveLength(2);
+    expect(errors.mock.calls.flat().join(' ')).not.toMatch(/same key/u);
+    errors.mockRestore();
+  });
+
+  it('shows Inbox epics and epics outside the portfolio window instead of dropping them', async () => {
+    serve(EDGE_OVERVIEW, INBOX_PORTFOLIO, PROJECTS);
+    await renderOverview();
+
+    const inbox = await screen.findByRole('region', { name: 'Inbox' });
+    expect(within(inbox).getByRole('link', { name: 'Sort the attic' })).toHaveAttribute('href', '/app/epics/E-3');
+    expect(within(inbox).getByRole('link', { name: 'Inbox' })).toHaveAttribute('href', `/app/tasks?project=${prj(INBOX)}`);
+    const outside = screen.getByRole('region', { name: 'Epics outside the timeline' });
+    expect(within(outside).getByRole('link', { name: 'Ancient plan' })).toHaveAttribute('href', '/app/epics/E-9');
+    expect(within(outside).queryByText('Sort the attic')).not.toBeInTheDocument();
+    expect(kpi('Epics')).toHaveTextContent('4');
+  });
+
+  it('keeps the overview visible with a warning and every epic listed when the portfolio fails', async () => {
+    serve(OVERVIEW, 'error', PROJECTS);
+    await renderOverview();
+
+    expect(await screen.findByText('Epics could not be loaded. Projects, tasks and agent sessions below are current.')).toBeInTheDocument();
+    const life = screen.getByRole('region', { name: 'Life' });
+    expect(within(life).getByRole('link', { name: 'Garden' })).toBeInTheDocument();
+    const outside = screen.getByRole('region', { name: 'Epics outside the timeline' });
+    expect(within(outside).getAllByRole('link').map((link) => link.textContent)).toEqual(['Launch garden', 'Write memoir']);
+    expect(screen.getByRole('region', { name: 'Agent sessions' })).toBeInTheDocument();
   });
 
   it('invites the first project and reports a quiet day when nothing is set up', async () => {

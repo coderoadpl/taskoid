@@ -1,16 +1,15 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { http, HttpResponse } from 'msw';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { delay, http, HttpResponse } from 'msw';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Portfolio } from '@taskoid/contract';
 
-import { localDate } from '../../lib/due.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
 import { defaultWindow, shiftWindow } from './core/index.js';
-import { EMPTY_PORTFOLIO, GARDEN, LIFE, PORTFOLIO, PROJECTS, prj, THREAD_URL } from './overview.fixture.js';
+import { EMPTY_PORTFOLIO, GARDEN, INBOX, INBOX_PORTFOLIO, LIFE, PORTFOLIO, PROJECTS, prj, RESUME_COMMAND, SESSION_ID, THREAD_URL } from './overview.fixture.js';
 import { PortfolioPage } from './PortfolioPage.js';
 
 const ok = (data: unknown) => HttpResponse.json({ ok: true, data });
@@ -42,7 +41,30 @@ const renderPortfolio = async () => {
   return router;
 };
 
-afterEach(() => vi.unstubAllGlobals());
+const TODAY = '2026-12-14';
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
+  vi.setSystemTime(new Date(`${TODAY}T12:00:00Z`));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const expectAllSessions = (scope: HTMLElement) => {
+  const sessions = within(scope).getAllByRole('listitem', { name: 'Agent session' });
+  expect(sessions).toHaveLength(3);
+  const [antigravity, codex, claude] = sessions;
+  expect(claude).toHaveTextContent('Claude Code');
+  expect(within(claude ?? scope).getByRole('link', { name: 'Open thread' })).toHaveAttribute('href', THREAD_URL);
+  expect(codex).toHaveTextContent('Codex');
+  expect(codex).toHaveTextContent('mac-pro');
+  expect(within(codex ?? scope).getByRole('button', { name: 'Copy resume command' })).toHaveAttribute('title', RESUME_COMMAND);
+  expect(antigravity).toHaveTextContent('Antigravity');
+  expect(within(antigravity ?? scope).getByRole('button', { name: 'Copy session id' })).toHaveAttribute('title', SESSION_ID);
+};
 
 describe('PortfolioPage', () => {
   it('draws the tree beside clickable bars, ticks and a today line on desktop', async () => {
@@ -58,13 +80,39 @@ describe('PortfolioPage', () => {
     expect(screen.getByText('Epics without a project')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /^E-2 Write memoir/u })).toHaveAttribute('href', '/app/epics/E-2');
 
-    const [web, other] = screen.getAllByLabelText(/^Claude Code on elitedesk/u);
-    expect(web).toHaveAttribute('href', THREAD_URL);
-    expect(web).toHaveAttribute('rel', 'noopener noreferrer');
-    expect(other).not.toHaveAttribute('href');
-
     await userEvent.click(bar);
     await waitFor(() => expect(router.state.location.pathname).toBe('/app/epics/E-1'));
+  });
+
+  it('groups same-day sessions into one tick whose popover reaches every session', async () => {
+    desktop(true);
+    serve(PORTFOLIO);
+    await renderPortfolio();
+
+    const tick = await screen.findByRole('button', { name: '3 agent sessions, 2027-01-05' });
+    expect(tick).toHaveTextContent('3');
+    expect(tick).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(tick);
+    const popover = await screen.findByRole('dialog', { name: '3 agent sessions, 2027-01-05' });
+    expectAllSessions(popover);
+    expect(within(popover).getByRole('link', { name: 'Open thread' })).toHaveAttribute('rel', 'noopener noreferrer');
+
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    await userEvent.click(within(popover).getByRole('button', { name: 'Copy resume command' }));
+    expect(await within(popover).findByText('Copied')).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith(RESUME_COMMAND);
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('keeps Inbox epics on the timeline under their own group', async () => {
+    desktop(true);
+    serve(INBOX_PORTFOLIO);
+    await renderPortfolio();
+
+    expect(await screen.findByRole('link', { name: /^E-3 Sort the attic/u })).toHaveAttribute('href', '/app/epics/E-3');
+    expect(screen.getByRole('link', { name: 'Inbox' })).toHaveAttribute('href', `/app/tasks?project=${prj(INBOX)}`);
   });
 
   it('stacks epic cards on a phone with the span, projection, progress and sessions', async () => {
@@ -77,11 +125,38 @@ describe('PortfolioPage', () => {
     expect(card).toHaveTextContent('→');
     expect(card).toHaveTextContent('(projected)');
     expect(card).toHaveTextContent('Blocked');
-    expect(card).toHaveTextContent('1 agent session');
+    expect(card).toHaveTextContent('3 agent sessions');
     expect(within(card).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40');
-    expect(within(card).getByRole('button', { name: 'Copy link' })).toBeInTheDocument();
+    expectAllSessions(card);
     expect(screen.getByRole('heading', { name: 'Garden' })).toBeInTheDocument();
     expect(screen.getByRole('article', { name: 'E-2 Write memoir' })).not.toHaveTextContent('(projected)');
+  });
+
+  it('lists Inbox epics as cards on a phone', async () => {
+    desktop(false);
+    serve(INBOX_PORTFOLIO);
+    await renderPortfolio();
+
+    expect(await screen.findByRole('article', { name: 'E-3 Sort the attic' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Inbox' })).toBeInTheDocument();
+  });
+
+  it('keeps presets on the real date while the first portfolio is still loading', async () => {
+    const queries: URLSearchParams[] = [];
+    server.use(
+      http.get('/api/v1/portfolio', async ({ request }) => {
+        queries.push(new URL(request.url).searchParams);
+        await delay('infinite');
+        return ok(EMPTY_PORTFOLIO);
+      }),
+      http.get('/api/v1/projects', () => ok({ items: PROJECTS, nextCursor: null })),
+    );
+    await renderPortfolio();
+
+    expect(await screen.findByText('Loading portfolio')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Quarter' }));
+    await waitFor(() => expect(queries.at(-1)?.get('to')).toBe('2027-02-28'));
+    expect(queries.at(-1)?.get('from')).toBe('2026-12-01');
   });
 
   it('moves the window with presets, arrows, dates and the closed toggle', async () => {
@@ -89,14 +164,14 @@ describe('PortfolioPage', () => {
     await renderPortfolio();
 
     expect(await screen.findByText('Nothing on the timeline in this window')).toBeInTheDocument();
-    const today = localDate(new Date());
-    const year = defaultWindow(today);
+    const year = defaultWindow(TODAY);
+    expect(year).toEqual({ preset: 'year', from: '2026-12-01', to: '2027-12-31' });
     expect(queries.at(-1)?.get('from')).toBe(year.from);
     expect(queries.at(-1)?.get('to')).toBe(year.to);
     expect(queries.at(-1)?.get('includeClosed')).toBe('false');
 
     await userEvent.click(screen.getByRole('button', { name: 'Quarter' }));
-    const quarter = defaultWindow(today, 'quarter');
+    const quarter = defaultWindow(TODAY, 'quarter');
     await waitFor(() => expect(queries.at(-1)?.get('to')).toBe(quarter.to));
     expect(screen.getByRole('button', { name: 'Quarter' })).toHaveAttribute('aria-pressed', 'true');
 

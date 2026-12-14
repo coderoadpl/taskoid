@@ -2,14 +2,14 @@ import type { Overview, Portfolio } from '@taskoid/contract';
 import { describe, expect, it } from 'vitest';
 
 import {
-  barGeometry, buildHierarchy, customWindow, defaultWindow, ganttRows, MAX_WINDOW_DAYS, monthColumns, openAction, overviewWindow, overviewKpis, shiftWindow,
-  tickMarks, todayPct, type EpicBar, type ProjectRow,
+  attentionRows, barGeometry, buildHierarchy, customWindow, defaultWindow, epicsOutsidePortfolio, ganttRows, latestSessions, MAX_WINDOW_DAYS, monthColumns, openAction,
+  outsideGroups, overviewWindow, overviewKpis, shiftWindow, tickGroups, tickMarks, todayPct, type EpicBar, type ProjectRow,
 } from './index.js';
 
 const progress = (percent: number | null, total = 2) => ({ total, notStarted: 0, started: 0, completed: 0, cancelled: 0, percent, points: null });
 const open = { kind: 'url' as const, url: 'https://t3.example/thread/1' };
-const tick = (at: string) => ({
-  workLogId: 'wl_1', at, agentKind: 'claude-code' as const, state: 'active' as const, nativeSessionId: 's', nativeThreadId: null,
+const tick = (at: string, workLogId = 'wl_1') => ({
+  workLogId, at, agentKind: 'claude-code' as const, state: 'active' as const, nativeSessionId: 's', nativeThreadId: null,
   t3EnvironmentId: null, t3ThreadId: null, host: 'elitedesk', open,
 });
 const epic = (id: string, percent: number | null, patch: Partial<EpicBar> = {}): EpicBar => ({
@@ -46,6 +46,12 @@ const overview: Overview = {
 const portfolio: Portfolio = {
   today: '2026-12-14', timezone: 'Europe/Warsaw',
   projects: [
+    { id: 'inbox', key: 'INBOX', name: 'inbox', color: 'gray', lastActivityAt: '2026-12-01T00:00:00.000Z', epics: [epic('attic', 20)], unplanned: null },
+    {
+      id: 'old', key: 'OLD', name: 'old', color: 'gray', lastActivityAt: '2026-01-01T00:00:00.000Z', epics: [],
+      unplanned: { span: { start: '2026-01-01', end: '2026-02-01', startSource: 'firstActivity', endSource: 'projected' }, blocked: false, percent: 0, progress: progress(0, 1), ticks: [] },
+    },
+    { id: 'quiet', key: 'QUIET', name: 'quiet', color: 'gray', lastActivityAt: '2026-01-01T00:00:00.000Z', epics: [], unplanned: null },
     { id: 'home', key: 'HOME', name: 'home', color: 'green', lastActivityAt: '2026-12-13T00:00:00.000Z', epics: [epic('kitchen', 40), epic('garden', null)], unplanned: null },
     { id: 'life', key: 'LIFE', name: 'life', color: 'green', lastActivityAt: '2026-12-01T00:00:00.000Z', epics: [epic('plan', 80)], unplanned: null },
     {
@@ -152,21 +158,75 @@ describe('gantt bars', () => {
     expect(barGeometry({ start: '2026-10-01', end: '2026-11-30', startSource: 'startOn', endSource: 'targetOn' }, window)).toMatchObject({ visible: false, widthPct: 0 });
   });
 
-  it('places work-log ticks on their local day and drops ticks outside the window', () => {
-    const marks = tickMarks([tick('2026-12-31T23:30:00.000Z'), tick('2027-06-01T00:00:00.000Z')], window, 'Europe/Warsaw');
-    expect(marks).toEqual([{ leftPct: (31.5 / 90) * 100, day: '2027-01-01', workLogId: 'wl_1', agentKind: 'claude-code', state: 'active', host: 'elitedesk', open }]);
+  it('places work-log ticks on their local day, pins earlier ones to the left edge and drops later ones', () => {
+    const marks = tickMarks([tick('2026-12-31T23:30:00.000Z'), tick('2027-06-01T00:00:00.000Z'), tick('2026-10-02T08:00:00.000Z')], window, 'Europe/Warsaw');
+    expect(marks).toEqual([
+      { leftPct: (31.5 / 90) * 100, at: '2026-12-31T23:30:00.000Z', day: '2027-01-01', clippedLeft: false, workLogId: 'wl_1', agentKind: 'claude-code', state: 'active', host: 'elitedesk', open },
+      { leftPct: 0, at: '2026-10-02T08:00:00.000Z', day: '2026-10-02', clippedLeft: true, workLogId: 'wl_1', agentKind: 'claude-code', state: 'active', host: 'elitedesk', open },
+    ]);
     expect(tickMarks([tick('2026-12-31T23:30:00.000Z')], window, 'Not/AZone')[0]?.leftPct).toBeCloseTo((30.5 / 90) * 100);
   });
 
-  it('groups rows pillar → subproject → epics with the unplanned bar, then unassigned epics', () => {
+  it('clusters ticks that would overlap and lists each session once, newest first', () => {
+    const marks = tickMarks([
+      tick('2027-01-05T08:00:00.000Z', 'wl_a'), tick('2027-01-05T09:00:00.000Z', 'wl_b'), tick('2027-01-05T10:00:00.000Z', 'wl_a'),
+      tick('2027-02-20T10:00:00.000Z', 'wl_c'), tick('2026-10-01T10:00:00.000Z', 'wl_d'), tick('2026-09-01T10:00:00.000Z', 'wl_e'),
+    ], window, 'UTC');
+    const groups = tickGroups(marks);
+    expect(groups.map(({ leftPct, from, to, sessions }) => [leftPct, from, to, sessions.map(({ workLogId, at }) => `${workLogId}@${at.slice(5, 13)}`)])).toEqual([
+      [0, '2026-09-01', '2026-10-01', ['wl_d@10-01T10', 'wl_e@09-01T10']],
+      [(35.5 / 90) * 100, '2027-01-05', '2027-01-05', ['wl_a@01-05T10', 'wl_b@01-05T09']],
+      [(81.5 / 90) * 100, '2027-02-20', '2027-02-20', ['wl_c@02-20T10']],
+    ]);
+    expect(tickGroups(marks, 100)).toHaveLength(1);
+    expect(tickGroups([])).toEqual([]);
+    expect(latestSessions([tick('2027-01-01T00:00:00.000Z', 'x'), tick('2027-01-01T00:00:00.000Z', 'y')]).map(({ workLogId }) => workLogId)).toEqual(['x', 'y']);
+  });
+
+  it('groups rows pillar → subproject → epics with the unplanned bar, then projects outside the pillars and unassigned epics', () => {
     const roots = buildHierarchy({ projects, overview, portfolio });
-    const rows = ganttRows(roots, portfolio.unassignedEpics, window, portfolio.timezone);
+    const rows = ganttRows(roots, outsideGroups({ projects, portfolio }), window, portfolio.timezone);
     expect(rows.map((row) => row.key)).toEqual([
       'project:life', 'epic:plan', 'project:home', 'epic:kitchen', 'epic:garden', 'project:van', 'unplanned:van',
-      'project:empty', 'project:orphan', 'project:lost', 'unassigned', 'epic:loose',
+      'project:empty', 'project:orphan', 'project:lost', 'group:inbox', 'epic:attic', 'group:old', 'unplanned:old', 'group:none', 'epic:loose',
     ]);
     expect(rows.find((row) => row.key === 'epic:kitchen')).toMatchObject({ depth: 3 });
     expect(ganttRows([], [], window, 'UTC')).toEqual([]);
+  });
+});
+
+describe('epics outside the pillars', () => {
+  it('keeps Inbox and archived project plans in their own groups and the unassigned epics last', () => {
+    expect(outsideGroups({ projects, portfolio }).map(({ key, project: owner, epics, unplanned }) => [key, owner?.name ?? null, epics.map(({ id }) => id), unplanned !== null]))
+      .toEqual([['group:inbox', 'inbox', ['attic'], false], ['group:old', 'old', [], true], ['group:none', null, ['loose'], false]]);
+    expect(outsideGroups({ projects, portfolio: { ...portfolio, unassignedEpics: [] } }).map(({ key }) => key)).toEqual(['group:inbox', 'group:old']);
+    expect(outsideGroups({ projects })).toEqual([]);
+  });
+
+  it('returns overview epics the portfolio did not draw, or all of them without a portfolio', () => {
+    const drawn = { ...overview, epics: [...overview.epics, { id: 'kitchen', ref: 'E-7', name: 'Kitchen', state: 'active' as const, progress: progress(40) }] };
+    expect(epicsOutsidePortfolio(drawn, portfolio).map(({ id }) => id)).toEqual(['e1', 'e2', 'e3', 'e4']);
+    expect(epicsOutsidePortfolio({ ...overview, epics: [drawn.epics[4]].flatMap((epic) => (epic === undefined ? [] : [epic])) }, portfolio)).toEqual([]);
+    expect(epicsOutsidePortfolio(overview, undefined)).toHaveLength(4);
+  });
+});
+
+describe('attentionRows', () => {
+  it('merges a task that is both blocked and waiting for a decision into one row', () => {
+    const rows = attentionRows({
+      ...overview,
+      needsDecision: [
+        { id: 't1', ref: 'HOM-1', title: 'Blocked', projectId: 'home', reasons: ['agentQuestion'] },
+        { id: 't1', ref: 'HOM-1', title: 'Blocked', projectId: 'home', reasons: ['agentQuestion', 'agentReview'] },
+        { id: 't2', ref: 'HOM-2', title: 'Decide', projectId: 'home', reasons: ['agentReview'] },
+      ],
+      blocked: [...overview.blocked, { id: 't3', ref: 'HOM-3', title: 'Stuck', projectId: 'home', blocked: true, openBlockerCount: 2 }],
+    });
+    expect(rows).toEqual([
+      { id: 't1', ref: 'HOM-1', title: 'Blocked', reasons: ['agentQuestion', 'agentReview'], blocked: true },
+      { id: 't2', ref: 'HOM-2', title: 'Decide', reasons: ['agentReview'], blocked: false },
+      { id: 't3', ref: 'HOM-3', title: 'Stuck', reasons: [], blocked: true },
+    ]);
   });
 });
 

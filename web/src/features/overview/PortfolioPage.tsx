@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Alert, Button, FormControlLabel, IconButton, Switch, useMediaQuery } from '@mui/material';
+import { Alert, Button, ButtonBase, FormControlLabel, IconButton, Popover, Switch, useMediaQuery } from '@mui/material';
 import { styled, useTheme } from '@mui/material/styles';
 import { useQuery } from '@tanstack/react-query';
 import { createLink } from '@tanstack/react-router';
@@ -19,10 +19,10 @@ import { formatCalendarDate, localDate } from '../../lib/due.js';
 import { tk } from '../../theme/taskoid-theme.js';
 import { hueOf } from '../../theme/taskoid-tokens.js';
 import {
-  buildHierarchy, customWindow, defaultWindow, ganttRows, isWebUrl, monthColumns, shiftWindow, todayPct, WINDOW_PRESETS,
-  type BarGeometry, type GanttRow, type GanttWindow, type MonthColumn, type OverviewNode, type PlanBar, type TickMark,
+  buildHierarchy, customWindow, defaultWindow, ganttRows, latestSessions, monthColumns, outsideGroups, shiftWindow, todayPct, WINDOW_PRESETS,
+  type BarGeometry, type GanttRow, type GanttWindow, type GroupProject, type MonthColumn, type OverviewNode, type PlanBar, type TickGroup,
 } from './core/index.js';
-import { ActionLink, AGENT_LABELS, BlockedPill, Dot, EpicDiamond, Muted, OpenThread, Ref, TextLink } from './parts.js';
+import { ActionLink, AGENT_LABELS, AgentBadge, BlockedPill, Dot, EpicDiamond, Muted, OpenThread, Ref, STATE_CHIPS, StateChip, TextLink, useInstant } from './parts.js';
 
 const TREE_WIDTH = 260;
 const PRESET_COPY = { quarter: 'presetQuarter', halfYear: 'presetHalfYear', year: 'presetYear' } as const;
@@ -120,19 +120,38 @@ const BarText = styled('span')(({ theme }) => ({
   whiteSpace: 'nowrap',
 }));
 
-const TickDot = styled('span')(({ theme }) => ({
+const TickButton = styled(ButtonBase)(({ theme }) => ({
   position: 'absolute',
-  bottom: 1,
+  bottom: 0,
   zIndex: 2,
-  width: 7,
-  height: 7,
-  marginLeft: -3.5,
-  borderRadius: '50%',
+  minWidth: 9,
+  height: 9,
+  padding: '0 2px',
+  transform: 'translateX(-50%)',
+  borderRadius: 999,
+  fontSize: '8px',
+  lineHeight: '9px',
+  fontWeight: 700,
+  color: tk(theme).bg.raised,
   backgroundColor: tk(theme).accent,
   boxShadow: `0 0 0 1.5px ${tk(theme).bg.raised}`,
+  '&.Mui-focusVisible': { outline: `2px solid ${tk(theme).accent}`, outlineOffset: 2 },
 }));
 
-const TickAnchor = TickDot.withComponent('a');
+const Sessions = styled('ul')({ listStyle: 'none', margin: 0, padding: 0, minWidth: 0 });
+
+const SessionRow = styled('li')(({ theme }) => ({
+  display: 'flex',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: '4px 8px',
+  minWidth: 0,
+  padding: '6px 0',
+  borderTop: `1px solid ${tk(theme).divider}`,
+  '&:first-of-type': { borderTop: 'none' },
+}));
+
+const PopoverBody = styled('div')({ padding: '6px 12px', maxWidth: 420 });
 
 const Cards = styled('div')({ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 });
 
@@ -164,17 +183,61 @@ const useHue = () => {
   return (color: string) => tk(theme).hue[hueOf(color)];
 };
 
-const Tick = ({ mark }: { mark: TickMark }) => {
-  const { f } = useI18n();
-  const label = f.agentTick(AGENT_LABELS[mark.agentKind], mark.host, mark.day);
-  const style = { left: `${String(mark.leftPct)}%` };
-  return mark.open.kind === 'url' && isWebUrl(mark.open.url)
-    ? <TickAnchor href={mark.open.url} target="_blank" rel="noopener noreferrer" aria-label={label} title={label} style={style} />
-    : <TickDot role="img" aria-label={label} title={label} style={style} />;
+type SessionTick = Pick<PlanBar['ticks'][number], 'workLogId' | 'at' | 'agentKind' | 'state' | 'host' | 'open'>;
+
+const SessionList = ({ sessions }: { sessions: readonly SessionTick[] }) => {
+  const { t } = useI18n();
+  const instant = useInstant();
+  return (
+    <Sessions>
+      {sessions.map((session) => (
+        <SessionRow key={session.workLogId} aria-label={t('workLogLabel')}>
+          <AgentBadge kind={session.agentKind} />
+          <StateChip tone={STATE_CHIPS[session.state].tone}>{t(STATE_CHIPS[session.state].copyKey)}</StateChip>
+          <Muted>{session.host}</Muted>
+          <Muted>{instant(session.at)}</Muted>
+          <OpenThread open={session.open} />
+        </SessionRow>
+      ))}
+    </Sessions>
+  );
 };
 
-const Ticks = ({ marks }: { marks: readonly TickMark[] }) => (
-  <>{marks.map((mark, index) => <Tick key={`${mark.workLogId}:${String(index)}`} mark={mark} />)}</>
+const TickMarker = ({ group }: { group: TickGroup }) => {
+  const { f } = useI18n();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [only, ...rest] = group.sessions;
+  const label = only !== undefined && rest.length === 0
+    ? f.agentTick(AGENT_LABELS[only.agentKind], only.host, only.day)
+    : f.agentTickGroup(group.sessions.length, group.from, group.to);
+  return (
+    <>
+      <TickButton
+        aria-label={label}
+        title={label}
+        aria-haspopup="dialog"
+        aria-expanded={anchor !== null}
+        style={{ left: `${String(group.leftPct)}%` }}
+        onClick={(event) => setAnchor(event.currentTarget)}
+      >
+        {rest.length === 0 ? null : group.sessions.length}
+      </TickButton>
+      <Popover
+        open={anchor !== null}
+        anchorEl={anchor}
+        onClose={() => setAnchor(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'center' }}
+        slotProps={{ paper: { role: 'dialog', 'aria-label': label } }}
+      >
+        <PopoverBody><SessionList sessions={group.sessions} /></PopoverBody>
+      </Popover>
+    </>
+  );
+};
+
+const Ticks = ({ groups }: { groups: readonly TickGroup[] }) => (
+  <>{groups.map((group) => <TickMarker key={group.key} group={group} />)}</>
 );
 
 const barStyle = (geometry: BarGeometry) => ({ left: `${String(geometry.leftPct)}%`, width: `${String(geometry.widthPct)}%` });
@@ -215,7 +278,7 @@ const EpicGanttRow = ({ row, now }: { row: EpicRowData; now: Date }) => {
             </Fills>
           </BarLink>
         ) : null}
-        <Ticks marks={row.ticks} />
+        <Ticks groups={row.ticks} />
       </Lane>
     </Row>
   );
@@ -224,24 +287,28 @@ const EpicGanttRow = ({ row, now }: { row: EpicRowData; now: Date }) => {
 const UnplannedGanttRow = ({ row }: { row: UnplannedRowData }) => {
   const { t, f } = useI18n();
   const hueOfColor = useHue();
-  const hue = hueOfColor(row.node.color);
-  const label = `${t('portfolioUnplanned')} · ${row.node.name}`;
+  const hue = hueOfColor(row.project.color);
+  const label = `${t('portfolioUnplanned')} · ${row.project.name}`;
   return (
     <Row>
       <TreeCell depth={row.depth}><Muted>{t('portfolioUnplanned')}</Muted></TreeCell>
       <Lane>
         {row.geometry.visible ? (
-          <BarLink to="/app/tasks" search={{ project: row.node.id }} aria-label={label} hue={hue} projected={row.geometry.isProjected} style={barStyle(row.geometry)}>
+          <BarLink to="/app/tasks" search={{ project: row.project.id }} aria-label={label} hue={hue} projected={row.geometry.isProjected} style={barStyle(row.geometry)}>
             <Fills hue={hue} percent={row.bar.percent}>
               {row.bar.percent === null ? null : <span>{f.percent(row.bar.percent)}</span>}
             </Fills>
           </BarLink>
         ) : null}
-        <Ticks marks={row.ticks} />
+        <Ticks groups={row.ticks} />
       </Lane>
     </Row>
   );
 };
+
+const GroupLink = ({ project }: { project: GroupProject }) => (
+  <TextLink to="/app/tasks" search={{ project: project.id }}>{project.name}</TextLink>
+);
 
 const ProjectGanttRow = ({ node }: { node: OverviewNode }) => (
   <Row>
@@ -291,9 +358,9 @@ const Gantt = ({ rows, range, today, now }: { rows: readonly GanttRow[]; range: 
             case 'project': return <ProjectGanttRow key={row.key} node={row.node} />;
             case 'epic': return <EpicGanttRow key={row.key} row={row} now={now} />;
             case 'unplanned': return <UnplannedGanttRow key={row.key} row={row} />;
-            case 'unassigned': return (
+            case 'group': return (
               <Row key={row.key}>
-                <TreeCell depth={1}><GroupLabel>{t('overviewUnassignedEpics')}</GroupLabel></TreeCell>
+                <TreeCell depth={1}><GroupLabel>{row.project === null ? t('overviewUnassignedEpics') : <GroupLink project={row.project} />}</GroupLabel></TreeCell>
                 <Lane />
               </Row>
             );
@@ -304,17 +371,14 @@ const Gantt = ({ rows, range, today, now }: { rows: readonly GanttRow[]; range: 
   );
 };
 
-const latestOpen = (bar: PlanBar) => bar.ticks.reduce<PlanBar['ticks'][number] | null>((latest, tick) => (latest === null || tick.at > latest.at ? tick : latest), null)?.open ?? null;
-
 const SessionLine = ({ bar }: { bar: PlanBar }) => {
   const { f } = useI18n();
-  const sessions = new Set(bar.ticks.map((tick) => tick.workLogId)).size;
-  const open = latestOpen(bar);
-  return sessions === 0 ? null : (
-    <CardLine>
-      <Muted>{f.workLogCount(sessions)}</Muted>
-      {open === null ? null : <OpenThread open={open} />}
-    </CardLine>
+  const sessions = latestSessions(bar.ticks);
+  return sessions.length === 0 ? null : (
+    <>
+      <CardLine><Muted>{f.workLogCount(sessions.length)}</Muted></CardLine>
+      <SessionList sessions={sessions} />
+    </>
   );
 };
 
@@ -342,7 +406,16 @@ const PortfolioCards = ({ rows, now }: { rows: readonly GanttRow[]; now: Date })
               <TextLink to="/app/tasks" search={{ project: row.node.id }}>{row.node.name}</TextLink>
             </CardsHeading>
           );
-          case 'unassigned': return <CardsHeading key={row.key}>{t('overviewUnassignedEpics')}</CardsHeading>;
+          case 'group': return (
+            <CardsHeading key={row.key}>
+              {row.project === null ? t('overviewUnassignedEpics') : (
+                <>
+                  <Dot hue={row.project.color} aria-hidden />
+                  <GroupLink project={row.project} />
+                </>
+              )}
+            </CardsHeading>
+          );
           case 'epic': return (
             <Card key={row.key} hue={hueOfColor(row.epic.color)} aria-label={`${row.epic.ref} ${row.epic.name}`}>
               <CardLine>
@@ -356,10 +429,10 @@ const PortfolioCards = ({ rows, now }: { rows: readonly GanttRow[]; now: Date })
             </Card>
           );
           case 'unplanned': return (
-            <Card key={row.key} hue={hueOfColor(row.node.color)} aria-label={`${t('portfolioUnplanned')} · ${row.node.name}`}>
+            <Card key={row.key} hue={hueOfColor(row.project.color)} aria-label={`${t('portfolioUnplanned')} · ${row.project.name}`}>
               <CardLine><Muted>{t('portfolioUnplanned')}</Muted></CardLine>
               <SpanLine bar={row.bar} now={now} />
-              <EpicProgress progress={row.bar.progress} color={row.node.color} />
+              <EpicProgress progress={row.bar.progress} color={row.project.color} />
               <SessionLine bar={row.bar} />
             </Card>
           );
@@ -375,11 +448,12 @@ export const PortfolioPage = () => {
   const [includeClosed, setIncludeClosed] = useState(false);
   const portfolio = useQuery(actions.portfolio({ from: range.from, to: range.to, includeClosed: includeClosed ? 'true' : 'false' }));
   const projects = useQuery(actions.projects);
-  const now = useMinuteClock(portfolio.dataUpdatedAt);
+  const now = useMinuteClock(portfolio.dataUpdatedAt === 0 ? Date.now() : portfolio.dataUpdatedAt);
   const desktop = useMediaQuery('(min-width: 768px)', { noSsr: true });
   const today = portfolio.data?.today ?? localDate(now);
-  const roots = buildHierarchy({ projects: projects.data?.items ?? [], portfolio: portfolio.data });
-  const rows = portfolio.data === undefined ? [] : ganttRows(roots, portfolio.data.unassignedEpics, range, portfolio.data.timezone);
+  const projectRows = projects.data?.items ?? [];
+  const roots = buildHierarchy({ projects: projectRows, portfolio: portfolio.data });
+  const rows = portfolio.data === undefined ? [] : ganttRows(roots, outsideGroups({ projects: projectRows, portfolio: portfolio.data }), range, portfolio.data.timezone);
   const hasBars = rows.some((row) => row.kind === 'epic' || row.kind === 'unplanned');
   const failed = portfolio.error ?? projects.error;
 

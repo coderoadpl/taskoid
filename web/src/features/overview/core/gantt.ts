@@ -1,4 +1,4 @@
-import type { EpicBar, OverviewNode, PlanBar } from './hierarchy.js';
+import type { EpicBar, EpicGroup, GroupProject, OverviewNode, PlanBar } from './hierarchy.js';
 
 export const WINDOW_PRESETS = ['quarter', 'halfYear', 'year'] as const;
 export type WindowPreset = (typeof WINDOW_PRESETS)[number];
@@ -105,7 +105,9 @@ export const barGeometry = (span: PlanBar['span'], window: GanttWindow): BarGeom
 type Tick = PlanBar['ticks'][number];
 export interface TickMark {
   readonly leftPct: number;
+  readonly at: string;
   readonly day: string;
+  readonly clippedLeft: boolean;
   readonly workLogId: string;
   readonly agentKind: Tick['agentKind'];
   readonly state: Tick['state'];
@@ -125,31 +127,78 @@ export const tickMarks = (ticks: readonly Tick[], window: GanttWindow, timezone:
   const total = windowDays(window);
   return ticks.flatMap(({ at, workLogId, agentKind, state, host, open }) => {
     const day = civilDay(at, timezone);
-    return day < window.from || day > window.to ? [] : [{ leftPct: pct(daysBetween(window.from, day) + 0.5, total), day, workLogId, agentKind, state, host, open }];
+    if (day > window.to) return [];
+    const clippedLeft = day < window.from;
+    return [{ leftPct: clippedLeft ? 0 : pct(daysBetween(window.from, day) + 0.5, total), at, day, clippedLeft, workLogId, agentKind, state, host, open }];
+  });
+};
+
+export const latestSessions = <T extends { readonly workLogId: string; readonly at: string }>(ticks: readonly T[]): readonly T[] => {
+  const latest = new Map<string, T>();
+  for (const tick of ticks) {
+    const known = latest.get(tick.workLogId);
+    if (known === undefined || tick.at > known.at) latest.set(tick.workLogId, tick);
+  }
+  return [...latest.values()].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+};
+
+export interface TickGroup {
+  readonly key: string;
+  readonly leftPct: number;
+  readonly from: string;
+  readonly to: string;
+  readonly sessions: readonly TickMark[];
+}
+
+const TICK_GROUP_PCT = 1;
+
+export const tickGroups = (marks: readonly TickMark[], gapPct = TICK_GROUP_PCT): readonly TickGroup[] => {
+  const sorted = [...marks].sort((a, b) => a.leftPct - b.leftPct || (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  const clusters: TickMark[][] = [];
+  for (const mark of sorted) {
+    const cluster = clusters.at(-1);
+    const first = cluster?.[0];
+    if (cluster !== undefined && first !== undefined && mark.leftPct - first.leftPct < gapPct) cluster.push(mark);
+    else clusters.push([mark]);
+  }
+  return clusters.flatMap((cluster) => {
+    const [first] = cluster;
+    const last = cluster.at(-1);
+    return first === undefined || last === undefined ? [] : [{
+      key: `${first.day}:${first.workLogId}`, leftPct: first.leftPct, from: first.day, to: last.day, sessions: latestSessions(cluster),
+    }];
   });
 };
 
 export type GanttRow =
   | { readonly kind: 'project'; readonly key: string; readonly node: OverviewNode }
-  | { readonly kind: 'epic'; readonly key: string; readonly depth: number; readonly epic: EpicBar; readonly geometry: BarGeometry; readonly ticks: readonly TickMark[] }
-  | { readonly kind: 'unplanned'; readonly key: string; readonly depth: number; readonly node: OverviewNode; readonly bar: PlanBar; readonly geometry: BarGeometry; readonly ticks: readonly TickMark[] }
-  | { readonly kind: 'unassigned'; readonly key: string };
+  | { readonly kind: 'epic'; readonly key: string; readonly depth: number; readonly epic: EpicBar; readonly geometry: BarGeometry; readonly ticks: readonly TickGroup[] }
+  | {
+    readonly kind: 'unplanned'; readonly key: string; readonly depth: number; readonly project: GroupProject; readonly bar: PlanBar;
+    readonly geometry: BarGeometry; readonly ticks: readonly TickGroup[];
+  }
+  | { readonly kind: 'group'; readonly key: string; readonly project: GroupProject | null };
 
-export const ganttRows = (roots: readonly OverviewNode[], unassigned: readonly EpicBar[], window: GanttWindow, timezone: string): readonly GanttRow[] => {
+export const ganttRows = (roots: readonly OverviewNode[], groups: readonly EpicGroup[], window: GanttWindow, timezone: string): readonly GanttRow[] => {
+  const groupsOf = (bar: PlanBar) => tickGroups(tickMarks(bar.ticks, window, timezone));
   const epicRow = (epic: EpicBar, depth: number): GanttRow => ({
-    kind: 'epic', key: `epic:${epic.id}`, depth, epic, geometry: barGeometry(epic.span, window), ticks: tickMarks(epic.ticks, window, timezone),
+    kind: 'epic', key: `epic:${epic.id}`, depth, epic, geometry: barGeometry(epic.span, window), ticks: groupsOf(epic),
   });
+  const unplannedRow = (project: GroupProject, bar: PlanBar | null, depth: number): readonly GanttRow[] => (bar === null ? [] : [{
+    kind: 'unplanned', key: `unplanned:${project.id}`, depth, project, bar, geometry: barGeometry(bar.span, window), ticks: groupsOf(bar),
+  }]);
   const walk = (node: OverviewNode): readonly GanttRow[] => [
     { kind: 'project', key: `project:${node.id}`, node },
     ...node.epics.map((epic) => epicRow(epic, node.depth + 1)),
-    ...(node.unplanned === null ? [] : [{
-      kind: 'unplanned' as const, key: `unplanned:${node.id}`, depth: node.depth + 1, node, bar: node.unplanned,
-      geometry: barGeometry(node.unplanned.span, window), ticks: tickMarks(node.unplanned.ticks, window, timezone),
-    }]),
+    ...unplannedRow(node, node.unplanned, node.depth + 1),
     ...node.children.flatMap(walk),
   ];
   return [
     ...roots.flatMap(walk),
-    ...(unassigned.length === 0 ? [] : [{ kind: 'unassigned' as const, key: 'unassigned' }, ...unassigned.map((epic) => epicRow(epic, 1))]),
+    ...groups.flatMap((group): readonly GanttRow[] => [
+      { kind: 'group', key: group.key, project: group.project },
+      ...group.epics.map((epic) => epicRow(epic, 1)),
+      ...(group.project === null ? [] : unplannedRow(group.project, group.unplanned, 1)),
+    ]),
   ];
 };

@@ -5,7 +5,7 @@ const uuid = (n: number) => `018f1234-5678-7000-8000-${String(n).padStart(12, '0
 
 export const LIFE = uuid(1);
 export const GARDEN = uuid(2);
-const INBOX = uuid(3);
+export const INBOX = uuid(3);
 
 const publicId = (prefix: 'prj' | 'epc' | 'tsk', raw: string) => {
   const id = encodePublicId(prefix, raw);
@@ -34,10 +34,15 @@ const progress = (completed: number, total: number) => ({
 
 export const THREAD_URL = 'https://t3.example.test/thread/1';
 
-const tick = (at: string, url: string) => ({
-  workLogId: 'wl_01kc000000e008000000000001', at, agentKind: 'claude-code' as const, state: 'active' as const,
-  nativeSessionId: 'session-1', nativeThreadId: null, t3EnvironmentId: null, t3ThreadId: null, host: 'elitedesk', open: { kind: 'url' as const, url },
+type Tick = Portfolio['unassignedEpics'][number]['ticks'][number];
+
+const tick = (at: string, open: Tick['open'], patch: Partial<Tick> = {}): Tick => ({
+  workLogId: 'wl_01kc000000e008000000000001', at, agentKind: 'claude-code', state: 'active',
+  nativeSessionId: 'session-1', nativeThreadId: null, t3EnvironmentId: null, t3ThreadId: null, host: 'elitedesk', open, ...patch,
 });
+
+export const RESUME_COMMAND = 'codex resume s-2';
+export const SESSION_ID = 'session-3';
 
 const epicBar = (n: number, name: string, patch: Partial<Portfolio['unassignedEpics'][number]> = {}): Portfolio['unassignedEpics'][number] => ({
   id: epc(n), ref: `E-${String(n)}`, name, color: 'violet', state: 'active', targetOn: null, otherProjectIds: [],
@@ -54,7 +59,15 @@ export const PORTFOLIO: Portfolio = {
     epics: [epicBar(1, 'Launch garden', {
       targetOn: '2027-04-30', blocked: true,
       span: { start: '2027-01-01', end: '2027-04-30', startSource: 'startOn', endSource: 'projected' },
-      ticks: [tick('2027-01-05T10:00:00.000Z', THREAD_URL), tick('2027-01-06T10:00:00.000Z', 'vscode://thread/1')],
+      ticks: [
+        tick('2027-01-05T09:00:00.000Z', { kind: 'url', url: THREAD_URL }),
+        tick('2027-01-05T11:00:00.000Z', { kind: 'terminal', agentKind: 'codex', sessionId: 's-2', host: 'mac-pro', cwd: null, argv: ['codex', 'resume', 's-2'] }, {
+          workLogId: 'wl_01kc000000e008000000000002', agentKind: 'codex', state: 'waiting', host: 'mac-pro',
+        }),
+        tick('2027-01-05T13:00:00.000Z', { kind: 'copy', text: SESSION_ID, label: 'Copy session id' }, {
+          workLogId: 'wl_01kc000000e008000000000003', agentKind: 'antigravity', state: 'ended', host: 'thinkcentre',
+        }),
+      ],
     })],
     unplanned: null,
   }],
@@ -87,3 +100,22 @@ export const OVERVIEW: Overview = {
 
 export const EMPTY_OVERVIEW: Overview = { projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [] };
 export const EMPTY_PORTFOLIO: Portfolio = { today: '2026-12-14', timezone: 'UTC', projects: [], unassignedEpics: [] };
+
+const inboxEpic = epicBar(3, 'Sort the attic', { color: 'amber' });
+
+export const INBOX_PORTFOLIO: Portfolio = {
+  ...PORTFOLIO,
+  projects: [...PORTFOLIO.projects, {
+    id: prj(INBOX), key: 'INB', name: 'Inbox', color: 'gray', lastActivityAt: '2026-12-13T10:00:00.000Z', epics: [inboxEpic], unplanned: null,
+  }],
+};
+
+export const EDGE_OVERVIEW: Overview = {
+  ...OVERVIEW,
+  epics: [
+    ...OVERVIEW.epics,
+    { id: inboxEpic.id, ref: inboxEpic.ref, name: inboxEpic.name, state: 'active', progress: inboxEpic.progress },
+    { id: epc(9), ref: 'E-9', name: 'Ancient plan', state: 'planned', progress: progress(1, 4) },
+  ],
+  needsDecision: [...OVERVIEW.needsDecision, { id: tsk(2), ref: 'LIF-2', title: 'Fix the fence', projectId: prj(LIFE), reasons: ['agentReview'] }],
+};

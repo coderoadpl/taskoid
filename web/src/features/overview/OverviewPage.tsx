@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { Alert, Button, IconButton } from '@mui/material';
 import { styled } from '@mui/material/styles';
 import { useQuery } from '@tanstack/react-query';
@@ -20,7 +20,10 @@ import { formatCalendarDate, localDate } from '../../lib/due.js';
 import type { Message } from '../../lib/copy.js';
 import { tk } from '../../theme/taskoid-theme.js';
 import { hueOf } from '../../theme/taskoid-tokens.js';
-import { buildHierarchy, overviewKpis, overviewWindow, type EpicBar, type OverviewKpis, type OverviewNode } from './core/index.js';
+import {
+  attentionRows, buildHierarchy, epicsOutsidePortfolio, outsideGroups, overviewKpis, overviewWindow,
+  type EpicBar, type EpicGroup, type EpicSummary, type OverviewKpis, type OverviewNode,
+} from './core/index.js';
 import { ActionLink, AgentBadge, BlockedPill, Dot, EpicDiamond, Muted, OpenThread, Ref, STATE_CHIPS, StateChip, TextLink, useInstant } from './parts.js';
 
 const Kpis = styled('ul')(({ theme }) => ({
@@ -182,7 +185,11 @@ const KpiStrip = ({ kpis }: { kpis: OverviewKpis }) => {
   );
 };
 
-const EpicLine = ({ epic, indent, now }: { epic: EpicBar; indent: number; now: Date }) => {
+type EpicLineData = Pick<EpicBar, 'id' | 'ref' | 'name' | 'color' | 'targetOn' | 'blocked' | 'progress'>;
+
+const summaryLine = ({ id, ref, name, progress }: EpicSummary): EpicLineData => ({ id, ref, name, progress, color: 'gray', targetOn: null, blocked: false });
+
+const EpicLine = ({ epic, indent, now }: { epic: EpicLineData; indent: number; now: Date }) => {
   const { t, f, locale } = useI18n();
   return (
     <EpicItem indent={indent}>
@@ -276,30 +283,46 @@ const REASONS = { agentQuestion: 'reasonAgentQuestion', agentReview: 'reasonAgen
 const AttentionCard = ({ overview }: { overview: Overview }) => {
   const { t } = useI18n();
   const inspector = useTaskInspector();
-  const rows: readonly { readonly id: string; readonly ref: string; readonly title: string; readonly tags: ReactNode }[] = [
-    ...overview.needsDecision.map((task) => ({
-      id: task.id, ref: task.ref, title: task.title,
-      tags: task.reasons.map((reason) => <StateChip key={reason} tone="attention">{t(REASONS[reason])}</StateChip>),
-    })),
-    ...overview.blocked.map((task) => ({ id: task.id, ref: task.ref, title: task.title, tags: <BlockedPill>{t('kpiBlocked')}</BlockedPill> })),
-  ];
+  const rows = attentionRows(overview);
   return (
     <Card aria-labelledby="overview-attention">
       <SideTitle id="overview-attention">{t('overviewAttention')}</SideTitle>
       {rows.length === 0 ? <Muted>{t('overviewNothingNeedsYou')}</Muted> : (
         <List>
           {rows.map((row) => (
-            <li key={`${row.id}:${row.ref}`}>
+            <li key={row.id}>
               <AttentionButton type="button" onClick={(event) => inspector?.open(row.ref, event.currentTarget)}>
                 <Ref>{row.ref}</Ref>
                 <Title>{row.title}</Title>
-                {row.tags}
+                {row.reasons.map((reason) => <StateChip key={reason} tone="attention">{t(REASONS[reason])}</StateChip>)}
+                {row.blocked ? <BlockedPill>{t('kpiBlocked')}</BlockedPill> : null}
               </AttentionButton>
             </li>
           ))}
         </List>
       )}
     </Card>
+  );
+};
+
+const EpicListCard = ({ title, epics, now }: { title: ReactNode; epics: readonly EpicLineData[]; now: Date }) => {
+  const id = useId();
+  return (
+    <Card aria-labelledby={id}>
+      <SideTitle id={id}>{title}</SideTitle>
+      <List>{epics.map((epic) => <EpicLine key={epic.id} epic={epic} indent={0} now={now} />)}</List>
+    </Card>
+  );
+};
+
+const GroupCard = ({ group, now }: { group: EpicGroup; now: Date }) => {
+  const { t } = useI18n();
+  return group.epics.length === 0 ? null : (
+    <EpicListCard
+      title={group.project === null ? t('overviewUnassignedEpics') : <TextLink to="/app/tasks" search={{ project: group.project.id }}>{group.project.name}</TextLink>}
+      epics={group.epics}
+      now={now}
+    />
   );
 };
 
@@ -363,7 +386,8 @@ export const OverviewPage = () => {
   const rows = projects.data?.items ?? [];
   const roots = buildHierarchy({ projects: rows, overview: overview.data, portfolio: portfolio.data });
   const projectNames = new Map(rows.map((project) => [project.id, project.name]));
-  const unassigned = portfolio.data?.unassignedEpics ?? [];
+  const groups = outsideGroups({ projects: rows, portfolio: portfolio.data });
+  const missing = overview.data === undefined || portfolio.isPending ? [] : epicsOutsidePortfolio(overview.data, portfolio.data);
   const failed = overview.error ?? projects.error;
 
   return (
@@ -385,6 +409,8 @@ export const OverviewPage = () => {
       {overview.data === undefined || projects.data === undefined ? null : (
         <Columns>
           <Stack>
+            {portfolio.isPending ? <LoadingLine>{t('overviewEpicsLoading')}</LoadingLine> : null}
+            {portfolio.isError ? <Alert severity="warning">{t('overviewEpicsFailed')}</Alert> : null}
             {roots.length === 0 ? (
               <EmptyState
                 icon={FolderTree}
@@ -395,12 +421,8 @@ export const OverviewPage = () => {
                 {t('overviewNoProjects')}
               </EmptyState>
             ) : roots.map((node) => <PillarCard key={node.id} node={node} now={now} />)}
-            {unassigned.length === 0 ? null : (
-              <Card aria-labelledby="overview-unassigned">
-                <SideTitle id="overview-unassigned">{t('overviewUnassignedEpics')}</SideTitle>
-                <List>{unassigned.map((epic) => <EpicLine key={epic.id} epic={epic} indent={0} now={now} />)}</List>
-              </Card>
-            )}
+            {groups.map((group) => <GroupCard key={group.key} group={group} now={now} />)}
+            {missing.length === 0 ? null : <EpicListCard title={t('overviewEpicsOutsideTimeline')} epics={missing.map(summaryLine)} now={now} />}
           </Stack>
           <Stack>
             <AttentionCard overview={overview.data} />

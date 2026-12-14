@@ -141,6 +141,7 @@ const en = {
   portfolioBarLabel: (ref: string, name: string, percent: number | null, end: string) =>
     `${ref} ${name}, ${percent === null ? 'no tasks counted yet' : `${percent}% done`}, ends ${end}`,
   agentTick: (agent: string, host: string, day: string) => `${agent} on ${host}, ${day}`,
+  agentTickGroup: (count: number, from: string, to: string) => `${count} agent sessions, ${from === to ? from : `${from} – ${to}`}`,
 };
 
 const pl: typeof en = {
@@ -236,6 +237,7 @@ const pl: typeof en = {
   portfolioBarLabel: (ref, name, percent, end) =>
     `${ref} ${name}, ${percent === null ? 'brak policzonych zadań' : `ukończono ${percent}%`}, koniec ${end}`,
   agentTick: (agent, host, day) => `${agent} na ${host}, ${day}`,
+  agentTickGroup: (count, from, to) => `${count} ${polishPlural(count, 'sesja agenta', 'sesje agentów', 'sesji agentów')}, ${from === to ? from : `${from} – ${to}`}`,
 };
 
 const phrases = { en, pl };

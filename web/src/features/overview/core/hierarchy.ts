@@ -50,8 +50,10 @@ const averagePercent = (epics: readonly { readonly percent: number | null }[]): 
 
 const subtreeEpics = (node: OverviewNode): readonly EpicBar[] => [...node.epics, ...node.children.flatMap(subtreeEpics)];
 
+const isPillar = (project: ProjectRow) => !project.isInbox && project.archivedAt === null;
+
 export const buildHierarchy = ({ projects, overview, portfolio }: HierarchySources): readonly OverviewNode[] => {
-  const live = projects.filter((project) => !project.isInbox && project.archivedAt === null);
+  const live = projects.filter(isPillar);
   const liveIds = new Set(live.map(({ id }) => id));
   const byParent = new Map<string | null, ProjectRow[]>();
   for (const project of live) {
@@ -98,7 +100,7 @@ export interface OverviewKpis {
 export const overviewKpis = (projects: readonly ProjectRow[], overview: Overview): OverviewKpis => {
   const openEpics = overview.epics.filter(({ state }) => state === 'active' || state === 'planned');
   return {
-    projects: projects.filter((project) => !project.isInbox && project.archivedAt === null).length,
+    projects: projects.filter(isPillar).length,
     openTasks: overview.projects.reduce((sum, row) => sum + row.openCount, 0),
     startedTasks: overview.projects.reduce((sum, row) => sum + row.startedCount, 0),
     openEpics: openEpics.length,
@@ -107,4 +109,55 @@ export const overviewKpis = (projects: readonly ProjectRow[], overview: Overview
     needsDecision: overview.needsDecision.length,
     activeAgents: overview.activeWorkLogs.length,
   };
+};
+
+export interface GroupProject {
+  readonly id: string;
+  readonly name: string;
+  readonly color: string;
+}
+
+export interface EpicGroup {
+  readonly key: string;
+  readonly project: GroupProject | null;
+  readonly epics: readonly EpicBar[];
+  readonly unplanned: PlanBar | null;
+}
+
+export const outsideGroups = ({ projects, portfolio }: Omit<HierarchySources, 'overview'>): readonly EpicGroup[] => {
+  if (portfolio === undefined) return [];
+  const pillarIds = new Set(projects.filter(isPillar).map(({ id }) => id));
+  const detached = portfolio.projects
+    .filter((plan) => !pillarIds.has(plan.id) && (plan.epics.length > 0 || plan.unplanned !== null))
+    .map(({ id, name, color, epics, unplanned }) => ({ key: `group:${id}`, project: { id, name, color }, epics, unplanned }));
+  return portfolio.unassignedEpics.length === 0 ? detached : [...detached, { key: 'group:none', project: null, epics: portfolio.unassignedEpics, unplanned: null }];
+};
+
+export type EpicSummary = Overview['epics'][number];
+
+export const epicsOutsidePortfolio = (overview: Overview, portfolio: Portfolio | undefined): readonly EpicSummary[] => {
+  const drawn = new Set([...(portfolio?.projects ?? []).flatMap(({ epics }) => epics), ...(portfolio?.unassignedEpics ?? [])].map(({ id }) => id));
+  return overview.epics.filter(({ id }) => !drawn.has(id));
+};
+
+type AttentionReason = Overview['needsDecision'][number]['reasons'][number];
+
+export interface AttentionRow {
+  readonly id: string;
+  readonly ref: string;
+  readonly title: string;
+  readonly reasons: readonly AttentionReason[];
+  readonly blocked: boolean;
+}
+
+export const attentionRows = (overview: Overview): readonly AttentionRow[] => {
+  const rows = new Map<string, AttentionRow>();
+  for (const { id, ref, title, reasons } of overview.needsDecision) {
+    const known = rows.get(id);
+    rows.set(id, { id, ref, title, reasons: [...new Set([...(known?.reasons ?? []), ...reasons])], blocked: known?.blocked ?? false });
+  }
+  for (const { id, ref, title } of overview.blocked) {
+    rows.set(id, { ...(rows.get(id) ?? { id, ref, title, reasons: [] }), blocked: true });
+  }
+  return [...rows.values()];
 };
