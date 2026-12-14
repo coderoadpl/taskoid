@@ -1,5 +1,6 @@
-export const copyText = (text: string) => {
-  void navigator.clipboard?.writeText(text).catch(() => undefined);
+export const copyText = async (text: string) => {
+  if (navigator.clipboard === undefined) return false;
+  return navigator.clipboard.writeText(text).then(() => true, () => false);
 };
 
 export const taskLink = (ref: string, href: string = window.location.href) => {

@@ -56,7 +56,7 @@ const InspectorHeader = ({ task, navigation }: { task: TaskWire | null; navigati
   const { previous, next } = task === null ? { previous: null, next: null } : neighbours(navigation.list, task.ref);
   const copy = (text: string) => {
     setMenu(null);
-    copyText(text);
+    void copyText(text);
   };
   const run = (id: ShortcutId) => {
     setMenu(null);
@@ -233,7 +233,7 @@ const Subtasks = ({ task, onOpen }: { task: TaskWire; onOpen: (ref: string) => v
   const { t, f } = useI18n();
   const queryClient = useQueryClient();
   const board = useQuery(actions.boardTasks(task.projectId));
-  const add = useMutation({ ...actions.addTask, onSettled: () => queryClient.invalidateQueries(actions.addTaskInvalidates()) });
+  const add = useMutation({ ...actions.addTask, onSettled: () => Promise.all(actions.addTaskInvalidates().map((filter) => queryClient.invalidateQueries(filter))) });
   const children: TaskListItem[] = (board.data?.items ?? []).filter((candidate) => candidate.parentId === task.id && candidate.statusCategory !== 'cancelled');
   const done = children.filter((child) => child.statusCategory === 'completed').length;
   const percent = children.length === 0 ? 0 : Math.round((done / children.length) * 100);

@@ -272,15 +272,45 @@ export const WorkCard = styled('div')(({ theme }) => ({
   color: tk(theme).text.secondary,
 }));
 
-export const SampleTag = styled('span')(({ theme }) => ({
+export type StateTone = 'live' | 'attention' | 'done';
+
+export const StateChip = styled('span', { shouldForwardProp: (prop) => prop !== 'tone' })<{ tone: StateTone }>(({ theme, tone }) => ({
   padding: '0 6px',
   borderRadius: 4,
   fontSize: '11px',
   fontWeight: 600,
   textTransform: 'uppercase',
   letterSpacing: '0.04em',
-  color: tk(theme).warn.text,
-  backgroundColor: tk(theme).warn.wash,
+  color: tone === 'live' ? tk(theme).accentInk : tone === 'attention' ? tk(theme).warn.text : tk(theme).text.secondary,
+  backgroundColor: tone === 'live' ? tk(theme).accentSoft : tone === 'attention' ? tk(theme).warn.wash : tk(theme).bg.hover,
+}));
+
+export const WorkTitle = styled('div')(({ theme }) => ({
+  marginTop: 2,
+  fontSize: '14px',
+  fontWeight: 600,
+  color: tk(theme).text.primary,
+  overflowWrap: 'anywhere',
+}));
+
+export const WorkSummary = styled('div')(({ theme }) => ({
+  marginTop: 2,
+  color: tk(theme).text.secondary,
+  overflowWrap: 'anywhere',
+}));
+
+export const WorkLink = styled('a')(({ theme }) => ({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 6,
+  minHeight: 28,
+  padding: '0 8px',
+  borderRadius: 6,
+  fontSize: '13px',
+  color: tk(theme).accent,
+  textDecoration: 'none',
+  '&:hover': { backgroundColor: tk(theme).bg.hover },
+  '&:focus-visible': { outline: `2px solid ${tk(theme).accent}`, outlineOffset: -2 },
 }));
 
 export const Composer = styled('form')(({ theme }) => ({

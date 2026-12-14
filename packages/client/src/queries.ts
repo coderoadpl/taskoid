@@ -26,6 +26,10 @@ import type {
   EpicCloseInput,
   EpicCreateInput,
   EpicUpdateInput,
+  PortfolioQuery,
+  ProjectCreateInput,
+  ProjectUpdateInput,
+  WorkLogsQuery,
 } from '@taskoid/contract';
 import { err, ok } from '@taskoid/domain';
 import type { BoardId, CardMove, NewCard, NewTodo } from '@taskoid/domain';
@@ -163,6 +167,24 @@ export const epicsScopes = {
   detail: (idOrRef: string) => ['epics', 'detail', idOrRef] as const,
 };
 
+export const overviewScopes = {
+  all: () => ['overview'] as const,
+};
+
+export const portfolioScopes = {
+  all: () => ['portfolio'] as const,
+  window: (query: PortfolioQuery) => ['portfolio', query.from, query.to, query.includeClosed ?? null] as const,
+};
+
+export const workLogsScopes = {
+  all: () => ['worklogs'] as const,
+  lists: () => ['worklogs', 'list'] as const,
+  task: (taskId: string) => ['worklogs', 'list', 'task', taskId] as const,
+  list: (query: WorkLogsQuery) => ['worklogs', 'list', query.projectId ?? null, query.epicId ?? null, query.taskId ?? null, query.agentKind ?? null, query.state ?? null, query.unrouted ?? null, query.cursor ?? null, query.limit ?? null] as const,
+};
+
+const rollupInvalidates = (): { queryKey: QueryKey }[] => [{ queryKey: overviewScopes.all() }, { queryKey: portfolioScopes.all() }];
+
 export const todosScopes = {
   all: () => ['todos'] as const,
   lists: () => ['todos', 'list'] as const,
@@ -275,7 +297,64 @@ export const projectsQuery = (api: ApiClient) =>
     call: ({ signal }) => collectPages((cursor) => api.projects({ cursor, limit: PAGE_LIMIT_MAX, includeOpenTaskCount: 'true' }, signal)),
   });
 
+const versionTag = (version: number) => `"${version}"`;
+
 export const projectCountsInvalidates = () => ({ queryKey: projectListKey });
+
+export const projectsInvalidates = () => ({ queryKey: [projectListKey[0]] });
+
+export const projectWriteInvalidates = (): { queryKey: QueryKey }[] => [projectsInvalidates(), ...rollupInvalidates()];
+
+export const createProjectMutation = (api: ApiClient) =>
+  defineMutation({
+    mutationKey: [projectListKey[0], 'create'],
+    call: (input: ProjectCreateInput) => api.projectCreate(input),
+  });
+
+export const updateProjectMutation = (api: ApiClient) =>
+  defineMutation({
+    mutationKey: [projectListKey[0], 'update'],
+    call: ({ id, version, input }: { id: string; version: number; input: ProjectUpdateInput }) => api.projectUpdate(id, input, versionTag(version)),
+  });
+
+export const archiveProjectMutation = (api: ApiClient) =>
+  defineMutation({
+    mutationKey: [projectListKey[0], 'archive'],
+    call: ({ id }: { id: string }) => api.projectArchive(id),
+  });
+
+export const unarchiveProjectMutation = (api: ApiClient) =>
+  defineMutation({
+    mutationKey: [projectListKey[0], 'unarchive'],
+    call: ({ id }: { id: string }) => api.projectUnarchive(id),
+  });
+
+export const deleteProjectMutation = (api: ApiClient) =>
+  defineMutation({
+    mutationKey: [projectListKey[0], 'delete'],
+    call: ({ id }: { id: string }) => api.projectDelete(id),
+  });
+
+export const overviewQuery = (api: ApiClient) =>
+  defineQuery({ queryKey: overviewScopes.all(), call: ({ signal }) => api.overview(signal) });
+
+export const overviewInvalidates = () => ({ queryKey: overviewScopes.all() });
+
+export const portfolioQuery = (api: ApiClient, query: PortfolioQuery) =>
+  defineQuery({ queryKey: portfolioScopes.window(query), call: ({ signal }) => api.portfolio(query, signal) });
+
+export const portfolioInvalidates = () => ({ queryKey: portfolioScopes.all() });
+
+export const taskWorkLogsQuery = (api: ApiClient, taskId: string) =>
+  defineQuery({
+    queryKey: workLogsScopes.task(taskId),
+    call: ({ signal }) => collectPages((cursor) => api.listWorkLogs({ taskId, cursor, limit: PAGE_LIMIT_MAX }, signal)),
+  });
+
+export const workLogsQuery = (api: ApiClient, query: WorkLogsQuery) =>
+  defineQuery({ queryKey: workLogsScopes.list(query), call: ({ signal }) => api.listWorkLogs(query, signal) });
+
+export const workLogsInvalidates = () => ({ queryKey: workLogsScopes.all() });
 
 export const tasksQuery = (api: ApiClient, cursor?: string, filter: TasksPageFilter = {}) =>
   defineQuery({
@@ -352,8 +431,6 @@ export const epicTasksQuery = (api: ApiClient, epicId: string) =>
     queryKey: tasksScopes.epic(epicId),
     call: ({ signal }) => collectPages((cursor) => api.listTasks({ epicId, cursor, limit: PAGE_LIMIT_MAX }, signal)),
   });
-
-const versionTag = (version: number) => `"${version}"`;
 
 const taskCommentsKey = (taskId: string) => [...tasksScopes.all(), 'comments', taskId] as const;
 export const taskCommentsQuery = (api: ApiClient, taskId: string, cursor?: string) =>
@@ -452,7 +529,7 @@ export const addTaskRelationMutation = (api: ApiClient) =>
 export const deleteTaskRelationMutation = (api: ApiClient) =>
   defineMutation({ mutationKey: [...tasksScopes.relations(), 'delete'], call: ({ id, relationId }: { id: string; relationId: string }) => api.deleteTaskRelation(id, relationId) });
 
-export const taskRelationWriteInvalidates = () => ({ queryKey: tasksScopes.all() });
+export const taskRelationWriteInvalidates = (): { queryKey: QueryKey }[] => [{ queryKey: tasksScopes.all() }, ...rollupInvalidates()];
 
 export const setTaskEpicMutation = (api: ApiClient) =>
   defineMutation({
@@ -491,17 +568,18 @@ export const revertAuditMutation = (api: ApiClient) =>
   });
 
 /** A task write can move an epic's progress and a project's open count, so it refreshes task lists, every epic read and the project counts. */
-export const taskWriteInvalidates = (): { queryKey: QueryKey }[] => [{ queryKey: tasksScopes.all() }, { queryKey: epicsScopes.all() }, projectCountsInvalidates()];
+export const taskWriteInvalidates = (): { queryKey: QueryKey }[] => [{ queryKey: tasksScopes.all() }, { queryKey: epicsScopes.all() }, projectCountsInvalidates(), ...rollupInvalidates()];
 
 const CHANGE_SCOPES: ReadonlyMap<string, readonly QueryKey[]> = new Map<string, readonly QueryKey[]>([
-  ['task', [tasksScopes.all(), epicsScopes.all(), projectListKey]],
+  ['task', [tasksScopes.all(), epicsScopes.all(), projectListKey, overviewScopes.all(), portfolioScopes.all()]],
   ['comment', [tasksScopes.all()]],
-  ['task_relation', [tasksScopes.all()]],
-  ['epic', [epicsScopes.all(), tasksScopes.all()]],
+  ['task_relation', [tasksScopes.all(), overviewScopes.all(), portfolioScopes.all()]],
+  ['epic', [epicsScopes.all(), tasksScopes.all(), overviewScopes.all(), portfolioScopes.all()]],
   ['label', [labelsScopes.all(), tasksScopes.all()]],
-  ['project', [projectListKey, statusesScopes.all(), sectionsScopes.all(), tasksScopes.all(), epicsScopes.all()]],
-  ['status', [statusesScopes.all(), tasksScopes.all(), projectListKey, epicsScopes.all()]],
+  ['project', [projectListKey, statusesScopes.all(), sectionsScopes.all(), tasksScopes.all(), epicsScopes.all(), overviewScopes.all(), portfolioScopes.all()]],
+  ['status', [statusesScopes.all(), tasksScopes.all(), projectListKey, epicsScopes.all(), overviewScopes.all(), portfolioScopes.all()]],
   ['section', [sectionsScopes.all(), tasksScopes.all()]],
+  ['work_log', [workLogsScopes.all(), overviewScopes.all(), portfolioScopes.all()]],
   ['actor', [workspaceKey, meScopes.all(), tasksScopes.all()]],
   ['workspace', [workspaceKey, meScopes.all(), tenantsScopes.all()]],
 ]);
@@ -572,10 +650,10 @@ export const restoreEpicMutation = (api: ApiClient) =>
     call: ({ id }: { id: string }) => api.restoreEpic(id),
   });
 
-export const epicsInvalidates = () => ({ queryKey: epicsScopes.all() });
+export const epicsInvalidates = (): { queryKey: QueryKey }[] => [{ queryKey: epicsScopes.all() }, ...rollupInvalidates()];
 
 /** An epic write can link or unlink tasks, so it refreshes every epic read and every task list. */
-export const epicWriteInvalidates = (): { queryKey: QueryKey }[] => [{ queryKey: epicsScopes.all() }, { queryKey: tasksScopes.lists() }];
+export const epicWriteInvalidates = (): { queryKey: QueryKey }[] => [{ queryKey: epicsScopes.all() }, { queryKey: tasksScopes.lists() }, ...rollupInvalidates()];
 
 export const addTaskMutation = (api: ApiClient) =>
   defineMutation({
@@ -583,7 +661,7 @@ export const addTaskMutation = (api: ApiClient) =>
     call: (input: TaskCreateInput) => api.addTask(input),
   });
 
-export const addTaskInvalidates = () => ({ queryKey: tasksScopes.lists() });
+export const addTaskInvalidates = (): { queryKey: QueryKey }[] => [{ queryKey: tasksScopes.lists() }, ...rollupInvalidates()];
 
 export const cardsQuery = (api: ApiClient, board: BoardId = 'personal') =>
   defineQuery({

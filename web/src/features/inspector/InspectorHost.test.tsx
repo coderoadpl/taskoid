@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { auditScopes } from '@taskoid/client';
-import { taskToWire, toProblem } from '@taskoid/contract';
+import { taskToWire, toProblem, workLogToWire, type WorkLogWire } from '@taskoid/contract';
+import type { WorkLog } from '@taskoid/domain';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
 import { act, screen, waitFor, within } from '@testing-library/react';
@@ -27,6 +28,13 @@ const plainTask = (number: number, patch: Parameters<typeof taskFixture>[0] = {}
 const wireTask = (number: number, patch: Parameters<typeof taskFixture>[0] = {}) => ({ ...plainTask(number, patch), openBlockerCount: 0, openBlockerRef: null });
 const comment = (id: string, body: string, createdAt: string, author = ME) => ({
   id, taskId: wireTask(1).id, kind: 'note', body, authorActorId: author, createdAt, editedAt: null, deletedAt: null, version: 1,
+});
+const workLog = (id: string, startedAt: string, patch: Partial<WorkLog> = {}): WorkLog => ({
+  id, tenantId: 'acme', projectId: null, actorId: null, tokenId: null, installationId: null, agentKind: 'claude-code', provider: null,
+  nativeSessionId: 'session-1', nativeThreadId: null, rootSessionId: null, forkedFromThreadId: null, agentId: null, agentType: null, parentWorkLogId: null,
+  t3EnvironmentId: null, t3ThreadId: null, threadUrl: null, host: 'elitedesk', cwd: '/work/taskoid', repoRoot: null, repositoryUrl: null, gitBranch: null,
+  commitSha: null, worktreePath: null, resume: null, modelRequested: null, modelServed: null, title: null, summary: null, artifacts: [],
+  state: 'ended', evidenceLevel: 'client-reported', startedAt, lastActivityAt: startedAt, endedAt: null, localSequence: 0, version: 1, ...patch,
 });
 const auditEvent = (taskId: string) => ({
   id: 'aud_01kc000000e008000000000001', tenantId: 'acme', seq: '7', at: '2026-07-04T10:00:00.000Z', actorUserId: 'u1', actorId: OTHER,
@@ -62,7 +70,7 @@ afterEach(() => {
   send({ type: 'tabSelected', taskId: wireTask(1).id, tab: 'all' });
 });
 
-const serve = (numbers: readonly number[], tasks: ReturnType<typeof wireTask>[], comments: ReturnType<typeof comment>[] = []) => {
+const serve = (numbers: readonly number[], tasks: ReturnType<typeof wireTask>[], comments: ReturnType<typeof comment>[] = [], workLogs: WorkLogWire[] = []) => {
   const posted: { body: unknown; key: string | null }[] = [];
   server.use(
     http.get('*/api/v1/tasks/:id', ({ params }) => {
@@ -81,6 +89,7 @@ const serve = (numbers: readonly number[], tasks: ReturnType<typeof wireTask>[],
     }),
     http.get('*/api/v1/audit', () => HttpResponse.json({ ok: true, data: { items: tasks.map((task) => auditEvent(task.id)), nextCursor: null } })),
     http.get('*/api/v1/sections', () => HttpResponse.json({ ok: true, data: { items: [], nextCursor: null } })),
+    http.get('*/api/v1/worklogs', () => HttpResponse.json({ ok: true, data: { items: workLogs, nextCursor: null } })),
     http.get('*/api/v1/me', () => HttpResponse.json({ ok: true, data: {
       user: { id: 'u1' }, email: 'me@taskoid.test', name: 'Me', emailVerified: true,
       actor: { id: ME, kind: 'human', displayName: 'Mira Owner' },
@@ -348,17 +357,30 @@ describe('InspectorHost', () => {
     await waitFor(() => expect(router.state.location.search).toEqual({}));
   });
 
-  it('merges comments, history and the sample work log into one oldest-first timeline', async () => {
+  it('merges comments, history and the task\'s work logs into one oldest-first timeline', async () => {
     setWidth(1440);
     const task = wireTask(1);
-    serve([1], [task], [comment('cmt_01kc000000e008000000000009', 'Kickoff **notes**', '2026-07-03T12:00:00.000Z', OTHER)]);
+    const thread = workLogToWire(workLog('018f1234-5678-7000-8000-000000000301', '2026-07-02T09:00:00.000Z', {
+      threadUrl: 'https://chat.example.test/thread/1', title: 'Plan the kickoff', summary: 'Drafted the agenda', state: 'active',
+    }));
+    serve([1], [task], [comment('cmt_01kc000000e008000000000009', 'Kickoff **notes**', '2026-07-03T12:00:00.000Z', OTHER)], [thread]);
     await renderHost('/app/tasks?task=INB-1');
     const timeline = await screen.findByRole('tabpanel', { name: 'All' });
     await within(timeline).findByText('notes');
     await within(timeline).findByText('Changed priority');
     const kinds = within(timeline).getAllByRole('listitem').map((item) => item.getAttribute('data-kind'));
     expect(kinds).toEqual(['worklog', 'comment', 'audit']);
-    expect(within(timeline).getByText('Sample')).toBeInTheDocument();
+    const card = within(timeline).getByRole('listitem', { name: 'Agent session' });
+    expect(card).not.toHaveAttribute('data-sample');
+    expect(within(card).getByText('Claude Code')).toBeInTheDocument();
+    expect(within(card).getByText('Active')).toBeInTheDocument();
+    expect(within(card).getByText('elitedesk')).toBeInTheDocument();
+    expect(within(card).getByText('Plan the kickoff')).toBeInTheDocument();
+    expect(within(card).getByText('Drafted the agenda')).toBeInTheDocument();
+    const link = within(card).getByRole('link', { name: 'Open thread' });
+    expect(link).toHaveAttribute('href', 'https://chat.example.test/thread/1');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
     expect(within(timeline).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('tab', { name: 'History' }));
@@ -366,6 +388,39 @@ describe('InspectorHost', () => {
     expect(within(history).getAllByRole('listitem').map((item) => item.getAttribute('data-kind'))).toEqual(['worklog', 'audit']);
     await userEvent.click(within(history).getByRole('button', { name: 'Show' }));
     expect(within(history).getByText(/priority: 4 → 2/u)).toBeInTheDocument();
+  });
+
+  it('copies a resume command or a non-web link instead of linking or running it', async () => {
+    setWidth(1440);
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const terminal = workLogToWire(workLog('018f1234-5678-7000-8000-000000000302', '2026-07-02T09:00:00.000Z'));
+    const opaque = { ...workLogToWire(workLog('018f1234-5678-7000-8000-000000000303', '2026-07-02T10:00:00.000Z')), open: { kind: 'url' as const, url: 'javascript:alert(1)' } };
+    serve([1], [wireTask(1)], [], [terminal, opaque]);
+    await renderHost('/app/tasks?task=INB-1');
+    const timeline = await screen.findByRole('tabpanel', { name: 'All' });
+    const [first, second] = await within(timeline).findAllByRole('listitem', { name: 'Agent session' });
+    if (first === undefined || second === undefined) throw new Error('missing work log cards');
+    expect(within(timeline).queryByRole('link')).not.toBeInTheDocument();
+    await userEvent.click(within(first).getByRole('button', { name: 'Copy resume command' }));
+    expect(writeText).toHaveBeenLastCalledWith('cd /work/taskoid && claude --resume session-1');
+    expect(await within(first).findByText('Copied')).toBeInTheDocument();
+    await userEvent.click(within(second).getByRole('button', { name: 'Copy link' }));
+    expect(writeText).toHaveBeenLastCalledWith('javascript:alert(1)');
+  });
+
+  it('confirms a copy only once the clipboard accepted it', async () => {
+    setWidth(1440);
+    const writeText = vi.fn(() => Promise.reject(new Error('denied')));
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    serve([1], [wireTask(1)], [], [workLogToWire(workLog('018f1234-5678-7000-8000-000000000302', '2026-07-02T09:00:00.000Z'))]);
+    await renderHost('/app/tasks?task=INB-1');
+    const timeline = await screen.findByRole('tabpanel', { name: 'All' });
+    const card = await within(timeline).findByRole('listitem', { name: 'Agent session' });
+    await userEvent.click(within(card).getByRole('button', { name: 'Copy resume command' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    await act(() => Promise.resolve());
+    expect(within(card).queryByText('Copied')).not.toBeInTheDocument();
   });
 
   it('sends a comment with an idempotency key on Enter and shows it once the server has it', async () => {
@@ -570,6 +625,26 @@ describe('InspectorHost', () => {
     fail();
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(screen.queryByText('Loading history…')).not.toBeInTheDocument();
+  });
+
+  it('waits for work logs before saying there is no activity and never says so beside their error', async () => {
+    setWidth(1440);
+    serve([1], [wireTask(1)]);
+    let fail = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      fail = resolve;
+    });
+    server.use(http.get('*/api/v1/worklogs', async () => {
+      await held;
+      return HttpResponse.json(toProblem({ code: 'unavailable', message: 'down' }, { instance: '/api/test', requestId: 'r' }), { status: 503, headers: { 'content-type': 'application/problem+json' } });
+    }));
+    await renderHost('/app/tasks?task=INB-1');
+    expect(await screen.findByText('Loading history…')).toBeInTheDocument();
+    expect(screen.queryByText('Nothing here yet.')).not.toBeInTheDocument();
+    fail();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByText('Loading history…')).not.toBeInTheDocument();
+    expect(screen.queryByText('Nothing here yet.')).not.toBeInTheDocument();
   });
 
   it('edits a comment against the version seen when editing started and shows the newer text on 412', async () => {

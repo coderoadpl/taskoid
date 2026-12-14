@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { IconButton } from '@mui/material';
 import { styled } from '@mui/material/styles';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, Pencil, Plus } from 'lucide-react';
 
 import { useI18n } from '../../i18n/locale.js';
 import { projectTree, type ProjectBranch } from '../../lib/project-tree.js';
@@ -10,11 +10,14 @@ import { hueOf } from '../../theme/taskoid-tokens.js';
 
 const Group = styled('section')({ marginTop: 16 });
 
+const HeadingRow = styled('div')({ display: 'flex', alignItems: 'center', gap: 2 });
+
 const Heading = styled('button')(({ theme }) => ({
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
-  width: '100%',
+  flex: 1,
+  minWidth: 0,
   minHeight: 32,
   padding: '0 8px',
   ...theme.typography.body1,
@@ -30,9 +33,13 @@ const Heading = styled('button')(({ theme }) => ({
 const List = styled('ul')({ listStyle: 'none', margin: 0, padding: 0 });
 const Line = styled('div')({
   display: 'grid',
-  gridTemplateColumns: 'minmax(0, 1fr) 28px',
+  gridTemplateColumns: 'minmax(0, 1fr) 28px 28px',
   alignItems: 'center',
   gap: 2,
+  '@media (hover: hover)': {
+    '& .project-edit': { opacity: 0 },
+    '&:hover .project-edit, &:focus-within .project-edit': { opacity: 1 },
+  },
 });
 const Row = styled('li')({ '& ul': { paddingLeft: 20 } });
 const Notice = styled('p')(({ theme }) => ({
@@ -51,6 +58,7 @@ const Dot = styled('span', { shouldForwardProp: (prop) => prop !== 'colorToken' 
 type ProjectLink = (project: ProjectBranch, dot: ReactNode) => ReactNode;
 
 interface TreeProps {
+  onEditProject: ((project: ProjectBranch) => void) | undefined;
   byParent: ReturnType<typeof projectTree>;
   parentId: string | null;
   depth: number;
@@ -59,7 +67,7 @@ interface TreeProps {
   renderLink: ProjectLink;
 }
 
-const Branches = ({ byParent, parentId, depth, collapsed, toggle, renderLink }: TreeProps) => {
+const Branches = ({ byParent, parentId, depth, collapsed, toggle, renderLink, onEditProject }: TreeProps) => {
   const { f } = useI18n();
   return (
     <List>
@@ -71,9 +79,15 @@ const Branches = ({ byParent, parentId, depth, collapsed, toggle, renderLink }: 
           <Row key={project.id}>
             <Line>
               {renderLink(project, <Dot colorToken={project.color} aria-hidden />)}
+              {onEditProject === undefined ? null : (
+                <IconButton className="project-edit" size="small" aria-label={f.editProjectNamed(project.name)} onClick={() => onEditProject(project)} sx={{ gridColumn: 2 }}>
+                  <Pencil size={13} aria-hidden />
+                </IconButton>
+              )}
               {expandable ? (
                 <IconButton
                   size="small"
+                  sx={{ gridColumn: 3 }}
                   aria-label={expanded ? f.collapse(project.name) : f.expand(project.name)}
                   aria-expanded={expanded}
                   onClick={() => toggle(project.id)}
@@ -83,7 +97,7 @@ const Branches = ({ byParent, parentId, depth, collapsed, toggle, renderLink }: 
               ) : null}
             </Line>
             {expanded ? (
-              <Branches byParent={byParent} parentId={project.id} depth={depth + 1} collapsed={collapsed} toggle={toggle} renderLink={renderLink} />
+              <Branches byParent={byParent} parentId={project.id} depth={depth + 1} collapsed={collapsed} toggle={toggle} renderLink={renderLink} onEditProject={onEditProject} />
             ) : null}
           </Row>
         );
@@ -92,25 +106,34 @@ const Branches = ({ byParent, parentId, depth, collapsed, toggle, renderLink }: 
   );
 };
 
-export const ProjectsNav = ({ projects, collapsed, toggle, renderLink, notice }: {
+export const ProjectsNav = ({ projects, collapsed, toggle, renderLink, notice, onAddProject, onEditProject }: {
   projects: readonly ProjectBranch[];
   collapsed: ReadonlySet<string>;
   toggle: (id: string) => void;
   renderLink: ProjectLink;
   notice?: string | undefined;
+  onAddProject?: (() => void) | undefined;
+  onEditProject?: ((project: ProjectBranch) => void) | undefined;
 }) => {
   const { t } = useI18n();
   const expanded = !collapsed.has('projects');
   const Chevron = expanded ? ChevronDown : ChevronRight;
   return (
     <Group>
-      <Heading type="button" aria-expanded={expanded} onClick={() => toggle('projects')}>
-        {t('projects')}
-        <Chevron size={16} strokeWidth={1.6} aria-hidden />
-      </Heading>
+      <HeadingRow>
+        <Heading type="button" aria-expanded={expanded} onClick={() => toggle('projects')}>
+          {t('projects')}
+          <Chevron size={16} strokeWidth={1.6} aria-hidden />
+        </Heading>
+        {onAddProject === undefined ? null : (
+          <IconButton size="small" aria-label={t('addProject')} onClick={onAddProject}>
+            <Plus size={16} strokeWidth={1.8} aria-hidden />
+          </IconButton>
+        )}
+      </HeadingRow>
       {expanded ? (
         notice === undefined ? (
-          <Branches byParent={projectTree(projects)} parentId={null} depth={1} collapsed={collapsed} toggle={toggle} renderLink={renderLink} />
+          <Branches byParent={projectTree(projects)} parentId={null} depth={1} collapsed={collapsed} toggle={toggle} renderLink={renderLink} onEditProject={onEditProject} />
         ) : <Notice>{notice}</Notice>
       ) : null}
     </Group>

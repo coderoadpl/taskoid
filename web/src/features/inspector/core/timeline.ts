@@ -1,3 +1,5 @@
+import type { WorkLogEntry } from './work-log.js';
+
 export interface TimelineComment {
   readonly id: string;
   readonly createdAt: string;
@@ -10,12 +12,6 @@ export interface TimelineAudit {
   readonly at: string;
 }
 
-export interface WorkLogEntry {
-  readonly id: string;
-  readonly at: string;
-  readonly minutes: number;
-  readonly sample: boolean;
-}
 
 export type TimelineItem<C extends TimelineComment, A extends TimelineAudit> =
   | { readonly kind: 'audit'; readonly at: string; readonly key: string; readonly event: A }

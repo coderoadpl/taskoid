@@ -8,11 +8,12 @@ import { z } from 'zod';
 import { Markdown } from '../../components/ui/Markdown.js';
 import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
-import { intlLocale } from '../../lib/copy.js';
+import { intlLocale, type Message } from '../../lib/copy.js';
+import { copyText } from '../../lib/clipboard.js';
 import { isComposing } from '../../lib/keys.js';
 import { actions } from '../../api.js';
-import { buildTimeline, commentPageQueries, hasMoreComments, inspectorSelectors, nextCommentCursor, send, type ActivityTab, type PendingComment, type TaskActivity, type TimelineItem, type WorkLogEntry } from './index.web.js';
-import { Avatar, CommentBody, ComposerField, focusAtEnd, Ghost, HollowDot, hueForActor, initialOf, InlineToggle, Meta, SampleTag, Spine, Tabs, WorkCard } from './parts.js';
+import { buildTimeline, commentPageQueries, hasMoreComments, inspectorSelectors, nextCommentCursor, send, type ActivityTab, type PendingComment, type TaskActivity, type TimelineItem, type WorkLogEntry, toWorkLogEntries } from './index.web.js';
+import { Avatar, CommentBody, ComposerField, focusAtEnd, Ghost, HollowDot, hueForActor, initialOf, InlineToggle, Meta, Spine, StateChip, Tabs, WorkCard, WorkLink, WorkSummary, WorkTitle, type StateTone } from './parts.js';
 import type { AuditWire, CommentWire, TaskWire } from './types.js';
 
 export interface ActorNames {
@@ -176,17 +177,57 @@ const CommentItem = ({ comment, names, canManage }: { comment: CommentWire; name
   );
 };
 
-const WorkLogItem = ({ entry }: { entry: WorkLogEntry }) => {
-  const { t, f } = useI18n();
+const AGENT_LABELS: Record<WorkLogEntry['agentKind'], string> = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  't3-code': 'T3 Code',
+  antigravity: 'Antigravity',
+  other: 'Agent',
+};
+
+const STATE_CHIPS: Record<WorkLogEntry['state'], { copyKey: Message; tone: StateTone }> = {
+  active: { copyKey: 'workLogStateActive', tone: 'live' },
+  idle: { copyKey: 'workLogStateIdle', tone: 'live' },
+  waiting: { copyKey: 'workLogStateWaiting', tone: 'attention' },
+  interrupted: { copyKey: 'workLogStateInterrupted', tone: 'attention' },
+  failed: { copyKey: 'workLogStateFailed', tone: 'attention' },
+  stalled: { copyKey: 'workLogStateStalled', tone: 'attention' },
+  ended: { copyKey: 'workLogStateEnded', tone: 'done' },
+};
+
+const WorkLogAction = ({ action }: { action: WorkLogEntry['action'] }) => {
+  const { t } = useI18n();
+  const [copied, setCopied] = useState(false);
+  if (action.kind === 'link') return <WorkLink href={action.url} target="_blank" rel="noopener noreferrer">{t('workLogOpenThread')}</WorkLink>;
+  const label = action.kind === 'copy' ? action.label : t(action.kind === 'copyLink' ? 'workLogCopyLink' : 'workLogCopyCommand');
   return (
-    <li data-kind="worklog" data-sample={entry.sample ? '' : undefined}>
+    <Ghost onClick={() => void copyText(action.text).then(setCopied)} title={action.text} aria-label={label}>
+      {copied ? t('workLogCopied') : label}
+    </Ghost>
+  );
+};
+
+const WorkLogItem = ({ entry }: { entry: WorkLogEntry }) => {
+  const { t } = useI18n();
+  const when = useWhen();
+  const chip = STATE_CHIPS[entry.state];
+  return (
+    <li data-kind="worklog" aria-label={t('workLogLabel')}>
       <HollowDot aria-hidden />
       <WorkCard>
         <Meta>
-          {entry.sample ? <SampleTag>{t('sampleEntry')}</SampleTag> : null}
-          <span>{f.workLogged(entry.minutes)}</span>
+          <strong>{AGENT_LABELS[entry.agentKind]}</strong>
+          <StateChip tone={chip.tone}>{t(chip.copyKey)}</StateChip>
+          <span>{entry.host}</span>
         </Meta>
-        {entry.sample ? <span>{t('sampleWorkLogHint')}</span> : null}
+        {entry.title === null ? null : <WorkTitle>{entry.title}</WorkTitle>}
+        {entry.summary === null ? null : <WorkSummary>{entry.summary}</WorkSummary>}
+        <Meta>
+          <span>{t('workLogStarted')} {when(entry.startedAt)}</span>
+          <span aria-hidden>·</span>
+          <span>{t('workLogLastActivity')} {when(entry.lastActivityAt)}</span>
+        </Meta>
+        <WorkLogAction action={entry.action} />
       </WorkCard>
     </li>
   );
@@ -228,19 +269,22 @@ export const InspectorActivity = ({ task, names, isOwner, canReadAudit, activity
   const { tab, cursors, pending } = activity;
   const pages = useQueries(commentPageQueries(task.id, cursors));
   const audit = useQuery({ ...inspectorSelectors.audit(task.id), enabled: canReadAudit });
+  const workLogs = useQuery(inspectorSelectors.workLogs(task.id));
   const queryClient = useQueryClient();
   const commentPages = pages.flatMap((page) => (page.data === undefined ? [] : [page.data]));
   const shown: TimelineItem<CommentWire, AuditWire>[] = buildTimeline({
     commentPages,
     audit: canReadAudit ? audit.data?.items ?? [] : [],
-    workLog: inspectorSelectors.workLog.entries(task),
+    workLog: toWorkLogEntries(workLogs.data?.items ?? []),
     tab,
   });
   const more = hasMoreComments(commentPages);
   const commentError = pages.find((page) => page.isError)?.error;
   const pendingShown = tab === 'history' ? [] : pending;
   const showsHistory = tab !== 'comments';
-  const loading = pages.some((page) => page.isPending) || (showsHistory && canReadAudit && audit.isPending);
+  const historyPending = showsHistory && ((canReadAudit && audit.isPending) || workLogs.isPending);
+  const historyFailed = showsHistory && ((canReadAudit && audit.isError) || workLogs.isError);
+  const loading = pages.some((page) => page.isPending) || historyPending;
 
   return (
     <section aria-label={t('activityLabel')}>
@@ -251,8 +295,9 @@ export const InspectorActivity = ({ task, names, isOwner, canReadAudit, activity
       </Tabs>
       {commentError === undefined ? null : <Alert severity="error">{t(errorMessage(commentError))}</Alert>}
       {showsHistory && canReadAudit && audit.isError ? <Alert severity="error">{t(errorMessage(audit.error))}</Alert> : null}
+      {showsHistory && workLogs.isError ? <Alert severity="error">{t(errorMessage(workLogs.error))}</Alert> : null}
       {showsHistory && !canReadAudit ? <Meta>{t('historyAdminsOnly')}</Meta> : null}
-      {showsHistory && canReadAudit && audit.isPending ? <Meta role="status">{t('loadingHistory')}</Meta> : null}
+      {historyPending ? <Meta role="status">{t('loadingHistory')}</Meta> : null}
       {showsHistory && canReadAudit && audit.data?.olderDropped === true ? <Meta>{t('historyTrimmed')}</Meta> : null}
       {showsHistory && canReadAudit && audit.data?.hasMore === true ? (
         <Meta>
@@ -260,7 +305,7 @@ export const InspectorActivity = ({ task, names, isOwner, canReadAudit, activity
           <Ghost disabled={audit.isFetching} onClick={() => void queryClient.invalidateQueries(actions.auditInvalidates())}>{t('readMoreHistory')}</Ghost>
         </Meta>
       ) : null}
-      {shown.length === 0 && pendingShown.length === 0 && !loading ? <Meta>{t('noActivity')}</Meta> : null}
+      {shown.length === 0 && pendingShown.length === 0 && !loading && !historyFailed ? <Meta>{t('noActivity')}</Meta> : null}
       <div role="tabpanel" aria-label={t(TABS.find((entry) => entry.tab === tab)?.copyKey ?? 'activityAll')}>
         <Spine>
           {shown.map((item) =>

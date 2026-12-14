@@ -1,5 +1,5 @@
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
-import { PAGE_LIMIT_MAX, taskToWire, taskListItem, projectListItemToWire } from '@taskoid/contract';
+import { PAGE_LIMIT_MAX, taskToWire, taskListItem, projectListItemToWire, projectToWire } from '@taskoid/contract';
 import { MutationObserver, QueryClient } from '@tanstack/query-core';
 import { describe, expect, it } from 'vitest';
 
@@ -9,6 +9,23 @@ import { buildOpenApiDocument, toProblem } from '@taskoid/contract';
 import type { AuthClientPort } from './auth-port.js';
 import { ApiError, type ApiClient } from './http.js';
 import {
+  archiveProjectMutation,
+  createProjectMutation,
+  deleteProjectMutation,
+  overviewInvalidates,
+  overviewQuery,
+  overviewScopes,
+  portfolioInvalidates,
+  portfolioQuery,
+  portfolioScopes,
+  projectWriteInvalidates,
+  projectsInvalidates,
+  taskWorkLogsQuery,
+  unarchiveProjectMutation,
+  updateProjectMutation,
+  workLogsInvalidates,
+  workLogsQuery,
+  workLogsScopes,
   addCardMutation,
   addTodoInvalidates,
   addTodoMutation,
@@ -244,7 +261,7 @@ describe('task descriptors', () => {
     expect(tasksQuery(happyApi).queryKey).toEqual(['tasks', 'list', null]);
     expect(tasksQuery(happyApi, 'c1').queryKey).toEqual(['tasks', 'list', 'c1']);
     expect(addTaskMutation(happyApi).mutationKey).toEqual(['tasks', 'create']);
-    expect(addTaskInvalidates()).toEqual({ queryKey: ['tasks', 'list'] });
+    expect(addTaskInvalidates()).toEqual([{ queryKey: ['tasks', 'list'] }, { queryKey: ['overview'] }, { queryKey: ['portfolio'] }]);
   });
 
   it('unwraps task reads and writes, and propagates errors', async () => {
@@ -296,7 +313,7 @@ describe('project sidebar counts', () => {
       { cursor: undefined, limit: PAGE_LIMIT_MAX, includeOpenTaskCount: 'true' },
       { cursor: 'next', limit: PAGE_LIMIT_MAX, includeOpenTaskCount: 'true' },
     ]);
-    await client.invalidateQueries(addTaskInvalidates());
+    for (const filter of addTaskInvalidates()) await client.invalidateQueries(filter);
     expect(client.getQueryState(query.queryKey)?.isInvalidated).toBe(false);
     await client.invalidateQueries(projectCountsInvalidates());
     expect(client.getQueryState(query.queryKey)?.isInvalidated).toBe(true);
@@ -492,5 +509,89 @@ describe('passkey descriptors', () => {
     };
 
     await expect(client.fetchQuery(passkeysQuery(auth))).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
+const projectWire = projectToWire({
+  id: taskFixture().projectId, tenantId: 't-acme', parentId: null, key: 'HOME', name: 'Home',
+  description: '', color: 'blue', icon: null, sensitivity: 'normal', estimateScheme: 'count',
+  isInbox: false, archivedAt: null, deletedAt: null, createdAt: todo.createdAt, updatedAt: todo.createdAt, version: 1,
+});
+
+describe('project write descriptors', () => {
+  it('sends each project write to its route and refreshes the project list and both rollups', async () => {
+    const client = newClient();
+    const calls: unknown[][] = [];
+    const api: ApiClient = {
+      ...happyApi,
+      projectCreate: async (input) => { calls.push(['create', input]); return ok(projectWire); },
+      projectUpdate: async (id, input, ifMatch) => { calls.push(['update', id, input, ifMatch]); return ok(projectWire); },
+      projectArchive: async (id) => { calls.push(['archive', id]); return ok(projectWire); },
+      projectUnarchive: async (id) => { calls.push(['unarchive', id]); return ok(projectWire); },
+      projectDelete: async (id) => { calls.push(['delete', id]); return ok(projectWire); },
+    };
+    expect(await new MutationObserver(client, createProjectMutation(api)).mutate({ key: 'HOME', name: 'Home', parentId: null })).toEqual(projectWire);
+    await new MutationObserver(client, updateProjectMutation(api)).mutate({ id: projectWire.id, version: 4, input: { color: 'red' } });
+    await new MutationObserver(client, archiveProjectMutation(api)).mutate({ id: projectWire.id });
+    await new MutationObserver(client, unarchiveProjectMutation(api)).mutate({ id: projectWire.id });
+    await new MutationObserver(client, deleteProjectMutation(api)).mutate({ id: projectWire.id });
+    expect(calls).toEqual([
+      ['create', { key: 'HOME', name: 'Home', parentId: null }],
+      ['update', projectWire.id, { color: 'red' }, '"4"'],
+      ['archive', projectWire.id],
+      ['unarchive', projectWire.id],
+      ['delete', projectWire.id],
+    ]);
+    expect(createProjectMutation(api).mutationKey).toEqual(['projects', 'create']);
+    expect(projectsInvalidates()).toEqual({ queryKey: ['projects'] });
+    expect(projectWriteInvalidates()).toEqual([{ queryKey: ['projects'] }, { queryKey: ['overview'] }, { queryKey: ['portfolio'] }]);
+    await expect(new MutationObserver(client, deleteProjectMutation(sadApi)).mutate({ id: projectWire.id })).rejects.toBeInstanceOf(ApiError);
+    client.clear();
+  });
+});
+
+describe('overview, portfolio and work log descriptors', () => {
+  it('key the rollups by scope and window, and propagate read errors', async () => {
+    const client = newClient();
+    const window = { from: '2026-10-01', to: '2026-12-31' };
+    expect(overviewQuery(happyApi).queryKey).toEqual(overviewScopes.all());
+    expect(overviewInvalidates()).toEqual({ queryKey: ['overview'] });
+    expect(portfolioScopes.window(window)).toEqual(['portfolio', '2026-10-01', '2026-12-31', null]);
+    expect(portfolioQuery(happyApi, { ...window, includeClosed: 'true' }).queryKey).toEqual(['portfolio', '2026-10-01', '2026-12-31', 'true']);
+    expect(portfolioInvalidates()).toEqual({ queryKey: ['portfolio'] });
+    const seen: unknown[] = [];
+    const api: ApiClient = {
+      ...happyApi,
+      overview: async () => { seen.push('overview'); return clientError(internal('down')); },
+      portfolio: async (query) => { seen.push(query); return clientError(internal('down')); },
+    };
+    await expect(client.fetchQuery(overviewQuery(api))).rejects.toBeInstanceOf(ApiError);
+    await expect(client.fetchQuery(portfolioQuery(api, window))).rejects.toBeInstanceOf(ApiError);
+    expect(seen).toEqual(['overview', window]);
+    client.clear();
+  });
+
+  it('reads every work log page of a task under its own task scope', async () => {
+    const client = newClient();
+    const seen: unknown[] = [];
+    const api: ApiClient = {
+      ...happyApi,
+      listWorkLogs: async (query = {}) => {
+        seen.push(query);
+        return ok({ items: [], nextCursor: query.cursor === undefined ? 'next' : null });
+      },
+    };
+    const taskId = taskToWire(taskFixture()).id;
+    const query = taskWorkLogsQuery(api, taskId);
+    expect(query.queryKey).toEqual(['worklogs', 'list', 'task', taskId]);
+    expect(await client.fetchQuery(query)).toEqual({ items: [], nextCursor: null });
+    expect(seen).toEqual([{ taskId, cursor: undefined, limit: PAGE_LIMIT_MAX }, { taskId, cursor: 'next', limit: PAGE_LIMIT_MAX }]);
+    expect(workLogsQuery(api, { projectId: 'p', cursor: 'c' }).queryKey).toEqual(['worklogs', 'list', 'p', null, null, null, null, null, 'c', null]);
+    expect(workLogsScopes.lists()).toEqual(['worklogs', 'list']);
+    await client.fetchQuery(workLogsQuery(api, {}));
+    expect(seen.at(-1)).toEqual({});
+    await client.invalidateQueries(workLogsInvalidates());
+    expect(client.getQueryState(query.queryKey)?.isInvalidated).toBe(true);
+    client.clear();
   });
 });
