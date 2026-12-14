@@ -473,10 +473,11 @@ const en = {
   saveProject: "Save",
   archiveProject: "Archive",
   deleteProject: "Move to trash",
-  deleteProjectConfirm: "Move this project and its tasks to the trash?",
+  deleteProjectConfirm: "Move this project to the trash? Its tasks are not deleted.",
   confirmDeleteProject: "Move to trash",
   projectNotFound: "This project no longer exists",
   projectKeyTaken: "Another project already uses this key",
+  projectChangedElsewhere: "This project was changed elsewhere. Your edits are kept: save again to apply them on top of the latest version.",
 };
 
 export type Message = keyof typeof en;
@@ -956,10 +957,11 @@ const pl: Record<Message, string> = {
   saveProject: "Zapisz",
   archiveProject: "Archiwizuj",
   deleteProject: "Przenieś do kosza",
-  deleteProjectConfirm: "Przenieść ten projekt razem z zadaniami do kosza?",
+  deleteProjectConfirm: "Przenieść ten projekt do kosza? Jego zadania nie zostaną usunięte.",
   confirmDeleteProject: "Przenieś do kosza",
   projectNotFound: "Ten projekt już nie istnieje",
   projectKeyTaken: "Ten klucz ma już inny projekt",
+  projectChangedElsewhere: "Ktoś w międzyczasie zmienił ten projekt. Twoje zmiany zostały w formularzu: zapisz ponownie, aby nałożyć je na najnowszą wersję.",
 };
 
 export type Locale = 'en' | 'pl';

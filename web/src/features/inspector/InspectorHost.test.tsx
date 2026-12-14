@@ -409,6 +409,20 @@ describe('InspectorHost', () => {
     expect(writeText).toHaveBeenLastCalledWith('javascript:alert(1)');
   });
 
+  it('confirms a copy only once the clipboard accepted it', async () => {
+    setWidth(1440);
+    const writeText = vi.fn(() => Promise.reject(new Error('denied')));
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    serve([1], [wireTask(1)], [], [workLogToWire(workLog('018f1234-5678-7000-8000-000000000302', '2026-07-02T09:00:00.000Z'))]);
+    await renderHost('/app/tasks?task=INB-1');
+    const timeline = await screen.findByRole('tabpanel', { name: 'All' });
+    const card = await within(timeline).findByRole('listitem', { name: 'Agent session' });
+    await userEvent.click(within(card).getByRole('button', { name: 'Copy resume command' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    await act(() => Promise.resolve());
+    expect(within(card).queryByText('Copied')).not.toBeInTheDocument();
+  });
+
   it('sends a comment with an idempotency key on Enter and shows it once the server has it', async () => {
     setWidth(1440);
     const posted = serve([1], [wireTask(1)]);
@@ -611,6 +625,26 @@ describe('InspectorHost', () => {
     fail();
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(screen.queryByText('Loading history…')).not.toBeInTheDocument();
+  });
+
+  it('waits for work logs before saying there is no activity and never says so beside their error', async () => {
+    setWidth(1440);
+    serve([1], [wireTask(1)]);
+    let fail = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      fail = resolve;
+    });
+    server.use(http.get('*/api/v1/worklogs', async () => {
+      await held;
+      return HttpResponse.json(toProblem({ code: 'unavailable', message: 'down' }, { instance: '/api/test', requestId: 'r' }), { status: 503, headers: { 'content-type': 'application/problem+json' } });
+    }));
+    await renderHost('/app/tasks?task=INB-1');
+    expect(await screen.findByText('Loading history…')).toBeInTheDocument();
+    expect(screen.queryByText('Nothing here yet.')).not.toBeInTheDocument();
+    fail();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByText('Loading history…')).not.toBeInTheDocument();
+    expect(screen.queryByText('Nothing here yet.')).not.toBeInTheDocument();
   });
 
   it('edits a comment against the version seen when editing started and shows the newer text on 412', async () => {

@@ -26,4 +26,14 @@ describe('catalog client', () => {
     expect(fetchImpl.mock.calls[3]?.[0]).toBe('https://example.test' + API_ROUTES.projectCreate.path + '?dryRun=true');
     expect(fetchImpl.mock.calls[1]?.[0]).toContain('includeArchived=true&limit=2');
   });
+
+  it('forwards If-Match on a project update and its preview', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ ok: true, data: projectWire }), { headers: { 'content-type': 'application/json' } }));
+    const api = createApiClient({ baseUrl: 'https://example.test', fetchImpl });
+    expect((await api.projectUpdate(projectWire.id, { name: 'One' }, '"3"')).ok).toBe(true);
+    expect(new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).get('If-Match')).toBe('"3"');
+    await api.projectUpdate(projectWire.id, { name: 'One' }, undefined, true);
+    expect(fetchImpl.mock.calls[1]?.[0]).toBe('https://example.test' + API_ROUTES.projectUpdate.path.replace(':id', projectWire.id) + '?dryRun=true');
+    expect(new Headers(fetchImpl.mock.calls[1]?.[1]?.headers).has('If-Match')).toBe(false);
+  });
 });

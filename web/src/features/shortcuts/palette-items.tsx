@@ -126,8 +126,8 @@ export const usePaletteItems = ({ layer, active, canSeeMembers, commands, naviga
         keys: picked === 'epic' ? undefined : keysOf(picked),
         run: () => openPicker(picked, targets),
       })),
-      { key: 'cmd:copyLink', label: t('copyTaskLink'), icon: icon(Link), run: () => copyText(targets.map((ref) => taskLink(ref)).join('\n')) },
-      { key: 'cmd:copyRef', label: t('copyTaskRef'), icon: icon(Copy), run: () => copyText(targets.join(', ')) },
+      { key: 'cmd:copyLink', label: t('copyTaskLink'), icon: icon(Link), run: () => void copyText(targets.map((ref) => taskLink(ref)).join('\n')) },
+      { key: 'cmd:copyRef', label: t('copyTaskRef'), icon: icon(Copy), run: () => void copyText(targets.join(', ')) },
       { key: 'cmd:delete', label: t('shortcutDelete'), icon: icon(Trash2), keys: keysOf('delete'), run: () => remove(targets) },
     ].map((item) => ({ ...item, group: commandGroup, secondary: targets.join(', ') }));
     return [

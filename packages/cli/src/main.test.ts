@@ -1637,7 +1637,7 @@ describe('project catalog CLI', () => {
 
 it('project CLI can clear its parent and icon explicitly', async () => {
   await run('project', 'update', catalogId, '--parent-id', 'none', '--icon', 'none');
-  expect(h.api.projectUpdate).toHaveBeenCalledWith(catalogId, { parentId: null, icon: null }, false);
+  expect(h.api.projectUpdate).toHaveBeenCalledWith(catalogId, { parentId: null, icon: null }, undefined, false);
 });
 
 it.each([['project', 'projects'], ['status', 'statuses'], ['status-set', 'statuses'], ['section', 'sections']] as const)('%s list --all follows cursors and emits one JSON envelope', async (command, method) => {

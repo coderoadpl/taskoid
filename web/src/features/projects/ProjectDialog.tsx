@@ -1,11 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiError } from '@taskoid/client';
+import { z } from 'zod';
 
 import { actions } from '../../api.js';
 import { HuePicker } from '../../components/ui/HuePicker.js';
 import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
+import type { Message } from '../../lib/copy.js';
 import {
   canSubmit, changedFields, createParentOptions, editParentOptions, emptyDraft, keyChanged, nameChanged,
   type ParentOption, type ProjectDraft,
@@ -85,7 +88,7 @@ const CreateProject = ({ parentId, projects, onClose, onCreated }: { parentId: s
         if (!canSubmit(draft) || create.isPending) return;
         create.mutate({ name: draft.name.trim(), key: draft.key, color: draft.color, parentId: draft.parentId });
       }}
-      error={create.error}
+      error={create.error === null ? null : writeErrorMessage(create.error)}
       actions={<>
         <Button onClick={onClose}>{t('cancel')}</Button>
         <Button type="submit" variant="contained" disabled={!canSubmit(draft) || create.isPending}>{t('createProject')}</Button>
@@ -96,7 +99,15 @@ const CreateProject = ({ parentId, projects, onClose, onCreated }: { parentId: s
   );
 };
 
-type ProjectNodeList = readonly { id: string; key: string; name: string; color: string; parentId: string | null; isInbox: boolean }[];
+type ProjectNodeList = readonly { id: string; key: string; name: string; color: string; parentId: string | null; isInbox: boolean; version: number }[];
+
+const writeErrorMessage = (error: unknown): Message => errorMessage(error, { conflict: 'projectKeyTaken', precondition_failed: 'projectChangedElsewhere' });
+
+const currentVersionOf = (error: unknown): number | null => {
+  if (!(error instanceof ApiError) || error.code !== 'precondition_failed') return null;
+  const parsed = z.object({ current: z.object({ version: z.number().int().positive() }) }).safeParse(error.details);
+  return parsed.success ? parsed.data.current.version : null;
+};
 
 const EditProject = ({ project, projects, onClose, onArchived, onDeleted }: {
   project: ProjectNodeList[number];
@@ -108,8 +119,16 @@ const EditProject = ({ project, projects, onClose, onArchived, onDeleted }: {
   const { t } = useI18n();
   const refresh = useProjectWrites();
   const [draft, setDraft] = useState<ProjectDraft>({ name: project.name, key: project.key, keyEdited: true, parentId: project.parentId, color: project.color });
+  const [version, setVersion] = useState(project.version);
   const [confirming, setConfirming] = useState(false);
-  const update = useMutation({ ...actions.updateProject, onSuccess: async () => { await refresh(); onClose(); } });
+  const update = useMutation({
+    ...actions.updateProject,
+    onSuccess: async () => { await refresh(); onClose(); },
+    onError: (error) => {
+      const current = currentVersionOf(error);
+      if (current !== null) setVersion(current);
+    },
+  });
   const archive = useMutation({ ...actions.archiveProject, onSuccess: async () => { await refresh(); onArchived({ id: project.id, name: project.name }); } });
   const remove = useMutation({ ...actions.deleteProject, onSuccess: async () => { await refresh(); onDeleted(project.id); } });
   const pending = update.isPending || archive.isPending || remove.isPending;
@@ -125,9 +144,9 @@ const EditProject = ({ project, projects, onClose, onArchived, onDeleted }: {
           return;
         }
         reset();
-        update.mutate({ id: project.id, input });
+        update.mutate({ id: project.id, version, input });
       }}
-      error={update.error ?? archive.error ?? remove.error}
+      error={update.error !== null ? writeErrorMessage(update.error) : archive.error !== null ? errorMessage(archive.error) : remove.error !== null ? errorMessage(remove.error) : null}
       actions={confirming ? (
         <>
           <Typography variant="body2" sx={{ mr: 'auto' }}>{t('deleteProjectConfirm')}</Typography>
@@ -150,14 +169,14 @@ const EditProject = ({ project, projects, onClose, onArchived, onDeleted }: {
   );
 };
 
-const DialogForm = ({ onSubmit, error, actions: footer, children }: { onSubmit: () => void; error: unknown; actions: React.ReactNode; children: React.ReactNode }) => {
+const DialogForm = ({ onSubmit, error, actions: footer, children }: { onSubmit: () => void; error: Message | null; actions: React.ReactNode; children: React.ReactNode }) => {
   const { t } = useI18n();
   return (
     <Box component="form" noValidate onSubmit={(event: React.FormEvent) => { event.preventDefault(); onSubmit(); }}>
       <DialogContent dividers>
         <Stack spacing={2}>
           {children}
-          {error ? <Alert severity="error">{t(errorMessage(error, { conflict: 'projectKeyTaken' }))}</Alert> : null}
+          {error === null ? null : <Alert severity="error">{t(error)}</Alert>}
         </Stack>
       </DialogContent>
       <DialogActions sx={{ flexWrap: 'wrap', gap: 1, '& > :not(style) ~ :not(style)': { ml: 0 } }}>{footer}</DialogActions>
@@ -169,16 +188,18 @@ export const ProjectDialog = ({ mode, onClose, onCreated, onArchived, onDeleted 
   const titleId = useId();
   const { t } = useI18n();
   const projects = useQuery(actions.projects);
-  const items = projects.data?.items ?? [];
-  const editing = mode.kind === 'edit' ? items.find((project) => project.id === mode.projectId) : undefined;
+  const items = projects.data?.items;
+  const live = mode.kind === 'edit' ? items?.find((project) => project.id === mode.projectId) : undefined;
+  const [editing, setEditing] = useState(live);
+  if (editing === undefined && live !== undefined) setEditing(live);
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="sm" aria-labelledby={titleId} slotProps={{ paper: { sx: paperSx } }}>
       <DialogTitle id={titleId}>{t(mode.kind === 'create' ? 'newProject' : 'editProject')}</DialogTitle>
-      {projects.isError ? <DialogContent><Alert severity="error">{t(errorMessage(projects.error))}</Alert></DialogContent>
+      {mode.kind === 'create' && items !== undefined ? <CreateProject parentId={mode.parentId} projects={items} onClose={onClose} onCreated={onCreated} />
+        : editing !== undefined ? <EditProject key={editing.id} project={editing} projects={items ?? []} onClose={onClose} onArchived={onArchived} onDeleted={onDeleted} />
+        : projects.isError ? <DialogContent><Alert severity="error">{t(errorMessage(projects.error))}</Alert></DialogContent>
         : projects.isPending ? <DialogContent><Typography variant="body2">{t('loading')}</Typography></DialogContent>
-        : mode.kind === 'create' ? <CreateProject parentId={mode.parentId} projects={items} onClose={onClose} onCreated={onCreated} />
-        : editing === undefined ? <DialogContent><Alert severity="error">{t('projectNotFound')}</Alert></DialogContent>
-        : <EditProject key={editing.id} project={editing} projects={items} onClose={onClose} onArchived={onArchived} onDeleted={onDeleted} />}
+        : <DialogContent><Alert severity="error">{t('projectNotFound')}</Alert></DialogContent>}
     </Dialog>
   );
 };

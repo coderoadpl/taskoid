@@ -89,9 +89,16 @@ const renderHost = async (initial = '/app/tasks') => {
   const tasksRoute = createRoute({ getParentRoute: () => rootRoute, path: '/app/tasks', component: () => null });
   const router = createRouter({ routeTree: rootRoute.addChildren([tasksRoute]), history: createMemoryHistory({ initialEntries: [initial] }) });
   await router.load();
-  renderWithProviders(<RouterProvider router={router} />);
-  return router;
+  const { queryClient } = renderWithProviders(<RouterProvider router={router} />);
+  return { router, queryClient };
 };
+
+const problem = (code: 'conflict' | 'precondition_failed', message: string, details?: unknown) => HttpResponse.json(
+  toProblem({ code, message, ...(details === undefined ? {} : { details }) }, { instance: '/api/v1/projects', requestId: 'test-request' }),
+  { status: code === 'conflict' ? 409 : 412, headers: { 'content-type': 'application/problem+json' } },
+);
+
+const listed = (projects: readonly Project[]) => http.get('*/api/v1/projects', () => ok({ items: projects.map((project) => projectListItemToWire(project)), nextCursor: null }));
 
 const optionNames = async (dialog: HTMLElement) => {
   await userEvent.click(within(dialog).getByRole('combobox', { name: 'Parent project' }));
@@ -103,7 +110,7 @@ const optionNames = async (dialog: HTMLElement) => {
 describe('ProjectDialogHost', () => {
   it('creates a subproject with a suggested key and opens its task list', async () => {
     const calls = serve();
-    const router = await renderHost();
+    const { router } = await renderHost();
     await userEvent.click(await screen.findByRole('button', { name: 'open create' }));
     const dialog = await screen.findByRole('dialog', { name: 'New project' });
 
@@ -181,11 +188,11 @@ describe('ProjectDialogHost', () => {
 
   it('moves the open project to the trash only after an inline confirmation', async () => {
     const calls = serve();
-    const router = await renderHost(`/app/tasks?project=${work}`);
+    const { router } = await renderHost(`/app/tasks?project=${work}`);
     await userEvent.click(await screen.findByRole('button', { name: `open edit ${work}` }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit project' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Move to trash' }));
-    expect(within(dialog).getByText('Move this project and its tasks to the trash?')).toBeInTheDocument();
+    expect(within(dialog).getByText('Move this project to the trash? Its tasks are not deleted.')).toBeInTheDocument();
     expect(calls).toEqual([]);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Move to trash' }));
 
@@ -195,10 +202,7 @@ describe('ProjectDialogHost', () => {
 
   it('shows a taken key as an alert and keeps the dialog open', async () => {
     serve();
-    server.use(http.patch('*/api/v1/projects/:id', () => HttpResponse.json(
-      toProblem({ code: 'conflict', message: 'Project key already exists' }, { instance: '/api/v1/projects', requestId: 'test-request' }),
-      { status: 409, headers: { 'content-type': 'application/problem+json' } },
-    )));
+    server.use(http.patch('*/api/v1/projects/:id', () => problem('conflict', 'Project key already exists')));
     await renderHost();
     await userEvent.click(await screen.findByRole('button', { name: `open edit ${home}` }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit project' });
@@ -207,5 +211,106 @@ describe('ProjectDialogHost', () => {
     await userEvent.type(key, 'WORK');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Another project already uses this key');
+  });
+
+  it('shows a delete conflict as the generic conflict, not as a taken key', async () => {
+    serve();
+    server.use(http.delete('*/api/v1/projects/:id', () => problem('conflict', 'Project has subprojects')));
+    await renderHost();
+    await userEvent.click(await screen.findByRole('button', { name: `open edit ${life}` }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit project' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Move to trash' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Move to trash' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('A conflicting change happened');
+  });
+
+  it('archiving the open project leaves its task list and keeps the undo', async () => {
+    const calls = serve();
+    const { router } = await renderHost(`/app/tasks?project=${work}`);
+    await userEvent.click(await screen.findByRole('button', { name: `open edit ${work}` }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit project' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Archive' }));
+
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+    const status = await screen.findByText('Archived “Work”');
+    await userEvent.click(within(status.closest('.MuiSnackbar-root') ?? document.body).getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(screen.queryByText('Archived “Work”')).not.toBeInTheDocument());
+    expect(calls.map(({ method, path }) => `${method} ${path}`)).toEqual([
+      `POST /api/v1/projects/${work}/archive`,
+      `POST /api/v1/projects/${work}/unarchive`,
+    ]);
+  });
+
+  it('sends If-Match from the opened version and keeps the draft through a background update', async () => {
+    serve();
+    const sent: { ifMatch: string | null; body: unknown }[] = [];
+    server.use(http.patch('*/api/v1/projects/:id', async ({ request }) => {
+      sent.push({ ifMatch: request.headers.get('If-Match'), body: await request.json() });
+      return ok(projectToWire(workRecord));
+    }));
+    const { queryClient } = await renderHost();
+    await userEvent.click(await screen.findByRole('button', { name: `open edit ${work}` }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit project' });
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Green' }));
+
+    server.use(listed([{ ...workRecord, name: 'Work renamed elsewhere', color: 'red', version: 2 }]));
+    await queryClient.refetchQueries({ queryKey: ['projects'] });
+    expect(within(dialog).getByRole('textbox', { name: 'Name' })).toHaveValue('Work');
+    expect(within(dialog).getByRole('radio', { name: 'Green' })).toBeChecked();
+
+    server.use(http.get('*/api/v1/projects', () => problem('conflict', 'Unavailable')));
+    await queryClient.refetchQueries({ queryKey: ['projects'] });
+    expect(within(dialog).getByRole('textbox', { name: 'Name' })).toHaveValue('Work');
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(sent).toEqual([{ ifMatch: '"1"', body: { color: 'green' } }]);
+  });
+
+  it('keeps the draft on a stale version and retries on top of the current one', async () => {
+    serve();
+    const sent: (string | null)[] = [];
+    server.use(http.patch('*/api/v1/projects/:id', ({ request }) => {
+      sent.push(request.headers.get('If-Match'));
+      return sent.length === 1
+        ? problem('precondition_failed', 'Resource version has changed', { current: projectToWire({ ...workRecord, version: 3 }) })
+        : ok(projectToWire(workRecord));
+    }));
+    await renderHost();
+    await userEvent.click(await screen.findByRole('button', { name: `open edit ${work}` }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit project' });
+    const name = within(dialog).getByRole('textbox', { name: 'Name' });
+    await userEvent.clear(name);
+    await userEvent.type(name, 'Work 2027');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('This project was changed elsewhere');
+    expect(name).toHaveValue('Work 2027');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(sent).toEqual(['"1"', '"3"']);
+  });
+
+  it('never lets a late save close a dialog opened after it', async () => {
+    serve();
+    let release = () => {};
+    server.use(http.patch('*/api/v1/projects/:id', async () => {
+      await new Promise<void>((resolve) => { release = resolve; });
+      return ok(projectToWire(workRecord));
+    }));
+    const { queryClient } = await renderHost();
+    await userEvent.click(await screen.findByRole('button', { name: `open edit ${life}` }));
+    const first = await screen.findByRole('dialog', { name: 'Edit project' });
+    await userEvent.click(within(first).getByRole('radio', { name: 'Green' }));
+    await userEvent.click(within(first).getByRole('button', { name: 'Save' }));
+    await userEvent.click(within(first).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    await userEvent.click(screen.getByRole('button', { name: `open edit ${work}` }));
+    const second = await screen.findByRole('dialog', { name: 'Edit project' });
+    release();
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(second).toBeInTheDocument();
+    expect(within(second).getByRole('textbox', { name: 'Name' })).toHaveValue('Work');
   });
 });

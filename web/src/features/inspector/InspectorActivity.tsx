@@ -201,7 +201,7 @@ const WorkLogAction = ({ action }: { action: WorkLogEntry['action'] }) => {
   if (action.kind === 'link') return <WorkLink href={action.url} target="_blank" rel="noopener noreferrer">{t('workLogOpenThread')}</WorkLink>;
   const label = action.kind === 'copy' ? action.label : t(action.kind === 'copyLink' ? 'workLogCopyLink' : 'workLogCopyCommand');
   return (
-    <Ghost onClick={() => { copyText(action.text); setCopied(true); }} title={action.text} aria-label={label}>
+    <Ghost onClick={() => void copyText(action.text).then(setCopied)} title={action.text} aria-label={label}>
       {copied ? t('workLogCopied') : label}
     </Ghost>
   );
@@ -282,7 +282,9 @@ export const InspectorActivity = ({ task, names, isOwner, canReadAudit, activity
   const commentError = pages.find((page) => page.isError)?.error;
   const pendingShown = tab === 'history' ? [] : pending;
   const showsHistory = tab !== 'comments';
-  const loading = pages.some((page) => page.isPending) || (showsHistory && canReadAudit && audit.isPending);
+  const historyPending = showsHistory && ((canReadAudit && audit.isPending) || workLogs.isPending);
+  const historyFailed = showsHistory && ((canReadAudit && audit.isError) || workLogs.isError);
+  const loading = pages.some((page) => page.isPending) || historyPending;
 
   return (
     <section aria-label={t('activityLabel')}>
@@ -295,7 +297,7 @@ export const InspectorActivity = ({ task, names, isOwner, canReadAudit, activity
       {showsHistory && canReadAudit && audit.isError ? <Alert severity="error">{t(errorMessage(audit.error))}</Alert> : null}
       {showsHistory && workLogs.isError ? <Alert severity="error">{t(errorMessage(workLogs.error))}</Alert> : null}
       {showsHistory && !canReadAudit ? <Meta>{t('historyAdminsOnly')}</Meta> : null}
-      {showsHistory && canReadAudit && audit.isPending ? <Meta role="status">{t('loadingHistory')}</Meta> : null}
+      {historyPending ? <Meta role="status">{t('loadingHistory')}</Meta> : null}
       {showsHistory && canReadAudit && audit.data?.olderDropped === true ? <Meta>{t('historyTrimmed')}</Meta> : null}
       {showsHistory && canReadAudit && audit.data?.hasMore === true ? (
         <Meta>
@@ -303,7 +305,7 @@ export const InspectorActivity = ({ task, names, isOwner, canReadAudit, activity
           <Ghost disabled={audit.isFetching} onClick={() => void queryClient.invalidateQueries(actions.auditInvalidates())}>{t('readMoreHistory')}</Ghost>
         </Meta>
       ) : null}
-      {shown.length === 0 && pendingShown.length === 0 && !loading ? <Meta>{t('noActivity')}</Meta> : null}
+      {shown.length === 0 && pendingShown.length === 0 && !loading && !historyFailed ? <Meta>{t('noActivity')}</Meta> : null}
       <div role="tabpanel" aria-label={t(TABS.find((entry) => entry.tab === tab)?.copyKey ?? 'activityAll')}>
         <Spine>
           {shown.map((item) =>

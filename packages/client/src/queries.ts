@@ -297,6 +297,8 @@ export const projectsQuery = (api: ApiClient) =>
     call: ({ signal }) => collectPages((cursor) => api.projects({ cursor, limit: PAGE_LIMIT_MAX, includeOpenTaskCount: 'true' }, signal)),
   });
 
+const versionTag = (version: number) => `"${version}"`;
+
 export const projectCountsInvalidates = () => ({ queryKey: projectListKey });
 
 export const projectsInvalidates = () => ({ queryKey: [projectListKey[0]] });
@@ -312,7 +314,7 @@ export const createProjectMutation = (api: ApiClient) =>
 export const updateProjectMutation = (api: ApiClient) =>
   defineMutation({
     mutationKey: [projectListKey[0], 'update'],
-    call: ({ id, input }: { id: string; input: ProjectUpdateInput }) => api.projectUpdate(id, input),
+    call: ({ id, version, input }: { id: string; version: number; input: ProjectUpdateInput }) => api.projectUpdate(id, input, versionTag(version)),
   });
 
 export const archiveProjectMutation = (api: ApiClient) =>
@@ -429,8 +431,6 @@ export const epicTasksQuery = (api: ApiClient, epicId: string) =>
     queryKey: tasksScopes.epic(epicId),
     call: ({ signal }) => collectPages((cursor) => api.listTasks({ epicId, cursor, limit: PAGE_LIMIT_MAX }, signal)),
   });
-
-const versionTag = (version: number) => `"${version}"`;
 
 const taskCommentsKey = (taskId: string) => [...tasksScopes.all(), 'comments', taskId] as const;
 export const taskCommentsQuery = (api: ApiClient, taskId: string, cursor?: string) =>

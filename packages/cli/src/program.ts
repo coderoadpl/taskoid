@@ -809,7 +809,7 @@ projectFields(project.command('update <id>').description('Change project fields'
   .action(async (id: string, options: unknown) => {
     const ctx = cliCtx();
     const input = parseArgs(projectUpdateInputSchema, noneToNull(optionsRecord(options), 'parentId', 'icon'), ctx.output);
-    if (input) emit(await ctx.api.projectUpdate(id, input, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `updated: ${projectLine(data)}`);
+    if (input) emit(await ctx.api.projectUpdate(id, input, undefined, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `updated: ${projectLine(data)}`);
   });
 for (const [verb, method] of [['archive', 'projectArchive'], ['unarchive', 'projectUnarchive'], ['delete', 'projectDelete']] as const) {
   project.command(`${verb} <id>`).description(`${verb[0]?.toUpperCase() ?? ''}${verb.slice(1)} a project`).action(async (id: string) => {

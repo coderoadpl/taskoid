@@ -56,7 +56,7 @@ const InspectorHeader = ({ task, navigation }: { task: TaskWire | null; navigati
   const { previous, next } = task === null ? { previous: null, next: null } : neighbours(navigation.list, task.ref);
   const copy = (text: string) => {
     setMenu(null);
-    copyText(text);
+    void copyText(text);
   };
   const run = (id: ShortcutId) => {
     setMenu(null);

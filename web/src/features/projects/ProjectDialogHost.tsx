@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, IconButton, Snackbar } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
@@ -12,6 +12,8 @@ import { canHaveSubproject } from './core/index.js';
 import { ProjectDialog, type ProjectDialogMode } from './ProjectDialog.js';
 
 interface Archived { readonly id: string; readonly name: string }
+
+interface Opened { readonly mode: ProjectDialogMode; readonly instance: number }
 
 const ArchivedSnackbar = ({ archived, onClose }: { archived: Archived | null; onClose: () => void }) => {
   const { t, f } = useI18n();
@@ -52,37 +54,53 @@ const ArchivedSnackbar = ({ archived, onClose }: { archived: Archived | null; on
 export const ProjectDialogHost = ({ children }: { children: ReactNode }) => {
   const navigate = useNavigate();
   const shownProject = useRouterState({ select: (router) => (router.location.pathname === '/app/tasks' && typeof router.location.search.project === 'string' ? router.location.search.project : null) });
-  const [mode, setMode] = useState<ProjectDialogMode | null>(null);
+  const [opened, setOpened] = useState<Opened | null>(null);
   const [archived, setArchived] = useState<Archived | null>(null);
+  const instances = useRef(0);
   const projects = useQuery(actions.projects).data?.items;
-  const value = useMemo<ProjectDialogValue>(() => ({
-    create: (parentId = null) => setMode({ kind: 'create', parentId }),
-    edit: (projectId) => setMode({ kind: 'edit', projectId }),
-    capabilities: (projectId) => {
-      const known = projects ?? [];
-      const project = known.find((candidate) => candidate.id === projectId);
-      return { canEdit: project !== undefined && !project.isInbox, canAddSubproject: canHaveSubproject(known, projectId) };
-    },
-  }), [projects]);
-  const close = () => setMode(null);
+  const value = useMemo<ProjectDialogValue>(() => {
+    const open = (mode: ProjectDialogMode) => {
+      instances.current += 1;
+      setOpened({ mode, instance: instances.current });
+    };
+    return {
+      create: (parentId = null) => open({ kind: 'create', parentId }),
+      edit: (projectId) => open({ kind: 'edit', projectId }),
+      capabilities: (projectId) => {
+        const known = projects ?? [];
+        const project = known.find((candidate) => candidate.id === projectId);
+        return { canEdit: project !== undefined && !project.isInbox, canAddSubproject: canHaveSubproject(known, projectId) };
+      },
+    };
+  }, [projects]);
+  const closeIfCurrent = (instance: number) => {
+    if (instance !== instances.current) return false;
+    instances.current += 1;
+    setOpened(null);
+    return true;
+  };
+  const leaveIfShown = (id: string) => {
+    if (id === shownProject) void navigate({ to: '/app/tasks', search: {} });
+  };
   return (
     <ProjectDialogContext value={value}>
       {children}
-      {mode === null ? null : (
+      {opened === null ? null : (
         <ProjectDialog
-          mode={mode}
-          onClose={close}
+          key={opened.instance}
+          mode={opened.mode}
+          onClose={() => closeIfCurrent(opened.instance)}
           onCreated={(id) => {
-            close();
-            void navigate({ to: '/app/tasks', search: { project: id } });
+            if (closeIfCurrent(opened.instance)) void navigate({ to: '/app/tasks', search: { project: id } });
           }}
           onArchived={(project) => {
-            close();
+            closeIfCurrent(opened.instance);
             setArchived(project);
+            leaveIfShown(project.id);
           }}
           onDeleted={(id) => {
-            close();
-            if (id === shownProject) void navigate({ to: '/app/tasks', search: {} });
+            closeIfCurrent(opened.instance);
+            leaveIfShown(id);
           }}
         />
       )}

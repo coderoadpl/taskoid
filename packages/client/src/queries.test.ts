@@ -525,19 +525,19 @@ describe('project write descriptors', () => {
     const api: ApiClient = {
       ...happyApi,
       projectCreate: async (input) => { calls.push(['create', input]); return ok(projectWire); },
-      projectUpdate: async (id, input) => { calls.push(['update', id, input]); return ok(projectWire); },
+      projectUpdate: async (id, input, ifMatch) => { calls.push(['update', id, input, ifMatch]); return ok(projectWire); },
       projectArchive: async (id) => { calls.push(['archive', id]); return ok(projectWire); },
       projectUnarchive: async (id) => { calls.push(['unarchive', id]); return ok(projectWire); },
       projectDelete: async (id) => { calls.push(['delete', id]); return ok(projectWire); },
     };
     expect(await new MutationObserver(client, createProjectMutation(api)).mutate({ key: 'HOME', name: 'Home', parentId: null })).toEqual(projectWire);
-    await new MutationObserver(client, updateProjectMutation(api)).mutate({ id: projectWire.id, input: { color: 'red' } });
+    await new MutationObserver(client, updateProjectMutation(api)).mutate({ id: projectWire.id, version: 4, input: { color: 'red' } });
     await new MutationObserver(client, archiveProjectMutation(api)).mutate({ id: projectWire.id });
     await new MutationObserver(client, unarchiveProjectMutation(api)).mutate({ id: projectWire.id });
     await new MutationObserver(client, deleteProjectMutation(api)).mutate({ id: projectWire.id });
     expect(calls).toEqual([
       ['create', { key: 'HOME', name: 'Home', parentId: null }],
-      ['update', projectWire.id, { color: 'red' }],
+      ['update', projectWire.id, { color: 'red' }, '"4"'],
       ['archive', projectWire.id],
       ['unarchive', projectWire.id],
       ['delete', projectWire.id],
