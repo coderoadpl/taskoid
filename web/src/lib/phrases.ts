@@ -130,6 +130,17 @@ const en = {
   taskInProject: (ref: string, project: string) => `${ref} · ${project}`,
   editProjectNamed: (name: string) => `Edit ${name}`,
   projectArchivedNamed: (name: string) => `Archived “${name}”`,
+  startedCount: (count: number) => `${count} in progress`,
+  openCount: (count: number) => `${count} open`,
+  averagePercent: (value: number | null) => (value === null ? 'no progress yet' : `avg ${value}%`),
+  nextDue: (date: string) => `next due ${date}`,
+  addSubprojectTo: (name: string) => `Add a subproject to ${name}`,
+  epicCount: (count: number) => (count === 1 ? '1 epic' : `${count} epics`),
+  workLogCount: (count: number) => (count === 1 ? '1 agent session' : `${count} agent sessions`),
+  dateSpan: (start: string, end: string) => `${start} → ${end}`,
+  portfolioBarLabel: (ref: string, name: string, percent: number | null, end: string) =>
+    `${ref} ${name}, ${percent === null ? 'no tasks counted yet' : `${percent}% done`}, ends ${end}`,
+  agentTick: (agent: string, host: string, day: string) => `${agent} on ${host}, ${day}`,
 };
 
 const pl: typeof en = {
@@ -214,6 +225,17 @@ const pl: typeof en = {
   taskInProject: (ref, project) => `${ref} · ${project}`,
   editProjectNamed: (name) => `Edytuj: ${name}`,
   projectArchivedNamed: (name) => `Zarchiwizowano projekt „${name}”`,
+  startedCount: (count) => `w toku: ${count}`,
+  openCount: (count) => `otwarte: ${count}`,
+  averagePercent: (value) => (value === null ? 'bez postępu' : `śr. ${value}%`),
+  nextDue: (date) => `najbliższy termin ${date}`,
+  addSubprojectTo: (name) => `Dodaj podprojekt do ${name}`,
+  epicCount: (count) => `${count} ${polishPlural(count, 'epika', 'epiki', 'epik')}`,
+  workLogCount: (count) => `${count} ${polishPlural(count, 'sesja agenta', 'sesje agentów', 'sesji agentów')}`,
+  dateSpan: (start, end) => `${start} → ${end}`,
+  portfolioBarLabel: (ref, name, percent, end) =>
+    `${ref} ${name}, ${percent === null ? 'brak policzonych zadań' : `ukończono ${percent}%`}, koniec ${end}`,
+  agentTick: (agent, host, day) => `${agent} na ${host}, ${day}`,
 };
 
 const phrases = { en, pl };

@@ -1,0 +1,413 @@
+import { useState, type ReactNode } from 'react';
+import { Alert, Button, IconButton } from '@mui/material';
+import { styled } from '@mui/material/styles';
+import { useQuery } from '@tanstack/react-query';
+import { ChartGantt, ChevronDown, ChevronRight, FolderTree, Pencil, Plus } from 'lucide-react';
+
+import type { Overview } from '@taskoid/contract';
+
+import { actions } from '../../api.js';
+import { PageColumn } from '../../components/layout/PageColumn.js';
+import { EmptyState } from '../../components/ui/EmptyState.js';
+import { EpicProgress } from '../../components/ui/EpicProgress.js';
+import { LoadingLine } from '../../components/ui/LoadingLine.js';
+import { useProjectDialog } from '../../components/ui/project-dialog-context.js';
+import { useTaskInspector } from '../../components/ui/task-inspector-context.js';
+import { useMinuteClock } from '../../components/ui/useMinuteClock.js';
+import { errorMessage } from '../../i18n/errors.js';
+import { useI18n } from '../../i18n/locale.js';
+import { formatCalendarDate, localDate } from '../../lib/due.js';
+import type { Message } from '../../lib/copy.js';
+import { tk } from '../../theme/taskoid-theme.js';
+import { hueOf } from '../../theme/taskoid-tokens.js';
+import { buildHierarchy, overviewKpis, overviewWindow, type EpicBar, type OverviewKpis, type OverviewNode } from './core/index.js';
+import { ActionLink, AgentBadge, BlockedPill, Dot, EpicDiamond, Muted, OpenThread, Ref, STATE_CHIPS, StateChip, TextLink, useInstant } from './parts.js';
+
+const Kpis = styled('ul')(({ theme }) => ({
+  listStyle: 'none',
+  margin: '0 0 20px',
+  padding: 0,
+  display: 'grid',
+  gridTemplateColumns: 'repeat(6, minmax(0, 1fr))',
+  gap: 12,
+  [theme.breakpoints.down('lg')]: { gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' },
+  [theme.breakpoints.down('sm')]: { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 },
+}));
+
+type KpiTone = 'accent' | 'warn' | 'none';
+
+const KpiCard = styled('li', { shouldForwardProp: (prop) => prop !== 'tone' })<{ tone: KpiTone }>(({ theme, tone }) => ({
+  minWidth: 0,
+  padding: '12px 14px',
+  borderRadius: 10,
+  backgroundColor: tk(theme).bg.raised,
+  boxShadow: `inset 0 0 0 1px ${tone === 'warn' ? tk(theme).warn.line : tk(theme).border}`,
+  '& strong': {
+    display: 'block',
+    fontSize: '24px',
+    lineHeight: '32px',
+    fontWeight: 600,
+    fontVariantNumeric: 'tabular-nums',
+    color: tone === 'accent' ? tk(theme).accent : tone === 'warn' ? tk(theme).warn.text : tk(theme).text.primary,
+  },
+}));
+
+const KpiLabel = styled('span')(({ theme }) => ({
+  ...theme.typography.caption,
+  display: 'block',
+  color: tk(theme).text.secondary,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+}));
+
+const Columns = styled('div')({
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr)',
+  gap: 20,
+  alignItems: 'start',
+  '@media (min-width: 1100px)': { gridTemplateColumns: 'minmax(0, 1fr) 360px' },
+});
+
+const Stack = styled('div')({ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 });
+
+const Card = styled('section', { shouldForwardProp: (prop) => prop !== 'hue' })<{ hue?: string }>(({ theme, hue }) => ({
+  minWidth: 0,
+  padding: '12px 14px',
+  borderRadius: 10,
+  backgroundColor: tk(theme).bg.raised,
+  boxShadow: `inset 0 0 0 1px ${tk(theme).border}`,
+  ...(hue === undefined ? {} : { borderLeft: `4px solid ${tk(theme).hue[hueOf(hue)]}` }),
+}));
+
+const CardHead = styled('div')({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, minWidth: 0 });
+
+const CardTitle = styled('h2')(({ theme }) => ({
+  ...theme.typography.h3,
+  margin: 0,
+  display: 'flex',
+  alignItems: 'center',
+  gap: 6,
+  minWidth: 0,
+  flex: '1 1 160px',
+}));
+
+const Badges = styled('div')({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 10px', minWidth: 0 });
+
+const Tools = styled('div')({ display: 'flex', alignItems: 'center', gap: 2, marginLeft: 'auto' });
+
+const List = styled('ul')({ listStyle: 'none', margin: 0, padding: 0 });
+
+const NodeItem = styled('li', { shouldForwardProp: (prop) => prop !== 'indent' })<{ indent: number }>(({ theme, indent }) => ({
+  marginLeft: indent * 16,
+  paddingTop: 8,
+  borderTop: `1px solid ${tk(theme).divider}`,
+  marginTop: 8,
+}));
+
+const Line = styled('div')({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 10px', minWidth: 0, minHeight: 28 });
+
+const Lead = styled('div')({ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 180px' });
+
+const EpicItem = styled('li', { shouldForwardProp: (prop) => prop !== 'indent' })<{ indent: number }>(({ indent }) => ({
+  display: 'flex',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: '4px 10px',
+  marginLeft: indent * 16,
+  padding: '6px 0',
+  minWidth: 0,
+  '& > :last-child': { flex: '0 1 220px', minWidth: 160 },
+}));
+
+const SideTitle = styled('h2')(({ theme }) => ({ ...theme.typography.h3, margin: '0 0 6px' }));
+
+const AttentionButton = styled('button')(({ theme }) => ({
+  all: 'unset',
+  boxSizing: 'border-box',
+  display: 'flex',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: '2px 8px',
+  width: '100%',
+  minHeight: 36,
+  padding: '6px 8px',
+  borderRadius: 6,
+  cursor: 'pointer',
+  '&:hover': { backgroundColor: tk(theme).bg.hover },
+  '&:focus-visible': { outline: `2px solid ${tk(theme).accent}`, outlineOffset: -2 },
+}));
+
+const Title = styled('span')(({ theme }) => ({
+  ...theme.typography.body2,
+  color: tk(theme).text.primary,
+  minWidth: 0,
+  flex: '1 1 140px',
+  overflowWrap: 'anywhere',
+}));
+
+const SessionItem = styled('li')(({ theme }) => ({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 2,
+  padding: '8px 0',
+  borderTop: `1px solid ${tk(theme).divider}`,
+  '&:first-of-type': { borderTop: 'none' },
+}));
+
+const KPI_ITEMS: readonly { readonly key: Message; readonly tone: KpiTone; readonly value: (kpis: OverviewKpis) => number; readonly sub?: (kpis: OverviewKpis, f: ReturnType<typeof useI18n>['f']) => string }[] = [
+  { key: 'kpiProjects', tone: 'accent', value: (kpis) => kpis.projects },
+  { key: 'kpiOpenTasks', tone: 'accent', value: (kpis) => kpis.openTasks, sub: (kpis, f) => f.startedCount(kpis.startedTasks) },
+  { key: 'epics', tone: 'accent', value: (kpis) => kpis.openEpics, sub: (kpis, f) => f.averagePercent(kpis.epicAveragePercent) },
+  { key: 'kpiBlocked', tone: 'warn', value: (kpis) => kpis.blocked },
+  { key: 'kpiNeedsDecision', tone: 'warn', value: (kpis) => kpis.needsDecision },
+  { key: 'kpiActiveAgents', tone: 'accent', value: (kpis) => kpis.activeAgents },
+];
+
+const KpiStrip = ({ kpis }: { kpis: OverviewKpis }) => {
+  const { t, f } = useI18n();
+  return (
+    <Kpis aria-label={t('overviewSummary')}>
+      {KPI_ITEMS.map((item) => {
+        const value = item.value(kpis);
+        return (
+          <KpiCard key={item.key} tone={value > 0 ? item.tone : 'none'}>
+            <KpiLabel>{t(item.key)}</KpiLabel>
+            <strong>{value}</strong>
+            {item.sub === undefined ? null : <Muted>{item.sub(kpis, f)}</Muted>}
+          </KpiCard>
+        );
+      })}
+    </Kpis>
+  );
+};
+
+const EpicLine = ({ epic, indent, now }: { epic: EpicBar; indent: number; now: Date }) => {
+  const { t, f, locale } = useI18n();
+  return (
+    <EpicItem indent={indent}>
+      <Lead>
+        <EpicDiamond color={epic.color} />
+        <Ref>{epic.ref}</Ref>
+        <TextLink to="/app/epics/$epicRef" params={{ epicRef: epic.ref }}>{epic.name}</TextLink>
+      </Lead>
+      {epic.targetOn === null ? null : <Muted>{f.epicTarget(formatCalendarDate(epic.targetOn, now, locale))}</Muted>}
+      {epic.blocked ? <BlockedPill>{t('epicBlocked')}</BlockedPill> : null}
+      <EpicProgress progress={epic.progress} color={epic.color} />
+    </EpicItem>
+  );
+};
+
+const NodeBadges = ({ node, now, rollup }: { node: OverviewNode; now: Date; rollup: boolean }) => {
+  const { f, locale } = useI18n();
+  const due = rollup ? node.subtreeNextDueOn : node.nextDueOn;
+  const epics = rollup ? node.subtreeEpicCount : node.epics.length;
+  return (
+    <Badges>
+      <Muted>{f.openCount(rollup ? node.totalOpenCount : node.openCount)}</Muted>
+      <Muted>{f.startedCount(rollup ? node.totalStartedCount : node.startedCount)}</Muted>
+      {epics === 0 ? null : <Muted>{rollup ? `${f.epicCount(epics)} · ${f.averagePercent(node.subtreeAveragePercent)}` : f.epicCount(epics)}</Muted>}
+      {due === null ? null : <Muted>{f.nextDue(formatCalendarDate(due, now, locale))}</Muted>}
+    </Badges>
+  );
+};
+
+const SubprojectTree = ({ nodes, now }: { nodes: readonly OverviewNode[]; now: Date }) => (
+  <List>
+    {nodes.map((node) => (
+      <NodeItem key={node.id} indent={node.depth - 2}>
+        <Line>
+          <Lead>
+            <Dot hue={node.color} aria-hidden />
+            <TextLink to="/app/tasks" search={{ project: node.id }}>{node.name}</TextLink>
+          </Lead>
+          <NodeBadges node={node} now={now} rollup={false} />
+        </Line>
+        {node.epics.length === 0 ? null : <List>{node.epics.map((epic) => <EpicLine key={epic.id} epic={epic} indent={1} now={now} />)}</List>}
+        {node.children.length === 0 ? null : <SubprojectTree nodes={node.children} now={now} />}
+      </NodeItem>
+    ))}
+  </List>
+);
+
+const PillarCard = ({ node, now }: { node: OverviewNode; now: Date }) => {
+  const { t, f } = useI18n();
+  const dialog = useProjectDialog();
+  const [collapsed, setCollapsed] = useState(false);
+  const can = dialog?.capabilities(node.id);
+  const hasBody = node.epics.length > 0 || node.children.length > 0;
+  return (
+    <Card hue={node.color} aria-label={node.name}>
+      <CardHead>
+        <CardTitle>
+          {hasBody ? (
+            <IconButton size="small" aria-expanded={!collapsed} aria-label={collapsed ? f.expand(node.name) : f.collapse(node.name)} onClick={() => setCollapsed(!collapsed)}>
+              {collapsed ? <ChevronRight size={16} aria-hidden /> : <ChevronDown size={16} aria-hidden />}
+            </IconButton>
+          ) : null}
+          <TextLink to="/app/tasks" search={{ project: node.id }}>{node.name}</TextLink>
+        </CardTitle>
+        <Tools>
+          {dialog !== null && can?.canAddSubproject === true && node.depth < 3 ? (
+            <Button size="small" variant="text" startIcon={<Plus size={14} aria-hidden />} aria-label={f.addSubprojectTo(node.name)} onClick={() => dialog.create(node.id)}>
+              {t('newSubproject')}
+            </Button>
+          ) : null}
+          {dialog !== null && can?.canEdit === true ? (
+            <IconButton size="small" aria-label={f.editProjectNamed(node.name)} onClick={() => dialog.edit(node.id)}>
+              <Pencil size={14} aria-hidden />
+            </IconButton>
+          ) : null}
+        </Tools>
+      </CardHead>
+      <NodeBadges node={node} now={now} rollup />
+      {collapsed ? null : (
+        <>
+          {node.epics.length === 0 ? null : <List>{node.epics.map((epic) => <EpicLine key={epic.id} epic={epic} indent={0} now={now} />)}</List>}
+          {node.children.length === 0 ? null : <SubprojectTree nodes={node.children} now={now} />}
+        </>
+      )}
+    </Card>
+  );
+};
+
+const REASONS = { agentQuestion: 'reasonAgentQuestion', agentReview: 'reasonAgentReview' } as const;
+
+const AttentionCard = ({ overview }: { overview: Overview }) => {
+  const { t } = useI18n();
+  const inspector = useTaskInspector();
+  const rows: readonly { readonly id: string; readonly ref: string; readonly title: string; readonly tags: ReactNode }[] = [
+    ...overview.needsDecision.map((task) => ({
+      id: task.id, ref: task.ref, title: task.title,
+      tags: task.reasons.map((reason) => <StateChip key={reason} tone="attention">{t(REASONS[reason])}</StateChip>),
+    })),
+    ...overview.blocked.map((task) => ({ id: task.id, ref: task.ref, title: task.title, tags: <BlockedPill>{t('kpiBlocked')}</BlockedPill> })),
+  ];
+  return (
+    <Card aria-labelledby="overview-attention">
+      <SideTitle id="overview-attention">{t('overviewAttention')}</SideTitle>
+      {rows.length === 0 ? <Muted>{t('overviewNothingNeedsYou')}</Muted> : (
+        <List>
+          {rows.map((row) => (
+            <li key={`${row.id}:${row.ref}`}>
+              <AttentionButton type="button" onClick={(event) => inspector?.open(row.ref, event.currentTarget)}>
+                <Ref>{row.ref}</Ref>
+                <Title>{row.title}</Title>
+                {row.tags}
+              </AttentionButton>
+            </li>
+          ))}
+        </List>
+      )}
+    </Card>
+  );
+};
+
+const SessionsCard = ({ overview, projectNames }: { overview: Overview; projectNames: ReadonlyMap<string, string> }) => {
+  const { t } = useI18n();
+  const instant = useInstant();
+  const activeIds = new Set(overview.activeWorkLogs.map((log) => log.id));
+  const unrouted = overview.unroutedWorkLogs.filter((log) => !activeIds.has(log.id));
+  const total = overview.activeWorkLogs.length + unrouted.length;
+  return (
+    <Card aria-labelledby="overview-sessions">
+      <SideTitle id="overview-sessions">{t('overviewAgentSessions')}</SideTitle>
+      {total === 0 ? <Muted>{t('overviewNoAgentSessions')}</Muted> : (
+        <List>
+          {overview.activeWorkLogs.map((log) => (
+            <SessionItem key={log.id} aria-label={t('workLogLabel')}>
+              <Line>
+                <AgentBadge kind={log.agentKind} />
+                <StateChip tone={STATE_CHIPS.active.tone}>{t(STATE_CHIPS.active.copyKey)}</StateChip>
+                <Muted>{log.host}</Muted>
+              </Line>
+              {log.projectId === null ? null : <Title>{projectNames.get(log.projectId) ?? ''}</Title>}
+              <Line>
+                <Muted>{`${t('workLogLastActivity')} ${instant(log.lastActivityAt)}`}</Muted>
+                <OpenThread open={log.open} />
+              </Line>
+            </SessionItem>
+          ))}
+          {unrouted.map((log) => {
+            const chip = STATE_CHIPS[log.displayState];
+            return (
+              <SessionItem key={log.id} aria-label={t('workLogLabel')}>
+                <Line>
+                  <AgentBadge kind={log.agentKind} />
+                  <StateChip tone={chip.tone}>{t(chip.copyKey)}</StateChip>
+                  <Muted>{log.host}</Muted>
+                  <Muted>{t('overviewUnrouted')}</Muted>
+                </Line>
+                {log.title === null ? null : <Title>{log.title}</Title>}
+                <Line>
+                  <Muted>{`${t('workLogLastActivity')} ${instant(log.lastActivityAt)}`}</Muted>
+                  <OpenThread open={log.open} />
+                </Line>
+              </SessionItem>
+            );
+          })}
+        </List>
+      )}
+    </Card>
+  );
+};
+
+export const OverviewPage = () => {
+  const { t } = useI18n();
+  const dialog = useProjectDialog();
+  const overview = useQuery(actions.overview);
+  const projects = useQuery(actions.projects);
+  const [span] = useState(() => overviewWindow(localDate(new Date())));
+  const portfolio = useQuery(actions.portfolio(span));
+  const now = useMinuteClock(overview.dataUpdatedAt);
+  const rows = projects.data?.items ?? [];
+  const roots = buildHierarchy({ projects: rows, overview: overview.data, portfolio: portfolio.data });
+  const projectNames = new Map(rows.map((project) => [project.id, project.name]));
+  const unassigned = portfolio.data?.unassignedEpics ?? [];
+  const failed = overview.error ?? projects.error;
+
+  return (
+    <PageColumn
+      wide
+      title={t('overview')}
+      actions={
+        <>
+          <ActionLink to="/app/portfolio"><ChartGantt size={15} aria-hidden />{t('portfolio')}</ActionLink>
+          {dialog === null ? null : (
+            <Button variant="contained" startIcon={<Plus size={15} aria-hidden />} onClick={() => dialog.create()}>{t('newProject')}</Button>
+          )}
+        </>
+      }
+    >
+      {overview.isPending || projects.isPending ? <LoadingLine>{t('overviewLoading')}</LoadingLine> : null}
+      {failed === null ? null : <Alert severity="error">{t(errorMessage(failed))}</Alert>}
+      {overview.data === undefined ? null : <KpiStrip kpis={overviewKpis(rows, overview.data)} />}
+      {overview.data === undefined || projects.data === undefined ? null : (
+        <Columns>
+          <Stack>
+            {roots.length === 0 ? (
+              <EmptyState
+                icon={FolderTree}
+                action={dialog === null ? undefined : (
+                  <Button variant="contained" startIcon={<Plus size={15} aria-hidden />} onClick={() => dialog.create()}>{t('overviewCreateFirst')}</Button>
+                )}
+              >
+                {t('overviewNoProjects')}
+              </EmptyState>
+            ) : roots.map((node) => <PillarCard key={node.id} node={node} now={now} />)}
+            {unassigned.length === 0 ? null : (
+              <Card aria-labelledby="overview-unassigned">
+                <SideTitle id="overview-unassigned">{t('overviewUnassignedEpics')}</SideTitle>
+                <List>{unassigned.map((epic) => <EpicLine key={epic.id} epic={epic} indent={0} now={now} />)}</List>
+              </Card>
+            )}
+          </Stack>
+          <Stack>
+            <AttentionCard overview={overview.data} />
+            <SessionsCard overview={overview.data} projectNames={projectNames} />
+          </Stack>
+        </Columns>
+      )}
+    </PageColumn>
+  );
+};
