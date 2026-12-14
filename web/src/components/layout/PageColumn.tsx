@@ -22,7 +22,7 @@ const TitleRow = styled('div')(({ theme }) => ({
   [theme.breakpoints.down('md')]: { margin: '16px 0' },
 }));
 
-const Actions = styled('div')({ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 });
+const Actions = styled('div')({ marginLeft: 'auto', display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: 8 });
 
 const Subtitle = styled('span')(({ theme }) => ({
   ...theme.typography.body1,

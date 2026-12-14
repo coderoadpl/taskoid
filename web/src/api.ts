@@ -1,7 +1,7 @@
 import { context, trace } from '@opentelemetry/api';
 
 import { createBetterAuthClientAdapter } from '@taskoid/auth-client';
-import { PAGE_LIMIT_MAX, changesPageSchema, type LiveEvent } from '@taskoid/contract';
+import { PAGE_LIMIT_MAX, changesPageSchema, type LiveEvent, type PortfolioQuery, type WorkLogsQuery } from '@taskoid/contract';
 import {
   addDomainMutation,
   addTodoInvalidates,
@@ -96,6 +96,20 @@ import {
   type TasksPageFilter,
   verifyBackupCodeMutation,
   verifyTotpMutation,
+  archiveProjectMutation,
+  createProjectMutation,
+  deleteProjectMutation,
+  overviewInvalidates,
+  overviewQuery,
+  portfolioInvalidates,
+  portfolioQuery,
+  projectWriteInvalidates,
+  projectsInvalidates,
+  taskWorkLogsQuery,
+  unarchiveProjectMutation,
+  updateProjectMutation,
+  workLogsInvalidates,
+  workLogsQuery,
 } from '@taskoid/client';
 
 /**
@@ -171,6 +185,20 @@ export const actions = {
   epicWriteInvalidates,
   epicsInvalidates,
   projects: projectsQuery(apiClient),
+  projectsInvalidates,
+  createProject: createProjectMutation(apiClient),
+  updateProject: updateProjectMutation(apiClient),
+  archiveProject: archiveProjectMutation(apiClient),
+  unarchiveProject: unarchiveProjectMutation(apiClient),
+  deleteProject: deleteProjectMutation(apiClient),
+  projectWriteInvalidates,
+  overview: overviewQuery(apiClient),
+  overviewInvalidates,
+  portfolio: (query: PortfolioQuery) => portfolioQuery(apiClient, query),
+  portfolioInvalidates,
+  taskWorkLogs: (taskId: string) => taskWorkLogsQuery(apiClient, taskId),
+  workLogs: (query: WorkLogsQuery) => workLogsQuery(apiClient, query),
+  workLogsInvalidates,
   workspace: workspaceQuery(apiClient),
   addTask: addTaskMutation(apiClient),
   addTaskInvalidates,

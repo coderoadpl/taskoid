@@ -49,7 +49,7 @@ describe('day view descriptors', () => {
     const { api } = recordingApi();
     const key = tasksByDayQuery(api, { dueTo: '2026-11-29', open: 'true' }).queryKey;
     expect(key).toEqual(['tasks', 'list', 'days', null, '2026-11-29', null, null, 'true']);
-    expect(key.slice(0, 2)).toEqual(addTaskInvalidates().queryKey);
+    expect(key.slice(0, 2)).toEqual(addTaskInvalidates()[0]?.queryKey);
     expect(sectionsQuery(api, task.projectId).queryKey).toEqual(['sections', task.projectId]);
   });
 
@@ -71,7 +71,7 @@ describe('day view descriptors', () => {
     const { api, calls } = recordingApi();
     const client = newClient();
     expect(boardTasksQuery(api, undefined).queryKey).toEqual(['tasks', 'list', 'board', null]);
-    expect(boardTasksQuery(api, task.projectId).queryKey.slice(0, 2)).toEqual(addTaskInvalidates().queryKey);
+    expect(boardTasksQuery(api, task.projectId).queryKey.slice(0, 2)).toEqual(addTaskInvalidates()[0]?.queryKey);
     expect((await client.fetchQuery(boardTasksQuery(api, task.projectId))).items).toHaveLength(2);
     expect(await client.fetchQuery(projectStatusesQuery(api, task.projectId))).toEqual({ items: [], nextCursor: null });
     expect(await client.fetchQuery(labelsQuery(api))).toEqual({ items: [], nextCursor: null });

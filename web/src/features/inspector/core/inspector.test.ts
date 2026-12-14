@@ -3,16 +3,17 @@ import { describe, expect, it } from 'vitest';
 import {
   buildTimeline,
   createInspectorCore,
-  fixtureWorkLog,
   hasMoreComments,
   inspectorMode,
   neighbours,
   nextCommentCursor,
   TASK_REF_PATTERN,
+  toWorkLogEntries,
   type CommentPage,
   type GatewayResult,
   type InspectorGateway,
 } from './index.js';
+import { isWebUrl, shellCommand, workLogAction, type WorkLogEntry, type WorkLogRecord } from './work-log.js';
 
 interface Comment { id: string; createdAt: string; deletedAt: string | null }
 interface Audit { id: string; seq: string; at: string }
@@ -21,6 +22,22 @@ const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 9, minute)).toISOS
 const comment = (id: string, minute: number, deletedAt: string | null = null): Comment => ({ id, createdAt: at(minute), deletedAt });
 const audit = (seq: number, minute: number): Audit => ({ id: `aud_${seq}`, seq: String(seq), at: at(minute) });
 const page = (items: Comment[], nextCursor: string | null = null): CommentPage<Comment> => ({ items, nextCursor });
+const workLogRecord = (id: string, startedAt: string, open: WorkLogRecord['open']): WorkLogRecord => ({
+  id,
+  agentKind: 'claude-code',
+  state: 'ended',
+  host: 'elitedesk',
+  title: null,
+  summary: null,
+  startedAt,
+  lastActivityAt: startedAt,
+  open,
+});
+const workLogEntry = (id: string, startedAt: string): WorkLogEntry => {
+  const [entry] = toWorkLogEntries([workLogRecord(id, startedAt, { kind: 'url', url: 'https://example.test/thread' })]);
+  if (entry === undefined) throw new Error('no entry');
+  return entry;
+};
 const keys = (items: readonly { key: string }[]) => items.map((item) => item.key);
 
 describe('inspector timeline', () => {
@@ -29,7 +46,7 @@ describe('inspector timeline', () => {
       tab: 'all',
       commentPages: [page([comment('cmt_b', 5), comment('cmt_a', 1)])],
       audit: [audit(1, 0), audit(2, 3)],
-      workLog: [{ id: 'wlg_1', at: at(4), minutes: 30, sample: true }],
+      workLog: [workLogEntry('wlg_1', at(4))],
     });
     expect(keys(timeline)).toEqual(['aud_1', 'cmt_a', 'aud_2', 'wlg_1', 'cmt_b']);
   });
@@ -39,7 +56,7 @@ describe('inspector timeline', () => {
       tab: 'all',
       commentPages: [page([comment('cmt_b', 2), comment('cmt_a', 2)])],
       audit: [audit(10, 2), audit(9, 2)],
-      workLog: [{ id: 'wlg_1', at: at(2), minutes: 15, sample: true }],
+      workLog: [workLogEntry('wlg_1', at(2))],
     });
     expect(keys(timeline)).toEqual(['aud_9', 'aud_10', 'cmt_a', 'cmt_b', 'wlg_1']);
   });
@@ -63,7 +80,7 @@ describe('inspector timeline', () => {
 
   it('places nothing after the last loaded comment while older comment pages remain', () => {
     const commentPages = [page([comment('cmt_a', 1), comment('cmt_b', 4)], 'c1')];
-    const timeline = buildTimeline({ tab: 'all', commentPages, audit: [audit(1, 0), audit(2, 5)], workLog: [{ id: 'wlg_1', at: at(9), minutes: 15, sample: true }] });
+    const timeline = buildTimeline({ tab: 'all', commentPages, audit: [audit(1, 0), audit(2, 5)], workLog: [workLogEntry('wlg_1', at(9))] });
     expect(keys(timeline)).toEqual(['aud_1', 'cmt_a', 'cmt_b']);
     expect(hasMoreComments(commentPages)).toBe(true);
     expect(nextCommentCursor(commentPages)).toBe('c1');
@@ -76,7 +93,7 @@ describe('inspector timeline', () => {
     const sources = {
       commentPages: [page([comment('cmt_a', 1)])],
       audit: [audit(1, 0)],
-      workLog: [{ id: 'wlg_1', at: at(2), minutes: 15, sample: true }],
+      workLog: [workLogEntry('wlg_1', at(2))],
     };
     expect(keys(buildTimeline({ ...sources, tab: 'all' }))).toEqual(['aud_1', 'cmt_a', 'wlg_1']);
     expect(keys(buildTimeline({ ...sources, tab: 'comments' }))).toEqual(['cmt_a']);
@@ -85,7 +102,7 @@ describe('inspector timeline', () => {
 
   it('shows the whole history on the History tab while newer comment pages remain', () => {
     const commentPages = [page([comment('cmt_a', 1)], 'c1')];
-    const timeline = buildTimeline({ tab: 'history', commentPages, audit: [audit(1, 0), audit(2, 5)], workLog: [{ id: 'wlg_1', at: at(9), minutes: 15, sample: true }] });
+    const timeline = buildTimeline({ tab: 'history', commentPages, audit: [audit(1, 0), audit(2, 5)], workLog: [workLogEntry('wlg_1', at(9))] });
     expect(keys(timeline)).toEqual(['aud_1', 'aud_2', 'wlg_1']);
   });
 
@@ -118,21 +135,35 @@ describe('inspector navigation', () => {
   });
 });
 
-describe('inspector work log seam', () => {
-  it('gives every task one deterministic sample entry at its creation', () => {
-    const task = { id: 'tsk_01', createdAt: at(0) };
-    const [entry] = fixtureWorkLog.entries(task);
-    expect(entry).toMatchObject({ at: at(0), sample: true });
-    expect(entry?.minutes).toBeGreaterThan(0);
-    expect((entry?.minutes ?? 1) % 15).toBe(0);
-    expect(fixtureWorkLog.entries(task)).toEqual(fixtureWorkLog.entries({ ...task }));
+describe('inspector work logs', () => {
+  it('places a work log at its start and keeps every display field', () => {
+    const record = { ...workLogRecord('wlg_1', at(4), { kind: 'url', url: 'https://example.test/t/1' }), title: 'Fix', summary: 'Done', lastActivityAt: at(7) };
+    expect(toWorkLogEntries([record])).toEqual([{
+      id: 'wlg_1', at: at(4), agentKind: 'claude-code', state: 'ended', host: 'elitedesk', title: 'Fix', summary: 'Done',
+      startedAt: at(4), lastActivityAt: at(7), action: { kind: 'link', url: 'https://example.test/t/1' },
+    }]);
   });
 
-  it('threads the injected descriptors and work log through the core', () => {
-    const descriptors = { task: { queryKey: ['task'] }, comments: { queryKey: ['comments'] }, audit: { queryKey: ['audit'] } };
-    const core = createInspectorCore({ descriptors, workLog: fixtureWorkLog, gateway: { addComment: () => Promise.resolve({ ok: true }) } });
+  it('links only http and https addresses', () => {
+    expect(['https://a.test/x', 'http://a.test'].every(isWebUrl)).toBe(true);
+    expect(['javascript:alert(1)', 'file:///etc/passwd', 't3://thread/1', 'not a url'].some(isWebUrl)).toBe(false);
+    expect(workLogAction({ kind: 'url', url: 'javascript:alert(1)' })).toEqual({ kind: 'copyLink', text: 'javascript:alert(1)' });
+  });
+
+  it('turns a terminal session into a quoted resume command to copy, never to run', () => {
+    expect(workLogAction({ kind: 'terminal', agentKind: 'claude-code', sessionId: 'abc', host: 'elitedesk', cwd: '/home/me/my repo', argv: ['claude', '--resume', 'abc', "it's"] })).toEqual({ kind: 'copyCommand', text: `cd '/home/me/my repo' && claude --resume abc 'it'\\''s'` });
+    expect(shellCommand(['codex', 'resume', 'x-1'], null)).toBe('codex resume x-1');
+  });
+
+  it('copies an opaque handle under its own label', () => {
+    expect(workLogAction({ kind: 'copy', text: 'session-42', label: 'Session id' })).toEqual({ kind: 'copy', text: 'session-42', label: 'Session id' });
+  });
+
+  it('threads the injected descriptors through the core', () => {
+    const descriptors = { task: { queryKey: ['task'] }, comments: { queryKey: ['comments'] }, audit: { queryKey: ['audit'] }, workLogs: { queryKey: ['worklogs'] } };
+    const core = createInspectorCore({ descriptors, gateway: { addComment: () => Promise.resolve({ ok: true }) } });
     expect(core.inspectorSelectors.task).toBe(descriptors.task);
-    expect(core.inspectorSelectors.workLog).toBe(fixtureWorkLog);
+    expect(core.inspectorSelectors.workLogs).toBe(descriptors.workLogs);
   });
 });
 
@@ -145,8 +176,8 @@ const deferredGateway = () => {
       calls.push({ ...input, settle: resolve });
     }),
   };
-  const descriptors = { task: null, comments: null, audit: null };
-  return { calls, core: createInspectorCore({ descriptors, workLog: fixtureWorkLog, gateway }) };
+  const descriptors = { task: null, comments: null, audit: null, workLogs: null };
+  return { calls, core: createInspectorCore({ descriptors, gateway }) };
 };
 
 const statuses = (core: ReturnType<typeof deferredGateway>['core'], taskId: string) =>
@@ -182,8 +213,8 @@ describe('inspector activity store', () => {
   });
 
   it('treats a rejected gateway call as a failed send', async () => {
-    const descriptors = { task: null, comments: null, audit: null };
-    const core = createInspectorCore({ descriptors, workLog: fixtureWorkLog, gateway: { addComment: () => Promise.reject(new Error('offline')) } });
+    const descriptors = { task: null, comments: null, audit: null, workLogs: null };
+    const core = createInspectorCore({ descriptors, gateway: { addComment: () => Promise.reject(new Error('offline')) } });
     core.send({ type: 'commentSendRequested', taskId: 'tsk_1', key: 'k1', body: 'Note' });
     await flush();
     expect(core.inspectorSelectors.activity('tsk_1').pending).toEqual([{ key: 'k1', body: 'Note', status: 'failed' }]);

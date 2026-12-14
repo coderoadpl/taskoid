@@ -32,7 +32,7 @@ export const TaskRelationsDialog = ({ task, onClose }: { task: { id: string; ref
   const [ref, setRef] = useState('');
   const [kind, setKind] = useState<TaskRelationCreateInput['kind']>('relates_to');
   const relations = useQuery(actions.taskRelations(task.id));
-  const refresh = () => client.invalidateQueries(actions.taskRelationWriteInvalidates());
+  const refresh = () => Promise.all(actions.taskRelationWriteInvalidates().map((filter) => client.invalidateQueries(filter)));
   const add = useMutation({ ...actions.addTaskRelation, onSuccess: () => { setRef(''); return refresh(); } });
   const remove = useMutation({ ...actions.deleteTaskRelation, onSuccess: refresh });
   const pending = add.isPending || remove.isPending;

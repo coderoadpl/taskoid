@@ -1,12 +1,13 @@
 import { useQueries, useQuery } from '@tanstack/react-query';
 import {
-  Calendar, CalendarClock, CalendarDays, CircleCheck, CircleDot, Copy, Diamond, Flag, Folder, FolderInput, Hash, Inbox, Keyboard, Layers, Link,
+  Calendar, CalendarClock, CalendarDays, CircleCheck, CircleDot, Copy, Diamond, Flag, Folder, FolderInput, FolderPlus, Hash, Inbox, Keyboard, Layers, Link,
   ListTodo, LogOut, Palette, Plus, Settings, SquareKanban, Tag, Trash2, UserRound, Users, type LucideIcon,
 } from 'lucide-react';
 
 import { shortcutById, withDate, type ShortcutId } from '@taskoid/domain';
 
 import { actions } from '../../api.js';
+import { useProjectDialog } from '../../components/ui/project-dialog-context.js';
 import { useAppearanceControls } from '../../components/ui/ThemeSwitcher.js';
 import { useI18n } from '../../i18n/locale.js';
 import { copyText, taskLink } from '../../lib/clipboard.js';
@@ -68,6 +69,7 @@ const sameName = (left: string, right: string) => left.localeCompare(right, unde
 export const usePaletteItems = ({ layer, active, canSeeMembers, commands, navigate, openTask, openPicker, remove, followed, run, onSignOut }: PaletteSource) => {
   const { t, f, locale } = useI18n();
   const appearance = useAppearanceControls();
+  const projectDialog = useProjectDialog();
   const open = active && (layer.kind === 'palette' || layer.kind === 'picker');
   const field = layer.kind === 'picker' ? layer.field : null;
   const targets = layer.kind === 'palette' || layer.kind === 'picker' ? layer.targets : [];
@@ -130,6 +132,7 @@ export const usePaletteItems = ({ layer, active, canSeeMembers, commands, naviga
     ].map((item) => ({ ...item, group: commandGroup, secondary: targets.join(', ') }));
     return [
       { key: 'cmd:quickAdd', group: commandGroup, label: t('shortcutQuickAdd'), icon: icon(Plus), keys: keysOf('quickAdd'), run: () => run('quickAdd') },
+      ...(projectDialog === null ? [] : [{ key: 'cmd:newProject', group: commandGroup, label: t('newProject'), icon: icon(FolderPlus), run: () => projectDialog.create() }]),
       ...onTargets,
       { key: 'cmd:cheatSheet', group: commandGroup, label: t('shortcutCheatSheet'), icon: icon(Keyboard), keys: keysOf('cheatSheet'), run: () => run('cheatSheet') },
       { key: 'cmd:signOut', group: commandGroup, label: t('commandSignOut'), icon: icon(LogOut), run: onSignOut },

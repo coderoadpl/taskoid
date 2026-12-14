@@ -37,6 +37,7 @@ import { endInspectorSession } from './features/inspector/index.web.js';
 import { ShortcutActions, ShortcutMenuItems } from './features/shortcuts/ShortcutActions.js';
 import { ShortcutLayer } from './features/shortcuts/ShortcutLayer.js';
 import { QuickAddHost } from './features/tasks/QuickAddHost.js';
+import { ProjectDialogHost, useProjectNavHandlers } from './features/projects/ProjectDialogHost.js';
 import { useQuickAddRequest } from './features/tasks/quick-add-context.js';
 import { groupToday, mergeById } from './lib/day-groups.js';
 import { localDate } from './lib/due.js';
@@ -153,6 +154,7 @@ const useCollapsedProjects = (slug: string) => {
 const WorkspaceProjects = ({ collapsed, toggle }: ReturnType<typeof useCollapsedProjects>) => {
   const { t, f, locale } = useI18n();
   const projects = useQuery(actions.projects);
+  const navHandlers = useProjectNavHandlers();
   const number = new Intl.NumberFormat(intlLocale(locale));
   const listed = (projects.data?.items ?? []).filter((project) => !project.isInbox);
   const notice = projects.isPending ? t('loadingProjects') : projects.isError ? t(errorMessage(projects.error)) :
@@ -160,6 +162,8 @@ const WorkspaceProjects = ({ collapsed, toggle }: ReturnType<typeof useCollapsed
   return (
     <ProjectsNav projects={listed} collapsed={collapsed} notice={notice}
       toggle={toggle}
+      onAddProject={navHandlers.onAddProject}
+      onEditProject={navHandlers.onEditProject}
       renderLink={(project, dot) => {
         const open = project.openTaskCount;
         return (
@@ -322,9 +326,11 @@ const Shell = ({ tenant = null, account = null, session = 'none', state }: Shell
     <ThemeProvider theme={accentTheme}>
       <LiveProvider enabled={tenant != null}>
         <ShortcutLayer>
-          <QuickAddHost projectId={project} location={href}>
-            <InspectorHost isOwner={tenant?.staffRole === 'owner'} canReadAudit={tenant?.staffRole === 'owner' || tenant?.staffRole === 'admin'} session={session}>{shell}</InspectorHost>
-          </QuickAddHost>
+          <ProjectDialogHost>
+            <QuickAddHost projectId={project} location={href}>
+              <InspectorHost isOwner={tenant?.staffRole === 'owner'} canReadAudit={tenant?.staffRole === 'owner' || tenant?.staffRole === 'admin'} session={session}>{shell}</InspectorHost>
+            </QuickAddHost>
+          </ProjectDialogHost>
         </ShortcutLayer>
       </LiveProvider>
     </ThemeProvider>

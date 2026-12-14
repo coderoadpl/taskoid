@@ -66,9 +66,9 @@ describe('epic descriptors', () => {
     expect(epicTasksQuery(api, epic.id).queryKey).toEqual(['tasks', 'list', 'epic', epic.id]);
     expect(tasksQuery(api, undefined, { epicId: epic.id }).queryKey).toEqual(['tasks', 'list', null, epic.id]);
     expect(currentMeQuery(api).queryKey).toEqual(['me', 'current']);
-    expect(epicsInvalidates()).toEqual({ queryKey: ['epics'] });
-    expect(epicWriteInvalidates()).toEqual([{ queryKey: ['epics'] }, { queryKey: ['tasks', 'list'] }]);
-    expect(taskWriteInvalidates()).toEqual([{ queryKey: ['tasks'] }, { queryKey: ['epics'] }, projectCountsInvalidates()]);
+    expect(epicsInvalidates()).toEqual([{ queryKey: ['epics'] }, { queryKey: ['overview'] }, { queryKey: ['portfolio'] }]);
+    expect(epicWriteInvalidates()).toEqual([{ queryKey: ['epics'] }, { queryKey: ['tasks', 'list'] }, { queryKey: ['overview'] }, { queryKey: ['portfolio'] }]);
+    expect(taskWriteInvalidates()).toEqual([{ queryKey: ['tasks'] }, { queryKey: ['epics'] }, projectCountsInvalidates(), { queryKey: ['overview'] }, { queryKey: ['portfolio'] }]);
   });
 
   it('reads every page of an epic and its linked tasks, and filters the task list by epic', async () => {

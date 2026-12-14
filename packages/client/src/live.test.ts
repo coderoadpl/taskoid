@@ -129,17 +129,18 @@ describe('changeInvalidates', () => {
   const keys = (entityType: string) => changeInvalidates(entityType).map((filter) => filter.queryKey);
 
   it('refreshes task reads, epic progress, project counts and the audit feeds for a task change', () => {
-    expect(keys('task')).toEqual([['tasks'], ['epics'], ['projects', 'all'], ['audit']]);
+    expect(keys('task')).toEqual([['tasks'], ['epics'], ['projects', 'all'], ['overview'], ['portfolio'], ['audit']]);
   });
 
   it('maps every audited entity type to the reads it can stale', () => {
     expect(keys('comment')).toEqual([['tasks'], ['audit']]);
-    expect(keys('task_relation')).toEqual([['tasks'], ['audit']]);
-    expect(keys('epic')).toEqual([['epics'], ['tasks'], ['audit']]);
+    expect(keys('task_relation')).toEqual([['tasks'], ['overview'], ['portfolio'], ['audit']]);
+    expect(keys('epic')).toEqual([['epics'], ['tasks'], ['overview'], ['portfolio'], ['audit']]);
     expect(keys('label')).toEqual([['labels'], ['tasks'], ['audit']]);
-    expect(keys('project')).toEqual([['projects', 'all'], ['statuses'], ['sections'], ['tasks'], ['epics'], ['audit']]);
-    expect(keys('status')).toEqual([['statuses'], ['tasks'], ['projects', 'all'], ['epics'], ['audit']]);
+    expect(keys('project')).toEqual([['projects', 'all'], ['statuses'], ['sections'], ['tasks'], ['epics'], ['overview'], ['portfolio'], ['audit']]);
+    expect(keys('status')).toEqual([['statuses'], ['tasks'], ['projects', 'all'], ['epics'], ['overview'], ['portfolio'], ['audit']]);
     expect(keys('section')).toEqual([['sections'], ['tasks'], ['audit']]);
+    expect(keys('work_log')).toEqual([['worklogs'], ['overview'], ['portfolio'], ['audit']]);
     expect(keys('actor')).toEqual([['workspace'], ['me'], ['tasks'], ['audit']]);
     expect(keys('workspace')).toEqual([['workspace'], ['me'], ['tenants'], ['audit']]);
   });
@@ -150,7 +151,7 @@ describe('changeInvalidates', () => {
   });
 
   it('merges a batch of entity types into one deduplicated filter list', () => {
-    expect(liveInvalidates(['task', 'comment', 'task']).map((filter) => filter.queryKey)).toEqual([['tasks'], ['epics'], ['projects', 'all'], ['audit']]);
+    expect(liveInvalidates(['task', 'comment', 'task']).map((filter) => filter.queryKey)).toEqual([['tasks'], ['epics'], ['projects', 'all'], ['overview'], ['portfolio'], ['audit']]);
     expect(liveInvalidates(['task', 'constructor'])).toEqual(liveResetInvalidates());
     expect(liveInvalidates('all')).toEqual(liveResetInvalidates());
   });

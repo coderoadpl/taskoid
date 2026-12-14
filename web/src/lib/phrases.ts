@@ -123,12 +123,13 @@ const en = {
   auditSummary: (action: string, fields: readonly string[]) =>
     englishAction[action] ?? (fields.length === 0 ? action : `Changed ${fieldList(fields, englishField)}`),
   auditChange: (field: string) => englishField[field] ?? field,
-  workLogged: (minutes: number) => `Logged ${durationText(minutes)}`,
   subtaskCount: (done: number, total: number) => `${done}/${total}`,
   estimateValue: (estimate: number) => `${estimate} pt`,
   commentFrom: (name: string) => `Comment from ${name}`,
   tasksToast: (verb: string, refs: readonly string[]) => `${verb} ${refs.join(', ')}`,
   taskInProject: (ref: string, project: string) => `${ref} · ${project}`,
+  editProjectNamed: (name: string) => `Edit ${name}`,
+  projectArchivedNamed: (name: string) => `Archived “${name}”`,
 };
 
 const pl: typeof en = {
@@ -206,12 +207,13 @@ const pl: typeof en = {
   auditSummary: (action, fields) =>
     polishAction[action] ?? (fields.length === 0 ? action : `Zmieniono: ${fieldList(fields, polishField)}`),
   auditChange: (field) => polishField[field] ?? field,
-  workLogged: (minutes) => `Zarejestrowano ${durationText(minutes)}`,
   subtaskCount: (done, total) => `${done}/${total}`,
   estimateValue: (estimate) => `${estimate} pkt`,
   commentFrom: (name) => `Komentarz: ${name}`,
   tasksToast: (verb, refs) => `${verb}: ${refs.join(', ')}`,
   taskInProject: (ref, project) => `${ref} · ${project}`,
+  editProjectNamed: (name) => `Edytuj: ${name}`,
+  projectArchivedNamed: (name) => `Zarchiwizowano projekt „${name}”`,
 };
 
 const phrases = { en, pl };

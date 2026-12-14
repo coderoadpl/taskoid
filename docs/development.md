@@ -279,7 +279,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   [ADR-0020](decisions/0020-native-clients.md)), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links),
   vitest with coverage (`node`/`web`/`config`), and then the compiler/gate probes (`pnpm run test:probes`)
-  in a separate single-fork run without coverage across **<!--count:test-files-->295<!--/count--> test files**; coverage thresholds are
+  in a separate single-fork run without coverage across **<!--count:test-files-->298<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
@@ -297,8 +297,8 @@ The test harnesses receive those endpoints through the environment; local defaul
 
 Two more levels run outside `check` (browser + Postgres) —
 <!--count:integration-tests-->348<!--/count--> integration tests against a real
-Postgres and <!--count:e2e-tests-->47<!--/count--> Playwright tests across
-<!--count:e2e-specs-->17<!--/count--> spec files. `task-relations.spec.ts`
+Postgres and <!--count:e2e-tests-->49<!--/count--> Playwright tests across
+<!--count:e2e-specs-->18<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and
 board, and verifies that unlinking clears relation-only blocking without
 removing an independent manual lock. `quick-add.spec.ts` runs the two US-025
@@ -310,8 +310,12 @@ carrying the status and the rank anchors, and the WIP header reads
 move; a third test drives the keyboard drag and its Undo. `inspector.spec.ts`
 opens a task in the inspector at 1440, 1000 and 600 pixels (docked, overlay,
 full screen), adds a comment and changes the priority, then checks that the
-comment, the audit line and the sample work log sit in one oldest-first
-timeline and that a reload keeps the task open. `shortcuts.spec.ts` presses
+comment, the audit line and a real work log, linked to the task through the
+work log API, sit in one oldest-first timeline and that a reload keeps the task
+open. `projects.spec.ts` creates a top-level project and a nested subproject
+from the sidebar, the page header and the command palette, then renames,
+recolors and reparents one and checks the hierarchy after a reload; a second
+test opens the edit dialog at 390 pixels. `shortcuts.spec.ts` presses
 every available shortcut on a pinned browser clock (so the `g` sequence
 timeout is deterministic), walks the board column by column past a collapsed
 Done column and drives both #35 sequences; `palette.spec.ts` runs every

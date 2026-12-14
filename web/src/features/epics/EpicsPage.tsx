@@ -95,7 +95,7 @@ const CreateEpic = () => {
   const [targetOn, setTargetOn] = useState<string | null>(null);
   const create = useMutation({
     ...actions.createEpic,
-    onSettled: () => queryClient.invalidateQueries(actions.epicsInvalidates()),
+    onSettled: () => Promise.all(actions.epicsInvalidates().map((filter) => queryClient.invalidateQueries(filter))),
   });
   return (
     <>

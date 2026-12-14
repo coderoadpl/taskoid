@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page, type PlaywrightTestArgs, type TestInfo } from '@playwright/test';
-import { API_ROUTES, envelopeSchema, epicWriteResultSchema, projectWireSchema, taskCreateOutputSchema } from '@taskoid/contract';
+import { API_ROUTES, envelopeSchema, epicWriteResultSchema, projectWireSchema, taskCreateOutputSchema, workLogWriteResultSchema } from '@taskoid/contract';
 
 import { pressPaletteShortcut } from './palette-shortcut.js';
 
@@ -44,6 +44,21 @@ const seedTask = async (page: Page, origin: string, key: string, title: string) 
   return { projectId: project.data.id, task: result.data.task };
 };
 
+const seedWorkLog = async (page: Page, origin: string, sessionId: string, taskId: string) => {
+  const title = `Agent session ${sessionId}`;
+  const threadUrl = `https://agents.example.test/threads/${sessionId}`;
+  const upsert = await page.request.put(API_ROUTES.workLogUpsert.path.replace(':agentKind', 'claude-code').replace(':id', sessionId), {
+    headers: { origin },
+    data: { host: 'e2e-host', title, summary: 'Drafted the release notes', threadUrl, state: 'ended', startedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString() },
+  });
+  expect(upsert.status(), await upsert.text()).toBe(200);
+  const workLog = envelopeSchema(workLogWriteResultSchema).parse(await upsert.json());
+  if (!workLog.ok) throw new Error('Work log fixture failed');
+  const link = await page.request.put(API_ROUTES.workLogLinkTask.path.replace(':id', workLog.data.workLog.id).replace(':taskId', taskId), { headers: { origin }, data: {} });
+  expect(link.status(), await link.text()).toBe(200);
+  return { title, threadUrl };
+};
+
 const kindIndex = async (timeline: Locator, kind: string, text?: string) => {
   const items = timeline.locator('li[data-kind]:not([data-pending])');
   const count = await items.count();
@@ -60,7 +75,9 @@ const openCommentAndEdit = (viewport: Viewport) => async ({ page, baseURL }: Pla
   await signIn(page);
   await page.setViewportSize({ width: viewport.width, height: 900 });
   const title = `Inspect the release ${viewport.width}`;
-  const { projectId, task } = await seedTask(page, origin, testInfo.retry === 0 ? viewport.key : `${viewport.key}R`, title);
+  const key = testInfo.retry === 0 ? viewport.key : `${viewport.key}R`;
+  const { projectId, task } = await seedTask(page, origin, key, title);
+  const workLog = await seedWorkLog(page, origin, `inspector-${key.toLowerCase()}`, task.id);
 
   await page.goto(`/app/tasks?project=${projectId}`);
   const row = page.getByRole('button', { name: title, exact: true });
@@ -82,11 +99,16 @@ const openCommentAndEdit = (viewport: Viewport) => async ({ page, baseURL }: Pla
   await expect(inspector.getByRole('button', { name: 'Priority', exact: true })).toHaveText('P2');
   await expect(timeline.locator('li[data-kind="audit"]').filter({ hasText: 'Changed priority' })).toBeVisible();
 
-  const sample = timeline.locator('li[data-kind="worklog"][data-sample]');
-  await expect(sample).toBeVisible();
-  await expect(sample.getByText('Sample')).toBeVisible();
+  const card = timeline.locator('li[data-kind="worklog"]').filter({ hasText: workLog.title });
+  await expect(card).toBeVisible();
+  await expect(timeline.locator('li[data-sample]')).toHaveCount(0);
+  await expect(card.getByText('Drafted the release notes')).toBeVisible();
+  const open = card.getByRole('link', { name: 'Open thread' });
+  await expect(open).toHaveAttribute('href', workLog.threadUrl);
+  await expect(open).toHaveAttribute('target', '_blank');
+  await expect(open).toHaveAttribute('rel', 'noopener noreferrer');
   const order = [
-    await kindIndex(timeline, 'worklog'),
+    await kindIndex(timeline, 'worklog', workLog.title),
     await kindIndex(timeline, 'comment', note),
     await kindIndex(timeline, 'audit', 'Changed priority'),
   ];
@@ -104,6 +126,7 @@ const openCommentAndEdit = (viewport: Viewport) => async ({ page, baseURL }: Pla
   const reopened = page.getByRole(viewport.role, { name: `Task ${task.ref}` });
   await expect(reopened.getByRole('textbox', { name: 'Task title' })).toHaveValue(title);
   await expect(reopened.getByRole('tabpanel', { name: 'All' }).getByText(note)).toBeVisible();
+  await expect(reopened.getByRole('tabpanel', { name: 'All' }).locator('li[data-kind="worklog"]').filter({ hasText: workLog.title })).toBeVisible();
   await expect(reopened.getByRole('button', { name: 'Priority', exact: true })).toHaveText('P2');
 };
 
