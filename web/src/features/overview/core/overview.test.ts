@@ -52,8 +52,14 @@ const portfolio: Portfolio = {
       unplanned: { span: { start: '2026-01-01', end: '2026-02-01', startSource: 'firstActivity', endSource: 'projected' }, blocked: false, percent: 0, progress: progress(0, 1), ticks: [] },
     },
     { id: 'quiet', key: 'QUIET', name: 'quiet', color: 'gray', lastActivityAt: '2026-01-01T00:00:00.000Z', epics: [], unplanned: null },
-    { id: 'home', key: 'HOME', name: 'home', color: 'green', lastActivityAt: '2026-12-13T00:00:00.000Z', epics: [epic('kitchen', 40), epic('garden', null)], unplanned: null },
-    { id: 'life', key: 'LIFE', name: 'life', color: 'green', lastActivityAt: '2026-12-01T00:00:00.000Z', epics: [epic('plan', 80)], unplanned: null },
+    {
+      id: 'home', key: 'HOME', name: 'home', color: 'green', lastActivityAt: '2026-12-13T00:00:00.000Z', epics: [epic('kitchen', 40), epic('garden', null)],
+      unplanned: { span: { start: '2026-12-01', end: '2026-12-14', startSource: 'firstActivity', endSource: 'projected' }, blocked: false, percent: null, progress: progress(null, 0), ticks: [tick('2026-12-10T10:00:00.000Z')] },
+    },
+    {
+      id: 'life', key: 'LIFE', name: 'life', color: 'green', lastActivityAt: '2026-12-01T00:00:00.000Z', epics: [epic('plan', 80)],
+      unplanned: { span: { start: '2026-12-01', end: '2026-12-14', startSource: 'firstActivity', endSource: 'projected' }, blocked: false, percent: null, progress: progress(null, 0), ticks: [] },
+    },
     {
       id: 'van', key: 'VAN', name: 'van', color: 'green', lastActivityAt: '2026-11-01T00:00:00.000Z', epics: [],
       unplanned: { span: { start: '2026-10-01', end: '2026-12-14', startSource: 'firstActivity', endSource: 'projected' }, blocked: true, percent: 0, progress: progress(0, 1), ticks: [] },
@@ -174,11 +180,15 @@ describe('gantt bars', () => {
     ], window, 'UTC');
     const groups = tickGroups(marks);
     expect(groups.map(({ leftPct, from, to, sessions }) => [leftPct, from, to, sessions.map(({ workLogId, at }) => `${workLogId}@${at.slice(5, 13)}`)])).toEqual([
-      [0, '2026-09-01', '2026-10-01', ['wl_d@10-01T10', 'wl_e@09-01T10']],
+      [1.5, '2026-09-01', '2026-10-01', ['wl_d@10-01T10', 'wl_e@09-01T10']],
       [(35.5 / 90) * 100, '2027-01-05', '2027-01-05', ['wl_a@01-05T10', 'wl_b@01-05T09']],
       [(81.5 / 90) * 100, '2027-02-20', '2027-02-20', ['wl_c@02-20T10']],
     ]);
     expect(tickGroups(marks, 100)).toHaveLength(1);
+    const close = tickMarks([tick('2027-01-05T08:00:00.000Z', 'wl_a'), tick('2027-01-06T08:00:00.000Z', 'wl_b'), tick('2027-01-08T08:00:00.000Z', 'wl_c')], window, 'UTC');
+    expect(tickGroups(close).map(({ sessions }) => sessions.map(({ workLogId }) => workLogId))).toEqual([['wl_b', 'wl_a'], ['wl_c']]);
+    const edge = tickGroups(tickMarks([tick('2027-02-28T10:00:00.000Z', 'wl_z')], window, 'UTC'));
+    expect(edge.map(({ leftPct }) => leftPct)).toEqual([98.5]);
     expect(tickGroups([])).toEqual([]);
     expect(latestSessions([tick('2027-01-01T00:00:00.000Z', 'x'), tick('2027-01-01T00:00:00.000Z', 'y')]).map(({ workLogId }) => workLogId)).toEqual(['x', 'y']);
   });
@@ -187,7 +197,7 @@ describe('gantt bars', () => {
     const roots = buildHierarchy({ projects, overview, portfolio });
     const rows = ganttRows(roots, outsideGroups({ projects, portfolio }), window, portfolio.timezone);
     expect(rows.map((row) => row.key)).toEqual([
-      'project:life', 'epic:plan', 'project:home', 'epic:kitchen', 'epic:garden', 'project:van', 'unplanned:van',
+      'project:life', 'epic:plan', 'project:home', 'epic:kitchen', 'epic:garden', 'unplanned:home', 'project:van', 'unplanned:van',
       'project:empty', 'project:orphan', 'project:lost', 'group:inbox', 'epic:attic', 'group:old', 'unplanned:old', 'group:none', 'epic:loose',
     ]);
     expect(rows.find((row) => row.key === 'epic:kitchen')).toMatchObject({ depth: 3 });

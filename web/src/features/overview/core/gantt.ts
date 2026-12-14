@@ -150,7 +150,9 @@ export interface TickGroup {
   readonly sessions: readonly TickMark[];
 }
 
-const TICK_GROUP_PCT = 1;
+const TICK_GROUP_PCT = 2.5;
+const TICK_EDGE_PCT = 1.5;
+const clampTick = (leftPct: number) => Math.min(Math.max(leftPct, TICK_EDGE_PCT), 100 - TICK_EDGE_PCT);
 
 export const tickGroups = (marks: readonly TickMark[], gapPct = TICK_GROUP_PCT): readonly TickGroup[] => {
   const sorted = [...marks].sort((a, b) => a.leftPct - b.leftPct || (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
@@ -165,7 +167,7 @@ export const tickGroups = (marks: readonly TickMark[], gapPct = TICK_GROUP_PCT):
     const [first] = cluster;
     const last = cluster.at(-1);
     return first === undefined || last === undefined ? [] : [{
-      key: `${first.day}:${first.workLogId}`, leftPct: first.leftPct, from: first.day, to: last.day, sessions: latestSessions(cluster),
+      key: `${first.day}:${first.workLogId}`, leftPct: clampTick(first.leftPct), from: first.day, to: last.day, sessions: latestSessions(cluster),
     }];
   });
 };
@@ -184,7 +186,7 @@ export const ganttRows = (roots: readonly OverviewNode[], groups: readonly EpicG
   const epicRow = (epic: EpicBar, depth: number): GanttRow => ({
     kind: 'epic', key: `epic:${epic.id}`, depth, epic, geometry: barGeometry(epic.span, window), ticks: groupsOf(epic),
   });
-  const unplannedRow = (project: GroupProject, bar: PlanBar | null, depth: number): readonly GanttRow[] => (bar === null ? [] : [{
+  const unplannedRow = (project: GroupProject, bar: PlanBar | null, depth: number): readonly GanttRow[] => (bar === null || (bar.progress.total === 0 && bar.ticks.length === 0) ? [] : [{
     kind: 'unplanned', key: `unplanned:${project.id}`, depth, project, bar, geometry: barGeometry(bar.span, window), ticks: groupsOf(bar),
   }]);
   const walk = (node: OverviewNode): readonly GanttRow[] => [

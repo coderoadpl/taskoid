@@ -45,7 +45,7 @@ const TODAY = '2026-12-14';
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
-  vi.setSystemTime(new Date(`${TODAY}T12:00:00Z`));
+  vi.setSystemTime(new Date(2026, 11, 14, 12));
 });
 
 afterEach(() => {

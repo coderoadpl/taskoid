@@ -149,6 +149,13 @@ const Title = styled('span')(({ theme }) => ({
   overflowWrap: 'anywhere',
 }));
 
+const SessionTitle = styled('span')(({ theme }) => ({
+  ...theme.typography.body2,
+  color: tk(theme).text.primary,
+  minWidth: 0,
+  overflowWrap: 'anywhere',
+}));
+
 const SessionItem = styled('li')(({ theme }) => ({
   display: 'flex',
   flexDirection: 'column',
@@ -344,7 +351,7 @@ const SessionsCard = ({ overview, projectNames }: { overview: Overview; projectN
                 <StateChip tone={STATE_CHIPS.active.tone}>{t(STATE_CHIPS.active.copyKey)}</StateChip>
                 <Muted>{log.host}</Muted>
               </Line>
-              {log.projectId === null ? null : <Title>{projectNames.get(log.projectId) ?? ''}</Title>}
+              {log.projectId === null ? null : <SessionTitle>{projectNames.get(log.projectId) ?? ''}</SessionTitle>}
               <Line>
                 <Muted>{`${t('workLogLastActivity')} ${instant(log.lastActivityAt)}`}</Muted>
                 <OpenThread open={log.open} />
@@ -361,7 +368,7 @@ const SessionsCard = ({ overview, projectNames }: { overview: Overview; projectN
                   <Muted>{log.host}</Muted>
                   <Muted>{t('overviewUnrouted')}</Muted>
                 </Line>
-                {log.title === null ? null : <Title>{log.title}</Title>}
+                {log.title === null ? null : <SessionTitle>{log.title}</SessionTitle>}
                 <Line>
                   <Muted>{`${t('workLogLastActivity')} ${instant(log.lastActivityAt)}`}</Muted>
                   <OpenThread open={log.open} />

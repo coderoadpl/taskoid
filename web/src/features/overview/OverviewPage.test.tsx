@@ -19,7 +19,7 @@ const ok = (data: unknown) => HttpResponse.json({ ok: true, data });
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
-  vi.setSystemTime(new Date('2026-12-14T12:00:00Z'));
+  vi.setSystemTime(new Date(2026, 11, 14, 12));
 });
 
 afterEach(() => vi.useRealTimers());
