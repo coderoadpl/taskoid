@@ -35,7 +35,7 @@ test('Today splits overdue from today and Upcoming groups the next seven days, f
   await page.reload();
 
   const nav = page.getByRole('navigation', { name: 'Main', exact: true });
-  await expect(nav.getByRole('link').first()).toHaveText(/^Inbox/);
+  await expect(nav.getByRole('link', { name: /^Inbox/ })).toBeVisible();
   await nav.getByRole('link', { name: /^Today/ }).click();
   await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
   const overdue = page.getByRole('region', { name: 'Overdue' });

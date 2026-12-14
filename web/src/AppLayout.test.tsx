@@ -151,6 +151,8 @@ describe('AppLayout', () => {
     expect(await screen.findByText('board page')).toBeInTheDocument();
     const nav = screen.getByRole('navigation', { name: 'Main' });
     expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual([
+      'Overview',
+      'Portfolio',
       'Inbox',
       'Today',
       'Upcoming',
@@ -165,6 +167,8 @@ describe('AppLayout', () => {
     expect(within(nav).getByRole('link', { name: 'Board' })).toHaveAttribute('aria-current', 'page');
     expect(within(nav).getByRole('link', { name: 'Ledger' })).not.toHaveAttribute('aria-current');
     expect(within(nav).getByRole('link', { name: 'Today' })).toHaveAttribute('href', '/app/today');
+    expect(within(nav).getByRole('link', { name: 'Overview' })).toHaveAttribute('href', '/app/overview');
+    expect(within(nav).getByRole('link', { name: 'Portfolio' })).toHaveAttribute('href', '/app/portfolio');
     expect(within(nav).getByRole('button', { name: 'Add task' })).toBeInTheDocument();
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Acme Inc');
   });

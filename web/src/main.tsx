@@ -26,6 +26,8 @@ import { InboxRoute } from './routes/inbox.js';
 import { LoginRoute } from './routes/login.js';
 import { buildBannerLine } from './lib/build-info.js';
 import { MembersRoute } from './routes/members.js';
+import { OverviewRoute } from './routes/overview.js';
+import { PortfolioRoute } from './routes/portfolio.js';
 import { AppLayout } from './AppLayout.js';
 import { RegisterRoute } from './routes/register.js';
 import { ResetPasswordRoute, resetPasswordSearchSchema } from './routes/reset-password.js';
@@ -173,6 +175,18 @@ const epicRoute = createRoute({
   component: EpicRoute,
 });
 
+const overviewRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: 'overview',
+  component: OverviewRoute,
+});
+
+const portfolioRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: 'portfolio',
+  component: PortfolioRoute,
+});
+
 const RouteNotFound = () => {
   const { t } = useI18n();
   return (
@@ -200,6 +214,8 @@ const router = createRouter({
       commentsRoute,
       epicsRoute,
       epicRoute,
+      overviewRoute,
+      portfolioRoute,
       boardRoute,
       teamBoardRoute,
       membersRoute,

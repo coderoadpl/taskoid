@@ -1,7 +1,7 @@
 import { useQueries, useQuery } from '@tanstack/react-query';
 import {
-  Calendar, CalendarClock, CalendarDays, CircleCheck, CircleDot, Copy, Diamond, Flag, Folder, FolderInput, FolderPlus, Hash, Inbox, Keyboard, Layers, Link,
-  ListTodo, LogOut, Palette, Plus, Settings, SquareKanban, Tag, Trash2, UserRound, Users, type LucideIcon,
+  Calendar, CalendarClock, CalendarDays, ChartGantt, CircleCheck, CircleDot, Copy, Diamond, Flag, Folder, FolderInput, FolderPlus, Hash, Inbox, Keyboard, Layers, Link,
+  LayoutDashboard, ListTodo, LogOut, Palette, Plus, Settings, SquareKanban, Tag, Trash2, UserRound, Users, type LucideIcon,
 } from 'lucide-react';
 
 import { shortcutById, withDate, type ShortcutId } from '@taskoid/domain';
@@ -34,7 +34,7 @@ const dayFromToday = (days: number) => {
 type View = { id: string; labelKey: Message; icon: LucideIcon; shortcut?: ShortcutId; go: () => void };
 
 export type Destination =
-  | { readonly to: '/app/inbox' | '/app/today' | '/app/upcoming' | '/app/epics' | '/app/members' | '/app/settings' }
+  | { readonly to: '/app/inbox' | '/app/today' | '/app/upcoming' | '/app/epics' | '/app/overview' | '/app/portfolio' | '/app/members' | '/app/settings' }
   | { readonly to: '/app/tasks'; readonly search: { readonly project?: string; readonly view?: 'board' } };
 
 interface PaletteSource {
@@ -99,6 +99,8 @@ export const usePaletteItems = ({ layer, active, canSeeMembers, commands, naviga
     { id: 'today', labelKey: 'today', icon: Calendar, shortcut: 'goToday', go: () => navigate({ to: '/app/today' }) },
     { id: 'upcoming', labelKey: 'upcoming', icon: CalendarDays, shortcut: 'goUpcoming', go: () => navigate({ to: '/app/upcoming' }) },
     { id: 'epics', labelKey: 'epics', icon: Layers, go: () => navigate({ to: '/app/epics' }) },
+    { id: 'overview', labelKey: 'overview', icon: LayoutDashboard, go: () => navigate({ to: '/app/overview' }) },
+    { id: 'portfolio', labelKey: 'portfolio', icon: ChartGantt, go: () => navigate({ to: '/app/portfolio' }) },
     { id: 'tasks', labelKey: 'tasks', icon: ListTodo, go: () => navigate({ to: '/app/tasks', search: {} }) },
     { id: 'board', labelKey: 'boardView', icon: SquareKanban, shortcut: 'goBoard', go: () => navigate({ to: '/app/tasks', search: { view: 'board' } }) },
     ...(canSeeMembers ? [{ id: 'members', labelKey: 'members', icon: Users, go: () => navigate({ to: '/app/members' }) } satisfies View] : []),

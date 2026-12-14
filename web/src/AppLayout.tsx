@@ -4,7 +4,7 @@ import { Box, Button, Divider, Fab, Link, MenuItem, Stack, ThemeProvider, Typogr
 import { styled, type Theme } from '@mui/material/styles';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createLink, Link as RouterLink, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
-import { ArrowRight, Calendar, CalendarDays, Columns3, Inbox, ListTodo, NotebookPen, Plus, Settings, SquareKanban, Users } from 'lucide-react';
+import { ArrowRight, Calendar, CalendarDays, ChartGantt, Columns3, Inbox, LayoutDashboard, ListTodo, NotebookPen, Plus, Settings, SquareKanban, Users } from 'lucide-react';
 
 import { ApiError } from '@taskoid/client';
 import { z } from 'zod';
@@ -237,7 +237,7 @@ const useLegacySection = ({ collapsed, toggle }: ReturnType<typeof useCollapsedP
   };
 };
 
-const LIST_PAGES: ReadonlySet<string> = new Set(['/app', '/app/', '/app/tasks', '/app/inbox', '/app/today', '/app/upcoming']);
+const LIST_PAGES: ReadonlySet<string> = new Set(['/app', '/app/', '/app/tasks', '/app/inbox', '/app/today', '/app/upcoming', '/app/overview', '/app/portfolio']);
 
 const WorkspaceEpics = () => {
   const epics = useQuery(actions.epics);
@@ -288,6 +288,8 @@ const Shell = ({ tenant = null, account = null, session = 'none', state }: Shell
         >
           <AddTaskEntry />
           {tenant === null ? null : <>
+            <SidebarLink to="/app/overview" icon={<LayoutDashboard {...ICON} />} label={t('overview')} />
+            <SidebarLink to="/app/portfolio" icon={<ChartGantt {...ICON} />} label={t('portfolio')} />
             <InboxEntry />
             <TodayEntry />
             <SidebarLink to="/app/upcoming" icon={<CalendarDays {...ICON} />} label={t('upcoming')} />

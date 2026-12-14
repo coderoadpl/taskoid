@@ -65,7 +65,7 @@ rejected.)
 - `pnpm run e2e` = the **browser** gate: Playwright drives a real Chromium over
   the real stack (isolated `taskoid_e2e` DB, `localhost` registered as a
   single-tenant custom domain, `entry.node.ts` serving the built bundle) across
-  <!--count:e2e-specs-->18<!--/count--> spec files (<!--count:e2e-tests-->49<!--/count--> tests): `app.spec.ts` (login → seeded todos → add-todo →
+  <!--count:e2e-specs-->19<!--/count--> spec files (<!--count:e2e-tests-->50<!--/count--> tests): `app.spec.ts` (login → seeded todos → add-todo →
   failed-login → cache headers → liveness/readiness → anonymous redirect to
   login), `board.spec.ts` (the personal board: add,
   reorder, persist across reload, move across columns, undo) and
@@ -89,7 +89,10 @@ rejected.)
   guard and both #35 sequences) and `palette.spec.ts` (⌘K/Ctrl+K: groups, kbd, arrows, Enter, focus return,
   project and task search, every command, the phone-width key hints, appearance and language, sign out) and
   `live.spec.ts` (US-028: a card written from a second browser context shows up within 2 s over the live stream, and an
-  agent edit, inserted into `taskoid_e2e`'s audit log, pulses the card and the sidebar project count). The harness boots the
+  agent edit, inserted into `taskoid_e2e`'s audit log, pulses the card and the sidebar project count) and
+  `overview-portfolio.spec.ts` (a pillar with a subproject and an epic seeded through the API: rollups, epic %, a blocked
+  task opening the inspector and the Open thread link at 1440 and 390 with no horizontal overflow, then the portfolio bar
+  and the phone cards). The harness boots the
   server with `AUTH_RATE_LIMIT: 'off'` (`scripts/e2e-server.ts`) — the baseline
   is on (including dev), but the specs replay many logins that would otherwise
   trip the limiter and flake the run. It needs a browser and Postgres, so it is

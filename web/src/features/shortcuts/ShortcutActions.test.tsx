@@ -150,7 +150,7 @@ const renderLayer = async (locale: Locale = 'en', items: readonly Wire[] = TASKS
   );
   const rootRoute = createRootRoute({ component: Outlet });
   const appRoute = createRoute({ getParentRoute: () => rootRoute, path: '/app', component: App });
-  const pages = ['tasks', 'inbox', 'today', 'upcoming', 'epics', 'members', 'settings'].map((path) => createRoute({ getParentRoute: () => appRoute, path, component: () => null }));
+  const pages = ['tasks', 'inbox', 'today', 'upcoming', 'epics', 'overview', 'portfolio', 'members', 'settings'].map((path) => createRoute({ getParentRoute: () => appRoute, path, component: () => null }));
   const router = createRouter({ routeTree: rootRoute.addChildren([appRoute.addChildren(pages)]), history: createMemoryHistory({ initialEntries: ['/app/tasks'] }) });
   await router.load();
   const { queryClient } = renderWithProviders(<RouterProvider router={router} />);
