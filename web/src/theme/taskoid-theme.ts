@@ -56,6 +56,19 @@ const SHADOWS: Shadows = [
  */
 export const tk = (theme: Theme): TaskoidTokens => (theme.vars ?? theme).palette.taskoid ?? taskoidLight;
 
+export const cardShadow = (theme: Theme, stroke = tk(theme).border) =>
+  `inset 0 0 0 1px ${stroke}, ${tk(theme).shadow.card}`;
+
+export const countPill = (theme: Theme) => ({
+  ...theme.typography.caption,
+  padding: '0 6px',
+  borderRadius: 999,
+  color: tk(theme).text.secondary,
+  backgroundColor: tk(theme).bg.hover,
+  fontVariantNumeric: 'tabular-nums',
+  fontWeight: 500,
+});
+
 export const createTaskoidTheme = (): Theme =>
   createTheme({
     cssVariables: { colorSchemeSelector: TASKOID_SCHEME_ATTRIBUTE },
@@ -76,7 +89,7 @@ export const createTaskoidTheme = (): Theme =>
         fontSize: '26px',
         lineHeight: '34px',
         fontWeight: 600,
-        letterSpacing: '-0.015em',
+        letterSpacing: '-0.025em',
         '@media (max-width:899.95px)': { fontSize: '24px', lineHeight: '32px' },
       },
       h2: { fontSize: '20px', lineHeight: '28px', fontWeight: 600, letterSpacing: '-0.01em' },
@@ -320,7 +333,7 @@ export const createTaskoidTheme = (): Theme =>
       },
       MuiLinearProgress: {
         styleOverrides: {
-          root: ({ theme }) => ({ height: 4, borderRadius: 2, backgroundColor: tk(theme).divider }),
+          root: ({ theme }) => ({ height: 4, borderRadius: 2, backgroundColor: tk(theme).progressTrack }),
           bar: ({ theme }) => ({ borderRadius: 2, backgroundColor: tk(theme).accent }),
         },
       },

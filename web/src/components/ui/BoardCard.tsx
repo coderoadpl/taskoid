@@ -4,7 +4,7 @@ import { styled } from '@mui/material/styles';
 import { Flag } from 'lucide-react';
 
 import { useI18n } from '../../i18n/locale.js';
-import { tk } from '../../theme/taskoid-theme.js';
+import { cardShadow, countPill, tk } from '../../theme/taskoid-theme.js';
 import { hueOf, toPriority } from '../../theme/taskoid-tokens.js';
 import { AgentMark, LiveFlash } from './LivePresence.js';
 import { useLivePresence } from './live-presence-context.js';
@@ -66,9 +66,7 @@ const ColumnHeader = styled('div')(({ theme }) => ({
 const ColumnName = styled('h2')({ margin: 0, fontSize: '14px', lineHeight: '20px', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' });
 
 const ColumnCount = styled('span')(({ theme }) => ({
-  ...theme.typography.caption,
-  color: tk(theme).text.tertiary,
-  fontVariantNumeric: 'tabular-nums',
+  ...countPill(theme),
   whiteSpace: 'nowrap',
 }));
 
@@ -204,12 +202,12 @@ const CardRoot = styled('li')(({ theme }) => ({
   padding: '10px 12px',
   borderRadius: 10,
   backgroundColor: tk(theme).bg.raised,
-  boxShadow: tk(theme).shadow.s1,
+  boxShadow: cardShadow(theme),
   transition: `box-shadow ${theme.transitions.duration.shortest}ms, transform 180ms ${theme.transitions.easing.easeOut}`,
   outline: 'none',
   '&:hover': { boxShadow: tk(theme).shadow.s2 },
   '&:focus-visible': { boxShadow: `0 0 0 2px ${tk(theme).accent}, ${tk(theme).shadow.s2}` },
-  '&[data-blocked]': { boxShadow: `inset 3px 0 ${tk(theme).due.overdue}, ${tk(theme).shadow.s1}` },
+  '&[data-blocked]': { boxShadow: `inset 3px 0 ${tk(theme).due.overdue}, ${cardShadow(theme)}` },
   '&[data-blocked]:hover': { boxShadow: `inset 3px 0 ${tk(theme).due.overdue}, ${tk(theme).shadow.s2}` },
   '&[data-draggable]': { cursor: 'grab', userSelect: 'none', WebkitUserSelect: 'none', WebkitTouchCallout: 'none' },
   '&[data-dragging]': { transform: 'rotate(2deg)', boxShadow: tk(theme).shadow.s3, cursor: 'grabbing' },
@@ -230,7 +228,7 @@ const Title = styled('div', { shouldForwardProp: (prop) => prop !== 'state' })<{
   minWidth: 0,
   fontSize: '14px',
   lineHeight: '20px',
-  fontWeight: 450,
+  fontWeight: 500,
   overflowWrap: 'anywhere',
   color: tk(theme).text[TITLE_COLOR[state]],
   ...(state === 'open' ? {} : { textDecoration: 'line-through', textDecorationColor: tk(theme).text.disabled }),
@@ -258,7 +256,7 @@ const Progress = styled('span')(({ theme }) => ({
   display: 'inline-flex',
   alignItems: 'center',
   gap: 6,
-  '& .taskoid-progress-bar': { width: 36, height: 4, borderRadius: 2, overflow: 'hidden', backgroundColor: tk(theme).divider },
+  '& .taskoid-progress-bar': { width: 36, height: 4, borderRadius: 2, overflow: 'hidden', backgroundColor: tk(theme).progressTrack },
   '& .taskoid-progress-fill': { display: 'block', height: '100%', borderRadius: 2, backgroundColor: tk(theme).accent },
 }));
 

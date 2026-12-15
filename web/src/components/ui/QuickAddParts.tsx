@@ -159,6 +159,10 @@ const chipBase = (theme: Theme) => ({
 const ChipRoot = styled('span', { shouldForwardProp: (prop) => prop !== 'tone' && prop !== 'level' })<{ tone: ChipTone; level: number }>(
   ({ theme, tone, level }) => ({
     ...chipBase(theme),
+    ...(tone === 'priority' ? {
+      fontWeight: 600,
+      boxShadow: `inset 0 0 0 1px color-mix(in srgb, currentColor ${tk(theme).tint}, transparent)`,
+    } : {}),
     ...(tone === 'neutral' ? { backgroundColor: tk(theme).bg.hover } : toneStyle(theme, tone, level)),
     textDecoration: 'none',
     '& .taskoid-chip-label': { overflow: 'hidden', textOverflow: 'ellipsis' },

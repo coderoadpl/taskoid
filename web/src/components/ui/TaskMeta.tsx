@@ -25,7 +25,12 @@ const ItemRoot = styled('span', { shouldForwardProp: (prop) => prop !== 'tone' }
     gap: 4,
     whiteSpace: 'nowrap',
     fontVariantNumeric: 'tabular-nums',
-    ...(tone === undefined ? {} : { color: tk(theme).due[tone] }),
+    ...(tone === undefined ? {} : { color: tk(theme).due[tone], fontWeight: 500 }),
+    ...(tone === 'overdue' || tone === 'today' ? {
+      borderRadius: 5,
+      padding: '0 5px',
+      backgroundColor: `color-mix(in srgb, currentColor 6%, ${tk(theme).bg.raised})`,
+    } : {}),
   }),
 );
 

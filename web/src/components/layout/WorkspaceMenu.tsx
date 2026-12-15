@@ -22,14 +22,15 @@ const Trigger = styled('button')(({ theme }) => ({
   ...theme.typography.body1,
   fontWeight: 600,
   color: tk(theme).text.primary,
-  '&:hover': { backgroundColor: tk(theme).bg.hover },
+  '&:hover, &[aria-expanded="true"]': { backgroundColor: tk(theme).bg.hoverStrong },
   '& .taskoid-ws-chevron': { color: tk(theme).text.tertiary, flex: 'none' },
 }));
 
 const Name = styled('span')({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' });
 
 export const WorkspaceAvatar = styled('span', { shouldForwardProp: (prop) => prop !== 'hue' })<{ hue: number }>(
-  ({ hue }) => ({
+  ({ theme, hue }) => ({
+    boxShadow: tk(theme).shadow.card,
     width: 24,
     height: 24,
     flex: 'none',
@@ -39,8 +40,8 @@ export const WorkspaceAvatar = styled('span', { shouldForwardProp: (prop) => pro
     fontSize: '12px',
     lineHeight: 1,
     fontWeight: 600,
-    color: '#ffffff',
-    backgroundColor: `hsl(${hue} 42% 52%)`,
+    color: tk(theme).onAccent,
+    backgroundColor: `hsl(${hue} 42% ${tk(theme).workspaceLightness})`,
   }),
 );
 

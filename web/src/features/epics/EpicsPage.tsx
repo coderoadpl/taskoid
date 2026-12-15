@@ -39,6 +39,8 @@ const Row = styled('li')(({ theme }) => ({
   alignItems: 'center',
   columnGap: 16,
   rowGap: 6,
+  '&:hover': { backgroundColor: tk(theme).bg.hover },
+  '&:focus-within': { backgroundColor: tk(theme).bg.rowSelected },
   minHeight: 48,
   padding: '10px 0 9px',
   borderBottom: `1px solid ${tk(theme).divider}`,
@@ -57,6 +59,7 @@ const Ref = styled('span')(({ theme }) => ({
 
 const NameAnchor = styled('a')(({ theme }) => ({
   ...theme.typography.body1,
+  fontWeight: 500,
   color: tk(theme).text.primary,
   textDecoration: 'none',
   overflow: 'hidden',

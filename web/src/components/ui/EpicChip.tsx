@@ -19,7 +19,8 @@ const chipStyle = (theme: Theme, hue: Hue) => ({
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   color: tk(theme).hue[hue],
-  backgroundColor: `color-mix(in srgb, ${tk(theme).hue[hue]} ${tk(theme).tint}, transparent)`,
+  backgroundColor: `color-mix(in srgb, ${tk(theme).hue[hue]} ${tk(theme).tint}, ${tk(theme).bg.raised})`,
+  boxShadow: `inset 0 0 0 1px color-mix(in srgb, currentColor ${tk(theme).tint}, transparent)`,
   textDecoration: 'none',
   '&::before': {
     content: '""',

@@ -16,9 +16,10 @@ const Root = styled('header')({
 const Crumbs = styled('nav')(({ theme }) => ({
   display: 'flex',
   alignItems: 'center',
-  gap: 6,
+  gap: 8,
   minWidth: 0,
-  ...theme.typography.body1,
+  ...theme.typography.body2,
+  fontWeight: 500,
   color: tk(theme).text.secondary,
   '& .taskoid-crumb-sep': { color: tk(theme).text.disabled },
 }));

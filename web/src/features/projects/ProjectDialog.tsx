@@ -179,7 +179,7 @@ const DialogForm = ({ onSubmit, error, actions: footer, children }: { onSubmit: 
           {error === null ? null : <Alert severity="error">{t(error)}</Alert>}
         </Stack>
       </DialogContent>
-      <DialogActions sx={{ flexWrap: 'wrap', gap: 1, '& > :not(style) ~ :not(style)': { ml: 0 } }}>{footer}</DialogActions>
+      <DialogActions sx={{ flexWrap: 'wrap', gap: 1, px: { xs: 2, sm: 3 }, py: 1.5, '& > :not(style) ~ :not(style)': { ml: 0 } }}>{footer}</DialogActions>
     </Box>
   );
 };
@@ -194,7 +194,7 @@ export const ProjectDialog = ({ mode, onClose, onCreated, onArchived, onDeleted 
   if (editing === undefined && live !== undefined) setEditing(live);
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="sm" aria-labelledby={titleId} slotProps={{ paper: { sx: paperSx } }}>
-      <DialogTitle id={titleId}>{t(mode.kind === 'create' ? 'newProject' : 'editProject')}</DialogTitle>
+      <DialogTitle id={titleId} variant="h2">{t(mode.kind === 'create' ? 'newProject' : 'editProject')}</DialogTitle>
       {mode.kind === 'create' && items !== undefined ? <CreateProject parentId={mode.parentId} projects={items} onClose={onClose} onCreated={onCreated} />
         : editing !== undefined ? <EditProject key={editing.id} project={editing} projects={items ?? []} onClose={onClose} onArchived={onArchived} onDeleted={onDeleted} />
         : projects.isError ? <DialogContent><Alert severity="error">{t(errorMessage(projects.error))}</Alert></DialogContent>

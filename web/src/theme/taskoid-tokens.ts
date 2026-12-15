@@ -31,6 +31,7 @@ export interface TaskoidTokens {
     rowSelected: string;
     input: string;
   };
+  workspaceLightness: string;
   scrim: string;
   text: { primary: string; secondary: string; tertiary: string; disabled: string };
   divider: string;
@@ -41,14 +42,16 @@ export interface TaskoidTokens {
   accentInk: string;
   accentSoft: string;
   onAccent: string;
-  warn: { text: string; wash: string; line: string };
+  warn: { text: string; wash: string; line: string; surface: string; border: string };
+  timeline: { track: string; fill: string; stroke: string };
+  progressTrack: string;
   toast: { bg: string; text: string; action: string };
   priority: Record<`p${Priority}`, PriorityTokens>;
   due: Record<DueUrgency, string>;
   hue: Record<Hue, string>;
   tint: string;
   actor: { human: ActorTokens; claude: ActorTokens; codex: ActorTokens; t3: ActorTokens };
-  shadow: { s1: string; s2: string; s3: string; panel: string };
+  shadow: { card: string; s1: string; s2: string; s3: string; panel: string };
 }
 
 export const taskoidLight: TaskoidTokens = {
@@ -63,8 +66,9 @@ export const taskoidLight: TaskoidTokens = {
     rowSelected: '#eef7f5',
     input: '#ffffff',
   },
+  workspaceLightness: '33%',
   scrim: 'rgba(17, 19, 22, 0.32)',
-  text: { primary: '#1f2328', secondary: '#535a63', tertiary: '#666d75', disabled: '#a2a7ad' },
+  text: { primary: '#1f2328', secondary: '#535a63', tertiary: '#606771', disabled: '#a2a7ad' },
   divider: '#e9e8e4',
   border: '#dcdad5',
   borderStrong: '#80868e',
@@ -73,7 +77,9 @@ export const taskoidLight: TaskoidTokens = {
   accentInk: '#0a5c51',
   accentSoft: '#e1f1ee',
   onAccent: '#ffffff',
-  warn: { text: '#8a4b00', wash: '#fdf1dc', line: '#e9a23b' },
+  warn: { text: '#8a4b00', wash: '#fdf1dc', line: '#e9a23b', surface: '#fffbf3', border: '#ebd6b1' },
+  timeline: { track: '13%', fill: '34%', stroke: '45%' },
+  progressTrack: '#e5e6e5',
   toast: { bg: '#25272b', text: '#f3f4f6', action: '#7fd8ca' },
   priority: {
     p1: { ring: '#cc2f55', fill: 'rgba(204, 47, 85, 0.10)', ink: '#b0224a' },
@@ -101,6 +107,7 @@ export const taskoidLight: TaskoidTokens = {
     t3: { bg: '#ddf3f2', ink: '#0b6a67' },
   },
   shadow: {
+    card: '0 1px 3px rgba(17, 19, 22, 0.045)',
     s1: '0 1px 2px rgba(17, 19, 22, 0.06), 0 0 0 1px rgba(17, 19, 22, 0.05)',
     s2: '0 4px 12px rgba(17, 19, 22, 0.08), 0 0 0 1px rgba(17, 19, 22, 0.06)',
     s3: '0 12px 32px rgba(17, 19, 22, 0.14), 0 0 0 1px rgba(17, 19, 22, 0.06)',
@@ -120,8 +127,9 @@ export const taskoidDark: TaskoidTokens = {
     rowSelected: '#1b2826',
     input: '#232427',
   },
+  workspaceLightness: '74%',
   scrim: 'rgba(0, 0, 0, 0.5)',
-  text: { primary: '#e7e8ea', secondary: '#a4a9b0', tertiary: '#8b9199', disabled: '#5d636a' },
+  text: { primary: '#e7e8ea', secondary: '#a4a9b0', tertiary: '#9399a1', disabled: '#5d636a' },
   divider: '#2b2c30',
   border: '#393b40',
   borderStrong: '#6f767e',
@@ -130,7 +138,9 @@ export const taskoidDark: TaskoidTokens = {
   accentInk: '#7fd8ca',
   accentSoft: '#1d3431',
   onAccent: '#06201c',
-  warn: { text: '#f2b866', wash: '#33291a', line: '#a8721f' },
+  warn: { text: '#f2b866', wash: '#33291a', line: '#a8721f', surface: '#2c261e', border: '#594329' },
+  timeline: { track: '14%', fill: '29%', stroke: '50%' },
+  progressTrack: '#383b40',
   toast: { bg: '#e9eaec', text: '#1f2328', action: '#0a5c51' },
   priority: {
     p1: { ring: '#f0607d', fill: 'rgba(240, 96, 125, 0.14)', ink: '#f27d95' },
@@ -138,7 +148,7 @@ export const taskoidDark: TaskoidTokens = {
     p3: { ring: '#8199f2', fill: 'rgba(129, 153, 242, 0.14)', ink: '#98abf5' },
     p4: { ring: '#757c84', fill: 'transparent', ink: '#a4a9b0' },
   },
-  due: { overdue: '#f2667c', today: '#4fc27f', tomorrow: '#eea04d', week: '#b399f0', later: '#a4a9b0' },
+  due: { overdue: '#f77085', today: '#4fc27f', tomorrow: '#eea04d', week: '#b399f0', later: '#a4a9b0' },
   hue: {
     gray: '#9ca2a9',
     rose: '#f27a9b',
@@ -158,6 +168,7 @@ export const taskoidDark: TaskoidTokens = {
     t3: { bg: '#1b3534', ink: '#5fd0cb' },
   },
   shadow: {
+    card: '0 2px 4px rgba(0, 0, 0, 0.18)',
     s1: '0 1px 2px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.06)',
     s2: '0 6px 16px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.07)',
     s3: '0 16px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08)',

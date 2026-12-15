@@ -33,10 +33,10 @@ const Track = styled('div', { shouldForwardProp: (prop) => prop !== 'size' })<{ 
     flex: size === 'full' ? '1 1 auto' : 'none',
     width: size === 'full' ? 'auto' : 72,
     minWidth: size === 'full' ? 120 : 72,
-    height: size === 'full' ? 6 : 4,
-    borderRadius: 3,
+    height: size === 'full' ? 7 : 5,
+    borderRadius: 4,
     overflow: 'hidden',
-    backgroundColor: tk(theme).divider,
+    backgroundColor: tk(theme).progressTrack,
   }),
 );
 
@@ -52,7 +52,7 @@ const Segment = styled('span', { shouldForwardProp: (prop) => prop !== 'hue' && 
   transition: `width ${theme.transitions.duration.short}ms`,
 }));
 
-const Strong = styled('span')(({ theme }) => ({ color: tk(theme).text.secondary, fontWeight: 500 }));
+const Strong = styled('span')(({ theme }) => ({ color: tk(theme).text.secondary, fontWeight: 600 }));
 
 const share = (part: number, whole: number) => `${whole === 0 ? 0 : (100 * part) / whole}%`;
 

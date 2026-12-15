@@ -51,6 +51,7 @@ const ACTOR_TOKEN = { 'claude-code': 'claude', codex: 'codex', 't3-code': 't3', 
 const BadgeRoot = styled('span', { shouldForwardProp: (prop) => prop !== 'kind' })<{ kind: WorkLogAgentKind }>(({ theme, kind }) => ({
   flex: 'none',
   padding: '1px 7px',
+  lineHeight: '18px',
   borderRadius: 999,
   fontSize: '12px',
   fontWeight: 600,
@@ -93,7 +94,8 @@ export const BlockedPill = styled('span')(({ theme }) => ({
   borderRadius: 999,
   fontSize: '12px',
   lineHeight: '18px',
-  fontWeight: 500,
+  fontWeight: 600,
+  boxShadow: `inset 0 0 0 1px ${tk(theme).warn.border}`,
   color: tk(theme).warn.text,
   backgroundColor: tk(theme).warn.wash,
 }));
@@ -110,6 +112,9 @@ export const Muted = styled('span')(({ theme }) => ({
   color: tk(theme).text.tertiary,
   fontVariantNumeric: 'tabular-nums',
   whiteSpace: 'nowrap',
+  maxWidth: '100%',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
 }));
 
 const TextAnchor = styled('a')(({ theme }) => ({
@@ -120,7 +125,7 @@ const TextAnchor = styled('a')(({ theme }) => ({
   whiteSpace: 'nowrap',
   minWidth: 0,
   borderRadius: 4,
-  '&:hover': { textDecoration: 'underline', textDecorationColor: tk(theme).text.disabled },
+  '&:hover': { color: tk(theme).accentInk, textDecoration: 'underline', textUnderlineOffset: 3 },
   '&:focus-visible': { outline: `2px solid ${tk(theme).accent}`, outlineOffset: 2 },
 }));
 
