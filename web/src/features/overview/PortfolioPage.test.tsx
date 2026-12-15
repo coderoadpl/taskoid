@@ -67,6 +67,21 @@ const expectAllSessions = (scope: HTMLElement) => {
 };
 
 describe('PortfolioPage', () => {
+  it('groups target and end dates into calendar quarters and updates with the window', async () => {
+    desktop(true);
+    serve(PORTFOLIO);
+    await renderPortfolio();
+    const summary = await screen.findByRole('list', { name: 'Milestones' });
+    const quarters = within(summary).getAllByRole('listitem');
+    expect(quarters).toHaveLength(4);
+    expect(quarters[1]).toHaveTextContent('Q2Milestones: 2');
+    expect(within(summary).getByRole('link', { name: 'E-1' })).toHaveAttribute('href', '/app/epics/E-1');
+    expect(within(summary).getByRole('link', { name: 'E-2' })).toHaveAttribute('href', '/app/epics/E-2');
+    await userEvent.click(screen.getByRole('button', { name: 'Quarter' }));
+    const updated = await screen.findByRole('list', { name: 'Milestones' });
+    expect(within(updated).queryByRole('link')).not.toBeInTheDocument();
+  });
+
   it('draws the tree beside clickable bars, ticks and a today line on desktop', async () => {
     desktop(true);
     serve(PORTFOLIO);

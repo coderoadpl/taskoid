@@ -1,4 +1,4 @@
-import { createTheme } from '@mui/material/styles';
+import { createTheme, getContrastRatio } from '@mui/material/styles';
 import { describe, expect, it } from 'vitest';
 
 import { createTaskoidTheme, tk } from './taskoid-theme.js';
@@ -10,9 +10,20 @@ describe('createTaskoidTheme', () => {
   it('defines a light and a dark scheme from the token records', () => {
     expect(theme.colorSchemes.light?.palette.taskoid).toEqual(taskoidLight);
     expect(theme.colorSchemes.dark?.palette.taskoid).toEqual(taskoidDark);
-    expect(theme.colorSchemes.dark?.palette.background.default).toBe('#18191b');
-    expect(theme.colorSchemes.light?.palette.primary.main).toBe('#0d7466');
+    expect(theme.colorSchemes.dark?.palette.background.default).toBe('#171614');
+    expect(theme.colorSchemes.light?.palette.primary.main).toBe('#c2410c');
     expect(theme.colorSchemes.light?.palette.neutral.contrastText).toBe(taskoidLight.text.primary);
+  });
+
+  it.each([taskoidLight, taskoidDark])('keeps brand and text contrast at AA', (tokens) => {
+    for (const bg of [tokens.bg.canvas, tokens.bg.sidebar, tokens.bg.raised]) {
+      for (const ink of [tokens.accent, tokens.text.primary, tokens.text.secondary, tokens.text.tertiary]) {
+        expect(getContrastRatio(ink, bg)).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    expect(getContrastRatio(tokens.accentInk, tokens.accentSoft)).toBeGreaterThanOrEqual(4.5);
+    expect(getContrastRatio(tokens.onAccent, tokens.accent)).toBeGreaterThanOrEqual(4.5);
+    expect(getContrastRatio(tokens.onAccent, tokens.accentHover)).toBeGreaterThanOrEqual(4.5);
   });
 
   it('reads tokens through CSS variables so a scheme switch needs no re-render', () => {
@@ -25,7 +36,8 @@ describe('createTaskoidTheme', () => {
     expect(theme.spacing(1)).toBe('var(--mui-spacing, 8px)');
     expect(theme.spacing(2)).toBe('calc(2 * var(--mui-spacing, 8px))');
     expect(theme.shape.borderRadius).toBe(6);
-    expect(theme.typography.h1.fontSize).toBe('26px');
+    expect(theme.typography.h1.fontSize).toBe('42px');
+    expect(theme.typography.h1.fontFamily).toContain('Georgia');
     expect(theme.typography.body1.fontSize).toBe('14px');
     expect(theme.typography.button.textTransform).toBe('none');
     expect(theme.typography.fontFamily).toContain('"Inter Variable"');

@@ -86,7 +86,7 @@ const Option = styled('li')(({ theme }) => ({
   minHeight: 36,
   margin: '0 6px',
   padding: '0 10px',
-  borderRadius: 6,
+  borderRadius: 9,
   cursor: 'pointer',
   color: tk(theme).text.primary,
   fontSize: 13,

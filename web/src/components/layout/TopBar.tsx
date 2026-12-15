@@ -1,17 +1,19 @@
 import { useI18n } from '../../i18n/locale.js';
 import { Fragment, type ReactNode } from 'react';
+import { ChevronRight, Folder } from 'lucide-react';
 import { styled } from '@mui/material/styles';
 
 import { tk } from '../../theme/taskoid-theme.js';
 
-const Root = styled('header')({
+const Root = styled('header')(({ theme }) => ({
   display: 'flex',
   alignItems: 'center',
-  gap: 4,
-  height: 52,
-  padding: '0 16px 0 24px',
+  gap: 12,
+  height: 56,
+  margin: '0 28px',
+  borderBottom: `1px solid ${tk(theme).border}`,
   flex: 'none',
-});
+}));
 
 const Crumbs = styled('nav')(({ theme }) => ({
   display: 'flex',
@@ -21,7 +23,10 @@ const Crumbs = styled('nav')(({ theme }) => ({
   ...theme.typography.body2,
   fontWeight: 500,
   color: tk(theme).text.secondary,
-  '& .taskoid-crumb-sep': { color: tk(theme).text.disabled },
+  marginRight: 'auto',
+  '& svg': { flex: 'none' },
+  '& span': { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  '& span:last-child': { color: tk(theme).text.primary, fontWeight: 600 },
 }));
 
 interface TopBarProps {
@@ -34,12 +39,11 @@ export const TopBar = ({ crumbs, actions }: TopBarProps) => {
   return (
     <Root>
       <Crumbs aria-label={t('breadcrumb')}>
+        <Folder size={15} aria-hidden />
         {crumbs.map((crumb, index) => (
           <Fragment key={`${index}-${crumb}`}>
+            {index === 0 ? null : <ChevronRight size={13} aria-hidden />}
             <span>{crumb}</span>
-            <span className="taskoid-crumb-sep" aria-hidden>
-              /
-            </span>
           </Fragment>
         ))}
       </Crumbs>

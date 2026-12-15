@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, IconButton, MenuItem, Snackbar } from '@mui/material';
 import { useNavigate } from '@tanstack/react-router';
-import { Command, Keyboard, X } from 'lucide-react';
+import { Command, Keyboard, Search, X } from 'lucide-react';
 
 import { shortcutById, type ShortcutId } from '@taskoid/domain';
 
@@ -220,6 +220,20 @@ export const ShortcutActions = ({ canSeeMembers, onSignOut }: ShortcutActionsPro
 };
 
 const kbdOf = (id: ShortcutId) => shortcutById(id)?.keys[0] ?? [];
+
+export const SearchAction = () => {
+  const { t } = useI18n();
+  const targets = usePaletteTargets();
+  return (
+    <Button
+      aria-label={t('search')}
+      startIcon={<Search size={16} aria-hidden />}
+      onClick={() => send({ type: 'paletteOpened', mode: 'everything', targets: targets() })}
+    >
+      {t('search')}<Kbd keys={kbdOf('palette')} />
+    </Button>
+  );
+};
 
 export const ShortcutMenuItems = ({ onPick }: { onPick: () => void }) => {
   const { t } = useI18n();

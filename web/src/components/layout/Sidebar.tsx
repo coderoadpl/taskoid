@@ -18,7 +18,7 @@ const Header = styled('div')({
   display: 'flex',
   alignItems: 'center',
   gap: 4,
-  height: 56,
+  height: 62,
   paddingLeft: 2,
   flex: 'none',
 });
@@ -71,9 +71,9 @@ const itemStyle = (theme: Theme): CSSObject => ({
   display: 'flex',
   alignItems: 'center',
   gap: 10,
-  height: 34,
+  height: 35,
   padding: '0 8px',
-  borderRadius: 6,
+  borderRadius: 8,
   ...theme.typography.body1,
   color: tk(theme).text.primary,
   textDecoration: 'none',
@@ -101,8 +101,15 @@ const itemStyle = (theme: Theme): CSSObject => ({
     '& .taskoid-nav-icon, & .taskoid-nav-count': { color: tk(theme).accentInk },
   },
   '&[data-variant="add"]': {
-    color: tk(theme).accentInk,
+    justifyContent: 'center',
+    height: 39,
+    gap: 6,
+    marginBottom: 10,
+    backgroundColor: tk(theme).accent,
+    color: tk(theme).onAccent,
     fontWeight: 600,
+    '&:hover': { backgroundColor: tk(theme).accentHover },
+    '&:focus-visible': { outlineColor: tk(theme).onAccent, outlineOffset: -4 },
   },
 });
 
@@ -116,18 +123,6 @@ const ActionRoot = styled('button')(({ theme }) => ({
   cursor: 'pointer',
   fontFamily: 'inherit',
   textAlign: 'left',
-}));
-
-const PlusDot = styled('span')(({ theme }) => ({
-  width: 22,
-  height: 22,
-  margin: '0 -2px',
-  flex: 'none',
-  display: 'grid',
-  placeItems: 'center',
-  borderRadius: '50%',
-  backgroundColor: tk(theme).accent,
-  color: tk(theme).onAccent,
 }));
 
 interface SidebarItemProps extends ComponentPropsWithRef<'a'> {
@@ -148,9 +143,7 @@ export const SidebarItem = ({ icon, label, count, ...anchor }: SidebarItemProps)
 /** An action, not a page: it opens quick add where the user is and closes the mobile drawer like a link would. */
 export const SidebarAddAction = ({ label, onClick }: { label: string; onClick: () => void }) => (
   <ActionRoot type="button" data-variant="add" data-closes-drawer onClick={onClick}>
-    <PlusDot>
-      <Plus size={14} strokeWidth={2.2} aria-hidden />
-    </PlusDot>
+    <Plus size={18} aria-hidden />
     <span className="taskoid-nav-label">{label}</span>
   </ActionRoot>
 );

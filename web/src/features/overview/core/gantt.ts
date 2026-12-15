@@ -204,3 +204,15 @@ export const ganttRows = (roots: readonly OverviewNode[], groups: readonly EpicG
     ]),
   ];
 };
+
+export const quarterlyMilestones = (rows: readonly GanttRow[], range: GanttWindow) => {
+  const quarters = Array.from({ length: 4 }, () => new Array<{ epic: EpicBar; date: string }>());
+  for (const row of rows) {
+    if (row.kind !== 'epic') continue;
+    const date = row.epic.targetOn ?? row.epic.span.end;
+    if (date < range.from || date > range.to) continue;
+    const index = Math.floor((Number(date.slice(5, 7)) - 1) / 3);
+    quarters[index]?.push({ epic: row.epic, date });
+  }
+  return quarters.map((items) => items.sort((a, b) => a.date.localeCompare(b.date)));
+};

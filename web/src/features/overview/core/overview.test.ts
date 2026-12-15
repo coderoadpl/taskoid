@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   attentionRows, barGeometry, buildHierarchy, customWindow, defaultWindow, epicsOutsidePortfolio, ganttRows, latestSessions, MAX_WINDOW_DAYS, monthColumns, openAction,
-  outsideGroups, overviewWindow, overviewKpis, shiftWindow, tickGroups, tickMarks, todayPct, type EpicBar, type ProjectRow,
+  outsideGroups, overviewWindow, overviewKpis, quarterlyMilestones, shiftWindow, tickGroups, tickMarks, todayPct, type EpicBar, type ProjectRow,
 } from './index.js';
 
 const progress = (percent: number | null, total = 2) => ({ total, notStarted: 0, started: 0, completed: 0, cancelled: 0, percent, points: null });
@@ -250,5 +250,21 @@ describe('openAction', () => {
       .toEqual({ kind: 'copyCommand', text: `cd '/tmp/it'\\''s' && codex resume 's 1'` });
     expect(openAction({ kind: 'terminal', agentKind: 'codex', sessionId: 's', host: 'h', cwd: null, argv: ['codex'] })).toEqual({ kind: 'copyCommand', text: 'codex' });
     expect(openAction({ kind: 'copy', text: 'session-1', label: 'Session id' })).toEqual({ kind: 'copy', text: 'session-1', label: 'Session id' });
+  });
+});
+
+describe('quarterly milestones', () => {
+  it('uses the target before the span end and separates rolling years by date within each quarter', () => {
+    const window = defaultWindow('2026-12-15');
+    const epics = [
+      epic('last', 0, { targetOn: '2027-12-31' }),
+      epic('after', 0, { targetOn: '2028-01-01' }),
+      epic('first', 0, { targetOn: '2026-12-01' }),
+      epic('before', 0, { targetOn: '2026-11-30' }),
+      epic('fallback', 0, { targetOn: null }),
+    ];
+    const rows = ganttRows([], [{ key: 'none', project: null, epics, unplanned: null }], window, 'UTC');
+    expect(quarterlyMilestones(rows, window).map((items) => items.map(({ epic: item }) => item.id)))
+      .toEqual([['fallback'], [], [], ['first', 'last']]);
   });
 });

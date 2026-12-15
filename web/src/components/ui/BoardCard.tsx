@@ -199,8 +199,8 @@ export const DragLayer = styled('div')(({ theme }) => ({
 
 const CardRoot = styled('li')(({ theme }) => ({
   position: 'relative',
-  padding: '10px 12px',
-  borderRadius: 10,
+  padding: '12px 14px',
+  borderRadius: 13,
   backgroundColor: tk(theme).bg.raised,
   boxShadow: cardShadow(theme),
   transition: `box-shadow ${theme.transitions.duration.shortest}ms, transform 180ms ${theme.transitions.easing.easeOut}`,
