@@ -85,6 +85,7 @@ const TodayLine = styled('div')(({ theme }) => ({
   bottom: 0,
   width: 2,
   marginLeft: -1,
+  zIndex: 2,
   backgroundColor: tk(theme).accent,
   '&::before': {
     content: '""', position: 'absolute', left: -5, top: -4,

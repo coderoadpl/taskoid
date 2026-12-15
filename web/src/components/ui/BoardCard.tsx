@@ -60,7 +60,7 @@ const ColumnHeader = styled('div')(({ theme }) => ({
   borderRadius: 8,
   '&[data-over]': { backgroundColor: tk(theme).warn.wash, boxShadow: `inset 0 0 0 1px ${tk(theme).warn.line}` },
   '[data-target] > &': { backgroundColor: tk(theme).bg.hoverStrong },
-  '&[data-over] .taskoid-column-count': { color: tk(theme).warn.text, fontWeight: 600 },
+  '&[data-over] .taskoid-column-count': { color: tk(theme).warn.text, backgroundColor: tk(theme).warn.surface, fontWeight: 600 },
 }));
 
 const ColumnName = styled('h2')({ margin: 0, fontSize: '14px', lineHeight: '20px', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' });
