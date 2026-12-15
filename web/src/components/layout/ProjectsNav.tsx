@@ -8,7 +8,9 @@ import { projectTree, type ProjectBranch } from '../../lib/project-tree.js';
 import { tk } from '../../theme/taskoid-theme.js';
 import { hueOf } from '../../theme/taskoid-tokens.js';
 
-const Group = styled('section')({ marginTop: 16 });
+const Group = styled('section')(({ theme }) => ({
+  marginTop: 12, paddingTop: 8, borderTop: `1px solid ${tk(theme).divider}`,
+}));
 
 const HeadingRow = styled('div')({ display: 'flex', alignItems: 'center', gap: 2 });
 
@@ -20,8 +22,9 @@ const Heading = styled('button')(({ theme }) => ({
   minWidth: 0,
   minHeight: 32,
   padding: '0 8px',
-  ...theme.typography.body1,
+  ...theme.typography.caption,
   fontWeight: 600,
+  letterSpacing: '0.025em',
   color: tk(theme).text.secondary,
   background: 'none',
   border: 0,
@@ -51,7 +54,11 @@ const Dot = styled('span', { shouldForwardProp: (prop) => prop !== 'colorToken' 
     height: 18,
     display: 'grid',
     placeItems: 'center',
-    '&::before': { content: '""', width: 9, height: 9, borderRadius: '50%', backgroundColor: tk(theme).hue[hueOf(colorToken)] },
+    color: tk(theme).hue[hueOf(colorToken)],
+    '&::before': {
+      content: '""', width: 8, height: 8, borderRadius: '50%', backgroundColor: 'currentColor',
+      boxShadow: `0 0 0 2px color-mix(in srgb, currentColor ${tk(theme).tint}, transparent)`,
+    },
   }),
 );
 

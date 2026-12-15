@@ -16,7 +16,7 @@ import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
 import { intlLocale } from '../../lib/copy.js';
 import { formatCalendarDate, localDate } from '../../lib/due.js';
-import { tk } from '../../theme/taskoid-theme.js';
+import { cardShadow, tk } from '../../theme/taskoid-theme.js';
 import { hueOf } from '../../theme/taskoid-tokens.js';
 import {
   buildHierarchy, customWindow, defaultWindow, ganttRows, latestSessions, monthColumns, outsideGroups, shiftWindow, todayPct, WINDOW_PRESETS,
@@ -38,7 +38,8 @@ const Chart = styled('div')(({ theme }) => ({
   overflowX: 'auto',
   borderRadius: 10,
   backgroundColor: tk(theme).bg.raised,
-  boxShadow: `inset 0 0 0 1px ${tk(theme).border}`,
+  border: `1px solid ${tk(theme).border}`,
+  boxShadow: tk(theme).shadow.card,
 }));
 
 const Grid = styled('div')({ position: 'relative', minWidth: TREE_WIDTH + 640 });
@@ -47,8 +48,12 @@ const Row = styled('div')(({ theme }) => ({
   display: 'grid',
   gridTemplateColumns: `${TREE_WIDTH}px minmax(0, 1fr)`,
   minHeight: 36,
+  backgroundColor: tk(theme).bg.raised,
   borderTop: `1px solid ${tk(theme).divider}`,
-  '&:first-of-type': { borderTop: 'none' },
+  '&[aria-hidden]': { borderTop: 'none', backgroundColor: tk(theme).bg.sidebar },
+  '&[data-project]': { fontWeight: 600 },
+  '&:not([aria-hidden]):hover': { backgroundColor: tk(theme).bg.rowSelected },
+  '&:focus-within': { backgroundColor: tk(theme).bg.selected },
 }));
 
 const TreeCell = styled('div', { shouldForwardProp: (prop) => prop !== 'depth' })<{ depth: number }>(({ theme, depth }) => ({
@@ -60,9 +65,10 @@ const TreeCell = styled('div', { shouldForwardProp: (prop) => prop !== 'depth' }
   gap: 6,
   minWidth: 0,
   padding: `0 8px 0 ${8 + (depth - 1) * 14}px`,
-  backgroundColor: tk(theme).bg.raised,
-  borderRight: `1px solid ${tk(theme).divider}`,
+  backgroundColor: 'inherit',
+  borderRight: `1px solid ${tk(theme).border}`,
   ...theme.typography.body2,
+  fontWeight: 'inherit',
 }));
 
 const GroupLabel = styled('span')(({ theme }) => ({ ...theme.typography.caption, fontWeight: 600, color: tk(theme).text.secondary }));
@@ -73,14 +79,27 @@ const Overlay = styled('div')({ position: 'absolute', top: 0, bottom: 0, left: T
 
 const MonthLine = styled('div')(({ theme }) => ({ position: 'absolute', top: 0, bottom: 0, width: 1, backgroundColor: tk(theme).divider }));
 
-const TodayLine = styled('div')(({ theme }) => ({ position: 'absolute', top: 0, bottom: 0, width: 2, marginLeft: -1, zIndex: 2, backgroundColor: tk(theme).due.today }));
+const TodayLine = styled('div')(({ theme }) => ({
+  position: 'absolute',
+  top: 34,
+  bottom: 0,
+  width: 2,
+  marginLeft: -1,
+  zIndex: 2,
+  backgroundColor: tk(theme).accent,
+  '&::before': {
+    content: '""', position: 'absolute', left: -5, top: -4,
+    width: 12, height: 5, borderRadius: 3, backgroundColor: tk(theme).accent,
+  },
+}));
 
 const MonthLabel = styled('span')(({ theme }) => ({
   position: 'absolute',
   top: 9,
   paddingLeft: 6,
   ...theme.typography.caption,
-  color: tk(theme).text.tertiary,
+  fontWeight: 500,
+  color: tk(theme).text.secondary,
   whiteSpace: 'nowrap',
 }));
 
@@ -97,17 +116,21 @@ const BarAnchor = styled('a', { shouldForwardProp: (prop) => prop !== 'hue' && p
     borderRadius: 5,
     textDecoration: 'none',
     color: tk(theme).text.primary,
-    backgroundColor: `color-mix(in srgb, ${hue} 22%, transparent)`,
-    outline: projected ? `1px dashed ${hue}` : 'none',
+    backgroundColor: `color-mix(in srgb, ${hue} ${tk(theme).timeline.track}, ${tk(theme).bg.raised})`,
+    outline: projected ? `1px dashed ${hue}` : `1px solid color-mix(in srgb, ${hue} ${tk(theme).timeline.stroke}, transparent)`,
     outlineOffset: -1,
-    '&:hover': { backgroundColor: `color-mix(in srgb, ${hue} 34%, transparent)` },
+    '&:hover': { outlineColor: hue },
     '&:focus-visible': { outline: `2px solid ${tk(theme).accent}`, outlineOffset: 1 },
   }),
 );
 
 const BarLink = createLink(BarAnchor);
 
-const Fill = styled('span')({ position: 'absolute', top: 0, bottom: 0, left: 0, opacity: 0.5 });
+const Fill = styled('span', { shouldForwardProp: (prop) => prop !== 'hue' })<{ hue: string }>(({ theme, hue }) => ({
+  position: 'absolute', top: 0, bottom: 0, left: 0,
+  backgroundColor: `color-mix(in srgb, ${hue} ${tk(theme).timeline.fill}, ${tk(theme).bg.raised})`,
+  borderBottom: `2px solid ${hue}`,
+}));
 
 const BarText = styled('span')(({ theme }) => ({
   position: 'relative',
@@ -124,17 +147,18 @@ const TickButton = styled(ButtonBase)(({ theme }) => ({
   position: 'absolute',
   bottom: 0,
   zIndex: 2,
-  minWidth: 9,
-  height: 9,
+  minWidth: 10,
+  height: 10,
   padding: '0 2px',
   transform: 'translateX(-50%)',
   borderRadius: 999,
   fontSize: '8px',
   lineHeight: '9px',
   fontWeight: 700,
-  color: tk(theme).bg.raised,
+  color: tk(theme).onAccent,
   backgroundColor: tk(theme).accent,
-  boxShadow: `0 0 0 1.5px ${tk(theme).bg.raised}`,
+  boxShadow: `0 0 0 2px ${tk(theme).bg.raised}`,
+  '&:hover, &[aria-expanded="true"]': { backgroundColor: tk(theme).accentHover },
   '&.Mui-focusVisible': { outline: `2px solid ${tk(theme).accent}`, outlineOffset: 2 },
 }));
 
@@ -172,8 +196,9 @@ const Card = styled('article', { shouldForwardProp: (prop) => prop !== 'hue' })<
   padding: '10px 12px',
   borderRadius: 10,
   backgroundColor: tk(theme).bg.raised,
-  boxShadow: `inset 0 0 0 1px ${tk(theme).border}`,
-  borderLeft: `4px solid ${hue}`,
+  boxShadow: cardShadow(theme),
+  borderLeft: `3px solid ${hue}`,
+  '&:focus-within': { boxShadow: cardShadow(theme, hue) },
 }));
 
 const CardLine = styled('div')({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 8px', minWidth: 0 });
@@ -244,7 +269,7 @@ const barStyle = (geometry: BarGeometry) => ({ left: `${String(geometry.leftPct)
 
 const Fills = ({ hue, percent, children }: { hue: string; percent: number | null; children: ReactNode }) => (
   <>
-    <Fill style={{ width: `${String(percent ?? 0)}%`, backgroundColor: hue }} />
+    <Fill hue={hue} style={{ width: `${String(percent ?? 0)}%` }} />
     <BarText aria-hidden>{children}</BarText>
   </>
 );
@@ -311,7 +336,7 @@ const GroupLink = ({ project }: { project: GroupProject }) => (
 );
 
 const ProjectGanttRow = ({ node }: { node: OverviewNode }) => (
-  <Row>
+  <Row data-project>
     <TreeCell depth={node.depth}>
       <Dot hue={node.color} aria-hidden />
       <TextLink to="/app/tasks" search={{ project: node.id }}>{node.name}</TextLink>

@@ -84,6 +84,7 @@ const itemStyle = (theme: Theme): CSSObject => ({
   '& .taskoid-nav-count': {
     marginLeft: 'auto',
     ...theme.typography.caption,
+    fontWeight: 500,
     color: tk(theme).text.tertiary,
     fontVariantNumeric: 'tabular-nums',
   },
@@ -92,7 +93,11 @@ const itemStyle = (theme: Theme): CSSObject => ({
   '&[data-variant="nav"][aria-current="page"]': {
     backgroundColor: tk(theme).bg.selected,
     color: tk(theme).accentInk,
-    fontWeight: 500,
+    fontWeight: 600,
+    '&::before': {
+      content: '""', position: 'absolute', left: 0, top: 8, bottom: 8,
+      width: 3, borderRadius: 2, backgroundColor: tk(theme).accent,
+    },
     '& .taskoid-nav-icon, & .taskoid-nav-count': { color: tk(theme).accentInk },
   },
   '&[data-variant="add"]': {
@@ -176,8 +181,9 @@ const SectionHeading = styled('button')(({ theme }) => ({
   width: '100%',
   minHeight: 32,
   padding: '0 8px',
-  ...theme.typography.body1,
+  ...theme.typography.caption,
   fontWeight: 600,
+  letterSpacing: '0.025em',
   color: tk(theme).text.secondary,
   background: 'none',
   border: 0,

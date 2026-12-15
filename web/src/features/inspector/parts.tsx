@@ -2,7 +2,7 @@ import { ButtonBase } from '@mui/material';
 import { styled } from '@mui/material/styles';
 
 import { hueOf } from '../../theme/taskoid-tokens.js';
-import { tk } from '../../theme/taskoid-theme.js';
+import { cardShadow, tk } from '../../theme/taskoid-theme.js';
 
 export const Panel = styled('section')(({ theme }) => ({
   display: 'flex',
@@ -46,6 +46,7 @@ export const Dot = styled('span', { shouldForwardProp: (prop) => prop !== 'hue' 
 export const RefPill = styled('span')(({ theme }) => ({
   flex: 'none',
   padding: '1px 7px',
+  backgroundColor: tk(theme).bg.raised,
   borderRadius: 999,
   boxShadow: `inset 0 0 0 1px ${tk(theme).border}`,
   ...theme.typography.caption,
@@ -58,7 +59,8 @@ export const Body = styled('div')({
   flex: 1,
   minHeight: 0,
   overflowY: 'auto',
-  padding: '18px 24px 24px',
+  padding: '20px 24px 24px',
+  '@media (max-width: 599px)': { padding: '16px' },
 });
 
 export const TitleRow = styled('div')({ display: 'flex', alignItems: 'flex-start', gap: 10 });
@@ -188,7 +190,7 @@ export const Tabs = styled('div')(({ theme }) => ({
     fontSize: '13px',
     color: tk(theme).text.secondary,
   },
-  '& [role="tab"][aria-selected="true"]': { backgroundColor: tk(theme).bg.hoverStrong, color: tk(theme).text.primary, fontWeight: 500 },
+  '& [role="tab"][aria-selected="true"]': { backgroundColor: tk(theme).bg.selected, color: tk(theme).accentInk, fontWeight: 600 },
 }));
 
 export const Spine = styled('ol')(({ theme }) => ({
@@ -205,7 +207,7 @@ export const Spine = styled('ol')(({ theme }) => ({
     width: 1,
     backgroundColor: tk(theme).divider,
   },
-  '& > li': { position: 'relative', display: 'flex', gap: 10, padding: '6px 0' },
+  '& > li': { position: 'relative', display: 'flex', gap: 10, padding: '8px 0' },
 }));
 
 export const Avatar = styled('span', { shouldForwardProp: (prop) => prop !== 'hue' })<{ hue: string }>(({ theme, hue }) => ({
@@ -221,6 +223,7 @@ export const Avatar = styled('span', { shouldForwardProp: (prop) => prop !== 'hu
   fontWeight: 600,
   color: tk(theme).onAccent,
   backgroundColor: tk(theme).hue[hueOf(hue)],
+  boxShadow: `0 0 0 3px ${tk(theme).bg.canvas}`,
 }));
 
 export const HollowDot = styled('span')(({ theme }) => ({
@@ -235,7 +238,7 @@ export const HollowDot = styled('span')(({ theme }) => ({
     width: 8,
     height: 8,
     borderRadius: '50%',
-    boxShadow: `inset 0 0 0 1.5px ${tk(theme).borderStrong}`,
+    boxShadow: `inset 0 0 0 2px ${tk(theme).accent}, 0 0 0 3px ${tk(theme).bg.canvas}`,
     backgroundColor: tk(theme).bg.canvas,
   },
 }));
@@ -265,7 +268,7 @@ export const WorkCard = styled('div')(({ theme }) => ({
   flex: 1,
   padding: '8px 12px',
   borderRadius: 10,
-  boxShadow: `inset 0 0 0 1px ${tk(theme).border}`,
+  boxShadow: cardShadow(theme),
   backgroundColor: tk(theme).bg.raised,
   ...theme.typography.body2,
   fontSize: '13px',
@@ -276,7 +279,9 @@ export type StateTone = 'live' | 'attention' | 'done';
 
 export const StateChip = styled('span', { shouldForwardProp: (prop) => prop !== 'tone' })<{ tone: StateTone }>(({ theme, tone }) => ({
   padding: '0 6px',
-  borderRadius: 4,
+  lineHeight: '18px',
+  borderRadius: 5,
+  boxShadow: `inset 0 0 0 1px color-mix(in srgb, currentColor ${tk(theme).tint}, transparent)`,
   fontSize: '11px',
   fontWeight: 600,
   textTransform: 'uppercase',

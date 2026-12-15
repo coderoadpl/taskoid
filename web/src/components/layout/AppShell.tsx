@@ -16,7 +16,7 @@ const SidebarDrawer = styled(Drawer)(({ theme }) => ({
     boxSizing: 'border-box',
     overflow: 'hidden',
     padding: '0 12px 12px',
-    border: 'none',
+    borderRight: `1px solid ${tk(theme).divider}`,
     borderRadius: 0,
     backgroundColor: tk(theme).bg.sidebar,
     boxShadow: 'none',

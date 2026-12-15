@@ -15,7 +15,7 @@ import { opensFrom } from '../../components/ui/TaskRow.js';
 import { useMinuteClock } from '../../components/ui/useMinuteClock.js';
 import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
-import { tk } from '../../theme/taskoid-theme.js';
+import { cardShadow, tk } from '../../theme/taskoid-theme.js';
 import {
   applyMoves, boardColumns, boardSelectors, canDropOn, isLiveStatus, placementAt, restorePosition, send, slotOf, subscribe, targetStatusId, UNDO_WINDOW_MS,
   type BoardColumn as Column, type BoardStatus,
@@ -42,10 +42,11 @@ const FilterField = styled('label')(({ theme }) => ({
   height: 28,
   padding: '0 10px',
   borderRadius: 6,
-  backgroundColor: tk(theme).bg.canvas,
-  boxShadow: `inset 0 0 0 1px ${tk(theme).border}`,
+  minWidth: 0,
+  backgroundColor: tk(theme).bg.input,
+  boxShadow: cardShadow(theme),
   color: tk(theme).text.tertiary,
-  '&:focus-within': { boxShadow: `inset 0 0 0 1px ${tk(theme).accent}` },
+  '&:focus-within': { boxShadow: `inset 0 0 0 2px ${tk(theme).accent}` },
   '& input': { padding: 0, fontSize: '13px' },
 }));
 

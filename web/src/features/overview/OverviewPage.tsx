@@ -18,7 +18,7 @@ import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
 import { formatCalendarDate, localDate } from '../../lib/due.js';
 import type { Message } from '../../lib/copy.js';
-import { tk } from '../../theme/taskoid-theme.js';
+import { cardShadow, tk } from '../../theme/taskoid-theme.js';
 import { hueOf } from '../../theme/taskoid-tokens.js';
 import {
   attentionRows, buildHierarchy, epicsOutsidePortfolio, outsideGroups, overviewKpis, overviewWindow,
@@ -43,11 +43,13 @@ const KpiCard = styled('li', { shouldForwardProp: (prop) => prop !== 'tone' })<{
   minWidth: 0,
   padding: '12px 14px',
   borderRadius: 10,
-  backgroundColor: tk(theme).bg.raised,
-  boxShadow: `inset 0 0 0 1px ${tone === 'warn' ? tk(theme).warn.line : tk(theme).border}`,
+  backgroundColor: tone === 'warn' ? tk(theme).warn.surface : tk(theme).bg.raised,
+  boxShadow: cardShadow(theme, tone === 'warn' ? tk(theme).warn.border : tk(theme).border),
   '& strong': {
     display: 'block',
-    fontSize: '24px',
+    marginTop: 2,
+    fontSize: '25px',
+    letterSpacing: '-0.025em',
     lineHeight: '32px',
     fontWeight: 600,
     fontVariantNumeric: 'tabular-nums',
@@ -58,6 +60,7 @@ const KpiCard = styled('li', { shouldForwardProp: (prop) => prop !== 'tone' })<{
 const KpiLabel = styled('span')(({ theme }) => ({
   ...theme.typography.caption,
   display: 'block',
+  fontWeight: 500,
   color: tk(theme).text.secondary,
   overflow: 'hidden',
   textOverflow: 'ellipsis',
@@ -79,8 +82,8 @@ const Card = styled('section', { shouldForwardProp: (prop) => prop !== 'hue' })<
   padding: '12px 14px',
   borderRadius: 10,
   backgroundColor: tk(theme).bg.raised,
-  boxShadow: `inset 0 0 0 1px ${tk(theme).border}`,
-  ...(hue === undefined ? {} : { borderLeft: `4px solid ${tk(theme).hue[hueOf(hue)]}` }),
+  boxShadow: cardShadow(theme),
+  ...(hue === undefined ? {} : { borderLeft: `3px solid ${tk(theme).hue[hueOf(hue)]}` }),
 }));
 
 const CardHead = styled('div')({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, minWidth: 0 });
@@ -112,6 +115,8 @@ const Line = styled('div')({ display: 'flex', alignItems: 'center', flexWrap: 'w
 
 const Lead = styled('div')({ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 180px' });
 
+const ProjectLead = styled(Lead)({ fontWeight: 600 });
+
 const EpicItem = styled('li', { shouldForwardProp: (prop) => prop !== 'indent' })<{ indent: number }>(({ indent }) => ({
   display: 'flex',
   alignItems: 'center',
@@ -120,10 +125,21 @@ const EpicItem = styled('li', { shouldForwardProp: (prop) => prop !== 'indent' }
   marginLeft: indent * 16,
   padding: '6px 0',
   minWidth: 0,
+  fontSize: '13px',
   '& > :last-child': { flex: '0 1 220px', minWidth: 160 },
 }));
 
-const SideTitle = styled('h2')(({ theme }) => ({ ...theme.typography.h3, margin: '0 0 6px' }));
+const SideTitle = styled('h2')(({ theme }) => ({
+  ...theme.typography.h3,
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  margin: '0 0 6px',
+  '&[data-tone]::before': {
+    content: '""', width: 3, height: 14, borderRadius: 2, backgroundColor: tk(theme).accent,
+  },
+  '&[data-tone="attention"]::before': { backgroundColor: tk(theme).warn.line },
+}));
 
 const AttentionButton = styled('button')(({ theme }) => ({
   all: 'unset',
@@ -131,10 +147,10 @@ const AttentionButton = styled('button')(({ theme }) => ({
   display: 'flex',
   alignItems: 'center',
   flexWrap: 'wrap',
-  gap: '2px 8px',
+  gap: '4px 8px',
   width: '100%',
   minHeight: 36,
-  padding: '6px 8px',
+  padding: '8px 4px',
   borderRadius: 6,
   cursor: 'pointer',
   '&:hover': { backgroundColor: tk(theme).bg.hover },
@@ -151,6 +167,7 @@ const Title = styled('span')(({ theme }) => ({
 
 const SessionTitle = styled('span')(({ theme }) => ({
   ...theme.typography.body2,
+  fontWeight: 500,
   color: tk(theme).text.primary,
   minWidth: 0,
   overflowWrap: 'anywhere',
@@ -231,10 +248,10 @@ const SubprojectTree = ({ nodes, now }: { nodes: readonly OverviewNode[]; now: D
     {nodes.map((node) => (
       <NodeItem key={node.id} indent={node.depth - 2}>
         <Line>
-          <Lead>
+          <ProjectLead>
             <Dot hue={node.color} aria-hidden />
             <TextLink to="/app/tasks" search={{ project: node.id }}>{node.name}</TextLink>
-          </Lead>
+          </ProjectLead>
           <NodeBadges node={node} now={now} rollup={false} />
         </Line>
         {node.epics.length === 0 ? null : <List>{node.epics.map((epic) => <EpicLine key={epic.id} epic={epic} indent={1} now={now} />)}</List>}
@@ -293,7 +310,7 @@ const AttentionCard = ({ overview }: { overview: Overview }) => {
   const rows = attentionRows(overview);
   return (
     <Card aria-labelledby="overview-attention">
-      <SideTitle id="overview-attention">{t('overviewAttention')}</SideTitle>
+      <SideTitle id="overview-attention" data-tone={rows.length > 0 ? 'attention' : undefined}>{t('overviewAttention')}</SideTitle>
       {rows.length === 0 ? <Muted>{t('overviewNothingNeedsYou')}</Muted> : (
         <List>
           {rows.map((row) => (
@@ -341,7 +358,7 @@ const SessionsCard = ({ overview, projectNames }: { overview: Overview; projectN
   const total = overview.activeWorkLogs.length + unrouted.length;
   return (
     <Card aria-labelledby="overview-sessions">
-      <SideTitle id="overview-sessions">{t('overviewAgentSessions')}</SideTitle>
+      <SideTitle id="overview-sessions" data-tone={total > 0 ? 'sessions' : undefined}>{t('overviewAgentSessions')}</SideTitle>
       {total === 0 ? <Muted>{t('overviewNoAgentSessions')}</Muted> : (
         <List>
           {overview.activeWorkLogs.map((log) => (

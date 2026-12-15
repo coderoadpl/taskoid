@@ -23,9 +23,16 @@ const RowRoot = styled('li')(({ theme }) => ({
   borderBottom: `1px solid ${tk(theme).divider}`,
   '&[data-density="compact"]': { minHeight: 32, padding: '6px 0 5px' },
   '&[data-opens]': { cursor: 'pointer' },
+  '@media (hover: hover)': {
+    '&[data-opens]:not([data-selected], [data-marked]):hover': { backgroundColor: tk(theme).bg.hover },
+  },
   '&[data-selected]': {
     backgroundColor: tk(theme).bg.rowSelected,
     boxShadow: `-12px 0 0 ${tk(theme).bg.rowSelected}, 12px 0 0 ${tk(theme).bg.rowSelected}`,
+    '&::before': {
+      content: '""', position: 'absolute', top: 6, bottom: 6, left: -10,
+      width: 3, borderRadius: 2, backgroundColor: tk(theme).accent,
+    },
   },
   '&[data-marked]': {
     backgroundColor: tk(theme).bg.selected,
