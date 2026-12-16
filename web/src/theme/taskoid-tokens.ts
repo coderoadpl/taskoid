@@ -195,7 +195,7 @@ export const taskoidDark: TaskoidTokens = {
 
 export const hueOf = (token: string): Hue => HUES.find((hue) => hue === token) ?? 'gray';
 
-export const FONT_DISPLAY = '"Iowan Old Style", "New York", Georgia, serif';
+export const FONT_DISPLAY = 'ui-serif, "Iowan Old Style", Georgia, serif';
 
 export const FONT_SANS =
   '"Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif';

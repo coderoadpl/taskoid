@@ -42,7 +42,7 @@ const KpiCard = styled('li', { shouldForwardProp: (prop) => prop !== 'tone' })<{
   display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)', alignItems: 'center', columnGap: 6,
   '& strong': {
     fontFamily: theme.typography.h1.fontFamily, fontSize: '28px', lineHeight: '32px', fontWeight: 500,
-    color: tone === 'warn' ? tk(theme).accent : tk(theme).text.primary,
+    color: tone === 'warn' ? tk(theme).warn.text : tk(theme).text.primary,
   },
   '@container (max-width: 620px)': {
     padding: '0 7px', display: 'flex', flexDirection: 'column', alignItems: 'flex-start',
