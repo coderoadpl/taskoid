@@ -11,7 +11,7 @@ const chipStyle = (theme: Theme, hue: Hue) => ({
   height: 20,
   maxWidth: '100%',
   padding: '0 7px 0 6px',
-  borderRadius: 6,
+  borderRadius: 999,
   fontSize: '12px',
   lineHeight: '18px',
   fontWeight: 500,

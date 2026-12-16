@@ -12,7 +12,8 @@ const Trigger = styled('button')(({ theme }) => ({
   alignItems: 'center',
   gap: 8,
   minWidth: 0,
-  height: 36,
+  height: 42,
+  width: '100%',
   padding: '0 8px 0 6px',
   border: 'none',
   borderRadius: 6,
@@ -23,7 +24,7 @@ const Trigger = styled('button')(({ theme }) => ({
   fontWeight: 600,
   color: tk(theme).text.primary,
   '&:hover, &[aria-expanded="true"]': { backgroundColor: tk(theme).bg.hoverStrong },
-  '& .taskoid-ws-chevron': { color: tk(theme).text.tertiary, flex: 'none' },
+  '& .taskoid-ws-chevron': { marginLeft: 'auto', color: tk(theme).text.tertiary, flex: 'none' },
 }));
 
 const Name = styled('span')({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' });
@@ -31,12 +32,12 @@ const Name = styled('span')({ overflow: 'hidden', textOverflow: 'ellipsis', whit
 export const WorkspaceAvatar = styled('span', { shouldForwardProp: (prop) => prop !== 'hue' })<{ hue: number }>(
   ({ theme, hue }) => ({
     boxShadow: tk(theme).shadow.card,
-    width: 24,
-    height: 24,
+    width: 30,
+    height: 30,
     flex: 'none',
     display: 'grid',
     placeItems: 'center',
-    borderRadius: 6,
+    borderRadius: 9,
     fontSize: '12px',
     lineHeight: 1,
     fontWeight: 600,

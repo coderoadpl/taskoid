@@ -24,7 +24,9 @@ const Heading = styled('button')(({ theme }) => ({
   padding: '0 8px',
   ...theme.typography.caption,
   fontWeight: 600,
-  letterSpacing: '0.025em',
+  fontSize: '11px',
+  letterSpacing: '0.11em',
+  textTransform: 'uppercase',
   color: tk(theme).text.secondary,
   background: 'none',
   border: 0,
@@ -33,7 +35,11 @@ const Heading = styled('button')(({ theme }) => ({
   '&:hover': { backgroundColor: tk(theme).bg.hover },
 }));
 
-const List = styled('ul')({ listStyle: 'none', margin: 0, padding: 0 });
+const List = styled('ul')({
+  listStyle: 'none', margin: 0, padding: 0,
+  '& > li > div > a': { fontWeight: 600 },
+  '& ul a': { fontSize: '13px' },
+});
 const Line = styled('div')({
   display: 'grid',
   gridTemplateColumns: 'minmax(0, 1fr) 28px 28px',

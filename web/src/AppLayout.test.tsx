@@ -221,7 +221,9 @@ describe('AppLayout', () => {
     const link = within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: /^Epics/ });
     expect(link).toHaveAttribute('href', '/app/epics');
     expect(await within(link).findByLabelText('Open epics: 2')).toHaveTextContent('2');
-    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Acme Inc/Epics/');
+    const crumbs = within(screen.getByRole('navigation', { name: 'Breadcrumb' }));
+    expect(crumbs.getByText('Acme Inc')).toBeVisible();
+    expect(crumbs.getByText('Epics')).toBeVisible();
   });
 
   it('opens quick add from the sidebar entry where no list editor is on screen', async () => {
@@ -245,7 +247,9 @@ describe('AppLayout', () => {
     expect(await screen.findByText('staff page')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Members' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Acme Inc/Settings/');
+    const crumbs = within(screen.getByRole('navigation', { name: 'Breadcrumb' }));
+    expect(crumbs.getByText('Acme Inc')).toBeVisible();
+    expect(crumbs.getByText('Settings')).toBeVisible();
   });
 
   it('switches the appearance and signs out from the workspace menu', async () => {

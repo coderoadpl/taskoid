@@ -1,3 +1,4 @@
+import { ThemeProvider } from '@mui/material/styles';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -6,10 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Overview, Portfolio } from '@taskoid/contract';
 
+import { ProjectCover, projectCoverPreset } from '../../components/ui/ProjectCover.js';
 import { ProjectDialogContext, type ProjectDialogValue } from '../../components/ui/project-dialog-context.js';
 import { TaskInspectorContext, type TaskInspectorValue } from '../../components/ui/task-inspector-context.js';
 import { renderWithProviders } from '../../test/render.js';
 import { server } from '../../test/server.js';
+import { createTaskoidTheme } from '../../theme/taskoid-theme.js';
 import { OverviewPage } from './OverviewPage.js';
 import {
   EDGE_OVERVIEW, EMPTY_OVERVIEW, EMPTY_PORTFOLIO, GARDEN, INBOX, INBOX_PORTFOLIO, LIFE, ONLY_INBOX, OVERVIEW, PORTFOLIO, PROJECTS, prj, THREAD_URL,
@@ -63,6 +66,24 @@ const renderOverview = async () => {
 const kpi = (label: string) => within(screen.getByRole('list', { name: 'Summary' })).getByText(label).closest('li');
 
 describe('OverviewPage', () => {
+  it('starts expanded, focuses one pillar and restores all details with either control', async () => {
+    const projects = PROJECTS.map((project) => ({ ...project, parentId: null }));
+    serve(OVERVIEW, PORTFOLIO, projects);
+    await renderOverview();
+    const life = await screen.findByRole('button', { name: /Pillar 01 .*Life/u });
+    expect(screen.getByRole('region', { name: 'Garden' })).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Life' })).toBeVisible();
+    await userEvent.click(life);
+    expect(life).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('region', { name: 'Garden' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'All pillars' }));
+    expect(screen.getByRole('region', { name: 'Garden' })).toBeVisible();
+    await userEvent.click(life);
+    await userEvent.click(life);
+    expect(life).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('region', { name: 'Garden' })).toBeVisible();
+  });
+
   it('rolls the hierarchy up into KPIs and pillar cards with subprojects and epics', async () => {
     const queries = serve(OVERVIEW, PORTFOLIO, PROJECTS);
     const { router, dialog } = await renderOverview();
@@ -171,8 +192,32 @@ describe('OverviewPage', () => {
     expect(dialog.create).toHaveBeenCalledWith();
     expect(screen.getByText('No projects yet')).toBeInTheDocument();
     expect(screen.getByText('Nothing needs you right now')).toBeInTheDocument();
-    expect(screen.getByText('No agent sessions right now')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Agent sessions' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Active agents')).not.toBeInTheDocument();
     expect(kpi('Blocked')).toHaveTextContent('0');
     expect(screen.getByRole('link', { name: 'Portfolio' })).toHaveAttribute('href', '/app/portfolio');
+  });
+});
+
+describe('ProjectCover', () => {
+  it.each([
+    ['blue', 'PRODA', 'mountains'], ['indigo', 'A', 'mountains'], ['violet', 'A', 'mountains'],
+    ['green', 'B', 'forest'], ['emerald', 'B', 'forest'], ['teal', 'B', 'forest'],
+    ['rose', 'AI', 'waves'], ['red', 'C', 'waves'], ['orange', 'A', 'dunes'], ['amber', 'B', 'waves'],
+    ['cyan', 'A', 'horizon'], ['cyan', 'B', 'waves'], ['slate', 'A', 'mountains'], ['gray', 'B', 'horizon'],
+  ])('selects a stable landscape for %s / %s', (color, key, scene) => {
+    expect(projectCoverPreset(color, key).scene).toEqual(scene);
+  });
+
+  it('uses the scheme variables for every scene and keeps decorative SVGs out of accessible names', () => {
+    const { container } = renderWithProviders(
+      <ThemeProvider theme={createTaskoidTheme()} storageManager={null}>
+        {['blue', 'green', 'rose', 'amber', 'cyan'].map((color) => <ProjectCover key={color} color={color} projectKey="A" />)}
+      </ThemeProvider>,
+    );
+    expect(container.querySelectorAll('svg[aria-hidden="true"]')).toHaveLength(5);
+    for (const sky of container.querySelectorAll('rect')) {
+      expect(sky.getAttribute('fill')).toMatch(/^var\(--mui-palette-taskoid-cover-/u);
+    }
   });
 });

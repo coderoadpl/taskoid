@@ -19,7 +19,7 @@ const RowRoot = styled('li')(({ theme }) => ({
   alignItems: 'flex-start',
   gap: 10,
   minHeight: 44,
-  padding: '10px 0 9px',
+  padding: '12px 0 11px',
   borderBottom: `1px solid ${tk(theme).divider}`,
   '&[data-density="compact"]': { minHeight: 32, padding: '6px 0 5px' },
   '&[data-opens]': { cursor: 'pointer' },

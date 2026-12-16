@@ -9,7 +9,7 @@ export const Panel = styled('section')(({ theme }) => ({
   flexDirection: 'column',
   height: '100%',
   minHeight: 0,
-  backgroundColor: tk(theme).bg.canvas,
+  backgroundColor: tk(theme).bg.raised,
   outline: 'none',
 }));
 
@@ -77,7 +77,8 @@ export const TitleInput = styled('textarea')(({ theme }) => ({
   fieldSizing: 'content',
   background: 'none',
   font: 'inherit',
-  fontSize: '20px',
+  fontFamily: theme.typography.h2.fontFamily,
+  fontSize: '23px',
   lineHeight: '28px',
   fontWeight: 600,
   color: tk(theme).text.primary,
@@ -223,7 +224,7 @@ export const Avatar = styled('span', { shouldForwardProp: (prop) => prop !== 'hu
   fontWeight: 600,
   color: tk(theme).onAccent,
   backgroundColor: tk(theme).hue[hueOf(hue)],
-  boxShadow: `0 0 0 3px ${tk(theme).bg.canvas}`,
+  boxShadow: `0 0 0 3px ${tk(theme).bg.raised}`,
 }));
 
 export const HollowDot = styled('span')(({ theme }) => ({
@@ -238,8 +239,8 @@ export const HollowDot = styled('span')(({ theme }) => ({
     width: 8,
     height: 8,
     borderRadius: '50%',
-    boxShadow: `inset 0 0 0 2px ${tk(theme).accent}, 0 0 0 3px ${tk(theme).bg.canvas}`,
-    backgroundColor: tk(theme).bg.canvas,
+    boxShadow: `inset 0 0 0 2px ${tk(theme).accent}, 0 0 0 3px ${tk(theme).bg.raised}`,
+    backgroundColor: tk(theme).bg.raised,
   },
 }));
 
@@ -325,7 +326,7 @@ export const Composer = styled('form')(({ theme }) => ({
   flex: 'none',
   padding: '12px 20px 14px',
   borderTop: `1px solid ${tk(theme).divider}`,
-  backgroundColor: tk(theme).bg.canvas,
+  backgroundColor: tk(theme).bg.raised,
 }));
 
 export const ComposerField = styled('textarea')(({ theme }) => ({

@@ -135,11 +135,13 @@ const ActionAnchor = styled('a')(({ theme }) => ({
   display: 'inline-flex',
   alignItems: 'center',
   gap: 6,
-  minHeight: 32,
-  padding: '0 10px',
-  borderRadius: 6,
+  minHeight: 36,
+  padding: '0 12px',
+  borderRadius: 9,
+  boxShadow: `inset 0 0 0 1px ${tk(theme).border}`,
+  backgroundColor: tk(theme).bg.raised,
   ...theme.typography.body2,
-  color: tk(theme).accent,
+  color: tk(theme).text.primary,
   textDecoration: 'none',
   whiteSpace: 'nowrap',
   '&:hover': { backgroundColor: tk(theme).bg.hover },
@@ -197,6 +199,11 @@ export const OpenThread = ({ open }: { open: WorkLogOpen }) => {
       <span role="status">{copied ? t('workLogCopied') : label}</span>
     </Ghost>
   );
+};
+
+export const EditorialDate = ({ now }: { now: Date }) => {
+  const { locale } = useI18n();
+  return <time>{new Intl.DateTimeFormat(intlLocale(locale), { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' }).format(now)}</time>;
 };
 
 export const useInstant = () => {

@@ -19,22 +19,9 @@ scratch area `claude-tmp/taskoid-m2-design/`) and their renders:
 
 ## 1. Direction in one paragraph
 
-A calm, light personal task manager: a quiet warm-grey sidebar on the left, a white
-canvas with one centered reading column for lists, round checkboxes whose ring
-carries priority, a single small meta line under each title, and actions that
-appear only on hover or focus. Color is semantic (priority, due urgency, labels,
-agents). The only brand color is a deep **teal accent** used for the primary
-action, the selected navigation item, links and focus. Boards sit on a slightly
-darker neutral canvas so the white cards float. Dark mode is a first-class
-twin, not an inversion.
+A calm, warm editorial personal task manager: a quiet warm-stone sidebar on the left, a warm alabaster canvas with crisp elevated white cards and serif display headings, round checkboxes whose ring carries priority, a single small meta line under each title, and actions that appear only on hover or focus. Color is semantic (priority, due urgency, labels, agents). The brand color is a **warm terracotta accent** (`#c2410c` light / `#f07c4a` dark, approved by the owner 2026-12-15 as Option B) used for the primary action, the selected navigation item, links and focus. Dark mode is a first-class deep warm charcoal twin, not an inversion.
 
-Taskoid borrows the interaction patterns of mainstream personal task managers
-(layout, density, inline quick add, hover actions) and none of their brand: no
-third-party logo, wordmark, icon set or brand red. The accent is teal
-`#0d7466`; reds appear only as semantic colors (p1, overdue) and stay at least
-13° of hue away from the common task-manager brand reds `#db4c3f`, `#e44332`,
-`#dc4c3e` (those sit at hue ≈ 5°; Taskoid p1 `#cc2f55` is at 345°, overdue
-`#c1293f` at 351°).
+Taskoid borrows the interaction patterns of mainstream personal task managers (layout, density, inline quick add, hover actions) and none of their brand: no third-party logo, wordmark, icon set or brand red. The brand accent is warm orange-terracotta (`#c2410c` light / `#f07c4a` dark, distinct from red task-manager brands `#db4c3f`, `#e44332`, `#dc4c3e` at hue ≈ 5°); semantic reds (p1 `#cc2f55` at 345°, overdue `#c1293f` at 351°) remain at least 13° of hue away from those brand reds.
 
 ## 2. Principles
 
@@ -100,30 +87,30 @@ augmentation of `Palette`/`PaletteOptions` in `web/src/theme/augment.d.ts`).
 
 | Token | Light | Dark | MUI slot |
 |---|---|---|---|
-| `bg.canvas` | `#ffffff` | `#18191b` | `background.default` |
-| `bg.sidebar` | `#f7f6f3` | `#1f2023` | `taskoid.bg.sidebar` |
-| `bg.board` | `#f3f2ef` | `#131416` | `taskoid.bg.board` |
-| `bg.raised` (cards, menus, quick add, palette) | `#ffffff` | `#232427` | `background.paper` |
-| `bg.hover` | `rgba(31,35,40,.045)` | `rgba(255,255,255,.05)` | `action.hover` |
-| `bg.hoverStrong` (neutral button, active tab) | `rgba(31,35,40,.08)` | `rgba(255,255,255,.09)` | `taskoid.bg.hoverStrong` |
-| `bg.selected` (sidebar item, palette row) | `#e1f1ee` | `#1d3431` | `action.selected` |
-| `bg.rowSelected` (list row open in inspector) | `#eef7f5` | `#1b2826` | `taskoid.bg.rowSelected` |
-| `bg.input` (input fill; same values as `bg.raised`) | `#ffffff` | `#232427` | `taskoid.bg.input` |
-| `scrim` | `rgba(17,19,22,.32)` | `rgba(0,0,0,.5)` | `MuiBackdrop` |
-| `text.primary` | `#1f2328` | `#e7e8ea` | `text.primary` |
-| `text.secondary` | `#535a63` | `#a4a9b0` | `text.secondary` |
-| `text.tertiary` (meta, counts, refs) | `#666d75` | `#8b9199` | `taskoid.text.tertiary` |
-| `text.disabled` | `#a2a7ad` | `#5d636a` | `text.disabled` |
-| `divider` (row and section rules) | `#e9e8e4` | `#2b2c30` | `divider` |
-| `border` (decorative: chips whose label identifies them, card rings) | `#dcdad5` | `#393b40` | `taskoid.border` |
-| `borderStrong` (input outline at rest, focused card; ≥ 3:1 on every surface, §9.1) | `#80868e` | `#6f767e` | `taskoid.borderStrong` |
-| `accent` | `#0d7466` | `#3fb3a3` | `primary.main` |
-| `accentHover` | `#0a6155` | `#4fc4b4` | `primary.dark` |
-| `accentInk` (accent-colored text) | `#0a5c51` | `#7fd8ca` | `taskoid.accentInk` |
-| `accentSoft` | `#e1f1ee` | `#1d3431` | `primary.light` |
-| `onAccent` | `#ffffff` | `#06201c` | `primary.contrastText` |
+| `bg.canvas` | `#f8f6ef` | `#171614` | `background.default` |
+| `bg.sidebar` | `#f3f0e8` | `#1c1b18` | `taskoid.bg.sidebar` |
+| `bg.board` | `#f4f1e9` | `#151411` | `taskoid.bg.board` |
+| `bg.raised` (cards, menus, quick add, palette) | `#ffffff` | `#23211d` | `background.paper` |
+| `bg.hover` | `rgba(51,40,26,.045)` | `rgba(255,241,220,.05)` | `action.hover` |
+| `bg.hoverStrong` (neutral button, active tab) | `rgba(51,40,26,.08)` | `rgba(255,241,220,.09)` | `taskoid.bg.hoverStrong` |
+| `bg.selected` (sidebar item, palette row) | `#fbe4d4` | `#492a1c` | `action.selected` |
+| `bg.rowSelected` (list row open in inspector) | `#fff0e6` | `#36241b` | `taskoid.bg.rowSelected` |
+| `bg.input` (input fill; same values as `bg.raised`) | `#ffffff` | `#23211d` | `taskoid.bg.input` |
+| `scrim` | `rgba(47,35,21,.32)` | `rgba(0,0,0,.5)` | `MuiBackdrop` |
+| `text.primary` | `#26231f` | `#faf5e9` | `text.primary` |
+| `text.secondary` | `#554f46` | `#c7c0b4` | `text.secondary` |
+| `text.tertiary` (meta, counts, refs) | `#655e54` | `#b1aa9c` | `taskoid.text.tertiary` |
+| `text.disabled` | `#a7a093` | `#797266` | `text.disabled` |
+| `divider` (row and section rules) | `#e6e1d6` | `#37342d` | `divider` |
+| `border` (decorative: chips whose label identifies them, card rings) | `#dcd6c9` | `#454037` | `taskoid.border` |
+| `borderStrong` (input outline at rest, focused card; ≥ 3:1 on every surface, §9.1) | `#847d72` | `#837b6d` | `taskoid.borderStrong` |
+| `accent` | `#c2410c` | `#f07c4a` | `primary.main` |
+| `accentHover` | `#b43b0b` | `#ea6b35` | `primary.dark` |
+| `accentInk` (accent-colored text) | `#9d340d` | `#ffad82` | `taskoid.accentInk` |
+| `accentSoft` | `#fbe4d4` | `#492a1c` | `primary.light` |
+| `onAccent` | `#ffffff` | `#23160e` | `primary.contrastText` |
 | `warn.text` / `warn.wash` / `warn.line` | `#8a4b00` / `#fdf1dc` / `#e9a23b` | `#f2b866` / `#33291a` / `#a8721f` | `warning.dark` / `warning.light` / `warning.main` |
-| `toast.bg` / `toast.text` / `toast.action` | `#25272b` / `#f3f4f6` / `#7fd8ca` | `#e9eaec` / `#1f2328` / `#0a5c51` | `MuiSnackbarContent` |
+| `toast.bg` / `toast.text` / `toast.action` | `#302a23` / `#fffaf1` / `#ffad82` | `#f6efe3` / `#26231f` / `#9d340d` | `MuiSnackbarContent` |
 
 ### 4.2 Color — semantic
 

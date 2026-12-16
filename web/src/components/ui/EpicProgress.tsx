@@ -46,6 +46,7 @@ const Segment = styled('span', { shouldForwardProp: (prop) => prop !== 'hue' && 
 }>(({ theme, hue, kind }) => ({
   display: 'block',
   height: '100%',
+  borderRadius: 4,
   backgroundColor: kind === 'completed'
     ? tk(theme).hue[hue]
     : `color-mix(in srgb, ${tk(theme).hue[hue]} 38%, transparent)`,

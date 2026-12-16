@@ -2,7 +2,7 @@ import interLatin from '@fontsource-variable/inter/files/inter-latin-wght-normal
 import interLatinExt from '@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2';
 import { createTheme, type Shadows, type Theme } from '@mui/material/styles';
 
-import { FONT_SANS, MOTION, taskoidDark, taskoidLight, type TaskoidTokens } from './taskoid-tokens.js';
+import { FONT_DISPLAY, FONT_SANS, MOTION, taskoidDark, taskoidLight, type TaskoidTokens } from './taskoid-tokens.js';
 
 export const TASKOID_SCHEME_ATTRIBUTE = 'data-taskoid-scheme';
 
@@ -86,13 +86,14 @@ export const createTaskoidTheme = (): Theme =>
       fontFamily: FONT_SANS,
       fontSize: 14,
       h1: {
-        fontSize: '26px',
-        lineHeight: '34px',
-        fontWeight: 600,
+        fontFamily: FONT_DISPLAY,
+        fontSize: '42px',
+        lineHeight: '48px',
+        fontWeight: 500,
         letterSpacing: '-0.025em',
-        '@media (max-width:899.95px)': { fontSize: '24px', lineHeight: '32px' },
+        '@media (max-width:899.95px)': { fontSize: '34px', lineHeight: '40px' },
       },
-      h2: { fontSize: '20px', lineHeight: '28px', fontWeight: 600, letterSpacing: '-0.01em' },
+      h2: { fontFamily: FONT_DISPLAY, fontSize: '22px', lineHeight: '28px', fontWeight: 600, letterSpacing: '-0.01em' },
       h3: { fontSize: '14px', lineHeight: '20px', fontWeight: 600, letterSpacing: 0 },
       subtitle1: { fontSize: '16px', lineHeight: '24px', fontWeight: 500 },
       body1: { fontSize: '14px', lineHeight: '21px' },
@@ -117,6 +118,7 @@ export const createTaskoidTheme = (): Theme =>
               lineHeight: '21px',
               backgroundColor: tk(theme).bg.canvas,
               color: tk(theme).text.primary,
+              fontVariantNumeric: 'tabular-nums',
               WebkitFontSmoothing: 'antialiased',
               MozOsxFontSmoothing: 'grayscale',
               fontFeatureSettings: '"cv11", "ss01"',
@@ -145,9 +147,9 @@ export const createTaskoidTheme = (): Theme =>
         defaultProps: { disableElevation: true, disableRipple: true },
         styleOverrides: {
           root: {
-            minHeight: 32,
-            padding: '0 12px',
-            borderRadius: 6,
+            minHeight: 36,
+            padding: '0 14px',
+            borderRadius: 9,
             fontSize: '13px',
             fontWeight: 500,
             textTransform: 'none',
@@ -215,7 +217,7 @@ export const createTaskoidTheme = (): Theme =>
         defaultProps: { elevation: 0 },
         styleOverrides: {
           root: { backgroundImage: 'none' },
-          rounded: { borderRadius: 10 },
+          rounded: { borderRadius: 15 },
           outlined: ({ theme }) => ({ border: 'none', boxShadow: tk(theme).shadow.s1 }),
           elevation0: ({ theme }) => ({ boxShadow: tk(theme).shadow.s1 }),
         },
@@ -361,8 +363,9 @@ export const createTaskoidTheme = (): Theme =>
           root: ({ theme }) => ({
             padding: 2,
             gap: 2,
-            borderRadius: 8,
-            backgroundColor: tk(theme).bg.hover,
+            borderRadius: 10,
+            border: `1px solid ${tk(theme).border}`,
+            backgroundColor: tk(theme).bg.sidebar,
           }),
           grouped: {
             border: 'none',
@@ -375,8 +378,8 @@ export const createTaskoidTheme = (): Theme =>
         defaultProps: { disableRipple: true },
         styleOverrides: {
           root: ({ theme }) => ({
-            height: 28,
-            padding: '0 10px',
+            height: 31,
+            padding: '0 12px',
             gap: 6,
             border: 'none',
             fontSize: '13px',

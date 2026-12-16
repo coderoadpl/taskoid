@@ -24,47 +24,36 @@ import {
   attentionRows, buildHierarchy, epicsOutsidePortfolio, outsideGroups, overviewKpis, overviewWindow,
   type EpicBar, type EpicGroup, type EpicSummary, type OverviewKpis, type OverviewNode,
 } from './core/index.js';
-import { ActionLink, AgentBadge, BlockedPill, Dot, EpicDiamond, Muted, OpenThread, Ref, STATE_CHIPS, StateChip, TextLink, useInstant } from './parts.js';
+import { PillarStrip } from './PillarStrip.js';
+import { ActionLink, AgentBadge, EditorialDate, BlockedPill, Dot, EpicDiamond, Muted, OpenThread, Ref, STATE_CHIPS, StateChip, TextLink, useInstant } from './parts.js';
 
-const Kpis = styled('ul')(({ theme }) => ({
-  listStyle: 'none',
-  margin: '0 0 20px',
-  padding: 0,
-  display: 'grid',
-  gridTemplateColumns: 'repeat(6, minmax(0, 1fr))',
-  gap: 12,
-  [theme.breakpoints.down('lg')]: { gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' },
-  [theme.breakpoints.down('sm')]: { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 },
-}));
+const Kpis = styled('ul')({
+  display: 'flex', flexWrap: 'wrap', listStyle: 'none', margin: '0 0 0 auto', padding: 0, rowGap: 10,
+  '@container (max-width: 1030px)': { order: 1, width: '100%', marginTop: 6 },
+  '@container (max-width: 620px)': { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' },
+});
 
-type KpiTone = 'accent' | 'warn' | 'none';
+type KpiTone = 'warn' | 'none';
 
 const KpiCard = styled('li', { shouldForwardProp: (prop) => prop !== 'tone' })<{ tone: KpiTone }>(({ theme, tone }) => ({
   minWidth: 0,
-  padding: '12px 14px',
-  borderRadius: 10,
-  backgroundColor: tone === 'warn' ? tk(theme).warn.surface : tk(theme).bg.raised,
-  boxShadow: cardShadow(theme, tone === 'warn' ? tk(theme).warn.border : tk(theme).border),
+  padding: '0 13px',
+  borderLeft: `1px solid ${tk(theme).border}`,
+  display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)', alignItems: 'center', columnGap: 6,
   '& strong': {
-    display: 'block',
-    marginTop: 2,
-    fontSize: '25px',
-    letterSpacing: '-0.025em',
-    lineHeight: '32px',
-    fontWeight: 600,
-    fontVariantNumeric: 'tabular-nums',
-    color: tone === 'accent' ? tk(theme).accent : tone === 'warn' ? tk(theme).warn.text : tk(theme).text.primary,
+    fontFamily: theme.typography.h1.fontFamily, fontSize: '28px', lineHeight: '32px', fontWeight: 500,
+    color: tone === 'warn' ? tk(theme).warn.text : tk(theme).text.primary,
+  },
+  '@container (max-width: 620px)': {
+    padding: '0 7px', display: 'flex', flexDirection: 'column', alignItems: 'flex-start',
+    '& strong': { order: -1 },
   },
 }));
 
 const KpiLabel = styled('span')(({ theme }) => ({
   ...theme.typography.caption,
-  display: 'block',
-  fontWeight: 500,
-  color: tk(theme).text.secondary,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
+  gridColumn: '1 / -1', gridRow: 2, alignSelf: 'start',
+  fontWeight: 500, color: tk(theme).text.secondary,
 }));
 
 const Columns = styled('div')({
@@ -72,15 +61,15 @@ const Columns = styled('div')({
   gridTemplateColumns: 'minmax(0, 1fr)',
   gap: 20,
   alignItems: 'start',
-  '@media (min-width: 1100px)': { gridTemplateColumns: 'minmax(0, 1fr) 360px' },
+  '@container (min-width: 850px)': { gridTemplateColumns: 'minmax(0, 1fr) minmax(300px, 28%)' },
 });
 
 const Stack = styled('div')({ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 });
 
 const Card = styled('section', { shouldForwardProp: (prop) => prop !== 'hue' })<{ hue?: string }>(({ theme, hue }) => ({
   minWidth: 0,
-  padding: '12px 14px',
-  borderRadius: 10,
+  padding: '15px 17px',
+  borderRadius: 14,
   backgroundColor: tk(theme).bg.raised,
   boxShadow: cardShadow(theme),
   ...(hue === undefined ? {} : { borderLeft: `3px solid ${tk(theme).hue[hueOf(hue)]}` }),
@@ -89,7 +78,8 @@ const Card = styled('section', { shouldForwardProp: (prop) => prop !== 'hue' })<
 const CardHead = styled('div')({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, minWidth: 0 });
 
 const CardTitle = styled('h2')(({ theme }) => ({
-  ...theme.typography.h3,
+  ...theme.typography.h2,
+  fontSize: 20,
   margin: 0,
   display: 'flex',
   alignItems: 'center',
@@ -130,7 +120,8 @@ const EpicItem = styled('li', { shouldForwardProp: (prop) => prop !== 'indent' }
 }));
 
 const SideTitle = styled('h2')(({ theme }) => ({
-  ...theme.typography.h3,
+  ...theme.typography.h2,
+  fontSize: 20,
   display: 'flex',
   alignItems: 'center',
   gap: 8,
@@ -183,19 +174,19 @@ const SessionItem = styled('li')(({ theme }) => ({
 }));
 
 const KPI_ITEMS: readonly { readonly key: Message; readonly tone: KpiTone; readonly value: (kpis: OverviewKpis) => number; readonly sub?: (kpis: OverviewKpis, f: ReturnType<typeof useI18n>['f']) => string }[] = [
-  { key: 'kpiProjects', tone: 'accent', value: (kpis) => kpis.projects },
-  { key: 'kpiOpenTasks', tone: 'accent', value: (kpis) => kpis.openTasks, sub: (kpis, f) => f.startedCount(kpis.startedTasks) },
-  { key: 'epics', tone: 'accent', value: (kpis) => kpis.openEpics, sub: (kpis, f) => f.averagePercent(kpis.epicAveragePercent) },
+  { key: 'kpiProjects', tone: 'none', value: (kpis) => kpis.projects },
+  { key: 'kpiOpenTasks', tone: 'none', value: (kpis) => kpis.openTasks, sub: (kpis, f) => f.startedCount(kpis.startedTasks) },
+  { key: 'epics', tone: 'none', value: (kpis) => kpis.openEpics, sub: (kpis, f) => f.averagePercent(kpis.epicAveragePercent) },
   { key: 'kpiBlocked', tone: 'warn', value: (kpis) => kpis.blocked },
   { key: 'kpiNeedsDecision', tone: 'warn', value: (kpis) => kpis.needsDecision },
-  { key: 'kpiActiveAgents', tone: 'accent', value: (kpis) => kpis.activeAgents },
+  { key: 'kpiActiveAgents', tone: 'none', value: (kpis) => kpis.activeAgents },
 ];
 
-const KpiStrip = ({ kpis }: { kpis: OverviewKpis }) => {
+const KpiStrip = ({ kpis, sessions }: { kpis: OverviewKpis; sessions: boolean }) => {
   const { t, f } = useI18n();
   return (
     <Kpis aria-label={t('overviewSummary')}>
-      {KPI_ITEMS.map((item) => {
+      {KPI_ITEMS.filter((item) => sessions || item.key !== 'kpiActiveAgents').map((item) => {
         const value = item.value(kpis);
         return (
           <KpiCard key={item.key} tone={value > 0 ? item.tone : 'none'}>
@@ -355,46 +346,43 @@ const SessionsCard = ({ overview, projectNames }: { overview: Overview; projectN
   const instant = useInstant();
   const activeIds = new Set(overview.activeWorkLogs.map((log) => log.id));
   const unrouted = overview.unroutedWorkLogs.filter((log) => !activeIds.has(log.id));
-  const total = overview.activeWorkLogs.length + unrouted.length;
   return (
-    <Card aria-labelledby="overview-sessions">
-      <SideTitle id="overview-sessions" data-tone={total > 0 ? 'sessions' : undefined}>{t('overviewAgentSessions')}</SideTitle>
-      {total === 0 ? <Muted>{t('overviewNoAgentSessions')}</Muted> : (
-        <List>
-          {overview.activeWorkLogs.map((log) => (
+    <Card aria-label={t('overviewAgentSessions')}>
+      <SideTitle data-tone="sessions">{t('overviewAgentSessions')}</SideTitle>
+      <List>
+        {overview.activeWorkLogs.map((log) => (
+          <SessionItem key={log.id} aria-label={t('workLogLabel')}>
+            <Line>
+              <AgentBadge kind={log.agentKind} />
+              <StateChip tone={STATE_CHIPS.active.tone}>{t(STATE_CHIPS.active.copyKey)}</StateChip>
+              <Muted>{log.host}</Muted>
+            </Line>
+            {log.projectId === null ? null : <SessionTitle>{projectNames.get(log.projectId) ?? ''}</SessionTitle>}
+            <Line>
+              <Muted>{`${t('workLogLastActivity')} ${instant(log.lastActivityAt)}`}</Muted>
+              <OpenThread open={log.open} />
+            </Line>
+          </SessionItem>
+        ))}
+        {unrouted.map((log) => {
+          const chip = STATE_CHIPS[log.displayState];
+          return (
             <SessionItem key={log.id} aria-label={t('workLogLabel')}>
               <Line>
                 <AgentBadge kind={log.agentKind} />
-                <StateChip tone={STATE_CHIPS.active.tone}>{t(STATE_CHIPS.active.copyKey)}</StateChip>
+                <StateChip tone={chip.tone}>{t(chip.copyKey)}</StateChip>
                 <Muted>{log.host}</Muted>
+                <Muted>{t('overviewUnrouted')}</Muted>
               </Line>
-              {log.projectId === null ? null : <SessionTitle>{projectNames.get(log.projectId) ?? ''}</SessionTitle>}
+              {log.title === null ? null : <SessionTitle>{log.title}</SessionTitle>}
               <Line>
                 <Muted>{`${t('workLogLastActivity')} ${instant(log.lastActivityAt)}`}</Muted>
                 <OpenThread open={log.open} />
               </Line>
             </SessionItem>
-          ))}
-          {unrouted.map((log) => {
-            const chip = STATE_CHIPS[log.displayState];
-            return (
-              <SessionItem key={log.id} aria-label={t('workLogLabel')}>
-                <Line>
-                  <AgentBadge kind={log.agentKind} />
-                  <StateChip tone={chip.tone}>{t(chip.copyKey)}</StateChip>
-                  <Muted>{log.host}</Muted>
-                  <Muted>{t('overviewUnrouted')}</Muted>
-                </Line>
-                {log.title === null ? null : <SessionTitle>{log.title}</SessionTitle>}
-                <Line>
-                  <Muted>{`${t('workLogLastActivity')} ${instant(log.lastActivityAt)}`}</Muted>
-                  <OpenThread open={log.open} />
-                </Line>
-              </SessionItem>
-            );
-          })}
-        </List>
-      )}
+          );
+        })}
+      </List>
     </Card>
   );
 };
@@ -406,18 +394,23 @@ export const OverviewPage = () => {
   const projects = useQuery(actions.projects);
   const [span] = useState(() => overviewWindow(localDate(new Date())));
   const portfolio = useQuery(actions.portfolio(span));
-  const now = useMinuteClock(overview.dataUpdatedAt);
+  const now = useMinuteClock(overview.dataUpdatedAt || Date.now());
   const rows = projects.data?.items ?? [];
   const roots = buildHierarchy({ projects: rows, overview: overview.data, portfolio: portfolio.data });
   const projectNames = new Map(rows.map((project) => [project.id, project.name]));
   const groups = outsideGroups({ projects: rows, portfolio: portfolio.data });
   const missing = overview.data === undefined || portfolio.isPending ? [] : epicsOutsidePortfolio(overview.data, portfolio.data);
   const failed = overview.error ?? projects.error;
+  const [selected, select] = useState<string | null>(null);
+  const focused = roots.find((node) => node.id === selected);
+  const sessions = overview.data !== undefined && (overview.data.activeWorkLogs.length > 0 || overview.data.unroutedWorkLogs.length > 0);
 
   return (
     <PageColumn
       wide
+      overline={<EditorialDate now={now} />}
       title={t('overview')}
+      summary={overview.data === undefined ? null : <KpiStrip kpis={overviewKpis(rows, overview.data)} sessions={sessions} />}
       actions={
         <>
           <ActionLink to="/app/portfolio"><ChartGantt size={15} aria-hidden />{t('portfolio')}</ActionLink>
@@ -429,12 +422,19 @@ export const OverviewPage = () => {
     >
       {overview.isPending || projects.isPending ? <LoadingLine>{t('overviewLoading')}</LoadingLine> : null}
       {failed === null ? null : <Alert severity="error">{t(errorMessage(failed))}</Alert>}
-      {overview.data === undefined ? null : <KpiStrip kpis={overviewKpis(rows, overview.data)} />}
+      {roots.length === 0 || overview.data === undefined ? null : (
+        <PillarStrip roots={roots} now={now} active={focused?.id ?? null} select={select} />
+      )}
       {overview.data === undefined || projects.data === undefined ? null : (
         <Columns>
           <Stack>
             {portfolio.isPending ? <LoadingLine>{t('overviewEpicsLoading')}</LoadingLine> : null}
             {portfolio.isError ? <Alert severity="warning">{t('overviewEpicsFailed')}</Alert> : null}
+            {focused === undefined ? null : (
+              <Line>
+                <Button size="small" variant="outlined" onClick={() => select(null)}>{t('allPillars')}</Button>
+              </Line>
+            )}
             {roots.length === 0 ? (
               <EmptyState
                 icon={FolderTree}
@@ -444,13 +444,13 @@ export const OverviewPage = () => {
               >
                 {t('overviewNoProjects')}
               </EmptyState>
-            ) : roots.map((node) => <PillarCard key={node.id} node={node} now={now} />)}
-            {groups.map((group) => <GroupCard key={group.key} group={group} now={now} />)}
-            {missing.length === 0 ? null : <EpicListCard title={t('overviewEpicsOutsideTimeline')} epics={missing.map(summaryLine)} now={now} />}
+            ) : (focused === undefined ? roots : [focused]).map((node) => <PillarCard key={focused?.id === node.id ? `focused:${node.id}` : node.id} node={node} now={now} />)}
+            {focused === undefined && groups.map((group) => <GroupCard key={group.key} group={group} now={now} />)}
+            {focused !== undefined || missing.length === 0 ? null : <EpicListCard title={t('overviewEpicsOutsideTimeline')} epics={missing.map(summaryLine)} now={now} />}
           </Stack>
           <Stack>
             <AttentionCard overview={overview.data} />
-            <SessionsCard overview={overview.data} projectNames={projectNames} />
+            {sessions ? <SessionsCard overview={overview.data} projectNames={projectNames} /> : null}
           </Stack>
         </Columns>
       )}

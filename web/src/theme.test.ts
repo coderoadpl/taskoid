@@ -21,7 +21,7 @@ describe('createThemeForMode', () => {
   it('returns the CSS-variables taskoid theme in taskoid mode, ignoring the tenant hue', () => {
     const theme = createThemeForMode('taskoid', 200);
 
-    expect(theme.colorSchemes.light?.palette.primary.main).toBe('#0d7466');
+    expect(theme.colorSchemes.light?.palette.primary.main).toBe('#c2410c');
     expect(theme.colorSchemes.dark).toBeDefined();
     expect(theme.shape.borderRadius).toBe(6);
   });

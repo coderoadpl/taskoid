@@ -10,6 +10,7 @@ import { PageColumn } from '../../components/layout/PageColumn.js';
 import { DateField } from '../../components/ui/DateField.js';
 import { EmptyState } from '../../components/ui/EmptyState.js';
 import { EpicProgress } from '../../components/ui/EpicProgress.js';
+import { ProjectCover } from '../../components/ui/ProjectCover.js';
 import { LoadingLine } from '../../components/ui/LoadingLine.js';
 import { useMinuteClock } from '../../components/ui/useMinuteClock.js';
 import { errorMessage } from '../../i18n/errors.js';
@@ -19,30 +20,100 @@ import { formatCalendarDate, localDate } from '../../lib/due.js';
 import { cardShadow, tk } from '../../theme/taskoid-theme.js';
 import { hueOf } from '../../theme/taskoid-tokens.js';
 import {
-  buildHierarchy, customWindow, defaultWindow, ganttRows, latestSessions, monthColumns, outsideGroups, shiftWindow, todayPct, WINDOW_PRESETS,
+  buildHierarchy, customWindow, defaultWindow, ganttRows, latestSessions, monthColumns, outsideGroups, quarterlyMilestones, shiftWindow, todayPct, WINDOW_PRESETS,
   type BarGeometry, type GanttRow, type GanttWindow, type GroupProject, type MonthColumn, type OverviewNode, type PlanBar, type TickGroup,
 } from './core/index.js';
-import { ActionLink, AGENT_LABELS, AgentBadge, BlockedPill, Dot, EpicDiamond, Muted, OpenThread, Ref, STATE_CHIPS, StateChip, TextLink, useInstant } from './parts.js';
+import { ActionLink, AGENT_LABELS, AgentBadge, BlockedPill, Dot, EditorialDate, EpicDiamond, Muted, OpenThread, Ref, STATE_CHIPS, StateChip, TextLink, useInstant } from './parts.js';
 
-const TREE_WIDTH = 260;
+const TREE_WIDTH = 284;
+const QUARTERS = ['quarterOne', 'quarterTwo', 'quarterThree', 'quarterFour'] as const;
+
+const Year = styled('em')(({ theme }) => ({ color: tk(theme).accent, fontStyle: 'normal' }));
+
+const Quarters = styled('ul')({
+  listStyle: 'none', margin: '0 0 16px', padding: 0, display: 'grid', gap: 14,
+  gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+  '@container (max-width: 820px)': { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 },
+});
+
+const Quarter = styled('li')(({ theme }) => ({
+  backgroundColor: tk(theme).bg.raised, boxShadow: cardShadow(theme), padding: '12px 15px', borderRadius: 15,
+  '& header': { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 4, marginBottom: 8 },
+  '& h2': { margin: 0, textTransform: 'uppercase', fontSize: 11, letterSpacing: '0.1em', color: tk(theme).text.secondary },
+  '& b': { fontFamily: theme.typography.h2.fontFamily, fontSize: 23, fontWeight: 500 },
+  '& small': { color: tk(theme).text.secondary, fontSize: 12 },
+  '@container (max-width: 460px)': { '& small span': { display: 'none' } },
+}));
+
+const Chip = styled('span', { shouldForwardProp: (prop) => prop !== 'hue' })<{ hue: string }>(({ theme, hue }) => ({
+  display: 'inline-flex', gap: 5, alignItems: 'center', padding: '2px 6px', borderRadius: 6, fontSize: 11, fontWeight: 600,
+  backgroundColor: `color-mix(in srgb, ${tk(theme).hue[hueOf(hue)]} ${tk(theme).tint}, ${tk(theme).bg.raised})`,
+}));
+
+const Milestones = ({ rows, range }: { rows: readonly GanttRow[]; range: GanttWindow }) => {
+  const { t } = useI18n();
+  const quarters = quarterlyMilestones(rows, range);
+  return (
+    <Quarters aria-label={t('milestones')}>
+      {QUARTERS.map((key, index) => {
+        const items = quarters[index] ?? [];
+        const multipleYears = new Set(items.map(({ date }) => date.slice(0, 4))).size > 1;
+        return (
+          <Quarter key={key}>
+            <header><h2>{t(key)}</h2><small><span>{t('milestones')}: </span><b>{items.length}</b></small></header>
+            <Group>
+              {items.map(({ epic, date }) => (
+                <TextLink key={epic.id} to="/app/epics/$epicRef" params={{ epicRef: epic.ref }} title={`${epic.name} · ${date}`}>
+                  <Chip hue={epic.color}><Dot hue={epic.color} aria-hidden />{epic.ref}{multipleYears ? ` · ${date.slice(0, 4)}` : null}</Chip>
+                </TextLink>
+              ))}
+            </Group>
+          </Quarter>
+        );
+      })}
+    </Quarters>
+  );
+};
+
+const Thumb = styled('span')({ display: 'block', flex: 'none', width: 48, height: 24, overflow: 'hidden', borderRadius: 6 });
+
+const ProjectMark = ({ node }: { node: OverviewNode }) => node.depth === 1
+  ? <Thumb><ProjectCover color={node.color} projectKey={node.key} /></Thumb>
+  : <Dot hue={node.color} aria-hidden />;
+
+const Legend = styled('div')(({ theme }) => ({
+  display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px 18px', marginTop: 12,
+  ...theme.typography.caption, color: tk(theme).text.secondary,
+  '& span': { display: 'inline-flex', alignItems: 'center', gap: 6 },
+  '& span::before': { content: '""', width: 18, height: 4, borderRadius: 4, backgroundColor: 'currentColor' },
+  '& [data-plan]::before': { opacity: 0.35 },
+  '& [data-end]::before': { width: 8, height: 8 },
+  '& [data-today]::before': { width: 2, height: 14, backgroundColor: tk(theme).timeline.today },
+  '& [data-projected]::before': { height: 0, borderTop: '2px dashed', background: 'none' },
+}));
 const PRESET_COPY = { quarter: 'presetQuarter', halfYear: 'presetHalfYear', year: 'presetYear' } as const;
 
 type EpicRowData = Extract<GanttRow, { kind: 'epic' }>;
 type UnplannedRowData = Extract<GanttRow, { kind: 'unplanned' }>;
 
-const Toolbar = styled('div')({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px 16px', marginBottom: 16 });
+const Toolbar = styled('div')({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px 12px', marginBottom: 16 });
 
-const Group = styled('div')({ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 });
+const Group = styled('div')({ minWidth: 0, display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 });
+
+const Presets = styled(Group)(({ theme }) => ({
+  backgroundColor: tk(theme).bg.sidebar, padding: 3, borderRadius: 10, border: `1px solid ${tk(theme).border}`,
+  '& [aria-pressed="true"]': { color: tk(theme).text.primary, backgroundColor: tk(theme).bg.raised, boxShadow: tk(theme).shadow.s1 },
+}));
 
 const Chart = styled('div')(({ theme }) => ({
   overflowX: 'auto',
-  borderRadius: 10,
+  borderRadius: 15,
   backgroundColor: tk(theme).bg.raised,
   border: `1px solid ${tk(theme).border}`,
   boxShadow: tk(theme).shadow.card,
 }));
 
-const Grid = styled('div')({ position: 'relative', minWidth: TREE_WIDTH + 640 });
+const Grid = styled('div')({ position: 'relative', minWidth: TREE_WIDTH + 620 });
 
 const Row = styled('div')(({ theme }) => ({
   display: 'grid',
@@ -51,7 +122,7 @@ const Row = styled('div')(({ theme }) => ({
   backgroundColor: tk(theme).bg.raised,
   borderTop: `1px solid ${tk(theme).divider}`,
   '&[aria-hidden]': { borderTop: 'none', backgroundColor: tk(theme).bg.sidebar },
-  '&[data-project]': { fontWeight: 600 },
+  '&[data-project]': { fontWeight: 600, backgroundColor: tk(theme).bg.sidebar },
   '&:not([aria-hidden]):hover': { backgroundColor: tk(theme).bg.rowSelected },
   '&:focus-within': { backgroundColor: tk(theme).bg.selected },
 }));
@@ -77,7 +148,7 @@ const Lane = styled('div')({ position: 'relative', minWidth: 0 });
 
 const Overlay = styled('div')({ position: 'absolute', top: 0, bottom: 0, left: TREE_WIDTH, right: 0, pointerEvents: 'none' });
 
-const MonthLine = styled('div')(({ theme }) => ({ position: 'absolute', top: 0, bottom: 0, width: 1, backgroundColor: tk(theme).divider }));
+const MonthLine = styled('div')(({ theme }) => ({ position: 'absolute', top: 0, bottom: 0, width: 1, zIndex: 1, backgroundColor: tk(theme).divider }));
 
 const TodayLine = styled('div')(({ theme }) => ({
   position: 'absolute',
@@ -86,10 +157,10 @@ const TodayLine = styled('div')(({ theme }) => ({
   width: 2,
   marginLeft: -1,
   zIndex: 2,
-  backgroundColor: tk(theme).accent,
+  backgroundColor: tk(theme).timeline.today,
   '&::before': {
     content: '""', position: 'absolute', left: -5, top: -4,
-    width: 12, height: 5, borderRadius: 3, backgroundColor: tk(theme).accent,
+    width: 12, height: 5, borderRadius: 3, backgroundColor: tk(theme).timeline.today,
   },
 }));
 
@@ -106,41 +177,39 @@ const MonthLabel = styled('span')(({ theme }) => ({
 const BarAnchor = styled('a', { shouldForwardProp: (prop) => prop !== 'hue' && prop !== 'projected' })<{ hue: string; projected: boolean }>(
   ({ theme, hue, projected }) => ({
     position: 'absolute',
-    top: 6,
-    bottom: 6,
+    top: 4,
+    bottom: 4,
     zIndex: 1,
-    minWidth: 6,
+    minWidth: 4,
     display: 'flex',
     alignItems: 'center',
-    overflow: 'hidden',
-    borderRadius: 5,
+    borderRadius: 6,
     textDecoration: 'none',
     color: tk(theme).text.primary,
-    backgroundColor: `color-mix(in srgb, ${hue} ${tk(theme).timeline.track}, ${tk(theme).bg.raised})`,
-    outline: projected ? `1px dashed ${hue}` : `1px solid color-mix(in srgb, ${hue} ${tk(theme).timeline.stroke}, transparent)`,
-    outlineOffset: -1,
-    '&:hover': { outlineColor: hue },
+    '&::before': {
+      content: '""', position: 'absolute', left: 0, right: 0, height: 5, borderRadius: 5,
+      backgroundColor: projected ? 'transparent' : `color-mix(in srgb, ${hue} ${tk(theme).timeline.fill}, ${tk(theme).bg.raised})`,
+      borderTop: projected ? `3px dashed ${hue}` : 'none', boxSizing: 'border-box',
+    },
+    '&[data-milestone]::after': {
+      content: '""', position: 'absolute', right: 0, width: 9, height: 9, borderRadius: '50%',
+      backgroundColor: hue, boxShadow: `0 0 0 2px ${tk(theme).bg.raised}`,
+    },
+    '&:hover': { backgroundColor: tk(theme).bg.hover },
     '&:focus-visible': { outline: `2px solid ${tk(theme).accent}`, outlineOffset: 1 },
   }),
 );
 
 const BarLink = createLink(BarAnchor);
 
-const Fill = styled('span', { shouldForwardProp: (prop) => prop !== 'hue' })<{ hue: string }>(({ theme, hue }) => ({
-  position: 'absolute', top: 0, bottom: 0, left: 0,
-  backgroundColor: `color-mix(in srgb, ${hue} ${tk(theme).timeline.fill}, ${tk(theme).bg.raised})`,
-  borderBottom: `2px solid ${hue}`,
+const Fill = styled('span', { shouldForwardProp: (prop) => prop !== 'hue' })<{ hue: string }>(({ hue }) => ({
+  position: 'absolute', height: 5, left: 0, borderRadius: 5, backgroundColor: hue,
 }));
 
 const BarText = styled('span')(({ theme }) => ({
-  position: 'relative',
-  display: 'flex',
-  alignItems: 'center',
-  gap: 6,
-  padding: '0 8px',
-  ...theme.typography.caption,
-  fontVariantNumeric: 'tabular-nums',
-  whiteSpace: 'nowrap',
+  position: 'absolute', left: 'calc(100% + 6px)', whiteSpace: 'nowrap', ...theme.typography.caption,
+  backgroundColor: tk(theme).bg.raised, padding: '0 3px', borderRadius: 4,
+  '[data-inset] &': { left: 'auto', right: 14 },
 }));
 
 const TickButton = styled(ButtonBase)(({ theme }) => ({
@@ -194,7 +263,7 @@ const Card = styled('article', { shouldForwardProp: (prop) => prop !== 'hue' })<
   gap: 6,
   minWidth: 0,
   padding: '10px 12px',
-  borderRadius: 10,
+  borderRadius: 15,
   backgroundColor: tk(theme).bg.raised,
   boxShadow: cardShadow(theme),
   borderLeft: `3px solid ${hue}`,
@@ -267,10 +336,10 @@ const Ticks = ({ groups }: { groups: readonly TickGroup[] }) => (
 
 const barStyle = (geometry: BarGeometry) => ({ left: `${String(geometry.leftPct)}%`, width: `${String(geometry.widthPct)}%` });
 
-const Fills = ({ hue, percent, children }: { hue: string; percent: number | null; children: ReactNode }) => (
+const Fills = ({ hue, percent, children }: { hue: string; percent: number | null; children?: ReactNode }) => (
   <>
     <Fill hue={hue} style={{ width: `${String(percent ?? 0)}%` }} />
-    <BarText aria-hidden>{children}</BarText>
+    {children === undefined ? null : <BarText aria-hidden>{children}</BarText>}
   </>
 );
 
@@ -289,17 +358,20 @@ const EpicGanttRow = ({ row, now }: { row: EpicRowData; now: Date }) => {
       <TreeCell depth={row.depth}>
         <EpicDiamond color={epic.color} />
         <Ref>{epic.ref}</Ref>
-        <TextLink to="/app/epics/$epicRef" params={{ epicRef: epic.ref }}>{epic.name}</TextLink>
+        <TextLink to="/app/epics/$epicRef" params={{ epicRef: epic.ref }} title={epic.name}>{epic.name}</TextLink>
+        {epic.blocked ? <BlockedPill>{t('epicBlocked')}</BlockedPill> : null}
+        {epic.percent === null ? null : <Ref style={{ marginLeft: 'auto' }}>{f.percent(epic.percent)}</Ref>}
       </TreeCell>
       <Lane>
         {geometry.visible ? (
-          <BarLink to="/app/epics/$epicRef" params={{ epicRef: epic.ref }} aria-label={label} hue={hue} projected={geometry.isProjected} style={barStyle(geometry)}>
+          <BarLink
+            to="/app/epics/$epicRef" params={{ epicRef: epic.ref }} aria-label={label} title={label}
+            hue={hue} projected={geometry.isProjected} style={barStyle(geometry)}
+            data-milestone={geometry.clippedRight ? undefined : ''}
+            data-inset={geometry.leftPct + geometry.widthPct > 76 ? '' : undefined}
+          >
             <Fills hue={hue} percent={epic.percent}>
-              <span>{epic.ref}</span>
-              <span>{epic.name}</span>
-              {epic.percent === null ? null : <span>{f.percent(epic.percent)}</span>}
-              {epic.targetOn === null ? null : <span>{f.epicTarget(formatCalendarDate(epic.targetOn, now, locale))}</span>}
-              {epic.blocked ? <BlockedPill>{t('epicBlocked')}</BlockedPill> : null}
+              {geometry.clippedRight ? undefined : epic.targetOn === null ? formatCalendarDate(epic.span.end, now, locale) : f.epicTarget(formatCalendarDate(epic.targetOn, now, locale))}
             </Fills>
           </BarLink>
         ) : null}
@@ -316,13 +388,14 @@ const UnplannedGanttRow = ({ row }: { row: UnplannedRowData }) => {
   const label = `${t('portfolioUnplanned')} · ${row.project.name}`;
   return (
     <Row>
-      <TreeCell depth={row.depth}><Muted>{t('portfolioUnplanned')}</Muted></TreeCell>
+      <TreeCell depth={row.depth}>
+        <Muted>{t('portfolioUnplanned')}</Muted>
+        {row.bar.percent === null ? null : <Ref>{f.percent(row.bar.percent)}</Ref>}
+      </TreeCell>
       <Lane>
         {row.geometry.visible ? (
           <BarLink to="/app/tasks" search={{ project: row.project.id }} aria-label={label} hue={hue} projected={row.geometry.isProjected} style={barStyle(row.geometry)}>
-            <Fills hue={hue} percent={row.bar.percent}>
-              {row.bar.percent === null ? null : <span>{f.percent(row.bar.percent)}</span>}
-            </Fills>
+            <Fills hue={hue} percent={row.bar.percent} />
           </BarLink>
         ) : null}
         <Ticks groups={row.ticks} />
@@ -338,7 +411,7 @@ const GroupLink = ({ project }: { project: GroupProject }) => (
 const ProjectGanttRow = ({ node }: { node: OverviewNode }) => (
   <Row data-project>
     <TreeCell depth={node.depth}>
-      <Dot hue={node.color} aria-hidden />
+      <ProjectMark node={node} />
       <TextLink to="/app/tasks" search={{ project: node.id }}>{node.name}</TextLink>
     </TreeCell>
     <Lane />
@@ -363,36 +436,45 @@ const Gantt = ({ rows, range, today, now }: { rows: readonly GanttRow[]; range: 
   const monthLabel = useMonthLabel(columns);
   const todayAt = todayPct(range, today);
   return (
-    <Chart>
-      <Grid>
-        <Overlay aria-hidden>
-          {columns.map((column) => <MonthLine key={column.key} style={{ left: `${String(column.leftPct)}%` }} />)}
-          {todayAt === null ? null : <TodayLine title={t('today')} style={{ left: `${String(todayAt)}%` }} />}
-        </Overlay>
-        <Row aria-hidden>
-          <TreeCell depth={1} />
-          <Lane>
-            {columns.map((column, index) => {
-              const text = monthLabel(column, index);
-              return text === null ? null : <MonthLabel key={column.key} style={{ left: `${String(column.leftPct)}%` }}>{text}</MonthLabel>;
-            })}
-          </Lane>
-        </Row>
-        {rows.map((row) => {
-          switch (row.kind) {
-            case 'project': return <ProjectGanttRow key={row.key} node={row.node} />;
-            case 'epic': return <EpicGanttRow key={row.key} row={row} now={now} />;
-            case 'unplanned': return <UnplannedGanttRow key={row.key} row={row} />;
-            case 'group': return (
-              <Row key={row.key}>
-                <TreeCell depth={1}><GroupLabel>{row.project === null ? t('overviewUnassignedEpics') : <GroupLink project={row.project} />}</GroupLabel></TreeCell>
-                <Lane />
-              </Row>
-            );
-          }
-        })}
-      </Grid>
-    </Chart>
+    <>
+      <Chart>
+        <Grid>
+          <Overlay aria-hidden>
+            {columns.map((column) => <MonthLine key={column.key} style={{ left: `${String(column.leftPct)}%` }} />)}
+            {todayAt === null ? null : <TodayLine title={t('today')} style={{ left: `${String(todayAt)}%` }} />}
+          </Overlay>
+          <Row aria-hidden>
+            <TreeCell depth={1}>{t('projectsAndEpics')}</TreeCell>
+            <Lane>
+              {columns.map((column, index) => {
+                const text = monthLabel(column, index);
+                return text === null ? null : <MonthLabel key={column.key} style={{ left: `${String(column.leftPct)}%` }}>{text}</MonthLabel>;
+              })}
+            </Lane>
+          </Row>
+          {rows.map((row) => {
+            switch (row.kind) {
+              case 'project': return <ProjectGanttRow key={row.key} node={row.node} />;
+              case 'epic': return <EpicGanttRow key={row.key} row={row} now={now} />;
+              case 'unplanned': return <UnplannedGanttRow key={row.key} row={row} />;
+              case 'group': return (
+                <Row key={row.key}>
+                  <TreeCell depth={1}><GroupLabel>{row.project === null ? t('overviewUnassignedEpics') : <GroupLink project={row.project} />}</GroupLabel></TreeCell>
+                  <Lane />
+                </Row>
+              );
+            }
+          })}
+        </Grid>
+      </Chart>
+      <Legend>
+        {todayAt === null ? null : <span data-today>{t('today')}</span>}
+        <span>{t('portfolioDone')}</span>
+        <span data-plan>{t('portfolioPlan')}</span>
+        <span data-end>{t('epicTargetOn')}</span>
+        <span data-projected>{t('portfolioProjected')}</span>
+      </Legend>
+    </>
   );
 };
 
@@ -427,7 +509,7 @@ const PortfolioCards = ({ rows, now }: { rows: readonly GanttRow[]; now: Date })
         switch (row.kind) {
           case 'project': return (
             <CardsHeading key={row.key}>
-              <Dot hue={row.node.color} aria-hidden />
+              <ProjectMark node={row.node} />
               <TextLink to="/app/tasks" search={{ project: row.node.id }}>{row.node.name}</TextLink>
             </CardsHeading>
           );
@@ -481,27 +563,31 @@ export const PortfolioPage = () => {
   const rows = portfolio.data === undefined ? [] : ganttRows(roots, outsideGroups({ projects: projectRows, portfolio: portfolio.data }), range, portfolio.data.timezone);
   const hasBars = rows.some((row) => row.kind === 'epic' || row.kind === 'unplanned');
   const failed = portfolio.error ?? projects.error;
+  const firstYear = range.from.slice(0, 4);
+  const lastYear = range.to.slice(0, 4);
 
   return (
     <PageColumn
       wide
-      title={t('portfolio')}
+      overline={<EditorialDate now={now} />}
+      title={<>{t('portfolio')} <Year>{firstYear === lastYear ? firstYear : `${firstYear}–${lastYear}`}</Year></>}
       actions={<ActionLink to="/app/overview"><LayoutDashboard size={15} aria-hidden />{t('overview')}</ActionLink>}
     >
+      {portfolio.data === undefined || projects.data === undefined ? null : <Milestones rows={rows} range={range} />}
       <Toolbar role="toolbar" aria-label={t('portfolioWindow')}>
-        <Group>
+        <Presets>
           {WINDOW_PRESETS.map((preset) => (
             <Button
               key={preset}
               size="small"
-              variant={range.preset === preset ? 'contained' : 'text'}
+              variant="text"
               aria-pressed={range.preset === preset}
               onClick={() => setRange(defaultWindow(today, preset))}
             >
               {t(PRESET_COPY[preset])}
             </Button>
           ))}
-        </Group>
+        </Presets>
         <Group>
           <IconButton size="small" aria-label={t('windowPrevious')} onClick={() => setRange(shiftWindow(range, -1))}><ChevronLeft size={16} aria-hidden /></IconButton>
           <Button size="small" variant="text" onClick={() => setRange(defaultWindow(today, range.preset === 'custom' ? 'year' : range.preset))}>{t('today')}</Button>

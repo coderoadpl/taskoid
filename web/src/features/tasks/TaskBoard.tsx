@@ -41,7 +41,7 @@ const FilterField = styled('label')(({ theme }) => ({
   maxWidth: '100%',
   height: 28,
   padding: '0 10px',
-  borderRadius: 6,
+  borderRadius: 9,
   minWidth: 0,
   backgroundColor: tk(theme).bg.input,
   boxShadow: cardShadow(theme),

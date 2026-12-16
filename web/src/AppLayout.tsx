@@ -34,7 +34,7 @@ import { LiveCount } from './features/live/LiveCount.js';
 import { LiveProvider } from './features/live/LiveProvider.js';
 import { InspectorHost } from './features/inspector/InspectorHost.js';
 import { endInspectorSession } from './features/inspector/index.web.js';
-import { ShortcutActions, ShortcutMenuItems } from './features/shortcuts/ShortcutActions.js';
+import { SearchAction, ShortcutActions, ShortcutMenuItems } from './features/shortcuts/ShortcutActions.js';
 import { ShortcutLayer } from './features/shortcuts/ShortcutLayer.js';
 import { QuickAddHost } from './features/tasks/QuickAddHost.js';
 import { ProjectDialogHost, useProjectNavHandlers } from './features/projects/ProjectDialogHost.js';
@@ -244,6 +244,8 @@ const WorkspaceEpics = () => {
   return <EpicsLink to="/app/epics" openCount={epics.data === undefined ? undefined : openEpicCount(epics.data.items)} />;
 };
 
+const destinations = ['overview', 'portfolio', 'tasks', 'today', 'inbox', 'upcoming', 'epics', 'settings', 'members', 'board'] as const;
+
 const Shell = ({ tenant = null, account = null, session = 'none', state }: ShellProps) => {
   const { t } = useI18n();
   const { mode } = useThemeMode();
@@ -260,6 +262,7 @@ const Shell = ({ tenant = null, account = null, session = 'none', state }: Shell
     [mode, hue],
   );
   const workspaceName = tenant?.name ?? 'taskoid';
+  const destination = destinations.find((key) => key === pathname.split('/')[2]);
 
   const shell = (aside: ReactNode) => (
     <AppShell
@@ -312,7 +315,12 @@ const Shell = ({ tenant = null, account = null, session = 'none', state }: Shell
           </SidebarSection>
         </Sidebar>
       }
-      topBar={<TopBar crumbs={pathname.startsWith('/app/settings/') ? [workspaceName, t('settings')] : pathname.startsWith('/app/epics/') ? [workspaceName, t('epics')] : [workspaceName]} />}
+      topBar={
+        <TopBar
+          crumbs={destination === undefined ? [workspaceName] : [workspaceName, t(destination)]}
+          actions={state === undefined ? <SearchAction /> : null}
+        />
+      }
       fab={LIST_PAGES.has(pathname) ? <QuickAddFab /> : null}
       {...(state === undefined ? {} : { state })}
     >

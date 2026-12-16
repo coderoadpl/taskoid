@@ -68,7 +68,7 @@ export const AddTaskRowContent = ({ label }: { label: string }) => (
 
 export const QuickAddFrame = styled('form', { shouldForwardProp: (prop) => prop !== 'flat' })<{ flat?: boolean }>(({ theme, flat = false }) => ({
   margin: flat ? 0 : '8px 0 4px',
-  borderRadius: flat ? 0 : 10,
+  borderRadius: flat ? 0 : 14,
   backgroundColor: tk(theme).bg.raised,
   boxShadow: flat ? 'none' : `0 0 0 1px ${tk(theme).border}, 0 2px 8px rgba(17, 19, 22, 0.05)`,
   '&:focus-within': { boxShadow: flat ? 'none' : `0 0 0 2px ${tk(theme).accent}, ${tk(theme).shadow.s2}` },

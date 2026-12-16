@@ -13,11 +13,11 @@ const HeaderRoot = styled('div')(({ theme }) => ({
   display: 'flex',
   alignItems: 'center',
   gap: 8,
-  height: 36,
+  height: 44,
   borderBottom: `1px solid ${tk(theme).divider}`,
 }));
 
-const Title = styled('h2')({ margin: 0, fontSize: '14px', lineHeight: '20px', fontWeight: 600 });
+const Title = styled('h2')(({ theme }) => ({ ...theme.typography.h2, margin: 0, fontWeight: 500 }));
 
 const Count = styled('span')(({ theme }) => countPill(theme));
 

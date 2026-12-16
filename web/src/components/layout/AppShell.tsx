@@ -15,8 +15,8 @@ const SidebarDrawer = styled(Drawer)(({ theme }) => ({
     width: SIDEBAR_WIDTH,
     boxSizing: 'border-box',
     overflow: 'hidden',
-    padding: '0 12px 12px',
-    borderRight: `1px solid ${tk(theme).divider}`,
+    padding: '0 15px 12px',
+    borderRight: `1px solid ${tk(theme).border}`,
     borderRadius: 0,
     backgroundColor: tk(theme).bg.sidebar,
     boxShadow: 'none',
@@ -31,7 +31,7 @@ const MobileBar = styled('div')(({ theme }) => ({
   padding: '0 8px',
   flex: 'none',
   borderBottom: `1px solid ${tk(theme).divider}`,
-  backgroundColor: tk(theme).bg.canvas,
+  backgroundColor: tk(theme).bg.sidebar,
   [theme.breakpoints.up('md')]: { display: 'none' },
 }));
 
