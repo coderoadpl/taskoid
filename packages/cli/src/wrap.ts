@@ -166,7 +166,7 @@ export const runWrap = (request: WrapRequest, deps: WrapDeps): Promise<number> =
       try {
         await runHook({
           harness: 'codex', event, outboxDir: request.outboxDir, budgetMs: request.budgetMs, origin: request.origin, workspace: request.workspace,
-          signal: final.signal, flush: false,
+          signal: final.signal, flush: false, waitForGit: true,
         }, { ...deps, readStdin: async () => JSON.stringify(payload) });
       } catch {
         return;
