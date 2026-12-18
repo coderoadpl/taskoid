@@ -279,7 +279,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   [ADR-0020](decisions/0020-native-clients.md)), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links),
   vitest with coverage (`node`/`web`/`config`), and then the compiler/gate probes (`pnpm run test:probes`)
-  in a separate single-fork run without coverage across **<!--count:test-files-->314<!--/count--> test files**; coverage thresholds are
+  in a separate single-fork run without coverage across **<!--count:test-files-->316<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
@@ -296,7 +296,7 @@ collisions with Linux's ephemeral ports ([#75](https://github.com/coderoadpl/tas
 The test harnesses receive those endpoints through the environment; local defaults are unchanged.
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->370<!--/count--> integration tests against a real
+<!--count:integration-tests-->374<!--/count--> integration tests against a real
 Postgres and <!--count:e2e-tests-->54<!--/count--> Playwright tests across
 <!--count:e2e-specs-->20<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and
@@ -345,7 +345,7 @@ pnpm run test:integration   # repositories, against a real Postgres
 pnpm run e2e                # real Chromium over the real stack
 ```
 
-<!--count:config-regression-->141<!--/count--> config-regression probes guard the
+<!--count:config-regression-->146<!--/count--> config-regression probes guard the
 boundary (the license boundary between `packages/` and `server/` included), license allow-list, island-core and migration rules — most feed a violating fixture and
 assert the gate still goes red
 ([ADR-0004](foundation/decisions/0004-no-exceptions-enforcement.md)).
