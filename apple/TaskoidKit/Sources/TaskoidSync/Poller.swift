@@ -15,7 +15,7 @@ package struct Poller: Sendable {
         self.init(probe: { _ = try await engine.poll(portfolio: await portfolio()) })
     }
 
-    init(probe: @escaping @Sendable () async throws -> Void,
+    package init(probe: @escaping @Sendable () async throws -> Void,
          sleep: @escaping @Sendable (Duration) async throws -> Void = { try await ContinuousClock().sleep(for: $0) }) {
         self.probe = probe
         self.sleep = sleep

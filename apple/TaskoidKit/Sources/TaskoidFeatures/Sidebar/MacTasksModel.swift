@@ -51,8 +51,10 @@ public final class MacTasksModel {
     let repository: WorkspaceRepository
     private let now: @Sendable () -> Date
     private let onRevoked: @MainActor () -> Void
+    private let syncActivity: SyncActivity
+    private let busyRetryDelay: Duration
     private var reloadID = UUID()
-    private var needsSync = false
+    private(set) var needsSync = false
     private var stopped = false
     @ObservationIgnored private var syncTask: Task<Void, Never>?
     @ObservationIgnored private var backgroundRefreshTask: Task<Bool, any Error>?
@@ -62,11 +64,14 @@ public final class MacTasksModel {
     let reminders: ReminderScheduler?
 
     init(repository: WorkspaceRepository, timezone: String, now: @escaping @Sendable () -> Date = { .now },
-         reminders: ReminderScheduler? = nil, onRevoked: @escaping @MainActor () -> Void = {}) {
+         reminders: ReminderScheduler? = nil, syncActivity: SyncActivity = .none, busyRetryDelay: Duration = .milliseconds(500),
+         onRevoked: @escaping @MainActor () -> Void = {}) {
         self.repository = repository
         self.timezone = TimeZone(identifier: timezone) ?? .gmt
         self.now = now
         self.reminders = reminders
+        self.syncActivity = syncActivity
+        self.busyRetryDelay = busyRetryDelay
         self.onRevoked = onRevoked
     }
 
@@ -169,7 +174,7 @@ public final class MacTasksModel {
         let (title, projectID, due) = try input.prepare(in: local, timezone: timezone)
         try await repository.createLinkedTask(title: title, projectID: projectID, due: due)
         await reload()
-        Task { await synchronize() }
+        startSync(poll: false)
     }
 
     private func linkedItem<T>(_ lookup: (WorkspaceContents?) -> T?) async throws -> T {
@@ -217,31 +222,53 @@ public final class MacTasksModel {
         enqueueMutation { try await self.repository.edit(task, change: .init(statusID: status.id)) }
     }
 
-    public func runWhileActive() async {
-        do {
-            while !stopped && !Task.isCancelled {
-                await reload()
-                await synchronize(poll: true)
-                try await Task.sleep(for: .seconds(15))
-            }
-        } catch { return }
+    public func runPolling(cadence: @escaping @MainActor @Sendable () -> PollingCadence) async {
+        let poller = Poller(probe: { [weak self] in
+            guard let self else { throw CancellationError() }
+            try await self.pollOnce()
+        })
+        try? await poller.run { await cadence().pollerCadence }
+    }
+
+    func pollNow() {
+        startSync(poll: true)
+    }
+
+    func flushPendingChanges() {
+        guard syncTask == nil, needsSync || pendings.contains(where: \.isRetryable) else { return }
+        startSync(poll: false)
     }
 
     func synchronize(poll: Bool = false, waitForCurrent: Bool = false) async {
-        guard !stopped, !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return }
+        let inFlight = syncTask != nil
+        guard let task = startSync(poll: poll), !inFlight || waitForCurrent else { return }
+        await task.value
+    }
+
+    private func pollOnce() async throws {
+        guard !stopped else { throw CancellationError() }
+        await reload()
+        await synchronize(poll: true)
+        guard !stopped else { throw CancellationError() }
+        if connectionMessage != nil { throw PollFailure() }
+    }
+
+    @discardableResult
+    private func startSync(poll: Bool) -> Task<Void, Never>? {
+        guard !stopped else { return nil }
         if let syncTask {
             if !poll { needsSync = true }
-            if waitForCurrent { await syncTask.value }
-            return
+            return syncTask
         }
         syncing = true
-        let task = Task { await runSync(poll: poll) }
-        syncTask = task
-        await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {
-            task.cancel()
+        let end = syncActivity.begin { [weak self] in self?.syncTask?.cancel() }
+        let task = Task {
+            defer { end() }
+            await runSync(poll: poll)
         }
+        syncTask = task
+        return task
     }
 
     func refreshInBackground() async throws -> Bool {
@@ -280,17 +307,22 @@ public final class MacTasksModel {
             syncing = false
             syncTask = nil
         }
-        var polling = poll
+        var polling = poll && !needsSync
         repeat {
             needsSync = false
             do {
                 try await repository.synchronize(poll: polling)
                 connectionMessage = nil
             } catch is CancellationError {
+                if !polling { needsSync = true }
                 return
             } catch SyncError.superseded {
             } catch SyncError.busy {
                 connectionMessage = nil
+                if !polling {
+                    needsSync = true
+                    do { try await Task.sleep(for: busyRetryDelay) } catch { return }
+                }
             } catch {
                 connectionMessage = ConnectionFeedback.message(for: error)
             }
@@ -406,7 +438,7 @@ public final class MacTasksModel {
         do {
             try await mutation()
             await reload()
-            if sync { Task { await synchronize() } }
+            if sync { startSync(poll: false) }
             return true
         } catch {
             actionError = switch error as? SyncError {
@@ -419,3 +451,5 @@ public final class MacTasksModel {
         }
     }
 }
+
+private struct PollFailure: Error {}
