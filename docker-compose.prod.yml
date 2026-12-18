@@ -55,6 +55,7 @@ services:
       # in `ports:` below, so it is reachable only on this compose network — the
       # caddy service asks app:46318, the public host never can.
       INTERNAL_PORT: '46318'
+      INTERNAL_HOST: '0.0.0.0'
     security_opt:
       - no-new-privileges:true
     cap_drop:

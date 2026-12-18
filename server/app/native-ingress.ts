@@ -1,5 +1,5 @@
 import type { serve } from '@hono/node-server';
-import { trustedAuthHeaders } from './auth-network.js';
+import { trustedAuthHeaders, type TrustedProxyMatcher } from './auth-network.js';
 
 type NativeFetch = Parameters<typeof serve>[0]['fetch'];
 const loopbackRequests = new WeakSet<Request>();
@@ -20,13 +20,17 @@ export const inheritNativeIngress = (from: Request, to: Request) => {
   if (peer !== undefined) servePeers.set(to, peer);
 };
 
-export const nativePublicFetch = (fetch: NativeFetch, privateListener: boolean): NativeFetch => (request, bindings) => {
+export const nativePublicFetch = (
+  fetch: NativeFetch,
+  privateListener: boolean,
+  isTrustedProxy: TrustedProxyMatcher,
+): NativeFetch => (request, bindings) => {
   const { incoming } = bindings;
   const { socket } = incoming;
   const loopback = privateListener && socket.localAddress === '127.0.0.1' && socket.remoteAddress === '127.0.0.1' &&
     matchesOriginForm(incoming.url, new URL(request.url));
   const servePeer = loopback ? request.headers.get('x-forwarded-for') : null;
-  const headers = trustedAuthHeaders(request.headers, socket.remoteAddress);
+  const headers = trustedAuthHeaders(request.headers, socket.remoteAddress, isTrustedProxy);
   const forwarded = new Request(request, { headers });
   if (loopback) {
     loopbackRequests.add(forwarded);
