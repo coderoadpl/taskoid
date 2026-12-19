@@ -12,6 +12,7 @@ import type { JobRequest } from '../jobs.js';
 import type { AuditRepository } from '../ports.js';
 import { catalogWire, isCatalogRetry, planCatalog, planCatalogBatch, taskCascadeSchema, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
 import { executePlan, type AppliedWrite, type StoredResponse, type WriteRequest } from '../write.js';
+import { guardReplayedTaskWrite, guardTaskReplay } from '../task-replay.js';
 import { planTaskDelete, planTaskRestore } from './task-trash.js';
 import { advanceSnapshot } from './task-bulk.js';
 import { chooseStatus, inheritEpic, liveActor } from './task-update.js';
@@ -323,7 +324,7 @@ const revertEpicBatch = async (ctx: Ctx, event: AuditEvent, eventId: string, dep
     const data: AuditRevertOutput = { revertedEventId: auditEventIdSchema.parse(eventId), entityType: 'epic_batch', entity: { id: eventId, epicIds: ids.data },
       tasks: visibleTaskItems(ctx, snapshot.projects, changed) };
     const result = await executePlan({ ...plan, concealed: concealedTasks(ctx, changed) }, writeRequest, () => data, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
-    if (!isCatalogRetry(result)) return result;
+    if (!isCatalogRetry(result)) return result.ok && 'replayed' in result.value && result.value.replayed ? replayEpicBatchRevert(ctx, scope.value, result.value, deps) : result;
   }
   return err(appError('conflict', 'Workspace is changing; retry the request'));
 };
@@ -357,7 +358,7 @@ export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, dep
     if (comment && !comment.ok) return comment;
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
-    if (replay.value) return ok(replay.value);
+    if (replay.value) return guardTaskReplay(ctx, scope.value, deps, replay.value);
     if (event.action === 'task_relation.revert') return unsupported('A task relation revert event cannot itself be reverted');
     const at = deps.clock.nowIso();
     if (Date.parse(event.at) < Date.parse(at) - REVERT_WINDOW_DAYS * 86_400_000) return stale('The event is older than seven days');
@@ -366,7 +367,7 @@ export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, dep
     if (hardDelete && (await deps.audit.latestFor(scope.value, event.entityId)) !== event.id) {
       const concurrentReplay = await deps.catalog.replay(scope.value, request);
       if (!concurrentReplay.ok) return concurrentReplay;
-      if (concurrentReplay.value) return ok(concurrentReplay.value);
+      if (concurrentReplay.value) return guardTaskReplay(ctx, scope.value, deps, concurrentReplay.value);
       const entity = kind.data === 'task_relation' ? 'task relation' : kind.data;
       return stale(`The ${entity} changed after this event`);
     }
@@ -380,7 +381,7 @@ export const revertAudit = async (ctx: Ctx, eventId: string, input: unknown, dep
     const output = (row: CatalogRow): AuditRevertOutput => ({ revertedEventId: eventId, entityType: kind.data, entity: auditRevertOutputSchema.shape.entity.parse(row.kind === 'task_relation' ? taskRelationToWire(row.value) : catalogWire(row)),
       ...(kind.data === 'epic' ? { tasks: visibleTaskItems(ctx, snapshot.projects, changed) } : {}) });
     const result = await executePlan(plan, request, output, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
-    if (!isCatalogRetry(result)) return result;
+    if (!isCatalogRetry(result)) return guardReplayedTaskWrite(ctx, scope.value, deps, result);
   }
   return err(appError('conflict', 'Workspace is changing; retry the request'));
 };

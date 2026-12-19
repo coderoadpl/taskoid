@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { decodePublicId, encodePublicId, type AuditEvent } from '@taskoid/domain';
+import { describe, expect, it, vi } from 'vitest';
+import { decodePublicId, encodePublicId, ok, type AuditEvent } from '@taskoid/domain';
 import { taskCatalogFixture } from '../testing/task-catalog.js';
 import { serializeTestWrite, writeRequest } from '../testing/write.js';
 import type { Ctx } from '../context.js';
@@ -56,6 +56,31 @@ const setup = () => {
   };
   return { ...f, deps, events, record, revert, task, row, expectOk, plant };
 };
+
+type ProjectAccess = NonNullable<Ctx['identity']['projectAccess']>;
+const ALL_PROJECTS: ProjectAccess = { mode: 'all_including_future' };
+const replaySetup = async () => {
+  const f = setup();
+  const token = (scopes: string[], projectAccess: ProjectAccess = ALL_PROJECTS): Ctx => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes, projectAccess } });
+  const task = await f.task({ title: 'Before', description: 'Vault body', externalRefs: [{ source: 'crm', id: 'deal-1' }] });
+  await f.expectOk(writeTask(f.ctx, 'update', task.id, { title: 'After' }, f.deps, writeRequest, serializeTestWrite));
+  const [update] = f.record();
+  const request = { ...writeRequest, idempotencyKey: 'revert-replay' };
+  const replay = (ctx: Ctx) => revertAudit(ctx, update ?? '', {}, f.deps, request, serializeTestWrite);
+  const unchanged = () => {
+    const state = structuredClone(f.state);
+    const writes = f.writes.length;
+    return () => { expect(f.state).toEqual(state); expect(f.writes).toHaveLength(writes); };
+  };
+  return { ...f, token, task, update, request, replay, unchanged };
+};
+const storedRevert = async (scopes: string[], projectAccess: ProjectAccess = ALL_PROJECTS) => {
+  const f = await replaySetup();
+  const first = await f.replay(f.token(scopes, projectAccess));
+  if (!first.ok || 'dryRun' in first.value) throw new Error('Expected an applied revert');
+  return { ...f, first: first.value };
+};
+const bodyOf = (result: Awaited<ReturnType<typeof revertAudit>>) => result.ok && 'response' in result.value ? result.value.response.body : '';
 
 describe('audit revert', () => {
   it('allows the author or a human workspace owner with an active session', () => {
@@ -159,6 +184,61 @@ describe('audit revert', () => {
     const later = { ...f.deps, clock: { nowIso: () => '2026-12-05T00:00:00.000Z' } };
     expect(await revertAudit(f.ctx, update ?? '', {}, later, request, serializeTestWrite)).toEqual({ ok: true, value: { response: first.value.response, replayed: true } });
     expect(await revertAudit(f.ctx, update ?? '', {}, later, writeRequest, serializeTestWrite)).toMatchObject({ ok: false, error: { details: { reason: 'stale_revert' } } });
+  });
+
+  it('redacts a stored task revert replayed after its project turned sensitive, without reapplying it', async () => {
+    const f = await storedRevert(['tasks:read', 'tasks:update']);
+    expect(f.first.response.body).toContain('Vault body');
+    f.project.sensitivity = 'sensitive';
+    const unchanged = f.unchanged();
+    const replayed = await f.replay(f.token(['tasks:read', 'tasks:update']));
+    expect(replayed).toMatchObject({ ok: true, value: { replayed: true } });
+    expect(bodyOf(replayed)).not.toMatch(/Vault body|deal-1/);
+    expect(JSON.parse(bodyOf(replayed))).toMatchObject({ data: { entity: { title: 'Before', description: '[sensitive]', externalRefs: [] } } });
+    expect(await f.replay(f.token(['tasks:read', 'tasks:update', 'sensitive:read']))).toEqual({ ok: true, value: { response: f.first.response, replayed: true } });
+    unchanged();
+  });
+
+  it('answers not_found when a listed token replays a stored task revert after the task left its projects', async () => {
+    const f = await replaySetup();
+    const listed = (projectId: string) => f.token(['tasks:read', 'tasks:update'], { mode: 'listed', projectIds: [projectId] });
+    await f.expectOk(f.replay(listed(f.project.id)));
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite));
+    const away = f.state.projects.at(-1)?.id ?? '';
+    await f.expectOk(writeTask(f.ctx, 'update', f.task.id, { projectId: f.publicId('prj', away) }, f.deps, writeRequest, serializeTestWrite));
+    const unchanged = f.unchanged();
+    expect(await f.replay(listed(f.project.id))).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(await f.replay(listed(away))).toMatchObject({ ok: true, value: { replayed: true } });
+    unchanged();
+  });
+
+  it('refuses a stored task revert payload to a token without tasks:read, without reapplying it', async () => {
+    const f = await storedRevert(['tasks:update']);
+    const unchanged = f.unchanged();
+    const replayed = await f.replay(f.token(['tasks:update']));
+    expect(replayed).toMatchObject({ ok: false, error: { code: 'conflict', details: { reason: 'already_applied' } } });
+    expect(JSON.stringify(replayed)).not.toContain('Vault body');
+    unchanged();
+  });
+
+  it('guards a stored task revert that the apply step replays after a concurrent commit', async () => {
+    const f = await replaySetup();
+    const ctx = f.token(['tasks:read', 'tasks:update']);
+    const read = f.deps.catalog.snapshot;
+    vi.spyOn(f.deps.catalog, 'snapshot').mockImplementationOnce(async (...args) => {
+      const view = await read(...args);
+      const committed = await f.replay(ctx);
+      if (!committed.ok || 'dryRun' in committed.value) throw new Error('Expected an applied revert');
+      const { response } = committed.value;
+      f.project.sensitivity = 'sensitive';
+      vi.spyOn(f.deps.catalog, 'replay').mockResolvedValueOnce(ok(null));
+      vi.spyOn(f.deps.catalog, 'apply').mockResolvedValueOnce(ok({ response, replayed: true }));
+      return view;
+    });
+    const replayed = await f.replay(ctx);
+    expect(replayed).toMatchObject({ ok: true, value: { replayed: true } });
+    expect(bodyOf(replayed)).not.toMatch(/Vault body|deal-1/);
+    expect(f.writes.flatMap((w) => w.audit).filter((a) => a.action === 'task.revert')).toHaveLength(1);
   });
 
   it('refuses to restore an external ref another task took and restores the before values of a mixed bulk event', async () => {
