@@ -33,7 +33,9 @@ public final class MacTasksModel {
         return destination.title
     }
 
-    private(set) var contents: WorkspaceContents?
+    private(set) var contents: WorkspaceContents? {
+        didSet { contentsRevision &+= 1 }
+    }
     private(set) var overview: WorkspaceOverview?
     private(set) var overviewError: String?
     private(set) var connectionMessage: String?
@@ -46,6 +48,18 @@ public final class MacTasksModel {
     var selectedTaskID: String?
     var filter = ProjectList.Filter.all
     var board = false
+
+    private struct DerivedKey: Equatable {
+        let revision: Int
+        let destination: WorkspaceDestination
+        let filter: ProjectList.Filter
+        let today: TimelineDay
+    }
+
+    @ObservationIgnored private var contentsRevision = 0
+    @ObservationIgnored private var groupsCache: (key: DerivedKey, groups: [TaskGroup])?
+    @ObservationIgnored private var selectedCache: (key: DerivedKey, id: String, task: WorkspaceTask?)?
+    @ObservationIgnored private var statusCache: (revision: Int, index: [String: WorkspaceStatus])?
 
     let timezone: TimeZone
     let repository: WorkspaceRepository
@@ -79,6 +93,31 @@ public final class MacTasksModel {
     var taskGroups: [TaskGroup] {
         guard let contents else { return [] }
         let days = TaskDays(now: now(), timezone: timezone)
+        let key = DerivedKey(revision: contentsRevision, destination: destination, filter: filter, today: days.today)
+        if let cached = groupsCache, cached.key == key { return cached.groups }
+        let groups = groups(in: contents, days: days)
+        groupsCache = (key, groups)
+        return groups
+    }
+
+    var selectedTask: WorkspaceTask? {
+        let groups = taskGroups
+        guard let selectedTaskID, !groups.isEmpty, let key = groupsCache?.key else { return nil }
+        if let cached = selectedCache, cached.key == key, cached.id == selectedTaskID { return cached.task }
+        let task = groups.lazy.flatMap(\.tasks).first { $0.id == selectedTaskID }
+        selectedCache = (key, selectedTaskID, task)
+        return task
+    }
+
+    var statusByID: [String: WorkspaceStatus] {
+        let statuses = contents?.statuses ?? []
+        if let cached = statusCache, cached.revision == contentsRevision { return cached.index }
+        let index = Dictionary(uniqueKeysWithValues: statuses.map { ($0.id, $0) })
+        statusCache = (contentsRevision, index)
+        return index
+    }
+
+    private func groups(in contents: WorkspaceContents, days: TaskDays) -> [TaskGroup] {
         switch destination {
         case .inbox: return Inbox.groups(in: contents)
         case .today: return Today.groups(in: contents, days: days)
@@ -89,9 +128,6 @@ public final class MacTasksModel {
         default: return []
         }
     }
-
-    var selectedTask: WorkspaceTask? { taskGroups.lazy.flatMap(\.tasks).first { $0.id == selectedTaskID } }
-    var statusByID: [String: WorkspaceStatus] { Dictionary(uniqueKeysWithValues: (contents?.statuses ?? []).map { ($0.id, $0) }) }
 
     func task(_ id: String) -> WorkspaceTask? { contents?.tasks.first { $0.id == id } }
     func serverTask(_ id: String) -> WorkspaceTask? { contents?.confirmedTasks.first { $0.id == id } }
@@ -173,19 +209,37 @@ public final class MacTasksModel {
     }
 
     private func linkedItem<T>(_ lookup: (WorkspaceContents?) -> T?) async throws -> T {
-        await reload()
-        try Task.checkCancellation()
-        if contents?.accessRevoked == true { throw DeepLinkRouter.NavigationError.unavailable }
-        if let item = lookup(contents) { return item }
-        do {
-            try await repository.engine.refreshForDeepLink()
-        } catch {
+        var refreshed = false
+        for _ in 0..<Self.linkRefreshAttempts {
+            await reload()
             try Task.checkCancellation()
+            if contents?.accessRevoked == true { throw DeepLinkRouter.NavigationError.unavailable }
+            if let item = lookup(contents) { return item }
+            if refreshed { break }
+            do {
+                try await repository.engine.refreshForDeepLink()
+                refreshed = true
+            } catch SyncError.busy {
+                try await waitForRunningSync()
+            } catch {
+                try Task.checkCancellation()
+                refreshed = true
+            }
         }
-        await reload()
+        throw DeepLinkRouter.NavigationError.unavailable
+    }
+
+    private static let linkRefreshAttempts = 40
+
+    private func waitForRunningSync() async throws {
+        if let syncTask {
+            await syncTask.value
+        } else if let backgroundRefreshTask {
+            _ = await backgroundRefreshTask.result
+        } else {
+            try await Task.sleep(for: .milliseconds(250))
+        }
         try Task.checkCancellation()
-        guard let item = lookup(contents), contents?.accessRevoked != true else { throw DeepLinkRouter.NavigationError.unavailable }
-        return item
     }
 
     func runPaletteAction(_ action: WorkspaceAction) {

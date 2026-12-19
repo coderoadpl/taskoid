@@ -30,8 +30,8 @@ struct OutboxReplayer: Sendable {
         for candidate in candidates {
             try Task.checkCancellation()
             guard let id = candidate.id,
-                  let leaseClaim = try await outbox.claim(id: id, lease: lease, now: clock.now(), receiptBinding: binding,
-                                                        accessEpoch: accessEpoch, checkOpen: access.checkOpen) else {
+                  let leaseClaim = try await outbox.claim(id: id, lease: lease, now: clock.now(), accessEpoch: accessEpoch,
+                                                        checkOpen: access.checkOpen) else {
                 throw SyncError.superseded
             }
             let claim = ClaimedEntry(id: id, token: leaseClaim, outbox: outbox)
@@ -58,6 +58,9 @@ struct OutboxReplayer: Sendable {
             guard try await canReplay(claim.current(), claim: claim, binding: binding) else { return nil }
             try Task.checkCancellation()
             try access.checkOpen()
+            guard try await outbox.markSending(id: claim.id, claim: claim.token, now: clock.now(), receiptBinding: binding) else {
+                throw SyncError.superseded
+            }
             sendStarted = true
             let receipt = try await transport.send(command, idempotencyKey: entry.clientMutationId)
             guard try await outbox.acknowledge(id: claim.id, claim: claim.token, result: WireJSON.encode(receipt)) else {
@@ -92,13 +95,15 @@ struct OutboxReplayer: Sendable {
 
     private func canReplay(_ entry: OutboxRecord, claim: ClaimedEntry, binding: String) async throws -> Bool {
         let now = try clock.now().storeMilliseconds
-        guard let first = entry.firstAttemptAt, first >= 0, first <= now, now - first < Self.replayWindowMilliseconds else {
-            try await claim.block(reason: "receipt_window_elapsed")
-            return false
-        }
-        guard entry.receiptBinding == binding else {
-            try await claim.block(reason: "receipt_binding_changed")
-            return false
+        if let sentBinding = entry.receiptBinding {
+            guard let first = entry.firstAttemptAt, first >= 0, first <= now, now - first < Self.replayWindowMilliseconds else {
+                try await claim.block(reason: "receipt_window_elapsed")
+                return false
+            }
+            guard sentBinding == binding else {
+                try await claim.block(reason: "receipt_binding_changed")
+                return false
+            }
         }
         guard let limit = entry.leaseUntil, now <= limit else { throw SyncError.superseded }
         return true

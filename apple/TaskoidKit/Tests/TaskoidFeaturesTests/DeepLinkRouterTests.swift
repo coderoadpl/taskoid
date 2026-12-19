@@ -230,6 +230,40 @@ struct DeepLinkRouterTests {
         #expect(try await fixture.store.outbox.entries() == original)
     }
 
+    @Test func aLinkOpenedDuringASyncWaitsForItInsteadOfReportingUnavailable() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        let suite = "taskoid-deeplink-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = try makeWorkspace(fixture, defaults: defaults)
+        let tasks = try #require(workspace.tasks)
+        var snapshot = try WorkspaceFixture.snapshot()
+        snapshot.snapshot.tasks[0].ref = "INB-7"
+        await fixture.transport.setSnapshot(snapshot)
+        let reached = AsyncStream<Void>.makeStream()
+        let resume = AsyncStream<Void>.makeStream()
+        defer { resume.continuation.finish() }
+        await fixture.transport.onNextSnapshot {
+            reached.continuation.finish()
+            for await _ in resume.stream { break }
+        }
+        let sync = Task { await tasks.synchronize() }
+        for await _ in reached.stream { }
+
+        let link = try #require(DeepLink.task("INB-7").url)
+        let pending = try #require(workspace.receiveDeepLink(link))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(workspace.deepLinkRouter.notice == nil)
+        resume.continuation.finish()
+        await pending.value
+        await sync.value
+
+        #expect(workspace.deepLinkRouter.notice == nil)
+        #expect(tasks.destination == .inbox)
+        #expect(tasks.sheet?.id == "task-a-detail")
+    }
+
     @Test func supersedingLinkCancelsAnInFlightReadOnlyRefreshBeforeItCommits() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }
