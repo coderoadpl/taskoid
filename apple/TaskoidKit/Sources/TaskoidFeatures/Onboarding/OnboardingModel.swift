@@ -18,24 +18,32 @@ public final class OnboardingModel {
     }
 
     private(set) var phase: Phase = .entry
+    private(set) var browserSignIn: URL?
     private let discover: @Sendable (URL) async throws -> WorkspaceConnection
+    private let signInOptions: @Sendable (URL) async throws -> SignInOptions
     private var verificationID = UUID()
 
-    init(discover: @escaping @Sendable (URL) async throws -> WorkspaceConnection = { try await WorkspaceConnection.discover($0) }) {
+    init(discover: @escaping @Sendable (URL) async throws -> WorkspaceConnection = { try await WorkspaceConnection.discover($0) },
+         signInOptions: @escaping @Sendable (URL) async throws -> SignInOptions = { try await SignInOptions.discover($0) }) {
         self.discover = discover
+        self.signInOptions = signInOptions
     }
 
     func resetVerification() {
         verificationID = UUID()
         phase = .entry
+        browserSignIn = nil
     }
 
     func verify() async {
         let id = UUID()
         verificationID = id
         phase = .checking
+        browserSignIn = nil
+        var validated: URL?
         do {
             let url = try WorkspaceConnection.validateOrigin(origin)
+            validated = url
             let connection = try await discover(url)
             guard id == verificationID else { return }
             try Task.checkCancellation()
@@ -43,7 +51,22 @@ public final class OnboardingModel {
             phase = .verified(connection)
         } catch {
             guard id == verificationID else { return }
-            phase = Task.isCancelled ? .entry : .failed(ConnectionFeedback.message(for: error))
+            guard !Task.isCancelled else {
+                phase = .entry
+                return
+            }
+            var options = SignInOptions.dormant
+            if let validated, SignInGuidance.consultsServer(after: error) {
+                options = (try? await signInOptions(validated)) ?? .dormant
+                guard id == verificationID else { return }
+                guard !Task.isCancelled else {
+                    phase = .entry
+                    return
+                }
+            }
+            let guidance = SignInGuidance(after: error, options: options, origin: validated)
+            browserSignIn = guidance.browserSignIn
+            phase = .failed(guidance.message)
         }
     }
 
@@ -433,12 +456,46 @@ enum ConnectionFeedback {
         case .httpsRequired: return "Use an HTTPS origin. Debug builds allow HTTP only on loopback."
         case .network, .problem(.unavailable): return "The server is unreachable. Check your Tailscale connection and the server address."
         case .problem(.tailnetIdentityUnavailable): return "The server could not verify your Tailscale identity. Try again when the service is available."
+        case .problem(.signInDenied): return "This Together account is not the owner of this Taskoid server. Sign in with the owner's account."
+        case .problem(.signInUnavailable): return "Together sign-in is unavailable on this server. Its operator has to restore it before anyone can sign in."
         case .accessLost, .scopeMismatch, .httpDenial, .problem(.unauthorized), .problem(.authRequired), .problem(.forbidden),
              .problem(.insufficientScope), .problem(.workspaceNotFound):
             return "The server did not grant access to this workspace. Check the Tailscale owner and pinned connection."
         case .busy: return "This task has a change waiting to sync."
         case .superseded: return "Workspace access changed during the request. Refresh to try again."
         default: return "Taskoid could not read this data from the server. Try again."
+        }
+    }
+}
+
+struct SignInGuidance: Equatable {
+    static let togetherOnlyMessage = "This server accepts only Together sign-in in a browser. The app connects through the server's Tailscale address; enter that address instead."
+
+    let message: String
+    let browserSignIn: URL?
+
+    init(message: String, browserSignIn: URL?) {
+        self.message = message
+        self.browserSignIn = browserSignIn
+    }
+
+    init(after error: any Error, options: SignInOptions, origin: URL?) {
+        let fallback = ConnectionFeedback.message(for: error)
+        guard Self.consultsServer(after: error), options != .dormant, let origin else {
+            self.init(message: fallback, browserSignIn: nil)
+            return
+        }
+        let browserSignIn = try? options.browserSignInURL(origin: origin)
+        self.init(message: options.policy == .togetherOnly ? Self.togetherOnlyMessage : fallback, browserSignIn: browserSignIn)
+    }
+
+    static func consultsServer(after error: any Error) -> Bool {
+        switch error as? SyncError {
+        case .accessLost, .httpDenial, .problem(.unauthorized), .problem(.authRequired), .problem(.forbidden),
+             .problem(.insufficientScope):
+            true
+        default:
+            false
         }
     }
 }
