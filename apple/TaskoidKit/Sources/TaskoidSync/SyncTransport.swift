@@ -221,7 +221,7 @@ package struct HTTPSyncTransport: SyncTransport {
                details["reason"] as? String == "quick_add_unresolved" {
                 throw SyncError.quickAddUnresolved
             }
-            if [401, 403].contains(status), !AccessGuard.deniesAccess(.problem(error.kind)) {
+            if [401, 403].contains(status), error.kind != .signInDenied, !AccessGuard.deniesAccess(.problem(error.kind)) {
                 throw SyncError.httpDenial(status: status)
             }
             if error.kind == .cursorExpired && status != 410 { throw SyncError.invalidResponse }

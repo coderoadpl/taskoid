@@ -106,6 +106,14 @@ verifies `/api/v1/me`; **Use this workspace** pins the one workspace granted in
 single-owner mode. There is no Taskoid password. Change the pin in Settings.
 Only Debug builds accept HTTP on loopback.
 
+When the check is denied, the app reads the server's public `/api/config`. A
+server with Together sign-in ([ADR-0022](../docs/decisions/0022-together-oidc-upstream-sign-in.md))
+adds **Continue with Together in the browser**, which opens `/login` on the same
+origin. Under `together-only` the notice says the app still connects through the
+server's Tailscale address. The app does not sign in with Together itself: that
+arrives with Taskoid's own authorization server in phase C. Without the Together
+block the notice is unchanged.
+
 The home timeline shows week, month, or quarter. Use the arrows to browse, or
 press `T` while the timeline has focus to return to today. Each read includes
 one adjacent period on either side. The most recent window for each zoom is
