@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { parseEnv } from 'node:util';
 
@@ -55,42 +55,179 @@ const hasEphemeralHostPort = (mapping: string | number): boolean => {
   return hostRange !== undefined && inEphemeralRange(hostRange);
 };
 
-const interpolatePort = (mapping: string, env: Record<string, string | undefined>): string =>
-  mapping.replace(/\$\{([A-Z_][A-Z_0-9]*)(?::-([^}]*))?\}/gu, (_, key: string, fallback?: string) => {
-    const value = env[key];
+const interpolate = (text: string, env: Record<string, string | undefined>): string =>
+  text.replace(/\$(?:\{([A-Z_][A-Z_0-9]*)(?::-([^}]*))?\}|([A-Z_][A-Z_0-9]*))/giu, (_, braced?: string, fallback?: string, bare?: string) => {
+    const value = env[braced ?? bare ?? ''];
     return value !== undefined && value !== '' ? value : fallback ?? '';
   });
 
-const COMPOSE_RUN = /\bdocker[ -]compose\b/;
-const COMPOSE_FILE_FLAG = /(?:-f|--file)[ =]+["']?([^\s"']+)/g;
-const LOOPBACK_PORT = /\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):(\d+)\b/g;
+const BLANKS = new Set([' ', '\t', '\r']);
+const SEPARATORS = new Set(['\n', ';', '&', '|', '(', ')']);
+const DOUBLE_QUOTE_ESCAPES = new Set(['$', '`', '"', '\\', '\n']);
+
+const closingIndex = (script: string, from: number, open: string, close: string): number => {
+  let depth = 1;
+  let quote: string | undefined;
+  for (let index = from; index < script.length; index += 1) {
+    const char = script.charAt(index);
+    if (char === '\\' && quote !== "'") index += 1;
+    else if (quote !== undefined) quote = char === quote ? undefined : quote;
+    else if (char === '"' || char === "'") quote = char;
+    else if (char === close) {
+      depth -= 1;
+      if (depth === 0) return index;
+    } else if (char === open) depth += 1;
+  }
+  return script.length;
+};
+
+const shellCommands = (script: string): string[][] => {
+  const commands: string[][] = [];
+  let words: string[] = [];
+  let word: string | undefined;
+  let quote: string | undefined;
+  const endWord = (): void => {
+    if (word !== undefined) words.push(word);
+    word = undefined;
+  };
+  const endCommand = (): void => {
+    endWord();
+    if (words.length > 0) commands.push(words);
+    words = [];
+  };
+  for (let index = 0; index < script.length; index += 1) {
+    const char = script.charAt(index);
+    const next = script.charAt(index + 1);
+    if (quote === "'") {
+      if (char === "'") quote = undefined;
+      else word = `${word ?? ''}${char}`;
+    } else if (char === '\\') {
+      index += 1;
+      if (next !== '\n') word = `${word ?? ''}${quote === '"' && !DOUBLE_QUOTE_ESCAPES.has(next) ? char : ''}${next}`;
+    } else if ((char === '$' && next === '(') || char === '`') {
+      const start = index + (char === '`' ? 1 : 2);
+      const end = char === '`' ? closingIndex(script, start, '', '`') : closingIndex(script, start, '(', ')');
+      commands.push(...shellCommands(script.slice(start, end)));
+      word = `${word ?? ''}${script.slice(index, end + 1)}`;
+      index = end;
+    } else if (quote === '"') {
+      if (char === '"') quote = undefined;
+      else word = `${word ?? ''}${char}`;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      word ??= '';
+    } else if (char === '#' && word === undefined) {
+      const newline = script.indexOf('\n', index);
+      index = newline === -1 ? script.length : newline - 1;
+    } else if (BLANKS.has(char)) endWord();
+    else if (SEPARATORS.has(char)) endCommand();
+    else word = `${word ?? ''}${char}`;
+  }
+  endCommand();
+  return commands;
+};
+
+const DOCKER_VALUED_OPTIONS = new Set([
+  '-c', '--context', '-H', '--host', '-l', '--log-level', '--config', '--tlscacert', '--tlscert', '--tlskey',
+]);
+const COMPOSE_VALUED_OPTIONS = new Set([
+  '-f', '--file', '-p', '--project-name', '--project-directory', '--env-file', '--profile', '--ansi', '--progress',
+  '--parallel',
+]);
+
+const readOptions = (words: string[], from: number, valued: Set<string>) => {
+  const options: { name: string; value: string }[] = [];
+  let index = from;
+  for (let word = words[index]; word?.startsWith('-') === true && word !== '-' && word !== '--'; word = words[index]) {
+    const equals = word.indexOf('=');
+    const short = word.slice(0, 2);
+    if (word.startsWith('--') && equals > 0) options.push({ name: word.slice(0, equals), value: word.slice(equals + 1) });
+    else if (valued.has(word)) {
+      index += 1;
+      options.push({ name: word, value: words[index] ?? '' });
+    } else if (!word.startsWith('--') && word.length > 2 && valued.has(short)) {
+      options.push({ name: short, value: word.slice(2).replace(/^=/, '') });
+    } else options.push({ name: word, value: '' });
+    index += 1;
+  }
+  return { options, next: index };
+};
+
+const explicitComposeFiles = (words: string[]): string[] | undefined => {
+  for (const [index, word] of words.entries()) {
+    const program = word.split('/').at(-1);
+    const docker = program === 'docker' ? readOptions(words, index + 1, DOCKER_VALUED_OPTIONS).next : -1;
+    if (program !== 'docker-compose' && words[docker] !== 'compose') continue;
+    return readOptions(words, (program === 'docker' ? docker : index) + 1, COMPOSE_VALUED_OPTIONS).options
+      .filter(({ name }) => name === '-f' || name === '--file')
+      .map(({ value }) => value);
+  }
+  return undefined;
+};
+
+const ASSIGNMENT = /^([A-Za-z_][A-Za-z_0-9]*)=(.*)$/su;
+const DEFAULT_COMPOSE_FILES = ['compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml'];
+
+const isRepoFile = (path: string): boolean => {
+  const url = new URL(path, root);
+  return path !== '' && existsSync(url) && statSync(url).isFile();
+};
+
+const assignments = (words: string[], env: Record<string, string | undefined>): Record<string, string> =>
+  Object.fromEntries(words.flatMap((word) => {
+    const [, key, value] = ASSIGNMENT.exec(word) ?? [];
+    return key === undefined ? [] : [[key, interpolate(value ?? '', env)]];
+  }));
+
+type ComposeCall = { files: string[]; env: Record<string, string | undefined> };
+
+const composeCalls = (script: string, stepEnv: Record<string, string | undefined>): ComposeCall[] => {
+  const shellEnv = { ...stepEnv };
+  const calls: ComposeCall[] = [];
+  for (const words of shellCommands(script)) {
+    if (words[0] === 'export') Object.assign(shellEnv, assignments(words.slice(1), shellEnv));
+    const prefix = words.findIndex((word) => !ASSIGNMENT.test(word));
+    const explicit = prefix === -1 ? undefined : explicitComposeFiles(words.slice(prefix));
+    if (explicit === undefined) continue;
+    const env = { ...shellEnv, ...assignments(words.slice(0, prefix), shellEnv) };
+    const configured = env['COMPOSE_FILE'] ?? '';
+    const separator = env['COMPOSE_PATH_SEPARATOR'] ?? '';
+    const files = explicit.length > 0 ? explicit.map((path) => interpolate(path, env))
+      : configured !== '' ? configured.split(separator === '' ? ':' : separator)
+      : DEFAULT_COMPOSE_FILES.filter(isRepoFile).slice(0, 1);
+    calls.push({ files: files.filter((path) => path !== ''), env });
+  }
+  return calls;
+};
+
+const LOOPBACK_PORT =
+  /(?:\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0)|\[(?:::1?|(?:0{1,4}:){7}0{0,3}1)\]):(\d+)\b/giu;
 
 const composeJobs = (workflow: Workflow): string[] =>
   Object.entries(workflow.jobs)
-    .filter(([, { steps }]) => steps.some(({ run }) => run !== undefined && COMPOSE_RUN.test(run)))
+    .filter(([, { steps }]) => steps.some(({ run }) => run !== undefined && composeCalls(run, {}).length > 0))
     .map(([job]) => job);
+
+const publicationViolations = (composeFile: string, env: Record<string, string | undefined>): string[] => {
+  if (!isRepoFile(composeFile)) return [`loads missing ${composeFile}`];
+  const compose = composeSchema.parse(yaml.parse(readFileSync(new URL(composeFile, root), 'utf8')));
+  return Object.entries(compose.services).flatMap(([service, { ports }]) => ports.flatMap((port) => {
+    const resolved = interpolate(typeof port === 'object' ? String(port.published ?? '') : String(port), env);
+    if (resolved.includes('$')) return [`leaves ${composeFile} ${service} unresolved`];
+    const ephemeral = typeof port === 'object' ? inEphemeralRange(resolved) : hasEphemeralHostPort(resolved);
+    return ephemeral ? [`publishes ${composeFile} ${service} on ${resolved}`] : [];
+  }));
+};
 
 const composeViolations = (file: string, workflow: Workflow, job: string): string[] => {
   const { env: jobEnv, steps } = workflow.jobs[job] ?? { env: {}, steps: [] };
   const violations: string[] = [];
   for (const step of steps) {
-    if (step.run === undefined || !COMPOSE_RUN.test(step.run)) continue;
-    const env = { ...dotenv, ...workflow.env, ...jobEnv, ...step.env };
-    const composeFiles = [
-      ...[...step.run.matchAll(COMPOSE_FILE_FLAG)].flatMap(([, path]) => path ?? []),
-      ...(env['COMPOSE_FILE']?.split(':') ?? []),
-    ].filter((path) => path !== '');
-    if (composeFiles.length === 0) violations.push(`${file}: ${job} runs Compose without -f or COMPOSE_FILE`);
-    for (const composeFile of new Set(composeFiles)) {
-      const compose = composeSchema.parse(yaml.parse(readFileSync(new URL(composeFile, root), 'utf8')));
-      for (const [service, { ports }] of Object.entries(compose.services)) {
-        for (const port of ports) {
-          const resolved = interpolatePort(typeof port === 'object' ? String(port.published ?? '') : String(port), env);
-          if (resolved.includes('$')) violations.push(`${file}: ${job} leaves ${composeFile} ${service} unresolved`);
-          else if (typeof port === 'object' ? inEphemeralRange(resolved) : hasEphemeralHostPort(resolved)) {
-            violations.push(`${file}: ${job} publishes ${composeFile} ${service} on ${resolved}`);
-          }
-        }
+    if (step.run === undefined) continue;
+    for (const { files, env } of composeCalls(step.run, { ...dotenv, ...workflow.env, ...jobEnv, ...step.env })) {
+      if (files.length === 0) violations.push(`${file}: ${job} runs Compose without -f or COMPOSE_FILE`);
+      for (const composeFile of new Set(files)) {
+        violations.push(...publicationViolations(composeFile, env).map((violation) => `${file}: ${job} ${violation}`));
       }
     }
   }
@@ -181,5 +318,94 @@ describe('the Compose guard on a violating workflow', () => {
     expect(composeViolations('fixture.yml', workflow, 'smoke')).toEqual([
       'fixture.yml: smoke runs Compose without -f or COMPOSE_FILE',
     ]);
+  });
+
+  it.each(['http://[::1]:46317', 'https://[::1]:46317', '[::1]:46317', 'http://[0:0:0:0:0:0:0:1]:46317'])(
+    'flags the IPv6 loopback probe %s',
+    (probe) => {
+      const workflow = parseWorkflow(JSON.stringify({
+        env: { APP_PORT: 29317 },
+        jobs: { smoke: { steps: steps(probe) } },
+      }));
+      expect(composeViolations('fixture.yml', workflow, 'smoke')).toEqual([
+        `fixture.yml: smoke probes ${probe.replace(/^https?:\/\//u, '')}`,
+      ]);
+    },
+  );
+});
+
+describe('the Compose guard resolving files per invocation', () => {
+  const job = (run: string, composeFile: string) => parseWorkflow(JSON.stringify({
+    env: { APP_PORT: 29317, COMPOSE_FILE: composeFile },
+    jobs: { smoke: { steps: [{ run }] } },
+  }));
+  const devPublications = [
+    'fixture.yml: smoke publishes docker-compose.dev.yml db on 46354:5432',
+    'fixture.yml: smoke publishes docker-compose.dev.yml mailpit on 46325:1025',
+    'fixture.yml: smoke publishes docker-compose.dev.yml mailpit on 46380:8025',
+  ];
+
+  it.each([
+    'docker compose -fdocker-compose.dev.yml up -d',
+    'docker compose -f docker-compose.dev.yml up -d',
+    'docker compose --file docker-compose.dev.yml up -d',
+    'docker compose --file=docker-compose.dev.yml up -d',
+    'docker compose -f "docker-compose.dev.yml" up -d',
+    "docker-compose -f 'docker-compose.dev.yml' up -d",
+    'docker compose -f docker-compose.prod.yml -f docker-compose.dev.yml up -d',
+    'docker compose --profile backup -f docker-compose.dev.yml up -d',
+    'COMPOSE_FILE=docker-compose.dev.yml docker compose up -d',
+    'export COMPOSE_FILE=docker-compose.dev.yml\ndocker compose up -d',
+  ])('checks the stack %j loads, not the COMPOSE_FILE production one', (run) => {
+    expect(composeViolations('fixture.yml', job(run, 'docker-compose.prod.yml'), 'smoke')).toEqual(devPublications);
+  });
+
+  it.each([
+    'docker compose -f docker-compose.prod.yml up -d',
+    'docker compose -f docker-compose.prod.yml logs -f',
+    'docker-compose --file=docker-compose.prod.yml up -d',
+  ])('lets %j override an unsafe COMPOSE_FILE', (run) => {
+    expect(composeViolations('fixture.yml', job(run, 'docker-compose.dev.yml'), 'smoke')).toEqual([]);
+  });
+
+  it('splits COMPOSE_FILE on COMPOSE_PATH_SEPARATOR', () => {
+    const workflow = parseWorkflow(JSON.stringify({
+      env: { APP_PORT: 29317, COMPOSE_FILE: 'docker-compose.prod.yml,docker-compose.dev.yml', COMPOSE_PATH_SEPARATOR: ',' },
+      jobs: { smoke: { steps: [{ run: 'docker compose up -d' }] } },
+    }));
+    expect(composeViolations('fixture.yml', workflow, 'smoke')).toEqual(devPublications);
+  });
+
+  it('flags a Compose file that does not exist', () => {
+    expect(composeViolations('fixture.yml', job('docker compose -f missing.yml up -d', ''), 'smoke')).toEqual([
+      'fixture.yml: smoke loads missing missing.yml',
+    ]);
+  });
+
+  it.each([
+    'docker  compose up -d',
+    'docker\tcompose up -d',
+    'docker --context default compose up -d',
+    'docker -H unix:///var/run/docker.sock compose up -d',
+    'docker --debug compose up -d',
+    '/usr/bin/docker compose up -d',
+    'docker \\\n  compose \\\n  up -d',
+    'cp .env.example .env && docker compose up -d',
+    'true || docker compose up -d; true',
+    'published="$(docker compose up -d)"',
+    'sudo docker compose up -d | tee compose.log',
+  ])('discovers the Compose job behind %j', (run) => {
+    const workflow = job(run, 'docker-compose.dev.yml');
+    expect(composeJobs(workflow)).toEqual(['smoke']);
+    expect(composeViolations('fixture.yml', workflow, 'smoke')).toEqual(devPublications);
+  });
+
+  it.each([
+    'echo "docker compose up -d"',
+    'docker run --rm alpine compose',
+    'grep docker compose.log',
+    '# docker compose up -d',
+  ])('ignores %j, which never runs Compose', (run) => {
+    expect(composeJobs(job(run, 'docker-compose.dev.yml'))).toEqual([]);
   });
 });
