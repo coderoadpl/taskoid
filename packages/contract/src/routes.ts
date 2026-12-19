@@ -24,6 +24,7 @@ import { quickAddInputSchema, quickAddOutputSchema } from './quick-add.js';
 import { taskRelationCreateInputSchema, taskRelationsOutputSchema, taskRelationWriteOutputSchema } from './task-relation.js';
 import { auditEventIdSchema, auditRevertWriteOutputSchema } from './revert.js';
 import { importedAuditInputSchema, importedAuditOutputSchema } from './imported-audit.js';
+import { oauthGrantRevokedSchema, oauthGrantsListSchema } from './oauth-grant.js';
 import { apiTokenCreateInputSchema, apiTokenIssuedSchema, apiTokenRevokedSchema, apiTokenRevokeInputSchema, apiTokenRotateInputSchema, apiTokensListSchema } from './api-token.js';
 import { newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
 
@@ -490,6 +491,8 @@ export const API_ROUTES = {
   tokenCreate: { method: 'POST', path: '/api/v1/tokens', contract: { input: apiTokenCreateInputSchema, output: apiTokenIssuedSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'unavailable', 'payload_too_large', 'internal'] } },
   tokenRotate: { method: 'POST', path: '/api/v1/tokens/:id/rotate', contract: { input: apiTokenRotateInputSchema, output: apiTokenIssuedSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'unavailable', 'payload_too_large', 'internal'] } },
   tokenRevoke: { method: 'POST', path: '/api/v1/tokens/:id/revoke', contract: { input: apiTokenRevokeInputSchema, output: apiTokenRevokedSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'unavailable', 'payload_too_large', 'internal'] } },
+  oauthGrants: { method: 'GET', path: '/api/v1/oauth-grants', contract: { output: oauthGrantsListSchema, response: 'envelope', errors: ['unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'unavailable', 'payload_too_large', 'internal'] } },
+  oauthGrantRevoke: { method: 'DELETE', path: '/api/v1/oauth-grants/:id', contract: { output: oauthGrantRevokedSchema, response: 'envelope', errors: ['unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'unavailable', 'payload_too_large', 'internal'] } },
   overview: {
     method: 'GET', path: '/api/v1/overview',
     contract: {
@@ -643,6 +646,8 @@ export const API_PATHS = {
   tokenCreate: API_ROUTES.tokenCreate.path,
   tokenRotate: API_ROUTES.tokenRotate.path,
   tokenRevoke: API_ROUTES.tokenRevoke.path,
+  oauthGrants: API_ROUTES.oauthGrants.path,
+  oauthGrantRevoke: API_ROUTES.oauthGrantRevoke.path,
   agentFeed: API_ROUTES.agentFeed.path,
   taskDelete: API_ROUTES.taskDelete.path,
   taskRestore: API_ROUTES.taskRestore.path,

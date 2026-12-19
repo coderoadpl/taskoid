@@ -32,3 +32,4 @@ export * from './task-relation.js';
 export * from './quick-add.js';
 export * from './t3.js';
 export * from './api-token.js';
+export * from './oauth-grant.js';
