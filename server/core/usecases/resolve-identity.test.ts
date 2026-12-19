@@ -200,6 +200,22 @@ describe('resolveIdentity', () => {
     });
   });
 
+  it('denies an unverified sign-up carrying an invitee email and leaves the member unbound, then lets the verified owner claim it', async () => {
+    const provisioned: Member = { ...member, id: 'member-provisioned', userId: null, email: 'demo@example.com' };
+    const rows = [provisioned];
+    const squatter = { ...user, userId: 'u-squatter', emailVerified: false };
+
+    const denied = await resolveIdentity(squatter, { host: 'acme.localhost:4711', tenantHeader: null }, deps([], [], rows));
+
+    expect(denied).toMatchObject({ ok: false, error: { code: 'workspace_not_found' } });
+    expect(rows[0]?.userId).toBeNull();
+
+    const claimed = await resolveIdentity(user, { host: 'acme.localhost:4711', tenantHeader: null }, deps([], [], rows));
+
+    expect(claimed).toMatchObject({ ok: true, value: { tenantId: 't-acme', memberId: 'member-provisioned' } });
+    expect(rows[0]?.userId).toBe('u1');
+  });
+
   it('returns tenant-less identity on the bare base domain', async () => {
     const result = await resolveIdentity(
       user,

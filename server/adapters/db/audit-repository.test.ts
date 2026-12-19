@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import type { AuditReadAccess } from '#core/index.js';
 import { createAuditRepository } from './audit-repository.js';
 import { createChangeFeed } from './change-feed-repository.js';
 import { createDb } from './client.js';
@@ -17,24 +18,64 @@ const neon = (fields: Record<string, number>, rows: (string | null)[][]) => {
 
 afterEach(() => vi.unstubAllGlobals());
 
+const access = (overrides: Partial<AuditReadAccess> = {}): AuditReadAccess => ({
+  projectIds: undefined, taskProjectIds: undefined, commentProjectIds: undefined, workLogs: null, includeSensitive: true, ...overrides,
+});
+
 describe('imported comment audit visibility', () => {
   it('lists imported comments only through the comment guard and hides sensitive projects without sensitive:read', async () => {
     const hidden = neon({}, []);
-    await createAuditRepository(hidden.db).list('tenant', '0', 10, ['p1'], null, false);
+    await createAuditRepository(hidden.db).list('tenant', '0', 10, access({ commentProjectIds: ['p1'], includeSensitive: false }));
     const restricted = hidden.sent();
     expect(restricted.params).toContain('task.imported_audit');
     expect(restricted.params).toContain('normal');
     expect(restricted.query).toMatch(/"projects"\."sensitivity" = \$\d+/u);
 
     const sensitive = neon({}, []);
-    await createAuditRepository(sensitive.db).list('tenant', '0', 10, undefined, null, true);
+    await createAuditRepository(sensitive.db).list('tenant', '0', 10, access());
     expect(sensitive.sent().params).toContain('task.imported_audit');
     expect(sensitive.sent().query).not.toMatch(/"projects"\."sensitivity" = \$\d+/u);
 
     const noComments = neon({}, []);
-    await createAuditRepository(noComments.db).list('tenant', '0', 10, [], null, true);
+    await createAuditRepository(noComments.db).list('tenant', '0', 10, access({ commentProjectIds: [] }));
     expect(noComments.sent().params).not.toContain('task.imported_audit');
     expect(noComments.sent().query).toContain('"audit_events"."entity_type" <> $');
+  });
+});
+
+describe('task, project and plain comment audit visibility', () => {
+  it('leaves an unrestricted reader with sensitive:read unfiltered by task or project', async () => {
+    const { db, sent } = neon({}, []);
+    await createAuditRepository(db).list('tenant', '0', 10, access());
+    expect(sent().params).not.toContain('task');
+    expect(sent().params).not.toContain('project');
+  });
+
+  it('routes task, project and plain comment events through the listed projects and the sensitivity guard', async () => {
+    const { db, sent } = neon({}, []);
+    await createAuditRepository(db).list('tenant', '0', 10, access({ projectIds: ['p1'], taskProjectIds: ['p1'], commentProjectIds: ['p1'], includeSensitive: false }));
+    const { query, params } = sent();
+    expect(params).toEqual(expect.arrayContaining(['task', 'project', 'comment', 'p1', 'normal']));
+    expect(params.filter((param) => param === 'normal')).toHaveLength(4);
+    expect(params.filter((param) => param === 'p1')).toHaveLength(4);
+    expect(query).toMatch(/"audit_events"\."entity_type" <> \$\d+ or exists \(select "tasks"\."id"/u);
+    expect(query).toMatch(/"audit_events"\."entity_type" <> \$\d+ or exists \(select "id" from "projects"/u);
+  });
+
+  it('applies the sensitivity guard alone when every project is readable without sensitive:read', async () => {
+    const { db, sent } = neon({}, []);
+    await createAuditRepository(db).list('tenant', '0', 10, access({ includeSensitive: false }));
+    expect(sent().params.filter((param) => param === 'normal')).toHaveLength(4);
+    expect(sent().params).toEqual(expect.arrayContaining(['task', 'project']));
+  });
+
+  it('hides every task and project event when no project is readable', async () => {
+    const { db, sent } = neon({}, []);
+    await createAuditRepository(db).list('tenant', '0', 10, access({ projectIds: [], taskProjectIds: [], commentProjectIds: [] }));
+    const { query, params } = sent();
+    expect(params).toEqual(expect.arrayContaining(['task', 'project', 'comment']));
+    expect(query).not.toMatch(/exists \(select "(?:tasks|comments)"\."id"/u);
+    expect(query).not.toMatch(/exists \(select "id" from "projects"/u);
   });
 });
 

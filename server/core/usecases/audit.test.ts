@@ -10,17 +10,21 @@ describe('audit authorization', () => {
   it.each(['owner', 'admin'] as const)('allows %s and scopes the cursor read to the workspace', async (staffRole) => {
     const list = vi.fn(async () => []);
     expect(await listAudit({ ...context, identity: { ...context.identity, staffRole } }, '123', 51, { audit: { list } })).toEqual({ ok: true, value: [] });
-    expect(list).toHaveBeenCalledExactlyOnceWith('t1', '123', 51, undefined, { projectIds: null, includeSensitive: true }, true);
+    expect(list).toHaveBeenCalledExactlyOnceWith('t1', '123', 51, {
+      projectIds: undefined, taskProjectIds: undefined, commentProjectIds: undefined, workLogs: { projectIds: null, includeSensitive: true }, includeSensitive: true,
+    });
   });
   it.each([
-    [['audit:read', 'tasks:read', 'comments:read'], ['p1']],
-    [['audit:read', 'tasks:read'], []],
-    [['audit:read', 'comments:read'], []],
-  ] as const)('passes only the comment projects allowed by token scopes %j', async (scopes, expected) => {
+    [['audit:read', 'tasks:read', 'comments:read'], ['p1'], ['p1']],
+    [['audit:read', 'tasks:read'], ['p1'], []],
+    [['audit:read', 'comments:read'], [], []],
+  ] as const)('passes only the task and comment projects allowed by token scopes %j', async (scopes, taskProjectIds, commentProjectIds) => {
     const list = vi.fn(async () => []);
     const identity = { ...context.identity, scopes, projectAccess: { mode: 'listed', projectIds: ['p1'] } as const };
     await listAudit({ ...context, identity }, '123', 51, { audit: { list } });
-    expect(list).toHaveBeenCalledExactlyOnceWith('t1', '123', 51, expected, null, false);
+    expect(list).toHaveBeenCalledExactlyOnceWith('t1', '123', 51, {
+      projectIds: ['p1'], taskProjectIds, commentProjectIds, workLogs: null, includeSensitive: false,
+    });
   });
   it.each([null, 'member'])('denies member or visitor %s before accessing the repository', async (memberId) => {
     const list = vi.fn(async () => []);
@@ -35,7 +39,9 @@ it('requires audit:read from a token even when it has task and comment read acce
   expect(await listAudit({ ...context, identity }, '0', 1, { audit: { list } })).toMatchObject({ ok: false, error: { code: 'forbidden' } });
   expect(list).not.toHaveBeenCalled();
   expect(await listAudit({ ...context, identity: { ...identity, scopes: [...identity.scopes, 'audit:read'] } }, '0', 1, { audit: { list } })).toEqual({ ok: true, value: [] });
-  expect(list).toHaveBeenCalledExactlyOnceWith('t1', '0', 1, undefined, null, false);
+  expect(list).toHaveBeenCalledExactlyOnceWith('t1', '0', 1, {
+    projectIds: undefined, taskProjectIds: undefined, commentProjectIds: undefined, workLogs: null, includeSensitive: false,
+  });
 });
 
 it.each([
@@ -46,5 +52,7 @@ it.each([
   const list = vi.fn(async () => []);
   const identity = { ...context.identity, scopes, projectAccess: { mode: 'listed', projectIds: ['p1'] } as const };
   await listAudit({ ...context, identity }, '0', 1, { audit: { list } });
-  expect(list).toHaveBeenCalledExactlyOnceWith('t1', '0', 1, [], expected, includeSensitive);
+  expect(list).toHaveBeenCalledExactlyOnceWith('t1', '0', 1, {
+    projectIds: ['p1'], taskProjectIds: [], commentProjectIds: [], workLogs: expected, includeSensitive,
+  });
 });

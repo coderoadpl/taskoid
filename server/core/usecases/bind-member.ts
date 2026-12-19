@@ -14,6 +14,7 @@ export interface BindMemberInput {
   tenantId: string;
   userId: string;
   email: string;
+  emailVerified: boolean;
 }
 
 /**
@@ -29,7 +30,9 @@ export interface BindMemberInput {
  * this rarely runs again for that account, and when a concurrent first request bound
  * it in between, the row is returned as this account's; a member already bound to a DIFFERENT
  * account is left untouched and NOT granted (returns null), so an email collision
- * can never hand one user another's provisioned membership.
+ * can never hand one user another's provisioned membership. Only an account whose
+ * email is verified may claim an unbound row: an unverified email/password sign-up
+ * proves nothing about owning the invitee's address.
  */
 export const bindMemberOnSignIn = async (
   input: BindMemberInput,
@@ -37,7 +40,7 @@ export const bindMemberOnSignIn = async (
 ): Promise<Member | null> => {
   const member = await deps.members.findByEmail(input.tenantId, input.email);
   if (member?.userId === input.userId) return member;
-  if (!member || member.userId !== null) return null;
+  if (!member || member.userId !== null || !input.emailVerified) return null;
   const actor = await ensureHumanActor(input.tenantId, { userId: input.userId, name: member.displayName ?? input.email.split('@')[0] ?? input.userId }, deps);
   if (!actor.ok) return null;
   const bound: Member = { ...member, userId: input.userId, lastSeenAt: deps.clock.nowIso() };

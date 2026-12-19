@@ -70,7 +70,6 @@ import { createTailscaleOwnerReader } from '#adapters/db/tailscale-owner-reposit
 import { createLocalApiPeerLookup } from '#adapters/tailscale/local-api-peer-lookup.js';
 import type { TailnetPeerLookup } from '#core/tailnet-peer-port.js';
 import { readTailscaleSettings, readTogetherSettings, type Env } from './env.js';
-import { AUTH_TRUSTED_PROXIES } from './auth-network.js';
 import type { TailscaleOwner } from './tailscale-owner.js';
 
 export interface LiveStreamSettings {
@@ -302,7 +301,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort; pe
     baseDomain: env.APP_BASE_DOMAIN,
     secureCookies: env.SECURE_COOKIES,
     rateLimitEnabled: env.AUTH_RATE_LIMIT,
-    trustedProxies: AUTH_TRUSTED_PROXIES,
+    trustedProxies: env.AUTH_TRUSTED_PROXIES,
     email,
     ...(google ? { google } : {}),
     ...(together ? { together } : {}),

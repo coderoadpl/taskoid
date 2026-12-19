@@ -21,6 +21,7 @@ export const publicUuid = (text: SQL, prefix: string) => {
 const commentEntityUuid = publicUuid(sql`${auditEvents.entityId}`, 'cmt');
 const workLogEntityUuid = publicUuid(sql`${auditEvents.entityId}`, 'wl');
 const taskEntityUuid = publicUuid(sql`${auditEvents.entityId}`, 'tsk');
+const projectEntityUuid = publicUuid(sql`${auditEvents.entityId}`, 'prj');
 const IMPORTED_COMMENT_ACTION = 'task.imported_audit';
 
 const historyAllowed = (tenantId: string, access: WorkLogAuditAccess) => {
@@ -49,18 +50,32 @@ const historyAllowed = (tenantId: string, access: WorkLogAuditAccess) => {
   )`;
 };
 
+const entityInProjects = (projectId: typeof tasks.projectId | typeof projects.id, projectIds: readonly string[] | undefined, includeSensitive: boolean) => and(
+  projectIds === undefined ? undefined : inArray(projectId, [...projectIds]),
+  includeSensitive ? undefined : eq(projects.sensitivity, 'normal'));
+
 export const createAuditRepository = (db: Db): AuditRepository => ({
-  list: async (tenantId, after, limit, projectIds, workLogAccess, includeSensitive) => {
+  list: async (tenantId, after, limit, { projectIds, taskProjectIds, commentProjectIds, workLogs: workLogAccess, includeSensitive }) => {
+    const unrestricted = (ids: readonly string[] | undefined) => ids === undefined && includeSensitive;
+    const nonTask = ne(auditEvents.entityType, 'task');
+    const taskVisible = unrestricted(taskProjectIds) ? undefined : taskProjectIds?.length === 0 ? nonTask
+      : or(nonTask, exists(db.select({ id: tasks.id }).from(tasks)
+        .innerJoin(projects, and(eq(projects.tenantId, tasks.tenantId), eq(projects.id, tasks.projectId)))
+        .where(and(eq(tasks.tenantId, tenantId), eq(tasks.id, taskEntityUuid), entityInProjects(tasks.projectId, taskProjectIds, includeSensitive)))));
+    const nonProject = ne(auditEvents.entityType, 'project');
+    const projectVisible = unrestricted(projectIds) ? undefined : projectIds?.length === 0 ? nonProject
+      : or(nonProject, exists(db.select({ id: projects.id }).from(projects)
+        .where(and(eq(projects.tenantId, tenantId), eq(projects.id, projectEntityUuid), entityInProjects(projects.id, projectIds, includeSensitive)))));
     const nonComment = ne(auditEvents.entityType, 'comment');
     const importedCommentVisible = and(eq(auditEvents.action, IMPORTED_COMMENT_ACTION), exists(db.select({ id: tasks.id }).from(tasks)
       .innerJoin(projects, and(eq(projects.tenantId, tasks.tenantId), eq(projects.id, tasks.projectId)))
       .where(and(eq(tasks.tenantId, tenantId), eq(tasks.id, taskEntityUuid), isNull(tasks.deletedAt),
-        projectIds === undefined ? undefined : inArray(tasks.projectId, projectIds),
-        includeSensitive ? undefined : eq(projects.sensitivity, 'normal')))));
-    const commentVisible = projectIds?.length === 0 ? nonComment : or(nonComment, importedCommentVisible, exists(db.select({ id: comments.id }).from(comments)
+        entityInProjects(tasks.projectId, commentProjectIds, includeSensitive)))));
+    const commentVisible = commentProjectIds?.length === 0 ? nonComment : or(nonComment, importedCommentVisible, exists(db.select({ id: comments.id }).from(comments)
       .innerJoin(tasks, and(eq(tasks.tenantId, comments.tenantId), eq(tasks.id, comments.taskId)))
+      .innerJoin(projects, and(eq(projects.tenantId, tasks.tenantId), eq(projects.id, tasks.projectId)))
       .where(and(eq(comments.tenantId, tenantId), eq(comments.id, commentEntityUuid), isNull(tasks.deletedAt),
-        projectIds === undefined ? undefined : inArray(tasks.projectId, projectIds)))));
+        entityInProjects(tasks.projectId, commentProjectIds, includeSensitive)))));
     const nonWorkLog = ne(auditEvents.entityType, 'work_log');
     const workLogVisible = workLogAccess === null || workLogAccess.projectIds?.length === 0 ? nonWorkLog
       : or(nonWorkLog, and(historyAllowed(tenantId, workLogAccess), exists(db.select({ id: workLogs.id }).from(workLogs)
@@ -71,7 +86,7 @@ export const createAuditRepository = (db: Db): AuditRepository => ({
             sql`NOT ${workLogTainted({ tenantId: sql`${workLogs.tenantId}`, id: sql`${workLogs.id}`, sensitiveTainted: sql`${workLogs.sensitiveTainted}` })}`))))));
     const mappingVisible = workLogAccess === null ? ne(auditEvents.entityType, 't3_host_mapping') : undefined;
     const rows = await db.select().from(auditEvents)
-      .where(and(eq(auditEvents.tenantId, tenantId), gt(auditEvents.seq, BigInt(after)), commentVisible, workLogVisible, mappingVisible))
+      .where(and(eq(auditEvents.tenantId, tenantId), gt(auditEvents.seq, BigInt(after)), taskVisible, projectVisible, commentVisible, workLogVisible, mappingVisible))
       .orderBy(asc(auditEvents.seq)).limit(limit);
     return rows.map(readEvent);
   },

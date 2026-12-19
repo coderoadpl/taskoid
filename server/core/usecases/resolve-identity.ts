@@ -85,7 +85,7 @@ export const resolveIdentity = async (
   const member =
     (await deps.tenantAccess.findMember(user.userId, tenant.value.tenant.id)) ??
     (request.dryRun ? null : await bindMemberOnSignIn(
-      { tenantId: tenant.value.tenant.id, userId: user.userId, email: user.email },
+      { tenantId: tenant.value.tenant.id, userId: user.userId, email: user.email, emailVerified: user.emailVerified },
       deps,
     ));
 

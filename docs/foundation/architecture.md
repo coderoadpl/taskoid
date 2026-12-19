@@ -1523,9 +1523,10 @@ Two properties make this safe:
 
 - **The ask endpoint is unreachable from the public internet.** It is served by a
   *separate* Hono app (`apps/server/src/internal-app.ts`), mounted only by the
-  self-host entry (`entry.node.ts`) on its own port (`INTERNAL_PORT`, 47101). In
-  `docker-compose.prod.yml` that port is bound only on the container network and
-  is **never published** — the public app on `:47100` does not serve `/internal/*`
+  self-host entry (`entry.node.ts`) on its own port (`INTERNAL_PORT`, 47101),
+  bound to `INTERNAL_HOST` (`127.0.0.1` unless set). In
+  `docker-compose.prod.yml` that port is bound only on the container network
+  (`INTERNAL_HOST=0.0.0.0` inside the container) and is **never published** — the public app on `:47100` does not serve `/internal/*`
   at all. Network-internal isolation beats path-obscurity: even a public routing
   mistake cannot expose it, because it does not run in the public app.
 - **It answers 200 only for a verified domain.** The handler returns 200 iff the
@@ -1984,9 +1985,10 @@ live smoke assertion.
   the nearest proxy wrote — instead of accepting a header a client supplied. Each
   deployment path closes the remaining gap differently. Self-host pins Caddy to
   `10.247.0.3`, which overwrites the header with its socket peer and is the one
-  hop the chain skips. A direct Node connection has no proxy at all, so the entry
-  overwrites the header from the socket, preserving a forwarded value only from
-  the exact Caddy address. On the platform entry the edge writes the last hop and
+  hop the chain skips; `AUTH_TRUSTED_PROXIES` (comma-separated IPs and CIDRs,
+  validated at boot) replaces that default for another reverse proxy. A direct
+  Node connection has no proxy at all, so the entry overwrites the header from
+  the socket, preserving a forwarded value only from a configured proxy address. On the platform entry the edge writes the last hop and
   no address of ours can appear in the chain, so the same right-to-left rule
   keeps that hop — nothing there rewrites the header, and nothing needs to.
 - **Request body limits.** Mount Hono's `bodyLimit` on mutation routes (JSON

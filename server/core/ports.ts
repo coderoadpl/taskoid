@@ -14,9 +14,16 @@ export interface WorkLogAuditAccess {
   includeSensitive: boolean;
 }
 
+export interface AuditReadAccess {
+  projectIds: readonly string[] | undefined;
+  taskProjectIds: readonly string[] | undefined;
+  commentProjectIds: readonly string[] | undefined;
+  workLogs: WorkLogAuditAccess | null;
+  includeSensitive: boolean;
+}
+
 export interface AuditRepository {
-  list(tenantId: string, after: string, limit: number, commentProjectIds: readonly string[] | undefined,
-    workLogAccess: WorkLogAuditAccess | null, includeSensitive: boolean): Promise<AuditEvent[]>;
+  list(tenantId: string, after: string, limit: number, access: AuditReadAccess): Promise<AuditEvent[]>;
   find(tenantId: string, id: string): Promise<AuditEvent | null>;
   latestFor(tenantId: string, entityId: string): Promise<string | null>;
   caused(tenantId: string, causeEventId: string, entityIds: readonly string[]): Promise<AuditEvent[]>;

@@ -18,6 +18,7 @@ import { run } from '../../scripts/smoke-cli.js';
 import { buildApp } from './app.js';
 import { createDeps } from './composition.js';
 import { parseEnv } from './env.js';
+import { trustedProxyMatcher } from './auth-network.js';
 import { nativePublicFetch } from './native-ingress.js';
 
 const database = `taskoid_tail_itest_${randomUUID().replaceAll('-', '')}`;
@@ -85,7 +86,7 @@ beforeAll(async () => {
   });
   if (!env.success) throw env.error;
   const deps = createDeps({ ...env.data, APP_BASE_URL: origin }, { db });
-  const fetch = nativePublicFetch(buildApp(deps).fetch, true);
+  const fetch = nativePublicFetch(buildApp(deps).fetch, true, trustedProxyMatcher(env.data.AUTH_TRUSTED_PROXIES));
   await new Promise<void>((resolve, reject) => {
     server = serve({ hostname: '127.0.0.1', port: 0, fetch }, (address) => {
       port = address.port;
