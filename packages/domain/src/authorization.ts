@@ -52,6 +52,7 @@ export const CAPABILITIES = [
   'domain:read',
   'domain:write',
   'tenant:create',
+  'token:manage',
 ] as const;
 
 export type Capability = (typeof CAPABILITIES)[number];
@@ -179,6 +180,7 @@ export const grantsFor = (
   'domain:read': ['owner', 'admin'],
   'domain:write': ['owner'],
   'tenant:create': TENANT_CREATION_GRANTS[tenantCreationMode],
+  'token:manage': ['owner', 'admin', 'member'],
 });
 
 /**
@@ -199,6 +201,9 @@ export const decide = (
 ): Verdict => {
   if (capability === 'workspace:update' && identity.actor?.kind !== 'human') {
     return { allowed: false, reason: 'Workspace settings require a human session' };
+  }
+  if (capability === 'token:manage' && identity.scopes !== undefined) {
+    return { allowed: false, reason: 'Token management requires a human session' };
   }
   const principal = principalOf(identity);
   if (!grantsFor(tenantCreationMode)[capability].includes(principal)) {

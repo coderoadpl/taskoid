@@ -107,6 +107,7 @@ const EXPECTED: Record<Capability, Record<Principal, boolean>> = {
   'domain:read': { owner: true, admin: true, member: false, visitor: false },
   'domain:write': { owner: true, admin: false, member: false, visitor: false },
   'tenant:create': { owner: true, admin: true, member: false, visitor: true },
+  'token:manage': { owner: true, admin: true, member: true, visitor: false },
 };
 
 describe('principalOf', () => {
@@ -219,5 +220,16 @@ describe('tenant creation modes', () => {
         reason: 'todo:write is not permitted for visitor',
       });
     }
+  });
+});
+
+describe('token:manage', () => {
+  it('is refused to a token principal even when its role would allow it', () => {
+    const tokenOwner: Identity = { ...asStaff('owner'), scopes: ['tasks:read'] };
+    expect(decide(tokenOwner, 'token:manage', 'open')).toEqual({
+      allowed: false,
+      reason: 'Token management requires a human session',
+    });
+    expect(decide(asStaff('owner'), 'token:manage', 'open')).toEqual({ allowed: true });
   });
 });

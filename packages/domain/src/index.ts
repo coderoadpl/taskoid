@@ -1,6 +1,7 @@
 export * from './result.js';
 export * from './errors.js';
 export * from './identity.js';
+export * from './api-token.js';
 export * from './authorization.js';
 export * from './password.js';
 export * from './slug.js';

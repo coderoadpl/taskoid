@@ -351,7 +351,7 @@ export const composeAuth = (database: AuthDatabase, settings: AuthSettings) =>
     // stores its windows in the database we already have (no Redis needed).
     rateLimit: { enabled: settings.rateLimitEnabled, storage: 'database' },
     plugins: [
-      bearer(),
+      ...(settings.signInPolicy === 'together-only' ? [] : [bearer()]),
       tenantScopedPasswordReset(),
       sensitivePasskeyManagement(),
       magicLink({

@@ -1,7 +1,7 @@
 import { rootOf, validateTaskTree } from './task-tree.js';
 import { checkEpicLink, subtaskEpicError } from './epic-links.js';
 import {
-  appError, decodePublicId, err, generateKeyBetween, newTaskSchema, ok, taskSchema, validation, validationDetails,
+  allowsProject, appError, decodePublicId, err, generateKeyBetween, newTaskSchema, ok, taskSchema, validation, validationDetails,
   type AppError, type QuickAddMetadata, type Result, type Task,
 } from '@taskoid/domain';
 import { labelToWire, encodeCursor, pageQuerySchema, taskCreateInputSchema, taskListItem, tasksFilterSchema, taskToWire } from '@taskoid/contract';
@@ -60,7 +60,7 @@ export const planTask = (ctx: Ctx, input: unknown, snapshot: CatalogSnapshot, re
   const actor = ctx.identity.actor;
   if (!actor || actor.disabledAt !== null || actor.tenantId !== scope.value) return err(appError('forbidden', 'A live workspace actor is required'));
   const project = snapshot.projects.find((p) => p.deletedAt === null && p.archivedAt === null && (wire.projectId ? p.id === decodePublicId('prj', wire.projectId) : p.isInbox));
-  if (!project || !snapshot.workspaceId) return err(appError('not_found', 'Project not found'));
+  if (!project || !snapshot.workspaceId || !allowsProject(ctx.identity.projectAccess, project.id)) return err(appError('not_found', 'Project not found'));
   const status = snapshot.statuses.find((s) => s.projectId === project.id && s.deletedAt === null && s.archivedAt === null && (wire.statusId ? s.id === decodePublicId('sts', wire.statusId) : s.isDefault));
   if (!status) return err(appError('not_found', 'Status not found'));
   const sectionId = wire.sectionId === null ? null : decodePublicId('sec', wire.sectionId);
