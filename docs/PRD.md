@@ -700,6 +700,7 @@ One use-case layer serves REST, CLI and MCP; plugins and hooks are thin adapters
 | `insufficient_scope` | 403 | 4 | Token lacks a scope; `details.required` |
 | `proposal_required` | 403 | 11 | Agent must submit a Plan; `details.hint` |
 | `sign_in_denied` | 403 | 4 | Upstream identity is not the pinned owner; `details.reason` |
+| `recent_auth_required` | 403 | 3 | Human action needs authentication within 5 minutes (FR-125); `details.maxAgeSeconds` |
 | `not_found` | 404 | 5 | Also used for resources outside the token's allow-list |
 | `workspace_not_found` | 404 | 7 | Unknown workspace (renamed foundation code) |
 | `conflict` | 409 | 6 | Natural-key or state conflict (`details.reason`, e.g. `open_subtasks`) |

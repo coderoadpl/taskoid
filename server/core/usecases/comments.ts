@@ -6,7 +6,8 @@ import { authorizeTenant, isHumanWorkspaceOwner, mayOnProject } from '../authori
 import type { Ctx } from '../context.js';
 import { daysBefore, TRASH_RETENTION_DAYS, trashPurgeJob } from '../jobs.js';
 import type { CommentRepository, TaskRepository } from '../ports.js';
-import { checkCatalogCondition, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogSnapshot } from '../project-catalog.js';
+import { checkCatalogCondition, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogSnapshot, type ProjectCatalog } from '../project-catalog.js';
+import { hidesSensitiveProject } from '../sensitive.js';
 import { executePlan, type AppliedWrite, type StoredResponse, type WriteRequest } from '../write.js';
 import { liveActor, taskKey } from './task-update.js';
 
@@ -15,7 +16,8 @@ const missingComment = () => err(appError('not_found', 'Comment not found'));
 const canReadTask = (ctx: Ctx, projectId: string) => mayOnProject(ctx, 'task:read', projectId);
 const row = (value: Comment) => ({ kind: 'comment', value } as const);
 
-export const listComments = async (ctx: Ctx, ref: string, input: unknown, deps: { comments: CommentRepository; tasks: Pick<TaskRepository, 'find'> }) => {
+export const listComments = async (ctx: Ctx, ref: string, input: unknown,
+  deps: { comments: CommentRepository; tasks: Pick<TaskRepository, 'find'>; catalog: Pick<ProjectCatalog, 'findProject'> }) => {
   const scope = authorizeTenant(ctx, 'comment:read');
   if (!scope.ok) return scope;
   const key = taskKey(ref);
@@ -25,6 +27,7 @@ export const listComments = async (ctx: Ctx, ref: string, input: unknown, deps: 
   const found = await deps.tasks.find(scope.value, key.value);
   if (!found || !canReadTask(ctx, found.task.projectId)) return missingTask();
   if (!mayOnProject(ctx, 'comment:read', found.task.projectId)) return err(appError('forbidden', 'The token cannot read comments'));
+  if (await hidesSensitiveProject(ctx, scope.value, found.task.projectId, deps.catalog)) return err(appError('forbidden', 'The token cannot read comments on a sensitive project'));
   const result = await deps.comments.listByTask(scope.value, found.task.id, found.task.projectId, page.data);
   return ok({ items: result.items.map(commentToWire), nextCursor: result.next === null ? null : encodeCursor(result.next) });
 };

@@ -55,6 +55,7 @@ const user: AuthenticatedUser = {
   email: 'demo@taskoid.test',
   name: 'Demo',
   emailVerified: true,
+  authenticatedAt: '2026-07-15T00:00:00.000Z',
 };
 
 describe('buildApp routes', () => {

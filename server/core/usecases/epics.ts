@@ -13,6 +13,7 @@ import type { Ctx } from '../context.js';
 import type { EpicRepository } from '../ports.js';
 import { catalogRank, isCatalogRetry, planCatalog, planCatalogBatch, taskCascadeSchema, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
 import { executePlan, type AppliedWrite, type StoredResponse, type WriteRequest } from '../write.js';
+import { catalogTaskView, readsSensitive } from '../sensitive.js';
 import { inheritEpic, liveActor } from './task-update.js';
 import { taskDescendants } from './task-tree.js';
 
@@ -288,7 +289,6 @@ const resolveEpicBatch = (ctx: Ctx, tenantId: string, snapshot: CatalogSnapshot,
 };
 
 type WorkLogLink = { workLogId: string; taskId: string };
-const readsSensitive = (ctx: Ctx) => ctx.identity.scopes?.includes('sensitive:read') !== false;
 const workLogAccess = (ctx: Ctx, snapshot: CatalogSnapshot, workLogId: string) => {
   const log = snapshot.workLogs.find((candidate) => candidate.id === workLogId);
   if (!log) return err(appError('not_found', 'Work log not found'));
@@ -321,14 +321,9 @@ export const batchWorkLogLinks = (event: AuditEvent): WorkLogLink[] => {
   });
 };
 
-const REDACTED = '[sensitive]';
 export const visibleTaskItems = (ctx: Ctx, projects: CatalogSnapshot['projects'], tasks: readonly Task[]) => {
-  const sensitive = new Set(projects.filter((p) => p.sensitivity === 'sensitive').map((p) => p.id));
-  const sensitiveReader = readsSensitive(ctx);
-  return tasks.filter((task) => mayOnProject(ctx, 'task:read', task.projectId)).map((task) => {
-    const item = taskListItem(task);
-    return sensitiveReader || !sensitive.has(task.projectId) ? item : { ...item, blockedReason: item.blockedReason === null ? null : REDACTED, externalRefs: [] };
-  });
+  const view = catalogTaskView(ctx, projects);
+  return tasks.filter((task) => mayOnProject(ctx, 'task:read', task.projectId)).map((task) => taskListItem(view(task)));
 };
 
 const storedEnvelopeSchema = z.looseObject({ ok: z.boolean(), data: z.unknown() });

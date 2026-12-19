@@ -131,6 +131,49 @@ describe('task bulk', () => {
     expect(f.state).toEqual(before);
   });
 
+  it('rejects the whole bulk when the API token lacks the scope of any operation, dry runs included', async () => {
+    const f = await setup();
+    const task = await f.add();
+    const before = structuredClone(f.state);
+    const updater = { ...f.ctx, identity: { ...f.ctx.identity, scopes: ['tasks:read', 'tasks:update'] } };
+    const rename = { clientItemId: 'rename', op: 'update', id: task.id, input: { title: 'Renamed' } };
+    const ops = [rename, { clientItemId: 'finish', op: 'complete', id: task.id }, { clientItemId: 'drop', op: 'delete', id: task.id },
+      { clientItemId: 'smuggle', op: 'create', input: { title: 'Smuggled' } }];
+    for (const mode of ['atomic', 'partial']) {
+      for (const dryRun of [false, true]) {
+        expect(await f.bulk({ mode, ops }, { ...writeRequest, dryRun }, updater)).toMatchObject({ ok: false, error: { code: 'insufficient_scope', details: {
+          required: ['tasks:complete', 'tasks:delete', 'tasks:create'], errors: [{ clientItemId: 'finish' }, { clientItemId: 'drop' }, { clientItemId: 'smuggle' }] } } });
+      }
+    }
+    const done = f.publicId('sts', f.state.statuses.find((s) => s.projectId === f.project.id && s.category === 'completed')?.id);
+    expect(await f.bulk({ mode: 'partial', ops: [rename, { clientItemId: 'sneak', op: 'update', id: task.id, input: { statusId: done } }] }, writeRequest, updater))
+      .toMatchObject({ ok: false, error: { code: 'insufficient_scope', details: { required: ['tasks:complete'], errors: [{ clientItemId: 'sneak' }] } } });
+    expect(f.state).toEqual(before);
+    expect(await f.bulk({ ops: [rename] }, writeRequest, updater)).toMatchObject({ ok: true });
+  });
+
+  it('hides an external-ref match outside the token projects and its body from a token without tasks:read', async () => {
+    const f = await setup();
+    const owner = await f.add({ description: 'Private body', externalRefs: [{ source: 'gh', id: '1' }] });
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite));
+    const away = f.state.projects.at(-1)?.id ?? '';
+    const token = (scopes: string[], projectId: string) => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes, projectAccess: { mode: 'listed' as const, projectIds: [projectId] } } });
+    const create = (projectId: string) => ({ clientItemId: 'again', op: 'create', input: { title: 'Again', projectId: f.publicId('prj', projectId), externalRefs: [{ source: 'gh', id: '1' }] } });
+    const writes = f.writes.length;
+    for (const dryRun of [false, true]) {
+      const outside = await f.bulk({ mode: 'partial', ops: [create(away)] }, { ...writeRequest, dryRun }, token(['tasks:create', 'tasks:read'], away));
+      expect(JSON.stringify(outside)).toContain('not_found');
+      expect(JSON.stringify(outside)).not.toContain('Private body');
+      expect(JSON.stringify(outside)).not.toContain(owner.id);
+    }
+    expect(await f.bulk({ ops: [create(f.project.id)] }, writeRequest, token(['tasks:create'], f.project.id)))
+      .toMatchObject({ ok: false, error: { code: 'conflict', details: { errors: [{ clientItemId: 'again', problem: { code: 'conflict', details: { reason: 'external_ref_exists' } } }] } } });
+    const reader = await f.bulk({ ops: [create(f.project.id)] }, writeRequest, token(['tasks:create', 'tasks:read'], f.project.id));
+    if (!reader.ok || 'dryRun' in reader.value) throw new Error('Expected a response');
+    expect(JSON.parse(reader.value.response.body).data.results[0].task).toMatchObject({ id: owner.id, description: 'Private body' });
+    expect(f.writes).toHaveLength(writes);
+  });
+
   it('previews without writing and validates the envelope and agent limits', async () => {
     const f = await setup();
     const before = structuredClone(f.state);

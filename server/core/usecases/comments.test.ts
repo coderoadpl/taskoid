@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { auditEventSchema, commentSchema, encodePublicId, err, appError, ok, type FieldChange, type Identity } from '@taskoid/domain';
+import { auditEventSchema, commentSchema, encodePublicId, err, appError, ok, projectSchema, type FieldChange, type Identity } from '@taskoid/domain';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { catalogFixture } from '../testing/project-catalog.js';
 import { writeRequest } from '../testing/write.js';
@@ -23,7 +23,10 @@ const setup = () => {
   const id = encodePublicId('cmt', record.id) ?? '';
   f.state.commentTask = { id: task.id, projectId: task.projectId };
   f.state.comment = record;
-  const read = { comments: { listByTask: vi.fn(async () => ({ items: [record], next: { createdAt: at, id: record.id } })) }, tasks: { find: vi.fn(async () => ({ task, labels: [] })) } };
+  const project = projectSchema.parse({ id: task.projectId, tenantId: 'tenant', name: 'Work', key: 'WRK', description: '', color: 'gray', icon: null,
+    sensitivity: 'normal', parentId: null, estimateScheme: 'count', isInbox: false, archivedAt: null, deletedAt: null, createdAt: at, updatedAt: at, version: 1 });
+  const read = { comments: { listByTask: vi.fn(async () => ({ items: [record], next: { createdAt: at, id: record.id } })) }, tasks: { find: vi.fn(async () => ({ task, labels: [] })) },
+    catalog: { findProject: vi.fn(async (): Promise<typeof project | null> => project) } };
   const member = { ...f.ctx.identity, staffRole: null, memberId: 'member-id' };
   const stranger = { ...member, actor: { ...actor, id: f.deps.ids.nextId() } };
   const agent = { ...member, actor: { ...actor, kind: 'agent' as const, userId: null, agentKind: 'other' as const, hostLabel: 'test' } };
@@ -32,7 +35,7 @@ const setup = () => {
   const revertEvent = (action: string, changes: FieldChange[]) => auditEventSchema.parse({ id: f.deps.ids.nextId(),
     tenantId: 'tenant', seq: '1', at, actorUserId: actor.userId, actorId: actor.id, tokenId: null, sessionId: null, host: null,
     source: 'api', requestId: 'id', idempotencyKey: null, planId: null, entityType: 'comment', entityId: id, action, changes });
-  return { ...f, actor, member, stranger, agent, task, record, read, at, id, call, revertEvent };
+  return { ...f, actor, member, stranger, agent, task, project, record, read, at, id, call, revertEvent };
 };
 
 describe('task comments use cases', () => {
@@ -63,6 +66,20 @@ describe('task comments use cases', () => {
     expect(f.read.comments.listByTask).toHaveBeenCalledWith('tenant', f.task.id, f.task.projectId, { after: null, limit: 1 });
     f.read.tasks.find.mockImplementationOnce(async () => { throw new Error('unavailable'); });
     await expect(listComments(allowed, f.task.ref, {}, f.read)).rejects.toThrow('unavailable');
+  });
+
+  it('refuses comment reads on a sensitive project to a token without sensitive:read', async () => {
+    const f = setup();
+    f.read.catalog.findProject.mockImplementation(async () => ({ ...f.project, sensitivity: 'sensitive' }));
+    const reader = { ...f.member, scopes: ['tasks:read', 'comments:read'] };
+    expect(await listComments(ownerContext(reader), f.task.ref, {}, f.read)).toMatchObject({ ok: false, error: { code: 'forbidden', message: 'The token cannot read comments on a sensitive project' } });
+    f.read.catalog.findProject.mockImplementationOnce(async () => null);
+    expect(await listComments(ownerContext(reader), f.task.ref, {}, f.read)).toMatchObject(forbidden);
+    expect(f.read.comments.listByTask).not.toHaveBeenCalled();
+    expect(await listComments(ownerContext({ ...reader, scopes: [...reader.scopes, 'sensitive:read'] }), f.task.ref, {}, f.read)).toMatchObject({ ok: true });
+    f.read.catalog.findProject.mockClear();
+    expect(await listComments(f.ctx, f.task.ref, {}, f.read)).toMatchObject({ ok: true });
+    expect(f.read.catalog.findProject).not.toHaveBeenCalled();
   });
 
   it('validates Markdown and the 15,000-character limit on create and edit, and rejects public system comments', async () => {

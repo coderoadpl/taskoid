@@ -124,6 +124,39 @@ describe('tasks plan/apply', () => {
     expect(await create(f, { title: 'Ambiguous', externalRefs: [{ source: 'test', id: 'one' }, { source: 'test', id: 'two' }] })).toMatchObject({ ok: false, error: { code: 'conflict' } });
     expect(await addTask(f.ctx, input, f.deps, { ...writeRequest, dryRun: true }, serializeTestWrite)).toMatchObject({ ok: true, value: { dryRun: true, changes: [] } });
   });
+  it('answers an external-ref match only inside the token projects and with its body only for tasks:read', async () => {
+    const f = taskCatalogFixture();
+    const input = { title: 'External', description: 'Private body', externalRefs: [{ source: 'test', id: 'one' }] };
+    await create(f, input);
+    const owner = f.publicId('tsk', f.state.tasks[0]?.id);
+    expect(await writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    const away = f.state.projects.at(-1)?.id ?? '';
+    const token = (scopes: string[], projectId: string) => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes, projectAccess: { mode: 'listed' as const, projectIds: [projectId] } } });
+    const writes = f.writes.length;
+    for (const dryRun of [false, true]) {
+      const outside = await addTask(token(['tasks:create', 'tasks:read'], away), { ...input, projectId: f.publicId('prj', away) }, f.deps, { ...writeRequest, dryRun }, serializeTestWrite);
+      expect(outside).toMatchObject({ ok: false, error: { code: 'not_found' } });
+      expect(JSON.stringify(outside)).not.toContain(owner);
+      const capture = await addTask(token(['tasks:create'], f.project.id), input, f.deps, { ...writeRequest, dryRun }, serializeTestWrite);
+      expect(capture).toMatchObject({ ok: false, error: { code: 'conflict', details: { reason: 'external_ref_exists' } } });
+      expect(JSON.stringify(capture)).not.toContain('Private body');
+    }
+    expect(await addTask(token(['tasks:create', 'tasks:read'], f.project.id), input, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true, value: { response: { status: 200 } } });
+    expect(f.writes).toHaveLength(writes);
+  });
+  it('redacts sensitive project tasks for a token without sensitive:read', async () => {
+    const f = taskCatalogFixture();
+    await create(f, { title: 'Secret', description: 'Private body', externalRefs: [{ source: 'test', id: 'inv-1' }] });
+    f.project.sensitivity = 'sensitive';
+    const token = (scopes: string[]) => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes, projectAccess: { mode: 'all_including_future' as const } } });
+    const blind = token(['tasks:read']);
+    expect(await getTask(blind, 'INB-1', f.deps)).toMatchObject({ ok: true, value: { task: { title: 'Secret', description: '[sensitive]', externalRefs: [] } } });
+    const listed = await listTasks(blind, {}, f.deps);
+    expect(listed).toMatchObject({ ok: true, value: { items: [{ title: 'Secret', externalRefs: [] }] } });
+    expect(JSON.stringify(listed)).not.toContain('inv-1');
+    expect(await getTask(token(['tasks:read', 'sensitive:read']), 'INB-1', f.deps)).toMatchObject({ ok: true, value: { task: { description: 'Private body' } } });
+    expect(await getTask(f.ctx, 'INB-1', f.deps)).toMatchObject({ ok: true, value: { task: { description: 'Private body' } } });
+  });
   it('replays idempotent writes and retries a revision conflict', async () => {
     const f = taskCatalogFixture();
     const request = { ...writeRequest, idempotencyKey: 'key' };

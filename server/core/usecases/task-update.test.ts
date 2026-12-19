@@ -199,6 +199,26 @@ describe('task update plan/apply', () => {
     expect(await f.write({ title: 'Updated' }, 'update', 'INB-999')).toMatchObject({ ok: false, error: { code: 'not_found' } });
     expect(await f.write({ title: 'Ref' }, 'update', 'inb-1')).toMatchObject({ ok: true });
   });
+  it('a token needs tasks:complete to enter or leave a terminal status and reaches only its listed projects', async () => {
+    const f = await setup();
+    const token = (scopes: string[], projectIds = [f.project.id]) => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes, projectAccess: { mode: 'listed' as const, projectIds } } });
+    const as = (ctx: ReturnType<typeof token>, input: unknown, operation: 'update' | 'complete' | 'reopen' = 'update') => writeTask(ctx, operation, f.id, input, f.deps, writeRequest, serializeTestWrite);
+    const statusOf = (category: string) => f.publicId('sts', f.state.statuses.find((s) => s.projectId === f.project.id && s.category === category)?.id);
+    const updater = token(['tasks:read', 'tasks:update']);
+    const missingComplete = { ok: false, error: { code: 'insufficient_scope', details: { required: 'tasks:complete' } } };
+    expect(await as(updater, { statusId: statusOf('completed') })).toMatchObject(missingComplete);
+    expect(await as(updater, {}, 'complete')).toMatchObject(missingComplete);
+    expect(await as(token(['tasks:complete']), { title: 'Renamed' })).toMatchObject({ ok: false, error: { code: 'insufficient_scope', details: { required: 'tasks:update' } } });
+    expect(await as(token(['tasks:complete']), {}, 'complete')).toMatchObject({ ok: true });
+    expect(await as(updater, { statusId: statusOf('unstarted') })).toMatchObject(missingComplete);
+    expect(await as(updater, {}, 'reopen')).toMatchObject(missingComplete);
+    expect(await as(token(['tasks:update', 'tasks:complete']), { statusId: statusOf('unstarted') })).toMatchObject({ ok: true });
+    expect(await as(updater, { title: 'Renamed' })).toMatchObject({ ok: true });
+    expect(await writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    const away = f.state.projects.at(-1)?.id ?? '';
+    expect(await as(token(['tasks:update'], [away]), { title: 'Outside' })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(await as(updater, { projectId: f.publicId('prj', away) })).toMatchObject({ ok: false, error: { code: 'not_found', message: 'Project not found' } });
+  });
   it('rejects invalid project, status, section, label, parent and assignee references', async () => {
     const f = await setup(); const unknown = f.deps.ids.nextId();
     for (const input of [{ projectId: f.publicId('prj', unknown) }, { statusId: f.publicId('sts', unknown) }, { sectionId: f.publicId('sec', unknown) }, { labelIds: [f.publicId('lbl', unknown)] }, { assigneeActorId: f.publicId('act', unknown) }, { parentId: f.publicId('tsk', unknown) }]) expect((await f.write(input)).ok).toBe(false);

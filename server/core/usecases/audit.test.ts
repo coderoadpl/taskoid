@@ -10,7 +10,7 @@ describe('audit authorization', () => {
   it.each(['owner', 'admin'] as const)('allows %s and scopes the cursor read to the workspace', async (staffRole) => {
     const list = vi.fn(async () => []);
     expect(await listAudit({ ...context, identity: { ...context.identity, staffRole } }, '123', 51, { audit: { list } })).toEqual({ ok: true, value: [] });
-    expect(list).toHaveBeenCalledExactlyOnceWith('t1', '123', 51, undefined, { projectIds: null, includeSensitive: true }, true);
+    expect(list).toHaveBeenCalledExactlyOnceWith('t1', '123', 51, undefined, { projectIds: null, includeSensitive: true }, true, null);
   });
   it.each([
     [['audit:read', 'tasks:read', 'comments:read'], ['p1']],
@@ -20,7 +20,7 @@ describe('audit authorization', () => {
     const list = vi.fn(async () => []);
     const identity = { ...context.identity, scopes, projectAccess: { mode: 'listed', projectIds: ['p1'] } as const };
     await listAudit({ ...context, identity }, '123', 51, { audit: { list } });
-    expect(list).toHaveBeenCalledExactlyOnceWith('t1', '123', 51, expected, null, false);
+    expect(list).toHaveBeenCalledExactlyOnceWith('t1', '123', 51, expected, null, false, ['p1']);
   });
   it.each([null, 'member'])('denies member or visitor %s before accessing the repository', async (memberId) => {
     const list = vi.fn(async () => []);
@@ -35,7 +35,7 @@ it('requires audit:read from a token even when it has task and comment read acce
   expect(await listAudit({ ...context, identity }, '0', 1, { audit: { list } })).toMatchObject({ ok: false, error: { code: 'forbidden' } });
   expect(list).not.toHaveBeenCalled();
   expect(await listAudit({ ...context, identity: { ...identity, scopes: [...identity.scopes, 'audit:read'] } }, '0', 1, { audit: { list } })).toEqual({ ok: true, value: [] });
-  expect(list).toHaveBeenCalledExactlyOnceWith('t1', '0', 1, undefined, null, false);
+  expect(list).toHaveBeenCalledExactlyOnceWith('t1', '0', 1, undefined, null, false, null);
 });
 
 it.each([
@@ -46,5 +46,16 @@ it.each([
   const list = vi.fn(async () => []);
   const identity = { ...context.identity, scopes, projectAccess: { mode: 'listed', projectIds: ['p1'] } as const };
   await listAudit({ ...context, identity }, '0', 1, { audit: { list } });
-  expect(list).toHaveBeenCalledExactlyOnceWith('t1', '0', 1, [], expected, includeSensitive);
+  expect(list).toHaveBeenCalledExactlyOnceWith('t1', '0', 1, [], expected, includeSensitive, ['p1']);
+});
+
+it.each([
+  [{ mode: 'listed', projectIds: ['p1', 'p2'] } as const, ['p1', 'p2']],
+  [{ mode: 'all_including_future' } as const, null],
+  [undefined, null],
+])('restricts project events only for a token limited to listed projects %j', async (projectAccess, expected) => {
+  const list = vi.fn(async () => []);
+  const identity = { ...context.identity, scopes: ['audit:read'], ...(projectAccess === undefined ? {} : { projectAccess }) };
+  await listAudit({ ...context, identity }, '0', 1, { audit: { list } });
+  expect(list).toHaveBeenCalledExactlyOnceWith('t1', '0', 1, [], null, false, expected);
 });

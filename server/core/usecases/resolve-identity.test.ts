@@ -299,7 +299,7 @@ describe('resolveIdentity for an API token principal', () => {
       expect(await resolveIdentity(tokenUser, request, strict([acme]))).toEqual(ok({
         userId: user.userId, email: user.email, name: user.name, emailVerified: true, actor: agent,
         tenantId: acme.tenant.id, tenantSlug: 'acme', tenantName: 'Acme Inc', staffRole: 'owner', memberId: null,
-        scopes: grant.scopes, projectAccess: grant.projectAccess,
+        scopes: grant.scopes, projectAccess: grant.projectAccess, apiTokenId: grant.tokenId,
       }));
     }
   });

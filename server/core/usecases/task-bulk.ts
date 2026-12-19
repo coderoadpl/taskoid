@@ -1,15 +1,16 @@
 import { appError, decodePublicId, err, ok, validation, validationDetails, type AppError, type Result, type Task } from '@taskoid/domain';
 import {
-  API_ROUTES, taskBulkEnvelopeSchema, taskBulkOpSchema, taskToWire, toProblem,
+  API_ROUTES, TASK_BULK_SCOPE_BY_OP, taskBulkEnvelopeSchema, taskBulkOpSchema, taskToWire, toProblem,
   type TaskBulkOpName, type TaskBulkOutput,
 } from '@taskoid/contract';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { authorizeTenant } from '../authorize.js';
+import { catalogTaskView } from '../sensitive.js';
 import type { Ctx } from '../context.js';
 import type { JobRequest } from '../jobs.js';
 import { isCatalogRetry, planCatalog, taskCascadeSchema, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
 import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
-import { matchExternalRefs, planTask } from './tasks.js';
+import { disclosableMatch, matchExternalRefs, planTask } from './tasks.js';
 import { planTaskDelete, planTaskRestore } from './task-trash.js';
 import { matchesTask, planTaskChange, taskKey, type TaskPlan } from './task-update.js';
 
@@ -49,7 +50,10 @@ export const advanceSnapshot = (snapshot: CatalogSnapshot, rows: readonly Catalo
 const planCreate = (ctx: Ctx, input: BulkOp & { op: 'create' }, snapshot: CatalogSnapshot, deps: CatalogDeps, at: string): Result<TaskPlan | { existing: Task }, AppError> => {
   const match = matchExternalRefs(snapshot, input.input.externalRefs);
   if (!match.ok) return match;
-  if (match.value) return ok({ existing: match.value });
+  if (match.value) {
+    const existing = disclosableMatch(ctx, match.value);
+    return existing.ok ? ok({ existing: existing.value }) : existing;
+  }
   const planned = planTask(ctx, input.input, snapshot, { id: deps.ids.nextId(), auditId: deps.ids.nextId(), at });
   if (!planned.ok) return planned;
   const row = planned.value.result;
@@ -79,6 +83,20 @@ const movesProject = (op: BulkOp, snapshot: CatalogSnapshot) => {
   return target !== undefined && decodePublicId('prj', op.input.projectId) !== target.projectId;
 };
 
+const unscopedOps = (ctx: Ctx, ops: readonly { clientItemId: string; op: TaskBulkOpName }[]) => {
+  const granted = ctx.identity.scopes;
+  if (granted === undefined) return [];
+  return ops.flatMap(({ clientItemId, op }) => granted.includes(TASK_BULK_SCOPE_BY_OP[op]) ? [] : [{ clientItemId, op, required: [TASK_BULK_SCOPE_BY_OP[op]] }]);
+};
+const scopeRejection = (errors: readonly { required: string[] }[], total: number) =>
+  appError('insufficient_scope', `Bulk rejected: the API token lacks the scope for ${errors.length} of ${total} operations; nothing was applied`,
+    { required: [...new Set(errors.flatMap((error) => error.required))], errors });
+const requiredScopeSchema = z.object({ required: z.string() });
+const requiredScopes = (error: AppError) => {
+  const details = requiredScopeSchema.safeParse(error.details);
+  return details.success ? [details.data.required] : [];
+};
+
 export const bulkTasks = async (ctx: Ctx, input: unknown, deps: CatalogDeps, request: WriteRequest, serialize: (data: TaskBulkOutput) => StoredResponse) => {
   const scope = authorizeTenant(ctx, 'task:write');
   if (!scope.ok) return scope;
@@ -89,6 +107,8 @@ export const bulkTasks = async (ctx: Ctx, input: unknown, deps: CatalogDeps, req
   if (ctx.identity.actor?.kind === 'agent' && envelope.data.ops.length > AGENT_BULK_LIMIT) {
     return err(appError('proposal_required', `Agents may send at most ${AGENT_BULK_LIMIT} operations without a human-approved proposal`, { hint: 'Split the bulk or ask a workspace member; Plans arrive in M4.' }));
   }
+  const unscoped = unscopedOps(ctx, envelope.data.ops);
+  if (unscoped.length > 0) return err(scopeRejection(unscoped, envelope.data.ops.length));
   const parsed = envelope.data.ops.map((raw) => ({ raw, op: taskBulkOpSchema.safeParse(raw) }));
   const valid = parsed.flatMap(({ op }) => op.success ? [op.data] : []);
   const problem = (error: AppError) => toProblem(error, { instance: API_ROUTES.tasksBulk.path, requestId: request.requestId });
@@ -139,6 +159,9 @@ export const bulkTasks = async (ctx: Ctx, input: unknown, deps: CatalogDeps, req
       outcomes.push({ clientItemId: op.data.clientItemId, op: op.data.op, ok: true, taskId: planned.value.task.id });
     }
     const failures = outcomes.flatMap((outcome) => outcome.ok ? [] : [{ clientItemId: outcome.clientItemId, op: outcome.op, error: outcome.error }]);
+    const scopeFailures = failures.flatMap((failure) => failure.error.code === 'insufficient_scope'
+      ? [{ clientItemId: failure.clientItemId, op: failure.op, required: requiredScopes(failure.error), problem: problem(failure.error) }] : []);
+    if (scopeFailures.length > 0) return err(scopeRejection(scopeFailures, outcomes.length));
     if (mode === 'atomic' && failures.length > 0) {
       const codes = failures.map((failure) => failure.error.code);
       const code = codes.includes('validation') ? 'validation' : codes[0] ?? 'validation';
@@ -146,9 +169,10 @@ export const bulkTasks = async (ctx: Ctx, input: unknown, deps: CatalogDeps, req
       return err(appError(code, `Bulk rejected: ${failures.length} of ${outcomes.length} operations failed; nothing was applied`, { errors }));
     }
     const finalTask = (id: string) => working.tasks.find((task) => task.id === id);
+    const view = catalogTaskView(ctx, working.projects);
     const output: TaskBulkOutput = { mode, results: outcomes.map((outcome) => {
       const task = outcome.ok ? finalTask(outcome.taskId) : undefined;
-      return outcome.ok && task ? { clientItemId: outcome.clientItemId, op: outcome.op, ok: true, task: taskToWire(task) }
+      return outcome.ok && task ? { clientItemId: outcome.clientItemId, op: outcome.op, ok: true, task: taskToWire(view(task)) }
         : { clientItemId: outcome.clientItemId, op: outcome.op, ok: false, problem: problem(outcome.ok ? appError('internal', 'Bulk result lost its task') : outcome.error) };
     }) };
     const rows: CatalogRow[] = [...changed].flatMap((id) => {

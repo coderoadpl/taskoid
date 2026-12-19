@@ -1,6 +1,7 @@
-import { appError, err, generateKeyBetween, ok, taskSchema, validation, validationDetails, type AppError, type Result, type Task } from '@taskoid/domain';
+import { allowsProject, appError, err, generateKeyBetween, ok, taskSchema, validation, validationDetails, type AppError, type Result, type Task } from '@taskoid/domain';
 import { emptyProjectInputSchema, type taskToWire } from '@taskoid/contract';
 import { authorizeTenant } from '../authorize.js';
+import { catalogTaskView } from '../sensitive.js';
 import type { Ctx } from '../context.js';
 import { trashPurgeJob } from '../jobs.js';
 import { isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
@@ -9,7 +10,7 @@ import { checkTaskVersion, chooseStatus, liveActor, matchesTask, recordingEvent,
 import { rootOf, taskDescendants, validateTaskTree } from './task-tree.js';
 
 export const planTaskDelete = (ctx: Ctx, idOrRef: string, snapshot: CatalogSnapshot, at: string, ifMatch: string | undefined, deletionId: string): Result<TaskPlan, AppError> => {
-  const scope = authorizeTenant(ctx, 'task:delete');
+  const scope = authorizeTenant(ctx, 'task:delete', 'tasks:delete');
   if (!scope.ok) return scope;
   if (ctx.identity.actor?.kind === 'agent') return err(appError('proposal_required', 'Deleting a task requires a human-approved proposal', { hint: 'Ask a workspace member to delete the task; Plans arrive in M4.' }));
   const actor = liveActor(ctx, scope.value);
@@ -18,8 +19,8 @@ export const planTaskDelete = (ctx: Ctx, idOrRef: string, snapshot: CatalogSnaps
   if (!key.ok) return key;
   const live = snapshot.tasks.filter((t) => t.deletedAt === null);
   const current = live.find((t) => matchesTask(t, key.value));
-  if (!current) return err(appError('not_found', 'Task not found'));
-  const condition = checkTaskVersion(current, ifMatch);
+  if (!current || !allowsProject(ctx.identity.projectAccess, current.projectId)) return err(appError('not_found', 'Task not found'));
+  const condition = checkTaskVersion(current, ifMatch, catalogTaskView(ctx, snapshot.projects));
   if (!condition.ok) return condition;
   const removed = [current, ...taskDescendants(live, current.id)];
   const trashed = removed.map((task) => ({ ...task, deletedAt: at, deletionId, updatedAt: at, updatedByActorId: actor.value.id, version: task.version + 1 }));
@@ -34,7 +35,7 @@ const restoredStatus = (snapshot: CatalogSnapshot, task: Task) => {
 };
 
 export const planTaskRestore = (ctx: Ctx, idOrRef: string, snapshot: CatalogSnapshot, at: string, ifMatch: string | undefined): Result<TaskPlan, AppError> => {
-  const scope = authorizeTenant(ctx, 'task:delete');
+  const scope = authorizeTenant(ctx, 'task:delete', 'tasks:delete');
   if (!scope.ok) return scope;
   const actor = liveActor(ctx, scope.value);
   if (!actor.ok) return actor;
@@ -43,9 +44,9 @@ export const planTaskRestore = (ctx: Ctx, idOrRef: string, snapshot: CatalogSnap
   const trashed = snapshot.tasks.filter((t) => t.deletedAt !== null);
   const target = 'id' in key.value ? snapshot.tasks.find((t) => matchesTask(t, key.value))
     : trashed.filter((t) => matchesTask(t, key.value)).sort((a, b) => (b.deletedAt ?? '').localeCompare(a.deletedAt ?? ''))[0];
-  if (!target) return err(appError('not_found', 'Task not found in the trash'));
+  if (!target || !allowsProject(ctx.identity.projectAccess, target.projectId)) return err(appError('not_found', 'Task not found in the trash'));
   if (target.deletedAt === null) return err(appError('conflict', 'Task is not in the trash', { reason: 'not_trashed' }));
-  const condition = checkTaskVersion(target, ifMatch);
+  const condition = checkTaskVersion(target, ifMatch, catalogTaskView(ctx, snapshot.projects));
   if (!condition.ok) return condition;
   const project = snapshot.projects.find((p) => p.id === target.projectId && p.deletedAt === null);
   if (!project) return err(appError('conflict', 'The task project was deleted; restore the project first', { reason: 'project_deleted' }));
@@ -88,7 +89,7 @@ export const planTaskRestore = (ctx: Ctx, idOrRef: string, snapshot: CatalogSnap
 type TrashOperation = 'delete' | 'restore';
 export const trashTask = async (ctx: Ctx, operation: TrashOperation, idOrRef: string, input: unknown, deps: CatalogDeps, request: WriteRequest,
   serialize: (data: { task: ReturnType<typeof taskToWire> }) => StoredResponse) => {
-  const scope = authorizeTenant(ctx, 'task:delete');
+  const scope = authorizeTenant(ctx, 'task:delete', 'tasks:delete');
   if (!scope.ok) return scope;
   const parsed = emptyProjectInputSchema.safeParse(input);
   if (!parsed.success) return err(validation('Expected an empty object', validationDetails(parsed.error)));
@@ -103,7 +104,7 @@ export const trashTask = async (ctx: Ctx, operation: TrashOperation, idOrRef: st
     const planned = operation === 'delete' ? planTaskDelete(ctx, idOrRef, snapshot, at, request.ifMatch, deps.ids.nextId()) : planTaskRestore(ctx, idOrRef, snapshot, at, request.ifMatch);
     if (!planned.ok) return planned;
     const plan = { ...planCatalog(scope.value, planned.value.rows, planned.value.before, planned.value.action, deps), jobs: planned.value.jobs };
-    const result = await executePlan(plan, request, recordingEvent(plan, request), serialize, (write) => deps.catalog.apply(write, snapshot.revision));
+    const result = await executePlan(plan, request, recordingEvent(plan, request, catalogTaskView(ctx, snapshot.projects)), serialize, (write) => deps.catalog.apply(write, snapshot.revision));
     if (!isCatalogRetry(result)) return result;
   }
   return err(appError('conflict', 'Workspace is changing; retry the request'));

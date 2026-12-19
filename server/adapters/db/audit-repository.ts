@@ -2,7 +2,7 @@ import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, ne, or, sql
 import { auditEventSchema } from '@taskoid/domain';
 import type { AuditRepository, WorkLogAuditAccess } from '#core/index.js';
 import type { Db } from './client.js';
-import { auditEvents, comments, projects, tasks, workLogs } from './schema.js';
+import { auditEvents, comments, projects, sections, statuses, tasks, workLogs } from './schema.js';
 import { workLogTainted } from './work-log-visibility.js';
 
 const readEvent = (row: typeof auditEvents.$inferSelect) => auditEventSchema.parse({ ...row, seq: row.seq.toString(), at: row.at.toISOString() });
@@ -22,6 +22,46 @@ const commentEntityUuid = publicUuid(sql`${auditEvents.entityId}`, 'cmt');
 const workLogEntityUuid = publicUuid(sql`${auditEvents.entityId}`, 'wl');
 const taskEntityUuid = publicUuid(sql`${auditEvents.entityId}`, 'tsk');
 const IMPORTED_COMMENT_ACTION = 'task.imported_audit';
+const WORKSPACE_LEVEL_ENTITIES = ['comment', 'work_log', 't3_host_mapping', 'label', 'workspace', 'actor', 'epic'];
+
+const uuidIn = (value: SQL, ids: readonly string[]) =>
+  sql`COALESCE(${value}::text IN (${sql.join(ids.map((id) => sql`${id}`), sql`, `)}), false)`;
+const recordedTaskProject = (tenantId: string, side: 'before' | 'after') => {
+  const window = side === 'after' ? sql`h.seq <= ${auditEvents.seq} ORDER BY h.seq DESC` : sql`h.seq > ${auditEvents.seq} ORDER BY h.seq ASC`;
+  return sql`(SELECT ${publicUuid(sql`(hc.value ->> ${sql.raw(`'${side}'`)})`, 'prj')} FROM audit_events h
+    CROSS JOIN LATERAL jsonb_array_elements(h.changes) AS hc(value)
+    WHERE h.tenant_id = ${tenantId} AND h.entity_type = 'task' AND h.entity_id = ${auditEvents.entityId}
+      AND hc.value ->> 'field' = 'projectId' AND jsonb_typeof(hc.value -> ${sql.raw(`'${side}'`)}) = 'string' AND ${window} LIMIT 1)`;
+};
+const taskProjectAtEvent = (tenantId: string) => sql`COALESCE(${recordedTaskProject(tenantId, 'after')}, ${recordedTaskProject(tenantId, 'before')},
+  (SELECT t.project_id FROM tasks t WHERE t.tenant_id = ${tenantId} AND t.id = ${taskEntityUuid} AND t.deleted_at IS NULL))`;
+const recordedValues = (fields: readonly string[]) => sql`SELECT moved.v FROM jsonb_array_elements(${auditEvents.changes}) AS ch(value)
+  CROSS JOIN LATERAL (VALUES (ch.value -> 'before'), (ch.value -> 'after')) AS moved(v)
+  WHERE ch.value ->> 'field' IN (${sql.join(fields.map((field) => sql`${field}`), sql`, `)}) AND jsonb_typeof(moved.v) = 'string'`;
+const recordedProjectsAllowed = (ids: readonly string[]) =>
+  sql`NOT EXISTS (SELECT 1 FROM (${recordedValues(['projectId'])}) AS recorded WHERE NOT ${uuidIn(publicUuid(sql`(recorded.v #>> '{}')`, 'prj'), ids)})`;
+const relationEndpointsAllowed = (tenantId: string, ids: readonly string[]) => {
+  const relationUuid = publicUuid(sql`${auditEvents.entityId}`, 'rel');
+  const endpoints = sql`(
+    SELECT ${publicUuid(sql`(recorded.v #>> '{}')`, 'tsk')} AS id FROM (${recordedValues(['fromTaskId', 'toTaskId'])}) AS recorded
+    UNION SELECT r.from_task_id FROM task_relations r WHERE r.tenant_id = ${tenantId} AND r.id = ${relationUuid}
+    UNION SELECT r.to_task_id FROM task_relations r WHERE r.tenant_id = ${tenantId} AND r.id = ${relationUuid}
+  ) AS endpoint`;
+  return sql`EXISTS (SELECT 1 FROM ${endpoints}) AND NOT EXISTS (SELECT 1 FROM ${endpoints}
+    WHERE NOT ${uuidIn(sql`(SELECT t.project_id FROM tasks t WHERE t.tenant_id = ${tenantId} AND t.id = endpoint.id AND t.deleted_at IS NULL)`, ids)})`;
+};
+const listedProjectsVisible = (db: Db, tenantId: string, ids: readonly string[]) => {
+  const workspaceLevel = inArray(auditEvents.entityType, WORKSPACE_LEVEL_ENTITIES);
+  if (ids.length === 0) return workspaceLevel;
+  const ownedByListed = (table: typeof statuses | typeof sections, prefix: string) => exists(db.select({ id: table.id }).from(table)
+    .where(and(eq(table.tenantId, tenantId), eq(table.id, publicUuid(sql`${auditEvents.entityId}`, prefix)), inArray(table.projectId, [...ids]))));
+  return or(workspaceLevel,
+    and(eq(auditEvents.entityType, 'project'), uuidIn(publicUuid(sql`${auditEvents.entityId}`, 'prj'), ids)),
+    and(eq(auditEvents.entityType, 'task'), uuidIn(taskProjectAtEvent(tenantId), ids), recordedProjectsAllowed(ids)),
+    and(eq(auditEvents.entityType, 'status'), ownedByListed(statuses, 'sts')),
+    and(eq(auditEvents.entityType, 'section'), ownedByListed(sections, 'sec')),
+    and(eq(auditEvents.entityType, 'task_relation'), relationEndpointsAllowed(tenantId, ids)));
+};
 
 const historyAllowed = (tenantId: string, access: WorkLogAuditAccess) => {
   const listed = access.projectIds === null ? sql`true`
@@ -50,7 +90,7 @@ const historyAllowed = (tenantId: string, access: WorkLogAuditAccess) => {
 };
 
 export const createAuditRepository = (db: Db): AuditRepository => ({
-  list: async (tenantId, after, limit, projectIds, workLogAccess, includeSensitive) => {
+  list: async (tenantId, after, limit, projectIds, workLogAccess, includeSensitive, listedProjectIds) => {
     const nonComment = ne(auditEvents.entityType, 'comment');
     const importedCommentVisible = and(eq(auditEvents.action, IMPORTED_COMMENT_ACTION), exists(db.select({ id: tasks.id }).from(tasks)
       .innerJoin(projects, and(eq(projects.tenantId, tasks.tenantId), eq(projects.id, tasks.projectId)))
@@ -59,8 +99,10 @@ export const createAuditRepository = (db: Db): AuditRepository => ({
         includeSensitive ? undefined : eq(projects.sensitivity, 'normal')))));
     const commentVisible = projectIds?.length === 0 ? nonComment : or(nonComment, importedCommentVisible, exists(db.select({ id: comments.id }).from(comments)
       .innerJoin(tasks, and(eq(tasks.tenantId, comments.tenantId), eq(tasks.id, comments.taskId)))
+      .innerJoin(projects, and(eq(projects.tenantId, tasks.tenantId), eq(projects.id, tasks.projectId)))
       .where(and(eq(comments.tenantId, tenantId), eq(comments.id, commentEntityUuid), isNull(tasks.deletedAt),
-        projectIds === undefined ? undefined : inArray(tasks.projectId, projectIds)))));
+        projectIds === undefined ? undefined : inArray(tasks.projectId, projectIds),
+        includeSensitive ? undefined : eq(projects.sensitivity, 'normal')))));
     const nonWorkLog = ne(auditEvents.entityType, 'work_log');
     const workLogVisible = workLogAccess === null || workLogAccess.projectIds?.length === 0 ? nonWorkLog
       : or(nonWorkLog, and(historyAllowed(tenantId, workLogAccess), exists(db.select({ id: workLogs.id }).from(workLogs)
@@ -71,7 +113,8 @@ export const createAuditRepository = (db: Db): AuditRepository => ({
             sql`NOT ${workLogTainted({ tenantId: sql`${workLogs.tenantId}`, id: sql`${workLogs.id}`, sensitiveTainted: sql`${workLogs.sensitiveTainted}` })}`))))));
     const mappingVisible = workLogAccess === null ? ne(auditEvents.entityType, 't3_host_mapping') : undefined;
     const rows = await db.select().from(auditEvents)
-      .where(and(eq(auditEvents.tenantId, tenantId), gt(auditEvents.seq, BigInt(after)), commentVisible, workLogVisible, mappingVisible))
+      .where(and(eq(auditEvents.tenantId, tenantId), gt(auditEvents.seq, BigInt(after)), commentVisible, workLogVisible, mappingVisible,
+        listedProjectIds === null ? undefined : listedProjectsVisible(db, tenantId, listedProjectIds)))
       .orderBy(asc(auditEvents.seq)).limit(limit);
     return rows.map(readEvent);
   },

@@ -109,6 +109,7 @@ export const resolveIdentity = async (
     tenantName: tenant.value.tenant.name,
     staffRole: staffGrant?.staffRole ?? null,
     memberId: member?.id ?? null,
+    ...(user.authenticatedAt === undefined ? {} : { authenticatedAt: user.authenticatedAt }),
   });
 };
 
@@ -140,6 +141,7 @@ const resolveTokenIdentity = async (
     memberId: member?.id ?? null,
     scopes: grant.scopes,
     projectAccess: grant.projectAccess,
+    apiTokenId: grant.tokenId,
   });
 };
 
