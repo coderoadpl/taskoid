@@ -35,7 +35,7 @@ export interface ApiTokenIssued {
   secret: string;
 }
 
-const DAY_MS = 86_400_000;
+export const DAY_MS = 86_400_000;
 const TOUCH_INTERVAL_MS = 60_000;
 const DUMMY_DIGEST = '0'.repeat(64);
 
@@ -46,7 +46,7 @@ const publicId = (prefix: 'tok' | 'prj', uuid: string): string => {
   return encoded;
 };
 
-const toWire = (token: ApiTokenRecord): ApiTokenWire => ({
+export const toWire = (token: ApiTokenRecord): ApiTokenWire => ({
   id: publicId('tok', token.id),
   name: token.name,
   kind: token.kind,
@@ -63,17 +63,17 @@ const toWire = (token: ApiTokenRecord): ApiTokenWire => ({
   rotatedFromId: token.rotatedFromId === null ? null : publicId('tok', token.rotatedFromId),
 });
 
-const configured = (deps: ApiTokenDeps): Result<ApiTokenSettings, AppError> =>
+export const configured = (deps: Pick<ApiTokenDeps, 'apiTokenSettings'>): Result<ApiTokenSettings, AppError> =>
   deps.apiTokenSettings === null ? err(unavailable('API tokens are not configured on this instance')) : ok(deps.apiTokenSettings);
 
-const lifetime = (settings: ApiTokenSettings, requested: number | undefined): Result<number, AppError> => {
+export const lifetime = (settings: ApiTokenSettings, requested: number | undefined): Result<number, AppError> => {
   const days = requested ?? Math.min(API_TOKEN_DEFAULT_DAYS, settings.maxDays);
   return days > settings.maxDays
     ? err(validation(`Token lifetime exceeds the ${String(settings.maxDays)}-day limit`, { maxDays: settings.maxDays }))
     : ok(days);
 };
 
-const issue = (settings: ApiTokenSettings, fields: Omit<NewApiToken, 'env' | 'selector' | 'secretDigest' | 'pepperVersion'>) => {
+export const issue = (settings: ApiTokenSettings, fields: Omit<NewApiToken, 'env' | 'selector' | 'secretDigest' | 'pepperVersion'>) => {
   const { crypto } = settings;
   const selector = crypto.newSelector();
   const secret = crypto.newSecret();
@@ -83,10 +83,10 @@ const issue = (settings: ApiTokenSettings, fields: Omit<NewApiToken, 'env' | 'se
   return { token, secret: formatApiToken({ env: crypto.env, selector, secret }) };
 };
 
-const resolveProjectAccess = async (
+export const resolveProjectAccess = async (
   tenantId: string,
   access: ApiTokenCreateInput['projectAccess'],
-  deps: ApiTokenDeps,
+  deps: Pick<ApiTokenDeps, 'apiTokens'>,
 ): Promise<Result<ProjectAccess, AppError>> => {
   if (access.mode === 'all_including_future') return ok(access);
   const projectIds = [...new Set(access.projectIds.map((id) => decodePublicId('prj', id)))];

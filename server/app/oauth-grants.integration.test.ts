@@ -67,10 +67,10 @@ const signUp = async (name: string): Promise<Account> => {
   return { session: parsed.token, slug: workspace.slug };
 };
 
-const connectCli = async (account: Account): Promise<Issued> => {
+const authorizeCli = async (account: Account, scope: string): Promise<unknown> => {
   const params = new URLSearchParams({
     client_id: 'taskoid-cli', redirect_uri: REDIRECT, response_type: 'code', state: 'grants-1', code_challenge: CHALLENGE,
-    code_challenge_method: 'S256', scope: 'projects:read tasks:read', resource: APP, decision: 'approve', workspace: account.slug,
+    code_challenge_method: 'S256', scope, resource: APP, decision: 'approve', workspace: account.slug,
   });
   const consent = await required(app, 'app').request(`${APP}/oauth/authorize`, {
     method: 'POST',
@@ -85,8 +85,11 @@ const connectCli = async (account: Account): Promise<Issued> => {
     grant_type: 'authorization_code', client_id: 'taskoid-cli', code, code_verifier: VERIFIER, redirect_uri: REDIRECT,
   });
   expect(exchanged.status).toBe(200);
-  return z.object({ access_token: z.string(), refresh_token: z.string() }).parse(await exchanged.json());
+  return exchanged.json();
 };
+
+const connectCli = async (account: Account): Promise<Issued> =>
+  z.object({ access_token: z.string(), refresh_token: z.string() }).parse(await authorizeCli(account, 'projects:read tasks:read'));
 
 const secretParts = (raw: string): [string, string] => {
   const match = OAUTH_SECRET.exec(raw);
@@ -167,6 +170,14 @@ describe('OAuth grants API', () => {
     }
     expect(body).not.toMatch(/digest|selector|secret/i);
     expect(await listGrants(required(bob, 'bob'))).toEqual([]);
+  });
+
+  it('lists a sign-in grant that carries the one-shot pat:issue scope', async () => {
+    const carol = await signUp('Carol');
+    const issued = z.object({ access_token: z.string() }).loose().parse(await authorizeCli(carol, 'tasks:read pat:issue'));
+    expect(issued.access_token).toMatch(OAUTH_SECRET);
+    expect(issued).not.toHaveProperty('refresh_token');
+    expect(await listGrants(carol)).toEqual([expect.objectContaining({ clientId: 'taskoid-cli', scopes: ['tasks:read', 'pat:issue'], status: 'active' })]);
   });
 
   it('refuses personal access tokens and OAuth access tokens with 403', async () => {

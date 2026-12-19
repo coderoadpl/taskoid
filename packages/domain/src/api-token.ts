@@ -18,6 +18,11 @@ export const API_TOKEN_SCOPES = [
 export const apiTokenScopeSchema = z.enum(API_TOKEN_SCOPES);
 export type ApiTokenScope = z.infer<typeof apiTokenScopeSchema>;
 
+export const PAT_ISSUE_SCOPE = 'pat:issue';
+export const OAUTH_SCOPES = [...API_TOKEN_SCOPES, PAT_ISSUE_SCOPE] as const;
+export const oauthScopeSchema = z.enum(OAUTH_SCOPES);
+export type OAuthScope = z.infer<typeof oauthScopeSchema>;
+
 export const apiTokenScopesSchema = z.array(apiTokenScopeSchema).min(1).max(API_TOKEN_SCOPES.length)
   .refine((scopes) => new Set(scopes).size === scopes.length, 'Scopes must be unique');
 

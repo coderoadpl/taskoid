@@ -88,7 +88,7 @@ describe('createApiTokenAuthPort', () => {
   const tokenDeps = {
     apiTokens: {
       findPrincipal: vi.fn(() => Promise.resolve(null)),
-      listForUser: vi.fn(), findForUser: vi.fn(), countExistingProjects: vi.fn(), insert: vi.fn(), rotate: vi.fn(), revoke: vi.fn(), touch: vi.fn(),
+      listForUser: vi.fn(), findForUser: vi.fn(), countExistingProjects: vi.fn(), insert: vi.fn(), rotate: vi.fn(), revoke: vi.fn(), touch: vi.fn(), selfIssue: vi.fn(),
     },
     apiTokenSettings: null,
     oauth: emptyOAuthRepository,

@@ -24,6 +24,8 @@ export const emptyOAuthRepository: OAuthRepository = {
   findClient: async () => null, createGrant: async () => {}, findCode: async () => null, consumeCode: async () => false,
   findRefreshToken: async () => null, useRefreshToken: async () => false, findAccessPrincipal: async () => null,
   issueTokens: async () => false, revokeGrant: async () => {}, revokeAccessToken: async () => {},
+  createDeviceCode: async () => false, findDeviceCode: async () => null, findPendingDeviceCode: async () => null,
+  pollDeviceCode: async () => ({ status: 'pending' }), approveDeviceCode: async () => false, denyDeviceCode: async () => false,
   listGrantsForUser: async () => [], findGrantForUser: async () => null, revokeGrantAccessTokens: async () => {},
 };
 
@@ -35,11 +37,13 @@ export const baseDeps = (): AppDeps => ({
   authPort: { getAuthenticatedUser: async () => null },
   apiTokens: {
     findPrincipal: async () => null, listForUser: async () => [], findForUser: async () => null, countExistingProjects: async () => 0,
-    insert: async () => { throw new Error('Not used'); }, rotate: async () => { throw new Error('Not used'); }, revoke: async () => null, touch: async () => {},
+    insert: async () => { throw new Error('Not used'); }, rotate: async () => { throw new Error('Not used'); }, revoke: async () => null, touch: async () => {}, selfIssue: async () => { throw new Error('Not used'); },
   },
   apiTokenSettings: null,
   oauth: emptyOAuthRepository,
   oauthSettings: null,
+  oauthRateLimiter: null,
+  isTrustedProxy: () => false,
   email: { sendMail: async () => {} },
   googleEnabled: false,
   signIn: { policy: 'open', together: false },
@@ -49,7 +53,7 @@ export const baseDeps = (): AppDeps => ({
     epics: [], epicBuckets: [], comments: [], taskRelations: [] }) },
   liveStream: null,
   trash: { list: async () => [] },
-  maintenance: { purgeTrash: async () => ({ tasks: 0, projects: 0, labels: 0, epics: 0, comments: 0 }), purgeIdempotencyRecords: async () => {} },
+  maintenance: { purgeTrash: async () => ({ tasks: 0, projects: 0, labels: 0, epics: 0, comments: 0 }), purgeIdempotencyRecords: async () => {}, purgeExpiredOAuth: async () => ({ grants: 0, secrets: 0 }) },
   jobs: { enqueue: async () => {}, schedule: async () => {} },
   worker: { start: async () => {} },
   comments: { listByTask: async () => ({ items: [], next: null }) },

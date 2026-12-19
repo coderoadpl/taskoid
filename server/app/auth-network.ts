@@ -37,3 +37,8 @@ export const trustedAuthHeaders = (
   }
   return headers;
 };
+
+export const clientAddress = (headers: Headers, isTrustedProxy: TrustedProxyMatcher): string => {
+  const hops = (headers.get('x-forwarded-for') ?? '').split(',').map((hop) => hop.trim()).filter((hop) => hop !== '');
+  return hops.findLast((hop) => !isTrustedProxy(hop)) ?? 'unknown';
+};
