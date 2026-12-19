@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { decodePublicId, encodePublicId, ok, type AuditEvent } from '@taskoid/domain';
+import { commentSchema, decodePublicId, encodePublicId, ok, type AuditEvent, type TaskRelation } from '@taskoid/domain';
+import { taskRelationToWire } from '@taskoid/contract';
 import { taskCatalogFixture } from '../testing/task-catalog.js';
 import { serializeTestWrite, writeRequest } from '../testing/write.js';
 import type { Ctx } from '../context.js';
@@ -80,6 +81,74 @@ const storedRevert = async (scopes: string[], projectAccess: ProjectAccess = ALL
   if (!first.ok || 'dryRun' in first.value) throw new Error('Expected an applied revert');
   return { ...f, first: first.value };
 };
+const guardedReplay = async () => {
+  const f = setup();
+  const first = await f.task({ title: 'First' });
+  const second = await f.task({ title: 'Second' });
+  await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite));
+  const away = f.state.projects.at(-1)?.id ?? '';
+  const token = (scopes: string[], projectAccess: ProjectAccess = ALL_PROJECTS): Ctx => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes, projectAccess } });
+  const listed = (scopes: string[]) => token(scopes, { mode: 'listed', projectIds: [f.project.id] });
+  const request = { ...writeRequest, idempotencyKey: 'guarded-replay' };
+  const replay = (ctx: Ctx, event: string) => revertAudit(ctx, event, {}, f.deps, request, serializeTestWrite);
+  const settle = () => {
+    const state = structuredClone(f.state);
+    const writes = f.writes.length;
+    const audit = f.writes.flatMap((w) => w.audit).length;
+    return () => { expect(f.state).toEqual(state); expect(f.writes).toHaveLength(writes); expect(f.writes.flatMap((w) => w.audit)).toHaveLength(audit); };
+  };
+  const onReplay = (change: () => void) => {
+    const read = f.deps.catalog.replay;
+    let check = () => {};
+    vi.spyOn(f.deps.catalog, 'replay').mockImplementationOnce(async (...args) => { change(); check = settle(); return read(...args); });
+    return () => check();
+  };
+  const onApply = (change: () => void, response: { status: number; headers: Record<string, string>; body: string }) => {
+    let check = () => {};
+    vi.spyOn(f.deps.catalog, 'replay').mockResolvedValueOnce(ok(null));
+    vi.spyOn(f.deps.catalog, 'apply').mockImplementationOnce(async () => { change(); check = settle(); return ok({ response, replayed: true }); });
+    return () => check();
+  };
+  return { ...f, first, second, away, token, listed, replay, settle, onReplay, onApply };
+};
+
+const commentReplay = async () => {
+  const f = await guardedReplay();
+  const author = f.ctx.identity.actor?.id ?? '';
+  const at = f.deps.clock.nowIso();
+  const comment = commentSchema.parse({ id: f.deps.ids.nextId(), kind: 'note', taskId: f.first.uuid, tenantId: 'tenant', authorActorId: author,
+    body: 'Edited note', createdAt: at, editedAt: at, deletedAt: null, version: 2 });
+  f.state.comment = comment;
+  f.state.commentTask = { id: f.first.uuid, projectId: f.project.id };
+  const event = f.plant({ entityType: 'comment', entityId: encodePublicId('cmt', comment.id) ?? '', action: 'comment.update',
+    changes: [{ field: 'body', before: 'Vault note', after: 'Edited note' }, { field: 'version', before: 1, after: 2 }] });
+  const scopes = ['tasks:read', 'tasks:update', 'comments:update'];
+  const cases = [
+    { ctx: f.listed(scopes), change: () => { f.state.commentTask = { id: f.first.uuid, projectId: f.away }; }, refused: { ok: false, error: { code: 'not_found' } } },
+    { ctx: f.token(scopes), change: () => { f.project.sensitivity = 'sensitive'; }, refused: { ok: false, error: { code: 'forbidden' } } },
+  ] as const;
+  const reset = () => { f.state.commentTask = { id: f.first.uuid, projectId: f.project.id }; f.project.sensitivity = 'normal'; };
+  return { ...f, event, cases, reset };
+};
+
+const relationReplay = async (action: 'task_relation.create' | 'task_relation.delete') => {
+  const f = await guardedReplay();
+  const edge: TaskRelation = { id: f.deps.ids.nextId(), workspaceId: f.state.workspaceId ?? '', kind: 'blocks', fromTaskId: f.first.uuid, toTaskId: f.second.uuid,
+    createdByActorId: f.ctx.identity.actor?.id ?? '', createdAt: f.deps.clock.nowIso() };
+  const wire = taskRelationToWire(edge);
+  if (action === 'task_relation.create') f.state.relations = [edge];
+  const event = f.plant({ entityType: 'task_relation', entityId: wire.id, action,
+    changes: Object.entries(wire).map(([field, value]) => action === 'task_relation.create' ? { field, before: null, after: value } : { field, before: value, after: null }) });
+  const response = serializeTestWrite({ revertedEventId: event, entityType: 'task_relation', entity: wire });
+  const scopes = ['tasks:read', 'tasks:update'];
+  const moveAway = () => { f.state.tasks = f.state.tasks.map((t) => t.id === f.second.uuid ? { ...t, projectId: f.away } : t); };
+  const cases = [
+    { ctx: f.token(['tasks:update']), change: () => {}, refused: { ok: false, error: { code: 'conflict', details: { reason: 'already_applied' } } } },
+    { ctx: f.listed(scopes), change: moveAway, refused: { ok: false, error: { code: 'not_found' } } },
+  ] as const;
+  return { ...f, edge, event, response, scopes, moveAway, cases };
+};
+
 const bodyOf = (result: Awaited<ReturnType<typeof revertAudit>>) => result.ok && 'response' in result.value ? result.value.response.body : '';
 
 describe('audit revert', () => {
@@ -239,6 +308,72 @@ describe('audit revert', () => {
     expect(replayed).toMatchObject({ ok: true, value: { replayed: true } });
     expect(bodyOf(replayed)).not.toMatch(/Vault body|deal-1/);
     expect(f.writes.flatMap((w) => w.audit).filter((a) => a.action === 'task.revert')).toHaveLength(1);
+  });
+
+  const COMMENT_CASES = [[0, 'leaves the listed projects'], [1, 'turns sensitive']] as const;
+  const RELATION_CASES = [[0, 'lacks tasks:read'], [1, 'lost an endpoint project']] as const;
+  const RELATION_ACTIONS = ['task_relation.create', 'task_relation.delete'] as const;
+
+  it.each(COMMENT_CASES)('re-checks an early replay of a stored comment revert, without reapplying it, when the task %i: %s', async (index) => {
+    const f = await commentReplay();
+    const scenario = f.cases[index];
+    expect(await f.replay(scenario.ctx, f.event)).toMatchObject({ ok: true, value: { replayed: false } });
+    const unchanged = f.onReplay(scenario.change);
+    expect(await f.replay(scenario.ctx, f.event)).toMatchObject(scenario.refused);
+    unchanged();
+    f.reset();
+    expect(await f.replay(scenario.ctx, f.event)).toMatchObject({ ok: true, value: { replayed: true } });
+    expect(f.writes.flatMap((w) => w.audit).filter((a) => a.action === 'comment.revert')).toHaveLength(1);
+  });
+
+  it.each(COMMENT_CASES)('re-checks a comment revert the apply step replays after a concurrent commit when the task %i: %s', async (index) => {
+    const f = await commentReplay();
+    const scenario = f.cases[index];
+    const first = await f.replay(scenario.ctx, f.event);
+    if (!first.ok || 'dryRun' in first.value) throw new Error('Expected an applied revert');
+    const unchanged = f.onApply(scenario.change, first.value.response);
+    expect(await f.replay(scenario.ctx, f.event)).toMatchObject(scenario.refused);
+    unchanged();
+    expect(f.writes.flatMap((w) => w.audit).filter((a) => a.action === 'comment.revert')).toHaveLength(1);
+  });
+
+  it.each(RELATION_ACTIONS.flatMap((action) => RELATION_CASES.map(([index, label]) => [action, index, label] as const)))(
+    're-checks both endpoints before an early replay of a stored %s revert, without reapplying it, when the caller %i: %s', async (action, index) => {
+      const f = await relationReplay(action);
+      const scenario = f.cases[index];
+      expect(await f.replay(f.listed(f.scopes), f.event)).toMatchObject({ ok: true, value: { replayed: false } });
+      expect(await f.replay(f.listed(f.scopes), f.event)).toMatchObject({ ok: true, value: { replayed: true } });
+      const unchanged = f.onReplay(scenario.change);
+      const replayed = await f.replay(scenario.ctx, f.event);
+      expect(replayed).toMatchObject(scenario.refused);
+      expect(JSON.stringify(replayed)).not.toContain(f.publicId('tsk', f.second.uuid));
+      unchanged();
+      expect(f.writes.flatMap((w) => w.audit).filter((a) => a.action === 'task_relation.revert')).toHaveLength(1);
+    });
+
+  it.each(RELATION_CASES)('re-checks both endpoints before a hard-delete relation revert returns a receipt replayed after a later event when the caller %i: %s', async (index) => {
+    const f = await relationReplay('task_relation.delete');
+    const scenario = f.cases[index];
+    expect(await f.replay(f.listed(f.scopes), f.event)).toMatchObject({ ok: true, value: { replayed: false } });
+    expect(await f.replay(f.listed(f.scopes), f.event)).toMatchObject({ ok: true, value: { replayed: true } });
+    vi.spyOn(f.deps.catalog, 'replay').mockResolvedValueOnce(ok(null));
+    vi.spyOn(f.deps.audit, 'latestFor').mockResolvedValueOnce('019b0000-0000-7000-8000-0000000fffff');
+    const unchanged = f.onReplay(scenario.change);
+    expect(await f.replay(scenario.ctx, f.event)).toMatchObject(scenario.refused);
+    unchanged();
+    expect(f.state.relations).toEqual([f.edge]);
+    expect(f.writes.flatMap((w) => w.audit).filter((a) => a.action === 'task_relation.revert')).toHaveLength(1);
+  });
+
+  it.each(RELATION_ACTIONS)('re-checks both endpoints before returning a %s revert the apply step replays after a concurrent commit', async (action) => {
+    const f = await relationReplay(action);
+    const relations = structuredClone(f.state.relations);
+    const writes = f.writes.length;
+    const unchanged = f.onApply(f.moveAway, f.response);
+    expect(await f.replay(f.listed(f.scopes), f.event)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    unchanged();
+    expect(f.state.relations).toEqual(relations);
+    expect(f.writes).toHaveLength(writes);
   });
 
   it('refuses to restore an external ref another task took and restores the before values of a mixed bulk event', async () => {
