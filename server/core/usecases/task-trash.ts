@@ -1,6 +1,6 @@
 import { appError, err, generateKeyBetween, ok, taskSchema, validation, validationDetails, type AppError, type Result, type Task } from '@taskoid/domain';
 import { emptyProjectInputSchema, type taskToWire } from '@taskoid/contract';
-import { authorizeTenant } from '../authorize.js';
+import { authorizeTenant, reachesProject } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import { trashPurgeJob } from '../jobs.js';
 import { isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
@@ -18,7 +18,7 @@ export const planTaskDelete = (ctx: Ctx, idOrRef: string, snapshot: CatalogSnaps
   if (!key.ok) return key;
   const live = snapshot.tasks.filter((t) => t.deletedAt === null);
   const current = live.find((t) => matchesTask(t, key.value));
-  if (!current) return err(appError('not_found', 'Task not found'));
+  if (!current || !reachesProject(ctx, current.projectId)) return err(appError('not_found', 'Task not found'));
   const condition = checkTaskVersion(current, ifMatch);
   if (!condition.ok) return condition;
   const removed = [current, ...taskDescendants(live, current.id)];
@@ -43,7 +43,7 @@ export const planTaskRestore = (ctx: Ctx, idOrRef: string, snapshot: CatalogSnap
   const trashed = snapshot.tasks.filter((t) => t.deletedAt !== null);
   const target = 'id' in key.value ? snapshot.tasks.find((t) => matchesTask(t, key.value))
     : trashed.filter((t) => matchesTask(t, key.value)).sort((a, b) => (b.deletedAt ?? '').localeCompare(a.deletedAt ?? ''))[0];
-  if (!target) return err(appError('not_found', 'Task not found in the trash'));
+  if (!target || !reachesProject(ctx, target.projectId)) return err(appError('not_found', 'Task not found in the trash'));
   if (target.deletedAt === null) return err(appError('conflict', 'Task is not in the trash', { reason: 'not_trashed' }));
   const condition = checkTaskVersion(target, ifMatch);
   if (!condition.ok) return condition;

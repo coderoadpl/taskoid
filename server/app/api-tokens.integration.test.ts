@@ -208,7 +208,7 @@ describe('personal API tokens over HTTP and Postgres', () => {
       .parse(await (await call(owner, '/api/v1/tasks', { method: 'POST', body: { title: 'Elsewhere', projectId: outside } })).json());
     expect((await call(owner, `/api/v1/tasks/${created.data.task.ref}`, { bearer: issued.secret })).status).toBe(404);
     expect((await call(owner, `/api/v1/tasks/${created.data.task.ref}`, { method: 'PATCH', body: { title: 'Hijacked' }, bearer: issued.secret })).status).toBe(403);
-    expect((await call(owner, `/api/v1/statuses?projectId=${outside}`, { bearer: issued.secret })).status).toBe(403);
+    expect((await call(owner, `/api/v1/statuses?projectId=${outside}`, { bearer: issued.secret })).status).toBe(404);
     expect(await projectIds(owner, owner.session)).toEqual(expect.arrayContaining([inside, outside]));
   });
 

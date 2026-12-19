@@ -1,6 +1,6 @@
 import { validationDetails, appError, decodePublicId, err, ok, validation, type Section } from '@taskoid/domain';
 import { sectionCreateInputSchema, sectionUpdateInputSchema, emptyProjectInputSchema } from '@taskoid/contract';
-import { authorizeTenant } from '../authorize.js';
+import { authorizeTenant, reachesProject } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import { checkCatalogCondition, applyCatalog, catalogRank, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type catalogWire } from '../project-catalog.js';
 import type { StoredResponse, WriteRequest } from '../write.js';
@@ -20,13 +20,13 @@ export const writeSection = async (ctx: Ctx, command: 'create' | 'update' | 'del
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
     const before = snapshot.sections.find((s) => s.id === uuid && s.deletedAt === null);
-    if (command !== 'create' && !before) return err(appError('not_found', 'Section not found'));
+    if (command !== 'create' && (!before || !reachesProject(ctx, before.projectId))) return err(appError('not_found', 'Section not found'));
     if (before) {
       const condition = checkCatalogCondition({ kind: 'section', value: before }, request);
       if (!condition.ok) return condition;
     }
     const projectId = 'projectId' in patch ? decodePublicId('prj', patch.projectId) : before?.projectId;
-    if (!projectId || !snapshot.projects.some((p) => p.id === projectId && p.deletedAt === null)) return err(appError('not_found', 'Project not found'));
+    if (!projectId || !reachesProject(ctx, projectId) || !snapshot.projects.some((p) => p.id === projectId && p.deletedAt === null)) return err(appError('not_found', 'Project not found'));
     if ('position' in patch && patch.position !== undefined && ('before' in patch || 'after' in patch)) return err(validation('Do not mix position with legacy bounds'));
     const position = 'position' in patch ? patch.position : undefined;
     const lower = position?.after ?? ('before' in patch ? patch.before : undefined);

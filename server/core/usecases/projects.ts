@@ -1,8 +1,8 @@
 import {
-  allowsProject, validationDetails, appError, decodePublicId, defaultStatuses, err, ok, projectSchema, validateProjectTree, validation,
+  allowsProject, validationDetails, appError, decodePublicId, defaultStatuses, err, forbidden, ok, projectSchema, validateProjectTree, validation, type Project,
 } from '@taskoid/domain';
 import { emptyProjectInputSchema, projectCreateInputSchema, projectUpdateInputSchema, projectIdInputSchema, projectListItemToWire, projectToWire, encodeCursor, pageQuerySchema, projectsListQuerySchema } from '@taskoid/contract';
-import { authorizeTenant } from '../authorize.js';
+import { authorizeTenant, listedTokenDenial, reachesProject } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import { checkCatalogCondition, applyCatalog, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type catalogWire } from '../project-catalog.js';
 import type { StoredResponse, WriteRequest } from '../write.js';
@@ -34,6 +34,15 @@ export const getProject = async (ctx: Ctx, id: string, deps: CatalogDeps) => {
   return value && allowsProject(ctx.identity.projectAccess, value.id) ? ok(projectToWire(value)) : err(appError('not_found', 'Project not found'));
 };
 
+const subprojects = (projects: readonly Project[], rootId: string): string[] => {
+  const found: string[] = [];
+  for (let frontier = [rootId]; frontier.length > 0;) {
+    frontier = projects.filter((p) => p.deletedAt === null && p.parentId !== null && frontier.includes(p.parentId) && !found.includes(p.id)).map((p) => p.id);
+    found.push(...frontier);
+  }
+  return found;
+};
+
 type ProjectProposalAction = 'create' | 'archive' | { fromArchivedAt: string | null; toArchivedAt: string | null };
 
 export const projectProposalError = (ctx: Ctx, action: ProjectProposalAction) => {
@@ -49,6 +58,8 @@ export const writeProject = async (ctx: Ctx, command: 'create' | 'update' | 'del
   if (!scope.ok) return scope;
   const proposal = command === 'create' || command === 'archive' ? projectProposalError(ctx, command) : null;
   if (proposal) return err(proposal);
+  const listed = command === 'create' ? listedTokenDenial(ctx, 'create a project outside its project list') : null;
+  if (listed) return err(listed);
   const parsed = command === 'create' ? projectCreateInputSchema.safeParse(input) : command === 'update' ? projectUpdateInputSchema.safeParse(input) : emptyProjectInputSchema.safeParse(input);
   if (!parsed.success) return err(validation('Invalid project', validationDetails(parsed.error)));
   const patch = parsed.data;
@@ -61,7 +72,7 @@ export const writeProject = async (ctx: Ctx, command: 'create' | 'update' | 'del
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
     const before = snapshot.projects.find((p) => p.id === uuid && (command === 'restore' ? p.deletedAt !== null : p.deletedAt === null));
-    if (command !== 'create' && !before) return err(appError('not_found', command === 'restore' ? 'Project not found in the trash' : 'Project not found'));
+    if (command !== 'create' && (!before || !reachesProject(ctx, before.id))) return err(appError('not_found', command === 'restore' ? 'Project not found in the trash' : 'Project not found'));
     if (command === 'restore' && before) {
       if (snapshot.projects.some((p) => p.deletedAt === null && p.key === before.key)) return err(appError('conflict', 'Project key is used by a live project', { reason: 'key_taken' }));
       if (before.parentId !== null && !snapshot.projects.some((p) => p.id === before.parentId && p.deletedAt === null)) return err(appError('conflict', 'The parent project is still in the trash; restore it first', { reason: 'parent_trashed' }));
@@ -78,6 +89,10 @@ export const writeProject = async (ctx: Ctx, command: 'create' | 'update' | 'del
       isInbox: before?.isInbox ?? false, createdAt: before?.createdAt ?? at, updatedAt: at, version: (before?.version ?? 0) + 1,
       archivedAt: command === 'archive' ? at : command === 'unarchive' ? null : before?.archivedAt ?? null, deletedAt: command === 'delete' ? at : null,
     });
+    if (value.parentId !== null && value.parentId !== before?.parentId && !reachesProject(ctx, value.parentId)) return err(appError('not_found', 'Project not found'));
+    if ((value.parentId !== before?.parentId || value.archivedAt !== before.archivedAt) && subprojects(snapshot.projects, uuid).some((id) => !reachesProject(ctx, id))) {
+      return err(forbidden('A project-scoped token cannot move or archive a project with subprojects outside its project list'));
+    }
     const tree = validateProjectTree([...snapshot.projects.filter((p) => p.id !== uuid), value]);
     if (!tree.ok) return tree;
     if (value.key !== before?.key && snapshot.reservedTaskKeys.includes(value.key)) return err(appError('conflict', 'Project key is still used by live task refs'));
