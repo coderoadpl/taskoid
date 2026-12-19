@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "--json",
+    "login",
+    "--token"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "signedIn": true,
+      "email": "demo@taskoid.test",
+      "workspace": "acme",
+      "tokenPrefix": "<token-prefix>"
+    }
+  }
+}

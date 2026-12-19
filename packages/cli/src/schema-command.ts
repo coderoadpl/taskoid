@@ -23,6 +23,7 @@ const COMMAND_OPERATIONS = {
   'epic.cancel': 'epicCancel', 'epic.reopen': 'epicReopen', 'epic.delete': 'epicDelete', 'epic.restore': 'epicRestore',
   'worklog.list': 'workLogs', 'worklog.get': 'workLogGet', 'worklog.upsert': 'workLogUpsert', 'worklog.update': 'workLogUpdate', 'worklog.link-task': 'workLogLinkTask',
   'worklog.event': 'workLogEvent', 'worklog.route': 'workLogRoute', 'worklog.link-thread': 'workLogLinkThread',
+  'token.list': 'tokens', 'token.create': 'tokenCreate', 'token.rotate': 'tokenRotate', 'token.revoke': 'tokenRevoke',
   't3.map-host': 't3HostMappingPut', 't3.host-mappings': 't3HostMappings', 't3.unmap-host': 't3HostMappingDelete',
 } as const satisfies Record<string, string>;
 

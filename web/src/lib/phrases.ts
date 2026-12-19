@@ -142,6 +142,13 @@ const en = {
     `${ref} ${name}, ${percent === null ? 'no tasks counted yet' : `${percent}% done`}, ends ${end}`,
   agentTick: (agent: string, host: string, day: string) => `${agent} on ${host}, ${day}`,
   agentTickGroup: (count: number, from: string, to: string) => `${count} agent sessions, ${from === to ? from : `${from} – ${to}`}`,
+  tokenExpiresOn: (date: string) => `expires ${date}`,
+  tokenLastUsed: (date: string | null) => (date === null ? 'never used' : `last used ${date}`),
+  tokenProjectCount: (count: number) => `${count} ${count === 1 ? 'project' : 'projects'}`,
+  tokenExpiryDays: (days: number) => `${days} days`,
+  tokenScopeCount: (count: number) => `${count} ${count === 1 ? 'scope' : 'scopes'}`,
+  rotateTokenNamed: (name: string) => `Rotating ${name} issues a new token with the same access and shows it once.`,
+  revokeTokenNamed: (name: string) => `Revoke ${name}? Scripts and agents that use it lose access immediately.`,
 };
 
 const pl: typeof en = {
@@ -238,6 +245,13 @@ const pl: typeof en = {
     `${ref} ${name}, ${percent === null ? 'brak policzonych zadań' : `ukończono ${percent}%`}, koniec ${end}`,
   agentTick: (agent, host, day) => `${agent} na ${host}, ${day}`,
   agentTickGroup: (count, from, to) => `${count} ${polishPlural(count, 'sesja agenta', 'sesje agentów', 'sesji agentów')}, ${from === to ? from : `${from} – ${to}`}`,
+  tokenExpiresOn: (date) => `wygasa ${date}`,
+  tokenLastUsed: (date) => (date === null ? 'nieużywany' : `ostatnio użyty ${date}`),
+  tokenProjectCount: (count) => `${count} ${polishPlural(count, 'projekt', 'projekty', 'projektów')}`,
+  tokenExpiryDays: (days) => `${days} ${polishPlural(days, 'dzień', 'dni', 'dni')}`,
+  tokenScopeCount: (count) => `${count} ${polishPlural(count, 'uprawnienie', 'uprawnienia', 'uprawnień')}`,
+  rotateTokenNamed: (name) => `Rotacja tokenu ${name} wyda nowy token z tym samym dostępem i pokaże go jeden raz.`,
+  revokeTokenNamed: (name) => `Unieważnić token ${name}? Skrypty i agenci, którzy go używają, od razu stracą dostęp.`,
 };
 
 const phrases = { en, pl };
