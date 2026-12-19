@@ -42,6 +42,7 @@ export const baseDeps = (): AppDeps => ({
   oauth: emptyOAuthRepository,
   oauthSettings: null,
   oauthRateLimiter: null,
+  isTrustedProxy: () => false,
   email: { sendMail: async () => {} },
   googleEnabled: false,
   signIn: { policy: 'open', together: false },

@@ -45,7 +45,7 @@ const humanActor: Actor = {
 
 const identity = (overrides: Partial<Identity> = {}): Identity => ({
   actor: humanActor, userId: USER, email: 'ada@example.test', name: 'Ada', emailVerified: true,
-  tenantId: TENANT, tenantSlug: 'acme', tenantName: 'Acme', staffRole: null, memberId: 'member-a', ...overrides,
+  tenantId: TENANT, tenantSlug: 'acme', tenantName: 'Acme', staffRole: null, memberId: 'member-a', authenticatedAt: NOW, ...overrides,
 });
 
 const ctxOf = (overrides: Partial<Identity> = {}): Ctx => ({ identity: identity(overrides), tenantCreationMode: 'open' });
@@ -132,6 +132,13 @@ const mint = async (f: ReturnType<typeof fixture>, input: Partial<Parameters<typ
   return issued.value;
 };
 
+const secretOf = (raw: string): string => {
+  const parts = parseApiToken(raw);
+  if (!parts) throw new Error('The issued token does not parse');
+  expect(parts.secret).toHaveLength(43);
+  return parts.secret;
+};
+
 describe('API token management', () => {
   it('returns the raw token once and stores only its digest', async () => {
     const f = fixture();
@@ -139,7 +146,7 @@ describe('API token management', () => {
     expect(issued.secret).toMatch(/^taskoid_self_v1_[0-9a-f]{24}_[A-Za-z0-9_-]{43}_[0-9a-f]{8}$/);
     const [stored] = [...f.tokens.values()];
     expect(stored?.secretDigest).toMatch(/^[0-9a-f]{64}$/);
-    expect(JSON.stringify(stored)).not.toContain(parseApiToken(issued.secret)?.secret);
+    expect(JSON.stringify(stored)).not.toContain(secretOf(issued.secret));
     expect(stored).toMatchObject({ pepperVersion: 2, env: 'self', kind: 'personal', actorId: humanActor.id });
     expect(stored?.expiresAt.toISOString()).toBe('2027-03-19T10:00:00.000Z');
     expect(JSON.stringify(issued.token)).not.toContain(stored?.secretDigest);
@@ -237,7 +244,35 @@ describe('API token management', () => {
     expect(await rotateApiToken(ctxOf(), revoked.token.id, {}, f.deps)).toMatchObject({ ok: false, error: { code: 'conflict' } });
     const expiring = await mint(f, { expiresInDays: 1 });
     f.setNow('2026-12-20T10:00:00.000Z');
-    expect(await rotateApiToken(ctxOf(), expiring.token.id, {}, f.deps)).toMatchObject({ ok: false, error: { code: 'conflict' } });
+    expect(await rotateApiToken(ctxOf({ authenticatedAt: '2026-12-20T09:59:00.000Z' }), expiring.token.id, {}, f.deps))
+      .toMatchObject({ ok: false, error: { code: 'conflict' } });
+  });
+
+  it('creates and rotates only within five minutes of the last sign-in', async () => {
+    const f = fixture();
+    const input = { name: 'CLI', scopes: ['tasks:read' as const], projectAccess: { mode: 'all_including_future' as const } };
+    const recentAuth = { ok: false, error: { code: 'recent_auth_required', details: { maxAgeSeconds: 300 } } };
+    expect(await createApiToken(ctxOf({ authenticatedAt: '2026-12-19T09:55:00.000Z' }), input, f.deps)).toMatchObject({ ok: true });
+    expect(await createApiToken(ctxOf({ authenticatedAt: '2026-12-19T09:54:59.999Z' }), input, f.deps)).toMatchObject(recentAuth);
+    const { authenticatedAt: signedInAt, ...withoutSignIn } = identity();
+    expect(signedInAt).toBe(NOW);
+    expect(await createApiToken({ identity: withoutSignIn, tenantCreationMode: 'open' }, input, f.deps)).toMatchObject(recentAuth);
+    expect(await createApiToken(ctxOf({ authenticatedAt: 'not a date' }), input, f.deps)).toMatchObject(recentAuth);
+    const issued = await mint(f);
+    expect(await rotateApiToken(ctxOf({ authenticatedAt: '2026-12-19T09:50:00.000Z' }), issued.token.id, {}, f.deps)).toMatchObject(recentAuth);
+    expect(f.tokens.size).toBe(2);
+    expect(await rotateApiToken(ctxOf(), issued.token.id, {}, f.deps)).toMatchObject({ ok: true });
+  });
+
+  it('rejects a sign-in time more than a minute in the future', async () => {
+    const f = fixture();
+    const input = { name: 'CLI', scopes: ['tasks:read' as const], projectAccess: { mode: 'all_including_future' as const } };
+    expect(await createApiToken(ctxOf({ authenticatedAt: '2026-12-19T10:01:00.000Z' }), input, f.deps)).toMatchObject({ ok: true });
+    expect(await createApiToken(ctxOf({ authenticatedAt: '2026-12-19T10:01:00.001Z' }), input, f.deps))
+      .toMatchObject({ ok: false, error: { code: 'recent_auth_required' } });
+    const issued = await mint(f);
+    expect(await rotateApiToken(ctxOf({ authenticatedAt: '2027-12-19T10:00:00.000Z' }), issued.token.id, {}, f.deps))
+      .toMatchObject({ ok: false, error: { code: 'recent_auth_required' } });
   });
 
   it('revokes idempotently', async () => {
@@ -268,7 +303,7 @@ describe('authenticateApiToken', () => {
   it('rejects malformed, tampered, foreign-environment and unknown tokens', async () => {
     const f = fixture();
     const issued = await mint(f);
-    const secret = parseApiToken(issued.secret)?.secret ?? '';
+    const secret = secretOf(issued.secret);
     const tampered = issued.secret.replace(secret, `${secret.slice(0, -1)}${secret.endsWith('x') ? 'y' : 'x'}`);
     expect(await authenticateApiToken('taskoid_self_v1_garbage', { dryRun: false }, f.deps)).toBeNull();
     expect(await authenticateApiToken(tampered, { dryRun: false }, f.deps)).toBeNull();

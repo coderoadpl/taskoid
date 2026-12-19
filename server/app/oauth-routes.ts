@@ -201,7 +201,7 @@ export const registerOAuthRoutes = (app: Hono<Vars>, deps: AppDeps): void => {
   app.post(TOKEN_PATH, async (c) => {
     const form = await formParams(c);
     if (form === null) return oauthFailure({ error: 'invalid_request', description: 'The token request must be form-encoded' });
-    const retryAfter = await throttled(`oauth:token:${clientAddress(c.req.raw.headers)}:${clientKey(form)}`, TOKEN_RULE);
+    const retryAfter = await throttled(`oauth:token:${clientAddress(c.req.raw.headers, deps.isTrustedProxy)}:${clientKey(form)}`, TOKEN_RULE);
     if (retryAfter !== null) return tooManyRequests(retryAfter);
     const result = await exchangeOAuthToken(form, c.req.header('authorization') ?? null, deps);
     return result.ok ? oauthJson(result.value) : oauthFailure(result.error);
@@ -210,7 +210,7 @@ export const registerOAuthRoutes = (app: Hono<Vars>, deps: AppDeps): void => {
   app.post(DEVICE_AUTHORIZATION_PATH, async (c) => {
     const form = await formParams(c);
     if (form === null) return oauthFailure({ error: 'invalid_request', description: 'The device authorization request must be form-encoded' });
-    const retryAfter = await throttled(`oauth:device_authorization:${clientAddress(c.req.raw.headers)}:${clientKey(form)}`, DEVICE_AUTHORIZATION_RULE);
+    const retryAfter = await throttled(`oauth:device_authorization:${clientAddress(c.req.raw.headers, deps.isTrustedProxy)}:${clientKey(form)}`, DEVICE_AUTHORIZATION_RULE);
     if (retryAfter !== null) return tooManyRequests(retryAfter);
     const result = await startDeviceAuthorization(form, c.req.header('authorization') ?? null, deps);
     return result.ok ? oauthJson(result.value) : oauthFailure(result.error);
@@ -222,7 +222,7 @@ export const registerOAuthRoutes = (app: Hono<Vars>, deps: AppDeps): void => {
     if (user === null) return loginRedirect(c, OAUTH_DEVICE_PATH, url.search);
     const rawUserCode = url.searchParams.get('user_code');
     if (rawUserCode === null) return userCodeForm('Enter the code shown on your device.', 200);
-    const retryAfter = await throttled(`oauth:device:${clientAddress(c.req.raw.headers)}`, DEVICE_VERIFICATION_RULE);
+    const retryAfter = await throttled(`oauth:device:${clientAddress(c.req.raw.headers, deps.isTrustedProxy)}`, DEVICE_VERIFICATION_RULE);
     if (retryAfter !== null) return tooManyAttempts(retryAfter);
     const pending = await findPendingDeviceAuthorization(rawUserCode, deps);
     if (pending === null) return userCodeForm('That code is invalid or has expired. Check your device and try again.', 400);
@@ -238,7 +238,7 @@ export const registerOAuthRoutes = (app: Hono<Vars>, deps: AppDeps): void => {
     const rawUserCode = form.get('user_code') ?? '';
     const user = await sessionUser(c, deps);
     if (user === null) return loginRedirect(c, OAUTH_DEVICE_PATH, `?${new URLSearchParams({ user_code: rawUserCode }).toString()}`);
-    const retryAfter = await throttled(`oauth:device:${clientAddress(c.req.raw.headers)}`, DEVICE_VERIFICATION_RULE);
+    const retryAfter = await throttled(`oauth:device:${clientAddress(c.req.raw.headers, deps.isTrustedProxy)}`, DEVICE_VERIFICATION_RULE);
     if (retryAfter !== null) return tooManyAttempts(retryAfter);
     const pending = await findPendingDeviceAuthorization(rawUserCode, deps);
     if (pending === null) return userCodeForm('That code is invalid or has expired. Check your device and try again.', 400);

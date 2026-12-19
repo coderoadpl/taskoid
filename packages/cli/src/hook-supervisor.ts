@@ -10,7 +10,7 @@ const STDOUT_MAX_BYTES = 64 * 1024;
 const STDIN_FORWARD_MAX_BYTES = 1024 * 1024 + 1;
 
 interface HookSupervision {
-  hardBudgetMs: number;
+  deadlineAtMs: number;
   deadlineEpoch: number;
   fallbackOutput: string;
 }
@@ -126,7 +126,7 @@ export const forwardStdin = (source: Readable, target: Writable, maxBytes = STDI
   source.once('error', stop);
 };
 
-const superviseHook = ({ hardBudgetMs, deadlineEpoch, fallbackOutput }: HookSupervision): void => {
+const superviseHook = ({ deadlineAtMs, deadlineEpoch, fallbackOutput }: HookSupervision): void => {
   const child = spawn(process.execPath, innerArgs(), {
     detached: true,
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -157,7 +157,7 @@ const superviseHook = ({ hardBudgetMs, deadlineEpoch, fallbackOutput }: HookSupe
     process.stdout.write(output, () => process.exit(0));
     setTimeout(() => process.exit(0), 50);
   };
-  const timer = setTimeout(() => { finish(fallbackOutput); }, hardBudgetMs);
+  const timer = setTimeout(() => { finish(fallbackOutput); }, Math.max(0, Math.floor(deadlineAtMs - performance.now())));
 
   process.stdout.on('error', () => process.exit(0));
   child.on('error', () => { finish(fallbackOutput); });
@@ -179,11 +179,15 @@ const superviseHook = ({ hardBudgetMs, deadlineEpoch, fallbackOutput }: HookSupe
   forwardStdin(process.stdin, child.stdin);
 };
 
+export const hookHardBudgetMs = (budgetMs: number, processAgeMs: number): number =>
+  Math.max(0, Math.min(budgetMs, HOOK_HARD_LIMIT_MS - Math.ceil(processAgeMs)));
+
 export const superviseHookInvocation = (invocation: HookInvocation): void => {
-  const hardBudgetMs = Math.max(0, Math.min(invocation.budgetMs, HOOK_HARD_LIMIT_MS - Math.ceil(performance.now())));
+  const processAgeMs = performance.now();
+  const hardBudgetMs = hookHardBudgetMs(invocation.budgetMs, processAgeMs);
   const fallback = { ok: true, data: { harness: invocation.harness, event: invocation.event, action: 'failed', error: 'Timeout' } };
   superviseHook({
-    hardBudgetMs, deadlineEpoch: Date.now() + hardBudgetMs,
+    deadlineAtMs: processAgeMs + hardBudgetMs, deadlineEpoch: Date.now() + hardBudgetMs,
     fallbackOutput: invocation.json ? `${JSON.stringify(fallback, null, 2)}\n` : '',
   });
 };

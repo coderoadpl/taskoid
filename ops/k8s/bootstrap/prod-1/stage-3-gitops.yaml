@@ -1,0 +1,95 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: taskoid-production
+  namespace: taskoid-gitops
+spec:
+  interval: 1m
+  url: <PRODUCTION_REPO_SSH_URL>
+  ref:
+    branch: main
+  secretRef:
+    name: taskoid-git
+  verify:
+    mode: HEAD
+    secretRef:
+      name: taskoid-release-signers
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: taskoid-data
+  namespace: taskoid-gitops
+spec:
+  suspend: true
+  interval: 1m
+  timeout: 3m
+  prune: true
+  wait: true
+  path: ./clusters/prod-1/taskoid/data
+  targetNamespace: taskoid
+  serviceAccountName: taskoid-reconciler
+  sourceRef:
+    kind: GitRepository
+    name: taskoid-production
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: taskoid-migrate
+  namespace: taskoid-gitops
+spec:
+  suspend: true
+  dependsOn:
+    - name: taskoid-data
+  interval: 1m
+  timeout: 10m
+  prune: true
+  wait: true
+  force: true
+  path: ./clusters/prod-1/taskoid/migrate
+  targetNamespace: taskoid
+  serviceAccountName: taskoid-reconciler
+  sourceRef:
+    kind: GitRepository
+    name: taskoid-production
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: taskoid-app
+  namespace: taskoid-gitops
+spec:
+  suspend: true
+  dependsOn:
+    - name: taskoid-migrate
+  interval: 1m
+  timeout: 3m
+  prune: true
+  wait: true
+  path: ./clusters/prod-1/taskoid/app
+  targetNamespace: taskoid
+  serviceAccountName: taskoid-reconciler
+  sourceRef:
+    kind: GitRepository
+    name: taskoid-production
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: taskoid-drill
+  namespace: taskoid-gitops
+spec:
+  suspend: true
+  dependsOn:
+    - name: taskoid-app
+  interval: 1m
+  timeout: 3m
+  prune: true
+  wait: true
+  path: ./clusters/prod-1/taskoid/drill
+  targetNamespace: taskoid-drill
+  serviceAccountName: taskoid-reconciler
+  sourceRef:
+    kind: GitRepository
+    name: taskoid-production

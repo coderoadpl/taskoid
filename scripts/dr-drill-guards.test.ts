@@ -16,6 +16,7 @@ describe('drill database guard', () => {
       expect(() => assertDrillDatabaseUrl(dev(name), undefined)).toThrow(`never touch ${name}`);
     }
     expect(() => assertDrillDatabaseUrl(dev('together_dr_source'), undefined)).toThrow(/only drops and recreates taskoid_dr_\*/);
+    expect(() => assertDrillDatabaseUrl(dev('taskoid_smoke_abc123_4242_0badf00d'), undefined)).toThrow(/only drops and recreates taskoid_dr_\*/);
   });
 
   it('refuses another server unless that exact host is opted in', () => {

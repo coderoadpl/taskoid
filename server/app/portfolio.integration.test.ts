@@ -13,12 +13,11 @@ import { buildApp } from './app.js';
 import { createDeps } from './composition.js';
 import { parseEnv } from './env.js';
 
-const database = 'taskoid_portfolio_itest';
-const base = process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
-const url = new URL(base);
-url.pathname = `/${database}`;
-const admin = new pg.Client({ connectionString: base });
-const pool = new pg.Pool({ connectionString: url.toString() });
+import { testDatabase } from '../../scripts/test-database.js';
+
+const itest = testDatabase('taskoid_portfolio_itest');
+const url = new URL(itest.url);
+const pool = itest.guard(new pg.Pool({ connectionString: url.toString() }));
 const db = drizzle(pool, { schema });
 const baseUrl = 'http://localhost:46317';
 const tenantId = 'portfolio-tests';
@@ -115,9 +114,7 @@ const taskRow = (n: number, epicNumber: number, project: number, parent: number 
 });
 
 beforeAll(async () => {
-  await admin.connect();
-  await admin.query('DROP DATABASE IF EXISTS taskoid_portfolio_itest WITH (FORCE)');
-  await admin.query('CREATE DATABASE taskoid_portfolio_itest');
+  await itest.create();
   await migrate(db, { migrationsFolder: 'server/drizzle' });
   const env = parseEnv({ DATABASE_URL: url.toString(), DB_DRIVER: 'node-postgres', APP_BASE_URL: baseUrl, APP_BASE_DOMAIN: 'localhost', BETTER_AUTH_SECRET: 'portfolio-integration-secret-at-least-32-characters', AUTH_RATE_LIMIT: 'off' });
   if (!env.success) throw new Error(env.error.message);
@@ -179,7 +176,13 @@ beforeAll(async () => {
   sensitiveHeaders = await openSession(sensitiveEmail);
 }, 30_000);
 
-afterAll(async () => { await pool.end(); await admin.query('DROP DATABASE IF EXISTS taskoid_portfolio_itest'); await admin.end(); });
+afterAll(async () => {
+  try {
+    await pool.end();
+  } finally {
+    await itest.drop();
+  }
+});
 
 it('serves the owner with a real Better Auth session within the warmed budget', async (context) => {
   expect((await app.request(path(), { headers: { 'x-tenant': tenantId } })).status).toBe(401);

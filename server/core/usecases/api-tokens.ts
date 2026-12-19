@@ -111,6 +111,17 @@ export const listApiTokens = async (ctx: Ctx, deps: ApiTokenDeps): Promise<Resul
   return ok({ items: tokens.map(toWire) });
 };
 
+const RECENT_AUTH_MAX_AGE_SECONDS = 300;
+const RECENT_AUTH_MAX_FUTURE_SKEW_MS = 60_000;
+
+const recentlyAuthenticated = (ctx: Ctx, deps: Pick<ApiTokenDeps, 'clock'>): Result<null, AppError> => {
+  const signedInAt = ctx.identity.authenticatedAt === undefined ? Number.NaN : Date.parse(ctx.identity.authenticatedAt);
+  const ageMs = Date.parse(deps.clock.nowIso()) - signedInAt;
+  return ageMs >= -RECENT_AUTH_MAX_FUTURE_SKEW_MS && ageMs <= RECENT_AUTH_MAX_AGE_SECONDS * 1000
+    ? ok(null)
+    : err(appError('recent_auth_required', 'Sign in again to manage API tokens', { maxAgeSeconds: RECENT_AUTH_MAX_AGE_SECONDS }));
+};
+
 export const createApiToken = async (ctx: Ctx, input: ApiTokenCreateInput, deps: ApiTokenDeps): Promise<Result<ApiTokenIssued, AppError>> => {
   const tenant = authorizeTenant(ctx, 'token:manage');
   if (!tenant.ok) return tenant;
@@ -120,6 +131,8 @@ export const createApiToken = async (ctx: Ctx, input: ApiTokenCreateInput, deps:
   if (!days.ok) return days;
   const humanActor = ctx.identity.actor;
   if (humanActor === undefined || humanActor === null || humanActor.kind !== 'human') return err(forbidden('Token management requires a human session'));
+  const fresh = recentlyAuthenticated(ctx, deps);
+  if (!fresh.ok) return fresh;
   const projectAccess = await resolveProjectAccess(tenant.value, input.projectAccess, deps);
   if (!projectAccess.ok) return projectAccess;
   const now = new Date(deps.clock.nowIso());
@@ -154,6 +167,8 @@ export const rotateApiToken = async (
   if (input.compromised === true && input.overlapSeconds !== undefined && input.overlapSeconds > 0) {
     return err(validation('A compromised token is revoked at once and cannot keep an overlap'));
   }
+  const fresh = recentlyAuthenticated(ctx, deps);
+  if (!fresh.ok) return fresh;
   const current = await ownedToken(tenant.value, ctx, id, deps);
   if (!current.ok) return current;
   const now = new Date(deps.clock.nowIso());

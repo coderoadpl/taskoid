@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { auditEventSchema, commentSchema, encodePublicId, err, appError, ok, type FieldChange, type Identity } from '@taskoid/domain';
+import { auditEventSchema, commentSchema, encodePublicId, err, appError, ok, projectSchema, type FieldChange, type Identity } from '@taskoid/domain';
+import { commentToWire } from '@taskoid/contract';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { catalogFixture } from '../testing/project-catalog.js';
 import { writeRequest } from '../testing/write.js';
@@ -23,7 +24,11 @@ const setup = () => {
   const id = encodePublicId('cmt', record.id) ?? '';
   f.state.commentTask = { id: task.id, projectId: task.projectId };
   f.state.comment = record;
-  const read = { comments: { listByTask: vi.fn(async () => ({ items: [record], next: { createdAt: at, id: record.id } })) }, tasks: { find: vi.fn(async () => ({ task, labels: [] })) } };
+  const project = projectSchema.parse({ id: task.projectId, tenantId: 'tenant', name: 'Work', key: 'WRK', description: '', color: 'gray', icon: null,
+    sensitivity: 'normal', parentId: null, estimateScheme: 'count', isInbox: false, archivedAt: null, deletedAt: null, createdAt: at, updatedAt: at, version: 1 });
+  f.state.projects = [project];
+  const read = { comments: { listByTask: vi.fn(async () => ({ items: [record], next: { createdAt: at, id: record.id } })) }, tasks: { find: vi.fn(async () => ({ task, labels: [] })) },
+    catalog: { findProject: vi.fn(async (): Promise<typeof project | null> => project) } };
   const member = { ...f.ctx.identity, staffRole: null, memberId: 'member-id' };
   const stranger = { ...member, actor: { ...actor, id: f.deps.ids.nextId() } };
   const agent = { ...member, actor: { ...actor, kind: 'agent' as const, userId: null, agentKind: 'other' as const, hostLabel: 'test' } };
@@ -32,7 +37,7 @@ const setup = () => {
   const revertEvent = (action: string, changes: FieldChange[]) => auditEventSchema.parse({ id: f.deps.ids.nextId(),
     tenantId: 'tenant', seq: '1', at, actorUserId: actor.userId, actorId: actor.id, tokenId: null, sessionId: null, host: null,
     source: 'api', requestId: 'id', idempotencyKey: null, planId: null, entityType: 'comment', entityId: id, action, changes });
-  return { ...f, actor, member, stranger, agent, task, record, read, at, id, call, revertEvent };
+  return { ...f, actor, member, stranger, agent, task, project, record, read, at, id, call, revertEvent };
 };
 
 describe('task comments use cases', () => {
@@ -63,6 +68,20 @@ describe('task comments use cases', () => {
     expect(f.read.comments.listByTask).toHaveBeenCalledWith('tenant', f.task.id, f.task.projectId, { after: null, limit: 1 });
     f.read.tasks.find.mockImplementationOnce(async () => { throw new Error('unavailable'); });
     await expect(listComments(allowed, f.task.ref, {}, f.read)).rejects.toThrow('unavailable');
+  });
+
+  it('refuses comment reads on a sensitive project to a token without sensitive:read', async () => {
+    const f = setup();
+    f.read.catalog.findProject.mockImplementation(async () => ({ ...f.project, sensitivity: 'sensitive' }));
+    const reader = { ...f.member, scopes: ['tasks:read', 'comments:read'] };
+    expect(await listComments(ownerContext(reader), f.task.ref, {}, f.read)).toMatchObject({ ok: false, error: { code: 'forbidden', message: 'The token cannot read comments on a sensitive project' } });
+    f.read.catalog.findProject.mockImplementationOnce(async () => null);
+    expect(await listComments(ownerContext(reader), f.task.ref, {}, f.read)).toMatchObject(forbidden);
+    expect(f.read.comments.listByTask).not.toHaveBeenCalled();
+    expect(await listComments(ownerContext({ ...reader, scopes: [...reader.scopes, 'sensitive:read'] }), f.task.ref, {}, f.read)).toMatchObject({ ok: true });
+    f.read.catalog.findProject.mockClear();
+    expect(await listComments(f.ctx, f.task.ref, {}, f.read)).toMatchObject({ ok: true });
+    expect(f.read.catalog.findProject).not.toHaveBeenCalled();
   });
 
   it('validates Markdown and the 15,000-character limit on create and edit, and rejects public system comments', async () => {
@@ -97,6 +116,26 @@ describe('task comments use cases', () => {
     expect(await f.call('create', f.task.ref, body)).toMatchObject(missing);
     expect(await f.call('update', f.id, body)).toMatchObject(missing);
     expect(await f.call('delete', f.id, {})).toMatchObject(missing);
+  });
+
+  it('refuses every comment change on a sensitive project to a token without sensitive:read, before any body or version', async () => {
+    const f = setup();
+    f.state.projects = [{ ...f.project, sensitivity: 'sensitive' }];
+    const token = { ...f.member, scopes: ['tasks:read', 'comments:create', 'comments:update', 'comments:delete'] };
+    const refused = { ok: false, error: { code: 'forbidden', message: 'The token cannot change comments on a sensitive project' } };
+    for (const options of [{ dryRun: true }, { dryRun: false }, { ifMatch: '"4"' }]) {
+      expect(await f.call('create', f.task.ref, { body: 'Body' }, token, options)).toStrictEqual(refused);
+      expect(await f.call('update', f.id, { body: 'Body' }, token, options)).toStrictEqual(refused);
+      expect(await f.call('delete', f.id, {}, token, options)).toStrictEqual(refused);
+      expect(await f.call('restore', f.id, {}, token, options)).toStrictEqual(refused);
+    }
+    f.state.projects = [];
+    expect(await f.call('delete', f.id, {}, token, { dryRun: true })).toStrictEqual(refused);
+    f.state.projects = [{ ...f.project, sensitivity: 'sensitive' }];
+    expect(await f.call('update', f.id, { body: 'Body' }, { ...token, scopes: [...token.scopes, 'sensitive:read'] }, { dryRun: true }))
+      .toMatchObject({ ok: true, value: { dryRun: true, changes: expect.arrayContaining([expect.objectContaining({ field: 'body', before: '**Notes**', after: 'Body' })]) } });
+    expect(await f.call('delete', f.id, {}, f.ctx.identity, { dryRun: true })).toMatchObject({ ok: true, value: { dryRun: true } });
+    expect(f.writes).toHaveLength(0);
   });
 
   it('requires a human owner with a session to change another actor’s comment', async () => {
@@ -168,9 +207,42 @@ describe('task comments use cases', () => {
     expect(f.writes).toHaveLength(1);
   });
 
+  it('re-checks the current project grant and sensitivity before returning a stored comment update or delete receipt', async () => {
+    const f = setup();
+    const receipt = { response: serialize({ comment: commentToWire(f.record) }), replayed: true };
+    const listed: Identity = { ...f.member, projectAccess: { mode: 'listed', projectIds: [f.task.projectId] } };
+    const token: Identity = { ...f.member, scopes: ['tasks:read', 'comments:update', 'comments:delete'] };
+    const sensitive = { ok: false, error: { code: 'forbidden', message: 'The token cannot change comments on a sensitive project' } };
+    const reset = () => { f.state.commentTask = { id: f.task.id, projectId: f.task.projectId }; f.state.projects = [f.project]; f.state.comment = f.record; };
+    const moveAway = () => { f.state.commentTask = { id: f.task.id, projectId: f.deps.ids.nextId() }; };
+    const markSensitive = () => { f.state.projects = [{ ...f.project, sensitivity: 'sensitive' }]; };
+    const cases = [[listed, moveAway, missing], [token, markSensitive, sensitive]] as const;
+    for (const [action, payload] of [['update', { body: 'Saved' }], ['delete', {}]] as const) {
+      for (const [identity, change, refused] of cases) {
+        reset();
+        vi.spyOn(f.deps.catalog, 'replay').mockResolvedValueOnce(ok(null));
+        vi.spyOn(f.deps.catalog, 'apply').mockImplementationOnce(async () => { change(); return ok(receipt); });
+        expect(await f.call(action, f.id, payload, identity)).toMatchObject(refused);
+        reset();
+        const request = { idempotencyKey: `${action}-${refused.error.code}`, principal: 'token:replay' };
+        expect(await f.call(action, f.id, payload, identity, request)).toMatchObject({ ok: true, value: { replayed: false } });
+        reset();
+        expect(await f.call(action, f.id, payload, identity, request)).toMatchObject({ ok: true, value: { replayed: true } });
+        change();
+        expect(await f.call(action, f.id, payload, identity, request)).toMatchObject(refused);
+      }
+    }
+    expect(f.writes).toHaveLength(4);
+    reset();
+    markSensitive();
+    vi.spyOn(f.deps.catalog, 'replay').mockResolvedValueOnce(ok(null));
+    vi.spyOn(f.deps.catalog, 'apply').mockResolvedValueOnce(ok(receipt));
+    expect(await f.call('update', f.id, { body: 'Saved' }, { ...token, scopes: [...(token.scopes ?? []), 'sensitive:read'] })).toEqual(ok(receipt));
+  });
+
   it('replans optimistic catalog conflicts and honors a saved receipt without writing', async () => {
     const f = setup();
-    const response = serialize({ saved: true });
+    const response = serialize({ comment: commentToWire(f.record) });
     vi.spyOn(f.deps.catalog, 'replay').mockResolvedValueOnce(ok({ response, replayed: true }));
     expect(await f.call('update', f.id, { body: 'Saved' }, f.member, { ifMatch: '"8"' })).toEqual(ok({ response, replayed: true }));
     expect(f.writes).toHaveLength(0);

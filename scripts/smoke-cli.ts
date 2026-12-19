@@ -913,7 +913,7 @@ export const driveCli = async (target: SmokeTarget, homes: string[]): Promise<vo
       await cli(['--json', '--api-url', baseUrl, 'login-link', '--email', magicEmail], magicHome),
       'magic link request',
     );
-    const link = await fetchMagicLink(mailpitApiUrl, magicEmail);
+    const link = await fetchMagicLink(mailpitApiUrl, magicEmail, { origin: baseUrl });
     const followed = magicLinkFollowSchema.parse(
       expectOk(
         await cli(['--json', '--api-url', baseUrl, 'login-link', '--email', magicEmail, '--link', link], magicHome),
@@ -950,7 +950,7 @@ export const driveCli = async (target: SmokeTarget, homes: string[]): Promise<vo
       ),
     );
     assert(resetRequested.email === target.email, `password reset requested for the wrong email: ${resetRequested.email}`);
-    const resetLink = await fetchPasswordResetLink(mailpitApiUrl, target.email);
+    const resetLink = await fetchPasswordResetLink(mailpitApiUrl, target.email, { origin: baseUrl });
     assert(
       decodeURIComponent(resetLink).includes(`callbackURL=${baseUrl}/reset-password`),
       `the reset mail did not point at the app's reset form: ${resetLink}`,

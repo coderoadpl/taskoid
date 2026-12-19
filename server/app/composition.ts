@@ -78,8 +78,8 @@ import { createApiTokenAuthPort } from './api-token-auth.js';
 import { createTailscaleOwnerReader } from '#adapters/db/tailscale-owner-repository.js';
 import { createLocalApiPeerLookup } from '#adapters/tailscale/local-api-peer-lookup.js';
 import type { TailnetPeerLookup } from '#core/tailnet-peer-port.js';
+import { trustedProxyMatcher, type TrustedProxyMatcher } from './auth-network.js';
 import { readTailscaleSettings, readTogetherSettings, type Env } from './env.js';
-import { AUTH_TRUSTED_PROXIES } from './auth-network.js';
 import type { TailscaleOwner } from './tailscale-owner.js';
 
 export interface LiveStreamSettings {
@@ -106,6 +106,7 @@ export interface AppDeps {
   oauth: OAuthRepository;
   oauthSettings: OAuthSettings | null;
   oauthRateLimiter: RateLimiter | null;
+  isTrustedProxy: TrustedProxyMatcher;
   todos: TodoRepository;
   tasks: TaskRepository;
   comments: CommentRepository;
@@ -316,7 +317,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort; pe
     baseDomain: env.APP_BASE_DOMAIN,
     secureCookies: env.SECURE_COOKIES,
     rateLimitEnabled: env.AUTH_RATE_LIMIT,
-    trustedProxies: AUTH_TRUSTED_PROXIES,
+    trustedProxies: env.AUTH_TRUSTED_PROXIES,
     email,
     ...(google ? { google } : {}),
     ...(together ? { together } : {}),
@@ -353,6 +354,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort; pe
     authPort: createApiTokenAuthPort(sessionPort, { apiTokens, apiTokenSettings, oauth, oauthSettings, clock }),
     apiTokens, apiTokenSettings, oauth, oauthSettings,
     oauthRateLimiter: env.AUTH_RATE_LIMIT ? createRateLimiter(db) : null,
+    isTrustedProxy: trustedProxyMatcher(env.AUTH_TRUSTED_PROXIES),
     tailscaleOwner: tailscale ? {
       settings: tailscale,
       reader: createTailscaleOwnerReader(db),

@@ -15,37 +15,21 @@ import { z } from 'zod';
 
 import { resolveDatabaseUrl } from '../server/core/config.js';
 
-import { assert, fail, rootDir, run, SmokeFailure, tsxBin } from './smoke-cli.js';
+import { assert, rootDir, run, SmokeFailure, tsxBin } from './smoke-cli.js';
 import { bootServer, ephemeralPort, killServer } from './server-harness.js';
+import { testDatabase } from './test-database.js';
 
-const PROBE_DB = 'taskoid_quickstart';
 const COMPOSE_PROJECT = 'taskoid-dev';
-const baseDatabaseUrl = resolveDatabaseUrl(process.env);
-const probeUrlObject = new URL(baseDatabaseUrl);
-probeUrlObject.pathname = `/${PROBE_DB}`;
-const probeDatabaseUrl = probeUrlObject.toString();
+const probeDatabase = testDatabase('taskoid_quickstart', {
+  baseUrl: resolveDatabaseUrl(process.env),
+  override: process.env['QUICKSTART_DATABASE'],
+});
+const probeDatabaseUrl = probeDatabase.url;
 
 const DOCUMENTED_TODO_LINES = [
   '- Wdrożyć walking skeleton na produkcję  (todo-wal)',
   '- Sprawdzić izolację danych między tenantami  (todo-ten)',
 ];
-
-const setupDatabase = async (): Promise<void> => {
-  const client = new pg.Client({ connectionString: baseDatabaseUrl });
-  try {
-    await client.connect();
-    // A throwaway database reproduces the fresh-clone volume the quickstart
-    // promises without touching the dev-seeded data the reader is working in.
-    await client.query(`DROP DATABASE IF EXISTS ${PROBE_DB} WITH (FORCE)`);
-    await client.query(`CREATE DATABASE ${PROBE_DB}`);
-  } catch (cause) {
-    fail(
-      `Could not prepare the probe database "${PROBE_DB}". Is the dev Postgres up (pnpm run db:up)?\n${String(cause)}`,
-    );
-  } finally {
-    await client.end();
-  }
-};
 
 const migrate = async (): Promise<void> => {
   const result = await run(tsxBin, ['server/adapters/db/migrate.ts'], { DATABASE_URL: probeDatabaseUrl });
@@ -301,8 +285,8 @@ const startedAt = Date.now();
 const tempRoot = mkdtempSync(join(tmpdir(), 'quickstart-probe-'));
 let server: ChildProcess | null = null;
 try {
-  console.log('quickstart:probe: seeding a fresh database...');
-  await setupDatabase();
+  console.log(`quickstart:probe: seeding a fresh database ${probeDatabase.name}...`);
+  await probeDatabase.create();
   await migrate();
   await seed(rootDir);
   const seeded = await readCounts();
@@ -343,4 +327,5 @@ try {
 } finally {
   if (server) await killServer(server);
   rmSync(tempRoot, { recursive: true, force: true });
+  await probeDatabase.drop();
 }

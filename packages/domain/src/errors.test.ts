@@ -89,6 +89,7 @@ describe('ERROR_CODES taxonomy', () => {
     insufficient_scope: () => appError('insufficient_scope', 'x'),
     proposal_required: () => appError('proposal_required', 'x'),
     sign_in_denied: () => appError('sign_in_denied', 'x'),
+    recent_auth_required: () => appError('recent_auth_required', 'x'),
     sign_in_unavailable: () => appError('sign_in_unavailable', 'x'),
     idempotency_in_progress: () => appError('idempotency_in_progress', 'x'),
     precondition_failed: () => appError('precondition_failed', 'x'),

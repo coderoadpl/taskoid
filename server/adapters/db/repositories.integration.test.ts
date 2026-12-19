@@ -651,7 +651,7 @@ describe('MemberRepository + member use-cases', () => {
     const memberId = provisioned.ok ? provisioned.value.member.id : '';
 
     const bound = await bindMemberOnSignIn(
-      { tenantId: tenantA.id, userId: 'itest-bound-user', email: 'bind@example.com' },
+      { tenantId: tenantA.id, userId: 'itest-bound-user', email: 'bind@example.com', emailVerified: true },
       { members: memberRepo(), workspaces: createWorkspaceRepository(db), ids: createUuidV7Generator(), clock: { nowIso: () => '2026-03-02T00:00:00.000Z' } },
     );
     expect(bound?.id).toBe(memberId);
@@ -664,7 +664,7 @@ describe('MemberRepository + member use-cases', () => {
 
     // Idempotent: a second, different account does NOT steal the bound member.
     const second = await bindMemberOnSignIn(
-      { tenantId: tenantA.id, userId: 'itest-other-user', email: 'bind@example.com' },
+      { tenantId: tenantA.id, userId: 'itest-other-user', email: 'bind@example.com', emailVerified: true },
       { members: memberRepo(), workspaces: createWorkspaceRepository(db), ids: createUuidV7Generator(), clock: { nowIso: () => '2026-03-03T00:00:00.000Z' } },
     );
     expect(second).toBeNull();

@@ -43,6 +43,33 @@ struct WidgetReloadGateTests {
         #expect(reloaded.withLock { $0 } == TaskoidWidgetKind.allCases)
     }
 
+    @Test func aHeldHistoryLockTimesOutAndReloadsEveryKind() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "taskoid-widget-lock-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let holder = open(folder.appending(path: "widget-reload-hashes.lock").path(percentEncoded: false), O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
+        try #require(holder >= 0)
+        try #require(flock(holder, LOCK_EX) == 0)
+        let reloads = Mutex<[TaskoidWidgetKind]>([])
+        let gate = TaskoidWidgetReloadGate(source: .init { nil }, history: WidgetReloadHistory(directory: folder, lockTimeout: .milliseconds(50)),
+                                           reload: { kind in reloads.withLock { $0.append(kind) } })
+
+        let started = ContinuousClock.now
+        await gate.reloadIfChanged()
+        #expect(ContinuousClock.now - started < .seconds(1))
+        #expect(reloads.withLock { $0 } == TaskoidWidgetKind.allCases)
+
+        reloads.withLock { $0.removeAll() }
+        await gate.forceReloadAll()
+        #expect(reloads.withLock { $0 } == TaskoidWidgetKind.allCases)
+
+        reloads.withLock { $0.removeAll() }
+        close(holder)
+        await gate.reloadIfChanged()
+        await gate.reloadIfChanged()
+        #expect(reloads.withLock { $0 } == TaskoidWidgetKind.allCases)
+    }
+
     @Test func configuredProjectRevisionOnlyInvalidatesProjectWidgets() async throws {
         let taskURL = try #require(DeepLink.task("APP-1").url)
         let projectURL = try #require(DeepLink.project("APP").url)

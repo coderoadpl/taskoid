@@ -13,20 +13,29 @@ const neon = (fields: Record<string, number>, row: (string | null)[]) => {
 
 afterEach(() => vi.unstubAllGlobals());
 
+const collections = {
+  projects: [], statuses: [], sections: [], labels: [], tasks: [], epics: [], comments: [], taskRelations: [], epicBuckets: [],
+};
+const everything = { projectIds: null, workspace: true, projects: true, statuses: true, sections: true, labels: true,
+  tasks: true, epics: true, comments: true, sensitive: true };
+const seq = '9007199254740993';
+const oid = { text: 25, int4: 23, float8: 701, bool: 16, jsonb: 3802 };
+const snapshotResponse = (items: Record<string, unknown[]>, withinBudget: boolean) => neon(
+  { seq: oid.text, snapshotRows: oid.int4, snapshotBytes: oid.float8, withinBudget: oid.bool, workspace: oid.jsonb,
+    ...Object.fromEntries(Object.keys(items).map((key) => [key, oid.jsonb])) },
+  [seq, '3', '5120', withinBudget ? 't' : 'f', null, ...Object.values(items).map((list) => JSON.stringify(list))]);
+
 describe('sync reads with the Neon HTTP driver', () => {
   it('decodes the cursor and JSONB collections from one query response', async () => {
-    const collections = {
-      projects: [], statuses: [], sections: [], labels: [], tasks: [], epics: [], comments: [], taskRelations: [], epicBuckets: [],
-    };
-    const seq = '9007199254740993';
-    const oid = { text: 25, jsonb: 3802 };
-    const { db, fetch } = neon({ seq: oid.text, workspace: oid.jsonb,
-      ...Object.fromEntries(Object.keys(collections).map((key) => [key, oid.jsonb])) },
-    [seq, null, ...Object.values(collections).map((items) => JSON.stringify(items))]);
-    expect(await createSyncSnapshotReader(db).read('snapshot-fixture', {
-      projectIds: null, workspace: true, projects: true, statuses: true, sections: true, labels: true,
-      tasks: true, epics: true, comments: true, sensitive: true,
-    })).toEqual({ seq, workspace: null, ...collections });
+    const { db, fetch } = snapshotResponse(collections, true);
+    expect(await createSyncSnapshotReader(db).read('snapshot-fixture', everything)).toEqual({ seq, workspace: null, ...collections });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports the measured size instead of collections when the budget refuses', async () => {
+    const { db, fetch } = snapshotResponse(Object.fromEntries(Object.keys(collections).map((key) => [key, []])), false);
+    expect(await createSyncSnapshotReader(db, { maxRows: 2, maxBytes: 4096 }).read('snapshot-fixture', everything))
+      .toEqual({ overBudget: { rows: 3, bytes: 5120, maxRows: 2, maxBytes: 4096 } });
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 

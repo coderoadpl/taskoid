@@ -13,6 +13,8 @@ interface StaticOptions {
 interface EntryEnv {
   PORT: number;
   INTERNAL_PORT: number | undefined;
+  INTERNAL_HOST: string;
+  AUTH_TRUSTED_PROXIES: string[];
   WEB_DIST_DIR: string;
   ROLE: 'web' | 'worker' | 'all';
   TASKOID_AUTH_MODE?: 'better-auth' | 'tailscale-single-owner';
@@ -22,6 +24,8 @@ const h = vi.hoisted(() => {
   const env: EntryEnv = {
     PORT: 46317,
     INTERNAL_PORT: undefined,
+    INTERNAL_HOST: '127.0.0.1',
+    AUTH_TRUSTED_PROXIES: ['10.247.0.3'],
     WEB_DIST_DIR: '/web-dist',
     ROLE: 'all',
   };
@@ -62,6 +66,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.env.PORT = 46317;
   h.env.INTERNAL_PORT = undefined;
+  h.env.INTERNAL_HOST = '127.0.0.1';
   h.env.WEB_DIST_DIR = '/web-dist';
   h.env.ROLE = 'all';
   h.env.TASKOID_AUTH_MODE = 'better-auth';
@@ -117,13 +122,26 @@ describe('entry.node composition', () => {
     expect(h.buildInternalApp).not.toHaveBeenCalled();
   });
 
-  it('starts the internal listener when INTERNAL_PORT is configured', async () => {
+  it('starts the internal listener on loopback when INTERNAL_PORT is configured', async () => {
     h.env.INTERNAL_PORT = 46318;
 
     await importEntry();
 
     expect(h.serve).toHaveBeenCalledTimes(2);
     expect(h.buildInternalApp).toHaveBeenCalledWith(h.deps);
+    expect(h.serve).toHaveBeenNthCalledWith(
+      2,
+      { fetch: h.internalApp.fetch, port: 46318, hostname: '127.0.0.1' },
+      expect.any(Function),
+    );
+  });
+
+  it('binds the internal listener to the configured INTERNAL_HOST', async () => {
+    h.env.INTERNAL_PORT = 46318;
+    h.env.INTERNAL_HOST = '0.0.0.0';
+
+    await importEntry();
+
     expect(h.serve).toHaveBeenNthCalledWith(
       2,
       { fetch: h.internalApp.fetch, port: 46318, hostname: '0.0.0.0' },

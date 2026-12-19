@@ -18,6 +18,7 @@ package enum TaskoidError: Error, Equatable {
     case insufficientScope
     case proposalRequired
     case signInDenied
+    case recentAuthRequired
     case notFound
     case workspaceNotFound
     case conflict
@@ -41,6 +42,7 @@ package enum TaskoidError: Error, Equatable {
         case insufficientScope = "insufficient_scope"
         case proposalRequired = "proposal_required"
         case signInDenied = "sign_in_denied"
+        case recentAuthRequired = "recent_auth_required"
         case notFound = "not_found"
         case workspaceNotFound = "workspace_not_found"
         case idempotencyInProgress = "idempotency_in_progress"
@@ -64,6 +66,7 @@ package enum TaskoidError: Error, Equatable {
         case .insufficientScope: .insufficientScope
         case .proposalRequired: .proposalRequired
         case .signInDenied: .signInDenied
+        case .recentAuthRequired: .recentAuthRequired
         case .notFound: .notFound
         case .workspaceNotFound: .workspaceNotFound
         case .conflict: .conflict
@@ -91,6 +94,7 @@ package enum TaskoidError: Error, Equatable {
         case .insufficientScope: Code.insufficientScope.rawValue
         case .proposalRequired: Code.proposalRequired.rawValue
         case .signInDenied: Code.signInDenied.rawValue
+        case .recentAuthRequired: Code.recentAuthRequired.rawValue
         case .notFound: Code.notFound.rawValue
         case .workspaceNotFound: Code.workspaceNotFound.rawValue
         case .conflict: Code.conflict.rawValue
