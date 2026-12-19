@@ -95,6 +95,8 @@ import { parseWriteRequest, readJsonBody } from './write-request.js';
 import { APP_VERSION } from './version.js';
 import { tailscaleAuthorization } from './tailscale-owner.js';
 import { registerMcpRoute } from './mcp.js';
+import { audienceAccepted } from './oauth-audience.js';
+import { registerOAuthRoutes } from './oauth-routes.js';
 
 type Vars = { Variables: { identity: Identity; sessionId: string | null } };
 
@@ -212,6 +214,7 @@ export const buildApp = (deps: AppDeps) => {
 
   registerDiscoveryRoutes(app);
   if (!tailscaleOwner) registerPublicRoutes(app, deps);
+  registerOAuthRoutes(app, deps);
 
   if (!tailscaleOwner) app.use('/api/*', async (c, next) => {
     if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) && c.req.header('cookie')) {
@@ -257,6 +260,7 @@ export const buildApp = (deps: AppDeps) => {
   if (!tailscaleOwner) app.use('/api/*', async (c, next) => {
     const dryRun = c.req.method !== 'GET' && c.req.method !== 'HEAD' && (c.req.queries('dryRun')?.includes('true') ?? false);
     const user = await deps.authPort.getAuthenticatedUser(c.req.raw.headers, { dryRun });
+    if (user?.apiToken !== undefined && !audienceAccepted(c.req.raw, user.apiToken.audience)) return respond(c.req, err(unauthorized()));
     const identity = await resolveIdentity(
       user,
       {

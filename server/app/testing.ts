@@ -3,6 +3,7 @@ import { DEFAULT_DB_PORT } from '#core/config.js';
 import { catalogSnapshotSchema } from '#core/index.js';
 import { createAuth } from '#adapters/auth/create-auth.js';
 import { createDb } from '#adapters/db/client.js';
+import type { OAuthRepository } from '#core/oauth-port.js';
 import type { AppDeps } from './composition.js';
 
 const auth = createAuth(
@@ -19,6 +20,12 @@ const auth = createAuth(
   },
 );
 
+export const emptyOAuthRepository: OAuthRepository = {
+  findClient: async () => null, createGrant: async () => {}, findCode: async () => null, consumeCode: async () => false,
+  findRefreshToken: async () => null, useRefreshToken: async () => false, findAccessPrincipal: async () => null,
+  issueTokens: async () => false, revokeGrant: async () => {}, revokeAccessToken: async () => {},
+};
+
 export const baseDeps = (): AppDeps => ({
   auth,
   tailscaleOwner: null,
@@ -30,6 +37,8 @@ export const baseDeps = (): AppDeps => ({
     insert: async () => { throw new Error('Not used'); }, rotate: async () => { throw new Error('Not used'); }, revoke: async () => null, touch: async () => {},
   },
   apiTokenSettings: null,
+  oauth: emptyOAuthRepository,
+  oauthSettings: null,
   email: { sendMail: async () => {} },
   googleEnabled: false,
   signIn: { policy: 'open', together: false },
