@@ -1,15 +1,9 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { API_ROUTES, envelopeSchema, pageSchema, projectListItemWireSchema } from '@taskoid/contract';
+import type { z } from 'zod';
 
+import { test } from './demo-session.js';
 import { pressPaletteShortcut } from './palette-shortcut.js';
-
-const signIn = async (page: Page) => {
-  await page.goto('/login');
-  await page.locator('#login-email').fill('demo@taskoid.test');
-  await page.locator('#login-password').fill('demo-taskoid-1234');
-  await page.getByRole('button', { name: /sign in/i }).click();
-  await expect(page.getByRole('button', { name: 'Switch tenant' })).toContainText('Acme');
-};
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const stampKey = (stamp: number, suffix: string) =>
@@ -24,20 +18,19 @@ const fillProject = async (page: Page, title: string, name: string, key: string)
   return dialog;
 };
 
-const listProjects = async (page: Page) => {
-  const response = await page.request.get(API_ROUTES.projects.path);
+type ListedProject = z.infer<typeof projectListItemWireSchema>;
+
+const listProjects = async (page: Page, cursor: string | null = null): Promise<ListedProject[]> => {
+  const response = await page.request.get(API_ROUTES.projects.path, { params: cursor === null ? {} : { cursor } });
   const body = envelopeSchema(pageSchema(projectListItemWireSchema)).parse(await response.json());
   if (!body.ok) throw new Error('Project list failed');
-  return body.data.items;
+  return body.data.nextCursor === null ? body.data.items : [...body.data.items, ...(await listProjects(page, body.data.nextCursor))];
 };
 
-test('projects: create a top-level project and a nested subproject, then rename, recolor and reparent it across a reload', async ({ page }) => {
-  await signIn(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
+const createThroughTheSidebarHeaderAndPalette = async (page: Page) => {
   const stamp = Date.now();
   const pillars = `Pillars ${stamp}`;
   const health = `Health ${stamp}`;
-  const fitness = `Fitness ${stamp}`;
   const other = `Other ${stamp}`;
   const nav = page.getByRole('navigation', { name: 'Main', exact: true });
 
@@ -68,6 +61,30 @@ test('projects: create a top-level project and a nested subproject, then rename,
   await (await fillProject(page, 'New project', other, stampKey(stamp, 'O'))).getByRole('button', { name: 'Create project' }).click();
   await expect(page.getByRole('heading', { name: other })).toBeVisible();
 
+  const projects = await listProjects(page);
+  expect(projects.find((project) => project.name === health)).toMatchObject({ parentId: pillarsId });
+  expect(projects.find((project) => project.name === other)).toMatchObject({ parentId: null });
+};
+
+const renameRecolorAndReparentAcrossAReload = async (page: Page, origin: string) => {
+  const stamp = Date.now();
+  const pillars = `Pillars ${stamp}`;
+  const health = `Health ${stamp}`;
+  const fitness = `Fitness ${stamp}`;
+  const other = `Other ${stamp}`;
+  const create = async (name: string, suffix: string, parentId: string | null = null) => {
+    const response = await page.request.post(API_ROUTES.projectCreate.path, { headers: { origin }, data: { key: stampKey(stamp, suffix), name, parentId } });
+    expect(response.status(), await response.text()).toBe(200);
+    const id = (await listProjects(page)).find((project) => project.name === name)?.id;
+    if (id === undefined) throw new Error(`Expected project ${name}`);
+    return id;
+  };
+  const pillarsId = await create(pillars, 'P');
+  await create(health, 'H', pillarsId);
+  const otherId = await create(other, 'O');
+  const nav = page.getByRole('navigation', { name: 'Main', exact: true });
+
+  await page.goto('/app/tasks');
   await nav.getByRole('link', { name: startsWith(health) }).hover();
   await nav.getByRole('button', { name: `Edit ${health}` }).click();
   const edit = page.getByRole('dialog', { name: 'Edit project' });
@@ -85,17 +102,31 @@ test('projects: create a top-level project and a nested subproject, then rename,
   await expect(nav.getByRole('link', { name: startsWith(fitness) })).toBeVisible();
   await expect(nav.getByRole('button', { name: `Collapse ${pillars}` })).toHaveCount(0);
   const projects = await listProjects(page);
-  const otherId = projects.find((project) => project.name === other)?.id;
   expect(projects.find((project) => project.name === fitness)).toMatchObject({ color: 'violet', parentId: otherId });
   expect(projects.find((project) => project.name === pillars)).toMatchObject({ id: pillarsId, parentId: null });
-});
+};
 
-test('projects: the edit dialog fits a 390px phone and renames the open project', async ({ page }) => {
-  await signIn(page);
+const desktopScenarios: readonly { title: string; run: (page: Page, origin: string) => Promise<void> }[] = [
+  { title: 'projects: create a top-level project and a nested subproject from the sidebar, the page header and the palette', run: createThroughTheSidebarHeaderAndPalette },
+  { title: 'projects: rename, recolor and reparent a subproject across a reload', run: renameRecolorAndReparentAcrossAReload },
+];
+
+for (const { title, run } of desktopScenarios) {
+  test(title, async ({ page, demoSession, baseURL }) => {
+    if (baseURL === undefined) throw new Error('Expected a baseURL');
+    await page.context().addCookies(demoSession);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await run(page, new URL(baseURL).origin);
+  });
+}
+
+test('projects: the edit dialog fits a 390px phone and renames the open project', async ({ page, demoSession, baseURL }) => {
+  if (baseURL === undefined) throw new Error('Expected a baseURL');
+  await page.context().addCookies(demoSession);
   const stamp = Date.now();
   const name = `Phone ${stamp}`;
   const response = await page.request.post(API_ROUTES.projectCreate.path, {
-    headers: { origin: new URL(page.url()).origin },
+    headers: { origin: new URL(baseURL).origin },
     data: { key: stampKey(stamp, 'M'), name },
   });
   expect(response.status(), await response.text()).toBe(200);
