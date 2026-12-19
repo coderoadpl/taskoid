@@ -397,6 +397,35 @@ describe('personal API tokens over HTTP and Postgres', () => {
     expect(renamedText).not.toContain('mcp-inv-1');
   });
 
+  it('redacts a replayed MCP update_epic detach receipt once its project turns sensitive, without writing again', async () => {
+    const owner = required(alice, 'alice');
+    const project = await projectId(owner, 'EDS');
+    const created = await call(owner, '/api/v1/epics', { method: 'POST', body: { name: 'Detach replay' } });
+    const epic = z.object({ data: z.object({ epic: z.object({ id: z.string() }).loose() }) }).parse(await created.json()).data.epic;
+    const task = await addTask(owner, { title: 'Detached payroll', projectId: project, epicId: epic.id, blocked: true, blockedReason: 'Epic blocker reason', externalRefs: [{ source: 'erp', id: 'epc-inv-1' }] });
+    const writer = await mint(owner, { name: 'MCP epic writer', scopes: ['profile:read', 'epics:read', 'epics:write', 'tasks:read', 'tasks:update'], projectAccess: { mode: 'all_including_future' } });
+    const complete = { name: 'update_epic', arguments: { commandId: 'mcp-epic-detach', mode: 'apply', id: epic.id, action: 'complete', openTasks: 'detach' } };
+    const first = await (await mcp(owner, writer.secret, 'tools/call', complete)).text();
+    expect(toolResult.parse(JSON.parse(first)).result.structuredContent.ok).toBe(true);
+    expect(first).toContain(task.id);
+    expect(first).toContain('Epic blocker reason');
+    expect(first).toContain('epc-inv-1');
+
+    await pool.query("UPDATE projects SET sensitivity = 'sensitive' WHERE id = $1", [decodePublicId('prj', project)]);
+    const written = async () => (await pool.query(
+      'SELECT (SELECT version FROM epics WHERE id = $1) AS epic, (SELECT version FROM tasks WHERE id = $2) AS task, (SELECT count(*)::int FROM audit_events) AS audit',
+      [decodePublicId('epc', epic.id), decodePublicId('tsk', task.id)],
+    )).rows[0];
+    const before = await written();
+    const replayed = await (await mcp(owner, writer.secret, 'tools/call', complete)).text();
+    expect(toolResult.parse(JSON.parse(replayed)).result.structuredContent.ok).toBe(true);
+    expect(replayed).toContain(task.id);
+    expect(replayed).toContain('[sensitive]');
+    expect(replayed).not.toContain('Epic blocker reason');
+    expect(replayed).not.toContain('epc-inv-1');
+    expect(await written()).toEqual(before);
+  });
+
   it('refuses MCP update_tasks terminal moves and reopens without tasks:complete', async () => {
     const owner = required(alice, 'alice');
     const project = await projectId(owner, 'MCO');
