@@ -4,35 +4,44 @@ import { z } from 'zod';
 
 import { sameOrigin, type OAuthCredentialStore, type OAuthCredentials } from './oauth-credentials.js';
 
-const tokenResponseSchema = z.object({
+const accessTokenResponseSchema = z.object({
   access_token: z.string().startsWith('tkat_'),
   token_type: z.string().refine((value) => value.toLowerCase() === 'bearer'),
   expires_in: z.number().int().positive(),
-  refresh_token: z.string().startsWith('tkrt_'),
+  refresh_token: z.string().startsWith('tkrt_').optional(),
   scope: z.string().optional(),
 });
 
-type TokenResponse = z.output<typeof tokenResponseSchema>;
+export type AccessTokenResponse = z.output<typeof accessTokenResponseSchema>;
+type TokenResponse = AccessTokenResponse & { refresh_token: string };
+
+export const tokenPairOf = (response: AccessTokenResponse): TokenResponse | null =>
+  response.refresh_token === undefined ? null : { ...response, refresh_token: response.refresh_token };
 
 const oauthErrorSchema = z.object({ error: z.string().regex(/^[\x20-\x7e]{1,64}$/), error_description: z.string().max(500).optional() });
 
 export interface TokenGrantFailure {
   kind: 'invalid_grant' | 'rejected' | 'network';
+  error: string | null;
   message: string;
 }
 
 const ENDPOINT_TIMEOUT_MS = 10_000;
 
-const postForm = async (
-  endpoint: string, fields: Record<string, string>, fetchImpl: typeof fetch, signal: AbortSignal = AbortSignal.timeout(ENDPOINT_TIMEOUT_MS),
+export const postForm = async (
+  endpoint: string,
+  fields: Record<string, string>,
+  fetchImpl: typeof fetch,
+  signal?: AbortSignal,
 ): Promise<Result<{ status: number; body: unknown }, null>> => {
+  const timeout = AbortSignal.timeout(ENDPOINT_TIMEOUT_MS);
   try {
     const response = await fetchImpl(endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
       body: new URLSearchParams(fields).toString(),
       redirect: 'error',
-      signal,
+      signal: signal === undefined ? timeout : AbortSignal.any([timeout, signal]),
     });
     const text = await response.text();
     let body: unknown = null;
@@ -47,18 +56,34 @@ const postForm = async (
   }
 };
 
-export const requestTokens = async (endpoint: string, fields: Record<string, string>, fetchImpl: typeof fetch): Promise<Result<TokenResponse, TokenGrantFailure>> => {
-  const posted = await postForm(endpoint, fields, fetchImpl);
-  if (!posted.ok) return err({ kind: 'network', message: `Could not reach the token endpoint ${endpoint}` });
+export const requestAccessToken = async (
+  endpoint: string,
+  fields: Record<string, string>,
+  fetchImpl: typeof fetch,
+  signal?: AbortSignal,
+): Promise<Result<AccessTokenResponse, TokenGrantFailure>> => {
+  const posted = await postForm(endpoint, fields, fetchImpl, signal);
+  if (!posted.ok) return err({ kind: 'network', error: null, message: `Could not reach the token endpoint ${endpoint}` });
   const { status, body } = posted.value;
   if (status === 200) {
-    const parsed = tokenResponseSchema.safeParse(body);
-    return parsed.success ? ok(parsed.data) : err({ kind: 'rejected', message: 'The token endpoint returned a response that is not an OAuth token pair' });
+    const parsed = accessTokenResponseSchema.safeParse(body);
+    return parsed.success ? ok(parsed.data) : err({ kind: 'rejected', error: null, message: 'The token endpoint returned a response that is not an OAuth access token' });
   }
   const failure = oauthErrorSchema.safeParse(body);
   const code = failure.success ? failure.data.error : `HTTP ${String(status)}`;
   const description = failure.success && failure.data.error_description !== undefined ? `: ${failure.data.error_description}` : '';
-  return err({ kind: code === 'invalid_grant' ? 'invalid_grant' : 'rejected', message: `The token endpoint refused the request (${code}${description})` });
+  return err({
+    kind: code === 'invalid_grant' ? 'invalid_grant' : 'rejected',
+    error: failure.success ? failure.data.error : null,
+    message: `The token endpoint refused the request (${code}${description})`,
+  });
+};
+
+const requestTokens = async (endpoint: string, fields: Record<string, string>, fetchImpl: typeof fetch): Promise<Result<TokenResponse, TokenGrantFailure>> => {
+  const granted = await requestAccessToken(endpoint, fields, fetchImpl);
+  if (!granted.ok) return granted;
+  const pair = tokenPairOf(granted.value);
+  return pair === null ? err({ kind: 'rejected', error: null, message: 'The token endpoint returned a response that is not an OAuth token pair' }) : ok(pair);
 };
 
 const grantedScopes = (scope: string | undefined, fallback: readonly ApiTokenScope[]): ApiTokenScope[] => {
@@ -83,16 +108,22 @@ export const credentialsFrom = (response: TokenResponse, context: OAuthGrantCont
   revocationEndpoint: context.revocationEndpoint,
 });
 
+export const revokeOAuthToken = async (
+  endpoint: string | null,
+  token: { value: string; hint: 'access_token' | 'refresh_token'; clientId: string; issuer: string },
+  fetchImpl: typeof fetch,
+  signal?: AbortSignal,
+): Promise<boolean> => {
+  if (endpoint === null || !sameOrigin(endpoint, token.issuer)) return false;
+  const posted = await postForm(endpoint, { token: token.value, token_type_hint: token.hint, client_id: token.clientId }, fetchImpl, signal);
+  return posted.ok && posted.value.status === 200;
+};
+
 export const revokeOAuthCredentials = async (credentials: OAuthCredentials, fetchImpl: typeof fetch): Promise<boolean> => {
-  const endpoint = credentials.revocationEndpoint;
-  if (endpoint === null || !sameOrigin(endpoint, credentials.issuer)) return false;
+  const { revocationEndpoint: endpoint, clientId, issuer } = credentials;
   const deadline = AbortSignal.timeout(ENDPOINT_TIMEOUT_MS);
-  const revoke = async (token: string, hint: string): Promise<boolean> => {
-    const posted = await postForm(endpoint, { token, token_type_hint: hint, client_id: credentials.clientId }, fetchImpl, deadline);
-    return posted.ok && posted.value.status === 200;
-  };
-  const refreshRevoked = await revoke(credentials.refreshToken, 'refresh_token');
-  const accessRevoked = await revoke(credentials.accessToken, 'access_token');
+  const refreshRevoked = await revokeOAuthToken(endpoint, { value: credentials.refreshToken, hint: 'refresh_token', clientId, issuer }, fetchImpl, deadline);
+  const accessRevoked = await revokeOAuthToken(endpoint, { value: credentials.accessToken, hint: 'access_token', clientId, issuer }, fetchImpl, deadline);
   return refreshRevoked && accessRevoked;
 };
 
