@@ -62,6 +62,11 @@ export const mayWithToken = (ctx: Ctx, capability: Capability): boolean => {
 export const mayOnProject = (ctx: Ctx, capability: Capability, projectId: string): boolean =>
   mayWithToken(ctx, capability) && allowsProject(ctx.identity.projectAccess, projectId);
 
+export const listedTokenDenial = (ctx: Ctx, action: string): AppError | null =>
+  ctx.identity.projectAccess?.mode === 'listed' ? forbidden(`A project-scoped token cannot ${action}`) : null;
+
+export const reachesProject = (ctx: Ctx, projectId: string): boolean => allowsProject(ctx.identity.projectAccess, projectId);
+
 export const mayOnUnresolvedProject = (ctx: Ctx, capability: Capability): boolean =>
   mayWithToken(ctx, capability) && ctx.identity.projectAccess?.mode !== 'listed';
 

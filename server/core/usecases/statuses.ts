@@ -1,6 +1,6 @@
 import { isTerminalCategory, taskTransition, taskStatusAction, validationDetails, appError, decodePublicId, err, ok, validation, validateStatusSet, type Status } from '@taskoid/domain';
 import { statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema } from '@taskoid/contract';
-import { authorizeTenant } from '../authorize.js';
+import { authorizeTenant, reachesProject } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import { checkCatalogCondition, applyCatalog, catalogRank, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type catalogWire } from '../project-catalog.js';
 import type { StoredResponse, WriteRequest } from '../write.js';
@@ -21,13 +21,13 @@ export const writeStatus = async (ctx: Ctx, command: 'create' | 'update' | 'dele
     if (!replay.ok) return replay;
     if (replay.value) return ok(replay.value);
     const before = snapshot.statuses.find((s) => s.id === uuid && s.deletedAt === null);
-    if (command !== 'create' && !before) return err(appError('not_found', 'Status not found'));
+    if (command !== 'create' && (!before || !reachesProject(ctx, before.projectId))) return err(appError('not_found', 'Status not found'));
     if (before) {
       const condition = checkCatalogCondition({ kind: 'status', value: before }, request);
       if (!condition.ok) return condition;
     }
     const projectId = 'projectId' in patch ? decodePublicId('prj', patch.projectId) : before?.projectId;
-    if (!projectId || !snapshot.projects.some((p) => p.id === projectId && p.deletedAt === null)) return err(appError('not_found', 'Project not found'));
+    if (!projectId || !reachesProject(ctx, projectId) || !snapshot.projects.some((p) => p.id === projectId && p.deletedAt === null)) return err(appError('not_found', 'Project not found'));
     const statuses = snapshot.statuses.filter((s) => s.projectId === projectId);
     if ('position' in patch && patch.position !== undefined && ('before' in patch || 'after' in patch)) return err(validation('Do not mix position with legacy bounds'));
     const position = 'position' in patch ? patch.position : undefined;

@@ -1,7 +1,7 @@
 import { appError, decodePublicId, encodePublicId, generateKeyBetween, err, isTerminalCategory, ok, taskSchema, taskStatusAction, taskTransition, validation, validationDetails, type AppError, type Result, type Task } from '@taskoid/domain';
 import { ifMatchSchema, taskIdInputSchema, taskIntentInputSchema, taskToWire, taskUpdateInputSchema, type TaskUpdateInput, type taskWarningSchema } from '@taskoid/contract';
 import type { z } from 'zod';
-import { authorizeTenant } from '../authorize.js';
+import { authorizeTenant, reachesProject } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import { catalogRank, isCatalogRetry, planCatalog, taskCascadeSchema, type CascadeTask, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
 import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
@@ -21,7 +21,7 @@ const reopenStatus = (snapshot: CatalogSnapshot, projectId: string) => chooseSta
 const changedTask = (ctx: Ctx, current: Task, patch: TaskUpdateInput, snapshot: CatalogSnapshot, at: string, operation: Operation): Result<Task, AppError> => {
   const projectId = patch.projectId === undefined ? current.projectId : decodePublicId('prj', patch.projectId);
   const project = snapshot.projects.find((p) => p.id === projectId && p.deletedAt === null && p.archivedAt === null);
-  if (!project) return err(appError('not_found', 'Project not found'));
+  if (!project || !reachesProject(ctx, project.id)) return err(appError('not_found', 'Project not found'));
   const moving = project.id !== current.projectId;
   const category = operation === 'complete' ? 'completed' : operation === 'cancel' ? 'cancelled' : operation === 'reopen' ? 'unstarted' : current.statusCategory;
   const status = patch.statusId !== undefined
@@ -129,7 +129,7 @@ export const planTaskChange = (ctx: Ctx, operation: Operation, idOrRef: string, 
   const key = taskKey(idOrRef);
   if (!key.ok) return key;
   const current = snapshot.tasks.find((t) => t.deletedAt === null && matchesTask(t, key.value));
-  if (!current) return err(appError('not_found', 'Task not found'));
+  if (!current || !reachesProject(ctx, current.projectId)) return err(appError('not_found', 'Task not found'));
   const condition = checkTaskVersion(current, ifMatch);
   if (!condition.ok) return condition;
   const next = changedTask(ctx, current, parsed.data, snapshot, at, operation);

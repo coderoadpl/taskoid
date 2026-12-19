@@ -1,6 +1,6 @@
 import { appError, decodePublicId, err, generateKeyBetween, labelSchema, labelUpdateSchema, newLabelSchema, ok, validation, validationDetails } from '@taskoid/domain';
 import { emptyProjectInputSchema, encodeCursor, labelIdSchema, labelToWire, pageQuerySchema } from '@taskoid/contract';
-import { authorizeTenant } from '../authorize.js';
+import { authorizeTenant, listedTokenDenial } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import { checkCatalogCondition, applyCatalog, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type catalogWire } from '../project-catalog.js';
 import type { StoredResponse, WriteRequest } from '../write.js';
@@ -26,6 +26,8 @@ export const writeLabel = async (ctx: Ctx, command: 'create' | 'update' | 'delet
   request: WriteRequest, serialize: (data: ReturnType<typeof catalogWire>) => StoredResponse) => {
   const scope = authorizeTenant(ctx, 'label:write');
   if (!scope.ok) return scope;
+  const listed = listedTokenDenial(ctx, 'change workspace-wide labels');
+  if (listed) return err(listed);
   const actor = ctx.identity.actor;
   if (!actor || actor.disabledAt !== null || actor.tenantId !== scope.value) return err(appError('forbidden', 'A live workspace actor is required'));
   if (command === 'delete' && ctx.identity.actor?.kind === 'agent') return err(appError('proposal_required', 'Deleting a label requires a human-approved proposal'));
