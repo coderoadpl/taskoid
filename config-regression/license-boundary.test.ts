@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { runProbe } from './probe-process.js';
+import { probeBudget, runJsonProbe } from './probe-process.js';
 
 // The fixture prefix differs from gates.test.ts's: both probes plant into
 // packages/domain/src in parallel and would otherwise sweep each other's files.
@@ -91,12 +91,12 @@ beforeAll(async () => {
     writeFileSync(abs, fixture.content, 'utf8');
   }
 
-  const eslintRun = await runProbe(
+  const eslintResults = await runJsonProbe<EslintResult[]>(
+    'eslint',
     join(demoRoot, 'node_modules', '.bin', 'eslint'),
     ['--format', 'json', ...fixtures.map((fixture) => join(demoRoot, fixture.rel))],
-    { cwd: demoRoot, encoding: 'utf8', timeout: 55_000, maxBuffer: 32 * 1024 * 1024 },
+    { cwd: demoRoot },
   );
-  const eslintResults: EslintResult[] = JSON.parse(eslintRun.stdout);
   for (const result of eslintResults) {
     const errors = result.messages.filter((message) => message.severity === 2);
     eslintRules.set(
@@ -105,19 +105,14 @@ beforeAll(async () => {
     );
   }
 
-  const depRun = await runProbe(
-    join(demoRoot, 'node_modules', '.bin', 'depcruise'),
-    ['--output-type', 'json', ...APACHE_PACKAGES.map(probeDir)],
-    { cwd: demoRoot, encoding: 'utf8', timeout: 55_000, maxBuffer: 32 * 1024 * 1024 },
-  );
-  const depReport: {
+  const depReport = await runJsonProbe<{
     summary: { violations: Array<{ from: string; rule: { name: string; severity: string } }> };
-  } = JSON.parse(depRun.stdout);
+  }>('depcruise', join(demoRoot, 'node_modules', '.bin', 'depcruise'), ['--output-type', 'json', ...APACHE_PACKAGES.map(probeDir)], { cwd: demoRoot });
   for (const violation of depReport.summary.violations) {
     if (violation.rule.severity !== 'error') continue;
     depcruiseRules.set(violation.from, [...(depcruiseRules.get(violation.from) ?? []), violation.rule.name]);
   }
-}, 120_000);
+}, probeBudget(2));
 
 afterAll(() => {
   for (const pkg of APACHE_PACKAGES) rmSync(join(demoRoot, probeDir(pkg)), { recursive: true, force: true });

@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import type { Linter } from 'eslint';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { probeBudget, probeFailure, runDiagnosedProbe } from './probe-process.js';
+import { probeBudget, runJsonProbe } from './probe-process.js';
 
 /**
  * Behavioral config-regression probes: they prove the lint/depcruise gates still
@@ -156,17 +156,10 @@ const ESLINT_EXIT_CODES = [0, 1];
 const eslintBin = join(demoRoot, 'node_modules', '.bin', 'eslint');
 const depBin = join(demoRoot, 'node_modules', '.bin', 'depcruise');
 
-const runGateProbe = async <T>(
+const runGateProbe = <T>(
   label: string, command: string, args: readonly string[],
   options: { exitCodes?: readonly number[]; input?: string } = {},
-): Promise<T> => {
-  const run = await runDiagnosedProbe(label, command, args, { cwd: demoRoot, ...options });
-  try {
-    return JSON.parse(run.stdout);
-  } catch (error) {
-    throw probeFailure(run, 'printed no JSON on stdout', error);
-  }
-};
+): Promise<T> => runJsonProbe<T>(label, command, args, { cwd: demoRoot, ...options });
 
 beforeAll(async () => {
   sweep();
