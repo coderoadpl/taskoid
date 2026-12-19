@@ -12,13 +12,13 @@ import type { JobRequest } from '../jobs.js';
 import type { AuditRepository } from '../ports.js';
 import { catalogWire, isCatalogRetry, planCatalog, planCatalogBatch, taskCascadeSchema, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
 import { executePlan, type AppliedWrite, type StoredResponse, type WriteRequest } from '../write.js';
-import { guardTaskReplay } from '../task-replay.js';
+import { guardTaskRelationReplay, guardTaskReplay } from '../task-replay.js';
 import { planTaskDelete, planTaskRestore } from './task-trash.js';
 import { advanceSnapshot } from './task-bulk.js';
 import { chooseStatus, inheritEpic, liveActor } from './task-update.js';
 import { rootOf, taskDescendants, validateTaskTree } from './task-tree.js';
 import { batchWorkLogLinks, concealedTasks, detachGroupOf, epicBatchRequest, epicSelection, planEpicBatchRevert, planEpicRevert, replayData, visibleTaskItems, withReplayData, workLogLinksWire, type EpicPlan } from './epics.js';
-import { guardTaskRelationReplay, planTaskRelationRevert, taskRelationRevertSelection } from './task-relations.js';
+import { planTaskRelationRevert, taskRelationRevertSelection } from './task-relations.js';
 import { authorizeCommentRevert, planCommentRevert } from './comments.js';
 import { projectProposalError } from './projects.js';
 

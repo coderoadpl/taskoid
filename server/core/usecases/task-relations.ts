@@ -1,13 +1,12 @@
-import { allowsProject, appError, decodePublicId, err, isOpenBlocker, normalizeTaskRelation, ok, sameTaskRelation, validateRelationGraph, validation, validationDetails,
+import { appError, decodePublicId, err, isOpenBlocker, normalizeTaskRelation, ok, sameTaskRelation, validateRelationGraph, validation, validationDetails,
   type AppError, type AuditEvent, type Result, type TaskRelation } from '@taskoid/domain';
 import { emptyProjectInputSchema, taskRelationCreateInputSchema, taskRelationFromWire, taskRelationToWire, taskRelationView,
   type TaskRelationWriteResult } from '@taskoid/contract';
-import { z } from 'zod';
-import { authorizeTenant, mayOnProject, mayWithToken } from '../authorize.js';
+import { authorizeTenant, mayOnProject } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import type { TaskRepository } from '../ports.js';
 import { isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
-import { executePlan, type AppliedWrite, type StoredResponse, type WriteRequest } from '../write.js';
+import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
 import { liveActor, taskKey } from './task-update.js';
 
 const missingTask = () => err(appError('not_found', 'Task not found'));
@@ -136,18 +135,6 @@ const deletedEdge = (event: AuditEvent) => taskRelationFromWire(Object.fromEntri
 export const taskRelationRevertSelection = (event: AuditEvent, id: string) => {
   const deleted = event.action === 'task_relation.delete' ? deletedEdge(event) : null;
   return { relationWrite: { relationId: id, keys: deleted ? [{ id: deleted.fromTaskId }, { id: deleted.toTaskId }] : [], checkGraph: deleted?.kind === 'blocks', includeTrashed: event.action === 'task_relation.create' } };
-};
-
-const revertReceiptSchema = z.object({ data: z.object({ entity: z.unknown() }) });
-export const guardTaskRelationReplay = async (ctx: Ctx, tenantId: string, deps: Pick<CatalogDeps, 'catalog'>, replay: AppliedWrite): Promise<Result<AppliedWrite, AppError>> => {
-  const receipt = revertReceiptSchema.safeParse(JSON.parse(replay.response.body));
-  const edge = receipt.success ? taskRelationFromWire(receipt.data.data.entity) : null;
-  if (!edge) return missingEdge();
-  const snapshot = await deps.catalog.snapshot(tenantId, { relationWrite: { keys: [{ id: edge.fromTaskId }, { id: edge.toTaskId }], relationId: edge.id, includeTrashed: true } });
-  const { from, to } = endpoints(snapshot, edge);
-  if (!from || !to || !allowsProject(ctx.identity.projectAccess, from.projectId) || !allowsProject(ctx.identity.projectAccess, to.projectId)) return missingEdge();
-  if (!mayWithToken(ctx, 'task:read')) return err(appError('conflict', 'This request was already applied; the token cannot read the stored relation', { reason: 'already_applied' }));
-  return ok(replay);
 };
 
 export const planTaskRelationRevert = (ctx: Ctx, event: AuditEvent, id: string, snapshot: CatalogSnapshot,
