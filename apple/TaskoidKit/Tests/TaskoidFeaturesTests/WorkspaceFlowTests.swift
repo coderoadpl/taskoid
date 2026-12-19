@@ -48,6 +48,33 @@ struct WorkspaceFlowTests {
         #expect(!projects.rows.contains { $0.entityId == "private" })
     }
 
+    @Test @MainActor func derivedListsFollowNewContentsSelectionAndFilter() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        try await fixture.repository.synchronize(poll: false)
+        await fixture.transport.setVerification(.network)
+        let model = MacTasksModel(repository: fixture.repository, timezone: "Europe/Warsaw", now: { WorkspaceFixture.now })
+        await model.reload()
+        #expect(model.dispatch(.navigate(.inbox)))
+        #expect(model.dispatch(.next))
+        #expect(model.selectedTask?.title == model.taskGroups.first?.tasks.first?.title)
+        let inbox = try #require(model.selectedTask)
+        let statuses = try #require(model.contents?.statuses)
+        #expect(model.statusByID.keys.sorted() == statuses.map(\.id).sorted())
+
+        try await fixture.repository.edit(inbox, change: .init(title: "Renamed in place"))
+        await model.reload()
+        #expect(model.taskGroups.flatMap(\.tasks).map(\.title) == ["Renamed in place"])
+        #expect(model.selectedTask?.title == "Renamed in place")
+
+        #expect(model.dispatch(.navigate(.project("app"))))
+        #expect(model.selectedTask == nil)
+        model.filter = .blocked
+        #expect(model.taskGroups.flatMap(\.tasks).map(\.id) == ["c"])
+        model.filter = .all
+        #expect(model.taskGroups.flatMap(\.tasks).map(\.id) == ["b", "c", "d", "e"])
+    }
+
     @Test func discreteWritesQueueOfflineAndReplayWithProjectionETags() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }

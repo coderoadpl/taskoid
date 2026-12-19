@@ -33,6 +33,16 @@ package final class GRDBTaskoidStore: TaskoidStore {
                  legacyURL: location.widgetsAvailable ? legacy?.databaseURL(for: identity.key) : nil)
     }
 
+    @concurrent
+    package static func openInBackground(
+        location: StoreLocation,
+        identity: StoreIdentity,
+        options: StoreOptions = StoreOptions(),
+        migratingFrom legacy: StoreLocation? = nil
+    ) async throws -> GRDBTaskoidStore {
+        try open(location: location, identity: identity, options: options, migratingFrom: legacy)
+    }
+
     package static func open(
         at databaseURL: URL,
         identity: StoreIdentity,

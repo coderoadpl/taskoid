@@ -1,0 +1,7 @@
+- op: remove
+  path: /metadata/annotations/cert-manager.io~1cluster-issuer
+- op: remove
+  path: /spec/tls
+- op: replace
+  path: /spec/rules/0/http/paths/0/path
+  value: /<REHEARSAL_PATH>

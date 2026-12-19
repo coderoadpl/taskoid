@@ -21,7 +21,7 @@ export const registerEpicRoutes = (app: EpicApp, deps: AppDeps) => {
     const body = await readJsonBody(c.req);
     if (!body.ok) return respond(c.req, body);
     const identity = c.get('identity');
-    const request = parseWriteRequest(c.req.raw, body.value, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body.value, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await run(ctxOf(identity), body.value, request.value, (data) => storedResponse(c.req, ok(data)), c.req.param('id') ?? '');
     if (!result.ok) return respond(c.req, result);
@@ -37,7 +37,7 @@ export const registerEpicRoutes = (app: EpicApp, deps: AppDeps) => {
       let body: unknown = {};
       try { body = text === '' ? {} : JSON.parse(text); } catch { return respond(c.req, err(validation('Invalid JSON'))); }
       const identity = c.get('identity');
-      const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+      const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
       if (!request.ok) return respond(c.req, request);
       const result = await writeEpic(ctxOf(identity), command, command === 'create' ? null : c.req.param('id') ?? '', body, deps, request.value, (data) => {
         const response = storedResponse(c.req, ok(data));

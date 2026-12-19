@@ -46,18 +46,25 @@ export const clearMailpit = async (baseUrl: string): Promise<void> => {
   await fetch(`${baseUrl}/api/v1/messages`, { method: 'DELETE' });
 };
 
+export interface LinkQuery {
+  readonly timeoutMs?: number;
+  readonly origin?: string;
+}
+
 /**
  * Polls Mailpit for a captured message addressed to `email` whose body carries a
  * URL matching `pattern`, and returns that URL. Every message to the address is
  * inspected, not just the newest, so an inbox holding both a sign-in link and a
- * reset link still yields the one being waited for. Throws after `timeoutMs`.
+ * reset link still yields the one being waited for. With `origin`, only links to
+ * that server count, so a run sharing Mailpit with another run on the same host
+ * never takes the other run's link. Throws after `timeoutMs`.
  */
 const fetchLink = async (
   baseUrl: string,
   email: string,
   pattern: RegExp,
   description: string,
-  timeoutMs: number,
+  { timeoutMs = 15000, origin }: LinkQuery,
 ): Promise<string> => {
   const target = email.toLowerCase();
   const deadline = Date.now() + timeoutMs;
@@ -72,8 +79,10 @@ const fetchLink = async (
         const bodyRes = await fetch(`${baseUrl}/api/v1/message/${message.ID}`);
         if (!bodyRes.ok) continue;
         const body = messageBodySchema.parse(await bodyRes.json());
-        const link = pattern.exec(body.Text) ?? pattern.exec(body.HTML);
-        if (link) return link[0];
+        const link = [body.Text, body.HTML]
+          .flatMap((text) => text.match(new RegExp(pattern, 'g')) ?? [])
+          .find((candidate) => origin === undefined || new URL(candidate).origin === new URL(origin).origin);
+        if (link !== undefined) return link;
       }
     }
     await sleep(300);
@@ -81,20 +90,13 @@ const fetchLink = async (
   throw new Error(`No ${description} captured for ${email} in Mailpit within ${timeoutMs / 1000}s`);
 };
 
-export const fetchMagicLink = (baseUrl: string, email: string, timeoutMs = 15000): Promise<string> =>
-  fetchLink(baseUrl, email, MAGIC_LINK, 'magic link', timeoutMs);
+export const fetchMagicLink = (baseUrl: string, email: string, query: LinkQuery = {}): Promise<string> =>
+  fetchLink(baseUrl, email, MAGIC_LINK, 'magic link', query);
 
 /** The provider's reset callback URL, which redirects to the app's reset form. */
-export const fetchPasswordResetLink = (
-  baseUrl: string,
-  email: string,
-  timeoutMs = 15000,
-): Promise<string> => fetchLink(baseUrl, email, PASSWORD_RESET_LINK, 'password-reset link', timeoutMs);
+export const fetchPasswordResetLink = (baseUrl: string, email: string, query: LinkQuery = {}): Promise<string> =>
+  fetchLink(baseUrl, email, PASSWORD_RESET_LINK, 'password-reset link', query);
 
 /** The sign-up confirmation link; following it flips `emailVerified` and unlocks `tenant:create`. */
-export const fetchEmailVerificationLink = (
-  baseUrl: string,
-  email: string,
-  timeoutMs = 15000,
-): Promise<string> =>
-  fetchLink(baseUrl, email, EMAIL_VERIFICATION_LINK, 'email-verification link', timeoutMs);
+export const fetchEmailVerificationLink = (baseUrl: string, email: string, query: LinkQuery = {}): Promise<string> =>
+  fetchLink(baseUrl, email, EMAIL_VERIFICATION_LINK, 'email-verification link', query);

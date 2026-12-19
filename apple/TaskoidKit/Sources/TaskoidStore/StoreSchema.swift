@@ -1,8 +1,8 @@
 import GRDB
 
 package enum StoreSchema {
-    package static let version = 3
-    package static let migrationIdentifiers = ["v1", "v2", "v3"]
+    package static let version = 4
+    package static let migrationIdentifiers = ["v1", "v2", "v3", "v4"]
 
     package static let projectionTables = [
         "project", "status", "section", "label", "task", "epic", "comment", "task_relation", "task_label",
@@ -42,6 +42,13 @@ package enum StoreSchema {
                 ) WITHOUT ROWID;
                 CREATE INDEX widget_project_tasks_entityId ON widget_project_tasks(entityId);
                 UPDATE meta SET value = '3' WHERE key = 'schemaVersion';
+                """)
+        }
+        migrator.registerMigration("v4") { db in
+            try db.execute(sql: """
+                ALTER TABLE outbox ADD COLUMN retryAt INTEGER;
+                ALTER TABLE outbox ADD COLUMN serverFailures INTEGER NOT NULL DEFAULT 0;
+                UPDATE meta SET value = '4' WHERE key = 'schemaVersion';
                 """)
         }
         return migrator

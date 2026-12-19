@@ -67,6 +67,13 @@ outside this contract.
 - retryable: false
 - Meaning: The upstream identity is not the pinned owner of this instance; `details.reason` names the failed check.
 
+## recent_auth_required
+
+- HTTP: 403
+- CLI exit: 3
+- retryable: false
+- Meaning: The action needs a session signed in within `details.maxAgeSeconds` seconds; sign in again and retry.
+
 ## not_found
 
 - HTTP: 404

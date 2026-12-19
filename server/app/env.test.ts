@@ -1,7 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { parseEnv as parseDotenv } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   DEFAULT_DATABASE_URL,
+  ENV_EXAMPLE_SECRET,
   databaseEnvSchema,
   observabilityEnvSchema,
   seedEnvSchema,
@@ -15,11 +18,15 @@ beforeEach(() => {
   vi.stubEnv('VERCEL_URL', undefined);
   vi.stubEnv('SECURE_COOKIES', undefined);
   vi.stubEnv('TENANT_CREATION', undefined);
+  vi.stubEnv('NODE_ENV', undefined);
+  vi.stubEnv('KUBERNETES_SERVICE_HOST', undefined);
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
 });
+
+const productionSecret = 'a-real-production-secret-value-of-48-characters';
 
 describe('loadEnv', () => {
   it('keeps the auth rate limiter on by default', () => {
@@ -39,13 +46,14 @@ describe('loadEnv', () => {
   it('prefers an explicit APP_BASE_URL over the deployment URL', () => {
     vi.stubEnv('VERCEL_URL', 'preview-abc.vercel.app');
     vi.stubEnv('APP_BASE_URL', 'https://taskoid.vercel.app');
+    vi.stubEnv('SECURE_COOKIES', 'true');
+    vi.stubEnv('BETTER_AUTH_SECRET', productionSecret);
     expect(loadEnv().APP_BASE_URL).toBe('https://taskoid.vercel.app');
   });
 
   it('parses SECURE_COOKIES as a boolean flag', () => {
     vi.stubEnv('SECURE_COOKIES', 'true');
-    // A non-Vercel deploy with hardened cookies must supply a real secret.
-    vi.stubEnv('BETTER_AUTH_SECRET', 'a-real-production-secret-value');
+    vi.stubEnv('BETTER_AUTH_SECRET', productionSecret);
     expect(loadEnv().SECURE_COOKIES).toBe(true);
   });
 
@@ -74,7 +82,7 @@ const deployed = (): NodeJS.ProcessEnv => ({
   VERCEL: '1',
   DB_DRIVER: 'neon-http',
   SECURE_COOKIES: 'true',
-  BETTER_AUTH_SECRET: 'a-real-production-secret-value',
+  BETTER_AUTH_SECRET: productionSecret,
 });
 
 const tailscaleEnv = {
@@ -147,6 +155,26 @@ describe('Tailscale configuration', () => {
     expect(parseEnv({ ...tailscaleEnv, TASKOID_TAILSCALE_TAGGED_AGENTS: vars.TASKOID_TAILSCALE_TAGGED_AGENTS }).success).toBe(false);
   });
 
+  it('refuses to boot inside a Kubernetes pod, whose containers share loopback', () => {
+    const result = parseEnv({ ...tailscaleEnv, KUBERNETES_SERVICE_HOST: '10.96.0.1' });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.flatten().fieldErrors.KUBERNETES_SERVICE_HOST?.[0]).toMatch(/TASKOID_TAILSCALE_ALLOW_KUBERNETES_LOOPBACK=true/);
+    }
+  });
+
+  it('boots inside a Kubernetes pod only on the explicit opt-in', () => {
+    const inPod = { ...tailscaleEnv, KUBERNETES_SERVICE_HOST: '10.96.0.1' };
+    expect(parseEnv({ ...inPod, TASKOID_TAILSCALE_ALLOW_KUBERNETES_LOOPBACK: 'true' }).success).toBe(true);
+    expect(parseEnv({ ...inPod, TASKOID_TAILSCALE_ALLOW_KUBERNETES_LOOPBACK: 'false' }).success).toBe(false);
+    expect(parseEnv({ ...inPod, TASKOID_TAILSCALE_ALLOW_KUBERNETES_LOOPBACK: 'yes' }).success).toBe(false);
+    expect(parseEnv({ ...tailscaleEnv, KUBERNETES_SERVICE_HOST: '' }).success).toBe(true);
+  });
+
+  it('leaves Better Auth mode unaffected inside Kubernetes', () => {
+    expect(parseEnv({ ...localDev(), KUBERNETES_SERVICE_HOST: '10.96.0.1' }).success).toBe(true);
+  });
+
   it('rejects the serverless entry even if there is no platform env marker', () => {
     for (const [key, value] of Object.entries(tailscaleEnv)) vi.stubEnv(key, value);
     expect(() => loadEnv('serverless')).toThrow('requires the native Node listener');
@@ -197,6 +225,98 @@ describe('production env hardening (B2)', () => {
         expect(result.error.flatten().fieldErrors.SECURE_COOKIES).toBeDefined();
       }
     });
+  });
+
+  describe('production detection', () => {
+    const selfHost = (overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({
+      DB_DRIVER: 'node-postgres',
+      APP_BASE_DOMAIN: 'taskoid.example.test',
+      APP_BASE_URL: 'https://taskoid.example.test',
+      SECURE_COOKIES: 'true',
+      BETTER_AUTH_SECRET: productionSecret,
+      ...overrides,
+    });
+    const fieldErrors = (source: NodeJS.ProcessEnv) => {
+      const result = parseEnv(source);
+      return result.success ? {} : result.error.flatten().fieldErrors;
+    };
+
+    it('accepts a hardened self-host deployment', () => {
+      expect(parseEnv(selfHost()).success).toBe(true);
+      expect(parseEnv(selfHost({ NODE_ENV: 'production' })).success).toBe(true);
+    });
+
+    it('treats an https APP_BASE_URL as production', () => {
+      const errors = fieldErrors(selfHost({ SECURE_COOKIES: 'false', BETTER_AUTH_SECRET: DEV_ONLY_SECRET }));
+      expect(errors.SECURE_COOKIES).toBeDefined();
+      expect(errors.BETTER_AUTH_SECRET).toBeDefined();
+    });
+
+    it('treats NODE_ENV=production on a real domain as production', () => {
+      const errors = fieldErrors(selfHost({
+        APP_BASE_URL: 'http://taskoid.example.test', SECURE_COOKIES: 'false', NODE_ENV: 'production',
+      }));
+      expect(errors.SECURE_COOKIES).toBeDefined();
+    });
+
+    it.each([
+      ['a base domain', { APP_BASE_DOMAIN: 'taskoid.example.test' }],
+      ['a base URL', { APP_BASE_URL: 'http://taskoid.example.test:46317' }],
+    ])('treats NODE_ENV=production with %s off localhost as production', (_label, overrides) => {
+      expect(parseEnv({ ...localDev(), NODE_ENV: 'production', ...overrides }).success).toBe(false);
+    });
+
+    it.each([undefined, 'http://localhost:46317', 'http://127.0.0.1:46317', 'http://[::1]:46317'])(
+      'keeps the stock localhost Docker stack playable under NODE_ENV=production (%s)', (url) => {
+        expect(parseEnv({
+          DB_DRIVER: 'node-postgres', NODE_ENV: 'production', APP_BASE_DOMAIN: 'localhost',
+          APP_BASE_URL: url, SECURE_COOKIES: 'false', BETTER_AUTH_SECRET: ENV_EXAMPLE_SECRET,
+        }).success).toBe(true);
+      },
+    );
+
+    it('keeps the copied .env.example parseable as a local stack and refuses its secret in production', () => {
+      const example = parseDotenv(readFileSync(new URL('../../.env.example', import.meta.url), 'utf8'));
+      expect(example.BETTER_AUTH_SECRET).toBe(ENV_EXAMPLE_SECRET);
+      expect(parseEnv({ ...example, NODE_ENV: 'production' }).success).toBe(true);
+      expect(fieldErrors({ ...example, ...selfHost({ BETTER_AUTH_SECRET: example.BETTER_AUTH_SECRET }) }).BETTER_AUTH_SECRET?.[0])
+        .toMatch(/real entropy/);
+    });
+
+    it('refuses the .env.example placeholder secret on Vercel', () => {
+      expect(fieldErrors({ ...deployed(), BETTER_AUTH_SECRET: ENV_EXAMPLE_SECRET }).BETTER_AUTH_SECRET).toBeDefined();
+    });
+
+    it('refuses a production secret shorter than 32 characters', () => {
+      expect(fieldErrors(selfHost({ BETTER_AUTH_SECRET: 'x'.repeat(31) })).BETTER_AUTH_SECRET?.[0]).toMatch(/at least 32/);
+      expect(parseEnv(selfHost({ BETTER_AUTH_SECRET: 'x'.repeat(32) })).success).toBe(true);
+    });
+
+    it('still accepts a short non-placeholder secret in local dev', () => {
+      expect(parseEnv({ ...localDev(), BETTER_AUTH_SECRET: 'local-dev-secret-16' }).success).toBe(true);
+    });
+  });
+
+  describe('INTERNAL_HOST', () => {
+    it('defaults the internal listener to IPv4 loopback', () => {
+      const result = parseEnv(localDev());
+      expect(result.success && result.data.INTERNAL_HOST).toBe('127.0.0.1');
+    });
+
+    it.each(['0.0.0.0', '::', '10.247.0.2'])('accepts the IP literal %s', (host) => {
+      const result = parseEnv({ ...localDev(), INTERNAL_HOST: host });
+      expect(result.success && result.data.INTERNAL_HOST).toBe(host);
+    });
+
+    it('refuses a hostname', () => {
+      expect(parseEnv({ ...localDev(), INTERNAL_HOST: 'app.internal' }).success).toBe(false);
+    });
+  });
+
+  it('refuses an invalid AUTH_TRUSTED_PROXIES entry at boot', () => {
+    expect(parseEnv({ ...localDev(), AUTH_TRUSTED_PROXIES: '10.0.0.0/24,proxy.example.test' }).success).toBe(false);
+    const result = parseEnv({ ...localDev(), AUTH_TRUSTED_PROXIES: '10.0.0.0/24' });
+    expect(result.success && result.data.AUTH_TRUSTED_PROXIES).toEqual(['10.0.0.0/24']);
   });
 
   describe('DB_DRIVER on Vercel', () => {
@@ -282,5 +402,25 @@ describe('config subsets', () => {
     expect(parsed.OTEL_SERVICE_NAME).toBe('taskoid-server');
     expect(parsed.OTEL_EXPORTER_OTLP_ENDPOINT).toBeUndefined();
     expect(parsed.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT).toBeUndefined();
+  });
+});
+
+describe('OAUTH_SERVER', () => {
+  const peppers = { TOKEN_PEPPERS: `1:${'p'.repeat(32)}` };
+
+  it('is off by default and accepts on with token peppers', () => {
+    const parsed = parseEnv(localDev());
+    expect(parsed.success && parsed.data.OAUTH_SERVER).toBe('off');
+    expect(parseEnv({ ...localDev(), ...peppers, OAUTH_SERVER: 'on' }).success).toBe(true);
+    expect(parseEnv({ ...deployed(), ...peppers, OAUTH_SERVER: 'on', APP_BASE_URL: 'https://taskoid.example' }).success).toBe(true);
+  });
+
+  it.each([
+    ['without token peppers', { ...localDev(), OAUTH_SERVER: 'on' }],
+    ['over plain http when deployed', { ...deployed(), ...peppers, OAUTH_SERVER: 'on', APP_BASE_URL: 'http://taskoid.example' }],
+    ['in tailscale-single-owner mode', { ...tailscaleEnv, ...peppers, OAUTH_SERVER: 'on' }],
+    ['with an unknown value', { ...localDev(), OAUTH_SERVER: 'yes' }],
+  ])('is refused %s', (_label, source) => {
+    expect(parseEnv(source).success).toBe(false);
   });
 });

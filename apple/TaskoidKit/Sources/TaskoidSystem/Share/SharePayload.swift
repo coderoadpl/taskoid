@@ -19,8 +19,39 @@ public enum SharePayloadExtractor {
         }
     }
 
+    public enum Input: Equatable, Sendable {
+        case link(title: String?, url: URL?, text: String?)
+        case text(String)
+        case title(String)
+    }
+
     package static let textLimit = 2_000
     private static let rawLimit = 4 * textLimit
+
+    public static func extract(from inputs: [Input]) throws -> SharePayload {
+        var rejectedLink = false
+        for case let .link(title, url, text) in inputs {
+            guard let url else {
+                rejectedLink = true
+                continue
+            }
+            do { return try extract(title: title, url: url, text: text) }
+            catch Failure.unsupportedURL { rejectedLink = true }
+        }
+        for case let .link(_, _, text?) in inputs {
+            do { return try extract(text: text) }
+            catch Failure.empty { }
+        }
+        for case let .text(text) in inputs {
+            do { return try extract(text: text) }
+            catch Failure.empty { }
+        }
+        for case let .title(title) in inputs {
+            do { return try extract(title: title) }
+            catch Failure.empty { }
+        }
+        throw rejectedLink ? Failure.unsupportedURL : Failure.empty
+    }
 
     public static func extract(title: String? = nil, url: URL? = nil, text: String? = nil) throws -> SharePayload {
         let link = url?.absoluteString

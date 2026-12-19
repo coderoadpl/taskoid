@@ -65,7 +65,7 @@ rejected.)
 - `pnpm run e2e` = the **browser** gate: Playwright drives a real Chromium over
   the real stack (isolated `taskoid_e2e` DB, `localhost` registered as a
   single-tenant custom domain, `entry.node.ts` serving the built bundle) across
-  <!--count:e2e-specs-->19<!--/count--> spec files (<!--count:e2e-tests-->50<!--/count--> tests): `app.spec.ts` (login → seeded todos → add-todo →
+  <!--count:e2e-specs-->20<!--/count--> spec files (<!--count:e2e-tests-->54<!--/count--> tests): `app.spec.ts` (login → seeded todos → add-todo →
   failed-login → cache headers → liveness/readiness → anonymous redirect to
   login), `board.spec.ts` (the personal board: add,
   reorder, persist across reload, move across columns, undo) and
@@ -92,7 +92,9 @@ rejected.)
   agent edit, inserted into `taskoid_e2e`'s audit log, pulses the card and the sidebar project count) and
   `overview-portfolio.spec.ts` (a pillar with a subproject and an epic seeded through the API: rollups, epic %, a blocked
   task opening the inspector and the Open thread link at 1440 and 390 with no horizontal overflow, then the portfolio bar
-  and the phone cards). The harness boots the
+  and the phone cards) and `together-sign-in.spec.ts` (ADR-0022: no Together button on the dormant harness; on a second
+  server with the `TOGETHER_OIDC_*` block, `scripts/e2e-together-server.ts` on 29391 against the mock issuer on 29392,
+  the linked owner lands on `/app`, another subject is denied and sees its own id, a replayed callback fails). The harness boots the
   server with `AUTH_RATE_LIMIT: 'off'` (`scripts/e2e-server.ts`) — the baseline
   is on (including dev), but the specs replay many logins that would otherwise
   trip the limiter and flake the run. It needs a browser and Postgres, so it is
@@ -223,7 +225,7 @@ not the compiler, is what guarantees they are done.
   web/contract sources; on that warning run `pnpm run build:web` or switch to
   `dev:web`.
 - Ports: API 46317, internal domain-check 46318, Vite dev 46381, Postgres 46354,
-  Mailpit SMTP 46325 / HTTP 46380, e2e harness 29390 (below the Linux and macOS
+  Mailpit SMTP 46325 / HTTP 46380, e2e harness 29390, Together e2e server 29391 and its mock issuer 29392 (below the Linux and macOS
   ephemeral port ranges, #68; never 3000/8080/8000/5000/4200/5173/3001/5432).
 - `pnpm run db:up` / `db:down` drive Docker Compose when a daemon answers and a
   native per-user Postgres + Mailpit otherwise (`TASKOID_DEV_STACK` forces one;

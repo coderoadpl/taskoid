@@ -267,7 +267,10 @@ describe('AppLayout', () => {
       }),
     );
 
-    await renderApp();
+    const { queryClient } = await renderApp();
+    const previousSession = ['previous-session-fixture'];
+    queryClient.setQueryDefaults(previousSession, { gcTime: Infinity });
+    queryClient.setQueryData(previousSession, 'cached before sign-out');
     await screen.findByText('ledger content');
     await userEvent.click(screen.getByRole('button', { name: 'Switch tenant' }));
     const menu = await screen.findByRole('menu');
@@ -282,6 +285,7 @@ describe('AppLayout', () => {
 
     expect(await screen.findByText('login page')).toBeInTheDocument();
     expect(signedOut).toBe(true);
+    expect(queryClient.getQueryData(previousSession)).toBeUndefined();
   });
 
   it('shows the create-tenant onboarding when the caller has no tenant on this host', async () => {

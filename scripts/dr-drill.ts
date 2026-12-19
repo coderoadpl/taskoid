@@ -10,7 +10,7 @@ import { assertDrillDatabaseUrl, createNfr9Budget, drillRestoreEnv, libpqEnv } f
 import { assertDrWorkloadPresent, captureDrState, diffDrStates, diffTableCounts, signIn, writeDrWorkload, type TableCounts } from './dr-workload.js';
 import { ensurePgClient, pgClientEnv } from './pg-client.js';
 import { bootServer, ephemeralPort, killServer } from './server-harness.js';
-import { databaseUrlFor, startSeededServer } from './seeded-stack.js';
+import { databaseUrlFor, startSeededServerOn } from './seeded-stack.js';
 import { assert, rootDir, run, SmokeFailure, tsxBin } from './smoke-cli.js';
 
 const SOURCE_DB = 'taskoid_dr_source';
@@ -58,7 +58,7 @@ try {
   const drillStarted = Date.now();
   const budget = createNfr9Budget(drillStarted, NFR9_LIMIT_MS);
 
-  const source = await timed('source database (create, migrate, seed, boot)', () => startSeededServer(SOURCE_DB, { AUTH_RATE_LIMIT: 'off' }));
+  const source = await timed('source database (create, migrate, seed, boot)', () => startSeededServerOn(SOURCE_DB, { AUTH_RATE_LIMIT: 'off' }));
   stops.push(source.stop);
   const sourceAgent = createCliAgent({ baseUrl: source.baseUrl, tenant: TENANT, home: scratchDir('dr-source-cli-') });
   const sourceState = await timed('workload through the CLI', async () => {

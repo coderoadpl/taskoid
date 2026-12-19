@@ -13,6 +13,8 @@ import type { Ctx } from '../context.js';
 import type { EpicRepository } from '../ports.js';
 import { catalogRank, isCatalogRetry, planCatalog, planCatalogBatch, taskCascadeSchema, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
 import { executePlan, type AppliedWrite, type StoredResponse, type WriteRequest } from '../write.js';
+import { catalogTaskView, readsSensitive } from '../sensitive.js';
+import { guardReplayedTaskWrite, guardTaskReplay } from '../task-replay.js';
 import { inheritEpic, liveActor } from './task-update.js';
 import { taskDescendants } from './task-tree.js';
 
@@ -233,14 +235,14 @@ export const writeEpic = async (ctx: Ctx, command: EpicCommand, idOrRef: string 
     const snapshot = await deps.catalog.snapshot(scope.value, epicSelection(idOrRef, [], command === 'restore', writesTasks));
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
-    if (replay.value) return ok(replay.value);
+    if (replay.value) return guardTaskReplay(ctx, scope.value, deps, replay.value);
     const planned = planEpicChange(ctx, command, key.value, parsed.data, snapshot, { at: deps.clock.nowIso(), nextId: () => deps.ids.nextId(), ifMatch: request.ifMatch });
     if (!planned.ok) return planned;
     const epic = planned.value.epic;
     const progress = writesTasks || command === 'create' ? null : (await progressFor(ctx, scope.value, [epic], deps))(epic.id);
     const plan = { ...planCatalog(scope.value, planned.value.rows, planned.value.before, planned.value.action, deps), warnings: planned.value.warnings, concealed: concealedTasks(ctx, planned.value.changed) };
     const result = await executePlan(plan, request, () => epicOutput(ctx, snapshot, planned.value, progress), serialize, (write) => deps.catalog.apply(write, snapshot.revision));
-    if (!isCatalogRetry(result)) return result;
+    if (!isCatalogRetry(result)) return guardReplayedTaskWrite(ctx, scope.value, deps, result);
   }
   return err(appError('conflict', 'Workspace is changing; retry the request'));
 };
@@ -288,7 +290,6 @@ const resolveEpicBatch = (ctx: Ctx, tenantId: string, snapshot: CatalogSnapshot,
 };
 
 type WorkLogLink = { workLogId: string; taskId: string };
-const readsSensitive = (ctx: Ctx) => ctx.identity.scopes?.includes('sensitive:read') !== false;
 const workLogAccess = (ctx: Ctx, snapshot: CatalogSnapshot, workLogId: string) => {
   const log = snapshot.workLogs.find((candidate) => candidate.id === workLogId);
   if (!log) return err(appError('not_found', 'Work log not found'));
@@ -321,14 +322,9 @@ export const batchWorkLogLinks = (event: AuditEvent): WorkLogLink[] => {
   });
 };
 
-const REDACTED = '[sensitive]';
 export const visibleTaskItems = (ctx: Ctx, projects: CatalogSnapshot['projects'], tasks: readonly Task[]) => {
-  const sensitive = new Set(projects.filter((p) => p.sensitivity === 'sensitive').map((p) => p.id));
-  const sensitiveReader = readsSensitive(ctx);
-  return tasks.filter((task) => mayOnProject(ctx, 'task:read', task.projectId)).map((task) => {
-    const item = taskListItem(task);
-    return sensitiveReader || !sensitive.has(task.projectId) ? item : { ...item, blockedReason: item.blockedReason === null ? null : REDACTED, externalRefs: [] };
-  });
+  const view = catalogTaskView(ctx, projects);
+  return tasks.filter((task) => mayOnProject(ctx, 'task:read', task.projectId)).map((task) => taskListItem(view(task)));
 };
 
 const storedEnvelopeSchema = z.looseObject({ ok: z.boolean(), data: z.unknown() });

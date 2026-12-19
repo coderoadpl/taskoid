@@ -1,0 +1,149 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: taskoid-tailnet
+  labels:
+    app.kubernetes.io/name: taskoid
+    app.kubernetes.io/component: tailnet
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: taskoid
+      app.kubernetes.io/component: tailnet
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: taskoid
+        app.kubernetes.io/component: tailnet
+        taskoid/db-client: "true"
+      annotations:
+        taskoid/release-sha: <RELEASE_SHA>
+        taskoid/config-revision: <CONFIG_REVISION>
+    spec:
+      serviceAccountName: taskoid-tailnet
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      imagePullSecrets:
+        - name: taskoid-registry
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: ghcr.io/coderoadpl/taskoid@sha256:<APP_DIGEST>
+          command: ["node", "server/app/entry.node.js"]
+          envFrom:
+            - configMapRef:
+                name: taskoid-tailnet-config
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: taskoid-app-env
+                  key: DATABASE_URL
+          startupProbe:
+            exec:
+              command: ["node", "-e", "fetch('http://127.0.0.1:46317/api/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+            periodSeconds: 3
+            failureThreshold: 20
+          livenessProbe:
+            exec:
+              command: ["node", "-e", "fetch('http://127.0.0.1:46317/api/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            exec:
+              command: ["node", "-e", "fetch('http://127.0.0.1:46317/api/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 192Mi, ephemeral-storage: 64Mi }
+            limits: { cpu: 500m, memory: 384Mi, ephemeral-storage: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: tailscale-socket
+              mountPath: /var/run/tailscale
+        - name: tailscaled
+          image: ghcr.io/tailscale/tailscale@sha256:<TAILSCALE_DIGEST>
+          env:
+            - name: TS_USERSPACE
+              value: "true"
+            - name: TS_KUBE_SECRET
+              value: taskoid-tailscale-state
+            - name: TS_HOSTNAME
+              value: <TAILNET_NODE_NAME>
+            - name: TS_SOCKET
+              value: /var/run/tailscale/tailscaled.sock
+            - name: TS_SERVE_CONFIG
+              value: /config/serve.json
+            - name: TS_ACCEPT_DNS
+              value: "false"
+            - name: TS_AUTH_ONCE
+              value: "true"
+            - name: TS_AUTHKEY
+              valueFrom:
+                secretKeyRef:
+                  name: taskoid-tailscale-auth
+                  key: TS_AUTHKEY
+          resources:
+            requests: { cpu: 20m, memory: 64Mi, ephemeral-storage: 32Mi }
+            limits: { cpu: 200m, memory: 128Mi, ephemeral-storage: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tailscale-socket
+              mountPath: /var/run/tailscale
+            - name: tailscale-tmp
+              mountPath: /tmp
+            - name: serve-config
+              mountPath: /config
+              readOnly: true
+            - name: kube-api
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: tailscale-tmp
+          emptyDir: {}
+        - name: tailscale-socket
+          emptyDir: {}
+        - name: serve-config
+          configMap:
+            name: taskoid-tailnet-config
+            items:
+              - key: serve.json
+                path: serve.json
+        - name: kube-api
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        fieldPath: metadata.namespace

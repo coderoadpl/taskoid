@@ -221,7 +221,7 @@ package struct HTTPSyncTransport: SyncTransport {
                details["reason"] as? String == "quick_add_unresolved" {
                 throw SyncError.quickAddUnresolved
             }
-            if [401, 403].contains(status), !AccessGuard.deniesAccess(.problem(error.kind)) {
+            if [401, 403].contains(status), error.kind != .signInDenied, !AccessGuard.deniesAccess(.problem(error.kind)) {
                 throw SyncError.httpDenial(status: status)
             }
             if error.kind == .cursorExpired && status != 410 { throw SyncError.invalidResponse }
@@ -241,6 +241,35 @@ package struct HTTPSyncTransport: SyncTransport {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
+            throw SyncError.invalidResponse
+        }
+    }
+}
+
+extension HTTPSyncTransport: ChangeFeedTransport {
+    package func changes(since: String, limit: Int) async throws -> SyncChangePage {
+        try await request { try await client.changes(.init(since: since, limit: limit)).data }
+    }
+
+    package func task(id: String) async throws -> SyncTaskWire {
+        try await request { try await WireJSON.decode(SyncTaskWire.self, from: WireJSON.encode(client.taskGet(id: id).data.task)) }
+    }
+
+    package func epic(id: String) async throws -> SyncEpicWire {
+        try await request { try await WireJSON.decode(SyncEpicWire.self, from: WireJSON.encode(client.epicGet(id: id).data)) }
+    }
+
+    package func comments(taskID: String) async throws -> [SyncCommentWire] {
+        try await request {
+            var items: [SyncCommentWire] = []
+            var cursor: String?
+            for _ in 0..<ChangeFeed.pageLimit {
+                let page = try await client.taskComments(id: taskID, query: .init(cursor: cursor, limit: ChangeFeed.pageSize)).data
+                items += try page.items.map { try WireJSON.decode(SyncCommentWire.self, from: WireJSON.encode($0)) }
+                guard let next = page.nextCursor else { return items }
+                guard next != cursor else { throw SyncError.invalidResponse }
+                cursor = next
+            }
             throw SyncError.invalidResponse
         }
     }

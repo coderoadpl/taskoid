@@ -1,0 +1,13 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: taskoid-migrate
+spec:
+  template:
+    spec:
+      containers:
+        - name: migrate
+          command:
+            - sh
+            - -c
+            - node server/adapters/db/migrate.js && node server/adapters/db/link-owner.js

@@ -59,6 +59,8 @@ package struct OutboxRecord: Codable, Hashable, Sendable, FetchableRecord, Mutab
     package var lastErrorCode: String?
     package var createdAt: Int64
     package var ackResult: Data?
+    package var retryAt: Int64?
+    package var serverFailures = 0
 
     package init(_ entry: NewOutboxEntry) {
         clientMutationId = entry.clientMutationId.uuidString.lowercased()
@@ -127,13 +129,13 @@ package struct OutboxRepository: Sendable {
     }
 
     package func claim(
-        id: Int64, lease: OutboxLease, now: Date, receiptBinding: String, accessEpoch: String?,
+        id: Int64, lease: OutboxLease, now: Date, accessEpoch: String?,
         checkOpen: @escaping @Sendable () throws -> Void
     ) async throws -> OutboxLeaseClaim? {
         let fence = OutboxLeaseClaim.Fence(accessEpoch: accessEpoch, checkOpen: checkOpen)
         return try await writer.write { db in
             guard try fence.allows(db) else { return nil }
-            return try Self.claim(id: id, lease: lease, now: now, binding: receiptBinding, fence: fence, in: db)
+            return try Self.claim(id: id, lease: lease, now: now, binding: nil, fence: fence, in: db)
         }
     }
 
@@ -162,10 +164,10 @@ package struct OutboxRepository: Sendable {
                 db,
                 sql: """
                     SELECT * FROM outbox
-                    WHERE state = 'queued' OR (state = 'attempted' AND leaseUntil < ?)
+                    WHERE (retryAt IS NULL OR retryAt <= ?) AND (state = 'queued' OR (state = 'attempted' AND leaseUntil < ?))
                     ORDER BY id
                     """,
-                arguments: [now.storeMilliseconds]
+                arguments: [now.storeMilliseconds, now.storeMilliseconds]
             )
         }
     }
@@ -185,6 +187,18 @@ package struct OutboxRepository: Sendable {
             claim: claim,
             sql: "UPDATE outbox SET state = 'queued', lastErrorCode = ?, leaseOwner = NULL, leaseUntil = NULL",
             arguments: [lastErrorCode]
+        )
+    }
+
+    package func postpone(id: Int64, claim: OutboxLeaseClaim, lastErrorCode: String, until retryAt: Date) async throws -> Bool {
+        try await updateLeased(
+            id: id,
+            claim: claim,
+            sql: """
+                UPDATE outbox SET state = 'queued', lastErrorCode = ?, retryAt = ?, serverFailures = serverFailures + 1,
+                    leaseOwner = NULL, leaseUntil = NULL
+                """,
+            arguments: [lastErrorCode, retryAt.storeMilliseconds]
         )
     }
 
@@ -208,6 +222,17 @@ package struct OutboxRepository: Sendable {
     package func prepareQuickCreate(id: Int64, claim: OutboxLeaseClaim) async throws -> Bool {
         try await updateLeased(
             id: id, claim: claim, sql: "UPDATE outbox SET quickCreatePrepared = 1", arguments: []
+        )
+    }
+
+    package func markSending(id: Int64, claim: OutboxLeaseClaim, now: Date, receiptBinding: String) async throws -> Bool {
+        try await updateLeased(
+            id: id, claim: claim,
+            sql: """
+                UPDATE outbox SET firstAttemptAt = CASE WHEN receiptBinding IS NULL THEN ? ELSE firstAttemptAt END,
+                    receiptBinding = COALESCE(receiptBinding, ?)
+                """,
+            arguments: [now.storeMilliseconds, receiptBinding]
         )
     }
 
@@ -245,7 +270,8 @@ package struct OutboxRepository: Sendable {
                 UPDATE outbox SET state = 'attempted', leaseOwner = ?, leaseUntil = ?,
                     receiptBinding = CASE WHEN firstAttemptAt IS NULL THEN ? ELSE receiptBinding END,
                     firstAttemptAt = COALESCE(firstAttemptAt, ?), attempts = attempts + 1
-                WHERE id = ? AND (state = 'queued' OR (state = 'attempted' AND leaseUntil < ?))
+                WHERE id = ? AND (retryAt IS NULL OR retryAt <= ?)
+                    AND (state = 'queued' OR (state = 'attempted' AND leaseUntil < ?))
                 RETURNING attempts
                 """,
             arguments: [
@@ -254,6 +280,7 @@ package struct OutboxRepository: Sendable {
                 binding,
                 nowMilliseconds,
                 id,
+                nowMilliseconds,
                 nowMilliseconds,
             ]
         )

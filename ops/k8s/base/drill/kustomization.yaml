@@ -1,0 +1,17 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: taskoid-drill
+resources:
+  - networkpolicies.yaml
+  - restore-verify-cronjob.yaml
+generatorOptions:
+  disableNameSuffixHash: true
+configMapGenerator:
+  - name: taskoid-drill-scripts
+    files:
+      - restore.sh=../../../backup/restore.sh
+      - table-counts.sql=../../../backup/table-counts.sql
+      - freshness.sql=scripts/freshness.sql
+      - fetch.sh=scripts/fetch.sh
+      - verify-restore.sh=scripts/verify-restore.sh
+      - app-check.sh=scripts/app-check.sh

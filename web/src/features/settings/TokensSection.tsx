@@ -52,6 +52,7 @@ const STATUS_LABEL: Record<ApiTokenStatus, Message> = {
 };
 
 const STATUS_COLOR = { active: 'success', expired: 'default', revoked: 'error' } as const;
+const RECENT_AUTH = { recent_auth_required: 'tokenRecentAuth' } as const;
 
 const isPreset = (value: string): value is TokenPreset => TOKEN_PRESETS.some((preset) => preset === value);
 
@@ -187,7 +188,7 @@ const CreateTokenForm = ({ onIssued }: { onIssued: (issued: Issued) => void }) =
             {create.isPending ? t('creatingToken') : t('createToken')}
           </Button>
         </Box>
-        {create.isError ? <Alert>{t(errorMessage(create.error))}</Alert> : null}
+        {create.isError ? <Alert>{t(errorMessage(create.error, RECENT_AUTH))}</Alert> : null}
       </Stack>
     </Box>
   );
@@ -319,7 +320,7 @@ export const TokensSection = () => {
               <FormControlLabel value="compromised" control={<Radio size="small" />} label={t('rotateCompromised')} />
             </RadioGroup>
           ) : null}
-          {dialogError === null ? null : <Alert sx={{ mt: '0.8rem' }}>{t(errorMessage(dialogError))}</Alert>}
+          {dialogError === null ? null : <Alert sx={{ mt: '0.8rem' }}>{t(errorMessage(dialogError, RECENT_AUTH))}</Alert>}
         </DialogContent>
         <DialogActions>
           <Button onClick={closeDialog}>{t('cancel')}</Button>

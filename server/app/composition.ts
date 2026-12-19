@@ -68,6 +68,9 @@ import type {
 
 import { createApiTokenRepository } from '#adapters/db/api-token-repository.js';
 import { createApiTokenCrypto } from '#adapters/auth/api-token-crypto.js';
+import { createOAuthCrypto } from '#adapters/auth/oauth-crypto.js';
+import { createOAuthRepository } from '#adapters/db/oauth-repository.js';
+import type { OAuthRepository, OAuthSettings } from '#core/oauth-port.js';
 import type { ApiTokenRepository, ApiTokenSettings } from '#core/api-token-port.js';
 import { parseTokenPeppers } from '#core/config.js';
 import { createApiTokenAuthPort } from './api-token-auth.js';
@@ -75,7 +78,6 @@ import { createTailscaleOwnerReader } from '#adapters/db/tailscale-owner-reposit
 import { createLocalApiPeerLookup } from '#adapters/tailscale/local-api-peer-lookup.js';
 import type { TailnetPeerLookup } from '#core/tailnet-peer-port.js';
 import { readTailscaleSettings, readTogetherSettings, type Env } from './env.js';
-import { AUTH_TRUSTED_PROXIES } from './auth-network.js';
 import type { TailscaleOwner } from './tailscale-owner.js';
 
 export interface LiveStreamSettings {
@@ -99,6 +101,8 @@ export interface AppDeps {
   authPort: AuthPort;
   apiTokens: ApiTokenRepository;
   apiTokenSettings: ApiTokenSettings | null;
+  oauth: OAuthRepository;
+  oauthSettings: OAuthSettings | null;
   todos: TodoRepository;
   tasks: TaskRepository;
   comments: CommentRepository;
@@ -309,7 +313,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort; pe
     baseDomain: env.APP_BASE_DOMAIN,
     secureCookies: env.SECURE_COOKIES,
     rateLimitEnabled: env.AUTH_RATE_LIMIT,
-    trustedProxies: AUTH_TRUSTED_PROXIES,
+    trustedProxies: env.AUTH_TRUSTED_PROXIES,
     email,
     ...(google ? { google } : {}),
     ...(together ? { together } : {}),
@@ -336,11 +340,15 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort; pe
   const tokenKeys = tailscale || env.TOKEN_PEPPERS === undefined ? null : parseTokenPeppers(env.TOKEN_PEPPERS);
   const apiTokenSettings = tokenKeys === null ? null : { crypto: createApiTokenCrypto(env.TOKEN_ENV, tokenKeys), maxDays: env.TOKEN_MAX_DAYS };
   const sessionPort: AuthPort = auth ? createAuthPort(auth, ensureWorkspace) : { getAuthenticatedUser: async () => null };
+  const oauth = createOAuthRepository(db);
+  const oauthSettings = tokenKeys === null || env.OAUTH_SERVER === 'off'
+    ? null
+    : { issuer: new URL(env.APP_BASE_URL).origin, crypto: createOAuthCrypto(tokenKeys) };
 
   return {
     auth, workspaces, catalog: createProjectCatalog(db), trash: createTrashRepository(db), maintenance, jobs: jobQueue, worker,
-    authPort: createApiTokenAuthPort(sessionPort, { apiTokens, apiTokenSettings, clock }),
-    apiTokens, apiTokenSettings,
+    authPort: createApiTokenAuthPort(sessionPort, { apiTokens, apiTokenSettings, oauth, oauthSettings, clock }),
+    apiTokens, apiTokenSettings, oauth, oauthSettings,
     tailscaleOwner: tailscale ? {
       settings: tailscale,
       reader: createTailscaleOwnerReader(db),
