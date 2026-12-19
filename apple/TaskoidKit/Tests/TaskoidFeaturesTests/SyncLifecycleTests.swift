@@ -20,7 +20,7 @@ struct SyncLifecycleTests {
 
         #expect(await model.mutate { try await fixture.repository.toggle(task) })
         try await Task.sleep(for: .milliseconds(20))
-        #expect(model.needsSync)
+        #expect(model.syncing)
         #expect(await fixture.transport.attempts.isEmpty)
 
         await gate.resume()

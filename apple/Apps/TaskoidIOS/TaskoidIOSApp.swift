@@ -211,14 +211,9 @@ struct IOSRootView: View {
     }
 
     private var connectPlaceholder: some View {
-        ContentUnavailableView {
-            Label("Connect to Taskoid", systemImage: "point.3.connected.trianglepath.dotted")
-        } description: {
-            Text(workspace.startupError ?? "Pin a workspace to see its portfolio and projects.")
-        } actions: {
-            Button("Connect to workspace", action: navigation.connect)
-        }
-        .accessibilityIdentifier("workspace-connect")
+        WorkspaceConnectPlaceholder(workspace: workspace, prompt: "Pin a workspace to see its portfolio and projects.",
+                                    connect: navigation.connect)
+            .accessibilityIdentifier("workspace-connect")
     }
 }
 
