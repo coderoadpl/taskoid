@@ -172,6 +172,13 @@ const WRAPPER_VALUED_OPTIONS = new Map<string, Set<string>>([
 
 const ASSIGNMENT = /^([A-Za-z_][A-Za-z_0-9]*)=(.*)$/su;
 
+const COMPOUND_INTRODUCERS = new Set(['if', 'then', 'elif', 'else', 'do', 'while', 'until', '!', '{']);
+
+const withoutIntroducers = (words: string[]): string[] => {
+  const start = words.findIndex((word) => !COMPOUND_INTRODUCERS.has(word));
+  return start === -1 ? [] : words.slice(start);
+};
+
 const programName = (word: string | undefined): string | undefined => word?.split('/').at(-1);
 
 const commandPosition = (words: string[]): { index: number; assigned: string[] } => {
@@ -219,16 +226,17 @@ const composeCalls = (script: string, stepEnv: Record<string, string | undefined
   let scope: ShellScope = { env: { ...stepEnv }, exported: new Set(Object.keys(stepEnv)) };
   const outerScopes: ShellScope[] = [];
   const calls: ComposeCall[] = [];
-  for (const words of shellCommands(script)) {
-    if (words === '(') {
+  for (const tokens of shellCommands(script)) {
+    if (tokens === '(') {
       outerScopes.push(scope);
       scope = { env: { ...scope.env }, exported: new Set(scope.exported) };
       continue;
     }
-    if (words === ')') {
+    if (tokens === ')') {
       scope = outerScopes.pop() ?? scope;
       continue;
     }
+    const words = withoutIntroducers(tokens);
     const shellEnv = scope.env;
     if (words.every((word) => ASSIGNMENT.test(word))) {
       for (const [key, value] of Object.entries(assignments(words, shellEnv))) {
@@ -462,6 +470,7 @@ describe('the Compose guard resolving files per invocation', () => {
     'grep docker compose.log',
     '# docker compose up -d',
     'echo docker compose up -d',
+    'echo if docker compose up -d',
   ])('ignores %j, which never runs Compose', (run) => {
     const workflow = job(run, 'docker-compose.dev.yml');
     expect(composeJobs(workflow)).toEqual([]);
@@ -478,6 +487,22 @@ describe('the Compose guard resolving files per invocation', () => {
     'time -p docker compose up -d',
   ])('discovers the Compose run behind the wrapper in %j', (run) => {
     expect(composeViolations('fixture.yml', job(run, 'docker-compose.dev.yml'), 'smoke')).toEqual(devPublications);
+  });
+
+  it.each([
+    'if docker compose -f docker-compose.dev.yml up -d; then\n  echo ready\nfi',
+    'if true; then docker compose -f docker-compose.dev.yml up -d; fi',
+    'if ! docker compose -f docker-compose.dev.yml up -d; then exit 1; fi',
+    '{ docker compose -f docker-compose.dev.yml up -d; }',
+    'if false; then true; elif docker compose -f docker-compose.dev.yml up -d; then true; fi',
+    'if false; then true; else docker compose -f docker-compose.dev.yml up -d; fi',
+    'while ! docker compose -f docker-compose.dev.yml up -d; do sleep 1; done',
+    'until false; do docker compose -f docker-compose.dev.yml up -d; done',
+    'if ! COMPOSE_FILE=docker-compose.dev.yml docker compose up -d; then exit 1; fi',
+  ])('discovers the Compose run inside the shell compound command %j', (run) => {
+    const workflow = job(run, 'docker-compose.prod.yml');
+    expect(composeJobs(workflow)).toEqual(['smoke']);
+    expect(composeViolations('fixture.yml', workflow, 'smoke')).toEqual(devPublications);
   });
 });
 
@@ -501,6 +526,8 @@ describe('the Compose guard keeping subshell scope', () => {
   it.each([
     '(export APP_PORT=29317; docker compose -f docker-compose.prod.yml up -d)',
     'APP_PORT=29317\ndocker compose -f docker-compose.prod.yml up -d',
+    'if false; then true; else export APP_PORT=29317; fi\ndocker compose -f docker-compose.prod.yml up -d',
+    '{ APP_PORT=29317; }\ndocker compose -f docker-compose.prod.yml up -d',
   ])('applies %j to the Compose run in the same shell', (run) => {
     expect(composeViolations('fixture.yml', job(run), 'smoke')).toEqual([]);
   });
