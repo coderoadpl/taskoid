@@ -69,7 +69,6 @@ beforeEach(async () => {
       if (path === '/api/v1/tokens' && request.method === 'GET') return send(200, { ok: true, data: { items: [wire(), wire({ id: 'tok_01j0000000e008000000000002', revokedAt: '2026-12-02T00:00:00.000Z' })] } });
       if (path === '/api/v1/tokens' || path.endsWith('/rotate')) return send(200, { ok: true, data: { token: wire(), secret: ISSUED } });
       if (path.endsWith('/revoke')) return send(200, { ok: true, data: { token: wire({ revokedAt: '2026-12-19T00:00:00.000Z' }) } });
-      if (path === '/api/auth/sign-out') return send(200, { success: true });
       return send(404, toProblem(appError('not_found', 'no route'), { instance: path, requestId: 'req-1' }));
     });
   });

@@ -108,7 +108,7 @@ export const tokenRevokeArgsSchema = z.object({ id: apiTokenIdSchema, input: api
 const accessText = (token: ApiTokenWire): string =>
   token.projectAccess.mode === 'listed' ? `projects ${token.projectAccess.projectIds.join(',')}` : 'all projects';
 
-export const tokenLine = (token: ApiTokenWire, now: Date): string => [
+const tokenLine = (token: ApiTokenWire, now: Date): string => [
   token.id,
   token.displayPrefix,
   token.name,

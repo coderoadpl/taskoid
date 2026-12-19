@@ -29,4 +29,5 @@ export const server = setupServer(
   // empty list keeps every page-level test that isn't about passkeys quiet. A
   // passkey-focused test overrides this with its own `server.use(...)`.
   http.get('*/passkey/list-user-passkeys', () => HttpResponse.json([])),
+  http.get('*/api/v1/tokens', () => HttpResponse.json({ ok: true, data: { items: [] } })),
 );

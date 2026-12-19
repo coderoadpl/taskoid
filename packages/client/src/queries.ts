@@ -10,6 +10,8 @@ import type {
 } from '@tanstack/query-core';
 
 import type {
+  ApiTokenCreateInput,
+  ApiTokenRotateInput,
   CommentCreateInput,
   CommentEditInput,
   DomainAddInput,
@@ -746,6 +748,38 @@ export const removeDomainMutation = (api: ApiClient) =>
 
 /** Every domain write changes the roster, so all invalidate the domain list scope. */
 export const domainsInvalidates = () => ({ queryKey: domainsScopes.lists() });
+
+/** @public */
+export const tokensScopes = {
+  all: () => ['tokens'] as const,
+  lists: () => ['tokens', 'list'] as const,
+};
+
+export const tokensQuery = (api: ApiClient) =>
+  defineQuery({
+    queryKey: tokensScopes.lists(),
+    call: ({ signal }) => api.listTokens(signal),
+  });
+
+export const createTokenMutation = (api: ApiClient) =>
+  defineMutation({
+    mutationKey: [...tokensScopes.all(), 'create'],
+    call: (input: ApiTokenCreateInput) => api.createToken(input),
+  });
+
+export const rotateTokenMutation = (api: ApiClient) =>
+  defineMutation({
+    mutationKey: [...tokensScopes.all(), 'rotate'],
+    call: ({ id, input }: { id: string; input: ApiTokenRotateInput }) => api.rotateToken(id, input),
+  });
+
+export const revokeTokenMutation = (api: ApiClient) =>
+  defineMutation({
+    mutationKey: [...tokensScopes.all(), 'revoke'],
+    call: ({ id, reason }: { id: string; reason?: string }) => api.revokeToken(id, reason === undefined ? {} : { reason }),
+  });
+
+export const tokensInvalidates = () => ({ queryKey: tokensScopes.lists() });
 
 /**
  * Auth side effects are mutation descriptors over `AuthClientPort` like any
