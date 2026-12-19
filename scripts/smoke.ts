@@ -3,21 +3,16 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import pg from 'pg';
-
 import { resolveDatabaseUrl, resolveMailpitApiUrl } from '../server/core/config.js';
 
 import { assert, driveCli, fail, rootDir, run, SmokeFailure, tsxBin } from './smoke-cli.js';
 import { bootServer, ephemeralPort, killServer } from './server-harness.js';
-import { clearMailpit, waitForMailpit } from './mailpit.js';
+import { waitForMailpit } from './mailpit.js';
 import { assertCliBinary } from './smoke-binary.js';
+import { defaultSmokeDatabaseDeps, smokeDatabaseName, withSmokeDatabase, type SmokeDatabaseLease } from './smoke-database.js';
 
 const mailpitApiUrl = resolveMailpitApiUrl(process.env);
-const SMOKE_DB = 'taskoid_smoke';
 const baseDatabaseUrl = resolveDatabaseUrl(process.env);
-const smokeUrlObject = new URL(baseDatabaseUrl);
-smokeUrlObject.pathname = `/${SMOKE_DB}`;
-const smokeDatabaseUrl = smokeUrlObject.toString();
 
 const dropOptionalDependencyEdges = (entry: readonly string[]): string[] => {
   const kept: string[] = [];
@@ -103,22 +98,6 @@ const checkLockfileDrift = (): void => {
   }
 };
 
-const setupDatabase = async (adminUrl: string): Promise<void> => {
-  const client = new pg.Client({ connectionString: adminUrl });
-  try {
-    await client.connect();
-    // Fresh, isolated database each run so smoke never touches the dev-seeded data.
-    await client.query(`DROP DATABASE IF EXISTS ${SMOKE_DB} WITH (FORCE)`);
-    await client.query(`CREATE DATABASE ${SMOKE_DB}`);
-  } catch (cause) {
-    fail(
-      `Could not prepare the smoke database "${SMOKE_DB}". Is the dev Postgres up (pnpm run db:up)?\n${String(cause)}`,
-    );
-  } finally {
-    await client.end();
-  }
-};
-
 const migrateAndSeed = async (databaseUrl: string): Promise<void> => {
   const migrate = await run(tsxBin, ['server/adapters/db/migrate.ts'], { DATABASE_URL: databaseUrl });
   assert(migrate.code === 0, `Migration failed:\n${migrate.stdout}${migrate.stderr}`);
@@ -129,44 +108,81 @@ const migrateAndSeed = async (databaseUrl: string): Promise<void> => {
 const startedAt = Date.now();
 const homes: string[] = [];
 let server: ChildProcess | null = null;
+let lease: SmokeDatabaseLease | null = null;
+
+const stopServer = async (): Promise<void> => {
+  const running = server;
+  server = null;
+  if (running) await killServer(running);
+};
+
+const removeHomes = (): void => {
+  for (const dir of homes.splice(0)) rmSync(dir, { recursive: true, force: true });
+};
+
+let tearingDown = false;
+const interrupted = (signal: NodeJS.Signals, code: number): void => {
+  // tsx relays the terminal's signal to this process, so one Ctrl-C arrives twice.
+  process.on(signal, () => {
+    if (tearingDown) return;
+    tearingDown = true;
+    console.error(`\nsmoke: ${signal}, tearing down...`);
+    void stopServer()
+      .then(() => lease?.release())
+      .catch((cause: unknown) => console.error(`smoke: teardown failed: ${String(cause)}`))
+      .finally(() => {
+        removeHomes();
+        process.exit(code);
+      });
+  });
+};
+interrupted('SIGINT', 130);
+interrupted('SIGTERM', 143);
+
 try {
   console.log('smoke: checking lockfile drift...');
   checkLockfileDrift();
-  console.log('smoke: preparing isolated database...');
-  await setupDatabase(baseDatabaseUrl);
-  await migrateAndSeed(smokeDatabaseUrl);
-  console.log('smoke: waiting for Mailpit...');
-  await waitForMailpit(mailpitApiUrl).catch((cause: unknown) => {
-    fail(`Mailpit is not reachable at ${mailpitApiUrl}. Is it up (pnpm run db:up)?\n${String(cause)}`);
+  const smokeDb = smokeDatabaseName(process.env);
+  console.log(`smoke: preparing isolated database ${smokeDb}...`);
+  await withSmokeDatabase(baseDatabaseUrl, smokeDb, defaultSmokeDatabaseDeps(), async (acquired) => {
+    lease = acquired;
+    try {
+      await migrateAndSeed(acquired.url);
+      console.log('smoke: waiting for Mailpit...');
+      await waitForMailpit(mailpitApiUrl).catch((cause: unknown) => {
+        fail(`Mailpit is not reachable at ${mailpitApiUrl}. Is it up (pnpm run db:up)?\n${String(cause)}`);
+      });
+      const port = await ephemeralPort();
+      console.log(`smoke: booting server on port ${port}...`);
+      const webDistDir = mkdtempSync(join(tmpdir(), 'smoke-web-'));
+      homes.push(webDistDir);
+      // Minimal SPA shell so the server serves index.html — smoke asserts its
+      // revalidate-always cache header (Vercel parity) without a full web build.
+      writeFileSync(join(webDistDir, 'index.html'), '<!doctype html><title>taskoid smoke</title>\n');
+      server = await bootServer({ port, databaseUrl: acquired.url, webDistDir });
+      console.log('smoke: driving the CLI...');
+      await driveCli(
+        {
+          baseUrl: `http://localhost:${port}`,
+          email: 'demo@taskoid.test',
+          password: 'demo-taskoid-1234',
+          tenant: 'acme',
+          mailpitApiUrl,
+        },
+        homes,
+      );
+      console.log('smoke: building and driving the single-file CLI binary...');
+      await assertCliBinary({ baseUrl: `http://localhost:${port}`, email: 'demo@taskoid.test', password: 'demo-taskoid-1234', tenant: 'acme' }, homes);
+    } finally {
+      await stopServer();
+    }
   });
-  await clearMailpit(mailpitApiUrl);
-  const port = await ephemeralPort();
-  console.log(`smoke: booting server on port ${port}...`);
-  const webDistDir = mkdtempSync(join(tmpdir(), 'smoke-web-'));
-  homes.push(webDistDir);
-  // Minimal SPA shell so the server serves index.html — smoke asserts its
-  // revalidate-always cache header (Vercel parity) without a full web build.
-  writeFileSync(join(webDistDir, 'index.html'), '<!doctype html><title>taskoid smoke</title>\n');
-  server = await bootServer({ port, databaseUrl: smokeDatabaseUrl, webDistDir });
-  console.log('smoke: driving the CLI...');
-  await driveCli(
-    {
-      baseUrl: `http://localhost:${port}`,
-      email: 'demo@taskoid.test',
-      password: 'demo-taskoid-1234',
-      tenant: 'acme',
-      mailpitApiUrl,
-    },
-    homes,
-  );
-  console.log('smoke: building and driving the single-file CLI binary...');
-  await assertCliBinary({ baseUrl: `http://localhost:${port}`, email: 'demo@taskoid.test', password: 'demo-taskoid-1234', tenant: 'acme' }, homes);
+  console.log(`smoke: dropped ${smokeDb}`);
   console.log(`\nsmoke: PASS (${((Date.now() - startedAt) / 1000).toFixed(1)}s)`);
 } catch (error) {
   const message = error instanceof SmokeFailure ? error.message : String(error);
   console.error(`\nsmoke: FAIL\n${message}`);
   process.exitCode = 1;
 } finally {
-  if (server) await killServer(server);
-  for (const dir of homes) rmSync(dir, { recursive: true, force: true });
+  removeHomes();
 }
