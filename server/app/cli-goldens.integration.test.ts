@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,7 @@ import { encodePublicId } from '@taskoid/domain';
 
 import { buildCliBundle } from '../../scripts/cli-binary.js';
 import { createGoldenNormalizer, listGoldens, readGolden, removeGolden, writeGolden, type GoldenRecord } from '../../scripts/cli-goldens.js';
+import { hookPrelude, SUPERVISOR_WAITS_FOR_THE_WORKER, WORKER_BUDGET_CLOCK_RUNS_60X_SLOW } from '../../scripts/hook-preludes.js';
 import { startSeededServer, type SeededServer } from '../../scripts/seeded-stack.js';
 import { run, type Run } from '../../scripts/smoke-cli.js';
 
@@ -23,6 +24,7 @@ interface Step {
   stdin?: string | unknown[];
   capture?: Record<string, string>;
   env?: Record<string, string>;
+  unhurriedHook?: true;
   before?: (vars: Map<string, string>, db: pg.Client) => Promise<void>;
   after?: (parsed: unknown, db: pg.Client) => Promise<void>;
 }
@@ -369,8 +371,9 @@ const SCENARIO: Step[] = [
   {
     name: 'hook', home: 'owner', argv: ['--json', 'hook', 'claude-code', 'SessionStart', '--outbox-dir', '{{local}}/outbox', '--budget-ms', '1000'],
     stdin: '{"session_id":"golden-hook","source":"startup","cwd":"{{local}}/shared/notes"}',
+    unhurriedHook: true,
     after: async (parsed, db) => {
-      expect(parsed).toMatchObject({ ok: true, data: { flushed: 1, pending: 0 } });
+      expect(parsed, JSON.stringify(parsed, null, 2)).toMatchObject({ ok: true, data: { flushed: 1, pending: 0 } });
       const { rows } = await db.query<{ count: number }>("SELECT count(*)::int AS count FROM work_logs WHERE native_session_id = 'golden-hook'");
       expect(rows[0]?.count).toBe(1);
     },
@@ -434,10 +437,13 @@ const fill = (arg: string, vars: Map<string, string>): string => arg.replace(/\{
 let server: SeededServer;
 let workDir: string;
 let bundle: string;
+let unhurriedHook: string;
 
 beforeAll(async () => {
   workDir = mkdtempSync(join(tmpdir(), 'taskoid-cli-goldens-'));
   bundle = await buildCliBundle(join(workDir, 'taskoid.cjs'));
+  unhurriedHook = join(workDir, 'unhurried-hook.cjs');
+  writeFileSync(unhurriedHook, hookPrelude({ supervisor: SUPERVISOR_WAITS_FOR_THE_WORKER, worker: WORKER_BUDGET_CLOCK_RUNS_60X_SLOW }));
   server = await startSeededServer('taskoid_cli_goldens', {
     AUTH_RATE_LIMIT: 'off', DOMAIN_PROVISIONER: 'noop', APP_COMMIT_SHA: undefined, TOKEN_PEPPERS: '1:cli-goldens-token-pepper-at-least-32-characters',
   });
@@ -486,7 +492,7 @@ describe('CLI golden corpus (NFR-17)', () => {
           continue;
         }
         const result = typeof step.stdin === 'string'
-          ? await runStdin([bundle, ...argv], env, home, fill(step.stdin, vars))
+          ? await runStdin([...(step.unhurriedHook === true ? ['--require', unhurriedHook] : []), bundle, ...argv], env, home, fill(step.stdin, vars))
           : await run(process.execPath, [bundle, ...argv], env, home);
         let parsed: unknown;
         try {
@@ -521,14 +527,17 @@ describe('CLI golden corpus (NFR-17)', () => {
 
   it('a Stop hook stays silent and exits 0', async () => {
     const home = join(workDir, 'stop-hook');
+    const outbox = join(home, 'outbox');
     mkdirSync(home, { recursive: true });
     const result = await runStdin(
-      [bundle, 'hook', 'claude-code', 'Stop', '--outbox-dir', join(home, 'outbox'), '--budget-ms', '1000'], cliEnv(home), home,
+      ['--require', unhurriedHook, bundle, 'hook', 'claude-code', 'Stop', '--outbox-dir', outbox, '--budget-ms', '1000'], cliEnv(home), home,
       JSON.stringify({ session_id: 'golden-stop', cwd: home }),
     );
-    expect(result).toEqual({ code: 0, stdout: '', stderr: '' });
-    const entries = readdirSync(join(home, 'outbox', 'entries'));
-    expect(entries).toHaveLength(1);
-    expect(readFileSync(join(home, 'outbox', 'entries', entries[0] ?? ''), 'utf8')).toContain('"golden-stop"');
+    const listing = existsSync(outbox) ? readdirSync(outbox, { recursive: true, encoding: 'utf8' }).sort() : [];
+    const diagnostics = JSON.stringify({ result, outbox: listing }, null, 2);
+    expect(result, diagnostics).toEqual({ code: 0, stdout: '', stderr: '' });
+    const entries = existsSync(join(outbox, 'entries')) ? readdirSync(join(outbox, 'entries')) : [];
+    expect(entries, diagnostics).toHaveLength(1);
+    expect(readFileSync(join(outbox, 'entries', entries[0] ?? ''), 'utf8'), diagnostics).toContain('"golden-stop"');
   });
 });

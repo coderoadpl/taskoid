@@ -10,6 +10,7 @@ import { z } from 'zod';
 
 import { runProbe } from '../config-regression/probe-process.js';
 import { buildCliBundle } from './cli-binary.js';
+import { hookPrelude, holdSupervisorDeadlineUntil, SUPERVISOR_WAITS_FOR_THE_WORKER, WORKER_BUDGET_CLOCK_RUNS_60X_SLOW } from './hook-preludes.js';
 import { RECORD_HOST_STALL } from './host-stall.js';
 
 const WALL_LIMIT_MS = 1500;
@@ -63,22 +64,6 @@ const recordWorkerCpu = (file: string): string => `
 process.on('exit', () => {
   require('node:fs').writeFileSync(${JSON.stringify(file)}, JSON.stringify(process.threadCpuUsage()));
 });
-`;
-
-const holdSupervisorDeadlineUntil = (released: string): string => `
-const startTimer = globalThis.setTimeout;
-globalThis.setTimeout = (callback, delayMs, ...args) => {
-  const fireOnceReleased = () => { if (${released}) callback(...args); else startTimer(fireOnceReleased, 10); };
-  return startTimer(fireOnceReleased, delayMs);
-};
-`;
-
-const SUPERVISOR_WAITS_FOR_THE_WORKER = holdSupervisorDeadlineUntil('false');
-const WORKER_BUDGET_CLOCK_RUNS_60X_SLOW = `
-process.env.TASKOID_HOOK_DEADLINE_EPOCH = String(Date.now() + 60_000);
-const realNow = performance.now.bind(performance);
-const startedAtMs = realNow();
-performance.now = () => startedAtMs + (realNow() - startedAtMs) / 60;
 `;
 
 const SUPERVISOR_STARTS_THE_WORKER_SLOWLY = `
@@ -148,7 +133,7 @@ interface Preludes { file: string; supervisor: string; worker: string }
 const runHookProcess = (spec: HookSpawn, preludes: Preludes): Promise<HookExit> => new Promise((resolve) => {
   const home = spec.home ?? directory('home');
   const cwd = spec.cwd ?? directory('cwd');
-  writeFileSync(preludes.file, `if (process.env.TASKOID_HOOK_INNER === '1') {\n${preludes.worker}\n} else {\n${preludes.supervisor}\n}\n`);
+  writeFileSync(preludes.file, hookPrelude(preludes));
   const child = spawn(process.execPath, ['--require', preludes.file, bundle, ...(spec.args ?? []), 'hook', spec.harness, spec.event, '--outbox-dir', spec.outboxDir,
     ...(spec.budgetMs === undefined ? [] : ['--budget-ms', String(spec.budgetMs)]), ...(spec.trailing ?? [])], {
     cwd,
