@@ -14,5 +14,8 @@ export const safeReturnTo = (raw: string | null | undefined): string | null => {
   const url = new URL(raw, PROBE_ORIGIN);
   if (url.origin !== PROBE_ORIGIN) return null;
   if (url.pathname === '/login' || url.pathname.startsWith('/login/')) return null;
-  return `${url.pathname}${url.search}${url.hash}`;
+  const result = `${url.pathname}${url.search}${url.hash}`;
+  if (!result.startsWith('/') || result.startsWith('//') || CONTROL_OR_BACKSLASH.test(result)) return null;
+  if (new URL(result, PROBE_ORIGIN).origin !== PROBE_ORIGIN) return null;
+  return result;
 };

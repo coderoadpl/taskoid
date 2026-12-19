@@ -9,6 +9,11 @@ describe('safeReturnTo', () => {
     expect(safeReturnTo('/app/settings')).toBe('/app/settings');
   });
 
+  it('keeps a normalized path inside the origin', () => {
+    expect(safeReturnTo('/a/../oauth/authorize?client_id=c&state=s')).toBe('/oauth/authorize?client_id=c&state=s');
+    expect(safeReturnTo('/./app/settings#tab')).toBe('/app/settings#tab');
+  });
+
   it.each([
     null,
     undefined,
@@ -32,6 +37,16 @@ describe('safeReturnTo', () => {
     '/login',
     '/login?returnTo=/login',
     '/login/',
+    '/a/../login',
+    '/a/..//evil.example',
+    '/.//evil.example',
+    '/%2e//evil.example',
+    '/%2E//evil.example',
+    '/%2e%2e//evil.example',
+    '/a/..///evil.example',
+    '/a/..\\/evil.example',
+    '/a/%2e%2e//evil.example',
+    '/./%2e//evil.example?x=1',
   ])('rejects %j', (raw) => {
     expect(safeReturnTo(raw)).toBeNull();
   });
